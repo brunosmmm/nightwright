@@ -137,12 +137,13 @@ def test_architecture_and_lifecycle_concept_pages():
 def test_campaign_stamp_docs_state_field_precedence_and_opt_out():
     """SPEC-0431: both product docs describe campaign_from, inference precedence and --no-campaign."""
     surface = " ".join((GUIDES / "agent-surface.md").read_text(encoding="utf-8").split())
-    # the agentic loop docs are the summary page plus its reference (the mailbox and conductor
-    # sections live in the reference)
+    # the agentic loop docs are the summary page plus the operations page (the mailbox and conductor
+    # sections live there)
     capabilities = ROOT / "docs" / "product" / "capabilities"
+    loop = ROOT / "docs" / "product" / "loop"
     agentic = " ".join(
-        (capabilities / name).read_text(encoding="utf-8")
-        for name in ("agentic.md", "agentic-reference.md")).split()
+        path.read_text(encoding="utf-8")
+        for path in (capabilities / "agentic.md", loop / "operations.md")).split()
     agentic = " ".join(agentic)
     for name, text in (("agent-surface.md", surface), ("agentic.md", agentic)):
         assert "campaign_from" in text, name

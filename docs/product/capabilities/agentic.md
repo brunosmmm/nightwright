@@ -1,5 +1,8 @@
 # Agentic loop
 
+**Start with the pipeline: [What the agentic loop does](../loop/index.md), then
+[One campaign, step by step](../loop/campaign.md).** Lean mode is on [its own page](../loop/lean.md).
+
 The agentic loop takes an accepted spec and turns it into merged code without anyone at the
 keyboard. A deterministic queue moves each spec, its **campaign**, through implementation,
 gates, review, triage and merge. The judgment steps run as fresh headless personas (Claude by
@@ -24,16 +27,22 @@ flowchart LR
 
 ## Where to read next
 
-- [How it works](../loop/index.md): the parts of the loop, and one campaign end to end.
-- [Personas](../loop/personas.md): every persona, the phase it runs in, its tier and model,
-  what it reads and returns, and whether it edits the worktree.
-- [Lean mode](../loop/lean.md): the five opt-in flags (`tiers`, `packet`, `collator`,
-  `sessions`, `spec_sessions`), when they apply, and the standard and lean loop diagrams.
-- [The state machine](../loop/states.md), [Convergence and escalation](../loop/convergence.md),
-  [Operating the loop](../loop/operate.md) and [Principles](../loop/principles.md).
-- [Agentic loop reference](agentic-reference.md): configuration, campaigns and the ledger,
-  profiles, gates, personas, reviews, closing, the queue, gate slots, events, the mailbox,
-  the conductor, escalations and stewards.
+The loop pages are split into a short front path and a detailed reference.
+
+- **Front path:** [What the agentic loop does](../loop/index.md),
+  [One campaign, step by step](../loop/campaign.md), [Personas](../loop/personas.md),
+  [Lean mode](../loop/lean.md).
+- **Detailed reference:** [Configuration, campaigns and the ledger](../loop/config.md),
+  [Profiles and gates](../loop/profiles-and-gates.md),
+  [Close-tier reuse and the sentinel](../loop/close-reuse-and-sentinel.md),
+  [Persona runs, backends and declared personas](../loop/persona-runs.md),
+  [Reviews, triage and follow-ups](../loop/reviews.md),
+  [Closing, the queue and gate slots](../loop/closing-and-queue.md),
+  [Events, mailbox, conductor, escalations and stewards](../loop/operations.md),
+  [Architecture](../loop/architecture.md), [Full persona roster](../loop/personas-reference.md),
+  [Lean mode: detailed reference](../loop/lean-reference.md), [Principles](../loop/principles.md),
+  [The state machine](../loop/states.md), [Convergence and escalation](../loop/convergence.md),
+  [Operating the loop](../loop/operate.md).
 
 ## Commands at a glance
 
@@ -47,7 +56,7 @@ nw campaign show CAMPAIGN         # state and the last events
 nw campaign log CAMPAIGN --tail 20   # the ledger
 ```
 
-The full command list is in the [reference](agentic-reference.md).
+Each reference page lists the commands for its own topic.
 
 ## Backends
 
@@ -64,34 +73,22 @@ nw queue backend --host --all cursor --yes       # full in-flight switch
 ```
 
 `--host` and `--all` take the backend as the only argument. The resolution order and the Cursor
-and Pi setup are in the [reference](agentic-reference.md#backend-claude-cursor-or-pi).
+and Pi setup are in [Persona runs, backends and declared personas](../loop/persona-runs.md#backend-claude-cursor-or-pi).
 
 ## Configuration
 
 Each repository declares what the loop needs in `<repo>/.nw/project.yaml`: its gates, merge
-policy, worktrees and agent settings. Profiles, the size/tone matrix and the `agentic` keys in
-`config.yaml` are documented in the reference. The resolved file for a project is printed by
-`nw projects config`. The full key list is in the
-[project configuration](agentic-reference.md#project-configuration) section.
+policy, worktrees and agent settings. The full key list is in
+[Configuration, campaigns and the ledger](../loop/config.md#project-configuration). Profiles, the
+size/tone matrix and the `agentic` keys in `config.yaml` are in
+[Profiles and gates](../loop/profiles-and-gates.md). The resolved file for a project is printed by
+`nw projects config`.
 
 ## Mailbox and campaign stamps
 
 The mailbox carries messages between the conductor, the human and each project's steward
-(`nw mailbox send|follow|list|thread`). Each message can name a campaign, and the stamp is
-inferred when the sender does not give one:
-
-Campaign stamps: without `--campaign`, `nw mailbox send` stamps the campaign of
-the `--re` message (found in any inbox), else the one existing campaign id its text names;
-two or more, or none, leave `campaign` null. An inferred stamp adds `campaign_from`
-(`"re"` or `"text"`) to the envelope; explicit and absent stamps carry none.
-`--no-campaign` skips inference (and conflicts with `--campaign`). `nw queue decision`
-infers the same way: without CAMPAIGN it uses the campaign of the `--event` queue event,
-else the one campaign its rationale and `--action` name, recording `campaign_from`
-(`"event"` or `"text"`) and treating the decision exactly like an explicit campaign (ledger
-note, park coverage); it takes `--no-campaign` too. Old records are never rewritten.
-
-The rest of the mailbox, the conductor and the stewards are in the
-[reference](agentic-reference.md#mailbox).
+(`nw mailbox send|follow|list|thread`). Campaign stamps, and the rest of the mailbox, are in
+[Events, mailbox, conductor, escalations and stewards](../loop/operations.md#mailbox).
 
 ## Checking the setup
 

@@ -1,0 +1,77 @@
+# Close-tier reuse and the sentinel
+
+At the close, a gate that has already run green on the loop can be reused when the rebase leaves the gated code unchanged. The sentinel is the periodic full run on the base branch that keeps reuse honest. Gates themselves are on [Profiles and gates](profiles-and-gates.md).
+
+### Close-tier reuse and the sentinel
+
+Every gate sees `NW_GATE_REPORT` (`gates/NNN-<name>.report.json`); a gate that writes a JSON
+selection report there (`tools/affected_tests.py` does) carries it as `report` on its result
+(dropped at 64 KiB or more). Gate payloads and `last_gate` record the worktree `head` and `tree`
+the run gated, and the campaign keeps `last_green_loop`, the last green loop-tier payload (a red
+loop run clears it).
+
+A close gate may set `reuse_from: <loop gate>` (validated: the gate is `when: close`, the name a
+`when: loop` gate). At the close it is then skipped, and the loop gate's green result stands for
+it, when the rebase is clean by rules R1-R7: **R1** reuse is enabled (`merge.policy: merge`, not
+a merge request, no `close.force_full`, no `NW_CLOSE_FULL=1` in the runner's environment, no red
+or overdue sentinel, a readable `gate_reuse.json`); **R2** the green source result has a report
+whose `head_sha` is the gated head `G`, and `G` is still a commit, and no full close run of the
+gate was red in this campaign since its last green full run (the campaign state's `close_red`;
+so a triage `retry_gate` whose loop gate goes green again does not skip the suite that just
+failed); **R3** no file the branch
+changes differs between `G` and the rebased head `H`; **R4** main's delta `D` (`git diff G H`)
+touches no `.nw/**` file and does not select the full suite, and neither `D` nor the branch
+changes the reuse tooling (`tools/affected_tests.py`, or any `tools/*.py` the close gate or its
+`reuse_from` gate runs), so a branch is never judged by its own edited selector; **R5** the branch's selection
+recomputed on `H` did not grow; **R6** the forward static closure of the branch's tests contains
+no path in `D`, and that of `D`'s tests no branch path; **R7** `G` was gated less than
+`close.reuse_max_age_s` (86400) ago and `D` has at most `close.reuse_max_delta` (200) paths. Any
+error or timeout of `git` or `affected_tests.py --json [--closure]` declines with the rule being
+evaluated. A reuse appends `gate.reused` (with its evidence), a decline `gate.reuse_declined`
+(the first failing rule) and the gate runs. `close.force_full: true` in `.nw/project.yaml`, or
+`NW_CLOSE_FULL=1`, turns reuse off.
+
+A reused close that **merges** is counted in `<agentic>/projects/<project>/gate_reuse.json`
+(`reuses_since_green`, `suspects`); nothing else moves the counter. The **sentinel** is due after
+`sentinel.after_reuses` (3) such merges, or one and no green sentinel within
+`sentinel.max_age_s` (86400 s). When it is due and no campaign waits for a gate slot, the queue
+runner runs the project's close gates (no `paths` skip, no reuse) on the base HEAD in a detached
+worktree `<agentic>/sentinel/<project>`, under a normal gate slot. Green settles the suspects the
+tested sha contains; red sets `force_full_close` (every close of the project runs full), names
+those suspects in a `sentinel` queue event and opens an escalation. Reuse also declines while
+the sentinel is overdue (due for longer than `max_age_s`, or disabled with `after_reuses`
+reuses pending). A missing state file is rebuilt from the queue events (a red last sentinel
+keeps `force_full_close`); an unreadable one declines reuse until a sentinel run rewrites it.
+
+Runs of one project are serialized by `<agentic>/sentinel/<project>.lock` (a non-blocking lock
+held for the worktree reset, the gates and the settle); the runner skips a locked project. Each
+finished run is noted in `<project>.last.json`, and the runner does not rerun the sentinel at the
+base sha the last run tested when that run was green or its red was cleared, nor a red or failed
+run there within an hour; a moved base always runs. A red run at the sha the previous red
+`sentinel` event already reported does not escalate again. A green run settles only suspects
+that are its tested sha or an ancestor of it; one git cannot answer for (an unknown sha, a git
+error) stays a suspect, and one git knows but that is no longer on the base branch (a rewritten
+base) stays too and is named as `orphans` on the event. A git error (an unresolvable
+`merge.base`) is journaled as `sentinel_failed` and never stops the runner. The worktree's
+`worktrees.setup` is rerun until it has succeeded once (`<project>.setup.json`), and again when
+the setup commands change.
+
+**Affected-only close and the clock sentinel.** nightwright's own close-tier
+`pytest` gate runs `tools/affected_tests.py... --run uv run pytest`, the tests the branch affects
+against `merge-base($NW_BASE, HEAD)`, never the bare full suite; its fallbacks are narrowed
+(nested conftest, metadata-only `pyproject.toml`, own-version `uv.lock` bump, removed modules,
+hub-only modules, unmapped files and the old 40% cap no longer force it) and `close.force_full` /
+`NW_CLOSE_FULL` only turn reuse off. The full suite runs on the sentinel: `affected_tests.py`
+selects everything under `NW_SENTINEL` (local run), an `NW_CAMPAIGN` starting `sentinel-` (the
+worker run) or `NW_AFFECTED_FULL=1`. Besides the reuse triggers the runner starts a project's
+sentinel on the clock when it has close gates, its base moved since the last green sentinel and
+that run is older than `agentic.sentinel.interval_hours` (nw config, default 6; 0, `false` or
+null turns the clock off). The run takes a worker-box gate slot while a worker is placeable
+(never a local overflow) and runs there through `remote_gates.run_detached`; a
+worker transport failure is a failed run (retried after the hour or when the base moves), not a
+local fallback.
+
+- `nw queue sentinel run --project P` runs the sentinel now (waits for a gate slot; exits 1 when
+  red or when another run of `P` holds the lock; `--json` emits `nw.queue.sentinel.v1`).
+- `nw queue sentinel clear --project P` clears `force_full_close` and `due_since`; the suspects
+  stay, and the runner does not rerun the cleared red sha.

@@ -1858,7 +1858,7 @@ def test_skill_step4_command_round_trips_through_the_cli(tmp_path, monkeypatch):
 
 
 def test_docs_say_the_conductor_classifies_and_escalates():                       # SPEC-0547 AC8
-    for rel in ("docs/product/loop/operate.md", "docs/product/capabilities/agentic-reference.md"):
+    for rel in ("docs/product/loop/operate.md", "docs/product/loop/closing-and-queue.md"):
         text = " ".join((REPO_ROOT / rel).read_text(encoding="utf-8").split())
         assert "main-dirty-plan" in text, rel
         assert "classifies" in text and "escalates" in text, rel

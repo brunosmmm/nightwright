@@ -18,9 +18,9 @@ pages are the inventory of what the CLI can do.
 | [Meetings](meetings.md) | `nw refresh-meetings`, `nw ingest-meetings` |
 | [Skills](skills.md) | `nw skills` |
 | [Agentic loop](agentic.md) | `nw queue`, `nw campaign`, `nw projects config` |
-| [Mailbox](agentic-reference.md#mailbox) | `nw mailbox send` / `follow` / `list` / `thread` |
-| [Escalations](agentic-reference.md#escalations) | `nw escalations list` / `show` / `answer` / `withdraw` |
-| [Profiles](agentic-reference.md#profiles) | `nw profiles list` / `show` / `check` |
-| [Remote workers](agentic-reference.md#gate-slots) | `nw workers`, `nw worker`, `nw gate` |
+| [Mailbox](../loop/operations.md#mailbox) | `nw mailbox send` / `follow` / `list` / `thread` |
+| [Escalations](../loop/operations.md#escalations) | `nw escalations list` / `show` / `answer` / `withdraw` |
+| [Profiles](../loop/profiles-and-gates.md#profiles) | `nw profiles list` / `show` / `check` |
+| [Remote workers](../loop/closing-and-queue.md#gate-slots) | `nw workers`, `nw worker`, `nw gate` |
 
 Exact flags: `nw <cmd> --help`. Curated reference index: [Reference](../reference/index.md).

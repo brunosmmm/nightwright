@@ -47,6 +47,26 @@ markdown_extensions:
 
 nav:
   - Home: index.md
+  - The agentic loop:
+      - What the agentic loop does: loop/index.md
+      - One campaign, step by step: loop/campaign.md
+      - Personas: loop/personas.md
+      - Lean mode: loop/lean.md
+      - Reference (detailed):
+          - Architecture and full diagrams: loop/architecture.md
+          - Full persona roster: loop/personas-reference.md
+          - Lean mode, detailed rules: loop/lean-reference.md
+          - Configuration, campaigns & ledger: loop/config.md
+          - Profiles & gates: loop/profiles-and-gates.md
+          - Close-tier reuse & sentinel: loop/close-reuse-and-sentinel.md
+          - Persona runs & backends: loop/persona-runs.md
+          - Reviews, triage & follow-ups: loop/reviews.md
+          - Closing, queue & gate slots: loop/closing-and-queue.md
+          - Events, mailbox & conductor: loop/operations.md
+          - Principles: loop/principles.md
+          - The state machine: loop/states.md
+          - Convergence & escalation: loop/convergence.md
+          - Operating the loop: loop/operate.md
   - Start here:
       - Bootstrap from zero: guides/bootstrap.md
       - Getting started: guides/getting-started.md
@@ -56,14 +76,6 @@ nav:
       - Capture ideas: ideas/capture.md
       - Explore until it's ready: ideas/explore.md
       - Write a spec the loop can build: ideas/spec.md
-  - The agentic loop:
-      - How it works: loop/index.md
-      - Personas: loop/personas.md
-      - Lean mode: loop/lean.md
-      - Principles: loop/principles.md
-      - The state machine: loop/states.md
-      - Convergence & escalation: loop/convergence.md
-      - Operating the loop: loop/operate.md
   - Everyday use:
       - guides/index.md
       - Daily ops: guides/daily-ops.md
@@ -84,9 +96,8 @@ nav:
   - Reference:
       - Commands: reference/index.md
       - Capabilities:
-          - capabilities/index.md
           - Agentic loop: capabilities/agentic.md
-          - Agentic loop reference: capabilities/agentic-reference.md
+          - capabilities/index.md
           - Ideas & next: capabilities/ideas.md
           - Skills: capabilities/skills.md
           - Projects & outbound: capabilities/projects.md
