@@ -58,6 +58,8 @@ nav:
       - Write a spec the loop can build: ideas/spec.md
   - The agentic loop:
       - How it works: loop/index.md
+      - Personas: loop/personas.md
+      - Lean mode: loop/lean.md
       - Principles: loop/principles.md
       - The state machine: loop/states.md
       - Convergence & escalation: loop/convergence.md
@@ -84,6 +86,7 @@ nav:
       - Capabilities:
           - capabilities/index.md
           - Agentic loop: capabilities/agentic.md
+          - Agentic loop reference: capabilities/agentic-reference.md
           - Ideas & next: capabilities/ideas.md
           - Skills: capabilities/skills.md
           - Projects & outbound: capabilities/projects.md

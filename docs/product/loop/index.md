@@ -98,6 +98,10 @@ and `nw queue watch` shows it live.
 - **[Principles](principles.md)** — why it's built this way, and what it will never do.
 - **[The state machine](states.md)** — every state a campaign can be in, and every move
   between them.
+- **[Personas](personas.md)** — every persona the loop runs, the step it runs in, its model,
+  what it reads and what it returns.
+- **[Lean mode](lean.md)** — the five opt-in flags that change the review half of the loop,
+  with the standard and lean loop diagrams.
 - **[Convergence and escalation](convergence.md)** — how loops are kept short, and what
   happens when they aren't.
 - **[Operating the loop](operate.md)** — starting it, watching it, and what to do when

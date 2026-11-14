@@ -108,7 +108,7 @@ def test_test_reviewer_frugal_opt_in_by_user_delta():
 
 def test_docs_list_the_test_reviewer():
     from pathlib import Path
-    doc = Path(__file__).resolve().parent.parent / "docs/product/capabilities/agentic.md"
+    doc = Path(__file__).resolve().parent.parent / "docs/product/capabilities/agentic-reference.md"
     assert "test_reviewer" in doc.read_text(encoding="utf-8")
 
 
@@ -217,7 +217,7 @@ def test_review_missing_weight_key_is_rejected():
 
 def test_docs_describe_the_review_block():
     from pathlib import Path
-    doc = (Path(__file__).resolve().parent.parent / "docs/product/capabilities/agentic.md"
+    doc = (Path(__file__).resolve().parent.parent / "docs/product/capabilities/agentic-reference.md"
            ).read_text(encoding="utf-8")
     for needle in ("pass_score", "advisory", "entry_run", "weights"):
         assert needle in doc
@@ -258,7 +258,7 @@ def test_review_triager_rejects_non_bool(value):
 
 def test_docs_describe_the_review_triager():
     from pathlib import Path
-    doc = (Path(__file__).resolve().parent.parent / "docs/product/capabilities/agentic.md"
+    doc = (Path(__file__).resolve().parent.parent / "docs/product/capabilities/agentic-reference.md"
            ).read_text(encoding="utf-8")
     for needle in ("review_triager", "review.triager", "last_review.triage"):
         assert needle in doc
@@ -288,7 +288,7 @@ def test_followups_max_validates_defaults_and_builtins():                       
 
 def test_docs_describe_the_followup_filer():                                       # SPEC-0207 AC8
     from pathlib import Path
-    doc = (Path(__file__).resolve().parent.parent / "docs/product/capabilities/agentic.md"
+    doc = (Path(__file__).resolve().parent.parent / "docs/product/capabilities/agentic-reference.md"
            ).read_text(encoding="utf-8")
     for needle in ("nwfu:", "followups_nits", "review_carry", "`followup` event", "adopted",
                    "unfiled", "nwfug:", "review.followups_max", "nw ideas group-followups"):
@@ -332,7 +332,7 @@ def test_reviewer_order_is_canonical():
 def test_capability_page_lists_reviewers_and_categories():
     from pathlib import Path
     text = (Path(__file__).resolve().parent.parent / "docs" / "product" / "capabilities"
-            / "agentic.md").read_text()
+            / "agentic-reference.md").read_text()
     from nightwright.agentic import personas as PS
     for needle in ("adversarial_reviewer", "conformance_reviewer", *PS.ADVERSARIAL_CATEGORIES):
         assert needle in text, needle

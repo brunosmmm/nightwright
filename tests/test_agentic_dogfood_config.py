@@ -50,7 +50,7 @@ def test_dogfood_project_config_resolves_through_the_registry(tmp_path):
 
 def test_agentic_capability_doc_names_the_reuse_knobs():
     """SPEC-0359: the close-tier reuse knobs and the sentinel CLI are documented."""
-    text = (ROOT / "docs" / "product" / "capabilities" / "agentic.md").read_text()
+    text = (ROOT / "docs" / "product" / "capabilities" / "agentic-reference.md").read_text()
     for needle in ("reuse_from", "close.force_full", "NW_CLOSE_FULL",
                    "nw queue sentinel run", "nw queue sentinel clear"):
         assert needle in text, needle
