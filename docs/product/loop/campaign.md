@@ -5,20 +5,22 @@ change reviewed, and then rebases, re-runs the gates and merges. A step that can
 campaign, and then you decide what happens next. This page shows the normal path.
 
 ```mermaid
-flowchart LR
-    Q["QUEUED"] --> I["IMPLEMENTING"]
-    I --> G["GATING"]
-    G --> R["REVIEWING"]
-    R --> C["CLOSING"]
-    C --> M(["MERGED"])
-    G -- "gate fails" --> T["TRIAGING"]
-    T -- "fix" --> I
-    R -- "fixes needed" --> I
-    I -. "any step can park" .-> P(["PARKED: you decide"])
+flowchart TD
+    I["implementer<br/>writes the change"] --> G{"gates<br/>your tests and lint"}
+    G -- "red" --> GT["gate_triager<br/>fix, retry or waive"]
+    GT -- "fix" --> I
+    G -- "green" --> RV["reviewers, in parallel<br/>conformance · test · adversarial"]
+    RV --> S{"code scores<br/>the findings"}
+    S -- "fixes needed" --> I
+    S -- "borderline" --> RT["review_triager<br/>may waive minor findings"]
+    RT --> S
+    S -- "pass" --> M(["merge to main"])
 ```
 
-The state names are the ones you see in `nw queue watch` and the ledger. The page on
-[states](states.md) has the full machine, including the spec-writing states for ideas.
+The boxes with a persona name are judgment steps: each is a fresh run that returns one verdict. The
+diamonds are code, which decides what happens next. The review triager runs only in the borderline
+case, and it can waive only minor findings. The state names you see in `nw queue watch` are on the
+[states](states.md) page.
 
 In plain words:
 
