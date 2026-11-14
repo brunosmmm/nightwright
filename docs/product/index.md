@@ -8,19 +8,9 @@ on each topic.
 
 ```mermaid
 flowchart LR
-    subgraph p1["① Ideas to specs — you, with agents"]
-        direction LR
-        C["Capture"] --> X["Explore"] --> S["Spec"] --> R["Review"]
-    end
-    subgraph p2["② The agentic loop — unattended"]
-        direction LR
-        Q["Queue"] --> I["Implement"] --> G["Gates"] --> V["Review"] --> M["Merge"]
-        G -. fix.-> I
-        V -. fix.-> I
-    end
-    R --> Q
-    M --> D(["Shipped, with the<br/>whole story in a ledger"])
-    p2 -. "parks with a reason<br/>when it needs you".-> H(["You"])
+    A["Ideas and specs<br/>(you)"] --> B["Agentic loop<br/>(unattended)"]
+    B --> C["Merged code"]
+    B -. "stops when it needs you" .-> Y(["You"])
 ```
 
 <div class="grid cards" markdown>

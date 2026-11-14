@@ -12,16 +12,10 @@ the loop parks it.
 
 ```mermaid
 flowchart LR
-    S["Accepted spec<br/>or idea"] -->|"nw queue add"| Q["Queue<br/>backlog, slots, parks"]
-    Q -->|"one tick at a time"| C["Campaign<br/>branch, worktree, ledger"]
-    C --> P["Personas<br/>implementer, triagers, reviewers"]
-    C --> G["Gates<br/>your tests and linters"]
-    P --> C
-    G --> C
-    C -->|"review passes, rebase, re-gate"| M["main, or a PR"]
-    Q -->|"events"| CO["Conductor<br/>decision table"]
-    CO -->|"resume, park, abandon"| Q
-    C -->|"stuck"| H(["You decide"])
+    S["Accepted spec"] --> L["Agentic loop"]
+    L --> M["Merged to main"]
+    L -. "stuck: you decide" .-> H(["You"])
+```
     CO -->|"only when the table says so"| H
 ```
 
