@@ -4,7 +4,8 @@ Workflow-first paths through nightwright. Prefer these over digging in SPECs.
 
 | Guide | Outcome |
 |-------|---------|
-| [Getting started](getting-started.md) | Install, confirm the right `nw`, pick time / idea / agent path |
+| [Get started](get-started.md) | Install, register a project, write a spec, get your first pull request |
+| [Quick tours](tour.md) | Capture an idea, drive nw from an agent, or see your hours |
 | [Daily ops](daily-ops.md) | Agenda → tasks → next/hub → light report |
 | [Weekly ops](weekly-ops.md) | Map unknowns → review → snapshot → close loops |
 | [Agent surface](agent-surface.md) | Skills map, JSON schemas, automation recipes |

@@ -8,7 +8,8 @@ ROOT = Path(__file__).resolve().parent.parent
 GUIDES = ROOT / "docs" / "product" / "guides"
 
 REQUIRED_PHRASES = {
-    "getting-started.md": ["uv tool install", "nw topics --unmapped", "nw idea"],
+    "get-started.md": ["uv tool install", "nw queue add", "nw idea"],
+    "tour.md": ["nw topics --unmapped", "nw idea", "uv tool install"],
     "track-time.md": ["nw report --week", "nw snapshot", "passive"],
     "idea-to-ship.md": ["nw spec new", "nw spec generate", "nw next"],
     "outbound.md": ["nw projects add", "nw spec export", "pull-status"],
@@ -34,7 +35,7 @@ def test_guides_index_lists_five():
     index = (GUIDES / "index.md").read_text(encoding="utf-8")
     assert "**Status:** stub" not in index
     for slug in (
-        "getting-started.md",
+        "get-started.md",
         "track-time.md",
         "idea-to-ship.md",
         "outbound.md",

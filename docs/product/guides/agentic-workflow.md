@@ -28,7 +28,7 @@ flowchart LR
 ## 0 · Install
 
 Follow [Bootstrap from zero, steps 1 and 2](bootstrap.md#1-install): clone
-`https://github.com/brunosmmm/nightwright.git`, `uv sync`, `uv tool install --editable.`, `nw skills install`, and a `config.yaml` with `timezone:` and
+`https://github.com/brunosmmm/nightwright.git`, `uv sync`, `uv tool install --editable .`, `nw skills install`, and a `config.yaml` with `timezone:` and
 (for Claude launches) `agentic.conductor.prices`. `nw doctor --fix-hints` checks the install.
 
 ## 1 · Register the project

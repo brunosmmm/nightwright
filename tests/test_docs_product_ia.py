@@ -11,7 +11,8 @@ REQUIRED = [
     "index.md",
     "concepts/index.md",
     "guides/index.md",
-    "guides/getting-started.md",
+    "guides/get-started.md",
+    "guides/tour.md",
     "guides/track-time.md",
     "guides/idea-to-ship.md",
     "guides/outbound.md",
@@ -54,7 +55,7 @@ def test_home_locks_dual_capability_and_clock_wording():
 
 def test_agentic_docs_cover_cursor_backend():
     agentic = (PRODUCT / "capabilities" / "agentic.md").read_text(encoding="utf-8")
-    operate = (PRODUCT / "loop" / "operate.md").read_text(encoding="utf-8")
+    operate = (PRODUCT / "loop" / "operate-reference.md").read_text(encoding="utf-8")
     loop = (PRODUCT / "loop" / "index.md").read_text(encoding="utf-8")
     for text in (agentic, operate, loop):
         assert "cursor" in text.lower()

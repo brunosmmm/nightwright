@@ -99,9 +99,9 @@ def test_home_embeds_time_and_ideas_svgs():
 
 
 def test_getting_started_has_three_forks():
-    text = (GUIDES / "getting-started.md").read_text(encoding="utf-8").lower()
+    text = (GUIDES / "tour.md").read_text(encoding="utf-8").lower()
     assert "path a" in text and "path b" in text and "path c" in text
-    raw = (GUIDES / "getting-started.md").read_text(encoding="utf-8")
+    raw = (GUIDES / "tour.md").read_text(encoding="utf-8")
     assert "cli-nw-dashboard.svg" in raw
     assert "cli-ideas.svg" in raw
     assert "cli-hub.svg" in raw

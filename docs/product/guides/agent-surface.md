@@ -12,7 +12,7 @@ nw skills list
 nw skills install --dest ~/.cursor/skills
 ```
 
-Getting started Path C: [Getting started](getting-started.md).
+Quick tours Path C: [Quick tours](tour.md).
 
 ## Skill → CLI map
 

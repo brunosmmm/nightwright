@@ -1,72 +1,79 @@
-# Ideas to specs
+# Write a spec
 
-The agentic loop builds exactly what a spec asks for, no more and no less. The quality of
-what comes out is set long before the loop starts: by how well the idea was understood, and
-how clearly the spec says what "done" means. This section is about that half of the work.
+The loop builds what the spec says, no more and no less. How good the result is depends on how
+clearly the spec says what "done" means. A **spec** is a short document with a decision,
+acceptance criteria and a test plan. An **idea** is the rougher thing before it: a plain-text
+entry in an org file that you own, with a stable id such as `IDEA-042`.
 
 ```mermaid
 flowchart LR
-    T(("a thought")) --> C["<b>Capture</b><br/>seconds, no friction<br/><code>nw idea …</code>"]
-    C --> X["<b>Explore</b><br/>Summary · open questions · log<br/><code>/nw-explore</code>"]
-    X --> D{"Ready?"}
-    D -- "not yet" --> X
-    D -- "no — drop or<br/>park as researched" --> Z(["closed"])
-    D -- "yes" --> S["<b>Write the spec</b><br/>decision · ACs · test plan<br/><code>/nw-new-work</code>"]
-    S --> R["<b>Review</b><br/><code>nw spec review</code>"]
-    R -- revise --> S
-    R -- approve --> Q["<b>Queue it</b><br/><code>nw queue add</code>"]
-    Q --> L(["the agentic loop"])
+    T(("a thought")) --> C["Capture<br/>nw idea"]
+    C --> X["Explore<br/>until clear"]
+    X --> S["Write the spec<br/>decision, criteria, tests"]
+    S --> R["Review<br/>nw spec review"]
+    R -- "revise" --> S
+    R -- "approve" --> Q["Queue<br/>nw queue add"]
 ```
 
-| Step | You end up with | Read |
-|---|---|---|
-| **Capture** | A one-line idea with an id, a project, and maybe an epic | [Capture ideas](capture.md) |
-| **Explore** | A Summary someone else could act on, resolved questions, a log of findings | [Explore until it's ready](explore.md) |
-| **Write the spec** | A spec with a decision, objective acceptance criteria and a test plan | [Write a spec the loop can build](spec.md) |
-| **Review and queue** | An approved spec in the queue | [Write a spec…](spec.md#review-then-queue) |
+## What makes a spec buildable
 
-## The life of an idea
+- **One campaign's worth.** A **campaign** is one spec's trip through the loop. Aim for up to ten
+  acceptance criteria in one area of the code. If it is bigger, split it.
+- **Decided, not discussed.** The Decision section names one approach.
+- **Checkable criteria.** Each acceptance criterion can be proven by a test or a command. "Handle
+  errors" is weak. "An empty title exits non-zero with the message `empty title` and writes nothing"
+  is strong.
+- **A test plan.** Name the tests that prove each criterion. Your gates (the commands the loop
+  runs) are what actually checks them.
+- **Non-goals.** Name the tempting extras you do not want.
 
-Ideas live in an org file (plain text you own), each with a stable `IDEA-NNN` id. Their
-state tells you, and `nw next`, what to do next.
+## A complete example
 
-```mermaid
-stateDiagram-v2
-    direction LR
-    [*] --> IDEA: nw idea "…"
-    IDEA --> INCUBATE: start exploring
-    INCUBATE --> INCUBATE: log · summary · questions
-    INCUBATE --> SPECCED: nw spec new / /nw-new-work
-    IDEA --> SPECCED: (small, obvious ideas)
-    SPECCED --> PROMOTED: spec done, or tasks generated
-    SPECCED --> EXPORTED: outbound: handed to another repo
-    EXPORTED --> SHIPPED: target repo reports done
-    INCUBATE --> RESEARCHED: explored, no build
-    IDEA --> DROPPED: won't do
-    INCUBATE --> DROPPED: won't do
-    PROMOTED --> [*]
-    SHIPPED --> [*]
-    RESEARCHED --> [*]
-    DROPPED --> [*]
+```markdown
+## Context
+`acme export` writes a CSV but cannot write JSON, so scripts have to parse the CSV.
+
+## Goals
+- `acme export --format json` writes a JSON array to stdout.
+
+## Non-goals
+- No change to the default format. No new dependencies.
+
+## Decision
+Add a `--format` option (`csv` default, or `json`) to `acme export`, implemented in
+`src/acme/export.py` with the standard `json` module.
+
+## Design
+`export_rows()` already returns a list of dicts. The json format dumps that list. An unknown
+format value exits 2 with the message `unknown format: <value>`.
+
+## Acceptance criteria
+- [ ] `acme export --format json` prints a JSON array with one object per row and exits 0.
+- [ ] `acme export` with no option prints the same CSV as before.
+- [ ] `acme export --format xml` exits 2 and prints `unknown format: xml`.
+
+## Test plan
+- `tests/test_export.py::test_json_format` checks the array and the exit code.
+- `tests/test_export.py::test_csv_default` checks the CSV is unchanged.
+- `tests/test_export.py::test_unknown_format` checks the exit code and the message.
 ```
 
-`nw next` reads these states and prints the next command for every open idea. It's the
-quickest way to see what's waiting on you.
+## The steps
+
+1. **Capture** an idea in seconds: `nw idea "short thought" --project Acme`. See
+   [Capture ideas](capture.md).
+2. **Explore** it until someone with no context could build it. See
+   [Explore until it is ready](explore.md).
+3. **Write the spec** with `nw spec new --from-idea IDEA-042`, then fill in the sections. See the
+   full field rules in [Write a spec the loop can build](spec.md).
+4. **Review** it: `nw spec review SPEC-NNNN` answers approve, revise or split.
+5. **Queue** it with `nw queue add SPEC-NNNN --yes`. See [Get started](../guides/get-started.md).
+
+You can also queue an explored idea directly with `nw queue add IDEA-NNN --yes`. The loop then
+writes the spec itself and has it reviewed before building. The idea is the only input it gets,
+so explore it well first.
+
+`nw next` prints the next command for every open idea, which is the quickest way to see what is
+waiting on you.
 
 ![nw next](../assets/captures/cli-next.svg)
-
-## Why the ideas half matters for the loop
-
-- **The loop can't fix a vague goal.** If the acceptance criteria are fuzzy, the reviewer
-  can't check them, the implementer guesses, and the loop either "passes" the wrong thing or
-  never converges.
-- **Exploration is cheap; loops are not.** A few minutes resolving an open question in the
-  idea saves a failed campaign.
-- **One idea, one buildable slice.** Ideas that turn out to be several pieces of work become
-  an *epic* with child specs, each small enough for one campaign.
-
-!!! info "You can queue the idea itself"
-    `nw queue add IDEA-NNN` queues an explored idea directly. Its campaign writes the spec
-    from the idea (state **SPEC_WRITING**), has it reviewed (**SPEC_REVIEW**), revises and
-    accepts it, and then builds it, all on one branch. Exploring the idea well matters even
-    more here, because it's the only input that campaign gets.

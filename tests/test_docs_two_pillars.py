@@ -17,7 +17,7 @@ PILLAR_PAGES = [
     "loop/index.md", "loop/principles.md", "loop/states.md", "loop/convergence.md",
     "loop/operate.md",
 ]
-NEW_PAGES = PILLAR_PAGES + ["guides/bootstrap.md"]
+NEW_PAGES = PILLAR_PAGES + ["guides/get-started.md", "loop/operate-reference.md"]
 
 
 def _text(rel):
@@ -44,12 +44,12 @@ def test_state_machine_page_names_every_state():
 
 
 def test_operate_page_names_every_park_reason():
-    text = _text("loop/operate.md")
+    text = _text("loop/operate-reference.md")
     missing = [r for r in sorted(Q.PARK_REASONS) if f"`{r}`" not in text]
-    assert not missing, f"loop/operate.md park table misses {missing}"
+    assert not missing, f"loop/operate-reference.md park table misses {missing}"
 
 
 def test_home_links_both_pillars_and_bootstrap():
     home = _text("index.md")
-    for link in ("ideas/index.md", "loop/index.md", "guides/bootstrap.md"):
+    for link in ("ideas/index.md", "loop/index.md", "guides/get-started.md"):
         assert link in home, link

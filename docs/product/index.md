@@ -1,71 +1,59 @@
 # nightwright
 
-**nightwright turns ideas into shipped code.** You capture ideas and explore them until they're
-clear. You then write them up as short specs with testable acceptance criteria, and hand
-those specs to an **agentic loop** that implements, tests, reviews and merges them, coming
-back to you only when it needs a decision. Along the way, nightwright sees the passive time you spend
-on each topic.
+**nightwright is a command-line tool (`nw`) that turns a written spec into reviewed code on a
+branch of your repository, with you approving the result.** You write down what "done" means.
+It then runs Claude (or Cursor) in a loop: implement, run your tests, have the change reviewed,
+and open a pull request. You merge it.
+
+## The problem
+
+Asking Claude Code to build a feature in one long chat works until it does not. Nothing makes the
+agent run your tests every time, nothing records why it did what it did, a bad run can burn money
+unnoticed, and a human has to sit there and keep nudging. nightwright puts a small, plain program
+around the agent: the program decides what happens next, the agent only does the judgment steps,
+and everything is logged.
+
+It is for developers who already use Claude Code (or Cursor) on a git repository with an
+automated test command, and want features built without babysitting each one.
+
+## The 60-second picture
 
 ```mermaid
 flowchart LR
-    A["Ideas and specs<br/>(you)"] --> B["Agentic loop<br/>(unattended)"]
-    B --> C["Merged code"]
-    B -. "stops when it needs you" .-> Y(["You"])
+    A["Spec<br/>you write it"] --> B["Loop<br/>implement, test, review"]
+    B --> C["Pull request<br/>you merge it"]
+    B -. "stuck: asks you" .-> Y(["You"])
 ```
-
-<div class="grid cards" markdown>
-
--   :material-lightbulb-on-outline: **[Ideas to specs](ideas/index.md)**
-
-    ---
-
-    Capture a thought in seconds, explore it until it's fully fledged, and write a spec
-    that says exactly what "done" means: decision, acceptance criteria, test plan.
-
--   :material-robot-outline: **[The agentic loop](loop/index.md)**
-
-    ---
-
-    A small, deterministic machine around fresh persona runs. It implements, runs your
-    tests, reviews against the spec and merges, with bounded loops, cost caps and a clear
-    escalation ladder.
-
--   :material-rocket-launch-outline: **[Bootstrap from zero](guides/bootstrap.md)**
-
-    ---
-
-    Nine steps with a check after each: install, configure, register a project, and watch
-    your first spec get built and merged.
-
--   :material-play-circle-outline: **[Run the agentic loop](guides/agentic-workflow.md)**
-
-    ---
-
-    The everyday path: register projects, start the runner, launch the conductor and a
-    steward per project, queue specs and watch them merge.
-
--   :material-clock-outline: **[Track time](guides/track-time.md)**
-
-    ---
-
-    Passive time per topic from your Claude Code / Cursor transcripts and meetings. No
-    timer for that signal.
-
-</div>
 
 ## What you get
 
-| | |
-|---|---|
-| **Ideas you own** | Plain-text org files with stable ids (`IDEA-042`), a lifecycle, and next-step hints (`nw next`) |
-| **Specs that mean something** | Short governing specs: acceptance criteria and a test plan, reviewed before build, verified after (`nw spec verify`, `/nw-verify`) |
-| **An unattended build loop** | Queue → implement → your gates → conformance review → rebase, re-gate, merge, with every step in a ledger |
-| **Agents in the right places** | Headless Claude or Cursor personas for judgment, plain code for everything else, and a conductor session that handles the alerts |
-| **Passive time** | Hours per topic and project, with no timer. `nw idea clock-in` / `clock-out` adds supplemental wall-time when you want it ([Clock](capabilities/clock.md)) |
+- **Your own tests are the gate.** The loop runs the test and lint commands you list for the
+  project. A change that fails them does not move on.
+- **Every step is in a ledger you can read.** One log per spec built
+  (`nw campaign log`), so you can always see why it did something.
+- **Bounded retries and a cost cap.** The loop tries a limited number of fix rounds, and each spec's
+  trip through the loop has a dollar cap (see [Profiles and gates](loop/profiles-and-gates.md)).
+  When it cannot finish, it stops and asks you.
+- **Ideas you own.** Ideas are plain-text org files with stable ids, not a hosted service.
+- **A check against the spec afterwards.** `nw spec verify` checks that the finished work meets
+  the spec's acceptance criteria.
+- **Claude by default, Cursor as an option.**
 
-You meet nightwright as a command-line tool (`nw ideas`, `nw queue watch`, `nw report`), as the
-interactive ideas **desk** (`nw tui`), and as agent skills (`/nw-explore`, `/nw-new-work`,
-`/nw-conduct`, …).
+## Start here
+
+**[Get started](guides/get-started.md)** takes you from install to your first pull request.
+Then read [How it works](loop/index.md) for the whole loop in one picture, and
+[Write a spec](ideas/index.md) for the part that decides how good the result is.
+
+All the detail (every setting, state and stop reason, and every command) is in the
+**Reference** section of the navigation. You do not need it to start.
+
+## And your time
+
+nightwright also records passive time: hours per topic and project come from your Claude Code
+and Cursor transcripts and meetings, with no timer. `nw idea clock-in` and `clock-out` add
+supplemental wall-time when you want it. See [Daily ops](guides/daily-ops.md) and
+[Weekly ops](guides/weekly-ops.md), or [Track time](guides/track-time.md).
 
 === "The loop at work"
 
@@ -75,25 +63,10 @@ interactive ideas **desk** (`nw tui`), and as agent skills (`/nw-explore`, `/nw-
 
     ![Open ideas](assets/captures/cli-ideas.svg)
 
-=== "The desk"
+=== "The desk (TUI)"
 
     ![Ideas desk](assets/captures/tui-desk.svg?v=4)
 
 === "Your time"
 
     ![Bare nw: today + this week](assets/captures/cli-nw-dashboard.svg)
-
-## Find your way
-
-| If you want to… | Go to |
-|---|---|
-| Set everything up, step by step | [Bootstrap from zero](guides/bootstrap.md) |
-| Run the loop day to day: conductor, stewards, queue | [Run the agentic loop](guides/agentic-workflow.md) |
-| Turn a vague idea into a buildable spec | [Ideas to specs](ideas/index.md) |
-| Understand how the loop works and why | [How it works](loop/index.md) · [Principles](loop/principles.md) |
-| Know what to do when a campaign parks | [Operating the loop](loop/operate.md#when-something-parks) |
-| Build by hand, without the loop | [Idea → ship (by hand)](guides/idea-to-ship.md) |
-| Hand work to another repo | [Outbound](guides/outbound.md) |
-| See your hours | [Track time](guides/track-time.md) |
-| Run a day or a week with nightwright | [Daily ops](guides/daily-ops.md) · [Weekly ops](guides/weekly-ops.md) |
-| Look up a command | [Reference](reference/index.md) |

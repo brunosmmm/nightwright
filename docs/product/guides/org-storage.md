@@ -184,5 +184,5 @@ Example stub: [`ideas-archive-demo.org`](../assets/examples/ideas-archive-demo.o
 - **History without a DB** — rotation + archive keep the active file small while IDs stay
   stable across files.
 
-Related: [Idea → ship](idea-to-ship.md) · [Getting started](getting-started.md) ·
+Related: [Idea → ship](idea-to-ship.md) · [Get started](get-started.md) ·
 [Workflow architecture](../concepts/workflows.md) · [Ideas capability](../capabilities/ideas.md).

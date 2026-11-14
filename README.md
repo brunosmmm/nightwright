@@ -51,7 +51,7 @@ Needs git, [uv](https://docs.astral.sh/uv/) and the `claude` CLI. Optional: `cur
 ```bash
 git clone https://github.com/brunosmmm/nightwright.git && cd nightwright   # or git@github.com:brunosmmm/nightwright.git
 uv sync && uv run nw --help           # lists idea / spec / queue / report …
-uv tool install --editable.          # `nw` on PATH (`uv tool update-shell` if it is not)
+uv tool install --editable .          # `nw` on PATH (`uv tool update-shell` if it is not)
 nw skills install && nw completion install --shell fish   # skills -> ~/.claude/skills; shell: fish/bash/zsh
 nw projects add Acme --repo ~/src/acme --yes && nw projects init Acme --yes
 nw doctor --fix-hints                 # read-only install check; prints the fix for each finding

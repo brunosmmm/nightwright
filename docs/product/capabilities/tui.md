@@ -6,7 +6,7 @@ Textual **ideas desk** for humans (Textual is a core dependency). Agents stay on
 
 ```bash
 uv sync                             # checkout
-uv tool install --editable.        # PATH entry from this checkout
+uv tool install --editable .        # PATH entry from this checkout
 nw tui
 ```
 
