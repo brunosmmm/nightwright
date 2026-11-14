@@ -6,14 +6,19 @@ campaign, and then you decide what happens next. This page shows the normal path
 
 ```mermaid
 flowchart LR
-    S["Spec<br/>accepted"] --> I["Implement<br/>persona writes code"]
-    I --> G["Gates<br/>your tests and lint"]
-    G -->|all green| R["Review<br/>persona checks the spec"]
-    R -->|pass| M["Merge<br/>rebase, re-gate, merge"]
-    G -->|red: triage, then fix| I
-    R -->|fix| I
-    I -->|stuck: parked| Y(["You decide"])
+    Q["QUEUED"] --> I["IMPLEMENTING"]
+    I --> G["GATING"]
+    G --> R["REVIEWING"]
+    R --> C["CLOSING"]
+    C --> M(["MERGED"])
+    G -- "gate fails" --> T["TRIAGING"]
+    T -- "fix" --> I
+    R -- "fixes needed" --> I
+    I -. "any step can park" .-> P(["PARKED: you decide"])
 ```
+
+The state names are the ones you see in `nw queue watch` and the ledger. The page on
+[states](states.md) has the full machine, including the spec-writing states for ideas.
 
 In plain words:
 
