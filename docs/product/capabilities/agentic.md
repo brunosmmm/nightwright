@@ -16,8 +16,6 @@ flowchart LR
     L --> M["Merged to main"]
     L -. "stuck: you decide" .-> H(["You"])
 ```
-    CO -->|"only when the table says so"| H
-```
 
 ## Where to read next
 
