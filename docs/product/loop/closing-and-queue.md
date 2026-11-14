@@ -1,6 +1,6 @@
 # Closing, the queue and gate slots
 
-Closing is the step that guards the base branch. The queue is the engine that moves each campaign between states, admits backlog items into free slots, and parks what needs a human. Gate runs share a host-wide pool of slots. The full state machine is on [The state machine](states.md), and the park reasons are on [Operating the loop](operate.md).
+Closing is the step that guards the base branch. The queue is the engine that moves each campaign between states, admits backlog items into free slots, and parks what needs a human. Gate runs share a host-wide pool of slots. The full state machine is on [The state machine](states.md), and the park reasons are on [Operating the loop](operate-reference.md).
 
 ## Closing
 
@@ -102,7 +102,7 @@ Park reasons include `cost_cap` (checked pessimistically before every spawn),
 `open_failed`, `rebase_conflict`, `main_dirty`, `main_not_on_base`, `base_moving`,
 `gh_failed`, and `human`. The full set, including `config_invalid`, `gates_failed`,
 `spec_review_exhausted`, `diverging`, and `gate_timeout`, is in
-[When something parks](operate.md#when-something-parks).
+[When something parks](operate-reference.md#when-something-parks).
 A parked item keeps its worktree; `nw queue resume ID [--to STATE] [--note …]
 [--raise-cap USD] [--reset-loops] --yes` continues it, `nw queue abandon ID --yes` ends it.
 With a loop running, `nw queue park` applies after the current step is recorded.

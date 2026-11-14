@@ -2,10 +2,6 @@
 
 This is the detailed companion to [What the agentic loop does](index.md). It has the full component diagram, the table of parts, and the sequence diagram of one campaign.
 
-The agentic loop takes an **accepted spec** and turns it into **merged, tested code**
-without anyone at the keyboard. You queue the work, and the loop opens a branch, implements,
-tests, reviews, fixes and merges. It only comes back to you when it needs a decision.
-
 It is built from a few plain parts. Each part does one job, and every step is written down.
 
 ## The big picture
@@ -111,5 +107,5 @@ and `nw queue watch` shows it live.
 
 </div>
 
-New here? Start with **[Bootstrap from zero](../guides/bootstrap.md)**. To get good specs
+New here? Start with **[Get started](../guides/get-started.md)**. To get good specs
 into the loop, read **[Ideas to specs](../ideas/index.md)**.

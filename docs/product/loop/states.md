@@ -112,7 +112,7 @@ flowchart LR
 | `HANDED_OFF` | done | A PR is open for a human to merge. An outbound spec is pulled when the PR sweep records the merge | — |
 | `ABANDONED` | done | Given up; worktree removed | — |
 
-Park reasons, and what to do about each, are in **[Operating the loop](operate.md#when-something-parks)**.
+Park reasons, and what to do about each, are in **[Operating the loop](operate-reference.md#when-something-parks)**.
 
 ## Loops are counted
 

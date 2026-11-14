@@ -1,10 +1,14 @@
-# Run the agentic loop (the normal workflow)
+# Running several projects: conductor and stewards
+
+!!! note "Reference"
+    You do not need the conductor or stewards for your first campaign. See [Get started](get-started.md).
+    This page is for when you run several projects and want a session to handle routine stops.
 
 This page is the everyday path once nightwright is installed: register a project, start the
 runner, open a **conductor** session and a **steward** per project, queue accepted specs, and
 watch them get built and merged while you make product decisions. For the first-time
-walkthrough with a check after each step, see [Bootstrap from zero](bootstrap.md). For park
-reasons and recovery, see [Operating the loop](../loop/operate.md).
+walkthrough with a check after each step, see [the full setup walkthrough](bootstrap.md). For park
+reasons and recovery, see [Operating the loop](../loop/operate-reference.md).
 
 ## Who talks to whom
 
@@ -27,7 +31,7 @@ flowchart LR
 
 ## 0 · Install
 
-Follow [Bootstrap from zero, steps 1 and 2](bootstrap.md#1-install): clone
+Follow [The full setup walkthrough, steps 1 and 2](bootstrap.md#1-install): clone
 `https://github.com/brunosmmm/nightwright.git`, `uv sync`, `uv tool install --editable .`, `nw skills install`, and a `config.yaml` with `timezone:` and
 (for Claude launches) `agentic.conductor.prices`. `nw doctor --fix-hints` checks the install.
 
@@ -194,7 +198,7 @@ nw queue merge my-branch --yes     # hand-made branch: rebase + re-gate + ff-mer
 | Symptom | Look at | Fix |
 |---|---|---|
 | Nothing is progressing | `nw queue watch`, `nw queue conduct-status` | No runner: `nw queue run --detach` |
-| Campaign parked | `nw campaign show CAMPAIGN` (reason) | See [When something parks](../loop/operate.md#when-something-parks); `nw queue resume` |
+| Campaign parked | `nw campaign show CAMPAIGN` (reason) | See [When something parks](../loop/operate-reference.md#when-something-parks); `nw queue resume` |
 | Waiting on you | `nw escalations list`, then `nw escalations show ESC-NNNN` | `nw escalations answer ESC-NNNN --choose N --yes` |
 | Conductor silent | `nw queue conduct-status`; `nw queue followers` | Re-open it: `nw queue conductor-launch --resume` |
 | Steward silent, mail unanswered | `nw mailbox list --to steward:Acme --unanswered` | `nw queue steward-launch Acme --resume` |

@@ -52,7 +52,7 @@ so the next decision can be specific:
 - `rebase_conflict`: main moved under the campaign in a way it can't resolve.
 
 The full list, with what to do for each, is in
-[Operating the loop](operate.md#when-something-parks).
+[Operating the loop](operate-reference.md#when-something-parks).
 
 ## The escalation ladder
 

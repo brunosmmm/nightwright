@@ -47,12 +47,17 @@ markdown_extensions:
 
 nav:
   - Home: index.md
-  - The agentic loop:
-      - What the agentic loop does: loop/index.md
-      - One campaign, step by step: loop/campaign.md
-      - Personas: loop/personas.md
+  - How it works:
+      - The whole loop: loop/index.md
+      - Who does the work: loop/personas.md
       - Lean mode: loop/lean.md
-      - Reference (detailed):
+      - When it stops: loop/operate.md
+  - Start here:
+      - Get started: guides/get-started.md
+      - Write a spec: ideas/index.md
+  - Reference:
+      - Commands: reference/index.md
+      - The agentic loop:
           - Architecture and full diagrams: loop/architecture.md
           - Full persona roster: loop/personas-reference.md
           - Lean mode, detailed rules: loop/lean-reference.md
@@ -66,37 +71,33 @@ nav:
           - Principles: loop/principles.md
           - The state machine: loop/states.md
           - Convergence & escalation: loop/convergence.md
-          - Operating the loop: loop/operate.md
-  - Start here:
-      - Bootstrap from zero: guides/bootstrap.md
-      - Getting started: guides/getting-started.md
-      - Run the agentic loop: guides/agentic-workflow.md
-  - Ideas to specs:
-      - ideas/index.md
-      - Capture ideas: ideas/capture.md
-      - Explore until it's ready: ideas/explore.md
-      - Write a spec the loop can build: ideas/spec.md
-  - Everyday use:
-      - guides/index.md
-      - Daily ops: guides/daily-ops.md
-      - Weekly ops: guides/weekly-ops.md
-      - Idea → ship (by hand): guides/idea-to-ship.md
-      - Track time: guides/track-time.md
-      - Multi-project: guides/multi-project.md
-      - Outbound: guides/outbound.md
-      - Org-mode storage: guides/org-storage.md
-      - Agent surface: guides/agent-surface.md
-  - Concepts:
-      - concepts/index.md
-      - Storage architecture: concepts/architecture.md
-      - Lifecycle & DoD: concepts/lifecycle.md
-      - Default portable (nw-native): concepts/portable-default.md
-      - Workflow architecture: concepts/workflows.md
-      - Time model & retention: concepts/time-and-retention.md
-  - Reference:
-      - Commands: reference/index.md
+          - Operating the loop (full manual): loop/operate-reference.md
+          - Full setup walkthrough (nine steps): guides/bootstrap.md
+          - Running several projects (conductor, stewards): guides/agentic-workflow.md
+          - Agentic loop commands and backends: capabilities/agentic.md
+      - Ideas to specs:
+          - Capture ideas: ideas/capture.md
+          - Explore until it's ready: ideas/explore.md
+          - Spec field rules: ideas/spec.md
+      - Everyday use:
+          - guides/index.md
+          - Quick tours: guides/tour.md
+          - Daily ops: guides/daily-ops.md
+          - Weekly ops: guides/weekly-ops.md
+          - Idea → ship (by hand): guides/idea-to-ship.md
+          - Track time: guides/track-time.md
+          - Multi-project: guides/multi-project.md
+          - Outbound: guides/outbound.md
+          - Org-mode storage: guides/org-storage.md
+          - Agent surface: guides/agent-surface.md
+      - Concepts:
+          - concepts/index.md
+          - Storage architecture: concepts/architecture.md
+          - Lifecycle & DoD: concepts/lifecycle.md
+          - Default portable (nw-native): concepts/portable-default.md
+          - Workflow architecture: concepts/workflows.md
+          - Time model & retention: concepts/time-and-retention.md
       - Capabilities:
-          - Agentic loop: capabilities/agentic.md
           - capabilities/index.md
           - Ideas & next: capabilities/ideas.md
           - Skills: capabilities/skills.md
@@ -110,4 +111,4 @@ nav:
           - Sheet sync: capabilities/sheet.md
           - Completion: capabilities/completion.md
           - Release archive: capabilities/release-archive.md
-  - Contribute: contribute/index.md
+      - Contribute: contribute/index.md

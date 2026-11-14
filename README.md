@@ -63,7 +63,7 @@ Before launching, create `~/.config/nightwright/config.yaml` with at least `time
 launches skip the USD table). Ideas go to `org_ideas_file` (default `~/work/org/ai/ideas.org`).
 Data lives in `~/.local/share/nightwright/`; `NW_CONFIG_DIR` / `NW_DATA_DIR` override both.
 Install **editable** so `git pull` updates skills and specs (else set `nw_checkout:`). Coming
-from `wt`? Run `nw migrate-from-wt` once. Next: [Run the agentic loop](docs/product/guides/agentic-workflow.md).
+from `wt`? Run `nw migrate-from-wt` once. Next: [Get started](docs/product/guides/get-started.md).
 
 ## Quick tour
 
@@ -110,7 +110,7 @@ nw snapshot                 # archive past days to history.jsonl
 ## Docs and contributing
 
 - Product site (MkDocs Material) in [`docs/product/`](docs/product/): `scripts/docs-serve.sh`
-  or `uv run mkdocs serve`. Start at [Bootstrap](docs/product/guides/bootstrap.md), then
+  or `uv run mkdocs serve`. Start at [Get started](docs/product/guides/get-started.md), then
   [the loop](docs/product/loop/index.md), [agentic reference](docs/product/capabilities/agentic.md)
   and [commands](docs/product/reference/index.md).
 - Cheatsheet [`docs/WORKFLOW.md`](docs/WORKFLOW.md); spec governance [`docs/README.md`](docs/README.md),

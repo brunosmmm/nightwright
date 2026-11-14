@@ -71,7 +71,7 @@ a named reason, frees the slot, and moves on to other work. A park is an explici
 "this needs a decision". It comes with what the loop already knows (the detail, and the
 state to resume to).
 
-The [conductor](operate.md#the-conductor-and-stewards) follows the same rule: it reacts to
+The [conductor](operate-reference.md#the-conductor-and-stewards) follows the same rule: it reacts to
 events in seconds and hands anything slow to background helpers.
 
 ## 5. Bounded everything

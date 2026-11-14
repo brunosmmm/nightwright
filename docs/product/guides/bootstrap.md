@@ -1,4 +1,8 @@
-# Bootstrap from zero
+# Full setup walkthrough (nine steps)
+
+!!! note "Reference"
+    This is the long operator walkthrough, with a check after every step. For the short first run
+    that ends in a pull request, use [Get started](get-started.md).
 
 This guide takes you from nothing to a spec built and merged by the agentic loop. Each step
 ends with a **check**, so you know it worked before you move on. Allow about an hour the
@@ -177,7 +181,7 @@ does (`--runner cursor` for Cursor). A Claude launch exits 1 until `config.yaml`
 for the model, for example
 `agentic: {conductor: {prices: {"claude-": {input: 3, output: 15}}}}` (dollars per million
 tokens, keys are model-name prefixes). Cursor launches skip that table. See
-[Operating the loop](../loop/operate.md#launching-the-conductor-and-stewards).
+[Operating the loop](../loop/operate-reference.md#launching-the-conductor-and-stewards).
 
 !!! check "Check"
     `nw queue list` shows the campaign, and within a minute it moves from QUEUED to OPENING
@@ -192,7 +196,7 @@ nw campaign log ACME-0001-… --tail 20 # the story so far
 
 You'll see it implement, run your gates, get reviewed, rebase onto main, and re-run the
 gates. If it parks, the reason tells you why. See
-[when something parks](../loop/operate.md#when-something-parks).
+[when something parks](../loop/operate-reference.md#when-something-parks).
 
 !!! check "Check"
     With the starter's `policy: pr`, the campaign ends `HANDED_OFF` when the pull request

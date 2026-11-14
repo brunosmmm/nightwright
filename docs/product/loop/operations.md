@@ -1,6 +1,6 @@
 # Events, mailbox, conductor, escalations and stewards
 
-This page covers how the loop talks to the people and sessions that run it: the event stream and its watchdog, the mailbox, the conductor, launching the conductor and stewards, escalations, and stewards. For starting and watching the loop, read [Operating the loop](operate.md).
+This page covers how the loop talks to the people and sessions that run it: the event stream and its watchdog, the mailbox, the conductor, launching the conductor and stewards, escalations, and stewards. For starting and watching the loop, read [Operating the loop](operate-reference.md).
 
 ## Events and watchdog
 

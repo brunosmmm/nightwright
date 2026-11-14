@@ -15,7 +15,8 @@ conductor and the steward are interactive sessions, not personas.
 ## The roster
 
 The twelve builtin personas. The model column is the **balanced** profile, which is the
-default. The other profiles change models (see the notes below the table).
+default. Under lean `tiers` the models differ: the three reviewers and the implementer run on
+sonnet (high), the `marshal` tier personas on haiku, and only the one deep adversarial pass on opus. The other profiles change models (see the notes below the table).
 
 | Persona | Runs in | Tier | Default model | Reads | Returns | Edits the worktree |
 |---|---|---|---|---|---|---|

@@ -1,10 +1,9 @@
 # Agentic loop
 
-**Start with the pipeline: [What the agentic loop does](../loop/index.md), then
-[One campaign, step by step](../loop/campaign.md).** Lean mode is on [its own page](../loop/lean.md).
+**Start with [How it works](../loop/index.md).** Lean mode is on [its own page](../loop/lean.md).
+This page is the reference summary: commands, backends and where each topic is documented.
 
-The agentic loop takes an accepted spec and turns it into merged code without anyone at the
-keyboard. A deterministic queue moves each spec, its **campaign**, through implementation,
+A deterministic queue moves each spec, its **campaign**, through implementation,
 gates, review, triage and merge. The judgment steps run as fresh headless personas (Claude by
 default; Cursor and Pi are opt-in) with a budget and a timeout. Every transition, run, gate
 result, finding and dollar lands in a per-campaign ledger. A human sees a campaign only when
@@ -22,7 +21,7 @@ flowchart LR
 The loop pages are split into a short front path and a detailed reference.
 
 - **Front path:** [What the agentic loop does](../loop/index.md),
-  [One campaign, step by step](../loop/campaign.md), [Personas](../loop/personas.md),
+  [Personas](../loop/personas.md),
   [Lean mode](../loop/lean.md).
 - **Detailed reference:** [Configuration, campaigns and the ledger](../loop/config.md),
   [Profiles and gates](../loop/profiles-and-gates.md),
@@ -34,7 +33,7 @@ The loop pages are split into a short front path and a detailed reference.
   [Architecture](../loop/architecture.md), [Full persona roster](../loop/personas-reference.md),
   [Lean mode: detailed reference](../loop/lean-reference.md), [Principles](../loop/principles.md),
   [The state machine](../loop/states.md), [Convergence and escalation](../loop/convergence.md),
-  [Operating the loop](../loop/operate.md).
+  [Operating the loop](../loop/operate-reference.md).
 
 ## Commands at a glance
 
