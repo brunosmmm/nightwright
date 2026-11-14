@@ -35,11 +35,9 @@ flowchart TD
     class PK,MA,CO lean
 ```
 
-Blue boxes are **personas**: a persona is one fresh Claude run for one judgment step. It returns
-one verdict, and code acts on it. Grey boxes are plain code. Yellow boxes exist only in
-[lean mode](lean.md), an optional setup you do not need on day one. Without lean mode, the
-reviewers go straight to scoring. The spec review box applies when the loop is asked to write the
-spec from an idea first. Who does each job is on [Who does the work](personas.md).
+Blue boxes are **personas**, one fresh Claude run per judgment step; each returns one verdict and
+code acts on it. Grey boxes are plain code. Yellow boxes are [lean mode](lean.md) only. Who does
+each job is on [Who does the work](personas.md).
 
 ## One run, in plain words
 
@@ -54,8 +52,8 @@ own git worktree (a separate checkout), so your working copy is never touched.
    (accept the failure as unrelated, with a recorded reason), or escalate to you.
 5. **Review.** Reviewers read the change against the spec's acceptance criteria. Code adds up their
    findings into a score. Too many serious findings send the change back to step 2.
-6. **Retries are bounded.** The loop makes a limited number of fix rounds. The default profile
-   allows three.
+6. **Retries and cost are bounded.** The default profile allows three fix rounds and caps each
+   campaign at $10 of model spend. Hitting either limit parks the campaign.
 7. **Close.** The branch is rebased onto the base branch, the gates run again, and the loop opens
    a pull request (or, if you configured it, merges directly).
 8. **Parked.** If the loop runs out of retries or hits something it cannot decide, it **parks**
