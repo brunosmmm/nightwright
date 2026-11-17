@@ -695,6 +695,55 @@ def test_renamed_spec_is_what_close_checks(world):
     assert ok and gate is None
 
 
+def _rename(wt, src, dest, msg="renumber the spec"):
+    _git(wt, "mv", src, dest)
+    _git(wt, "commit", "-q", "-m", msg)
+
+
+def test_rename_destination_guard_ignores_only_the_id(world):
+    wt = world["nw"]
+    st = world["state"]
+    dest = "docs/specs/0002-t.md"
+    _rename(wt, "docs/specs/0001-t.md", dest)
+    assert CL.adopt_renamed_spec(st, wt) == dest
+    text = (wt / dest).read_text()
+    renumbered = text.replace("id: SPEC-0001", "id: SPEC-0002", 1)
+    (wt / dest).write_text(renumbered)
+    ok, gate, _ev = CL.spec_guard(world["cfg"], st)
+    assert ok and gate is None                               # the id alone may change
+    (wt / dest).write_text(renumbered.replace("feature.txt exists", "feature.txt is big", 1))
+    ok, gate, _ev = CL.spec_guard(world["cfg"], st)
+    assert not ok and gate["name"] == "spec-changed"         # any other edit still fails
+    assert "feature.txt is big" in gate["tail"]
+
+
+def test_newest_rename_with_a_live_destination_wins(world):
+    wt = world["nw"]
+    src = "docs/specs/0001-t.md"
+    _rename(wt, src, "docs/specs/0002-t.md", "first renumber")
+    # a second file that is renamed from the same path: put the source back, rename again
+    _git(wt, "checkout", "-q", "HEAD~1", "--", src)
+    _git(wt, "commit", "-q", "-m", "restore the source")
+    _rename(wt, src, "docs/specs/0003-t.md", "second renumber")
+    assert CL.follow_renamed_spec(wt, src) == "docs/specs/0003-t.md"
+    (wt / "docs/specs/0003-t.md").unlink()                   # newest destination is gone
+    assert CL.follow_renamed_spec(wt, src) == "docs/specs/0002-t.md"
+    (wt / "docs/specs/0002-t.md").unlink()                   # none left
+    assert CL.follow_renamed_spec(wt, src) is None
+
+
+def test_rename_chain_fails_closed(world):
+    wt = world["nw"]
+    src = "docs/specs/0001-t.md"
+    _rename(wt, src, "docs/specs/0002-t.md", "A to B")
+    _rename(wt, "docs/specs/0002-t.md", "docs/specs/0003-t.md", "B to C")
+    assert CL.follow_renamed_spec(wt, src) is None
+    assert CL.adopt_renamed_spec(world["state"], wt) is None
+    assert world["state"]["spec"]["rel_path"] == src
+    ok, gate, _ev = CL.spec_guard(world["cfg"], world["state"])
+    assert not ok and gate["name"] == "spec-changed"
+
+
 # ---- SPEC-0316: the branch's gate timeouts reach the close-time re-gate -------------------
 
 def _slow_yaml(timeout_s):

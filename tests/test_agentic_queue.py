@@ -323,6 +323,31 @@ def test_apply_triage_fix_sets_brief_and_resets_retries(opened):
     assert any(f["severity"] == "must_fix" for f in S.read_ledger(cfg, cid, types=["finding"]))
 
 
+def test_triage_on_a_renamed_spec_returns_to_closing(opened):
+    cfg, cid, ctx = opened
+    st = S.read_state(cfg, cid)
+    wt = Path(st["repo"]["worktree"])
+    src = st["spec"]["rel_path"]
+    dest = "docs/specs/0002-renumbered.md"
+    subprocess.run(["git", "-C", str(wt), "mv", src, dest], check=True)
+    subprocess.run(["git", "-C", str(wt), "commit", "-qm", "renumber the spec"], check=True)
+    st["state"] = "TRIAGING"
+    st["counters"]["triage_retries"] = 1
+    S.write_state(cfg, cid, st)
+    loops = st["counters"]["loops"]
+    verdict = _verdict("fix", fix_brief="write it", must_fix=[{"gate": "test", "title": "t"}])
+    row, st = _apply(ctx, cfg, cid, "triage", persona="gate_triager", run_id="002-gate_triager",
+                     run_result=_rr(verdict), budget=0.5)
+    assert (row["to"], row["reason"]) == ("CLOSING", "spec_renamed")
+    assert st["state"] == "CLOSING" and st["spec"]["rel_path"] == dest
+    assert st["counters"]["loops"] == loops                  # no implement round
+    assert st["counters"]["triage_retries"] == 1             # the verdict was not routed
+    assert not st.get("pending_brief")
+    assert not S.read_ledger(cfg, cid, types=["triage"])
+    assert any("was renamed to " + dest in n["text"]
+               for n in S.read_ledger(cfg, cid, types=["note"]))
+
+
 def test_apply_triage_malformed_stays_then_escalates(opened):
     cfg, cid, ctx = opened
     S.write_state(cfg, cid, dict(S.read_state(cfg, cid), state="TRIAGING"))

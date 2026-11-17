@@ -1,7 +1,7 @@
 ---
 id: SPEC-0470
 title: Close follows a spec file the branch renamed
-status: accepted
+status: done
 owner: user
 created: 2026-11-08
 updated: 2026-11-16
@@ -82,18 +82,18 @@ A missing path with no rename is unchanged, and the guard still fails closed.
 
 ## Acceptance criteria
 
-- [ ] A spec file that is present is not retargeted.
-- [ ] After the branch renames that file, the spec-change guard fails on the old path and
+- [x] A spec file that is present is not retargeted.
+- [x] After the branch renames that file, the spec-change guard fails on the old path and
       passes once the campaign adopts the new path.
-- [ ] The adopted campaign records the new path in `spec.rel_path` and the id from the new
+- [x] The adopted campaign records the new path in `spec.rel_path` and the id from the new
       file in `spec.id` and `spec_id`.
-- [ ] On a rename destination, changing the frontmatter `id` passes the spec-change guard,
+- [x] On a rename destination, changing the frontmatter `id` passes the spec-change guard,
       and any other governing edit (e.g. an Acceptance criteria line) still fails it.
-- [ ] When several renames of the path exist, the newest whose destination is still in the
+- [x] When several renames of the path exist, the newest whose destination is still in the
       worktree wins; a rename whose destination is gone is skipped.
-- [ ] A rename chain A→B→C where B is gone is not followed: `follow_renamed_spec` returns
+- [x] A rename chain A→B→C where B is gone is not followed: `follow_renamed_spec` returns
       None and the guard still fails.
-- [ ] A gate triage whose spec path was renamed returns to CLOSING (reason
+- [x] A gate triage whose spec path was renamed returns to CLOSING (reason
       `spec_renamed`) without another implement round and without a triager verdict being
       routed.
 
@@ -125,6 +125,22 @@ already carry their one module-level speed-tier marker (`tests/test_agentic_clos
   `tests/test_agentic_queue.py` triage cases pass unchanged. Tests are run with
   `python3 tools/affected_tests.py --run uv run pytest -q`.
 
+### Test record (2026-11-16)
+
+- `uv run pytest -q tests/test_agentic_close.py tests/test_agentic_queue.py`: 244 passed,
+  including the five named tests (`test_renamed_spec_is_what_close_checks`,
+  `test_rename_destination_guard_ignores_only_the_id`,
+  `test_newest_rename_with_a_live_destination_wins`, `test_rename_chain_fails_closed`,
+  `test_triage_on_a_renamed_spec_returns_to_closing`).
+- `python3 tools/test_tiers.py --check` exits 0.
+- The full suite was left to gating.
+
+### As shipped
+
+The code (`follow_renamed_spec`, `adopt_renamed_spec`, the `_is_rename_destination` id
+exemption, the `prepare_close` and gate-triage hooks) was already on the branch; this
+loop added the four missing tests and ticked the criteria. No deviation from Design.
+
 ## Rollout / migration
 
 None. The change is code-only and takes effect on the next close or triage apply; no
@@ -133,11 +149,11 @@ correctly when re-run.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed.
-- [ ] No regressions in the close tests that cover the spec guard.
-- [ ] Spec body matches what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed.
+- [x] No regressions in the close tests that cover the spec guard.
+- [x] Spec body matches what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 
