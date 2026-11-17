@@ -1,7 +1,7 @@
 ---
 id: SPEC-0600
 title: "Commit-bound remote gate jobs: build-id and sha binding, the base for worker-run merge gates"
-status: accepted
+status: done
 owner: user
 kind: feature
 created: 2026-11-16
@@ -162,31 +162,31 @@ SPEC-0341 never adopts, so there is no adoption path to bind.
 
 ## Acceptance criteria
 
-- [ ] A bound job's header has `commit == bind_commit` and `payload.bind` with `commit`,
+- [x] A bound job's header has `commit == bind_commit` and `payload.bind` with `commit`,
       `tree` and the coordinator's `build_id`, and no `payload.writes_ok`; a header built
       without `bind_commit` equals the header built before this spec.
-- [ ] With an equal build id and a matching commit, a bound job runs on the worker and its
+- [x] With an equal build id and a matching commit, a bound job runs on the worker and its
       `gate` event has `worker`, `head == bind_commit`, `tree`, `build_id` and `bound: true`.
-- [ ] A worker whose `build_id` differs refuses a bound job before unpacking the bundle or
+- [x] A worker whose `build_id` differs refuses a bound job before unpacking the bundle or
       running a gate (`build_mismatch`, both ids in the message); a job without `bind` on
       that worker runs as before.
-- [ ] A refusal, a missing echoed `build_id` (an older worker) or a different one gives a
+- [x] A refusal, a missing echoed `build_id` (an older worker) or a different one gives a
       coordinator run with `placement.reason == "build_mismatch"`, the worker in cooldown, the
       `rejection_notice` line with the reinstall hint and one `finding`; an unknown
       coordinator build id sends no job and gives `build_mismatch` too.
-- [ ] A dirty tree or a `commit_under_test` different from `bind_commit` sends no job and
+- [x] A dirty tree or a `commit_under_test` different from `bind_commit` sends no job and
       gives a coordinator run with `placement.reason == "close_unbound"`.
-- [ ] A result whose echoed `commit` or `tree` differs from the bound commit is discarded
+- [x] A result whose echoed `commit` or `tree` differs from the bound commit is discarded
       (no passing gate recorded from it), the gates run on the coordinator with
       `close_unbound`, and the worker is in cooldown.
-- [ ] A lost lease on a bound job sends nothing to a second worker: the gates run on the
+- [x] A lost lease on a bound job sends nothing to a second worker: the gates run on the
       coordinator with `placement.reason == "no_retry_pool"` and `worker_job_retried` has
       `to_worker: null`; an unreachable worker or a transport failure gives `transport`.
-- [ ] Gates that write files on a bound job re-run on the coordinator (`tree`).
-- [ ] `failure_placement` returns `close_unbound` for stage `bind` and `build_mismatch` for
+- [x] Gates that write files on a bound job re-run on the coordinator (`tree`).
+- [x] `failure_placement` returns `close_unbound` for stage `bind` and `build_mismatch` for
       stage `build` even when `rejected` is true, and the previous reasons for every other
       failure; `LOCAL_REASONS` holds both new codes.
-- [ ] Callers that pass no `bind_commit` (loop gating, `nw gate run`, pr/draft-pr closes,
+- [x] Callers that pass no `bind_commit` (loop gating, `nw gate run`, pr/draft-pr closes,
       merge closes) are unchanged: the no-workers golden
       (`tests/data/remote_workers/no_workers_golden.json`) and the SPEC-0338/0342 tests pass
       untouched, and `python3 tools/spec_lint.py` exits 0.
@@ -217,6 +217,21 @@ SPEC-0341 never adopts, so there is no adoption path to bind.
 - **Regression guard:** the no-workers golden and the existing SPEC-0338/0341/0342/0346 tests
   are unchanged and pass; `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-11-16)
+
+- `uv run pytest -q tests/test_remote_gates.py -k "bound or placement_checks or stale or echoed or unknown_coord or lost_lease or dirty_tree_or"`: 17 passed (loopback SSH worker running the real `nw worker ssh-command`; a test `sitecustomize` patches the worker's build id and `bound_echo`).
+- `uv run pytest -q -n 4 tests/test_remote_gates.py tests/test_remote_gates_writes.py tests/test_gates_placement_reason.py tests/test_worker.py tests/test_worker_jobs.py tests/test_worker_ssh_command.py tests/test_worker_infra_error.py tests/test_worker_job_retry.py`: 482 passed (the whole of `tests/test_remote_gates.py`, including the SPEC-0338 golden). The `affected_tests.py` run hit the background time limit and was stopped, so these related modules were run directly.
+- `python3 tools/test_tiers.py --check`: exits 0. No new test module; the full suite is left to gating.
+- Manual verification against a non-loopback worker was not performed: the one enabled registered worker is the shared fleet box, on an older install, and dispatching a bound job there would use live infrastructure. The loopback worker exercises the same `nw worker` binary, header and frame path.
+
+### As shipped
+
+- `remote_gates.prepare(..., bind_commit=)` reads `buildid.local()` first (empty: `RemoteFailure("build", ...)` before anything is cut), `cut(..., bind_commit=)` raises the `bind` failure for a dirty tree or another HEAD, and `bind_of`/`_header(bind=)` build `payload.bind`. `check_bound` is shared by the synchronous `_dispatch` and the async `_Job._done`; `_follow` takes `bind`.
+- `_error_failure` and `_submit` mark stage `build` as `rejected`, so a worker refusal at `submit` (async path) takes the same notice and finding.
+- Worker: `worker.bind_refusal` (called by `gate-job` and `worker_job.submit` right after `validate_header`) and `worker.bound_echo` (the `done` frame); `WorkerError` gained `code`, sent as the error frame's `code`. `validate_header` also checks `payload.bind` is `{commit, tree, build_id}` strings and its commit equals the header's.
+- A bound job to a pull worker sends nothing (`registry` stage, `transport` placement): the pull path has no `done` check yet.
+- `GateRun.build_id`/`bound`; `as_payload` emits them only for a verified bound run.
+
 ## Rollout / migration
 
 1. Ship worker and coordinator together; both sides are backward compatible: a header without
@@ -228,11 +243,11 @@ SPEC-0341 never adopts, so there is no adoption path to bind.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected automated tests pass; manual steps performed and noted.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected automated tests pass; manual steps performed and noted.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

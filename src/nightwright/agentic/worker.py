@@ -90,10 +90,11 @@ _GIT_SCRUB = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTOR
 
 
 class WorkerError(Exception):
-    def __init__(self, stage: str, error: str, retryable: bool = False):
+    def __init__(self, stage: str, error: str, retryable: bool = False, code: str | None = None):
         super().__init__(error)
         self.stage = stage
         self.error = error
+        self.code = code                        # SPEC-0600: `build_mismatch` on a bound job
         self.retryable = retryable              # SPEC-0369: the claim may simply be sent again
 
 
@@ -591,6 +592,13 @@ def validate_header(h) -> None:
     if hs is not None and (not isinstance(hs, int) or isinstance(hs, bool)
                            or not 1 <= hs <= gate_slots.MAX_SLOTS):
         bad(f"payload.host_slots must be an int from 1 to {gate_slots.MAX_SLOTS}")
+    bind = payload.get("bind")                      # SPEC-0600: a commit-bound job
+    if bind is not None:
+        if not isinstance(bind, dict) or not all(isinstance(bind.get(k), str) and bind[k]
+                                                 for k in ("commit", "tree", "build_id")):
+            bad("payload.bind must be {commit, tree, build_id} strings")
+        if bind["commit"] != h["commit"]:
+            bad(f"payload.bind.commit {bind['commit']!r} differs from commit {h['commit']!r}")
     gl = payload.get("gates")
     if not isinstance(gl, list):
         bad("payload.gates must be a list")
@@ -1006,6 +1014,31 @@ def gate_job(cfg, stdin, stdout) -> int:
     return ex.run_inline(cfg, ["gate-job"], stdin, stdout)
 
 
+def bind_refusal(h: dict) -> None:
+    """SPEC-0600: a commit-bound job (`payload.bind`) runs only on the build that sent it.
+    Raises `WorkerError("build", ..., code="build_mismatch")` before any bundle is unpacked or
+    gate starts when this worker's build id differs; a job without `bind` is never refused."""
+    bind = (h.get("payload") or {}).get("bind")
+    if not bind or h.get("kind") != "gate":
+        return
+    from .. import buildid
+    mine = buildid.local()
+    if mine != bind["build_id"]:
+        raise WorkerError("build", f"build_mismatch: the coordinator's build id is "
+                                   f"{bind['build_id']}, this worker's is {mine}",
+                          code="build_mismatch")
+
+
+def bound_echo(h: dict, tree: Path) -> dict:
+    """SPEC-0600: the `done` frame's `build_id`, `commit` (what the job's checkout is at) and
+    `tree` for a commit-bound job; `{}` for any other. The coordinator compares all three."""
+    if not (h.get("payload") or {}).get("bind"):
+        return {}
+    from .. import buildid
+    head, tree_sha = G.head_tree(tree)
+    return {"build_id": buildid.local(), "commit": head, "tree": tree_sha}
+
+
 def _gate_job_local(cfg, stdin, stdout) -> int:
     """The `local` executor's `gate-job`: run one job from `stdin` (binary), frames to `stdout`
     (binary). Returns the exit code: 0 after `done` (pass, fail or interrupted), 3 after `error`.
@@ -1048,6 +1081,7 @@ def _gate_job_local(cfg, stdin, stdout) -> int:
             validate_header(h)
             if h["kind"] != "gate":             # SPEC-0344: persona jobs are `submit`-only
                 raise WorkerError("validate", f"kind {h['kind']!r} needs `nw worker submit`")
+            bind_refusal(h)                     # SPEC-0600
             stop.check()
 
             state["stage"] = "claim"
@@ -1089,7 +1123,8 @@ def _gate_job_local(cfg, stdin, stdout) -> int:
             job_rec.update(state="done", finished_at=now_iso())
         except WorkerError as e:
             state["stage"] = "finish"               # a late signal no longer raises
-            return _fail(cfg, h, job, frames, job_rec, e.stage, e.error, e.retryable)
+            return _fail(cfg, h, job, frames, job_rec, e.stage, e.error, e.retryable,
+                         detail={"code": e.code} if e.code else None)
         except Exception as e:                      # any exception becomes an error frame
             stage, state["stage"] = state["stage"], "finish"
             return _fail(cfg, h, job, frames, job_rec, getattr(frames, "stage", None) or stage,
@@ -1218,7 +1253,7 @@ def _run_gates(cfg, h: dict, job: Path, frames: _Frames, cancel: threading.Event
                     started_at=started_at, duration_s=round(time.monotonic() - t0, 3),
                     slot_wait_s=hold.waited_s,
                     interrupted=cut or any(r.interrupted for r in results),
-                    changed=changed,
+                    changed=changed, **bound_echo(h, tree),     # SPEC-0600
                     **({"slurm_job_id": int(os.environ["SLURM_JOB_ID"])}
                        if str(os.environ.get("SLURM_JOB_ID", "")).isdigit() else {}),
                     **written_files(tree, changed, payload))

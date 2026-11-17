@@ -100,11 +100,14 @@ class GateRun:
     #                                 None on a local run
     placement: dict | None = None   # SPEC-0505: why a local run ran locally (`local_placement`)
     wait_reason: str | None = None  # SPEC-0510: why a Slurm worker job waited (its pending reason)
+    build_id: str | None = None     # SPEC-0600: the build a commit-bound run ran on (verified)
+    bound: bool = False             # SPEC-0600: the run was a commit-bound job, verified on `done`
 
 
 LOCAL_REASONS = ("requested_local", "ineligible", "no_placeable_worker", "transport", "tree",
                  "rejected", "retries_exhausted", "no_retry_pool", "adopt_fell_back",
-                 "node_fail")                   # SPEC-0515: a Slurm node failure, re-gated once
+                 "node_fail",                   # SPEC-0515: a Slurm node failure, re-gated once
+                 "close_unbound", "build_mismatch")     # SPEC-0600: a commit-bound job fell back
 # SPEC-0515: a gate's infra outcome (`GateResult.infra`): the job's memory, Slurm's time limit,
 # a node failure or a preemption ended it, not the code under test
 INFRA_CODES = ("oom", "slurm_timeout", "node_fail", "preempted")
@@ -121,12 +124,15 @@ def local_placement(code: str, detail: str = "", *, worker: str | None = None,
 def failure_placement(failure, worker: str | None = None) -> dict:
     """SPEC-0505: the local `placement` for a remote run that fell back (`RemoteFailure` or
     None): `rejected`, `tree` (the gates wrote files the run could not bring back) or
-    `transport`."""
+    `transport`. SPEC-0600: the stage comes first for a commit-bound job: `bind` is
+    `close_unbound`, `build` is `build_mismatch`, even when `rejected` is set (that flag still
+    drives the notice and the finding)."""
     if failure is None:
         return local_placement("transport", "the remote run returned no result", worker=worker)
     stage = getattr(failure, "stage", None)
     detail = getattr(failure, "error", "") or str(failure)
-    code = "rejected" if failure.rejected else "tree" if stage == "tree" else "transport"
+    code = "close_unbound" if stage == "bind" else "build_mismatch" if stage == "build" \
+        else "rejected" if failure.rejected else "tree" if stage == "tree" else "transport"
     return local_placement(code, detail, worker=worker, stage=stage)
 
 
@@ -870,7 +876,8 @@ def run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
             stop: threading.Event | None = None, tier: str | None = None,
             worker: str | None = None, local: bool = False,
             adopt: dict | None = None, lost: dict | None = None,
-            local_reason: str | None = None, local_detail: str | None = None) -> GateRun:
+            local_reason: str | None = None, local_detail: str | None = None,
+            bind_commit: str | None = None) -> GateRun:
     """Run every gate of `project_cfg` in the campaign's worktree; logs land at
     `gates/<seq:03>-<name>.log` under the campaign dir. `ok` = every *required* gate ok.
     The returned `GateRun.seq` is the seq actually used (higher than `seq` if it was taken).
@@ -887,7 +894,12 @@ def run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
     back locally as a transport failure does.
     SPEC-0342: a give-up retries the job (`_retry`): attempt + 1 on a worker no earlier attempt
     was lost on, local once `max_remote_attempts` is used up. `lost` is a `lost` record whose
-    next attempt a crash never wrote (`seq` is its seq): the run continues that chain."""
+    next attempt a crash never wrote (`seq` is its seq): the run continues that chain.
+    SPEC-0600: `bind_commit` makes a remote run a commit-bound job: it runs on exactly that
+    commit, on a worker of the coordinator's build, and is accepted only if the worker echoes
+    that commit, its tree and the build id; anything else is a coordinator run with a
+    placement reason (`close_unbound`, `build_mismatch`, `no_retry_pool`, ...). A bound job is
+    never retried on another worker. A local run (`local=True`) is just local."""
     cid = campaign_state["id"]
     project_cfg = {**project_cfg, "gates": P.gates_for(project_cfg, tier)}
     job = cadence_job_of(project_cfg, campaign_state) if tier == "close" else None
@@ -909,7 +921,7 @@ def run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
         store.child_tmp(cfg, cid, owner, create=True)
     retry = dict(project_cfg=project_cfg, campaign_state=campaign_state, cfg=cfg, cid=cid,
                  worktree=worktree, seq=seq, owner=owner, stop=stop, tier=tier,
-                 announce=announce, worker=worker)
+                 announce=announce, worker=worker, bind_commit=bind_commit)
     try:                                        # SPEC-0253: only the owner removes its dir
         pools = skip = repool = None
         if adopt is not None or lost is not None:
@@ -967,7 +979,7 @@ def run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
                 return replace(run, slot_wait_s=hold.waited_s, head=head, tree=tree,
                                placement=why)
             out = RG.run(hold.pool, project_cfg, campaign_state, cfg, seq, owner, stop,
-                         tier=tier)
+                         tier=tier, bind_commit=bind_commit)
         waited = round(hold.waited_s + out.worker_wait_s, 1)
         if out.run is not None:
             return replace(out.run, slot_wait_s=waited, head=head, tree=tree)
@@ -983,7 +995,7 @@ def run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
 
 
 def _retry(lost, waited, *, project_cfg, campaign_state, cfg, cid, worktree, seq, owner, stop,
-           tier, announce, worker, head, tree) -> GateRun:
+           tier, announce, worker, head, tree, bind_commit=None) -> GateRun:
     """SPEC-0342: the lost job's next attempts (the remote slot is already released). Each
     gets `attempt + 1` and `excluded_workers` = the lost record's plus its worker, and acquires
     from `remote_gates.retry_pools` (the eligible pools without them; SPEC-0374: local only
@@ -995,9 +1007,19 @@ def _retry(lost, waited, *, project_cfg, campaign_state, cfg, cid, worktree, seq
     A retry sent to a worker without `async` (no record, its `-a0` id in the event) sets the lost
     record `local` before it is sent: it is the chain's last attempt.
     A local run, including a transport failure's fallback (SPEC-0338, no further retry), sets
-    the lost record `local` first, so a crash during it never restarts remote attempts."""
+    the lost record `local` first, so a crash during it never restarts remote attempts.
+    SPEC-0600: a commit-bound job (`bind_commit`) is never retried on another worker: the lost
+    record goes `local` and the gates run on the coordinator (`no_retry_pool`)."""
     from . import remote_gates as RG
     limit = RJ.settings(cfg)["max_remote_attempts"]
+    if bind_commit:
+        RJ.update(cfg, lost["job_id"], state="local")
+        RG.retried(cfg, cid, lost, int(lost.get("attempt") or 1) + 1, None)
+        return _fallback(project_cfg, campaign_state, cfg, cid, worktree, seq, stop, tier,
+                         announce, waited, head=head, tree=tree,
+                         why=local_placement("no_retry_pool", "a commit-bound job is not "
+                                             "retried on another worker",
+                                             worker=lost.get("worker")))
     while True:
         attempt = int(lost.get("attempt") or 1) + 1
         # SPEC-0334: a `rotated` loss is not charged (no cooldown, no recorded loss), but its
@@ -1152,6 +1174,8 @@ def as_payload(run: GateRun) -> dict:
         out["placement"] = {"where": "remote", "worker": run.worker}
     elif run.placement:
         out["placement"] = dict(run.placement)
+    if run.bound:                           # SPEC-0600: a verified commit-bound run's
+        out["build_id"], out["bound"] = run.build_id, True
     if run.changed is not None:             # SPEC-0368: a remote run's; a local payload is unchanged
         out["changed"] = list(run.changed)
     if run.reused:                          # SPEC-0359: close gates a loop result stood in for

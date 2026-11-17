@@ -81,9 +81,33 @@ def _error_failure(stage: str, frame: dict, *, rejected: bool = False) -> Remote
     job_error = frame.get("job_error") is True
     if job_error and isinstance(frame.get("traceback"), str):
         err = f"{err}\n{frame['traceback']}"
+    # SPEC-0600: a bound job's `build` refusal means a worker on another build: stale install
     return RemoteFailure(stage, err,
                          cooldown=stage not in ("claim", "validate") and not job_error,
-                         rejected=rejected, job_error=job_error)
+                         rejected=rejected or stage == "build", job_error=job_error)
+
+
+def bind_of(worktree, sha: str, build_id: str) -> dict:
+    """SPEC-0600: `payload.bind` of a commit-bound job: the commit, its tree and the
+    coordinator's build id. The worker refuses a different build and echoes all three back."""
+    return {"commit": sha, "tree": _git(worktree, "rev-parse", f"{sha}^{{tree}}"),
+            "build_id": build_id}
+
+
+def check_bound(bind: dict, frame: dict, worker_name: str) -> None:
+    """SPEC-0600: a bound job's `done` frame must echo the coordinator's build id and the
+    bound commit and tree. A missing or different `build_id` (a stale or pre-SPEC-0600 worker)
+    is a rejected `build` failure; a different `commit` or `tree` (the worker gated other code)
+    is a `bind` one. Both cool the worker down. This trusts a registered worker not to lie:
+    it detects stale installs and wrong commits, not a malicious worker."""
+    got = frame.get("build_id")
+    if got != bind["build_id"]:
+        raise RemoteFailure("build", f"worker {worker_name} echoed build id {got!r}, not the "
+                                     f"coordinator's {bind['build_id']}", rejected=True)
+    for key in ("commit", "tree"):
+        if frame.get(key) != bind[key]:
+            raise RemoteFailure("bind", f"worker {worker_name} gated {key} {frame.get(key)!r}, "
+                                        f"not the bound {bind[key]}")
 
 
 # SPEC-0515: a Slurm job that ended without a result (the worker's `error` frame
@@ -371,24 +395,39 @@ def job_timeout_s(cfg, gates: list) -> int:
 
 
 def prepare(worker: dict, project_cfg: dict, campaign_state: dict, cfg, seq: int, job_id: str,
-            bundle: Path, *, stop=None) -> dict:
+            bundle: Path, *, stop=None, bind_commit: str | None = None) -> dict:
     """Steps 1-5: the commit under test, the base, `have`, the bundle (written to `bundle`,
     absent when nothing is left to send) and the job header. A stop (`stop` or the gates'
-    sticky one) before or during `have` raises `_Stopped`."""
+    sticky one) before or during `have` raises `_Stopped`. SPEC-0600: `bind_commit` makes it a
+    commit-bound job (`cut` requires that commit; the header carries `payload.bind`)."""
+    build_id = None
+    if bind_commit:                             # fail closed before anything is cut or sent
+        from .. import buildid
+        build_id = buildid.local()
+        if not build_id:
+            raise RemoteFailure("build", "coordinator build id unknown", rejected=False,
+                                cooldown=False)
     key, sha, base_sha, have, size = cut(worker, project_cfg, campaign_state, cfg, job_id,
-                                         bundle, stop=stop)
+                                         bundle, stop=stop, bind_commit=bind_commit)
+    bind = bind_of(campaign_state["repo"]["worktree"], sha, build_id) if bind_commit else None
     return _header(project_cfg, campaign_state, cfg, seq, job_id, key, sha, base_sha, have, size,
-                   host_slots=worker.get("slots"))
+                   host_slots=worker.get("slots"), bind=bind)
 
 
 def cut(worker: dict, project_cfg: dict, campaign_state: dict, cfg, job_id: str, bundle: Path,
-        *, stop=None) -> tuple:
+        *, stop=None, bind_commit: str | None = None) -> tuple:
     """Steps 1-4 of `prepare` (shared with SPEC-0344's persona jobs): `(repo_key, commit under
-    test, base sha, have, bundle bytes)`, the bundle written to `bundle`."""
+    test, base sha, have, bundle bytes)`, the bundle written to `bundle`. SPEC-0600: with
+    `bind_commit` the commit under test must be exactly it (a dirty tree or another HEAD is a
+    `bind` failure, nothing sent, no cooldown)."""
     repo = campaign_state.get("repo") or {}
     wt, base_name = repo["worktree"], repo.get("base") or "main"
     # SPEC-0381: a standalone gate job names its commit (a branch tip); campaigns never do
     sha = repo.get("commit") or commit_under_test(wt)   # stash stack untouched
+    if bind_commit and sha != bind_commit:
+        raise RemoteFailure("bind", f"the commit under test is {sha}, not the bound "
+                                    f"{bind_commit} (dirty tree or another HEAD)",
+                            cooldown=False)
     base_sha = _git(wt, "rev-parse", "--verify", f"{base_name}^{{commit}}")
     asked = [base_sha]
     mb = _git(wt, "merge-base", sha, base_sha, check=False)
@@ -426,12 +465,15 @@ def cut(worker: dict, project_cfg: dict, campaign_state: dict, cfg, job_id: str,
 
 
 def _header(project_cfg: dict, campaign_state: dict, cfg, seq: int, job_id: str, key: str,
-            sha: str, base_sha: str, have: list, size: int, host_slots=None) -> dict:
+            sha: str, base_sha: str, have: list, size: int, host_slots=None,
+            bind: dict | None = None) -> dict:
     """The `nw.job.v1` header (SPEC-0336). The gate list drops the coordinator-only keys
     (`_COORDINATOR_ONLY`): `remote`, and `reuse_from` (SPEC-0376), whose reuse decision the
     close made before dispatch and whose loop gate a close-tier list never carries.
     SPEC-0391: `host_slots` (the worker's registry `slots`) goes in as `payload.host_slots`,
-    the worker host's slot limit for this job."""
+    the worker host's slot limit for this job. SPEC-0600: `bind` (a commit-bound job) is
+    `payload.bind`, and the header then omits `writes_ok`: files the gates write would make the
+    merged tree differ from the gated one, so that run takes the `tree` failure."""
     from .events import settings as events_settings
     cid = campaign_state["id"]
     base_name = (campaign_state.get("repo") or {}).get("base") or "main"
@@ -451,7 +493,9 @@ def _header(project_cfg: dict, campaign_state: dict, cfg, seq: int, job_id: str,
         payload["resources"]["mem_mb"] = suggested_mem_mb(payload["resources"]["mem_mb"])
     if host_slots is not None:
         payload["host_slots"] = host_slots
-    if any(g.get("writes") for g in gl):        # SPEC-0506: this coordinator takes `written`
+    if bind is not None:                        # SPEC-0600
+        payload["bind"] = bind
+    elif any(g.get("writes") for g in gl):      # SPEC-0506: this coordinator takes `written`
         payload["writes_ok"] = True
     return {"schema": W.JOB_SCHEMA, "kind": "gate", "job_id": job_id, "repo_key": key,
             "campaign": cid, "spec_id": spec_id if spec_id else "-", "commit": sha,
@@ -936,7 +980,10 @@ def _dispatch(worker: dict, header: dict, bundle: Path, cfg, cid, seq: int, stop
                     # is going away): a transport failure, never a red gate
                     raise RemoteFailure("interrupted", "the worker interrupted the run (signal)")
                 changed = None
+                bind = header["payload"].get("bind")
                 if not cut:
+                    if bind is not None:        # SPEC-0600: before anything is accepted
+                        check_bound(bind, frame, worker["name"])
                     accept = None
                     if worktree is not None and not keep_changed:    # SPEC-0506
                         try:
@@ -957,7 +1004,9 @@ def _dispatch(worker: dict, header: dict, bundle: Path, cfg, cid, seq: int, stop
                 return Outcome(G.GateRun(seq, ok, tuple(results),
                                          str(frame.get("started_at") or started_at), duration,
                                          interrupted=cut, worker=worker["name"],
-                                         changed=changed, wait_reason=wait_reason),
+                                         changed=changed, wait_reason=wait_reason,
+                                         **({"build_id": bind["build_id"], "bound": True}
+                                            if bind is not None and not cut else {})),
                                worker_wait)
             elif kind == "slot_wait" and isinstance(frame.get("reason"), str):
                 wait_reason = frame["reason"][:200]     # SPEC-0510: a Slurm job's pending reason
@@ -1043,7 +1092,7 @@ def _record_failure(cfg, cid, name: str, job_id: str, seq: int, f: RemoteFailure
 
 def run(worker: str, project_cfg: dict, campaign_state: dict, cfg, seq: int, owner: str,
         stop: threading.Event | None = None, *, tier: str | None = None, attempt: int = 1,
-        excluded=(), on_attempt=None) -> Outcome:
+        excluded=(), on_attempt=None, bind_commit: str | None = None) -> Outcome:
     """One remote gate run under the caller's claim (`owner`) and remote slot. A transport
     failure is recorded (`worker_failed`, the worker's cooldown, this run's `gates/<seq>-*`
     files deleted) and returned with `run=None`, for the caller's local fallback. SPEC-0341: a
@@ -1058,7 +1107,8 @@ def run(worker: str, project_cfg: dict, campaign_state: dict, cfg, seq: int, own
     keeps its `-a0` id), so a stop or a transport failure before that leaves no trace of it.
     SPEC-0343: the record is re-read after the slot is taken; a worker that is no longer
     `placeable` (draining, disabled, or without the `gate` kind) gets nothing sent, as an
-    unregistered one."""
+    unregistered one. SPEC-0600: `bind_commit` makes it a commit-bound job (`prepare`,
+    `check_bound`); a pull worker cannot verify one, so it gets nothing sent."""
     cid = campaign_state["id"]
     job_id = f"{cid}-gate-{seq:03d}-a0"
     bundle = store.child_tmp(cfg, cid, owner) / "job.bundle"
@@ -1074,11 +1124,16 @@ def run(worker: str, project_cfg: dict, campaign_state: dict, cfg, seq: int, own
             why = "takes no gates (no 'gate' in kinds)" \
                 if rec["enabled"] and not rec["draining"] else "is draining or disabled"
             raise RemoteFailure("registry", f"worker {worker} {why}", cooldown=False)
+        if bind_commit and rec.get("mode") == "pull":
+            raise RemoteFailure("registry", f"worker {worker} is a pull worker: a commit-bound "
+                                            f"job is not sent to one", cooldown=False)
         if RJ.has_async(rec) and RJ.read(cfg, RJ.gate_job_id(cid, seq, attempt)) is None:
             job_id = RJ.gate_job_id(cid, seq, attempt)
             return _run_async(rec, project_cfg, campaign_state, cfg, seq, job_id, bundle, stop,
-                              tier, attempt=attempt, excluded=excluded, on_attempt=on_attempt)
-        header = prepare(rec, project_cfg, campaign_state, cfg, seq, job_id, bundle, stop=stop)
+                              tier, attempt=attempt, excluded=excluded, on_attempt=on_attempt,
+                              bind_commit=bind_commit)
+        header = prepare(rec, project_cfg, campaign_state, cfg, seq, job_id, bundle, stop=stop,
+                         bind_commit=bind_commit)
         _check_stop(stop)                       # no job is started only to be cancelled
         if on_attempt is not None:
             on_attempt(job_id, False)
@@ -1363,7 +1418,8 @@ def _submit(worker: dict, header: dict, bundle: Path, cfg) -> None:
     if err is not None:
         stage = str(err.get("stage") or "error")
         raise RemoteFailure(stage, str(err.get("error") or ""),
-                            cooldown=stage not in ("claim", "validate"))
+                            cooldown=stage not in ("claim", "validate"),
+                            rejected=stage == "build")      # SPEC-0600
     state = _status_of(lines)
     if p.returncode != 0 or state not in ("accepted", "running", "done"):
         tail = (p.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-1:] or [""]
@@ -1394,10 +1450,11 @@ def adoptable(rec: dict, worktree) -> bool | None:
 
 def _run_async(worker: dict, project_cfg: dict, campaign_state: dict, cfg, seq: int,
                job_id: str, bundle: Path, stop, tier: str | None = None, *, attempt: int = 1,
-               excluded=(), on_attempt=None) -> Outcome:
+               excluded=(), on_attempt=None, bind_commit: str | None = None) -> Outcome:
     """Prepare, submit (`attempt`), write the job record, then follow the job."""
     cid = campaign_state["id"]
-    header = prepare(worker, project_cfg, campaign_state, cfg, seq, job_id, bundle, stop=stop)
+    header = prepare(worker, project_cfg, campaign_state, cfg, seq, job_id, bundle, stop=stop,
+                     bind_commit=bind_commit)
     header["attempt"] = attempt
     _check_stop(stop)
     wt = (campaign_state.get("repo") or {})["worktree"]
@@ -1423,7 +1480,7 @@ def _run_async(worker: dict, project_cfg: dict, campaign_state: dict, cfg, seq: 
     _submit(worker, header, bundle, cfg)
     # the worker holds the job now: an `unknown` from here on is a job it lost
     rec = RJ.update(cfg, job_id, accepted_at=RJ.iso(_now())) or rec
-    return _follow(cfg, worker, rec, project_cfg, seq, stop)
+    return _follow(cfg, worker, rec, project_cfg, seq, stop, bind=header["payload"].get("bind"))
 
 
 class _Job:
@@ -1432,8 +1489,10 @@ class _Job:
     (the record's; frames at or below it only rebuild their `GateResult`). `last_seen` starts
     now: an adopted job's TTL counts from the adoption, not from the dead runner's last frame."""
 
-    def __init__(self, cfg, worker: dict, rec: dict, project_cfg: dict, seq: int):
+    def __init__(self, cfg, worker: dict, rec: dict, project_cfg: dict, seq: int, *,
+                 bind: dict | None = None):
         self.cfg, self.worker, self.rec, self.seq = cfg, worker, rec, seq
+        self.bind = bind                        # SPEC-0600: a bound job's `payload.bind`
         self.job_id = rec["job_id"]
         self.gates = project_cfg.get("gates") or []                    # SPEC-0506: `writes`
         self.order = list(rec.get("gates") or [g["name"] for g in project_cfg.get("gates") or []])
@@ -1546,6 +1605,8 @@ class _Job:
                 return self.interrupted()       # an abandon or a park cancelled it: no fallback
             raise RemoteFailure("interrupted", "the worker interrupted the run (signal or "
                                                "lease)")
+        if self.bind is not None:               # SPEC-0600: before anything is accepted
+            check_bound(self.bind, frame, self.worker["name"])
         accept = None
         try:                                    # SPEC-0506: where the files would go
             wt = (store.read_state(self.cfg, self.rec["campaign"]).get("repo") or {})["worktree"]
@@ -1564,7 +1625,9 @@ class _Job:
                          str(frame.get("started_at") or self.started_at), duration,
                          worker=self.worker["name"], job_id=self.job_id,
                          event_uid=f"{self.job_id}:{n}", changed=changed,
-                         wait_reason=self.wait_reason)
+                         wait_reason=self.wait_reason,
+                         **({"build_id": self.bind["build_id"], "bound": True}
+                            if self.bind is not None else {}))
 
 
 def _quiet_check(job: _Job):
@@ -1658,7 +1721,8 @@ def _attach(job: _Job, stop):
         _close(proc.stderr)
 
 
-def _follow(cfg, worker: dict, rec: dict, project_cfg: dict, seq: int, stop) -> Outcome:
+def _follow(cfg, worker: dict, rec: dict, project_cfg: dict, seq: int, stop, *,
+            bind: dict | None = None) -> Outcome:
     """Attach until `done`. A dropped connection waits with backoff, then `poll --renew`s and
     re-attaches after `seen`. Gives up (`_GiveUp`) when the worker reports the job lost, stays
     unreachable past `worker_ttl_s` since `last_seen_at`, or the record's `deadline_at`
@@ -1667,7 +1731,7 @@ def _follow(cfg, worker: dict, rec: dict, project_cfg: dict, seq: int, stop) -> 
     if worker.get("mode") == "pull":
         from . import pull_jobs as PJ
         return PJ.follow_gate(cfg, worker, rec, project_cfg, seq, stop)
-    job = _Job(cfg, worker, rec, project_cfg, seq)
+    job = _Job(cfg, worker, rec, project_cfg, seq, bind=bind)
     detach_ev = threading.Event()
     with _ATTACHED_LOCK:
         _ATTACHED[rec["campaign"]] = detach_ev

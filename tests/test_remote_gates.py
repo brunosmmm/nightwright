@@ -1443,3 +1443,250 @@ def test_header_sentinel_and_cadence_and_allowlist_for_all_tiers(tmp_path):
                        "0" * 40, [], 0)
         assert "NW_ALL_TIERS" not in h["env"]
     assert "NW_ALL_TIERS" in W.ENV_ALLOWLIST
+
+
+# ---- SPEC-0600: commit-bound gate jobs -------------------------------------------------------
+
+BAD_BUILD = "b1:" + "0" * 64
+
+
+def _bound_site(tmp_path, build=None, echo=None):
+    """A `sitecustomize` dir for the loopback worker's python: `NW_T_BUILD` replaces the
+    worker's build id, `NW_T_ECHO` (JSON; null drops a key) edits the echo of a bound `done`."""
+    d = tmp_path / "site-bound"
+    d.mkdir(exist_ok=True)
+    (d / "sitecustomize.py").write_text(
+        "import json, os\n"
+        "if 'NW_T_BUILD' in os.environ:\n"
+        "    import nightwright.buildid as b\n"
+        "    b.local = lambda: os.environ['NW_T_BUILD']\n"
+        "if 'NW_T_ECHO' in os.environ:\n"
+        "    import nightwright.agentic.worker as W\n"
+        "    real = W.bound_echo\n"
+        "    def echo(h, tree):\n"
+        "        d = real(h, tree)\n"
+        "        for k, v in json.loads(os.environ['NW_T_ECHO']).items():\n"
+        "            d.pop(k, None) if v is None else d.__setitem__(k, v)\n"
+        "        return d\n"
+        "    W.bound_echo = echo\n")
+    env = f'export PYTHONPATH={d}:"$PYTHONPATH"\n'
+    if build is not None:
+        env += f"export NW_T_BUILD='{build}'\n"
+    if echo is not None:
+        env += f"export NW_T_ECHO='{json.dumps(echo)}'\n"
+    return env
+
+
+def _bound_worker(world, remote, tmp_path, name, **kw):
+    remote.register(ssh=_script(tmp_path / f"ssh-{name}",
+                                f'{_bound_site(tmp_path, **kw)}exec {remote.ssh} "$@"'))
+
+
+def _bound_run(world, seq=1, **kw):
+    world.project["gates"] = [_gate("ok", "echo ok")]
+    return G.run_all(world.project, world.state, world.cfg, seq=seq,
+                     bind_commit=kw.pop("bind_commit", world.head), tier="close", **kw)
+
+
+def _job_dirs(remote):
+    d = remote.wdata / "agentic" / "worker" / "jobs"
+    return sorted(p.name for p in d.iterdir()) if d.is_dir() else []
+
+
+def test_a_bound_header_carries_bind_and_no_writes_ok(world):
+    sha, tree = world.head, _git(world.repo, "rev-parse", f"{world.head}^{{tree}}")
+    gates = [_gate("g", "true", writes=["a.txt"])]
+    project, bind = {"gates": gates}, {"commit": sha, "tree": tree, "build_id": "b1:x"}
+    cfg, st = world.cfg, world.state
+    plain = RG._header(project, st, cfg, 1, "J-1", "k", sha, world.base, [], 0)
+    bound = RG._header(project, st, cfg, 1, "J-1", "k", sha, world.base, [], 0, bind=bind)
+    assert plain["payload"]["writes_ok"] is True and "bind" not in plain["payload"]
+    assert bound["commit"] == sha and bound["payload"]["bind"] == bind
+    assert "writes_ok" not in bound["payload"]
+    rest = {k: v for k, v in bound["payload"].items() if k != "bind"}
+    assert rest == {k: v for k, v in plain["payload"].items() if k != "writes_ok"}
+    assert {k: v for k, v in bound.items() if k != "payload"} == \
+        {k: v for k, v in plain.items() if k != "payload"}
+    from nightwright.agentic import worker as W
+    W.validate_header(bound)
+    with pytest.raises(W.WorkerError):
+        W.validate_header({**bound, "payload": {**bound["payload"], "bind": {**bind, "commit":
+                                                                              "1" * 40}}})
+    with pytest.raises(W.WorkerError):
+        W.validate_header({**bound, "payload": {**bound["payload"], "bind": {"commit": sha}}})
+
+
+def test_a_bound_job_runs_on_an_equal_build(world, remote, spy):
+    from nightwright import buildid
+    run = _bound_run(world)
+    assert run.worker == "box" and run.ok and run.placement is None
+    assert run.head == world.head and run.bound and run.build_id == buildid.local()
+    p = G.as_payload(run)
+    assert p["worker"] == "box" and p["head"] == world.head and p["bound"] is True
+    assert p["tree"] == _git(world.repo, "rev-parse", f"{world.head}^{{tree}}")
+    assert p["build_id"] == buildid.local()
+    (job,) = spy
+    assert job["header"]["commit"] == world.head
+    assert job["header"]["payload"]["bind"] == {
+        "commit": world.head, "tree": p["tree"], "build_id": buildid.local()}
+    assert "writes_ok" not in job["header"]["payload"]
+    assert not world.ledger(["worker_failed"])
+    done = remote.frames()[-1]
+    assert (done["commit"], done["tree"], done["build_id"]) == (world.head, p["tree"],
+                                                                 buildid.local())
+
+
+def test_an_unbound_job_has_no_bound_fields_and_no_echo(world, remote):
+    world.project["gates"] = [_gate("ok", "echo ok")]
+    run = G.run_all(world.project, world.state, world.cfg, seq=1, tier="close")
+    assert run.worker == "box" and not run.bound and run.build_id is None
+    p = G.as_payload(run)
+    assert "bound" not in p and "build_id" not in p
+    assert {"commit", "tree", "build_id"}.isdisjoint(remote.frames()[-1])
+
+
+def test_a_stale_build_refuses_a_bound_job_and_is_skipped_after(world, remote, tmp_path, capfd):
+    _bound_worker(world, remote, tmp_path, "stale", build=BAD_BUILD)
+    run = _bound_run(world)
+    err = capfd.readouterr().err
+    assert run.worker is None and run.ok and not run.bound
+    assert run.placement["reason"] == "build_mismatch" and run.placement["stage"] == "build"
+    assert BAD_BUILD in run.placement["detail"] and "build_mismatch" in run.placement["detail"]
+    (ev,) = world.ledger(["worker_failed"])
+    assert ev["stage"] == "build" and ev["rejected"] is True and ev["cooldown"] is True
+    assert remote.record()["cooldown_until"]
+    assert _job_dirs(remote) == []              # refused before a job dir, bundle or gate
+    (f,) = _rejected_findings(world)
+    assert "nw workers bootstrap box --ssh me@box" in f["detail"]
+    assert "rejected the remote gate job (build:" in err
+    assert "nw workers bootstrap box --ssh me@box --reinstall" in err
+    run2 = _bound_run(world, seq=2)             # the cooled-down worker is skipped
+    assert run2.worker is None and run2.placement["reason"] == "no_placeable_worker"
+    assert len(world.ledger(["worker_failed"])) == 1 and len(_rejected_findings(world)) == 1
+
+
+def test_a_stale_worker_still_runs_an_unbound_job(world, remote, tmp_path):
+    _bound_worker(world, remote, tmp_path, "stale2", build=BAD_BUILD)
+    world.project["gates"] = [_gate("ok", "echo ok")]
+    run = G.run_all(world.project, world.state, world.cfg, seq=1, tier="close")
+    assert run.worker == "box" and run.ok and not world.ledger(["worker_failed"])
+
+
+@pytest.mark.parametrize("echo", [{"build_id": None}, {"build_id": BAD_BUILD}],
+                         ids=["no-echo", "other-echo"])
+def test_a_missing_or_other_echoed_build_id_is_a_build_mismatch(world, remote, tmp_path, capfd,
+                                                                echo):
+    _bound_worker(world, remote, tmp_path, "echo", echo=echo)
+    run = _bound_run(world)
+    err = capfd.readouterr().err
+    assert run.worker is None and run.ok and not run.bound
+    assert run.placement["reason"] == "build_mismatch"
+    (ev,) = world.ledger(["worker_failed"])
+    assert ev["stage"] == "build" and ev["rejected"] is True and ev["cooldown"] is True
+    assert remote.record()["cooldown_until"] and len(_rejected_findings(world)) == 1
+    assert "nw workers bootstrap box --ssh me@box --reinstall" in err
+    for p in world.gates_dir.glob("*.json"):    # nothing of the worker's run is kept
+        assert json.loads(p.read_text())["cwd"] == str(world.repo)
+
+
+def test_an_unknown_coordinator_build_id_sends_no_job(world, remote, monkeypatch):
+    from nightwright import buildid
+    monkeypatch.setattr(buildid, "local", lambda: "")
+    run = _bound_run(world)
+    assert run.worker is None and run.ok
+    assert run.placement["reason"] == "build_mismatch"
+    assert run.placement["detail"] == "coordinator build id unknown"
+    (ev,) = world.ledger(["worker_failed"])
+    assert ev["stage"] == "build" and ev["cooldown"] is False and "rejected" not in ev
+    assert _job_dirs(remote) == [] and remote.record()["cooldown_until"] is None
+
+
+@pytest.mark.parametrize("case", ["dirty", "other-commit"])
+def test_a_dirty_tree_or_another_commit_sends_no_job(world, remote, case):
+    (world.repo / "a.txt").write_text("changed\n")
+    bind = world.head if case == "dirty" else world.base
+    if case == "other-commit":
+        _git(world.repo, "checkout", "-q", "--", "a.txt")
+    run = _bound_run(world, bind_commit=bind)
+    assert run.worker is None and run.ok
+    assert run.placement["reason"] == "close_unbound" and run.placement["stage"] == "bind"
+    (ev,) = world.ledger(["worker_failed"])
+    assert ev["stage"] == "bind" and ev["cooldown"] is False and "rejected" not in ev
+    assert _job_dirs(remote) == [] and remote.record()["cooldown_until"] is None
+
+
+@pytest.mark.parametrize("key", ["commit", "tree"])
+def test_an_echoed_other_commit_or_tree_is_discarded(world, remote, tmp_path, key):
+    _bound_worker(world, remote, tmp_path, f"wrong-{key}", echo={key: "1" * 40})
+    run = _bound_run(world)
+    assert run.worker is None and run.ok and not run.bound
+    assert run.placement["reason"] == "close_unbound" and run.placement["stage"] == "bind"
+    (ev,) = world.ledger(["worker_failed"])
+    assert ev["stage"] == "bind" and ev["cooldown"] is True and "rejected" not in ev
+    assert remote.record()["cooldown_until"]
+    assert _rejected_findings(world) == []
+    assert sorted(p.name for p in world.gates_dir.iterdir()) == ["001-ok.json", "001-ok.log"]
+    assert json.loads((world.gates_dir / "001-ok.json").read_text())["cwd"] == str(world.repo)
+
+
+def test_a_transport_failure_of_a_bound_job_is_transport(world, remote):
+    remote.register(ssh=remote.variants["job255"])
+    run = _bound_run(world)
+    assert run.worker is None and run.ok and run.placement["reason"] == "transport"
+
+
+def test_a_gate_that_writes_files_on_a_bound_job_reruns_locally(world, remote):
+    world.project["gates"] = [_gate("regen", "printf 'regen\\n' > a.txt", writes=["a.txt"])]
+    run = G.run_all(world.project, world.state, world.cfg, seq=1, tier="close")
+    assert run.worker == "box"                  # unbound: the write comes back (SPEC-0506)
+    _git(world.repo, "checkout", "-q", "--", "a.txt")
+    run = G.run_all(world.project, world.state, world.cfg, seq=2, tier="close",
+                    bind_commit=world.head)
+    assert run.worker is None and run.placement["reason"] == "tree"
+    assert world.ledger(["worker_failed"])[-1]["stage"] == "tree"
+
+
+def test_a_lost_lease_on_a_bound_job_runs_locally_without_a_second_worker(
+        world, remote, tmp_path, monkeypatch):
+    two = Remote(world, "2")
+    info = {"protocol": "nw.job.v1", "features": ["async"], "git": "git version 2"}
+    from nightwright.agentic import workers as WK
+    WK.path(world.cfg).parent.mkdir(parents=True, exist_ok=True)
+    WK.path(world.cfg).write_text(json.dumps({"schema": WK.SCHEMA, "workers": [
+        {"name": n, "ssh": f"me@{n}", "slots": 1, "nw": "nw", "ssh_argv": [r.ssh], "info": info}
+        for n, r in (("box", remote), ("box2", two))]}))
+    sent = []
+    real_submit = RG._submit
+    monkeypatch.setattr(RG, "_submit", lambda w, *a, **kw: (sent.append(w["name"]),
+                                                            real_submit(w, *a, **kw))[1])
+
+    def lose(cfg, worker, rec, project_cfg, seq, stop, **kw):   # the lease ran out
+        assert kw["bind"]["commit"] == world.head
+        return RG._give_up(cfg, rec["campaign"], worker, rec, seq, "unreachable")
+    monkeypatch.setattr(RG, "_follow", lose)
+    run = _bound_run(world)
+    assert len(sent) == 1                       # no second dispatch
+    assert run.worker is None and run.ok
+    assert run.placement["reason"] == "no_retry_pool"
+    assert run.placement["worker"] == sent[0]
+    (ev,) = world.ledger(["worker_job_retried"])
+    assert ev["to_worker"] is None and ev["from_worker"] == sent[0]
+    (rec,) = [r for r in RG.RJ._all(world.cfg, CID)]
+    assert rec["state"] == "local"
+    other = two if sent[0] == "box" else remote
+    assert _job_dirs(other) == []
+
+
+def test_failure_placement_checks_the_stage_before_rejected():
+    F = RG.RemoteFailure
+    cases = [(F("bind", "x"), "close_unbound"), (F("bind", "x", rejected=True), "close_unbound"),
+             (F("build", "x", rejected=True), "build_mismatch"),
+             (F("build", "x", cooldown=False), "build_mismatch"),
+             (F("validate", "x", rejected=True), "rejected"), (F("protocol", "x"), "rejected"),
+             (F("tree", "x"), "tree"), (F("ssh", "x"), "transport"), (None, "transport")]
+    for failure, code in cases:
+        p = G.failure_placement(failure, "box")
+        assert p["reason"] == code and p["where"] == "local"
+    assert {"close_unbound", "build_mismatch"} <= set(G.LOCAL_REASONS)
+    assert RG._error_failure("build", {"error": "x"}).rejected is True
+    assert RG._error_failure("build", {"error": "x"}).cooldown is True
