@@ -21,6 +21,7 @@ from nightwright.agentic import workers as WK
 
 from test_remote_gates import CID, Remote, World, _gate, _snapshot
 from test_remote_gates import _short_runtime_dir  # noqa: F401  (autouse fixture)
+from test_remote_gates import _outside_a_slurm_job  # noqa: F401  (autouse fixture)
 import waits
 from waits import WAIT_S, until
 
