@@ -1,9 +1,10 @@
 ---
 id: SPEC-0599
 title: Gate jobs emit OpenTelemetry metrics (facade, duration, outcome, ad-hoc resources)
-status: proposed
+status: accepted
 owner: user
 created: 2026-11-16
+updated: 2026-11-16
 kind: feature
 tags: [observability, otel, gates]
 depends_on: [SPEC-0381, SPEC-0571]
