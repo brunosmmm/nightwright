@@ -1,10 +1,11 @@
 ---
 id: SPEC-0600
 title: "Commit-bound remote gate jobs: build-id and sha binding, the base for worker-run merge gates"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-11-16
+updated: 2026-11-16
 source_idea: IDEA-1461
 tags: [agentic, remote, workers, gates]
 depends_on: [SPEC-0338, SPEC-0341, SPEC-0342, SPEC-0346]
