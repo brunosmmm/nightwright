@@ -199,7 +199,7 @@ automatic resume, using the triager verdict's `must_fix` list, and does not incr
 
 ### Test record (2026-11-16)
 
-- `uv run pytest -q tests/test_thrash_brakes.py`: 25 passed (usage marker pauses, retry
+- `uv run pytest -q tests/test_thrash_brakes.py`: 26 passed (the last checks that `operate.md` names the three restricted parks with their targets) (usage marker pauses, retry
   counters, demotion cases, per-reason resume allowlist and abandon, auto-resume predicate,
   triage-path auto-resume, round cap and order, `round_budget` resume reset).
 - `uv run pytest -q -n 4` over the queue, divergence, review, redmain, runner, security and docs

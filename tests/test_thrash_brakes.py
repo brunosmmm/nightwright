@@ -320,3 +320,15 @@ def test_resume_resets_review_rounds_only_for_round_budget(opened):
     c = S.read_state(cfg, cid)["counters"]
     assert c["review_rounds"] == 4 and c["loop_auto_resumes"] == 1 and c["loops"] == 0
     assert "must_fix_baseline" not in c and "must_fix_baseline_set" not in c
+
+
+def test_operate_page_names_the_restricted_parks_with_their_resume_targets():
+    from pathlib import Path
+    text = Path(__file__).resolve().parents[1].joinpath(
+        "docs/product/loop/operate.md").read_text(encoding="utf-8")
+    para = next(p for p in text.split("\n\n") if "`round_budget`" in p)
+    for park, target in (("diverging_rework", "SPEC_WRITING"), ("round_budget", "SPEC_WRITING"),
+                         ("spec_status", "CLOSING")):
+        assert f"`{park}`" in para
+        assert target in para
+    assert "abandon" in para
