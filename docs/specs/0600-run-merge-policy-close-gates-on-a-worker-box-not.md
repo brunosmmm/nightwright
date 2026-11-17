@@ -224,6 +224,8 @@ SPEC-0341 never adopts, so there is no adoption path to bind.
 - `python3 tools/test_tiers.py --check`: exits 0. No new test module; the full suite is left to gating.
 - Manual verification against a non-loopback worker was not performed: the one enabled registered worker is the shared fleet box, on an older install, and dispatching a bound job there would use live infrastructure. The loopback worker exercises the same `nw worker` binary, header and frame path.
 
+- Loop 1: the gate's `affected_tests.py` run (`-x`) found `tests/test_slurm_lease.py` stubbing `_follow` without the new `bind` keyword; the stub now takes `**k`. Re-run: `tests/test_slurm_lease.py` and the other `_follow`/`prepare`/`cut`/`run_all` stub users (424 passed), and `affected_tests.py --exclude-marks=integration,tui,remote,perf --run uv run pytest -q -n 3` (2461 passed).
+
 ### As shipped
 
 - `remote_gates.prepare(..., bind_commit=)` reads `buildid.local()` first (empty: `RemoteFailure("build", ...)` before anything is cut), `cut(..., bind_commit=)` raises the `bind` failure for a dirty tree or another HEAD, and `bind_of`/`_header(bind=)` build `payload.bind`. `check_bound` is shared by the synchronous `_dispatch` and the async `_Job._done`; `_follow` takes `bind`.

@@ -180,7 +180,7 @@ def test_run_async_records_a_lease_free_job(tmp_path, clock, monkeypatch):
     monkeypatch.setattr(RG, "prepare", lambda *a, **k: dict(header))
     monkeypatch.setattr(RG, "_git", lambda *a, **k: "h" * 40)
     monkeypatch.setattr(RG, "_submit", lambda *a, **k: None)
-    monkeypatch.setattr(RG, "_follow", lambda cfg_, w, rec, *a: rec)
+    monkeypatch.setattr(RG, "_follow", lambda cfg_, w, rec, *a, **k: rec)
     state = {"id": "C-1", "repo": {"worktree": str(tmp_path)}}
     for free, span, lease in ((True, RJ.DEFAULT_MAX_PENDING_S, "none"),
                               (False, 600 + RJ.DEFAULT_WORKER_TTL_S, None)):
