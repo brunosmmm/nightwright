@@ -684,7 +684,6 @@ def _exact(a, b) -> bool:
 
 
 ADVERSARIAL_REVIEWER = "adversarial_reviewer"
-_NO_IMPLEMENT_RESUME = ("IMPLEMENTING", "GATING", "REVIEWING", "DIVERGENCE_TRIAGE")
 
 
 def must_fix_titles(items) -> list:
@@ -773,16 +772,21 @@ def _round_budget_park(profile: dict, counters: dict) -> dict:
             "detail": f"cursor review-round budget of {cap} is spent ({used} review fix rounds)"}
 
 
+# SPEC-0468: the only resume targets of these parks. Abandon is a separate action, unchecked.
+RESUME_ALLOWLIST = {"diverging_rework": ("SPEC_WRITING",), "round_budget": ("SPEC_WRITING",),
+                    "spec_status": ("CLOSING",)}
+
+
 def reject_resume_target(campaign: str, reason: str, target: str) -> None:
-    """SPEC-0468: some parks cannot go back to implementing."""
-    if reason == "diverging_rework" and target in _NO_IMPLEMENT_RESUME:
-        raise ValueError(f"{campaign} is parked diverging_rework; resume to SPEC_WRITING, "
-                         f"not {target}")
-    if reason == "round_budget" and target in _NO_IMPLEMENT_RESUME:
-        raise ValueError(f"{campaign} spent its review-round budget; resume to SPEC_WRITING "
-                         f"or abandon, not {target}")
-    if reason == "spec_status" and target != "CLOSING":
-        raise ValueError(f"{campaign} is parked spec_status; resume to CLOSING, not {target}")
+    """SPEC-0468: some parks cannot go back to implementing; a target outside the row raises."""
+    allowed = RESUME_ALLOWLIST.get(reason)
+    if allowed is None or target in allowed:
+        return
+    hint = {"diverging_rework": "the triager says the spec is the problem",
+            "round_budget": "the cursor review-round budget is spent",
+            "spec_status": "only the spec status failed at close"}[reason]
+    raise ValueError(f"{campaign} is parked {reason} ({hint}); resume to "
+                     f"{' or '.join(allowed)} or abandon, not {target}")
 
 
 def human_overrides_of(state: dict) -> tuple:
@@ -11444,6 +11448,10 @@ def apply_resume(cfg, plan: dict, *, busy=None, slots=None) -> dict:
             _cost(st)["cap_usd"] = float(plan["raise_cap"])
         if (st.get("park") or {}).get("reason") in SPEC_PHASE_PARKS:
             _reset_spec_write(cfg, st)
+        if (st.get("park") or {}).get("reason") == "round_budget" \
+                and plan["to"] == "SPEC_WRITING":
+            # SPEC-0468: a rewritten spec is a new design basis, so a fresh review-round budget
+            _counters(st)["review_rounds"] = 0
         if plan.get("reset_loops"):
             c = _counters(st)
             c["loops"] = 0

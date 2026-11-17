@@ -7,8 +7,13 @@ from nightwright.agentic import events as EV
 from nightwright.agentic import persona_gate as PG
 from nightwright.agentic import queue as Q
 from nightwright.agentic import redmain as RM
+from nightwright.agentic import followups as FU
+from nightwright.agentic import store as S
 from nightwright.agentic.runner import parse_result
 import pytest
+
+from test_agentic_queue import (_apply, _rr, _review_apply, _reviewing,  # noqa: F401
+                                _verdict, opened)
 
 pytestmark = pytest.mark.fast
 
@@ -105,18 +110,112 @@ def test_adversarial_must_fix_and_a_failing_conformance_still_block():
     assert any(f["title"] == "clip" for f in conf["blocking"])
 
 
-def test_resume_targets_refuse_another_implement_loop():
-    Q.reject_resume_target("c", "diverging_rework", "SPEC_WRITING")
-    Q.reject_resume_target("c", "spec_status", "CLOSING")
-    Q.reject_resume_target("c", "round_budget", "SPEC_WRITING")
-    for reason, target in (("diverging_rework", "IMPLEMENTING"),
-                           ("round_budget", "REVIEWING"),
-                           ("spec_status", "IMPLEMENTING")):
-        try:
-            Q.reject_resume_target("c", reason, target)
-        except ValueError:
+ALL_TARGETS = ("SPEC_WRITING", "SPEC_REVIEW", "IMPLEMENTING", "GATING", "REVIEWING",
+               "DIVERGENCE_TRIAGE", "CLOSING", "TRIAGING", "QUEUED")
+
+
+@pytest.mark.parametrize("reason,allowed", [("diverging_rework", "SPEC_WRITING"),
+                                            ("round_budget", "SPEC_WRITING"),
+                                            ("spec_status", "CLOSING")])
+def test_resume_targets_follow_the_allowlist(reason, allowed):
+    Q.reject_resume_target("c", reason, allowed)
+    for target in ALL_TARGETS:
+        if target == allowed:
             continue
-        raise AssertionError(f"{reason} -> {target} was allowed")
+        with pytest.raises(ValueError, match=reason):
+            Q.reject_resume_target("c", reason, target)
+    Q.reject_resume_target("c", "loop_exhausted", "IMPLEMENTING")       # other parks unchecked
+
+
+def _park(cfg, cid, reason, resume_to, **counters):
+    st = S.read_state(cfg, cid)
+    st["counters"].update(counters)
+    S.write_state(cfg, cid, dict(st, state="PARKED", park={
+        "reason": reason, "detail": "x", "resume_to": resume_to}))
+
+
+@pytest.mark.parametrize("reason,resume_to", [("diverging_rework", "SPEC_WRITING"),
+                                              ("round_budget", "SPEC_WRITING"),
+                                              ("spec_status", "CLOSING")])
+def test_plan_resume_rejects_implementing_and_abandon_still_works(opened, reason, resume_to):
+    cfg, cid, _ctx = opened
+    _park(cfg, cid, reason, resume_to)
+    for target in ("IMPLEMENTING", "GATING", "REVIEWING", "DIVERGENCE_TRIAGE", "TRIAGING"):
+        with pytest.raises(ValueError, match=reason):
+            Q.plan_resume(cfg, cid, to=target)
+    assert Q.plan_resume(cfg, cid)["to"] == resume_to
+    Q.apply_abandon(cfg, Q.plan_abandon(cfg, cid, keep_worktree=True))
+    assert S.read_state(cfg, cid)["state"] == "ABANDONED"
+
+
+@pytest.mark.parametrize("marker", ["You're out of usage", "You've hit your usage limit",
+                                    "feature_unavailable"])
+def test_each_usage_marker_pauses_the_host_for_fifteen_minutes(tmp_path, marker):
+    cfg = {"data_dir": str(tmp_path)}
+    wall = SimpleNamespace(is_error=True, interrupted=False, result_text=marker, raw_path=None,
+                           exit_code=1)
+    assert PG.is_usage_exhausted(wall) is True
+    assert PG.is_rate_limit(wall) is False
+    assert EV._is_transient(marker)
+    PG.note_usage(cfg, now=5_000.0)
+    until = PG.usage_until(cfg, now=5_000.0)
+    assert until == 5_000.0 + 900 == 5_000.0 + PG.USAGE_PAUSE_S
+    assert PG.usage_until(cfg, now=until - 1) == until
+    assert PG.usage_until(cfg, now=until) is None
+
+
+def _usage_rr():
+    from nightwright.agentic.runner import RunResult
+    return RunResult(exit_code=1, timed_out=False, interrupted=False, duration_s=0.1,
+                     is_error=True, cost_usd=0, usage={}, session_id="s", verdict=None,
+                     verdict_ok=False, result_text="You're out of usage", raw_path=None)
+
+
+def test_usage_failures_spend_no_review_or_triage_retry(opened):
+    cfg, cid, ctx = opened
+    _reviewing(cfg, cid)
+    row, st = _apply(ctx, cfg, cid, "review", persona="conformance_reviewer",
+                     run_id="002-conformance_reviewer", run_result=_usage_rr(), budget=1.5)
+    assert (row["to"], row["reason"]) == ("REVIEWING", "usage_paused")
+    assert st["counters"]["review_retries"] == 0 and not st["counters"].get(
+        "review_retries_by_persona")
+    assert PG.usage_until(cfg) is not None
+    st = S.read_state(cfg, cid)
+    S.write_state(cfg, cid, dict(st, state="TRIAGING"))
+    row, st = _apply(ctx, cfg, cid, "triage", persona="gate_triager", run_id="003-gate_triager",
+                     run_result=_usage_rr(), budget=0.5)
+    assert (row["to"], row["reason"]) == ("TRIAGING", "usage_paused")
+    assert st["counters"]["triage_retries"] == 0
+
+
+def test_adversarial_major_also_reported_by_another_reviewer_stays_blocking():
+    tri = Q.triage_reviews({
+        CONF: _v("pass", score=97),
+        TEST: _v("fix", _f("major", "clip the timeline"), score=70),
+        ADV: _v("fix", _f("major", "clip the timeline"), score=60),
+    }, PROFILE)
+    assert tri["outcome"] == "fix"
+    assert [f["title"] for f in tri["blocking"]] == ["clip the timeline"]
+    assert tri["blocking"][0]["personas"] == [TEST, ADV]
+    assert not tri["advisory"] and set(tri["fixing"]) == {TEST, ADV}
+
+
+def test_unmet_ac_leaves_the_adversarial_major_undemoted():
+    conf = _v("pass", score=97)
+    conf["ac_assessment"] = [{"ac": "does the thing", "met": False, "evidence": "no"}]
+    tri = Q.triage_reviews({CONF: conf, TEST: _v("pass"),
+                            ADV: _v("fix", _f("major", "clip"), score=50)}, PROFILE)
+    assert tri["outcome"] == "fix"
+    assert any(f["title"] == "clip" for f in tri["blocking"])
+
+
+def test_demoted_major_is_filed_as_a_follow_up_at_close():
+    tri = Q.triage_reviews({CONF: _v("pass", score=97), TEST: _v("pass"),
+                            ADV: _v("fix", _f("major", "clip the timeline"), score=54)}, PROFILE)
+    assert tri["outcome"] == "pass" and tri["fixing"] == []
+    entries = FU.considered("SPEC-0001", [], {"blocking": tri["blocking"],
+                                              "advisory": tri["advisory"], "waived": []})
+    assert [e["title"] for e in entries] == ["clip the timeline"]
 
 
 def test_loop_auto_resume_once_only_when_the_must_fix_set_shrinks():
@@ -126,6 +225,8 @@ def test_loop_auto_resume_once_only_when_the_must_fix_set_shrinks():
         {"severity": "must_fix", "title": "B"},
     ]))
     assert Q.loop_can_auto_resume(counters, ["a"]) is True
+    assert Q.loop_can_auto_resume(counters, ["a", "c"]) is False        # a swapped title
+    assert Q.loop_can_auto_resume(counters, Q.must_fix_titles(["  A ", "B"])) is False
     assert Q.loop_can_auto_resume(counters, ["a", "b"]) is False
     assert Q.loop_can_auto_resume(counters, ["a", "b", "c"]) is False
     assert Q._maybe_loop_auto_resume({}, counters, [{"severity": "must_fix", "title": "A"}])
@@ -139,3 +240,83 @@ def test_cursor_review_round_budget_is_twice_the_loop_max():
     assert Q.review_rounds_spent(counters, PROFILE) is True
     assert Q.review_rounds_spent({"review_rounds": 5}, PROFILE) is False
     assert "round_budget" in Q.PARK_REASONS and "spec_status" in Q.PARK_REASONS
+
+
+def _cursor(cfg, cid, **counters):
+    st = S.read_state(cfg, cid)
+    st["runner"] = "cursor"
+    st["counters"].update(counters)
+    S.write_state(cfg, cid, st)
+
+
+def _fix_review(*titles):
+    return {"verdict": "fix", "score": 50, "ac_assessment": [], "fix_brief": "do it",
+            "findings": [{"severity": "must_fix", "title": t, "detail": "d", "files": ["a.py"]}
+                         for t in titles]}
+
+
+def test_cursor_review_fix_counts_a_round_and_parks_at_the_cap(opened):
+    cfg, cid, ctx = opened
+    _cursor(cfg, cid)
+    cap = Q.cursor_review_cap(ctx.profile(S.read_state(cfg, cid)))
+    row, st = _review_apply(ctx, cfg, cid, _fix_review("a"))
+    assert row["to"] == "IMPLEMENTING" and st["counters"]["review_rounds"] == 1
+    row, st = _review_apply(ctx, cfg, cid, _fix_review("a"), review_rounds=cap)
+    assert st["state"] == "PARKED" and st["park"]["reason"] == "round_budget"
+    assert st["park"]["resume_to"] == "SPEC_WRITING" and st["counters"]["review_rounds"] == cap
+
+
+def test_other_runners_and_gate_triage_never_count_a_round(opened):
+    cfg, cid, ctx = opened
+    row, st = _review_apply(ctx, cfg, cid, _fix_review("a"))
+    assert row["to"] == "IMPLEMENTING" and not st["counters"].get("review_rounds")
+    _cursor(cfg, cid, loops=0)
+    st = S.read_state(cfg, cid)
+    S.write_state(cfg, cid, dict(st, state="TRIAGING"))
+    row, st = _apply(ctx, cfg, cid, "triage", persona="gate_triager", run_id="003-gate_triager",
+                     run_result=_rr(_verdict("fix", must_fix=["a"])), budget=0.5)
+    assert row["to"] == "IMPLEMENTING" and not st["counters"].get("review_rounds")
+
+
+def test_triage_path_auto_resumes_once_and_leaves_review_rounds(opened):
+    cfg, cid, ctx = opened
+    _cursor(cfg, cid, loops=3, review_rounds=2, must_fix_baseline=["a", "b"],
+            must_fix_baseline_set=True)
+    st = S.read_state(cfg, cid)
+    S.write_state(cfg, cid, dict(st, state="TRIAGING"))
+    row, st = _apply(ctx, cfg, cid, "triage", persona="gate_triager", run_id="003-gate_triager",
+                     run_result=_rr(_verdict("fix", must_fix=["a"])), budget=0.5)
+    assert (row["to"], row["reason"]) == ("IMPLEMENTING", "loop_auto_resume")
+    c = st["counters"]
+    assert c["loop_auto_resumes"] == 1 and c["loops"] == 0 and c["review_rounds"] == 2
+    assert "must_fix_baseline" not in c
+    _cursor(cfg, cid, loops=3, must_fix_baseline=["a", "b"], must_fix_baseline_set=True)
+    st = S.read_state(cfg, cid)
+    S.write_state(cfg, cid, dict(st, state="TRIAGING"))
+    row, st = _apply(ctx, cfg, cid, "triage", persona="gate_triager", run_id="004-gate_triager",
+                     run_result=_rr(_verdict("fix", must_fix=["a"])), budget=0.5)
+    assert st["state"] == "PARKED" and st["park"]["reason"] == "loop_exhausted"
+
+
+def test_round_budget_beats_the_auto_resume(opened):
+    cfg, cid, ctx = opened
+    _cursor(cfg, cid, loops=3, review_rounds=6, must_fix_baseline=["a", "b"],
+            must_fix_baseline_set=True)
+    row, st = _review_apply(ctx, cfg, cid, _fix_review("a"))
+    assert st["state"] == "PARKED" and st["park"]["reason"] == "round_budget"
+    assert not st["counters"].get("loop_auto_resumes")
+
+
+def test_resume_resets_review_rounds_only_for_round_budget(opened):
+    cfg, cid, ctx = opened
+    _park(cfg, cid, "round_budget", "SPEC_WRITING", review_rounds=6, loop_auto_resumes=1)
+    Q.apply_resume(cfg, Q.plan_resume(cfg, cid))
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "SPEC_WRITING"
+    assert st["counters"]["review_rounds"] == 0 and st["counters"]["loop_auto_resumes"] == 1
+    _park(cfg, cid, "loop_exhausted", "IMPLEMENTING", review_rounds=4, loop_auto_resumes=1,
+          loops=3, must_fix_baseline=["a"], must_fix_baseline_set=True)
+    Q.apply_resume(cfg, Q.plan_resume(cfg, cid, reset_loops=True))
+    c = S.read_state(cfg, cid)["counters"]
+    assert c["review_rounds"] == 4 and c["loop_auto_resumes"] == 1 and c["loops"] == 0
+    assert "must_fix_baseline" not in c and "must_fix_baseline_set" not in c

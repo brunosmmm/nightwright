@@ -29,6 +29,11 @@ flowchart LR
 
 Every `nw queue` command that changes something is a dry run until you add `--yes`.
 
+Three parks limit where a resume can go; every other target is rejected, and abandon always works:
+`diverging_rework` (the spec is the problem) resumes only to `SPEC_WRITING`; `round_budget` (a
+cursor campaign spent its review rounds) resumes only to `SPEC_WRITING`, which starts a fresh
+budget; `spec_status` (close failed only because the spec is not `done`) resumes only to `CLOSING`.
+
 The full table (more than thirty reasons), the red-base procedure, escalations, cost handling and
 how the optional conductor resolves stops are in the reference:
 [Operating the loop (full manual)](operate-reference.md).

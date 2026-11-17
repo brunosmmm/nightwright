@@ -1,7 +1,7 @@
 ---
 id: SPEC-0468
 title: Stop the queue from thrashing a finished campaign
-status: accepted
+status: done
 owner: user
 created: 2026-11-08
 updated: 2026-11-16
@@ -125,52 +125,52 @@ automatic resume, using the triager verdict's `must_fix` list, and does not incr
 
 ## Acceptance criteria
 
-- [ ] An error result with an empty `result` and `error_message` "You're out of usage"
+- [x] An error result with an empty `result` and `error_message` "You're out of usage"
       stores that sentence as the run's result text, and the text is transient.
-- [ ] For each of the markers `out of usage`, `usage limit` and `feature_unavailable` on
+- [x] For each of the markers `out of usage`, `usage limit` and `feature_unavailable` on
       an error result, `usage-pause.json` holds until now + 15 minutes, and `is_rate_limit`
       stays false for it.
-- [ ] While `usage-pause.json` is in the future, the persona gate admits no campaign step
+- [x] While `usage-pause.json` is in the future, the persona gate admits no campaign step
       and `redmain.step` returns `none` instead of `open_fixforward`.
-- [ ] A review or gate triage whose failed runs are usage exhaustion does not increment
+- [x] A review or gate triage whose failed runs are usage exhaustion does not increment
       `review_retries` or `triage_retries`.
-- [ ] Conformance `pass`, empty must-fix set after waiver, empty unmet-AC list, and a
+- [x] Conformance `pass`, empty must-fix set after waiver, empty unmet-AC list, and a
       `major` reported only by `adversarial_reviewer`, with no other major: outcome is
       `pass`, the finding is in `advisory` and not in `fixing`, and it is filed as a
       follow-up at close.
-- [ ] The same inputs plus a `major` from the test reviewer: outcome is `fix`, `fixing`
+- [x] The same inputs plus a `major` from the test reviewer: outcome is `fix`, `fixing`
       holds only the test-reviewer finding, and the adversarial major is still in
       `advisory`.
-- [ ] The same inputs, but the adversarial major is also reported by another reviewer:
+- [x] The same inputs, but the adversarial major is also reported by another reviewer:
       the finding is not demoted and stays in `fixing`.
-- [ ] An adversarial must-fix, or a conformance verdict that is not `pass`, or a non-empty
+- [x] An adversarial must-fix, or a conformance verdict that is not `pass`, or a non-empty
       unmet-AC list, leaves the adversarial major undemoted.
-- [ ] `plan_resume` for `diverging_rework` accepts `SPEC_WRITING` and raises for each of
+- [x] `plan_resume` for `diverging_rework` accepts `SPEC_WRITING` and raises for each of
       `IMPLEMENTING`, `GATING`, `REVIEWING`, `DIVERGENCE_TRIAGE`, `CLOSING` and
       `TRIAGING`; `diverging_rework` parks with `resume_to` `SPEC_WRITING`.
-- [ ] `plan_resume` for `round_budget` accepts `SPEC_WRITING` and raises for each of the
+- [x] `plan_resume` for `round_budget` accepts `SPEC_WRITING` and raises for each of the
       same six other targets.
-- [ ] A close outcome whose only synthetic gate is `spec-dod` parks `spec_status` with
+- [x] A close outcome whose only synthetic gate is `spec-dod` parks `spec_status` with
       `resume_to` `CLOSING` and does not enter `TRIAGING`. `plan_resume` for `spec_status`
       accepts `CLOSING` and raises for every other target.
-- [ ] Abandon moves a campaign parked on each of `diverging_rework`, `round_budget` and
+- [x] Abandon moves a campaign parked on each of `diverging_rework`, `round_budget` and
       `spec_status` to `ABANDONED`.
-- [ ] With a baseline of titles `{a, b}`, the first `loop_exhausted` with `{a}` returns to
+- [x] With a baseline of titles `{a, b}`, the first `loop_exhausted` with `{a}` returns to
       `IMPLEMENTING` and sets `loop_auto_resumes` to 1; a second exhaustion parks.
       Equal-size `{a, c}` (a swapped title) and larger sets park the first time, and
       `{A , b}` after trimming and case-folding equals `{a, b}` in cardinality and parks.
-- [ ] The triage path auto-resumes once when the triager verdict's `must_fix` list is
+- [x] The triage path auto-resumes once when the triager verdict's `must_fix` list is
       smaller than the baseline, and `review_rounds` is unchanged by it.
-- [ ] A cursor campaign at `review_rounds == 2 * loop_max` parks `round_budget` on the
+- [x] A cursor campaign at `review_rounds == 2 * loop_max` parks `round_budget` on the
       next review fix. A non-cursor campaign never increments `review_rounds`, a
       gate-triage fix never increments it, and a cursor review-driven implement round
       increments it by 1.
-- [ ] A cursor campaign at the cap whose `loop_exhausted` also has a smaller must-fix set
+- [x] A cursor campaign at the cap whose `loop_exhausted` also has a smaller must-fix set
       parks `round_budget`, not the auto-resume, and leaves `loop_auto_resumes` at 0.
-- [ ] A resume to `SPEC_WRITING` from `round_budget` sets `review_rounds` to 0 and leaves
+- [x] A resume to `SPEC_WRITING` from `round_budget` sets `review_rounds` to 0 and leaves
       `loop_auto_resumes`; a loop-resetting resume from `loop_exhausted` leaves both
       `review_rounds` and `loop_auto_resumes` unchanged and clears the baseline.
-- [ ] `docs/product/loop/operate.md` names `spec_status` and `round_budget`, with the
+- [x] `docs/product/loop/operate.md` names `spec_status` and `round_budget`, with the
       allowed resume targets from the Decision 3 table.
 
 ## Test plan
@@ -197,6 +197,27 @@ automatic resume, using the triager verdict's `must_fix` list, and does not incr
 - **Regression guard:** existing review tests still require a test-reviewer or
   conformance major to block. The rate-limit backoff tests are unchanged.
 
+### Test record (2026-11-16)
+
+- `uv run pytest -q tests/test_thrash_brakes.py`: 25 passed (usage marker pauses, retry
+  counters, demotion cases, per-reason resume allowlist and abandon, auto-resume predicate,
+  triage-path auto-resume, round cap and order, `round_budget` resume reset).
+- `uv run pytest -q -n 4` over the queue, divergence, review, redmain, runner, security and docs
+  modules (the directly related set): 550 passed. The full suite is left to gating.
+- `python3 tools/test_tiers.py --check` exits 0; `python3 tools/spec_lint.py` exits 0.
+- Manual verification (`nw workers check box`) was not re-run in this loop; Rollout records
+  the worker update.
+
+### As shipped (2026-11-16)
+
+The first implementation (commit 26071e53) already carried the usage pause, demotion, resume
+guard and round budget. This loop made the guard an allowlist (`queue.RESUME_ALLOWLIST`,
+so `CLOSING`, `TRIAGING` and the other targets are rejected for `diverging_rework` and
+`round_budget`), made a `round_budget` resume to `SPEC_WRITING` reset `review_rounds`, and
+added the tests above. The park table of the full manual is now
+`docs/product/loop/operate-reference.md`; `docs/product/loop/operate.md` carries a short
+paragraph naming `diverging_rework`, `round_budget` and `spec_status` with their targets.
+
 ## Rollout / migration
 
 The live worker is updated to this checkout's build, which already allowlists
@@ -208,11 +229,11 @@ next occurrence. `review_rounds` and `loop_auto_resumes` start at 0 on old state
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 
