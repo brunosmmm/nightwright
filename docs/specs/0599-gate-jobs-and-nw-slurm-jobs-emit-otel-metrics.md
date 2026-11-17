@@ -238,6 +238,14 @@ No job id, branch, requester, worker name or path is ever an attribute.
   `bool(target.get("adhoc"))`, so targets built before this spec create a non-ad-hoc record.
 - `service.instance.id` is `<role>@<hostname>`; histograms use views with explicit buckets
   (duration 1..3600 s, mem 512..16384 MiBy, cpus 1..16).
+- Gate round 1 failed `tests/test_federation_mail.py::test_outbox_batches_are_capped_by_count_and_bytes`
+  on the worker box. Not caused by this branch: no federation file imports or reads `otel`, and the
+  test passes here alone and in three runs of the whole file. `relay_mail` waits `POOL_WAIT_S` (2.5 s)
+  for each host's GET+POST and drops a host still running, "neither acked nor moved"; on a loaded box
+  the signed 200-message POST overran that bound, the outbox was not acked, and the second pass re-sent
+  from uid 0. The test now sets `F.POOL_WAIT_S` to 60 s (monkeypatched, restored by pytest) so it no
+  longer races the wall clock; `federation.py` is unchanged. Confirmed by forcing a tiny bound, which
+  reproduces the dropped first batch.
 
 ## Definition of done
 
