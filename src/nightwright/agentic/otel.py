@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import socket
+import uuid
 from contextlib import contextmanager
 
 METER = "nightwright"
@@ -33,6 +34,7 @@ EXIT_OUTCOMES = {0: "green", 1: "red", 2: "cannot-start", 3: "box-unavailable",
                  4: "box-unavailable", 130: "cancelled"}
 
 _state: dict = {}                       # provider + instruments once `start` has run
+_pending: dict = {}                     # the open `session`: cfg + role, started on first record
 
 
 def outcome(status) -> str:
@@ -87,6 +89,7 @@ def start(cfg, role: str, reader=None) -> bool:
     skips the enablement check)."""
     if _state:
         return True
+    provider = None
     try:
         if reader is None and not enabled(cfg):
             return False
@@ -100,8 +103,14 @@ def start(cfg, role: str, reader=None) -> bool:
             reader = PeriodicExportingMetricReader(
                 OTLPMetricExporter(timeout=FLUSH_TIMEOUT_S),   # bounds an unreachable endpoint
                 export_interval_millis=int(s["export_interval_s"] * 1000))
-        res = Resource.create({"service.name": s["service_name"],
-                               "service.instance.id": f"{role}@{socket.gethostname()}"})
+        # One resource per process: gate processes are short-lived and export cumulative sums
+        # from zero, so a shared identity would have a backend read them as one resetting series.
+        attrs = {"service.instance.id": instance_id(role)}
+        if not os.environ.get("OTEL_SERVICE_NAME"):
+            attrs["service.name"] = s["service_name"]
+        if "service.instance.id" in os.environ.get("OTEL_RESOURCE_ATTRIBUTES", ""):
+            del attrs["service.instance.id"]                 # the operator's choice wins
+        res = Resource.create(attrs)
         views = [View(instrument_name=n, aggregation=ExplicitBucketHistogramAggregation(b))
                  for n, b in BUCKETS.items()]
         provider = MeterProvider(resource=res, metric_readers=[reader], views=views,
@@ -122,16 +131,39 @@ def start(cfg, role: str, reader=None) -> bool:
         return True
     except Exception:
         _state.clear()
+        try:                                                # stop a half-built provider's reader
+            if provider is not None:
+                provider.shutdown()
+        except Exception:
+            pass
         return False
 
 
+def instance_id(role: str) -> str:
+    """`<role>@<host>:<pid>-<random>`: unique per process (the random part survives pid reuse)."""
+    return f"{role}@{socket.gethostname()}:{os.getpid()}-{uuid.uuid4().hex[:8]}"
+
+
+def _ensure() -> bool:
+    """True when metrics are live; the first call inside an open `session` starts them (once),
+    so a process that records nothing (the `--detach` parent, a reused job) never builds an
+    exporter."""
+    if _state:
+        return True
+    if _pending and not _pending.get("tried"):
+        _pending["tried"] = True
+        return start(_pending["cfg"], _pending["role"])
+    return False
+
+
 def flush(timeout_s: float = FLUSH_TIMEOUT_S) -> None:
-    """Export what is buffered, bounded by `timeout_s`; never raises."""
+    """Export what is buffered, bounded by `timeout_s`; never raises, a Ctrl-C included, so it
+    cannot replace a gate's exit code."""
     try:
         p = _state.get("provider")
         if p is not None:
             p.force_flush(timeout_millis=int(timeout_s * 1000))
-    except Exception:
+    except (Exception, KeyboardInterrupt):
         pass
 
 
@@ -148,13 +180,18 @@ def _reset() -> None:
 
 @contextmanager
 def session(cfg, role: str):
-    """Start telemetry for the body and flush it in a `finally`, so a `sys.exit(...)` out of the
-    body (SystemExit) still exports. Does nothing, and adds no latency, when disabled."""
-    start(cfg, role)
+    """Telemetry for the body, flushed in a `finally` so a `sys.exit(...)` out of the body
+    (SystemExit) still exports. Started on the first record (see `_ensure`); does nothing, and
+    adds no latency, when disabled or when the body records nothing."""
+    _pending.clear()
+    _pending.update(cfg=cfg, role=role)
     try:
         yield
     finally:
-        flush(timeout_s=FLUSH_TIMEOUT_S)
+        try:
+            flush(timeout_s=FLUSH_TIMEOUT_S)
+        finally:
+            _pending.clear()
 
 
 def _attrs(project, tier, **more) -> dict:
@@ -170,7 +207,7 @@ def _count(project, tier, outcome_, code) -> None:
 def record_finish(rec) -> None:
     """One duration sample and one outcome increment for a job that reached a final status."""
     try:
-        if not _state or not isinstance(rec, dict):
+        if not isinstance(rec, dict) or not _ensure():
             return
         project, tier = rec.get("project"), tier_label(rec)
         out, code = outcome(rec.get("status")), rec.get("exit")
@@ -188,7 +225,7 @@ def record_exit(project, tier, code) -> None:
     """One outcome increment, no duration, for an `nw gate run` that ended before a job record
     existed (`project`/`tier` None or `-` when `resolve` did not get that far)."""
     try:
-        if _state:
+        if _ensure():
             _count(project, tier, outcome_for_exit(code), code)
     except Exception:
         pass
@@ -198,16 +235,20 @@ def record_adhoc(rec) -> None:
     """The cpus, memory and licenses an ad-hoc `--cmd` job requested: only the keys it set, so
     worker defaults are not reported as requests; nothing for a project-gate job."""
     try:
-        if not _state or not isinstance(rec, dict) or not rec.get("adhoc"):
+        if not isinstance(rec, dict) or not rec.get("adhoc") or not _ensure():
             return
         from . import gate_resources as GR
         res = (rec.get("gate_cfg") or [{}])[0].get("resources") or {}
         a = _attrs(rec.get("project"), tier_label(rec))
-        if res.get("cpus") is not None:
-            _state["cpus"].record(int(res["cpus"]), a)
-        if res.get("mem") is not None:
-            _state["mem"].record(GR.mem_mb(res["mem"]), a)
-        for name, n in GR.parse_licenses(res.get("licenses")).items():
+        # compute everything first, so a bad value records none of the three
+        cpus = int(res["cpus"]) if res.get("cpus") is not None else None
+        mem = GR.mem_mb(res["mem"]) if res.get("mem") is not None else None
+        lic = GR.parse_licenses(res.get("licenses"))
+        if cpus is not None:
+            _state["cpus"].record(cpus, a)
+        if mem is not None:
+            _state["mem"].record(mem, a)
+        for name, n in lic.items():
             _state["licenses"].add(n, {**a, "license": name})
     except Exception:
         pass

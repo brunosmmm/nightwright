@@ -193,16 +193,100 @@ def test_a_failing_reader_makes_start_a_noop():
 
 def test_session_flushes_once_on_return_and_on_systemexit(monkeypatch):
     calls = []
-    monkeypatch.setattr(OT, "start", lambda cfg, role, reader=None: calls.append(("start", role)))
     monkeypatch.setattr(OT, "flush", lambda timeout_s=0: calls.append(("flush", timeout_s)))
     with OT.session({}, "gate"):
         pass
-    assert calls == [("start", "gate"), ("flush", 5)]
+    assert calls == [("flush", 5)]
     calls.clear()
     with pytest.raises(SystemExit) as e:
         with OT.session({}, "gate"):
             raise SystemExit(3)
-    assert e.value.code == 3 and calls == [("start", "gate"), ("flush", 5)]
+    assert e.value.code == 3 and calls == [("flush", 5)] and OT._pending == {}
+
+
+def test_a_ctrl_c_in_flush_cannot_replace_the_exit_code(reader, monkeypatch):
+    def boom(**_k):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(OT._state["provider"], "force_flush", boom)
+    with pytest.raises(SystemExit) as e:
+        with OT.session({}, "gate"):
+            raise SystemExit(1)
+    assert e.value.code == 1
+
+
+def test_session_starts_telemetry_on_the_first_record_only(monkeypatch):
+    OT._reset()
+    started = []
+    monkeypatch.setattr(OT, "start", lambda cfg, role, reader=None: started.append(role) or False)
+    with OT.session({}, "gate"):                    # records nothing: no exporter is built
+        pass
+    assert started == []
+    with OT.session({}, "gate"):
+        OT.record_exit("P", "loop", 3)
+        OT.record_exit("P", "loop", 3)
+    assert started == ["gate"]                      # once, however many records
+
+
+def test_start_is_idempotent(reader):
+    provider = OT._state["provider"]
+    from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+    assert OT.start({}, "gate", reader=InMemoryMetricReader()) is True
+    assert OT._state["provider"] is provider
+
+
+def _resource_attrs(rd):
+    return dict(rd.get_metrics_data().resource_metrics[0].resource.attributes)
+
+
+def test_each_process_gets_its_own_service_instance_id(monkeypatch):
+    from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+    monkeypatch.delenv("OTEL_SERVICE_NAME", raising=False)
+    monkeypatch.delenv("OTEL_RESOURCE_ATTRIBUTES", raising=False)
+    ids = []
+    for pid in (101, 102):
+        OT._reset()
+        monkeypatch.setattr(OT.os, "getpid", lambda pid=pid: pid)
+        r = InMemoryMetricReader()
+        assert OT.start({}, "gate", reader=r)
+        OT.record_exit("P", "loop", 3)
+        attrs = _resource_attrs(r)
+        assert attrs["service.name"] == "nightwright"
+        ids.append(attrs["service.instance.id"])
+    OT._reset()
+    assert ids[0] != ids[1] and ids[0].startswith("gate@") and ":101-" in ids[0]
+    # the same pid twice (pid reuse) still differs
+    assert OT.instance_id("gate") != OT.instance_id("gate")
+
+
+def test_standard_env_variables_win_over_the_defaults(monkeypatch):
+    from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+    monkeypatch.setenv("OTEL_SERVICE_NAME", "from-env")
+    monkeypatch.setenv("OTEL_RESOURCE_ATTRIBUTES", "service.instance.id=mine,team=x")
+    OT._reset()
+    r = InMemoryMetricReader()
+    assert OT.start({"agentic": {"otel": {"service_name": "cfg"}}}, "gate", reader=r)
+    OT.record_exit("P", "loop", 3)
+    attrs = _resource_attrs(r)
+    OT._reset()
+    assert attrs["service.name"] == "from-env" and attrs["service.instance.id"] == "mine"
+    assert attrs["team"] == "x"
+
+
+def test_a_bad_resource_value_records_none_of_the_three(reader):
+    OT.record_adhoc(_rec(adhoc=True, gate_cfg=[
+        {"name": "cmd-1", "resources": {"cpus": 4, "mem": "not-a-size"}}]))
+    assert points(reader, "nw.gate.adhoc.cpus") == []
+
+
+def test_pyproject_declares_the_otel_extra_and_the_dev_sdk():
+    import tomllib
+    from pathlib import Path
+    doc = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())
+    extra = doc["project"]["optional-dependencies"]["otel"]
+    assert any(x.startswith("opentelemetry-sdk") for x in extra)
+    assert any(x.startswith("opentelemetry-exporter-otlp-proto-http") for x in extra)
+    assert any(x.startswith("opentelemetry-sdk") for x in doc["dependency-groups"]["dev"])
+    assert not any("opentelemetry" in d for d in doc["project"]["dependencies"])
 
 
 def test_disabled_session_is_inert(monkeypatch):

@@ -1024,13 +1024,34 @@ def test_a_reused_job_records_nothing_in_the_following_process(gw, monkeypatch, 
     t = J.resolve(gw["cfg"], worktree=str(gw["repo"]), cmds=["python3 -c 'print(1)'"])
     rec, _ = J.create(gw["cfg"], t, "alice", pid=os.getpid())      # a live job of "another" run
     J.update(gw["cfg"], rec["id"], status="running")
-    done = threading.Timer(0.3, lambda: J.update(gw["cfg"], rec["id"], status="passed", exit=0))
-    done.start()
-    try:
-        r = _invoke(gw["cfg"], monkeypatch, "run", "--worktree", str(gw["repo"]), *CMD)
-    finally:
-        done.cancel()
+    # the other process ends the job; `follow` returns its final record at once, no wall clock
+    monkeypatch.setattr(J, "follow", lambda cfg, jid, stop=None, poll_s=1.0: J.update(
+        cfg, jid, status="passed", exit=0))
+    r = _invoke(gw["cfg"], monkeypatch, "run", "--worktree", str(gw["repo"]), *CMD)
     assert "reused" in r.output and _outcomes(otel["reader"]) == []
+    assert otel["flushes"] == [5]
+
+
+@pytest.mark.parametrize("status", ["error", "unavailable", "cancelled", "transport_error"])
+def test_finish_counts_each_non_run_status_once(gw, otel, status):
+    t = J.resolve(gw["cfg"], worktree=str(gw["repo"]), cmds=["true"])
+    rec, _ = J.create(gw["cfg"], t, "alice")
+    J._finish(gw["cfg"], rec["id"], status, error="x")
+    (a, v), = _outcomes(otel["reader"])
+    assert (a["outcome"], a["exit_code"], a["tier"], a["project"]) == (
+        otel["OT"].OUTCOMES[status], J.EXIT[status], "adhoc", "-") and v == 1
+    assert "nw.gate.job.duration" in _names(otel["reader"])
+
+
+def test_a_job_error_with_code_3_is_counted_box_unavailable(gw, monkeypatch, otel):
+    def refuse(*a, **k):
+        raise J.JobError(3, "no box")
+    monkeypatch.setattr(J, "resolve", refuse)
+    r = _invoke(gw["cfg"], monkeypatch, "run", "--worktree", str(gw["repo"]), *CMD)
+    assert r.exit_code == 3
+    (a, v), = _outcomes(otel["reader"])
+    assert (a["outcome"], a["exit_code"], a["project"]) == ("box-unavailable", 3, "-") and v == 1
+    assert "nw.gate.job.duration" not in _names(otel["reader"])
 
 
 def test_exec_child_records_one_outcome_and_flushes(gw, monkeypatch, otel):

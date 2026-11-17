@@ -238,6 +238,19 @@ No job id, branch, requester, worker name or path is ever an attribute.
   `bool(target.get("adhoc"))`, so targets built before this spec create a non-ad-hoc record.
 - `service.instance.id` is `<role>@<hostname>`; histograms use views with explicit buckets
   (duration 1..3600 s, mem 512..16384 MiBy, cpus 1..16).
+- Review loop 2 (resource identity, flush, lazy start). `service.instance.id` is now
+  `<role>@<host>:<pid>-<random>`, unique per process, not `<role>@<hostname>` as designed: gate
+  processes are short-lived and export cumulative sums from zero, so a shared identity made a
+  backend read them as one resetting series and undercount outcomes. Unique identity was chosen over
+  delta temporality because every OTLP backend accepts cumulative data. `OTEL_SERVICE_NAME` and an
+  `OTEL_RESOURCE_ATTRIBUTES` `service.instance.id` win over these defaults.
+- `otel.session` no longer calls `start` on entry: it opens the session and the first `record_*`
+  inside it starts telemetry (once), so the `--detach` parent and a reused-job `--wait` process,
+  which record nothing, never build an exporter. Pre-record exits record, so they start it. The
+  `finally` still flushes (a no-op when nothing started), and `flush` also swallows
+  `KeyboardInterrupt` so a Ctrl-C cannot replace the gate's exit code.
+- A `start` that fails after building the provider shuts it down; `record_adhoc` computes cpus, mem
+  and licenses before recording any, so a bad value records none.
 - Gate round 1 failed `tests/test_federation_mail.py::test_outbox_batches_are_capped_by_count_and_bytes`
   on the worker box. Not caused by this branch: no federation file imports or reads `otel`, and the
   test passes here alone and in three runs of the whole file. `relay_mail` waits `POOL_WAIT_S` (2.5 s)

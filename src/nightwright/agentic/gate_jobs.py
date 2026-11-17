@@ -258,8 +258,9 @@ def _git(cwd, *args) -> str | None:
 def resolve(cfg, *, project=None, worktree=None, branch=None, base=None, tier="loop",
             cmds=(), gate_timeout_s: int = 1200, cpus=None, mem=None, licenses=()) -> dict:
     """What a job gates: `{project, repo, worktree, branch, commit, tree, base, tier, gates,
-    skipped, key, adhoc}`. `adhoc` (SPEC-0599) is True for `--cmd` gates. A precondition that fails raises JobError(2). `cpus`, `mem`, `licenses`
-    (SPEC-0571) size the ad-hoc `--cmd` gates' Slurm request."""
+    skipped, key, adhoc}`; `adhoc` (SPEC-0599) is True for `--cmd` gates. A precondition that
+    fails raises JobError(2). `cpus`, `mem`, `licenses` (SPEC-0571) size the ad-hoc `--cmd`
+    gates' Slurm request."""
     if tier not in TIERS:
         raise JobError(2, f"--tier must be one of {', '.join(TIERS)}")
     wt = Path(worktree or os.getcwd()).resolve()
