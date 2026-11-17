@@ -207,11 +207,22 @@ def test_do_spec_review_mapped_credential_skips_escalation(tmp_path, monkeypatch
     assert not [r for r in ESC.list_all(cfg, "open") if r.get("kind") == "backend_unavailable"]
 
 
+def _fake_node_path(tmp_path):
+    """A PATH whose only `node` is a fake in tmp_path, so the Pi preflight's node check
+    passes regardless of the host (IDEA-1456)."""
+    d = tmp_path / "fakebin"
+    d.mkdir(exist_ok=True)
+    node = d / "node"
+    node.write_text("#!/bin/sh\nexit 0\n")
+    node.chmod(0o755)
+    return str(d) + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin")
+
+
 def test_pi_real_script_has_no_stub_package_json(tmp_path, monkeypatch):
     stub = (Path(__file__).resolve().parent.parent / "src/nightwright/agentic"
             / "node_modules/@earendil-works/pi-coding-agent/package.json")
     assert not stub.is_file()
-    env = {"HOME": str(tmp_path), "NODE_PATH": "", "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+    env = {"HOME": str(tmp_path), "NODE_PATH": "", "PATH": _fake_node_path(tmp_path)}
     monkeypatch.delenv("PI_CODING_AGENT_DIR", raising=False)
     assert BP.check("pi", environ=env) == "pi-coding-agent is not installed"
 
@@ -230,7 +241,7 @@ def test_pi_sdk_found_via_node_path(tmp_path, monkeypatch):
     sdk.parent.mkdir(parents=True)
     sdk.write_text("{}")
     env = {"HOME": str(tmp_path), "NODE_PATH": str(leaf),
-           "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+           "PATH": _fake_node_path(tmp_path)}
     monkeypatch.setattr(BP, "_sdk_managed", lambda environ: False)
     assert BP.check("pi", environ=env) is None
     assert not calls
@@ -1302,7 +1313,7 @@ def test_check_pi_swallows_auth_recursion(tmp_path, monkeypatch):
     agent = tmp_path / "agent"
     agent.mkdir(parents=True)
     env = {"HOME": str(tmp_path), "PI_CODING_AGENT_DIR": str(agent),
-           "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+           "PATH": _fake_node_path(tmp_path)}
     nested = b"[" * 5000 + b"]" * 5000
     (agent / "auth.json").write_bytes(nested)
     assert BP.check("pi", environ=env, providers=["openai"]) == "no credential for provider openai"
@@ -1377,7 +1388,7 @@ def test_pi_managed_version_bom_and_invalid_utf8(tmp_path, monkeypatch):
     (rel / "dist" / "index.js").write_text("//")
     ver = agent / "install" / "current-version"
     env = {"HOME": str(tmp_path), "PI_CODING_AGENT_DIR": str(agent),
-           "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+           "PATH": _fake_node_path(tmp_path)}
     ver.write_bytes("\ufeff0.50.0\n".encode("utf-8"))
     assert BP.check("pi", environ=env) is None
     ver.write_bytes("\ufeff\ufeff0.50.0\n".encode("utf-8"))
