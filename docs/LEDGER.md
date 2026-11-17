@@ -369,7 +369,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0552](./specs/0552-leaner-agentic-campaign-loop.md) | Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions) | epic | accepted | — | 2026-11-11 |
 | [SPEC-0556](./specs/0556-resumable-implementer-and-reviewer-sessions.md) | Resumable implementer and reviewer sessions per backend, with a fresh-session fallback | feature | in-progress | — | 2026-11-11 |
 | [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) | Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) | feature | accepted | — | 2026-11-12 |
-| [SPEC-0599](./specs/0599-gate-jobs-and-nw-slurm-jobs-emit-otel-metrics.md) | Gate jobs emit OpenTelemetry metrics (facade, duration, outcome, ad-hoc resources) | feature | accepted | — | 2026-11-16 |
 
 ## Done
 
@@ -893,6 +892,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0595](./specs/0595-federation-wire-mac-domain-separation.md) | Federation wire MAC: domain-separate request and response signatures | feature | done | — | 2026-11-12 |
 | [SPEC-0596](./specs/0596-delta-rule-never-demotes-major-or-must-fix.md) | Delta rule never demotes a major or must_fix finding (basis_outside_delta marker) | feature | done | — | 2026-11-12 |
 | [SPEC-0597](./specs/0597-security-major-always-blocks.md) | A security major from any reviewer always blocks | feature | done | — | 2026-11-12 |
+| [SPEC-0599](./specs/0599-gate-jobs-and-nw-slurm-jobs-emit-otel-metrics.md) | Gate jobs emit OpenTelemetry metrics (facade, duration, outcome, ad-hoc resources) | feature | done | — | 2026-11-16 |
 
 ## Superseded / rejected
 

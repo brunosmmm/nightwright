@@ -27,6 +27,7 @@ from . import events as E
 from . import gate_slots as GS
 from . import gate_resources as GR
 from . import gates as G
+from . import otel as OT
 from . import project as P
 from . import remote_gates as RG
 from . import workers as WK
@@ -257,7 +258,7 @@ def _git(cwd, *args) -> str | None:
 def resolve(cfg, *, project=None, worktree=None, branch=None, base=None, tier="loop",
             cmds=(), gate_timeout_s: int = 1200, cpus=None, mem=None, licenses=()) -> dict:
     """What a job gates: `{project, repo, worktree, branch, commit, tree, base, tier, gates,
-    skipped, key}`. A precondition that fails raises JobError(2). `cpus`, `mem`, `licenses`
+    skipped, key, adhoc}`. `adhoc` (SPEC-0599) is True for `--cmd` gates. A precondition that fails raises JobError(2). `cpus`, `mem`, `licenses`
     (SPEC-0571) size the ad-hoc `--cmd` gates' Slurm request."""
     if tier not in TIERS:
         raise JobError(2, f"--tier must be one of {', '.join(TIERS)}")
@@ -323,7 +324,7 @@ def resolve(cfg, *, project=None, worktree=None, branch=None, base=None, tier="l
                                     sort_keys=True, default=str).encode()).hexdigest()[:16]
     return {"project": name, "repo": str(repo), "worktree": worktree_s, "branch": label,
             "commit": commit, "tree": tree, "base": base, "tier": tier, "gates": gates,
-            "skipped": skipped, "key": key}
+            "skipped": skipped, "key": key, "adhoc": bool(cmds)}
 
 
 def _state(job_id, project, repo, base, commit) -> dict:
@@ -358,6 +359,7 @@ def create(cfg, target: dict, by: str, pid: int | None = None) -> tuple[dict, bo
                "created_at": now_iso(), "created_epoch": time.time(),
                **{k: target[k] for k in ("key", "project", "repo", "worktree", "branch",
                                          "commit", "tree", "base", "tier", "skipped")},
+               "adhoc": bool(target.get("adhoc")),      # SPEC-0599: the telemetry tier label
                "gates": [g["name"] for g in target["gates"]], "gate_cfg": target["gates"],
                "worker": None, "result": [], "failing": [], "changed": None, "error": None}
         (job_dir(cfg, job_id) / "gates").mkdir(parents=True, exist_ok=True)
@@ -534,6 +536,7 @@ def _finish(cfg, job_id: str, status: str, **fields) -> dict:
     rec = update(cfg, job_id, status=status, exit=EXIT[status], finished_at=now_iso(),
                  duration=dur, **fields)
     _event(cfg, rec)
+    OT.record_finish(rec)                       # SPEC-0599: never raises
     return rec
 
 
@@ -546,6 +549,7 @@ def execute(cfg, job_id: str, *, stop: threading.Event | None = None,
     rec = update(cfg, job_id, pid=os.getpid(), status="waiting")
     if rec is None:
         raise ValueError(f"no gate job {job_id}")
+    OT.record_adhoc(rec)                        # SPEC-0599: once per ad-hoc job, never raises
     pools = worker_pools(cfg)
     if not pools:
         return _finish(cfg, job_id, "unavailable",

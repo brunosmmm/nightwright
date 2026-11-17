@@ -911,3 +911,153 @@ def test_docs_name_the_flags_and_the_cap_key():
         text = open(os.path.join(root, rel)).read()
         for needle in ("--cpus", "--mem", "--licenses", "agentic.gate_jobs.adhoc"):
             assert needle in text, (rel, needle)
+
+
+# ---- SPEC-0599: OpenTelemetry metrics ----------------------------------------------------------
+
+@pytest.fixture
+def otel(gw):
+    """Telemetry live on an in-memory reader; `flushes` counts `otel.flush` calls."""
+    metrics = pytest.importorskip("opentelemetry.sdk.metrics.export")
+    from nightwright.agentic import otel as OT
+    OT._reset()
+    r = metrics.InMemoryMetricReader()
+    assert OT.start(gw["cfg"], "gate", reader=r)
+    flushes = []
+    real = OT.flush
+    OT.flush = lambda timeout_s=5: (flushes.append(timeout_s), real(timeout_s=timeout_s))[1]
+    yield {"reader": r, "flushes": flushes, "OT": OT}
+    OT.flush = real
+    OT._reset()
+
+
+def _outcomes(reader):
+    data = reader.get_metrics_data()
+    out = []
+    for rm in (data.resource_metrics if data else []):
+        for sm in rm.scope_metrics:
+            for m in sm.metrics:
+                if m.name == "nw.gate.job.outcomes":
+                    out += [(dict(p.attributes), p.value) for p in m.data.data_points]
+    return out
+
+
+def _names(reader):
+    data = reader.get_metrics_data()
+    return {m.name for rm in (data.resource_metrics if data else [])
+            for sm in rm.scope_metrics for m in sm.metrics}
+
+
+def test_resolve_marks_cmd_targets_adhoc_and_create_stores_it(gw):
+    t = J.resolve(gw["cfg"], worktree=str(gw["repo"]), cmds=("true",))
+    assert t["adhoc"] is True and t["tier"] == "loop"
+    rec, _ = J.create(gw["cfg"], t, "alice")
+    assert rec["adhoc"] is True and rec["tier"] == "loop"
+    assert J.read(gw["cfg"], rec["id"])["adhoc"] is True
+
+
+def test_project_gates_are_not_adhoc(gw, monkeypatch):
+    pcfg = {"_root": str(gw["repo"]), "gates": [{"name": "unit", "cmd": "true"}]}
+    monkeypatch.setattr(P, "project_config", lambda c, n: pcfg)
+    monkeypatch.setattr(P, "gates_for", lambda p, tier: p["gates"])
+    t = J.resolve(gw["cfg"], project="Proj", worktree=str(gw["repo"]))
+    assert t["adhoc"] is False
+    rec, _ = J.create(gw["cfg"], t, "alice")
+    assert rec["adhoc"] is False
+
+
+def test_an_old_target_without_adhoc_creates_a_non_adhoc_record(gw):
+    t = J.resolve(gw["cfg"], worktree=str(gw["repo"]), cmds=("true",))
+    del t["adhoc"]
+    rec, _ = J.create(gw["cfg"], t, "alice")
+    assert rec["adhoc"] is False
+
+
+def test_gate_run_records_one_adhoc_outcome_and_resources(gw, monkeypatch, otel):
+    _workers(gw["cfg"], ("box", 4))
+    r = _invoke(gw["cfg"], monkeypatch, "run", "--worktree", str(gw["repo"]), *CMD,
+                "--cpus", "4", "--mem", "8G", "--by", "alice")
+    assert r.exit_code == 0, r.output
+    (a, v), = _outcomes(otel["reader"])
+    assert a["tier"] == "adhoc" and a["outcome"] == "green" and a["exit_code"] == 0 and v == 1
+    assert {"nw.gate.job.duration", "nw.gate.adhoc.cpus", "nw.gate.adhoc.mem"} <= _names(
+        otel["reader"])
+    assert otel["flushes"] == [5]
+
+
+def test_each_final_status_counts_once(gw, monkeypatch, otel):
+    _workers(gw["cfg"], ("box", 4))
+    gw["b"]["ok"] = False
+    assert _invoke(gw["cfg"], monkeypatch, "run", "--worktree", str(gw["repo"]),
+                   *CMD).exit_code == 1
+    gw["b"]["ok"], gw["b"]["raise"] = True, "link down"
+    assert _invoke(gw["cfg"], monkeypatch, "run", "--worktree", str(gw["repo"]),
+                   *CMD).exit_code == 4
+    got = sorted((a["outcome"], a["exit_code"]) for a, _v in _outcomes(otel["reader"]))
+    assert got == [("box-unavailable", 4), ("red", 1)]
+
+
+def test_no_placeable_worker_is_counted_without_a_job_record(gw, monkeypatch, otel):
+    r = _invoke(gw["cfg"], monkeypatch, "run", "--worktree", str(gw["repo"]), *CMD)
+    assert r.exit_code == 3
+    (a, v), = _outcomes(otel["reader"])
+    assert a["outcome"] == "box-unavailable" and a["exit_code"] == 3 and a["tier"] == "adhoc" and v == 1
+    assert "nw.gate.job.duration" not in _names(otel["reader"])
+    assert otel["flushes"] == [5] and J.list_jobs(gw["cfg"]) == []
+
+
+def test_disabled_and_job_error_are_counted_once_each(gw, monkeypatch, otel):
+    r = _invoke(gw["cfg"], monkeypatch, "run", "--worktree", str(gw["repo"]), "--base", "nope",
+                *CMD)
+    assert r.exit_code == 2
+    gw["cfg"]["agentic"]["gate_jobs"] = {"enabled": False}
+    r = _invoke(gw["cfg"], monkeypatch, "run", "--worktree", str(gw["repo"]), *CMD)
+    assert r.exit_code == 2
+    assert [(a["outcome"], a["exit_code"], a["project"], a["tier"])
+            for a, _v in _outcomes(otel["reader"])] == [("cannot-start", 2, "-", "adhoc")]
+    assert _outcomes(otel["reader"])[0][1] == 2          # both increments, one series
+    assert otel["flushes"] == [5, 5]
+
+
+def test_a_reused_job_records_nothing_in_the_following_process(gw, monkeypatch, otel):
+    _workers(gw["cfg"], ("box", 4))
+    t = J.resolve(gw["cfg"], worktree=str(gw["repo"]), cmds=["python3 -c 'print(1)'"])
+    rec, _ = J.create(gw["cfg"], t, "alice", pid=os.getpid())      # a live job of "another" run
+    J.update(gw["cfg"], rec["id"], status="running")
+    done = threading.Timer(0.3, lambda: J.update(gw["cfg"], rec["id"], status="passed", exit=0))
+    done.start()
+    try:
+        r = _invoke(gw["cfg"], monkeypatch, "run", "--worktree", str(gw["repo"]), *CMD)
+    finally:
+        done.cancel()
+    assert "reused" in r.output and _outcomes(otel["reader"]) == []
+
+
+def test_exec_child_records_one_outcome_and_flushes(gw, monkeypatch, otel):
+    _workers(gw["cfg"], ("box", 4))
+    t = J.resolve(gw["cfg"], worktree=str(gw["repo"]), cmds=["true"])
+    rec, _ = J.create(gw["cfg"], t, "alice")
+    r = _invoke(gw["cfg"], monkeypatch, "_exec", rec["id"], "--wait-s", "5")
+    assert r.exit_code == 0, r.output
+    (a, v), = _outcomes(otel["reader"])
+    assert a["outcome"] == "green" and a["tier"] == "adhoc" and v == 1
+    assert otel["flushes"] == [5]
+
+
+def test_a_telemetry_failure_leaves_the_job_and_event_unchanged(gw, monkeypatch, otel):
+    _workers(gw["cfg"], ("box", 4))
+
+    class Boom:
+        def record(self, *a, **k):
+            raise RuntimeError("exporter down")
+        add = record
+    for k in ("duration", "outcomes", "cpus", "mem", "licenses"):
+        otel["OT"]._state[k] = Boom()
+    r = _invoke(gw["cfg"], monkeypatch, "run", "--worktree", str(gw["repo"]), *CMD, "--cpus", "2",
+                "--json")
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.output)["status"] == "passed"
+    rec = J.read(gw["cfg"], "GATEJOB-0001")
+    assert rec["status"] == "passed" and rec["exit"] == 0
+    evs = [e for e in E.read_since(gw["cfg"], 0, types=["gate_job"])]
+    assert [e["data"]["status"] for e in evs] == ["running", "passed"]

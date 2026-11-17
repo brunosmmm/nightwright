@@ -30,6 +30,9 @@ docs = ["mkdocs-material>=9"]
 # `uv sync --extra cursor` and export CURSOR_API_KEY. Conductor/steward still use
 # the cursor-agent CLI and do not need this extra.
 cursor = ["cursor-sdk>=1.3.1"]
+# SPEC-0599: OTLP/HTTP metrics for gate jobs. Not a core dependency: with it absent every
+# `agentic.otel` call is a no-op. `uv sync --extra otel` + `OTEL_EXPORTER_OTLP_ENDPOINT`.
+otel = ["opentelemetry-sdk>=1.27", "opentelemetry-exporter-otlp-proto-http>=1.27"]
 
 [project.scripts]
 nw = "nightwright.cli:cli"
@@ -47,6 +50,8 @@ dev = [
     "pyte>=0.8",
     # SPEC-0143: strict docs build in CI / local pytest.
     "mkdocs-material>=9",
+    # SPEC-0599: the in-memory metric reader the telemetry tests assert through.
+    "opentelemetry-sdk>=1.27",
 ]
 
 [tool.hatch.build.targets.wheel]

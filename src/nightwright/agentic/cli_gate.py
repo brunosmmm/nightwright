@@ -4,6 +4,7 @@ box without a campaign. `run` creates (or reuses) a GATEJOB and either runs it i
 and `list` read and steer the records under `<agentic>/gatejobs/`."""
 from __future__ import annotations
 
+import functools
 import json
 import os
 import signal
@@ -17,6 +18,7 @@ import click
 from ..console import console
 from ..report import _dump_json
 from . import gate_jobs as J
+from . import otel as OT
 from .scoped_signals import scoped
 
 
@@ -45,6 +47,18 @@ def _stop_on_signals():
 
     with scoped({signal.SIGTERM: _handler, signal.SIGINT: _handler}):
         yield stop
+
+
+def _in_session(role: str):
+    """Run a command body inside `otel.session` (SPEC-0599): telemetry starts first and is
+    flushed in a `finally`, so the body's `sys.exit(...)` paths still export."""
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrapped(cfg, *a, **kw):
+            with OT.session(cfg, role):
+                return fn(cfg, *a, **kw)
+        return wrapped
+    return deco
 
 
 def _report(cfg, rec: dict, as_json: bool, reused: bool = False) -> int:
@@ -100,6 +114,7 @@ def _report(cfg, rec: dict, as_json: bool, reused: bool = False) -> int:
               help="per-gate timeout for ad-hoc --cmd gates (SPEC-0490)")
 @click.option("--json", "as_json", is_flag=True, help="emit nw.gatejob.v1 JSON")
 @click.pass_obj
+@_in_session("gate")
 def gate_run(cfg, project, worktree, branch, base, tier, cmds, cpus, mem, licenses, by, wait,
              wait_s, gate_timeout_s, as_json):
     """Gate a worktree or a branch on a worker box, without a campaign (SPEC-0381).
@@ -118,6 +133,7 @@ def gate_run(cfg, project, worktree, branch, base, tier, cmds, cpus, mem, licens
                                "`resources:` in .nw/project.yaml")
     if not J.settings(cfg)["enabled"]:
         console.print("standalone gate jobs are disabled (agentic.gate_jobs.enabled: false)")
+        OT.record_exit(None, "adhoc" if cmds else tier, 2)
         sys.exit(2)
     J.gc(cfg)
     try:
@@ -126,10 +142,12 @@ def gate_run(cfg, project, worktree, branch, base, tier, cmds, cpus, mem, licens
                            cpus=cpus, mem=mem, licenses=licenses)
     except J.JobError as e:
         console.print(f"nw gate run: {e.message}", highlight=False)
+        OT.record_exit(None, "adhoc" if cmds else tier, e.code)
         sys.exit(e.code)
     if not J.worker_pools(cfg):
         console.print("box unavailable: no placeable gate worker (nw workers list); "
                       "standalone gates never run locally", highlight=False)
+        OT.record_exit(target["project"], OT.tier_label(target), 3)
         sys.exit(3)
     if wait_s is None:
         wait_s = float(J.settings(cfg)["wait_s"])
@@ -158,6 +176,7 @@ def gate_run(cfg, project, worktree, branch, base, tier, cmds, cpus, mem, licens
 @click.argument("job_id")
 @click.option("--wait-s", type=float, default=J.DEFAULT_WAIT_S)
 @click.pass_obj
+@_in_session("gate")
 def gate_exec(cfg, job_id, wait_s):
     """Run a recorded job (the `--detach` child)."""
     with _stop_on_signals() as stop:
