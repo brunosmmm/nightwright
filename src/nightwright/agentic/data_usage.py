@@ -74,7 +74,9 @@ def _iso(ts: float | None) -> str | None:
     if ts is None:
         return None
     ts = min(max(ts, -62135596800), 253402300799)     # a wild mtime clamps to year 1 / 9999
-    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    d = datetime.fromtimestamp(ts, timezone.utc)
+    # not strftime: glibc's %Y does not zero-pad years below 1000 ("1-01-01...")
+    return f"{d.year:04d}-{d.month:02d}-{d.day:02d}T{d.hour:02d}:{d.minute:02d}:{d.second:02d}Z"
 
 
 def _walk(root: str):
