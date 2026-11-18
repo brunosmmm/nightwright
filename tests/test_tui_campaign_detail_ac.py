@@ -452,18 +452,23 @@ def test_terminal_idle_no_extra_model_calls(tmp_path, monkeypatch):
     real_open = builtins.open
     real_read_bytes = pathlib.Path.read_bytes
 
+    # os.path.realpath, not Path.resolve: on Python 3.12 the latter calls os.stat (patched
+    # below), which recursed until the xdist worker died.
+    def in_camp(path):
+        return camp_root in os.path.realpath(path)
+
     def stat(path, *a, **k):
-        if camp_root in str(Path(path).resolve()):
+        if in_camp(path):
             counts["stat"] += 1
         return real_stat(path, *a, **k)
 
     def tracked_open(path, *a, **k):
-        if camp_root in str(Path(path).resolve()):
+        if in_camp(path):
             counts["open"] += 1
         return real_open(path, *a, **k)
 
     def tracked_read_bytes(self):
-        if camp_root in str(self.resolve()):
+        if in_camp(self):
             counts["pathlib"] += 1
         return real_read_bytes(self)
 
