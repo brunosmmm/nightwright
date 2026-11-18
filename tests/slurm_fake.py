@@ -380,7 +380,10 @@ class SlurmFake:
 
     def _popen(self, jid) -> subprocess.Popen:
         j = self.job(jid)
-        env = dict(j["env"])
+        # the batch step's own Slurm keys only: a runner that is itself inside a Slurm job
+        # (ambient SLURM_JOB_QOS, SLURM_JOB_LICENSES, ...) must not leak its keys into the fake's
+        env = {k: v for k, v in j["env"].items()
+               if not k.startswith("SLURM_") or k == "SLURM_CONF"}
         # what sbatch's batch step exports: the request per task, the grant on the node (a
         # test sets `alloc_cpus` for CR_Core's round-up to whole cores; default: the request)
         alloc = j.get("alloc_cpus") or j["cpus"]
