@@ -172,35 +172,32 @@ writes the cache" to the tab's `r` action, for the `all` scope and only that fil
   change the active desk tab.
 - [ ] AC2. With a `last.all.json` cache the tab shows the header (age of `generated_at`, `needs
   you N · fyi M`, next action), one table row per `needs_you` then `fyi` item in payload order,
-  the highlighted row's `detail` and `$ command`, and the `clocked` and `errors` lines; a
-  cache older than `STALE_S` is marked stale.
-- [ ] AC3. The cached prose paragraph is shown with its age; when its fingerprint differs from
-  the cache's it is shown marked stale; with no prose the panel says `R` writes one.
-- [ ] AC4. With no cache file the tab shows `no digest cached yet - press r to compute`; with
+  the highlighted row's `detail` and `$ command`, and the `clocked` and `errors` lines; a cache
+  older than `STALE_S` is marked stale. The cached prose paragraph is shown with its age, marked
+  stale when its fingerprint differs from the cache's, and with no prose the panel says `R`
+  writes one.
+- [ ] AC3. With no cache file the tab shows `no digest cached yet - press r to compute`; with
   an unreadable file or a wrong `schema` it shows the rebuild hint; with zero items it shows
   `nothing pending`. None of them raises or builds anything.
-- [ ] AC5. `r` runs `digest.build` once in a worker, writes `last.all.json` atomically through
-  `digest.write_last` (no other file), repaints from the result, and is ignored while a refresh
-  is running; a `build` exception is shown in the status line and the old snapshot stays.
-- [ ] AC6. `R` runs `digest.attach_prose(..., generate=True, refresh=True)` once in a worker,
-  updates only the `summary` panel, is ignored while running or without a snapshot, and a
-  failing model command keeps the previous paragraph and shows the error.
-- [ ] AC7. The model never runs and `digest.build` is never called except by `r` / `R`: with
+- [ ] AC4. `r` runs `digest.build` once in a worker, writes `last.all.json` atomically through
+  `digest.write_last` and no other file (no org, spec, campaign, escalation, mailbox or prose
+  file changes), repaints from the result, and is ignored while a refresh is running; a `build`
+  exception is shown in the status line and the old snapshot stays.
+- [ ] AC5. `R` runs `digest.attach_prose(..., generate=True, refresh=True)` once in a worker,
+  updates only the `summary` panel, writes only `prose.all.json` (through `attach_prose`; no
+  facts or other file change), is ignored while running or without a snapshot, and a failing
+  model command keeps the previous paragraph and shows the error.
+- [ ] AC6. The model never runs and `digest.build` is never called except by `r` / `R`: with
   `digest.build`, `digest.write_last`, `digest._run_model` and `subprocess.run` patched to
   raise, opening the tab, polling, resizing, re-activating, switching away and back, and an
   outside write of `last.all.json` all complete without error.
-- [ ] AC8. An outside write of `last.all.json` (or `prose.all.json`) appears in the open tab
+- [ ] AC7. An outside write of `last.all.json` (or `prose.all.json`) appears in the open tab
   within one poll interval with no key press, keeping the cursor on the same item key; an
   unchanged signature triggers no file read (`load_snapshot` not called).
-- [ ] AC9. The poll timer is paused while another tab is active (no `digest_signature` calls),
+- [ ] AC8. The poll timer is paused while another tab is active (no `digest_signature` calls),
   and resumes on return.
-- [ ] AC10. `enter` on a row that references a campaign posts `OpenCampaign` with that id; on
+- [ ] AC9. `enter` on a row that references a campaign posts `OpenCampaign` with that id; on
   other rows it posts nothing.
-- [ ] AC11. The tab writes nothing but `<cache_dir>/digest/last.all.json` (and, via `R`,
-  `prose.all.json`): no org, spec, campaign, escalation or mailbox file changes.
-- [ ] AC12. The existing `tests/test_tui_*` tests, including `tests/test_tui_budget.py`, pass
-  unchanged, `python3 tools/test_tiers.py --check` exits 0 and `python3 tools/spec_lint.py`
-  exits 0.
 
 ## Test plan
 
@@ -220,16 +217,16 @@ writes the cache" to the tab's `r` action, for the `all` scope and only that fil
     `tests/waits.py`, never a fixed sleep before a positive assertion; `POLL_S` is
     monkeypatched small). Tests:
     `test_number_key_click_and_tab_option_open_the_digest_tab` (AC1, including `6` under an open
-    `CampaignDetail`), `test_cached_digest_renders_header_rows_and_panels` (AC2, AC3),
-    `test_empty_states` (AC4), `test_r_refreshes_writes_cache_and_ignores_reentry` (AC5),
-    `test_r_error_keeps_old_snapshot` (AC5), `test_R_generates_prose_once_and_failure_keeps_old`
-    (AC6), `test_repaint_paths_never_build_or_call_the_model` (AC7: patches `digest.build`,
+    `CampaignDetail`), `test_cached_digest_renders_header_rows_and_panels` (AC2),
+    `test_empty_states` (AC3), `test_r_refreshes_writes_cache_and_ignores_reentry` (AC4),
+    `test_r_error_keeps_old_snapshot` (AC4), `test_R_generates_prose_once_and_failure_keeps_old`
+    (AC5), `test_repaint_paths_never_build_or_call_the_model` (AC6: patches `digest.build`,
     `digest.write_last`, `digest._run_model` and `subprocess.run` to raise, then drives
     activation, polls, `on_resize` via a size change, tab switches and an outside cache write),
     `test_outside_write_appears_within_a_poll_and_keeps_the_cursor` and
-    `test_unchanged_signature_reads_nothing` (AC8), `test_timer_pauses_when_the_tab_is_left`
-    (AC9, modelled on the mailbox test of the same name), `test_enter_opens_campaign_only_for_a_campaign_row`
-    (AC10), `test_tab_writes_only_digest_cache_files` (AC11: snapshots the org, specs, campaign,
+    `test_unchanged_signature_reads_nothing` (AC7), `test_timer_pauses_when_the_tab_is_left`
+    (AC8, modelled on the mailbox test of the same name), `test_enter_opens_campaign_only_for_a_campaign_row`
+    (AC9), `test_tab_writes_only_digest_cache_files` (AC4, AC5: snapshots the org, specs, campaign,
     escalation and mailbox dirs before and after `r` and `R`).
   - `python3 tools/test_tiers.py --check` exits 0 (each new module carries exactly one
     module-level marker, `pytestmark = pytest.mark.tui`; the existing modules gain no second
@@ -261,7 +258,9 @@ hint).
 
 - [ ] Acceptance criteria all met.
 - [ ] Test plan executed; affected automated tests pass; manual steps performed and noted.
-- [ ] No regressions (affected tests at the close gate; the five existing tabs unchanged).
+- [ ] No regressions (affected tests at the close gate; the five existing tabs unchanged; the
+  existing `tests/test_tui_*` tests, including `tests/test_tui_budget.py`, pass unchanged;
+  `python3 tools/test_tiers.py --check` exits 0).
 - [ ] Spec body updated to match what shipped.
 - [ ] `docs/LEDGER.md` regenerated with `python3 tools/spec_lint.py --write-ledger`;
   `python3 tools/spec_lint.py` exits 0.
