@@ -1,9 +1,10 @@
 ---
 id: SPEC-0607
 title: "TUI Digest tab: render the cached nw.digest.v1, refresh on a key, never call the model on repaint"
-status: proposed
+status: accepted
 owner: user
 created: 2026-11-28
+updated: 2026-11-28
 kind: feature
 tags: [digest, tui, textual]
 source_idea: IDEA-1498

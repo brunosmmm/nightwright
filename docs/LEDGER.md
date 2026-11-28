@@ -368,7 +368,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0552](./specs/0552-leaner-agentic-campaign-loop.md) | Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions) | epic | accepted | — | 2026-11-11 |
 | [SPEC-0556](./specs/0556-resumable-implementer-and-reviewer-sessions.md) | Resumable implementer and reviewer sessions per backend, with a fresh-session fallback | feature | in-progress | — | 2026-11-11 |
 | [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) | Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) | feature | accepted | — | 2026-11-12 |
-| [SPEC-0607](./specs/0607-tui-digest-tab-render-the-cached-nw-digest-v1.md) | TUI Digest tab: render the cached nw.digest.v1, refresh on a key, never call the model on repaint | feature | proposed | — | 2026-11-28 |
+| [SPEC-0607](./specs/0607-tui-digest-tab-render-the-cached-nw-digest-v1.md) | TUI Digest tab: render the cached nw.digest.v1, refresh on a key, never call the model on repaint | feature | accepted | — | 2026-11-28 |
 
 ## Done
 
