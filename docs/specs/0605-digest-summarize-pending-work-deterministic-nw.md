@@ -233,6 +233,10 @@ deterministic JSON; prose never alters the facts.
   `last.all.json`. Manual 2 is pinned by `test_bare_digest_output_unchanged` (dispatch of every
   hours-view flag). Manual 4 (the real `claude -p`) was not run: the model command is always a
   fake in the tests, and starting a billed model call was out of scope for the queue run.
+- Gate follow-up: the text view printed through `click.echo`, which `tests/test_rich_output_guard.py`
+  flags; it now goes through `nightwright.console` (markup and highlight off, so `[29d]` ages
+  stay literal). The JSON path reuses the allowlisted `report._dump_json`. Guard, digest and
+  completion tests: 72 passed.
 - The full suite was left to gating.
 
 ### As shipped (2026-11-28)
