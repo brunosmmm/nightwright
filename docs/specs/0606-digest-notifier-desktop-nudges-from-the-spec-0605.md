@@ -1,9 +1,10 @@
 ---
 id: SPEC-0606
 title: "Shared desktop notify sender (notify-send / osascript) factored out of the escalation path, first slice of the digest notifier"
-status: proposed
+status: accepted
 owner: user
 created: 2026-11-28
+updated: 2026-11-28
 kind: feature
 tags: [digest, notify]
 depends_on: [SPEC-0232]
