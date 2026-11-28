@@ -14,9 +14,9 @@ import datetime as dt
 import json
 import os
 import re
-import shutil
 import subprocess
 
+from .. import notify as _notify_mod
 from ..export import _atomic_write
 from . import events as E
 from . import mailbox as M
@@ -32,7 +32,7 @@ AUTO_TOPICS = ("recovery", "judgment")
 HUMAN_ONLY_TOPICS = tuple(t for t in TOPICS if t not in AUTO_TOPICS)
 RECOVERY_KINDS = frozenset({"red_main", "worker_lost"})   # topic-less: counts as `recovery`
 HUMAN_ONLY_KINDS = frozenset({"cost"})                    # whatever the topic says (SPEC-0422)
-NOTIFY_TIMEOUT_S = 5
+NOTIFY_TIMEOUT_S = _notify_mod.NOTIFY_TIMEOUT_S      # alias; the sender owns it
 _ID_RE = re.compile(r"^ESC-(\d{4,})$")
 _SUBST_RE = re.compile(r"\{(id|campaign|question|recommendation)\}")
 
@@ -838,11 +838,7 @@ def _notify_argv(cfg, rec: dict, title: str) -> tuple[str, list | None, str | No
     if mode == "none":
         return "none", None, None
     if mode == "auto":
-        exe = shutil.which("notify-send")
-        if not exe:
-            return "none", None, "notify-send not found"
-        return "notify-send", [exe, "--app-name=nightwright", "--urgency=critical", "--",
-                               title, rec["question"]], None
+        return _notify_mod.auto_argv(title, rec["question"], urgency="critical")
     if isinstance(mode, list) and mode and all(isinstance(a, str) for a in mode):
         vals = {"id": rec["id"], "campaign": rec.get("campaign") or "",
                 "question": rec["question"],
@@ -859,18 +855,7 @@ def notify(cfg, rec: dict, *, title: str | None = None) -> dict:
         via, argv, error = _notify_argv(cfg, rec, title)
     except Exception as e:                             # a malformed setting
         via, argv, error = "none", None, f"{type(e).__name__}: {e}"[:300]
-    ok = argv is not None
-    if argv is not None:
-        try:
-            r = _run_notify(argv)
-            if r.returncode != 0:
-                ok = False
-                error = (f"exit {r.returncode}: " + (r.stderr or r.stdout or "").strip())[:300]
-        except Exception as e:                         # OSError, timeout, a broken notifier
-            ok, error = False, f"{type(e).__name__}: {e}"[:300]
-    elif via == "none" and error is None:
-        ok = True
-    return {"via": via, "ok": ok, "error": error, "at": store.now_iso()}
+    return _notify_mod.run_argv(argv, via, error, runner=lambda a: _run_notify(a))
 
 
 def remind_due(cfg, now=None) -> list[dict]:

@@ -356,6 +356,21 @@ def test_notify_auto_without_notify_send_does_nothing(tmp_path, calls, monkeypat
     assert calls == [] and rec["notified"]["via"] == "none"
 
 
+def test_escalation_auto_uses_shared_sender(tmp_path, calls, monkeypatch):
+    from nightwright import notify as N
+    seen = []
+
+    def fake(title, body, **kw):
+        seen.append((title, body, kw))
+        return "notify-send", ["fake", title, body], None
+
+    monkeypatch.setattr(N, "auto_argv", fake)
+    rec = _esc(_cfg(tmp_path), None)
+    assert len(seen) == 1 and seen[0][2] == {"urgency": "critical"}
+    assert seen[0][1] == rec["question"]
+    assert calls[0][0] == "fake"
+
+
 def test_notify_none_never_runs(tmp_path, calls):
     rec = _esc(_cfg(tmp_path, notify="none"), None)
     assert calls == [] and rec["notified"] == {**rec["notified"], "via": "none", "ok": True}
