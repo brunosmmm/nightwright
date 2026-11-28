@@ -293,8 +293,16 @@ def agenda_cmd(cfg, date, week, last, include_ideas, state, kind, tag, project, 
 @click.option("--last", type=int, help="last N days")
 @click.option("--by", help="group by 'project' instead of per task",
               shell_complete=C.complete_by_axis)
+@click.option("--pending", is_flag=True, help="pending-work digest instead of hours (SPEC-0605)")
+@click.option("--json", "as_json", is_flag=True, help="with --pending: nw.digest.v1 JSON")
+@click.option("--prose", is_flag=True,
+              help="with --pending: (re)generate the cached model paragraph if needed")
+@click.option("--refresh", is_flag=True, help="with --pending --prose: always regenerate")
+@click.option("--project", help="with --pending: only this project",
+              shell_complete=C.complete_project)
+@click.option("--no-cache", is_flag=True, help="with --pending: do not write last.<scope>.json")
 @click.pass_obj
-def digest_cmd(cfg, date, week, last, by):
+def digest_cmd(cfg, date, week, last, by, pending, as_json, prose, refresh, project, no_cache):
     """Tracked hours joined to org tasks by JIRA key, over a date scope. DATE optional.
 
     \b
@@ -303,7 +311,27 @@ def digest_cmd(cfg, date, week, last, by):
     nw digest -w 2026-07-06   that week
     nw digest --last 7        last 7 days
     nw digest --by project    group by task project
+    nw digest --pending       what is pending for you (add --json, --prose, --project P)
     """
+    if pending:
+        if week or last or by or date:
+            raise click.UsageError("--pending cannot be combined with DATE, --week, --last or --by")
+        if refresh and not prose:
+            raise click.UsageError("--refresh needs --prose")
+        from . import digest as D
+        payload = D.build(cfg, project=project)
+        if not no_cache:
+            D.write_last(cfg, payload)
+        D.attach_prose(cfg, payload, generate=prose, refresh=refresh)
+        if as_json:
+            R._dump_json(payload)
+        else:
+            click.echo(D.render(payload))
+        return
+    stray = [f for f, on in (("--json", as_json), ("--prose", prose), ("--refresh", refresh),
+                             ("--project", project), ("--no-cache", no_cache)) if on]
+    if stray:
+        raise click.UsageError(f"{', '.join(stray)} only valid with --pending")
     if last:
         R.digest(cfg, last=last, by=by)
     elif week:

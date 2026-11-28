@@ -368,7 +368,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0552](./specs/0552-leaner-agentic-campaign-loop.md) | Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions) | epic | accepted | — | 2026-11-11 |
 | [SPEC-0556](./specs/0556-resumable-implementer-and-reviewer-sessions.md) | Resumable implementer and reviewer sessions per backend, with a fresh-session fallback | feature | in-progress | — | 2026-11-11 |
 | [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) | Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) | feature | accepted | — | 2026-11-12 |
-| [SPEC-0605](./specs/0605-digest-summarize-pending-work-deterministic-nw.md) | Pending-work digest core: deterministic nw.digest.v1 facts, nw digest --pending, optional cached model paragraph | feature | accepted | — | 2026-11-28 |
 
 ## Done
 
@@ -895,6 +894,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0597](./specs/0597-security-major-always-blocks.md) | A security major from any reviewer always blocks | feature | done | — | 2026-11-12 |
 | [SPEC-0599](./specs/0599-gate-jobs-and-nw-slurm-jobs-emit-otel-metrics.md) | Gate jobs emit OpenTelemetry metrics (facade, duration, outcome, ad-hoc resources) | feature | done | — | 2026-11-16 |
 | [SPEC-0600](./specs/0600-run-merge-policy-close-gates-on-a-worker-box-not.md) | Commit-bound remote gate jobs: build-id and sha binding, the base for worker-run merge gates | feature | done | — | 2026-11-16 |
+| [SPEC-0605](./specs/0605-digest-summarize-pending-work-deterministic-nw.md) | Pending-work digest core: deterministic nw.digest.v1 facts, nw digest --pending, optional cached model paragraph | feature | done | — | 2026-11-28 |
 
 ## Superseded / rejected
 

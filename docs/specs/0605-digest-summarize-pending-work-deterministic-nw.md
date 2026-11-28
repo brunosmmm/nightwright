@@ -1,7 +1,7 @@
 ---
 id: SPEC-0605
 title: "Pending-work digest core: deterministic nw.digest.v1 facts, nw digest --pending, optional cached model paragraph"
-status: accepted
+status: done
 owner: user
 created: 2026-11-28
 updated: 2026-11-28
@@ -154,29 +154,29 @@ deterministic JSON; prose never alters the facts.
 
 ## Acceptance criteria
 
-- [ ] `nw digest --pending --json` prints one object with `schema: "nw.digest.v1"` and the
+- [x] `nw digest --pending --json` prints one object with `schema: "nw.digest.v1"` and the
   keys `generated_at`, `scope`, `needs_you`, `fyi`, `counts`, `next_action`, `clocked`,
   `fingerprint`, `prose`.
-- [ ] Bare `nw digest`, `--week`, `--last` and `--by` output is unchanged; `--pending` with
+- [x] Bare `nw digest`, `--week`, `--last` and `--by` output is unchanged; `--pending` with
   `--week`, `--last`, `--by` or a date, and `--prose`/`--refresh`/`--project`/`--json` without
   `--pending`, are usage errors.
-- [ ] An open live escalation is a `needs_you` item once, with its campaign's park folded into
+- [x] An open live escalation is a `needs_you` item once, with its campaign's park folded into
   it; a campaign parked with a human-owned reason is `needs_you`, with a conductor-owned reason
   `fyi`, both via `queue.park_view`.
-- [ ] An `in-progress` spec older than `digest.stale_days` with no non-terminal campaign is an
+- [x] An `in-progress` spec older than `digest.stale_days` with no non-terminal campaign is an
   `fyi` `stale_spec` item (a younger one, or one with a live campaign, is not listed); an open
   idea with an empty Summary is an `fyi` `idea_no_summary` item (one with a Summary is not).
-- [ ] `next_action` is the first `needs_you` item, else the first `fyi`, else `null`; `clocked`
+- [x] `next_action` is the first `needs_you` item, else the first `fyi`, else `null`; `clocked`
   sums closed clock hours per spec and omits zero-hour specs.
-- [ ] For identical inputs and `now`, two `build` calls return identical JSON, and
+- [x] For identical inputs and `now`, two `build` calls return identical JSON, and
   `fingerprint` does not change when only `age_s` changes.
-- [ ] A failing source yields an `errors` entry and the rest of the digest, exit code 0.
-- [ ] Without `--prose` the model command is never run, with or without a prose cache.
-- [ ] `--prose` writes `prose.<scope>.json`; a repeat with the same fingerprint and a young cache
+- [x] A failing source yields an `errors` entry and the rest of the digest, exit code 0.
+- [x] Without `--prose` the model command is never run, with or without a prose cache.
+- [x] `--prose` writes `prose.<scope>.json`; a repeat with the same fingerprint and a young cache
   does not call the model; `--refresh`, a changed fingerprint or an expired cache does; a stale
   cache is returned with `stale: true`; a missing or failing command gives `prose: null` (or the
   stale cache) and exit 0.
-- [ ] `nw digest --pending` writes `last.<scope>.json` atomically; a `--project P` run writes
+- [x] `nw digest --pending` writes `last.<scope>.json` atomically; a `--project P` run writes
   `last.P.json` and leaves `last.all.json` byte-identical; `--no-cache` and `build()` write
   nothing; no org, spec, campaign, escalation or mailbox file is written by any digest path.
 
@@ -220,6 +220,43 @@ deterministic JSON; prose never alters the facts.
   escalation and queue tests run under the affected-tests gate; `python3 tools/spec_lint.py`
   exits 0.
 
+### Test record (2026-11-28)
+
+- `uv run pytest -q tests/test_digest_pending.py`: 23 passed (every row of the criterion-to-test
+  map above, plus `test_project_scope_filters_campaigns_and_specs` and `test_text_output`).
+- `uv run pytest -q tests/test_completion.py tests/test_hub.py tests/test_docs_product_*.py
+  tests/test_docs_captures.py` and the other non-agentic tests that mention `digest`: all pass
+  (`tests/test_completion.py` required `--project` to carry `C.complete_project`).
+- `python3 tools/test_tiers.py --check` exits 0; `python3 tools/spec_lint.py` exits 0.
+- Manual 1 and 3 against the real data with `NW_CACHE_DIR=/tmp/nwcache`: `--pending --json`
+  printed `nw.digest.v1`; `--pending --project Meta-Tools` wrote `last.Meta-Tools.json` beside
+  `last.all.json`. Manual 2 is pinned by `test_bare_digest_output_unchanged` (dispatch of every
+  hours-view flag). Manual 4 (the real `claude -p`) was not run: the model command is always a
+  fake in the tests, and starting a billed model call was out of scope for the queue run.
+- The full suite was left to gating.
+
+### As shipped (2026-11-28)
+
+- `digest.prose.timeout_s` (default 120) bounds the model command; a timeout is a `prose` entry in
+  `errors` and leaves `prose` null (or the stale cache). A non-list or empty
+  `digest.prose.command` is the same kind of error.
+- `errors` is present in the payload only when a source failed; the schema keys listed in the
+  first criterion are always present. When `--prose` is not given the cached paragraph is attached
+  as `prose` `{text, generated_at, stale, model}`; `last.<scope>.json` is written before the
+  prose is attached, so it always holds `prose: null`.
+- `idea_no_summary` lists open (not done) ideas that have a non-empty state, no `:SPEC:` and no
+  `:HANDED_OFF:`, and whose Summary section is empty (a governed or handed-off idea no longer
+  needs one). `stale_spec` and `clocked` read `hub_payload` rows (`internal`, and the idea rows'
+  `spec` and `clocked_hours`).
+- The campaign list is one unscoped `store.list_campaigns(cfg)` read; PARKED rows are filtered by
+  `--project` in Python (`project or INTERNAL_PROJECT`), while the live-campaign test for
+  `stale_spec` uses every non-terminal campaign. With `--project` other than the internal project
+  the `stale_spec` source is skipped (internal specs belong to it); open escalations are filtered
+  on their `project` field.
+- `--no-cache` and `--json` etc. outside `--pending` are usage errors, like the other
+  `--pending`-only flags. `--refresh` without `--prose` is a usage error.
+- Command hints: `nw escalations show`, `nw campaign show`, `nw spec status`, `nw idea show`.
+
 ## Rollout / migration
 
 No data migration. The cache lives under `<cache_dir>/digest/` and is safe to delete. When this
@@ -228,11 +265,11 @@ and list SPEC-0605 in `depends_on`.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected automated tests pass; manual steps performed and noted.
-- [ ] No regressions (affected tests at the close gate; the `nw digest` hours view unchanged).
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated with `python3 tools/spec_lint.py --write-ledger`;
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected automated tests pass; manual steps performed and noted.
+- [x] No regressions (affected tests at the close gate; the `nw digest` hours view unchanged).
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated with `python3 tools/spec_lint.py --write-ledger`;
   `python3 tools/spec_lint.py` exits 0.
 
 ## Open questions
