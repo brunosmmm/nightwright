@@ -322,8 +322,12 @@ def test_tab_renders_rail_and_buckets_and_mutations_target_the_selection(tmp_pat
         app = IdeaDesk(cfg)
         async with app.run_test(size=(180, 40)) as pilot:
             assert await pilot_until(pilot, lambda: app._pairs)
+            texts = ("All", "Meta-Tools", "jerome", "RECENT ACTIVITY", "IN FLIGHT")
+            # `_pairs` is adopted before the widgets render: wait for the painted screen
+            await pilot_until(
+                pilot, lambda: all(t in "\n".join(_grid(app)) for t in texts))
             screen = "\n".join(_grid(app))
-            for text in ("All", "Meta-Tools", "jerome", "RECENT ACTIVITY", "IN FLIGHT"):
+            for text in texts:
                 assert text in screen, f"{text!r} missing from the All view:\n{screen}"
 
             app.select_project("Meta-Tools")
@@ -333,6 +337,7 @@ def test_tab_renders_rail_and_buckets_and_mutations_target_the_selection(tmp_pat
             assert list(heads) == ["OPEN", "IN FLIGHT", "BUILT"]
             assert not heads["BUILT"].is_expanded                  # folded by default
             assert heads["OPEN"].is_expanded and heads["IN FLIGHT"].is_expanded
+            await pilot_until(pilot, lambda: "1/1 built" in "\n".join(_grid(app)))
             screen = "\n".join(_grid(app))
             assert "SPEC-0001 accepted" in screen and "1/1 built" in screen
 
@@ -340,6 +345,7 @@ def test_tab_renders_rail_and_buckets_and_mutations_target_the_selection(tmp_pat
             assert app.selected_id == "IDEA-003"
             app.jump_to("IDEA-001")
             assert app.selected_id == "IDEA-001"
+            await pilot_until(pilot, lambda: "spec SPEC-0001" in "\n".join(_grid(app)))
             assert "spec SPEC-0001" in "\n".join(_grid(app))     # detail names the spec
             await pilot.press("l")
             await pilot.pause()
