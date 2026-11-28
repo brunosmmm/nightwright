@@ -1692,9 +1692,9 @@ def hub_cmd(cfg, as_json, tasks_slice, state, kind, tag, project, workstream, pr
 @click.option("--desc", is_flag=True, help="ignored since SPEC-0495")
 @click.option("--all", "all_done", is_flag=True, help="start with the DROPPED bucket shown")
 @click.option("--query", default=None, help="open on a related-idea search (SPEC-0086)")
-@click.option("--tab", type=click.Choice(["ideas", "hub", "queue", "events", "mailbox"],
+@click.option("--tab", type=click.Choice(["ideas", "hub", "queue", "events", "mailbox", "digest"],
                                 case_sensitive=False),
-              default="ideas", show_default=True, help="tab to open on (SPEC-0241/0249/0251)")
+              default="ideas", show_default=True, help="tab to open on (SPEC-0241/0249/0251/0607)")
 @click.option("--campaign", "campaign", default=None, shell_complete=C.complete_campaign_id,
               help="open this campaign's detail screen (id or unique prefix, SPEC-0246)")
 @click.pass_obj
@@ -1711,9 +1711,10 @@ def tui_cmd(cfg, state, kind, tag, project, workstream, priority, sort, desc, al
     nw tui --all              start with DROPPED shown (`d` toggles in-app)
     nw tui --project Example  open on that project's buckets
     nw tui --query textual    open on a cross-project search (`/` searches in-app)
-    nw tui --tab queue        open on the live agentic queue (`1`..`5` switch tabs)
+    nw tui --tab queue        open on the live agentic queue (`1`..`6` switch tabs)
     nw tui --tab events       open on the queue event stream and watchdog conditions
     nw tui --tab mailbox      open on the mailbox: inboxes, threads, reply as human
+    nw tui --tab digest       open on the cached pending-work digest (`r` refresh, `R` prose)
     nw tui --campaign ID      open one campaign's timeline, runs, gates and reviews
     """
     from . import tui as T

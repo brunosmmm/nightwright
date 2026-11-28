@@ -163,7 +163,7 @@ nw queue conduct-status    # the conductor's situation report: lease, slots, par
 nw queue decisions         # the conductor's decision log
 nw escalations list        # questions waiting for you
 nw mailbox list --to conductor --unanswered   # requests the conductor has not answered
-nw tui --tab queue         # the same in the desk (also --tab events, --tab mailbox)
+nw tui --tab queue         # the same in the desk (also --tab events, --tab mailbox, --tab digest)
 ```
 
 ## Who decides what

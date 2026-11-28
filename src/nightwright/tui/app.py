@@ -23,6 +23,7 @@ from . import ideas_board as B
 from . import ideas_queue as IQ
 from . import model as M
 from .campaign_detail import CampaignDetail, OpenCampaign
+from .digest_tab import DigestView
 from .events_tab import EventsView
 from .mailbox_tab import MailboxView
 from .queue_tab import QueueView
@@ -403,6 +404,7 @@ class IdeaDesk(App):
         Binding("3", "tab('tab-queue')", "queue", show=False),
         Binding("5", "tab('tab-events')", "events", show=False),  # SPEC-0251
         Binding("4", "tab('tab-mailbox')", "mailbox", show=False),
+        Binding("6", "tab('tab-digest')", "digest", show=False),  # SPEC-0607
         Binding("i", "clock_toggle", "clock"),
         Binding("X", "close_idea", "close", show=False),
         Binding("q", "quit", "quit"),
@@ -467,6 +469,9 @@ class IdeaDesk(App):
             # SPEC-0249: inboxes, threads and the human's replies.
             with TabPane("mailbox", id="tab-mailbox"):
                 yield MailboxView(self.cfg, id="mailbox-view")
+            # SPEC-0607: the cached pending-work digest (nw.digest.v1).
+            with TabPane("digest", id="tab-digest"):
+                yield DigestView(self.cfg, id="digest-view")
         yield Input(placeholder="search all projects…  (enter: browse hits · esc: clear)",
                     id="search")
         yield Static("", id="hint")
@@ -1113,9 +1118,12 @@ class IdeaDesk(App):
         tabs.active = "tab-ideas" if tabs.active == "tab-hub" else "tab-hub"
 
     def action_tab(self, name: str) -> None:
-        """Select a tab by id (`1`..`5`); loading and focus hang off `TabActivated`."""
-        if isinstance(self.screen, CampaignDetail) and name in self._DESK_TAB_KEYS:
-            self.screen.action_tab(self._DESK_TAB_KEYS[name])
+        """Select a tab by id (`1`..`6`); loading and focus hang off `TabActivated`."""
+        if isinstance(self.screen, CampaignDetail):
+            # The detail screen has five tabs: `6` (digest) has no counterpart there and must
+            # not switch the desk tab underneath the modal (SPEC-0607).
+            if name in self._DESK_TAB_KEYS:
+                self.screen.action_tab(self._DESK_TAB_KEYS[name])
             return
         self.query_one("#tabs", TabbedContent).active = name
 
@@ -1152,6 +1160,14 @@ class IdeaDesk(App):
         queue = self.query_one("#queue-view", QueueView)
         events = self.query_one("#events-view", EventsView)
         mailbox = self.query_one("#mailbox-view", MailboxView)
+        digest = self.query_one("#digest-view", DigestView)
+        if active == "tab-digest":
+            queue.deactivate()
+            events.deactivate()
+            mailbox.deactivate()
+            digest.activate()
+            return
+        digest.deactivate()
         if active == "tab-queue":
             events.deactivate()
             mailbox.deactivate()

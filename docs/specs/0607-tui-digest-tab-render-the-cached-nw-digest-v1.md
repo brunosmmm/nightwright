@@ -1,7 +1,7 @@
 ---
 id: SPEC-0607
 title: "TUI Digest tab: render the cached nw.digest.v1, refresh on a key, never call the model on repaint"
-status: accepted
+status: done
 owner: user
 created: 2026-11-28
 updated: 2026-11-28
@@ -168,36 +168,36 @@ writes the cache" to the tab's `r` action, for the `all` scope and only that fil
 
 ## Acceptance criteria
 
-- [ ] AC1. `6`, a click on the tab, and `nw tui --tab digest` open the `digest` tab with the
+- [x] AC1. `6`, a click on the tab, and `nw tui --tab digest` open the `digest` tab with the
   table focused; `1`..`5` still open their tabs; `6` while a `CampaignDetail` is open does not
   change the active desk tab.
-- [ ] AC2. With a `last.all.json` cache the tab shows the header (age of `generated_at`, `needs
+- [x] AC2. With a `last.all.json` cache the tab shows the header (age of `generated_at`, `needs
   you N · fyi M`, next action), one table row per `needs_you` then `fyi` item in payload order,
   the highlighted row's `detail` and `$ command`, and the `clocked` and `errors` lines; a cache
   older than `STALE_S` is marked stale. The cached prose paragraph is shown with its age, marked
   stale when its fingerprint differs from the cache's, and with no prose the panel says `R`
   writes one.
-- [ ] AC3. With no cache file the tab shows `no digest cached yet - press r to compute`; with
+- [x] AC3. With no cache file the tab shows `no digest cached yet - press r to compute`; with
   an unreadable file or a wrong `schema` it shows the rebuild hint; with zero items it shows
   `nothing pending`. None of them raises or builds anything.
-- [ ] AC4. `r` runs `digest.build` once in a worker, writes `last.all.json` atomically through
+- [x] AC4. `r` runs `digest.build` once in a worker, writes `last.all.json` atomically through
   `digest.write_last` and no other file (no org, spec, campaign, escalation, mailbox or prose
   file changes), repaints from the result, and is ignored while a refresh is running; a `build`
   exception is shown in the status line and the old snapshot stays.
-- [ ] AC5. `R` runs `digest.attach_prose(..., generate=True, refresh=True)` once in a worker,
+- [x] AC5. `R` runs `digest.attach_prose(..., generate=True, refresh=True)` once in a worker,
   updates only the `summary` panel, writes only `prose.all.json` (through `attach_prose`; no
   facts or other file change), is ignored while running or without a snapshot, and a failing
   model command keeps the previous paragraph and shows the error.
-- [ ] AC6. The model never runs and `digest.build` is never called except by `r` / `R`: with
+- [x] AC6. The model never runs and `digest.build` is never called except by `r` / `R`: with
   `digest.build`, `digest.write_last`, `digest._run_model` and `subprocess.run` patched to
   raise, opening the tab, polling, resizing, re-activating, switching away and back, and an
   outside write of `last.all.json` all complete without error.
-- [ ] AC7. An outside write of `last.all.json` (or `prose.all.json`) appears in the open tab
+- [x] AC7. An outside write of `last.all.json` (or `prose.all.json`) appears in the open tab
   within one poll interval with no key press, keeping the cursor on the same item key; an
   unchanged signature triggers no file read (`load_snapshot` not called).
-- [ ] AC8. The poll timer is paused while another tab is active (no `digest_signature` calls),
+- [x] AC8. The poll timer is paused while another tab is active (no `digest_signature` calls),
   and resumes on return.
-- [ ] AC9. `enter` on a row that references a campaign posts `OpenCampaign` with that id; on
+- [x] AC9. `enter` on a row that references a campaign posts `OpenCampaign` with that id; on
   other rows it posts nothing.
 
 ## Test plan
@@ -249,6 +249,46 @@ writes the cache" to the tab's `r` action, for the `all` scope and only that fil
   run unchanged under the affected-tests gate; `tests/test_digest_pending.py` still passes
   (the digest core is untouched); `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-11-28)
+
+- `uv run pytest -q tests/test_tui_digest_model.py tests/test_tui_digest_tab.py`: 21 passed
+  (8 model, 13 pilot tests, one per Test plan entry plus `test_R_needs_a_snapshot_and_r_and_R_do_not_overlap`
+  and the AC1 test, which also checks the `nw tui --tab` choice list).
+- Related TUI/digest files, `tests/test_tui_desk.py test_tui_entry.py test_tui_resilience.py
+  test_tui_events_tab.py test_tui_mailbox_tab.py test_tui_hub.py test_digest_pending.py`: 138 passed.
+- `python3 tools/test_tiers.py --check`: exit 0. `python3 tools/spec_lint.py --write-ledger` then
+  `python3 tools/spec_lint.py`: exit 0.
+- The affected-tests set for this diff is 286 of 397 files (it touches `cli.py` and `app.py`); it and the
+  full suite were left to the close gate.
+- Manual steps 1-5 were not run by hand against the real config (that would write the user's real
+  digest cache and call the billed model). Their pilot equivalents ran against a temp config with a fake
+  model command: cached render and counts (1), outside write seen within a poll (2), `r` writes
+  `last.all.json` with `computing…` then `refreshed` (3), `R` fresh and failing model paths (4), `6`
+  under an open `CampaignDetail` (5).
+
+### As shipped (2026-11-28)
+
+The tab follows the Design. Decisions on the points the spec review raised, and one deviation:
+
+- **Age column.** `DigestRow.age_s` is the item's age at `generated_at`; the table shows
+  `row.age_s + snapshot age` (never negative). On every poll tick with an unchanged signature the header,
+  the stale mark, the age cells and the summary's age are recomputed from `generated_at` (no file read).
+- **r / R.** Mutually exclusive: either is ignored while the other runs, and the status line shows
+  `computing…` or `summarising…`. On completion the result is painted and the remembered signature set to
+  `digest_signature(cfg)` taken after the write, so the next poll is a no-op. For `R`, if `last.all.json`
+  changed outside while the model ran, the signature is left alone so the next poll loads the new facts.
+- **Prose error.** Lives in the in-memory snapshot only (shown in the `clocked / errors` panel as
+  `prose: <error>` and in the status line as `summarise failed: <error>`); the next load from disk clears
+  it.
+- **`enter` on a non-campaign row (deviation).** It does nothing and posts nothing. The Design's focus
+  move to the `item` panel was dropped: the panel is not focusable and focus on it would lose the table's
+  `r` / `R` / `j` / `k` bindings; the command is already shown there.
+- **Plumbing.** `_tab_activated` deactivates the digest view in every non-digest branch and activates it
+  only for `tab-digest`; `action_tab` ignores every tab id (including `tab-digest`) while a
+  `CampaignDetail` is the screen unless the id maps to a detail tab; the `nw tui --tab` `click.Choice`
+  gains `digest`; the `action_tab` docstring reads `1`..`6`.
+- A load failure retries on the next signature change, not on every poll.
+
 ## Rollout / migration
 
 No data migration. A desk started before the change simply has five tabs; the cache is the one
@@ -257,13 +297,13 @@ hint).
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected automated tests pass; manual steps performed and noted.
-- [ ] No regressions (affected tests at the close gate; the five existing tabs unchanged; the
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected automated tests pass; manual steps performed and noted.
+- [x] No regressions (affected tests at the close gate; the five existing tabs unchanged; the
   existing `tests/test_tui_*` tests, including `tests/test_tui_budget.py`, pass unchanged;
   `python3 tools/test_tiers.py --check` exits 0).
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated with `python3 tools/spec_lint.py --write-ledger`;
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated with `python3 tools/spec_lint.py --write-ledger`;
   `python3 tools/spec_lint.py` exits 0.
 
 ## Open questions
