@@ -1,9 +1,10 @@
 ---
 id: SPEC-0605
 title: "Pending-work digest core: deterministic nw.digest.v1 facts, nw digest --pending, optional cached model paragraph"
-status: proposed
+status: accepted
 owner: user
 created: 2026-11-28
+updated: 2026-11-28
 kind: feature
 tags: [digest, agentic]
 source_idea: IDEA-1496
