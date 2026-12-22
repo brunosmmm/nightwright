@@ -7,7 +7,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { Document, Clock, checkGeometry, flatten, overlayEdges } = require("./fakedom.js");
+const { Document, Element, Clock, checkGeometry, flatten, overlayEdges } = require("./fakedom.js");
 
 const STATIC = path.join(__dirname, "..", "..", "src", "nightwright", "agentic", "dashboard", "static");
 const APP = require(path.join(STATIC, "app.js"));
@@ -762,6 +762,10 @@ test("drill flow: overlay edges show with their nodes and move nothing", DRILL_S
     assert.equal(byClass(svgOf(flowCardOf(t)), "flow-arrow").filter((a) => a.classList.contains("is-shown")).length, want.length);
   };
   assert.deepEqual(ids("is-overlay"), hidden.map((e) => e.id));
+  const heads = paths("flow-arrow");                     // one per edge, in the same order
+  assert.equal(heads.length, def.edges.length);
+  assert.deepEqual(def.edges.filter((e, i) => heads[i].classList.contains("is-overlay")).map((e) => e.id),
+    hidden.map((e) => e.id));
   same([]);
   const still = spots();
   const [a, b] = ["implement", "close"];
@@ -830,6 +834,46 @@ test("drill flow: the graph scrolls in its box, opens at the mark and keeps its 
   const g = await openDrill(group);
   const frame = byClass(byClass(flowCardOf(g), "is-current")[0], "flow-frame")[0].attrs;
   assert.equal(Number(svgOf(flowCardOf(g)).attrs["data-mark-x"]), Number(frame.x) + Number(frame.width) / 2);
+});
+
+test("drill flow: the first draw centres the mark in the box, scaled, never left of 0", DRILL_SKIP, async () => {
+  const firstDraw = async (clientWidth, scrollWidth) => {
+    Object.assign(Element.prototype, { clientWidth, scrollWidth });    // a laid-out box
+    try {
+      const t = await openDrill(drillDoc());
+      const svg = svgOf(flowCardOf(t));
+      return { left: byClass(flowCardOf(t), "flow-scroll")[0].scrollLeft,
+               mark: Number(svg.attrs["data-mark-x"]), width: Number(svg.attrs.viewBox.split(" ")[2]) };
+    } finally {
+      delete Element.prototype.clientWidth;
+      delete Element.prototype.scrollWidth;
+    }
+  };
+  const near = await firstDraw(100, 3000);
+  const want = near.mark * (3000 / near.width) - 50;
+  assert.ok(3000 / near.width > 2 && want > 0);
+  assert.equal(near.left, want);
+  assert.equal((await firstDraw(10000, 1340)).left, 0);      // the mark is within half a box of 0
+});
+
+test("drill flow: another campaign opens at its own mark", DRILL_SKIP, async () => {
+  const t = await openDrill(drillDoc());
+  const scroll = () => byClass(flowCardOf(t), "flow-scroll")[0];
+  scroll().scrollLeft = 999;
+  const other = drillDoc();
+  Object.assign(other, { campaign: "OTHER" });
+  Object.assign(other.flow, { current: "implement", current_leaf: "implement" });
+  await t.app.drill().loading;
+  t.current = other;
+  t.location.hash = "#/c/OTHER";
+  t.app.route();
+  await settle();
+  await settle();
+  await t.app.idle();
+  await settle();
+  assert.equal(t.app.drill().doc, other);
+  const box = byClass(nodeOf(t, "implement"), "flow-box")[0].attrs;
+  assert.equal(scroll().scrollLeft, Number(box.x) + Number(box.width) / 2);
 });
 
 test("drill flow: every node shows the figures of its own row", DRILL_SKIP, async () => {

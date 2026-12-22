@@ -245,6 +245,17 @@ unless it is selected or carries a position mark. Its `aria-label` and selection
   - Screenshots looked at: merged light 1440, `#/flow` dark 1440, a selected node, parked light
     360 and the cards. No count touched a line or a box in them.
 
+### Test record (2026-12-22, after review)
+
+- Added, with no production code change:
+  - `tests/test_dashboard_page_logic.py`: the `app.css` rules for overlay edges and arrowheads
+    (hidden, then shown), the dimmed empty node, `.flow-scroll`, and no `max-width` on the graph.
+  - `tests/js/page_logic.test.js`: the overlay arrowheads by index; the first-draw scroll with a
+    non-zero box width (centred, scaled, clamped at 0); a second campaign opening at its own mark.
+- Each new check failed when the production line it covers was removed or altered (11 mutations).
+- `python3 tools/affected_tests.py --run uv run pytest -q -n 8`: 2553 passed, 3 skipped.
+  `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
+
 ### As shipped
 
 - Boxes are 100 units wide (112 before), so figure lines wrap sooner: over 17 characters (18

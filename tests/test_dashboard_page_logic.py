@@ -17,6 +17,7 @@ from nightwright.agentic.dashboard import assets
 from nightwright.agentic.dashboard import campaign as CP
 from nightwright.agentic.dashboard import roadmap as ROAD
 from nightwright.agentic.dashboard import snapshot as SN
+from test_dashboard_assets import css_rules, declared
 from waits import WAIT_S
 import pytest
 
@@ -50,6 +51,25 @@ def test_page_logic_under_node(tmp_path):
                        env=env, capture_output=True, text=True, timeout=WAIT_S)
     assert r.returncode == 0, f"node --test {NODE_TESTS[0]} failed:\n{r.stdout}\n{r.stderr}"
     assert re.search(r"skipped\s+0\b", r.stdout), "the real-snapshot test must run, not skip"
+
+
+def test_overlay_edges_and_empty_nodes_are_styled():
+    """SPEC-0615: the classes the node tests check do something: an overlay edge and its
+    arrowhead are hidden until shown, and an empty node is dimmed."""
+    for part in (".flow-edge", ".flow-arrow"):
+        assert declared(f"{part}.is-overlay")["display"] == "none", part
+        assert declared(f"{part}.is-overlay.is-shown")["display"] == "inline", part
+    assert 0 < float(declared(".flow-node.is-empty")["opacity"]) < 1
+
+
+def test_the_full_flow_graph_scrolls_in_its_box_at_full_width():
+    """SPEC-0615: the graph scrolls inside `.flow-scroll`, never the page, and nothing caps the
+    width of the full view's svg."""
+    box = declared(".flow-scroll")
+    assert box["overflow-x"] == "auto" and box["max-width"] == "100%"
+    for selectors, decls in css_rules():
+        if any(".flow-full" in s and ".flow-graph" in s for s in selectors) or ".flow-graph" in selectors:
+            assert "max-width" not in decls, selectors
 
 
 @pytest.mark.integration
