@@ -16,7 +16,8 @@ const DATA_IDS = ["flow", "needs", "counts", "spend", "active", "health", "event
 
 // every attribute the page sets; of the SVG ones (SPEC-0610) only aria-label is data-derived
 const ATTRS = ["max", "aria-valuenow", "aria-valuemax", "title", "data-esc", "type", "open",
-  "viewBox", "width", "role", "aria-label", "x", "y", "rx", "height", "d"];
+  "viewBox", "width", "role", "aria-label", "x", "y", "rx", "height", "d",
+  "tabindex", "aria-pressed", "data-node"];
 
 const GEN = Date.parse("2026-11-04T10:00:00+00:00");
 const settle = () => new Promise((r) => setImmediate(r));
@@ -605,4 +606,231 @@ test("flow cards: row error, missing definition, failed section and empty grid",
   assert.equal(svgOf(cardsOf(broken)[0]), undefined);
   const empty = await show(snap({ flow_definition: DEF, active: [] }));
   assert.equal(empty.text("flow"), "No campaigns to show.");
+});
+
+// ---- SPEC-0611: the drilldown's flow graph ----------------------------------------------
+
+const DRILL_SKIP = { skip: !process.env.NW_DASH_FIXTURE };
+const drillDoc = () => JSON.parse(fs.readFileSync(process.env.NW_DASH_FIXTURE, "utf8")).drill;
+const flowCardOf = (t) => t.doc.getElementById("drill-flow");
+const nodeOf = (t, id) => byClass(flowCardOf(t), "flow-node").find((g) => g.attrs["data-node"] === id);
+const figsOf = (t, id) => byClass(nodeOf(t, id), "flow-fig").map((e) => e.textContent);
+const runsOf = (t) => byClass(t.doc.getElementById("drill-runs"), "row").map((r) => r.children[0].textContent);
+const tlText = (t) => t.doc.getElementById("drill-timeline").textContent;
+const buttonOf = (t, id, text) => t.doc.getElementById(id).find((e) => e.tag === "button" && e.textContent === text)[0];
+
+async function openDrill(doc) {
+  const t = setup({ hash: "#/c/" + doc.campaign });
+  const answer = (url) => (url.includes("/tail") ? resp(404, {}) : url.includes("/api/campaigns/")
+    ? resp(200, t.current) : resp(200, snap(), { date: httpDate(GEN) }));
+  t.current = doc;
+  for (let i = 0; i < 20; i += 1) t.script.push(() => answer(t.calls[t.calls.length - 1].url));
+  t.app.start();
+  await settle();
+  await settle();
+  await t.app.idle();
+  await settle();
+  return t;
+}
+
+// nodes, frames, edge numbers: the geometry the page draws, whatever the counts
+function checkGeometry(svg) {
+  const [, , width, height] = svg.attrs.viewBox.split(" ").map(Number);
+  assert.ok(width <= 280);
+  assert.equal(svg.attrs.width, "100%");
+  const boxes = byClass(svg, "flow-box").map((b) => ["x", "y", "width", "height"].map((k) => Number(b.attrs[k])));
+  boxes.forEach(([x, y, w, h], a) => {
+    assert.ok(h >= 44 && x >= 0 && x + w <= width && y >= 0 && y + h <= height);
+    boxes.forEach(([x2, y2, w2, h2], b) => {
+      if (a < b) assert.ok(x + w <= x2 || x2 + w2 <= x || y + h <= y2 || y2 + h2 <= y, `boxes ${a} ${b}`);
+    });
+  });
+  const at = byClass(svg, "flow-count").map((c) => [Number(c.attrs.x), Number(c.attrs.y)]);
+  at.forEach(([x, y], a) => {
+    assert.ok(x >= 0 && x <= width && y >= 0 && y <= height, `count ${x},${y}`);
+    assert.ok(!boxes.some(([bx, by, w, h]) => x >= bx && x <= bx + w && y >= by && y <= by + h), `count in a box ${x},${y}`);
+    at.forEach(([x2, y2], b) => {
+      if (a < b) assert.ok(Math.abs(y - y2) >= 10 || Math.abs(x - x2) >= 16, `counts ${x},${y} ${x2},${y2}`);
+    });
+  });
+  return at.length;
+}
+
+test("drill flow: nodes, frames, edges, figures, dominant and geometry on real output", DRILL_SKIP, async () => {
+  const d = drillDoc();
+  const t = await openDrill(d);
+  const card = flowCardOf(t);
+  const svg = svgOf(card);
+  assert.equal(svg.attrs.role, "group");
+  assert.equal(svg.attrs["aria-label"], d.flow.caption);
+  assert.ok(card.textContent.includes(d.flow.caption) && /loop 2\/\d+/.test(card.textContent));
+  assert.equal(byClass(svg, "flow-node").length, d.flow_definition.nodes.length);
+  assert.deepEqual(byClass(svg, "flow-frame-label").map((e) => e.textContent), ["Spec", "Gates", "Review"]);
+  const frame = byClass(svg, "flow-group").find((g) => g.textContent === "Review").children[0].attrs;
+  for (const id of ["review_packet", "reviewers", "collator", "review_triage", "divergence"]) {
+    const box = byClass(nodeOf(t, id), "flow-box")[0].attrs;
+    assert.ok(Number(box.x) >= Number(frame.x) && Number(box.y) >= Number(frame.y) &&
+      Number(box.y) + Number(box.height) <= Number(frame.y) + Number(frame.height), id);
+  }
+  // each counted edge shows the ledger's count; untaken ones are dashed, uncounted ones neither
+  const counted = d.flow_definition.edges.filter((e) => e.counted);
+  const taken = counted.filter((e) => d.flow.edges[e.id]);
+  assert.equal(byClass(svg, "is-taken").length, taken.length);
+  assert.equal(byClass(svg, "is-untaken").length, counted.length - taken.length);
+  assert.equal(byClass(svg, "is-internal").length, d.flow_definition.edges.length - counted.length);
+  assert.deepEqual(byClass(svg, "flow-count").map((e) => Number(e.textContent)), taken.map((e) => d.flow.edges[e.id]));
+  // the node table's cases
+  assert.deepEqual(figsOf(t, "close"), ["none recorded"]);
+  assert.deepEqual(figsOf(t, "delivered"), ["none recorded"]);
+  assert.match(figsOf(t, "implement")[0], /^×\d+ · \d+(s|m|h \d+m)$/);
+  assert.match(figsOf(t, "implement")[1], /^\$\d+\.\d\d$/);
+  assert.match(figsOf(t, "reviewers")[0], /^×2 · 30s agent$/);
+  assert.equal(figsOf(t, "reviewers")[1], "$0.50+");
+  assert.equal(d.flow.dominant, "implement");
+  assert.deepEqual(byClass(svg, "is-dominant").map((g) => g.attrs["data-node"]), ["implement"]);
+  assert.equal(figsOf(t, "implement").at(-1), "most time");
+  assert.equal(card.textContent.split("most time").length, 2);
+  assert.match(nodeOf(t, "reviewers").attrs["aria-label"],
+    /^Reviewers, 2 visits, agent time 30 seconds, cost \$0\.50, 2 runs, 1 without a recorded cost$/);
+  // the position: the open reviewer run's leaf
+  assert.deepEqual(byClass(svg, "is-current").map((g) => g.attrs["data-node"]), ["reviewers"]);
+  assert.equal(byClass(svg, "flow-ring").length, 1);
+  assert.ok(card.textContent.includes("GATING → IMPLEMENTING ×1"));
+  assert.ok(card.textContent.includes("Unplaced runs: 1 · cost $0.25"));
+  assert.ok(byClass(card, "flow-gap").some((e) => e.textContent.startsWith("gap: ledger: line")));
+  assert.equal(checkGeometry(svg), taken.length);
+
+  // the worst case: every counted edge taken, three digits
+  const all = drillDoc();
+  counted.forEach((e) => { all.flow.edges[e.id] = 888; });
+  all.flow.other = [];
+  const full = await openDrill(all);
+  assert.equal(checkGeometry(svgOf(flowCardOf(full))), counted.length);
+  assert.ok(flowCardOf(full).textContent.includes("Other transitionsnone"));
+});
+
+test("drill flow: missing values are words; the mark goes to a leaf or a frame", DRILL_SKIP, async () => {
+  const d = drillDoc();
+  Object.assign(d.flow.nodes.close, { visits: 1, time_s: null, runs: 1, cost_usd: null });
+  Object.assign(d.flow.nodes.delivered, { visits: 1 });
+  Object.assign(d.flow, { current: "review", current_leaf: null, unplaced: { runs: 2, cost_usd: null } });
+  const t = await openDrill(d);
+  assert.deepEqual(figsOf(t, "close"), ["×1 · time not recorded", "cost not recorded"]);
+  assert.deepEqual(figsOf(t, "delivered"), ["×1"]);
+  assert.ok(flowCardOf(t).textContent.includes("Unplaced runs: 2 · cost not recorded"));
+  const marked = byClass(flowCardOf(t), "is-current");
+  assert.equal(marked.length, 1);
+  assert.ok(marked[0].classList.contains("flow-group") && marked[0].textContent === "Review");
+
+  const parked = drillDoc();
+  Object.assign(parked.flow, { current: null, current_leaf: null,
+    badge: { kind: "parked", owner: "human", node: "implement", leaf: "implement", reason: "x" } });
+  const p = await openDrill(parked);
+  const g = nodeOf(p, "implement");
+  assert.ok(g.classList.contains("is-parked") && g.classList.contains("owner-human"));
+  assert.equal(textOf(g, "flow-marker"), "!");
+  parked.flow.badge = { kind: "waiting", owner: null, node: "review", leaf: null, reason: "x" };
+  const w = await openDrill(parked);
+  const frame = byClass(flowCardOf(w), "is-waiting")[0];
+  assert.ok(frame.classList.contains("flow-group") && textOf(frame, "flow-marker") === "…");
+});
+
+test("drill flow: selecting a node narrows the runs and the timeline", DRILL_SKIP, async () => {
+  const d = drillDoc();
+  const t = await openDrill(d);
+  const allRuns = runsOf(t);
+  const whole = tlText(t);
+  assert.deepEqual(allRuns, d.runs.map((r) => r.run));
+  assert.equal(nodeOf(t, "implement").attrs["aria-pressed"], "false");
+
+  nodeOf(t, "implement").click();
+  const g = nodeOf(t, "implement");
+  assert.ok(g.classList.contains("is-selected") && g.attrs["aria-pressed"] === "true");
+  assert.equal(byClass(g, "flow-inner").length, 1);
+  const mine = d.runs.concat(d.older_runs).filter((r) => d.flow.run_nodes[r.run] === "implement");
+  assert.deepEqual(runsOf(t), mine.map((r) => r.run));
+  assert.ok(runsOf(t).includes("001-implementer"));          // older than the newest 20
+  for (const id of ["drill-runs", "drill-timeline"]) {
+    assert.ok(t.doc.getElementById(id).textContent.startsWith("Showing: Implementshow all"), id);
+  }
+  assert.ok(whole.includes("review open") && !tlText(t).includes("review open"), tlText(t));
+  buttonOf(t, "drill-runs", "show all").click();
+  assert.deepEqual(runsOf(t), allRuns);
+  assert.equal(tlText(t), whole);
+
+  nodeOf(t, "reviewers").key("Enter");
+  assert.deepEqual(runsOf(t).map((r) => r.replace(/^\d+-/, "")), ["conformance_reviewer", "conformance_reviewer"]);
+  nodeOf(t, "reviewers").key(" ");                          // again: cleared
+  assert.equal(t.app.drill().node, null);
+  nodeOf(t, "reviewers").key("x");
+  assert.equal(t.app.drill().node, null);
+
+  // the story: only matching lines, quiet ones behind an open details toggle
+  const lines = () => byClass(t.doc.getElementById("drill-timeline"), "tl-line");
+  nodeOf(t, "gate_run").click();
+  assert.ok(tlText(t).includes("details (") && tlText(t).includes("gating"), tlText(t));
+  assert.ok(lines().some((l) => l.classList.contains("quiet") && !l.textContent.includes("details (")), tlText(t));
+  assert.ok(!tlText(t).includes("review open"));
+  nodeOf(t, "divergence").click();                          // transitions only
+  assert.ok(tlText(t).includes("no story lines for this node; see raw"), tlText(t));
+  nodeOf(t, "close").click();                               // never there
+  assert.ok(tlText(t).includes("nothing recorded for this node"));
+  assert.ok(t.doc.getElementById("drill-runs").textContent.includes("nothing recorded for this node"));
+
+  // the raw view filters by seq
+  nodeOf(t, "divergence").click();
+  buttonOf(t, "drill-timeline", "raw").click();
+  const want = Object.keys(d.flow.event_nodes).filter((q) => d.flow.event_nodes[q].includes("divergence"));
+  assert.equal(byClass(t.doc.getElementById("drill-timeline"), "tl").length, want.length);
+  assert.ok(want.length >= 1);
+});
+
+test("drill flow: the selection and focus survive a refetch and end with the campaign", DRILL_SKIP, async () => {
+  const d = drillDoc();
+  const t = await openDrill(d);
+  nodeOf(t, "implement").focus();
+  nodeOf(t, "implement").click();
+  assert.equal(t.doc.activeElement, nodeOf(t, "implement"));
+  const before = svgOf(flowCardOf(t));
+  t.current = JSON.parse(JSON.stringify(d));
+  t.current.flow.nodes.implement.time_s += 3600;
+  await t.app.drill().loading;
+  t.script.length = 0;
+  t.script.push(() => resp(200, t.current));
+  t.doc.setHidden(false);                                   // visible again: refetch
+  await settle();
+  await settle();
+  assert.notEqual(svgOf(flowCardOf(t)), before);
+  assert.equal(t.app.drill().node, "implement");
+  assert.equal(t.doc.activeElement, nodeOf(t, "implement"));
+  assert.ok(t.doc.getElementById("drill-runs").textContent.startsWith("Showing: Implement"));
+  t.location.hash = "#/c/OTHER";
+  t.app.route();
+  assert.equal(t.app.drill().node, null);
+});
+
+test("drill flow: degraded documents keep the rest of the drilldown", DRILL_SKIP, async () => {
+  for (const breakIt of [(d) => { d.flow = { error: "boom" }; }, (d) => { d.flow_definition = { error: "boom" }; },
+    (d) => { delete d.flow; }, (d) => { delete d.flow_definition; }]) {
+    const d = drillDoc();
+    breakIt(d);
+    const t = await openDrill(d);
+    assert.equal(flowCardOf(t).textContent, "flow not available");
+    assert.deepEqual(runsOf(t), d.runs.map((r) => r.run));
+    assert.ok(tlText(t).includes("review open"));
+  }
+  const older = drillDoc();
+  older.older_runs = { error: "boom" };
+  const o = await openDrill(older);
+  nodeOf(o, "implement").click();
+  const runs = o.doc.getElementById("drill-runs").textContent;
+  assert.ok(runs.includes("older runs not available") && runsOf(o).length > 0, runs);
+
+  const bare = drillDoc();                                  // no story: the last 40 events
+  bare.story = bare.raw = { error: "no story" };
+  const b = await openDrill(bare);
+  nodeOf(b, "implement").click();
+  assert.ok(tlText(b).includes("last 40 events only"), tlText(b));
+  const want = bare.timeline.filter((e) => bare.flow.event_nodes[String(e.seq)].includes("implement"));
+  assert.equal(byClass(b.doc.getElementById("drill-timeline"), "tl").length, want.length);
 });

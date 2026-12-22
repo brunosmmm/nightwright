@@ -1,16 +1,22 @@
 """The per-campaign drilldown (SPEC-0430): `GET /api/campaigns/<cid>` (`nw.dashboard.campaign.v1`:
 state, the ledger timeline as `nw campaign log` renders it, the runs as `nw campaign runs` lists
 them, the current run; SPEC-0433: the whole ledger as the `timeline.story` and its raw text per
-seq) and the live run tail behind `GET /api/campaigns/<cid>/tail` (`Tailer`,
+seq; SPEC-0611: the full flow definition, the campaign's `nw.flow.overlay.v1` and the runs
+older than the listed ones) and the live run tail behind `GET /api/campaigns/<cid>/tail` (`Tailer`,
 the `nw campaign tail` renderer over `runs/<run>/stream.jsonl`).
 
 Built per request, read-only (no lock, no write), every section failing alone. Not imported by
 any queue-side module."""
 from __future__ import annotations
 
+import datetime as dt
+import functools
 import re
 
 from ... import render as R
+from .. import flow as FL
+from .. import flowread as FLR
+from .. import history as H
 from .. import runs as RN
 from .. import store
 from .. import tail as TL
@@ -70,10 +76,9 @@ def _timeline(cfg, cid) -> list[dict]:
             for ev in store.read_ledger(cfg, cid, tail=TIMELINE_N)]
 
 
-def _story_and_raw(cfg, cid, st) -> tuple[dict, dict]:
+def _story_and_raw(cid, st, events) -> tuple[dict, dict]:
     """SPEC-0433: `nw.campaign.story.v1` over the whole ledger (every text cleaned) and the
-    raw `campaign_event` text of every event by seq, read once."""
-    events = store.read_ledger(cfg, cid)
+    raw `campaign_event` text of every event by seq."""
     doc = STORY.story(events, campaign=cid, state=st, now=store.now_iso())
     for _, g, line in STORY.iter_lines(doc):
         line["text"] = clean(line.get("text"))
@@ -88,7 +93,8 @@ def _story_and_raw(cfg, cid, st) -> tuple[dict, dict]:
 
 
 def _runs(cfg, cid) -> list[dict]:
-    rows = sorted(RN.campaign_runs(cfg, cid), key=lambda r: str(r.get("run_id")))[-RUNS_N:]
+    """Every run, newest first; the document splits it at `RUNS_N`."""
+    rows = sorted(RN.campaign_runs(cfg, cid), key=lambda r: str(r.get("run_id")))
     return [{"run": r.get("run_id"), **{k: r.get(k) for k in RUN_KEYS}} for r in reversed(rows)]
 
 
@@ -107,14 +113,23 @@ def build(cfg, cid) -> dict | None:
     if st is None:
         return None
     doc = {"schema": SCHEMA, "generated_at": store.now_iso(), "campaign": cid}
+    runs = functools.cache(lambda: _runs(cfg, cid))
+    # one ledger read for the story and the flow overlay
+    ledger = functools.cache(lambda: H.read_ledger_with_gaps(cfg, cid))
+
+    def overlay():
+        events, gaps = ledger()
+        return FLR.campaign_overlay(cfg, cid, st, events, now=dt.datetime.now().astimezone(),
+                                    gaps=gaps)
     for key, fn in (("state", lambda: _state(cfg, st)), ("timeline", lambda: _timeline(cfg, cid)),
-                    ("runs", lambda: _runs(cfg, cid))):
+                    ("runs", lambda: runs()[:RUNS_N]), ("older_runs", lambda: runs()[RUNS_N:]),
+                    ("flow_definition", FL.full_definition), ("flow", overlay)):
         try:
             doc[key] = fn()
         except Exception as e:                           # noqa: BLE001 - one section fails alone
             doc[key] = _error(e)
     try:
-        doc["story"], doc["raw"] = _story_and_raw(cfg, cid, st)
+        doc["story"], doc["raw"] = _story_and_raw(cid, st, ledger()[0])
     except Exception as e:                               # noqa: BLE001 - fails alone
         doc["story"] = doc["raw"] = _error(e)
     try:

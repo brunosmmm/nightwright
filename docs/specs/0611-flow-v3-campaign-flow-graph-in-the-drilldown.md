@@ -1,7 +1,7 @@
 ---
 id: SPEC-0611
 title: "Flow V3: campaign flow graph in the drilldown"
-status: accepted
+status: done
 owner: user
 created: 2026-12-21
 updated: 2026-12-21
@@ -192,33 +192,33 @@ when its input changes, and a focused node keeps focus.
 
 ## Acceptance criteria
 
-- [ ] The drilldown's `flow` equals `nw campaign flow <campaign> --json` for the same files and
+- [x] The drilldown's `flow` equals `nw campaign flow <campaign> --json` for the same files and
       `now`, and `flow_definition` holds exactly the full leaves, groups, full edges and
       `layout.full` of `flow.definition()`.
-- [ ] Each counted edge's number on the page equals the campaign's ledger transitions for that
+- [x] Each counted edge's number on the page equals the campaign's ledger transitions for that
       edge; untaken edges show no number and are dashed; uncounted edges show neither.
-- [ ] Each node shows visits, time and cost equal to `flow.nodes` (which come from the history
+- [x] Each node shows visits, time and cost equal to `flow.nodes` (which come from the history
       layer), with every text of the node table in its case and no zero drawn for an unrecorded
       value.
-- [ ] `dominant` follows its rule (largest time, tie, none) and only that node has `is-dominant`
+- [x] `dominant` follows its rule (largest time, tie, none) and only that node has `is-dominant`
       and `most time`, on the page and in the CLI text.
-- [ ] Packet, reviewers, collator, triage and divergence are separate nodes inside a labelled
+- [x] Packet, reviewers, collator, triage and divergence are separate nodes inside a labelled
       Review frame.
-- [ ] The current or parked position is marked on the leaf, or on the group frame when the leaf is
+- [x] The current or parked position is marked on the leaf, or on the group frame when the leaf is
       unknown.
-- [ ] `run_nodes` covers every history run and agrees with the per-node `runs` totals;
+- [x] `run_nodes` covers every history run and agrees with the per-node `runs` totals;
       `event_nodes` covers every ledger `seq` and follows rules 1 to 4.
-- [ ] Selecting a node (click, Enter or Space) narrows the runs, including ones older than the
+- [x] Selecting a node (click, Enter or Space) narrows the runs, including ones older than the
       newest 20, and the story and raw timeline to that node; selecting again or "show all"
       restores them; the selection survives a refetch and is cleared on another campaign.
-- [ ] Every `other` transition is listed with its count; unplaced runs and gaps are shown.
-- [ ] At 360 px the graph has no horizontal scroll, text is at least 10 CSS px without overlap and
+- [x] Every `other` transition is listed with its count; unplaced runs and gaps are shown.
+- [x] At 360 px the graph has no horizontal scroll, text is at least 10 CSS px without overlap and
       each node's tap target is at least 44 px high.
-- [ ] A flow error leaves the rest of the drilldown working.
-- [ ] `runs`, the compact cards and `nw.dashboard.v1` are unchanged.
-- [ ] Building the drilldown reads no other campaign's directory and no conductor journal for the
+- [x] A flow error leaves the rest of the drilldown working.
+- [x] `runs`, the compact cards and `nw.dashboard.v1` are unchanged.
+- [x] Building the drilldown reads no other campaign's directory and no conductor journal for the
       flow; the story and the overlay come from one ledger read.
-- [ ] Building the drilldown writes nothing; no queue-side module imports `flowread`; `flow.js`
+- [x] Building the drilldown writes nothing; no queue-side module imports `flowread`; `flow.js`
       has no `innerHTML`, `style` attribute or node id; no new endpoint, dependency, build step or
       CSP change.
 
@@ -255,6 +255,48 @@ when its input changes, and a focused node keeps focus.
   are tappable and that the console shows no CSP violation. Record the results here.
 - **Regression guard:** the existing dashboard and flow tests pass; `nw queue watch` is untouched.
 
+### Test record (2026-12-21)
+
+- **Automated:** `python3 tools/affected_tests.py --guards --exclude-marks
+  integration,tui,remote,perf --include tests/test_agentic_dogfood_config.py --include
+  tests/test_agentic_project.py --run uv run pytest -q -n 4`: 2184 passed, 7 skipped. It includes
+  `test_flow.py`, the new `test_dashboard_flow_drill.py`, the dashboard tests and
+  `test_dashboard_page_logic.py` (the node tests, 25 of 25). `python3 tools/test_tiers.py --check`
+  exited 0. The full suite was left to gating.
+- **Performance** (real data dir, 375 campaigns; `SPEC-0335-20261101-02a3`, the most transitions:
+  189, with 1501 events and 181 runs; median of 5 `campaign.build`): before 275 ms and 842,338
+  bytes, after 349 ms and 949,844 bytes.
+- **Manual verification:** served against the real data dir and driven in headless Chromium (not a
+  desktop browser window or a phone) at 360 px and 1200 px, each in light and dark, on
+  `SPEC-0275-20261027-56c6` (looped), `IDEA-1160-20261110-5c16` (parked) and
+  `SPEC-0179-20261025-158c` (older).
+  1. Node figures, edge counts, loop text and the parked mark agreed with `nw campaign flow`,
+     and loops and cost with `nw campaign show`.
+  2. Selecting implement and reviewers listed the same runs as `nw campaign runs` (by run id for
+     implement; by count, 15, for reviewers).
+  3. No horizontal scroll; at 360 px one unit was 1.14 CSS px and the smallest node box 59 px; no
+     text or edge count overlapped or left its box (measured at 360 px, checked by eye at
+     1200 px). No CSP violation in the console; the one error was a 503 from the live tail while
+     the script reloaded pages in quick succession.
+
+### As shipped
+
+- The `review` group has `time_basis: "wall"`, not `"agent"`: only the four `REVIEWING` leaves sum
+  run durations (SPEC-0609); the group's `time_s` is wall time in `REVIEWING` and
+  `DIVERGENCE_TRIAGE`, so labelling it agent time would be wrong.
+- `event_nodes` rule 4 covers every overlay state (`QUEUED` and `OPENING` too) and a carried
+  `REVIEWING` gives all four review leaves. It does not follow the badge, which uses `resume_to`
+  for `WAITING`.
+- No `run.start` persona fallback in rule 1: history's run rows already include every
+  `run.start` id.
+- A terminal node shows `×<visits>` only, or `none recorded`.
+- A node with matching events but no story line (transitions only) says
+  `no story lines for this node; see raw`; matching quiet lines sit behind a details toggle that
+  is open by default. The story-less fallback is headed `last 40 events only`, and a failed
+  `older_runs` says `older runs not available`.
+- The full view's edges have arrowheads: opposite edges between two nodes each carry a count, so
+  direction has to be visible.
+
 ## Rollout / migration
 
 No flags, migrations or stored data: everything is derived on read. A running dashboard service
@@ -262,11 +304,11 @@ serves the new card after a restart.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated and `python3 tools/spec_lint.py` exits 0.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated and `python3 tools/spec_lint.py` exits 0.
 
 ## Open questions
 

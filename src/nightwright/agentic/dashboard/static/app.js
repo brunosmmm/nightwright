@@ -1090,7 +1090,9 @@ function createApp(env) {
 
   /* ---- the campaign drilldown (SPEC-0430) ---- */
 
-  var dv = { cid: null, doc: null, gen: 0, loading: null, open: {}, raw: false,
+  var NOTHING = "nothing recorded for this node";
+
+  var dv = { cid: null, doc: null, gen: 0, loading: null, open: {}, raw: false, node: null, flowSig: null,
              tail: { ctrl: null, run: null, lines: [], ended: false, gen: 0, retry: null, note: "" } };
 
   function routeCid() {
@@ -1113,11 +1115,13 @@ function createApp(env) {
     dv.doc = null;
     dv.open = {};
     dv.raw = false;
+    dv.node = null;
+    dv.flowSig = null;
     dv.gen += 1;
     showDrill(!!cid);
     if (cid) {
       put("drill-title", [el("span", "", cid)]);
-      ["drill-state", "drill-run", "drill-tail", "drill-timeline", "drill-runs"].forEach(function (id) { if ($(id)) put(id, []); });
+      ["drill-state", "drill-flow", "drill-run", "drill-tail", "drill-timeline", "drill-runs"].forEach(function (id) { if ($(id)) put(id, []); });
       loadDrill();
     }
   }
@@ -1162,13 +1166,89 @@ function createApp(env) {
       return n;
     }));
     put("drill-run", [el("p", "muted", d.current_run ? d.current_run + (d.running ? " · running" : " · ended") : "no runs yet")]);
+    renderDrillFlow();
     renderTimeline();
-    put("drill-runs", section(d.runs, function (rs) {
-      if (!rs.length) return [el("p", "muted", "no runs yet")];
-      return rs.map(function (r) {
-        return row(String(r.run), [r.persona, r.status, r.verdict_status, r.cost_usd !== null && r.cost_usd !== undefined ? formatUsd(r.cost_usd) : null].filter(Boolean).join(" · "));
-      });
-    }));
+    renderRuns();
+  }
+
+  /* ---- the drilldown's flow graph and node selection (SPEC-0611) ---- */
+
+  function flowOk(d) {
+    return !!(d.flow_definition && !isErr(d.flow_definition) && d.flow && !isErr(d.flow) && d.flow.nodes);
+  }
+
+  /* the selected node's definition; none while the flow is not there to filter by */
+  function selectedNode(d) {
+    if (!dv.node || !flowOk(d)) return null;
+    return d.flow_definition.nodes.filter(function (n) { return n.id === dv.node; })[0] || null;
+  }
+
+  function selectNode(id) {
+    dv.node = dv.node === id ? null : id;
+    renderDrillFlow();
+    renderTimeline();
+    renderRuns();
+  }
+
+  function filterBar(node) {
+    var bar = el("div", "tl-bar");
+    bar.appendChild(el("span", "muted", "Showing: " + node.label));
+    bar.appendChild(button("show all", "tl-toggle", function () { selectNode(dv.node); }));
+    return bar;
+  }
+
+  function flowNotes(o) {
+    var out = [el("h3", "", "Other transitions")];
+    var other = o.other || [];
+    if (!other.length) out.push(el("p", "muted", "none"));
+    other.forEach(function (t) { out.push(el("p", "flow-other", t.from + " → " + t.to + " ×" + t.count)); });
+    var u = o.unplaced;
+    if (u && u.runs) {
+      out.push(el("p", "", "Unplaced runs: " + u.runs + " · cost " +
+                  (num(u.cost_usd) === null ? "not recorded" : formatUsd(u.cost_usd))));
+    }
+    (o.gaps || []).forEach(function (g) { out.push(el("p", "muted flow-gap", "gap: " + g)); });
+    return out;
+  }
+
+  /* redrawn only when what it shows changes; a focused node keeps the focus */
+  function renderDrillFlow() {
+    var d = dv.doc;
+    if (!d || !$("drill-flow")) return;
+    var o = d.flow;
+    var ok = flowOk(d);
+    var drawn = ok && Object.assign({}, o, { run_nodes: null, event_nodes: null });
+    var sig = JSON.stringify([ok, ok && d.flow_definition, drawn, dv.node]);
+    if (sig === dv.flowSig) return;
+    dv.flowSig = sig;
+    if (!ok) { put("drill-flow", [el("p", "muted", "flow not available")]); return; }
+    var active = doc.activeElement;
+    var focused = active && active.getAttribute ? active.getAttribute("data-node") : null;
+    var caption = String(o.caption || "");
+    var nodes = {};
+    var svg = flowLib.renderFlow(doc, d.flow_definition, o, caption,
+                                 { view: "full", selected: dv.node, onSelect: selectNode, nodes: nodes });
+    put("drill-flow", [el("p", "", caption), el("p", "muted flow-loop", loopText(o)), svg].concat(flowNotes(o)));
+    if (focused && nodes[focused]) nodes[focused].focus();
+  }
+
+  function runRow(r) {
+    return row(String(r.run), [r.persona, r.status, r.verdict_status, r.cost_usd !== null && r.cost_usd !== undefined ? formatUsd(r.cost_usd) : null].filter(Boolean).join(" · "));
+  }
+
+  function renderRuns() {
+    var d = dv.doc;
+    if (!d) return;
+    var node = selectedNode(d);
+    var nodes = section(d.runs, function (rs) {
+      if (!node) return rs.length ? rs.map(runRow) : [el("p", "muted", "no runs yet")];
+      var older = Array.isArray(d.older_runs) ? d.older_runs : null;
+      var of = d.flow.run_nodes || {};
+      var mine = rs.concat(older || []).filter(function (r) { return of[r.run] === node.id; });
+      var out = older ? [] : [el("p", "muted", "older runs not available")];
+      return out.concat(mine.length ? mine.map(runRow) : [el("p", "muted", NOTHING)]);
+    });
+    put("drill-runs", node ? [filterBar(node)].concat(nodes) : nodes);
   }
 
   /* SPEC-0433: the story (d.story, nw.campaign.story.v1) with a raw toggle (d.raw: seq ->
@@ -1182,16 +1262,26 @@ function createApp(env) {
       .map(function (q) { return el("div", "tl", raw[String(q)]); });
   }
 
-  function allRaw(d) {
+  /* whether any of these ledger seqs belongs to the node (SPEC-0611) */
+  function atNode(d, node, seqs) {
+    var of = d.flow.event_nodes || {};
+    return seqs.some(function (q) { return (of[String(q)] || []).indexOf(node.id) >= 0; });
+  }
+
+  function allRaw(d, node) {
+    var none = [el("p", "muted", node ? NOTHING : "no events")];
     if (d.raw && !isErr(d.raw)) {
       var seqs = Object.keys(d.raw).map(Number).sort(function (a, b) { return b - a; });
-      if (!seqs.length) return [el("p", "muted", "no events")];
+      if (node) seqs = seqs.filter(function (q) { return atNode(d, node, [q]); });
+      if (!seqs.length) return none;
       return rawRows(d, seqs);
     }
-    return section(d.timeline, function (t) {
-      if (!t.length) return [el("p", "muted", "no events")];
+    var rows = section(d.timeline, function (t) {
+      if (node) t = t.filter(function (ev) { return atNode(d, node, [ev.seq]); });
+      if (!t.length) return none;
       return t.slice().reverse().map(function (ev) { return el("div", "tl", ev.text); });
     });
+    return node ? [el("p", "muted", "last 40 events only")].concat(rows) : rows;
   }
 
   function isOpen(id, dflt) { return dv.open[id] === undefined ? !!dflt : !!dv.open[id]; }
@@ -1215,7 +1305,7 @@ function createApp(env) {
     return wrap;
   }
 
-  function storyNodes(d) {
+  function storyNodes(d, node) {
     var loops = d.story.loops;
     if (!loops.length) return [el("p", "muted", "no events")];
     var lastLoop = loops[loops.length - 1], gs = lastLoop.groups || [];
@@ -1224,25 +1314,41 @@ function createApp(env) {
     var said = gs.filter(function (g) { return (g.lines || []).length; });
     if (said.length) dflt[said[said.length - 1].id] = true;
     var out = [];
+    /* filtered: only matching lines, their groups and details open unless closed here */
+    var scope = node ? "n" + node.id + ":" : "";
     loops.slice().reverse().forEach(function (lp) {
-      out.push(el("div", "tl-loop", lp.header || lp.title));
+      var boxes = [];
       (lp.groups || []).slice().reverse().forEach(function (g) {
-        var open = isOpen(g.id, dflt[g.id]);
+        var lines = g.lines || [];
+        if (node) {
+          lines = lines.filter(function (l) { return atNode(d, node, l.seqs || []); });
+          if (!lines.length) return;
+        }
+        var gid = scope + g.id, gdflt = node ? true : dflt[g.id];
+        var open = isOpen(gid, gdflt);
         var box = el("div", "tl-groupbox");
-        box.appendChild(button((open ? "▾ " : "▸ ") + (g.header || g.title), "tl-group", function () { toggle(g.id, dflt[g.id]); }));
+        box.appendChild(button((open ? "▾ " : "▸ ") + (g.header || g.title), "tl-group", function () { toggle(gid, gdflt); }));
         if (open) {
-          var lines = g.lines || [], quiet = lines.filter(function (l) { return l.quiet; });
+          var quiet = lines.filter(function (l) { return l.quiet; });
           lines.forEach(function (l) { if (!l.quiet) box.appendChild(storyLine(d, l)); });
           if (quiet.length) {
-            var qid = "q" + g.id, qopen = isOpen(qid, false);
-            box.appendChild(button((qopen ? "▾ " : "▸ ") + "details (" + quiet.length + ")", "tl-line quiet", function () { toggle(qid, false); }));
+            var qid = scope + "q" + g.id, qopen = isOpen(qid, !!node);
+            box.appendChild(button((qopen ? "▾ " : "▸ ") + "details (" + quiet.length + ")", "tl-line quiet", function () { toggle(qid, !!node); }));
             if (qopen) quiet.forEach(function (l) { box.appendChild(storyLine(d, l)); });
           }
           if (!lines.length) box.appendChild(el("p", "muted", "nothing yet"));
         }
-        out.push(box);
+        boxes.push(box);
       });
+      if (node && !boxes.length) return;
+      out.push(el("div", "tl-loop", lp.header || lp.title));
+      out = out.concat(boxes);
     });
+    if (node && !out.length) {
+      /* transitions have no story line, so a node can have events and no lines */
+      var seen = Object.keys(d.flow.event_nodes || {});
+      return [el("p", "muted", atNode(d, node, seen) ? "no story lines for this node; see raw" : NOTHING)];
+    }
     return out;
   }
 
@@ -1258,7 +1364,9 @@ function createApp(env) {
       bar.appendChild(button(dv.raw ? "story" : "raw", "tl-toggle", function () { dv.raw = !dv.raw; renderTimeline(); }));
       nodes.push(bar);
     }
-    nodes = nodes.concat(story && !dv.raw ? storyNodes(d) : allRaw(d));
+    var node = selectedNode(d);
+    nodes = nodes.concat(story && !dv.raw ? storyNodes(d, node) : allRaw(d, node));
+    if (node) nodes.unshift(filterBar(node));
     put("drill-timeline", nodes);
   }
 

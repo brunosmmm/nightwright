@@ -15,6 +15,7 @@ import yaml
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import events as E
 from nightwright.agentic import lease as L
+from nightwright.agentic import collator, packet
 from nightwright.agentic import store as S
 
 ACTIVE = "SPEC-0901-20261103-aaaa"
@@ -163,6 +164,75 @@ def seed_flow(tmp_path: Path, now=None) -> dict:
     _campaign(cfg, PAUSED, "WAITING", now, waiting={
         "reason": "close_train", "since": _iso(now, 3), "resume_to": "GATING"})
     _ledger(cfg, PAUSED, now, "IMPLEMENTING", "GATING", "WAITING")
+    return fx
+
+
+# ---- SPEC-0611: the drilldown's flow graph ----------------------------------------------
+
+DRILL = "SPEC-0931-20261103-dddd"         # looped, parked and resumed; 26 runs, review open
+
+
+def seed_drill(tmp_path: Path, now=None) -> dict:
+    """`seed_flow` plus `DRILL`: more than 20 runs (the oldest the first implementer's), an
+    `other` transition (GATING -> IMPLEMENTING), an unplaced persona, a divergence visit with
+    transitions only, an unparsable ledger line and an open reviewer run."""
+    fx = seed_flow(tmp_path, now)
+    cfg, now = fx["cfg"], fx["now"]
+    _campaign(cfg, DRILL, "REVIEWING", now, created_min=600,
+              counters={"loops": 2, "runs": 26, "parks": 1})
+    events, runs, at, cur = [], [], [500], ["QUEUED"]
+
+    def add(kind, **fields):
+        at[0] -= 1
+        events.append({"seq": len(events) + 1, "ts": _iso(now, at[0]), "type": kind,
+                       "by": "runner", **fields})
+
+    def move(to, reason=None):
+        add("transition", **{"from": cur[0], "to": to, "reason": reason})
+        cur[0] = to
+
+    def run(persona, cost=1.0, duration=60.0, ended=True):
+        rid = f"{len(runs) + 1:03}-{persona}"
+        add("run.start", run_id=rid, persona=persona, model="opus")
+        record = {"persona": persona, "model": "opus", "started_at": events[-1]["ts"]}
+        if ended:
+            record.update(cost_usd=cost, duration_s=duration, exit_code=0)
+            add("run.end", run_id=rid, persona=persona, exit_code=0, cost_usd=cost,
+                duration_s=duration)
+        runs.append((rid, record, ended))
+
+    add("open", spec_id=DRILL[:9], project="Meta-Tools")
+    move("OPENING", "admitted")
+    move("IMPLEMENTING", "opened")
+    run("implementer", 2.0)
+    move("GATING", "implemented")
+    add("note", text="gating", author="t")
+    add("gate_waiting", slots=2, held=[], waited_s=5)         # a quiet story line
+    move("IMPLEMENTING", "triage_fix")                       # other: gate_run has no such edge
+    move("GATING", "implemented")
+    move("REVIEWING", "gates_green")
+    for persona in (packet.MARSHAL, "conformance_reviewer", collator.NAME, "review_triager"):
+        run(persona, 0.5, 30.0)
+    move("DIVERGENCE_TRIAGE", "diverged")                    # transitions only
+    move("IMPLEMENTING", "review_fix")
+    for _ in range(19):
+        run("implementer", 0.1, 10.0)
+    run("mystery", 0.25)
+    move("PARKED", "human_decision")
+    add("note", text="while parked", author="t")
+    move("IMPLEMENTING", "resumed")
+    move("GATING", "implemented")
+    move("REVIEWING", "gates_green")
+    add("note", text="review open", author="t")
+    run("conformance_reviewer", ended=False)
+
+    root = S.campaign_dir(cfg, DRILL)
+    with open(root / "ledger.jsonl", "a", encoding="utf-8") as f:
+        f.write("".join(json.dumps(e) + "\n" for e in events) + "{not json\n")
+    for rid, record, ended in runs:
+        d = S.runs_dir(cfg, DRILL) / rid
+        d.mkdir(parents=True)
+        (d / "run.json" if ended else d / "request.json").write_text(json.dumps(record))
     return fx
 
 

@@ -85,6 +85,16 @@ def test_flow_label_size_is_pinned():
     assert values("flow-graph", "width") == ["100%"]
 
 
+def test_drilldown_flow_card_and_text_size():
+    """SPEC-0611: the flow card sits before the current run; its figures are 10 units."""
+    html = shipped("index.html")
+    assert html.index('id="drill-state"') < html.index('id="drill-flow"') \
+        < html.index('id="drill-run"')
+    css = shipped("app.css")
+    assert re.search(r"\.flow-fig, \.flow-count, \.flow-frame-label \{[^}]*font-size: 10px", css)
+    assert re.search(r"\.card\.flow-full \{ padding-left: 0\.5rem; padding-right: 0\.5rem; \}", css)
+
+
 def test_index_html_has_no_inline_code():
     html = shipped("index.html")
     for m in re.finditer(r"<script\b([^>]*)>(.*?)</script>", html, re.S):

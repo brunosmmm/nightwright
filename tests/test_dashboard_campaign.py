@@ -68,6 +68,9 @@ def test_drilldown_matches_the_cli_views(world, monkeypatch):
     assert d["schema"] == "nw.dashboard.campaign.v1" and d["campaign"] == ACTIVE
     assert d["state"]["state"] == "IMPLEMENTING" and d["state"]["cap_usd"] == 10.0
     assert d["current_run"] == "002-reviewer" and d["running"] is True
+    # SPEC-0611: the flow graph's keys
+    assert d["flow_definition"]["schema"] == "nw.flow.v1" and d["older_runs"] == []
+    assert d["flow"]["schema"] == "nw.flow.overlay.v1" and d["flow"]["campaign"] == ACTIVE
     assert [r["run"] for r in d["runs"]] == ["002-reviewer", "001-implementer"]
     monkeypatch.setattr("nightwright.cli.load_config", lambda: world["cfg"])
     r = CliRunner().invoke(cli, ["campaign", "log", ACTIVE, "--json"])

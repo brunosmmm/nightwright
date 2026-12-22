@@ -278,7 +278,7 @@ def test_looping_campaign():
     assert nodes["implement"]["visits"] == 3 and nodes["gates"]["visits"] == 3
     assert nodes["gate_run"]["visits"] == 3 and nodes["gate_triage"]["visits"] == 1
     assert nodes["review"]["visits"] == 2 and nodes["reviewers"]["visits"] == 2
-    assert nodes["spec"] == {"visits": 0, "time_s": None, "cost_usd": None,
+    assert nodes["spec"] == {"visits": 0, "time_s": None, "time_basis": "wall", "cost_usd": None,
                              "cost_unrecorded_runs": 0, "runs": 0}
     assert nodes["implement"]["cost_usd"] == 2.0
     assert nodes["implement"]["cost_unrecorded_runs"] == 2 and nodes["implement"]["runs"] == 3
@@ -386,6 +386,96 @@ def test_compact_overlay_keys_and_ids():
                                  "review>implement"}
 
 
+# ---- SPEC-0611: the drilldown's additions ------------------------------------------------
+
+def test_full_definition_is_the_full_view_of_the_definition():
+    doc, full = FL.definition(), FL.full_definition()
+    parents = {n["parent"] for n in doc["nodes"] if n["parent"]}
+    at = doc["layout"]["full"]
+    assert full["schema"] == "nw.flow.v1" and full["id"] == doc["id"]
+    assert set(full) == {"schema", "id", "nodes", "groups", "edges", "layout"}
+    assert full["nodes"] == [n for n in doc["nodes"] if n["id"] not in parents]
+    assert {n["id"] for n in full["nodes"]} == set(at)
+    assert full["groups"] == [
+        {"id": p["id"], "label": p["label"],
+         "members": [n["id"] for n in doc["nodes"] if n["parent"] == p["id"]]}
+        for p in doc["nodes"] if p["id"] in parents]
+    assert full["edges"] == [e for e in doc["edges"] if e["from"] in at and e["to"] in at]
+    assert full["layout"] == {"full": at}
+    full["nodes"][0]["states"].append("X")                      # a copy
+    assert FL.full_definition() != full and FL.definition() == doc
+
+
+def test_dominant_is_the_leaf_with_the_largest_time():
+    steps = (("IMPLEMENTING", "opened"), ("GATING", "implemented"), ("CLOSING", "gates_green"),
+             ("MERGED", "merged"))
+    doc = _overlay(_state("MERGED"), _moves(*steps))           # one minute each: a tie
+    assert [doc["nodes"][n]["time_s"] for n in ("implement", "gate_run", "close")] == [60] * 3
+    assert doc["dominant"] == "implement"                       # first in definition order
+    reviewing = (("IMPLEMENTING", "opened"), ("REVIEWING", "gates_green"))
+    doc = _overlay(_state("REVIEWING"), _moves(*reviewing),
+                   [_run("conformance_reviewer", duration=4000),
+                    _run("conformance_reviewer", duration=4000)])
+    assert doc["dominant"] == "reviewers"                       # agent time beats wall time
+    assert doc["nodes"]["reviewers"]["time_s"] == 8000
+    doc = _overlay(_state("QUEUED"), [])
+    assert doc["dominant"] is None
+
+
+def test_time_basis():
+    nodes = _overlay(_state("QUEUED"), [])["nodes"]
+    agent = {i for i, n in nodes.items() if n["time_basis"] == "agent"}
+    assert agent == {"review_packet", "reviewers", "collator", "review_triage"}
+    assert {n["time_basis"] for i, n in nodes.items() if i not in agent} == {"wall"}
+
+
+def test_run_nodes_covers_every_run():
+    runs = [{**_run(persona), "run_id": f"{i:03}"} for i, persona in enumerate(
+        ("implementer", "docs_reviewer", "mystery", "review_triager"))]
+    doc = _overlay(_state("IMPLEMENTING"), [], runs, reviewers=("docs_reviewer",))
+    assert doc["run_nodes"] == {"000": "implement", "001": "reviewers", "002": None,
+                                "003": "review_triage"}
+    for nid in ("implement", "reviewers", "review_triage"):
+        assert list(doc["run_nodes"].values()).count(nid) == doc["nodes"][nid]["runs"]
+    assert doc["unplaced"]["runs"] == 1
+
+
+def test_event_nodes_follow_the_four_rules():
+    every = ["review_packet", "reviewers", "collator", "review_triage"]
+
+    def move(frm, to):
+        return {"type": "transition", "from": frm, "to": to, "ts": _ts(1)}
+
+    def note(**kw):
+        return {"type": "note", "ts": _ts(1), **kw}
+
+    ledger = [
+        note(),                                         # 0: before the first node state
+        move("QUEUED", "IMPLEMENTING"),                 # 1: the destination
+        note(run_id="rev"),                             # 2: its run's leaf wins
+        note(run_id="mystery"),                         # 3: an unplaced run: the state's leaf
+        move("IMPLEMENTING", "REVIEWING"),              # 4: the entry port
+        note(),                                         # 5: all the REVIEWING leaves
+        note(run_id="rev"),                             # 6: the run's leaf
+        move("REVIEWING", "PARKED"),                    # 7: carried REVIEWING: all four
+        note(),                                         # 8
+        move("PARKED", "REVIEWING"),                    # 9: resume enters again
+        move("REVIEWING", "WAITING"),                   # 10
+        move("WAITING", "GATING"),                      # 11
+        move("GATING", "ABANDONED"),                    # 12: carried GATING
+        move("ABANDONED", "NEWTHING"),                  # 13: unknown state
+        note(),                                         # 14
+    ]
+    ledger = [{**e, "seq": i} for i, e in enumerate(ledger)]
+    runs = [{**_run("conformance_reviewer"), "run_id": "rev"},
+            {**_run("mystery"), "run_id": "mystery"}]
+    got = _overlay(_state("NEWTHING"), ledger, runs)["event_nodes"]
+    assert got == {str(i): want for i, want in enumerate([
+        [], ["implement"], ["reviewers"], ["implement"], ["review_packet"], every,
+        ["reviewers"], every, every, ["review_packet"], every, ["gate_run"], ["gate_run"],
+        [], []])}
+
+
 def test_queue_does_not_import_flow():
     for node in ast.walk(ast.parse(inspect.getsource(Q))):
         if isinstance(node, ast.ImportFrom):
@@ -404,7 +494,7 @@ def invoke(tmp_path, monkeypatch):
     cfg = {"data_dir": str(root), "cache_dir": str(tmp_path / "cache"),
            "agentic": {"default_profile": "balanced", "history": {"cache": True}}}
     monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
-    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setattr("nightwright.console.console._width", 200)    # COLUMNS is read once, at import
 
     def run(*args):
         return CliRunner().invoke(cli, ["campaign", "flow", *args])
@@ -546,6 +636,9 @@ def test_cli_text_parked_with_unplaced_other_and_gaps(invoke):
     assert _cells(result.output, "implement")[3] == "not recorded"          # cost, not $0.00
     assert _cells(result.output, "delivered")[2:4] == ["not recorded"] * 2  # time, cost
     assert "unplaced: 1 runs, cost $0.25" in lines
+    longest = json.loads(invoke(state["id"], "--json").output)["dominant"]
+    assert _cells(result.output, longest)[2].endswith("s (most time)")
+    assert result.output.count("(most time)") == 1
     at = lines.index("other transitions:")
     assert lines[at + 1:at + 3] == ["CLOSING -> GATING  1", "SPEC_WRITING -> CLOSING  1"]
     assert "run 003: no run record" in lines[lines.index("gaps:") + 1:]
@@ -562,3 +655,15 @@ def test_cli_text_unknown_state_prints_its_name(invoke):
     assert f"{state['id']}  NEWTHING  loops 0/?" in lines
     assert "unplaced: 1 runs, cost not recorded" in lines
     assert _cells(result.output, "implement")[2:4] == ["not recorded"] * 2
+
+
+def test_cli_text_labels_agent_time(invoke):
+    state = {"id": "IDEA-4-20261201-dddd", "state": "REVIEWING", "created_at": _ts(0),
+             "profile": "balanced"}
+    _campaign(invoke.cfg, state, _moves(("IMPLEMENTING", "opened"), ("REVIEWING", "green")),
+              [("001", _run("conformance_reviewer", 1.0, 90000, 0))])
+    result = invoke(state["id"])
+    assert result.exit_code == 0, result.output
+    assert _cells(result.output, "reviewers")[2] == "90000s agent (most time)"
+    assert _cells(result.output, "implement")[2] == "60s"
+    assert _cells(result.output, "review")[2].endswith("s")          # wall time, unlabelled

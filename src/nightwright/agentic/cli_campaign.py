@@ -19,15 +19,13 @@ from ..report import _dump_json
 from . import queue as Q
 from . import campaign_export as CE
 from . import flow as FL
+from . import flowread as FLR
 from . import history as H
-from . import journey as JY
-from . import persona_defs as PD
 from . import schemas as SC
 from . import persona_gate as PG
 from . import runs as RN
 from . import store
 from . import timeline as TL
-from .profiles import resolve_profile
 
 
 def _campaign_dir_exists(cfg, campaign) -> bool:
@@ -302,21 +300,9 @@ def _flow_overlay(cfg, cid) -> dict:
     state = store.campaign_state(cfg, cid)
     if state is None:
         raise click.ClickException(f"campaign {cid} not found")
-    ledger = store.read_ledger(cfg, cid)
-    now = dt.datetime.now().astimezone()
-    doc = H.campaign_history(cfg, cid, now=now, cache=False)
-    root = (state.get("repo") or {}).get("root")
-    try:
-        loop_max = resolve_profile(cfg, state.get("profile"), project_root=root).get("loop_max")
-    except (ValueError, OSError):
-        loop_max = None
-    try:
-        reviewers = PD.reviewer_names(root)
-    except (ValueError, OSError):
-        reviewers = []
-    return FL.overlay(state, ledger, runs=doc["runs"], now=now, loop_max=loop_max,
-                      waiting=JY.waiting_for(state, ledger, now=now), gaps=doc["gaps"],
-                      reviewers=reviewers)
+    ledger, gaps = H.read_ledger_with_gaps(cfg, cid)
+    return FLR.campaign_overlay(cfg, cid, state, ledger, now=dt.datetime.now().astimezone(),
+                                gaps=gaps)
 
 
 def _flow_recorded(value, fmt) -> Text:
@@ -350,8 +336,12 @@ def _print_flow_overlay(doc) -> None:
         row = doc["nodes"][node["id"]]
         lit = node["id"] in (doc["current"], doc["current_leaf"])
         name = f"{'  ' if node['parent'] else ''}{node['id']}{' *' if lit else ''}"
-        table.add_row(Text(name), Text(str(row["visits"])),
-                      _flow_recorded(row["time_s"], "{}s"),
+        spent = _flow_recorded(row["time_s"], "{}s")
+        if row["time_s"] is not None and row["time_basis"] == "agent":
+            spent.append(" agent")
+        if node["id"] == doc["dominant"]:
+            spent.append(" (most time)")
+        table.add_row(Text(name), Text(str(row["visits"])), spent,
                       _flow_recorded(row["cost_usd"], "${:.2f}"), Text(str(row["runs"])),
                       Text(str(row["cost_unrecorded_runs"])))
     console.print(table)

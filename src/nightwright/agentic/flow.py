@@ -119,6 +119,19 @@ def compact_definition() -> dict:
         "layout": {"compact": at}})
 
 
+def full_definition() -> dict:
+    """A fresh copy of the full view (SPEC-0611): the leaves, a frame per node with children,
+    the edges between leaves and their layout."""
+    at = _DEFINITION["layout"]["full"]
+    return copy.deepcopy({
+        "schema": SCHEMA, "id": FLOW_ID, "nodes": list(_LEAVES),
+        "groups": [{"id": n["id"], "label": n["label"],
+                    "members": [c["id"] for c in _LEAVES if c["parent"] == n["id"]]}
+                   for n in _DEFINITION["nodes"] if n["id"] in _PARENTS],
+        "edges": [e for e in _DEFINITION["edges"] if e["from"] in at and e["to"] in at],
+        "layout": {"full": at}})
+
+
 def _port(state, side):
     return _PORTS[state][side] if state in _PORTS else _LEAF_OF.get(state)
 
@@ -239,6 +252,36 @@ def _visits(state, pairs) -> dict:
     return out
 
 
+def _event_nodes(ledger, run_nodes) -> dict:
+    """`{str(seq): [leaf ids]}` (SPEC-0611): the event's run's leaf, else the leaf of the state
+    in force (a transition's destination). `REVIEWING` entered is its entry port, and any other
+    event in it belongs to all its leaves; an overlay state carries the last node state."""
+    out, cur, last = {}, "QUEUED", None
+    for ev in ledger:
+        entering = False
+        if ev.get("type") == "transition":
+            frm, cur = ev.get("from") or cur, ev.get("to") or cur
+            if frm in _COMPACT_OF:
+                last = frm
+            entering = cur in _PORTS
+        if cur in _COMPACT_OF:
+            last = cur
+        if ev.get("seq") is None:
+            continue
+        leaf = run_nodes.get(ev.get("run_id"))
+        state = last if cur in OVERLAY_STATES else cur
+        if leaf:
+            leaves = [leaf]
+        elif entering:
+            leaves = [_PORTS[cur]["entry"]]
+        elif state in _PORTS:
+            leaves = list(_REVIEWING_LEAVES)
+        else:
+            leaves = [_LEAF_OF[state]] if state in _LEAF_OF else []
+        out[str(ev["seq"])] = leaves
+    return out
+
+
 def _cost(runs) -> tuple:
     """`(cost_usd, unrecorded)`: the sum of the positive costs (None when there is none) and the
     number of runs without one."""
@@ -248,17 +291,20 @@ def _cost(runs) -> tuple:
 
 def overlay(state, ledger, *, runs, now, loop_max=None, waiting=None, gaps=(),
             reviewers=()) -> dict:
-    """The campaign on both views. `runs` is `history.campaign_history(...)["runs"]`;
-    `reviewers` names further reviewer personas (project-declared ones)."""
+    """The campaign on both views. `runs` is `history.campaign_history(...)["runs"]` (or
+    `history.campaign_run_rows`); `reviewers` names further reviewer personas
+    (project-declared ones)."""
     out = compact_overlay(state, ledger, loop_max=loop_max, waiting=waiting)
     pairs = _transitions(ledger)
     out["edges"], other = _counts(pairs)
     leaf_of_persona = _persona_leaves(reviewers)
     parent = {n["id"]: n["parent"] for n in _LEAVES}
     node_runs: dict = {n["id"]: [] for n in _DEFINITION["nodes"]}
-    unplaced = []
+    unplaced, run_nodes = [], {}
     for run in runs:
         leaf = leaf_of_persona.get(run.get("persona"))
+        if run.get("run_id") is not None:
+            run_nodes[run["run_id"]] = leaf
         if leaf is None:
             unplaced.append(run)
             continue
@@ -280,10 +326,15 @@ def overlay(state, ledger, *, runs, now, loop_max=None, waiting=None, gaps=(),
             count = visits[nid]
             spent = [seconds[s] for s in node["states"] if s in seconds]
         cost, unrecorded = _cost(mine)
+        # the `review` group's time is wall time: only its REVIEWING leaves sum run durations
         nodes[nid] = {"visits": count, "time_s": round(sum(spent)) if spent else None,
+                      "time_basis": "agent" if nid in _REVIEWING_LEAVES else "wall",
                       "cost_usd": cost, "cost_unrecorded_runs": unrecorded, "runs": len(mine)}
+    longest = max((n["id"] for n in _LEAVES), key=lambda i: nodes[i]["time_s"] or 0)
     out.update(state=state.get("state"),
                current_leaf=_current_leaf(state, ledger, leaf_of_persona), nodes=nodes,
+               dominant=longest if (nodes[longest]["time_s"] or 0) > 0 else None,
+               run_nodes=run_nodes, event_nodes=_event_nodes(ledger, run_nodes),
                unplaced={"runs": len(unplaced), "cost_usd": _cost(unplaced)[0]},
                other=other, gaps=list(gaps))
     return out

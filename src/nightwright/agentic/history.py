@@ -16,7 +16,8 @@ from .profiles import resolve_profile
 __all__ = (
     "PHASES", "PHASE_OF", "FIX_REASONS", "Visit", "is_fix_loop", "count_loops", "loop_max",
     "time_in_state", "phase_visits", "visit_bounds", "campaign_history", "history_index", "history_records",
-    "filter_index", "campaign_signature", "rebuild_cache",
+    "filter_index", "campaign_signature", "rebuild_cache", "read_ledger_with_gaps",
+    "campaign_run_rows",
 )
 
 PHASES = {
@@ -124,6 +125,12 @@ def _events(cfg, cid, gaps) -> list[dict]:
     return [row for _, row in _jsonl(
         store.campaign_dir(cfg, cid) / "ledger.jsonl", "ledger", gaps
     )]
+
+
+def read_ledger_with_gaps(cfg, cid) -> tuple[list[dict], list[str]]:
+    """`(events, gaps)`: the campaign's ledger as history reads it (SPEC-0611)."""
+    gaps: list[str] = []
+    return _events(cfg, cid, gaps), gaps
 
 
 def is_fix_loop(event) -> bool:
@@ -453,6 +460,20 @@ def _run_rows(cfg, cid, events, visits, gaps):
             "has_stream": bool(directory and (directory / "stream.jsonl").is_file()),
         })
     return rows
+
+
+def campaign_run_rows(cfg, cid, state, events, *, now, gaps=()) -> tuple[list[dict], list[str]]:
+    """`(runs, gaps)` of one campaign from an already-read ledger (SPEC-0611): the `runs` of
+    `campaign_history` without its header, records or conductor attribution, reading no other
+    campaign. `gaps` adds those of the state and the runs to the ones passed in."""
+    gaps = list(gaps)
+    created, end = visit_bounds(state, events, _aware(now))
+    visits = phase_visits(state, events, created, end)
+    if state.get("state") not in PHASE_OF and state.get("state") not in _TERMINAL:
+        gaps.append(f"state {state.get('state')}: no phase")
+    gaps.extend(f"state {v.state}: no phase" for v in visits if v.phase == "other")
+    runs = _run_rows(cfg, cid, events, visits, gaps)
+    return runs, sorted(set(gaps))
 
 
 def _gate_rows(cfg, cid, events, gaps):

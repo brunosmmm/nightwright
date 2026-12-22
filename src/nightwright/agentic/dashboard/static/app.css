@@ -186,3 +186,25 @@ button.tl-line.quiet, .tl-line.quiet { color: var(--muted); }
 .owner-conductor .flow-box { stroke: var(--amber); }
 .is-waiting .flow-box { stroke: var(--fg); stroke-width: 2; stroke-dasharray: 1 3; stroke-linecap: round; }
 .is-abandoned .flow-box { stroke: var(--fg); stroke-width: 2; }
+
+/* SPEC-0611: the drilldown's full flow graph. */
+.card.flow-full { padding-left: 0.5rem; padding-right: 0.5rem; }
+.flow-full .flow-graph { max-width: 28rem; margin: 0 auto; }
+.flow-full .flow-node { cursor: pointer; }
+.flow-full .flow-node:focus { outline: none; }
+.flow-full .flow-node:focus-visible .flow-box { stroke: var(--fg); stroke-width: 3.5; }
+.flow-fig, .flow-count, .flow-frame-label { fill: var(--fg); font-size: 10px; text-anchor: middle; }
+.flow-count { font-weight: 700; paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
+.flow-frame-label { fill: var(--muted); text-anchor: start; }
+.flow-frame { fill: none; stroke: var(--line); stroke-width: 1; }
+.flow-edge.is-internal { stroke-width: 1; }
+.flow-arrow { fill: var(--muted); }
+.flow-arrow.is-faint { fill: var(--grey); opacity: 0.6; }
+.flow-inner { fill: none; stroke: var(--fg); stroke-width: 2.5; }
+.is-dominant .flow-fig:last-of-type { font-weight: 700; }
+.is-current .flow-frame { stroke: var(--green); stroke-width: 2; }
+.is-parked .flow-frame { stroke-width: 2; stroke-dasharray: 5 3; }
+.owner-human .flow-frame { stroke: var(--red); }
+.owner-conductor .flow-frame { stroke: var(--amber); }
+.is-waiting .flow-frame { stroke: var(--fg); stroke-width: 2; stroke-dasharray: 1 3; stroke-linecap: round; }
+.is-abandoned .flow-frame { stroke: var(--fg); stroke-width: 2; }

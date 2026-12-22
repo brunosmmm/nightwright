@@ -10,9 +10,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from fixtures.dashboard_data import seed, seed_flow
+from fixtures.dashboard_data import DRILL, seed, seed_drill, seed_flow
 from nightwright.agentic import cli_dashboard
 from nightwright.agentic.dashboard import assets
+from nightwright.agentic.dashboard import campaign as CP
 from nightwright.agentic.dashboard import snapshot as SN
 from waits import WAIT_S
 import pytest
@@ -34,7 +35,9 @@ def test_page_logic_under_node(tmp_path):
     fixture = tmp_path / "snapshot.json"
     flows = SN.build(seed_flow(tmp_path / "flow")["cfg"])            # SPEC-0610
     fixture.write_text(json.dumps({"snapshot": doc, "counts_line": cli_dashboard.text_lines(doc)[1],
-                                   "flow_snapshot": flows}, default=str))
+                                   "flow_snapshot": flows,
+                                   "drill": CP.build(seed_drill(tmp_path / "drill")["cfg"], DRILL)},
+                                  default=str))
     env = {"NW_DASH_FIXTURE": str(fixture), "PATH": str(Path(node).parent)}
     r = subprocess.run([node, "--test", str(ROOT / "tests" / "js" / NODE_TESTS[0])], cwd=ROOT,
                        env=env, capture_output=True, text=True, timeout=WAIT_S)
