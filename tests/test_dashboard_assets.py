@@ -95,6 +95,52 @@ def test_drilldown_flow_card_and_text_size():
     assert re.search(r"\.card\.flow-full \{ padding-left: 0\.5rem; padding-right: 0\.5rem; \}", css)
 
 
+def css_rules():
+    """`(selectors, declarations)` per rule of app.css, comments dropped."""
+    css = re.sub(r"/\*.*?\*/", "", shipped("app.css"), flags=re.S)
+    return [([s.strip() for s in sel.split(",")],
+             {k.strip(): v.strip() for k, _, v in (d.partition(":") for d in body.split(";"))
+              if k.strip()})
+            for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)]
+
+
+def declared(selector):
+    """What the rules that name exactly `selector` declare, a later rule winning."""
+    out = {}
+    for selectors, decls in css_rules():
+        if selector in selectors:
+            out.update(decls)
+    return out
+
+
+def test_only_the_roadmap_container_scrolls_sideways():
+    """SPEC-0612: the roadmap svg has a fixed pixel size (one unit is one CSS px), so its
+    container must scroll, or the page does at 360 px, and no rule may scale the svg down."""
+    assert '<div id="road-graph" class="road-scroll"></div>' in shipped("index.html")
+    box = declared(".road-scroll")
+    assert box["overflow-x"] == "auto" and box["max-width"] == "100%"
+    for selectors, decls in css_rules():
+        if any(re.search(r"(\.road-scroll|#road-graph)(?![-\w])", s) for s in selectors):
+            assert "overflow" not in decls and decls.get("overflow-x", "auto") == "auto", selectors
+        if any(re.search(r"\.road-graph(?![-\w])|\bsvg\b", s) for s in selectors):
+            assert not {"width", "max-width", "zoom", "transform"} & set(decls), selectors
+
+
+def test_roadmap_marks_differ_by_line_shape_not_color_alone():
+    """SPEC-0612: unmet edges are dashed and met ones are not, stubs are dotted, ready items
+    have a thicker outline; light and dark come from the existing variables."""
+    assert declared(".road-edge.is-unmet")["stroke-dasharray"] not in ("none", "0")
+    for met in (".road-edge", ".road-edge.is-met"):
+        assert "stroke-dasharray" not in declared(met), met
+    assert declared(".road-node.is-stub .road-box")["stroke-dasharray"] not in ("none", "0")
+    assert float(declared(".road-node.is-ready .road-box")["stroke-width"]) \
+        > float(declared(".road-box")["stroke-width"])
+    for selectors, decls in css_rules():
+        if any("road" in s for s in selectors):
+            for prop in {"color", "background", "fill", "stroke"} & set(decls):
+                assert re.fullmatch(r"var\(--[a-z]+\)|none|inherit", decls[prop]), (selectors, prop)
+
+
 def test_index_html_has_no_inline_code():
     html = shipped("index.html")
     for m in re.finditer(r"<script\b([^>]*)>(.*?)</script>", html, re.S):

@@ -464,6 +464,49 @@ def test_graph_edges_come_from_the_copy_admission_reads(dag):
     assert {"from": "SPEC-0044", "to": sid, "met": False} in g["edges"]
 
 
+def _branch_copy_differs(cfg, repo, state, edit):
+    """A campaign of SPEC-0050 (base copy: depends on SPEC-0044) whose branch copy `edit`
+    changed. Returns the graph and the spec id."""
+    _spec(repo, 44)
+    _spec(repo, 42)
+    sid, rel = _spec(repo, 50, deps=("SPEC-0044",))
+    cid = f"{sid}-20261031-0000"
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "specs")
+    _git(repo, "checkout", "-q", "-b", f"nw/{cid}")
+    edit(repo / rel)
+    _git(repo, "commit", "-q", "-am", "branch copy differs")
+    _git(repo, "checkout", "-q", "main")
+    _campaign(cfg, repo, cid, state, spec_id=sid, rel=rel)
+    return Q.graph_view(cfg), sid
+
+
+def _rewrite(old, new):
+    return lambda path: path.write_text(path.read_text().replace(old, new))
+
+
+@pytest.mark.parametrize("edit", [
+    _rewrite("depends_on: [SPEC-0044]", "depends_on: [not-a-spec-id]"),     # invalid id
+    _rewrite("depends_on: [SPEC-0044]", "depends_on: 7"),                   # not a list
+    lambda path: path.write_text("no front matter\n"),                      # unparsable
+    lambda path: path.unlink(),                                             # no spec on the branch
+], ids=["invalid-id", "not-a-list", "no-front-matter", "missing"])
+def test_graph_keeps_base_dependencies_when_the_admission_copy_has_no_list(dag, edit):
+    cfg, repo = dag
+    g, sid = _branch_copy_differs(cfg, repo, "QUEUED", edit)
+    node = _by_id(g)[sid]
+    assert node["depends_on"] == ["SPEC-0044"] and node["depth"] == 1 and node["ready"] is False
+    assert [e["from"] for e in g["edges"] if e["to"] == sid] == ["SPEC-0044"]
+
+
+def test_graph_reads_the_branch_copy_only_for_queued_campaigns(dag):
+    cfg, repo = dag
+    g, sid = _branch_copy_differs(cfg, repo, "IMPLEMENTING",
+                                  _rewrite("[SPEC-0044]", "[SPEC-0044, SPEC-0042]"))
+    assert _by_id(g)[sid]["depends_on"] == ["SPEC-0044"]
+    assert [e["from"] for e in g["edges"] if e["to"] == sid] == ["SPEC-0044"]
+
+
 # ---- nw queue unqueued -------------------------------------------------------------------------
 
 def _idea(cfg, text, state, spec=None):

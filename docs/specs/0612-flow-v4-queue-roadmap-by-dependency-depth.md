@@ -214,6 +214,11 @@ fetched only while it is open; it is not part of the snapshot.
   stood in for both. The test-plan box under Definition of done is ticked on that basis, as in
   SPEC-0610 and SPEC-0611.
 
+- After review: `tests/test_dashboard_assets.py` pins the scrolling container and the line-shape
+  marks in `app.css` and `index.html`, and the graph tests cover the fallback to the base
+  dependency list (an unusable admission copy, and a campaign that is not queued). Both test
+  files pass (61 tests), and each of these regressions made one fail when introduced on purpose.
+
 ### As shipped (2026-12-21)
 
 - The admission rule is shared through `_admission_frontmatter` (which spec copy) and
