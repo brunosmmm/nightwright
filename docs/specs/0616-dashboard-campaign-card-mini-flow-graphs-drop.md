@@ -1,9 +1,10 @@
 ---
 id: SPEC-0616
 title: "Campaign cards: mini flow graphs without overlay, loop-back or dashed edges"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-22
+updated: 2026-12-22
 kind: feature
 source_idea: IDEA-1535
 tags: [dashboard, flow]
