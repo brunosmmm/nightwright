@@ -200,7 +200,8 @@ def test_wait_and_fail_are_used_only_where_stated():
     assert users_of("--c-wait") == {
         ".dot.amber", ".swatch-wait",
         ".owner-human .flow-box", ".owner-conductor .flow-box", ".is-waiting .flow-box",
-        ".owner-human .flow-frame", ".owner-conductor .flow-frame", ".is-waiting .flow-frame"}
+        ".owner-human .flow-frame", ".owner-conductor .flow-frame", ".is-waiting .flow-frame",
+        ".handover .park-move.is-you"}                       # SPEC-0629: it waits for the human
     assert users_of("--c-fail") == {".dot.red", "progress.crit", ".live.is-offline", ".msg.err",
                                     ".tone-bad", ".tl-kid.tone-bad",
                                     ".is-repeat-high .flow-stack", ".flow-edge.is-repeat-high",

@@ -2,7 +2,8 @@
 state, the ledger timeline as `nw campaign log` renders it, the runs as `nw campaign runs` lists
 them, the current run; SPEC-0433: the whole ledger as the `timeline.story` and its raw text per
 seq; SPEC-0611: the full flow definition, the campaign's `nw.flow.overlay.v1` and the runs
-older than the listed ones; SPEC-0622: `flow_medians`, when a reader is given) and the live run tail behind `GET /api/campaigns/<cid>/tail` (`Tailer`,
+older than the listed ones; SPEC-0622: `flow_medians`, when a reader is given; SPEC-0629: a parked
+campaign's `handover`) and the live run tail behind `GET /api/campaigns/<cid>/tail` (`Tailer`,
 the `nw campaign tail` renderer over `runs/<run>/stream.jsonl`).
 
 Built per request, read-only (no lock, no write), every section failing alone. Not imported by
@@ -132,7 +133,11 @@ def build(cfg, cid, reader=None) -> dict | None:
         events, gaps = ledger()
         return FLR.campaign_medians(cfg, cid, st, events, reader,
                                     now=dt.datetime.now().astimezone(), gaps=gaps)
-    for key, fn in (("state", lambda: _state(cfg, st)), ("timeline", lambda: _timeline(cfg, cid)),
+
+    def handover():
+        from . import parked as PK                  # SPEC-0629: it reads this module
+        return PK.handover(cfg, cid, st, ledger()[0])
+    for key, fn in (("state", lambda: _state(cfg, st)), ("handover", handover), ("timeline", lambda: _timeline(cfg, cid)),
                     ("runs", lambda: runs()[:RUNS_N]), ("older_runs", lambda: runs()[RUNS_N:]),
                     ("flow_definition", FL.full_definition), ("flow", overlay),
                     ("artifacts", artifacts),

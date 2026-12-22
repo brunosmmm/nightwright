@@ -51,6 +51,7 @@ DRAIN_MAX = 64 * 1024               # a refused request's body is read (and drop
 POST_MAX = 16 * 1024                # a write's JSON body (SPEC-0429)
 DEFAULT_TAIL_POLL_S = 1.0
 _ESC_ROUTE = re.compile(r"^/api/escalations/([^/]+)/(plan|answer)$")
+_ACT_ROUTE = re.compile(r"^/api/campaigns/([^/]+)/(plan|apply)$")      # SPEC-0629
 _CAMPAIGN_ROUTE = re.compile(r"^/api/campaigns/([^/]+)(/tail)?$")
 
 
@@ -219,7 +220,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def _refuse(self, status, reason, error, headers=(), **extra):
         who = self._who_fields() or {"node_ip": self.server.peer(self.client_address[0])}
-        if "esc_id" in extra:                   # a refused answer (SPEC-0429): its result too
+        if "esc_id" in extra or "campaign" in extra:    # a refused write: its result too
             extra.setdefault("result", str(status))
         AU.audit(self.server.cfg, reason=reason, status=status, method=self.command,
                  path=self.path, user_agent=self.headers.get("User-Agent"), **who, **extra)
@@ -282,6 +283,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self._refuse(405, "method_not_allowed", "method not allowed",
                                     headers=[("Allow", "POST")])
             return self._post_answer(m.group(1), m.group(2), n, body)
+        m = _ACT_ROUTE.match(path)
+        if m:
+            if method != "POST":
+                return self._refuse(405, "method_not_allowed", "method not allowed",
+                                    headers=[("Allow", "POST")])
+            return self._post_answer(m.group(1), m.group(2), n, body, campaign=True)
         try:
             asset = AS.read_asset(path)
         except Exception as e:                  # noqa: BLE001 - a broken install must not kill us
@@ -365,9 +372,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     # ---- writes (SPEC-0428 checks, SPEC-0429 routes) ----------------------------------------
 
-    def _post_answer(self, esc_id, action, n, raw):
+    def _post_answer(self, target, action, n, raw, *, campaign=False):
+        """One checked write: an escalation's plan / answer, or (`campaign`, SPEC-0629) a parked
+        campaign's plan / apply."""
         srv = self.server
-        tag = {"esc_id": esc_id[:40]}
+        tag = {"campaign": target[:100]} if campaign else {"esc_id": target[:40]}
         ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
         if n is None or n > POST_MAX:
             return self._refuse(413, "body_too_large", f"the body is over {POST_MAX} bytes",
@@ -387,13 +396,17 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         except (UnicodeDecodeError, ValueError):
             body = None
         form = body.get("form") if isinstance(body, dict) else None
-        base = {"action": action, "esc_id": esc_id[:40], "method": "POST", "path": self.path,
+        base = {"action": action, **tag, "method": "POST", "path": self.path,
                 "form": form if isinstance(form, str) else None,
                 "user_agent": self.headers.get("User-Agent"), **self._who_fields()}
-        fn = ANS.plan if action == "plan" else ANS.answer
+        if campaign:
+            from . import parked as PK
+            fn = PK.plan if action == "plan" else PK.apply
+        else:
+            fn = ANS.plan if action == "plan" else ANS.answer
         nostore = [("Cache-Control", "no-store")]
         try:
-            out = fn(srv.cfg, esc_id, body, self._who, srv.csrf)
+            out = fn(srv.cfg, target, body, self._who, srv.csrf)
         except ANS.Refusal as r:
             AU.audit(srv.cfg, **base, result=r.result, status=r.status,
                      detail=r.body.get("error"))
@@ -401,14 +414,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         except OSError as e:
             AU.audit(srv.cfg, **base, result="500", status=500, detail=str(e))
             return self._send(500, {"error": f"{type(e).__name__}: {e}"}, headers=nostore)
-        if action == "answer":
+        if action != "plan":
             expire = getattr(srv.cache, "expire", None)
             if expire is not None:              # SPEC-0434: the page's next poll sees the answer
                 expire()
-        summary = (out.get("plan") or {}).get("summary") if action == "plan" else \
-            out.get("summary")
+        summary = out.get("summary") or (out.get("plan") or {}).get("summary")
         AU.audit(srv.cfg, **base, result="ok", status=200, summary=summary,
-                 detail=out.get("event_error"))
+                 detail=out.get("event_error") or out.get("mail_error"))
         self._send(200, out, headers=nostore)
 
     # ---- streams (SPEC-0402, SPEC-0430) -------------------------------------------------------

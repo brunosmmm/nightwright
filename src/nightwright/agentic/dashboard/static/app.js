@@ -325,6 +325,73 @@ function parkHeadline(detail) {
   return i > 0 && i <= 200 ? detail.slice(0, i) : detail.slice(0, 200) + "\u2026";
 }
 
+/* ---- a parked campaign (SPEC-0629) ---- */
+
+var BLOCKING = ["blocker", "critical", "must_fix", "major"];
+
+/* why it stopped, in a sentence; an unlisted reason is named, with the park's own first words */
+function parkCause(park, h) {
+  var last = h.rounds.length ? h.rounds[h.rounds.length - 1] : null;
+  var short = parkHeadline(String(park.detail || ""));
+  if (park.reason === "loop_exhausted") {
+    var used = h.loop_max ? "all " + h.loop_max + " fix loops are used" : "its fix loops are used up";
+    return "Stopped because " + used + (last && num(last.score) !== null && num(last.pass_score) !== null && last.score < last.pass_score ?
+      " and the last review scored " + last.score + ", below the " + last.pass_score + " it needs." : ".");
+  }
+  if (park.reason === "cost_cap") return "Stopped at its cost cap. " + short;
+  if (park.reason === "human") return "Parked by hand. " + short;
+  return "Stopped: " + String(park.reason || "no reason recorded").replace(/_/g, " ") + ". " + short;
+}
+
+function blockingOf(r) { return (num(r.major) || 0) + (num(r.must_fix) || 0); }
+
+/* what the score history says about another try */
+function roundsCaption(rounds) {
+  var first = rounds[0], last = rounds[rounds.length - 1];
+  var out = "Pass is " + last.pass_score + ".";
+  if (rounds.length > 1) {
+    var a = blockingOf(first), b = blockingOf(last);
+    out += " Blocking findings " + (a === b ? "stayed at " + a : "went from " + a + " to " + b) +
+      " over " + rounds.length + " reviews, shown under each score.";
+  }
+  return out;
+}
+
+/* the last review's findings (blocking first) and all the others, newest loop first */
+function splitFindings(found) {
+  var rank = function (f) { var i = BLOCKING.indexOf(f.severity); return i >= 0 ? i : BLOCKING.length + (f.severity === "nit" ? 1 : 0); };
+  var newest = function (f) { return Math.max.apply(null, (f.loops || []).concat(0)); };
+  var top = found.reduce(function (m, f) { return Math.max(m, newest(f)); }, 0);
+  var sorted = found.slice().sort(function (a, b) { return newest(b) - newest(a) || rank(a) - rank(b); });
+  return { last: sorted.filter(function (f) { return newest(f) === top; }),
+           earlier: sorted.filter(function (f) { return newest(f) !== top; }) };
+}
+
+/* the error a review round in which every reviewer failed ended with; null for any other line */
+function failedRound(line) {
+  if (line.kind !== "review_round" || !/^Review round[^:]*: (\u2717 [^\u2717\u2713\u2192\u00b7]+ error\s*)+(\u00b7|$)/.test(line.text)) return null;
+  var why = (line.children || []).map(function (c) { return /: error \u2014 (.+)$/.exec(c.text || ""); }).filter(Boolean)[0];
+  return why ? why[1].split(". ")[0] : "no error recorded";
+}
+
+/* two or more such rounds in a row become one line holding them */
+function foldFailed(lines) {
+  var out = [], run = [];
+  function flush() {
+    if (run.length < 2) out = out.concat(run);
+    else out.push({ id: "f" + run[0].id, text: run.length + " review rounds in a row failed: " + failedRound(run[0]),
+                    tone: "bad", quiet: false, folded: run });
+    run = [];
+  }
+  lines.forEach(function (l) {
+    if (failedRound(l) !== null) { run.push(l); return; }
+    flush();
+    out.push(l);
+  });
+  flush();
+  return out;
+}
+
 /* conn: "ok" | "stale" | "error" | "denied" | "none" (nothing received yet) */
 function assess(snap, conn) {
   if (!snap) {
@@ -538,6 +605,7 @@ function createApp(env) {
     var f = el(tag, "");
     f.value = value;
     f.addEventListener("input", function () { onInput(f.value); });
+    f.nwKey = "field:" + label;
     wrap.appendChild(f);
     return wrap;
   }
@@ -1653,7 +1721,7 @@ function createApp(env) {
     ag.scroll.scrollLeft = left;
   }
 
-  var dv = { cid: null, doc: null, gen: 0, loading: null, open: {}, raw: false, node: null, loop: null, flowSig: null,
+  var dv = { act: newAct(), cardSig: null, cid: null, doc: null, gen: 0, loading: null, open: {}, raw: false, node: null, loop: null, flowSig: null,
              timer: null, updated: null, tlSig: null, runsSig: null,      /* SPEC-0617 */
              tail: { ctrl: null, run: null, lines: [], ended: false, gen: 0, retry: null, note: "" } };
 
@@ -1689,9 +1757,11 @@ function createApp(env) {
     dv.updated = dv.tlSig = dv.runsSig = null;
     if ($("drill-updated")) setText("drill-updated", "");
     dv.gen += 1;
+    dv.act = newAct();
+    dv.cardSig = null;
     if (cid) {
       put("drill-title", [el("span", "", cid)]);
-      ["drill-state", "drill-time", "drill-flow", "drill-run", "drill-tail", "drill-timeline", "drill-runs"].forEach(function (id) { if ($(id)) put(id, []); });
+      ["drill-state", "drill-time", "drill-flow", "drill-findings", "drill-run", "drill-tail", "drill-timeline", "drill-runs"].forEach(function (id) { if ($(id)) put(id, []); });
       loadDrill();
     }
   }
@@ -1754,10 +1824,16 @@ function createApp(env) {
     var d = dv.doc;
     var s0 = d.state;
     put("drill-title", [el("span", "", (isErr(s0) || !s0 ? d.campaign : (s0.label || d.campaign)) + " · " + d.campaign)]);
-    putKeepingFocus("drill-state", section(s0, function (s1) {
+    var h = parkedNow(d);
+    showCard("drill-findings-card", !!h);
+    showCard("drill-run-card", !h);
+    if (h) renderHandover(d, h);
+    else dv.cardSig = null;
+    if (!h) putKeepingFocus("drill-state", section(s0, function (s1) {
       var n = [row("state", String(s1.state) + (s1.loop ? " · loop " + s1.loop : "")),
                costBar(s1, d.flow, d.flow_medians)];
       if (s1.title) n.unshift(el("p", "", s1.title));
+      if (dv.act.done) n.unshift(el("p", "msg ok", dv.act.done));
       if (s1.park) n.push(parkBlock(d, s1.park));
       return n;
     }));
@@ -1792,6 +1868,281 @@ function createApp(env) {
     item.appendChild(remembered("park:" + g.key, "finding-more", "details",
       [el("div", "park-text", g.detail), el("div", "park-text muted", (g.files || []).join("\n"))]));
     return item;
+  }
+
+  /* ---- a parked campaign's card and actions (SPEC-0629) ---- */
+
+  function newAct() {
+    return { open: null, mode: "continue", note: "", cap: "", keep: false, text: "",
+             busy: false, msg: null, confirm: null, done: null };
+  }
+
+  function parkedNow(d) {
+    var h = d.handover;
+    return h && !isErr(h) && d.state && !isErr(d.state) && d.state.park ? h : null;
+  }
+
+  function showCard(id, on) {
+    if ($(id)) $(id).classList[on ? "remove" : "add"]("hidden");
+  }
+
+  /* rebuilt only when what it shows changed: a reload must not disturb what is being typed */
+  function renderHandover(d, h) {
+    var a = dv.act, s = d.state;
+    var age = h.parked_at ? Math.max(0, (serverNow() - Date.parse(h.parked_at)) / 1000) : null;
+    var ageText = age === null ? "" : age >= 172800 ? Math.floor(age / 86400) + " days" : formatAge(age);
+    var found = d.flow && !isErr(d.flow) && Array.isArray(d.flow.findings) ? d.flow.findings : null;
+    /* with a form open, a ticking age is no reason to rebuild it */
+    var sig = JSON.stringify([h, s, found, a.open ? "" : ageText, d.flow_medians, a.open, a.busy, a.msg, a.confirm]);
+    if (sig === dv.cardSig) return;
+    dv.cardSig = sig;
+    var n = [el("p", "park-title", s.title || s.label || d.campaign), el("p", "park-cause", parkCause(s.park, h))];
+    n.push(el("p", "park-move" + (h.waits_on === "you" ? " is-you" : ""), moveText(h, ageText)));
+    if (h.word) n.push(quote("The steward's last word", "word", h.word.text));
+    else if (h.decision) n.push(quote("The conductor's last note", "word", h.decision.text));
+    var scored = h.rounds.filter(function (r) { return num(r.score) !== null && num(r.pass_score) !== null; });
+    if (scored.length) n.push(scoreStrip(scored));
+    var side = [actionArea(s, h), costBar(s, d.flow, d.flow_medians)];
+    if (num(h.estimated_usd) > 0) side.push(el("p", "muted", "Runs with no recorded cost add an estimated " + formatUsd(h.estimated_usd) + "."));
+    if (s.park.detail) n.push(remembered("park-text", "park-full", "Full park text", [el("div", "park-text", s.park.detail)]));
+    var card = el("div", "handover"), left = el("div", "handover-main"), right = el("div", "handover-side");
+    n.forEach(function (x) { left.appendChild(x); });
+    side.forEach(function (x) { right.appendChild(x); });
+    card.appendChild(left);
+    card.appendChild(right);
+    putKeepingFocus("drill-state", [card]);
+    renderFindings(found);
+  }
+
+  function moveText(h, ageText) {
+    var since = ageText ? " for " + ageText : "";
+    if (h.owner === "human") return "Waiting on you" + since + ".";
+    if (h.waits_on === "you") return "Waiting on you" + since + ". The conductor chose to leave it parked, so nothing moves until you act.";
+    return "Parked" + since + ". The conductor is handling it, and you can still act here.";
+  }
+
+  function quote(who, key, text) {
+    var box = el("div", "park-word");
+    box.appendChild(el("p", "muted", who));
+    text = String(text || "");
+    if (text.length <= 260) { box.appendChild(el("p", "park-text", text)); return box; }
+    var cut = text.lastIndexOf(" ", 240);
+    box.appendChild(el("p", "park-text", text.slice(0, cut > 0 ? cut : 240) + "\u2026"));
+    box.appendChild(remembered("park-" + key, "", "Read all of it", [el("p", "park-text", text)]));
+    return box;
+  }
+
+  function scoreStrip(rounds) {
+    var fig = el("figure", "scores"), plot = el("div", "scores-plot"), list = el("ol", "scores-cols");
+    var line = el("div", "scores-pass"), pass = rounds[rounds.length - 1].pass_score;
+    line.style.top = "calc(var(--plot) * " + (1 - Math.min(100, Math.max(0, pass)) / 100) + ")";       /* CSSOM: the CSP allows no attribute */
+    line.setAttribute("aria-hidden", "true");
+    plot.appendChild(line);
+    rounds.forEach(function (r) {
+      var li = el("li", "scores-col" + (r.score >= r.pass_score ? " is-pass" : ""));
+      var track = el("div", "scores-track"), bar = el("div", "scores-bar");
+      track.setAttribute("aria-hidden", "true");
+      bar.style.height = Math.min(100, Math.max(0, r.score)) + "%";
+      track.appendChild(bar);
+      li.appendChild(track);
+      li.appendChild(el("span", "scores-score", r.score));
+      var block = el("span", "scores-block", blockingOf(r));
+      block.appendChild(el("span", "scores-word", " blocking"));
+      li.appendChild(block);
+      list.appendChild(li);
+    });
+    fig.appendChild(el("figcaption", "", "Review scores, oldest first. " + roundsCaption(rounds)));
+    plot.appendChild(list);
+    fig.appendChild(plot);
+    return fig;
+  }
+
+  /* a finding on one line that opens to its detail; an earlier one says which loop it is from */
+  function findingLine(g, dated) {
+    var item = remembered("find:" + g.key, "find", "", [el("div", "park-text", g.detail || "No detail recorded."),
+      el("div", "park-text muted", (g.files || []).join("\n"))]);
+    var sum = item.children[0], loops = g.loops || [];
+    var who = (g.personas || []).map(function (p) { return p.replace(/_/g, " "); }).join(", ");
+    [el("span", "sev " + (BLOCKING.indexOf(g.severity) >= 0 ? "sev-high" : "sev-low"), String(g.severity || "unrated").replace("_", " ")),
+     el("span", "find-title", g.title),
+     el("span", "muted", who + (dated && loops.length ? ", loop " + loops.join(", ") : "") + (g.status ? ", " + g.status : ""))
+    ].forEach(function (x) { sum.appendChild(x); });
+    return item;
+  }
+
+  function renderFindings(found) {
+    if (!$("drill-findings")) return;
+    if (!found || !found.length) { put("drill-findings", [el("p", "muted", "No findings recorded.")]); return; }
+    var parts = splitFindings(found);
+    var n = parts.last.map(function (g) { return findingLine(g, false); });
+    if (parts.earlier.length) {
+      n.push(remembered("earlier", "park-full", "Earlier findings (" + parts.earlier.length + ")", parts.earlier.map(function (g) { return findingLine(g, true); })));
+    }
+    putKeepingFocus("drill-findings", n);
+  }
+
+  function redrawAct() { if (dv.doc && parkedNow(dv.doc)) renderHandover(dv.doc, parkedNow(dv.doc)); }
+
+  function openAct(name) {
+    var a = dv.act;
+    a.open = a.open === name ? null : name;
+    a.msg = a.confirm = null;
+    redrawAct();
+  }
+
+  function modeText(mode, s, h) {
+    var step = String(h.resume_to).replace(/_/g, " ").toLowerCase();
+    var spent = h.loop_max && h.loops >= h.loop_max;
+    if (mode === "review") return ["Review again", "Runs the reviewers on the code as it is, with no new fixes first."];
+    if (mode === "fresh") return ["Start the loops over", "Sets the loop count back to 0" + (h.loop_max ? ", so it can use all " + h.loop_max + " again." : ".")];
+    return s.park.reason === "loop_exhausted" && spent && h.resume_to === "IMPLEMENTING"
+      ? ["One more try", "Fixes the findings once more, then parks again if the gates or review still fail."]
+      : ["Continue", "Picks up at " + step + ", where it stopped."];
+  }
+
+  function actionArea(s, h) {
+    var a = dv.act, box = el("div", "acts");
+    var bar = el("div", "acts-bar");
+    [["resume", "Resume"], ["ask", "Ask the conductor"], ["abandon", "Abandon"]].forEach(function (x) {
+      var b = button(x[1], "act act-" + x[0], function () { openAct(x[0]); });
+      b.setAttribute("aria-expanded", String(a.open === x[0]));
+      if (a.busy) b.disabled = true;
+      bar.appendChild(keyed("act-" + x[0], b));
+    });
+    box.appendChild(bar);
+    if (a.msg) {
+      var m = el("p", "msg " + a.msg.cls, a.msg.text);
+      m.setAttribute("role", "status");
+      box.appendChild(m);
+    }
+    if (!a.open) return box;
+    var form = el("div", "act-form");
+    if (a.confirm) form.appendChild(confirmAct());
+    else if (a.open === "resume") resumeForm(form, s, h);
+    else if (a.open === "abandon") {
+      form.appendChild(el("p", "", "Ends this campaign for good. Its branch is kept."));
+      form.appendChild(check("Keep the worktree on disk", a.keep, function (on) { a.keep = on; }));
+      form.appendChild(submit("Preview", planAct));
+    } else {
+      form.appendChild(field("textarea", "Message to the conductor", a.text, function (v) { a.text = v; }));
+      form.appendChild(submit("Send", applyAct));
+    }
+    box.appendChild(form);
+    return box;
+  }
+
+  function submit(label, fn) {
+    var b = button(dv.act.busy ? "Working\u2026" : label, "act-go", fn);
+    b.disabled = dv.act.busy;
+    return keyed("act-go", b);
+  }
+
+  function resumeForm(form, s, h) {
+    var a = dv.act, set = el("fieldset", "modes");
+    set.appendChild(el("legend", "", "How should it continue?"));
+    h.modes.forEach(function (mode) {
+      var t = modeText(mode, s, h), lab = el("label", "mode"), radio = el("input", ""), words = el("span", "");
+      radio.setAttribute("type", "radio");
+      radio.setAttribute("name", "resume-mode");
+      radio.checked = a.mode === mode;
+      radio.addEventListener("change", function () { a.mode = mode; });
+      lab.appendChild(radio);
+      words.appendChild(el("span", "mode-name", t[0]));
+      words.appendChild(el("span", "muted", t[1]));
+      lab.appendChild(words);
+      set.appendChild(lab);
+    });
+    form.appendChild(set);
+    form.appendChild(field("textarea", "Note for the implementer (optional)", a.note, function (v) { a.note = v; }));
+    var cap = num(s.cap_usd);
+    var f = field("input", "New cost cap in USD (optional" + (cap === null ? ")" : ", now " + formatUsd(cap) + ")"), a.cap, function (v) { a.cap = v; });
+    f.children[1].setAttribute("inputmode", "decimal");
+    form.appendChild(f);
+    form.appendChild(submit("Preview", planAct));
+  }
+
+  function confirmAct() {
+    var a = dv.act, c = a.confirm, box = el("div", "confirm");
+    box.appendChild(el("p", "summary", c.res.summary + "?"));
+    (c.res.effects || []).forEach(function (t) { box.appendChild(el("p", "effect", t)); });
+    var go = submit(c.body.form === "abandon" ? "Abandon" : "Resume", applyAct);
+    go.classList.add(c.body.form === "abandon" ? "danger" : "primary");
+    var bar = el("div", "acts-bar");
+    bar.appendChild(go);
+    bar.appendChild(keyed("act-back", button("Back", "act", function () { a.confirm = null; redrawAct(); })));
+    box.appendChild(bar);
+    return box;
+  }
+
+  function actBody() {
+    var a = dv.act;
+    if (a.open === "abandon") return { form: "abandon", keep_worktree: a.keep };
+    if (a.open === "ask") return { form: "ask", text: a.text };
+    var b = { form: "resume", mode: a.mode };
+    if (a.note.trim()) b.note = a.note;
+    if (a.cap.trim()) b.raise_cap = Number(a.cap);
+    return b;
+  }
+
+  /* one request for the open action; the reply is dropped when the reader left the campaign */
+  async function sendAct(step, body) {
+    var a = dv.act, path = "/api/campaigns/" + encodeURIComponent(dv.cid) + "/" + step;
+    a.busy = true; a.msg = null;
+    redrawAct();
+    var r = await post(path, body);
+    /* a refused CSRF value means nothing was written, so sending again is safe */
+    if (badCsrf(r) && await refreshCsrf()) r = await post(path, body);
+    a.busy = false;
+    return a === dv.act ? r : null;
+  }
+
+  async function planAct() {
+    var a = dv.act, body = actBody();
+    if (a.busy) return;
+    if (body.raise_cap !== undefined && !(body.raise_cap > 0)) {
+      a.msg = { cls: "err", text: "Write the cost cap as a number, such as 20." };
+      return redrawAct();
+    }
+    var r = await sendAct("plan", body);
+    if (!r) return;
+    if (r.status === 200 && r.body.plan_token) a.confirm = { body: body, res: r.body };
+    else actFailed(r);
+    redrawAct();
+  }
+
+  async function applyAct() {
+    var a = dv.act;
+    if (a.busy) return;
+    var body = a.confirm ? {} : actBody();
+    if (a.confirm) {
+      Object.keys(a.confirm.body).forEach(function (k) { body[k] = a.confirm.body[k]; });
+      body.plan_token = a.confirm.res.plan_token;
+    } else if (!body.text.trim()) {
+      a.msg = { cls: "err", text: "Write a message first." };
+      return redrawAct();
+    }
+    var r = await sendAct("apply", body);
+    if (!r) return;
+    a.confirm = null;
+    if (r.status === 200) {
+      a.open = null;
+      a.text = body.form === "ask" ? "" : a.text;
+      var said = r.body.summary + "." + (r.body.mail_error ? " The conductor was not told: " + r.body.mail_error : "");
+      a.msg = { cls: "ok", text: said };
+      if (body.form !== "ask") { a.done = said; loadDrill(); refetch(); }
+    } else actFailed(r);
+    redrawAct();
+  }
+
+  function actFailed(r) {
+    var b = r.body || {};
+    var text = r.status === 0 ? b.error + " It may or may not have been applied. This page shows the campaign's state once the dashboard answers."
+      : b.status === "plan_expired" ? "The preview expired. Preview it again."
+      : badCsrf(r) ? "The dashboard refused this page's credentials. Reload the page and try again."
+      : b.error || "The dashboard failed (" + r.status + ").";
+    dv.act.confirm = null;
+    dv.act.msg = { cls: "err", text: text };
+    if (r.status === 409 || r.status === 0) loadDrill();
   }
 
   /* SPEC-0625: the park's reason and headline, the full text collapsed, a row per finding */
@@ -2134,6 +2485,11 @@ function createApp(env) {
     var kids = line.children || [];
     var open = isOpen(line.id, false);
     var wrap = el("div", "tl-item");
+    if (line.folded) {                       /* SPEC-0629 */
+      wrap.appendChild(keyed(line.id, button((open ? "▾ " : "▸ ") + line.text, "tl-line tone-bad", function () { toggle(line.id, false); })));
+      if (open) line.folded.forEach(function (l) { wrap.appendChild(storyLine(d, l)); });
+      return wrap;
+    }
     var label = (open ? "▾ " : "▸ ") + line.text + (kids.length && !open ? "  [+" + kids.length + "]" : "");
     wrap.appendChild(keyed(line.id, button(label, "tl-line" + (line.tone ? " tone-" + line.tone : "") + (line.quiet ? " quiet" : ""),
                                           function () { toggle(line.id, false); })));
@@ -2169,7 +2525,7 @@ function createApp(env) {
         box.appendChild(keyed(gid, button((open ? "▾ " : "▸ ") + (g.header || g.title), "tl-group", function () { toggle(gid, gdflt); })));
         if (open) {
           var quiet = lines.filter(function (l) { return l.quiet; });
-          lines.forEach(function (l) { if (!l.quiet) box.appendChild(storyLine(d, l)); });
+          foldFailed(lines.filter(function (l) { return !l.quiet; })).forEach(function (l) { box.appendChild(storyLine(d, l)); });
           if (quiet.length) {
             var qid = scope + "q" + g.id, qopen = isOpen(qid, !!node);
             box.appendChild(keyed(qid, button((qopen ? "▾ " : "▸ ") + "details (" + quiet.length + ")", "tl-line quiet", function () { toggle(qid, !!node); })));
@@ -2180,6 +2536,12 @@ function createApp(env) {
         boxes.push(box);
       });
       if (node && !boxes.length) return;
+      if (!node && parkedNow(d) && lp !== lastLoop) {     /* SPEC-0629: older loops start closed */
+        var lid = "loop:" + lp.id, lopen = isOpen(lid, false);
+        out.push(keyed(lid, button((lopen ? "▾ " : "▸ ") + (lp.header || lp.title), "tl-loop tl-loop-toggle", function () { toggle(lid, false); })));
+        if (lopen) out = out.concat(boxes);
+        return;
+      }
       out.push(el("div", "tl-loop", lp.header || lp.title));
       out = out.concat(boxes);
     });
@@ -2195,7 +2557,7 @@ function createApp(env) {
     var d = dv.doc;
     if (!d || !$("drill-timeline")) return;
     var sig = JSON.stringify([d.story, d.raw, d.timeline, d.flow && d.flow.event_nodes, flowOk(d),
-                              dv.raw, dv.node, dv.open]);
+                              dv.raw, dv.node, dv.open, !!parkedNow(d)]);
     if (sig === dv.tlSig) return;            /* SPEC-0617: unchanged, not rebuilt */
     dv.tlSig = sig;
     var story = hasStory(d);
@@ -2388,5 +2750,6 @@ if (typeof window !== "undefined") {
   app.start();
   if (/(^\?|&)selftest=1(&|$)/.test(window.location.search)) window.setTimeout(selftest, 4000);
 } else {
-  module.exports = { statusMarks: statusMarks, costMarks: costMarks, repeatMarks: repeatMarks, timeShares: timeShares, createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd, homeModel: homeModel };
+  module.exports = { statusMarks: statusMarks, costMarks: costMarks, repeatMarks: repeatMarks, timeShares: timeShares, createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd, homeModel: homeModel,
+    parkCause: parkCause, splitFindings: splitFindings, foldFailed: foldFailed, roundsCaption: roundsCaption };
 }
