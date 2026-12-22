@@ -1,10 +1,11 @@
 ---
 id: SPEC-0628
 title: "Drilldown time view: leave parked time out of wall time and wait, and report it on its own"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-22
+updated: 2026-12-22
 source_idea: IDEA-1564
 tags: [dashboard, flow]
 depends_on: [SPEC-0619, SPEC-0622]
