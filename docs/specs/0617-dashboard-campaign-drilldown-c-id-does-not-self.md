@@ -209,6 +209,13 @@ run is not reopened.
 - `python3 tools/affected_tests.py --run uv run pytest -q`: 2556 passed, 3 skipped.
 - The full suite was left to gating.
 
+### Test record (2026-12-22, review loop 1)
+
+- Added a `page_logic.test.js` case for a focused story line, "details (N)" and raw/story toggle
+  across a rebuilt timeline; removing any one `keyed()` wrapper makes it fail. The switching case now
+  also holds the new campaign's response, and the period case holds a load for 4 s.
+- `page_logic.test.js`: 54 passed, 0 failed, 0 skipped. No shipped code changed.
+
 ### As shipped (2026-12-22)
 
 - As designed. `tests/js/fakedom.js` also gained `contains()`, which the focus restore calls.

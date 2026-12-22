@@ -1528,10 +1528,13 @@ test("SPEC-0617: a new rev restarts the period; one load is in flight at most", 
   await setVisible(t, false);
   await setVisible(t, true);
   assert.equal(t.got(), 4);
+  await t.pass(4000);                                        // still held (READ_MS is 10 s)
   t.campaign = null;
   slow.release(resp(200, t.current));
   await settle();
-  await t.pass(10000);
+  await t.pass(9999);
+  assert.equal(t.got(), 4);
+  await t.pass(1);
   assert.equal(t.got(), 5);
 });
 
@@ -1546,7 +1549,8 @@ test("SPEC-0617: switching campaign during a load loads the new one when the old
   Object.assign(other.state, { label: "the other one", title: "other title" });
   const stale = copy(t.current);
   stale.state.title = "stale title";
-  t.campaign = () => resp(200, other);
+  const next = held();
+  t.campaign = next.handler;
   t.location.hash = "#/c/OTHER";
   t.app.route();
   await settle();
@@ -1556,6 +1560,11 @@ test("SPEC-0617: switching campaign during a load loads the new one when the old
   await settle();
   await settle();
   assert.equal(t.got("OTHER"), 1);
+  assert.ok(!t.text("drill-state").includes("stale title"));
+  t.campaign = () => resp(200, other);
+  next.release(resp(200, other));
+  await settle();
+  await settle();
   assert.ok(t.text("drill-state").includes("other title") && !t.text("drill-state").includes("stale title"));
   await t.pass(10000);
   assert.equal(t.got("OTHER"), 2);
@@ -1679,6 +1688,26 @@ test("SPEC-0617: unchanged sections are not rebuilt and a focused button keeps t
     await t.pass(10000);
     assert.notEqual(all(id), before, id);
     assert.equal(t.doc.activeElement, all(id), id);
+  }
+});
+
+test("SPEC-0617: a focused story line, details and raw toggle keep the focus across a rebuild", DRILL_SKIP, async () => {
+  const t = await openLive(inState("IMPLEMENTING"));
+  t.current.story.loops.at(-1).groups.at(-1).lines.push(
+    { id: "focus-line", text: "a line to focus", seqs: [] },
+    { id: "focus-quiet", text: "a quiet line", quiet: true, seqs: [] });
+  await t.pass(10000);
+  for (const label of ["▸ a line to focus", "▸ details (", "raw"]) {
+    const find = () => t.doc.getElementById("drill-timeline")
+      .find((e) => e.tag === "button" && e.textContent.startsWith(label))[0];
+    const before = find();
+    assert.ok(before, label);
+    before.focus();
+    t.current.story.lines += 1;                              // the timeline is rebuilt
+    await t.pass(10000);
+    assert.notEqual(find(), before, label);
+    assert.equal(t.doc.activeElement, find(), label);
+    assert.deepEqual(find().focused, { preventScroll: true }, label);
   }
 });
 
