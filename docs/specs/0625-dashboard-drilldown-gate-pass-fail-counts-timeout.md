@@ -1,0 +1,248 @@
+---
+id: SPEC-0625
+title: "Dashboard drilldown: gate pass/fail counts, timeout markers, and per-finding park rows with repeat badges"
+status: proposed
+owner: user
+kind: feature
+created: 2026-12-22
+source_idea: IDEA-1550
+tags: [dashboard, flow]
+depends_on: [SPEC-0619, SPEC-0620, SPEC-0624]
+---
+
+## Context
+
+The campaign drilldown draws the full flow graph
+([SPEC-0611](./0611-flow-v3-campaign-flow-graph-in-the-drilldown.md)) with time, repetition and
+cost marks ([SPEC-0622](./0622-dashboard-drilldown-queue-wait-segment-phase-time.md),
+[SPEC-0623](./0623-dashboard-drilldown-repetition-encoding-on-nodes.md),
+[SPEC-0624](./0624-dashboard-drilldown-cost-gauge-per-node-as-share.md)). Diagnosing a parked
+campaign is still hard:
+
+- `Gate run` does not say how many gate runs passed or failed.
+- A timed-out gate or agent run leaves no mark in the graph.
+- A node that never ran and a node whose figures are missing both look faded.
+- The park text (`park.detail`) is one paragraph, sometimes about three screens long, and does
+  not show which finding came back loop after loop.
+
+The data is already recorded. `gate` ledger events carry `ok` and per-command `timed_out`; run
+rows carry `status: "timeout"`; reviewers and the gate triager write one `finding` event per
+finding; `followups.finding_key` fingerprints a finding (spec id, normalized title, files); and
+`packet-loop-N.json` and `last_review.verdicts` carry each prior finding's `open`, `fixed` or
+`waived` report.
+
+## Goals / Non-goals
+
+**Goals**
+- `Gate run` shows its pass and fail counts.
+- A node with a timeout has a dashed red outline and a clock line.
+- "Never reached" (hollow, dashed) and "no data" (faint, solid) look different without colour.
+- A parked campaign shows one row per finding, with a severity chip and the loops it was seen
+  in; the full park text stays available, collapsed.
+- A node with a finding seen in two or more loops carries an `R×N` badge.
+
+**Non-goals**
+- Flow cards, the home rows, the needs-you inbox, the aggregate view, the roadmap and the CLI.
+- Any change to what the queue records, the park text it writes, or how it counts repeats
+  (divergence detection is not changed).
+- Parsing findings out of park prose, or fuzzy matching of reworded findings.
+- `spec_review` findings (not `finding` events).
+- New colour tokens.
+
+## Decision
+
+The server adds gate counts, timeout counts and grouped findings to the drilldown's `flow`
+overlay; the drilldown page draws them.
+
+Choices made here:
+
+- **Rows come from the ledger**, not from splitting the park prose. The prose stays, collapsed
+  under its first line.
+- **Fingerprint** is `followups.finding_key`, the one the packet and follow-ups use. A finding a
+  reviewer rewords is a second row.
+- **Loop numbers are 1-based**: 1 is the first pass, plus one per fix transition
+  (`history.is_fix_loop`) in the ledger. They do not reset when a retry re-arms the budget.
+- **`R×N`**: N is the largest number of loops any one finding of that node was seen in. `×N`
+  visits are already shown; this says the same complaint came back.
+- **Clock glyph** is `◷`, because `⏱` already means "slower than the median" (SPEC-0622).
+- **Timeouts are history**: the mark stays after a later run succeeds.
+- **State marks win the outline**: current, parked, waiting and abandoned keep their box stroke;
+  the node's `◷` line still reports the timeout.
+
+## Design
+
+### Server (`agentic/flow.py`, `agentic/flowread.py`)
+
+`overlay()` keeps the schema id `nw.flow.overlay.v1` (keys are only added):
+
+- `nodes.gate_run.gate_ok` / `gate_fail`: the numbers of `gate` events with `ok` true / false.
+  An event that is not ok and has a result with `interrupted` is counted in neither.
+- `nodes[id].timeouts`, on every node: the runs counted on the node whose `status` is
+  `timeout` (a group counts its leaves' runs). `gate_run` and `gates` also count the `gate`
+  events that have a required result that is not ok and `timed_out`.
+- `finished`: true when the campaign's state is in `store.TERMINAL_STATES`.
+- `findings`: the list returned by a new pure function
+  `finding_groups(spec_id, ledger, leaf_of_persona, reports=())`.
+
+`finding_groups`:
+
+- Input events are `finding` events whose `severity` is not `info`. For the title
+  `implementer blocker`, the first line of `detail` is used as the title, so that different
+  blockers do not merge.
+- Events are grouped by `finding_key(spec_id, title, files)`.
+- Each group is `{key, title, severity, personas, node, files, detail, loops, status}`:
+  - `title`, `files`, `detail` (cut to 1000 characters): from the latest event.
+  - `severity`: the latest among the group's high severities (`blocker`, `critical`, `major`,
+    `must_fix`), else the latest severity.
+  - `node`: the leaf of the latest event's persona (persona `close` gives `close`), else null.
+  - `loops`: the sorted distinct loops of its events, plus the loop of each `open` report.
+  - `status`: `waived` if any report says so; else the status of the latest-loop report, or
+    `open` when an event is later than that report; null when there is no report.
+- A report is `(key, persona, loop, status)`. A report for a key with no event is ignored.
+  A report with a null loop takes the loop of that persona's latest `run.end`.
+- Order: not resolved (`open` or null) before `fixed` and `waived`; then high severity first;
+  then more loops first; then first appearance.
+
+`flowread.campaign_overlay` builds `reports` from each readable `packet-loop-N.json` item
+(`id`, `persona`, `status_loop`, `status`) and from `state.last_review.verdicts[persona]
+.prior_status` (`id`, `persona`, null loop, `status`). A packet item without `status_loop` adds
+only a `waived` status. A missing or unreadable file is skipped. The aggregate document is
+unchanged.
+
+### Node marks (`static/app.js`, `static/flow.js`)
+
+A pure exported function `statusMarks(definition, flow)` returns `{nodes: {id: {cls, lines,
+words}}}`. `renderDrillFlow` passes it as `opts.status`; without `opts.status` (cards,
+aggregate) the output is unchanged. All its inputs are in the overlay, so they are already in
+the redraw signature.
+
+| Case | Class | Node lines | `aria-label` words |
+|---|---|---|---|
+| `gate_run` with `gate_ok + gate_fail > 0` | — | `✓ {ok} ✗ {fail}` | `{ok} gate runs passed, {fail} failed` |
+| `timeouts > 0` | `is-timeout` | `◷ {n} timed out` | `{n} timed out` |
+| largest `loops.length` of the node's findings ≥ 2 | `has-repeat-finding` | `R×{N}` | `a finding seen in {N} loops` |
+| non-terminal or terminal node, `visits` 0, `runs` 0, no timeout, `flow.gaps` empty | `is-unreached` | `never reached` if `finished`, else `not reached yet` (replaces `none recorded`) | the same words |
+| as above but `flow.gaps` not empty | `is-nodata` | `no data` (replaces `none recorded`) | `no data` |
+| non-terminal node, visited or run, `time_s` and `cost_usd` both null | `is-nodata` | unchanged | unchanged |
+
+- The added lines use the existing tag line style, so box height and layout follow them as they
+  do for the SPEC-0624 lines. The `R×N` line also has the class `flow-rbadge`.
+- With `opts.status`, `is-empty` is not set. `is-unreached` and `is-nodata` are not set on a
+  selected node or a node with a state mark.
+
+### Park block (`static/app.js`)
+
+In `renderDrill`, the `park` row becomes:
+
+- the reason and a headline: the whole `detail` when it has at most 200 characters; else its
+  text before the first `": "` if that is within 200 characters; else its first 200 characters
+  and `…`;
+- when the detail was shortened, a `details` element "full park text" holding all of it;
+- when `flow.findings` is a non-empty list, a list `.findings`, one row per group in the
+  server's order: a severity chip (`sev sev-high` or `sev sev-low`, showing the severity word),
+  the title, `seen in loop 1` or `seen in loops 1,2,3`, the status word when not null, the
+  personas, and a `details` element with the finding's detail and files. Rows that are `fixed`
+  or `waived` have the class `is-resolved`.
+
+Open `details` elements stay open across live redraws: the page remembers them by finding key
+(and one key for the full text) per campaign. All text is set as text, never as markup. When
+`flow` is an error, the block shows the reason, headline and full text without rows. A campaign
+that is not parked shows no park block, as today.
+
+### Style (`static/app.css`, `static/index.html`)
+
+| Selector | Style |
+|---|---|
+| `.is-timeout .flow-box` | stroke `--c-fail`; `stroke-width: 2`; `stroke-dasharray: 8 4`. Placed before the state-mark rules, which override it |
+| `.flow-node.is-unreached .flow-box` | fill `--bg`; stroke `--grey`; `stroke-dasharray: 3 4` |
+| `.flow-node.is-nodata` | `opacity: 0.55`; solid outline |
+| `.flow-rbadge` | `font-weight: 700` |
+| `.sev` | 1px border, rounded, small text in `--fg` |
+| `.sev-high` / `.sev-low` | border `--c-fail` / `--grey` |
+| `.findings .is-resolved` | `opacity: 0.65` |
+
+`#legend` gains four entries after the existing ones, in the existing markup: `◷` "timed out",
+a hollow dashed swatch "never reached", a faint solid swatch "no data", and `R×N` "same finding
+in N loops". The park rows wrap at 390 px without horizontal page overflow.
+
+## Alternatives considered
+
+- **Split the park text on the page** — the text is free prose from a model; a split would be
+  wrong without saying so.
+- **Have the queue record structured park findings** — changes the queue and leaves existing
+  parked campaigns unreadable; the ledger already has the findings.
+- **Use `findings-loop-N.json` (collator output) as the source** — it exists only when a
+  collation ran and holds no gate findings.
+- **`R×N` as a count of repeated findings** — does not say how stubborn the worst one is.
+
+## Acceptance criteria
+
+- [ ] `gate_ok` and `gate_fail` match the ledger's `gate` events, and an interrupted non-ok
+      event counts in neither; `Gate run` shows `✓ n ✗ m` only when their sum is above 0.
+- [ ] `timeouts` counts timed-out runs and, on `gate_run` and `gates`, timed-out gate events; a
+      node with `timeouts > 0` has `is-timeout`, the `◷` line and the words.
+- [ ] A parked, current, waiting or abandoned node with a timeout keeps its state stroke.
+- [ ] An unreached node is `is-unreached` with `never reached` (finished) or `not reached yet`
+      (live); with ledger gaps it is `no data` instead; a visited node with neither time nor
+      cost is `is-nodata`.
+- [ ] Events with the same fingerprint give one group; a different title or file set gives
+      another; `info` events give none; two different implementer blockers give two.
+- [ ] `loops` is 1-based, includes loops known only from an `open` report (packet file or
+      latest verdicts), and does not reset after a budget reset.
+- [ ] `status`, `severity`, `node` and the group order follow the Design rules.
+- [ ] A node gets `R×N` only when one of its findings was seen in 2 or more loops, with N the
+      largest such number.
+- [ ] A parked campaign shows reason, headline, collapsed full text and one row per finding
+      with chip, loops, status and detail; with a `flow` error it shows the text without rows.
+- [ ] An opened `details` element is still open after a live redraw.
+- [ ] Cards and the aggregate view render as before; the aggregate document is unchanged.
+- [ ] The four legend entries exist, and no colour token is added.
+
+## Test plan
+
+- **Automated tests (Python, existing modules, no new one):**
+  - `tests/test_flow_node_metrics.py`: gate counts including an interrupted event; timeouts from
+    runs, gate events and groups; `finished`; `finding_groups` grouping by fingerprint (same
+    title and reordered files merge; different files split; `info` skipped; blockers split);
+    loop numbering across fix transitions and a budget reset; reports from packet items and
+    latest verdicts (including a null loop); status, severity, node and order; a missing or
+    corrupt packet file.
+  - `tests/test_dashboard_tokens.py`: the legend entry list and the Style table.
+- **Automated tests (JS):** extend `tests/js/page_logic.test.js` (run by
+  `tests/test_dashboard_page_logic.py`):
+  - `statusMarks`: every row of the Node marks table, a selected and a parked node, missing
+    `nodes` and `findings`.
+  - drilldown graph: classes, lines, `aria-label` words, no overlap on the looped fixture, and
+    none of the marks in cards or the aggregate view.
+  - park block: short detail, long detail with and without `": "`, rows and their order,
+    singular and plural loop text, flow error, markup in a title shown as text, and an opened
+    `details` surviving a redraw.
+- `python3 tools/test_tiers.py --check` exits 0 (when `tools/test_tiers.py` exists).
+- **Manual verification (browser):** on `nw serve --dashboard`, open the drilldown of a parked
+  campaign with review loops (preferably a `loop_exhausted` park; if none is parked, one built
+  from the looped fixture), at 1280 and 390 px, light and dark. Expected: the park block shows
+  one row per finding and matches `GET /api/campaigns/<cid>`; gate counts match the ledger; the
+  timeout, unreached and no-data marks are distinct in greyscale; no clipped text, horizontal
+  page overflow or console errors. Note the results in this spec.
+- **Regression guard:** `python3 tools/affected_tests.py --run uv run pytest -q`;
+  `python3 tools/dashboard_contrast.py` exits 0. Existing expectations may change only where
+  they list exact overlay keys, legend lists, drilldown node texts, classes, `aria-label`s,
+  element lists and coordinates that follow taller boxes, and the drilldown's former one-line
+  park row.
+
+## Rollout / migration
+
+No data migration; everything is read from existing ledgers and campaign files, so it applies to
+past campaigns. Restart the dashboard server to pick up the new overlay keys and static files.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; affected tests pass; manual steps performed.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
