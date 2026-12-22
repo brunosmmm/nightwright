@@ -1,9 +1,10 @@
 ---
 id: SPEC-0618
 title: "Dashboard: sticky header stays on top, and the health line counts parked campaigns"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-22
+updated: 2026-12-22
 kind: feature
 source_idea: IDEA-1543
 tags: [dashboard]
