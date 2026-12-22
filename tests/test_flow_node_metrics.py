@@ -374,16 +374,21 @@ def test_finding_status(tail, reports, status):
 
 
 def test_finding_severity_node_and_order():
+    # "low once" comes before "low twice", so only the loop count puts the latter first
     groups = _groups([
-        _finding("done", severity="blocker"),
+        _finding("waived", severity="blocker"), _finding("done", severity="blocker"),
+        _finding("low once", severity="nit"), _finding("low once"),
         _finding("low twice", persona="close"), _fix(), _finding("low twice", persona="close"),
         _finding("high once", "implementer", "major"),
+        _finding("high once", "implementer", "must_fix"),
         _finding("was high", severity="critical"), _finding("was high", "nobody", "nit"),
-        _finding("low once"),
-        _said("test_reviewer", **{_key("done"): "fixed"})])
-    assert [g["title"] for g in groups] == ["high once", "was high", "low twice", "low once", "done"]
+        _said("test_reviewer", **{_key("done"): "fixed"})],
+        ((_key("waived"), None, None, "waived"),))
+    assert [g["title"] for g in groups] == [
+        "high once", "was high", "low twice", "low once", "waived", "done"]
     by = {g["title"]: g for g in groups}
     assert (by["was high"]["severity"], by["was high"]["node"]) == ("critical", None)
+    assert (by["high once"]["severity"], by["low once"]["severity"]) == ("must_fix", "minor")
     assert by["was high"]["personas"] == ["test_reviewer", "nobody"]
     assert (by["low twice"]["node"], by["high once"]["node"]) == ("close", "implement")
     assert by["done"]["node"] == "reviewers"

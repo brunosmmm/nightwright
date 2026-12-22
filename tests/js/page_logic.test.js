@@ -2516,6 +2516,16 @@ test("SPEC-0625 park block: headline, collapsed text, finding rows and open stat
   const none = await openDrill(parkDoc("y".repeat(300), []));
   assert.equal(parkLine(none), `loop_exhausted: ${"y".repeat(200)}\u2026`);
 
+  // the headline's boundaries: 200 characters are whole, and a ": " counts up to there
+  for (const [detail, head, shortened] of [
+    ["y".repeat(200), "y".repeat(200), 0],
+    [`${"y".repeat(200)}: tail`, "y".repeat(200), 1],
+    [`${"y".repeat(201)}: tail`, `${"y".repeat(200)}\u2026`, 1]]) {
+    const at = await openDrill(parkDoc(detail, []));
+    assert.equal(parkLine(at), `loop_exhausted: ${head}`);
+    assert.equal(byClass(drillState(at), "park-full").length, shortened);
+  }
+
   for (const d of [full, byClass(rows[1], "finding-more")[0]]) {
     d.open = true;
     d.fire("toggle");

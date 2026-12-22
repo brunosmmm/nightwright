@@ -264,6 +264,15 @@ in N loops". The park rows wrap at 390 px without horizontal page overflow.
   greyscale.
 - The full suite was left to gating.
 
+### Test record (2026-12-22, review loop 1)
+
+- The group-order test now lists the one-loop low finding first, and fails when the loop-count
+  sort key is removed. Added cases: the latest non-high severity, the latest of two high ones,
+  a `waived` group sorting with the resolved ones, and the park headline's 200-character
+  boundaries. Test files only.
+- `uv run pytest -q tests/test_flow_node_metrics.py tests/test_dashboard_page_logic.py`:
+  53 passed.
+
 ### As shipped
 
 - "Latest report" is the last in ledger order, as the Design says, also for two reports in one
