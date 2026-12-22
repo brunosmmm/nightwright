@@ -175,6 +175,27 @@ def test_story_tones():
     assert d["border-left-style"] == "double !important"
 
 
+TIMEOUT_BOX = (".flow-node.is-timeout:not(.is-current):not(.is-parked):not(.is-waiting)"
+               ":not(.is-abandoned):not(:focus-visible) .flow-box")
+
+
+def test_timeout_unreached_no_data_and_finding_marks():
+    """SPEC-0625: the timeout outline leaves the four state classes and the focus outline alone."""
+    for keep in ("is-current", "is-parked", "is-waiting", "is-abandoned", ":focus-visible"):
+        assert f":not({'' if keep.startswith(':') else '.'}{keep})" in TIMEOUT_BOX
+    d = declared(TIMEOUT_BOX)
+    assert (d["stroke"], d["stroke-width"], d["stroke-dasharray"]) == ("var(--c-fail)", "2", "8 4")
+    d = declared(".flow-node.is-unreached .flow-box")
+    assert (d["fill"], d["stroke"], d["stroke-dasharray"]) == ("var(--bg)", "var(--grey)", "3 4")
+    assert declared(".flow-node.is-nodata") == {"opacity": "0.55"}
+    assert declared(".flow-rbadge")["font-weight"] == "700"
+    sev = declared(".sev")
+    assert sev["color"] == "var(--fg)" and sev["border"] == "1px solid" and sev["border-radius"]
+    assert declared(".sev-high")["border-color"] == "var(--c-fail)"
+    assert declared(".sev-low")["border-color"] == "var(--grey)"
+    assert declared(".findings .is-resolved")["opacity"] == "0.65"
+
+
 def test_wait_and_fail_are_used_only_where_stated():
     assert users_of("--c-wait") == {
         ".dot.amber", ".swatch-wait",
@@ -184,7 +205,8 @@ def test_wait_and_fail_are_used_only_where_stated():
                                     ".tone-bad", ".tl-kid.tone-bad",
                                     ".is-repeat-high .flow-stack", ".flow-edge.is-repeat-high",
                                     ".flow-arrow.is-repeat-high", ".flow-pill.is-repeat-high",
-                                    ".swatch-repeat-high"}
+                                    ".swatch-repeat-high", ".sev-high", ".swatch-timeout",
+                                    TIMEOUT_BOX}
     assert not (users_of("--c-wait") | users_of("--c-fail")) & set(NOTICES)
 
 
@@ -208,7 +230,11 @@ def test_legend_is_outside_the_views_with_its_entries():
                        ("swatch-cost", "▬", "cost: highest run's share of its cap"),
                        ("swatch-cost-near", "▲", "80% of cap or more"),
                        ("swatch-loopcost", "▨", "cost of fix loops"),
-                       ("swatch-typical", "│", "typical campaign cost")]
+                       ("swatch-typical", "│", "typical campaign cost"),
+                       ("swatch-timeout", "◷", "timed out"),
+                       ("swatch-unreached", "◌", "never reached"),
+                       ("swatch-nodata", "○", "no data"),
+                       ("swatch-rbadge", "R×N", "same finding in N loops")]
     assert "repeating-linear-gradient" in declared(".swatch-queue")["background"]
     assert "var(--c-queue)" in declared(".swatch-queue")["background"]
     assert declared(".swatch-idle")["background"] == "var(--c-queue)"

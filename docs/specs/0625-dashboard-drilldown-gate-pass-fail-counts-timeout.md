@@ -1,7 +1,7 @@
 ---
 id: SPEC-0625
 title: "Dashboard drilldown: gate pass/fail counts, timeout markers, and per-finding park rows with repeat badges"
-status: accepted
+status: done
 owner: user
 kind: feature
 created: 2026-12-22
@@ -185,27 +185,27 @@ in N loops". The park rows wrap at 390 px without horizontal page overflow.
 
 ## Acceptance criteria
 
-- [ ] `gate_ok` and `gate_fail` match the ledger's `gate` events, and an interrupted non-ok
+- [x] `gate_ok` and `gate_fail` match the ledger's `gate` events, and an interrupted non-ok
       event counts in neither; `Gate run` shows `✓ n ✗ m` only when their sum is above 0.
-- [ ] `timeouts` counts timed-out runs and, on `gate_run` and `gates`, timed-out gate events; a
+- [x] `timeouts` counts timed-out runs and, on `gate_run` and `gates`, timed-out gate events; a
       node with `timeouts > 0` has `is-timeout`, the `◷` line and the words.
-- [ ] A parked, current, waiting or abandoned node with a timeout keeps its state stroke, and a
+- [x] A parked, current, waiting or abandoned node with a timeout keeps its state stroke, and a
       focused one keeps the focus outline.
-- [ ] An unreached node is `is-unreached` with `never reached` (finished) or `not reached yet`
+- [x] An unreached node is `is-unreached` with `never reached` (finished) or `not reached yet`
       (live); with ledger gaps it is `no data` instead; a visited node with neither time nor
       cost is `is-nodata`; a node that a counted edge enters or leaves is never `is-unreached`.
-- [ ] Events with the same fingerprint give one group; a different title or file set gives
+- [x] Events with the same fingerprint give one group; a different title or file set gives
       another; `info` events give none; two different implementer blockers give two.
-- [ ] `loops` is 1-based, includes loops known only from an `open` report (`prior_status`
+- [x] `loops` is 1-based, includes loops known only from an `open` report (`prior_status`
       of `run.end` events), and does not reset after a budget reset.
-- [ ] `status`, `severity`, `node` and the group order follow the Design rules.
-- [ ] A node gets `R×N` only when one of its findings was seen in 2 or more loops, with N the
+- [x] `status`, `severity`, `node` and the group order follow the Design rules.
+- [x] A node gets `R×N` only when one of its findings was seen in 2 or more loops, with N the
       largest such number.
-- [ ] A parked campaign shows reason, headline, collapsed full text and one row per finding
+- [x] A parked campaign shows reason, headline, collapsed full text and one row per finding
       with chip, loops, status and detail; with a `flow` error it shows the text without rows.
-- [ ] An opened `details` element is still open after a live redraw.
-- [ ] Cards and the aggregate view render as before; the aggregate document is unchanged.
-- [ ] The four legend entries exist, and no colour token is added.
+- [x] An opened `details` element is still open after a live redraw.
+- [x] Cards and the aggregate view render as before; the aggregate document is unchanged.
+- [x] The four legend entries exist, and no colour token is added.
 
 ## Test plan
 
@@ -243,6 +243,40 @@ in N loops". The park rows wrap at 390 px without horizontal page overflow.
   element lists and coordinates that follow taller boxes, and the drilldown's former one-line
   park row.
 
+### Test record (2026-12-22)
+
+- `uv run pytest -q tests/test_flow_node_metrics.py tests/test_dashboard_tokens.py`: 73 passed.
+- `uv run pytest -q tests/test_dashboard_page_logic.py` (runs `tests/js/page_logic.test.js`):
+  7 passed.
+- `python3 tools/dashboard_contrast.py` and `python3 tools/test_tiers.py --check`: exit 0.
+- `python3 tools/affected_tests.py --run uv run pytest -q -n 6`: 2722 passed, 3 skipped,
+  1 failed, `tests/test_flow.py::test_looping_campaign`, which lists a node row's exact keys.
+  With `timeouts` added to it, `tests/test_flow.py` and `tests/test_flow_aggregate.py` pass.
+  The looped-fixture overlap test was added after that run; the page-logic tests passed with
+  it.
+- Manual, headless Firefox over WebDriver BiDi against `nw serve --dashboard` on a temporary data
+  dir, at 1280 and 390 px, light and dark: a copy of a real `loop_exhausted` park (14281-character
+  detail), the seeded drilldown campaign, and a parked copy of it with a repeated finding and a
+  timed-out gate. No horizontal page overflow, no node text outside its box, no console
+  messages; an opened `details` was still open after a redraw. The real park's gate line
+  `✓ 8 ✗ 0` matched its ledger, and its loop numbers ran to 7, past a budget re-arm. Timed out
+  (long dashes), not reached (hollow, short dashes) and no data (faint, solid) were distinct in
+  greyscale.
+- The full suite was left to gating.
+
+### As shipped
+
+- "Latest report" is the last in ledger order, as the Design says, also for two reports in one
+  loop. Reports passed in as `reports` rank before every ledger report.
+- The waived items are read from the packet's `findings` list, and each item's `id` (already
+  its `followups.finding_key`) is the report key.
+- The legend glyphs for "never reached" and "no data" are `◌` and `○`. An unreached node's
+  label halo uses `--bg`, like its fill.
+- A live redraw of the header keeps the focus on an opened or closed `details` summary.
+- Findings a reviewer reworded stay separate rows, so an old campaign can list many: the real
+  park above has 136 rows, none seen in two loops.
+- The collator has no counted edge, so a skipped collator reads "never reached".
+
 ## Rollout / migration
 
 No data migration; everything is read from existing ledgers and campaign files, so it applies to
@@ -250,11 +284,11 @@ past campaigns. Restart the dashboard server to pick up the new overlay keys and
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

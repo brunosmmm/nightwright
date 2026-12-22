@@ -5,6 +5,7 @@ queue-side module."""
 from __future__ import annotations
 
 import datetime as dt
+import json
 import statistics
 import threading
 
@@ -34,7 +35,22 @@ def campaign_overlay(cfg, cid, state, events, *, now, gaps=()) -> dict:
         reviewers = []
     return FL.overlay(state, events, runs=runs, now=now, loop_max=loop_max,
                       waiting=JY.waiting_for(state, events, now=now), gaps=gaps,
-                      reviewers=reviewers)
+                      reviewers=reviewers, reports=_waived_reports(cfg, cid))
+
+
+def _waived_reports(cfg, cid) -> list:
+    """SPEC-0625: the `waived` items of the campaign's review packets, which the ledger lacks.
+    An item's `id` is its `followups.finding_key`; a packet's loop restarts with the loop
+    budget, so none is taken."""
+    out = []
+    for path in sorted(store.campaign_dir(cfg, cid).glob("packet-loop-*.json")):
+        try:
+            items = json.loads(path.read_text(encoding="utf-8")).get("findings") or []
+            out += [(i.get("id"), None, None, "waived") for i in items
+                    if i.get("status") == "waived"]
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue
+    return out
 
 
 def _reviewer_names(root) -> tuple:

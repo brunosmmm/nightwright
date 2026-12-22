@@ -372,3 +372,25 @@ button.tl-line.quiet, .tl-line.quiet { color: var(--muted); }
 .swatch-cost-near { background: var(--c-cost-near); }
 .swatch-loopcost { background: repeating-linear-gradient(135deg, var(--c-cost) 0 3px, transparent 3px 6px); }
 .swatch-typical { width: 0; margin: 0 7px; border-left: 2px solid var(--fg); border-radius: 0; }
+
+/* SPEC-0625: timeouts, unreached and no-data nodes, and the park block's findings. A state
+   mark and the focus outline win over the timeout outline. */
+.flow-node.is-timeout:not(.is-current):not(.is-parked):not(.is-waiting):not(.is-abandoned):not(:focus-visible) .flow-box {
+  stroke: var(--c-fail); stroke-width: 2; stroke-dasharray: 8 4; }
+.flow-node.is-unreached .flow-box { fill: var(--bg); stroke: var(--grey); stroke-dasharray: 3 4; }
+.flow-node.is-unreached .flow-label { stroke: var(--bg); }
+.flow-node.is-nodata { opacity: 0.55; }
+.flow-rbadge { font-weight: 700; }
+.sev { border: 1px solid; border-radius: 0.25rem; padding: 0 0.3rem; font-size: 0.8rem; color: var(--fg); }
+.sev-high { border-color: var(--c-fail); }
+.sev-low { border-color: var(--grey); }
+.park summary { padding: 0.5rem 0; cursor: pointer; }
+.park-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.finding { padding: 0.25rem 0; border-top: 1px solid var(--line); }
+.finding-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.5rem; min-width: 0; }
+.finding-head > span { min-width: 0; overflow-wrap: anywhere; }
+.findings .is-resolved { opacity: 0.65; }
+.swatch-timeout { border: 2px dashed var(--c-fail); }
+.swatch-unreached { border: 2px dashed var(--grey); background: var(--bg); }
+.swatch-nodata { border: 1px solid var(--grey); opacity: 0.55; }
+.swatch-rbadge { border: 1px solid var(--fg); }

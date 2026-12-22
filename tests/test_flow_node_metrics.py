@@ -8,6 +8,7 @@ import pytest
 from fixtures.dashboard_data import DRILL, seed_drill
 from nightwright.agentic import flow as FL
 from nightwright.agentic import flowread as FLR
+from nightwright.agentic import followups
 from nightwright.agentic import store as S
 from nightwright.agentic.dashboard import campaign as CP
 
@@ -284,3 +285,119 @@ def test_a_node_carries_the_highest_budget_share_of_its_runs():
 ])
 def test_loop_cost_is_the_cost_of_fix_loop_runs(runs, want):
     assert _overlay(_state("IMPLEMENTING"), [], runs)["loop_cost_usd"] == want
+
+
+# ---- SPEC-0625: gate counts, timeouts and finding groups -------------------------------------
+
+def _red(ok=False, **result):
+    return {"type": "gate", "ok": ok, "results": [{"ok": ok, "required": True, **result}]}
+
+
+def test_gate_counts_and_timeouts():
+    ledger = [_red(ok=True), _red(), _red(timed_out=True), _red(interrupted=True),
+              _red(timed_out=True, required=False)]
+    runs = [_run("implementer", 1, 1, status="timeout"), _run("review_triager", 2, 1, status="timeout"),
+            _run("implementer", 3, 1)]
+    nodes = _overlay(_state("GATING"), ledger, runs)["nodes"]
+    assert (nodes["gate_run"]["gate_ok"], nodes["gate_run"]["gate_fail"]) == (1, 3)
+    assert {i: nodes[i]["timeouts"] for i in
+            ("gate_run", "gates", "implement", "review_triage", "review", "close")} == {
+        "gate_run": 1, "gates": 1, "implement": 1, "review_triage": 1, "review": 1, "close": 0}
+    assert "gate_ok" not in nodes["gates"]
+
+
+@pytest.mark.parametrize("state,finished", [("MERGED", True), ("ABANDONED", True),
+                                            ("HANDED_OFF", True), ("PARKED", False)])
+def test_finished_follows_the_terminal_states(state, finished):
+    assert _overlay(_state(state), [])["finished"] is finished
+
+
+def _finding(title, persona="test_reviewer", severity="minor", files=("a.py",), detail="d"):
+    return {"type": "finding", "persona": persona, "severity": severity, "title": title,
+            "files": list(files), "detail": detail}
+
+
+def _fix():
+    return {"type": "transition", "to": "IMPLEMENTING", "reason": "review_fix"}
+
+
+def _said(persona, ok=True, **status):
+    return {"type": "run.end", "persona": persona, "verdict_ok": ok,
+            "verdict": {"prior_status": [{"id": k, "status": v} for k, v in status.items()]}}
+
+
+def _key(title, files=("a.py",)):
+    return followups.finding_key("SPEC-1", title, list(files))
+
+
+def _groups(ledger, reports=()):
+    leaves = FL._persona_leaves(())
+    return FL.finding_groups("SPEC-1", ledger, leaves, reports)
+
+
+def test_findings_group_by_fingerprint():
+    groups = _groups([
+        _finding("Race in  the loop", files=("b.py", "a.py")),
+        _finding("race in the loop", files=("a.py", "b.py"), detail="x" * 2000),
+        _finding("race in the loop", files=("c.py",)),
+        _finding("noise", severity="info"),
+        _finding("implementer blocker", "implementer", "major", (), "no network\nmore"),
+        _finding("implementer blocker", "implementer", "major", (), "no disk")])
+    assert sorted(g["title"] for g in groups) == sorted(
+        ["no network", "no disk", "race in the loop", "race in the loop"])
+    merged = next(g for g in groups if g["files"] == ["a.py", "b.py"])
+    assert len(merged["detail"]) == 1000 and merged["loops"] == [1] and merged["status"] is None
+
+
+def test_loops_count_fix_transitions_and_survive_a_budget_reset():
+    ledger = [_finding("t"), _fix(), _finding("t"),
+              {"type": "retry", "reset_loops": True}, _fix(), _fix(), _fix(),
+              _said("test_reviewer", **{_key("t"): "open"}),       # the packet would call this loop 1
+              _fix(), _said("test_reviewer", ok=False, **{_key("t"): "fixed"}),
+              _said("test_reviewer", **{_key("unknown"): "open"})]
+    [group] = _groups(ledger)
+    assert group["loops"] == [1, 2, 5] and group["status"] == "open"
+
+
+@pytest.mark.parametrize("tail,reports,status", [
+    ([], (), None),
+    ([_fix(), _said("test_reviewer", **{_key("t"): "fixed"})], (), "fixed"),
+    ([_fix(), _said("test_reviewer", **{_key("t"): "fixed"}), _finding("t")], (), "open"),
+    ([_said("a", **{_key("t"): "fixed"}), _said("b", **{_key("t"): "open"})], (), "open"),
+    ([_said("a", **{_key("t"): "open"}), _said("b", **{_key("t"): "fixed"})], (), "fixed"),
+    ([_said("a", **{_key("t"): "open"})], ((_key("t"), None, None, "waived"),), "waived"),
+])
+def test_finding_status(tail, reports, status):
+    [group] = _groups([_finding("t")] + tail, reports)
+    assert group["status"] == status
+    assert None not in group["loops"]
+
+
+def test_finding_severity_node_and_order():
+    groups = _groups([
+        _finding("done", severity="blocker"),
+        _finding("low twice", persona="close"), _fix(), _finding("low twice", persona="close"),
+        _finding("high once", "implementer", "major"),
+        _finding("was high", severity="critical"), _finding("was high", "nobody", "nit"),
+        _finding("low once"),
+        _said("test_reviewer", **{_key("done"): "fixed"})])
+    assert [g["title"] for g in groups] == ["high once", "was high", "low twice", "low once", "done"]
+    by = {g["title"]: g for g in groups}
+    assert (by["was high"]["severity"], by["was high"]["node"]) == ("critical", None)
+    assert by["was high"]["personas"] == ["test_reviewer", "nobody"]
+    assert (by["low twice"]["node"], by["high once"]["node"]) == ("close", "implement")
+    assert by["done"]["node"] == "reviewers"
+
+
+def test_waived_findings_come_from_the_packets(tmp_path):
+    cfg = {"data_dir": str(tmp_path)}
+    cdir = S.campaign_dir(cfg, "c1")
+    cdir.mkdir(parents=True)
+    (cdir / "packet-loop-1.json").write_text("{not json", encoding="utf-8")
+    (cdir / "packet-loop-2.json").write_text(json.dumps({"findings": [
+        {"id": _key("t"), "status": "waived", "loop": 7}, {"id": "other", "status": "open"}]}),
+        encoding="utf-8")
+    doc = FLR.campaign_overlay(cfg, "c1", _state("PARKED", spec_id="SPEC-1"), [_finding("t")],
+                               now=T0 + dt.timedelta(minutes=5))
+    [group] = doc["findings"]
+    assert (group["status"], group["loops"]) == ("waived", [1])

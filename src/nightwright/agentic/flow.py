@@ -7,7 +7,7 @@ import copy
 import datetime as dt
 import statistics
 
-from . import collator, packet
+from . import collator, followups, packet, store
 from . import history as H
 from . import journey as JY
 from . import personas as PS
@@ -107,6 +107,7 @@ _REVIEWING_LEAVES = tuple(n["id"] for n in _LEAVES if "REVIEWING" in n["states"]
 _NODE_STATES = frozenset(_LEAF_OF) | frozenset(_PORTS)
 # waiting in one of these is waiting for the step ahead
 _HELD_STATES = frozenset({"QUEUED", "OPENING", "WAITING", "PARKED"})
+_HIGH_SEVERITIES = frozenset({"blocker", "critical", "major", "must_fix"})     # SPEC-0625
 
 
 def definition() -> dict:
@@ -470,11 +471,82 @@ def _add_timing(nodes, work, wait) -> None:
         row["wait_s"] = sum(w for _, w in mine) if mine else None
 
 
+def _gate_marks(ledger) -> tuple:
+    """`(passed, failed, timed_out)` over the `gate` events (SPEC-0625): an interrupted red one
+    neither passed nor failed; `timed_out` counts those with a required result that timed out."""
+    passed = failed = timed = 0
+    for event in ledger:
+        if event.get("type") != "gate":
+            continue
+        results = [r for r in event.get("results") or [] if isinstance(r, dict)]
+        if event.get("ok") is True:
+            passed += 1
+        elif event.get("ok") is False and not any(r.get("interrupted") for r in results):
+            failed += 1
+        timed += any(not r.get("ok") and r.get("required", True) and r.get("timed_out")
+                     for r in results)
+    return passed, failed, timed
+
+
+def finding_groups(spec_id, ledger, leaf_of_persona, reports=()) -> list:
+    """SPEC-0625: the `finding` events above `info`, one group per `followups.finding_key`.
+    `reports` are `(key, persona, loop, status)` next to the `prior_status` of the ledger's
+    `run.end` verdicts. A loop is 1 plus the fix transitions before it, so it never restarts
+    with the loop budget."""
+    groups: dict = {}
+    said = [(key, -1, loop, status) for key, _, loop, status in reports]   # (key, at, loop, status)
+    loop = 1
+    for at, ev in enumerate(ledger):
+        loop += H.is_fix_loop(ev)
+        verdict = ev.get("verdict")
+        if ev.get("type") == "run.end" and ev.get("verdict_ok") is True and isinstance(verdict, dict):
+            said += [(p["id"], at, loop, p["status"]) for p in verdict.get("prior_status") or []
+                     if isinstance(p, dict) and isinstance(p.get("id"), str)
+                     and p.get("status") in ("open", "fixed")]
+        if ev.get("type") != "finding" or ev.get("severity") == "info":
+            continue
+        title = str(ev.get("title") or "")
+        detail = str(ev.get("detail") or "")
+        if title == "implementer blocker":           # else different blockers would merge
+            title = next(iter(detail.strip().splitlines()), title)
+        files = [str(f) for f in ev.get("files") or [] if f is not None]
+        key = followups.finding_key(spec_id, title, files)
+        group = groups.setdefault(key, {"first": at, "loops": set(), "severities": [],
+                                        "personas": []})
+        persona = ev.get("persona")
+        group["loops"].add(loop)
+        group["severities"].append(ev.get("severity"))
+        if persona and persona not in group["personas"]:
+            group["personas"].append(persona)
+        group.update(title=title, files=files, detail=detail[:1000], last=at, persona=persona)
+    rows = []
+    for key, group in groups.items():
+        mine = [r for r in said if r[0] == key]
+        high = [s for s in group["severities"] if s in _HIGH_SEVERITIES]
+        persona = group["persona"]
+        if any(r[3] == "waived" for r in mine):
+            status = "waived"
+        elif not mine:
+            status = None
+        else:
+            status = "open" if group["last"] > mine[-1][1] else mine[-1][3]
+        rows.append((group["first"], {
+            "key": key, "title": group["title"], "severity": (high or group["severities"])[-1],
+            "personas": group["personas"],
+            "node": "close" if persona == "close" else leaf_of_persona.get(persona),
+            "files": group["files"], "detail": group["detail"],
+            "loops": sorted(group["loops"] | {r[2] for r in mine if r[3] == "open"}),
+            "status": status}))
+    rows.sort(key=lambda r: (r[1]["status"] in ("fixed", "waived"),
+                             r[1]["severity"] not in _HIGH_SEVERITIES, -len(r[1]["loops"]), r[0]))
+    return [row for _, row in rows]
+
+
 def overlay(state, ledger, *, runs, now, loop_max=None, waiting=None, gaps=(),
-            reviewers=()) -> dict:
+            reviewers=(), reports=()) -> dict:
     """The campaign on both views. `runs` is `history.campaign_history(...)["runs"]` (or
     `history.campaign_run_rows`); `reviewers` names further reviewer personas
-    (project-declared ones)."""
+    (project-declared ones); `reports` goes to `finding_groups`."""
     out = compact_overlay(state, ledger, loop_max=loop_max, waiting=waiting)
     pairs = _transitions(ledger)
     out["edges"], other = _counts(pairs)
@@ -497,6 +569,7 @@ def overlay(state, ledger, *, runs, now, loop_max=None, waiting=None, gaps=(),
     for v in H.phase_visits(state, ledger, start, end):
         seconds[v.state] = seconds.get(v.state, 0.0) + (v.end - v.start).total_seconds()
     visits = _visits(state, pairs)
+    gate_ok, gate_fail, gate_timeouts = _gate_marks(ledger)
     nodes = {}
     for node in _DEFINITION["nodes"]:
         nid, mine = node["id"], node_runs[node["id"]]
@@ -513,7 +586,10 @@ def overlay(state, ledger, *, runs, now, loop_max=None, waiting=None, gaps=(),
         nodes[nid] = {"visits": count, "time_s": round(sum(spent)) if spent else None,
                       "time_basis": "agent" if nid in _REVIEWING_LEAVES else "wall",
                       "cost_usd": cost, "cost_unrecorded_runs": unrecorded, "runs": len(mine),
-                      "budget_frac": max(fracs, default=None)}
+                      "budget_frac": max(fracs, default=None),
+                      "timeouts": sum(r.get("status") == "timeout" for r in mine)
+                      + (gate_timeouts if nid in ("gate_run", "gates") else 0)}
+    nodes["gate_run"].update(gate_ok=gate_ok, gate_fail=gate_fail)
     work, wait, time = _timing(state, ledger, runs, leaf_of_persona, now)
     _add_timing(nodes, work, wait)
     longest = max((n["id"] for n in _LEAVES), key=lambda i: nodes[i]["time_s"] or 0)
@@ -523,7 +599,9 @@ def overlay(state, ledger, *, runs, now, loop_max=None, waiting=None, gaps=(),
                run_nodes=run_nodes, event_nodes=_event_nodes(ledger, run_nodes),
                unplaced={"runs": len(unplaced), "cost_usd": _cost(unplaced)[0]},
                loop_cost_usd=_cost([r for r in runs if (r.get("loop") or 0) >= 1])[0] or 0,
-               other=other, gaps=list(gaps))
+               other=other, gaps=list(gaps),
+               finished=state.get("state") in store.TERMINAL_STATES,
+               findings=finding_groups(state.get("spec_id"), ledger, leaf_of_persona, reports))
     return out
 
 

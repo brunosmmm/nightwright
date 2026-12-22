@@ -274,6 +274,57 @@ function costMarks(definition, flow) {
   return out;
 }
 
+/* SPEC-0625: the drilldown's further node marks. `nodes[id]` is the {cls, lines, words} of a node
+   with gate counts, timeouts, a finding seen in several loops, no visit, or no figures. */
+function statusMarks(definition, flow) {
+  var out = { nodes: {} };
+  var nodes = (flow && flow.nodes) || {}, counts = (flow && flow.edges) || {};
+  var gaps = !!(flow && flow.gaps && flow.gaps.length);
+  var findings = flow && Array.isArray(flow.findings) ? flow.findings : [];
+  var entered = {};                                     /* the ends of the counted edges */
+  definition.edges.forEach(function (e) {
+    if (counts[e.id] > 0) entered[e.from] = entered[e.to] = true;
+  });
+  definition.nodes.forEach(function (n) {
+    var row = nodes[n.id];
+    if (!row) return;
+    var cls = [], lines = [], words = [];
+    function say(line, word) { lines.push(line); words.push(word === undefined ? line : word); }
+    var gates = n.id === "gate_run" ? (row.gate_ok || 0) + (row.gate_fail || 0) : 0;
+    var empty = !row.visits && !row.runs;
+    if (empty && !row.timeouts && !entered[n.id] && !gates) {
+      cls.push(gaps ? "is-nodata" : "is-unreached");
+      say(gaps ? "no data" : flow.finished ? "never reached" : "not reached yet");
+    } else if (!empty && n.kind !== "terminal" && num(row.time_s) === null && num(row.cost_usd) === null) {
+      cls.push("is-nodata");
+    }
+    if (gates > 0) {
+      say("\u2713 " + row.gate_ok + " \u2717 " + row.gate_fail,
+          row.gate_ok + " gate runs passed, " + row.gate_fail + " failed");
+    }
+    if (row.timeouts > 0) {
+      cls.push("is-timeout");
+      say("\u25f7 " + row.timeouts + " timed out", row.timeouts + " timed out");
+    }
+    var most = findings.reduce(function (m, f) {
+      return f.node === n.id ? Math.max(m, (f.loops || []).length) : m;
+    }, 0);
+    if (most >= 2) {
+      cls.push("has-repeat-finding");
+      say("R\u00d7" + most, "a finding seen in " + most + " loops");
+    }
+    if (cls.length || lines.length) out.nodes[n.id] = { cls: cls.join(" "), lines: lines, words: words };
+  });
+  return out;
+}
+
+/* SPEC-0625: a long park text's first words; the whole text when it is short */
+function parkHeadline(detail) {
+  if (detail.length <= 200) return detail;
+  var i = detail.indexOf(": ");
+  return i > 0 && i <= 200 ? detail.slice(0, i) : detail.slice(0, 200) + "\u2026";
+}
+
 /* conn: "ok" | "stale" | "error" | "denied" | "none" (nothing received yet) */
 function assess(snap, conn) {
   if (!snap) {
@@ -1703,11 +1754,11 @@ function createApp(env) {
     var d = dv.doc;
     var s0 = d.state;
     put("drill-title", [el("span", "", (isErr(s0) || !s0 ? d.campaign : (s0.label || d.campaign)) + " · " + d.campaign)]);
-    put("drill-state", section(s0, function (s1) {
+    putKeepingFocus("drill-state", section(s0, function (s1) {
       var n = [row("state", String(s1.state) + (s1.loop ? " · loop " + s1.loop : "")),
                costBar(s1, d.flow, d.flow_medians)];
       if (s1.title) n.unshift(el("p", "", s1.title));
-      if (s1.park) n.push(row("park", s1.park.reason + (s1.park.detail ? ": " + s1.park.detail : "")));
+      if (s1.park) n.push(parkBlock(d, s1.park));
       return n;
     }));
     renderDrillTime();
@@ -1715,6 +1766,49 @@ function createApp(env) {
     renderDrillFlow();
     renderTimeline();
     renderRuns();
+  }
+
+  /* SPEC-0625: a <details> that a redraw leaves as the reader had it (dv.open, per campaign) */
+  function remembered(key, cls, label, kids) {
+    var d = el("details", cls);
+    d.open = !!dv.open[key];
+    d.addEventListener("toggle", function () { dv.open[key] = !!d.open; });
+    d.appendChild(keyed(key, el("summary", "", label)));
+    kids.forEach(function (k) { d.appendChild(k); });
+    return d;
+  }
+
+  function findingRow(g) {
+    var item = el("div", "finding" + (g.status === "fixed" || g.status === "waived" ? " is-resolved" : ""));
+    var head = el("div", "finding-head");
+    var high = ["blocker", "critical", "major", "must_fix"].indexOf(g.severity) >= 0;
+    var loops = g.loops || [];
+    [el("span", "sev " + (high ? "sev-high" : "sev-low"), g.severity || "unrated"),
+     el("span", "finding-title", g.title),
+     el("span", "finding-loops", "seen in " + (loops.length === 1 ? "loop " : "loops ") + loops.join(",")),
+     g.status ? el("span", "finding-status", g.status) : null,
+     el("span", "muted", (g.personas || []).join(", "))].forEach(function (n) { if (n) head.appendChild(n); });
+    item.appendChild(head);
+    item.appendChild(remembered("park:" + g.key, "finding-more", "details",
+      [el("div", "park-text", g.detail), el("div", "park-text muted", (g.files || []).join("\n"))]));
+    return item;
+  }
+
+  /* SPEC-0625: the park's reason and headline, the full text collapsed, a row per finding */
+  function parkBlock(d, park) {
+    var box = el("div", "park");
+    var detail = String(park.detail || ""), head = parkHeadline(detail);
+    box.appendChild(row("park", park.reason + (head ? ": " + head : "")));
+    if (head !== detail) {
+      box.appendChild(remembered("park-text", "park-full", "full park text", [el("div", "park-text", detail)]));
+    }
+    var found = d.flow && !isErr(d.flow) ? d.flow.findings : null;
+    if (Array.isArray(found) && found.length) {
+      var list = el("div", "findings");
+      found.forEach(function (g) { list.appendChild(findingRow(g)); });
+      box.appendChild(list);
+    }
+    return box;
   }
 
   /* SPEC-0622: the header's time bar, and under it every segment in words */
@@ -1941,6 +2035,7 @@ function createApp(env) {
                                    time: { tint: time.tint, share: time.share, top: time.top, slow: slow },
                                    repeat: repeatMarks(d.flow_definition, o),
                                    cost: costMarks(d.flow_definition, o),
+                                   status: statusMarks(d.flow_definition, o),
                                    edgeLabels: lp ? edgeLabels(lp) : null });
     var head = [el("p", "", caption), el("p", "muted flow-loop", loopText(o))];
     var bar = lp ? loopBar(a, lp) : null;
@@ -2278,5 +2373,5 @@ if (typeof window !== "undefined") {
   app.start();
   if (/(^\?|&)selftest=1(&|$)/.test(window.location.search)) window.setTimeout(selftest, 4000);
 } else {
-  module.exports = { costMarks: costMarks, repeatMarks: repeatMarks, timeShares: timeShares, createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd, homeModel: homeModel };
+  module.exports = { statusMarks: statusMarks, costMarks: costMarks, repeatMarks: repeatMarks, timeShares: timeShares, createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd, homeModel: homeModel };
 }
