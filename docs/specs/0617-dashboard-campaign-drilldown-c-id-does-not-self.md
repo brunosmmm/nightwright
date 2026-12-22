@@ -1,9 +1,10 @@
 ---
 id: SPEC-0617
 title: "Dashboard campaign drilldown refreshes itself while the queue snapshot is quiet"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-22
+updated: 2026-12-22
 kind: feature
 source_idea: IDEA-1537
 tags: [dashboard]
