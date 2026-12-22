@@ -1,7 +1,7 @@
 ---
 id: SPEC-0616
 title: "Campaign cards: mini flow graphs without overlay, loop-back or dashed edges"
-status: accepted
+status: done
 owner: user
 created: 2026-12-22
 updated: 2026-12-22
@@ -82,19 +82,19 @@ no other line between them. The card's mark and caption still give its position.
 
 ## Acceptance criteria
 
-- [ ] A card draws exactly one edge per primary edge of the compact definition, whatever the
+- [x] A card draws exactly one edge per primary edge of the compact definition, whatever the
       overlay counts; with today's definition, five.
-- [ ] A card draws no loop-back edge and no column-skipping edge, including when their counts are
+- [x] A card draws no loop-back edge and no column-skipping edge, including when their counts are
       above zero.
-- [ ] No card has an `is-overlay` element, every card edge is a straight horizontal line, and
+- [x] No card has an `is-overlay` element, every card edge is a straight horizontal line, and
       `app.css` sets `stroke-dasharray: none` for `.flow-card .flow-edge.is-untaken`.
-- [ ] A taken primary edge has `is-taken` and an untaken one `is-untaken`.
-- [ ] The card `viewBox` is 264 wide and 64 high for today's definition; boxes, rings and labels
+- [x] A taken primary edge has `is-taken` and an untaken one `is-untaken`.
+- [x] The card `viewBox` is 264 wide and 64 high for today's definition; boxes, rings and labels
       lie inside it, and labels do not overlap.
-- [ ] Every node is still drawn, and the current, parked, waiting, abandoned and delivered marks
+- [x] Every node is still drawn, and the current, parked, waiting, abandoned and delivered marks
       are as before.
-- [ ] The drilldown and `#/flow` graphs are unchanged: their tests pass without edits.
-- [ ] No document, CLI output or `agentic/flow.py` changes.
+- [x] The drilldown and `#/flow` graphs are unchanged: their tests pass without edits.
+- [x] No document, CLI output or `agentic/flow.py` changes.
 
 ## Test plan
 
@@ -125,6 +125,27 @@ no other line between them. The card's mark and caption still give its position.
   `tests/test_dashboard_flow_drill.py`, `tests/test_dashboard_page.py` and
   `tests/test_dashboard_assets.py`.
 
+### Test record (2026-12-22)
+
+- `tests/test_dashboard_page_logic.py`, `tests/test_dashboard_flow_aggregate.py`,
+  `tests/test_dashboard_flow_drill.py`, `tests/test_dashboard_page.py` and
+  `tests/test_dashboard_assets.py`: 53 passed, 1 skipped. The drilldown and `#/flow` checks were
+  not edited.
+- `python3 tools/affected_tests.py --run uv run pytest -q -n 8`: 2553 passed, 3 skipped. The full
+  suite was left to gating.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
+- Manual, in headless Chromium against a loopback server run from this worktree on the seeded
+  test data (`seed_drill`, not the real data dir): the campaign list with a merged, parked,
+  implementing, reviewing and waiting campaign, one drilldown and `#/flow`, at 1440 px and
+  360 px, light and dark.
+  - No console errors or warnings (CSP included) and no sideways page scroll in any of the 12
+    views.
+  - Each of the 9 cards had a 264 by 64 graph with five straight, solid edges; boxes, rings and
+    labels inside the `viewBox`, and no labels overlapping.
+  - The drilldown and `#/flow` still drew their dashed untaken edges and loop-backs.
+  - Screenshots looked at: cards light 1440 and dark 360, the drilldown and `#/flow` light 1440.
+  - No abandoned campaign is in that data; its mark is covered by the node test.
+
 ## Rollout / migration
 
 Static assets only; no data moves. It takes effect when the dashboard serves the new files and the
@@ -132,11 +153,11 @@ page is reloaded. Revert the commit to roll back.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -16,11 +16,9 @@
      CSS px and the 10-unit labels are at least 10 px. */
   var WIDTH = 264;
   var LEFT = 20, RIGHT = 30;              /* outer column centres: room for the end labels */
-  var NODE_Y = 36, ROW_H = 40;
+  var NODE_Y = 14, ROW_H = 40;           /* NODE_Y leaves room for the current node's ring */
   var NODE_W = 24, NODE_H = 18, RING = 3;
-  var LABEL_Y = 61, LABEL_STEP = 19;      /* even and odd columns sit on two baselines */
-  var OVER_Y = 8;                         /* apex of a forward edge that skips columns */
-  var UNDER_Y = 90, UNDER_STEP = 9;       /* apex of each loop edge, below the lower labels */
+  var LABEL_Y = 39, LABEL_STEP = 19;      /* even and odd columns sit on two baselines */
 
   /* the full view (SPEC-0615): layout.full as written, a column is x and a row is y. The svg is
      never narrower than its viewBox, so one unit is at least one CSS px and 10-unit text holds. */
@@ -90,12 +88,16 @@
     return out;
   }
 
-  /* SPEC-0615: an edge drawn only on demand: counted, never taken, and not the spine (a forward
-     edge between main-row nodes in neighbouring columns) */
+  /* SPEC-0615: the spine, a forward edge between main-row nodes in neighbouring columns */
+  function isSpine(e, at) {
+    var a = at[e.from], b = at[e.to];
+    return e.kind === "forward" && !a[1] && !b[1] && b[0] - a[0] === 1;
+  }
+
+  /* SPEC-0615: an edge drawn only on demand: counted, never taken, and not the spine */
   function isOverlay(e, at, counts) {
     if (e.counted === false || counts[e.id]) return false;
-    var a = at[e.from], b = at[e.to];
-    return !(e.kind === "forward" && !a[1] && !b[1] && b[0] - a[0] === 1);
+    return !isSpine(e, at);
   }
 
   function pillWidth(count) { return 6 * String(count).length + 8; }
@@ -513,27 +515,12 @@
     var marked = overlay.current || (badge && badge.node) || null;
     var cols = definition.nodes.map(function (n) { return at[n.id][0]; });
     var step = (WIDTH - LEFT - RIGHT) / (Math.max.apply(Math, cols) || 1);
-    var loops = definition.edges.filter(function (e) { return e.kind === "loop"; });
-    var height = UNDER_Y + Math.max(0, loops.length - 1) * UNDER_STEP + 4;
+    var rows = definition.nodes.map(function (n) { return at[n.id][1]; });
+    var height = LABEL_Y + LABEL_STEP + 6 + Math.max.apply(Math, rows) * ROW_H;
     var el = maker(doc);
 
     function x(id) { return Math.round(LEFT + at[id][0] * step); }
     function y(id) { return NODE_Y + at[id][1] * ROW_H; }
-
-    /* a curve from (x1, y0) to (x2, y0) whose apex is at `apex` */
-    function arc(x1, x2, y0, apex) {
-      var c = Math.round(y0 + (apex - y0) / 0.75);
-      return "M" + x1 + " " + y0 + " C" + x1 + " " + c + " " + x2 + " " + c + " " + x2 + " " + y0;
-    }
-
-    function edgePath(e) {
-      var a = e.from, b = e.to;
-      if (e.kind === "loop") {
-        return arc(x(a), x(b), y(a) + NODE_H / 2, UNDER_Y + loops.indexOf(e) * UNDER_STEP);
-      }
-      if (at[b][0] - at[a][0] > 1) return arc(x(a), x(b), y(a) - NODE_H / 2, OVER_Y);
-      return "M" + (x(a) + NODE_W / 2) + " " + y(a) + " L" + (x(b) - NODE_W / 2) + " " + y(b);
-    }
 
     function box(cls, cx, cy, grow) {
       return el("rect", cls, { x: cx - NODE_W / 2 - grow, y: cy - NODE_H / 2 - grow,
@@ -544,10 +531,11 @@
                                         role: "img", "aria-label": caption });
     if (badge && badge.kind === "abandoned") svg.classList.add("is-dim");
     var counts = overlay.edges || {};
-    definition.edges.forEach(function (e) {
-      if (isOverlay(e, at, counts)) return;
+    definition.edges.forEach(function (e) {              /* SPEC-0616: a card draws the spine */
+      if (!isSpine(e, at)) return;
       var taken = counts[e.id] ? "is-taken" : "is-untaken";
-      svg.appendChild(el("path", "flow-edge " + taken, { d: edgePath(e) }));
+      var d = "M" + (x(e.from) + NODE_W / 2) + " " + y(e.from) + " L" + (x(e.to) - NODE_W / 2) + " " + y(e.to);
+      svg.appendChild(el("path", "flow-edge " + taken, { d: d }));
     });
     definition.nodes.forEach(function (n) {
       var cx = x(n.id), cy = y(n.id);

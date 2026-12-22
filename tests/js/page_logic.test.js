@@ -467,6 +467,10 @@ test("flow cards on real snapshot output", { skip: !process.env.NW_DASH_FIXTURE 
   const want = [...new Set(lists.flatMap((k) => s[k].map((r) => r.campaign)))];
   const cards = cardsOf(t);
   assert.equal(cards.length, want.length);
+  const at = s.flow_definition.layout.compact;
+  const primary = s.flow_definition.edges.filter((e) =>
+    e.kind === "forward" && !at[e.from][1] && !at[e.to][1] && at[e.to][0] - at[e.from][0] === 1);
+  assert.equal(primary.length, 5);
   const rowOf = (cid) => lists.flatMap((k) => s[k]).find((r) => r.campaign === cid);
   cards.forEach((card, i) => {
     const r = rowOf(want[i]);
@@ -478,14 +482,27 @@ test("flow cards on real snapshot output", { skip: !process.env.NW_DASH_FIXTURE 
     assert.equal(svg.attrs["aria-label"], caption);
     assert.equal(svg.attrs.role, "img");
     assert.equal(svg.attrs.width, "100%");
-    const width = Number(svg.attrs.viewBox.split(" ")[2]);
+    assert.equal(svg.attrs.viewBox, "0 0 264 64");
+    const [, , width, height] = svg.attrs.viewBox.split(" ").map(Number);
     assert.ok(width <= 270);
     assert.equal(byClass(card, "flow-node").length, s.flow_definition.nodes.length);
-    // SPEC-0615: a card draws no overlay edge; every taken and spine edge stays
-    const hidden = overlayEdges(s.flow_definition, r.flow.edges, "compact");
-    assert.equal(byClass(card, "flow-edge").length, s.flow_definition.edges.length - hidden.length);
+    // SPEC-0616: a card draws the primary edges only, each a straight horizontal line
+    const paths = byClass(card, "flow-edge");
+    assert.equal(paths.length, primary.length);
     assert.equal(byClass(card, "is-overlay").length, 0);
-    assert.equal(byClass(card, "is-taken").length, Object.keys(r.flow.edges).length);
+    paths.forEach((p, k) => {
+      const line = /^M(\S+) (\S+) L(\S+) (\S+)$/.exec(p.attrs.d);
+      assert.ok(line && line[2] === line[4] && Number(line[1]) < Number(line[3]), p.attrs.d);
+      assert.equal(p.classList.contains("is-taken"), Boolean(r.flow.edges[primary[k].id]), primary[k].id);
+      assert.equal(p.classList.contains("is-untaken"), !r.flow.edges[primary[k].id], primary[k].id);
+    });
+    // boxes, rings and labels (10-unit text, 3 units of descender) lie inside the viewBox
+    byClass(card, "flow-box").concat(byClass(card, "flow-ring")).forEach((b) => {
+      const { x, y } = b.attrs;
+      assert.ok(Number(x) >= 0 && Number(x) + Number(b.attrs.width) <= width);
+      assert.ok(Number(y) >= 0 && Number(y) + Number(b.attrs.height) <= height);
+    });
+    byClass(card, "flow-label").forEach((l) => assert.ok(Number(l.attrs.y) + 3 <= height, l.textContent));
     // labels: two baselines, neighbours never share one, and same-baseline ones are far apart
     const labels = byClass(card, "flow-label");
     const xs = labels.map((l) => Number(l.attrs.x));
@@ -509,7 +526,7 @@ test("flow cards on real snapshot output", { skip: !process.env.NW_DASH_FIXTURE 
   assert.ok(markedOf(loop)[0].textContent.includes("Implement"));
   assert.equal(byClass(loop, "flow-ring").length, 1);
   assert.equal(textOf(loop, "flow-badge"), "");
-  assert.equal(byClass(loop, "is-taken").length, 2);    // implement>gates and the fix loop back
+  assert.equal(byClass(loop, "is-taken").length, 1);    // implement>gates; the fix loop is not drawn
   assert.match(textOf(loop, "flow-loop"), /^loop 2\/\d+( \(at limit\))?$/);
 
   const human = titled(t, "SPEC-0902");
@@ -546,6 +563,22 @@ function flowRow(campaign, over = {}, flow = {}) {
   return { campaign, spec_id: "SPEC-1", label: "SPEC-1", state: "IMPLEMENTING", why: "why " + campaign,
     flow: { current: "a", badge: null, edges: {}, loops: 1, loop_max: 3, caption: "cap", ...flow }, ...over };
 }
+
+test("flow cards: only the primary edges are drawn, whatever was taken", async () => {
+  const def = {
+    schema: "nw.flow.v1", id: "default",
+    nodes: ["a", "b", "c"].map((id) => ({ id, label: id.toUpperCase() })),
+    edges: [["a", "b", "forward"], ["b", "c", "forward"], ["c", "a", "loop"], ["a", "c", "forward"]]
+      .map(([from, to, kind]) => ({ id: `${from}>${to}`, from, to, kind })),
+    layout: { compact: { a: [0, 0], b: [1, 0], c: [2, 0] } },
+  };
+  const t = await show(snap({ flow_definition: def,
+    active: [flowRow("P", {}, { edges: { "a>b": 2, "c>a": 1, "a>c": 3 } })] }));
+  const paths = byClass(cardsOf(t)[0], "flow-edge");
+  assert.deepEqual(paths.map((p) => [...p.classList.set].sort()),
+    [["flow-edge", "is-taken"], ["flow-edge", "is-untaken"]]);
+  assert.deepEqual(paths.map((p) => p.attrs.d), ["M32 14 L115 14", "M139 14 L222 14"]);
+});
 
 test("flow cards: order, dedupe, loop text, badges and dimming", async () => {
   const badge = (kind, node) => ({ kind, node, owner: null, reason: null });

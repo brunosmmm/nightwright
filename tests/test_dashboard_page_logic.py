@@ -62,6 +62,12 @@ def test_overlay_edges_and_empty_nodes_are_styled():
     assert 0 < float(declared(".flow-node.is-empty")["opacity"]) < 1
 
 
+def test_card_flow_edges_are_solid_and_the_full_view_keeps_its_dashes():
+    """SPEC-0616: an edge not yet taken is solid on a campaign card only."""
+    assert declared(".flow-card .flow-edge.is-untaken")["stroke-dasharray"] == "none"
+    assert declared(".flow-edge.is-untaken")["stroke-dasharray"] == "3 3"
+
+
 def test_the_full_flow_graph_scrolls_in_its_box_at_full_width():
     """SPEC-0615: the graph scrolls inside `.flow-scroll`, never the page, and nothing caps the
     width of the full view's svg."""
