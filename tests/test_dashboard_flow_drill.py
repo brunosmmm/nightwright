@@ -121,11 +121,46 @@ def test_one_ledger_read_and_no_history_build(cfg, monkeypatch):
     for name in ("_header", "_global_records", "_conductor_attribution", "_campaign_dir_names"):
         monkeypatch.setattr(H, name, boom)
     calls, real = [], H.read_ledger_with_gaps
-    monkeypatch.setattr(H, "read_ledger_with_gaps",
-                        lambda *a: calls.append(a) or real(*a))
+    marker = {"seq": 9999, "ts": NOW.isoformat(), "type": "note", "text": "only in this read",
+              "author": "t"}
+
+    def marked(*a):
+        calls.append(a)
+        events, gaps = real(*a)
+        return [*events, marker], gaps
+    monkeypatch.setattr(H, "read_ledger_with_gaps", marked)
     doc = CP.build(cfg, DRILL)
     assert "error" not in doc["flow"] and "error" not in doc["story"]
     assert len(calls) == 1
+    # the marker is in no file: story, raw and overlay all come from that one read
+    assert "9999" in doc["raw"] and "9999" in doc["flow"]["event_nodes"]
+    assert doc["story"]["events"] == len(doc["raw"]) == len(doc["flow"]["event_nodes"])
+
+
+def test_an_unreadable_ledger_is_an_error_not_an_empty_story(cfg, monkeypatch):
+    real = Path.open
+
+    def deny(self, *a, **k):
+        if self.name == "ledger.jsonl":
+            raise PermissionError(13, "denied", str(self))
+        return real(self, *a, **k)
+    monkeypatch.setattr(Path, "open", deny)
+    doc = CP.build(cfg, DRILL)
+    for key in ("story", "raw", "flow"):
+        assert doc[key]["error"].startswith("PermissionError"), key
+    assert doc["runs"] and doc["state"]["state"] == "REVIEWING"
+
+
+def test_a_missing_ledger_is_an_empty_story_and_a_gap(cfg, monkeypatch):
+    real = Path.open
+
+    def gone(self, *a, **k):
+        if self.name == "ledger.jsonl":
+            raise FileNotFoundError(2, "no such file", str(self))
+        return real(self, *a, **k)
+    monkeypatch.setattr(Path, "open", gone)
+    doc = CP.build(cfg, DRILL)
+    assert doc["story"]["events"] == 0 and "ledger: missing" in doc["flow"]["gaps"]
 
 
 def test_no_queue_side_module_loads_flowread():

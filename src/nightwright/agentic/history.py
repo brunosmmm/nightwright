@@ -85,7 +85,10 @@ def _jsonl(
     *,
     log_key: str | None = None,
     log_offsets: dict[str, int] | None = None,
+    strict: bool = False,
 ) -> list[tuple[int, dict]]:
+    """`(offset, object)` per complete line. A file that cannot be read is a gap; with `strict`
+    only a missing one is, and any other OSError is raised."""
     out = []
     committed = 0
     try:
@@ -113,7 +116,9 @@ def _jsonl(
                     out.append((offset, value))
                 else:
                     gaps.append(f"{source}: line {line} unparsable")
-    except OSError:
+    except OSError as e:
+        if strict and not isinstance(e, FileNotFoundError):
+            raise
         gaps.append(f"{source}: missing")
         committed = 0
     if log_offsets is not None:
@@ -121,16 +126,17 @@ def _jsonl(
     return out
 
 
-def _events(cfg, cid, gaps) -> list[dict]:
+def _events(cfg, cid, gaps, *, strict=False) -> list[dict]:
     return [row for _, row in _jsonl(
-        store.campaign_dir(cfg, cid) / "ledger.jsonl", "ledger", gaps
+        store.campaign_dir(cfg, cid) / "ledger.jsonl", "ledger", gaps, strict=strict
     )]
 
 
 def read_ledger_with_gaps(cfg, cid) -> tuple[list[dict], list[str]]:
-    """`(events, gaps)`: the campaign's ledger as history reads it (SPEC-0611)."""
+    """`(events, gaps)`: the campaign's ledger as history reads it (SPEC-0611). A missing ledger
+    is a gap; one that cannot be read raises OSError, so it is never shown as an empty one."""
     gaps: list[str] = []
-    return _events(cfg, cid, gaps), gaps
+    return _events(cfg, cid, gaps, strict=True), gaps
 
 
 def is_fix_loop(event) -> bool:

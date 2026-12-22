@@ -709,6 +709,35 @@ test("drill flow: nodes, frames, edges, figures, dominant and geometry on real o
   assert.ok(flowCardOf(full).textContent.includes("Other transitionsnone"));
 });
 
+// the node table, written out again from the spec
+function expectedFigs(node, row, dominant) {
+  if (!row.visits && !row.runs) return ["none recorded"];
+  if (node.kind === "terminal") return [`×${row.visits}`];
+  const s = row.time_s;
+  const dur = s === null ? "time not recorded" : (s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m`
+    : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`) + (row.time_basis === "agent" ? " agent" : "");
+  const out = [`×${row.visits} · ${dur}`];
+  if (row.runs) {
+    out.push(row.cost_usd === null ? "cost not recorded"
+      : `$${row.cost_usd.toFixed(2)}${row.cost_unrecorded_runs ? "+" : ""}`);
+  }
+  return dominant ? out.concat("most time") : out;
+}
+
+test("drill flow: every node shows the figures of its own row", DRILL_SKIP, async () => {
+  const distinct = drillDoc();                              // no two nodes alike, no field alike
+  distinct.flow_definition.nodes.forEach((n, i) => {
+    Object.assign(distinct.flow.nodes[n.id], { visits: i + 2, time_s: (i + 1) * 3661 + i * 60,
+      cost_usd: 100 + i + 0.25, cost_unrecorded_runs: i % 2, runs: i + 20 });
+  });
+  for (const d of [drillDoc(), distinct]) {
+    const t = await openDrill(d);
+    for (const n of d.flow_definition.nodes) {
+      assert.deepEqual(figsOf(t, n.id), expectedFigs(n, d.flow.nodes[n.id], d.flow.dominant === n.id), n.id);
+    }
+  }
+});
+
 test("drill flow: missing values are words; the mark goes to a leaf or a frame", DRILL_SKIP, async () => {
   const d = drillDoc();
   Object.assign(d.flow.nodes.close, { visits: 1, time_s: null, runs: 1, cost_usd: null });
@@ -785,6 +814,42 @@ test("drill flow: selecting a node narrows the runs and the timeline", DRILL_SKI
   assert.ok(want.length >= 1);
 });
 
+test("drill flow: filtering hides loops and groups, and keeps its own open state", DRILL_SKIP, async () => {
+  const d = drillDoc();
+  const t = await openDrill(d);
+  const inTimeline = (cls) => byClass(t.doc.getElementById("drill-timeline"), cls);
+  const texts = (cls) => inTimeline(cls).map((e) => e.textContent.replace(/^[▾▸] /, ""));
+  const whole = tlText(t);
+  const allLoops = texts("tl-loop");
+
+  // only the loops and groups holding a matching line, newest first
+  const matches = (line) => line.seqs.some((q) => d.flow.event_nodes[String(q)].includes("gate_run"));
+  const loops = d.story.loops.slice().reverse()
+    .map((lp) => ({ lp, groups: lp.groups.slice().reverse().filter((g) => g.lines.some(matches)) }))
+    .filter((x) => x.groups.length);
+  nodeOf(t, "gate_run").click();
+  assert.ok(loops.length >= 1 && loops.length < allLoops.length, `${loops.length} of ${allLoops.length}`);
+  assert.deepEqual(texts("tl-loop"), loops.map((x) => x.lp.header || x.lp.title));
+  assert.deepEqual(texts("tl-group"), loops.flatMap((x) => x.groups.map((g) => g.header || g.title)));
+  buttonOf(t, "drill-timeline", "show all").click();
+  assert.equal(t.app.drill().node, null);
+  assert.equal(tlText(t), whole);
+  assert.deepEqual(runsOf(t), d.runs.map((r) => r.run));
+
+  // closing a matching group while filtered leaves the unfiltered one open
+  nodeOf(t, "reviewers").click();
+  assert.ok(tlText(t).includes("review open"));
+  assert.ok(inTimeline("tl-group")[0].textContent.startsWith("▾ "));
+  inTimeline("tl-group")[0].click();
+  assert.ok(inTimeline("tl-group")[0].textContent.startsWith("▸ "));
+  assert.ok(!tlText(t).includes("review open"), tlText(t));
+  buttonOf(t, "drill-timeline", "show all").click();
+  assert.equal(tlText(t), whole);
+  assert.ok(whole.includes("review open"));
+  nodeOf(t, "reviewers").click();                           // and the filtered one stays closed
+  assert.ok(inTimeline("tl-group")[0].textContent.startsWith("▸ "));
+});
+
 test("drill flow: the selection and focus survive a refetch and end with the campaign", DRILL_SKIP, async () => {
   const d = drillDoc();
   const t = await openDrill(d);
@@ -792,14 +857,20 @@ test("drill flow: the selection and focus survive a refetch and end with the cam
   nodeOf(t, "implement").click();
   assert.equal(t.doc.activeElement, nodeOf(t, "implement"));
   const before = svgOf(flowCardOf(t));
+  const refetch = async (doc) => {
+    await t.app.drill().loading;
+    t.script.length = 0;
+    t.script.push(() => resp(200, doc));
+    t.doc.setHidden(false);                                 // visible again: refetch
+    await settle();
+    await settle();
+    assert.equal(t.app.drill().doc, doc);                   // the new document arrived
+  };
+  await refetch(JSON.parse(JSON.stringify(d)));
+  assert.equal(svgOf(flowCardOf(t)), before);               // the same input is not redrawn
   t.current = JSON.parse(JSON.stringify(d));
   t.current.flow.nodes.implement.time_s += 3600;
-  await t.app.drill().loading;
-  t.script.length = 0;
-  t.script.push(() => resp(200, t.current));
-  t.doc.setHidden(false);                                   // visible again: refetch
-  await settle();
-  await settle();
+  await refetch(t.current);
   assert.notEqual(svgOf(flowCardOf(t)), before);
   assert.equal(t.app.drill().node, "implement");
   assert.equal(t.doc.activeElement, nodeOf(t, "implement"));

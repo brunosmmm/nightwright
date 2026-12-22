@@ -184,7 +184,8 @@ def seed_drill(tmp_path: Path, now=None) -> dict:
 
     def add(kind, **fields):
         at[0] -= 1
-        events.append({"seq": len(events) + 1, "ts": _iso(now, at[0]), "type": kind,
+        # `create_campaign` wrote the `open` event, seq 1
+        events.append({"seq": len(events) + 2, "ts": _iso(now, at[0]), "type": kind,
                        "by": "runner", **fields})
 
     def move(to, reason=None):
@@ -201,7 +202,6 @@ def seed_drill(tmp_path: Path, now=None) -> dict:
                 duration_s=duration)
         runs.append((rid, record, ended))
 
-    add("open", spec_id=DRILL[:9], project="Meta-Tools")
     move("OPENING", "admitted")
     move("IMPLEMENTING", "opened")
     run("implementer", 2.0)

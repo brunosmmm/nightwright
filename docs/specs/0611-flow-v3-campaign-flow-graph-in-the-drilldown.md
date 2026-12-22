@@ -259,10 +259,15 @@ when its input changes, and a focused node keeps focus.
 
 - **Automated:** `python3 tools/affected_tests.py --guards --exclude-marks
   integration,tui,remote,perf --include tests/test_agentic_dogfood_config.py --include
-  tests/test_agentic_project.py --run uv run pytest -q -n 4`: 2184 passed, 7 skipped. It includes
-  `test_flow.py`, the new `test_dashboard_flow_drill.py`, the dashboard tests and
-  `test_dashboard_page_logic.py` (the node tests, 25 of 25). `python3 tools/test_tiers.py --check`
-  exited 0. The full suite was left to gating.
+  tests/test_agentic_project.py --run uv run pytest -q -n 4`: 2186 passed, 7 skipped (rerun after
+  the review fixes). It includes `test_flow.py`, the new `test_dashboard_flow_drill.py`, the
+  dashboard tests and `test_dashboard_page_logic.py` (which runs the 27 node tests).
+  `python3 tools/test_tiers.py --check` exited 0. The full suite was left to gating.
+- **Added after review:** one ledger read is checked with a marker event that only that read
+  returns; an unreadable and a missing ledger; every node's figures against its own `flow.nodes`
+  row; hidden loops and groups, the timeline's "show all" and the filtered open state; no redraw on
+  an identical refetch. The browser pass below predates these fixes, which change no layout or
+  style.
 - **Performance** (real data dir, 375 campaigns; `SPEC-0335-20261101-02a3`, the most transitions:
   189, with 1501 events and 181 runs; median of 5 `campaign.build`): before 275 ms and 842,338
   bytes, after 349 ms and 949,844 bytes.
@@ -281,6 +286,9 @@ when its input changes, and a focused node keeps focus.
 
 ### As shipped
 
+Where a note below differs from Design › Overlay additions, the note is what shipped. Design keeps
+the text accepted at open.
+
 - The `review` group has `time_basis: "wall"`, not `"agent"`: only the four `REVIEWING` leaves sum
   run durations (SPEC-0609); the group's `time_s` is wall time in `REVIEWING` and
   `DIVERGENCE_TRIAGE`, so labelling it agent time would be wrong.
@@ -290,6 +298,8 @@ when its input changes, and a focused node keeps focus.
 - No `run.start` persona fallback in rule 1: history's run rows already include every
   `run.start` id.
 - A terminal node shows `×<visits>` only, or `none recorded`.
+- `read_ledger_with_gaps` raises `OSError` for a ledger that exists and cannot be read, so the
+  story, raw text and flow show the error. A missing ledger is still a `ledger: missing` gap.
 - A node with matching events but no story line (transitions only) says
   `no story lines for this node; see raw`; matching quiet lines sit behind a details toggle that
   is open by default. The story-less fallback is headed `last 40 events only`, and a failed
