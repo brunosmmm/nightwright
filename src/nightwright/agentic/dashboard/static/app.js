@@ -1233,7 +1233,7 @@ function createApp(env) {
 
   var NOTHING = "nothing recorded for this node";
 
-  var dv = { cid: null, doc: null, gen: 0, loading: null, open: {}, raw: false, node: null, flowSig: null,
+  var dv = { cid: null, doc: null, gen: 0, loading: null, open: {}, raw: false, node: null, loop: null, flowSig: null,
              tail: { ctrl: null, run: null, lines: [], ended: false, gen: 0, retry: null, note: "" } };
 
   function routeCid() {
@@ -1259,6 +1259,7 @@ function createApp(env) {
     dv.open = {};
     dv.raw = false;
     dv.node = null;
+    dv.loop = null;
     dv.flowSig = null;
     dv.gen += 1;
     if (cid) {
@@ -1353,25 +1354,127 @@ function createApp(env) {
     return out;
   }
 
-  /* redrawn only when what it shows changes; a focused node keeps the focus */
+  /* ---- the review loop's artifact dataflow (SPEC-0613): display only, all counting is the
+     server's ---- */
+
+  function artifactsOk(a) { return !!(a && !isErr(a) && Array.isArray(a.loops)); }
+
+  /* the picked loop's entry, the newest by default; a choice that disappeared is dropped */
+  function pickedLoop(a) {
+    if (!artifactsOk(a) || !a.recorded || !a.loops.length) return null;
+    var hit = a.loops.filter(function (l) { return l.loop === dv.loop; })[0];
+    if (!hit) dv.loop = null;
+    return hit || a.loops[a.loops.length - 1];
+  }
+
+  /* why a null part is null */
+  function missing(lp, kind) {
+    var bad = (lp.unreadable || []).some(function (n) { return n.indexOf(kind + "-") === 0; });
+    return bad ? "unreadable" : "not recorded";
+  }
+
+  function known(v) { return v === null || v === undefined ? "not recorded" : String(v); }
+
+  /* the three review edges; short lines, they sit between the node boxes */
+  function edgeLabels(lp) {
+    var p = lp.packet, c = lp.collation;
+    var none = missing(lp, "findings") === "unreadable" ? ["unreadable"] : ["not", "recorded"];
+    var ac = ["AC not", "recorded"];
+    if (p && p.covered !== null) ac = ["AC " + p.covered + "/" + p.acs.length];
+    else if (!p && missing(lp, "packet") === "unreadable") ac = ["AC", "unreadable"];
+    return {
+      "review_packet>reviewers": ac,
+      "reviewers>collator": c ? ["raised " + c.raised] : none,
+      "collator>review_triage": c ? ["in " + c.in_scope, "merged " + c.merged, "out " + c.out_of_scope] : none
+    };
+  }
+
+  function loopBar(a, lp) {
+    var bar = el("div", "loop-bar");
+    bar.appendChild(el("span", "muted", "Review loop"));
+    a.loops.forEach(function (l) {
+      var b = button(l.loop, "tl-toggle", function () {
+        dv.loop = l.loop;
+        renderDrillFlow();
+      });
+      b.setAttribute("aria-label", "loop " + l.loop);
+      b.setAttribute("aria-pressed", l === lp ? "true" : "false");
+      b.setAttribute("data-loop", l.loop);
+      bar.appendChild(b);
+    });
+    return bar;
+  }
+
+  function loopPanel(lp) {
+    var p = lp.packet, c = lp.collation;
+    var out = [el("h3", "", "Loop " + lp.loop + " dataflow")];
+    function line(text, cls) { out.push(el("p", cls || "", text)); }
+    if (lp.overwritten) line("overwritten: this loop number was reused, only the latest files are shown", "msg err");
+    if (c && c.status === "failed") line("collation failed: every finding stayed in scope", "msg err");
+    if (c && c.status === "skipped") line("collation skipped: there was no finding", "muted");
+    (lp.unreadable || []).forEach(function (n) { line(n + " unreadable", "msg err"); });
+    if (p) {
+      line("Packet: mode " + known(p.mode) + " · prior findings open " + p.prior.open + " · fixed " +
+           p.prior.fixed + " · waived " + p.prior.waived);
+      line(p.covered === null ? "Coverage: not recorded" : "Coverage: covered " + p.covered +
+           " · partial " + p.partial + " · none " + p.none + " · total " + p.acs.length);
+    } else line("Packet: " + missing(lp, "packet"));
+    line(c ? "Findings: raised " + c.raised + " · merged " + c.merged + " · in " + c.in_scope +
+             " · out " + c.out_of_scope : "Findings: " + missing(lp, "findings"));
+    line("counts cover the findings given to the collator; findings demoted to advisory are not included", "muted");
+    out.push(el("h3", "", "Reviewers"));
+    if (!lp.reviewers.length) line("none recorded", "muted");
+    lp.reviewers.forEach(function (r) {
+      out.push(row(r.persona, "verdict " + known(r.verdict) + " · score " + known(r.score) +
+                   " · findings " + known(r.findings) + " · in " + known(r.in_scope) +
+                   " · out " + known(r.out_of_scope)));
+    });
+    out.push(el("h3", "", "Out of scope"));
+    if (!c) line(missing(lp, "findings"), "muted");
+    else if (!c.out.length) line("none", "muted");
+    else c.out.forEach(function (o) {
+      line(o.title + " (" + o.persona + ") · " + (o.idea_id || "follow-up not filed"), "art-out");
+    });
+    out.push(el("h3", "", "Acceptance criteria"));
+    if (!p) line(missing(lp, "packet"), "muted");
+    else if (!p.acs.length) line("none", "muted");
+    else p.acs.forEach(function (ac) { line(ac.id + ": " + known(ac.coverage), "art-ac"); });
+    var panel = el("div", "loop-panel");
+    out.forEach(function (n) { panel.appendChild(n); });
+    return panel;
+  }
+
+  /* redrawn only when what it shows changes; a focused node or loop button keeps the focus */
   function renderDrillFlow() {
     var d = dv.doc;
     if (!d || !$("drill-flow")) return;
     var o = d.flow;
     var ok = flowOk(d);
     var drawn = ok && Object.assign({}, o, { run_nodes: null, event_nodes: null });
-    var sig = JSON.stringify([ok, ok && d.flow_definition, drawn, dv.node]);
+    var a = d.artifacts;
+    var lp = pickedLoop(a);
+    var sig = JSON.stringify([ok, ok && d.flow_definition, drawn, dv.node, a, lp && lp.loop]);
     if (sig === dv.flowSig) return;
     dv.flowSig = sig;
     if (!ok) { put("drill-flow", [el("p", "muted", "flow not available")]); return; }
     var active = doc.activeElement;
     var focused = active && active.getAttribute ? active.getAttribute("data-node") : null;
+    var onLoop = active && active.getAttribute ? active.getAttribute("data-loop") : null;
     var caption = String(o.caption || "");
     var nodes = {};
     var svg = flowLib.renderFlow(doc, d.flow_definition, o, caption,
-                                 { view: "full", selected: dv.node, onSelect: selectNode, nodes: nodes });
-    put("drill-flow", [el("p", "", caption), el("p", "muted flow-loop", loopText(o)), svg].concat(flowNotes(o)));
+                                 { view: "full", selected: dv.node, onSelect: selectNode, nodes: nodes,
+                                   edgeLabels: lp ? edgeLabels(lp) : null });
+    var head = [el("p", "", caption), el("p", "muted flow-loop", loopText(o))];
+    var bar = lp ? loopBar(a, lp) : null;
+    var panel = lp ? loopPanel(lp) : el("p", "muted art-none", artifactsOk(a) ? "artifacts not recorded" : "artifacts not available");
+    put("drill-flow", head.concat(bar ? [bar] : [], [svg, panel], flowNotes(o)));
     if (focused && nodes[focused]) nodes[focused].focus();
+    if (bar && onLoop) {
+      Array.prototype.forEach.call(bar.children, function (b) {
+        if (b.getAttribute && b.getAttribute("data-loop") === onLoop) b.focus();
+      });
+    }
   }
 
   function runRow(r) {

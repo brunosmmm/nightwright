@@ -10,7 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from fixtures.dashboard_data import DRILL, seed, seed_drill, seed_flow, seed_roadmap
+from fixtures.dashboard_data import (DRILL, LEAN, seed, seed_artifacts, seed_drill, seed_flow,
+                                     seed_roadmap)
 from nightwright.agentic import cli_dashboard
 from nightwright.agentic.dashboard import assets
 from nightwright.agentic.dashboard import campaign as CP
@@ -40,7 +41,9 @@ def test_page_logic_under_node(tmp_path):
     fixture.write_text(json.dumps({"roadmap": roadmap,
                                    "snapshot": doc, "counts_line": cli_dashboard.text_lines(doc)[1],
                                    "flow_snapshot": flows,
-                                   "drill": CP.build(seed_drill(tmp_path / "drill")["cfg"], DRILL)},
+                                   "drill": CP.build(seed_drill(tmp_path / "drill")["cfg"], DRILL),
+                                   "lean": CP.build(seed_artifacts(tmp_path / "lean")["cfg"],
+                                                    LEAN)},                  # SPEC-0613
                                   default=str))
     env = {"NW_DASH_FIXTURE": str(fixture), "PATH": str(Path(node).parent)}
     r = subprocess.run([node, "--test", str(ROOT / "tests" / "js" / NODE_TESTS[0])], cwd=ROOT,

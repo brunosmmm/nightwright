@@ -97,11 +97,20 @@
       return { group: g, c0: Math.min.apply(Math, c), c1: Math.max.apply(Math, c),
                r0: Math.min.apply(Math, r), r1: Math.max.apply(Math, r) };
     });
+    /* SPEC-0613: the lines of `opts.edgeLabels` ({edge id: [lines]}) go beside their edge; the gap
+       below that edge's source node grows to hold them */
+    var labels = opts.edgeLabels || {}, gaps = {};
+    definition.edges.forEach(function (e) {
+      if (!labels[e.id]) return;
+      var col = at[e.from][0];
+      gaps[col] = Math.max(gaps[col] || ROW_GAP, labels[e.id].length * LINE_H + 4);
+    });
     var tops = [], y = ROW_GAP / 2;
     for (var c = 0; c <= lastCol; c += 1) {
       if (spans.some(function (s) { return s.c0 === c; })) y += HEAD_H;
       tops.push(y);
-      y += BOX_H + (spans.some(function (s) { return s.c1 === c; }) ? FOOT_H : 0) + ROW_GAP;
+      y += BOX_H + (spans.some(function (s) { return s.c1 === c; }) ? FOOT_H : 0) +
+        (gaps[c] || ROW_GAP);
     }
     var height = y - ROW_GAP / 2;
 
@@ -189,7 +198,8 @@
         if (!ra && !rb && e.kind !== "loop" && cb - ca === 1) {
           var y1 = top(a) + BOX_H, y2 = top(b);
           return { edge: e, d: "M" + cx(a) + " " + y1 + " L" + cx(b) + " " + y2,
-                   end: [cx(b), y2], dir: "down", label: [cx(a) + 10, (y1 + y2) / 2 + 3], slide: 0 };
+                   end: [cx(b), y2], dir: "down", label: [cx(a) + 10, (y1 + y2) / 2 + 3], slide: 0,
+                   beside: [cx(a) + 5, y1] };
         }
         if ((ra || rb) && Math.abs(cb - ca) === 1) return curve(e);
         var side = ra || rb ? "far" : e.kind === "loop" ? "left" : "gap";
@@ -205,15 +215,27 @@
       var placed = [];
       var counts = overlay.edges || {};
       var numbers = [];
+      var texts = [];
+      var taken = [];                  /* what the label lines cover, {x0, x1, y0, y1} */
+      routes.forEach(function (r) {
+        var lines = labels[r.edge.id];
+        if (!lines || !r.beside) return;
+        var x = r.beside[0], y1 = r.beside[1];
+        lines.forEach(function (text, i) {
+          var base = y1 + 11 + i * LINE_H;
+          texts.push(el("text", "flow-edge-label", { x: x, y: base, "data-edge": r.edge.id }, text));
+          taken.push({ x0: x, x1: x + 6 * String(text).length, y0: base - 8, y1: base + 3 });
+        });
+      });
       routes.forEach(function (r) {
         var e = r.edge;
         var count = e.counted === false ? 0 : counts[e.id];
         var cls = e.counted === false ? "is-internal" : count ? "is-taken" : "is-untaken";
         svg.appendChild(el("path", "flow-edge " + cls, { d: r.d }));
         svg.appendChild(el("path", "flow-arrow" + (count ? "" : " is-faint"), { d: arrow(r.end, r.dir) }));
-        if (count) numbers.push(el("text", "flow-count", place(r, placed), count));
+        if (count) numbers.push(el("text", "flow-count", place(r, placed, taken), count));
       });
-      numbers.forEach(function (n) { svg.appendChild(n); });       /* above every line */
+      texts.concat(numbers).forEach(function (n) { svg.appendChild(n); });   /* above every line */
     }
 
     /* between a side box and a main box one row apart */
@@ -258,10 +280,13 @@
     }
 
     /* the first spot at, above or below the route's own that no other number is near */
-    function place(route, placed) {
+    function place(route, placed, taken) {
       var x = route.label[0], base = route.label[1];
       var free = function (py) {
-        return !inBox(x, py) && placed.every(function (p) {
+        var covered = taken.some(function (t) {
+          return x + 6 > t.x0 && x - 6 < t.x1 && py + 2 > t.y0 && py - 8 < t.y1;
+        });
+        return !covered && !inBox(x, py) && placed.every(function (p) {
           return Math.abs(p.y - py) >= 10 || Math.abs(p.x - x) >= 16;
         });
       };

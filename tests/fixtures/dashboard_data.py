@@ -16,6 +16,7 @@ from nightwright.agentic import escalations as ESC
 from nightwright.agentic import events as E
 from nightwright.agentic import lease as L
 from nightwright.agentic import collator, packet
+from nightwright.agentic.followups import finding_key
 from nightwright.agentic import store as S
 
 ACTIVE = "SPEC-0901-20261103-aaaa"
@@ -233,6 +234,79 @@ def seed_drill(tmp_path: Path, now=None) -> dict:
         d = S.runs_dir(cfg, DRILL) / rid
         d.mkdir(parents=True)
         (d / "run.json" if ended else d / "request.json").write_text(json.dumps(record))
+    return fx
+
+
+# ---- SPEC-0613: two review loops of lean artifacts -------------------------------------------
+
+LEAN = "SPEC-0941-20261103-eeee"          # loops 1 and 3 (a number skipped), both reviewed
+
+
+def _lean_finding(persona, i, title, path, severity="major"):
+    return {"id": f"{persona}#{i}", "persona": persona, "severity": severity, "title": title,
+            "detail": None, "files": [path], "ac": None, "category": None}
+
+
+def _lean_record(f, scope, merged=()):
+    return {"id": f["id"], "merged": list(merged), "persona": [f["persona"]], "tie": "none",
+            "severity": f["severity"], "scope": scope, "reason": f"{scope} of scope",
+            "title": f["title"], "detail": None, "files": f["files"]}
+
+
+def seed_artifacts(tmp_path: Path, now=None) -> dict:
+    """`seed_drill` (campaigns without artifacts) plus `LEAN`: loop 1 has a mapped packet and a
+    collation with a merged finding and two out of scope (one filed); loop 3 has a delta packet
+    with no `ac_map` and a skipped collation."""
+    fx = seed_drill(tmp_path, now)
+    cfg, now = fx["cfg"], fx["now"]
+    _campaign(cfg, LEAN, "REVIEWING", now)
+    cdir, spec_id = S.campaign_dir(cfg, LEAN), LEAN[:9]
+
+    def ev(kind, **payload):
+        S.append_event(cfg, LEAN, kind, payload, by="runner")
+
+    def reviewer(run_id, persona, loop, verdict, score):
+        ev("run.start", run_id=run_id, persona=persona, model="opus", loop=loop, packet=True,
+           effort="high", max_budget_usd=5, timeout_s=600, permission_mode="default",
+           prompt_sha256="0" * 64)
+        ev("run.end", run_id=run_id, persona=persona, exit_code=0, cost_usd=0.5, duration_s=30,
+           verdict_ok=True, verdict={"verdict": verdict, "score": score, "findings": []},
+           is_error=False, timed_out=False, interrupted=False, charged_usd=0.5, usage={},
+           session_id="s", result_tail="")
+
+    def pack(loop, mode, ac_map, findings):
+        doc = {"schema": packet.SCHEMA_ID, "campaign": LEAN, "spec_id": spec_id, "loop": loop,
+               "mode": mode, "acs": [{"id": f"AC{i}", "text": f"criterion {i}"}
+                                     for i in range(1, 5)],
+               "ac_map": ac_map, "findings": findings}
+        (cdir / packet.name(loop)).write_text(json.dumps(doc))
+        ev("review_packet", loop=loop, ok=True, mode=mode, marshal="pending")
+
+    def collation(loop, status, records, items):
+        doc = collator.document({"id": LEAN, "spec_id": spec_id}, loop, status, records, items)
+        (cdir / collator.name(loop)).write_text(json.dumps(doc))
+        ev("findings_collated", loop=loop, status=status, findings=len(items),
+           out=sum(r["scope"] == "out" for r in records), scopes=[])
+
+    conf, tests = "conformance_reviewer", "test_reviewer"
+    pack(1, "full", [{"ac": f"AC{i}", "coverage": c} for i, c in
+                     enumerate(("covered", "partial", "none", "covered"), 1)], [])
+    ev("review_packet", loop=1, ok=True, mode="full", ac_map=True, none=1)       # the marshal's
+    reviewer("001-conf", conf, 1, "fix", 40)
+    reviewer("002-test", tests, 1, "pass", 90)
+    a = _lean_finding(conf, 0, "Wrong order", "a.py", "must_fix")
+    b = _lean_finding(conf, 1, "Unrelated <b>rename</b>", "z.py", "minor")
+    c = _lean_finding(tests, 0, "Order is wrong", "a.py")
+    d = _lean_finding(tests, 1, "Log noise", "y.py", "minor")
+    collation(1, "done", [_lean_record(a, "in", [c["id"]]), _lean_record(b, "out"),
+                          _lean_record(d, "out")], [a, b, c, d])
+    ev("followup", persona=conf, severity="minor", title=b["title"], origin="out_of_scope",
+       key=finding_key(spec_id, b["title"], b["files"]), idea_id="IDEA-77")
+
+    pack(3, "delta", None, [{"status": s} for s in ("open", "fixed", "fixed", "waived")])
+    reviewer("003-conf", conf, 3, "pass", 100)
+    collation(3, "skipped", [], [])
+    fx["lean"] = LEAN
     return fx
 
 

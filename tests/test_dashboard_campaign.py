@@ -12,7 +12,7 @@ import pytest
 from click.testing import CliRunner
 
 import waits
-from fixtures.dashboard_data import ACTIVE, seed
+from fixtures.dashboard_data import ACTIVE, LEAN, seed, seed_artifacts
 from nightwright.agentic import store as S
 from nightwright.agentic.dashboard import campaign as CP
 from nightwright.agentic.dashboard import server as DS
@@ -98,6 +98,34 @@ def test_a_story_failure_fails_alone(world, monkeypatch):
     d = CP.build(world["cfg"], ACTIVE)
     assert d["story"] == {"error": "ValueError: no story"} == d["raw"]
     assert d["timeline"] and d["runs"] and d["state"]["state"] == "IMPLEMENTING"
+
+
+def test_the_artifacts_key_is_the_cli_summary_and_fails_alone(tmp_path, monkeypatch):
+    """SPEC-0613: `artifacts` on the real server against `nw campaign artifacts --json`."""
+    cfg = seed_artifacts(tmp_path)["cfg"]
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    srv = DS.make_server(cfg, "127.0.0.1:0")
+    t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    t.start()
+    try:
+        port = srv.server_address[1]
+        st, body = get(port, f"/api/campaigns/{LEAN}")
+        assert st == 200
+        result = CliRunner().invoke(cli, ["campaign", "artifacts", LEAN, "--json"])
+        assert result.exit_code == 0, result.output
+        doc = json.loads(body)["artifacts"]
+        assert doc == json.loads(result.output) and doc["recorded"] and len(doc["loops"]) == 2
+
+        def boom(*a, **k):
+            raise ValueError("no artifacts")
+        monkeypatch.setattr(CP.ART, "summary", boom)
+        d = json.loads(get(port, f"/api/campaigns/{LEAN}")[1])
+        assert d["artifacts"] == {"error": "ValueError: no artifacts"}
+        assert d["flow"]["nodes"] and d["runs"] and d["story"]["loops"] is not None
+    finally:
+        srv.shutdown()
+        waits.join(t, 10)
+        srv.server_close()
 
 
 @pytest.mark.parametrize("cid", ["nope-123", "..", "a/b", "%2e%2e", "x" * 200])

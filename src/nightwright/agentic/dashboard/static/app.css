@@ -194,6 +194,7 @@ button.tl-line.quiet, .tl-line.quiet { color: var(--muted); }
 .flow-full .flow-node:focus { outline: none; }
 .flow-full .flow-node:focus-visible .flow-box { stroke: var(--fg); stroke-width: 3.5; }
 .flow-fig, .flow-count, .flow-frame-label { fill: var(--fg); font-size: 10px; text-anchor: middle; }
+.flow-edge-label { fill: var(--fg); font-size: 10px; text-anchor: start; paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
 .flow-count { font-weight: 700; paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
 .flow-frame-label { fill: var(--muted); text-anchor: start; }
 .flow-frame { fill: none; stroke: var(--line); stroke-width: 1; }
@@ -208,6 +209,11 @@ button.tl-line.quiet, .tl-line.quiet { color: var(--muted); }
 .owner-conductor .flow-frame { stroke: var(--amber); }
 .is-waiting .flow-frame { stroke: var(--fg); stroke-width: 2; stroke-dasharray: 1 3; stroke-linecap: round; }
 .is-abandoned .flow-frame { stroke: var(--fg); stroke-width: 2; }
+
+/* SPEC-0613: the loop selector and the loop's panel. */
+.loop-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.25rem; }
+.loop-bar button[aria-pressed="true"] { border-color: var(--fg); border-width: 2px; font-weight: 700; }
+.loop-panel { overflow-wrap: anywhere; }
 
 /* SPEC-0612: the queue roadmap. Marks differ by line shape, weight and words, not color alone. */
 .navlink { display: inline-flex; align-items: center; flex: none; margin-left: auto; color: inherit; }

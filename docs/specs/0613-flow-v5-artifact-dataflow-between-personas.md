@@ -1,7 +1,7 @@
 ---
 id: SPEC-0613
 title: "Flow V5a: per-loop artifact dataflow summary on the review edges"
-status: accepted
+status: done
 owner: user
 created: 2026-12-22
 updated: 2026-12-22
@@ -171,26 +171,26 @@ as `flow`. It fails alone (`{"error": ...}`). There is no new endpoint.
 
 ## Acceptance criteria
 
-- [ ] For each loop with a findings file, `raised`, `merged`, `in_scope` and `out_of_scope` equal
+- [x] For each loop with a findings file, `raised`, `merged`, `in_scope` and `out_of_scope` equal
       direct counts over that file, and `raised == merged + in_scope + out_of_scope`.
-- [ ] For each loop with a packet, the criterion list and coverage counts equal its `acs` and
+- [x] For each loop with a packet, the criterion list and coverage counts equal its `acs` and
       `ac_map`; a null `ac_map` shows as not recorded, not zero.
-- [ ] Each reviewer row shows the verdict and score of that persona's `run.end` for that loop, with
+- [x] Each reviewer row shows the verdict and score of that persona's `run.end` for that loop, with
       or without `loop` on `run.start`, and finding counts equal to its `inputs` by scope. A run
       started after the loop's latest collation event is not shown beside that collation.
-- [ ] Each out-of-scope finding shows the idea id of its `followup` event, or `follow-up not filed`.
-- [ ] The three review edges show the selected loop's figures, the selector changes them, and no
+- [x] Each out-of-scope finding shows the idea id of its `followup` event, or `follow-up not filed`.
+- [x] The three review edges show the selected loop's figures, the selector changes them, and no
       label overlaps or is clipped at 360 px.
-- [ ] A campaign without the files says `artifacts not recorded`; one with only the packet or only
+- [x] A campaign without the files says `artifacts not recorded`; one with only the packet or only
       the findings shows the other part as not recorded.
-- [ ] A reused loop number (a repeated collation, done or failed, or a repeated packet build) shows
+- [x] A reused loop number (a repeated collation, done or failed, or a repeated packet build) shows
       the latest files and says earlier ones were overwritten; one packet build with its marshal
       result does not.
-- [ ] A corrupt artifact file shows as unreadable and blanks only its own part; the drilldown,
+- [x] A corrupt artifact file shows as unreadable and blanks only its own part; the drilldown,
       graph and other loops work.
-- [ ] `nw campaign artifacts CAMPAIGN --json` equals the drilldown's `artifacts` for the same
+- [x] `nw campaign artifacts CAMPAIGN --json` equals the drilldown's `artifacts` for the same
       files, and building either writes nothing to the campaign directory.
-- [ ] No queue-side module imports `agentic/artifacts.py`; no new endpoint, dependency, build step,
+- [x] No queue-side module imports `agentic/artifacts.py`; no new endpoint, dependency, build step,
       external request or CSP change.
 
 ## Test plan
@@ -224,14 +224,48 @@ as `flow`. It fails alone (`{"error": ...}`). There is no new endpoint.
   including the existing flow, drilldown and page-logic tests unchanged in behavior;
   `python3 tools/spec_lint.py`.
 
+### Test record (2026-12-22)
+
+- `uv run pytest -q tests/test_agentic_artifacts.py`: 28 passed.
+- `python3 tools/affected_tests.py --guards --exclude-marks=integration,tui,remote,perf --run uv run
+  pytest -q -n 6`: 2174 passed, 6 skipped. It includes the node page tests (labels, selector, panel
+  and the label geometry) and the drilldown, import-graph and real-server tests.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0. The full suite was
+  left to gating.
+- **Manual verification, real data dir:**
+  - `SPEC-0468-20261116-be57`, loops 1 and 2: totals, per-reviewer finding counts, coverage counts,
+    prior counts, verdicts and scores equal `jq` over its files and ledger. Loop 2 reports
+    `overwritten`, matching its three packet builds and collations.
+  - `SPEC-0179-20261025-158c` says `artifacts not recorded`.
+  - All 378 campaigns summed up without an error: 45 recorded, 70 loops, no unreadable file, the
+    totals identity held in every collation and no reviewer row lacked a run.
+  - Headless Chromium on loopback at 360 px and 1200 px, light and dark: both campaigns above, the
+    selector switches the edge figures, the page does not scroll sideways, edge text is at least
+    11 px, no console errors. In the 360 px screenshots the labels are clear of the boxes, the
+    edge numbers and each other (the browser's text line boxes of consecutive label lines touch;
+    the glyphs do not).
+  - **Not done:** the check on a physical phone and in a desktop browser window; headless Chromium
+    stood in for both, as in SPEC-0611 and SPEC-0612.
+
+### As shipped
+
+- Built to Design. The node tests of the page are in `tests/js/page_logic.test.js`, which holds the
+  SPEC-0611 harness, fed the real drilldown of the new `seed_artifacts` fixture by
+  `tests/test_dashboard_page_logic.py` (not in `tests/test_dashboard_flow_drill.py`).
+- The read-only check of the new module (campaign directory unchanged by the CLI and the drilldown)
+  is in `tests/test_agentic_artifacts.py`.
+- The CLI's text form strips control characters from what it prints.
+- The panel also notes a `skipped` collation.
+- An edge's count number moves off the label lines when they would meet.
+
 ## Rollout / migration
 
 No migration or flags: the summary is derived on read, and old campaigns show "not recorded".
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated.

@@ -14,6 +14,7 @@ import functools
 import re
 
 from ... import render as R
+from .. import artifacts as ART
 from .. import flow as FL
 from .. import flowread as FLR
 from .. import history as H
@@ -121,9 +122,13 @@ def build(cfg, cid) -> dict | None:
         events, gaps = ledger()
         return FLR.campaign_overlay(cfg, cid, st, events, now=dt.datetime.now().astimezone(),
                                     gaps=gaps)
+
+    def artifacts():
+        return ART.summary(cfg, cid, st, ledger()[0])
     for key, fn in (("state", lambda: _state(cfg, st)), ("timeline", lambda: _timeline(cfg, cid)),
                     ("runs", lambda: runs()[:RUNS_N]), ("older_runs", lambda: runs()[RUNS_N:]),
-                    ("flow_definition", FL.full_definition), ("flow", overlay)):
+                    ("flow_definition", FL.full_definition), ("flow", overlay),
+                    ("artifacts", artifacts)):
         try:
             doc[key] = fn()
         except Exception as e:                           # noqa: BLE001 - one section fails alone

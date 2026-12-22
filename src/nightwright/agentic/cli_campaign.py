@@ -19,6 +19,7 @@ from ..report import _dump_json
 from . import queue as Q
 from . import campaign_export as CE
 from . import flow as FL
+from . import artifacts as ART
 from . import flowread as FLR
 from . import history as H
 from . import schemas as SC
@@ -305,6 +306,59 @@ def _flow_overlay(cfg, cid) -> dict:
                                 gaps=gaps)
 
 
+def _artifacts(cfg, cid) -> dict:
+    """SPEC-0613: the reads behind `nw campaign artifacts`; writes nothing."""
+    state = store.campaign_state(cfg, cid)
+    if state is None:
+        raise click.ClickException(f"campaign {cid} not found")
+    ledger, _gaps = H.read_ledger_with_gaps(cfg, cid)
+    return ART.summary(cfg, cid, state, ledger)
+
+
+def _print_artifacts(doc) -> None:
+    """One block per loop; all data goes out as plain text (no markup, no control characters)."""
+    from .dashboard.campaign import clean
+
+    def say(line):
+        console.print(Text(clean(line)), soft_wrap=True)
+
+    def known(value):
+        return "not recorded" if value is None else str(value)
+
+    if not doc["recorded"]:
+        say("artifacts not recorded")
+        return
+    for lp in doc["loops"]:
+        say(f"loop {lp['loop']}" + (" (overwritten: only the latest files are shown)"
+                                    if lp["overwritten"] else ""))
+        broken = {name.split("-", 1)[0]: name for name in lp["unreadable"]}
+        packet, col = lp["packet"], lp["collation"]
+        if packet is None:
+            say("  packet: " + ("unreadable" if "packet" in broken else "not recorded"))
+        else:
+            prior = packet["prior"]
+            say(f"  packet: mode {known(packet['mode'])} · prior findings open {prior['open']}"
+                f" · fixed {prior['fixed']} · waived {prior['waived']}")
+            say(f"  coverage: covered {known(packet['covered'])} · partial "
+                f"{known(packet['partial'])} · none {known(packet['none'])}")
+            for ac in packet["acs"]:
+                say(f"    {ac['id']}: {known(ac['coverage'])}")
+        if col is None:
+            say("  findings: " + ("unreadable" if "findings" in broken else "not recorded"))
+        else:
+            say(f"  findings ({col['status']}): raised {col['raised']} · merged {col['merged']}"
+                f" · in {col['in_scope']} · out {col['out_of_scope']}")
+        for r in lp["reviewers"]:
+            say(f"  {r['persona']}: verdict {known(r['verdict'])} · score {known(r['score'])}"
+                f" · findings {known(r['findings'])} · in {known(r['in_scope'])}"
+                f" · out {known(r['out_of_scope'])}")
+        for o in (col or {}).get("out") or []:
+            say(f"  out of scope {o['id']}: {o['title']} · "
+                f"{o['idea_id'] or 'follow-up not filed'}")
+        for name in lp["unreadable"]:
+            say(f"  {name} unreadable")
+
+
 def _flow_recorded(value, fmt) -> Text:
     return Text("not recorded" if value is None else fmt.format(value))
 
@@ -532,6 +586,19 @@ def attach(campaign_group):
             _dump_json(doc)
             return
         show(doc)
+
+    @campaign_group.command("artifacts")
+    @click.argument("campaign", shell_complete=C.complete_campaign_id)
+    @click.option("--json", "as_json", is_flag=True, help="emit nw.flow.artifacts.v1")
+    @click.pass_obj
+    def campaign_artifacts(cfg, campaign, as_json):
+        """What CAMPAIGN's review personas passed between them, per loop (SPEC-0613). CAMPAIGN
+        is a campaign id, or a spec id (its newest open campaign)."""
+        doc = _artifacts(cfg, _campaign_arg(cfg, campaign))
+        if as_json:
+            _dump_json(doc)
+            return
+        _print_artifacts(doc)
 
     @campaign_group.command("history")
     @click.argument("campaign", required=False, shell_complete=C.complete_campaign_id)

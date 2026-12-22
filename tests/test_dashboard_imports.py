@@ -99,6 +99,16 @@ def test_queue_side_modules_never_load_the_flow_cards():
     assert out == "False"
 
 
+def test_queue_side_modules_never_load_the_artifact_summary():
+    """SPEC-0613: `agentic/artifacts.py` is read-only, for the CLI and the dashboard."""
+    mods = ", ".join(f"nightwright.agentic.{m}" for m in QUEUE_SIDE)
+    code = (f"import sys, {mods};"
+            "print('nightwright.agentic.artifacts' in sys.modules)")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         check=True, timeout=120).stdout.strip()
+    assert out == "False"
+
+
 def test_queue_side_modules_never_load_the_page_assets():
     """SPEC-0413: `assets` is a dashboard module like `snapshot`: no queue-side import pulls it."""
     mods = ", ".join(f"nightwright.agentic.{m}" for m in QUEUE_SIDE)

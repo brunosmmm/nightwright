@@ -1101,3 +1101,133 @@ test("roadmap: no request while the view is closed or the page hidden", ROAD_SKI
   await settled(t);
   assert.ok(roadCalls(t).length > n);
 });
+
+// ---- SPEC-0613: the review edges' figures, the loop selector and the loop panel -------------
+
+const leanDoc = () => JSON.parse(fs.readFileSync(process.env.NW_DASH_FIXTURE, "utf8")).lean;
+const edgeText = (t, id) => byClass(flowCardOf(t), "flow-edge-label")
+  .filter((e) => e.attrs["data-edge"] === id).map((e) => e.textContent);
+const reviewEdges = (t) => ["review_packet>reviewers", "reviewers>collator", "collator>review_triage"]
+  .map((id) => edgeText(t, id));
+const loopButton = (t, n) => flowCardOf(t).find((e) => e.tag === "button" && e.attrs["data-loop"] === String(n))[0];
+const panelText = (t) => byClass(flowCardOf(t), "loop-panel")[0].textContent;
+
+// labels at a generous 6 units a character: inside the graph, off the boxes, the other numbers and
+// the first lane right of the main column (x 137)
+function checkLabels(svg) {
+  checkGeometry(svg);
+  const [, , width, height] = svg.attrs.viewBox.split(" ").map(Number);
+  const rect = (b) => ["x", "y", "width", "height"].map((k) => Number(b.attrs[k]));
+  const boxes = byClass(svg, "flow-box").concat(byClass(svg, "flow-ring")).map(rect)
+    .filter((b) => b[2] < 140);                            // node boxes and rings, not a group's
+  const spots = byClass(svg, "flow-edge-label").map((l) => {
+    const x = Number(l.attrs.x), y = Number(l.attrs.y);
+    return { text: l.textContent, x0: x, x1: x + 5.5 * l.textContent.length, y0: y - 8, y1: y + 2 };
+  });
+  spots.forEach((s, a) => {
+    assert.ok(s.x0 >= 0 && s.x1 <= 137 && s.x1 <= width && s.y0 >= 0 && s.y1 <= height, s.text);
+    boxes.forEach(([x, y, w, h]) => assert.ok(s.x1 <= x || s.x0 >= x + w || s.y1 <= y || s.y0 >= y + h, `${s.text} in a box`));
+    spots.forEach((o, b) => {
+      if (a < b) assert.ok(s.y1 <= o.y0 || o.y1 <= s.y0, `${s.text} over ${o.text}`);
+    });
+    byClass(svg, "flow-count").forEach((c) => {
+      const x = Number(c.attrs.x), y = Number(c.attrs.y);
+      assert.ok(x + 3 <= s.x0 || x - 3 >= s.x1 || y <= s.y0 || y - 8 >= s.y1, `${s.text} over a count`);
+    });
+  });
+}
+
+test("drill artifacts: edges, selector and panel on real output", DRILL_SKIP, async () => {
+  const d = leanDoc();
+  const t = await openDrill(d);
+  // the newest loop (3): no ac_map, a skipped collation (real zeros)
+  assert.deepEqual(reviewEdges(t), [["AC not", "recorded"], ["raised 0"], ["in 0", "merged 0", "out 0"]]);
+  assert.equal(loopButton(t, 3).attrs["aria-pressed"], "true");
+  checkLabels(svgOf(flowCardOf(t)));
+  assert.equal(svgOf(flowCardOf(t)).attrs["aria-label"], d.flow.caption);
+  assert.equal(byClass(svgOf(flowCardOf(t)), "is-internal").length, 3);
+  for (const want of ["collation skipped", "mode delta · prior findings open 1 · fixed 2 · waived 1",
+    "Coverage: not recorded", "AC1: not recorded", "verdict pass · score 100 · findings 0 · in 0 · out 0"]) {
+    assert.ok(panelText(t).includes(want), want);
+  }
+  assert.ok(!panelText(t).includes("overwritten"));
+
+  loopButton(t, 1).focus();
+  loopButton(t, 1).click();
+  assert.equal(t.doc.activeElement, loopButton(t, 1));
+  assert.equal(loopButton(t, 1).attrs["aria-pressed"], "true");
+  assert.deepEqual(reviewEdges(t), [["AC 2/4"], ["raised 4"], ["in 1", "merged 1", "out 2"]]);
+  checkLabels(svgOf(flowCardOf(t)));
+  for (const want of ["Coverage: covered 2 · partial 1 · none 1", "Findings: raised 4 · merged 1 · in 1 · out 2",
+    "counts cover the findings given to the collator; findings demoted to advisory are not included",
+    "conformance_reviewer", "verdict fix · score 40 · findings 2 · in 1 · out 1",
+    "Unrelated <b>rename</b> (conformance_reviewer) · IDEA-77", "Log noise (test_reviewer) · follow-up not filed",
+    "AC1: covered", "AC2: partial", "AC3: none"]) {
+    assert.ok(panelText(t).includes(want), want);
+  }
+});
+
+test("drill artifacts: the picked loop survives a refetch, falls back and ends with the campaign", DRILL_SKIP, async () => {
+  const d = leanDoc();
+  const t = await openDrill(d);
+  loopButton(t, 1).click();
+  const refetch = async (doc) => {
+    await t.app.drill().loading;
+    t.script.length = 0;
+    t.script.push(() => resp(200, doc));
+    t.current = doc;
+    t.doc.setHidden(false);
+    await settle();
+    await settle();
+  };
+  const changed = leanDoc();
+  changed.artifacts.loops[0].overwritten = true;
+  changed.artifacts.loops[0].collation.status = "failed";
+  await refetch(changed);
+  assert.equal(t.app.drill().loop, 1);
+  assert.ok(panelText(t).includes("overwritten") && panelText(t).includes("collation failed"));
+  const gone = leanDoc();
+  gone.artifacts.loops = gone.artifacts.loops.slice(1);
+  await refetch(gone);
+  assert.equal(t.app.drill().loop, null);
+  assert.equal(loopButton(t, 3).attrs["aria-pressed"], "true");
+  loopButton(t, 3).click();
+  t.location.hash = "#/c/OTHER";
+  t.app.route();
+  assert.equal(t.app.drill().loop, null);
+});
+
+test("drill artifacts: unreadable, not recorded and not available", DRILL_SKIP, async () => {
+  const bad = leanDoc();
+  const lp = bad.artifacts.loops[1];
+  lp.packet = null;
+  lp.collation = null;
+  lp.unreadable = ["packet-loop-3.json", "findings-loop-3.json"];
+  let t = await openDrill(bad);
+  assert.deepEqual(reviewEdges(t), [["AC", "unreadable"], ["unreadable"], ["unreadable"]]);
+  checkLabels(svgOf(flowCardOf(t)));
+  assert.ok(panelText(t).includes("packet-loop-3.json unreadable") && panelText(t).includes("Findings: unreadable"));
+
+  const none = leanDoc();
+  Object.assign(none.artifacts.loops[1], { packet: null, collation: null });
+  t = await openDrill(none);
+  assert.deepEqual(reviewEdges(t), [["AC not", "recorded"], ["not", "recorded"], ["not", "recorded"]]);
+  checkLabels(svgOf(flowCardOf(t)));
+  assert.ok(panelText(t).includes("Packet: not recorded") && panelText(t).includes("Findings: not recorded"));
+
+  const without = drillDoc();                                // a campaign that ran without the files
+  assert.equal(without.artifacts.recorded, false);
+  t = await openDrill(without);
+  assert.ok(flowCardOf(t).textContent.includes("artifacts not recorded"));
+  assert.equal(byClass(flowCardOf(t), "flow-edge-label").length, 0);
+  assert.equal(byClass(flowCardOf(t), "loop-bar").length, 0);
+
+  for (const artifacts of [{ error: "boom" }, undefined]) {
+    const doc = leanDoc();
+    doc.artifacts = artifacts;
+    t = await openDrill(doc);
+    assert.ok(flowCardOf(t).textContent.includes("artifacts not available"));
+    assert.ok(svgOf(flowCardOf(t)));
+    assert.equal(byClass(flowCardOf(t), "flow-edge-label").length, 0);
+  }
+});
