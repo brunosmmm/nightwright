@@ -1183,7 +1183,9 @@ test("drill artifacts: the picked loop survives a refetch, falls back and ends w
   const changed = leanDoc();
   changed.artifacts.loops[0].overwritten = true;
   changed.artifacts.loops[0].collation.status = "failed";
+  changed.artifacts.gaps = ["ledger: line 3 unreadable"];
   await refetch(changed);
+  assert.ok(panelText(t).includes("ledger incomplete") && panelText(t).includes("ledger: line 3 unreadable"));
   assert.equal(t.app.drill().loop, 1);
   assert.ok(panelText(t).includes("overwritten") && panelText(t).includes("collation failed"));
   const gone = leanDoc();

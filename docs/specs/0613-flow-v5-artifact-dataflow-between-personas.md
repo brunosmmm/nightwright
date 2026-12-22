@@ -227,6 +227,10 @@ as `flow`. It fails alone (`{"error": ...}`). There is no new endpoint.
 ### Test record (2026-12-22)
 
 - `uv run pytest -q tests/test_agentic_artifacts.py`: 28 passed.
+- After the review: the same file, 48 passed (the cutoff on a reused loop, personas without a run or
+  declared by the repo, unusable packets, non-string values, ledger gaps, an unreadable ledger and
+  the CLI's `overwritten` / `unreadable` lines). The affected tests again, with the two config
+  tests the gate includes: 2201 passed, 6 skipped. The manual checks were not rerun.
 - `python3 tools/affected_tests.py --guards --exclude-marks=integration,tui,remote,perf --run uv run
   pytest -q -n 6`: 2174 passed, 6 skipped. It includes the node page tests (labels, selector, panel
   and the label geometry) and the drilldown, import-graph and real-server tests.
@@ -257,6 +261,14 @@ as `flow`. It fails alone (`{"error": ...}`). There is no new endpoint.
 - The CLI's text form strips control characters from what it prints.
 - The panel also notes a `skipped` collation.
 - An edge's count number moves off the label lines when they would meet.
+- Under the totals the panel says `counts cover the findings given to the collator; findings demoted
+  to advisory are not included` (`collator.inputs` leaves them out).
+- The summary also carries `gaps`, the gaps of its ledger read (`summary(..., gaps=)`): with a
+  missing ledger or a skipped line, a follow-up, verdict or repeat may be unread. The CLI prints
+  them as `gap:` lines and the panel as `ledger incomplete` notes. An unreadable ledger makes the
+  CLI exit with a message.
+- `mode`, `tie` and `reason` are null unless the file holds a string; `id` and `persona` of an
+  out-of-scope row are always strings.
 
 ## Rollout / migration
 

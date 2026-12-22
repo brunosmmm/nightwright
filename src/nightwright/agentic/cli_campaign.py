@@ -311,8 +311,11 @@ def _artifacts(cfg, cid) -> dict:
     state = store.campaign_state(cfg, cid)
     if state is None:
         raise click.ClickException(f"campaign {cid} not found")
-    ledger, _gaps = H.read_ledger_with_gaps(cfg, cid)
-    return ART.summary(cfg, cid, state, ledger)
+    try:
+        ledger, gaps = H.read_ledger_with_gaps(cfg, cid)
+    except OSError as e:
+        raise click.ClickException(f"cannot read the ledger of {cid}: {e}")
+    return ART.summary(cfg, cid, state, ledger, gaps=gaps)
 
 
 def _print_artifacts(doc) -> None:
@@ -325,6 +328,8 @@ def _print_artifacts(doc) -> None:
     def known(value):
         return "not recorded" if value is None else str(value)
 
+    for gap in doc["gaps"]:
+        say(f"gap: {gap}")
     if not doc["recorded"]:
         say("artifacts not recorded")
         return

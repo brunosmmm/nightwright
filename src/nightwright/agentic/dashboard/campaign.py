@@ -124,7 +124,8 @@ def build(cfg, cid) -> dict | None:
                                     gaps=gaps)
 
     def artifacts():
-        return ART.summary(cfg, cid, st, ledger()[0])
+        events, gaps = ledger()
+        return ART.summary(cfg, cid, st, events, gaps=gaps)
     for key, fn in (("state", lambda: _state(cfg, st)), ("timeline", lambda: _timeline(cfg, cid)),
                     ("runs", lambda: runs()[:RUNS_N]), ("older_runs", lambda: runs()[RUNS_N:]),
                     ("flow_definition", FL.full_definition), ("flow", overlay),

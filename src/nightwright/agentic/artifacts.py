@@ -58,6 +58,11 @@ def _load(path: Path, schema: str) -> dict:
     return doc
 
 
+def _text(value) -> str | None:
+    """A value shown as it is in the file: a string, else nothing (`NaN` would break the JSON)."""
+    return value if isinstance(value, str) else None
+
+
 def _packet(doc: dict) -> dict:
     ac_map = doc.get("ac_map")
     coverage = None if ac_map is None else {e["ac"]: e["coverage"] for e in ac_map}
@@ -68,7 +73,7 @@ def _packet(doc: dict) -> dict:
     counts = {k: None if coverage is None else sum(1 for a in acs if a["coverage"] == k)
               for k in PK.COVERAGE}
     prior = [f.get("status") for f in doc.get("findings") or []]
-    return {"mode": doc.get("mode"), "acs": acs, **counts,
+    return {"mode": _text(doc.get("mode")), "acs": acs, **counts,
             "prior": {k: prior.count(k) for k in _PRIOR}}
 
 
@@ -87,8 +92,9 @@ def _collation(doc: dict, spec_id, filed: dict) -> tuple:
             f = by_id.get(i)
             if f is None:
                 continue
-            out.append({"id": i, "persona": f["persona"], "title": str(f.get("title") or ""),
-                        "tie": r.get("tie"), "reason": r.get("reason"),
+            out.append({"id": str(i), "persona": str(f["persona"]),
+                        "title": str(f.get("title") or ""),
+                        "tie": _text(r.get("tie")), "reason": _text(r.get("reason")),
                         "idea_id": filed.get(finding_key(spec_id, f.get("title"),
                                                          f.get("files")))})
     personas: dict = {}
@@ -165,10 +171,12 @@ def _reviewers(names, runs, ends, loop, cutoff, inputs) -> list:
     return rows
 
 
-def summary(cfg, cid, state, events) -> dict:
-    """The per-loop dataflow of `cid` from its already-read `state` and ledger `events`."""
+def summary(cfg, cid, state, events, *, gaps=()) -> dict:
+    """The per-loop dataflow of `cid` from its already-read `state` and ledger `events` (with the
+    `gaps` of that read: with any, a missing follow-up, verdict or repeat may just be unread)."""
     files = _files(store.campaign_dir(cfg, cid))
-    out = {"schema": SCHEMA, "campaign": cid, "recorded": bool(files), "loops": []}
+    out = {"schema": SCHEMA, "campaign": cid, "recorded": bool(files), "gaps": list(gaps),
+           "loops": []}
     if not files:
         return out
     spec_id = state.get("spec_id")

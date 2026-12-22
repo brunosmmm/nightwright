@@ -10,6 +10,7 @@ from click.testing import CliRunner
 from fixtures.dashboard_data import DRILL, LEAN, seed_artifacts
 from nightwright.agentic import artifacts as ART
 from nightwright.agentic import collator as CO
+from nightwright.agentic import history as H
 from nightwright.agentic import packet as PK
 from nightwright.agentic import store as S
 from nightwright.agentic.dashboard import campaign as CP
@@ -133,7 +134,7 @@ def test_coverage_of_a_null_and_a_partial_map(world):
 
 def test_packet_only_findings_only_and_neither(world):
     assert world.summary() == {"schema": ART.SCHEMA, "campaign": CID, "recorded": False,
-                               "loops": []}
+                               "gaps": [], "loops": []}
     world.run("1", CONF, loop=1)
     assert world.summary()["loops"] == []                       # runs alone record nothing
     world.packet(1)
@@ -162,6 +163,43 @@ def test_the_newest_run_before_the_collation_is_chosen(world):
     world.findings(1, run_id="c")
     world.run("3", CONF, "pass", 99, loop=1)                    # not collated
     assert world.rows(1)[CONF]["run_id"] == "2"
+
+
+@pytest.mark.parametrize("status", ["done", "failed"])
+def test_the_cutoff_is_the_latest_collation_of_a_reused_loop(world, status):
+    world.run("A", CONF, loop=1)
+    world.findings(1)
+    world.run("B", CONF, "fix", 20, loop=1)
+    world.findings(1, status)
+    world.run("C", CONF, loop=1)
+    row = world.rows(1)[CONF]
+    assert (row["run_id"], row["verdict"], row["score"]) == ("B", "fix", 20)
+
+
+def test_a_persona_with_findings_and_no_run(world):
+    a, z = finding(CONF, 0), finding("zeta_reviewer", 0)        # zeta: not a known reviewer
+    b = finding("alpha_reviewer", 0)
+    world.run("1", TEST, loop=1)
+    world.findings(1, records=[record(a), record(z, "out"), record(b)], inputs=[z, a, b])
+    rows = world.rows(1)
+    assert list(rows) == [CONF, TEST, "alpha_reviewer", "zeta_reviewer"]
+    assert rows[CONF] == {"persona": CONF, "run_id": None, "verdict": None, "score": None,
+                          "findings": 1, "in_scope": 1, "out_of_scope": 0}
+    assert (rows["zeta_reviewer"]["findings"], rows["zeta_reviewer"]["out_of_scope"]) == (1, 1)
+
+
+def test_a_reviewer_declared_by_the_repo_has_a_row(world, tmp_path):
+    pdir = tmp_path / "repo" / ".nw" / "personas"
+    pdir.mkdir(parents=True)
+    (pdir / "security_reviewer.md").write_text("Review it.\n", encoding="utf-8")
+    (pdir / "security_reviewer.yaml").write_text(
+        "schema: nw.persona.v1\nname: security_reviewer\nrole: reviewer\n"
+        "template: security_reviewer.md\n", encoding="utf-8")
+    world.packet(1)
+    world.run("1", "security_reviewer", "fix", 10, loop=1)
+    assert world.rows(1) == {}                                  # no repo root: the builtins
+    world.state["repo"] = {"root": str(tmp_path / "repo")}
+    assert world.rows(1)["security_reviewer"]["score"] == 10
 
 
 def test_a_skipped_file_also_cuts_off_later_runs(world):
@@ -219,6 +257,39 @@ def test_an_unusable_file_blanks_only_its_part(world, content):
     assert world.loop(2)["collation"] and world.summary()["recorded"]
 
 
+GOOD = {"schema": PK.SCHEMA_ID, "mode": "full", "acs": [{"id": "AC1"}], "ac_map": None,
+        "findings": []}
+
+
+@pytest.mark.parametrize("content", [
+    "{not json", json.dumps({**GOOD, "schema": "other"}), json.dumps({**GOOD, "acs": 3}),
+    json.dumps({**GOOD, "acs": ["AC1"]}), json.dumps({**GOOD, "acs": [{}]}),
+    json.dumps({**GOOD, "ac_map": [{"ac": "AC1"}]}), json.dumps({**GOOD, "ac_map": 1}),
+    json.dumps({**GOOD, "findings": ["open"]})])
+def test_an_unusable_packet_blanks_only_the_packet(world, content):
+    world.packet(1)
+    (world.dir / PK.name(1)).write_text(content)
+    world.findings(1)
+    world.packet(2)
+    one = world.loop(1)
+    assert one["packet"] is None and one["unreadable"] == [PK.name(1)] and one["collation"]
+    assert world.loop(2)["packet"]
+
+
+@pytest.mark.parametrize("bad", ["NaN", "Infinity", "-Infinity", "1e999", "[1]"])
+def test_a_value_that_is_no_string_is_not_passed_through(world, bad):
+    value = json.loads(bad)
+    a = finding(CONF, 0)
+    (world.dir / PK.name(1)).write_text(json.dumps({**GOOD, "mode": value}))
+    world.findings(1, records=[{**record(a, "out"), "tie": value, "reason": value}],
+                   inputs=[{**a, "persona": value if bad != "[1]" else CONF}])
+    one = world.loop(1)
+    out = one["collation"]["out"][0]
+    assert one["packet"]["mode"] is out["tie"] is out["reason"] is None
+    assert isinstance(out["persona"], str)
+    json.dumps(world.summary(), allow_nan=False)
+
+
 def test_a_symlink_or_directory_is_unreadable(world, tmp_path):
     world.packet(1)
     (world.dir / PK.name(2)).symlink_to(world.dir / PK.name(1))
@@ -255,18 +326,69 @@ def test_the_cli_equals_the_drilldown_and_writes_nothing(tmp_path, monkeypatch):
 def test_the_cli_text_strips_control_characters(world, monkeypatch):
     a = finding(CONF, 0, "red \x1b[31m title")
     world.findings(1, records=[record(a, "out")], inputs=[a])
+    text = cli_text(world, monkeypatch)
+    assert "\x1b" not in text and "red [31m title" in text
+
+
+def cli_text(world, monkeypatch):
+    (world.dir / "ledger.jsonl").write_text("".join(json.dumps(e) + "\n" for e in world.events))
     monkeypatch.setattr("nightwright.cli.load_config", lambda: world.cfg)
     monkeypatch.setattr(S, "campaign_state", lambda cfg, cid: world.state)
     monkeypatch.setattr(S, "resolve_campaign_ref", lambda cfg, ref: (ref, False))
     result = CliRunner().invoke(cli, ["campaign", "artifacts", CID])
     assert result.exit_code == 0, result.output
-    assert "\x1b" not in result.output and "red [31m title" in result.output
+    return result.output
+
+
+def test_the_cli_text_says_overwritten_and_unreadable(world, monkeypatch):
+    world.packet(1)
+    world.findings(1)
+    world.findings(1)
+    (world.dir / PK.name(1)).write_text("{not json")
+    world.packet(2)
+    (world.dir / CO.name(2)).write_text("{not json")
+    text = cli_text(world, monkeypatch)
+    for want in ("loop 1 (overwritten: only the latest files are shown)", "packet: unreadable",
+                 f"{PK.name(1)} unreadable", "findings: unreadable", f"{CO.name(2)} unreadable"):
+        assert want in text, want
+    assert "loop 2 (overwritten" not in text
+
+
+def test_the_cli_and_the_drilldown_say_when_the_ledger_has_gaps(tmp_path, monkeypatch):
+    cfg = seed_artifacts(tmp_path)["cfg"]
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    ledger = S.campaign_dir(cfg, LEAN) / "ledger.jsonl"
+    with open(ledger, "a", encoding="utf-8") as f:
+        f.write("{torn\n")
+
+    def run(*extra):
+        result = CliRunner().invoke(cli, ["campaign", "artifacts", LEAN, *extra])
+        assert result.exit_code == 0, result.output
+        return result.output
+    gaps = CP.build(cfg, LEAN)["artifacts"]["gaps"]
+    assert gaps and gaps == json.loads(run("--json"))["gaps"]
+    assert f"gap: {gaps[0]}" in run()
+    ledger.unlink()
+    assert "gap: ledger: missing" in run()
+
+
+def test_the_cli_reports_an_unreadable_ledger(tmp_path, monkeypatch):
+    cfg = seed_artifacts(tmp_path)["cfg"]
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+
+    def deny(*a, **k):
+        raise PermissionError(13, "denied")
+    monkeypatch.setattr(H, "read_ledger_with_gaps", deny)
+    result = CliRunner().invoke(cli, ["campaign", "artifacts", LEAN])
+    assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
+    assert "cannot read the ledger" in result.output
 
 
 def test_the_cli_without_artifacts_and_for_an_unknown_campaign(tmp_path, monkeypatch):
     cfg = seed_artifacts(tmp_path)["cfg"]
     monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
     result = CliRunner().invoke(cli, ["campaign", "artifacts", DRILL])
-    assert result.exit_code == 0 and result.output.strip() == "artifacts not recorded"
+    assert result.exit_code == 0 and result.output.splitlines()[-1] == "artifacts not recorded"
+    assert result.output.startswith("gap: ledger: line")         # `seed_drill` has a torn line
     result = CliRunner().invoke(cli, ["campaign", "artifacts", "nope-123"])
     assert result.exit_code != 0 and "nope-123" in result.output

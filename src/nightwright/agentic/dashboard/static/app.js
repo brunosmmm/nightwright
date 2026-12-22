@@ -1405,10 +1405,13 @@ function createApp(env) {
     return bar;
   }
 
-  function loopPanel(lp) {
+  function loopPanel(lp, gaps) {
     var p = lp.packet, c = lp.collation;
     var out = [el("h3", "", "Loop " + lp.loop + " dataflow")];
     function line(text, cls) { out.push(el("p", cls || "", text)); }
+    (gaps || []).forEach(function (g) {
+      line("ledger incomplete, a follow-up, verdict or reuse may be missing: " + g, "msg err");
+    });
     if (lp.overwritten) line("overwritten: this loop number was reused, only the latest files are shown", "msg err");
     if (c && c.status === "failed") line("collation failed: every finding stayed in scope", "msg err");
     if (c && c.status === "skipped") line("collation skipped: there was no finding", "muted");
@@ -1467,7 +1470,7 @@ function createApp(env) {
                                    edgeLabels: lp ? edgeLabels(lp) : null });
     var head = [el("p", "", caption), el("p", "muted flow-loop", loopText(o))];
     var bar = lp ? loopBar(a, lp) : null;
-    var panel = lp ? loopPanel(lp) : el("p", "muted art-none", artifactsOk(a) ? "artifacts not recorded" : "artifacts not available");
+    var panel = lp ? loopPanel(lp, a.gaps) : el("p", "muted art-none", artifactsOk(a) ? "artifacts not recorded" : "artifacts not available");
     put("drill-flow", head.concat(bar ? [bar] : [], [svg, panel], flowNotes(o)));
     if (focused && nodes[focused]) nodes[focused].focus();
     if (bar && onLoop) {
