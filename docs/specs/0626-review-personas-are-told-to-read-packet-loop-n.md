@@ -20,14 +20,18 @@ three reviewers logged permission denials, and `test_reviewer` raised a "review 
 not be read" finding. Reviewers then work from the inlined diff and the spec only: the
 AC -> hunks/tests map and the gate results in the packet are never used.
 
-The same unreadable path reaches three other places:
+The same unreadable path reaches four other places:
 
 - the delta truncation note in `review_values` (`packet.py:607-609`) says to read the delta
   file in the campaign dir;
 - `personas/review_marshal.md` names `{{packet_path}}`, although the marshal's input is already
   inlined as `{{marshal_input}}`;
 - `personas/findings_collator.md` tells the collator it may read `{{packet_path}}` for the diff
-  stat and the AC -> hunks map.
+  stat and the AC -> hunks map;
+- `sessions.history_note` (`src/nightwright/agentic/sessions.py:164`), appended to a reviewer's
+  fresh prompt with `lean.sessions` on, names the latest `packet-loop-N.json` and every
+  `findings-loop-N.json`. This covers loop 2+ fresh runs and the `fresh_prompt` used when a
+  resume fails.
 
 ## Goals / Non-goals
 
@@ -45,7 +49,8 @@ The same unreadable path reaches three other places:
 - Changing the packet file, its schema (`nw.review_packet.v1`), or what code writes into it.
 - Giving reviewers the gate logs, the `runs/` directory or the full diff file.
 - The implementer's continuation prompt (`IMPLEMENTER_CONTINUATION` in
-  `src/nightwright/agentic/sessions.py`), which also names the packet path.
+  `src/nightwright/agentic/sessions.py`) and its findings-history note, which also name
+  campaign-dir files.
 - The truncation note of the full inlined diff (`gitops.diff_text`).
 
 ## Decision
@@ -106,6 +111,14 @@ The delta truncation note in `review_values` becomes
 `REVIEWER_CONTINUATION` (resumed sessions) already embeds `PK.note(ctx)`, so it picks up the
 inlined view with no change of its own.
 
+### Findings history (`agentic/sessions.py`)
+
+`history_note` takes the persona: `history_note(cfg, state, persona)`, and `shape` passes it.
+For a reviewer persona (`persona in REVIEWERS`) it omits the latest-packet line and the
+`findings-loop-N.json` paths, with `lean.packet` on or off: each loop line reads
+`- Loop N (K in scope)` and the overflow line reads `… N more not listed`. The in-scope finding
+lines are unchanged. The implementer's history note is unchanged.
+
 ### Marshal and collator
 
 - `personas/review_marshal.md`: drop the packet path. It says code has built the review packet
@@ -134,6 +147,11 @@ inlined view with no change of its own.
 - [ ] The packet note in that prompt contains no campaign-dir path, no `packet-loop-`, no
       `diff.path` and no gate log path.
 - [ ] A resumed reviewer's continuation prompt satisfies both criteria above.
+- [ ] A reviewer's fresh prompt at loop 2+ with `lean.sessions` on, including `fresh_prompt` of
+      a resumed run, lists the earlier in-scope findings and contains no `packet-loop-` or
+      `findings-loop-` path.
+- [ ] The implementer's history note still names the latest packet and each
+      `findings-loop-N.json`.
 - [ ] A truncated delta's note names no file path and points to the worktree.
 - [ ] A view over `_VIEW_MAX_CHARS` is cut at a line boundary and ends with the
       `packet truncated` line; a smaller view parses as JSON with the keys in the Design table.
@@ -141,7 +159,7 @@ inlined view with no change of its own.
 - [ ] The marshal and collator prompts contain no `packet-loop-` path.
 - [ ] `collator_input` has `ac_map` equal to the current packet's map, and `null` when there is
       no current packet.
-- [ ] With `lean.packet` off, reviewer prompts and schemas are unchanged.
+- [ ] With `lean.packet` and `lean.sessions` off, reviewer prompts and schemas are unchanged.
 
 ## Test plan
 
@@ -156,7 +174,10 @@ inlined view with no change of its own.
   - `tests/test_agentic_packet_queue.py`: the reviewer, marshal and collator prompts of a
     queued run carry no `packet-loop-` path; update the assertions that expect it.
   - `tests/test_agentic_sessions.py`: a resumed reviewer's prompt has the inlined view and no
-    `packet-loop-` path in its packet note. The implementer assertion stays as it is.
+    `packet-loop-` path. On that reviewer's `fresh_prompt`, and on a fresh loop-2 reviewer
+    prompt (non-resumable backend), the whole prompt lists the earlier in-scope findings and
+    contains no `packet-loop-` or `findings-loop-` path. The implementer assertions stay as
+    they are.
   - `tests/test_agentic_collator.py`: `ac_map` in `collator_input`, with and without a packet.
   - `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** render `packet.note` from the `packet-loop-1.json` of a real past
