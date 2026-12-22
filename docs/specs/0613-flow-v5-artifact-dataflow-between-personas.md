@@ -1,9 +1,10 @@
 ---
 id: SPEC-0613
 title: "Flow V5a: per-loop artifact dataflow summary on the review edges"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-22
+updated: 2026-12-22
 milestone: "M9: agentic workflow"
 kind: feature
 tags: [agentic, dashboard, visualization, observability]
