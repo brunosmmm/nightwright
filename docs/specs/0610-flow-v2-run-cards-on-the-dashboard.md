@@ -1,9 +1,10 @@
 ---
 id: SPEC-0610
 title: "Flow V2: run cards on the dashboard"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-21
+updated: 2026-12-21
 milestone: "M9: agentic workflow"
 kind: feature
 tags: [agentic, dashboard, visualization]
