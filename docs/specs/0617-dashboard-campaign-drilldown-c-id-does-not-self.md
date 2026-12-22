@@ -87,8 +87,9 @@ its `gen` is stale, clear `dv.loading` and, if a drilldown is open, load it at o
 
 `dv.open`, `dv.node`, `dv.loop` and `dv.raw` already survive a reload, and `renderDrillFlow` already
 keeps the graph's `scrollLeft` and the focused node or loop button. It redraws when its `flowSig`
-changes, which during a running node is on most loads (its time grows). Two sections need more,
-because `renderTimeline` and `renderRuns` replace their DOM on every call:
+changes, which during a running node is on most loads (its time grows).
+`renderDrillFlow` refocuses the loop button with `focus({ preventScroll: true })`, as it does the
+node; today it does not. Two sections need more, because `renderTimeline` and `renderRuns` replace their DOM on every call:
 
 - **Skip unchanged content:** each compares a JSON signature of its inputs with the one it last drew
   (kept in `dv`, reset on switching campaign) and returns early when equal. Timeline: `d.story`,
@@ -137,6 +138,8 @@ run is not reopened.
       switching campaign until the new one loads.
 - [ ] Opened groups and lines, the raw toggle, the selected node, the picked loop and the graph's
       horizontal scroll are the same after a refresh.
+- [ ] A refresh does not move the page's or the tail panel's scroll position, including when a graph
+      node or loop button has the focus.
 - [ ] A focused timeline or runs button keeps the focus across a refresh, whether or not the section
       changed; an unchanged timeline or runs list is not rebuilt.
 - [ ] A refresh of the same `current_run` does not reopen its tail; a new one switches it.
@@ -162,7 +165,10 @@ run is not reopened.
     - open group, raw toggle, selected node and flow `scrollLeft` survive a timed refresh; a focused
       group button and "show all" keep focus both when the document is equal (same element) and
       when a header changed (new element, same key);
-    - no second tail request for an unchanged `current_run`, one for a new one.
+    - no second tail request for an unchanged `current_run`, one for a new one;
+    - `tests/js/fakedom.js` `focus()` records its options; a focused loop button (on the `lean`
+      fixture, which has review loops) and a focused node are refocused with `preventScroll: true`
+      after a timed refresh that redraws the graph.
   - `tests/js/answer.test.js` (drilldown tests) passes, edited only if a timed request changes a
     request count.
   - `python3 tools/test_tiers.py --check` exits 0 when `tools/test_tiers.py` exists;
@@ -171,7 +177,8 @@ run is not reopened.
   real one) and open an implementing campaign's drilldown in a browser (headless Chromium is
   acceptable). With the network log: the campaign document is requested about every 10 s and the
   stamp advances; open a timeline group, select a node, scroll, and see them kept over three
-  refreshes; hide the tab and see the requests stop; open a merged campaign and see one request
+  refreshes; pick a review loop, leave its button focused, scroll down to the timeline and see the
+  page stay there over three refreshes; hide the tab and see the requests stop; open a merged campaign and see one request
   only. No console or CSP errors. Record the results here.
 - **Regression guard:** the affected tests
   (`python3 tools/affected_tests.py --run uv run pytest -q`), including
