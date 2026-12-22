@@ -170,6 +170,7 @@ def test_page_over_real_http_with_a_ledger_change(stub):
 
 
 def test_assets_headers_and_404(stub):
+    assert "/flow.js" in assets.ROUTES                        # SPEC-0610
     for path, (_name, ctype) in assets.ROUTES.items():
         status, headers, body = get(stub, path)
         assert status == 200 and body

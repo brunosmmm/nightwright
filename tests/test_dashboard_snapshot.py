@@ -71,6 +71,8 @@ def test_build_has_every_section_and_matches_the_payload(fx):
     assert sorted((p["campaign"], p["park"]["reason"]) for p in doc["inbox"]["parks"]) == [
         (OFF_BASE, "main_not_on_base")]
     assert [r["campaign"] for r in doc["active"]] == [ACTIVE]
+    # SPEC-0610: the flow keys (their content is pinned in test_dashboard_flow_cards)
+    assert doc["flow_definition"]["layout"]["compact"] and doc["active"][0]["flow"]["current"]
     assert doc["health"]["runner"]["lease"]["held"] is False
     assert doc["health"]["conductor"] == {"pid": None, "lag": None, "cursor_age_s": None}
     dt.datetime.fromisoformat(doc["generated_at"])

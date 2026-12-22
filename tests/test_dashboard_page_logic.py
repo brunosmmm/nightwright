@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from fixtures.dashboard_data import seed
+from fixtures.dashboard_data import seed, seed_flow
 from nightwright.agentic import cli_dashboard
 from nightwright.agentic.dashboard import assets
 from nightwright.agentic.dashboard import snapshot as SN
@@ -22,6 +22,7 @@ pytestmark = pytest.mark.fast
 ROOT = Path(__file__).resolve().parent.parent
 NODE_TESTS = ("page_logic.test.js", "fakedom.js")          # tests/js/
 PAGE_SOURCE = "app.js"                                      # .../dashboard/static/
+FLOW_SOURCE = "flow.js"                                     # SPEC-0610, beside it
 NODE_DRIVERS = ("tests/test_dashboard_page_logic.py", "tests/test_dashboard_page.py")
 
 
@@ -31,8 +32,9 @@ def test_page_logic_under_node(tmp_path):
     assert assets.read_asset("/app.js") is not None
     doc = SN.build(seed(tmp_path)["cfg"])
     fixture = tmp_path / "snapshot.json"
-    fixture.write_text(json.dumps({"snapshot": doc, "counts_line": cli_dashboard.text_lines(doc)[1]},
-                                  default=str))
+    flows = SN.build(seed_flow(tmp_path / "flow")["cfg"])            # SPEC-0610
+    fixture.write_text(json.dumps({"snapshot": doc, "counts_line": cli_dashboard.text_lines(doc)[1],
+                                   "flow_snapshot": flows}, default=str))
     env = {"NW_DASH_FIXTURE": str(fixture), "PATH": str(Path(node).parent)}
     r = subprocess.run([node, "--test", str(ROOT / "tests" / "js" / NODE_TESTS[0])], cwd=ROOT,
                        env=env, capture_output=True, text=True, timeout=WAIT_S)
@@ -41,10 +43,12 @@ def test_page_logic_under_node(tmp_path):
 
 
 @pytest.mark.integration
-def test_an_app_js_edit_selects_the_node_driving_tests():
+@pytest.mark.parametrize("source,drivers", [(PAGE_SOURCE, NODE_DRIVERS),
+                                            (FLOW_SOURCE, NODE_DRIVERS[:1])])
+def test_an_app_js_edit_selects_the_node_driving_tests(source, drivers):
     r = subprocess.run([sys.executable, "tools/affected_tests.py", "--changed",
-                        f"src/nightwright/agentic/dashboard/static/{PAGE_SOURCE}", "--json"],
+                        f"src/nightwright/agentic/dashboard/static/{source}", "--json"],
                        cwd=ROOT, capture_output=True, text=True, timeout=WAIT_S)
     assert r.returncode == 0, r.stderr
     sel = json.loads(r.stdout)
-    assert sel["full"] or set(NODE_DRIVERS) <= set(sel["tests"]), sel
+    assert sel["full"] or set(drivers) <= set(sel["tests"]), sel

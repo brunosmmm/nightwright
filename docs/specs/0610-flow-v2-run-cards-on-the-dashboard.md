@@ -1,7 +1,7 @@
 ---
 id: SPEC-0610
 title: "Flow V2: run cards on the dashboard"
-status: accepted
+status: done
 owner: user
 created: 2026-12-21
 updated: 2026-12-21
@@ -176,34 +176,34 @@ controls move down the page; the order is tuned from use.
 
 ## Acceptance criteria
 
-- [ ] The snapshot has `flow_definition` with exactly the compact nodes, edges and layout of
+- [x] The snapshot has `flow_definition` with exactly the compact nodes, edges and layout of
       `flow.definition()`.
-- [ ] Each `needs_you`, `active`, `conductor_handling`, `waiting` and `delivered` row has `flow`
+- [x] Each `needs_you`, `active`, `conductor_handling`, `waiting` and `delivered` row has `flow`
       equal to `flow.compact_overlay` on that campaign's state and ledger with the profile's
       `loop_max` and the row's `waiting_for`; `backlog` rows have none.
-- [ ] A second build over unchanged campaign files reads no campaign state or ledger through the
+- [x] A second build over unchanged campaign files reads no campaign state or ledger through the
       overlay cache; appending to one ledger re-reads that campaign only; a campaign that leaves
       the rows leaves the cache.
-- [ ] An overlay that raises for one campaign yields `{"error": ...}` on that row only.
-- [ ] `rev` is equal for two builds that differ only in `now`.
-- [ ] `nw dashboard snapshot --json` includes `flow_definition` and the rows' `flow`.
-- [ ] The page shows one card per campaign across the five lists, in the order needs-you, active,
+- [x] An overlay that raises for one campaign yields `{"error": ...}` on that row only.
+- [x] `rev` is equal for two builds that differ only in `now`.
+- [x] `nw dashboard snapshot --json` includes `flow_definition` and the rows' `flow`.
+- [x] The page shows one card per campaign across the five lists, in the order needs-you, active,
       conductor, waiting, delivered, with delivered cards marked `is-delivered`.
-- [ ] Each card lights the node given by `current`, or marks `badge.node`, with the class, marker
+- [x] Each card lights the node given by `current`, or marks `badge.node`, with the class, marker
       and badge text of the table above, including the human and conductor park cases.
-- [ ] A card shows the title, the loop text in its three forms and the caption, and its SVG's
+- [x] A card shows the title, the loop text in its three forms and the caption, and its SVG's
       `aria-label` equals the caption.
-- [ ] Activating a card (a `button`) sets the location hash to `#/c/` +
+- [x] Activating a card (a `button`) sets the location hash to `#/c/` +
       `encodeURIComponent(campaign)`; no `href` is set from data.
-- [ ] Node labels render at 10 CSS px or more in a 320 px card and at 360 px screen width, none
+- [x] Node labels render at 10 CSS px or more in a 320 px card and at 360 px screen width, none
       overlapping or clipped.
-- [ ] A new snapshot from the stream updates the cards without a reload.
-- [ ] An unknown state, a row overlay error and a missing definition render without a script
+- [x] A new snapshot from the stream updates the cards without a reload.
+- [x] An unknown state, a row overlay error and a missing definition render without a script
       error.
-- [ ] `/flow.js` is served with the dashboard's CSP (unchanged) and authentication as `/app.js`
+- [x] `/flow.js` is served with the dashboard's CSP (unchanged) and authentication as `/app.js`
       is, ships in the wheel, and holds no `innerHTML`, no `style` attribute and no node id.
-- [ ] No queue-side module imports `flowcards`; building the snapshot writes nothing.
-- [ ] No new runtime dependency, build step or external request.
+- [x] No queue-side module imports `flowcards`; building the snapshot writes nothing.
+- [x] No new runtime dependency, build step or external request.
 
 ## Test plan
 
@@ -239,6 +239,43 @@ controls move down the page; the order is tuned from use.
 - **Regression guard:** the existing dashboard tests pass; the existing page sections and the
   drilldown are unchanged; `nw queue watch` output is untouched (`queue.py` is not edited).
 
+### Test record (2026-12-21)
+
+- **Automated:** `python3 tools/affected_tests.py --run uv run pytest -q -n 8`: 2806 passed, 3
+  skipped (includes the node page tests and the new `tests/test_dashboard_flow_cards.py`).
+  `python3 tools/test_tiers.py --check` exits 0. No separate full-suite run: left to gating.
+- **Performance** (real data dir, one process, ms; "before" is the same tree with the
+  decoration and the definition stubbed out): `SN.build` first 1121 → 1166, median of 5
+  683 → 712 (between-run noise: the decoration alone is 9 ms cold and 1 ms warm). Snapshot
+  41401 → 44906 bytes.
+- **Manual, in headless Firefox:** not `nw dashboard serve` but a throwaway loopback server
+  serving the shipped assets with the shipped CSP (plus `report-uri`) and a snapshot built
+  from the real data dir, and the same with `seed_flow` output for the states the real data
+  did not have. Widths 360, 700 and 1280, light and dark, reduced motion on (the feature adds
+  no motion).
+  - At 360 px: card 298 px, labels 10.6 px or more, no two label boxes overlap or leave the
+    graph, no horizontal scroll. The same checks passed at 700 and 1280.
+  - Real data had four cards, not five (IDEA-1525 implementing, IDEA-1160 parked conductor in
+    review at loop 3/3, IDEA-1524 and a FIX campaign merged); state and loop count of each
+    agree with `nw campaign show`.
+  - Clicking a card set `#/c/<campaign>` and opened the drilldown; "all campaigns" returned.
+    A changed snapshot at the next poll moved the lit node without a reload. No CSP violation
+    was reported.
+  - **Not done:** the check on a physical phone and the reading of a desktop browser console;
+    the 360 px headless window and `report-uri` stood in for them.
+
+### As shipped
+
+- The signature is `renderFlow(doc, definition, overlay, caption)`, not `stateName`: the
+  `aria-label` is the card's caption. `app.js` builds the badge text, `not started` and an
+  unknown state's name as HTML under the graph.
+- The cache reads through `flowcards._read(cfg, campaign_id)`, which the tests wrap to count
+  reads (the store readers are also called by `dashboard_payload`).
+- The inbox's park rows are built from the payload's rows and carry no `flow`.
+- The two label baselines are 19 units apart: at 13 and 16 the label boxes overlapped in
+  Firefox. The `viewBox` is 264 units wide.
+- A delivered card whose badge already reads `abandoned` does not repeat the word.
+
 ## Rollout / migration
 
 No flags, migrations or stored data: overlays are derived on read. The cards are added above the
@@ -246,11 +283,11 @@ existing sections. A running dashboard service serves them after a restart.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated and `python3 tools/spec_lint.py` exits 0.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated and `python3 tools/spec_lint.py` exits 0.
 
 ## Open questions
 

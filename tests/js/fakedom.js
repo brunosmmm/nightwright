@@ -75,6 +75,7 @@ class Document {
     }
   }
   createElement(tag) { const e = new Element(this, tag); this.created.push(e); return e; }
+  createElementNS(ns, tag) { const e = this.createElement(tag); e.ns = ns; return e; }
   createTextNode(t) { return new TextNode(t); }
   getElementById(id) { return this.byId[id] || null; }
   addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }

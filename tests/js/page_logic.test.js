@@ -12,7 +12,11 @@ const { Document, Clock } = require("./fakedom.js");
 const STATIC = path.join(__dirname, "..", "..", "src", "nightwright", "agentic", "dashboard", "static");
 const APP = require(path.join(STATIC, "app.js"));
 const IDS = [...fs.readFileSync(path.join(STATIC, "index.html"), "utf8").matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
-const DATA_IDS = ["needs", "counts", "spend", "active", "health", "events"];
+const DATA_IDS = ["flow", "needs", "counts", "spend", "active", "health", "events"];
+
+// every attribute the page sets; of the SVG ones (SPEC-0610) only aria-label is data-derived
+const ATTRS = ["max", "aria-valuenow", "aria-valuemax", "title", "data-esc", "type", "open",
+  "viewBox", "width", "role", "aria-label", "x", "y", "rx", "height", "d"];
 
 const GEN = Date.parse("2026-11-04T10:00:00+00:00");
 const settle = () => new Promise((r) => setImmediate(r));
@@ -122,6 +126,8 @@ test("markup in snapshot values renders literally", async () => {
     active: [{ ...snap().active[0], label: bad, spec_id: bad }],
     inbox: { escalations: [{ id: "ESC-9", campaign: "C", spec_id: "S", question: bad }], parks: [] },
     recent_events: [{ id: 1, ts: "2026-11-04T10:00:00+00:00", type: "parked", campaign: "C", spec_id: "S", summary: bad }],
+    flow_definition: DEF,
+    waiting: [flowRow("C9", { label: bad, why: bad })],
   });
   const t = setup();
   t.script.push(ok(s, GEN));
@@ -133,7 +139,7 @@ test("markup in snapshot values renders literally", async () => {
   const tags = new Set(t.doc.created.map((e) => e.tag));
   assert.ok(!tags.has("img"), [...tags].join());
   // SPEC-0429/0430 add the inbox controls' attributes (all constant or an escaped id / route)
-  for (const [, k] of t.doc.attrWrites) assert.ok(["max", "aria-valuenow", "aria-valuemax", "title", "data-esc", "type", "open"].includes(k), k);
+  for (const [, k] of t.doc.attrWrites) assert.ok(ATTRS.includes(k), k);
 });
 
 test("polling: conditional, 15 s apart, 304 keeps the tree, 200 re-renders, one in flight", async () => {
@@ -434,4 +440,165 @@ test("SPEC-0428: no token: an old #token= fragment is dropped and never sent; no
   await none.app.idle();
   assert.deepEqual(none.replaced, []);
   assert.ok(!("Authorization" in none.calls[0].opts.headers));
+});
+
+// ---- SPEC-0610: the flow cards ----------------------------------------------------------
+
+const cardsOf = (t) => t.doc.getElementById("flow").children;
+const byClass = (node, cls) => node.find((e) => e.classList.contains(cls));
+const textOf = (card, cls) => byClass(card, cls).map((e) => e.textContent).join("|");
+const svgOf = (card) => card.find((e) => e.tag === "svg")[0];
+const markedOf = (card) => byClass(card, "flow-node").filter((g) => g.classList.set.size > 1);
+const titled = (t, text) => cardsOf(t).find((c) => textOf(c, "flow-title").includes(text));
+
+async function show(body, opts) {
+  const t = setup(opts);
+  t.script.push(ok(body, GEN));
+  t.app.start();
+  await t.app.idle();
+  return t;
+}
+
+test("flow cards on real snapshot output", { skip: !process.env.NW_DASH_FIXTURE }, async () => {
+  const s = JSON.parse(fs.readFileSync(process.env.NW_DASH_FIXTURE, "utf8")).flow_snapshot;
+  const t = await show(s);
+  const lists = ["needs_you", "active", "conductor_handling", "waiting", "delivered"];
+  const want = [...new Set(lists.flatMap((k) => s[k].map((r) => r.campaign)))];
+  const cards = cardsOf(t);
+  assert.equal(cards.length, want.length);
+  const rowOf = (cid) => lists.flatMap((k) => s[k]).find((r) => r.campaign === cid);
+  cards.forEach((card, i) => {
+    const r = rowOf(want[i]);
+    assert.equal(card.tag, "button");
+    assert.ok(textOf(card, "flow-title").includes(r.label));
+    const svg = svgOf(card);
+    const caption = r.why || r.flow.caption;
+    assert.equal(textOf(card, "flow-caption"), caption);
+    assert.equal(svg.attrs["aria-label"], caption);
+    assert.equal(svg.attrs.role, "img");
+    assert.equal(svg.attrs.width, "100%");
+    const width = Number(svg.attrs.viewBox.split(" ")[2]);
+    assert.ok(width <= 270);
+    assert.equal(byClass(card, "flow-node").length, s.flow_definition.nodes.length);
+    assert.equal(byClass(card, "flow-edge").length, s.flow_definition.edges.length);
+    assert.equal(byClass(card, "is-taken").length, Object.keys(r.flow.edges).length);
+    // labels: two baselines, neighbours never share one, and same-baseline ones are far apart
+    const labels = byClass(card, "flow-label");
+    const xs = labels.map((l) => Number(l.attrs.x));
+    const ys = labels.map((l) => Number(l.attrs.y));
+    assert.equal(new Set(ys).size, 2);
+    // a generous 6 units a character at 10 units of font: no overlap, nothing clipped
+    const half = labels.map((l) => l.textContent.length * 3);
+    labels.forEach((l, a) => {
+      assert.ok(xs[a] - half[a] >= 0 && xs[a] + half[a] <= width, l.textContent);
+      labels.forEach((m, b) => {
+        if (a < b && ys[a] === ys[b]) assert.ok(Math.abs(xs[a] - xs[b]) >= half[a] + half[b]);
+      });
+    });
+  });
+  assert.deepEqual(cards.map((c) => c.classList.contains("is-delivered")),
+    want.map((cid) => s.delivered.some((r) => r.campaign === cid)));
+
+  const loop = titled(t, "SPEC-0921");
+  assert.equal(markedOf(loop).length, 1);
+  assert.ok(markedOf(loop)[0].classList.contains("is-current"));
+  assert.ok(markedOf(loop)[0].textContent.includes("Implement"));
+  assert.equal(byClass(loop, "flow-ring").length, 1);
+  assert.equal(textOf(loop, "flow-badge"), "");
+  assert.equal(byClass(loop, "is-taken").length, 2);    // implement>gates and the fix loop back
+  assert.match(textOf(loop, "flow-loop"), /^loop 2\/\d+( \(at limit\))?$/);
+
+  const human = titled(t, "SPEC-0902");
+  assert.ok(markedOf(human)[0].classList.contains("owner-human"));
+  assert.ok(markedOf(human)[0].classList.contains("is-parked"));
+  assert.equal(textOf(markedOf(human)[0], "flow-marker"), "!");
+  assert.equal(textOf(human, "flow-badge"), "parked: needs you \u00b7 human_decision");
+
+  const handled = titled(t, "SPEC-0922");
+  assert.ok(markedOf(handled)[0].classList.contains("owner-conductor"));
+  assert.equal(textOf(markedOf(handled)[0], "flow-marker"), "C");
+  assert.equal(textOf(handled, "flow-badge"), "parked: conductor \u00b7 loop_exhausted");
+
+  const paused = titled(t, "SPEC-0923");
+  assert.ok(markedOf(paused)[0].classList.contains("is-waiting"));
+  assert.equal(textOf(markedOf(paused)[0], "flow-marker"), "\u2026");
+  assert.equal(textOf(paused, "flow-badge"), "waiting");
+
+  const dirty = titled(t, "SPEC-0903");                 // no ledger: no node, still the badge
+  assert.equal(markedOf(dirty).length, 0);
+  assert.equal(textOf(dirty, "flow-badge"), "parked: conductor \u00b7 main_dirty");
+
+  assert.equal(textOf(titled(t, "SPEC-0904"), "flow-done"), "delivered");
+});
+
+const DEF = {
+  schema: "nw.flow.v1", id: "default",
+  nodes: [{ id: "a", label: "Alpha" }, { id: "b", label: "Beta" }],
+  edges: [{ id: "a>b", from: "a", to: "b", kind: "forward" }, { id: "b>a", from: "b", to: "a", kind: "loop" }],
+  layout: { compact: { a: [0, 0], b: [1, 0] } },
+};
+
+function flowRow(campaign, over = {}, flow = {}) {
+  return { campaign, spec_id: "SPEC-1", label: "SPEC-1", state: "IMPLEMENTING", why: "why " + campaign,
+    flow: { current: "a", badge: null, edges: {}, loops: 1, loop_max: 3, caption: "cap", ...flow }, ...over };
+}
+
+test("flow cards: order, dedupe, loop text, badges and dimming", async () => {
+  const badge = (kind, node) => ({ kind, node, owner: null, reason: null });
+  const t = await show(snap({
+    flow_definition: DEF,
+    needs_you: [flowRow("N")],
+    active: [flowRow("A", {}, { loops: 3 }), flowRow("N")],
+    conductor_handling: [flowRow("A"), flowRow("H", {}, { loop_max: null })],
+    waiting: [flowRow("Q", { state: "QUEUED" }, { current: null }),
+      flowRow("U", { state: "NEW_STATE" }, { current: null })],
+    delivered: [flowRow("X", { state: "ABANDONED", why: undefined }, { current: null, badge: badge("abandoned", "b") }),
+      flowRow("H2", { state: "HANDED_OFF" })],
+  }));
+  const cards = cardsOf(t);
+  assert.deepEqual(cards.map((c) => textOf(c, "flow-caption")),
+    ["why N", "why A", "why H", "why Q", "why U", "cap", "why H2"]);
+  assert.deepEqual(cards.map((c) => textOf(c, "flow-loop")), ["loop 1/3", "loop 3/3 (at limit)",
+    "loop 1 (limit not recorded)", "loop 1/3", "loop 1/3", "loop 1/3", "loop 1/3"]);
+  assert.equal(textOf(cards[3], "flow-badge"), "not started");
+  assert.equal(markedOf(cards[3]).length, 0);
+  assert.equal(textOf(cards[4], "flow-badge"), "NEW_STATE");
+  assert.equal(markedOf(cards[4]).length, 0);
+  assert.equal(textOf(cards[5], "flow-badge"), "abandoned");
+  assert.ok(svgOf(cards[5]).classList.contains("is-dim"));
+  assert.equal(textOf(markedOf(cards[5])[0], "flow-marker"), "\u00d7");
+  assert.equal(svgOf(cards[5]).attrs["aria-label"], "cap");
+  assert.equal(textOf(cards[6], "flow-done"), "handed off");
+  assert.ok(cards[5].classList.contains("is-delivered") && cards[6].classList.contains("is-delivered"));
+});
+
+test("flow cards: activation sets the hash, a new snapshot redraws, an equal one does not", async () => {
+  const body = (rev, row) => snap({ rev, flow_definition: DEF, active: [row] });
+  const t = await show(body("r1", flowRow("C 1")));
+  const first = cardsOf(t)[0];
+  t.script.push(ok(body("r2", flowRow("C 1", { cost_usd: 9 })), GEN));
+  await t.app.poll();
+  assert.equal(cardsOf(t)[0], first);                    // unchanged input keeps the node
+  t.script.push(ok(body("r3", flowRow("C 1", {}, { current: "b" })), GEN));
+  await t.app.poll();
+  assert.notEqual(cardsOf(t)[0], first);
+  assert.ok(markedOf(cardsOf(t)[0])[0].textContent.includes("Beta"));
+  cardsOf(t)[0].click();
+  assert.equal(t.app.drill().cid, "C 1");
+  assert.ok(!t.doc.attrWrites.some(([, k]) => k === "href"));
+});
+
+test("flow cards: row error, missing definition, failed section and empty grid", async () => {
+  const err = await show(snap({ flow_definition: DEF, active: [flowRow("E", { flow: { error: "boom" } })],
+    waiting: { error: "nope" } }));
+  const [card, line] = cardsOf(err);
+  assert.ok(card.textContent.includes("flow not available") && card.textContent.includes("why E"));
+  assert.ok(card.textContent.includes("IMPLEMENTING"));
+  assert.equal(svgOf(card), undefined);
+  assert.equal(line.textContent, "waiting: nope");
+  const nodef = await show(snap({ active: [flowRow("D"), flowRow(undefined)] }));
+  assert.ok(nodef.text("flow").includes("flow not available"));
+  assert.equal(cardsOf(nodef)[1].tag, "div");            // no campaign id: not a button
+  const empty = await show(snap({ flow_definition: DEF, active: [] }));
+  assert.equal(empty.text("flow"), "No campaigns to show.");
 });

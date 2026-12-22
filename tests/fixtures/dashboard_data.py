@@ -132,6 +132,40 @@ def seed(tmp_path: Path, now=None) -> dict:
     return {"cfg": cfg, "env": env, "now": now, "data": data}
 
 
+# ---- SPEC-0610: the flow cards fixture ----------------------------------------------------
+
+LOOPING = "SPEC-0921-20261103-aaaa"      # IMPLEMENTING after two gate fix loops
+HANDLED = "SPEC-0922-20261103-bbbb"      # PARKED, the conductor's
+PAUSED = "SPEC-0923-20261103-cccc"       # WAITING to resume gating
+
+
+def _ledger(cfg, cid, now, *states):
+    """Append one transition per step of `states` to the campaign's ledger."""
+    with open(S.campaign_dir(cfg, cid) / "ledger.jsonl", "a", encoding="utf-8") as f:
+        for i, (frm, to) in enumerate(zip(states, states[1:])):
+            f.write(json.dumps({"type": "transition", "ts": _iso(now, len(states) - i),
+                                "from": frm, "to": to}) + "\n")
+
+
+def seed_flow(tmp_path: Path, now=None) -> dict:
+    """`seed` plus a looping, a conductor-parked and a waiting campaign."""
+    fx = seed(tmp_path, now)
+    cfg, now = fx["cfg"], fx["now"]
+    _ledger(cfg, DECISION, now, "IMPLEMENTING", "PARKED")     # a human park with a node
+    _campaign(cfg, LOOPING, "IMPLEMENTING", now,
+              counters={"loops": 2, "runs": 4, "parks": 0})
+    _ledger(cfg, LOOPING, now, "IMPLEMENTING", "GATING", "TRIAGING", "IMPLEMENTING", "GATING",
+            "TRIAGING", "IMPLEMENTING")
+    _campaign(cfg, HANDLED, "PARKED", now, park={
+        "reason": "loop_exhausted", "detail": "3 loops", "since": _iso(now, 4),
+        "resume_to": "IMPLEMENTING"})
+    _ledger(cfg, HANDLED, now, "IMPLEMENTING", "GATING", "PARKED")
+    _campaign(cfg, PAUSED, "WAITING", now, waiting={
+        "reason": "close_train", "since": _iso(now, 3), "resume_to": "GATING"})
+    _ledger(cfg, PAUSED, now, "IMPLEMENTING", "GATING", "WAITING")
+    return fx
+
+
 # ---- SPEC-0403: the decisions inbox fixture ----------------------------------------------
 
 I_DEC = "SPEC-0911-20261103-aaaa"        # PARKED human_decision, ESC-0001 with a review

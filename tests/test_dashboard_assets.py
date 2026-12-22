@@ -4,6 +4,7 @@ from importlib import resources
 
 import pytest
 
+from nightwright.agentic import flow
 from nightwright.agentic.dashboard import assets
 
 pytestmark = pytest.mark.fast
@@ -11,7 +12,8 @@ pytestmark = pytest.mark.fast
 EXPECTED_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
                 "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 FILES = {"index.html": "text/html; charset=utf-8", "app.js": "application/javascript; charset=utf-8",
-         "app.css": "text/css; charset=utf-8"}
+         "app.css": "text/css; charset=utf-8", "flow.js": "application/javascript; charset=utf-8"}
+SVG_NS = "http://www.w3.org/2000/svg"                        # SPEC-0610: createElementNS only
 
 
 def shipped(name):
@@ -19,11 +21,12 @@ def shipped(name):
 
 
 def test_read_asset_allow_table():
-    for path, name in (("/", "index.html"), ("/app.js", "app.js"), ("/app.css", "app.css")):
+    for path, name in (("/", "index.html"), ("/app.js", "app.js"), ("/app.css", "app.css"),
+                       ("/flow.js", "flow.js")):
         data, ctype = assets.read_asset(path)
         assert data == shipped(name).encode("utf-8") and data
         assert ctype == FILES[name]
-    assert set(assets.ROUTES) == {"/", "/app.js", "/app.css"}
+    assert set(assets.ROUTES) == {"/", "/app.js", "/app.css", "/flow.js"}
 
 
 @pytest.mark.parametrize("path", ["/index.html", "/../x", "/app.js?x=1", "/static/app.js", "",
@@ -41,8 +44,9 @@ FORBIDDEN_JS = ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"
                 'setAttribute("style"', "setAttribute('style'"]
 
 
-def test_app_js_forbidden_tokens():
-    js = shipped("app.js")
+@pytest.mark.parametrize("name", ["app.js", "flow.js"])
+def test_app_js_forbidden_tokens(name):
+    js = shipped(name)
     assert [t for t in FORBIDDEN_JS if t in js] == []
     assert not re.search(r"""setAttribute\(\s*["'](href|src|action)["']""", js)
 
@@ -50,9 +54,19 @@ def test_app_js_forbidden_tokens():
 def test_no_external_urls_in_any_file():
     for name in FILES:
         text = shipped(name)
+        if name == "flow.js":
+            text = text.replace(f'"{SVG_NS}"', '""')
         assert "http://" not in text and "https://" not in text, name
         assert not re.search(r"""(?:["'(=]\s*)//[A-Za-z0-9]""", text), name       # protocol-relative
         assert "@import" not in text, name
+
+
+def test_flow_js_names_no_node_and_sets_no_style():
+    js = shipped("flow.js")
+    assert js.count(SVG_NS) == 1
+    for node in flow.definition()["nodes"]:
+        assert not re.search(rf"""["'`]{node["id"]}["'`]""", js), node["id"]
+    assert not re.search(r"""\bstyle\s*[=:(]|["'`]style["'`]|\.style\b""", js)
 
 
 def test_index_html_has_no_inline_code():
@@ -63,7 +77,8 @@ def test_index_html_has_no_inline_code():
     assert not re.search(r"\sstyle\s*=", html)
     assert not re.search(r"\son[a-z]+\s*=", html, re.I)
     assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in html
-    assert 'href="/app.css"' in html and 'src="/app.js"' in html
+    assert 'href="/app.css"' in html
+    assert html.index('src="/flow.js" defer') < html.index('src="/app.js" defer')
 
 
 def test_css_layout_rules():

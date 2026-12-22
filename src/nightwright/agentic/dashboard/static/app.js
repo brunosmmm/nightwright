@@ -158,6 +158,8 @@ function healthLevel(snap, conn) {
 
 function createApp(env) {
   var doc = env.document;
+  /* SPEC-0610: the graph renderer (flow.js) */
+  var flowLib = env.flow || (typeof window !== "undefined" ? window.nwFlow : require("./flow.js"));
   var st = {
     snap: null, rev: null, conn: "none", code: null, generatedMs: NaN,
     anchor: null, lastOk: null, startedAt: null, visibleSince: null,
@@ -645,6 +647,87 @@ function createApp(env) {
     }));
   }
 
+  /* ---- flow cards (SPEC-0610) ---- */
+
+  /* in card order; a campaign in several lists gets its card from the first one */
+  var FLOW_LISTS = ["needs_you", "active", "conductor_handling", "waiting", "delivered"];
+  var DONE_WORDS = { MERGED: "delivered", HANDED_OFF: "handed off", ABANDONED: "abandoned" };
+  var flowSig = null;
+
+  function badgeText(o, state) {
+    var b = o.badge;
+    if (!b) {
+      if (o.current) return "";
+      return state === "QUEUED" || state === "OPENING" ? "not started" : String(state || "");
+    }
+    if (b.kind !== "parked") return b.kind;
+    return "parked: " + (b.owner === "human" ? "needs you" : "conductor") +
+      (b.reason ? " \u00b7 " + b.reason : "");
+  }
+
+  function loopText(o) {
+    if (num(o.loop_max) === null) return "loop " + o.loops + " (limit not recorded)";
+    return "loop " + o.loops + "/" + o.loop_max + (o.loops >= o.loop_max ? " (at limit)" : "");
+  }
+
+  function flowCard(list, r, definition) {
+    var o = r.flow;
+    var ok = !!definition && !isErr(definition) && !!o && !isErr(o);
+    var card;
+    if (r.campaign) {
+      card = link("", r.campaign);
+      card.classList.remove("camp");
+    } else {
+      card = el("div", "");
+    }
+    card.classList.add("flow-card");
+    var title = labelOf(r);
+    if (r.spec_id && r.spec_id !== title) title += " " + r.spec_id;
+    card.appendChild(el("span", "flow-title", title));
+    var caption = String(r.why || (ok && o.caption) || "");
+    var badge = "";
+    if (ok) {
+      card.appendChild(flowLib.renderFlow(doc, definition, o, caption));
+      badge = badgeText(o, r.state);
+      if (badge) card.appendChild(el("span", "flow-badge", badge));
+      card.appendChild(el("span", "flow-loop", loopText(o)));
+    } else {
+      card.appendChild(el("span", "flow-badge", r.state || ""));
+    }
+    if (list === "delivered") {
+      card.classList.add("is-delivered");
+      var word = DONE_WORDS[r.state];
+      if (word && word !== badge) card.appendChild(el("span", "flow-done", word));
+    }
+    card.appendChild(el("span", "flow-caption muted", caption));
+    if (!ok) card.appendChild(el("span", "muted", "flow not available"));
+    return card;
+  }
+
+  /* redrawn only when what a card shows changes, so keyboard focus survives ticks */
+  function renderFlows(snap) {
+    var seen = {}, cards = [], failed = [];
+    FLOW_LISTS.forEach(function (list) {
+      var rows = snap[list];
+      if (isErr(rows)) { failed.push([list, rows]); return; }
+      (Array.isArray(rows) ? rows : []).forEach(function (r) {
+        if (r.campaign) {
+          if (seen["$" + r.campaign]) return;
+          seen["$" + r.campaign] = true;
+        }
+        cards.push([list, { campaign: r.campaign, label: r.label, spec_id: r.spec_id,
+                            state: r.state, why: r.why, flow: r.flow }]);
+      });
+    });
+    var sig = JSON.stringify([snap.flow_definition, cards, failed]);
+    if (sig === flowSig) return;
+    flowSig = sig;
+    var nodes = cards.map(function (c) { return flowCard(c[0], c[1], snap.flow_definition); });
+    failed.forEach(function (f) { nodes.push(muted(f[0], f[1])); });
+    if (!nodes.length) nodes.push(el("p", "muted", "No campaigns to show."));
+    put("flow", nodes);
+  }
+
   function renderHealth(snap) {
     var h = snap.health || {};
     var nodes = [];
@@ -721,6 +804,7 @@ function createApp(env) {
       var since = Math.max(0, (env.now() - st.lastOk) / 1000);
       return "data as of " + clockS(asOfMs()) + " · checked " + formatAge(since) + " ago";
     } });
+    renderFlows(snap);
     renderNeeds(snap);
     renderCounts(snap);
     renderActive(snap);

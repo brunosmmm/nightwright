@@ -108,6 +108,17 @@ def definition() -> dict:
     return copy.deepcopy(_DEFINITION)
 
 
+def compact_definition() -> dict:
+    """A fresh copy of the compact view alone: its nodes, the edges between them and their
+    layout."""
+    at = _DEFINITION["layout"]["compact"]
+    return copy.deepcopy({
+        "schema": SCHEMA, "id": FLOW_ID,
+        "nodes": [n for n in _DEFINITION["nodes"] if n["id"] in at],
+        "edges": [e for e in _DEFINITION["edges"] if e["id"] in _COMPACT_EDGE_IDS],
+        "layout": {"compact": at}})
+
+
 def _port(state, side):
     return _PORTS[state][side] if state in _PORTS else _LEAF_OF.get(state)
 

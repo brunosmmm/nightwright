@@ -23,7 +23,7 @@ from . import settings
 SCHEMA = "nw.dashboard.v1"
 TOP_KEYS = ("schema", "generated_at", "rev", "health", "totals", "slots", "gate_pools",
             "active", "needs_you", "conductor_handling", "waiting", "backlog", "delivered",
-            "recent_events", "inbox")
+            "recent_events", "inbox", "flow_definition")
 RECENT_TYPES = ("merged", "handed_off", "abandoned", "run_failed", "parked", "resumed",
                 "escalation", "escalation_answered", "escalation_withdrawn", "runner_dead",
                 "lease_stale", "cost_warning", "worker_failed")
@@ -289,7 +289,9 @@ def _require_data_dir(cfg) -> None:
 def build(cfg, now=None) -> dict:
     """One `nw.dashboard.v1` document. A builder that raises turns its section into
     `{"error": "<Type>: <message>"}`; the rest still builds."""
+    from .. import flow as FL
     from .. import queue as Q
+    from . import flowcards as FC
     _require_data_dir(cfg)
     now = now or dt.datetime.now().astimezone()
     dp = _safe(Q.dashboard_payload, cfg, now=now)
@@ -307,6 +309,10 @@ def build(cfg, now=None) -> dict:
         rows_ = dp.get("backlog") or []
         return {"count": len(rows_), "top": rows_[:BACKLOG_TOP]}
 
+    # SPEC-0610: the card sections' rows with their flow overlay; the inbox keeps `dp`'s rows
+    cards = dp if _failed(dp) else _safe(FC.decorate, cfg, dp)
+    cards = dp if _failed(cards) else cards
+
     doc = {
         "schema": SCHEMA, "generated_at": now.astimezone(dt.timezone.utc).isoformat(
             timespec="seconds"), "rev": None,
@@ -317,15 +323,16 @@ def build(cfg, now=None) -> dict:
         "totals": _dp_section(dp, lambda d: d["totals"]),
         "slots": _dp_section(dp, lambda d: d["slots"]),
         "gate_pools": _dp_section(dp, lambda d: d["gate_pools"]),
-        "active": _dp_section(dp, lambda d: d["active"]),
-        "needs_you": _dp_section(dp, lambda d: d["needs_you"]),
-        "conductor_handling": _dp_section(dp, lambda d: d["conductor_handling"]),
-        "waiting": _dp_section(dp, lambda d: d["waiting"]),
+        "active": _dp_section(cards, lambda d: d["active"]),
+        "needs_you": _dp_section(cards, lambda d: d["needs_you"]),
+        "conductor_handling": _dp_section(cards, lambda d: d["conductor_handling"]),
+        "waiting": _dp_section(cards, lambda d: d["waiting"]),
         "backlog": _dp_section(dp, backlog),
-        "delivered": _dp_section(dp, lambda d: d["delivered"]),
+        "delivered": _dp_section(cards, lambda d: d["delivered"]),
         "recent_events": tail if _failed(tail) else _safe(_recent, tail),
         # SPEC-0403: the full inbox, from the `needs_you` rows already computed
         "inbox": IB.build_inbox(cfg, _dp_section(dp, lambda d: d["needs_you"])),
+        "flow_definition": _safe(FL.compact_definition),
     }
     doc["rev"] = compute_rev(doc)
     return doc
