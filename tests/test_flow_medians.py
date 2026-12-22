@@ -128,7 +128,8 @@ def test_the_drilldown_section(cfg):
         "implement": {"own_s": 400.0, "median_s": 100.0, "samples": 5, "slow": True},
         "gate_run": {"own_s": 400.0, "median_s": 100.0, "samples": 5, "slow": True}}}
     assert "flow_medians" not in CP.build(cfg, "me")
-    assert "durations" not in FLR.AggregateReader(cfg).read(now=NOW)
+    aggregate = FLR.AggregateReader(cfg).read(now=NOW)        # summaries carry them, it does not
+    assert aggregate["sample"]["campaigns"] and '"durations"' not in json.dumps(aggregate)
 
 
 def test_a_campaign_with_no_project_has_no_nodes(cfg):

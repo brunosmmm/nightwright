@@ -254,6 +254,15 @@ Built to the Design, with these points settled from the spec review (`806c1d41ce
   e.g. `implement` 720 s against a median of 613 s over 18 samples). The slow flag is covered by
   the JS tests only. The first campaign request took 1.8 s, later ones 0.07 s.
 
+### Test record (2026-12-22, after review loop 1)
+
+Added what the review asked for: CSS assertions in `tests/test_dashboard_tokens.py` for the
+in-bar name box and its ellipsis, the segment sizing and backgrounds and the eight node-tint
+declarations; a JS case for a segment at 12% of wall time (named) and just under it (not named);
+the aggregate document is now searched at every depth for `durations`. No product code changed.
+`tests/test_dashboard_tokens.py`, `tests/test_dashboard_page_logic.py` and
+`tests/test_flow_medians.py`: 45 passed; `python3 tools/test_tiers.py --check` exits 0.
+
 ## Rollout / migration
 
 No data migration: every figure comes from existing records. A running dashboard needs a restart,

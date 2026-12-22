@@ -1974,6 +1974,17 @@ test("SPEC-0622 drill header: the bar and the list", DRILL_SKIP, async () => {
   assert.equal(timeOf(t).children.length, 0);
 });
 
+test("SPEC-0622 drill header: a segment carries its name from 12% of wall time", DRILL_SKIP, async () => {
+  const d = timedDoc();
+  d.flow.time = times({ wall_s: 10000, work_s: 2399, wait_s: 7601, queue_s: 7601 });
+  Object.values(d.flow.nodes).forEach((n) => { n.work_s = null; });
+  Object.assign(d.flow.nodes.implement, { work_s: 1200 });
+  Object.assign(d.flow.nodes.gates, { work_s: 1199 });
+  const t = await openDrill(d);
+  assert.deepEqual(byClass(timeOf(t), "time-seg").map((s) => [s.style.flexGrow, s.textContent]),
+    [["7601", "Queue wait"], ["1200", "Implement"], ["1199", ""]]);
+});
+
 test("SPEC-0622 drill header: no work time, no time", DRILL_SKIP, async () => {
   const idle = timedDoc();
   Object.assign(idle.flow.time, { work_s: 0, wait_s: 12972 });
