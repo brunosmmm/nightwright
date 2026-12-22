@@ -104,6 +104,10 @@ edge stays faint and dashed. In the compact view the same rule applies with `lay
 
   Lanes are at least 20 units apart, shorter spans nearer the nodes. Space is reserved for every
   lane, hidden or not.
+- **Boxes are never crossed:** no edge path or arrowhead enters a node box; it only touches the
+  borders of its own two end boxes. A lane edge whose end has a box directly above or below it in
+  the way leaves that end sideways and runs down or up in the column gap. Today that is
+  Gate run → Close, which would otherwise drop through Gate triage.
 
 ### Count pills
 
@@ -129,6 +133,10 @@ unless it is selected or carries a position mark. Its `aria-label` and selection
   keeps `width="100%"` and has `min-width` equal to its `viewBox` width in px, so 10-unit text is
   never under 10 px. The `.flow-full .flow-graph` `max-width` and auto margin are removed. The page
   itself never scrolls sideways.
+- `app.js` sets that `min-width` through CSSOM after `renderFlow` returns
+  (`svg.style.minWidth = <viewBox width> + 'px'`), for `#drill-flow` and `#agg-graph`. The value
+  depends on the counts, so `app.css` cannot hold it. `flow.js` stays style-free, no `style`
+  attribute is set (CSP `style-src 'self'`), and the `.flow-graph` `width: 100%` rule is unchanged.
 - `renderFlow` sets `data-mark-x` on the full-view SVG to the centre x of the marked node or
   frame, when there is one. The first draw for a campaign scrolls so that it is in view. Later
   redraws (refetch, selection, loop choice) keep the scroll position. `#/flow` starts at the left.
@@ -156,6 +164,9 @@ unless it is selected or carries a position mark. Its `aria-label` and selection
 - [ ] The SVG has `width="100%"`, a `min-width` of its `viewBox` width and no `max-width`, inside
       `.flow-scroll`; at 360 px the page does not scroll sideways, and at 1440 px the graph spans
       the card without scrolling.
+- [ ] `min-width` is set by `app.js` through CSSOM; no `style` attribute is set, and
+      `tests/test_dashboard_assets.py` passes unchanged.
+- [ ] No edge path or arrowhead, shown or hidden, crosses a node box.
 - [ ] The header row shows one header per group and per ungrouped node; the review leaves share one
       row and are joined by straight horizontal lines.
 - [ ] Every loop-back edge between row-0 nodes runs above the main row; every skipping forward edge
@@ -181,8 +192,9 @@ unless it is selected or carries a position mark. Its `aria-label` and selection
   - `tests/js/page_logic.test.js`, on real `campaign.build` and snapshot output, run by
     `tests/test_dashboard_page_logic.py`:
     - `checkGeometry` is rewritten: width at most 1360; box order by col and row; boxes disjoint;
-      paths flattened from their `d` commands and each pill checked against paths, arrowheads,
-      boxes, frame borders, labels, pills and the `viewBox`. It runs on the fixture, on the
+      paths flattened from their `d` commands; every path and arrowhead, hidden ones included,
+      checked to enter no node box; and each pill checked against paths, arrowheads, boxes, frame
+      borders, labels, pills and the `viewBox`. It runs on the fixture, on the
       all-edges-`888` case and with artifact labels (lean fixture).
     - headers, the review row, loop lanes above and skip lanes below.
     - overlay edges: the expected set computed again in the test from the definition and overlay;
@@ -194,6 +206,10 @@ unless it is selected or carries a position mark. Its `aria-label` and selection
     - `.flow-scroll`, `min-width`, `data-mark-x`, first-draw scroll and kept scroll on redraw.
     - the existing selection, filter, `most time`, mark and `flow not available` cases still pass.
       The attribute allow-list gains the new attributes.
+  - `tests/js/fakedom.js`: elements gain a `style` object that records `style.minWidth`, which the
+    drilldown and `#/flow` cases assert against the `viewBox` width.
+  - `tests/test_dashboard_assets.py` passes unchanged (no forbidden token, `flow.js` style-free,
+    `.flow-graph` width rule).
   - `tests/js/flow_aggregate.test.js`, run by `tests/test_dashboard_flow_aggregate.py`: the LR
     order, `.flow-scroll`, pills with four-digit counts clear of boxes and each other, overlay
     edges on select, weights unchanged.
