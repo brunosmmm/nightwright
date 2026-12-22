@@ -362,6 +362,7 @@ class SnapshotCache:
         self._wm = None
         self._built_at = None
         self._last_check = None
+        self.roadmap = None                 # SPEC-0612: expired with this cache
 
     def _watermark(self):
         """The watermark, or a fresh sentinel when it raises: an unreadable state counts as a
@@ -386,6 +387,8 @@ class SnapshotCache:
         with self._lock:
             if self._last_check is not None:
                 self._last_check = float("-inf")
+        if self.roadmap is not None:
+            self.roadmap.expire()
 
     def get(self) -> dict:
         with self._lock:

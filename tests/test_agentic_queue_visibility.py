@@ -11,7 +11,7 @@ from rich.console import Console
 from rich.text import Text
 
 from test_agentic_dashboard import _campaign
-from test_agentic_e2e import SPEC_ACCEPTED, make_cfg, make_repo, run_cli, script
+from test_agentic_e2e import SPEC_ACCEPTED, _git, make_cfg, make_repo, run_cli, script
 from nightwright import org as ORG
 from nightwright import org_write as OW
 from nightwright.agentic import cli_campaign as CC
@@ -379,6 +379,89 @@ def test_graph_terminates_on_self_loop_and_all(dag, monkeypatch):
     node = next(n for n in g["nodes"] if n["id"] == "SPEC-0026")
     assert node["campaign"] == "SPEC-0026-20261030-0000" and node["state"] == "MERGED"
     assert run_cli(cfg, monkeypatch, ["queue", "graph", "--all"]).exit_code == 0
+
+
+# ---- the roadmap fields (SPEC-0612) ------------------------------------------------------------
+
+
+def _queued(cfg, repo, n, *, state="QUEUED", **kw):
+    sid, rel = _spec(repo, n, **kw)
+    return _campaign(cfg, repo, f"{sid}-20261031-0000", state, spec_id=sid, rel=rel)
+
+
+def _by_id(g):
+    return {n["id"]: n for n in g["nodes"]}
+
+
+def test_graph_depth_longest_path_and_cycles(dag, monkeypatch):
+    cfg, repo = dag
+    _queued(cfg, repo, 29, deps=("SPEC-0020", "SPEC-0022"))        # a short and a long chain
+    _queued(cfg, repo, 28, deps=("SPEC-0028",))                    # self-loop
+    _queued(cfg, repo, 30, deps=("SPEC-0031", "SPEC-0022"))        # a cycle with a dependency
+    _queued(cfg, repo, 31, deps=("SPEC-0030",))
+    _queued(cfg, repo, 32, deps=("SPEC-0031",))                    # a dependent of the cycle
+    g = json.loads(run_cli(cfg, monkeypatch, ["queue", "graph", "--json"]).output)
+    depth = {k: n["depth"] for k, n in _by_id(g).items()}
+    assert [depth[f"SPEC-00{n}"] for n in (20, 26, 27, 21, 23, 22, 29)] == [0, 0, 0, 1, 1, 2, 3]
+    assert [depth[f"SPEC-00{n}"] for n in (24, 25, 28, 30, 31)] == [None] * 5
+    assert depth["SPEC-0032"] == 4
+    assert run_cli(cfg, monkeypatch, ["queue", "graph"]).exit_code == 0
+
+
+def test_graph_ready_and_projects(dag):
+    cfg, repo = dag
+    free = _queued(cfg, repo, 33)
+    g = Q.graph_view(cfg)
+    ready = {n["campaign"] for n in g["nodes"] if n["ready"]}
+    assert ready == {r["campaign"] for r in Q.backlog_view(cfg) if r["ready"]}
+    assert free in ready and len(ready) < len(g["nodes"])
+    assert g["projects"] == ["Meta-Tools", "other"]
+    for name in ("Meta-Tools", "other", "nope"):
+        filtered = Q.graph_view(cfg, project=name)
+        assert filtered["projects"] == ["Meta-Tools", "other"]
+    assert Q.graph_view(cfg, project="nope")["nodes"] == []
+
+
+def test_graph_edges_met_follow_readiness(dag):
+    cfg, repo = dag
+    _spec(repo, 40, status="done")
+    _spec(repo, 42)
+    _spec(repo, 44)
+    _spec(repo, 41, status="superseded")
+    old = repo / "docs" / "specs" / "0041-s41.md"
+    old.write_text(old.read_text().replace("status: superseded",
+                                           "status: superseded\nsuperseded_by: SPEC-0042"))
+    (repo / "docs" / "specs" / "PROJ-0002-x.md").write_text(
+        SPEC_ACCEPTED.format(id="PROJ-0002", extra=""))
+    _campaign(cfg, repo, "PROJ-0001-merged", "MERGED", spec_id="PROJ-0001")
+    _campaign(cfg, repo, "PROJ-0002-handed", "HANDED_OFF", spec_id="PROJ-0002")
+    cid = _queued(cfg, repo, 43, deps=("SPEC-0040", "SPEC-0044", "SPEC-0041", "PROJ-0001",
+                                       "PROJ-0002"))
+    met = {e["from"]: e["met"] for e in Q.graph_view(cfg)["edges"] if e["to"] == "SPEC-0043"}
+    assert met == {"SPEC-0040": True, "SPEC-0044": False, "SPEC-0041": False,
+                   "PROJ-0001": True, "PROJ-0002": False}
+    assert Q.backlog_readiness(cfg, S.read_state(cfg, cid))[1] == [
+        "waiting on SPEC-0044 (accepted)",
+        "waiting on SPEC-0041 (superseded; waiting on SPEC-0042)",
+        "waiting on PROJ-0002 (accepted; PR open, campaign PROJ-0002-handed handed off)"]
+
+
+def test_graph_edges_come_from_the_copy_admission_reads(dag):
+    cfg, repo = dag
+    _spec(repo, 44)
+    sid, rel = _spec(repo, 50)
+    cid = f"{sid}-20261031-0000"
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "specs")
+    _git(repo, "checkout", "-q", "-b", f"nw/{cid}")
+    _spec(repo, 50, deps=("SPEC-0044",))
+    _git(repo, "commit", "-q", "-am", "branch adds a dependency")
+    _git(repo, "checkout", "-q", "main")
+    _campaign(cfg, repo, cid, "QUEUED", spec_id=sid, rel=rel)
+    g = Q.graph_view(cfg)
+    node = _by_id(g)[sid]
+    assert node["depends_on"] == ["SPEC-0044"] and node["ready"] is False and node["depth"] == 1
+    assert {"from": "SPEC-0044", "to": sid, "met": False} in g["edges"]
 
 
 # ---- nw queue unqueued -------------------------------------------------------------------------

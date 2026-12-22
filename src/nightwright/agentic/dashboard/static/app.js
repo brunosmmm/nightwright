@@ -7,6 +7,8 @@
    value (env.csrf(), the <meta name="nw-csrf"> the server fills in) as X-NW-CSRF.
    (SPEC-0429) The inbox answers escalations: choose / text / override -> plan -> confirm ->
    answer. (SPEC-0430) #/c/<cid> is a campaign drilldown with a live run tail.
+   (SPEC-0612) #/roadmap[/<project>] draws the queue's dependency graph from GET /api/roadmap,
+   fetched only while open.
    (SPEC-0433) Its timeline is the campaign story: collapsible loop/phase groups, one line per
    run, gate, review round or rebase; a tap opens a line's details and raw events, and a
    "raw" button shows every raw ledger event.
@@ -913,6 +915,7 @@ function createApp(env) {
     pruneGone(body);
     render();
     if (dv.cid) loadDrill();                 /* SPEC-0430: an open drilldown follows the queue */
+    loadRoad("rev");                         /* SPEC-0612: as does an open roadmap */
     return true;
   }
 
@@ -1088,6 +1091,144 @@ function createApp(env) {
     streamFailed(gen);
   }
 
+  /* ---- the queue roadmap (SPEC-0612) ---- */
+  var ROAD_MS = 60000, ROAD_RETRY_MS = 6000;     /* the retry: past the server's default refresh_s */
+  var DEP_WORDS = { met: "delivered", unmet: "not delivered" };
+  var LEGEND = "Solid line: dependency delivered. Dashed line: not delivered. Thick outline and " +
+    "\u201cready\u201d: can be admitted. Dotted box: a dependency that is not an item of this view " +
+    "(stub). \u201cexternal\u201d: another project.";
+  /* project: null while the view is closed, "" for all projects */
+  var rd = { project: null, gen: 0, graph: null, etag: null, inflight: null, again: false, timer: null,
+             projects: [], barSig: null };
+  function routeProject() {
+    var m = /^#\/roadmap(?:\/([^&]*))?$/.exec(String(env.location.hash || ""));
+    if (!m) return null;
+    try { return decodeURIComponent(m[1] || ""); } catch (e) { return ""; }
+  }
+  function clearRoadTimer() {
+    if (rd.timer !== null) { env.clearTimeout(rd.timer); rd.timer = null; }
+  }
+  function routeRoad() {
+    var project = routeProject();
+    if (project === rd.project) return;
+    clearRoadTimer();
+    rd.project = project;
+    rd.gen += 1;                                  /* a response for the old filter is dropped */
+    rd.graph = rd.etag = rd.inflight = null;
+    rd.again = false;
+    if (project === null) return;
+    ["road-msg", "road-caption", "road-graph", "road-cycles"].forEach(function (id) { put(id, []); });
+    put("road-legend", [el("p", "muted", LEGEND)]);
+    renderRoadBar();
+    loadRoad();
+  }
+  function renderRoadBar() {
+    var names = rd.projects.slice();
+    if (rd.project && names.indexOf(rd.project) < 0) names.push(rd.project);
+    var sig = JSON.stringify([rd.project, names]);
+    if (sig === rd.barSig) return;                /* never rebuild a select that did not change */
+    rd.barSig = sig;
+    var select = el("select", "road-project");
+    select.setAttribute("aria-label", "Project");
+    [""].concat(names).forEach(function (name) {
+      var option = el("option", "", name || "All projects");
+      option.value = name;
+      select.appendChild(option);
+    });
+    select.value = rd.project;
+    select.addEventListener("change", function () {
+      env.location.hash = "#/roadmap" + (select.value ? "/" + encodeURIComponent(select.value) : "");
+    });
+    put("road-bar", [select]);
+  }
+  /* on entering the view, on a new snapshot rev ("rev") and every ROAD_MS while it is open */
+  function loadRoad(why) {
+    if (rd.project === null || hidden()) return Promise.resolve();
+    if (rd.inflight) {
+      if (why === "rev") rd.again = true;         /* the one in flight may predate the change */
+      return rd.inflight;
+    }
+    clearRoadTimer();
+    var gen = rd.gen;
+    var path = "/api/roadmap" + (rd.project ? "?project=" + encodeURIComponent(rd.project) : "");
+    var p = (async function () {
+      var res, body = null, wait = ROAD_MS;
+      try {
+        var r = await bounded(path, { cache: "no-store", credentials: "same-origin",
+                                      headers: rd.etag ? { "If-None-Match": rd.etag } : {} },
+                              READ_MS, function (x) { return x.status === 200 || x.status === 503 ? readJson(x) : null; });
+        res = r.res; body = r.val;
+      } catch (e) { res = { status: 0 }; }
+      if (gen !== rd.gen) return;
+      rd.inflight = null;
+      if (res.status === 200 && body && Array.isArray(body.nodes)) {
+        put("road-msg", []);
+        rd.etag = res.headers.get("ETag");
+        rd.graph = body;
+        drawRoad();
+      } else if (res.status === 304) {            /* the drawing and its scroll position stay */
+        put("road-msg", []);
+        if (why === "rev") wait = ROAD_RETRY_MS;  /* the server may not have looked again yet */
+      } else {
+        put("road-msg", [el("p", "msg err", "Can't load the roadmap (" + (res.status || "unreachable") +
+                                            (body && body.error ? ": " + body.error : "") + ").")]);
+      }
+      if (rd.again) { rd.again = false; return loadRoad("rev"); }
+      if (!hidden()) rd.timer = env.setTimeout(function () { rd.timer = null; loadRoad(); }, wait);
+    })();
+    rd.inflight = p;
+    return p;
+  }
+  function openCampaign(cid) { env.location.hash = "#/c/" + encodeURIComponent(cid); }
+  function drawRoad() {
+    var g = rd.graph;
+    rd.projects = g.projects || [];
+    renderRoadBar();
+    var depths = g.nodes.filter(function (n) { return typeof n.depth === "number"; })
+      .map(function (n) { return n.depth; });
+    var count = function (n, word) { return n + " " + word + (n === 1 ? "" : "s"); };
+    put("road-caption", [el("p", "", [count(g.nodes.length, "item"),
+      count(depths.length ? Math.max.apply(Math, depths) + 1 : 0, "column"),
+      g.nodes.filter(function (n) { return n.ready; }).length + " ready",
+      count(g.cycles.length, "cycle")].join(" \u00b7 "))]);
+    var active = doc.activeElement;
+    var focused = active && active.getAttribute ? active.getAttribute("data-node") : null;
+    var made = {};
+    var graph = [];
+    if (!g.nodes.length) graph = [el("p", "muted", "No open items.")];
+    else if (depths.length) graph = [flowLib.renderRoadmap(doc, g, { onSelect: openCampaign, nodes: made, words: DEP_WORDS })];
+    put("road-graph", graph);
+    if (focused && made[focused]) made[focused].focus();
+    put("road-cycles", cycleList(g));
+  }
+  /* cycles are not placed in the columns: their members, then every edge touching one, as text */
+  function cycleList(g) {
+    if (!g.cycles.length) return [];
+    var byId = {}, listed = {};
+    g.nodes.forEach(function (n) { byId[n.id] = n; });
+    var out = [el("h3", "", "Dependency cycles")];
+    g.cycles.forEach(function (members) {
+      var box = el("div", "road-cycle");
+      box.appendChild(el("p", "", members.join(" \u21c4 ")));
+      members.forEach(function (id) {
+        var n = byId[id];
+        var line = el("div", "road-member");
+        line.appendChild(n.campaign ? link(id, n.campaign) : el("span", "", id));
+        line.appendChild(el("span", "muted", " " + (n.state || n.spec_status || "")));
+        box.appendChild(line);
+      });
+      g.edges.forEach(function (e) {
+        var key = e.from + ">" + e.to;
+        if (listed[key] || (members.indexOf(e.from) < 0 && members.indexOf(e.to) < 0)) return;
+        listed[key] = true;
+        box.appendChild(el("p", "road-cycle-edge", e.to + " depends on " + e.from + ": " +
+                           (e.met ? DEP_WORDS.met : DEP_WORDS.unmet)));
+      });
+      out.push(box);
+    });
+    return out;
+  }
+
   /* ---- the campaign drilldown (SPEC-0430) ---- */
 
   var NOTHING = "nothing recorded for this node";
@@ -1101,14 +1242,16 @@ function createApp(env) {
     try { return decodeURIComponent(m[1]); } catch (e) { return null; }
   }
 
-  function showDrill(on) {
-    var main = $("main"), drill = $("drill");
-    if (main) main.classList.toggle("hidden", on);
-    if (drill) drill.classList.toggle("hidden", !on);
+  function showViews(cid) {
+    var main = $("main"), drill = $("drill"), road = $("road");
+    if (main) main.classList.toggle("hidden", !!cid || rd.project !== null);
+    if (drill) drill.classList.toggle("hidden", !cid);
+    if (road) road.classList.toggle("hidden", rd.project === null);
   }
-
   function route() {
+    routeRoad();
     var cid = routeCid();
+    showViews(cid);
     if (cid === dv.cid) return;
     closeTail();
     dv.cid = cid;
@@ -1118,7 +1261,6 @@ function createApp(env) {
     dv.node = null;
     dv.flowSig = null;
     dv.gen += 1;
-    showDrill(!!cid);
     if (cid) {
       put("drill-title", [el("span", "", cid)]);
       ["drill-state", "drill-flow", "drill-run", "drill-tail", "drill-timeline", "drill-runs"].forEach(function (id) { if ($(id)) put(id, []); });
@@ -1449,12 +1591,14 @@ function createApp(env) {
     if (hidden()) {
       clearPoll();
       clearTick();
+      clearRoadTimer();
       clearLive();                           /* a hidden tab holds no client slot */
       closeTail();
       lv.mode = "off";
       return;
     }
     if (dv.cid) { dv.tail.run = dv.tail.ended ? dv.tail.run : null; loadDrill(); }
+    loadRoad();
     st.visibleSince = env.now();
     clearPoll();
     var p = poll();

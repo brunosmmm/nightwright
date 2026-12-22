@@ -162,6 +162,10 @@ vanishing. Every view has a `--json` twin (`nw.queue.v1`, `nw.campaigns.v1`,
 `nw.queue.backlog.v1`, `nw.queue.graph.v1`, `nw.queue.unqueued.v1`) carrying `title,
 priority, depends_on, blocked_by, waiting_on, park_reason, cost_usd, cap_usd`.
 
+The dashboard's `#/roadmap` view (SPEC-0612, `GET /api/roadmap[?project=P]`) draws the
+`nw.queue.graph.v1` document as one column per dependency `depth`: items in a column do not
+depend on each other.
+
 ## Interactive desk (`nw tui`)
 
 `nw tui` is a human-only ideas desk (SPEC-0098/0099). Textual is a core dependency since

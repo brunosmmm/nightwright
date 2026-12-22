@@ -11,6 +11,7 @@
   `apply_answer` (`answers`), audited.
 - SPEC-0434: the CSRF / plan-token secret persists under `agentic/dashboard/secret`, so a page
   outlives a restart; a successful answer expires the snapshot cache's watermark check.
+- SPEC-0612: `GET /api/roadmap` from the `RoadmapCache` beside the snapshot cache.
 - SPEC-0430: `GET /api/campaigns/<cid>` and the live run tail `GET /api/campaigns/<cid>/tail`.
 - SPEC-0432: the default bind `auto[:PORT]`, one process with a loopback listener (mode `local`)
   and, whenever this host has a tailnet address, a tailnet listener (mode `whois`) kept by
@@ -39,6 +40,7 @@ from . import audit as AU
 from . import campaign as CP
 from . import dashboard_dir, settings
 from . import lifecycle as LC
+from . import roadmap as ROAD
 from . import stream as ST
 from .snapshot import SnapshotCache
 
@@ -67,6 +69,7 @@ class DashboardServer(http.server.ThreadingHTTPServer):
     def __init__(self, cfg, addr, cache, *, mode=None, gate=None, peer=None, hub=None,
                  csrf=None):
         self.cfg, self.cache = cfg, cache
+        self.roadmap = ROAD.beside(cfg, cache)      # SPEC-0612
         self.mode = mode or A.bind_mode(addr[0])
         if self.mode not in ("local", "whois"):
             raise ValueError(f"unknown auth mode {self.mode!r}")
@@ -299,6 +302,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._stream((parse_qs(parts.query).get("rev") or [None])[0])
         if path == "/api/snapshot":
             return self._snapshot()
+        if path == "/api/roadmap":
+            return self._roadmap((parse_qs(parts.query).get("project") or [None])[0])
         m = _CAMPAIGN_ROUTE.match(path)
         if m:
             if m.group(2):
@@ -321,6 +326,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if _etag_matches(self.headers.get("If-None-Match"), rev):
             return self._send(304, headers=[etag])
         self._send(200, raw=data, headers=[etag])
+
+    def _roadmap(self, project):
+        try:
+            doc = self.server.roadmap.get(project)
+        except Exception as e:                  # noqa: BLE001 - keep serving
+            return self._send(503, {"error": f"{type(e).__name__}: {e}"})
+        etag = ("ETag", f'"{doc.rev}"')
+        if _etag_matches(self.headers.get("If-None-Match"), doc.rev):
+            return self._send(304, headers=[etag])
+        self._send(200, raw=doc.body, headers=[etag])
 
     def _campaign(self, cid):
         try:

@@ -311,3 +311,44 @@ def seed_inbox(tmp_path: Path, now=None) -> dict:
     (S.campaign_dir(cfg, I_BAD) / "state.json").write_text("{not json")
     env = {"NW_DATA_DIR": str(data), "NW_CONFIG_DIR": str(conf)}
     return {"cfg": cfg, "env": env, "now": now, "data": data}
+
+
+# ---- SPEC-0612: the roadmap fixture --------------------------------------------------------
+
+# number -> (spec status, depends_on, campaign state or None, project)
+ROADMAP = {930: ("accepted", (), None, "Meta-Tools"),             # stub, `no campaign`
+           931: ("accepted", (), "IMPLEMENTING", "Meta-Tools"),
+           932: ("accepted", (931,), "QUEUED", "Meta-Tools"),
+           933: ("accepted", (932, 935), "QUEUED", "Meta-Tools"),
+           934: ("accepted", (930,), "QUEUED", "Meta-Tools"),
+           935: ("accepted", (), "IMPLEMENTING", "other"),       # external under a filter
+           936: ("accepted", (937,), "QUEUED", "Meta-Tools"),    # a cycle
+           937: ("accepted", (936, 939), "QUEUED", "Meta-Tools"),
+           938: ("accepted", (936,), "QUEUED", "other"),         # depends on the cycle
+           939: ("done", (), None, "Meta-Tools"),                # stub, `delivered`
+           940: ("accepted", (939,), "QUEUED", "Meta-Tools")}    # ready
+
+
+def roadmap_cid(n: int) -> str:
+    return f"SPEC-{n:04d}-20261103-aaaa"
+
+
+def seed_roadmap(tmp_path: Path, now=None) -> dict:
+    """A dependency chain across two projects, a cycle and both kinds of dependency stub, with
+    the spec files in a repo that is also the internal specs dir."""
+    now = now or dt.datetime.now().astimezone()
+    data, conf, repo = tmp_path / "data", tmp_path / "config", tmp_path / "repo"
+    specs = repo / "docs" / "specs"
+    for d in (data, conf, specs):
+        d.mkdir(parents=True, exist_ok=True)
+    cfg = {**make_cfg(data, conf), "specs_dir": str(specs)}
+    for n, (status, deps, state, project) in ROADMAP.items():
+        sid, rel = f"SPEC-{n:04d}", f"docs/specs/{n:04d}-s{n}.md"
+        fm = {"id": sid, "title": f"Roadmap item {n} with a title too long for one box",
+              "status": status, "depends_on": [f"SPEC-{d:04d}" for d in deps]}
+        (repo / rel).write_text(f"---\n{yaml.safe_dump(fm)}---\n", encoding="utf-8")
+        if state:
+            _campaign(cfg, roadmap_cid(n), state, now, created_min=1000 - n, project=project,
+                      repo={"root": str(repo), "base": "main", "branch": f"nw/{sid}"},
+                      spec={"rel_path": rel, "internal": True})
+    return {"cfg": cfg, "data": data, "repo": repo}

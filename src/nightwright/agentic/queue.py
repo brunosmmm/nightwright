@@ -1379,28 +1379,11 @@ def backlog_readiness(cfg, state: dict) -> tuple[bool, list[str]]:
     root_s = repo.get("root") or ""
     root = Path(root_s)
     split = state.get("kind") == "split"
-    rel = (state.get("split") or {}).get("original_rel") if split \
-        else (state.get("spec") or {}).get("rel_path")
-    rel = rel or ""
-    if split:
-        spec_path = root / rel
-        fm = _read_frontmatter_text(spec_path)
-        if fm is None:
-            return False, ["spec file missing"]
-    else:
-        text, from_branch = _campaign_spec_text(state)
-        if from_branch:
-            if text is None:
-                return False, ["spec file missing"]
-            fm = _parse_frontmatter_text(text)
-            if fm is None:
-                return False, ["spec file missing"]
-        else:
-            spec_path = root / rel
-            fm = _read_frontmatter_text(spec_path)
-            if fm is None:
-                return False, ["spec file missing"]
-        spec_path = root / ((state.get("spec") or {}).get("rel_path") or "")
+    spec_path = root / (((state.get("split") or {}).get("original_rel") if split
+                         else (state.get("spec") or {}).get("rel_path")) or "")
+    fm = _read_frontmatter_text(spec_path) if split else _admission_frontmatter(state)
+    if fm is None:
+        return False, ["spec file missing"]
     blocked = []
     status = str(fm.get("status") or "")
     allowed = ("accepted", "in-progress") if state.get("force") else ("accepted",)
@@ -1414,26 +1397,44 @@ def backlog_readiness(cfg, state: dict) -> tuple[bool, list[str]]:
     if deps is None:
         return False, ["spec file missing"]
     for dep in deps:
-        dep = str(dep)
-        camp = _dep_campaign(cfg, dep, state.get("project"))
-        merged = (camp or {}).get("state") == "MERGED"
-        try:
-            found = _find_dep_spec(spec_path.parent, dep)
-        except ValueError:                      # malformed or unmatched id
-            found = None
-        dep_fm = _read_frontmatter_text(found) if found is not None else None
-        if dep_fm is None:                      # unmatched, oversize, unreadable, pathological
-            if not merged:                      # SPEC-0347: the base may predate the export
-                blocked.append(f"{dep} not found")
-            continue
-        met, why = dependency_met(spec_path.parent, dep, dep_fm,
-                                  {str(fm["id"])} if fm.get("id") else set())
-        if met or merged:                       # SPEC-0347: a merged PR the base lacks yet
-            continue
-        if (camp or {}).get("state") == "HANDED_OFF":
-            why += f"; PR open, campaign {camp.get('id')} handed off"
-        blocked.append(f"waiting on {dep} ({why})")
+        why = _dep_blocker(cfg, state, str(dep), fm.get("id"))
+        if why:
+            blocked.append(why)
     return not blocked, blocked
+
+
+def _admission_frontmatter(state: dict) -> dict | None:
+    """The front matter admission reads for a non-split spec campaign: the branch or worktree copy
+    (SPEC-0539), else the base checkout's. None when it is missing or unreadable."""
+    text, from_branch = _campaign_spec_text(state)
+    if from_branch:
+        return None if text is None else _parse_frontmatter_text(text)
+    root = Path((state.get("repo") or {}).get("root") or "")
+    return _read_frontmatter_text(root / ((state.get("spec") or {}).get("rel_path") or ""))
+
+
+def _dep_blocker(cfg, state: dict, dep: str, spec_id=None) -> str | None:
+    """Why `dep` is not delivered for the campaign `state`, or None. The one rule behind both
+    admission and the roadmap's `edges[].met` (SPEC-0612). The file is resolved next to the
+    campaign's spec in the base checkout; `spec_id` is the dependent's own id (cycle guard)."""
+    root = Path((state.get("repo") or {}).get("root") or "")
+    specs_dir = (root / ((state.get("spec") or {}).get("rel_path") or "")).parent
+    camp = _dep_campaign(cfg, dep, state.get("project"))
+    merged = (camp or {}).get("state") == "MERGED"
+    try:
+        found = _find_dep_spec(specs_dir, dep)
+    except ValueError:                          # malformed or unmatched id
+        found = None
+    dep_fm = _read_frontmatter_text(found) if found is not None else None
+    if dep_fm is None:                          # unmatched, oversize, unreadable, pathological
+        # SPEC-0347: the base may predate the export
+        return None if merged else f"{dep} not found"
+    met, why = dependency_met(specs_dir, dep, dep_fm, {str(spec_id)} if spec_id else set())
+    if met or merged:                           # SPEC-0347: a merged PR the base lacks yet
+        return None
+    if (camp or {}).get("state") == "HANDED_OFF":
+        why += f"; PR open, campaign {camp.get('id')} handed off"
+    return f"waiting on {dep} ({why})"
 
 
 def after_entries(state: dict) -> list[dict]:
@@ -9455,29 +9456,77 @@ def _cycles(nodes: list, deps_of: dict) -> list[list[str]]:
     return sorted(out)
 
 
+def _depths(deps_of: dict, cycles: list) -> dict:
+    """SPEC-0612: longest-path depth per node, each cycle collapsed to one vertex so it counts as
+    one step; None for the cycle members themselves. Iterative."""
+    comp = {k: k for k in deps_of}
+    for cyc in cycles:
+        for member in cyc:
+            comp[member] = cyc[0]
+    below: dict = {c: set() for c in comp.values()}
+    for k, deps in deps_of.items():
+        below[comp[k]].update(comp[d] for d in deps if comp[d] != comp[k])
+    level: dict = {}
+    for top in below:
+        work = [top]
+        while work:
+            v = work[-1]
+            if v in level:
+                work.pop()
+                continue
+            todo = [w for w in below[v] if w not in level]
+            if todo:
+                work.extend(todo)
+                continue
+            level[v] = max((level[w] + 1 for w in below[v]), default=0)
+            work.pop()
+    in_cycle = {m for c in cycles for m in c}
+    return {k: None if k in in_cycle else level[comp[k]] for k in deps_of}
+
+
+def _graph_deps(st: dict) -> list[str] | None:
+    """SPEC-0612: a queued non-split spec campaign's `depends_on` from the copy admission reads;
+    None for any other campaign, or when that copy has no valid list."""
+    if (st.get("state") != "QUEUED" or st.get("kind") in ("merge", "split", *RM.RED_KINDS)
+            or has_no_spec(st)):
+        return None
+    fm = _admission_frontmatter(st)
+    deps = None if fm is None else _readiness_dep_ids(fm)
+    return None if deps is None else [str(d) for d in deps if d]
+
+
 def graph_view(cfg, project=None, include_terminal=False) -> dict:
     """SPEC-0356 `nw.queue.graph.v1`: campaigns as a dependency DAG keyed by spec id. Every
     `depends_on` id with no node becomes a stub (its spec status read from the specs dir), so an
     unqueued dependency is visible; under `project`, stubs from elsewhere are kept, `external`.
-    Edges are `dep → dependent` from `depends_on` only. Pure over `list_campaigns` + spec files."""
+    Edges are `dep → dependent` from `depends_on` only. Pure over `list_campaigns` + spec files.
+    SPEC-0612 adds `depth`, `ready`, `edges[].met` and `projects`."""
     sts = store.list_campaigns(cfg, include_terminal=include_terminal)
     backlog = {b["campaign"]: b for b in backlog_view(cfg)}
     by_key: dict = {}
     for st in sts:
         by_key.setdefault(_node_key(st), []).append(st)
     nodes: dict = {}
+    owners: dict = {}                               # node key -> the campaign the node is
+    projects: set = set()
     for key, group in by_key.items():
         st = _pick_campaign(group)
+        if st.get("project"):
+            projects.add(str(st["project"]))
         if project and st.get("project") != project:
             continue
+        owners[key] = st
         rv = row_view(cfg, st, backlog.get(st.get("id")))
+        deps = _graph_deps(st)
         nodes[key] = {"id": key, "campaign": st.get("id"), "kind": st.get("kind") or "spec",
                       "state": st.get("state"), "spec_status": None, "title": rv["title"],
                       "project": st.get("project"), "priority": rv["priority"],
                       "cost_usd": rv["cost_usd"], "cap_usd": rv["cap_usd"],
                       "park_reason": rv["park_reason"], "blocked_by": rv["blocked_by"],
-                      "waiting_on": rv["waiting_on"], "depends_on": rv["depends_on"],
+                      "waiting_on": rv["waiting_on"],
+                      "depends_on": rv["depends_on"] if deps is None else deps,
                       "stub": False, "external": False,
+                      "ready": bool((backlog.get(st.get("id")) or {}).get("ready")),
                       "_key": admission_key(st)}
     for key in list(nodes):
         for dep in nodes[key]["depends_on"]:
@@ -9498,7 +9547,7 @@ def graph_view(cfg, project=None, include_terminal=False) -> dict:
                           "spec_status": status, "title": title, "project": proj,
                           "priority": None, "cost_usd": None, "cap_usd": None,
                           "park_reason": None, "blocked_by": [], "waiting_on": [],
-                          "depends_on": [], "stub": True,
+                          "depends_on": [], "stub": True, "ready": False,
                           "external": bool(project) and (proj or INTERNAL_PROJECT) != project,
                           "_key": (99, "", dep)}
     edges = sorted({(d, k) for k, n in nodes.items() for d in n["depends_on"] if d in nodes})
@@ -9508,14 +9557,18 @@ def graph_view(cfg, project=None, include_terminal=False) -> dict:
     roots = sorted((k for k in nodes if k not in in_cycle
                     and not [d for d in deps_of[k] if d not in in_cycle]),
                    key=lambda k: nodes[k]["_key"])
+    depth = _depths(deps_of, cycles)
     out_nodes = []
     for k in sorted(nodes, key=lambda k: nodes[k]["_key"]):
         n = dict(nodes[k])
         n.pop("_key")
+        n["depth"] = depth[k]
         out_nodes.append(n)
     return {"schema": "nw.queue.graph.v1", "nodes": out_nodes,
-            "edges": [{"from": a, "to": b} for a, b in edges], "roots": roots,
-            "cycles": cycles}
+            "edges": [{"from": a, "to": b,      # only a campaign node (in `owners`) has deps
+                       "met": _dep_blocker(cfg, owners[b], a, owners[b].get("spec_id")) is None}
+                      for a, b in edges],
+            "roots": roots, "cycles": cycles, "projects": sorted(projects)}
 
 
 UNQUEUED_STATUSES = ("accepted", "proposed", "draft")

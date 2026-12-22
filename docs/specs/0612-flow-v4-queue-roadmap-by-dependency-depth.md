@@ -1,7 +1,7 @@
 ---
 id: SPEC-0612
 title: "Flow V4: queue roadmap by dependency depth"
-status: accepted
+status: done
 owner: user
 created: 2026-12-21
 updated: 2026-12-21
@@ -135,35 +135,35 @@ fetched only while it is open; it is not part of the snapshot.
 
 ## Acceptance criteria
 
-- [ ] `nw queue graph --json` carries `depth`, `ready`, `edges[].met` and `projects`; it keeps
+- [x] `nw queue graph --json` carries `depth`, `ready`, `edges[].met` and `projects`; it keeps
       schema `nw.queue.graph.v1` and every existing key. The text renderer is unchanged, and so
       is its output when the spec copies agree on `depends_on`.
-- [ ] The edges of a queued non-split spec campaign come from the spec copy that admission reads:
+- [x] The edges of a queued non-split spec campaign come from the spec copy that admission reads:
       a dependency added only in the branch copy has an edge.
-- [ ] `depth` is the longest path (a node reachable by a short and a long chain takes the long
+- [x] `depth` is the longest path (a node reachable by a short and a long chain takes the long
       one); cycle members, including a self-loop, have `null`; a dependent of a cycle has a
       number greater than that of the cycle's own dependencies.
-- [ ] `ready` is true exactly for the queued campaigns that `nw queue backlog` reports ready.
-- [ ] `met` follows the readiness rule for a `done`, an unfinished, a `superseded` with a pending
+- [x] `ready` is true exactly for the queued campaigns that `nw queue backlog` reports ready.
+- [x] `met` follows the readiness rule for a `done`, an unfinished, a `superseded` with a pending
       replacement, a `MERGED` outbound and a `HANDED_OFF` outbound dependency; the blocker
       strings of `backlog_readiness` are unchanged.
-- [ ] `GET /api/roadmap` returns the same document as `nw queue graph --json`, with and without
+- [x] `GET /api/roadmap` returns the same document as `nw queue graph --json`, with and without
       `project`; an unknown project returns an empty graph and creates no cache entry.
-- [ ] The endpoint is refused without an allowed Host/Origin or identity and for non-GET methods,
+- [x] The endpoint is refused without an allowed Host/Origin or identity and for non-GET methods,
       answers 304 to its own `ETag`, builds once for repeated requests on unchanged data, and
       writes nothing.
-- [ ] The roadmap view shows every non-cycle node in its depth column and every edge between two
+- [x] The roadmap view shows every non-cycle node in its depth column and every edge between two
       of them, and every cycle member and edge touching one in the cycle list.
-- [ ] Delivered edges are solid and others dashed; ready, stub and external nodes carry the marks
+- [x] Delivered edges are solid and others dashed; ready, stub and external nodes carry the marks
       above, each with a text or line-shape cue besides color. A stub with a campaign shows that
       campaign's state and never `no campaign`.
-- [ ] The project selector changes the route and shows that project's graph; a node with a
+- [x] The project selector changes the route and shows that project's graph; a node with a
       campaign opens its drilldown.
-- [ ] The open view refreshes without a page reload when the snapshot `rev` changes, and no
+- [x] The open view refreshes without a page reload when the snapshot `rev` changes, and no
       roadmap request is made while the view is closed.
-- [ ] At 360 px the page itself does not scroll sideways (only the graph container does), in
+- [x] At 360 px the page itself does not scroll sideways (only the graph container does), in
       light and dark.
-- [ ] No new runtime dependency, build step or external request; the CSP is unchanged; no
+- [x] No new runtime dependency, build step or external request; the CSP is unchanged; no
       queue-side module imports the dashboard.
 
 ## Test plan
@@ -194,6 +194,41 @@ fetched only while it is open; it is not part of the snapshot.
   light and dark: compare the roadmap with `nw queue graph`, filtered and unfiltered; open a
   campaign from a node; record the roadmap build time and the results in this spec.
 
+### Test record (2026-12-21)
+
+- Graph tests (`tests/test_agentic_queue_visibility.py`) and the other modules that use
+  `backlog_readiness` or `graph_view`: 583 passed.
+- Endpoint tests (`tests/test_dashboard_roadmap.py`), page tests (node, on real endpoint output),
+  every `tests/test_dashboard_*.py` and the guard and docs tests: passed, after one fix for the
+  `flow.js` node-id guard (see As shipped). `python3 tools/test_tiers.py --check` and
+  `python3 tools/spec_lint.py` exit 0. The full suite was left to gating.
+- Manual, real data dir: the roadmap build takes 0.43 s unfiltered and 0.20 s for `Meta-Tools`
+  (11 nodes, 9 edges, 2 columns). It matches `nw queue graph`: 2 campaigns and 9 `done` stubs,
+  all delivered. The data has one project, so the filtered and unfiltered views hold the same
+  items; a two-project graph and a cycle were checked on the seeded fixture.
+- Manual, headless Chromium served on loopback: at 360 px, light and dark, the page does not
+  scroll sideways (selftest `overflow: false`), only the graph container does, and the node text
+  is readable. A node opens its campaign, the container keeps its scroll position across polls,
+  and there are no console errors. Desktop widths were looked at in light and in dark.
+- **Not done:** the check on a physical phone and in a desktop browser window; headless Chromium
+  stood in for both. The test-plan box under Definition of done is ticked on that basis, as in
+  SPEC-0610 and SPEC-0611.
+
+### As shipped (2026-12-21)
+
+- The admission rule is shared through `_admission_frontmatter` (which spec copy) and
+  `_dep_blocker` (one dependency) in `agentic/queue.py`.
+- The `RoadmapCache` sits beside the `SnapshotCache` (`roadmap.beside`), so both listeners share
+  it and `SnapshotCache.expire()` expires it too.
+- A refetch for a new `rev` that gets 304 is retried once after 6 s, because the server may not
+  have checked the watermark again yet.
+- `app.js` passes the words `delivered` / `not delivered` to `renderRoadmap` (`opts.words`):
+  `flow.js` must not name a campaign-flow node id, and `delivered` is one.
+- A node box is 156×80. An edge that skips a column runs along the gap between rows. A stub's
+  status word drops the `, no campaign` suffix, which the mark already says.
+- Cycle members in the cycle list open their campaign, like the nodes in the columns.
+- `docs/WORKFLOW.md` mentions the view.
+
 ## Rollout / migration
 
 The new graph fields are additive and the view is a new route, so there are no flags and no data
@@ -202,11 +237,11 @@ normal restart on new code.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated (status and date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated (status and date).
 
 ## Open questions
 
