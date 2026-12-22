@@ -1,0 +1,195 @@
+---
+id: SPEC-0612
+title: "Flow V4: queue roadmap by dependency depth"
+status: proposed
+owner: user
+created: 2026-12-21
+milestone: "M9: agentic workflow"
+kind: feature
+tags: [agentic, dashboard, visualization, observability, queue]
+parent: SPEC-0608
+source_idea: IDEA-1527
+depends_on: [SPEC-0356, SPEC-0402, SPEC-0430, SPEC-0610, SPEC-0611]
+---
+
+## Context
+
+`queue.graph_view` (`nw.queue.graph.v1`, [SPEC-0356](./0356-queue-visibility-cli-lists-graph-unqueued.md))
+already builds the queue's dependency graph: one node per campaign keyed by spec id, stubs for
+dependencies with no open campaign, edges from `depends_on`, roots and cycles. Only
+`nw queue graph` draws it, as a text tree. The tree does not show which items can run in
+parallel, and it cannot be read from the phone. The dashboard shows the queue only as a backlog
+count and its first rows.
+
+This is the fourth child of
+[SPEC-0608](./0608-flow-visualization-in-the-web-dashboard.md) and serves its goal G4 (planning).
+
+## Goals / Non-goals
+
+**Goals**
+- Add a longest-path depth to `nw.queue.graph.v1`, so items in one column do not depend on each
+  other.
+- A dashboard roadmap view with one column per depth, that shows which dependencies are
+  delivered, which items are ready, which are stubs or external, and which are in a cycle.
+- A project filter.
+- The roadmap and queue admission never disagree about whether a dependency is delivered.
+
+**Non-goals**
+- Any change to admission, dependency rules, states or priorities. The view is read-only.
+- Drawing `--after` ordering (SPEC-0423) as edges. The graph stays `depends_on` only, and an
+  item held by `after` is simply not outlined as ready.
+- Terminal campaigns in the dashboard view (`nw queue graph --all` keeps that in the CLI).
+- Expanding the dependencies of a stub. Depth counts the graph that is shown.
+- A change to the text output of `nw queue graph`, a TUI view, or new runtime dependencies.
+
+## Decision
+
+`queue.graph_view` gains `depth` and `ready` per node, `met` per edge and a `projects` list, all
+additive to `nw.queue.graph.v1`. The dashboard serves that document unchanged at
+`GET /api/roadmap[?project=P]`, so `nw queue graph --json [--project P]` is its CLI parity, and
+`flow.js` draws it as an SVG of depth columns on a new `#/roadmap` page view. The roadmap is
+fetched only while it is open; it is not part of the snapshot.
+
+## Design
+
+### Graph fields (`agentic/queue.py`)
+
+| Field | Value |
+|---|---|
+| `nodes[].depth` | 0 for a node with no dependency in the graph, else 1 + the largest depth among its dependencies; `null` for a cycle member |
+| `nodes[].ready` | `true` only for a `QUEUED` campaign whose `backlog_view` row is ready |
+| `edges[].met` | `true` when the dependency is delivered for that dependent |
+| `projects` | sorted projects of the campaigns in the graph before the project filter |
+
+- **Depth** is computed on the graph with each cycle of `cycles` collapsed to one vertex, so a
+  cycle counts as one step: a node that depends on a cycle member still gets a number, one more
+  than the cycle's own level. The cycle's members report `null`. The computation is pure and
+  iterative (no recursion).
+- **Delivered** uses the readiness rule, not the stub's `spec_status` text. The per-dependency
+  body of the loop in `backlog_readiness` moves into one helper (spec file resolution in the
+  dependent's base specs directory, `dependency_met`, and the outbound `MERGED` campaign rule of
+  SPEC-0347) that returns the blocker text or nothing. `backlog_readiness` and `graph_view` both
+  call it. Blocker strings and admission behavior do not change. So `done` is met, `superseded`
+  is met only with its replacements, a `MERGED` outbound campaign is met, and `HANDED_OFF` is not.
+
+### Server (`agentic/dashboard/roadmap.py`, `server.py`)
+
+- `RoadmapCache` holds one `SnapshotCache` per filter (no filter, or a project listed in
+  `projects`), with a builder that returns the graph, its JSON bytes and their hash. This gives
+  the snapshot's sharing, watermark, `refresh_s` and `max_stale_s` behavior, and no work without
+  a request. `max_stale_s` picks up spec-file edits, which the watermark does not see.
+- A project that is not in `projects` gets the empty graph (what `graph_view` returns for it)
+  and creates no cache entry. Entries for projects that left the list are dropped.
+- `GET /api/roadmap` goes through the same Host/Origin, identity and method checks as
+  `/api/snapshot`. The response carries an `ETag`; a matching `If-None-Match` gets 304. A builder
+  failure is a 503 with the error, as for a campaign document.
+
+### Page (`static/index.html`, `app.js`, `flow.js`, `app.css`)
+
+- The header gets a `Roadmap` link. Routes are `#/roadmap` and `#/roadmap/<project>`; the view
+  has a back link and a project `<select>` (`All projects` plus `projects`) that sets the route.
+- The page fetches on entering the view, when the snapshot `rev` changes, and every 60 s while
+  the view is open and visible. A 304 leaves the drawing alone, so the scroll position stays. A
+  late response for a previous filter is discarded. A failed fetch shows a message.
+- `flow.js` exports `renderRoadmap(doc, graph, opts)`. It returns the columns and draws nothing
+  from any other source. Column `n` holds the nodes with `depth == n`, in payload order
+  (admission order). One viewBox unit is one CSS pixel and the container scrolls sideways, so
+  10-unit text stays readable at 360 px.
+- A node box shows its id, a status word (campaign `state`, or `spec_status` for a stub) and a
+  shortened title, with the full text in an SVG `<title>` that also names each dependency and
+  whether it is delivered. Tapping or pressing Enter on a node with a campaign opens `#/c/<cid>`.
+- Marks never rely on color alone:
+
+| What | Mark |
+|---|---|
+| dependency delivered / not delivered | solid / dashed edge |
+| ready item | thick outline and the word `ready` |
+| stub | dotted box and `no campaign`; `delivered` instead when all its outgoing edges are met |
+| external dependency | `external` and its project |
+
+- Cycles are listed below the columns, not placed in them: each cycle's members, then every edge
+  that touches a member, as text with `delivered` or `not delivered`. Those edges are not drawn.
+- A one-line caption gives the item, column, ready and cycle counts; a one-line legend explains
+  the marks. An empty graph says there are no open items.
+- All text enters through `textContent`, styling is by class in `app.css`, and the CSP is
+  unchanged.
+
+## Alternatives considered
+
+- **Put the graph in the snapshot** — every client would pay for it on every change, and the
+  project filter would have to be reimplemented in JS.
+- **Filter by project in the page** — the same duplication: `graph_view` decides which
+  dependencies stay as external stubs.
+- **Judge delivery from `spec_status`** — it disagrees with admission for superseded specs and
+  for merged outbound PRs that the base checkout does not have yet.
+- **HTML columns without drawn edges** — the epic asks for edges, solid once delivered.
+
+## Acceptance criteria
+
+- [ ] `nw queue graph --json` carries `depth`, `ready`, `edges[].met` and `projects`; it keeps
+      schema `nw.queue.graph.v1` and every existing key, and the text output is unchanged.
+- [ ] `depth` is the longest path (a node reachable by a short and a long chain takes the long
+      one); cycle members, including a self-loop, have `null`; a dependent of a cycle has a
+      number greater than that of the cycle's own dependencies.
+- [ ] `ready` is true exactly for the queued campaigns that `nw queue backlog` reports ready.
+- [ ] `met` follows the readiness rule for a `done`, an unfinished, a `superseded` with a pending
+      replacement, a `MERGED` outbound and a `HANDED_OFF` outbound dependency; the blocker
+      strings of `backlog_readiness` are unchanged.
+- [ ] `GET /api/roadmap` returns the same document as `nw queue graph --json`, with and without
+      `project`; an unknown project returns an empty graph and creates no cache entry.
+- [ ] The endpoint is refused without an allowed Host/Origin or identity and for non-GET methods,
+      answers 304 to its own `ETag`, builds once for repeated requests on unchanged data, and
+      writes nothing.
+- [ ] The roadmap view shows every non-cycle node in its depth column and every edge between two
+      of them, and every cycle member and edge touching one in the cycle list.
+- [ ] Delivered edges are solid and others dashed; ready, stub and external nodes carry the marks
+      above, each with a text or line-shape cue besides color.
+- [ ] The project selector changes the route and shows that project's graph; a node with a
+      campaign opens its drilldown.
+- [ ] The open view refreshes without a page reload when the snapshot `rev` changes, and no
+      roadmap request is made while the view is closed.
+- [ ] At 360 px the page itself does not scroll sideways (only the graph container does), in
+      light and dark.
+- [ ] No new runtime dependency, build step or external request; the CSP is unchanged; no
+      queue-side module imports the dashboard.
+
+## Test plan
+
+- **Graph tests** (extend `tests/test_agentic_queue_visibility.py`, which keeps its tier): on the
+  `dag` fixture plus a long-and-short chain, a self-loop and a dependent of a cycle, assert
+  `depth`, `ready` against `backlog_view`, `met` for each dependency case above, `projects` under
+  a filter, and that the existing tree output and blocker strings still pass.
+- **Endpoint tests:** new `tests/test_dashboard_roadmap.py` with
+  `pytestmark = pytest.mark.fast`. Drive the real server on a seeded data dir
+  (`tests/fixtures/dashboard_data.py`, extended with a dependency chain across two projects and a
+  cycle): parity with the CLI JSON with and without `project`, unknown project, refusals, 304,
+  one build for two requests, a rebuild after a campaign change, a 503 on a failing builder, and
+  no file written.
+- **Page tests** (extend `tests/test_dashboard_page_logic.py`, running the page JS under node on
+  real endpoint output): node column positions, edge classes, the marks and their words, the
+  cycle list, the project selector route, node activation, 304 keeping the drawing, a discarded
+  late response, refetch on a new `rev`, and no request while closed.
+- **Regression guard:** update `tests/test_dashboard_packaging.py` to require `roadmap.py`; run
+  the affected tests, which include the dashboard import-graph, read-only and asset tests;
+  `python3 tools/test_tiers.py --check` exits 0; `python3 tools/spec_lint.py` exits 0.
+- **Manual verification:** against the real data dir, in a desktop browser and on the phone,
+  light and dark: compare the roadmap with `nw queue graph`, filtered and unfiltered; open a
+  campaign from a node; record the roadmap build time and the results in this spec.
+
+## Rollout / migration
+
+The new graph fields are additive and the view is a new route, so there are no flags and no data
+migration. The existing dashboard lists stay. A running dashboard serves the view after its
+normal restart on new code.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` regenerated (status and date).
+
+## Open questions
+
+None. Box sizes, spacing and colors are decided during implementation and tuned from use.

@@ -328,10 +328,11 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [ ] [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) — accepted
   - [x] [SPEC-0596](./specs/0596-delta-rule-never-demotes-major-or-must-fix.md) Delta rule never demotes a major or must_fix finding (basis_outside_delta marker) — done
   - [x] [SPEC-0597](./specs/0597-security-major-always-blocks.md) A security major from any reviewer always blocks — done
-- **[SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) — Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow** · accepted · (3/3 done)
+- **[SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) — Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow** · accepted · (3/4 done)
   - [x] [SPEC-0609](./specs/0609-flow-v1-flow-definition-and-campaign-overlay.md) Flow V1: flow definition and campaign overlay — done
   - [x] [SPEC-0610](./specs/0610-flow-v2-run-cards-on-the-dashboard.md) Flow V2: run cards on the dashboard — done
   - [x] [SPEC-0611](./specs/0611-flow-v3-campaign-flow-graph-in-the-drilldown.md) Flow V3: campaign flow graph in the drilldown — done
+  - [ ] [SPEC-0612](./specs/0612-flow-v4-queue-roadmap-by-dependency-depth.md) Flow V4: queue roadmap by dependency depth — proposed
 
 ## Active & planned
 
@@ -373,6 +374,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0556](./specs/0556-resumable-implementer-and-reviewer-sessions.md) | Resumable implementer and reviewer sessions per backend, with a fresh-session fallback | feature | in-progress | — | 2026-11-11 |
 | [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) | Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) | feature | accepted | — | 2026-11-12 |
 | [SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) | Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow | epic | accepted | M9: agentic workflow | 2026-12-21 |
+| [SPEC-0612](./specs/0612-flow-v4-queue-roadmap-by-dependency-depth.md) | Flow V4: queue roadmap by dependency depth | feature | proposed | M9: agentic workflow | 2026-12-21 |
 
 ## Done
 
