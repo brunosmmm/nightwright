@@ -152,10 +152,10 @@ test("live: the stream opens, shows live, renders pushed snapshots and ignores a
   t.streams[0].push("retry: 3000\n\n" + wireOf(snap("r1", 2)));
   await settle();
   assert.equal(t.text("spend"), "spend today $2.00");
-  const written = t.doc.getElementById("counts").replaced;
+  const written = t.doc.getElementById("spend").replaced;
   t.streams[0].push(wireOf(snap("r1", 99)));             // same rev: must not repaint
   await settle();
-  assert.equal(t.doc.getElementById("counts").replaced, written);
+  assert.equal(t.doc.getElementById("spend").replaced, written);
   assert.equal(t.text("spend"), "spend today $2.00");
   t.streams[0].push(wireOf(snap("r2", 3)));
   await settle();

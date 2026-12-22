@@ -376,7 +376,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0556](./specs/0556-resumable-implementer-and-reviewer-sessions.md) | Resumable implementer and reviewer sessions per backend, with a fresh-session fallback | feature | in-progress | — | 2026-11-11 |
 | [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) | Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) | feature | accepted | — | 2026-11-12 |
 | [SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) | Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow | epic | accepted | M9: agentic workflow | 2026-12-21 |
-| [SPEC-0621](./specs/0621-dashboard-home-status-line-first-in-flight-rows.md) | Dashboard home: status line first, in-flight rows, collapsed delivered strip, deduplicated recent events | feature | accepted | — | 2026-12-22 |
 
 ## Done
 
@@ -918,6 +917,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0618](./specs/0618-dashboard-opaque-sticky-header-and-the-global.md) | Dashboard: sticky header stays on top, and the health line counts parked campaigns | feature | done | — | 2026-12-22 |
 | [SPEC-0619](./specs/0619-dashboard-flow-overlay-api-per-node-wait-work.md) | Dashboard flow overlay API: per-node work and wait time | feature | done | — | 2026-12-22 |
 | [SPEC-0620](./specs/0620-dashboard-colour-tokens-one-meaning-per-hue-time.md) | Dashboard colour tokens: one meaning per hue, contrast check and recolouring of existing marks | feature | done | — | 2026-12-22 |
+| [SPEC-0621](./specs/0621-dashboard-home-status-line-first-in-flight-rows.md) | Dashboard home: status line first, in-flight rows, collapsed delivered strip, deduplicated recent events | feature | done | — | 2026-12-22 |
 
 ## Superseded / rejected
 

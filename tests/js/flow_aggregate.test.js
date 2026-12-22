@@ -50,7 +50,7 @@ const nodeOf = (t, id) => byClass(svgOf(t), "flow-node").find((g) => g.attrs["da
 const textOf = (t, cls) => byClass(t.doc.getElementById("agg-summary"), cls)[0].textContent;
 
 test("the page is linked from the first screen and hides the other views", SKIP, async () => {
-  assert.match(HTML, /<h2>Flows<\/h2>\s*<a [^>]*href="#\/flow"/);
+  assert.match(HTML, /<h2>In flight<\/h2>\s*<a [^>]*href="#\/flow"/);
   const fx = fixture();
   const t = await open("", () => resp(200, fx.all));
   assert.equal(t.calls.length, 0, "read only when opened");

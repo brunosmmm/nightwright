@@ -10193,6 +10193,9 @@ def dashboard_payload(cfg, *, project=None, recent=5, recent_hours=24, now=None)
     attention = needs_you + conductor
     backlog.sort(key=lambda b: b["position"])
     delivered.sort(key=lambda d: d["finished_age_s"])
+    # SPEC-0621: counted before the cut, so the number is true above `recent`
+    finished_by_state = {s: sum(d["state"] == s for d in delivered)
+                         for s in ("MERGED", "HANDED_OFF", "ABANDONED")}
     delivered = delivered[:recent]
     ready = sum(1 for b in backlog if b["ready"])
     # SPEC-0217: the journal records carry no project, so --project hides the rows
@@ -10224,6 +10227,7 @@ def dashboard_payload(cfg, *, project=None, recent=5, recent_hours=24, now=None)
                                           for it in active for c in it["reviews"])
                    + sum(r["status"] == "running" for r in spec_reviews),
                    "ready": ready, "blocked": len(backlog) - ready, "delivered": len(delivered),
+                   "finished_by_state": finished_by_state,
                    "spend_today_usd": round(spend_today, 4), "by_project": by_project},
         "active": active, "needs_you": needs_you, "conductor_handling": conductor,
         "attention": attention, "spec_reviews": spec_reviews, "waiting": waiting,

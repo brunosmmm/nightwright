@@ -141,6 +141,29 @@ def test_roadmap_marks_differ_by_line_shape_not_color_alone():
                 assert re.fullmatch(r"var\(--[a-z][a-z0-9-]*\)|none|inherit", decls[prop]), (selectors, prop)
 
 
+def test_home_sections_order_and_closed_strip():
+    """SPEC-0621: status line, spend, Needs you, In flight, delivered strip, footer."""
+    html = shipped("index.html")
+    main = html[html.index('<main id="main">'):html.index("</main>")]
+    ids = re.findall(r'\bid="([^"]+)"', main)
+    assert ids == ["main", "statusline", "spend", "needs", "agg-link", "flow", "done-card",
+                   "done-summary", "done", "foot", "health", "events"]
+    assert main.split("\n")[1].strip().startswith('<p id="statusline"')
+    strip = re.search(r'<details id="done-card"[^>]*>', main).group(0)
+    assert not re.search(r"\bopen\b", strip)
+    assert '<footer id="foot">' in main
+    assert "<h2>Counts</h2>" not in main and "<h2>Active</h2>" not in main
+
+
+def test_home_footer_is_quiet_and_row_graphs_are_capped():
+    """SPEC-0621: no card look on the footer; a full-width row does not enlarge the graph."""
+    foot = declared("#foot")
+    assert foot["color"] == "var(--muted)" and foot["font-size"] == "0.85rem"
+    assert foot["border-top"] == "1px solid var(--line)"
+    assert "background" not in foot and "border" not in foot
+    assert declared(".flight-row .flow-graph")["max-width"] == "28rem"
+
+
 def test_index_html_has_no_inline_code():
     html = shipped("index.html")
     for m in re.finditer(r"<script\b([^>]*)>(.*?)</script>", html, re.S):

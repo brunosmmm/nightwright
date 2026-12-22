@@ -12,7 +12,7 @@ const { Document, Element, Clock, checkGeometry, flatten, overlayEdges } = requi
 const STATIC = path.join(__dirname, "..", "..", "src", "nightwright", "agentic", "dashboard", "static");
 const APP = require(path.join(STATIC, "app.js"));
 const IDS = [...fs.readFileSync(path.join(STATIC, "index.html"), "utf8").matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
-const DATA_IDS = ["flow", "needs", "counts", "spend", "active", "health", "events"];
+const DATA_IDS = ["flow", "needs", "spend", "done", "health", "events"];
 
 // every attribute the page sets; of the SVG ones (SPEC-0610) only aria-label is data-derived
 const ATTRS = ["max", "aria-valuenow", "aria-valuemax", "title", "data-esc", "type", "open",
@@ -105,12 +105,14 @@ test("real snapshot on the SPEC-0401 fixture renders the page", { skip: !process
   t.app.start();
   await t.app.idle();
   assert.equal(t.text("spend"), `spend today $${s.totals.spend_today_usd.toFixed(2)}`);
-  assert.equal(t.text("counts"), fx.counts_line);
-  const cards = t.doc.getElementById("active").children;
-  assert.equal(cards.length, s.active.length);
-  const a = s.active[0];
-  assert.ok(cards[0].textContent.includes(`$${a.cost_usd.toFixed(2)} / $${a.cap_usd.toFixed(2)}`));
-  const bar = t.doc.created.find((e) => e.tag === "progress");
+  assert.equal(t.text("statusline"), APP.homeModel(s).line);
+  const model = APP.homeModel(s);
+  const rows = t.doc.getElementById("flow").children;
+  assert.equal(rows.length, model.inflight.length);
+  const i = model.inflight.findIndex((e) => e.list === "active");
+  const a = model.inflight[i].row;
+  assert.ok(rows[i].textContent.includes(`$${a.cost_usd.toFixed(2)} / $${a.cap_usd.toFixed(2)}`));
+  const bar = rows[i].find((e) => e.tag === "progress")[0];
   assert.equal(bar.attrs["aria-valuenow"], String(Math.min(100, Math.round((a.cost_usd / a.cap_usd) * 100))));
   const needs = t.text("needs");
   assert.ok(needs.includes("ESC-0001") && needs.includes("main_not_on_base"), needs);
@@ -135,7 +137,7 @@ test("markup in snapshot values renders literally", async () => {
   t.app.start();
   await t.app.idle();
   assert.ok(t.text("needs").includes(bad));
-  assert.ok(t.text("active").includes(bad));
+  assert.ok(t.text("flow").includes(bad));
   assert.ok(t.text("events").includes(bad));
   const tags = new Set(t.doc.created.map((e) => e.tag));
   assert.ok(!tags.has("img"), [...tags].join());
@@ -248,19 +250,19 @@ test("ages tick from the server clock", async () => {
   t.script.push(ok(s, GEN + 5000));
   t.app.start();
   await t.app.idle();
-  assert.ok(t.text("active").includes("age 15s"), t.text("active"));
-  assert.ok(t.text("active").includes("implementer · 55s"), t.text("active"));   // elapsed_s, not age_s
+  assert.ok(t.text("flow").includes("age 15s"), t.text("flow"));
+  assert.ok(t.text("flow").includes("implementer · 55s"), t.text("flow"));   // elapsed_s, not age_s
   assert.ok(t.text("health").includes("heartbeat ok"), t.text("health"));             // healthy: no age
   assert.equal(t.text("updated"), `data as of ${hms(GEN + 5000)} · checked 0s ago`);
   await t.clock.advance(10000, settle);                                                // no request yet? one 304 at 15 s only
   assert.equal(t.calls.length, 1);
-  assert.ok(t.text("active").includes("age 25s"));
-  assert.ok(t.text("active").includes("implementer · 1m"));
+  assert.ok(t.text("flow").includes("age 25s"));
+  assert.ok(t.text("flow").includes("implementer · 1m"));
   // across a 304 whose Date moved on: 20 s after the first response shows 35 s
   t.script.push(() => resp(304, null, { date: httpDate(GEN + 20000) }));
   await t.clock.advance(10000, settle);
   assert.equal(t.calls.length, 2);
-  assert.ok(t.text("active").includes("age 35s"), t.text("active"));
+  assert.ok(t.text("flow").includes("age 35s"), t.text("flow"));
 });
 
 test("quiet queue: 304s for 10 minutes never show a growing heartbeat age; the header tracks the last poll", async () => {
@@ -287,15 +289,15 @@ test("ages: a Date earlier than generated_at is never negative; no Date falls ba
   early.script.push(ok(snap(), GEN - 3600000));
   early.app.start();
   await early.app.idle();
-  assert.ok(early.text("active").includes("age 10s"), early.text("active"));
+  assert.ok(early.text("flow").includes("age 10s"), early.text("flow"));
   assert.equal(early.text("updated"), `data as of ${hms(GEN - 3600000)} · checked 0s ago`);
   const none = setup({ t0: GEN + 5000 });
   none.script.push(ok(snap()));                          // no Date header
   none.app.start();
   await none.app.idle();
-  assert.ok(none.text("active").includes("age 15s"), none.text("active"));
+  assert.ok(none.text("flow").includes("age 15s"), none.text("flow"));
   await none.clock.advance(3000, settle);
-  assert.ok(none.text("active").includes("age 18s"));
+  assert.ok(none.text("flow").includes("age 18s"));
 });
 
 test("banners and the dot: 401, 403, unreachable, stale, and clearing", async () => {
@@ -323,7 +325,7 @@ test("banners and the dot: 401, 403, unreachable, stale, and clearing", async ()
   net.script.push(() => { throw new Error("offline"); });
   await net.clock.advance(15000, settle);
   assert.equal(banner(net), "Can't reach the dashboard.");
-  assert.ok(net.text("active").includes("SPEC-1"));      // the last snapshot stays
+  assert.ok(net.text("flow").includes("SPEC-1"));      // the last snapshot stays
   assert.ok(net.doc.getElementById("main").classList.contains("greyed"));
   assert.deepEqual(dot(net), ["grey"]);
   net.script.push(() => resp(500, {}));
@@ -408,8 +410,8 @@ test("an error section renders as one muted line and the others still render", a
   t.script.push(ok(s, GEN));
   t.app.start();
   await t.app.idle();
-  assert.equal(t.text("active"), "active: RuntimeError: bad active");
-  assert.ok(t.doc.getElementById("active").children[0].classList.contains("muted"));
+  assert.equal(t.text("flow"), "active: RuntimeError: bad active");
+  assert.ok(t.doc.getElementById("flow").children[0].classList.contains("muted"));
   assert.ok(t.text("health").includes("stewards: KeyError: x"));
   assert.ok(t.text("health").includes("conductor"));
   assert.ok(t.text("spend").includes("$3.50"));
@@ -430,14 +432,15 @@ test("recent events: newest first, at most 20, time in a title attribute", async
 });
 
 test("no cap shows the cost with no bar; bar classes follow the ratio", async () => {
-  const mk = (cost, cap) => ({ ...snap().active[0], cost_usd: cost, cap_usd: cap });
+  let n = 0;
+  const mk = (cost, cap) => ({ ...snap().active[0], campaign: `C${++n}`, cost_usd: cost, cap_usd: cap });
   const t = setup();
   t.script.push(ok(snap({ active: [mk(1, null), mk(8, 10), mk(12, 10), mk(1, 10)] }), GEN));
   t.app.start();
   await t.app.idle();
   const bars = t.doc.created.filter((e) => e.tag === "progress");
   assert.equal(bars.length, 3);
-  assert.ok(t.text("active").includes("$1.00 · no cap"));
+  assert.ok(t.text("flow").includes("$1.00 · no cap"));
   assert.ok(bars[0].classList.contains("warn"));
   assert.ok(bars[1].classList.contains("crit"));
   assert.equal(bars[1].attrs["aria-valuenow"], "100");
@@ -469,7 +472,9 @@ test("SPEC-0428: no token: an old #token= fragment is dropped and never sent; no
 
 // ---- SPEC-0610: the flow cards ----------------------------------------------------------
 
-const cardsOf = (t) => t.doc.getElementById("flow").children;
+const rowsOf = (t) => t.doc.getElementById("flow").children;
+// each in-flight row's card; an error or empty line stands for itself
+const cardsOf = (t) => rowsOf(t).map((c) => (c.classList.contains("flight-row") ? c.children[0] : c));
 const byClass = (node, cls) => node.find((e) => e.classList.contains(cls));
 const textOf = (card, cls) => byClass(card, cls).map((e) => e.textContent).join("|");
 const svgOf = (card) => card.find((e) => e.tag === "svg")[0];
@@ -487,7 +492,7 @@ async function show(body, opts) {
 test("flow cards on real snapshot output", { skip: !process.env.NW_DASH_FIXTURE }, async () => {
   const s = JSON.parse(fs.readFileSync(process.env.NW_DASH_FIXTURE, "utf8")).flow_snapshot;
   const t = await show(s);
-  const lists = ["needs_you", "active", "conductor_handling", "waiting", "delivered"];
+  const lists = ["needs_you", "active", "conductor_handling", "waiting"];
   const want = [...new Set(lists.flatMap((k) => s[k].map((r) => r.campaign)))];
   const cards = cardsOf(t);
   assert.equal(cards.length, want.length);
@@ -541,9 +546,6 @@ test("flow cards on real snapshot output", { skip: !process.env.NW_DASH_FIXTURE 
       });
     });
   });
-  assert.deepEqual(cards.map((c) => c.classList.contains("is-delivered")),
-    want.map((cid) => s.delivered.some((r) => r.campaign === cid)));
-
   const loop = titled(t, "SPEC-0921");
   assert.equal(markedOf(loop).length, 1);
   assert.ok(markedOf(loop)[0].classList.contains("is-current"));
@@ -573,7 +575,9 @@ test("flow cards on real snapshot output", { skip: !process.env.NW_DASH_FIXTURE 
   assert.equal(markedOf(dirty).length, 0);
   assert.equal(textOf(dirty, "flow-badge"), "parked: conductor \u00b7 main_dirty");
 
-  assert.equal(textOf(titled(t, "SPEC-0904"), "flow-done"), "delivered");
+  assert.equal(titled(t, "SPEC-0904"), undefined);
+  const done = t.doc.getElementById("done").children.find((c) => c.textContent.includes("SPEC-0904"));
+  assert.ok(done && done.textContent.includes("delivered"), t.text("done"));
 });
 
 const DEF = {
@@ -604,7 +608,7 @@ test("flow cards: only the primary edges are drawn, whatever was taken", async (
   assert.deepEqual(paths.map((p) => p.attrs.d), ["M32 14 L115 14", "M139 14 L222 14"]);
 });
 
-test("flow cards: order, dedupe, loop text, badges and dimming", async () => {
+test("flow cards: order, dedupe, loop text and badges; delivered ones leave the grid", async () => {
   const badge = (kind, node) => ({ kind, node, owner: null, reason: null });
   const t = await show(snap({
     flow_definition: DEF,
@@ -618,19 +622,15 @@ test("flow cards: order, dedupe, loop text, badges and dimming", async () => {
   }));
   const cards = cardsOf(t);
   assert.deepEqual(cards.map((c) => textOf(c, "flow-caption")),
-    ["why N", "why A", "why H", "why Q", "why U", "cap", "why H2"]);
+    ["why N", "why A", "why H", "why Q", "why U"]);
   assert.deepEqual(cards.map((c) => textOf(c, "flow-loop")), ["loop 1/3", "loop 3/3 (at limit)",
-    "loop 1 (limit not recorded)", "loop 1/3", "loop 1/3", "loop 1/3", "loop 1/3"]);
+    "loop 1 (limit not recorded)", "loop 1/3", "loop 1/3"]);
   assert.equal(textOf(cards[3], "flow-badge"), "not started");
   assert.equal(markedOf(cards[3]).length, 0);
   assert.equal(textOf(cards[4], "flow-badge"), "NEW_STATE");
   assert.equal(markedOf(cards[4]).length, 0);
-  assert.equal(textOf(cards[5], "flow-badge"), "abandoned");
-  assert.ok(svgOf(cards[5]).classList.contains("is-dim"));
-  assert.equal(textOf(markedOf(cards[5])[0], "flow-marker"), "\u00d7");
-  assert.equal(svgOf(cards[5]).attrs["aria-label"], "cap");
-  assert.equal(textOf(cards[6], "flow-done"), "handed off");
-  assert.ok(cards[5].classList.contains("is-delivered") && cards[6].classList.contains("is-delivered"));
+  assert.deepEqual(t.doc.getElementById("done").children.map((c) => c.children[1].textContent),
+    ["abandoned", "handed off"]);
 });
 
 test("flow cards: activation sets the hash, a new snapshot redraws, an equal one does not", async () => {
@@ -665,7 +665,114 @@ test("flow cards: row error, missing definition, failed section and empty grid",
   assert.ok(broken.text("flow").includes("flow not available") && broken.text("flow").includes("why B"));
   assert.equal(svgOf(cardsOf(broken)[0]), undefined);
   const empty = await show(snap({ flow_definition: DEF, active: [] }));
-  assert.equal(empty.text("flow"), "No campaigns to show.");
+  assert.equal(empty.text("flow"), "Nothing in flight.");
+});
+
+// ---- SPEC-0621: the home page -----------------------------------------------------------
+
+const row = (campaign, over = {}) => ({ campaign, label: `L-${campaign}`, spec_id: `L-${campaign}`,
+  state: "PARKED", cost_usd: 2, cap_usd: 10, ...over });
+const totals = (over = {}, by = {}) => ({ ready: 0, blocked: 0, spend_today_usd: 0,
+  finished_by_state: { MERGED: 0, HANDED_OFF: 0, ABANDONED: 0, ...by }, ...over });
+const home = (over = {}) => snap({ active: [], waiting: [], conductor_handling: [], delivered: [],
+  totals: totals(), ...over });
+
+test("SPEC-0621 homeModel: buckets, order and one row per campaign", () => {
+  const m = APP.homeModel(home({
+    needs_you: [row("N")], active: [row("A"), row("R")], conductor_handling: [row("R"), row("H")],
+    waiting: [row("W")], delivered: [row("D2", { state: "MERGED" }), row("D1", { state: "ABANDONED" })],
+  }));
+  assert.deepEqual(m.inflight.map((e) => [e.list, e.row.campaign]),
+    [["needs_you", "N"], ["active", "A"], ["active", "R"], ["conductor_handling", "H"], ["waiting", "W"]]);
+  assert.deepEqual(m.done.map((r) => r.campaign), ["D2", "D1"]);
+  assert.deepEqual(m.failed, []);
+  // a park only requested (R) stays running
+  assert.equal(m.line, "2 running \u00b7 1 waiting \u00b7 2 parked (1 needs you) \u00b7 none delivered in the last 24 h");
+});
+
+test("SPEC-0621 homeModel: the status line's parts", () => {
+  const line = (over) => APP.homeModel(home(over)).line;
+  const err = { error: "boom" };
+  const end = "none delivered in the last 24 h";
+  assert.equal(line(), `Nothing in flight \u00b7 ${end}`);
+  assert.equal(line({ needs_you: [row("1"), row("2")] }), `2 parked (2 need you) \u00b7 ${end}`);
+  assert.equal(line({ conductor_handling: [row("1")] }), `1 parked \u00b7 ${end}`);
+  assert.equal(line({ totals: totals({ ready: 2, blocked: 1 }, { MERGED: 6, HANDED_OFF: 1, ABANDONED: 3 }) }),
+    "Nothing in flight \u00b7 2 queued \u00b7 1 blocked \u00b7 7 delivered in the last 24 h");
+  assert.equal(line({ active: err }), `Running unknown \u00b7 ${end}`);
+  assert.equal(line({ waiting: err, active: [row("1")] }), `1 running \u00b7 waiting unknown \u00b7 ${end}`);
+  assert.equal(line({ needs_you: err }), `Parked unknown \u00b7 ${end}`);
+  assert.equal(line({ conductor_handling: err, needs_you: [row("1")] }), `Parked unknown \u00b7 ${end}`);
+  assert.equal(line({ totals: err }), "Nothing in flight \u00b7 delivered unknown");
+  assert.equal(line({ delivered: err }), `Nothing in flight \u00b7 ${end}`);
+});
+
+test("SPEC-0621 homeModel: the delivered strip's summary", () => {
+  const sum = (over) => APP.homeModel(home(over)).doneSummary;
+  const two = [row("1", { state: "MERGED" }), row("2", { state: "ABANDONED" })];
+  assert.equal(sum(), "Delivered in the last 24 h: 0");
+  assert.equal(sum({ delivered: two, totals: totals({}, { MERGED: 1, ABANDONED: 1 }) }),
+    "Delivered in the last 24 h: 1 \u00b7 1 abandoned");
+  assert.equal(sum({ delivered: two, totals: totals({}, { MERGED: 6, HANDED_OFF: 1 }) }),
+    "Delivered in the last 24 h: 7 \u00b7 latest 2 shown");
+  assert.equal(sum({ delivered: two, totals: { error: "x" } }), "Delivered: latest 2 shown");
+  assert.equal(sum({ delivered: { error: "x" } }), "Delivered: unavailable");
+});
+
+test("SPEC-0621 rows: facts by list, ages tick, cards and focus survive an age-only render", async () => {
+  const body = (rev, park) => home({ rev, flow_definition: DEF,
+    needs_you: [flowRow("N", { cost_usd: 2, cap_usd: 10, park_age_s: park })],
+    active: [flowRow("A", { cost_usd: 1, cap_usd: 10, age_s: 10, activity: { kind: "gates" } })],
+    waiting: [flowRow("W", { state: "WAITING", cost_usd: 3, cap_usd: null, waiting_s: 20 })] });
+  const t = await show(body("r1", 100));
+  const facts = () => rowsOf(t).map((r) => r.children[1].textContent);
+  assert.deepEqual(facts(), ["$2.00 / $10.00parked 1m", "IMPLEMENTINGgates$1.00 / $10.00age 10s",
+    "$3.00 \u00b7 no capwaiting 20s"]);
+  const nodes = rowsOf(t).slice();
+  const card = cardsOf(t)[0];
+  card.focus();
+  t.script.push(ok(body("r2", 200), GEN));
+  await t.app.poll();
+  assert.deepEqual(rowsOf(t), nodes);
+  assert.equal(cardsOf(t)[0], card);
+  assert.equal(t.doc.activeElement, card);
+  assert.ok(facts()[0].endsWith("parked 3m"), facts()[0]);
+  await t.clock.advance(14000, settle);
+  assert.ok(facts()[1].endsWith("age 24s"), facts()[1]);
+});
+
+test("SPEC-0621 strip: entries without a graph, an open strip stays open, empty and error states", async () => {
+  const done = [row("D", { state: "MERGED", cost_usd: 1.5, flow: { current: null } })];
+  const t = await show(home({ flow_definition: DEF, delivered: done, totals: totals({}, { MERGED: 1 }) }));
+  const card = t.doc.getElementById("done-card");
+  assert.equal(card.getAttribute("open"), null);          // the page never opens it
+  card.setAttribute("open", "");                          // the reader does
+  const host = t.doc.getElementById("done");
+  assert.equal(host.textContent, "L-Ddelivered$1.50");
+  assert.equal(svgOf(host), undefined);
+  assert.equal(t.text("done-summary"), "Delivered in the last 24 h: 1");
+  assert.equal(rowsOf(t)[0].textContent, "Nothing in flight.");
+  host.find((e) => e.tag === "button")[0].click();
+  assert.equal(t.location.hash, "#/c/D");
+  const open = await show(home());
+  open.doc.getElementById("done-card").setAttribute("open", "");
+  assert.equal(open.text("done"), "Nothing finished.");
+  open.script.push(ok(home({ rev: "r2", delivered: done, totals: totals({}, { MERGED: 1 }) }), GEN));
+  await open.app.poll();
+  assert.equal(open.doc.getElementById("done-card").getAttribute("open"), "");
+  assert.equal(open.doc.getElementById("done-card").replaced, 0);
+  assert.equal(open.text("done"), "L-Ddelivered$1.50");
+  const bad = await show(home({ delivered: { error: "nope" } }));
+  assert.equal(bad.text("done"), "delivered: nope");
+  assert.equal(bad.text("done-summary"), "Delivered: unavailable");
+});
+
+test("SPEC-0621 events: the summary once, or type and label without one", async () => {
+  const ev = { id: 1, ts: "2026-11-04T10:00:00+00:00", type: "parked", campaign: "C", spec_id: "SPEC-9" };
+  const t = await show(home({ recent_events: [{ ...ev, summary: "" }, { ...ev, id: 2, summary: "parked SPEC-9 rate_limited" }] }));
+  const [a, b] = t.doc.getElementById("events").children;
+  assert.deepEqual(a.children.slice(1).map((c) => c.textContent), ["parked SPEC-9 rate_limited"]);
+  assert.deepEqual(b.children.slice(1).map((c) => c.textContent), ["parked SPEC-9"]);
 });
 
 // ---- SPEC-0611: the drilldown's flow graph ----------------------------------------------

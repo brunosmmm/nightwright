@@ -131,6 +131,73 @@ function errorSections(snap) {
   return cands.filter(function (c) { return isErr(c[1]); }).map(function (c) { return c[0]; });
 }
 
+/* ---- the home model (SPEC-0621) ---- */
+
+/* in row order; a campaign in several lists belongs to the first one */
+var FLOW_LISTS = ["needs_you", "active", "conductor_handling", "waiting", "delivered"];
+
+/* built from the rows the page shows, so the two cannot disagree */
+function statusLine(totals, inflight, failed) {
+  var bad = {};
+  failed.forEach(function (f) { bad[f[0]] = true; });
+  var n = { needs_you: 0, active: 0, conductor_handling: 0, waiting: 0 };
+  inflight.forEach(function (e) { n[e.list] += 1; });
+  var parts = [];
+  if (bad.active) parts.push("running unknown");
+  else if (n.active) parts.push(n.active + " running");
+  if (bad.waiting) parts.push("waiting unknown");
+  else if (n.waiting) parts.push(n.waiting + " waiting");
+  var parked = n.needs_you + n.conductor_handling;
+  if (bad.needs_you || bad.conductor_handling) parts.push("parked unknown");
+  else if (parked) {
+    parts.push(parked + " parked" + (!n.needs_you ? "" :
+      " (" + n.needs_you + (n.needs_you === 1 ? " needs you)" : " need you)")));
+  }
+  if (!parts.length) parts.push("nothing in flight");
+  if (isErr(totals)) parts.push("delivered unknown");
+  else {
+    var t = totals || {};
+    if (num(t.ready) > 0) parts.push(t.ready + " queued");
+    if (num(t.blocked) > 0) parts.push(t.blocked + " blocked");
+    var by = t.finished_by_state || {};
+    var d = (num(by.MERGED) || 0) + (num(by.HANDED_OFF) || 0);
+    parts.push((d || "none") + " delivered in the last 24 h");
+  }
+  var line = parts.join(" \u00b7 ");
+  return line.charAt(0).toUpperCase() + line.slice(1);
+}
+
+function doneSummary(totals, shown, failed) {
+  if (failed.some(function (f) { return f[0] === "delivered"; })) return "Delivered: unavailable";
+  if (isErr(totals)) return "Delivered: latest " + shown + " shown";
+  var by = (totals || {}).finished_by_state || {};
+  var d = (num(by.MERGED) || 0) + (num(by.HANDED_OFF) || 0);
+  var a = num(by.ABANDONED) || 0;
+  return "Delivered in the last 24 h: " + d + (a > 0 ? " \u00b7 " + a + " abandoned" : "") +
+    (d + a > shown ? " \u00b7 latest " + shown + " shown" : "");
+}
+
+/* What the home page shows: `inflight` ({list, row}), `done` (delivered rows), `failed`
+   ([list, {error}]), the status line and the delivered strip's summary. */
+function homeModel(snap) {
+  var seen = {}, inflight = [], done = [], failed = [];
+  FLOW_LISTS.forEach(function (list) {
+    var rows = snap[list];
+    if (isErr(rows)) { failed.push([list, rows]); return; }
+    (Array.isArray(rows) ? rows : []).forEach(function (r) {
+      if (r.campaign) {
+        if (seen["$" + r.campaign]) return;
+        seen["$" + r.campaign] = true;
+      }
+      if (list === "delivered") done.push(r);
+      else inflight.push({ list: list, row: r });
+    });
+  });
+  return { inflight: inflight, done: done, failed: failed,
+           line: statusLine(snap.totals, inflight, failed),
+           doneSummary: doneSummary(snap.totals, done.length, failed) };
+}
+
 /* conn: "ok" | "stale" | "error" | "denied" | "none" (nothing received yet) */
 function assess(snap, conn) {
   if (!snap) {
@@ -287,6 +354,11 @@ function createApp(env) {
   }
 
   function labelOf(r) { return (r && (r.label || r.spec_id || r.campaign)) || "-"; }
+
+  function titleOf(r) {
+    var title = labelOf(r);
+    return r.spec_id && r.spec_id !== title ? title + " " + r.spec_id : title;
+  }
 
   /* ---- the decisions inbox (SPEC-0403 payload, SPEC-0429 answers) ---- */
 
@@ -591,21 +663,12 @@ function createApp(env) {
     put("needs", nodes);
   }
 
-  function renderCounts(snap) {
+  function renderSpend(snap) {
     var t = snap.totals;
-    if (isErr(t)) {
-      put("counts", [muted("totals", t)]);
-      put("spend", []);
-      return;
-    }
-    t = t || {};
-    var g = function (k) { return num(t[k]) === null ? 0 : t[k]; };
-    put("counts", [el("p", "", "active " + g("active") + " · queued " + g("ready") +
-      " · parked " + g("attention") + " · waiting " + g("waiting") + " · backlog " +
-      g("backlog") + " · conductor-handling " + g("conductor_handling"))]);
+    if (isErr(t)) { put("spend", [muted("totals", t)]); return; }
     var s = el("p", "spend");
     s.appendChild(el("span", "k", "spend today "));
-    s.appendChild(el("span", "v", formatUsd(t.spend_today_usd)));
+    s.appendChild(el("span", "v", formatUsd((t || {}).spend_today_usd)));
     put("spend", [s]);
   }
 
@@ -639,31 +702,12 @@ function createApp(env) {
     return el("p", "muted", a.kind === "gates" ? "gates" : "idle");
   }
 
-  function renderActive(snap) {
-    var rows = snap.active;
-    if (isErr(rows)) { put("active", [muted("active", rows)]); return; }
-    if (!Array.isArray(rows) || !rows.length) { put("active", [el("p", "muted", "No active campaigns.")]); return; }
-    put("active", rows.map(function (r) {
-      var c = el("div", "run");
-      var title = labelOf(r);
-      if (r.spec_id && r.spec_id !== title) title += " " + r.spec_id;
-      var h3 = el("h3", "");
-      if (r.campaign) h3.appendChild(link(title, r.campaign)); else h3.textContent = title;
-      c.appendChild(h3);
-      c.appendChild(el("p", "muted", [r.state, r.loops ? "loop " + r.loops : ""].filter(Boolean).join(" · ")));
-      c.appendChild(activityNode(r));
-      c.appendChild(costNode(r));
-      c.appendChild(ageNode("p", "muted", "age ", r.age_s));
-      return c;
-    }));
-  }
+  /* ---- flow cards (SPEC-0610) and in-flight rows (SPEC-0621) ---- */
 
-  /* ---- flow cards (SPEC-0610) ---- */
-
-  /* in card order; a campaign in several lists gets its card from the first one */
-  var FLOW_LISTS = ["needs_you", "active", "conductor_handling", "waiting", "delivered"];
   var DONE_WORDS = { MERGED: "delivered", HANDED_OFF: "handed off", ABANDONED: "abandoned" };
   var flowSig = null;
+  var flightFacts = [];   /* the facts block of each in-flight row, in row order */
+  var doneSig = null;
 
   function badgeText(o, state) {
     var b = o.badge;
@@ -681,7 +725,7 @@ function createApp(env) {
     return "loop " + o.loops + "/" + o.loop_max + (o.loops >= o.loop_max ? " (at limit)" : "");
   }
 
-  function flowCard(list, r, definition) {
+  function flowCard(r, definition) {
     var o = r.flow;
     var ok = !!definition && !isErr(definition) && !!o && !isErr(o);
     var card;
@@ -692,51 +736,78 @@ function createApp(env) {
       card = el("div", "");
     }
     card.classList.add("flow-card");
-    var title = labelOf(r);
-    if (r.spec_id && r.spec_id !== title) title += " " + r.spec_id;
-    card.appendChild(el("span", "flow-title", title));
+    card.appendChild(el("span", "flow-title", titleOf(r)));
     var caption = String(r.why || (ok && o.caption) || "");
-    var badge = "";
     if (ok) {
       card.appendChild(flowLib.renderFlow(doc, definition, o, caption));
-      badge = badgeText(o, r.state);
+      var badge = badgeText(o, r.state);
       if (badge) card.appendChild(el("span", "flow-badge", badge));
       card.appendChild(el("span", "flow-loop", loopText(o)));
     } else {
       card.appendChild(el("span", "flow-badge", r.state || ""));
-    }
-    if (list === "delivered") {
-      card.classList.add("is-delivered");
-      var word = DONE_WORDS[r.state];
-      if (word && word !== badge) card.appendChild(el("span", "flow-done", word));
     }
     card.appendChild(el("span", "flow-caption muted", caption));
     if (!ok) card.appendChild(el("span", "muted", "flow not available"));
     return card;
   }
 
-  /* redrawn only when what a card shows changes, so keyboard focus survives ticks */
-  function renderFlows(snap) {
-    var seen = {}, cards = [], failed = [];
-    FLOW_LISTS.forEach(function (list) {
-      var rows = snap[list];
-      if (isErr(rows)) { failed.push([list, rows]); return; }
-      (Array.isArray(rows) ? rows : []).forEach(function (r) {
-        if (r.campaign) {
-          if (seen["$" + r.campaign]) return;
-          seen["$" + r.campaign] = true;
-        }
-        cards.push([list, { campaign: r.campaign, label: r.label, spec_id: r.spec_id,
-                            state: r.state, why: r.why, flow: r.flow }]);
-      });
+  function factNodes(list, r) {
+    if (list === "active") {
+      return [el("p", "muted", r.state), activityNode(r), costNode(r), ageNode("p", "muted", "age ", r.age_s)];
+    }
+    if (list === "waiting") return [costNode(r), ageNode("p", "muted", "waiting ", r.waiting_s)];
+    return [costNode(r), ageNode("p", "muted", "parked ", r.park_age_s)];
+  }
+
+  /* Rows and cards are redrawn only when what a card shows changes, so keyboard focus survives
+     ticks; the facts are refilled on every render, because render() drops the ticking ages. */
+  function renderFlows(snap, model) {
+    var failed = model.failed.filter(function (f) { return f[0] !== "delivered"; });
+    var cards = model.inflight.map(function (e) {
+      var r = e.row;
+      return { campaign: r.campaign, label: r.label, spec_id: r.spec_id,
+               state: r.state, why: r.why, flow: r.flow };
     });
     var sig = JSON.stringify([snap.flow_definition, cards, failed]);
-    if (sig === flowSig) return;
-    flowSig = sig;
-    var nodes = cards.map(function (c) { return flowCard(c[0], c[1], snap.flow_definition); });
+    if (sig !== flowSig) {
+      flowSig = sig;
+      flightFacts = [];
+      var nodes = cards.map(function (c) {
+        var line = el("div", "flight-row");
+        line.appendChild(flowCard(c, snap.flow_definition));
+        flightFacts.push(line.appendChild(el("div", "flight-facts")));
+        return line;
+      });
+      failed.forEach(function (f) { nodes.push(muted(f[0], f[1])); });
+      if (!nodes.length) nodes.push(el("p", "muted", "Nothing in flight."));
+      put("flow", nodes);
+    }
+    model.inflight.forEach(function (e, i) {
+      flightFacts[i].replaceChildren.apply(flightFacts[i], factNodes(e.list, e.row));
+    });
+  }
+
+  /* the <details> itself is never touched, so a strip the reader opened stays open */
+  function renderDone(model) {
+    setText("done-summary", model.doneSummary);
+    var failed = model.failed.filter(function (f) { return f[0] === "delivered"; });
+    var rows = model.done.map(function (r) {
+      return { campaign: r.campaign, label: r.label, spec_id: r.spec_id, state: r.state,
+               cost_usd: r.cost_usd };
+    });
+    var sig = JSON.stringify([rows, failed]);
+    if (sig === doneSig) return;
+    doneSig = sig;
+    var nodes = rows.map(function (r) {
+      var item = el("div", "done-item");
+      item.appendChild(r.campaign ? link(titleOf(r), r.campaign) : el("span", "", titleOf(r)));
+      item.appendChild(el("span", "muted", DONE_WORDS[r.state] || r.state));
+      item.appendChild(el("span", "muted", formatUsd(r.cost_usd)));
+      return item;
+    });
     failed.forEach(function (f) { nodes.push(muted(f[0], f[1])); });
-    if (!nodes.length) nodes.push(el("p", "muted", "No campaigns to show."));
-    put("flow", nodes);
+    if (!nodes.length) nodes.push(el("p", "muted", "Nothing finished."));
+    put("done", nodes);
   }
 
   function renderHealth(snap) {
@@ -798,8 +869,7 @@ function createApp(env) {
       var when = el("span", "when", clock(e.ts));
       if (typeof e.ts === "string") when.setAttribute("title", e.ts);
       d.appendChild(when);
-      d.appendChild(el("span", "what", e.type + " " + labelOf(e)));
-      d.appendChild(el("p", "muted", e.summary));
+      d.appendChild(el("span", "what", e.summary || e.type + " " + labelOf(e)));
       return d;
     }));
   }
@@ -815,10 +885,12 @@ function createApp(env) {
       var since = Math.max(0, (env.now() - st.lastOk) / 1000);
       return "data as of " + clockS(asOfMs()) + " · checked " + formatAge(since) + " ago";
     } });
-    renderFlows(snap);
+    var model = homeModel(snap);
+    setText("statusline", model.line);
+    renderSpend(snap);
     renderNeeds(snap);
-    renderCounts(snap);
-    renderActive(snap);
+    renderFlows(snap, model);
+    renderDone(model);
     renderHealth(snap);
     renderEvents(snap);
     updateAges();
@@ -2058,5 +2130,5 @@ if (typeof window !== "undefined") {
   app.start();
   if (/(^\?|&)selftest=1(&|$)/.test(window.location.search)) window.setTimeout(selftest, 4000);
 } else {
-  module.exports = { createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd };
+  module.exports = { createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd, homeModel: homeModel };
 }

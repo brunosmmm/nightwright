@@ -12,7 +12,6 @@ from pathlib import Path
 
 from fixtures.dashboard_data import (DRILL, LEAN, seed, seed_artifacts, seed_drill, seed_flow,
                                      seed_roadmap)
-from nightwright.agentic import cli_dashboard
 from nightwright.agentic.dashboard import assets
 from nightwright.agentic.dashboard import campaign as CP
 from nightwright.agentic.dashboard import roadmap as ROAD
@@ -40,8 +39,7 @@ def test_page_logic_under_node(tmp_path):
     road = ROAD.RoadmapCache(seed_roadmap(tmp_path / "road")["cfg"])       # SPEC-0612
     roadmap = {p: json.loads(road.get(p or None).body) for p in ("", "Meta-Tools")}
     fixture.write_text(json.dumps({"roadmap": roadmap,
-                                   "snapshot": doc, "counts_line": cli_dashboard.text_lines(doc)[1],
-                                   "flow_snapshot": flows,
+                                   "snapshot": doc, "flow_snapshot": flows,
                                    "drill": CP.build(seed_drill(tmp_path / "drill")["cfg"], DRILL),
                                    "lean": CP.build(seed_artifacts(tmp_path / "lean")["cfg"],
                                                     LEAN)},                  # SPEC-0613

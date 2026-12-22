@@ -104,9 +104,6 @@ body {
 
 #main.greyed { opacity: 0.55; }
 
-.run { padding: 0.5rem 0; border-top: 1px solid var(--line); }
-.run:first-child { border-top: 0; }
-
 .row { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; padding: 0.25rem 0; }
 .row .k { min-width: 6rem; color: var(--muted); }
 
@@ -192,13 +189,9 @@ button.tl-line.quiet, .tl-line.quiet { color: var(--muted); }
 .tl-kid.waived { color: var(--muted); }
 
 /* SPEC-0610: flow cards. Every mark differs by shape (outline, marker, weight) as well as color. */
-#flow { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); gap: 0.5rem; }
-#flow > p { grid-column: 1 / -1; }
 .flow-card { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; padding: 0.5rem;
              border: 1px solid var(--line); border-radius: 0.5rem; overflow-wrap: anywhere; }
 .flow-title, .flow-badge { font-weight: 600; }
-.flow-card.is-delivered { color: var(--muted); }
-.flow-card.is-delivered .flow-graph { opacity: 0.6; }
 .flow-graph { display: block; width: 100%; height: auto; }
 .flow-graph.is-dim { opacity: 0.45; }
 .flow-edge { fill: none; stroke: var(--muted); stroke-width: 1.5; }
@@ -216,6 +209,29 @@ button.tl-line.quiet, .tl-line.quiet { color: var(--muted); }
 .owner-conductor .flow-box { stroke: var(--c-wait); }
 .is-waiting .flow-box { stroke: var(--c-wait); stroke-width: 2; stroke-dasharray: 1 3; stroke-linecap: round; }
 .is-abandoned .flow-box { stroke: var(--fg); stroke-width: 2; }
+
+/* SPEC-0621: the home page. A status line, one full-width row per campaign in flight, a closed
+   strip for finished ones and a quiet footer. */
+.statusline { margin: 0; font-size: 1.5rem; line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
+.spend { margin: 0.25rem 0 0.75rem; }
+#flow { display: flex; flex-direction: column; gap: 0.5rem; }
+.flight-row { display: flex; flex-direction: column; gap: 0.25rem 0.75rem; }
+.flight-row + .flight-row { border-top: 1px solid var(--line); padding-top: 0.5rem; }
+.flight-facts { min-width: 0; overflow-wrap: anywhere; }
+.flight-row .flow-graph { max-width: 28rem; }
+@media (min-width: 40rem) {
+  .flight-row { flex-direction: row; align-items: flex-start; }
+  .flight-row > .flow-card { flex: 2 1 0; }
+  .flight-facts { flex: 1 1 0; }
+}
+#done-card { padding-top: 0; padding-bottom: 0; }
+#done-summary { padding: 0.7rem 0; cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+#done { display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; padding-bottom: 0.5rem; }
+.done-item { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; min-width: 0;
+             max-width: 100%; overflow-wrap: anywhere; }
+#foot { margin-top: 1rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.85rem; }
+#foot h2 { margin: 0.75rem 0 0.25rem; font-size: 0.85rem; text-transform: uppercase; }
+#foot p { margin: 0.25rem 0; overflow-wrap: anywhere; }
 
 /* SPEC-0611: the drilldown's full flow graph. */
 .card.flow-full { padding-left: 0.5rem; padding-right: 0.5rem; }

@@ -1,7 +1,7 @@
 ---
 id: SPEC-0621
 title: "Dashboard home: status line first, in-flight rows, collapsed delivered strip, deduplicated recent events"
-status: accepted
+status: done
 owner: user
 created: 2026-12-22
 updated: 2026-12-22
@@ -186,27 +186,27 @@ already copies `totals`, so `nw.dashboard.v1` carries the key with no schema ver
 
 ## Acceptance criteria
 
-- [ ] The first element of `main` is the status line, and the home sections follow in the order
+- [x] The first element of `main` is the status line, and the home sections follow in the order
   given under Page structure; there is no Counts or Active card.
-- [ ] The status line matches the part table for: a mix of running, waiting and parked
+- [x] The status line matches the part table for: a mix of running, waiting and parked
   campaigns; one and several parks needing the human; nothing in flight; queued and blocked work;
   and a failed list or failed `totals`.
-- [ ] A campaign listed in both `active` and `conductor_handling` counts once, as running, and
+- [x] A campaign listed in both `active` and `conductor_handling` counts once, as running, and
   has one row.
-- [ ] Every unfinished, unqueued campaign in the snapshot has exactly one row in `#flow` with its
+- [x] Every unfinished, unqueued campaign in the snapshot has exactly one row in `#flow` with its
   card and the facts listed for its list; no delivered campaign has a row there.
-- [ ] A row's ages keep ticking after renders that do not rebuild its card, and a focused card
+- [x] A row's ages keep ticking after renders that do not rebuild its card, and a focused card
   keeps focus across them.
-- [ ] The Delivered strip is closed on load, stays open after a new snapshot once opened, and
+- [x] The Delivered strip is closed on load, stays open after a new snapshot once opened, and
   holds no flow graph.
-- [ ] With more than 5 campaigns finished in 24 hours, `totals.finished_by_state` counts them
+- [x] With more than 5 campaigns finished in 24 hours, `totals.finished_by_state` counts them
   all, and the status line and strip summary give that delivered number without counting
   abandoned campaigns.
-- [ ] Each recent event shows its summary text once.
-- [ ] Health and Recent events are in the footer, styled as described.
-- [ ] No `style` attribute, `<style>` element or `innerHTML` is added, and `--c-wait` and
+- [x] Each recent event shows its summary text once.
+- [x] Health and Recent events are in the footer, styled as described.
+- [x] No `style` attribute, `<style>` element or `innerHTML` is added, and `--c-wait` and
   `--c-fail` gain no new use.
-- [ ] In a browser, with one parked and at least eight delivered campaigns, the parked row is
+- [x] In a browser, with one parked and at least eight delivered campaigns, the parked row is
   visible without scrolling at 1280×800, and at 390 px the page has no sideways overflow and
   `?selftest=1` reports no small control.
 
@@ -240,6 +240,46 @@ already copies `totals`, so `nw.dashboard.v1` carries the key with no schema ver
   `tests/test_dashboard_tokens.py`; `python3 tools/test_tiers.py --check` exits 0;
   `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-12-22)
+
+- `uv run pytest -q -n 4 tests/test_dashboard*.py tests/test_agentic_dashboard*.py`: 713 passed,
+  3 skipped. This runs the node modules, the asset and token tests and the payload tests.
+- `python3 tools/affected_tests.py --guards --exclude-marks integration,tui,remote,perf --include
+  tests/test_agentic_dogfood_config.py --include tests/test_agentic_project.py --run uv run pytest
+  -q -n 4`: 3461 passed, 6 skipped, 2 failed. Both failures were node cases that still read the old
+  layout (`live.test.js`, `flow_aggregate.test.js`); they were updated and pass in the run above.
+- `python3 tools/test_tiers.py --check`: exit 0. `python3 tools/spec_lint.py`: exit 0 after
+  the ledger was regenerated.
+- The full suite was left to gating.
+
+### As shipped (2026-12-22)
+
+Built to the Design, with these additions:
+
+- A `--line` rule separates one in-flight row from the next, so that stacked facts are not read
+  as belonging to the card below.
+- The strip's entries are redrawn only when they change, so a focused entry keeps focus.
+- `flowCard` lost its `list` argument and the `.flow-card.is-delivered` rules were removed, as no
+  card is delivered any more.
+- `tests/js/live.test.js` counts re-renders on `#spend` instead of `#counts`, and
+  `tests/js/flow_aggregate.test.js` looks for the `In flight` heading. The Test plan did not list
+  these two modules.
+- At 390 px the strip summary wraps to two lines when it names abandoned campaigns and the
+  number shown.
+
+Manual check, in headless Chromium at 1280×800 and 390×844, light and dark, served by
+`server.make_server` on two seeds (before the rule between rows was added):
+
+- One park needing the human, 8 delivered and 2 abandoned: the line read `1 parked (1 needs you) ·
+  8 delivered in the last 24 h` and the strip `Delivered in the last 24 h: 8 · 2 abandoned · latest
+  5 shown`. At 1280×800 the parked row spanned y 461–693, visible without scrolling.
+- The flow fixture plus 8 delivered: the line read `2 running · 1 waiting · 4 parked (2 need you) ·
+  9 delivered in the last 24 h`, matching the seven rows.
+- In every size and scheme: the strip was closed on load, opened and closed on click, and held no
+  graph; `?selftest=1` reported no small control, no overflow and a live stream; a row's graph was
+  448 px wide at 1280 and 322 px at 390.
+- Screenshots of the first seed (1280 light, 390 dark) were read by eye, including the footer.
+
 ## Rollout / migration
 
 Static assets and one additive snapshot key; no data migration. A running dashboard picks the
@@ -247,11 +287,11 @@ change up on restart, and an open page on reload.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual checks performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual checks performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

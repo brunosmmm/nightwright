@@ -132,6 +132,18 @@ def test_payload_sections_activity_and_totals(tmp_path):
     assert Q.dashboard_payload(cfg, project="other")["active"] == []
 
 
+def test_finished_by_state_counts_past_the_delivered_limit(tmp_path):        # SPEC-0621
+    repo = make_repo(tmp_path)
+    cfg = make_cfg(tmp_path, repo, None)
+    states = ["MERGED"] * 4 + ["HANDED_OFF"] * 2 + ["ABANDONED"]
+    for i, state in enumerate(states):
+        _campaign(cfg, repo, f"SPEC-0001-{i}", state, updated_min=i + 1)
+    _campaign(cfg, repo, "SPEC-0001-old", "MERGED", created_min=3000, updated_min=2900)
+    p = Q.dashboard_payload(cfg)
+    assert p["totals"]["finished_by_state"] == {"MERGED": 4, "HANDED_OFF": 2, "ABANDONED": 1}
+    assert len(p["delivered"]) == 5 and p["totals"]["delivered"] == 5
+
+
 def test_run_end_closes_activity(tmp_path):
     repo, cfg, ids = _fixture(tmp_path)
     _ev(cfg, ids["impl"], "run.end", {"persona": "implementer",
