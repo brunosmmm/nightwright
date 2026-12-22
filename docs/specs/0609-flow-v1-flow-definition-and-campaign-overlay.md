@@ -1,9 +1,10 @@
 ---
 id: SPEC-0609
 title: "Flow V1: flow definition and campaign overlay"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-21
+updated: 2026-12-21
 milestone: "M9: agentic workflow"
 kind: feature
 parent: SPEC-0608
