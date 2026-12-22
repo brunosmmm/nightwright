@@ -1,9 +1,10 @@
 ---
 id: SPEC-0614
 title: "Flow V6: aggregate flow across campaigns"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-22
+updated: 2026-12-22
 milestone: "M9: agentic workflow"
 kind: feature
 parent: SPEC-0608
