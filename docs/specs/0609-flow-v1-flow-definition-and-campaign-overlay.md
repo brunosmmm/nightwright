@@ -98,7 +98,7 @@ children's.
 - Full only: `spec_write>spec_review`, `spec_review>spec_write` (loop), `spec_review>implement`,
   `spec_write>implement`, `implement>gate_run`, `gate_run>gate_triage`,
   `gate_triage>gate_run` (loop), `gate_triage>implement` (loop), `gate_run>review_packet`,
-  `gate_run>close`, `review_packet>reviewers`, `reviewers>collator`,
+  `gate_run>close`, `gate_triage>close`, `review_packet>reviewers`, `reviewers>collator`,
   `collator>review_triage`, `review_triage>implement` (loop), `review_triage>divergence`,
   `divergence>implement` (loop), `review_triage>close`, `close>gate_triage` (loop).
 - `close>delivered` is shared by both views.
@@ -118,14 +118,76 @@ by four leaves, so a transition into it lands on `review_packet` and one out of 
 1. `overlay`: either end is in `OVERLAY_STATES`.
 2. `other`: either end is unknown, or the pair is in
    `flow.RARE_TRANSITIONS = {("SPEC_WRITING", "CLOSING"), ("TRIAGING", "DIVERGENCE_TRIAGE")}`.
-3. `internal`: both states belong to the same compact node (it may still be a full-level edge).
-4. `edge`: the compact edge between the two nodes exists.
-5. `other`: anything else.
+3. `internal`: both states belong to the same compact node, and `exit(frm)` and `entry(to)` are
+   the same leaf or have a full-level edge.
+4. `edge`: the compact edge between the two nodes exists, and so does the full-level edge
+   `exit(frm)>entry(to)`.
+5. `other`: anything else, including a pair the definition can draw in only one of the views.
 
 For `edge` and `internal`, the overlay adds one to the compact edge (if any) and to the full edge
 `exit(frm)>entry(to)` (if any); when both have the same id it is counted once. Only
 `from`/`to` of `type: transition` events are read; a missing `from` is the previous `to`
 (`QUEUED` first), as in `history.phase_visits`.
+
+### Recorded transitions (2026-12-21)
+
+All distinct `transition` pairs in this host's campaign ledgers, counted on 2026-12-21 (a later
+snapshot than the figures in the epic). This table is the source of the replay fixture; `class` is
+the expected result of `flow.classify`.
+
+| from | to | count | class |
+|---|---|---|---|
+| `CLOSING` | `HANDED_OFF` | 20 | edge |
+| `CLOSING` | `MERGED` | 306 | edge |
+| `CLOSING` | `PARKED` | 84 | overlay |
+| `CLOSING` | `TRIAGING` | 116 | edge |
+| `DIVERGENCE_TRIAGE` | `IMPLEMENTING` | 4 | edge |
+| `DIVERGENCE_TRIAGE` | `PARKED` | 20 | overlay |
+| `GATING` | `CLOSING` | 38 | edge |
+| `GATING` | `PARKED` | 50 | overlay |
+| `GATING` | `REVIEWING` | 964 | edge |
+| `GATING` | `TRIAGING` | 314 | internal |
+| `HANDED_OFF` | `MERGED` | 19 | internal |
+| `IMPLEMENTING` | `GATING` | 1155 | edge |
+| `IMPLEMENTING` | `PARKED` | 65 | overlay |
+| `OPENING` | `CLOSING` | 37 | overlay |
+| `OPENING` | `IMPLEMENTING` | 156 | overlay |
+| `OPENING` | `PARKED` | 4 | overlay |
+| `OPENING` | `SPEC_WRITING` | 173 | overlay |
+| `PARKED` | `ABANDONED` | 36 | overlay |
+| `PARKED` | `CLOSING` | 66 | overlay |
+| `PARKED` | `GATING` | 71 | overlay |
+| `PARKED` | `IMPLEMENTING` | 107 | overlay |
+| `PARKED` | `QUEUED` | 21 | overlay |
+| `PARKED` | `REVIEWING` | 32 | overlay |
+| `PARKED` | `SPEC_REVIEW` | 2 | overlay |
+| `PARKED` | `SPEC_WRITING` | 14 | overlay |
+| `PARKED` | `WAITING` | 139 | overlay |
+| `QUEUED` | `ABANDONED` | 15 | overlay |
+| `QUEUED` | `OPENING` | 370 | overlay |
+| `QUEUED` | `PARKED` | 15 | overlay |
+| `REVIEWING` | `CLOSING` | 333 | edge |
+| `REVIEWING` | `DIVERGENCE_TRIAGE` | 23 | internal |
+| `REVIEWING` | `IMPLEMENTING` | 536 | edge |
+| `REVIEWING` | `PARKED` | 112 | overlay |
+| `SPEC_REVIEW` | `IMPLEMENTING` | 132 | edge |
+| `SPEC_REVIEW` | `PARKED` | 9 | overlay |
+| `SPEC_REVIEW` | `SPEC_WRITING` | 103 | internal |
+| `SPEC_WRITING` | `CLOSING` | 2 | other |
+| `SPEC_WRITING` | `IMPLEMENTING` | 34 | edge |
+| `SPEC_WRITING` | `PARKED` | 15 | overlay |
+| `SPEC_WRITING` | `SPEC_REVIEW` | 241 | internal |
+| `TRIAGING` | `DIVERGENCE_TRIAGE` | 1 | other |
+| `TRIAGING` | `GATING` | 115 | internal |
+| `TRIAGING` | `IMPLEMENTING` | 207 | edge |
+| `TRIAGING` | `PARKED` | 107 | overlay |
+| `WAITING` | `CLOSING` | 50 | overlay |
+| `WAITING` | `GATING` | 25 | overlay |
+| `WAITING` | `IMPLEMENTING` | 44 | overlay |
+| `WAITING` | `PARKED` | 8 | overlay |
+| `WAITING` | `REVIEWING` | 8 | overlay |
+| `WAITING` | `SPEC_REVIEW` | 1 | overlay |
+| `WAITING` | `SPEC_WRITING` | 3 | overlay |
 
 ### Overlay (`nw.flow.overlay.v1`)
 
@@ -213,8 +275,11 @@ history layer's. `_campaign_history`'s output does not change.
       `OVERLAY_STATES`. Adding a state to `STATES` alone fails a test.
 - [ ] Every builtin persona, `review_marshal` and `findings_collator` is in exactly one leaf or in
       `OFF_FLOW_PERSONAS`.
-- [ ] The 51 recorded pairs classify as 12 `edge`, 6 `internal`, 31 `overlay` and 2 `other`, and
-      every `edge` or `internal` pair between two different leaves has a full-level edge.
+- [ ] The 51 recorded pairs classify as in the "Recorded transitions" table (12 `edge`,
+      6 `internal`, 31 `overlay`, 2 `other`).
+- [ ] Over every ordered pair of `queue.STATES`, an `edge` or `internal` pair between two
+      different leaves has a full-level edge.
+- [ ] A `TRIAGING -> CLOSING` transition is counted on `gates>close` and `gate_triage>close`.
 - [ ] Replaying those transitions, each compact edge's count equals the number of `edge`
       transitions between its nodes, and `other` lists exactly the `other` pairs with counts. An
       unknown transition is counted in `other`, and an unknown current state gives
@@ -240,9 +305,13 @@ history layer's. `_campaign_history`'s output does not change.
     ends, `definition()` returns a copy.
   - Drift: `queue.STATES` partition (also with a patched extra state, which must be reported);
     persona placement against `personas.PERSONAS`, `packet.MARSHAL` and `collator.NAME`.
-  - Replay: new fixture `tests/fixtures/flow_transitions.json` holding the 51 pairs with their
-    2026-12-21 counts (state names and numbers only). Assert the class totals, full-level edge
-    coverage, per-edge counts, `other`, and no double count on `close>delivered`.
+  - Replay: new fixture `tests/fixtures/flow_transitions.json` holding the 51 pairs, counts and
+    classes. It is transcribed from the "Recorded transitions (2026-12-21)" table; it is not
+    regenerated from the data dir. Assert each pair's class, the class totals, per-edge counts,
+    `other`, and no double count on `close>delivered`.
+  - Edge coverage: full-level edge coverage over every ordered pair of `queue.STATES`; a
+    `TRIAGING -> CLOSING` transition (reasons `waived`, `spec_renamed`) counts on compact
+    `gates>close` and full `gate_triage>close`.
   - Overlay: synthetic state, ledger and runs for a looping campaign, human-parked,
     conductor-parked, parked from `QUEUED`, waiting, abandoned, queued, unknown state, open review
     run (`current_leaf`), unlisted persona (`unplaced`), zero-cost runs, park-and-resume visit
