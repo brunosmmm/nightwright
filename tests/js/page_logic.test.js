@@ -719,26 +719,30 @@ test("SPEC-0621 homeModel: the delivered strip's summary", () => {
   assert.equal(sum({ delivered: { error: "x" } }), "Delivered: unavailable");
 });
 
-test("SPEC-0621 rows: facts by list, ages tick, cards and focus survive an age-only render", async () => {
-  const body = (rev, park) => home({ rev, flow_definition: DEF,
+test("SPEC-0621 rows: facts by list, ages tick, cards and focus survive a facts-only render", async () => {
+  const body = (rev, park, run, waited) => home({ rev, flow_definition: DEF,
     needs_you: [flowRow("N", { cost_usd: 2, cap_usd: 10, park_age_s: park })],
-    active: [flowRow("A", { cost_usd: 1, cap_usd: 10, age_s: 10, activity: { kind: "gates" } })],
-    waiting: [flowRow("W", { state: "WAITING", cost_usd: 3, cap_usd: null, waiting_s: 20 })] });
-  const t = await show(body("r1", 100));
+    active: [flowRow("A", run)],
+    waiting: [flowRow("W", { state: "WAITING", cost_usd: 3, cap_usd: null, waiting_s: waited })] });
+  const t = await show(body("r1", 100, { cost_usd: 1, cap_usd: 10, age_s: 10, activity: { kind: "gates" } }, 20));
   const facts = () => rowsOf(t).map((r) => r.children[1].textContent);
   assert.deepEqual(facts(), ["$2.00 / $10.00parked 1m", "IMPLEMENTINGgates$1.00 / $10.00age 10s",
     "$3.00 \u00b7 no capwaiting 20s"]);
   const nodes = rowsOf(t).slice();
   const card = cardsOf(t)[0];
   card.focus();
-  t.script.push(ok(body("r2", 200), GEN));
+  // every field the facts alone show changes: none of them may rebuild a row or a card
+  t.script.push(ok(body("r2", 200, { cost_usd: 4, cap_usd: 20, age_s: 30,
+    activity: { kind: "run", persona: "implementer", elapsed_s: 50 } }, 45), GEN));
   await t.app.poll();
-  assert.deepEqual(rowsOf(t), nodes);
-  assert.equal(cardsOf(t)[0], card);
-  assert.equal(t.doc.activeElement, card);
-  assert.ok(facts()[0].endsWith("parked 3m"), facts()[0]);
+  // booleans: a failing assert.equal on two nodes would spend minutes diffing the whole fake DOM
+  assert.ok(rowsOf(t).length === nodes.length && rowsOf(t).every((r, i) => r === nodes[i]), "rows rebuilt");
+  assert.ok(cardsOf(t)[0] === card, "card rebuilt");
+  assert.ok(t.doc.activeElement === card, "focus lost");
+  assert.deepEqual(facts(), ["$2.00 / $10.00parked 3m",
+    "IMPLEMENTINGimplementer \u00b7 50s$4.00 / $20.00age 30s", "$3.00 \u00b7 no capwaiting 45s"]);
   await t.clock.advance(14000, settle);
-  assert.ok(facts()[1].endsWith("age 24s"), facts()[1]);
+  assert.ok(facts()[1].endsWith("age 44s"), facts()[1]);
 });
 
 test("SPEC-0621 strip: entries without a graph, an open strip stays open, empty and error states", async () => {
@@ -765,6 +769,14 @@ test("SPEC-0621 strip: entries without a graph, an open strip stays open, empty 
   const bad = await show(home({ delivered: { error: "nope" } }));
   assert.equal(bad.text("done"), "delivered: nope");
   assert.equal(bad.text("done-summary"), "Delivered: unavailable");
+});
+
+test("SPEC-0621 failed totals: the error line in #spend, and the wording that does without them", async () => {
+  const t = await show(home({ totals: { error: "boom" }, delivered: [row("D", { state: "MERGED" })] }));
+  assert.equal(t.text("spend"), "totals: boom");
+  assert.ok(t.doc.getElementById("spend").children[0].classList.contains("muted"));
+  assert.equal(t.text("statusline"), "Nothing in flight \u00b7 delivered unknown");
+  assert.equal(t.text("done-summary"), "Delivered: latest 1 shown");
 });
 
 test("SPEC-0621 events: the summary once, or type and label without one", async () => {

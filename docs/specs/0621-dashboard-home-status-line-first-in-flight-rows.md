@@ -251,6 +251,10 @@ already copies `totals`, so `nw.dashboard.v1` carries the key with no schema ver
 - `python3 tools/test_tiers.py --check`: exit 0. `python3 tools/spec_lint.py`: exit 0 after
   the ledger was regenerated.
 - The full suite was left to gating.
+- After review, two cases were added to `page_logic.test.js`: a snapshot that changes every
+  facts-only field keeps the rows, cards and focus, and failed `totals` shows its error line in
+  `#spend`. Adding any of the six fields to `flowSig`, or removing the error branch, fails them.
+  `uv run pytest -q tests/test_dashboard_page_logic.py`: 7 passed.
 
 ### As shipped (2026-12-22)
 
