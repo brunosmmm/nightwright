@@ -1,0 +1,206 @@
+"""SPEC-0620: the dashboard's colour tokens, their recolouring, the legend and the contrast
+script."""
+import re
+import subprocess
+import sys
+from importlib import resources
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.fast
+
+SCRIPT = Path(__file__).resolve().parent.parent / "tools" / "dashboard_contrast.py"
+
+# token -> (light, dark)
+TOKENS = {
+    "--c-ok": ("#137a3e", "#3ccf79"), "--c-on-ok": ("#ffffff", "#16181d"),
+    "--c-wait": ("#8a6100", "#f0b429"), "--c-repeat": ("#a94a00", "#ff9248"),
+    "--c-fail": ("#b3261e", "#ff6b64"), "--c-on-fail": ("#ffffff", "#16181d"),
+    "--c-cost": ("#6b3fb5", "#b99bff"), "--c-queue": ("#6b7280", "#8a919c"),
+    "--c-time-1": ("#e8f1fd", "#17222f"), "--c-time-2": ("#cfe1fa", "#1b2f4a"),
+    "--c-time-3": ("#b0cdf6", "#1f3d64"), "--c-time-4": ("#8fb8f1", "#254b7d"),
+}
+NOTICES = [".banner", ".confirm", ".confirm .summary", ".esc .auto", ".msg.warn",
+           ".live.is-reconnecting", ".live.is-stalled", ".tone-warn"]
+
+
+def shipped(name):
+    return (resources.files("nightwright.agentic.dashboard") / "static" / name).read_text("utf-8")
+
+
+def stylesheet():
+    return re.sub(r"/\*.*?\*/", "", shipped("app.css"), flags=re.S)
+
+
+def rules():
+    return [([s.strip() for s in sel.split(",")],
+             {k.strip(): v.strip() for k, _, v in (d.partition(":") for d in body.split(";"))
+              if k.strip()})
+            for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", stylesheet())]
+
+
+def declared(selector):
+    """What the rules that name exactly `selector` declare, a later rule winning."""
+    out = {}
+    for selectors, decls in rules():
+        if selector in selectors:
+            out.update(decls)
+    assert out, selector
+    return out
+
+
+def users_of(token):
+    """The selectors whose declarations reference `var(token)`."""
+    return {s for selectors, decls in rules()
+            if any(f"var({token})" in v for v in decls.values()) for s in selectors}
+
+
+def root_blocks():
+    blocks = re.findall(r":root\s*\{([^{}]*)\}", stylesheet())
+    assert len(blocks) == 2
+    return [dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", b)) for b in blocks]
+
+
+def test_tokens_have_the_stated_values_in_both_schemes():
+    light, dark = root_blocks()
+    for name, (l, d) in TOKENS.items():
+        assert (light[name], dark[name]) == (l, d), name
+
+
+def test_removed_names_and_literals_are_absent():
+    css = shipped("app.css")
+    for gone in ("--green", "--amber", "--red", "#1a7f37", "#9a6700"):
+        assert gone not in css, gone
+    assert not re.search(r"(?<![-\w])color\s*:\s*#fff", css, re.I)
+
+
+def contrast(*args):
+    return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)],
+                          capture_output=True, text=True)
+
+
+def test_contrast_script_passes_the_shipped_stylesheet():
+    r = contrast()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "FAIL" not in r.stdout and "dark --c-on-ok on --c-ok" in r.stdout
+
+
+@pytest.mark.parametrize("old,new,pair", [
+    ("--c-wait: #8a6100;", "--c-wait: #f0b429;", "light --c-wait on --bg"),
+    ("--c-on-ok: #16181d;", "--c-on-ok: #ffffff;", "dark --c-on-ok on --c-ok"),
+    ("--c-time-4: #254b7d;", "", "dark --fg on --c-time-4"),
+])
+def test_contrast_script_names_a_failing_or_missing_token(tmp_path, old, new, pair):
+    css = shipped("app.css")
+    assert css.count(old) == 1
+    path = tmp_path / "app.css"
+    path.write_text(css.replace(old, new), "utf-8")
+    r = contrast(path)
+    assert r.returncode == 1
+    assert f"FAIL {pair}" in r.stdout
+
+
+def test_health_dot_colours_and_four_distinct_glyphs():
+    glyphs = []
+    for level, token, glyph in (("green", "--c-ok", "✓"), ("amber", "--c-wait", "!"),
+                                ("red", "--c-fail", "■"), ("grey", "--grey", "?")):
+        assert declared(f".dot.{level}")["background"] == f"var({token})"
+        glyphs.append(declared(f".dot.{level}::after")["content"])
+        assert glyphs[-1] == f'"{glyph}"'
+    assert len(set(glyphs)) == 4
+    assert declared(".dot::after")["color"] == "var(--card)"
+
+
+def test_current_and_ready_strokes():
+    for sel in (".is-current .flow-box", ".is-current .flow-ring", ".is-current .flow-frame"):
+        d = declared(sel)
+        assert (d["stroke"], d["stroke-width"]) == ("var(--c-ok)", "2"), sel
+    d = declared(".road-node.is-ready .road-box")
+    assert (d["stroke"], d["stroke-width"]) == ("var(--c-ok)", "4")
+
+
+@pytest.mark.parametrize("shape", ["box", "frame"])
+def test_parked_and_waiting_strokes(shape):
+    for owner in ("human", "conductor"):
+        assert declared(f".owner-{owner} .flow-{shape}")["stroke"] == "var(--c-wait)"
+    d = declared(f".is-waiting .flow-{shape}")
+    assert (d["stroke"], d["stroke-dasharray"]) == ("var(--c-wait)", "1 3")
+
+
+def test_buttons():
+    for sel in ("button.opt", "button.primary"):
+        assert declared(sel)["border-color"] == "var(--c-ok)", sel
+    d = declared("button.primary")
+    assert (d["background"], d["color"]) == ("var(--c-ok)", "var(--c-on-ok)")
+
+
+def test_progress_accents():
+    for sel, token in (("progress", "--c-ok"), ("progress.warn", "--fg"),
+                       ("progress.crit", "--c-fail")):
+        assert declared(sel)["accent-color"] == f"var({token})", sel
+
+
+def test_live_indicator():
+    assert declared(".live.is-live")["color"] == "var(--c-ok)"
+    assert declared(".live.is-offline")["color"] == "var(--c-fail)"
+    for sel in (".live.is-reconnecting", ".live.is-stalled"):
+        assert declared(sel)["color"] == "var(--fg)", sel
+        assert declared(f"{sel}::before")["content"] == '"⚠ "', sel
+
+
+def test_banner_and_confirm():
+    for sel in (".banner", ".confirm"):
+        assert declared(sel)["border"] == "1px solid var(--fg)", sel
+    for sel in (".banner::before", ".confirm .summary::before"):
+        assert declared(sel)["content"] == '"⚠ "', sel
+
+
+def test_notes_and_messages():
+    for sel in (".esc .auto", ".msg.warn"):
+        assert declared(sel)["color"] == "var(--fg)", sel
+        assert declared(f"{sel}::before")["content"] == '"⚠ "', sel
+    assert declared(".msg.err")["color"] == "var(--c-fail)"
+    assert declared(".msg.ok")["color"] == "var(--c-ok)"
+
+
+def test_story_tones():
+    for tone, token in (("ok", "--c-ok"), ("bad", "--c-fail")):
+        assert declared(f".tone-{tone}")["border-left-color"] == f"var({token}) !important"
+        assert declared(f".tl-kid.tone-{tone}")["color"] == f"var({token})"
+    d = declared(".tone-warn")
+    assert d["border-left-color"] == "var(--fg) !important"
+    # `button.tl-line` sets the border shorthand with a higher specificity
+    assert d["border-left-style"] == "double !important"
+
+
+def test_wait_and_fail_are_used_only_where_stated():
+    assert users_of("--c-wait") == {
+        ".dot.amber", ".swatch-wait",
+        ".owner-human .flow-box", ".owner-conductor .flow-box", ".is-waiting .flow-box",
+        ".owner-human .flow-frame", ".owner-conductor .flow-frame", ".is-waiting .flow-frame"}
+    assert users_of("--c-fail") == {".dot.red", "progress.crit", ".live.is-offline", ".msg.err",
+                                    ".tone-bad", ".tl-kid.tone-bad"}
+    assert not (users_of("--c-wait") | users_of("--c-fail")) & set(NOTICES)
+
+
+def test_legend_is_outside_the_views_with_its_two_entries():
+    html = shipped("index.html")
+    assert html.count('<details id="legend" class="card">') == 1
+    start = html.index('<details id="legend"')
+    legend = html[start:html.index("</details>", start)]
+    assert "<summary>Legend</summary>" in legend
+    entries = re.findall(r'<p class="legend-item"><span class="swatch (swatch-\w+)"[^>]*></span>'
+                         r'<span[^>]*>([^<]+)</span><span>([^<]+)</span></p>', legend)
+    assert entries == [("swatch-ok", "✓", "OK, current or ready"),
+                       ("swatch-wait", "…", "waiting")]
+    assert declared(".swatch-ok")["border"] == "3px solid var(--c-ok)"
+    assert declared(".swatch-wait")["border"] == "3px dotted var(--c-wait)"
+    # outside the four view containers, so routing never hides it
+    after_views = html.index("</section>", html.index('<div id="agg-other">'))
+    after_views = html.index("</section>", after_views + 1)
+    assert start > after_views
+    before = html[:start]
+    for tag in ("main", "section", "details", "div"):
+        assert len(re.findall(rf"<{tag}\b", before)) == before.count(f"</{tag}>"), tag
+    assert "<style" not in html and not re.search(r"\sstyle\s*=", html)

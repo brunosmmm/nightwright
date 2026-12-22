@@ -138,7 +138,7 @@ def test_roadmap_marks_differ_by_line_shape_not_color_alone():
     for selectors, decls in css_rules():
         if any("road" in s for s in selectors):
             for prop in {"color", "background", "fill", "stroke"} & set(decls):
-                assert re.fullmatch(r"var\(--[a-z]+\)|none|inherit", decls[prop]), (selectors, prop)
+                assert re.fullmatch(r"var\(--[a-z][a-z0-9-]*\)|none|inherit", decls[prop]), (selectors, prop)
 
 
 def test_index_html_has_no_inline_code():

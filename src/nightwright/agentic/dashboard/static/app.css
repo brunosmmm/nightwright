@@ -5,10 +5,20 @@
   --fg: #16181d;
   --muted: #5d6572;
   --line: #d9dde3;
-  --green: #1a8f4b;
-  --amber: #c27a00;
-  --red: #c4302b;
   --grey: #8a919c;
+  /* SPEC-0620: one meaning per hue; tools/dashboard_contrast.py checks the pairs */
+  --c-ok: #137a3e;
+  --c-on-ok: #ffffff;
+  --c-wait: #8a6100;
+  --c-repeat: #a94a00;
+  --c-fail: #b3261e;
+  --c-on-fail: #ffffff;
+  --c-cost: #6b3fb5;
+  --c-queue: #6b7280;
+  --c-time-1: #e8f1fd;
+  --c-time-2: #cfe1fa;
+  --c-time-3: #b0cdf6;
+  --c-time-4: #8fb8f1;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -18,10 +28,19 @@
     --fg: #e8eaee;
     --muted: #9aa2ae;
     --line: #2b303a;
-    --green: #3ccf79;
-    --amber: #f0a52b;
-    --red: #ff6b64;
     --grey: #6d7581;
+    --c-ok: #3ccf79;
+    --c-on-ok: #16181d;
+    --c-wait: #f0b429;
+    --c-repeat: #ff9248;
+    --c-fail: #ff6b64;
+    --c-on-fail: #16181d;
+    --c-cost: #b99bff;
+    --c-queue: #8a919c;
+    --c-time-1: #17222f;
+    --c-time-2: #1b2f4a;
+    --c-time-3: #1f3d64;
+    --c-time-4: #254b7d;
   }
 }
 
@@ -43,11 +62,17 @@ body {
 
 .status { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; font-weight: 600; }
 
-.dot { flex: none; width: 1rem; height: 1rem; border-radius: 50%; background: var(--grey); }
-.dot.green { background: var(--green); }
-.dot.amber { background: var(--amber); }
-.dot.red { background: var(--red); }
+.dot { flex: none; width: 1rem; height: 1rem; border-radius: 50%; background: var(--grey);
+       display: flex; align-items: center; justify-content: center; font-size: 0.7rem; line-height: 1; }
+.dot::after { color: var(--card); }
+.dot.green { background: var(--c-ok); }
+.dot.amber { background: var(--c-wait); }
+.dot.red { background: var(--c-fail); }
 .dot.grey { background: var(--grey); }
+.dot.green::after { content: "✓"; }
+.dot.amber::after { content: "!"; }
+.dot.red::after { content: "■"; }
+.dot.grey::after { content: "?"; }
 
 .reason, .muted, .row, .event, .need, .card p { overflow-wrap: anywhere; }
 
@@ -57,9 +82,12 @@ body {
   margin-top: 0.5rem;
   padding: 0.5rem 0.75rem;
   border-radius: 0.5rem;
-  border: 1px solid var(--amber);
+  border: 1px solid var(--fg);
   overflow-wrap: anywhere;
 }
+/* SPEC-0620: a generic notice is neutral and marked by shape */
+.banner::before, .confirm .summary::before, .esc .auto::before, .msg.warn::before,
+.live.is-reconnecting::before, .live.is-stalled::before { content: "⚠ "; }
 .hidden { display: none; }
 
 .card {
@@ -87,9 +115,9 @@ body {
 .need .id { font-weight: 600; margin-right: 0.5rem; }
 .event .when { color: var(--muted); margin-right: 0.5rem; }
 
-progress { display: block; width: 100%; height: 0.75rem; accent-color: var(--green); }
-progress.warn { accent-color: var(--amber); }
-progress.crit { accent-color: var(--red); }
+progress { display: block; width: 100%; height: 0.75rem; accent-color: var(--c-ok); }
+progress.warn { accent-color: var(--fg); }
+progress.crit { accent-color: var(--c-fail); }
 
 .spend { font-size: 1.5rem; font-weight: 600; }
 
@@ -97,24 +125,24 @@ a, button, summary { min-height: 44px; }
 
 /* SPEC-0402: the live / polling / reconnecting indicator */
 .live { margin-left: auto; font-size: 0.8rem; font-weight: 600; padding: 0.1rem 0.5rem; border-radius: 999px; border: 1px solid currentColor; opacity: 0.8; }
-.live.is-live { color: #1a7f37; opacity: 1; }
-.live.is-reconnecting { color: #9a6700; }
-.live.is-stalled { color: #9a6700; opacity: 1; }
-.live.is-offline { color: var(--red); opacity: 1; }
+.live.is-live { color: var(--c-ok); opacity: 1; }
+.live.is-reconnecting { color: var(--fg); }
+.live.is-stalled { color: var(--fg); opacity: 1; }
+.live.is-offline { color: var(--c-fail); opacity: 1; }
 
 /* SPEC-0429: answering from the inbox */
 .esc .head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; }
 .esc .question { white-space: pre-wrap; font-weight: 600; }
 .esc .fact { margin: 0.1rem 0; }
-.esc .auto { color: var(--amber); }
+.esc .auto { color: var(--fg); }
 .options, .actions { display: flex; flex-direction: column; gap: 0.5rem; margin: 0.5rem 0; }
 button {
   font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line);
   border-radius: 0.5rem; padding: 0.5rem 0.75rem; text-align: left; max-width: 100%;
   overflow-wrap: anywhere;
 }
-button.opt, button.primary { border-color: var(--green); }
-button.primary { background: var(--green); color: #fff; font-weight: 600; text-align: center; }
+button.opt, button.primary { border-color: var(--c-ok); }
+button.primary { background: var(--c-ok); color: var(--c-on-ok); font-weight: 600; text-align: center; }
 .field { display: flex; flex-direction: column; gap: 0.25rem; margin: 0.5rem 0; }
 .field textarea, .field input {
   font: inherit; min-height: 44px; width: 100%; max-width: 100%; padding: 0.5rem;
@@ -124,13 +152,13 @@ button.primary { background: var(--green); color: #fff; font-weight: 600; text-a
 .check { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; overflow-wrap: anywhere; }
 .check input { min-width: 24px; min-height: 24px; }
 .override summary { display: flex; align-items: center; cursor: pointer; color: var(--muted); }
-.confirm { margin: 0.5rem 0; padding: 0.5rem 0.75rem; border: 1px solid var(--amber); border-radius: 0.5rem; }
+.confirm { margin: 0.5rem 0; padding: 0.5rem 0.75rem; border: 1px solid var(--fg); border-radius: 0.5rem; }
 .confirm .summary { font-weight: 600; overflow-wrap: anywhere; }
 .confirm .effect { color: var(--muted); }
 .msg { padding: 0.25rem 0; overflow-wrap: anywhere; }
-.msg.err { color: var(--red); }
-.msg.ok { color: var(--green); }
-.msg.warn { color: var(--amber); }
+.msg.err { color: var(--c-fail); }
+.msg.ok { color: var(--c-ok); }
+.msg.warn { color: var(--fg); }
 button.camp { display: inline-flex; align-items: center; padding: 0.25rem 0.5rem; text-decoration: underline; }
 
 /* SPEC-0430: the campaign drilldown */
@@ -154,12 +182,13 @@ button.tl-line { display: block; width: 100%; min-height: 44px; border: 0; borde
 button.tl-line.quiet, .tl-line.quiet { color: var(--muted); }
 .tl-kid { margin-left: 1rem; padding: 0.15rem 0; font-size: 0.85rem; overflow-wrap: anywhere; }
 .tl-raw { margin-left: 1rem; opacity: 0.75; }
-.tone-ok { border-left-color: var(--green) !important; }
-.tl-kid.tone-ok { color: var(--green); }
-.tone-bad { border-left-color: var(--red) !important; }
-.tl-kid.tone-bad { color: var(--red); }
-.tone-warn { border-left-color: var(--amber) !important; }
+.tone-ok { border-left-color: var(--c-ok) !important; }
+.tl-kid.tone-ok { color: var(--c-ok); }
+.tone-bad { border-left-color: var(--c-fail) !important; }
+.tl-kid.tone-bad { color: var(--c-fail); }
+.tone-warn { border-left-color: var(--fg) !important; border-left-style: double !important; }
 .tone-info { border-left-color: var(--muted) !important; }
+.tl-kid.tone-warn { padding-left: 0.35rem; }
 .tl-kid.waived { color: var(--muted); }
 
 /* SPEC-0610: flow cards. Every mark differs by shape (outline, marker, weight) as well as color. */
@@ -180,12 +209,12 @@ button.tl-line.quiet, .tl-line.quiet { color: var(--muted); }
 .flow-label, .flow-marker { fill: var(--fg); font-size: 10px; text-anchor: middle; }
 .flow-label { paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
 .flow-marker { font-size: 12px; font-weight: 700; }
-.is-current .flow-box, .is-current .flow-ring { stroke: var(--green); stroke-width: 2; }
+.is-current .flow-box, .is-current .flow-ring { stroke: var(--c-ok); stroke-width: 2; }
 .is-current .flow-label { font-weight: 700; }
 .is-parked .flow-box { stroke-width: 2; stroke-dasharray: 5 3; }
-.owner-human .flow-box { stroke: var(--red); }
-.owner-conductor .flow-box { stroke: var(--amber); }
-.is-waiting .flow-box { stroke: var(--fg); stroke-width: 2; stroke-dasharray: 1 3; stroke-linecap: round; }
+.owner-human .flow-box { stroke: var(--c-wait); }
+.owner-conductor .flow-box { stroke: var(--c-wait); }
+.is-waiting .flow-box { stroke: var(--c-wait); stroke-width: 2; stroke-dasharray: 1 3; stroke-linecap: round; }
 .is-abandoned .flow-box { stroke: var(--fg); stroke-width: 2; }
 
 /* SPEC-0611: the drilldown's full flow graph. */
@@ -210,11 +239,11 @@ button.tl-line.quiet, .tl-line.quiet { color: var(--muted); }
 .flow-arrow.is-faint { fill: var(--grey); opacity: 0.6; }
 .flow-inner { fill: none; stroke: var(--fg); stroke-width: 2.5; }
 .is-dominant .flow-fig:last-of-type { font-weight: 700; }
-.is-current .flow-frame { stroke: var(--green); stroke-width: 2; }
+.is-current .flow-frame { stroke: var(--c-ok); stroke-width: 2; }
 .is-parked .flow-frame { stroke-width: 2; stroke-dasharray: 5 3; }
-.owner-human .flow-frame { stroke: var(--red); }
-.owner-conductor .flow-frame { stroke: var(--amber); }
-.is-waiting .flow-frame { stroke: var(--fg); stroke-width: 2; stroke-dasharray: 1 3; stroke-linecap: round; }
+.owner-human .flow-frame { stroke: var(--c-wait); }
+.owner-conductor .flow-frame { stroke: var(--c-wait); }
+.is-waiting .flow-frame { stroke: var(--c-wait); stroke-width: 2; stroke-dasharray: 1 3; stroke-linecap: round; }
 .is-abandoned .flow-frame { stroke: var(--fg); stroke-width: 2; }
 
 /* SPEC-0613: the loop selector and the loop's panel. */
@@ -233,7 +262,7 @@ button.tl-line.quiet, .tl-line.quiet { color: var(--muted); }
 .road-node:focus { outline: none; }
 .road-box { fill: var(--card); stroke: var(--grey); stroke-width: 1.5; }
 .road-node.is-stub .road-box { stroke-dasharray: 2 3; }
-.road-node.is-ready .road-box { stroke: var(--green); stroke-width: 4; }
+.road-node.is-ready .road-box { stroke: var(--c-ok); stroke-width: 4; }
 .road-node:focus-visible .road-box { stroke: var(--fg); stroke-width: 3; }
 .road-head, .road-id, .road-status, .road-title, .road-mark, .road-external { fill: var(--fg); font-size: 10px; }
 .road-head, .road-title { fill: var(--muted); }
@@ -254,3 +283,11 @@ button.tl-line.quiet, .tl-line.quiet { color: var(--muted); }
 .flow-edge.is-w2 { stroke-width: 2; }
 .flow-edge.is-w3 { stroke-width: 3; }
 .flow-edge.is-w4 { stroke-width: 4; }
+
+/* SPEC-0620: the legend, on every view. A swatch differs by line shape as well as color. */
+#legend { margin: 0 0.75rem 0.75rem; }
+#legend summary { display: flex; align-items: center; cursor: pointer; }
+.legend-item { display: flex; align-items: center; gap: 0.5rem; }
+.swatch { flex: none; width: 1rem; height: 1rem; border-radius: 0.25rem; }
+.swatch-ok { border: 3px solid var(--c-ok); }
+.swatch-wait { border: 3px dotted var(--c-wait); }

@@ -1,7 +1,7 @@
 ---
 id: SPEC-0620
 title: "Dashboard colour tokens: one meaning per hue, contrast check and recolouring of existing marks"
-status: accepted
+status: done
 owner: user
 created: 2026-12-22
 updated: 2026-12-22
@@ -155,20 +155,20 @@ Pairs:
 
 ## Acceptance criteria
 
-- [ ] `app.css` declares every token of the token table with those values in both schemes, and
+- [x] `app.css` declares every token of the token table with those values in both schemes, and
   contains no `--green`, `--amber`, `--red`, `#1a7f37`, `#9a6700` or `#fff` used as a text
   colour.
-- [ ] `python3 tools/dashboard_contrast.py` exits 0 on the shipped stylesheet, and exits 1
+- [x] `python3 tools/dashboard_contrast.py` exits 0 on the shipped stylesheet, and exits 1
   naming the pair when a token is changed to fail its threshold or is removed.
-- [ ] Every selector of the recolouring table uses the token, glyph and line style stated
+- [x] Every selector of the recolouring table uses the token, glyph and line style stated
   there.
-- [ ] `--c-wait` is referenced only by the amber health dot, the parked-owner and waiting
+- [x] `--c-wait` is referenced only by the amber health dot, the parked-owner and waiting
   strokes and the legend's waiting swatch; no generic notice uses `--c-wait` or `--c-fail`.
-- [ ] Each of the four health-dot levels has its own glyph.
-- [ ] The legend is visible on the home, drilldown, roadmap and aggregate views, with a
+- [x] Each of the four health-dot levels has its own glyph.
+- [x] The legend is visible on the home, drilldown, roadmap and aggregate views, with a
   swatch, glyph and words for "OK, current or ready" and for "waiting".
-- [ ] No `style` attribute, `<style>` element or `innerHTML` is added.
-- [ ] In a browser, in light and in dark, the recoloured marks are readable and
+- [x] No `style` attribute, `<style>` element or `innerHTML` is added.
+- [x] In a browser, in light and in dark, the recoloured marks are readable and
   distinguishable.
 
 ## Test plan
@@ -194,6 +194,22 @@ Pairs:
   `tests/test_dashboard_assets.py` and `tests/test_dashboard_page_logic.py`;
   `python3 tools/test_tiers.py --check` exits 0; `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-12-22)
+
+- `tests/test_dashboard_tokens.py` (new), `tests/test_dashboard_assets.py` and
+  `tests/test_dashboard_page_logic.py` pass.
+- `python3 tools/affected_tests.py --exclude-marks integration,tui,remote,perf --run uv run
+  pytest -q -n 4`: 1907 passed, 3 skipped. The heavy tiers and the full suite were left to gating.
+- `python3 tools/dashboard_contrast.py` exits 0; `python3 tools/test_tiers.py --check` and
+  `python3 tools/spec_lint.py` exit 0.
+- Manual: the dashboard server from the worktree on seeded fixture data (parked, waiting and
+  active campaigns; the roadmap on its own seeded data), headless Chromium, 1280 px and 390 px,
+  colour scheme emulated light and dark. Home, drilldown, roadmap and aggregate views each
+  showed the legend, had no sideways page overflow and logged no page error; the home view was
+  repeated in greyscale emulation. States the fixtures do not produce (all four dot levels,
+  reconnecting and stalled, banner, confirmation box, messages, story tones) were injected into
+  the page under the shipped stylesheet and were readable and distinguishable in both schemes.
+
 ## Rollout / migration
 
 Static assets and one script; no data migration. A running dashboard picks the change up on
@@ -201,8 +217,23 @@ restart, and an open page on reload.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual light and dark checks performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual light and dark checks performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
+
+### As shipped (2026-12-22)
+
+- `button.opt` takes the `--c-ok` border only and keeps its card background; `button.primary`
+  takes the border, the background and `--c-on-ok` text.
+- The `.tone-warn` double rule also shows on a warning child line (`.tl-kid`), which had no rule
+  before, so `.tl-kid.tone-warn` has a small left padding.
+- The legend sits at the bottom of the page, after the four view containers.
+- The roadmap colour check in `tests/test_dashboard_assets.py` now accepts hyphens and digits in a
+  variable name, for the `--c-*` tokens.
+- There is no `nw dashboard serve` command; the manual check ran `server.make_server` from the
+  worktree.
+- Manual check result: passed in light and dark at both widths. In greyscale the marks stayed apart by
+  shape or words (thick current outline and bold label, dashed parked box with `!` / `C`, dotted
+  waiting box, dot glyph).
