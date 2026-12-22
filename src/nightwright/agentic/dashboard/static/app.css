@@ -323,6 +323,9 @@ button.tl-line.quiet, .tl-line.quiet { color: var(--muted); }
              color: var(--fg); background: var(--card); }
 .time-list { list-style: none; margin: 0; padding: 0; }
 .time-item { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; }
+/* SPEC-0628: the parked note, hatched the other way from queue wait */
+.time-parked { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; margin: 0.25rem 0 0; }
+.swatch-parked { background: repeating-linear-gradient(45deg, var(--muted) 0 2px, transparent 2px 5px); }
 .seg-queue, .swatch-queue { background: repeating-linear-gradient(135deg, var(--c-queue) 0 3px, transparent 3px 6px); }
 .seg-idle { background: var(--c-queue); }
 .seg-work { background: var(--c-time-4); }

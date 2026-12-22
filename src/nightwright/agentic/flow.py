@@ -106,7 +106,7 @@ _LEAF_OF = {s: n["id"] for n in _LEAVES for s in n["states"] if s not in _PORTS}
 _REVIEWING_LEAVES = tuple(n["id"] for n in _LEAVES if "REVIEWING" in n["states"])
 _NODE_STATES = frozenset(_LEAF_OF) | frozenset(_PORTS)
 # waiting in one of these is waiting for the step ahead
-_HELD_STATES = frozenset({"QUEUED", "OPENING", "WAITING", "PARKED"})
+_HELD_STATES = frozenset({"QUEUED", "OPENING", "WAITING"})
 _HIGH_SEVERITIES = frozenset({"blocker", "critical", "major", "must_fix"})     # SPEC-0625
 
 
@@ -372,7 +372,8 @@ def _awaited_leaf(state, visits, index):
 
 
 def _timing(state, ledger, runs, leaf_of_persona, now) -> tuple:
-    """`(work, wait, time)`: seconds per leaf that has any, and the overlay's `time` object."""
+    """`(work, wait, time)`: seconds per leaf that has any, and the overlay's `time` object.
+    Idle parked time (SPEC-0628) is in `parked_s` alone, not in wall or wait."""
     now = H._aware(now)
     start, end = H.visit_bounds(state, ledger, now)
     visits = H.phase_visits(state, ledger, start, end)
@@ -385,13 +386,16 @@ def _timing(state, ledger, runs, leaf_of_persona, now) -> tuple:
                      if leaf_of_persona.get(r.get("persona")) in _REVIEWING_LEAVES
                      and (began := H._parse_ts(r.get("started_at"))))
     wait: dict = {}
-    pending = queued = 0.0
+    pending = queued = parked = 0.0
     for i, visit in enumerate(visits):
         idle = _uncovered(visit.start, min(visit.end, end), covered)
         # a running gate has no record yet: its open tail is neither work nor wait
         if (i == len(visits) - 1 and visit.state == state.get("state") == "GATING"
                 and idle and idle[-1][1] == end):
             pending = _length([idle.pop()])
+        if visit.state == "PARKED":     # not the queue's time, and no node's wait
+            parked += _length(idle)
+            continue
         if visit.state == "QUEUED":
             queued += _length(idle)
         for a, b in idle:
@@ -404,7 +408,7 @@ def _timing(state, ledger, runs, leaf_of_persona, now) -> tuple:
                 leaf = _LEAF_OF.get(visit.state)
             if leaf:
                 wait[leaf] = wait.get(leaf, 0.0) + _length([(a, b)])
-    wall = (end - start).total_seconds()
+    wall = (end - start).total_seconds() - parked
     idle_s = wall - _length(covered) - pending
     off_work = work.pop(None, 0.0)
     off_wait = max(0.0, idle_s - sum(wait.values()))     # also the time in no state visit
@@ -413,7 +417,7 @@ def _timing(state, ledger, runs, leaf_of_persona, now) -> tuple:
     wait_s = wall_s - work_s - pending_s
     return work, wait, {"wall_s": wall_s, "work_s": work_s,
                         "wait_s": wait_s, "queue_s": min(round(queued), wait_s),
-                        "pending_s": pending_s,
+                        "pending_s": pending_s, "parked_s": round(parked),
                         "off_node_work_s": round(off_work), "off_node_wait_s": round(off_wait)}
 
 

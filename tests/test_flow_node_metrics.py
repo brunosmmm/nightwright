@@ -54,9 +54,10 @@ def _figures(doc, *ids):
     return {i: (doc["nodes"][i]["work_s"], doc["nodes"][i]["wait_s"]) for i in ids}
 
 
-def _time(wall, work, wait, pending=0, off_work=0, off_wait=0, queue=0):
+def _time(wall, work, wait, pending=0, off_work=0, off_wait=0, queue=0, parked=0):
     return {"wall_s": wall, "work_s": work, "wait_s": wait, "queue_s": queue,
-            "pending_s": pending, "off_node_work_s": off_work, "off_node_wait_s": off_wait}
+            "pending_s": pending, "parked_s": parked,
+            "off_node_work_s": off_work, "off_node_wait_s": off_wait}
 
 
 def _finished():
@@ -83,9 +84,9 @@ def test_work_and_wait_of_a_finished_campaign():
         "collator": (None, None),
         "review_triage": (60, 180),         # idle before the triager and after it
         "divergence": (None, None),
-        "close": (0, 3660),                 # the park waits for the step it resumes into
+        "close": (0, 60),                   # the park is nobody's wait
         "delivered": (0, 0)}
-    assert doc["time"] == _time(6120, 1380, 4740, off_work=60, queue=600)
+    assert doc["time"] == _time(2520, 1380, 1140, off_work=60, queue=600, parked=3600)
 
 
 def test_node_and_off_node_figures_sum_to_the_totals():
@@ -133,8 +134,8 @@ IMPLEMENTED = ((10, "OPENING"), (11, "IMPLEMENTING"))
 @pytest.mark.parametrize("state,steps,now,queue,wait", [
     # queued ten minutes, then an opening minute that is wait but not queue wait
     ("MERGED", (*IMPLEMENTED, (12, "MERGED")), 500, 600, 720),
-    # parked and waiting time are not in it
-    ("PARKED", (*IMPLEMENTED, (12, "PARKED")), 60, 600, 3600),
+    # parked and waiting time are not in it; parked time is not wait either (SPEC-0628)
+    ("PARKED", (*IMPLEMENTED, (12, "PARKED")), 60, 600, 720),
     ("WAITING", (*IMPLEMENTED, (12, "WAITING")), 60, 600, 3600),
     ("QUEUED", (), 45, 2700, 2700),
 ])
@@ -182,9 +183,12 @@ def test_live_held_campaign_waits_for_where_it_resumes(state, extra, leaf):
     ledger = _moves(*IMPLEMENTED, (18, state))
     doc = _overlay(_state(state, **extra), ledger, [_run("implementer", 11, 7)], now=30)
     before = 660                                    # queue and opening, on implement
-    assert doc["nodes"][leaf]["wait_s"] == 720 + (before if leaf == "implement" else 0)
-    assert doc["nodes"]["implement"]["wait_s"] == before + (720 if leaf == "implement" else 0)
+    held = 0 if state == "PARKED" else 720          # parked time is no node's wait (SPEC-0628)
+    assert doc["nodes"]["implement"]["wait_s"] == before + (held if leaf == "implement" else 0)
+    if leaf != "implement":
+        assert doc["nodes"][leaf]["wait_s"] == (held or None)
     assert doc["time"]["off_node_wait_s"] == 0
+    assert doc["time"]["parked_s"] == 720 - held
 
 
 def test_idle_review_time_is_on_the_next_reviewing_run():
@@ -236,8 +240,8 @@ def test_an_orphaned_run_does_not_absorb_the_park(tmp_path):
     _write_campaign(cfg, "c1", state, [*ledger[:2], start, ledger[2]])
     events = S.read_ledger(cfg, "c1")
     doc = FLR.campaign_overlay(cfg, "c1", state, events, now=T0 + dt.timedelta(minutes=60))
-    assert _figures(doc, "implement")["implement"] == (180, 3420)
-    assert doc["time"] == _time(3600, 180, 3420, queue=600)
+    assert _figures(doc, "implement")["implement"] == (180, 720)
+    assert doc["time"] == _time(900, 180, 720, queue=600, parked=2700)
 
 
 def test_building_the_documents_writes_nothing(tmp_path):
@@ -406,3 +410,55 @@ def test_waived_findings_come_from_the_packets(tmp_path):
                                now=T0 + dt.timedelta(minutes=5))
     [group] = doc["findings"]
     assert (group["status"], group["loops"]) == ("waived", [1])
+
+
+# SPEC-0628: parked time is left out of wall and wait, and reported on its own
+
+
+def _parked_midway(park):
+    """Queued, implementing, parked `park` minutes mid-campaign, resumed and merged."""
+    back = 20 + park
+    ledger = _moves(*IMPLEMENTED, (20, "PARKED"), (back, "QUEUED"), (back + 5, "IMPLEMENTING"),
+                    (back + 15, "CLOSING"), (back + 17, "MERGED"))
+    ledger.append({"type": "close", "ts": _ts(back + 17)})
+    runs = [_run("implementer", 12, 5), _run("implementer", back + 6, 8)]
+    return _overlay(_state("MERGED"), ledger, runs, now=back + 500)
+
+
+def test_a_longer_park_changes_only_the_parked_seconds():
+    short, long = _parked_midway(3), _parked_midway(60_000)
+    assert (short["time"].pop("parked_s"), long["time"].pop("parked_s")) == (180, 3_600_000)
+    assert short["time"] == long["time"]
+    assert _figures(short, *LEAVES) == _figures(long, *LEAVES)
+
+
+def test_two_parks_add_up_and_a_queued_wait_between_them_counts():
+    ledger = _moves(*IMPLEMENTED, (15, "PARKED"), (25, "QUEUED"), (30, "PARKED"),
+                    (60, "QUEUED"), (62, "IMPLEMENTING"))
+    doc = _overlay(_state("IMPLEMENTING"), ledger, now=70)
+    assert doc["time"] == _time(1800, 0, 1800, queue=1020, parked=2400)
+
+
+def test_a_campaign_parked_while_queued_keeps_its_queue_wait():
+    ledger = _moves((5, "PARKED"))
+    doc = _overlay(_state("PARKED", park={"resume_to": "QUEUED"}), ledger, now=65)
+    assert doc["time"]["queue_s"] == doc["time"]["wait_s"] == doc["time"]["wall_s"] == 300
+    assert doc["time"]["parked_s"] == 3600
+
+
+def test_a_live_parked_campaign_stops_at_the_park():
+    ledger = _moves(*IMPLEMENTED, (20, "PARKED"))
+    state = _state("PARKED", park={"resume_to": "IMPLEMENTING"})
+    runs = [_run("implementer", 12, None, "running")]
+    early, late = (_overlay(state, ledger, runs, now=n) for n in (30, 9000))
+    assert (early["time"].pop("parked_s"), late["time"].pop("parked_s")) == (600, 538_800)
+    assert early["time"] == late["time"]
+    assert early["time"]["wall_s"] == 1200
+    assert _figures(early, *LEAVES) == _figures(late, *LEAVES)
+
+
+def test_a_gate_ending_after_the_park_stays_work():
+    ledger = _moves(*IMPLEMENTED, (12, "GATING"), (15, "PARKED")) + [_gate(14, 3)]
+    time = _overlay(_state("PARKED"), ledger, now=47)["time"]
+    assert (time["work_s"], time["parked_s"], time["wall_s"]) == (180, 1800, 1020)
+    assert time["wall_s"] == time["work_s"] + time["wait_s"] + time["pending_s"]

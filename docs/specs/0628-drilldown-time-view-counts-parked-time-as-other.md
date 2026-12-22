@@ -1,7 +1,7 @@
 ---
 id: SPEC-0628
 title: "Drilldown time view: leave parked time out of wall time and wait, and report it on its own"
-status: accepted
+status: done
 owner: user
 kind: feature
 created: 2026-12-22
@@ -98,20 +98,20 @@ by angle and colour; the words carry the meaning without either.
 
 ## Acceptance criteria
 
-- [ ] Making a `PARKED` visit longer changes only `time.parked_s`: `wall_s`, `work_s`, `wait_s`,
+- [x] Making a `PARKED` visit longer changes only `time.parked_s`: `wall_s`, `work_s`, `wait_s`,
       `queue_s`, `pending_s`, the off-node figures and every node's `work_s` and `wait_s` stay
       the same.
-- [ ] `time.parked_s` equals the idle length of the `PARKED` visits, summed over several parks,
+- [x] `time.parked_s` equals the idle length of the `PARKED` visits, summed over several parks,
       and is 0 for a campaign never parked.
-- [ ] A currently parked campaign has the same figures, apart from `parked_s`, at any later
+- [x] A currently parked campaign has the same figures, apart from `parked_s`, at any later
       `now`; its `wall_s` ends at the park moment.
-- [ ] `wall_s == work_s + wait_s + pending_s` still holds, including with work recorded inside a
+- [x] `wall_s == work_s + wait_s + pending_s` still holds, including with work recorded inside a
       `PARKED` visit.
-- [ ] `QUEUED` and `WAITING` time is still in `wall_s` and `wait_s`, and `queue_s` is unchanged,
+- [x] `QUEUED` and `WAITING` time is still in `wall_s` and `wait_s`, and `queue_s` is unchanged,
       including the `QUEUED` wait of a campaign parked while queued.
-- [ ] The time bar and its list have no parked segment, and the segment shares of a fixture
+- [x] The time bar and its list have no parked segment, and the segment shares of a fixture
       with no overlapping work add to 100% (within rounding).
-- [ ] The header shows the hatched `Parked <duration>` note outside the bar when `parked_s` is
+- [x] The header shows the hatched `Parked <duration>` note outside the bar when `parked_s` is
       above 0 (also when `wall_s` is 0), in whole days from one day up, and no note otherwise.
 
 ## Test plan
@@ -142,6 +142,20 @@ by angle and colour; the words carry the meaning without either.
   `python3 tools/affected_tests.py --run uv run pytest -q` passes;
   `python3 tools/test_tiers.py --check` exits 0; `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-12-22)
+
+- `python3 tools/affected_tests.py --run uv run pytest -q -n 4`: 2726 passed, 3 skipped. The
+  full suite was left to gating.
+- `tests/test_dashboard_page_logic.py` (node tests with the real snapshot fixture): 87 passed,
+  0 skipped, both SPEC-0628 tests among them.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
+- Manual, `uv run nw campaign flow IDEA-1160-20261110-5c16 --json`: `parked_s` 3629476
+  (1008 h), `wall_s` 39215 (10.9 h) = `work_s` 21578 + `wait_s` 17637; none of the park is in it.
+- Manual, the same campaign's drilldown, served from this worktree on a loopback port and
+  screenshotted in headless Firefox: the bar holds Queue wait 17%, Other wait 28% and the work
+  segments (Review 41%, the small ones visible and named in the list); the hatched `Parked 42d`
+  note sits below the list, outside the bar.
+
 ## Rollout / migration
 
 No data moves: the figures are computed from the existing ledger on each read. A running
@@ -149,11 +163,11 @@ dashboard shows them after a restart.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and noted.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and noted.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

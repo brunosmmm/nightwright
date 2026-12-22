@@ -1811,11 +1811,25 @@ function createApp(env) {
     return box;
   }
 
+  /* SPEC-0628: parked time, outside the bar: it is not a share of wall time */
+  function parkedNote(t) {
+    if (!t || !(t.parked_s > 0)) return [];
+    var p = el("p", "time-parked"), swatch = el("span", "swatch swatch-parked"), s = t.parked_s;
+    swatch.setAttribute("aria-hidden", "true");
+    p.appendChild(swatch);
+    p.appendChild(el("span", "",
+      "Parked " + (s >= 86400 ? Math.floor(s / 86400) + "d" : flowLib.duration(s))));
+    return [p];
+  }
+
   /* SPEC-0622: the header's time bar, and under it every segment in words */
   function renderDrillTime() {
     if (!$("drill-time")) return;
     var f = dv.doc.flow, t = f && !isErr(f) ? f.time : null;
-    if (!t || !(t.wall_s > 0)) { put("drill-time", [el("p", "muted", "No time recorded.")]); return; }
+    if (!t || !(t.wall_s > 0)) {
+      put("drill-time", [el("p", "muted", "No time recorded.")].concat(parkedNote(t)));
+      return;
+    }
     var bar = el("div", "time-bar"), list = el("ul", "time-list");
     bar.setAttribute("aria-hidden", "true");
     timeShares(f).segments.forEach(function (s) {
@@ -1829,7 +1843,8 @@ function createApp(env) {
        el("span", "muted", s.percent)].forEach(function (n) { item.appendChild(n); });
       list.appendChild(item);
     });
-    put("drill-time", [bar, list].concat(t.work_s > 0 ? [] : [el("p", "muted", "No work time recorded.")]));
+    put("drill-time", [bar, list].concat(t.work_s > 0 ? [] : [el("p", "muted", "No work time recorded.")],
+                                         parkedNote(t)));
   }
 
   /* ---- the drilldown's flow graph and node selection (SPEC-0611) ---- */

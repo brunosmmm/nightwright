@@ -2016,6 +2016,38 @@ test("SPEC-0622 drill header: no work time, no time", DRILL_SKIP, async () => {
   }
 });
 
+test("SPEC-0628 timeShares: parked time is no segment and the shares add to 1", () => {
+  const got = APP.timeShares({ time: times({ wall_s: 1000, work_s: 400, wait_s: 500, queue_s: 300,
+    pending_s: 100, parked_s: 1011 * 3600 }), nodes: work({ implement: 400 }) });
+  assert.deepEqual(got.segments.map((s) => s.name), ["Queue wait", "Other wait", "Implement", "Gate running"]);
+  assert.ok(Math.abs(got.segments.reduce((sum, s) => sum + s.share, 0) - 1) < 1e-9);
+});
+
+test("SPEC-0628 drill header: the parked note sits outside the bar", DRILL_SKIP, async () => {
+  const header = async (over) => {
+    const d = timedDoc();
+    Object.assign(d.flow.time, over);
+    return timeOf(await openDrill(d));
+  };
+  for (const [parked_s, text] of [[1011 * 3600, "Parked 42d"], [86400, "Parked 1d"],
+    [86399, "Parked 23h 59m"], [600, "Parked 10m"]]) {
+    const box = await header({ parked_s });
+    const [note] = byClass(box, "time-parked");
+    assert.equal(note.textContent, text);
+    assert.ok(box.children.includes(note));
+    assert.equal(byClass(note, "swatch-parked")[0].attrs["aria-hidden"], "true");
+    for (const part of ["time-bar", "time-list"]) {
+      assert.equal(byClass(byClass(box, part)[0], "time-parked").length, 0);
+      assert.ok(!byClass(box, part)[0].textContent.includes("Parked"));
+    }
+  }
+  for (const over of [{ parked_s: 0 }, {}, { wall_s: 0 }]) {
+    assert.equal(byClass(await header(over), "time-parked").length, 0);
+  }
+  const only = await header({ wall_s: 0, work_s: 0, wait_s: 0, queue_s: 0, parked_s: 90000 });
+  assert.deepEqual(only.children.map((c) => c.textContent), ["No time recorded.", "Parked 1d"]);
+});
+
 const SLOW = { project: "P", window_days: 30, nodes: {
   implement: { own_s: 720, median_s: 200, samples: 6, slow: true },
   gate_run: { own_s: 100, median_s: 90, samples: 6, slow: false } } };
