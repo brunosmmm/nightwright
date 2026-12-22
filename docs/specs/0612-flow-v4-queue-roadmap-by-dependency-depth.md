@@ -65,6 +65,13 @@ fetched only while it is open; it is not part of the snapshot.
   cycle counts as one step: a node that depends on a cycle member still gets a number, one more
   than the cycle's own level. The cycle's members report `null`. The computation is pure and
   iterative (no recursion).
+- **Dependency list.** For a `QUEUED` non-split spec campaign, `graph_view` takes `depends_on`
+  from the same spec text `backlog_readiness` reads (the branch or worktree copy of SPEC-0539,
+  else the base checkout), through a shared helper; other campaigns keep `_spec_meta`. That list
+  fills the node's `depends_on`, so edges, stubs, depth and cycles follow it. When the helper
+  cannot read a valid list (readiness then blocks the item), the node keeps the `_spec_meta`
+  list. A split campaign's edges still report `met`, although admission does not wait for them,
+  so it may be ready with a dashed edge.
 - **Delivered** uses the readiness rule, not the stub's `spec_status` text. The per-dependency
   body of the loop in `backlog_readiness` moves into one helper (spec file resolution in the
   dependent's base specs directory, `dependency_met`, and the outbound `MERGED` campaign rule of
@@ -95,16 +102,17 @@ fetched only while it is open; it is not part of the snapshot.
   from any other source. Column `n` holds the nodes with `depth == n`, in payload order
   (admission order). One viewBox unit is one CSS pixel and the container scrolls sideways, so
   10-unit text stays readable at 360 px.
-- A node box shows its id, a status word (campaign `state`, or `spec_status` for a stub) and a
-  shortened title, with the full text in an SVG `<title>` that also names each dependency and
-  whether it is delivered. Tapping or pressing Enter on a node with a campaign opens `#/c/<cid>`.
+- A node box shows its id, a status word (campaign `state` when the node has a campaign, else
+  `spec_status`) and a shortened title, with the full text in an SVG `<title>` that also names
+  each dependency and whether it is delivered. Tapping or pressing Enter on a node with a campaign opens `#/c/<cid>`.
 - Marks never rely on color alone:
 
 | What | Mark |
 |---|---|
 | dependency delivered / not delivered | solid / dashed edge |
 | ready item | thick outline and the word `ready` |
-| stub | dotted box and `no campaign`; `delivered` instead when all its outgoing edges are met |
+| stub without a campaign (`campaign` is null) | dotted box and `no campaign`; `delivered` instead when all its outgoing edges are met |
+| stub with a campaign (a dependency in another project, under a filter) | dotted box, its campaign `state` as the status word, `external` and its project; no `no campaign` |
 | external dependency | `external` and its project |
 
 - Cycles are listed below the columns, not placed in them: each cycle's members, then every edge
@@ -127,7 +135,10 @@ fetched only while it is open; it is not part of the snapshot.
 ## Acceptance criteria
 
 - [ ] `nw queue graph --json` carries `depth`, `ready`, `edges[].met` and `projects`; it keeps
-      schema `nw.queue.graph.v1` and every existing key, and the text output is unchanged.
+      schema `nw.queue.graph.v1` and every existing key. The text renderer is unchanged, and so
+      is its output when the spec copies agree on `depends_on`.
+- [ ] The edges of a queued non-split spec campaign come from the spec copy that admission reads:
+      a dependency added only in the branch copy has an edge.
 - [ ] `depth` is the longest path (a node reachable by a short and a long chain takes the long
       one); cycle members, including a self-loop, have `null`; a dependent of a cycle has a
       number greater than that of the cycle's own dependencies.
@@ -143,7 +154,8 @@ fetched only while it is open; it is not part of the snapshot.
 - [ ] The roadmap view shows every non-cycle node in its depth column and every edge between two
       of them, and every cycle member and edge touching one in the cycle list.
 - [ ] Delivered edges are solid and others dashed; ready, stub and external nodes carry the marks
-      above, each with a text or line-shape cue besides color.
+      above, each with a text or line-shape cue besides color. A stub with a campaign shows that
+      campaign's state and never `no campaign`.
 - [ ] The project selector changes the route and shows that project's graph; a node with a
       campaign opens its drilldown.
 - [ ] The open view refreshes without a page reload when the snapshot `rev` changes, and no
@@ -158,7 +170,9 @@ fetched only while it is open; it is not part of the snapshot.
 - **Graph tests** (extend `tests/test_agentic_queue_visibility.py`, which keeps its tier): on the
   `dag` fixture plus a long-and-short chain, a self-loop and a dependent of a cycle, assert
   `depth`, `ready` against `backlog_view`, `met` for each dependency case above, `projects` under
-  a filter, and that the existing tree output and blocker strings still pass.
+  a filter, and that the existing tree output and blocker strings still pass. Also: a queued
+  campaign whose branch spec adds a dependency that the base copy lacks has that edge, with
+  `met: false`, and `ready: false`.
 - **Endpoint tests:** new `tests/test_dashboard_roadmap.py` with
   `pytestmark = pytest.mark.fast`. Drive the real server on a seeded data dir
   (`tests/fixtures/dashboard_data.py`, extended with a dependency chain across two projects and a
@@ -168,7 +182,10 @@ fetched only while it is open; it is not part of the snapshot.
 - **Page tests** (extend `tests/test_dashboard_page_logic.py`, running the page JS under node on
   real endpoint output): node column positions, edge classes, the marks and their words, the
   cycle list, the project selector route, node activation, 304 keeping the drawing, a discarded
-  late response, refetch on a new `rev`, and no request while closed.
+  late response, refetch on a new `rev`, and no request while closed. Both kinds of stub are
+  covered: one without a campaign shows `no campaign` or `delivered`, and a filtered graph whose
+  external dependency has a live campaign shows its state, not `no campaign`, and opens its
+  drilldown.
 - **Regression guard:** update `tests/test_dashboard_packaging.py` to require `roadmap.py`; run
   the affected tests, which include the dashboard import-graph, read-only and asset tests;
   `python3 tools/test_tiers.py --check` exits 0; `python3 tools/spec_lint.py` exits 0.
