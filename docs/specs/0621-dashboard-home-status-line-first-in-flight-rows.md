@@ -1,9 +1,10 @@
 ---
 id: SPEC-0621
 title: "Dashboard home: status line first, in-flight rows, collapsed delivered strip, deduplicated recent events"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-22
+updated: 2026-12-22
 kind: feature
 source_idea: IDEA-1546
 depends_on: [SPEC-0620]
