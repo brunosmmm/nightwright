@@ -78,17 +78,32 @@ The schema name does not change. `flow.overlay` also returns:
 `groups` are `{id, label, members}` for each node with children, and `edges` are those with both
 ends in `layout.full`.
 
-### Shared reader (`agentic/flowread.py`)
+### Shared reader (`agentic/flowread.py`, `agentic/history.py`)
 
-The reads now in `cli_campaign._flow_overlay` (history with `cache=False`, profile `loop_max`,
-project reviewer names, `journey.waiting_for`, gaps) move to
-`flowread.campaign_overlay(cfg, cid, state, ledger, *, now)`. The CLI and the drilldown both call
-it. It writes nothing, and no queue-side module imports it. The text output of
-`nw campaign flow <campaign>` also marks the dominant node (`most time`) and labels agent time.
+The full `history.campaign_history` build is not used here: it also computes the header, records,
+conductor cost attribution and global records over every campaign directory, and the drilldown
+refetches on every queue change. The overlay needs only run rows and gaps, so `history.py` gains:
+
+- `read_ledger_with_gaps(cfg, cid) -> (events, gaps)`: history's own ledger reader, made public.
+- `campaign_run_rows(cfg, cid, state, events, *, now, gaps=()) -> (runs, gaps)`: `visit_bounds`,
+  `phase_visits` and `_run_rows` over the already-read ledger. It computes no header, records,
+  conductor attribution or global records and reads no other campaign. `runs` equals
+  `campaign_history(...)["runs"]` for the same files and `now`.
+
+`flowread.campaign_overlay(cfg, cid, state, events, *, now, gaps=())` takes the events and ledger
+gaps already read, gets the runs from `campaign_run_rows`, adds the profile `loop_max`, the project
+reviewer names and `journey.waiting_for` (as `cli_campaign._flow_overlay` does now) and returns
+`flow.overlay`. It does not read the ledger. The CLI and the drilldown both call it, so they agree.
+Their `gaps` therefore cover only this campaign's state, ledger and runs; header and record gaps no
+longer appear in `nw campaign flow`. It writes nothing, and no queue-side module imports it. The
+text output of `nw campaign flow <campaign>` also marks the dominant node (`most time`) and labels
+agent time.
 
 ### Drilldown document (`nw.dashboard.campaign.v1`, additive)
 
-`dashboard/campaign.build` reads the ledger once for both the story and the overlay, and adds:
+`dashboard/campaign.build` calls `history.read_ledger_with_gaps` once and passes those events to
+both `_story_and_raw` and `flowread.campaign_overlay` (the `timeline` section keeps its own tail
+read). It adds:
 
 - `flow_definition`: `flow.full_definition()`.
 - `flow`: the overlay.
@@ -200,6 +215,8 @@ when its input changes, and a focused node keeps focus.
       each node's tap target is at least 44 px high.
 - [ ] A flow error leaves the rest of the drilldown working.
 - [ ] `runs`, the compact cards and `nw.dashboard.v1` are unchanged.
+- [ ] Building the drilldown reads no other campaign's directory and no conductor journal for the
+      flow; the story and the overlay come from one ledger read.
 - [ ] Building the drilldown writes nothing; no queue-side module imports `flowread`; `flow.js`
       has no `innerHTML`, `style` attribute or node id; no new endpoint, dependency, build step or
       CSP change.
@@ -214,7 +231,11 @@ when its input changes, and a focused node keeps focus.
     `pytestmark = pytest.mark.fast`, on `seed_flow` data plus a campaign with more than 20 runs and
     an `other` transition: the drilldown's `flow` equals the CLI's `--json` with `now` fixed; edge
     counts equal a direct count over the ledger; node time and cost equal the history layer's;
-    `older_runs`; one failing section; no file written; no queue-side import of `flowread`.
+    `older_runs`; one failing section; no file written; no queue-side import of `flowread`;
+    `campaign_run_rows` equals `campaign_history(...)["runs"]` with `now` fixed; the drilldown's
+    flow builds with `history._header`, `_global_records`, `_conductor_attribution` and
+    `_campaign_dir_names` patched to raise; one call to `read_ledger_with_gaps` per build, and an
+    unparsable ledger line appears in `flow.gaps`.
     `python3 tools/test_tiers.py --check` exits 0.
   - `tests/js/page_logic.test.js`, on real `campaign.build` output: nodes, frames, edge numbers and
     classes, each node-table text, `most time`, marks on leaf and frame, click and key selection,
