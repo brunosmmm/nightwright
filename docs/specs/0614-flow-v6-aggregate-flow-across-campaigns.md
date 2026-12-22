@@ -55,7 +55,8 @@ written a second time.
 
 The sample is selected by the **history index's rules** (the same four fields and `filter_index`),
 read from `state.json` and the ledger. It contains the campaigns that `nw campaign history --list`
-lists under the same filters, including live ones. The dashboard keeps finished campaigns' summaries
+lists under the same filters, including live ones, except those the aggregate cannot read, which are
+named in `unreadable`. The dashboard keeps finished campaigns' summaries
 in an in-process memo keyed by `history.campaign_signature`. Neither path builds history documents
 or writes a cache.
 
@@ -108,16 +109,22 @@ of `_header`, which then calls it, so index rows do not change. `flowread` passe
 
 `AggregateReader(cfg).read(*, project=None, since=None, until=None, now)`:
 
-1. For each campaign directory, read `state.json` and the ledger (`read_ledger_with_gaps`) and form
-   the scope row. As in the index, a missing state has no project and counts as live.
+1. For each campaign directory (those of `history._campaign_dir_names`, so no symlinks, as in the
+   index), read `state.json` and the ledger (`read_ledger_with_gaps`) and form the scope row.
 2. Select with `filter_index`. An invalid date raises `ValueError`.
 3. For each selected campaign, build the summary from `campaign_run_rows` and `FL.overlay`, with the
    project's reviewer names. `loop_max` is not needed and is not resolved.
 4. Call `FL.aggregate`.
 
-A campaign whose read or overlay fails is listed in `unreadable` with the reason, whatever the
-filters (its project may be unknown), and is left out of `sample.campaigns`. The others are still
-summed.
+A campaign is unreadable when its ledger raises OSError or its summary raises. It is listed in
+`unreadable` with the reason and left out of `sample.campaigns`; the others are still summed. A step
+1 failure is listed whatever the filters (its scope is unknown); a step 3 failure can occur only for
+a selected campaign.
+
+A missing or unparsable `state.json` is not by itself unreadable. As in the index, the campaign has
+state `{id: cid, state: null}`, so it has no project and counts as live. It is summed, with a
+`state.json: missing or unparsable` gap, and counted in `with_gaps`. `nw campaign flow <cid>` refuses
+such a campaign.
 
 The reader memoizes the scope row of every campaign, and the summary of campaigns in a terminal
 state, by `campaign_signature`. Live and parked campaigns' summaries are rebuilt on each read
@@ -129,7 +136,9 @@ because their time grows. A lock makes concurrent reads build once. Nothing is w
 `YYYY-MM-DD` or ISO-8601, as in `nw campaign history`. `--aggregate` with a CAMPAIGN, or
 `--project`/`--since`/`--until` without `--aggregate`, is a usage error. `--json` prints
 `nw.flow.aggregate.v1`. Without it: the caption and filters, a table of counted edges, a table of
-nodes (with "not recorded" for `null`), and the `other` transitions.
+nodes, the `other` transitions, and the unreadable campaigns. The node table shows each time and cost
+figure with `J/N` and `K/N` coverage (J = the node's `time_campaigns`, K = its `cost_campaigns`, N =
+`sample.campaigns`), and "not recorded" for `null`.
 
 ### Dashboard
 
@@ -144,11 +153,14 @@ nodes (with "not recorded" for `null`), and the `other` transitions.
 - Above the graph, always, including when empty or filtered: the sample line
   (`N campaigns: a merged, b handed off, c abandoned, d live`), plus the unreadable and with-gaps
   counts when not zero, and the date span.
+- Under the sample line, always visible: `loops: T total, median M, max X` (from `loops`; median and
+  max read `none` for an empty sample).
 - The graph is `renderFull`. A new option `edgeWeights` (`{edge id: 1..4}`, `ceil(4 * count /
   max count)`) adds a class that sets the stroke width in `app.css`; the count stays written on the
   edge. No node is lit and there is no badge.
-- Selecting a node shows its totals and coverage (`cost $X, recorded in K of N campaigns`, or `cost
-  not recorded`).
+- Selecting a node shows `time T, recorded in J of N campaigns` (or `time not recorded`) and `cost
+  $X, recorded in K of N campaigns` (or `cost not recorded`), where J = `time_campaigns`, K =
+  `cost_campaigns` and N = `sample.campaigns`.
 - `other` transitions are listed as "other transitions", and the caption is the text equivalent.
 - SPEC-0608's page rules hold: no inline style, `textContent` only, readable at 360 px in light and
   dark, unchanged CSP, no new static file.
@@ -168,25 +180,30 @@ nodes (with "not recorded" for `null`), and the `other` transitions.
 ## Acceptance criteria
 
 - [ ] For the same data and filters, each edge count and `other` count in the aggregate equals a
-      direct count over the sampled ledgers' `transition` events, and equals the sum of those
-      campaigns' `nw campaign flow <cid> --json` counts.
+      direct count over the sampled ledgers' `transition` events, and equals the sum of the
+      `nw campaign flow <cid> --json` counts of those campaigns that `nw campaign flow` can read.
 - [ ] Node `visits`, `runs`, `time_s` and `cost_usd` equal the sums over the sampled campaigns'
       overlays (same `now`); a figure no campaign recorded is `null`, shown "not recorded", never 0.
-- [ ] The sampled campaigns equal `filter_index(history_index(cfg, cache=False), ...)` for no
-      filter, a project, `since`, `until` and their combination.
+- [ ] For no filter, a project, `since`, `until` and their combination, every campaign of
+      `filter_index(history_index(cfg, cache=False), ...)` is sampled or listed in `unreadable`, and
+      every sampled campaign is one of them.
 - [ ] `loops.total`, `median` and `max` match the index rows' `loops` for the sample.
-- [ ] An unreadable campaign is listed with its reason and the rest are still summed; a transition
-      the definition does not know appears in `other`.
+- [ ] An unreadable campaign is listed with its reason and the rest are still summed; a campaign
+      with no `state.json` is summed and counted in `with_gaps`; a transition the definition does not
+      know appears in `other`.
 - [ ] A second read by the same `AggregateReader` rebuilds no unchanged terminal campaign's summary,
       and rebuilds one after its ledger grows.
 - [ ] `nw campaign flow --aggregate` supports `--project`, `--since`, `--until` and `--json`, and
-      the invalid combinations in Design fail with a usage error.
+      the invalid combinations in Design fail with a usage error. In its text output, every node time
+      and cost figure is shown with the number of campaigns that recorded it, out of the sample size.
 - [ ] The endpoint returns the CLI's document plus `definition` (equal apart from `generated_at` and
       live durations), requires authentication, answers 400 for a bad date, and writes nothing in the
       data dir or `cache_dir`, with the history cache both off and on.
-- [ ] The page shows the sample line in every state including zero campaigns, the counts and node
-      figures of the document, weighted edges, and the "other transitions" list; it is reachable from
-      the first screen.
+- [ ] The page shows as visible text the sample line and the total, median and max loops in every
+      state including zero campaigns. It shows the counts and node figures of the document, weighted
+      edges, and the "other transitions" list; every node time and cost figure is shown, in the
+      selected node's detail, with the number of campaigns that recorded it, out of the sample size.
+      The page is reachable from the first screen.
 - [ ] No new runtime dependency, build step, external request or static file; CSP unchanged; no
       queue-side module imports the new code.
 
@@ -195,15 +212,16 @@ nodes (with "not recorded" for `null`), and the `other` transitions.
 - **Automated, `tests/test_flow_aggregate.py`** (new, one module marker `pytestmark =
   pytest.mark.fast`): pure `aggregate` sums, median (odd, even, empty), `null` against zero,
   `dominant`, caption; `AggregateReader` on a temp data dir with looping, parked, live, merged,
-  abandoned, unrecorded-cost, unknown-transition and unreadable campaigns, checked against a direct
-  ledger count, per-campaign overlays and `filter_index(history_index(...))`; the memo (count
-  `FL.overlay` calls); CLI text, `--json` and usage errors.
+  abandoned, unrecorded-cost, unknown-transition, unreadable-ledger, failing-summary and
+  no-`state.json` campaigns, checked against a direct ledger count, per-campaign overlays and
+  `filter_index(history_index(...))`, with and without a project filter; the memo (count
+  `FL.overlay` calls); CLI text (including `J/N` and `K/N` coverage), `--json` and usage errors.
 - **Automated, `tests/test_dashboard_flow_aggregate.py`** (new, `pytestmark =
   pytest.mark.fast`): the real server over the extended `tests/fixtures/dashboard_data.py`: document
   equals the CLI's, auth, 400, empty project, data dir and `cache_dir` unchanged with the cache off
   and on; the page's JS under node on that real payload (as `tests/test_dashboard_page_logic.py`
-  does): routing, filters, sample line, edge counts and weight classes, node detail, "not recorded",
-  empty sample.
+  does): routing, filters, sample line, loops line (total, median, max), edge counts and weight
+  classes, node detail with time and cost coverage, "not recorded", empty sample.
 - **Regression guard:** affected tests, including `tests/test_flow.py`, the history tests (index
   rows unchanged by `campaign_scope`), `tests/test_dashboard_flow_drill.py`,
   `tests/test_dashboard_imports.py`, `tests/test_dashboard_readonly.py` and the asset tests.
