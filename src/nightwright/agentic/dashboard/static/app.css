@@ -335,3 +335,20 @@ button.tl-line.quiet, .tl-line.quiet { color: var(--muted); }
 .is-t3 .flow-label { stroke: var(--c-time-3); }
 .is-t4 .flow-label { stroke: var(--c-time-4); }
 .flow-clock { fill: var(--fg); font-size: 12px; text-anchor: middle; }
+
+/* SPEC-0623: repetition in the drilldown: outlines stacked behind a revisited node, a long dash
+   on a taken loop-back edge. The number of outlines and the dash tell them apart without colour. */
+.flow-stack { fill: none; stroke-width: 1.5; }
+.is-repeat .flow-stack { stroke: var(--c-repeat); }
+.is-repeat-high .flow-stack { stroke: var(--c-fail); }
+.flow-edge.is-repeat { stroke: var(--c-repeat); stroke-width: 2; stroke-dasharray: 7 3; }
+.flow-edge.is-repeat-high { stroke: var(--c-fail); stroke-width: 2; stroke-dasharray: 7 3; }
+.flow-arrow.is-repeat { fill: var(--c-repeat); }
+.flow-arrow.is-repeat-high { fill: var(--c-fail); }
+.flow-pill.is-repeat { stroke: var(--c-repeat); stroke-width: 1; }
+.flow-pill.is-repeat-high { stroke: var(--c-fail); stroke-width: 2; }
+.swatch-repeat { border: 2px solid var(--c-repeat); box-shadow: 2px 2px 0 var(--card), 3px 3px 0 var(--c-repeat); }
+.swatch-repeat-high { border: 2px solid var(--c-fail);
+                      box-shadow: 2px 2px 0 var(--card), 3px 3px 0 var(--c-fail),
+                                  5px 5px 0 var(--card), 6px 6px 0 var(--c-fail); }
+.swatch-loop { height: 0; border-top: 2px dashed var(--c-repeat); border-radius: 0; }

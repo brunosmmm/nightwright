@@ -1,7 +1,7 @@
 ---
 id: SPEC-0623
 title: "Dashboard drilldown: repetition encoding on nodes and loop-back edges"
-status: accepted
+status: done
 owner: user
 kind: feature
 created: 2026-12-22
@@ -155,24 +155,24 @@ The offset outlines use `box-shadow` in `app.css`; no `style` attribute is used.
 
 ## Acceptance criteria
 
-- [ ] A drilldown node with 2 visits has one stacked outline in `--c-repeat`; with 3 or more it
+- [x] A drilldown node with 2 visits has one stacked outline in `--c-repeat`; with 3 or more it
       has two in `--c-fail`; with 0 or 1 visits, and on `Delivered`, it has none.
-- [ ] With `loops >= loop_max > 0`, a node with 2 visits at an end of a taken fix edge is at the
+- [x] With `loops >= loop_max > 0`, a node with 2 visits at an end of a taken fix edge is at the
       high level; other 2-visit nodes are not; with `loop_max` null nothing is raised by the
       limit.
-- [ ] A marked node's `aria-label` says `repeated` or `heavily repeated`, its `×N` figure is
+- [x] A marked node's `aria-label` says `repeated` or `heavily repeated`, its `×N` figure is
       shown, and its box stroke follows the same rules as before.
-- [ ] A taken loop-back edge is long-dashed with a matching arrowhead and pill, at level 1 when
+- [x] A taken loop-back edge is long-dashed with a matching arrowhead and pill, at level 1 when
       taken once and level 2 when taken twice or more; every taken fix edge is level 2 at the
       limit.
-- [ ] A taken fix edge's pill reads `n/loop_max` when `loop_max` is recorded and `n` otherwise;
+- [x] A taken fix edge's pill reads `n/loop_max` when `loop_max` is recorded and `n` otherwise;
       every other pill reads `n`.
-- [ ] A skipped edge keeps `is-untaken` and its short grey dash, and gets no repetition class;
+- [x] A skipped edge keeps `is-untaken` and its short grey dash, and gets no repetition class;
       a taken forward edge stays solid.
-- [ ] No pill or edge label overlaps a marked node's box or stacked outlines in the looped test
+- [x] No pill or edge label overlaps a marked node's box or stacked outlines in the looped test
       fixture, and every stacked outline of a group member lies inside its group's frame.
-- [ ] Flow cards, the aggregate view, the overlay and the CLI are unchanged.
-- [ ] The legend lists the earlier entries followed by the three new ones, each with the stated
+- [x] Flow cards, the aggregate view, the overlay and the CLI are unchanged.
+- [x] The legend lists the earlier entries followed by the three new ones, each with the stated
       swatch, glyph and text, and `tools/dashboard_contrast.py` exits 0.
 
 ## Test plan
@@ -211,17 +211,54 @@ The offset outlines use `box-shadow` in `app.css`; no `style` attribute is used.
   `aria-label`s and element lists that gain the repetition marks, and frame, lane and height
   coordinates of a drilldown graph with a marked node.
 
+### Test record (2026-12-22)
+
+- `tests/test_dashboard_page_logic.py` (runs `node --test`, 76 page tests) and
+  `tests/test_dashboard_tokens.py`: 32 passed. New JS tests cover `repeatMarks` and the looped
+  drilldown graph; new Python test `test_repetition_marks` covers the Style table and swatches.
+- Changed expectations in existing tests: drilldown pill texts, the Reviewers `aria-label`, the
+  `--c-fail` user set, the legend list and its swatch pattern. In the SPEC-0615 worst case (every
+  counted edge at 888) the bare-count run now also marks no node (see As shipped), and a second
+  run with marked nodes and `888/3` pills was added.
+- `python3 tools/test_tiers.py --check` and `python3 tools/dashboard_contrast.py`: exit 0.
+- Manual, `nw serve --dashboard` from the worktree on a spare loopback port, headless Firefox
+  160, on the parked `IDEA-1160-20261110-5c16` and the looped `IDEA-1547-20261222-8d26`, at 1280
+  and about 390 CSS px (393, by page zoom), light and dark:
+  - stacks matched each node's `×N` (Implement ×8, Gate run ×8 and Reviewers ×7 high; 2-visit
+    nodes one outline), and fix pills read `7/3` and `1/3`, matching `flow.edges` and
+    `flow.loop_max` from the API;
+  - loop-backs were long-dashed at 2 px, skipped edges short-dashed grey at 1 px; the park mark
+    stayed readable;
+  - no pill or edge label met a stack, no outline was clipped, and the page had no horizontal
+    overflow;
+  - the legend showed the nine entries;
+  - no script errors. Firefox logged "Script terminated by timeout" warnings in some runs, in
+    `app.js` request and timer code this spec does not change, while the driver was navigating
+    between pages.
+- `python3 tools/affected_tests.py --run uv run pytest -q` (77 files): 2598 passed, 3 skipped.
+- The full suite was left to gating.
+
+### As shipped
+
+- Built to Design. `repeatMarks` is in `static/app.js`; the drawing is in `renderFull`.
+- **Narrow gap beside a widened frame.** The 12-unit overhang takes 8 units from the column gap
+  next to a frame. On a forward edge leaving a group, a bare count of two or more digits can then
+  touch or cross the frame border (the pill is opaque and drawn above it). One-digit counts are
+  clear.
+- **Width.** `n/limit` pills widen the column gap. With a one-digit `n` the graph stays within
+  SPEC-0615's 1360 units (1358); with `12/3` it is 1412 and with `888/3` 1466.
+
 ## Rollout / migration
 
 No data migration. A running dashboard needs a restart, and an open page a reload.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual checks performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual checks performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

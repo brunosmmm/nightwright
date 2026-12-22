@@ -180,7 +180,10 @@ def test_wait_and_fail_are_used_only_where_stated():
         ".owner-human .flow-box", ".owner-conductor .flow-box", ".is-waiting .flow-box",
         ".owner-human .flow-frame", ".owner-conductor .flow-frame", ".is-waiting .flow-frame"}
     assert users_of("--c-fail") == {".dot.red", "progress.crit", ".live.is-offline", ".msg.err",
-                                    ".tone-bad", ".tl-kid.tone-bad"}
+                                    ".tone-bad", ".tl-kid.tone-bad",
+                                    ".is-repeat-high .flow-stack", ".flow-edge.is-repeat-high",
+                                    ".flow-arrow.is-repeat-high", ".flow-pill.is-repeat-high",
+                                    ".swatch-repeat-high"}
     assert not (users_of("--c-wait") | users_of("--c-fail")) & set(NOTICES)
 
 
@@ -190,14 +193,17 @@ def test_legend_is_outside_the_views_with_its_entries():
     start = html.index('<details id="legend"')
     legend = html[start:html.index("</details>", start)]
     assert "<summary>Legend</summary>" in legend
-    entries = re.findall(r'<p class="legend-item"><span class="swatch (swatch-\w+)"[^>]*></span>'
+    entries = re.findall(r'<p class="legend-item"><span class="swatch (swatch-[\w-]+)"[^>]*></span>'
                          r'<span[^>]*>([^<]+)</span><span>([^<]+)</span></p>', legend)
     assert entries == [("swatch-ok", "✓", "OK, current or ready"),
                        ("swatch-wait", "…", "waiting"),
                        ("swatch-queue", "▨", "queue wait"),
                        ("swatch-idle", "‖", "other wait"),
                        ("swatch-work", "◧", "share of work time"),
-                       ("swatch-slow", "⏱", "slower than the project median")]
+                       ("swatch-slow", "⏱", "slower than the project median"),
+                       ("swatch-repeat", "⧉", "repeated (2 visits)"),
+                       ("swatch-repeat-high", "⧉", "3 or more visits, or at the loop limit"),
+                       ("swatch-loop", "↻", "loop-back taken")]
     assert "repeating-linear-gradient" in declared(".swatch-queue")["background"]
     assert "var(--c-queue)" in declared(".swatch-queue")["background"]
     assert declared(".swatch-idle")["background"] == "var(--c-queue)"
@@ -238,3 +244,24 @@ def test_time_segment_backgrounds():
 def test_node_tints_fill_the_box_and_the_label_halo(level):
     assert declared(f".is-t{level} .flow-box")["fill"] == f"var(--c-time-{level})"
     assert declared(f".is-t{level} .flow-label")["stroke"] == f"var(--c-time-{level})"
+
+
+def test_repetition_marks():
+    """SPEC-0623: the stacks, the long-dashed loop-backs and their swatches."""
+    d = declared(".flow-stack")
+    assert (d["fill"], d["stroke-width"]) == ("none", "1.5")
+    for level, token, pill in (("is-repeat", "--c-repeat", "1"), ("is-repeat-high", "--c-fail", "2")):
+        assert declared(f".{level} .flow-stack")["stroke"] == f"var({token})"
+        d = declared(f".flow-edge.{level}")
+        assert (d["stroke"], d["stroke-width"], d["stroke-dasharray"]) == (f"var({token})", "2", "7 3")
+        assert declared(f".flow-arrow.{level}")["fill"] == f"var({token})"
+        d = declared(f".flow-pill.{level}")
+        assert (d["stroke"], d["stroke-width"]) == (f"var({token})", pill)
+    d = declared(".flow-edge.is-untaken")                 # a skipped edge keeps its short grey dash
+    assert (d["stroke"], d["stroke-width"], d["stroke-dasharray"]) == ("var(--grey)", "1", "3 3")
+    for sel, token, outlines in ((".swatch-repeat", "--c-repeat", 1),
+                                 (".swatch-repeat-high", "--c-fail", 2)):
+        d = declared(sel)
+        assert d["border"] == f"2px solid var({token})"
+        assert d["box-shadow"].count(f"var({token})") == outlines
+    assert declared(".swatch-loop")["border-top"] == "2px dashed var(--c-repeat)"

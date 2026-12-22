@@ -834,7 +834,8 @@ test("drill flow: nodes, frames, edges, figures, dominant and geometry on real o
   assert.equal(byClass(svg, "is-taken").length, taken.length);
   assert.equal(byClass(svg, "is-untaken").length, counted.length - taken.length);
   assert.equal(byClass(svg, "is-internal").length, d.flow_definition.edges.length - counted.length);
-  assert.deepEqual(byClass(svg, "flow-count").map((e) => Number(e.textContent)), taken.map((e) => d.flow.edges[e.id]));
+  assert.deepEqual(byClass(svg, "flow-count").map((e) => e.textContent), taken.map((e) =>     // SPEC-0623
+    d.flow.edges[e.id] + (e.label === "fix" ? `/${d.flow.loop_max}` : "")));
   // the node table's cases
   assert.deepEqual(figsOf(t, "close"), ["none recorded"]);
   assert.deepEqual(figsOf(t, "delivered"), ["none recorded"]);
@@ -849,7 +850,7 @@ test("drill flow: nodes, frames, edges, figures, dominant and geometry on real o
   assert.equal(card.textContent.split("most work").length, 2);
   assert.ok(!card.textContent.includes("most time"));
   assert.match(nodeOf(t, "reviewers").attrs["aria-label"],
-    /^Reviewers, 2 visits, agent time 30 seconds, cost \$0\.50, 2 runs, 1 without a recorded cost, \d+% of work, most work$/);
+    /^Reviewers, 2 visits, agent time 30 seconds, cost \$0\.50, 2 runs, 1 without a recorded cost, repeated, \d+% of work, most work$/);
   // the position: the open reviewer run's leaf
   assert.deepEqual(byClass(svg, "is-current").map((g) => g.attrs["data-node"]), ["reviewers"]);
   assert.equal(byClass(svg, "flow-ring").length, 1);
@@ -863,6 +864,10 @@ test("drill flow: nodes, frames, edges, figures, dominant and geometry on real o
   const all = drillDoc();
   counted.forEach((e) => { all.flow.edges[e.id] = 888; });
   all.flow.other = [];
+  const limited = await openDrill(JSON.parse(JSON.stringify(all)));   // SPEC-0623: `888/3` pills
+  assert.equal(checkGeometry(svgOf(flowCardOf(limited)), d.flow_definition), counted.length);
+  all.flow.loop_max = null;                       // bare counts, and nothing marked (SPEC-0623):
+  Object.values(all.flow.nodes).forEach((n) => { n.visits = Math.min(n.visits, 1); });  // narrow frames
   const full = await openDrill(all);
   assert.equal(checkGeometry(svgOf(flowCardOf(full)), d.flow_definition), counted.length);
   assert.ok(Number(svgOf(flowCardOf(full)).attrs.viewBox.split(" ")[2]) <= 1360);
@@ -2065,4 +2070,170 @@ test("SPEC-0622 renderFlow without opts.time is unchanged", DRILL_SKIP, () => {
   assert.equal(byClass(svg, "flow-node").filter((g) => /is-t\d/.test(String(g.classList))).length, 0);
   assert.ok(!svg.textContent.includes("% of work") && !svg.textContent.includes("most work"));
   assert.ok(svg.textContent.includes("most time"));
+});
+
+// ---- SPEC-0623: repetition on nodes and loop-back edges ------------------------------------
+
+const REP_DEF = {
+  nodes: [{ id: "a", kind: "step" }, { id: "b", kind: "decision" }, { id: "c", kind: "step" }, { id: "z", kind: "terminal" }],
+  edges: [{ id: "a>b", from: "a", to: "b", kind: "forward", label: null },
+    { id: "b>a", from: "b", to: "a", kind: "loop", label: "fix" },
+    { id: "c>b", from: "c", to: "b", kind: "loop", label: "retry" }],
+};
+const repFlow = (visits, edges = {}, over = {}) => ({ loops: 0, loop_max: 3, edges,
+  nodes: Object.fromEntries(Object.entries(visits).map(([id, v]) => [id, { visits: v }])), ...over });
+const marksOf = (...args) => APP.repeatMarks(REP_DEF, repFlow(...args));
+
+test("SPEC-0623 repeatMarks: node levels by visits and the loop limit", () => {
+  assert.deepEqual(marksOf({ a: 1, b: 2, c: 3, z: 4 }).nodes, { b: 1, c: 2 });
+  assert.deepEqual(marksOf({ a: 0 }).nodes, {});
+  const visits = { a: 2, b: 2, c: 2 }, taken = { "b>a": 1, "c>b": 1 };   // c is on no fix edge
+  assert.deepEqual(marksOf(visits, taken, { loops: 3 }).nodes, { a: 2, b: 2, c: 1 });
+  assert.deepEqual(marksOf(visits, taken, { loops: 4 }).nodes, { a: 2, b: 2, c: 1 });
+  for (const over of [{ loops: 2 }, { loops: 3, loop_max: null }, { loops: 0, loop_max: 0 }]) {
+    assert.deepEqual(marksOf(visits, taken, over).nodes, { a: 1, b: 1, c: 1 });
+  }
+  assert.deepEqual(marksOf(visits, { "c>b": 1 }, { loops: 3 }).nodes, { a: 1, b: 1, c: 1 });   // fix edge untaken
+});
+
+test("SPEC-0623 repeatMarks: loop-back levels and pill texts", () => {
+  assert.deepEqual(marksOf({}, { "a>b": 5, "b>a": 1, "c>b": 2 }).edges,
+    { "b>a": { level: 1, text: "1/3" }, "c>b": { level: 2, text: "2" } });
+  assert.deepEqual(marksOf({}, { "b>a": 2, "c>b": 1 }).edges,
+    { "b>a": { level: 2, text: "2/3" }, "c>b": { level: 1, text: "1" } });
+  assert.deepEqual(marksOf({}, { "b>a": 1, "c>b": 1 }, { loops: 3 }).edges,
+    { "b>a": { level: 2, text: "1/3" }, "c>b": { level: 1, text: "1" } });
+  assert.deepEqual(marksOf({}, { "b>a": 1 }, { loops: 3, loop_max: null }).edges, { "b>a": { level: 1, text: "1" } });
+  assert.equal(marksOf({}, { "b>a": 4 }).edges["b>a"].text, "4/3");          // after a budget reset
+  assert.deepEqual(marksOf({}, { "b>a": 0 }).edges, {});
+  for (const flow of [{}, { loops: 1, loop_max: 1 }, undefined]) {
+    assert.deepEqual(APP.repeatMarks(REP_DEF, flow), { nodes: {}, edges: {} });
+  }
+});
+
+// steps on a frame's right side (spec_review) and bottom row (gate_triage, divergence)
+function loopedDoc() {
+  const d = drillDoc();
+  const visits = { spec_write: 2, spec_review: 3, implement: 3, gate_run: 2, gate_triage: 2, reviewers: 1,
+    review_triage: 2, divergence: 3, close: 1, delivered: 2 };
+  for (const [id, v] of Object.entries(visits)) d.flow.nodes[id].visits = v;
+  d.flow.edges = { "spec_write>spec_review": 3, "spec_review>spec_write": 1, "implement>gate_run": 3,
+    "gate_run>gate_triage": 3, "gate_triage>gate_run": 2, "gate_triage>implement": 1,
+    "review_triage>implement": 2, "review_triage>divergence": 1 };
+  Object.assign(d.flow, { loops: 2, loop_max: 3 });
+  return d;
+}
+const rectAt = (e) => ({ x0: Number(e.attrs.x), y0: Number(e.attrs.y),
+  x1: Number(e.attrs.x) + Number(e.attrs.width), y1: Number(e.attrs.y) + Number(e.attrs.height) });
+const clear = (a, b) => a.x1 <= b.x0 || b.x1 <= a.x0 || a.y1 <= b.y0 || b.y1 <= a.y0;
+const groupOf = (svg, id) => byClass(svg, "flow-node").find((g) => g.attrs["data-node"] === id);
+
+function checkRepeats(svg, def) {
+  checkGeometry(svg, def);
+  const stacks = byClass(svg, "flow-stack").map(rectAt);
+  const marked = byClass(svg, "flow-node").filter((g) => byClass(g, "flow-stack").length)
+    .map((g) => rectAt(byClass(g, "flow-box")[0]));
+  const words = byClass(svg, "flow-pill").map(rectAt).concat(byClass(svg, "flow-edge-label").map((e) => {
+    const w = 5.5 * e.textContent.length, x = Number(e.attrs.x), y = Number(e.attrs.y);
+    return { x0: x - w / 2, x1: x + w / 2, y0: y - 8, y1: y + 2 };
+  }));
+  words.forEach((w) => stacks.concat(marked).forEach((r) => assert.ok(clear(w, r), JSON.stringify([w, r]))));
+  const frames = byClass(svg, "flow-group").map((g) => rectAt(byClass(g, "flow-frame")[0]));
+  let held = 0;
+  def.groups.forEach((g, i) => g.members.forEach((id) => byClass(groupOf(svg, id), "flow-stack").forEach((s) => {
+    const r = rectAt(s), f = frames[i];
+    assert.ok(r.x0 >= f.x0 && r.y0 >= f.y0 && r.x1 < f.x1 && r.y1 < f.y1, `${id} outside ${g.id}`);
+    held += 1;
+  })));
+  return held;
+}
+
+test("SPEC-0623 drill flow: stacks, dashed loop-backs, pills and words", DRILL_SKIP, async () => {
+  const d = loopedDoc();
+  const def = d.flow_definition;
+  const t = await openDrill(d);
+  const svg = svgOf(flowCardOf(t));
+  assert.ok(checkRepeats(svg, def) > 0);
+  const want = { spec_write: 1, spec_review: 2, implement: 2, gate_run: 1, gate_triage: 1,
+    review_triage: 1, divergence: 2 };
+  for (const n of def.nodes) {
+    const g = groupOf(svg, n.id), level = want[n.id] || 0;
+    assert.equal(byClass(g, "flow-stack").length, level, n.id);
+    assert.equal(g.classList.contains("is-repeat"), level === 1, n.id);
+    assert.equal(g.classList.contains("is-repeat-high"), level === 2, n.id);
+    const label = g.attrs["aria-label"];
+    assert.equal(/, repeated(,|$)/.test(label), level === 1, label);
+    assert.equal(/, heavily repeated(,|$)/.test(label), level === 2, label);
+    if (!level) continue;
+    assert.match(figsOf(t, n.id)[0], /^×[23]/);
+    const box = byClass(g, "flow-box")[0].attrs;
+    assert.equal(g.children[level], byClass(g, "flow-box")[0]);        // the stacks lie behind it
+    byClass(g, "flow-stack").forEach((s, i) => {
+      assert.deepEqual([s.attrs.x - box.x, s.attrs.y - box.y], [[5, 5], [8, 8]][i]);
+      assert.deepEqual([s.attrs.width, s.attrs.height], [box.width, box.height]);
+    });
+  }
+  const edges = byClass(svg, "flow-edge"), arrows = byClass(svg, "flow-arrow");
+  const levels = { "spec_review>spec_write": "is-repeat", "gate_triage>gate_run": "is-repeat-high",
+    "gate_triage>implement": "is-repeat", "review_triage>implement": "is-repeat-high" };
+  def.edges.forEach((e, i) => {
+    for (const cls of ["is-repeat", "is-repeat-high"]) {
+      assert.equal(edges[i].classList.contains(cls), levels[e.id] === cls, `${e.id} ${cls}`);
+      assert.equal(arrows[i].classList.contains(cls), levels[e.id] === cls, `${e.id} arrow ${cls}`);
+    }
+    if (!d.flow.edges[e.id] && e.counted) assert.ok(edges[i].classList.contains("is-untaken"), e.id);
+  });
+  const taken = def.edges.filter((e) => e.counted && d.flow.edges[e.id]);
+  const texts = byClass(svg, "flow-count"), pills = byClass(svg, "flow-pill");
+  assert.deepEqual(texts.map((e) => e.textContent), ["3", "1", "3", "3", "2", "1/3", "2/3", "1"]);
+  taken.forEach((e, i) => {
+    for (const el of [texts[i], pills[i]]) {
+      for (const cls of ["is-repeat", "is-repeat-high"]) assert.equal(el.classList.contains(cls), levels[e.id] === cls, e.id);
+    }
+  });
+
+  // at the limit: every taken fix edge and the revisited nodes at their ends are high
+  const spent = loopedDoc();
+  spent.flow.loops = 3;
+  const s = svgOf(flowCardOf(await openDrill(spent)));
+  checkRepeats(s, def);
+  assert.ok(groupOf(s, "gate_triage").classList.contains("is-repeat-high"));
+  assert.ok(groupOf(s, "gate_run").classList.contains("is-repeat"));
+  def.edges.forEach((e, i) => {
+    if (e.label === "fix" && spent.flow.edges[e.id]) {
+      assert.ok(byClass(s, "flow-edge")[i].classList.contains("is-repeat-high"), e.id);
+    }
+  });
+});
+
+test("SPEC-0623 drill flow: edge labels and frames make room; cards and the aggregate are unmarked", DRILL_SKIP, () => {
+  const d = loopedDoc();
+  const def = d.flow_definition;
+  const t = setup();
+  const draw = (over) => FLOW.renderFlow(t.doc, def, d.flow, "c",
+    { view: "full", selected: null, onSelect: () => {}, ...over });
+  const edgeLabels = Object.fromEntries(["implement>gate_run", "gate_run>gate_triage", "review_triage>divergence"]
+    .map((id) => [id, ["3 findings", "2 fixed", "1 open"]]));
+  checkRepeats(draw({ repeat: APP.repeatMarks(def, d.flow), edgeLabels }), def);
+
+  const frames = (svg) => byClass(svg, "flow-frame").map(rectAt);
+  const plain = draw({});                                    // the aggregate view passes no `repeat`
+  assert.equal(byClass(plain, "flow-stack").length + byClass(plain, "is-repeat").length +
+    byClass(plain, "is-repeat-high").length, 0);
+  assert.deepEqual(frames(draw({ repeat: { nodes: {}, edges: {} } })), frames(plain));
+  const edgesOnly = frames(draw({ repeat: APP.repeatMarks(def, { ...d.flow, nodes: {} }) }));
+  const marked = frames(draw({ repeat: APP.repeatMarks(def, d.flow) }));
+  marked.forEach((f, i) => {                     // the same columns: only the overhang differs
+    const was = edgesOnly[i];
+    assert.deepEqual([f.x0, f.y0, f.x1, f.y1], [was.x0, was.y0, was.x1 + 8, was.y1 + 8]);
+  });
+
+  const snapshot = JSON.parse(fs.readFileSync(process.env.NW_DASH_FIXTURE, "utf8")).flow_snapshot;
+  const rows = snapshot.active.filter((r) => r.flow && !r.flow.error);
+  assert.ok(rows.length > 0);
+  for (const r of rows) {
+    const card = FLOW.renderFlow(t.doc, snapshot.flow_definition, r.flow, "c");
+    assert.equal(byClass(card, "flow-stack").length + byClass(card, "is-repeat").length +
+      byClass(card, "is-repeat-high").length, 0);
+  }
 });

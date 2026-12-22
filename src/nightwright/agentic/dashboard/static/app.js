@@ -236,6 +236,30 @@ function timeShares(flow) {
   return out;
 }
 
+/* SPEC-0623: how often the drilldown's steps were repeated. `nodes[id]` is the level (1 or 2)
+   of a revisited node, `edges[id]` the {level, text} of a taken loop-back edge. */
+function repeatMarks(definition, flow) {
+  var out = { nodes: {}, edges: {} };
+  var nodes = (flow && flow.nodes) || {}, counts = (flow && flow.edges) || {};
+  var max = num(flow && flow.loop_max);
+  var atLimit = max !== null && flow.loops > 0 && flow.loops >= max;
+  var fixed = {};                                       /* the ends of the taken fix edges */
+  definition.edges.forEach(function (e) {
+    var n = counts[e.id];
+    if (e.kind !== "loop" || !(n > 0)) return;
+    var fix = e.label === "fix";
+    if (fix) fixed[e.from] = fixed[e.to] = true;
+    out.edges[e.id] = { level: n >= 2 || (fix && atLimit) ? 2 : 1,
+                        text: fix && max !== null ? n + "/" + max : String(n) };
+  });
+  definition.nodes.forEach(function (n) {
+    var v = (nodes[n.id] && nodes[n.id].visits) || 0;
+    if (n.kind === "terminal" || v < 2) return;
+    out.nodes[n.id] = v >= 3 || (atLimit && fixed[n.id]) ? 2 : 1;
+  });
+  return out;
+}
+
 /* conn: "ok" | "stale" | "error" | "denied" | "none" (nothing received yet) */
 function assess(snap, conn) {
   if (!snap) {
@@ -1859,6 +1883,7 @@ function createApp(env) {
     var svg = flowLib.renderFlow(doc, d.flow_definition, o, caption,
                                  { view: "full", selected: dv.node, onSelect: selectNode, nodes: nodes,
                                    time: { tint: time.tint, share: time.share, top: time.top, slow: slow },
+                                   repeat: repeatMarks(d.flow_definition, o),
                                    edgeLabels: lp ? edgeLabels(lp) : null });
     var head = [el("p", "", caption), el("p", "muted flow-loop", loopText(o))];
     var bar = lp ? loopBar(a, lp) : null;
@@ -2196,5 +2221,5 @@ if (typeof window !== "undefined") {
   app.start();
   if (/(^\?|&)selftest=1(&|$)/.test(window.location.search)) window.setTimeout(selftest, 4000);
 } else {
-  module.exports = { timeShares: timeShares, createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd, homeModel: homeModel };
+  module.exports = { repeatMarks: repeatMarks, timeShares: timeShares, createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd, homeModel: homeModel };
 }

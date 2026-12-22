@@ -27,6 +27,8 @@
   var HEAD_Y = 16, MAIN_Y = 30;           /* header baseline; the main row when no lane is above */
   var LANE = 20, CORNER = 4;              /* between two lanes: room for a pill */
   var PILL_H = 14, CLEAR = 2;             /* a pill and what it keeps from everything else */
+  var STACKS = [5, 8], STACK = 8;         /* SPEC-0623: the outlines' offsets and their reach */
+  var LEVELS = ["", "is-repeat", "is-repeat-high"];
   /* characters of a figure line that fit a box: digits are wider than words */
   var LINE_MAX = 17, LINE_MAX_WORDS = 19;
 
@@ -217,12 +219,17 @@
     var at = definition.layout.full;
     var badge = overlay.badge || null;
     var counts = overlay.edges || {};
+    /* SPEC-0623: `opts.repeat` ({nodes, edges}, the drilldown's) marks what was repeated */
+    var repeat = opts.repeat || { nodes: {}, edges: {} };
+    function drop(id) { return repeat.nodes[id] ? STACK : 0; }
+    function shownCount(id) { return repeat.edges[id] ? repeat.edges[id].text : counts[id]; }
+    function levelClass(id) { return repeat.edges[id] ? " " + LEVELS[repeat.edges[id].level] : ""; }
     var groups = definition.groups || [];
     var ids = definition.nodes.map(function (n) { return n.id; });
     var lastCol = Math.max.apply(Math, ids.map(function (id) { return at[id][0]; }));
     var lastRow = Math.max.apply(Math, ids.map(function (id) { return at[id][1]; }));
     var gap = definition.edges.reduce(function (g, e) {
-      return e.counted !== false && counts[e.id] ? Math.max(g, pillWidth(counts[e.id]) + 12) : g;
+      return e.counted !== false && counts[e.id] ? Math.max(g, pillWidth(shownCount(e.id)) + 12) : g;
     }, COL_GAP);
     var width = 2 * PAD + (lastCol + 1) * BOX_W + lastCol * gap;
     /* SPEC-0613: the lines of `opts.edgeLabels` ({edge id: [lines]}) go under their source node */
@@ -278,11 +285,13 @@
     for (var row = 0; row < lastRow; row += 1) {
       var room = definition.edges.reduce(function (h, e) {
         return labels[e.id] && at[e.from][1] === row && blocked(e.from, 1)
-          ? Math.max(h, labels[e.id].length * LINE_H + 4) : h;
+          ? Math.max(h, labels[e.id].length * LINE_H + 4 + drop(e.from)) : h;
       }, ROW_GAP);
       tops.push(tops[row] + boxH + room);
     }
-    var frameBottom = tops[lastRow] + boxH + FRAME_PAD;
+    /* a frame reaches further right and down when there are outlines to hold */
+    var overhang = Object.keys(repeat.nodes).length ? STACK + FRAME_PAD : FRAME_PAD;
+    var frameBottom = tops[lastRow] + boxH + overhang;
 
     function left(id) { return PAD + at[id][0] * (BOX_W + gap); }
     function right(id) { return left(id) + BOX_W; }
@@ -291,7 +300,8 @@
     function cy(id) { return top(id) + boxH / 2; }
 
     var height = definition.edges.reduce(function (h, e) {
-      return labels[e.id] ? Math.max(h, top(e.from) + boxH + labels[e.id].length * LINE_H + 7) : h;
+      return labels[e.id]
+        ? Math.max(h, top(e.from) + boxH + labels[e.id].length * LINE_H + 7 + drop(e.from)) : h;
     }, frameBottom + below.length * LANE + 12);
 
     function rect(cls, x, ry, w, h, grow, r) {
@@ -319,7 +329,7 @@
       var cols = g.members.map(function (m) { return at[m][0]; });
       var c0 = Math.min.apply(Math, cols), c1 = Math.max.apply(Math, cols);
       var x = PAD + c0 * (BOX_W + gap) - FRAME_PAD;
-      var w = (c1 - c0) * (BOX_W + gap) + BOX_W + 2 * FRAME_PAD;
+      var w = (c1 - c0) * (BOX_W + gap) + BOX_W + FRAME_PAD + overhang;
       var h = frameBottom - FRAME_Y;
       var m = g.id === group ? markOf(overlay) : null;
       var node = el("g", "flow-group" + (m ? " " + m.cls : ""));
@@ -362,12 +372,18 @@
       var selected = opts.selected === n.id;
       var m = n.id === leaf ? markOf(overlay) : null;
       var empty = !figRow.visits && !figRow.runs && !selected && !m;
-      var words = [n.label].concat(fig.words, more.words, dominant ? [tag] : []);
+      var level = repeat.nodes[n.id];
+      var again = level ? [level === 2 ? "heavily repeated" : "repeated"] : [];
+      var words = [n.label].concat(fig.words, again, more.words, dominant ? [tag] : []);
       var g = el("g", "flow-node" + (m ? " " + m.cls : "") + (dominant ? " is-dominant" : "") +
                       (tint ? " is-t" + tint : "") + (slow ? " is-slow" : "") +
-                      (selected ? " is-selected" : "") + (empty ? " is-empty" : ""),
+                      (selected ? " is-selected" : "") + (empty ? " is-empty" : "") +
+                      (level ? " " + LEVELS[level] : ""),
                  { tabindex: "0", role: "button", "aria-pressed": selected ? "true" : "false",
                    "aria-label": words.join(", "), "data-node": n.id });
+      STACKS.slice(0, level || 0).forEach(function (off) {        /* behind the opaque box */
+        g.appendChild(rect("flow-stack", left(n.id) + off, top(n.id) + off, BOX_W, boxH, 0, 6));
+      });
       g.appendChild(rect("flow-box", left(n.id), top(n.id), BOX_W, boxH, 0, 6));
       if (m && overlay.current) g.appendChild(rect("flow-ring", left(n.id), top(n.id), BOX_W, boxH, 3, 6));
       if (selected) g.appendChild(rect("flow-inner", left(n.id), top(n.id), BOX_W, boxH, -3, 6));
@@ -477,7 +493,7 @@
       var texts = [];
       definition.edges.forEach(function (e) {
         (labels[e.id] || []).forEach(function (text, i) {
-          var base = top(e.from) + boxH + 11 + i * LINE_H, half = 3 * String(text).length;
+          var base = top(e.from) + boxH + drop(e.from) + 11 + i * LINE_H, half = 3 * String(text).length;
           texts.push(el("text", "flow-edge-label", { x: cx(e.from), y: base, "data-edge": e.id }, text));
           solid.push({ x0: cx(e.from) - half, y0: base - 8, x1: cx(e.from) + half, y1: base + 3 });
         });
@@ -487,7 +503,7 @@
       var strokes = frames.slice();
       routes.forEach(function (r) { strokes.push(r.path.pts, r.arrow.concat([r.arrow[0]])); });
       var boxes = ids.map(function (id) {
-        return { x0: left(id), y0: top(id), x1: right(id), y1: top(id) + boxH };
+        return { x0: left(id), y0: top(id), x1: right(id) + drop(id), y1: top(id) + boxH + drop(id) };
       });
       function free(pill) {
         var near = grown(pill, CLEAR);
@@ -505,7 +521,7 @@
       }
       var taken = routes.filter(function (r) { return r.edge.counted !== false && counts[r.edge.id]; });
       taken.slice().sort(function (p, q) { return length(p) - length(q); }).forEach(function (r) {
-        var w = pillWidth(counts[r.edge.id]);
+        var w = pillWidth(shownCount(r.edge.id));
         r.pill = beside(r.path.pts, w, free);
         solid.push({ x0: r.pill[0] - w / 2, y0: r.pill[1] - PILL_H / 2,
                      x1: r.pill[0] + w / 2, y1: r.pill[1] + PILL_H / 2 });
@@ -517,8 +533,8 @@
         var cls = e.counted === false ? "is-internal" : count ? "is-taken" : "is-untaken";
         if (count && weights[e.id]) cls += " is-w" + weights[e.id];
         var hidden = isOverlay(e, at, counts) ? " is-overlay" : "";
-        var line = el("path", "flow-edge " + cls + hidden, { d: r.path.d() });
-        var tip = el("path", "flow-arrow" + (count ? "" : " is-faint") + hidden,
+        var line = el("path", "flow-edge " + cls + hidden + levelClass(e.id), { d: r.path.d() });
+        var tip = el("path", "flow-arrow" + (count ? "" : " is-faint") + hidden + levelClass(e.id),
                      { d: "M" + r.arrow[0].join(" ") + " L" + r.arrow[1].join(" ") + " L" + r.arrow[2].join(" ") + " Z" });
         if (hidden) shown.push({ ends: [e.from, e.to], parts: [line, tip] });
         svg.appendChild(line);
@@ -526,10 +542,10 @@
       });
       texts.forEach(function (t) { svg.appendChild(t); });             /* above every line */
       taken.forEach(function (r) {
-        var count = counts[r.edge.id], w = pillWidth(count);
-        svg.appendChild(el("rect", "flow-pill", { x: r.pill[0] - w / 2, y: r.pill[1] - PILL_H / 2,
+        var text = shownCount(r.edge.id), w = pillWidth(text), level = levelClass(r.edge.id);
+        svg.appendChild(el("rect", "flow-pill" + level, { x: r.pill[0] - w / 2, y: r.pill[1] - PILL_H / 2,
                                                   width: w, height: PILL_H, rx: PILL_H / 2 }));
-        svg.appendChild(el("text", "flow-count", { x: r.pill[0], y: r.pill[1] + 3.5 }, count));
+        svg.appendChild(el("text", "flow-count" + level, { x: r.pill[0], y: r.pill[1] + 3.5 }, text));
       });
       show();
     }
