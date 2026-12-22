@@ -95,6 +95,18 @@ def test_node_and_off_node_figures_sum_to_the_totals():
     assert total["wait_s"] == total["wall_s"] - total["work_s"] - total["pending_s"]
 
 
+def test_work_outside_the_window_is_clipped():
+    ledger = _moves((10, "OPENING"), (11, "IMPLEMENTING"), (18, "GATING"), (20, "CLOSING"),
+                    (22, "MERGED"))
+    ledger += [_gate(21, 5), {"type": "close", "ts": _ts(22)}]      # the gate ends after it
+    runs = [_run("implementer", -5, 8),                             # starts before created_at
+            _run("implementer", 12, 5), _run("mystery", 20, 10)]
+    doc = _overlay(_state("MERGED"), ledger, runs, now=500)
+    assert _figures(doc, "implement", "gate_run", "close") == {
+        "implement": (480, 600), "gate_run": (60, 120), "close": (0, 0)}
+    assert doc["time"] == _time(1320, 600, 720, off_work=120)
+
+
 def test_a_group_is_the_sum_of_its_reached_leaves():
     doc = _finished()
     assert _figures(doc, "spec", "gates", "review") == {

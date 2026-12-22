@@ -155,6 +155,9 @@ nothing and reads no other campaign (SPEC-0611).
   tests/test_dashboard_flow_drill.py tests/test_dashboard_flow_aggregate.py
   tests/test_dashboard_campaign.py`: 85 passed. `python3 tools/test_tiers.py --check` exits 0.
 - `python3 tools/affected_tests.py --run uv run pytest -q` (57 of 406 test files): 2371 passed.
+- After review: added a case for work outside the window (a run that starts before
+  `created_at`, a gate and a run that end after the close). It fails with the clipping removed.
+  `uv run pytest -q tests/test_flow_node_metrics.py`: 20 passed.
 - The full suite was left to gating.
 - Manual, on the merged campaign `IDEA-1517-20261128-cf52` (6 loops, parked twice):
   `uv run nw campaign flow <cid> --json` gave `time` = wall 2086, work 1525, wait 561, pending
