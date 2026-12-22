@@ -27,6 +27,8 @@
      CSS px in the 360 px page, so 10-unit text and the box height hold as tap targets. */
   var FULL_W = 280, FULL_X = 18, BOX_W = 112, BOX_H = 52, COL_GAP = 20;
   var ROW_GAP = 14, HEAD_H = 14, FOOT_H = 4, LINE_H = 12;
+  /* characters of a figure line that fit a box: digits are wider than words */
+  var LINE_MAX = 18, LINE_MAX_WORDS = 22;
 
   function maker(doc) {
     return function (tag, cls, attrs, text) {
@@ -73,7 +75,8 @@
     if (node.kind === "terminal") return { lines: ["\u00d7" + row.visits], words: [row.visits + times] };
     var agent = row.time_basis === "agent", timed = row.time_s !== null && row.time_s !== undefined;
     var time = timed ? duration(row.time_s) + (agent ? " agent" : "") : "time not recorded";
-    var out = { lines: ["\u00d7" + row.visits + " \u00b7 " + time],
+    var head = "\u00d7" + row.visits, line = head + " \u00b7 " + time;
+    var out = { lines: line.length > (timed ? LINE_MAX : LINE_MAX_WORDS) ? [head, time] : [line],
                 words: [row.visits + times,
                         timed ? (agent ? "agent time " : "time ") + durationWords(row.time_s) : time] };
     if (!row.runs) return out;
@@ -105,11 +108,18 @@
       var col = at[e.from][0];
       gaps[col] = Math.max(gaps[col] || ROW_GAP, labels[e.id].length * LINE_H + 4);
     });
+    /* a box grows, all alike, when a long figure line was split (SPEC-0614) */
+    var boxH = definition.nodes.reduce(function (h, n) {
+      var row = (overlay.nodes || {})[n.id] || { visits: 0, runs: 0 };
+      var count = 1 + figures(n, row).lines.length + (overlay.dominant === n.id ? 1 : 0);
+      return Math.max(h, count * LINE_H + 4);
+    }, BOX_H);
+    var weights = opts.edgeWeights || {};    /* SPEC-0614: {edge id: 1..4} */
     var tops = [], y = ROW_GAP / 2;
     for (var c = 0; c <= lastCol; c += 1) {
       if (spans.some(function (s) { return s.c0 === c; })) y += HEAD_H;
       tops.push(y);
-      y += BOX_H + (spans.some(function (s) { return s.c1 === c; }) ? FOOT_H : 0) +
+      y += boxH + (spans.some(function (s) { return s.c1 === c; }) ? FOOT_H : 0) +
         (gaps[c] || ROW_GAP);
     }
     var height = y - ROW_GAP / 2;
@@ -118,7 +128,7 @@
     function right(id) { return left(id) + BOX_W; }
     function cx(id) { return left(id) + BOX_W / 2; }
     function top(id) { return tops[at[id][0]]; }
-    function cy(id) { return top(id) + BOX_H / 2; }
+    function cy(id) { return top(id) + boxH / 2; }
 
     function rect(cls, x, ry, w, h, grow, r) {
       return el("rect", cls, { x: x - grow, y: ry - grow, width: w + 2 * grow,
@@ -137,7 +147,7 @@
       var x = FULL_X + s.r0 * (BOX_W + COL_GAP) - 4;
       var w = (s.r1 - s.r0) * (BOX_W + COL_GAP) + BOX_W + 8;
       var gy = tops[s.c0] - HEAD_H;
-      var h = tops[s.c1] + BOX_H + FOOT_H - gy;
+      var h = tops[s.c1] + boxH + FOOT_H - gy;
       var m = s.group.id === group ? markOf(overlay) : null;
       var g = el("g", "flow-group" + (m ? " " + m.cls : ""));
       g.appendChild(rect("flow-frame", x, gy, w, h, 0, 6));
@@ -160,9 +170,9 @@
                       (selected ? " is-selected" : ""),
                  { tabindex: "0", role: "button", "aria-pressed": selected ? "true" : "false",
                    "aria-label": words.join(", "), "data-node": n.id });
-      g.appendChild(rect("flow-box", left(n.id), top(n.id), BOX_W, BOX_H, 0, 6));
-      if (m && overlay.current) g.appendChild(rect("flow-ring", left(n.id), top(n.id), BOX_W, BOX_H, 3, 6));
-      if (selected) g.appendChild(rect("flow-inner", left(n.id), top(n.id), BOX_W, BOX_H, -3, 6));
+      g.appendChild(rect("flow-box", left(n.id), top(n.id), BOX_W, boxH, 0, 6));
+      if (m && overlay.current) g.appendChild(rect("flow-ring", left(n.id), top(n.id), BOX_W, boxH, 3, 6));
+      if (selected) g.appendChild(rect("flow-inner", left(n.id), top(n.id), BOX_W, boxH, -3, 6));
       if (m && m.marker) g.appendChild(el("text", "flow-marker", { x: right(n.id) - 9, y: top(n.id) + 13 }, m.marker));
       var lines = [n.label].concat(fig.lines, dominant ? ["most time"] : []);
       var first = cy(n.id) - (lines.length - 1) * LINE_H / 2 + 3.5;
@@ -196,7 +206,7 @@
                    label: [(x1 + x2) / 2, ly - 2], slide: 0 };
         }
         if (!ra && !rb && e.kind !== "loop" && cb - ca === 1) {
-          var y1 = top(a) + BOX_H, y2 = top(b);
+          var y1 = top(a) + boxH, y2 = top(b);
           return { edge: e, d: "M" + cx(a) + " " + y1 + " L" + cx(b) + " " + y2,
                    end: [cx(b), y2], dir: "down", label: [cx(a) + 10, (y1 + y2) / 2 + 3], slide: 0,
                    beside: [cx(a) + 5, y1] };
@@ -231,6 +241,7 @@
         var e = r.edge;
         var count = e.counted === false ? 0 : counts[e.id];
         var cls = e.counted === false ? "is-internal" : count ? "is-taken" : "is-untaken";
+        if (count && weights[e.id]) cls += " is-w" + weights[e.id];
         svg.appendChild(el("path", "flow-edge " + cls, { d: r.d }));
         svg.appendChild(el("path", "flow-arrow" + (count ? "" : " is-faint"), { d: arrow(r.end, r.dir) }));
         if (count) numbers.push(el("text", "flow-count", place(r, placed, taken), count));
@@ -242,7 +253,7 @@
     function curve(e) {
       var a = e.from, b = e.to, fromSide = at[a][1] > at[b][1];
       var side = fromSide ? a : b, main = fromSide ? b : a;
-      var sx = cx(side), sy = top(side) + (at[side][0] > at[main][0] ? 0 : BOX_H);
+      var sx = cx(side), sy = top(side) + (at[side][0] > at[main][0] ? 0 : boxH);
       var mx = right(main), my = cy(main) + 6;
       var from = fromSide ? [sx, sy] : [mx, my], to = fromSide ? [mx, my] : [sx, sy];
       return { edge: e, d: "M" + from[0] + " " + from[1] + " Q" + sx + " " + my + " " + to[0] + " " + to[1],
@@ -275,7 +286,7 @@
 
     function inBox(x, py) {
       return definition.nodes.some(function (n) {
-        return x >= left(n.id) && x <= right(n.id) && py >= top(n.id) && py <= top(n.id) + BOX_H;
+        return x >= left(n.id) && x <= right(n.id) && py >= top(n.id) && py <= top(n.id) + boxH;
       });
     }
 
@@ -472,6 +483,6 @@
     }
   }
 
-  if (typeof window !== "undefined") window.nwFlow = { renderFlow: renderFlow, renderRoadmap: renderRoadmap };
-  else module.exports = { renderFlow: renderFlow, renderRoadmap: renderRoadmap };
+  if (typeof window !== "undefined") window.nwFlow = { renderFlow: renderFlow, renderRoadmap: renderRoadmap, duration: duration };
+  else module.exports = { renderFlow: renderFlow, renderRoadmap: renderRoadmap, duration: duration };
 })();

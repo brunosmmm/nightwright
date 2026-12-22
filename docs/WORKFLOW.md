@@ -166,6 +166,10 @@ The dashboard's `#/roadmap` view (SPEC-0612, `GET /api/roadmap[?project=P]`) dra
 `nw.queue.graph.v1` document as one column per dependency `depth`: items in a column do not
 depend on each other.
 
+`nw campaign flow --aggregate [--project P] [--since D] [--until D] [--json]` and the
+dashboard's `#/flow` page (SPEC-0614, `GET /api/flow/aggregate`) sum the flow over many
+campaigns: transition counts, node time and cost, and loops, with the sample size.
+
 ## Interactive desk (`nw tui`)
 
 `nw tui` is a human-only ideas desk (SPEC-0098/0099). Textual is a core dependency since

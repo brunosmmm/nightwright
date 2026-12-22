@@ -9,6 +9,8 @@
    answer. (SPEC-0430) #/c/<cid> is a campaign drilldown with a live run tail.
    (SPEC-0612) #/roadmap[/<project>] draws the queue's dependency graph from GET /api/roadmap,
    fetched only while open.
+   (SPEC-0614) #/flow[/<project>[/<since>[/<until>]]] lays GET /api/flow/aggregate over the full
+   flow graph, read when opened, filtered or refreshed.
    (SPEC-0433) Its timeline is the campaign story: collapsible loop/phase groups, one line per
    run, gate, review round or rebase; a tap opens a line's details and raw events, and a
    "raw" button shows every raw ledger event.
@@ -26,6 +28,7 @@ var STALE_S = 60;                   /* SPEC-0434: the stale banner after this lo
 var STALL_MS = 30000;               /* SPEC-0434: an open stream silent this long reads "stalled" */
 var READ_MS = 10000;                /* SPEC-0434: request timeouts */
 var WRITE_MS = 20000;
+var AGG_MS = 60000;                 /* SPEC-0614: a cold read goes through every ledger */
 var GONE_MS = 60000;                /* SPEC-0434: an answered escalation stays hidden at most this long */
 var MAX_EVENTS = 20;
 var OLD_TOKEN_KEY = "nw-dashboard-token";   /* SPEC-0428: removed from storage when found */
@@ -1233,6 +1236,173 @@ function createApp(env) {
 
   var NOTHING = "nothing recorded for this node";
 
+  /* ---- the flow across campaigns (SPEC-0614) ---- */
+
+  var AGG_KEYS = ["project", "since", "until"];
+  /* filters: null while the view is closed; "" is no bound */
+  var ag = { filters: null, gen: 0, doc: null, node: null, bar: null, projects: [] };
+  function routeFilters() {
+    var m = /^#\/flow(?:\/([^&]*))?$/.exec(String(env.location.hash || ""));
+    if (!m) return null;
+    var parts = (m[1] || "").split("/"), out = {};
+    AGG_KEYS.forEach(function (key, i) {
+      try { out[key] = decodeURIComponent(parts[i] || ""); } catch (e) { out[key] = ""; }
+    });
+    return out;
+  }
+  function routeAgg() {
+    var filters = routeFilters();
+    if (JSON.stringify(filters) === JSON.stringify(ag.filters)) return;
+    ag.filters = filters;
+    ag.gen += 1;                                  /* a response for the old filters is dropped */
+    ag.doc = null;
+    if (filters === null) return;
+    ["agg-msg", "agg-summary", "agg-graph", "agg-node", "agg-other"].forEach(function (id) { put(id, []); });
+    renderAggBar();
+    loadAgg();
+  }
+  function aggHash() {
+    var parts = AGG_KEYS.map(function (key) { return encodeURIComponent(ag.bar[key].value || ""); });
+    var tail = parts.join("/").replace(/\/+$/, "");
+    env.location.hash = "#/flow" + (tail ? "/" + tail : "");
+  }
+  /* built once, so a filter change never takes the focus from the control being edited */
+  function renderAggBar() {
+    if (!ag.bar) {
+      ag.bar = { project: el("select", "agg-project"), since: el("input", "agg-since"),
+                 until: el("input", "agg-until"), names: null };
+      var nodes = [["project", "Project"], ["since", "From"], ["until", "To"]].map(function (pair) {
+        var control = ag.bar[pair[0]], label = el("label", "", pair[1]);
+        if (pair[0] !== "project") control.setAttribute("type", "date");
+        control.setAttribute("aria-label", pair[1]);
+        control.addEventListener("change", aggHash);
+        label.appendChild(control);
+        return label;
+      });
+      var refresh = el("button", "agg-refresh", "Refresh");
+      refresh.setAttribute("type", "button");
+      refresh.addEventListener("click", function () { loadAgg(); });
+      put("agg-bar", nodes.concat([refresh]));
+    }
+    var names = ag.projects.slice(), chosen = ag.filters.project;
+    if (chosen && names.indexOf(chosen) < 0) names.push(chosen);
+    if (JSON.stringify(names) !== ag.bar.names) {
+      ag.bar.names = JSON.stringify(names);
+      ag.bar.project.replaceChildren.apply(ag.bar.project, [""].concat(names).map(function (name) {
+        var option = el("option", "", name || "All projects");
+        option.value = name;
+        return option;
+      }));
+    }
+    AGG_KEYS.forEach(function (key) {
+      if (ag.bar[key].value !== ag.filters[key]) ag.bar[key].value = ag.filters[key];
+    });
+  }
+  async function loadAgg() {
+    if (ag.filters === null) return;
+    ag.gen += 1;
+    var gen = ag.gen, res, body = null;
+    var path = "/api/flow/aggregate?" + AGG_KEYS.map(function (key) {
+      return key + "=" + encodeURIComponent(ag.filters[key]);
+    }).join("&");
+    put("agg-msg", [el("p", "muted", "loading")]);
+    try {
+      var r = await bounded(path, { cache: "no-store", credentials: "same-origin" }, AGG_MS, readJson);
+      res = r.res; body = r.val;
+    } catch (e) { res = { status: 0 }; }
+    if (gen !== ag.gen) return;
+    if (res.status !== 200 || !body || !body.sample) {
+      put("agg-msg", [el("p", "msg err", "Can't load the flow (" + (res.status || "unreachable") +
+                                         (body && body.error ? ": " + body.error : "") + ").")]);
+      return;
+    }
+    put("agg-msg", []);
+    ag.doc = body;
+    ag.projects = body.projects || [];
+    renderAggBar();
+    drawAgg();
+  }
+  function edgeWeights(d) {
+    var counts = d.definition.edges.map(function (e) { return d.edges[e.id] || 0; });
+    var max = Math.max.apply(Math, counts), out = {};
+    d.definition.edges.forEach(function (e, i) {
+      if (counts[i]) out[e.id] = Math.ceil(4 * counts[i] / max);
+    });
+    return out;
+  }
+  function aggSelect(id) {
+    ag.node = ag.node === id ? null : id;
+    drawAgg();
+  }
+  function aggSummary(d) {
+    var s = d.sample, span = d.span || {};
+    var parts = [s.campaigns + (s.campaigns === 1 ? " campaign: " : " campaigns: ") + s.merged +
+                 " merged, " + s.handed_off + " handed off, " + s.abandoned + " abandoned, " +
+                 s.live + " live"];
+    if (s.unreadable) parts.push(s.unreadable + " unreadable");
+    if (s.with_gaps) parts.push(s.with_gaps + " with gaps");
+    if (span.first) parts.push(String(span.first).slice(0, 10) + " to " + String(span.last).slice(0, 10));
+    var known = function (v) { return v === null || v === undefined ? "none" : v; };
+    return [el("p", "agg-sample", parts.join(" \u00b7 ")),
+            el("p", "agg-loops", "loops: " + d.loops.total + " total, median " +
+                                 known(d.loops.median) + ", max " + known(d.loops.max)),
+            el("p", "muted", d.caption)];
+  }
+  /* one node's figures, each with how many of the sampled campaigns recorded it */
+  function aggFigures(label, row, size) {
+    var of = function (n) { return ", recorded in " + n + " of " + size + " campaigns"; };
+    var out = [el("h3", "", label),
+               el("p", "", row.visits + " visits \u00b7 " + row.runs + " runs \u00b7 in " +
+                           row.campaigns + " of " + size + " campaigns")];
+    out.push(el("p", "agg-time", num(row.time_s) === null ? "time not recorded" :
+                "time " + flowLib.duration(row.time_s) + (row.time_basis === "agent" ? " agent" : "") +
+                of(row.time_campaigns)));
+    out.push(el("p", "agg-cost", num(row.cost_usd) === null ? "cost not recorded" :
+                "cost " + formatUsd(row.cost_usd) + of(row.cost_campaigns)));
+    if (row.cost_unrecorded_runs) {
+      out.push(el("p", "muted", row.cost_unrecorded_runs + " runs without a recorded cost"));
+    }
+    return out;
+  }
+  function aggNode(d) {
+    var node = d.definition.nodes.filter(function (n) { return n.id === ag.node; })[0];
+    if (!node) return [el("p", "muted", "Select a node for its time and cost.")];
+    var size = d.sample.campaigns;
+    var out = aggFigures(node.label, d.nodes[node.id], size);
+    (d.definition.groups || []).forEach(function (g) {      /* a frame has no box of its own */
+      if (g.members.indexOf(node.id) >= 0) out = out.concat(aggFigures(g.label + " (all)", d.nodes[g.id], size));
+    });
+    return out;
+  }
+  function aggOther(d) {
+    var out = [el("h3", "", "Other transitions")];
+    if (!d.other.length) out.push(el("p", "muted", "none"));
+    d.other.forEach(function (t) {
+      out.push(el("p", "flow-other", t.from + " \u2192 " + t.to + " \u00d7" + t.count +
+                                     " in " + t.campaigns + " campaigns"));
+    });
+    var u = d.unplaced;
+    if (u && u.runs) {
+      out.push(el("p", "", "Unplaced runs: " + u.runs + " \u00b7 cost " +
+                  (num(u.cost_usd) === null ? "not recorded" : formatUsd(u.cost_usd))));
+    }
+    return out;
+  }
+  function drawAgg() {
+    var d = ag.doc;
+    if (!d) return;
+    var active = doc.activeElement;
+    var focused = active && active.getAttribute ? active.getAttribute("data-node") : null;
+    var nodes = {};
+    put("agg-summary", aggSummary(d));
+    put("agg-graph", [flowLib.renderFlow(doc, d.definition, d, d.caption,
+                                         { view: "full", selected: ag.node, onSelect: aggSelect,
+                                           nodes: nodes, edgeWeights: edgeWeights(d) })]);
+    put("agg-node", aggNode(d));
+    put("agg-other", aggOther(d));
+    if (focused && nodes[focused]) nodes[focused].focus();
+  }
+
   var dv = { cid: null, doc: null, gen: 0, loading: null, open: {}, raw: false, node: null, loop: null, flowSig: null,
              tail: { ctrl: null, run: null, lines: [], ended: false, gen: 0, retry: null, note: "" } };
 
@@ -1243,13 +1413,15 @@ function createApp(env) {
   }
 
   function showViews(cid) {
-    var main = $("main"), drill = $("drill"), road = $("road");
-    if (main) main.classList.toggle("hidden", !!cid || rd.project !== null);
+    var main = $("main"), drill = $("drill"), road = $("road"), agg = $("agg");
+    if (main) main.classList.toggle("hidden", !!cid || rd.project !== null || ag.filters !== null);
+    if (agg) agg.classList.toggle("hidden", ag.filters === null);
     if (drill) drill.classList.toggle("hidden", !cid);
     if (road) road.classList.toggle("hidden", rd.project === null);
   }
   function route() {
     routeRoad();
+    routeAgg();
     var cid = routeCid();
     showViews(cid);
     if (cid === dv.cid) return;

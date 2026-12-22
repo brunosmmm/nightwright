@@ -426,3 +426,53 @@ def seed_roadmap(tmp_path: Path, now=None) -> dict:
                       repo={"root": str(repo), "base": "main", "branch": f"nw/{sid}"},
                       spec={"rel_path": rel, "internal": True})
     return {"cfg": cfg, "data": data, "repo": repo}
+
+
+# ---- SPEC-0614: the flow across campaigns -----------------------------------------------
+
+AGG_MERGED = "SPEC-0951-20261103-aaa1"      # merged ten days ago, one fix loop, costed
+AGG_ABANDONED = "SPEC-0952-20261103-aaa2"   # project "Other", abandoned two days ago, no cost
+AGG_NOSTATE = "SPEC-0953-20261103-aaa3"     # state.json removed
+AGG_UNREADABLE = "SPEC-0954-20261103-aaa4"  # its ledger cannot be opened
+
+
+def agg_events(cfg, cid, now, *events):
+    """Append `(minutes_ago, type, fields)` events to the campaign's ledger."""
+    path = S.campaign_dir(cfg, cid) / "ledger.jsonl"
+    seq = len(path.read_text().splitlines()) if path.exists() else 0
+    with open(path, "a", encoding="utf-8") as f:
+        for minutes, kind, fields in events:
+            seq += 1
+            f.write(json.dumps({"seq": seq, "type": kind, "ts": _iso(now, minutes), **fields}) + "\n")
+
+
+def _agg_campaign(cfg, cid, now, state, ago, *, cost=None, project="Meta-Tools"):
+    """A campaign that ran one implementer, looped once and ended in `state` `ago` minutes ago."""
+    _campaign(cfg, cid, state, now, created_min=ago + 60, project=project)
+    spent = {} if cost is None else {"cost_usd": cost, "charged_usd": cost}
+    step = lambda m, frm, to, **kw: (ago + m, "transition", {"from": frm, "to": to, **kw})
+    agg_events(
+        cfg, cid, now, step(50, "QUEUED", "IMPLEMENTING"),
+        (ago + 49, "run.start", {"run_id": "001-implementer", "persona": "implementer"}),
+        (ago + 40, "run.end", {"run_id": "001-implementer", "persona": "implementer",
+                               "duration_s": 540.0, **spent}),
+        step(40, "IMPLEMENTING", "GATING"), step(35, "GATING", "TRIAGING"),
+        step(30, "TRIAGING", "IMPLEMENTING", reason="triage_fix"),
+        step(20, "IMPLEMENTING", "GATING"), step(10, "GATING", "CLOSING"),
+        step(0, "CLOSING", state))
+
+
+def seed_aggregate(tmp_path: Path, now=None) -> dict:
+    """`seed_drill` (looping, parked, waiting and reviewing campaigns, an `other` transition) plus
+    a merged, an abandoned, a stateless and an unreadable campaign."""
+    fx = seed_drill(tmp_path, now)
+    cfg, now = fx["cfg"], fx["now"]
+    _agg_campaign(cfg, AGG_MERGED, now, "MERGED", 14400, cost=2.5)
+    _agg_campaign(cfg, AGG_ABANDONED, now, "ABANDONED", 2880, project="Other")
+    _agg_campaign(cfg, AGG_NOSTATE, now, "MERGED", 100, cost=1.0)
+    (S.campaign_dir(cfg, AGG_NOSTATE) / "state.json").unlink()
+    _campaign(cfg, AGG_UNREADABLE, "MERGED", now)
+    ledger = S.campaign_dir(cfg, AGG_UNREADABLE) / "ledger.jsonl"
+    ledger.unlink(missing_ok=True)
+    ledger.mkdir()                              # opening it raises OSError, even for root
+    return fx

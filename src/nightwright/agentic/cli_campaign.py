@@ -421,6 +421,53 @@ def _print_flow_overlay(doc) -> None:
             console.print(Text(f"  {gap}"))
 
 
+def _print_flow_aggregate(doc) -> None:
+    """SPEC-0614: all data goes out as plain text (no markup, no control characters)."""
+    from .dashboard.campaign import clean
+
+    def say(line):
+        console.print(Text(clean(line)), soft_wrap=True)
+
+    say(doc["caption"])
+    say("filters: " + " ".join(f"{key}={value or '-'}" for key, value in doc["filters"].items()))
+    size = doc["sample"]["campaigns"]
+    if doc["sample"]["with_gaps"]:
+        say(f"with gaps: {doc['sample']['with_gaps']}")
+    edges = Table("edge", "count", "campaigns", title="Edges")
+    for eid, count in doc["edges"].items():
+        edges.add_row(Text(eid), Text(str(count)), Text(str(doc["edge_campaigns"][eid])))
+    console.print(edges)
+
+    def covered(value, shown, campaigns):
+        return Text(f"{'not recorded' if value is None else shown} {campaigns}/{size}")
+
+    nodes = Table("node", "visits", "time", "cost", "runs", "unrecorded", title="Nodes")
+    for node in FL.definition()["nodes"]:
+        row = doc["nodes"][node["id"]]
+        name = f"{'  ' if node['parent'] else ''}{node['id']}"
+        unit = "s agent" if row["time_basis"] == "agent" else "s"
+        spent = covered(row["time_s"], f"{row['time_s']}{unit}", row["time_campaigns"])
+        if node["id"] == doc["dominant"]:
+            spent.append(" (most time)")
+        cost = row["cost_usd"]
+        nodes.add_row(Text(name), Text(str(row["visits"])), spent,
+                      covered(cost, f"${cost or 0:.2f}", row["cost_campaigns"]),
+                      Text(str(row["runs"])), Text(str(row["cost_unrecorded_runs"])))
+    console.print(nodes)
+    if doc["unplaced"]["runs"]:
+        cost = doc["unplaced"]["cost_usd"]
+        say(f"unplaced: {doc['unplaced']['runs']} runs, cost "
+            f"{'not recorded' if cost is None else f'${cost:.2f}'}")
+    if doc["other"]:
+        say("other transitions:")
+        for row in doc["other"]:
+            say(f"  {row['from']} -> {row['to']}  {row['count']} in {row['campaigns']} campaigns")
+    if doc["unreadable"]:
+        say("unreadable campaigns:")
+        for row in doc["unreadable"]:
+            say(f"  {row['campaign']}  {row['reason']}")
+
+
 def attach(campaign_group):
     """Register the campaign subcommands on `campaign_group` (SPEC-0171)."""
 
@@ -578,12 +625,29 @@ def attach(campaign_group):
     @campaign_group.command("flow")
     @click.argument("campaign", required=False, shell_complete=C.complete_campaign_id)
     @click.option("--json", "as_json", is_flag=True,
-                  help="emit nw.flow.v1, or nw.flow.overlay.v1 with CAMPAIGN")
+                  help="emit nw.flow.v1, nw.flow.overlay.v1 with CAMPAIGN, or "
+                       "nw.flow.aggregate.v1 with --aggregate")
+    @click.option("--aggregate", is_flag=True, help="sum the flow across campaigns")
+    @click.option("--project", help="only this project (with --aggregate)")
+    @click.option("--since", help="closed (else created) on or after this date (with --aggregate)")
+    @click.option("--until", help="closed (else created) on or before this date (with "
+                                  "--aggregate)")
     @click.pass_obj
-    def campaign_flow(cfg, campaign, as_json):
-        """The agentic flow (nodes and edges), or CAMPAIGN laid over it (SPEC-0609). CAMPAIGN is
-        a campaign id, or a spec id (its newest open campaign)."""
-        if campaign is None:
+    def campaign_flow(cfg, campaign, as_json, aggregate, project, since, until):
+        """The agentic flow (nodes and edges), CAMPAIGN laid over it (SPEC-0609), or with
+        --aggregate many campaigns laid over it (SPEC-0614). CAMPAIGN is a campaign id, or a
+        spec id (its newest open campaign)."""
+        if aggregate and campaign is not None:
+            raise click.UsageError("--aggregate takes no CAMPAIGN")
+        if not aggregate and (project, since, until) != (None, None, None):
+            raise click.UsageError("--project, --since and --until need --aggregate")
+        if aggregate:
+            try:
+                doc = FLR.AggregateReader(cfg).read(project=project, since=since, until=until)
+            except ValueError as e:
+                raise click.UsageError(str(e))
+            show = _print_flow_aggregate
+        elif campaign is None:
             doc, show = FL.definition(), _print_flow_definition
         else:
             doc, show = _flow_overlay(cfg, _campaign_arg(cfg, campaign)), _print_flow_overlay

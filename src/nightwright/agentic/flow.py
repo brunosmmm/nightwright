@@ -4,6 +4,7 @@ this module. Every function here is pure: no filesystem, config or clock access.
 from __future__ import annotations
 
 import copy
+import statistics
 
 from . import collator, packet
 from . import history as H
@@ -13,6 +14,7 @@ from . import queue as Q
 
 SCHEMA = "nw.flow.v1"
 OVERLAY_SCHEMA = "nw.flow.overlay.v1"
+AGGREGATE_SCHEMA = "nw.flow.aggregate.v1"
 FLOW_ID = "default"
 
 OVERLAY_STATES = ("QUEUED", "OPENING", "WAITING", "PARKED", "ABANDONED")
@@ -338,3 +340,79 @@ def overlay(state, ledger, *, runs, now, loop_max=None, waiting=None, gaps=(),
                unplaced={"runs": len(unplaced), "cost_usd": _cost(unplaced)[0]},
                other=other, gaps=list(gaps))
     return out
+
+
+def _plural(n, word) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def _total(values):
+    """The sum of the recorded values, None when none is."""
+    known = [v for v in values if v is not None]
+    return (round(sum(known), 6) if known else None), len(known)
+
+
+def _aggregate_caption(sample, loops) -> str:
+    if not sample["campaigns"]:
+        return "no campaigns match"
+    outcomes = ", ".join(f"{sample[key]} {key.replace('_', ' ')}"
+                         for key in ("merged", "handed_off", "abandoned", "live") if sample[key])
+    return (f"{_plural(sample['campaigns'], 'campaign')} ({outcomes}); "
+            f"{_plural(loops['total'], 'loop')}, median {loops['median']:g}")
+
+
+def aggregate(summaries, *, filters, projects, unreadable, now) -> dict:
+    """SPEC-0614: the sum of per-campaign overlays. One summary is `{campaign, outcome,
+    created_at, closed_at, loops, edges, other, nodes, unplaced, gaps}`; from `edges` on, as
+    `overlay()` returns them."""
+    summaries = list(summaries)
+    sample = {"campaigns": len(summaries), "merged": 0, "handed_off": 0, "abandoned": 0,
+              "live": 0, "unreadable": len(unreadable),
+              "with_gaps": sum(bool(s["gaps"]) for s in summaries)}
+    edges, taken, other, stamps = {}, {}, {}, []
+    for s in summaries:
+        sample[s["outcome"] or "live"] += 1
+        for eid, n in s["edges"].items():
+            edges[eid] = edges.get(eid, 0) + n
+            taken[eid] = taken.get(eid, 0) + 1
+        for t in s["other"]:
+            row = other.setdefault((t["from"], t["to"]), [0, 0])
+            row[0] += t["count"]
+            row[1] += 1
+        stamp = s["closed_at"] or s["created_at"]
+        if H._parse_ts(stamp):
+            stamps.append(stamp)
+    ids = [e["id"] for e in _DEFINITION["edges"] if e["id"] in edges]
+    nodes = {}
+    for node in _DEFINITION["nodes"]:
+        nid = node["id"]
+        rows = [s["nodes"][nid] for s in summaries]
+        time_s, time_campaigns = _total(r["time_s"] for r in rows)
+        cost, cost_campaigns = _total(r["cost_usd"] for r in rows)
+        nodes[nid] = {"visits": sum(r["visits"] for r in rows),
+                      "campaigns": sum(bool(r["visits"] or r["runs"]) for r in rows),
+                      "time_s": time_s, "time_campaigns": time_campaigns,
+                      "time_basis": "agent" if nid in _REVIEWING_LEAVES else "wall",
+                      "cost_usd": cost, "cost_campaigns": cost_campaigns,
+                      "cost_unrecorded_runs": sum(r["cost_unrecorded_runs"] for r in rows),
+                      "runs": sum(r["runs"] for r in rows)}
+    counts = [s["loops"] for s in summaries]
+    median = statistics.median(counts) if counts else None
+    loops = {"total": sum(counts), "median": median, "max": max(counts, default=None)}
+    longest = max((n["id"] for n in _LEAVES), key=lambda i: nodes[i]["time_s"] or 0)
+    return {
+        "schema": AGGREGATE_SCHEMA, "flow": FLOW_ID,
+        "generated_at": now.isoformat(timespec="seconds"), "filters": dict(filters),
+        "projects": list(projects), "sample": sample, "unreadable": list(unreadable),
+        "span": {"first": min(stamps, key=H._time_key, default=None),
+                 "last": max(stamps, key=H._time_key, default=None)},
+        "edges": {i: edges[i] for i in ids}, "edge_campaigns": {i: taken[i] for i in ids},
+        "other": [{"from": f, "to": t, "count": n, "campaigns": c}
+                  for (f, t), (n, c) in sorted(other.items(), key=str)],
+        "nodes": nodes, "loops": loops,
+        "unplaced": {"runs": sum(s["unplaced"]["runs"] for s in summaries),
+                     "cost_usd": _total(s["unplaced"]["cost_usd"] for s in summaries)[0]},
+        "dominant": longest if (nodes[longest]["time_s"] or 0) > 0 else None,
+        "current": None, "current_leaf": None, "badge": None,
+        "caption": _aggregate_caption(sample, loops),
+    }

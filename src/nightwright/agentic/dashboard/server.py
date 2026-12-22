@@ -12,6 +12,7 @@
 - SPEC-0434: the CSRF / plan-token secret persists under `agentic/dashboard/secret`, so a page
   outlives a restart; a successful answer expires the snapshot cache's watermark check.
 - SPEC-0612: `GET /api/roadmap` from the `RoadmapCache` beside the snapshot cache.
+- SPEC-0614: `GET /api/flow/aggregate`, the flow across campaigns (`aggregate.py`, lazy).
 - SPEC-0430: `GET /api/campaigns/<cid>` and the live run tail `GET /api/campaigns/<cid>/tail`.
 - SPEC-0432: the default bind `auto[:PORT]`, one process with a loopback listener (mode `local`)
   and, whenever this host has a tailnet address, a tailnet listener (mode `whois`) kept by
@@ -304,6 +305,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._snapshot()
         if path == "/api/roadmap":
             return self._roadmap((parse_qs(parts.query).get("project") or [None])[0])
+        if path == "/api/flow/aggregate":
+            q = parse_qs(parts.query)               # an empty parameter is dropped: no bound
+            return self._aggregate(**{key: (q.get(key) or [None])[0]
+                                      for key in ("project", "since", "until")})
         m = _CAMPAIGN_ROUTE.match(path)
         if m:
             if m.group(2):
@@ -336,6 +341,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if _etag_matches(self.headers.get("If-None-Match"), doc.rev):
             return self._send(304, headers=[etag])
         self._send(200, raw=doc.body, headers=[etag])
+
+    def _aggregate(self, **filters):
+        try:
+            from . import aggregate as AGG          # SPEC-0614: loaded on first use
+            doc = AGG.build(self.server.cfg, self.server.cache, **filters)
+        except ValueError as e:                     # an invalid date
+            return self._send(400, {"error": str(e)})
+        except Exception as e:                      # noqa: BLE001 - keep serving
+            return self._send(503, {"error": f"{type(e).__name__}: {e}"})
+        self._send(200, doc)
 
     def _campaign(self, cid):
         try:

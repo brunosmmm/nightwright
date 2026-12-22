@@ -24,6 +24,7 @@
 <main id="main">
   <section class="card">
     <h2>Flows</h2>
+    <a id="agg-link" class="back" href="#/flow">Across all campaigns &rarr;</a>
     <div id="flow"></div>
   </section>
   <section class="card">
@@ -82,6 +83,18 @@
     <div id="road-graph" class="road-scroll"></div>
     <div id="road-cycles"></div>
     <div id="road-legend"></div>
+  </section>
+</section>
+<section id="agg" class="hidden">
+  <a class="back" href="#">&larr; all campaigns</a>
+  <section class="card flow-full">
+    <h2>Flow across campaigns</h2>
+    <div id="agg-bar" class="agg-bar"></div>
+    <div id="agg-msg" role="status"></div>
+    <div id="agg-summary"></div>
+    <div id="agg-graph"></div>
+    <div id="agg-node"></div>
+    <div id="agg-other"></div>
   </section>
 </section>
 <pre id="selftest" class="hidden"></pre>

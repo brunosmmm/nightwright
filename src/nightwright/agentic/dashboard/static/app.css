@@ -235,3 +235,15 @@ button.tl-line.quiet, .tl-line.quiet { color: var(--muted); }
 .road-edge.is-unmet { stroke-dasharray: 5 4; }
 .road-arrow { fill: var(--muted); }
 .road-cycle { border-top: 1px solid var(--line); padding: 0.25rem 0; overflow-wrap: anywhere; }
+
+/* SPEC-0614: the flow across campaigns. An edge's width follows its count, which stays written. */
+#agg { padding: 0.75rem; max-width: 100%; }
+#agg-link, #agg .back { min-height: 44px; }
+.agg-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.agg-bar label { display: flex; align-items: center; gap: 0.375rem; min-height: 44px; max-width: 100%; }
+.agg-bar select, .agg-bar input { font: inherit; min-height: 44px; min-width: 0; max-width: 100%;
+    padding: 0.25rem 0.5rem; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 0.5rem; }
+.flow-edge.is-w1 { stroke-width: 1; }
+.flow-edge.is-w2 { stroke-width: 2; }
+.flow-edge.is-w3 { stroke-width: 3; }
+.flow-edge.is-w4 { stroke-width: 4; }

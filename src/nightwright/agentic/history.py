@@ -1062,14 +1062,23 @@ def _closed_at(state, events):
     return (terminal or {}).get("ts")
 
 
-def _header(cfg, cid, state, events, phases, runs, now, conductor_shares=_COMPUTE, gaps=None):
-    gaps = gaps if gaps is not None else []
+def campaign_scope(state, events) -> dict:
+    """The four fields `filter_index` selects a campaign by, as its index row has them."""
     first_ts = next((e.get("ts") for e in events if _parse_ts(e.get("ts"))), None)
     created_at = state.get("created_at") if _parse_ts(state.get("created_at")) else first_ts
-    created = _parse_ts(created_at)
     closed_at = _closed_at(state, events)
     if state.get("state") not in _TERMINAL:
         closed_at = None
+    outcome = {"MERGED": "merged", "HANDED_OFF": "handed_off",
+               "ABANDONED": "abandoned"}.get(state.get("state"))
+    return {"project": state.get("project"), "outcome": outcome,
+            "created_at": _iso(created_at), "closed_at": closed_at}
+
+
+def _header(cfg, cid, state, events, phases, runs, now, conductor_shares=_COMPUTE, gaps=None):
+    gaps = gaps if gaps is not None else []
+    scope = campaign_scope(state, events)
+    created, closed_at = _parse_ts(scope["created_at"]), scope["closed_at"]
     end = _parse_ts(closed_at) or (now if state.get("state") not in _TERMINAL else None)
     wall = round(_seconds(created, end)) if created and end else 0
     idle = sum(p["wall_s"] for p in phases if p["phase"] in ("queue", "parked", "waiting"))
@@ -1079,8 +1088,6 @@ def _header(cfg, cid, state, events, phases, runs, now, conductor_shares=_COMPUT
         total = sum(_number(e.get("charged_usd"), f"ledger event {e.get('seq')}",
                             "charged_usd", gaps) or 0
                     for e in events if e.get("type") == "run.end")
-    outcome = {"MERGED": "merged", "HANDED_OFF": "handed_off",
-               "ABANDONED": "abandoned"}.get(state.get("state"))
     conductor = None
     if conductor_shares is _COMPUTE:
         try:
@@ -1104,10 +1111,10 @@ def _header(cfg, cid, state, events, phases, runs, now, conductor_shares=_COMPUT
         "idea_id": idea.get("id"), "title": (
             state.get("title") or spec.get("title") or state.get("spec_id")
             or idea.get("heading")),
-        "project": state.get("project"), "profile": state.get("profile"),
+        "project": scope["project"], "profile": state.get("profile"),
         "size": sizing.get("size"), "tone": sizing.get("tone"), "state": state.get("state"),
-        "outcome": outcome, "priority": state.get("priority"), "created_at": _iso(created_at),
-        "closed_at": closed_at, "wall_s": wall, "active_s": max(0, wall - idle),
+        "outcome": scope["outcome"], "priority": state.get("priority"),
+        "created_at": scope["created_at"], "closed_at": closed_at, "wall_s": wall, "active_s": max(0, wall - idle),
         "loops": count_loops(events), "loop_max": loop_max(cfg, state),
         "runs": len(end_ids) + len(start_ids - end_ids),
         "cost_usd": round(float(total or 0), 4),
