@@ -80,7 +80,7 @@ function setup({ t0 = GEN + 5000, hash = "", stored = {}, visible = true } = {})
   const app = APP.createApp(env);
   const text = (id) => doc.getElementById(id).textContent;
   const writes = () => DATA_IDS.reduce((n, id) => n + doc.getElementById(id).replaced, 0);
-  return { app, doc, clock, calls, script, state, store, replaced, text, writes, location: env.location };
+  return { app, env, doc, clock, calls, script, state, store, replaced, text, writes, location: env.location };
 }
 
 const ok = (body, date) => () => resp(200, body, { date: date === undefined ? undefined : httpDate(date), etag: `"${body.rev}"` });
@@ -1405,4 +1405,313 @@ test("drill artifacts: unreadable, not recorded and not available", DRILL_SKIP, 
     assert.ok(svgOf(flowCardOf(t)));
     assert.equal(byClass(flowCardOf(t), "flow-edge-label").length, 0);
   }
+});
+
+// ---- SPEC-0617: the drilldown refreshes itself -----------------------------------------
+
+const copy = (v) => JSON.parse(JSON.stringify(v));
+
+// an open drilldown whose answers the test controls: `current` is the document, `campaign(url)`
+// the whole response, `rev` the snapshot's
+async function openLive(d) {
+  const t = setup({ hash: "#/c/" + d.campaign });
+  Object.assign(t, { cid: d.campaign, current: copy(d), rev: "r1", campaign: null, tail: null });
+  const answer = () => {
+    const url = t.calls[t.calls.length - 1].url;
+    if (url.includes("/tail")) return t.tail ? t.tail(url) : resp(404, {});
+    if (!url.includes("/api/campaigns/")) return resp(200, snap({ rev: t.rev }), { date: httpDate(t.clock.now() - 5000) });   // a server clock that runs
+    return t.campaign ? t.campaign(url) : resp(200, copy(t.current));
+  };
+  for (let i = 0; i < 400; i += 1) t.script.push(answer);
+  t.got = (cid = t.cid) => t.calls.filter((c) => c.url === "/api/campaigns/" + cid).length;
+  t.pass = async (ms) => { await t.clock.advance(ms, settle); await settle(); };
+  t.stamp = () => t.text("drill-updated");
+  t.app.start();
+  await settle();
+  await settle();
+  return t;
+}
+
+const inState = (state) => { const d = drillDoc(); d.state.state = state; return d; };
+const setVisible = (t, v) => { t.doc.setHidden(!v); return settle(); };
+// a response the test releases by hand
+function held() {
+  let release;
+  const promise = new Promise((r) => { release = r; });
+  return { handler: () => promise, release };
+}
+
+test("SPEC-0617: an unfinished campaign is requested again 10 s after each load", DRILL_SKIP, async () => {
+  for (const state of ["IMPLEMENTING", "HANDED_OFF", "PARKED", "WAITING"]) {
+    const t = await openLive(inState(state));
+    assert.equal(t.got(), 1, state);
+    await t.pass(9999);
+    assert.equal(t.got(), 1, state);
+    t.current.state.title = "a newer title";
+    await t.pass(1);
+    assert.equal(t.got(), 2, state);
+    assert.ok(t.text("drill-state").includes("a newer title"), state);
+    assert.equal(t.app.rev(), "r1");
+    await t.pass(20000);
+    assert.equal(t.got(), 4, state);
+  }
+});
+
+test("SPEC-0617: a merged or abandoned campaign gets no timed request, a new rev still reloads", DRILL_SKIP, async () => {
+  for (const state of ["MERGED", "ABANDONED"]) {
+    const t = await openLive(inState(state));
+    await t.pass(60000);
+    assert.equal(t.got(), 1, state);
+    t.rev = "r2";
+    await t.app.poll();
+    await settle();
+    assert.equal(t.got(), 2, state);
+    await t.pass(60000);
+    assert.equal(t.got(), 2, state);
+    await setVisible(t, false);
+    await setVisible(t, true);
+    assert.equal(t.got(), 3, state);
+  }
+  const t = await openLive(inState("HANDED_OFF"));
+  t.current.state.state = "MERGED";
+  await t.pass(10000);
+  assert.equal(t.got(), 2);
+  await t.pass(60000);
+  assert.equal(t.got(), 2);
+});
+
+test("SPEC-0617: nothing timed while hidden or after leaving; visible resumes", DRILL_SKIP, async () => {
+  const t = await openLive(inState("IMPLEMENTING"));
+  await setVisible(t, false);
+  await t.pass(60000);
+  assert.equal(t.got(), 1);
+  await setVisible(t, true);
+  assert.equal(t.got(), 2);
+  await t.pass(10000);
+  assert.equal(t.got(), 3);
+
+  const slow = held();                                       // hidden while a load is in flight
+  t.campaign = slow.handler;
+  await t.pass(10000);
+  await setVisible(t, false);
+  slow.release(resp(200, t.current));
+  await settle();
+  await t.pass(60000);
+  assert.equal(t.got(), 4);
+  t.campaign = null;
+  await setVisible(t, true);
+
+  t.location.hash = "#";
+  t.app.route();
+  await t.pass(60000);
+  assert.equal(t.got(), 5);
+});
+
+test("SPEC-0617: a new rev restarts the period; one load is in flight at most", DRILL_SKIP, async () => {
+  const t = await openLive(inState("IMPLEMENTING"));
+  await t.pass(6000);
+  t.rev = "r2";
+  await t.app.poll();
+  await settle();
+  assert.equal(t.got(), 2);
+  await t.pass(9999);
+  assert.equal(t.got(), 2);
+  await t.pass(1);
+  assert.equal(t.got(), 3);
+
+  const slow = held();
+  t.campaign = slow.handler;
+  await t.pass(10000);
+  assert.equal(t.got(), 4);
+  t.rev = "r3";
+  await t.app.poll();
+  await setVisible(t, false);
+  await setVisible(t, true);
+  assert.equal(t.got(), 4);
+  t.campaign = null;
+  slow.release(resp(200, t.current));
+  await settle();
+  await t.pass(10000);
+  assert.equal(t.got(), 5);
+});
+
+test("SPEC-0617: switching campaign during a load loads the new one when the old settles", DRILL_SKIP, async () => {
+  const t = await openLive(inState("IMPLEMENTING"));
+  const slow = held();
+  t.campaign = slow.handler;
+  await t.pass(10000);
+  assert.notEqual(t.stamp(), "");
+  const other = drillDoc();
+  Object.assign(other, { campaign: "OTHER", current_run: null });
+  Object.assign(other.state, { label: "the other one", title: "other title" });
+  const stale = copy(t.current);
+  stale.state.title = "stale title";
+  t.campaign = () => resp(200, other);
+  t.location.hash = "#/c/OTHER";
+  t.app.route();
+  await settle();
+  assert.equal(t.stamp(), "");
+  assert.equal(t.got("OTHER"), 0);
+  slow.release(resp(200, stale));
+  await settle();
+  await settle();
+  assert.equal(t.got("OTHER"), 1);
+  assert.ok(t.text("drill-state").includes("other title") && !t.text("drill-state").includes("stale title"));
+  await t.pass(10000);
+  assert.equal(t.got("OTHER"), 2);
+  assert.equal(t.got(), 2);
+});
+
+test("SPEC-0617: the stamp is the time of the last successful load; a failure keeps what is shown", DRILL_SKIP, async () => {
+  const t = await openLive(inState("IMPLEMENTING"));
+  await t.pass(10000);
+  const at = "updated " + hms(GEN + 10000);                  // the server clock: t0 is GEN + 5 s
+  assert.equal(t.stamp(), at);
+  const ids = ["drill-state", "drill-flow", "drill-timeline", "drill-runs"];
+  const shown = () => ids.map((id) => t.doc.getElementById(id).dump());
+  const before = shown();
+  const failures = [
+    [503, () => resp(503, {})],
+    [0, () => { throw new Error("offline"); }],
+    [200, () => resp(200, null)],
+  ];
+  for (const [status, handler] of failures) {
+    t.campaign = handler;
+    const n = t.got();
+    await t.pass(10000);
+    assert.equal(t.got(), n + 1, String(status));
+    assert.equal(t.stamp(), `${at} · last reload failed (${status})`);
+    assert.deepEqual(shown(), before);
+  }
+  t.campaign = () => new Promise(() => {});                  // never answers: READ_MS gives up
+  const n = t.got();
+  await t.pass(20000);
+  assert.equal(t.stamp(), `${at} · last reload failed (0)`);
+  t.campaign = null;
+  await t.pass(10000);
+  assert.equal(t.got(), n + 2);
+  assert.ok(!t.stamp().includes("failed") && t.stamp() !== at, t.stamp());
+
+  t.current.state = { error: "boom" };
+  await t.pass(10000);
+  await t.pass(10000);
+  assert.equal(t.got(), n + 4);
+});
+
+test("SPEC-0617: 401, 403 and 404 arm no timer; a failed first load shows the error", DRILL_SKIP, async () => {
+  for (const status of [401, 403, 404]) {
+    const t = await openLive(inState("IMPLEMENTING"));
+    t.campaign = () => resp(status, {});
+    await t.pass(10000);
+    await t.pass(60000);
+    assert.equal(t.got(), 2, String(status));
+    assert.ok(t.text("drill-state").includes(status === 404 ? "No such campaign." : `(${status})`));
+  }
+  const t = setup({ hash: "#/c/C1" });
+  const answer = () => (t.calls[t.calls.length - 1].url.includes("/api/campaigns/") ? resp(503, {})
+    : resp(200, snap(), { date: httpDate(GEN) }));
+  for (let i = 0; i < 10; i += 1) t.script.push(answer);
+  t.app.start();
+  await settle();
+  await settle();
+  assert.equal(t.text("drill-state"), "Can't load the campaign (503).");
+  assert.equal(t.text("drill-updated"), "");
+  await t.clock.advance(10000, settle);
+  assert.equal(t.calls.filter((c) => c.url === "/api/campaigns/C1").length, 2);
+});
+
+test("SPEC-0617: a refresh keeps what the reader opened, selected and scrolled", DRILL_SKIP, async () => {
+  const t = await openLive(inState("IMPLEMENTING"));
+  const inTl = (cls) => byClass(t.doc.getElementById("drill-timeline"), cls);
+  inTl("tl-group").at(-1).click();                           // open the oldest group
+  inTl("tl-line")[0].click();
+  const open = copy(t.app.drill().open);
+  nodeOf(t, "implement").click();
+  byClass(flowCardOf(t), "flow-scroll")[0].scrollLeft = 77;
+  const text = tlText(t);
+  t.current.flow.nodes.implement.time_s += 3600;             // the graph is redrawn
+  const svg = svgOf(flowCardOf(t));
+  nodeOf(t, "implement").focus();
+  nodeOf(t, "implement").focused = undefined;
+  await t.pass(10000);
+  assert.notEqual(svgOf(flowCardOf(t)), svg);
+  assert.equal(t.doc.activeElement, nodeOf(t, "implement"));
+  assert.deepEqual(nodeOf(t, "implement").focused, { preventScroll: true });
+  assert.equal(byClass(flowCardOf(t), "flow-scroll")[0].scrollLeft, 77);
+  assert.equal(t.app.drill().node, "implement");
+  assert.deepEqual(t.app.drill().open, open);
+  assert.equal(tlText(t), text);
+
+  buttonOf(t, "drill-timeline", "raw").click();
+  await t.pass(10000);
+  assert.equal(t.app.drill().raw, true);
+  assert.ok(buttonOf(t, "drill-timeline", "story"));
+});
+
+test("SPEC-0617: unchanged sections are not rebuilt and a focused button keeps the focus", DRILL_SKIP, async () => {
+  const t = await openLive(inState("IMPLEMENTING"));
+  const host = (id) => t.doc.getElementById(id);
+  const group = () => byClass(host("drill-timeline"), "tl-group")[0];
+  const same = async (button, id) => {
+    button.focus();
+    const n = host(id).replaced;
+    await t.pass(10000);
+    assert.equal(host(id).replaced, n, id);
+    assert.equal(t.doc.activeElement, button);
+  };
+  await same(group(), "drill-timeline");
+  const old = group();
+  t.current.story.loops.at(-1).groups.at(-1).header = "a longer header";
+  await t.pass(10000);
+  assert.notEqual(group(), old);
+  assert.ok(group().textContent.includes("a longer header"));
+  assert.equal(t.doc.activeElement, group());
+  assert.deepEqual(group().focused, { preventScroll: true });
+
+  nodeOf(t, "implement").click();
+  const all = (id) => buttonOf(t, id, "show all");
+  for (const id of ["drill-timeline", "drill-runs"]) await same(all(id), id);
+  for (const [id, change] of [["drill-timeline", () => { t.current.story.lines += 1; }],
+    ["drill-runs", () => { t.current.runs[0].status = "changed"; }]]) {
+    const before = all(id);
+    before.focus();
+    change();
+    await t.pass(10000);
+    assert.notEqual(all(id), before, id);
+    assert.equal(t.doc.activeElement, all(id), id);
+  }
+});
+
+test("SPEC-0617: a focused loop button is refocused without scrolling the page", DRILL_SKIP, async () => {
+  const d = leanDoc();
+  d.state.state = "IMPLEMENTING";
+  const t = await openLive(d);
+  loopButton(t, 1).click();
+  loopButton(t, 1).focus();
+  const before = loopButton(t, 1);
+  t.current.flow.caption += " (later)";
+  await t.pass(10000);
+  assert.notEqual(loopButton(t, 1), before);
+  assert.equal(t.doc.activeElement, loopButton(t, 1));
+  assert.deepEqual(loopButton(t, 1).focused, { preventScroll: true });
+  assert.equal(t.app.drill().loop, 1);
+});
+
+test("SPEC-0617: a refresh leaves the tail of the same run alone; a new run switches it", DRILL_SKIP, async () => {
+  const d = inState("IMPLEMENTING");
+  d.current_run = null;
+  const t = await openLive(d);
+  t.env.abort = () => new AbortController();
+  t.tail = () => ({ status: 200, body: { getReader: () => ({ read: () => new Promise(() => {}) }) } });
+  const tails = () => t.calls.filter((c) => c.url.includes("/tail?run=")).map((c) => c.url.split("run=")[1]);
+  t.current.current_run = "001-implementer";
+  await t.pass(10000);
+  assert.deepEqual(tails(), ["001-implementer"]);
+  const n = t.doc.getElementById("drill-tail").replaced;
+  await t.pass(30000);
+  assert.deepEqual(tails(), ["001-implementer"]);
+  assert.equal(t.doc.getElementById("drill-tail").replaced, n);
+  t.current.current_run = "002-reviewer";
+  await t.pass(10000);
+  assert.deepEqual(tails(), ["001-implementer", "002-reviewer"]);
 });

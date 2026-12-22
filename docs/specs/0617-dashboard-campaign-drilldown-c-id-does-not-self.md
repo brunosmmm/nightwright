@@ -1,7 +1,7 @@
 ---
 id: SPEC-0617
 title: "Dashboard campaign drilldown refreshes itself while the queue snapshot is quiet"
-status: accepted
+status: done
 owner: user
 created: 2026-12-22
 updated: 2026-12-22
@@ -121,30 +121,30 @@ run is not reopened.
 
 ## Acceptance criteria
 
-- [ ] With an unfinished campaign open and the tab visible, and the snapshot `rev` unchanged, the
+- [x] With an unfinished campaign open and the tab visible, and the snapshot `rev` unchanged, the
       campaign document is requested again 10 s after each load ends, and the new content is shown.
-- [ ] `HANDED_OFF`, `PARKED` and `WAITING` campaigns refresh the same way.
-- [ ] A `MERGED` or `ABANDONED` campaign causes no timed request, including one that becomes so
+- [x] `HANDED_OFF`, `PARKED` and `WAITING` campaigns refresh the same way.
+- [x] A `MERGED` or `ABANDONED` campaign causes no timed request, including one that becomes so
       while open; a new `rev` still reloads it.
-- [ ] No timed request happens while the tab is hidden or after leaving the drilldown; becoming
+- [x] No timed request happens while the tab is hidden or after leaving the drilldown; becoming
       visible reloads at once and resumes the timer.
-- [ ] A new `rev` still reloads the drilldown at once and restarts the 10 s period.
-- [ ] Never more than one campaign request of the open campaign is in flight.
-- [ ] Switching campaign while a load is in flight loads the new one as soon as the old settles,
+- [x] A new `rev` still reloads the drilldown at once and restarts the 10 s period.
+- [x] Never more than one campaign request of the open campaign is in flight.
+- [x] Switching campaign while a load is in flight loads the new one as soon as the old settles,
       without waiting for a `rev` or a tick, and never shows the old document.
-- [ ] A transient failure is retried after 10 s; 401, 403 and 404 arm no timer.
-- [ ] A failed reload keeps the shown sections and marks the stamp as failed; a first load that fails
+- [x] A transient failure is retried after 10 s; 401, 403 and 404 arm no timer.
+- [x] A failed reload keeps the shown sections and marks the stamp as failed; a first load that fails
       shows the error as before.
-- [ ] The drilldown header reads `updated HH:MM:SS` for the last successful load and is empty after
+- [x] The drilldown header reads `updated HH:MM:SS` for the last successful load and is empty after
       switching campaign until the new one loads.
-- [ ] Opened groups and lines, the raw toggle, the selected node, the picked loop and the graph's
+- [x] Opened groups and lines, the raw toggle, the selected node, the picked loop and the graph's
       horizontal scroll are the same after a refresh.
-- [ ] A refresh does not move the page's or the tail panel's scroll position, including when a graph
+- [x] A refresh does not move the page's or the tail panel's scroll position, including when a graph
       node or loop button has the focus.
-- [ ] A focused timeline or runs button keeps the focus across a refresh, whether or not the section
+- [x] A focused timeline or runs button keeps the focus across a refresh, whether or not the section
       changed; an unchanged timeline or runs list is not rebuilt.
-- [ ] A refresh of the same `current_run` does not reopen its tail; a new one switches it.
-- [ ] No Python source, document schema or CSP changes.
+- [x] A refresh of the same `current_run` does not reopen its tail; a new one switches it.
+- [x] No Python source, document schema or CSP changes.
 
 ## Test plan
 
@@ -186,6 +186,36 @@ run is not reopened.
   `tests/test_dashboard_page_logic.py`, `tests/test_dashboard_page.py`,
   `tests/test_dashboard_campaign.py` and `tests/test_dashboard_assets.py`.
 
+### Test record (2026-12-22)
+
+- `tests/js/page_logic.test.js` on the real builder's fixtures: 53 passed, 0 failed, 0 skipped,
+  including 12 new `SPEC-0617` tests. `answer.test.js`, `live.test.js` and
+  `flow_aggregate.test.js`: 37 passed, `answer.test.js` unedited.
+- `tests/test_dashboard_page_logic.py`, `test_dashboard_page.py`, `test_dashboard_campaign.py` and
+  `test_dashboard_assets.py`: pass after the last page edit.
+- `python3 tools/test_tiers.py --check`: exit 0 (no new test module).
+- Manual, Playwright `chrome-headless-shell` over the DevTools protocol, served from this worktree
+  on scratch seeded data dirs, 390x700:
+  - Open implementing drilldown: requests at 0.4, 10.6, 20.7, 30.7 s, the stamp advancing 10 s each
+    time; the opened groups, the selected node, the graph's `scrollLeft` (60), the page's `scrollY`
+    (400) and the focused group button stayed over three refreshes, during which the graph was
+    redrawn; one tail request.
+  - Hidden for 22 s: no request; visible again: one at once. Hidden was emulated by overriding
+    `document.visibilityState` and dispatching `visibilitychange` (headless has no tab switching).
+  - Lean campaign, loop 1 picked and its button focused, scrolled to the timeline: `scrollY` stayed
+    1676 and the focus on loop 1 over three refreshes that replaced the button.
+  - Merged campaign opened from the list view: one request in 25 s.
+  - No console or CSP errors.
+- `python3 tools/affected_tests.py --run uv run pytest -q`: 2556 passed, 3 skipped.
+- The full suite was left to gating.
+
+### As shipped (2026-12-22)
+
+- As designed. `tests/js/fakedom.js` also gained `contains()`, which the focus restore calls.
+- A full page load straight on `#/c/<cid>` can still make two requests at once for a merged
+  campaign: the entry load, then the first snapshot `rev`. Neither is timed; this is the SPEC-0430
+  entry behaviour, unchanged.
+
 ## Rollout / migration
 
 Static assets only; no data moves. It takes effect when the dashboard serves the new files and the
@@ -193,11 +223,11 @@ page is reloaded. Revert the commit to roll back.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -42,7 +42,8 @@ class Element {
   click() { this.fire("click"); }
   // SPEC-0611: the flow nodes take keys and keep the focus across a redraw
   key(k) { (this.listeners.keydown || []).forEach((fn) => fn({ type: "keydown", key: k, preventDefault() {} })); }
-  focus() { this.doc.activeElement = this; }
+  focus(options) { this.focused = options; this.doc.activeElement = this; }
+  contains(e) { return e === this || this.all().includes(e); }
   // every element below this one (depth first), for tests to find controls
   all() { return this.children.filter((c) => c.nodeType === 1).flatMap((c) => [c, ...c.all()]); }
   find(pred) { return this.all().filter(pred); }
