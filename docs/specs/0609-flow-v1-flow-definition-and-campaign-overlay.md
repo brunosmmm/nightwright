@@ -1,0 +1,279 @@
+---
+id: SPEC-0609
+title: "Flow V1: flow definition and campaign overlay"
+status: proposed
+owner: user
+created: 2026-12-21
+milestone: "M9: agentic workflow"
+kind: feature
+parent: SPEC-0608
+tags: [agentic, visualization, observability, cli]
+source_idea: IDEA-1524
+depends_on: [SPEC-0406]
+---
+
+## Context
+
+First child of [SPEC-0608](./0608-flow-visualization-in-the-web-dashboard.md)
+(flow visualization in the web dashboard). Every view in that epic draws one graph of the agentic
+loop with a campaign laid over it. Neither exists as data today:
+
+- `queue.STATES` (`src/nightwright/agentic/queue.py:84`) lists the states, but nothing describes
+  the steps, the edges between them or the personas inside each step.
+- `agentic/journey.py` gives state visits (`track`, the last 8 only) and a caption (`why`,
+  `waiting_for`).
+- `agentic/history.py` (SPEC-0406) gives state time (`phase_visits`), runs with persona, cost and
+  duration (`campaign_history`) and the fix-loop helpers (`count_loops`, `loop_max`).
+
+On 2026-12-21 the ledgers on this host held 51 distinct `from -> to` transition pairs. This spec
+adds the definition, the overlay builder and a CLI view of both. It adds no UI.
+
+## Goals / Non-goals
+
+**Goals**
+- One builtin, read-only flow definition (`nw.flow.v1`) at two zoom levels with a fixed layout.
+- A pure overlay builder (`nw.flow.overlay.v1`), compact and full, over ledger, history and
+  `journey.why`.
+- `nw campaign flow [CAMPAIGN] [--json]`.
+- Tests that fail when the definition drifts from the state machine or the personas.
+
+**Non-goals**
+- Any dashboard, TUI, SVG or JS change (V2 and later).
+- Changing queue behavior, states, transitions or what gets written to a ledger.
+- Aggregation across campaigns (V6), artifacts (V5) and roadmap depth (V4).
+- Deriving the flow from a configurable pipeline (SPEC-0348 stage B).
+
+## Decision
+
+A new pure module, `src/nightwright/agentic/flow.py`, holds the definition as data and builds
+campaign overlays from already-read inputs. It describes `queue.py` and never drives it; the
+queue side does not import it. `nw campaign flow` does the reading and prints either the
+definition or one campaign's full overlay. Edge counts are direct ledger transition counts:
+nothing is inferred across a park or a wait. Every transition is classified as an edge, a move
+inside one node, an overlay move or `other`, so none is silently dropped.
+
+## Design
+
+### Definition (`nw.flow.v1`)
+
+```
+{schema: "nw.flow.v1", id: "default",
+ nodes: [{id, label, level: compact|full, parent|null, states: [...], personas: [...],
+          kind: step|decision|group|terminal}],
+ edges: [{id, from, to, kind: forward|loop, label|null, counted: bool}],
+ ports: {REVIEWING: {entry: "review_packet", exit: "review_triage"}},
+ layout: {compact: {node: [col, row]}, full: {node: [col, row]}}}
+```
+
+`flow.definition()` returns a fresh copy (callers cannot mutate the builtin).
+
+**Levels.** The compact view is every node with `level: compact`. The full view is every leaf
+(a node no other node names as `parent`). `implement`, `close` and `delivered` are compact nodes
+without children, so they appear in both. A group's `states` and `personas` are the union of its
+children's.
+
+| Compact node | Full leaf (kind) | States | Personas | Compact `[col,row]` | Full `[col,row]` |
+|---|---|---|---|---|---|
+| spec (group) | spec_write (step) | `SPEC_WRITING` | spec_writer | 0,0 | 0,0 |
+| | spec_review (decision) | `SPEC_REVIEW` | spec_reviewer | | 1,0 |
+| implement (step) | itself | `IMPLEMENTING` | implementer | 1,0 | 2,0 |
+| gates (group) | gate_run (decision) | `GATING` | none | 2,0 | 3,0 |
+| | gate_triage (step) | `TRIAGING` | gate_triager | | 3,1 |
+| review (group) | review_packet (step) | `REVIEWING` | review_marshal | 3,0 | 4,0 |
+| | reviewers (group) | `REVIEWING` | `personas.REVIEWER_PERSONAS` | | 5,0 |
+| | collator (step) | `REVIEWING` | findings_collator | | 6,0 |
+| | review_triage (decision) | `REVIEWING` | review_triager | | 7,0 |
+| | divergence (decision) | `DIVERGENCE_TRIAGE` | divergence_triager | | 7,1 |
+| close (step) | itself | `CLOSING` | conflict_resolver | 4,0 | 8,0 |
+| delivered (terminal) | itself | `MERGED`, `HANDED_OFF` | none | 5,0 | 9,0 |
+
+`flow.OVERLAY_STATES = ("QUEUED", "OPENING", "WAITING", "PARKED", "ABANDONED")` are not nodes.
+`flow.OFF_FLOW_PERSONAS` names every builtin persona that is deliberately in no leaf.
+
+**Edges.** An edge id is `"<from>><to>"`. An edge is in a view when both its ends are.
+
+- Compact: `spec>implement`, `implement>gates`, `gates>review`, `gates>close`,
+  `gates>implement` (loop), `review>implement` (loop), `review>close`, `close>gates` (loop),
+  `close>delivered`.
+- Full only: `spec_write>spec_review`, `spec_review>spec_write` (loop), `spec_review>implement`,
+  `spec_write>implement`, `implement>gate_run`, `gate_run>gate_triage`,
+  `gate_triage>gate_run` (loop), `gate_triage>implement` (loop), `gate_run>review_packet`,
+  `gate_run>close`, `review_packet>reviewers`, `reviewers>collator`,
+  `collator>review_triage`, `review_triage>implement` (loop), `review_triage>divergence`,
+  `divergence>implement` (loop), `review_triage>close`, `close>gate_triage` (loop).
+- `close>delivered` is shared by both views.
+
+The three edges inside `REVIEWING` (`review_packet>reviewers`, `reviewers>collator`,
+`collator>review_triage`) are not state transitions. They have `counted: false`, never appear in
+an overlay's `edges`, and a renderer must not show them as zero.
+
+**Ports.** A leaf that alone holds a state is that state's entry and exit. `REVIEWING` is shared
+by four leaves, so a transition into it lands on `review_packet` and one out of it leaves from
+`review_triage`, whether or not those personas ran.
+
+### Transition classes
+
+`flow.classify(frm, to)` returns, in this order:
+
+1. `overlay`: either end is in `OVERLAY_STATES`.
+2. `other`: either end is unknown, or the pair is in
+   `flow.RARE_TRANSITIONS = {("SPEC_WRITING", "CLOSING"), ("TRIAGING", "DIVERGENCE_TRIAGE")}`.
+3. `internal`: both states belong to the same compact node (it may still be a full-level edge).
+4. `edge`: the compact edge between the two nodes exists.
+5. `other`: anything else.
+
+For `edge` and `internal`, the overlay adds one to the compact edge (if any) and to the full edge
+`exit(frm)>entry(to)` (if any); when both have the same id it is counted once. Only
+`from`/`to` of `type: transition` events are read; a missing `from` is the previous `to`
+(`QUEUED` first), as in `history.phase_visits`.
+
+### Overlay (`nw.flow.overlay.v1`)
+
+```python
+compact_overlay(state, ledger, *, loop_max=None, waiting=None) -> dict
+overlay(state, ledger, *, runs, now, loop_max=None, waiting=None, gaps=()) -> dict
+```
+
+Both are pure: no filesystem, config or clock access. `runs` is the `runs` list of
+`history.campaign_history`.
+
+`compact_overlay` returns exactly `schema`, `flow`, `campaign`, `current`, `badge`, `edges`
+(compact ids only), `loops`, `loop_max` and `caption`. It needs no run directories, so V2 can
+build it from the snapshot's reads.
+
+`overlay` returns those (with compact and full edge ids in `edges`) plus `state`,
+`current_leaf`, `nodes`, `unplaced`, `other` and `gaps`.
+
+- `current`: the compact node of `state.state`; null for an overlay state or an unknown state.
+  `state` always carries the raw name.
+- `current_leaf`: the leaf of that state. In `REVIEWING` it is the leaf of the persona of the
+  latest `run.start` without a `run.end`, else null (only the group is lit).
+- `badge`: null, or `{kind, node, leaf, owner, reason}`.
+  - `PARKED`: `kind: parked`; node and leaf are those of the last node state in the ledger
+    (null if none, for example `QUEUED -> PARKED`); `owner` is `queue.park_owner(park.reason)`;
+    `reason` is `park.reason`.
+  - `WAITING`: `kind: waiting`; node and leaf are those of `waiting.resume_to` (null for
+    `QUEUED`); `owner` null; `reason` is `waiting.reason`.
+  - `ABANDONED`: `kind: abandoned`; node and leaf of the last node state; `owner` null;
+    `reason` is the last transition's reason.
+  - A `leaf` whose state is `REVIEWING` is null.
+  - A pending `park_requested` is not a badge; the campaign is still in its state.
+- `loops`: `counters.loops`, the number the limit applies to and the one the dashboard rows show
+  (a resume that resets loops resets it; the `edges` counts keep the whole history).
+  `loop_max`: the caller's value (`history.loop_max`), null when unknown.
+- `caption`: `journey.why(state, ledger, waiting, loops="N/M")`, with `?` for an unknown limit.
+- `nodes`: one entry for every node id in the definition:
+  `{visits, time_s, cost_usd, cost_unrecorded_runs, runs}`.
+  - `visits`: entries into the node from a different node. Overlay states in between do not make a
+    new visit (`IMPLEMENTING -> PARKED -> IMPLEMENTING` is one). For the four `REVIEWING` leaves it
+    is the number of distinct `loop` values among the leaf's runs.
+  - `time_s`: seconds in the node's states, from `history.phase_visits`. For the four
+    `REVIEWING` leaves, which share one state, it is the sum of their runs' `duration_s` (agent
+    time, which can exceed wall time for parallel reviewers). Null when the node was never
+    visited or no duration is recorded.
+  - `runs`: runs whose persona belongs to the node.
+  - `cost_usd`: the sum of the recorded positive `cost_usd` of those runs, null when none is
+    positive (unknown is not zero). `cost_unrecorded_runs` counts runs with a null or zero cost.
+- `unplaced`: `{runs, cost_usd}` for runs whose persona is in no leaf, with the same cost rule.
+- `other`: `[{from, to, count}]`, state names, for every `other` transition.
+- `edges`: only ids with a count above zero.
+
+The start and end that `_campaign_history` passes to `phase_visits` (`history.py:1139`) move into
+one helper, `history.visit_bounds(state, events, now)`, used by both, so node times equal the
+history layer's. `_campaign_history`'s output does not change.
+
+### CLI
+
+`nw campaign flow [CAMPAIGN] [--json]` in `agentic/cli_campaign.py`:
+
+- Without `CAMPAIGN`: the definition (`--json`: `nw.flow.v1`; text: nodes with states and
+  personas, then edges).
+- With `CAMPAIGN` (campaign id or spec id via `_campaign_arg`, with campaign-id completion): the
+  full overlay (`--json`: `nw.flow.overlay.v1`; text: state and caption, badge, a table of nodes,
+  edge counts, other transitions). A missing cost or time prints `not recorded`; an unknown state
+  prints its name. It reads `state.json`, the ledger and
+  `history.campaign_history(cfg, cid, cache=False)`, takes `waiting` from
+  `journey.waiting_for`, and writes nothing.
+- An unknown campaign exits non-zero with the resolver's message.
+
+## Alternatives considered
+
+- **Derive the graph from ledgers** — 51 raw pairs are unreadable and unhappened steps vanish.
+- **Count a resume after a park or wait as the edge it continues** — infers a transition that the
+  ledger does not record, and breaks "edge counts equal transition counts".
+- **Arrows for `PARKED` and `WAITING`** — they can follow almost any state and hide the flow.
+- **A second time and cost walk inside `flow.py`** — would disagree with `nw campaign history`.
+
+## Acceptance criteria
+
+- [ ] `nw campaign flow --json` prints a `nw.flow.v1` document with the nodes, levels, states,
+      personas, edges, ports and layout coordinates of the Design; every node in a view has
+      coordinates in that view and every edge's ends and id are consistent.
+- [ ] Every member of `queue.STATES` is in exactly one of: a compact node's states,
+      `OVERLAY_STATES`. Adding a state to `STATES` alone fails a test.
+- [ ] Every builtin persona, `review_marshal` and `findings_collator` is in exactly one leaf or in
+      `OFF_FLOW_PERSONAS`.
+- [ ] The 51 recorded pairs classify as 12 `edge`, 6 `internal`, 31 `overlay` and 2 `other`, and
+      every `edge` or `internal` pair between two different leaves has a full-level edge.
+- [ ] Replaying those transitions, each compact edge's count equals the number of `edge`
+      transitions between its nodes, and `other` lists exactly the `other` pairs with counts. An
+      unknown transition is counted in `other`, and an unknown current state gives
+      `current: null` with the name in `state`, without an error.
+- [ ] Parked campaigns get a badge on the node they parked from with the owner from
+      `queue.park_owner` (human and conductor cases); waiting ones on the node of `resume_to`;
+      abandoned ones are badged `abandoned`; `QUEUED` and `OPENING` light nothing.
+- [ ] `loops` equals `counters.loops`, and `caption` equals `journey.why` for the same inputs.
+- [ ] Node times equal the history layer's state times; node costs plus `unplaced` equal the sum
+      of the history runs' positive costs; a node with only zero or missing costs has
+      `cost_usd: null`.
+- [ ] `compact_overlay` returns only the listed keys and compact edge ids.
+- [ ] `nw campaign flow <campaign or spec id>` works with and without `--json`, and leaves the
+      data dir and cache dir byte-identical, also with `agentic.history.cache: true`.
+- [ ] `queue.py` does not import `flow`, no dashboard or TUI file changes, and no dependency is
+      added.
+
+## Test plan
+
+- **Automated tests:** new `tests/test_flow.py`, with the single module-level marker
+  `pytestmark = pytest.mark.fast`; `python3 tools/test_tiers.py --check` exits 0.
+  - Definition: schema shape, unique ids, parents, group unions, layout coverage, edge ids and
+    ends, `definition()` returns a copy.
+  - Drift: `queue.STATES` partition (also with a patched extra state, which must be reported);
+    persona placement against `personas.PERSONAS`, `packet.MARSHAL` and `collator.NAME`.
+  - Replay: new fixture `tests/fixtures/flow_transitions.json` holding the 51 pairs with their
+    2026-12-21 counts (state names and numbers only). Assert the class totals, full-level edge
+    coverage, per-edge counts, `other`, and no double count on `close>delivered`.
+  - Overlay: synthetic state, ledger and runs for a looping campaign, human-parked,
+    conductor-parked, parked from `QUEUED`, waiting, abandoned, queued, unknown state, open review
+    run (`current_leaf`), unlisted persona (`unplaced`), zero-cost runs, park-and-resume visit
+    count, and the compact key set.
+  - CLI (click runner on a temporary data dir): definition and overlay, text and `--json`; spec id
+    resolution; unknown campaign; node times and costs compared with
+    `history.campaign_history`; a file-tree hash before and after with the history cache enabled.
+  - Import guard: `queue.py` has no import of `flow`.
+- **Manual verification:** against the real data dir, run `nw campaign flow` and
+  `nw campaign flow <cid> --json` for one looping, one parked and one delivered campaign; compare
+  edge counts with a direct count of the `transition` lines in its `ledger.jsonl`, and the caption
+  and costs with `nw campaign show` and `nw campaign history <cid> --json`. Record the results in
+  this spec.
+- **Regression guard:** affected tests
+  (`python3 tools/affected_tests.py --run uv run pytest -q`), including the history, completion
+  and campaign CLI tests.
+
+## Rollout / migration
+
+One additive module, one command and a behavior-preserving helper extraction in `history.py`.
+No data migration or config: overlays are derived on read. V2 consumes `compact_overlay`; V3
+consumes `overlay`.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; affected tests pass; manual steps performed.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
