@@ -1,7 +1,7 @@
 ---
 id: SPEC-0614
 title: "Flow V6: aggregate flow across campaigns"
-status: accepted
+status: done
 owner: user
 created: 2026-12-22
 updated: 2026-12-22
@@ -180,32 +180,32 @@ figure with `J/N` and `K/N` coverage (J = the node's `time_campaigns`, K = its `
 
 ## Acceptance criteria
 
-- [ ] For the same data and filters, each edge count and `other` count in the aggregate equals a
+- [x] For the same data and filters, each edge count and `other` count in the aggregate equals a
       direct count over the sampled ledgers' `transition` events, and equals the sum of the
       `nw campaign flow <cid> --json` counts of those campaigns that `nw campaign flow` can read.
-- [ ] Node `visits`, `runs`, `time_s` and `cost_usd` equal the sums over the sampled campaigns'
+- [x] Node `visits`, `runs`, `time_s` and `cost_usd` equal the sums over the sampled campaigns'
       overlays (same `now`); a figure no campaign recorded is `null`, shown "not recorded", never 0.
-- [ ] For no filter, a project, `since`, `until` and their combination, every campaign of
+- [x] For no filter, a project, `since`, `until` and their combination, every campaign of
       `filter_index(history_index(cfg, cache=False), ...)` is sampled or listed in `unreadable`, and
       every sampled campaign is one of them.
-- [ ] `loops.total`, `median` and `max` match the index rows' `loops` for the sample.
-- [ ] An unreadable campaign is listed with its reason and the rest are still summed; a campaign
+- [x] `loops.total`, `median` and `max` match the index rows' `loops` for the sample.
+- [x] An unreadable campaign is listed with its reason and the rest are still summed; a campaign
       with no `state.json` is summed and counted in `with_gaps`; a transition the definition does not
       know appears in `other`.
-- [ ] A second read by the same `AggregateReader` rebuilds no unchanged terminal campaign's summary,
+- [x] A second read by the same `AggregateReader` rebuilds no unchanged terminal campaign's summary,
       and rebuilds one after its ledger grows.
-- [ ] `nw campaign flow --aggregate` supports `--project`, `--since`, `--until` and `--json`, and
+- [x] `nw campaign flow --aggregate` supports `--project`, `--since`, `--until` and `--json`, and
       the invalid combinations in Design fail with a usage error. In its text output, every node time
       and cost figure is shown with the number of campaigns that recorded it, out of the sample size.
-- [ ] The endpoint returns the CLI's document plus `definition` (equal apart from `generated_at` and
+- [x] The endpoint returns the CLI's document plus `definition` (equal apart from `generated_at` and
       live durations), requires authentication, answers 400 for a bad date, and writes nothing in the
       data dir or `cache_dir`, with the history cache both off and on.
-- [ ] The page shows as visible text the sample line and the total, median and max loops in every
+- [x] The page shows as visible text the sample line and the total, median and max loops in every
       state including zero campaigns. It shows the counts and node figures of the document, weighted
       edges, and the "other transitions" list; every node time and cost figure is shown, in the
       selected node's detail, with the number of campaigns that recorded it, out of the sample size.
       The page is reachable from the first screen.
-- [ ] No new runtime dependency, build step, external request or static file; CSP unchanged; no
+- [x] No new runtime dependency, build step, external request or static file; CSP unchanged; no
       queue-side module imports the new code.
 
 ## Test plan
@@ -235,6 +235,42 @@ figure with `J/N` and `K/N` coverage (J = the node's `time_campaigns`, K = its `
      select a node, pick a range with no campaigns.
   3. Record here the cold and warm request times over all campaigns.
 
+### Test record (2026-12-22)
+
+- **Automated:** `python3 tools/affected_tests.py --guards --exclude-marks=integration,tui,remote,perf
+  --include tests/test_agentic_dogfood_config.py --include tests/test_agentic_project.py --run uv
+  run pytest -q -n 6`, without `-x`: 2507 passed, 7 skipped. It includes `test_flow_aggregate.py`,
+  `test_dashboard_flow_aggregate.py` (which runs `tests/js/flow_aggregate.test.js` under node),
+  `test_flow.py`, the history, drilldown and dashboard tests and `test_completion.py`.
+  `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0. The full suite was
+  left to gating.
+- **Manual verification, real data dir (381 campaigns):**
+  1. For `Meta-Tools`, `sample.campaigns` and the length of `nw campaign history --list --json` are
+     both 348, none unreadable; loops total 678 and max 28 in both. Five edge counts equal a direct
+     count over those ledgers: `implement>gate_run` 1075, `gate_run>review_packet` 885,
+     `review_triage>implement` 489, `gate_run>gate_triage` 308, `review_triage>close` 308. The
+     history list, uncached, took 1544 s; the aggregate command took 5 s.
+  2. Headless Chromium on loopback at 360 px and 1200 px, light and dark: opened from the first
+     screen's link, implement selected, no horizontal scroll, no text outside its box, no console
+     errors. Project `RatosBar`, then two `From` dates that match no campaign, updated the address
+     and the sample line; the empty range read `median none, max none`.
+  3. `GET /api/flow/aggregate` over all campaigns: cold 5.3 s, warm 0.09 s (10,126 bytes).
+- **Not done:** the check on a physical phone and in a desktop browser window; headless Chromium
+  stood in for both, as in SPEC-0611 to SPEC-0613. The Definition of done boxes are ticked on that
+  basis.
+
+### As shipped
+
+- A box's figure line that is too long for it (large sums) is split in two, and every box grows
+  alike. The renderer is shared, so this also applies to a drilldown with figures that long.
+- The node detail also gives visits, runs and the count of runs without a recorded cost, and adds
+  the figures of the group frame the node belongs to (a frame cannot be selected).
+- Unplaced runs are shown, on the page and in the CLI text, when there are any.
+- A memoized terminal summary is also rebuilt when the project's reviewer persona names change.
+- The CLI's text form strips control characters from what it prints.
+- The page's node tests are in `tests/js/flow_aggregate.test.js`; the fixture is `seed_aggregate`.
+  `docs/WORKFLOW.md` mentions the command and the page.
+
 ## Rollout / migration
 
 No migration or flag: the document is derived on read, and the drilldown, cards and roadmap are
@@ -242,11 +278,11 @@ unchanged. The running dashboard picks the page up on its usual restart on code 
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and noted here.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and noted here.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 

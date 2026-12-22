@@ -628,7 +628,8 @@ def attach(campaign_group):
                   help="emit nw.flow.v1, nw.flow.overlay.v1 with CAMPAIGN, or "
                        "nw.flow.aggregate.v1 with --aggregate")
     @click.option("--aggregate", is_flag=True, help="sum the flow across campaigns")
-    @click.option("--project", help="only this project (with --aggregate)")
+    @click.option("--project", shell_complete=C.complete_project,
+                  help="only this project (with --aggregate)")
     @click.option("--since", help="closed (else created) on or after this date (with --aggregate)")
     @click.option("--until", help="closed (else created) on or before this date (with "
                                   "--aggregate)")
