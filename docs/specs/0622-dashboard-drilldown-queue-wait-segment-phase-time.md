@@ -1,10 +1,11 @@
 ---
 id: SPEC-0622
 title: "Dashboard drilldown: queue-wait segment, phase time-share bar, node time tint and slow flag"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-22
+updated: 2026-12-22
 source_idea: IDEA-1547
 tags: [dashboard, flow]
 depends_on: [SPEC-0614, SPEC-0619, SPEC-0620, SPEC-0621]
