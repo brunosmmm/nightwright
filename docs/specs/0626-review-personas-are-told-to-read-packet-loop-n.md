@@ -1,9 +1,10 @@
 ---
 id: SPEC-0626
 title: "Inline the review packet into persona prompts instead of pointing at a file they cannot read"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-22
+updated: 2026-12-22
 kind: feature
 source_idea: IDEA-1559
 tags: [agentic, review]
