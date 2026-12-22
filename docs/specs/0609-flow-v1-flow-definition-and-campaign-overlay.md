@@ -1,7 +1,7 @@
 ---
 id: SPEC-0609
 title: "Flow V1: flow definition and campaign overlay"
-status: accepted
+status: done
 owner: user
 created: 2026-12-21
 updated: 2026-12-21
@@ -269,33 +269,33 @@ history layer's. `_campaign_history`'s output does not change.
 
 ## Acceptance criteria
 
-- [ ] `nw campaign flow --json` prints a `nw.flow.v1` document with the nodes, levels, states,
+- [x] `nw campaign flow --json` prints a `nw.flow.v1` document with the nodes, levels, states,
       personas, edges, ports and layout coordinates of the Design; every node in a view has
       coordinates in that view and every edge's ends and id are consistent.
-- [ ] Every member of `queue.STATES` is in exactly one of: a compact node's states,
+- [x] Every member of `queue.STATES` is in exactly one of: a compact node's states,
       `OVERLAY_STATES`. Adding a state to `STATES` alone fails a test.
-- [ ] Every builtin persona, `review_marshal` and `findings_collator` is in exactly one leaf or in
+- [x] Every builtin persona, `review_marshal` and `findings_collator` is in exactly one leaf or in
       `OFF_FLOW_PERSONAS`.
-- [ ] The 51 recorded pairs classify as in the "Recorded transitions" table (12 `edge`,
+- [x] The 51 recorded pairs classify as in the "Recorded transitions" table (12 `edge`,
       6 `internal`, 31 `overlay`, 2 `other`).
-- [ ] Over every ordered pair of `queue.STATES`, an `edge` or `internal` pair between two
+- [x] Over every ordered pair of `queue.STATES`, an `edge` or `internal` pair between two
       different leaves has a full-level edge.
-- [ ] A `TRIAGING -> CLOSING` transition is counted on `gates>close` and `gate_triage>close`.
-- [ ] Replaying those transitions, each compact edge's count equals the number of `edge`
+- [x] A `TRIAGING -> CLOSING` transition is counted on `gates>close` and `gate_triage>close`.
+- [x] Replaying those transitions, each compact edge's count equals the number of `edge`
       transitions between its nodes, and `other` lists exactly the `other` pairs with counts. An
       unknown transition is counted in `other`, and an unknown current state gives
       `current: null` with the name in `state`, without an error.
-- [ ] Parked campaigns get a badge on the node they parked from with the owner from
+- [x] Parked campaigns get a badge on the node they parked from with the owner from
       `queue.park_owner` (human and conductor cases); waiting ones on the node of `resume_to`;
       abandoned ones are badged `abandoned`; `QUEUED` and `OPENING` light nothing.
-- [ ] `loops` equals `counters.loops`, and `caption` equals `journey.why` for the same inputs.
-- [ ] Node times equal the history layer's state times; node costs plus `unplaced` equal the sum
+- [x] `loops` equals `counters.loops`, and `caption` equals `journey.why` for the same inputs.
+- [x] Node times equal the history layer's state times; node costs plus `unplaced` equal the sum
       of the history runs' positive costs; a node with only zero or missing costs has
       `cost_usd: null`.
-- [ ] `compact_overlay` returns only the listed keys and compact edge ids.
-- [ ] `nw campaign flow <campaign or spec id>` works with and without `--json`, and leaves the
+- [x] `compact_overlay` returns only the listed keys and compact edge ids.
+- [x] `nw campaign flow <campaign or spec id>` works with and without `--json`, and leaves the
       data dir and cache dir byte-identical, also with `agentic.history.cache: true`.
-- [ ] `queue.py` does not import `flow`, no dashboard or TUI file changes, and no dependency is
+- [x] `queue.py` does not import `flow`, no dashboard or TUI file changes, and no dependency is
       added.
 
 ## Test plan
@@ -330,6 +330,39 @@ history layer's. `_campaign_history`'s output does not change.
   (`python3 tools/affected_tests.py --run uv run pytest -q`), including the history, completion
   and campaign CLI tests.
 
+### Test record (2026-12-21)
+
+- `uv run pytest -q tests/test_flow.py`: 25 passed. `python3 tools/test_tiers.py --check` and
+  `python3 tools/spec_lint.py`: clean.
+- `python3 tools/affected_tests.py --run uv run pytest -q` (65 of 399 test files): 2862 passed,
+  4 skipped, 1 xfailed. After it started, one display line in `_print_flow_overlay` changed
+  (a loop limit of 0 printed `?`); `tests/test_flow.py` was rerun and passed. The full suite was
+  left to gating.
+- Manual, against the real data dir: the ledgers held 51 distinct pairs (12 `edge`,
+  6 `internal`, 31 `overlay`, 2 `other`). Ran `nw campaign flow`, and
+  `nw campaign flow <cid> --json` for `SPEC-0550-20261111-ff94` (looping, 2 loops),
+  `IDEA-1160-20261110-5c16` (parked, `loop_exhausted`) and `SPEC-0595-20261112-31ae`
+  (delivered). For all three, compact edge counts equalled a direct count of the `transition`
+  lines in `ledger.jsonl`; node costs plus `unplaced` and the node state times equalled
+  `nw campaign history <cid> --json`; loops and cost agreed with `nw campaign show`. Captions were
+  `merged: closed`, `parked: loop limit reached (3/3)` and `merged: closed`.
+
+### As shipped (2026-12-21)
+
+Additions and readings beyond the Design text, mostly from the spec review:
+
+- `overlay` also takes `reviewers=()`, extra reviewer persona names that count as the
+  `reviewers` leaf. `nw campaign flow` passes `persona_defs.reviewer_names(<campaign repo root>)`.
+- `nw campaign flow` resolves `loop_max` as the dashboard rows do
+  (`resolve_profile(..., project_root=<campaign repo root>)`), not with `history.loop_max`.
+- `current_leaf` in `REVIEWING` only considers unfinished runs that started after the last
+  transition into `REVIEWING` and belong to one of its four leaves.
+- `reviewers` has `kind: step`; it is a leaf.
+- "Node times equal the history layer's state times" holds for every node except the four
+  `REVIEWING` leaves, which use summed run durations as the Design says.
+- Shapes the Design left open: overlay `edges` is `{edge id: count}`, `flow` is the definition id
+  `default`, and a node's `runs` is a count.
+
 ## Rollout / migration
 
 One additive module, one command and a behavior-preserving helper extraction in `history.py`.
@@ -338,11 +371,11 @@ consumes `overlay`.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

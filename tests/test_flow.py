@@ -1,0 +1,411 @@
+"""SPEC-0609: the flow definition, the campaign overlay and `nw campaign flow`."""
+import ast
+import datetime as dt
+import hashlib
+import inspect
+import itertools
+import json
+import shutil
+from collections import Counter
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+
+from nightwright.agentic import collator, flow as FL, history as H, journey as JY, packet
+from nightwright.agentic import personas as PS
+from nightwright.agentic import queue as Q
+from nightwright.cli import cli
+
+pytestmark = pytest.mark.fast
+
+FIXTURES = Path(__file__).parent / "fixtures"
+RECORDED = json.loads((FIXTURES / "flow_transitions.json").read_text())
+T0 = dt.datetime(2026, 12, 1, 10, 0, tzinfo=dt.timezone.utc)
+LOOP_CID = "SPEC-0394-20261102-ae5b"        # in the agentic_history fixture
+
+
+def _ts(minutes):
+    return (T0 + dt.timedelta(minutes=minutes)).isoformat()
+
+
+def _moves(*steps):
+    """`(to, reason)` steps after QUEUED as transition events, one minute apart."""
+    out, cur = [], "QUEUED"
+    for i, (to, reason) in enumerate(steps):
+        out.append({"type": "transition", "from": cur, "to": to, "reason": reason,
+                    "ts": _ts(i + 1)})
+        cur = to
+    return out
+
+
+def _state(state, **extra):
+    return {"id": "c1", "state": state, "created_at": _ts(0), **extra}
+
+
+def _run(persona, cost=1.0, duration=60.0, loop=0):
+    return {"persona": persona, "cost_usd": cost, "duration_s": duration, "loop": loop}
+
+
+def _overlay(state, ledger, runs=(), **kw):
+    return FL.overlay(state, ledger, runs=list(runs), now=T0 + dt.timedelta(hours=2), **kw)
+
+
+LOOPING = (("OPENING", "admitted"), ("IMPLEMENTING", "opened"), ("GATING", "implemented"),
+           ("TRIAGING", "gates_failed"), ("IMPLEMENTING", "triage_fix"),
+           ("GATING", "implemented"), ("REVIEWING", "gates_green"),
+           ("IMPLEMENTING", "review_fix"), ("GATING", "implemented"),
+           ("REVIEWING", "gates_green"))
+
+
+# ---- definition -------------------------------------------------------------------------
+
+def test_definition_shape_and_consistency():
+    doc = FL.definition()
+    assert doc["schema"] == "nw.flow.v1" and doc["id"] == "default"
+    nodes = {n["id"]: n for n in doc["nodes"]}
+    assert len(nodes) == len(doc["nodes"])
+    parents = {n["parent"] for n in doc["nodes"] if n["parent"]}
+    compact = {i for i, n in nodes.items() if n["level"] == "compact"}
+    leaves = set(nodes) - parents
+    assert compact == {"spec", "implement", "gates", "review", "close", "delivered"}
+    assert compact & leaves == {"implement", "close", "delivered"}
+    for n in doc["nodes"]:
+        assert set(n) == {"id", "label", "level", "parent", "states", "personas", "kind"}
+        assert n["kind"] in {"step", "decision", "group", "terminal"}
+        assert n["parent"] is None or n["parent"] in compact
+    assert nodes["reviewers"]["kind"] == "step"
+    for gid in parents:
+        children = [n for n in doc["nodes"] if n["parent"] == gid]
+        for key in ("states", "personas"):
+            assert set(nodes[gid][key]) == {x for c in children for x in c[key]}
+    assert set(doc["layout"]["compact"]) == compact
+    assert set(doc["layout"]["full"]) == leaves
+    for view in doc["layout"].values():
+        assert len({tuple(v) for v in view.values()}) == len(view)
+    assert doc["layout"]["compact"]["close"] == [4, 0]
+    assert doc["layout"]["full"]["divergence"] == [7, 1]
+    ids = [e["id"] for e in doc["edges"]]
+    assert len(set(ids)) == len(ids) == 28
+    for e in doc["edges"]:
+        assert e["id"] == f"{e['from']}>{e['to']}"
+        assert {e["from"], e["to"]} <= compact or {e["from"], e["to"]} <= leaves
+        assert e["kind"] in {"forward", "loop"}
+    assert {e["id"] for e in doc["edges"] if not e["counted"]} == {
+        "review_packet>reviewers", "reviewers>collator", "collator>review_triage"}
+    assert "gate_triage>close" in ids
+    assert doc["ports"] == {"REVIEWING": {"entry": "review_packet", "exit": "review_triage"}}
+
+
+def test_definition_is_a_copy():
+    doc = FL.definition()
+    doc["nodes"][0]["states"].append("X")
+    doc["ports"]["REVIEWING"]["entry"] = "x"
+    doc["layout"]["compact"].clear()
+    again = FL.definition()
+    assert "X" not in again["nodes"][0]["states"] and again["layout"]["compact"]
+    assert again["ports"]["REVIEWING"]["entry"] == "review_packet"
+
+
+# ---- drift ------------------------------------------------------------------------------
+
+def _unpartitioned(states):
+    compact = [n for n in FL.definition()["nodes"] if n["level"] == "compact"]
+    return [s for s in states
+            if sum(s in n["states"] for n in compact) + (s in FL.OVERLAY_STATES) != 1]
+
+
+def test_every_queue_state_is_placed_once(monkeypatch):
+    assert _unpartitioned(Q.STATES) == []
+    monkeypatch.setattr(Q, "STATES", (*Q.STATES, "NEW_STATE"))
+    assert _unpartitioned(Q.STATES) == ["NEW_STATE"]
+
+
+def test_every_builtin_persona_is_placed_once():
+    parents = {n["parent"] for n in FL.definition()["nodes"]}
+    leaves = [n for n in FL.definition()["nodes"] if n["id"] not in parents]
+    for name in {*PS.PERSONAS, packet.MARSHAL, collator.NAME}:
+        placed = sum(name in n["personas"] for n in leaves) + (name in FL.OFF_FLOW_PERSONAS)
+        assert placed == 1, name
+
+
+# ---- transitions ------------------------------------------------------------------------
+
+def test_recorded_pairs_classify_as_in_the_spec_table():
+    assert len(RECORDED) == 51
+    assert [(r["from"], r["to"], FL.classify(r["from"], r["to"])) for r in RECORDED] == \
+        [(r["from"], r["to"], r["class"]) for r in RECORDED]
+    assert Counter(r["class"] for r in RECORDED) == {
+        "edge": 12, "internal": 6, "overlay": 31, "other": 2}
+
+
+def test_replay_counts_edges_and_other():
+    ledger = [{"type": "transition", "from": r["from"], "to": r["to"]}
+              for r in RECORDED for _ in range(r["count"])]
+    doc = _overlay(_state("MERGED"), ledger)
+    definition = FL.definition()
+    compact = definition["layout"]["compact"]
+    node_of = {s: n["id"] for n in definition["nodes"] if n["id"] in compact for s in n["states"]}
+    for edge in definition["edges"]:
+        if edge["from"] in compact and edge["to"] in compact:
+            want = sum(r["count"] for r in RECORDED if r["class"] == "edge"
+                       and (node_of[r["from"]], node_of[r["to"]]) == (edge["from"], edge["to"]))
+            assert doc["edges"].get(edge["id"], 0) == want, edge["id"]
+    assert doc["edges"]["close>delivered"] == 326          # shared by both views, counted once
+    assert doc["edges"]["gate_run>gate_triage"] == 314
+    assert doc["edges"]["review_triage>divergence"] == 23
+    assert not set(doc["edges"]) & {"review_packet>reviewers", "reviewers>collator",
+                                    "collator>review_triage"}
+    assert all(v > 0 for v in doc["edges"].values())
+    assert doc["other"] == [
+        {"from": "SPEC_WRITING", "to": "CLOSING", "count": 2},
+        {"from": "TRIAGING", "to": "DIVERGENCE_TRIAGE", "count": 1}]
+
+
+def test_every_drawn_pair_has_a_full_edge():
+    definition = FL.definition()
+    edges = {e["id"] for e in definition["edges"]}
+    ports = definition["ports"]["REVIEWING"]
+    parents = {n["parent"] for n in definition["nodes"]}
+    leaves = {s: n["id"] for n in definition["nodes"] if n["id"] not in parents
+              for s in n["states"] if s != "REVIEWING"}
+    for frm, to in itertools.product(Q.STATES, repeat=2):
+        if FL.classify(frm, to) not in ("edge", "internal"):
+            continue
+        a = ports["exit"] if frm == "REVIEWING" else leaves[frm]
+        b = ports["entry"] if to == "REVIEWING" else leaves[to]
+        assert a == b or f"{a}>{b}" in edges, (frm, to)
+
+
+@pytest.mark.parametrize("reason", ["waived", "spec_renamed"])
+def test_triage_to_close_is_counted_on_both_views(reason):
+    doc = _overlay(_state("CLOSING"), [{"type": "transition", "from": "TRIAGING",
+                                        "to": "CLOSING", "reason": reason}])
+    assert doc["edges"] == {"gates>close": 1, "gate_triage>close": 1}
+
+
+def test_unknown_states_are_reported_not_raised():
+    ledger = _moves(("OPENING", "admitted"), ("IMPLEMENTING", "opened"), ("NEWTHING", "new"))
+    doc = _overlay(_state("NEWTHING"), ledger)
+    assert doc["current"] is None and doc["current_leaf"] is None and doc["badge"] is None
+    assert doc["state"] == "NEWTHING"
+    assert doc["other"] == [{"from": "IMPLEMENTING", "to": "NEWTHING", "count": 1}]
+
+
+def test_missing_from_is_the_previous_to():
+    doc = _overlay(_state("GATING"), [{"type": "transition", "to": "IMPLEMENTING"},
+                                      {"type": "transition", "to": "GATING"}])
+    assert doc["edges"] == {"implement>gates": 1, "implement>gate_run": 1}
+
+
+# ---- overlay ----------------------------------------------------------------------------
+
+def test_looping_campaign():
+    state = _state("REVIEWING", counters={"loops": 2})
+    ledger = _moves(*LOOPING)
+    runs = [_run("implementer", 2.0, loop=0), _run("implementer", 0.0, loop=1),
+            _run("implementer", None, loop=2), _run("gate_triager", 0.5, loop=0),
+            _run("review_marshal", 0.0, 10, 1), _run("conformance_reviewer", 1.0, 100, 1),
+            _run("test_reviewer", 2.0, 200, 1), _run("test_reviewer", 0.0, 50, 2),
+            _run("review_triager", None, None, 1)]
+    doc = _overlay(state, ledger, runs, loop_max=3, gaps=["a gap"])
+    assert doc["current"] == "review" and doc["current_leaf"] is None
+    assert doc["loops"] == state["counters"]["loops"] and doc["loop_max"] == 3
+    assert doc["caption"] == JY.why(state, ledger, None, loops="2/3")
+    assert doc["gaps"] == ["a gap"]
+    assert doc["edges"]["gates>implement"] == 1 and doc["edges"]["review>implement"] == 1
+    assert doc["edges"]["review_triage>implement"] == 1
+    assert doc["edges"]["gate_run>review_packet"] == 2
+    nodes = doc["nodes"]
+    assert set(nodes) == {n["id"] for n in FL.definition()["nodes"]}
+    assert nodes["implement"]["visits"] == 3 and nodes["gates"]["visits"] == 3
+    assert nodes["gate_run"]["visits"] == 3 and nodes["gate_triage"]["visits"] == 1
+    assert nodes["review"]["visits"] == 2 and nodes["reviewers"]["visits"] == 2
+    assert nodes["spec"] == {"visits": 0, "time_s": None, "cost_usd": None,
+                             "cost_unrecorded_runs": 0, "runs": 0}
+    assert nodes["implement"]["cost_usd"] == 2.0
+    assert nodes["implement"]["cost_unrecorded_runs"] == 2 and nodes["implement"]["runs"] == 3
+    assert nodes["review_packet"]["cost_usd"] is None
+    assert nodes["review_triage"]["time_s"] is None
+    assert nodes["reviewers"]["time_s"] == 350 and nodes["reviewers"]["cost_usd"] == 3.0
+    assert nodes["gate_run"]["time_s"] == 180
+    assert nodes["gates"]["time_s"] == 180 + 60
+
+
+def test_reset_loops_keep_edge_history():
+    state = _state("REVIEWING", counters={"loops": 0})
+    ledger = _moves(*LOOPING)
+    doc = _overlay(state, ledger)
+    assert doc["loops"] == 0 and doc["edges"]["review>implement"] == 1
+    assert doc["loop_max"] is None
+    assert doc["caption"] == JY.why(state, ledger, None, loops="0/?")
+
+
+@pytest.mark.parametrize("reason,owner", [("human_decision", "human"),
+                                          ("loop_exhausted", "conductor")])
+def test_parked_badge(reason, owner):
+    ledger = _moves(*LOOPING[:5], ("PARKED", reason))
+    doc = _overlay(_state("PARKED", park={"reason": reason}), ledger)
+    assert doc["current"] is None and doc["current_leaf"] is None
+    assert doc["badge"] == {"kind": "parked", "node": "implement", "leaf": "implement",
+                            "owner": owner, "reason": reason}
+
+
+def test_parked_from_review_and_from_queued():
+    ledger = _moves(*LOOPING, ("PARKED", "human"))
+    badge = _overlay(_state("PARKED", park={"reason": "human"}), ledger)["badge"]
+    assert badge["node"] == "review" and badge["leaf"] is None
+    badge = _overlay(_state("PARKED", park={"reason": "human"}),
+                     _moves(("PARKED", "human")))["badge"]
+    assert badge["node"] is None and badge["leaf"] is None
+
+
+def test_waiting_abandoned_queued_and_opening():
+    ledger = _moves(*LOOPING[:3], ("WAITING", "no_slot"))
+    state = _state("WAITING", waiting={"resume_to": "GATING", "reason": "no_slot"})
+    wf = JY.waiting_for(state, ledger)
+    doc = _overlay(state, ledger, waiting=wf)
+    assert doc["badge"] == {"kind": "waiting", "node": "gates", "leaf": "gate_run",
+                            "owner": None, "reason": "no_slot"}
+    assert doc["caption"] == JY.why(state, ledger, wf, loops="0/?")
+    queued = _overlay(_state("WAITING", waiting={"resume_to": "QUEUED"}), [])["badge"]
+    assert queued["node"] is None and queued["leaf"] is None
+
+    ledger = _moves(*LOOPING[:2], ("PARKED", "human"), ("ABANDONED", "dropped"))
+    badge = _overlay(_state("ABANDONED"), ledger)["badge"]
+    assert badge == {"kind": "abandoned", "node": "implement", "leaf": "implement",
+                     "owner": None, "reason": "dropped"}
+
+    for name in ("QUEUED", "OPENING"):
+        doc = _overlay(_state(name), [])
+        assert doc["current"] is None and doc["current_leaf"] is None and doc["badge"] is None
+    pending = _overlay(_state("IMPLEMENTING", park_requested={"reason": "human"}), [])
+    assert pending["badge"] is None and pending["current"] == "implement"
+
+
+def test_park_and_resume_is_one_visit():
+    ledger = _moves(("OPENING", "admitted"), ("IMPLEMENTING", "opened"), ("PARKED", "human"),
+                    ("IMPLEMENTING", "resumed"))
+    doc = _overlay(_state("IMPLEMENTING"), ledger)
+    assert doc["nodes"]["implement"]["visits"] == 1
+    assert doc["edges"] == {}
+
+
+def test_current_leaf_of_an_open_review_run():
+    start = {"type": "run.start", "persona": "implementer", "run_id": "001"}   # orphaned
+    ledger = [start, *_moves(*LOOPING),
+              {"type": "run.start", "persona": "test_reviewer", "run_id": "002"}]
+    state = _state("REVIEWING")
+    assert _overlay(state, ledger)["current_leaf"] == "reviewers"
+    ledger.append({"type": "run.end", "persona": "test_reviewer", "run_id": "002"})
+    assert _overlay(state, ledger)["current_leaf"] is None
+    ledger.append({"type": "run.start", "persona": "implementer", "run_id": "003"})
+    assert _overlay(state, ledger)["current_leaf"] is None
+    ledger.append({"type": "run.start", "persona": "findings_collator", "run_id": "004"})
+    assert _overlay(state, ledger)["current_leaf"] == "collator"
+
+
+def test_unlisted_and_declared_reviewer_personas():
+    ledger = [*_moves(*LOOPING),
+              {"type": "run.start", "persona": "docs_reviewer", "run_id": "009"}]
+    runs = [_run("docs_reviewer", 1.5, 30), _run("mystery", 0.25), _run(None, 0.0)]
+    doc = _overlay(_state("REVIEWING"), ledger, runs)
+    assert doc["unplaced"] == {"runs": 3, "cost_usd": 1.75}
+    doc = _overlay(_state("REVIEWING"), ledger, runs, reviewers=["docs_reviewer"])
+    assert doc["unplaced"] == {"runs": 2, "cost_usd": 0.25}
+    assert doc["nodes"]["reviewers"]["cost_usd"] == 1.5
+    assert doc["nodes"]["review"]["runs"] == 1
+    assert doc["current_leaf"] == "reviewers"
+    assert _overlay(_state("REVIEWING"), ledger, [_run("mystery", 0.0)])["unplaced"] == {
+        "runs": 1, "cost_usd": None}
+
+
+def test_compact_overlay_keys_and_ids():
+    doc = FL.compact_overlay(_state("REVIEWING"), _moves(*LOOPING))
+    assert set(doc) == {"schema", "flow", "campaign", "current", "badge", "edges", "loops",
+                        "loop_max", "caption"}
+    assert doc["schema"] == "nw.flow.overlay.v1" and doc["campaign"] == "c1"
+    assert set(doc["edges"]) == {"implement>gates", "gates>implement", "gates>review",
+                                 "review>implement"}
+
+
+def test_queue_does_not_import_flow():
+    for node in ast.walk(ast.parse(inspect.getsource(Q))):
+        if isinstance(node, ast.ImportFrom):
+            assert not (node.module or "").endswith("flow")
+            assert "flow" not in {a.name for a in node.names}
+        elif isinstance(node, ast.Import):
+            assert not any(a.name.endswith(".flow") for a in node.names)
+
+
+# ---- CLI --------------------------------------------------------------------------------
+
+@pytest.fixture
+def invoke(tmp_path, monkeypatch):
+    root = tmp_path / "data"
+    shutil.copytree(FIXTURES / "agentic_history", root)
+    cfg = {"data_dir": str(root), "cache_dir": str(tmp_path / "cache"),
+           "agentic": {"default_profile": "balanced", "history": {"cache": True}}}
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    monkeypatch.setenv("COLUMNS", "200")
+
+    def run(*args):
+        return CliRunner().invoke(cli, ["campaign", "flow", *args])
+    run.cfg, run.tmp = cfg, tmp_path
+    return run
+
+
+def _tree_hash(root):
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        digest.update(str(path.relative_to(root)).encode())
+        if path.is_file():
+            digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def test_cli_definition(invoke):
+    result = invoke("--json")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == FL.definition()
+    text = invoke()
+    assert text.exit_code == 0, text.output
+    assert "gate_triager" in text.output and "gate_triage -> close" in text.output
+
+
+def test_cli_overlay_matches_history_and_writes_nothing(invoke):
+    before = _tree_hash(invoke.tmp)
+    result = invoke(LOOP_CID, "--json")
+    assert result.exit_code == 0, result.output
+    text = invoke(LOOP_CID)
+    assert text.exit_code == 0, text.output
+    assert _tree_hash(invoke.tmp) == before
+    doc = json.loads(result.output)
+    history = H.campaign_history(invoke.cfg, LOOP_CID, cache=False)
+    assert doc["schema"] == "nw.flow.overlay.v1" and doc["campaign"] == LOOP_CID
+    assert doc["caption"] in text.output and "implement" in text.output
+    wall = {p["phase"]: p["wall_s"] for p in history["phases"]}
+    for node, phase in (("spec", "spec"), ("implement", "implement"), ("gates", "gate"),
+                        ("close", "close"), ("review", "review")):
+        assert (doc["nodes"][node]["time_s"] or 0) == wall[phase], node
+    spent = sum(r["cost_usd"] for r in history["runs"] if (r["cost_usd"] or 0) > 0)
+    nodes = FL.definition()["nodes"]
+    parents = {n["parent"] for n in nodes}
+    for ids in ([n["id"] for n in nodes if n["id"] not in parents],
+                [n["id"] for n in nodes if n["level"] == "compact"]):
+        total = sum(doc["nodes"][i]["cost_usd"] or 0 for i in ids)
+        assert total + (doc["unplaced"]["cost_usd"] or 0) == pytest.approx(spent)
+    for leaf in ("review_packet", "reviewers", "collator", "review_triage"):
+        durations = [r["duration_s"] for r in history["runs"]
+                     if r["persona"] in next(n for n in nodes if n["id"] == leaf)["personas"]
+                     and r["duration_s"] is not None]
+        assert doc["nodes"][leaf]["time_s"] == (round(sum(durations)) if durations else None)
+
+
+def test_cli_spec_id_and_unknown(invoke):
+    result = invoke("SPEC-0394", "--json")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["campaign"] == LOOP_CID
+    assert invoke("SPEC-0394").exit_code == 0
+    missing = invoke("NOPE")
+    assert missing.exit_code == 1 and "no campaign 'NOPE'" in missing.stderr

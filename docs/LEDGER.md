@@ -328,8 +328,8 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [ ] [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) — accepted
   - [x] [SPEC-0596](./specs/0596-delta-rule-never-demotes-major-or-must-fix.md) Delta rule never demotes a major or must_fix finding (basis_outside_delta marker) — done
   - [x] [SPEC-0597](./specs/0597-security-major-always-blocks.md) A security major from any reviewer always blocks — done
-- **[SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) — Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow** · accepted · (0/1 done)
-  - [ ] [SPEC-0609](./specs/0609-flow-v1-flow-definition-and-campaign-overlay.md) Flow V1: flow definition and campaign overlay — accepted
+- **[SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) — Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow** · accepted · (1/1 done)
+  - [x] [SPEC-0609](./specs/0609-flow-v1-flow-definition-and-campaign-overlay.md) Flow V1: flow definition and campaign overlay — done
 
 ## Active & planned
 
@@ -371,7 +371,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0556](./specs/0556-resumable-implementer-and-reviewer-sessions.md) | Resumable implementer and reviewer sessions per backend, with a fresh-session fallback | feature | in-progress | — | 2026-11-11 |
 | [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) | Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) | feature | accepted | — | 2026-11-12 |
 | [SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) | Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow | epic | accepted | M9: agentic workflow | 2026-12-21 |
-| [SPEC-0609](./specs/0609-flow-v1-flow-definition-and-campaign-overlay.md) | Flow V1: flow definition and campaign overlay | feature | accepted | M9: agentic workflow | 2026-12-21 |
 
 ## Done
 
@@ -901,6 +900,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0605](./specs/0605-digest-summarize-pending-work-deterministic-nw.md) | Pending-work digest core: deterministic nw.digest.v1 facts, nw digest --pending, optional cached model paragraph | feature | done | — | 2026-11-28 |
 | [SPEC-0606](./specs/0606-digest-notifier-desktop-nudges-from-the-spec-0605.md) | Shared desktop notify sender (notify-send / osascript) factored out of the escalation path, first slice of the digest notifier | feature | done | — | 2026-11-28 |
 | [SPEC-0607](./specs/0607-tui-digest-tab-render-the-cached-nw-digest-v1.md) | TUI Digest tab: render the cached nw.digest.v1, refresh on a key, never call the model on repaint | feature | done | — | 2026-11-28 |
+| [SPEC-0609](./specs/0609-flow-v1-flow-definition-and-campaign-overlay.md) | Flow V1: flow definition and campaign overlay | feature | done | M9: agentic workflow | 2026-12-21 |
 
 ## Superseded / rejected
 

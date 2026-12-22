@@ -1,0 +1,278 @@
+"""SPEC-0609: the agentic flow as data (`nw.flow.v1`) and one campaign laid over it
+(`nw.flow.overlay.v1`). It describes `queue.py` and never drives it: the queue does not import
+this module. Every function here is pure: no filesystem, config or clock access."""
+from __future__ import annotations
+
+import copy
+
+from . import collator, packet
+from . import history as H
+from . import journey as JY
+from . import personas as PS
+from . import queue as Q
+
+SCHEMA = "nw.flow.v1"
+OVERLAY_SCHEMA = "nw.flow.overlay.v1"
+FLOW_ID = "default"
+
+OVERLAY_STATES = ("QUEUED", "OPENING", "WAITING", "PARKED", "ABANDONED")
+OFF_FLOW_PERSONAS: tuple = ()            # builtin personas deliberately in no leaf
+RARE_TRANSITIONS = frozenset({("SPEC_WRITING", "CLOSING"), ("TRIAGING", "DIVERGENCE_TRIAGE")})
+_PORTS = {"REVIEWING": {"entry": "review_packet", "exit": "review_triage"}}
+
+# (id, label, kind, parent, states, personas, compact [col,row], full [col,row]); a group's
+# states and personas are its children's.
+_NODES = (
+    ("spec", "Spec", "group", None, (), (), (0, 0), None),
+    ("spec_write", "Spec write", "step", "spec", ("SPEC_WRITING",), ("spec_writer",),
+     None, (0, 0)),
+    ("spec_review", "Spec review", "decision", "spec", ("SPEC_REVIEW",), ("spec_reviewer",),
+     None, (1, 0)),
+    ("implement", "Implement", "step", None, ("IMPLEMENTING",), ("implementer",), (1, 0), (2, 0)),
+    ("gates", "Gates", "group", None, (), (), (2, 0), None),
+    ("gate_run", "Gate run", "decision", "gates", ("GATING",), (), None, (3, 0)),
+    ("gate_triage", "Gate triage", "step", "gates", ("TRIAGING",), ("gate_triager",),
+     None, (3, 1)),
+    ("review", "Review", "group", None, (), (), (3, 0), None),
+    ("review_packet", "Review packet", "step", "review", ("REVIEWING",), (packet.MARSHAL,),
+     None, (4, 0)),
+    ("reviewers", "Reviewers", "step", "review", ("REVIEWING",), tuple(PS.REVIEWER_PERSONAS),
+     None, (5, 0)),
+    ("collator", "Collator", "step", "review", ("REVIEWING",), (collator.NAME,), None, (6, 0)),
+    ("review_triage", "Review triage", "decision", "review", ("REVIEWING",),
+     ("review_triager",), None, (7, 0)),
+    ("divergence", "Divergence", "decision", "review", ("DIVERGENCE_TRIAGE",),
+     ("divergence_triager",), None, (7, 1)),
+    ("close", "Close", "step", None, ("CLOSING",), ("conflict_resolver",), (4, 0), (8, 0)),
+    ("delivered", "Delivered", "terminal", None, ("MERGED", "HANDED_OFF"), (), (5, 0), (9, 0)),
+)
+
+# (from, to, loop label or None for a forward edge)
+_EDGES = (
+    # compact
+    ("spec", "implement", None), ("implement", "gates", None), ("gates", "review", None),
+    ("gates", "close", None), ("gates", "implement", "fix"), ("review", "implement", "fix"),
+    ("review", "close", None), ("close", "gates", "re-gate"), ("close", "delivered", None),
+    # full only (`close>delivered` above is shared)
+    ("spec_write", "spec_review", None), ("spec_review", "spec_write", "revise"),
+    ("spec_review", "implement", None), ("spec_write", "implement", None),
+    ("implement", "gate_run", None), ("gate_run", "gate_triage", None),
+    ("gate_triage", "gate_run", "retry"), ("gate_triage", "implement", "fix"),
+    ("gate_run", "review_packet", None), ("gate_run", "close", None),
+    ("gate_triage", "close", None), ("review_packet", "reviewers", None),
+    ("reviewers", "collator", None), ("collator", "review_triage", None),
+    ("review_triage", "implement", "fix"), ("review_triage", "divergence", None),
+    ("divergence", "implement", "fix"), ("review_triage", "close", None),
+    ("close", "gate_triage", "re-gate"),
+)
+# steps inside one state: drawn, never counted
+_UNCOUNTED = frozenset({"review_packet>reviewers", "reviewers>collator",
+                        "collator>review_triage"})
+
+
+def _build() -> dict:
+    nodes, layout = [], {"compact": {}, "full": {}}
+    for nid, label, kind, parent, states, personas, compact, full in _NODES:
+        children = [n for n in _NODES if n[3] == nid]
+        if children:
+            states = tuple(dict.fromkeys(s for c in children for s in c[4]))
+            personas = tuple(dict.fromkeys(p for c in children for p in c[5]))
+        nodes.append({"id": nid, "label": label, "level": "full" if parent else "compact",
+                      "parent": parent, "states": list(states), "personas": list(personas),
+                      "kind": kind})
+        for view, at in (("compact", compact), ("full", full)):
+            if at is not None:
+                layout[view][nid] = list(at)
+    edges = [{"id": f"{a}>{b}", "from": a, "to": b, "kind": "loop" if label else "forward",
+              "label": label, "counted": f"{a}>{b}" not in _UNCOUNTED} for a, b, label in _EDGES]
+    return {"schema": SCHEMA, "id": FLOW_ID, "nodes": nodes, "edges": edges,
+            "ports": _PORTS, "layout": layout}
+
+
+_DEFINITION = _build()
+_EDGE_IDS = frozenset(e["id"] for e in _DEFINITION["edges"])
+_COMPACT_EDGE_IDS = frozenset(
+    e["id"] for e in _DEFINITION["edges"]
+    if e["from"] in _DEFINITION["layout"]["compact"] and e["to"] in _DEFINITION["layout"]["compact"])
+_PARENTS = frozenset(n["parent"] for n in _DEFINITION["nodes"] if n["parent"])
+_LEAVES = tuple(n for n in _DEFINITION["nodes"] if n["id"] not in _PARENTS)
+_COMPACT_OF = {s: n["id"] for n in _DEFINITION["nodes"] if n["level"] == "compact"
+               for s in n["states"]}
+# the one leaf holding a state; a state shared by several leaves (REVIEWING) has none
+_LEAF_OF = {s: n["id"] for n in _LEAVES for s in n["states"] if s not in _PORTS}
+_REVIEWING_LEAVES = tuple(n["id"] for n in _LEAVES if "REVIEWING" in n["states"])
+
+
+def definition() -> dict:
+    """A fresh copy of the builtin `nw.flow.v1` document."""
+    return copy.deepcopy(_DEFINITION)
+
+
+def _port(state, side):
+    return _PORTS[state][side] if state in _PORTS else _LEAF_OF.get(state)
+
+
+def classify(frm, to) -> str:
+    """`overlay` | `other` | `internal` | `edge` for one state transition."""
+    if frm in OVERLAY_STATES or to in OVERLAY_STATES:
+        return "overlay"
+    a, b = _COMPACT_OF.get(frm), _COMPACT_OF.get(to)
+    if a is None or b is None or (frm, to) in RARE_TRANSITIONS:
+        return "other"
+    x, y = _port(frm, "exit"), _port(to, "entry")
+    if a == b:
+        return "internal" if x == y or f"{x}>{y}" in _EDGE_IDS else "other"
+    return "edge" if f"{a}>{b}" in _EDGE_IDS and f"{x}>{y}" in _EDGE_IDS else "other"
+
+
+def _transitions(ledger) -> list:
+    """`(from, to, reason)` per `transition` event; a missing `from` is the previous `to`."""
+    out, cur = [], "QUEUED"
+    for ev in ledger:
+        if ev.get("type") != "transition":
+            continue
+        frm, to = ev.get("from") or cur, ev.get("to") or cur
+        out.append((frm, to, ev.get("reason")))
+        cur = to
+    return out
+
+
+def _counts(pairs) -> tuple:
+    """`(edges, other)`: `{edge id: count}` in definition order, and the `other` transitions."""
+    edges, other = {}, {}
+    for frm, to, _ in pairs:
+        cls = classify(frm, to)
+        if cls == "other":
+            other[(frm, to)] = other.get((frm, to), 0) + 1
+        elif cls in ("edge", "internal"):
+            ids = {f"{_COMPACT_OF[frm]}>{_COMPACT_OF[to]}",
+                   f"{_port(frm, 'exit')}>{_port(to, 'entry')}"}
+            for eid in ids & _EDGE_IDS:
+                edges[eid] = edges.get(eid, 0) + 1
+    return ({e["id"]: edges[e["id"]] for e in _DEFINITION["edges"] if e["id"] in edges},
+            [{"from": f, "to": t, "count": n} for (f, t), n in sorted(other.items(), key=str)])
+
+
+def _badge(state, pairs):
+    st = state.get("state")
+    last = None
+    for frm, to, _ in pairs:
+        for s in (frm, to):
+            if s in _COMPACT_OF:
+                last = s
+    if st == "PARKED":
+        reason = (state.get("park") or {}).get("reason")
+        kind, at, owner = "parked", last, Q.park_owner(reason)
+    elif st == "WAITING":
+        waiting = state.get("waiting") or {}
+        kind, at, owner, reason = "waiting", waiting.get("resume_to"), None, waiting.get("reason")
+    elif st == "ABANDONED":
+        kind, at, owner = "abandoned", last, None
+        reason = pairs[-1][2] if pairs else None
+    else:
+        return None
+    return {"kind": kind, "node": _COMPACT_OF.get(at), "leaf": _LEAF_OF.get(at),
+            "owner": owner, "reason": reason}
+
+
+def compact_overlay(state, ledger, *, loop_max=None, waiting=None) -> dict:
+    """The campaign on the compact view, from its state and ledger alone."""
+    pairs = _transitions(ledger)
+    edges, _ = _counts(pairs)
+    loops = int((state.get("counters") or {}).get("loops") or 0)
+    limit = loop_max if loop_max is not None else "?"
+    return {
+        "schema": OVERLAY_SCHEMA, "flow": FLOW_ID, "campaign": state.get("id"),
+        "current": _COMPACT_OF.get(state.get("state")), "badge": _badge(state, pairs),
+        "edges": {k: v for k, v in edges.items() if k in _COMPACT_EDGE_IDS},
+        "loops": loops, "loop_max": loop_max,
+        "caption": JY.why(state, ledger, waiting, loops=f"{loops}/{limit}"),
+    }
+
+
+def _persona_leaves(reviewers) -> dict:
+    out = {p: n["id"] for n in _LEAVES for p in n["personas"]}
+    for name in reviewers:
+        out.setdefault(name, "reviewers")
+    return out
+
+
+def _current_leaf(state, ledger, leaf_of_persona):
+    st = state.get("state")
+    if st != "REVIEWING":
+        return _LEAF_OF.get(st)
+    entered = max((i for i, e in enumerate(ledger)
+                   if e.get("type") == "transition" and e.get("to") == st), default=-1)
+    after = ledger[entered + 1:]
+    ended = {e.get("run_id") for e in after if e.get("type") == "run.end"}
+    for ev in reversed(after):
+        if ev.get("type") == "run.start" and ev.get("run_id") not in ended:
+            leaf = leaf_of_persona.get(ev.get("persona"))
+            if leaf in _REVIEWING_LEAVES:
+                return leaf
+    return None
+
+
+def _visits(state, pairs) -> dict:
+    """Entries into each node from outside it; overlay states in between change nothing."""
+    out = {n["id"]: 0 for n in _DEFINITION["nodes"]}
+    last: set = set()
+    seq = [s for frm, to, _ in pairs for s in (frm, to)] + [state.get("state")]
+    for s in seq:
+        inside = {n["id"] for n in _DEFINITION["nodes"] if s in n["states"]}
+        if not inside:
+            continue
+        for nid in inside - last:
+            out[nid] += 1
+        last = inside
+    return out
+
+
+def _cost(runs) -> tuple:
+    """`(cost_usd, unrecorded)`: the sum of the positive costs (None when there is none) and the
+    number of runs without one."""
+    costs = [r["cost_usd"] for r in runs if (r.get("cost_usd") or 0) > 0]
+    return (round(sum(costs), 6) if costs else None), len(runs) - len(costs)
+
+
+def overlay(state, ledger, *, runs, now, loop_max=None, waiting=None, gaps=(),
+            reviewers=()) -> dict:
+    """The campaign on both views. `runs` is `history.campaign_history(...)["runs"]`;
+    `reviewers` names further reviewer personas (project-declared ones)."""
+    out = compact_overlay(state, ledger, loop_max=loop_max, waiting=waiting)
+    pairs = _transitions(ledger)
+    out["edges"], other = _counts(pairs)
+    leaf_of_persona = _persona_leaves(reviewers)
+    parent = {n["id"]: n["parent"] for n in _LEAVES}
+    node_runs: dict = {n["id"]: [] for n in _DEFINITION["nodes"]}
+    unplaced = []
+    for run in runs:
+        leaf = leaf_of_persona.get(run.get("persona"))
+        if leaf is None:
+            unplaced.append(run)
+            continue
+        for nid in (leaf, parent[leaf]):
+            if nid:
+                node_runs[nid].append(run)
+    start, end = H.visit_bounds(state, ledger, now)
+    seconds: dict = {}
+    for v in H.phase_visits(state, ledger, start, end):
+        seconds[v.state] = seconds.get(v.state, 0.0) + (v.end - v.start).total_seconds()
+    visits = _visits(state, pairs)
+    nodes = {}
+    for node in _DEFINITION["nodes"]:
+        nid, mine = node["id"], node_runs[node["id"]]
+        if nid in _REVIEWING_LEAVES:
+            count = len({r.get("loop") for r in mine})
+            spent = [r["duration_s"] for r in mine if r.get("duration_s") is not None]
+        else:
+            count = visits[nid]
+            spent = [seconds[s] for s in node["states"] if s in seconds]
+        cost, unrecorded = _cost(mine)
+        nodes[nid] = {"visits": count, "time_s": round(sum(spent)) if spent else None,
+                      "cost_usd": cost, "cost_unrecorded_runs": unrecorded, "runs": len(mine)}
+    out.update(state=state.get("state"),
+               current_leaf=_current_leaf(state, ledger, leaf_of_persona), nodes=nodes,
+               unplaced={"runs": len(unplaced), "cost_usd": _cost(unplaced)[0]},
+               other=other, gaps=list(gaps))
+    return out

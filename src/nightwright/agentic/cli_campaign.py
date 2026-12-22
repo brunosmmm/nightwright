@@ -18,12 +18,16 @@ from ..console import console
 from ..report import _dump_json
 from . import queue as Q
 from . import campaign_export as CE
+from . import flow as FL
 from . import history as H
+from . import journey as JY
+from . import persona_defs as PD
 from . import schemas as SC
 from . import persona_gate as PG
 from . import runs as RN
 from . import store
 from . import timeline as TL
+from .profiles import resolve_profile
 
 
 def _campaign_dir_exists(cfg, campaign) -> bool:
@@ -293,6 +297,81 @@ def _export_dir(cfg, out, now) -> Path:
     raise click.ClickException(f"could not find a free export directory under {root}")
 
 
+def _flow_overlay(cfg, cid) -> dict:
+    """SPEC-0609: the reads behind `nw campaign flow <campaign>`; writes nothing."""
+    state = store.campaign_state(cfg, cid)
+    if state is None:
+        raise click.ClickException(f"campaign {cid} not found")
+    ledger = store.read_ledger(cfg, cid)
+    now = dt.datetime.now().astimezone()
+    doc = H.campaign_history(cfg, cid, now=now, cache=False)
+    root = (state.get("repo") or {}).get("root")
+    try:
+        loop_max = resolve_profile(cfg, state.get("profile"), project_root=root).get("loop_max")
+    except (ValueError, OSError):
+        loop_max = None
+    try:
+        reviewers = PD.reviewer_names(root)
+    except (ValueError, OSError):
+        reviewers = []
+    return FL.overlay(state, ledger, runs=doc["runs"], now=now, loop_max=loop_max,
+                      waiting=JY.waiting_for(state, ledger, now=now), gaps=doc["gaps"],
+                      reviewers=reviewers)
+
+
+def _flow_recorded(value, fmt) -> Text:
+    return Text("not recorded" if value is None else fmt.format(value))
+
+
+def _print_flow_definition(doc) -> None:
+    nodes = Table("node", "level", "states", "personas", title=f"Flow {doc['id']}")
+    for node in doc["nodes"]:
+        name = f"  {node['id']}" if node["parent"] else node["id"]
+        nodes.add_row(Text(name), Text(node["level"]), Text(", ".join(node["states"])),
+                      Text(", ".join(node["personas"]) or "-"))
+    console.print(nodes)
+    for edge in doc["edges"]:
+        label = f" ({edge['label']})" if edge["label"] else ""
+        note = "" if edge["counted"] else " [not counted]"
+        console.print(Text(f"{edge['from']} -> {edge['to']}{label}{note}"))
+
+
+def _print_flow_overlay(doc) -> None:
+    limit = "?" if doc["loop_max"] is None else doc["loop_max"]
+    console.print(Text(f"{doc['campaign']}  {doc['state'] or '-'}  loops {doc['loops']}/{limit}"))
+    console.print(Text(doc["caption"]))
+    badge = doc["badge"]
+    if badge:
+        owner = f" ({badge['owner']})" if badge["owner"] else ""
+        console.print(Text(f"{badge['kind']}{owner} at {badge['leaf'] or badge['node'] or '-'}: "
+                           f"{badge['reason'] or '-'}"))
+    table = Table("node", "visits", "time", "cost", "runs", "unrecorded", title="Nodes")
+    for node in FL.definition()["nodes"]:
+        row = doc["nodes"][node["id"]]
+        lit = node["id"] in (doc["current"], doc["current_leaf"])
+        name = f"{'  ' if node['parent'] else ''}{node['id']}{' *' if lit else ''}"
+        table.add_row(Text(name), Text(str(row["visits"])),
+                      _flow_recorded(row["time_s"], "{}s"),
+                      _flow_recorded(row["cost_usd"], "${:.2f}"), Text(str(row["runs"])),
+                      Text(str(row["cost_unrecorded_runs"])))
+    console.print(table)
+    if doc["unplaced"]["runs"]:
+        cost = doc["unplaced"]["cost_usd"]
+        console.print(Text(f"unplaced: {doc['unplaced']['runs']} runs, cost "
+                           f"{'not recorded' if cost is None else f'${cost:.2f}'}"))
+    console.print(Text("edges:"))
+    for eid, count in doc["edges"].items():
+        console.print(Text(f"  {eid}  {count}"))
+    if doc["other"]:
+        console.print(Text("other transitions:"))
+        for row in doc["other"]:
+            console.print(Text(f"  {row['from']} -> {row['to']}  {row['count']}"))
+    if doc["gaps"]:
+        console.print(Text("gaps:"))
+        for gap in doc["gaps"]:
+            console.print(Text(f"  {gap}"))
+
+
 def attach(campaign_group):
     """Register the campaign subcommands on `campaign_group` (SPEC-0171)."""
 
@@ -446,6 +525,23 @@ def attach(campaign_group):
             console.print(R.campaign_event(ev), highlight=False)
         if not events:
             console.print("[dim]no events[/]")
+
+    @campaign_group.command("flow")
+    @click.argument("campaign", required=False, shell_complete=C.complete_campaign_id)
+    @click.option("--json", "as_json", is_flag=True,
+                  help="emit nw.flow.v1, or nw.flow.overlay.v1 with CAMPAIGN")
+    @click.pass_obj
+    def campaign_flow(cfg, campaign, as_json):
+        """The agentic flow (nodes and edges), or CAMPAIGN laid over it (SPEC-0609). CAMPAIGN is
+        a campaign id, or a spec id (its newest open campaign)."""
+        if campaign is None:
+            doc, show = FL.definition(), _print_flow_definition
+        else:
+            doc, show = _flow_overlay(cfg, _campaign_arg(cfg, campaign)), _print_flow_overlay
+        if as_json:
+            _dump_json(doc)
+            return
+        show(doc)
 
     @campaign_group.command("history")
     @click.argument("campaign", required=False, shell_complete=C.complete_campaign_id)

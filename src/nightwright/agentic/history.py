@@ -15,7 +15,7 @@ from .profiles import resolve_profile
 
 __all__ = (
     "PHASES", "PHASE_OF", "FIX_REASONS", "Visit", "is_fix_loop", "count_loops", "loop_max",
-    "time_in_state", "phase_visits", "campaign_history", "history_index", "history_records",
+    "time_in_state", "phase_visits", "visit_bounds", "campaign_history", "history_index", "history_records",
     "filter_index", "campaign_signature", "rebuild_cache",
 )
 
@@ -180,6 +180,16 @@ def phase_visits(state, events, start, end) -> list[Visit]:
     if final not in _TERMINAL and cursor and end and end >= cursor:
         visits.append(Visit(PHASE_OF.get(final, "other"), final, cursor, end, loop))
     return visits
+
+
+def visit_bounds(state, events, now) -> tuple:
+    """`(start, end)` for `phase_visits`: the campaign's creation (else its first event) to its
+    close when terminal, else `now`."""
+    now = _aware(now)
+    created = _parse_ts(state.get("created_at")) or next(
+        (_parse_ts(e.get("ts")) for e in events if _parse_ts(e.get("ts"))), now)
+    closed = _parse_ts(_closed_at(state, events))
+    return created, closed if state.get("state") in _TERMINAL else now
 
 
 def campaign_signature(cfg, cid) -> str:
@@ -1147,10 +1157,7 @@ def _campaign_history(cfg, cid, now, conductor_shares, *, shared_global=None, ru
         gaps.append("state.json: missing or unparsable")
     events = _events(cfg, cid, gaps)
     now = _aware(now or dt.datetime.now().astimezone())
-    created = _parse_ts(state.get("created_at")) or next(
-        (_parse_ts(e.get("ts")) for e in events if _parse_ts(e.get("ts"))), now)
-    closed = _parse_ts(_closed_at(state, events))
-    end = closed if state.get("state") in _TERMINAL else now
+    created, end = visit_bounds(state, events, now)
     visits = phase_visits(state, events, created, end)
     if state.get("state") not in PHASE_OF and state.get("state") not in _TERMINAL:
         gaps.append(f"state {state.get('state')}: no phase")
