@@ -1,9 +1,10 @@
 ---
 id: SPEC-0615
 title: "Flow graph: left-to-right layout, count pills and overlay edges on demand"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-22
+updated: 2026-12-22
 kind: feature
 source_idea: IDEA-1534
 tags: [dashboard, flow]
