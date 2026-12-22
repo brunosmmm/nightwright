@@ -1,10 +1,11 @@
 ---
 id: SPEC-0619
 title: "Dashboard flow overlay API: per-node work and wait time"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-22
+updated: 2026-12-22
 source_idea: IDEA-1544
 tags: [dashboard, flow]
 depends_on: [SPEC-0611, SPEC-0614]
