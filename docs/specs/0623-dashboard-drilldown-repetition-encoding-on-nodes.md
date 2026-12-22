@@ -111,7 +111,11 @@ cards, the output is unchanged.
 - **Pill width** (and the column gap derived from it) is computed from the shown `text`, not
   from the number.
 - **Room:** for a marked node, the pill placement treats its box as extending 8 units further
-  right and down, and the `edgeLabels` lines under it start 8 units lower.
+  right and down, and the `edgeLabels` lines under it start 8 units lower; the row room and the
+  height include those 8 units.
+- **Frames:** with `opts.repeat` holding any node mark, each group frame's right and bottom
+  overhang is 12 units instead of `FRAME_PAD`; the left and top are unchanged. The lower lanes
+  and the height follow the new frame bottom.
 
 ### Style (`static/app.css`)
 
@@ -165,7 +169,7 @@ The offset outlines use `box-shadow` in `app.css`; no `style` attribute is used.
 - [ ] A skipped edge keeps `is-untaken` and its short grey dash, and gets no repetition class;
       a taken forward edge stays solid.
 - [ ] No pill or edge label overlaps a marked node's box or stacked outlines in the looped test
-      fixture.
+      fixture, and every stacked outline of a group member lies inside its group's frame.
 - [ ] Flow cards, the aggregate view, the overlay and the CLI are unchanged.
 - [ ] The legend lists the earlier entries followed by the three new ones, each with the stated
       swatch, glyph and text, and `tools/dashboard_contrast.py` exits 0.
@@ -180,11 +184,17 @@ The offset outlines use `box-shadow` in `app.css`; no `style` attribute is used.
     (`4/3`); untaken and forward edges absent; missing `nodes` and `edges`.
   - drilldown graph on a looped fixture: group classes, the number of `flow-stack` rects,
     `aria-label` words, edge, arrow and pill classes, pill texts, the untaken edge's classes, no
-    pill or edge label overlapping a stack, and no repetition class or `flow-stack` in cards and
+    pill or edge label overlapping a stack, every group member's `flow-stack` inside its group's
+    `flow-frame` (the fixture marks a member on a frame's right side and one on its bottom row),
+    unchanged frames when no node is marked, and no repetition class or `flow-stack` in cards and
     the aggregate view.
 - **Automated tests (Python):** extend `tests/test_dashboard_tokens.py` for the CSS rules of the
-  Style table (including that `.is-untaken` keeps `3 3`) and the three swatches; update the
-  legend entry list in the dashboard page test that holds it. No new test module.
+  Style table (including that `.is-untaken` keeps `3 3`) and the three swatches. In the same
+  module, add `.is-repeat-high .flow-stack`, `.flow-edge.is-repeat-high`,
+  `.flow-arrow.is-repeat-high`, `.flow-pill.is-repeat-high` and `.swatch-repeat-high` to the
+  `--c-fail` users in `test_wait_and_fail_are_used_only_where_stated`, add the three entries to
+  the list in `test_legend_is_outside_the_views_with_its_entries`, and widen that test's swatch
+  pattern from `swatch-\w+` to `swatch-[\w-]+`. No new test module.
 - `python3 tools/test_tiers.py --check` exits 0 (when `tools/test_tiers.py` exists).
 - **Manual verification:** on `nw serve --dashboard`, open the drilldown of a looped campaign and
   of the parked `#/c/IDEA-1160-20261110-5c16`, at 1280 and 390 px, light and dark. Expected: the
@@ -196,8 +206,9 @@ The offset outlines use `box-shadow` in `app.css`; no `style` attribute is used.
   `tests/test_dashboard_assets.py`, `tests/test_dashboard_flow_drill.py`,
   `tests/test_dashboard_flow_cards.py` and `tests/test_dashboard_flow_aggregate.py`;
   `python3 tools/dashboard_contrast.py` exits 0. Only these expectations may be changed: the
-  legend entry list, and drilldown pill texts, `aria-label`s and element lists that gain the
-  repetition marks.
+  `--c-fail` user set, the legend entry list and its swatch pattern, drilldown pill texts,
+  `aria-label`s and element lists that gain the repetition marks, and frame, lane and height
+  coordinates of a drilldown graph with a marked node.
 
 ## Rollout / migration
 
