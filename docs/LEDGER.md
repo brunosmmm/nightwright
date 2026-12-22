@@ -376,7 +376,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0556](./specs/0556-resumable-implementer-and-reviewer-sessions.md) | Resumable implementer and reviewer sessions per backend, with a fresh-session fallback | feature | in-progress | — | 2026-11-11 |
 | [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) | Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) | feature | accepted | — | 2026-11-12 |
 | [SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) | Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow | epic | accepted | M9: agentic workflow | 2026-12-21 |
-| [SPEC-0615](./specs/0615-flow-graph-lay-out-left-to-right-instead-of-top.md) | Flow graph: left-to-right layout, count pills and overlay edges on demand | feature | accepted | — | 2026-12-22 |
 
 ## Done
 
@@ -912,6 +911,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0612](./specs/0612-flow-v4-queue-roadmap-by-dependency-depth.md) | Flow V4: queue roadmap by dependency depth | feature | done | M9: agentic workflow | 2026-12-21 |
 | [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) | Flow V5a: per-loop artifact dataflow summary on the review edges | feature | done | M9: agentic workflow | 2026-12-22 |
 | [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) | Flow V6: aggregate flow across campaigns | feature | done | M9: agentic workflow | 2026-12-22 |
+| [SPEC-0615](./specs/0615-flow-graph-lay-out-left-to-right-instead-of-top.md) | Flow graph: left-to-right layout, count pills and overlay edges on demand | feature | done | — | 2026-12-22 |
 
 ## Superseded / rejected
 

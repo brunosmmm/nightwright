@@ -3,6 +3,8 @@
 // The markup setters throw, every created element is recorded, and replaceChildren calls are
 // counted per element id so a test can tell a data re-render from an age tick.
 
+const assert = require("node:assert/strict");
+
 class TextNode {
   constructor(text) { this.nodeType = 3; this.data = String(text); }
   get textContent() { return this.data; }
@@ -32,6 +34,7 @@ class Element {
     this.classList = new ClassList();
     this.replaced = 0;
     this.listeners = {};
+    this.style = {};                    // SPEC-0615: what the page sets through CSSOM
   }
   // SPEC-0429: the inbox controls listen for clicks / input; `fire` stands in for the browser
   addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
@@ -117,4 +120,138 @@ class Clock {
   }
 }
 
-module.exports = { Document, Element, Clock };
+// ---- SPEC-0615: the geometry of a full flow graph, shared by the two page tests ----
+
+const has = (e, cls) => e.classList.contains(cls);
+const num = (e, k) => Number(e.attrs[k]);
+const rectOf = (e) => ({ x0: num(e, "x"), y0: num(e, "y"), x1: num(e, "x") + num(e, "width"), y1: num(e, "y") + num(e, "height") });
+
+// the points of an M / L / Q / Z path, curves sampled
+function flatten(d) {
+  const pts = [];
+  for (const [, op, rest] of d.matchAll(/([MLQZ])([^MLQZ]*)/g)) {
+    const v = rest.trim().split(/\s+/).map(Number);
+    if (op === "M" || op === "L") pts.push([v[0], v[1]]);
+    else if (op === "Z") pts.push(pts[0]);
+    else {
+      const [ax, ay] = pts[pts.length - 1];
+      for (let i = 1; i <= 20; i += 1) {
+        const t = i / 20, u = 1 - t;
+        pts.push([u * u * ax + 2 * u * t * v[0] + t * t * v[2], u * u * ay + 2 * u * t * v[1] + t * t * v[3]]);
+      }
+    }
+  }
+  return pts;
+}
+
+// every point of the segments, half a unit apart
+function samples(pts) {
+  const out = [];
+  for (let i = 1; i < pts.length; i += 1) {
+    const [ax, ay] = pts[i - 1], [bx, by] = pts[i];
+    const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) * 2));
+    for (let k = 0; k <= n; k += 1) out.push([ax + (bx - ax) * k / n, ay + (by - ay) * k / n]);
+  }
+  return out;
+}
+
+const apart = (a, b, by) => a.x1 + by <= b.x0 + 0.05 || b.x1 + by <= a.x0 + 0.05 ||
+  a.y1 + by <= b.y0 + 0.05 || b.y1 + by <= a.y0 + 0.05;
+const outside = ([x, y], r, by) => x <= r.x0 - by + 0.05 || x >= r.x1 + by - 0.05 || y <= r.y0 - by + 0.05 || y >= r.y1 + by - 0.05;
+const onBorder = ([x, y], r) => x >= r.x0 - 0.5 && x <= r.x1 + 0.5 && y >= r.y0 - 0.5 && y <= r.y1 + 0.5 &&
+  (Math.abs(x - r.x0) < 0.5 || Math.abs(x - r.x1) < 0.5 || Math.abs(y - r.y0) < 0.5 || Math.abs(y - r.y1) < 0.5);
+
+// the words of the graph that are not in a box, at a generous width per character
+function words(svg) {
+  return svg.find((e) => e.tag === "text" && (has(e, "flow-head") || has(e, "flow-edge-label"))).map((t) => {
+    const head = has(t, "flow-head"), w = (head ? 7 : 5.5) * t.textContent.length;
+    const x = num(t, "x") - (head && has(t, "flow-frame-label") ? 0 : w / 2), y = num(t, "y");
+    return { text: t.textContent, x0: x, x1: x + w, y0: y - (head ? 10 : 8), y1: y + 2 };
+  });
+}
+
+// boxes by column and row, paths round them, pills clear of everything; returns the pill count
+function checkGeometry(svg, definition) {
+  const [, , width, height] = svg.attrs.viewBox.split(" ").map(Number);
+  const view = { x0: 0, y0: 0, x1: width, y1: height };
+  const inside = (r, what) => assert.ok(r.x0 >= 0 && r.y0 >= 0 && r.x1 <= width && r.y1 <= height, `${what} outside`);
+  assert.equal(svg.attrs.width, "100%");
+  const boxes = {};
+  svg.find((e) => has(e, "flow-node")).forEach((g) => { boxes[g.attrs["data-node"]] = rectOf(g.find((e) => has(e, "flow-box"))[0]); });
+  const at = definition.layout.full, ids = Object.keys(boxes);
+  assert.equal(ids.length, definition.nodes.length);
+  ids.forEach((a) => {
+    inside(boxes[a], a);
+    assert.ok(boxes[a].y1 - boxes[a].y0 >= 44, a);
+    ids.forEach((b) => {
+      if (a === b) return;
+      assert.ok(apart(boxes[a], boxes[b], 0), `boxes ${a} ${b}`);
+      for (const [i, lo] of [[0, "x0"], [1, "y0"]]) {
+        assert.equal(Math.sign(boxes[a][lo] - boxes[b][lo]), Math.sign(at[a][i] - at[b][i]), `order ${a} ${b}`);
+      }
+    });
+  });
+  const frames = svg.find((e) => has(e, "flow-frame")).map(rectOf);
+  frames.forEach((f) => {
+    inside(f, "frame");
+    assert.deepEqual([f.y0, f.y1], [frames[0].y0, frames[0].y1]);
+  });
+
+  const edges = svg.find((e) => has(e, "flow-edge")), heads = svg.find((e) => has(e, "flow-arrow"));
+  assert.equal(edges.length, definition.edges.length);
+  assert.equal(heads.length, edges.length);
+  const strokes = [];
+  edges.forEach((path, i) => {
+    const e = definition.edges[i], pts = flatten(path.attrs.d);
+    assert.ok(onBorder(pts[0], boxes[e.from]) && onBorder(pts[pts.length - 1], boxes[e.to]), `${e.id} ends`);
+    for (const p of samples(pts).concat(samples(flatten(heads[i].attrs.d)))) {
+      assert.ok(!outside(p, view, -0.01) || (p[0] >= 0 && p[0] <= width && p[1] >= 0 && p[1] <= height), e.id);
+      for (const id of ids) {
+        const r = boxes[id], own = id === e.from || id === e.to;
+        assert.ok(outside(p, r, own ? 0 : 0.5), `${e.id} crosses ${id} at ${p}`);
+      }
+      strokes.push(p);
+    }
+  });
+  frames.forEach((f) => strokes.push(...samples([[f.x0, f.y0], [f.x1, f.y0], [f.x1, f.y1], [f.x0, f.y1], [f.x0, f.y0]])));
+
+  const text = words(svg).concat(svg.find((e) => e.tag === "g" && has(e, "flow-group"))
+    .flatMap((g) => g.children.filter((c) => c.tag === "text" && has(c, "flow-marker")))
+    .map((m) => ({ text: m.textContent, x0: num(m, "x") - 5, x1: num(m, "x") + 5, y0: num(m, "y") - 10, y1: num(m, "y") + 2 })));
+  text.forEach((t, a) => {
+    inside(t, t.text);
+    ids.forEach((id) => assert.ok(apart(t, boxes[id], 0), `${t.text} in ${id}`));
+    text.forEach((o, b) => { if (a < b) assert.ok(apart(t, o, 0), `${t.text} over ${o.text}`); });
+    const crossed = strokes.filter((p) => !outside(p, t, 0));
+    // an edge label is stroked over the frames; no path crosses a header or a marker
+    if (!svg.find((e) => has(e, "flow-edge-label") && e.textContent === t.text).length) assert.equal(crossed.length, 0, `a line through ${t.text}`);
+  });
+
+  const pills = svg.find((e) => has(e, "flow-pill")), counts = svg.find((e) => has(e, "flow-count"));
+  assert.equal(pills.length, counts.length);
+  pills.forEach((pill, a) => {
+    const r = rectOf(pill), c = counts[a], name = `pill ${c.textContent} at ${r.x0},${r.y0}`;
+    assert.equal(r.x1 - r.x0, 6 * c.textContent.length + 8);
+    assert.equal(r.y1 - r.y0, 14);
+    assert.ok(Math.abs(num(c, "x") - (r.x0 + r.x1) / 2) < 0.01 && num(c, "y") > r.y0 && num(c, "y") < r.y1, name);
+    assert.ok(r.x0 >= 2 && r.y0 >= 2 && r.x1 <= width - 2 && r.y1 <= height - 2, `${name}: viewBox`);
+    strokes.forEach((p) => assert.ok(outside(p, r, 2), `${name}: line at ${p}`));
+    ids.forEach((id) => assert.ok(apart(r, boxes[id], 2), `${name}: ${id}`));
+    text.forEach((t) => assert.ok(apart(r, t, 2), `${name}: ${t.text}`));
+    pills.forEach((o, b) => { if (a < b) assert.ok(apart(r, rectOf(o), 2), `${name}: another pill`); });
+  });
+  // every pill and label is drawn after every path
+  const order = svg.children.map((c) => c.classList);
+  const lastPath = order.reduce((k, c, i) => (c.contains("flow-edge") || c.contains("flow-arrow") ? i : k), -1);
+  order.forEach((c, i) => { if (c.contains("flow-pill") || c.contains("flow-edge-label")) assert.ok(i > lastPath); });
+  return pills.length;
+}
+
+// the overlay edges, worked out again from the definition and the counts
+function overlayEdges(definition, counts, view) {
+  const at = definition.layout[view];
+  return definition.edges.filter((e) => e.counted !== false && !counts[e.id] &&
+    !(e.kind === "forward" && at[e.from][1] === 0 && at[e.to][1] === 0 && at[e.to][0] - at[e.from][0] === 1));
+}
+
+module.exports = { Document, Element, Clock, checkGeometry, flatten, overlayEdges };

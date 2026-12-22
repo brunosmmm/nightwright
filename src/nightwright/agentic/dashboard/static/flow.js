@@ -5,7 +5,7 @@
    from the snapshot's `flow_definition`, the position from the row's `flow` overlay.
    renderFlow(doc, definition, overlay, caption, opts) reads nothing else and returns one <svg>:
    the compact view without `opts`, and with `{view: "full", selected, onSelect}` the drilldown's
-   full view (SPEC-0611), whose definition and overlay come from the drilldown document.
+   full view (SPEC-0611, laid out by SPEC-0615), whose definition and overlay come from the drilldown document.
    Elements come from createElementNS, text goes in through textContent, styling is by class
    in app.css. */
 
@@ -22,13 +22,15 @@
   var OVER_Y = 8;                         /* apex of a forward edge that skips columns */
   var UNDER_Y = 90, UNDER_STEP = 9;       /* apex of each loop edge, below the lower labels */
 
-  /* the full view (SPEC-0611), layout.full turned on its side: a column is a line of boxes top
-     to bottom, its second coordinate the main (0) or side (1) column. One unit is at least one
-     CSS px in the 360 px page, so 10-unit text and the box height hold as tap targets. */
-  var FULL_W = 280, FULL_X = 18, BOX_W = 112, BOX_H = 52, COL_GAP = 20;
-  var ROW_GAP = 14, HEAD_H = 14, FOOT_H = 4, LINE_H = 12;
+  /* the full view (SPEC-0615): layout.full as written, a column is x and a row is y. The svg is
+     never narrower than its viewBox, so one unit is at least one CSS px and 10-unit text holds. */
+  var PAD = 8, BOX_W = 100, BOX_H = 52, COL_GAP = 36, ROW_GAP = 32, LINE_H = 12;
+  var FRAME_Y = 2, FRAME_PAD = 4;         /* a frame's top (the header row) and its overhang */
+  var HEAD_Y = 16, MAIN_Y = 30;           /* header baseline; the main row when no lane is above */
+  var LANE = 20, CORNER = 4;              /* between two lanes: room for a pill */
+  var PILL_H = 14, CLEAR = 2;             /* a pill and what it keeps from everything else */
   /* characters of a figure line that fit a box: digits are wider than words */
-  var LINE_MAX = 18, LINE_MAX_WORDS = 22;
+  var LINE_MAX = 17, LINE_MAX_WORDS = 19;
 
   function maker(doc) {
     return function (tag, cls, attrs, text) {
@@ -88,26 +90,138 @@
     return out;
   }
 
+  /* SPEC-0615: an edge drawn only on demand: counted, never taken, and not the spine (a forward
+     edge between main-row nodes in neighbouring columns) */
+  function isOverlay(e, at, counts) {
+    if (e.counted === false || counts[e.id]) return false;
+    var a = at[e.from], b = at[e.to];
+    return !(e.kind === "forward" && !a[1] && !b[1] && b[0] - a[0] === 1);
+  }
+
+  function pillWidth(count) { return 6 * String(count).length + 8; }
+
+  /* a path as its `d` and, curves sampled, the points the pills keep clear of */
+  function pen(x, y) {
+    var d = "M" + x + " " + y, pts = [[x, y]];
+    return {
+      pts: pts,
+      line: function (lx, ly) { d += " L" + lx + " " + ly; pts.push([lx, ly]); },
+      curve: function (qx, qy, ex, ey) {
+        var from = pts[pts.length - 1];
+        d += " Q" + qx + " " + qy + " " + ex + " " + ey;
+        for (var i = 1; i <= 32; i += 1) {
+          var t = i / 32, u = 1 - t;
+          pts.push([u * u * from[0] + 2 * u * t * qx + t * t * ex,
+                    u * u * from[1] + 2 * u * t * qy + t * t * ey]);
+        }
+      },
+      d: function () { return d; }
+    };
+  }
+
+  /* axis-parallel segments through `p`, with rounded corners */
+  function cornered(p) {
+    var path = pen(p[0][0], p[0][1]);
+    function toward(a, b) {
+      var len = Math.abs(b[0] - a[0]) + Math.abs(b[1] - a[1]), r = Math.min(CORNER, len / 2) / (len || 1);
+      return [a[0] + (b[0] - a[0]) * r, a[1] + (b[1] - a[1]) * r];
+    }
+    for (var i = 1; i < p.length - 1; i += 1) {
+      var into = toward(p[i], p[i - 1]), out = toward(p[i], p[i + 1]);
+      path.line(into[0], into[1]);
+      path.curve(p[i][0], p[i][1], out[0], out[1]);
+    }
+    path.line(p[p.length - 1][0], p[p.length - 1][1]);
+    return path;
+  }
+
+  /* the arrowhead's three corners, its tip at `end` */
+  function head(end, dir) {
+    var x = end[0], y = end[1];
+    var dx = dir === "right" ? 1 : dir === "left" ? -1 : 0;
+    var dy = dir === "down" ? 1 : dir === "up" ? -1 : 0;
+    var bx = x - 5 * dx, by = y - 5 * dy;
+    return [[x, y], [bx - 3 * dy, by - 3 * dx], [bx + 3 * dy, by + 3 * dx]];
+  }
+
+  function heading(a, b) {
+    if (Math.abs(b[0] - a[0]) > Math.abs(b[1] - a[1])) return b[0] > a[0] ? "right" : "left";
+    return b[1] > a[1] ? "down" : "up";
+  }
+
+  /* does the segment enter the rectangle {x0, y0, x1, y1}? Touching its border does not count. */
+  function enters(p, q, r) {
+    var lo = 0, hi = 1, e = 0.01;
+    var d = [q[0] - p[0], q[1] - p[1]], min = [r.x0 + e, r.y0 + e], max = [r.x1 - e, r.y1 - e];
+    for (var k = 0; k < 2; k += 1) {
+      if (!d[k]) {
+        if (p[k] <= min[k] || p[k] >= max[k]) return false;
+        continue;
+      }
+      var t = (min[k] - p[k]) / d[k], u = (max[k] - p[k]) / d[k];
+      lo = Math.max(lo, Math.min(t, u));
+      hi = Math.min(hi, Math.max(t, u));
+      if (lo >= hi) return false;
+    }
+    return true;
+  }
+
+  function grown(r, by) { return { x0: r.x0 - by, y0: r.y0 - by, x1: r.x1 + by, y1: r.y1 + by }; }
+
+  function overlap(a, b) {
+    return a.x0 < b.x1 - 0.01 && b.x0 < a.x1 - 0.01 && a.y0 < b.y1 - 0.01 && b.y0 < a.y1 - 0.01;
+  }
+
+  /* the centre of a pill `w` wide beside the path `pts`: as close to it and to its middle as
+     `free` allows */
+  function beside(pts, w, free) {
+    var legs = [], total = 0;
+    for (var i = 1; i < pts.length; i += 1) {
+      var dx = pts[i][0] - pts[i - 1][0], dy = pts[i][1] - pts[i - 1][1];
+      var len = Math.sqrt(dx * dx + dy * dy);
+      if (!len) continue;
+      legs.push({ from: pts[i - 1], at: total, len: len, tx: dx / len, ty: dy / len });
+      total += len;
+    }
+    var extras = [0, 1, 3, 6, 10, 16, 24], first = null;
+    for (var k = 0; k < extras.length; k += 1) {
+      for (var step = 0; step * 3 <= total / 2; step += 1) {
+        var marks = step ? [total / 2 + step * 3, total / 2 - step * 3] : [total / 2];
+        for (var m = 0; m < marks.length; m += 1) {
+          var s = marks[m];
+          var leg = legs.filter(function (l) { return s <= l.at + l.len; })[0] || legs[legs.length - 1];
+          var px = leg.from[0] + leg.tx * (s - leg.at), py = leg.from[1] + leg.ty * (s - leg.at);
+          var nx = leg.ty, ny = -leg.tx;                       /* one side of the path */
+          if (ny > 0 || (!ny && nx < 0)) { nx = -nx; ny = -ny; }          /* above, else right */
+          for (var side = 1; side >= -1; side -= 2) {
+            var off = Math.abs(nx) * w / 2 + Math.abs(ny) * PILL_H / 2 + CLEAR + extras[k];
+            var spot = [Math.round((px + side * nx * off) * 10) / 10,
+                        Math.round((py + side * ny * off) * 10) / 10];
+            if (!first) first = spot;
+            if (free({ x0: spot[0] - w / 2, y0: spot[1] - PILL_H / 2,
+                       x1: spot[0] + w / 2, y1: spot[1] + PILL_H / 2 })) return spot;
+          }
+        }
+      }
+    }
+    return first;
+  }
+
   function renderFull(doc, definition, overlay, caption, opts) {
     var el = maker(doc);
     var at = definition.layout.full;
     var badge = overlay.badge || null;
+    var counts = overlay.edges || {};
     var groups = definition.groups || [];
-    var lastCol = Math.max.apply(Math, definition.nodes.map(function (n) { return at[n.id][0]; }));
-    var spans = groups.map(function (g) {
-      var c = g.members.map(function (m) { return at[m][0]; });
-      var r = g.members.map(function (m) { return at[m][1]; });
-      return { group: g, c0: Math.min.apply(Math, c), c1: Math.max.apply(Math, c),
-               r0: Math.min.apply(Math, r), r1: Math.max.apply(Math, r) };
-    });
-    /* SPEC-0613: the lines of `opts.edgeLabels` ({edge id: [lines]}) go beside their edge; the gap
-       below that edge's source node grows to hold them */
-    var labels = opts.edgeLabels || {}, gaps = {};
-    definition.edges.forEach(function (e) {
-      if (!labels[e.id]) return;
-      var col = at[e.from][0];
-      gaps[col] = Math.max(gaps[col] || ROW_GAP, labels[e.id].length * LINE_H + 4);
-    });
+    var ids = definition.nodes.map(function (n) { return n.id; });
+    var lastCol = Math.max.apply(Math, ids.map(function (id) { return at[id][0]; }));
+    var lastRow = Math.max.apply(Math, ids.map(function (id) { return at[id][1]; }));
+    var gap = definition.edges.reduce(function (g, e) {
+      return e.counted !== false && counts[e.id] ? Math.max(g, pillWidth(counts[e.id]) + 12) : g;
+    }, COL_GAP);
+    var width = 2 * PAD + (lastCol + 1) * BOX_W + lastCol * gap;
+    /* SPEC-0613: the lines of `opts.edgeLabels` ({edge id: [lines]}) go under their source node */
+    var labels = opts.edgeLabels || {};
     /* a box grows, all alike, when a long figure line was split (SPEC-0614) */
     var boxH = definition.nodes.reduce(function (h, n) {
       var row = (overlay.nodes || {})[n.id] || { visits: 0, runs: 0 };
@@ -115,59 +229,115 @@
       return Math.max(h, count * LINE_H + 4);
     }, BOX_H);
     var weights = opts.edgeWeights || {};    /* SPEC-0614: {edge id: 1..4} */
-    var tops = [], y = ROW_GAP / 2;
-    for (var c = 0; c <= lastCol; c += 1) {
-      if (spans.some(function (s) { return s.c0 === c; })) y += HEAD_H;
-      tops.push(y);
-      y += boxH + (spans.some(function (s) { return s.c1 === c; }) ? FOOT_H : 0) +
-        (gaps[c] || ROW_GAP);
-    }
-    var height = y - ROW_GAP / 2;
 
-    function left(id) { return FULL_X + at[id][1] * (BOX_W + COL_GAP); }
+    /* is there a box in this node's column further down (`way` 1) or further up (-1)? */
+    function blocked(id, way) {
+      return ids.some(function (o) { return at[o][0] === at[id][0] && (at[o][1] - at[id][1]) * way > 0; });
+    }
+
+    /* each edge's shape, from where its ends are */
+    var routes = definition.edges.map(function (e) {
+      var ca = at[e.from][0], cb = at[e.to][0], ra = at[e.from][1], rb = at[e.to][1], shape;
+      if (ca === cb) shape = "column";
+      else if (!ra && !rb) shape = cb - ca === 1 ? "next" : cb < ca ? "above" : "below";
+      else shape = ra !== rb && Math.abs(cb - ca) === 1 ? "curve" : "below";
+      return { edge: e, shape: shape, span: Math.abs(cb - ca) };
+    });
+    function lanesOf(shape) {                            /* shorter spans nearer the nodes */
+      return routes.filter(function (r) { return r.shape === shape; })
+        .sort(function (p, q) { return p.span - q.span; });
+    }
+    var above = lanesOf("above"), below = lanesOf("below");
+
+    var tops = [MAIN_Y + above.length * LANE];
+    for (var row = 0; row < lastRow; row += 1) {
+      var room = definition.edges.reduce(function (h, e) {
+        return labels[e.id] && at[e.from][1] === row && blocked(e.from, 1)
+          ? Math.max(h, labels[e.id].length * LINE_H + 4) : h;
+      }, ROW_GAP);
+      tops.push(tops[row] + boxH + room);
+    }
+    var frameBottom = tops[lastRow] + boxH + FRAME_PAD;
+
+    function left(id) { return PAD + at[id][0] * (BOX_W + gap); }
     function right(id) { return left(id) + BOX_W; }
     function cx(id) { return left(id) + BOX_W / 2; }
-    function top(id) { return tops[at[id][0]]; }
+    function top(id) { return tops[at[id][1]]; }
     function cy(id) { return top(id) + boxH / 2; }
+
+    var height = definition.edges.reduce(function (h, e) {
+      return labels[e.id] ? Math.max(h, top(e.from) + boxH + labels[e.id].length * LINE_H + 7) : h;
+    }, frameBottom + below.length * LANE + 12);
 
     function rect(cls, x, ry, w, h, grow, r) {
       return el("rect", cls, { x: x - grow, y: ry - grow, width: w + 2 * grow,
                                height: h + 2 * grow, rx: r + grow });
     }
 
-    var svg = el("svg", "flow-graph", { viewBox: "0 0 " + FULL_W + " " + height, width: "100%",
+    var svg = el("svg", "flow-graph", { viewBox: "0 0 " + width + " " + height, width: "100%",
                                         role: "group", "aria-label": caption });
     if (badge && badge.kind === "abandoned") svg.classList.add("is-dim");
 
     /* the position: a leaf, else the frame of the group the campaign is in */
     var leaf = overlay.current_leaf || (badge && badge.leaf) || null;
     var group = leaf ? null : overlay.current || (badge && badge.node) || null;
+    var markX = leaf && ids.indexOf(leaf) >= 0 ? cx(leaf) : null;
+    var frames = [], solid = [];             /* the borders and the words the pills keep off */
 
-    spans.forEach(function (s) {
-      var x = FULL_X + s.r0 * (BOX_W + COL_GAP) - 4;
-      var w = (s.r1 - s.r0) * (BOX_W + COL_GAP) + BOX_W + 8;
-      var gy = tops[s.c0] - HEAD_H;
-      var h = tops[s.c1] + boxH + FOOT_H - gy;
-      var m = s.group.id === group ? markOf(overlay) : null;
-      var g = el("g", "flow-group" + (m ? " " + m.cls : ""));
-      g.appendChild(rect("flow-frame", x, gy, w, h, 0, 6));
-      if (m && overlay.current) g.appendChild(rect("flow-ring", x, gy, w, h, 3, 6));
-      if (m && m.marker) g.appendChild(el("text", "flow-marker", { x: x + w - 9, y: gy + 11 }, m.marker));
-      g.appendChild(el("text", "flow-frame-label", { x: x + 6, y: gy + 11 }, s.group.label));
-      svg.appendChild(g);
+    function title(cls, x, anchorStart, text) {
+      var w = 7.5 * String(text).length, x0 = anchorStart ? x : x - w / 2;
+      solid.push({ x0: x0, y0: FRAME_Y + 3, x1: x0 + w, y1: HEAD_Y + 4 });
+      return el("text", cls, { x: x, y: HEAD_Y }, text);
+    }
+
+    groups.forEach(function (g) {
+      var cols = g.members.map(function (m) { return at[m][0]; });
+      var c0 = Math.min.apply(Math, cols), c1 = Math.max.apply(Math, cols);
+      var x = PAD + c0 * (BOX_W + gap) - FRAME_PAD;
+      var w = (c1 - c0) * (BOX_W + gap) + BOX_W + 2 * FRAME_PAD;
+      var h = frameBottom - FRAME_Y;
+      var m = g.id === group ? markOf(overlay) : null;
+      var node = el("g", "flow-group" + (m ? " " + m.cls : ""));
+      node.appendChild(rect("flow-frame", x, FRAME_Y, w, h, 0, 6));
+      if (m && overlay.current) node.appendChild(rect("flow-ring", x, FRAME_Y, w, h, 3, 6));
+      if (m && m.marker) {
+        node.appendChild(el("text", "flow-marker", { x: x + w - 9, y: HEAD_Y }, m.marker));
+        solid.push({ x0: x + w - 15, y0: FRAME_Y + 3, x1: x + w - 3, y1: HEAD_Y + 4 });
+      }
+      node.appendChild(title("flow-head flow-frame-label", x + 6, true, g.label));
+      if (m) markX = x + w / 2;
+      frames.push([[x, FRAME_Y], [x + w, FRAME_Y], [x + w, FRAME_Y + h], [x, FRAME_Y + h], [x, FRAME_Y]]);
+      svg.appendChild(node);
     });
+    definition.nodes.forEach(function (n) {
+      if (groups.some(function (g) { return g.members.indexOf(n.id) >= 0; })) return;
+      svg.appendChild(title("flow-head", cx(n.id), false, n.label));
+    });
+    if (markX !== null) svg.setAttribute("data-mark-x", markX);
+
+    var shown = [];                          /* the overlay edges: their ends and elements */
+    var held = { hover: null, focus: null };
+    function show() {
+      shown.forEach(function (o) {
+        var on = o.ends.some(function (id) {
+          return id === opts.selected || id === held.hover || id === held.focus;
+        });
+        o.parts.forEach(function (p) { p.classList.toggle("is-shown", on); });
+      });
+    }
 
     drawEdges();
 
     definition.nodes.forEach(function (n) {
-      var row = (overlay.nodes || {})[n.id] || { visits: 0, runs: 0 };
-      var fig = figures(n, row);
+      var figRow = (overlay.nodes || {})[n.id] || { visits: 0, runs: 0 };
+      var fig = figures(n, figRow);
       var dominant = overlay.dominant === n.id;
       var selected = opts.selected === n.id;
       var m = n.id === leaf ? markOf(overlay) : null;
+      var empty = !figRow.visits && !figRow.runs && !selected && !m;
       var words = [n.label].concat(fig.words, dominant ? ["most time"] : []);
       var g = el("g", "flow-node" + (m ? " " + m.cls : "") + (dominant ? " is-dominant" : "") +
-                      (selected ? " is-selected" : ""),
+                      (selected ? " is-selected" : "") + (empty ? " is-empty" : ""),
                  { tabindex: "0", role: "button", "aria-pressed": selected ? "true" : "false",
                    "aria-label": words.join(", "), "data-node": n.id });
       g.appendChild(rect("flow-box", left(n.id), top(n.id), BOX_W, boxH, 0, 6));
@@ -185,137 +355,154 @@
         ev.preventDefault();                               /* Space would scroll the page */
         opts.onSelect(n.id);
       });
+      [["mouseenter", "hover", n.id], ["mouseleave", "hover", null],
+       ["focus", "focus", n.id], ["blur", "focus", null]].forEach(function (on) {
+        g.addEventListener(on[0], function () {
+          held[on[1]] = on[2];
+          show();
+        });
+      });
       if (opts.nodes) opts.nodes[n.id] = g;
       svg.appendChild(g);
     });
     return svg;
 
-    /* Edges by shape: neighbours get a straight or short curved line; an edge that goes back or
-       skips runs in a lane beside the boxes (loops left of the main column, skips right of it,
-       and those from or to the side column outside it). */
+    /* Edges by shape: neighbours get a straight line or one short curve; an edge that goes back
+       along the main row runs in a lane above it, every other long one in a lane below the side
+       row. No path enters a box. */
     function drawEdges() {
-      var lanes = { left: [], gap: [], far: [] };
-      var routes = definition.edges.map(function (e) {
-        var a = e.from, b = e.to, ca = at[a][0], cb = at[b][0], ra = at[a][1], rb = at[b][1];
-        if (ca === cb) {
-          var both = definition.edges.some(function (o) { return o.from === b && o.to === a; });
-          var ly = cy(a) + (both ? (e.kind === "loop" ? 10 : -10) : 0);
-          var x1 = ra < rb ? right(a) : left(a), x2 = ra < rb ? left(b) : right(b);
-          return { edge: e, d: "M" + x1 + " " + ly + " L" + x2 + " " + ly,
-                   end: [x2, ly], dir: ra < rb ? "right" : "left",
-                   label: [(x1 + x2) / 2, ly - 2], slide: 0 };
-        }
-        if (!ra && !rb && e.kind !== "loop" && cb - ca === 1) {
-          var y1 = top(a) + boxH, y2 = top(b);
-          return { edge: e, d: "M" + cx(a) + " " + y1 + " L" + cx(b) + " " + y2,
-                   end: [cx(b), y2], dir: "down", label: [cx(a) + 10, (y1 + y2) / 2 + 3], slide: 0,
-                   beside: [cx(a) + 5, y1] };
-        }
-        if ((ra || rb) && Math.abs(cb - ca) === 1) return curve(e);
-        var side = ra || rb ? "far" : e.kind === "loop" ? "left" : "gap";
-        var route = { edge: e, lane: side, span: Math.abs(cb - ca) };
-        lanes[side].push(route);
-        return route;
-      });
-      Object.keys(lanes).forEach(function (side) {
-        lanes[side].slice().sort(function (p, q) { return p.span - q.span; })
-          .forEach(function (route, k) { inLane(route, side, k); });
-      });
-
-      var placed = [];
-      var counts = overlay.edges || {};
-      var numbers = [];
-      var texts = [];
-      var taken = [];                  /* what the label lines cover, {x0, x1, y0, y1} */
+      var ports = {};                      /* "top|bottom node": the ends on that border */
+      function port(id, side, other, depth) {
+        var end = { way: at[other][0] < at[id][0] ? -1 : 1, depth: depth, x: cx(id) };
+        (ports[side + " " + id] = ports[side + " " + id] || []).push(end);
+        return end;
+      }
+      function laneEnds(list, way) {
+        var side = way < 0 ? "top" : "bottom";
+        list.forEach(function (r, k) {
+          var a = r.edge.from, b = r.edge.to;
+          r.y = way < 0 ? tops[0] - (k + 1) * LANE : frameBottom + (k + 1) * LANE;
+          r.ends = [[a, b], [b, a]].map(function (p) {
+            return blocked(p[0], way) ? null : port(p[0], side, p[1], k);
+          });
+          r.way = way;
+        });
+      }
+      laneEnds(above, -1);
+      laneEnds(below, 1);
       routes.forEach(function (r) {
-        var lines = labels[r.edge.id];
-        if (!lines || !r.beside) return;
-        var x = r.beside[0], y1 = r.beside[1];
-        lines.forEach(function (text, i) {
-          var base = y1 + 11 + i * LINE_H;
-          texts.push(el("text", "flow-edge-label", { x: x, y: base, "data-edge": r.edge.id }, text));
-          taken.push({ x0: x, x1: x + 6 * String(text).length, y0: base - 8, y1: base + 3 });
+        if (r.shape !== "curve") return;
+        var down = at[r.edge.from][1] > at[r.edge.to][1];
+        r.lower = down ? r.edge.from : r.edge.to;
+        r.upper = down ? r.edge.to : r.edge.from;
+        r.port = port(r.upper, "bottom", r.lower, -1);
+      });
+      /* ends going left sit on the left; on each side the deeper lane is further in, so that no
+         lane crosses another one's leg at the same box */
+      Object.keys(ports).forEach(function (key) {
+        var id = key.slice(key.indexOf(" ") + 1);
+        ports[key].sort(function (p, q) {
+          return p.way - q.way || (p.depth - q.depth) * -p.way;
+        }).forEach(function (end, i, all) {
+          end.x = Math.round(left(id) + BOX_W * (i + 1) / (all.length + 1));
         });
       });
+
+      routes.forEach(function (r) {
+        var e = r.edge, a = e.from, b = e.to, path;
+        if (r.shape === "next") {
+          path = pen(right(a), cy(a));
+          path.line(left(b), cy(b));
+        } else if (r.shape === "column") {
+          var both = definition.edges.some(function (o) { return o.from === b && o.to === a; });
+          var x = cx(a) + (both ? (e.kind === "loop" ? 10 : -10) : 0);
+          var down = at[b][1] > at[a][1];
+          path = pen(x, down ? top(a) + boxH : top(a));
+          path.line(x, down ? top(b) : top(b) + boxH);
+        } else if (r.shape === "curve") {
+          var sx = at[r.upper][0] < at[r.lower][0] ? left(r.lower) : right(r.lower);
+          var px = r.port.x, sy = cy(r.lower), uy = top(r.upper) + boxH;
+          if (r.lower === a) {
+            path = pen(sx, sy);
+            path.curve(px, sy, px, uy);
+          } else {
+            path = pen(px, uy);
+            path.curve(px, sy, sx, sy);
+          }
+        } else {
+          var legs = [[a, b], [b, a]].map(function (p, i) {
+            var id = p[0], end = r.ends[i];
+            if (end) return [[end.x, r.way < 0 ? top(id) : top(id) + boxH], [end.x, r.y]];
+            /* a box is in the way: leave sideways, run along the column gap */
+            var way = at[p[1]][0] < at[id][0] ? -1 : 1;
+            var bx = way < 0 ? left(id) : right(id), by = cy(id) + 12 * r.way, vx = bx + way * gap / 2;
+            return [[bx, by], [vx, by], [vx, r.y]];
+          });
+          path = cornered(legs[0].concat(legs[1].reverse()));
+        }
+        var n = path.pts.length;
+        r.path = path;
+        r.arrow = head(path.pts[n - 1], heading(path.pts[n - 2], path.pts[n - 1]));
+      });
+
+      var texts = [];
+      definition.edges.forEach(function (e) {
+        (labels[e.id] || []).forEach(function (text, i) {
+          var base = top(e.from) + boxH + 11 + i * LINE_H, half = 3 * String(text).length;
+          texts.push(el("text", "flow-edge-label", { x: cx(e.from), y: base, "data-edge": e.id }, text));
+          solid.push({ x0: cx(e.from) - half, y0: base - 8, x1: cx(e.from) + half, y1: base + 3 });
+        });
+      });
+
+      /* every line a pill keeps off, hidden edges' too, so that showing one moves nothing */
+      var strokes = frames.slice();
+      routes.forEach(function (r) { strokes.push(r.path.pts, r.arrow.concat([r.arrow[0]])); });
+      var boxes = ids.map(function (id) {
+        return { x0: left(id), y0: top(id), x1: right(id), y1: top(id) + boxH };
+      });
+      function free(pill) {
+        var near = grown(pill, CLEAR);
+        if (near.x0 < 0 || near.y0 < 0 || near.x1 > width || near.y1 > height) return false;
+        if (boxes.some(function (b) { return overlap(near, grown(b, CLEAR)); })) return false;
+        if (solid.some(function (b) { return overlap(near, b); })) return false;
+        return !strokes.some(function (pts) {
+          return pts.some(function (p, i) { return i > 0 && enters(pts[i - 1], p, near); });
+        });
+      }
+      function length(r) {
+        return r.path.pts.reduce(function (s, p, i, all) {
+          return i ? s + Math.abs(p[0] - all[i - 1][0]) + Math.abs(p[1] - all[i - 1][1]) : 0;
+        }, 0);
+      }
+      var taken = routes.filter(function (r) { return r.edge.counted !== false && counts[r.edge.id]; });
+      taken.slice().sort(function (p, q) { return length(p) - length(q); }).forEach(function (r) {
+        var w = pillWidth(counts[r.edge.id]);
+        r.pill = beside(r.path.pts, w, free);
+        solid.push({ x0: r.pill[0] - w / 2, y0: r.pill[1] - PILL_H / 2,
+                     x1: r.pill[0] + w / 2, y1: r.pill[1] + PILL_H / 2 });
+      });
+
       routes.forEach(function (r) {
         var e = r.edge;
         var count = e.counted === false ? 0 : counts[e.id];
         var cls = e.counted === false ? "is-internal" : count ? "is-taken" : "is-untaken";
         if (count && weights[e.id]) cls += " is-w" + weights[e.id];
-        svg.appendChild(el("path", "flow-edge " + cls, { d: r.d }));
-        svg.appendChild(el("path", "flow-arrow" + (count ? "" : " is-faint"), { d: arrow(r.end, r.dir) }));
-        if (count) numbers.push(el("text", "flow-count", place(r, placed, taken), count));
+        var hidden = isOverlay(e, at, counts) ? " is-overlay" : "";
+        var line = el("path", "flow-edge " + cls + hidden, { d: r.path.d() });
+        var tip = el("path", "flow-arrow" + (count ? "" : " is-faint") + hidden,
+                     { d: "M" + r.arrow[0].join(" ") + " L" + r.arrow[1].join(" ") + " L" + r.arrow[2].join(" ") + " Z" });
+        if (hidden) shown.push({ ends: [e.from, e.to], parts: [line, tip] });
+        svg.appendChild(line);
+        svg.appendChild(tip);
       });
-      texts.concat(numbers).forEach(function (n) { svg.appendChild(n); });   /* above every line */
-    }
-
-    /* between a side box and a main box one row apart */
-    function curve(e) {
-      var a = e.from, b = e.to, fromSide = at[a][1] > at[b][1];
-      var side = fromSide ? a : b, main = fromSide ? b : a;
-      var sx = cx(side), sy = top(side) + (at[side][0] > at[main][0] ? 0 : boxH);
-      var mx = right(main), my = cy(main) + 6;
-      var from = fromSide ? [sx, sy] : [mx, my], to = fromSide ? [mx, my] : [sx, sy];
-      return { edge: e, d: "M" + from[0] + " " + from[1] + " Q" + sx + " " + my + " " + to[0] + " " + to[1],
-               end: to, dir: fromSide ? "left" : (at[side][0] > at[main][0] ? "down" : "up"),
-               label: [0.75 * sx + 0.25 * mx, 0.25 * sy + 0.75 * my], slide: 0 };
-    }
-
-    function inLane(route, side, k) {
-      var e = route.edge, a = e.from, b = e.to;
-      var x, x1, x2, inset = 18;
-      if (side === "left") {
-        x = Math.max(3, 12 - 6 * k); x1 = left(a); x2 = left(b);
-      } else if (side === "gap") {
-        x = FULL_X + BOX_W + 7 + 4 * k; x1 = right(a); x2 = right(b);
-      } else {
-        x = Math.min(FULL_W - 3, FULL_X + 2 * BOX_W + COL_GAP + 4 + 5 * k);
-        x1 = right(a); x2 = right(b); inset = 8;
-      }
-      var y1 = cy(a) + inset, y2 = cy(b) - inset;
-      var v = y2 > y1 ? 4 : -4, h1 = x > x1 ? 4 : -4, h2 = x > x2 ? 4 : -4;
-      route.d = "M" + x1 + " " + y1 + " L" + (x - h1) + " " + y1 + " Q" + x + " " + y1 + " " + x + " " + (y1 + v) +
-        " L" + x + " " + (y2 - v) + " Q" + x + " " + y2 + " " + (x - h2) + " " + y2 + " L" + x2 + " " + y2;
-      route.end = [x2, y2];
-      route.dir = x2 < x ? "left" : "right";
-      /* the number sits in the lane, clear of the boxes, and slides along it off the others */
-      var lx = side === "left" ? 9 : side === "gap" ? FULL_X + BOX_W + COL_GAP / 2 : FULL_W - 9;
-      route.label = [lx, (y1 + y2) / 2 + 4];
-      route.slide = Math.abs(y2 - y1) / 2;
-    }
-
-    function inBox(x, py) {
-      return definition.nodes.some(function (n) {
-        return x >= left(n.id) && x <= right(n.id) && py >= top(n.id) && py <= top(n.id) + boxH;
+      texts.forEach(function (t) { svg.appendChild(t); });             /* above every line */
+      taken.forEach(function (r) {
+        var count = counts[r.edge.id], w = pillWidth(count);
+        svg.appendChild(el("rect", "flow-pill", { x: r.pill[0] - w / 2, y: r.pill[1] - PILL_H / 2,
+                                                  width: w, height: PILL_H, rx: PILL_H / 2 }));
+        svg.appendChild(el("text", "flow-count", { x: r.pill[0], y: r.pill[1] + 3.5 }, count));
       });
-    }
-
-    /* the first spot at, above or below the route's own that no other number is near */
-    function place(route, placed, taken) {
-      var x = route.label[0], base = route.label[1];
-      var free = function (py) {
-        var covered = taken.some(function (t) {
-          return x + 6 > t.x0 && x - 6 < t.x1 && py + 2 > t.y0 && py - 8 < t.y1;
-        });
-        return !covered && !inBox(x, py) && placed.every(function (p) {
-          return Math.abs(p.y - py) >= 10 || Math.abs(p.x - x) >= 16;
-        });
-      };
-      var spot = base;
-      for (var i = 1; !free(spot) && i <= 2 * Math.floor(Math.max(route.slide, 60) / 10); i += 1) {
-        spot = base + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 11;
-      }
-      placed.push({ x: x, y: spot });
-      return { x: x, y: spot };
-    }
-
-    function arrow(end, dir) {
-      var x = end[0], ay = end[1];
-      var dx = dir === "right" ? 1 : dir === "left" ? -1 : 0;
-      var dy = dir === "down" ? 1 : dir === "up" ? -1 : 0;
-      var bx = x - 5 * dx, by = ay - 5 * dy;
-      return "M" + x + " " + ay + " L" + (bx - 3 * dy) + " " + (by - 3 * dx) +
-        " L" + (bx + 3 * dy) + " " + (by + 3 * dx) + " Z";
+      show();
     }
   }
 
@@ -358,6 +545,7 @@
     if (badge && badge.kind === "abandoned") svg.classList.add("is-dim");
     var counts = overlay.edges || {};
     definition.edges.forEach(function (e) {
+      if (isOverlay(e, at, counts)) return;
       var taken = counts[e.id] ? "is-taken" : "is-untaken";
       svg.appendChild(el("path", "flow-edge " + taken, { d: edgePath(e) }));
     });

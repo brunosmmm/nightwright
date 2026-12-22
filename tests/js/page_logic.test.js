@@ -7,7 +7,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { Document, Clock } = require("./fakedom.js");
+const { Document, Clock, checkGeometry, flatten, overlayEdges } = require("./fakedom.js");
 
 const STATIC = path.join(__dirname, "..", "..", "src", "nightwright", "agentic", "dashboard", "static");
 const APP = require(path.join(STATIC, "app.js"));
@@ -17,7 +17,7 @@ const DATA_IDS = ["flow", "needs", "counts", "spend", "active", "health", "event
 // every attribute the page sets; of the SVG ones (SPEC-0610) only aria-label is data-derived
 const ATTRS = ["max", "aria-valuenow", "aria-valuemax", "title", "data-esc", "type", "open",
   "viewBox", "width", "role", "aria-label", "x", "y", "rx", "height", "d",
-  "tabindex", "aria-pressed", "data-node"];
+  "tabindex", "aria-pressed", "data-node", "data-mark-x", "data-edge", "data-loop"];
 
 const GEN = Date.parse("2026-11-04T10:00:00+00:00");
 const settle = () => new Promise((r) => setImmediate(r));
@@ -481,7 +481,10 @@ test("flow cards on real snapshot output", { skip: !process.env.NW_DASH_FIXTURE 
     const width = Number(svg.attrs.viewBox.split(" ")[2]);
     assert.ok(width <= 270);
     assert.equal(byClass(card, "flow-node").length, s.flow_definition.nodes.length);
-    assert.equal(byClass(card, "flow-edge").length, s.flow_definition.edges.length);
+    // SPEC-0615: a card draws no overlay edge; every taken and spine edge stays
+    const hidden = overlayEdges(s.flow_definition, r.flow.edges, "compact");
+    assert.equal(byClass(card, "flow-edge").length, s.flow_definition.edges.length - hidden.length);
+    assert.equal(byClass(card, "is-overlay").length, 0);
     assert.equal(byClass(card, "is-taken").length, Object.keys(r.flow.edges).length);
     // labels: two baselines, neighbours never share one, and same-baseline ones are far apart
     const labels = byClass(card, "flow-label");
@@ -633,29 +636,6 @@ async function openDrill(doc) {
   return t;
 }
 
-// nodes, frames, edge numbers: the geometry the page draws, whatever the counts
-function checkGeometry(svg) {
-  const [, , width, height] = svg.attrs.viewBox.split(" ").map(Number);
-  assert.ok(width <= 280);
-  assert.equal(svg.attrs.width, "100%");
-  const boxes = byClass(svg, "flow-box").map((b) => ["x", "y", "width", "height"].map((k) => Number(b.attrs[k])));
-  boxes.forEach(([x, y, w, h], a) => {
-    assert.ok(h >= 44 && x >= 0 && x + w <= width && y >= 0 && y + h <= height);
-    boxes.forEach(([x2, y2, w2, h2], b) => {
-      if (a < b) assert.ok(x + w <= x2 || x2 + w2 <= x || y + h <= y2 || y2 + h2 <= y, `boxes ${a} ${b}`);
-    });
-  });
-  const at = byClass(svg, "flow-count").map((c) => [Number(c.attrs.x), Number(c.attrs.y)]);
-  at.forEach(([x, y], a) => {
-    assert.ok(x >= 0 && x <= width && y >= 0 && y <= height, `count ${x},${y}`);
-    assert.ok(!boxes.some(([bx, by, w, h]) => x >= bx && x <= bx + w && y >= by && y <= by + h), `count in a box ${x},${y}`);
-    at.forEach(([x2, y2], b) => {
-      if (a < b) assert.ok(Math.abs(y - y2) >= 10 || Math.abs(x - x2) >= 16, `counts ${x},${y} ${x2},${y2}`);
-    });
-  });
-  return at.length;
-}
-
 test("drill flow: nodes, frames, edges, figures, dominant and geometry on real output", DRILL_SKIP, async () => {
   const d = drillDoc();
   const t = await openDrill(d);
@@ -698,14 +678,16 @@ test("drill flow: nodes, frames, edges, figures, dominant and geometry on real o
   assert.ok(card.textContent.includes("GATING → IMPLEMENTING ×1"));
   assert.ok(card.textContent.includes("Unplaced runs: 1 · cost $0.25"));
   assert.ok(byClass(card, "flow-gap").some((e) => e.textContent.startsWith("gap: ledger: line")));
-  assert.equal(checkGeometry(svg), taken.length);
+  assert.equal(checkGeometry(svg, d.flow_definition), taken.length);
+  assert.ok(Number(svg.attrs.viewBox.split(" ")[2]) <= 1360);
 
   // the worst case: every counted edge taken, three digits
   const all = drillDoc();
   counted.forEach((e) => { all.flow.edges[e.id] = 888; });
   all.flow.other = [];
   const full = await openDrill(all);
-  assert.equal(checkGeometry(svgOf(flowCardOf(full))), counted.length);
+  assert.equal(checkGeometry(svgOf(flowCardOf(full)), d.flow_definition), counted.length);
+  assert.ok(Number(svgOf(flowCardOf(full)).attrs.viewBox.split(" ")[2]) <= 1360);
   assert.ok(flowCardOf(full).textContent.includes("Other transitionsnone"));
 });
 
@@ -716,13 +698,139 @@ function expectedFigs(node, row, dominant) {
   const s = row.time_s;
   const dur = s === null ? "time not recorded" : (s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m`
     : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`) + (row.time_basis === "agent" ? " agent" : "");
-  const out = [`×${row.visits} · ${dur}`];
+  const line = `×${row.visits} · ${dur}`;            // split when too long for its box
+  const out = line.length > (s === null ? 19 : 17) ? [`×${row.visits}`, dur] : [line];
   if (row.runs) {
     out.push(row.cost_usd === null ? "cost not recorded"
       : `$${row.cost_usd.toFixed(2)}${row.cost_unrecorded_runs ? "+" : ""}`);
   }
   return dominant ? out.concat("most time") : out;
 }
+
+test("drill flow: headers, the review row and the lanes", DRILL_SKIP, async () => {
+  const d = drillDoc();
+  const def = d.flow_definition, at = def.layout.full;
+  def.edges.filter((e) => e.counted).forEach((e) => { d.flow.edges[e.id] = 7; });    // looped
+  const t = await openDrill(d);
+  const svg = svgOf(flowCardOf(t));
+  checkGeometry(svg, def);
+  const heads = byClass(svg, "flow-head").sort((a, b) => Number(a.attrs.x) - Number(b.attrs.x));
+  assert.deepEqual(heads.map((h) => h.textContent), ["Spec", "Implement", "Gates", "Review", "Close", "Delivered"]);
+  assert.equal(new Set(heads.map((h) => h.attrs.y)).size, 1);
+  const box = (id) => byClass(nodeOf(t, id), "flow-box")[0].attrs;
+  const main = Number(box("implement").y), height = Number(box("implement").height);
+  const side = Number(box("gate_triage").y);
+  const path = (id) => flatten(byClass(svg, "flow-edge")[def.edges.findIndex((e) => e.id === id)].attrs.d);
+  const review = ["review_packet", "reviewers", "collator", "review_triage"];
+  assert.equal(new Set(review.map((id) => box(id).y)).size, 1);
+  review.slice(1).forEach((id, i) => {
+    const pts = path(`${review[i]}>${id}`);
+    assert.equal(pts.length, 2);
+    assert.equal(pts[0][1], pts[1][1]);
+  });
+  let loops = 0, skips = 0;
+  for (const e of def.edges) {
+    const [ca, ra] = at[e.from], [cb, rb] = at[e.to];
+    if (ra || rb) continue;
+    const ys = path(e.id).map((p) => p[1]);
+    if (cb < ca) {
+      loops += 1;
+      assert.ok(Math.min(...ys) < main && Math.max(...ys) <= main, e.id);
+      assert.ok(Math.min(...ys) > Number(heads[0].attrs.y), e.id);          // below the header row
+    } else if (cb - ca > 1) {
+      skips += 1;
+      assert.ok(Math.max(...ys) > side + height, e.id);
+    }
+  }
+  assert.ok(loops >= 2 && skips >= 2);
+});
+
+test("drill flow: overlay edges show with their nodes and move nothing", DRILL_SKIP, async () => {
+  const d = drillDoc();
+  const def = d.flow_definition;
+  const hidden = overlayEdges(def, d.flow.edges, "full");
+  assert.ok(hidden.length > 0 && hidden.length < def.edges.length);
+  const t = await openDrill(d);
+  const paths = (cls) => byClass(svgOf(flowCardOf(t)), cls);
+  const ids = (cls) => paths("flow-edge").map((p, i) => [p, def.edges[i].id])
+    .filter(([p]) => p.classList.contains(cls)).map(([, id]) => id);
+  const touching = (...nodes) => hidden.filter((e) => nodes.includes(e.from) || nodes.includes(e.to)).map((e) => e.id);
+  const spots = () => byClass(svgOf(flowCardOf(t)), "flow-box").concat(paths("flow-pill"))
+    .map((r) => `${r.attrs.x},${r.attrs.y}`);
+  const same = (want) => {
+    assert.deepEqual(ids("is-shown"), want);
+    assert.equal(byClass(svgOf(flowCardOf(t)), "flow-arrow").filter((a) => a.classList.contains("is-shown")).length, want.length);
+  };
+  assert.deepEqual(ids("is-overlay"), hidden.map((e) => e.id));
+  same([]);
+  const still = spots();
+  const [a, b] = ["implement", "close"];
+  assert.ok(touching(a).length && touching(b).length);
+  nodeOf(t, a).fire("mouseenter");
+  same(touching(a));
+  nodeOf(t, a).fire("mouseleave");
+  same([]);
+  nodeOf(t, a).fire("focus");
+  same(touching(a));
+  nodeOf(t, a).fire("mouseenter");                       // leaving by pointer keeps the focus's
+  nodeOf(t, a).fire("mouseleave");
+  same(touching(a));
+  nodeOf(t, a).fire("mouseenter");                       // and blur keeps the pointer's
+  nodeOf(t, a).fire("blur");
+  same(touching(a));
+  nodeOf(t, a).fire("mouseleave");
+  same([]);
+  assert.deepEqual(spots(), still);
+  t.doc.activeElement = null;
+  nodeOf(t, a).click();
+  same(touching(a));
+  assert.deepEqual(spots(), still);
+  nodeOf(t, b).fire("mouseenter");
+  same(touching(a, b));
+  nodeOf(t, b).fire("mouseleave");
+  same(touching(a));
+  nodeOf(t, a).click();
+  same([]);
+});
+
+test("drill flow: empty nodes recede unless selected or marked", DRILL_SKIP, async () => {
+  const d = drillDoc();
+  const t = await openDrill(d);
+  const empty = () => byClass(flowCardOf(t), "is-empty").map((g) => g.attrs["data-node"]);
+  assert.deepEqual(empty(), d.flow_definition.nodes.map((n) => n.id)
+    .filter((id) => !d.flow.nodes[id].visits && !d.flow.nodes[id].runs && id !== d.flow.current_leaf));
+  assert.ok(empty().includes("close"));
+  nodeOf(t, "close").click();
+  assert.ok(!empty().includes("close") && empty().includes("delivered"));
+  const marked = drillDoc();
+  Object.assign(marked.flow, { current: "close", current_leaf: "close" });
+  const m = await openDrill(marked);
+  assert.ok(!nodeOf(m, "close").classList.contains("is-empty"));
+});
+
+test("drill flow: the graph scrolls in its box, opens at the mark and keeps its place", DRILL_SKIP, async () => {
+  const d = drillDoc();
+  const t = await openDrill(d);
+  const scroll = () => byClass(flowCardOf(t), "flow-scroll")[0];
+  const svg = svgOf(flowCardOf(t));
+  assert.equal(scroll().children[0], svg);
+  assert.equal(svg.style.minWidth, svg.attrs.viewBox.split(" ")[2] + "px");
+  const box = byClass(nodeOf(t, d.flow.current_leaf), "flow-box")[0].attrs;
+  const mark = Number(box.x) + Number(box.width) / 2;
+  assert.equal(Number(svg.attrs["data-mark-x"]), mark);
+  assert.equal(scroll().scrollLeft, mark);                     // no widths here: scale 1
+  scroll().scrollLeft = 123;
+  nodeOf(t, "implement").click();
+  assert.notEqual(svgOf(flowCardOf(t)), svg);
+  assert.equal(scroll().scrollLeft, 123);
+  assert.equal(svgOf(flowCardOf(t)).style.minWidth, svg.style.minWidth);
+
+  const group = drillDoc();                                    // a marked frame counts too
+  Object.assign(group.flow, { current: "review", current_leaf: null });
+  const g = await openDrill(group);
+  const frame = byClass(byClass(flowCardOf(g), "is-current")[0], "flow-frame")[0].attrs;
+  assert.equal(Number(svgOf(flowCardOf(g)).attrs["data-mark-x"]), Number(frame.x) + Number(frame.width) / 2);
+});
 
 test("drill flow: every node shows the figures of its own row", DRILL_SKIP, async () => {
   const distinct = drillDoc();                              // no two nodes alike, no field alike
@@ -744,7 +852,7 @@ test("drill flow: missing values are words; the mark goes to a leaf or a frame",
   Object.assign(d.flow.nodes.delivered, { visits: 1 });
   Object.assign(d.flow, { current: "review", current_leaf: null, unplaced: { runs: 2, cost_usd: null } });
   const t = await openDrill(d);
-  assert.deepEqual(figsOf(t, "close"), ["×1 · time not recorded", "cost not recorded"]);
+  assert.deepEqual(figsOf(t, "close"), ["×1", "time not recorded", "cost not recorded"]);
   assert.deepEqual(figsOf(t, "delivered"), ["×1"]);
   assert.ok(flowCardOf(t).textContent.includes("Unplaced runs: 2 · cost not recorded"));
   const marked = byClass(flowCardOf(t), "is-current");
@@ -1112,28 +1220,16 @@ const reviewEdges = (t) => ["review_packet>reviewers", "reviewers>collator", "co
 const loopButton = (t, n) => flowCardOf(t).find((e) => e.tag === "button" && e.attrs["data-loop"] === String(n))[0];
 const panelText = (t) => byClass(flowCardOf(t), "loop-panel")[0].textContent;
 
-// labels at a generous 6 units a character: inside the graph, off the boxes, the other numbers and
-// the first lane right of the main column (x 137)
+// the artifact labels sit centred under their source node, clear of everything (SPEC-0615)
 function checkLabels(svg) {
-  checkGeometry(svg);
-  const [, , width, height] = svg.attrs.viewBox.split(" ").map(Number);
-  const rect = (b) => ["x", "y", "width", "height"].map((k) => Number(b.attrs[k]));
-  const boxes = byClass(svg, "flow-box").concat(byClass(svg, "flow-ring")).map(rect)
-    .filter((b) => b[2] < 140);                            // node boxes and rings, not a group's
-  const spots = byClass(svg, "flow-edge-label").map((l) => {
-    const x = Number(l.attrs.x), y = Number(l.attrs.y);
-    return { text: l.textContent, x0: x, x1: x + 5.5 * l.textContent.length, y0: y - 8, y1: y + 2 };
-  });
-  spots.forEach((s, a) => {
-    assert.ok(s.x0 >= 0 && s.x1 <= 137 && s.x1 <= width && s.y0 >= 0 && s.y1 <= height, s.text);
-    boxes.forEach(([x, y, w, h]) => assert.ok(s.x1 <= x || s.x0 >= x + w || s.y1 <= y || s.y0 >= y + h, `${s.text} in a box`));
-    spots.forEach((o, b) => {
-      if (a < b) assert.ok(s.y1 <= o.y0 || o.y1 <= s.y0, `${s.text} over ${o.text}`);
-    });
-    byClass(svg, "flow-count").forEach((c) => {
-      const x = Number(c.attrs.x), y = Number(c.attrs.y);
-      assert.ok(x + 3 <= s.x0 || x - 3 >= s.x1 || y <= s.y0 || y - 8 >= s.y1, `${s.text} over a count`);
-    });
+  const definition = leanDoc().flow_definition;
+  checkGeometry(svg, definition);
+  byClass(svg, "flow-edge-label").forEach((l) => {
+    const e = definition.edges.find((x) => x.id === l.attrs["data-edge"]);
+    const node = byClass(svg, "flow-node").find((g) => g.attrs["data-node"] === e.from);
+    const box = byClass(node, "flow-box")[0].attrs;
+    assert.equal(Number(l.attrs.x), Number(box.x) + Number(box.width) / 2, e.id);
+    assert.ok(Number(l.attrs.y) - 8 >= Number(box.y) + Number(box.height), e.id);
   });
 }
 

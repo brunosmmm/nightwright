@@ -1,7 +1,7 @@
 ---
 id: SPEC-0615
 title: "Flow graph: left-to-right layout, count pills and overlay edges on demand"
-status: accepted
+status: done
 owner: user
 created: 2026-12-22
 updated: 2026-12-22
@@ -158,34 +158,34 @@ unless it is selected or carries a position mark. Its `aria-label` and selection
 
 ## Acceptance criteria
 
-- [ ] In the full view, node x increases with `layout.full` `col` and y with `row`, for the
+- [x] In the full view, node x increases with `layout.full` `col` and y with `row`, for the
       drilldown and `#/flow`.
-- [ ] With counts up to three digits the `viewBox` is at most 1360 units wide; boxes are at least
+- [x] With counts up to three digits the `viewBox` is at most 1360 units wide; boxes are at least
       44 high and do not intersect each other; everything drawn lies inside the `viewBox`.
-- [ ] The SVG has `width="100%"`, a `min-width` of its `viewBox` width and no `max-width`, inside
+- [x] The SVG has `width="100%"`, a `min-width` of its `viewBox` width and no `max-width`, inside
       `.flow-scroll`; at 360 px the page does not scroll sideways, and at 1440 px the graph spans
       the card without scrolling.
-- [ ] `min-width` is set by `app.js` through CSSOM; no `style` attribute is set, and
+- [x] `min-width` is set by `app.js` through CSSOM; no `style` attribute is set, and
       `tests/test_dashboard_assets.py` passes unchanged.
-- [ ] No edge path or arrowhead, shown or hidden, crosses a node box.
-- [ ] The header row shows one header per group and per ungrouped node; the review leaves share one
+- [x] No edge path or arrowhead, shown or hidden, crosses a node box.
+- [x] The header row shows one header per group and per ungrouped node; the review leaves share one
       row and are joined by straight horizontal lines.
-- [ ] Every loop-back edge between row-0 nodes runs above the main row; every skipping forward edge
+- [x] Every loop-back edge between row-0 nodes runs above the main row; every skipping forward edge
       between row-0 nodes runs below the side row.
-- [ ] Every count has a pill that keeps the 2-unit clearance of Design › Count pills, with all
+- [x] Every count has a pill that keeps the 2-unit clearance of Design › Count pills, with all
       counted edges taken and with a looped campaign.
-- [ ] With nothing selected or hovered, no overlay edge is shown, and every taken, uncounted and
+- [x] With nothing selected or hovered, no overlay edge is shown, and every taken, uncounted and
       spine edge is.
-- [ ] Selecting, hovering or focusing a node shows exactly the overlay edges that touch it (plus
+- [x] Selecting, hovering or focusing a node shows exactly the overlay edges that touch it (plus
       the selected node's); leaving or clearing hides them; no node or pill moves.
-- [ ] Compact cards draw no overlay edge; they keep every taken and spine edge, marks and size.
-- [ ] A `none recorded` node is dimmed unless selected or marked.
-- [ ] Artifact labels appear under their source node, overlapping no box, pill or other label.
-- [ ] The first draw of a campaign brings the marked node into view; a redraw keeps the scroll
+- [x] Compact cards draw no overlay edge; they keep every taken and spine edge, marks and size.
+- [x] A `none recorded` node is dimmed unless selected or marked.
+- [x] Artifact labels appear under their source node, overlapping no box, pill or other label.
+- [x] The first draw of a campaign brings the marked node into view; a redraw keeps the scroll
       position and the focused node.
-- [ ] Click, Enter and Space selection, the timeline and run filters, `most time`, the parked mark,
+- [x] Click, Enter and Space selection, the timeline and run filters, `most time`, the parked mark,
       edge weights and `flow not available` behave as before.
-- [ ] No document, CLI output or `agentic/flow.py` changes.
+- [x] No document, CLI output or `agentic/flow.py` changes.
 
 ## Test plan
 
@@ -224,6 +224,37 @@ unless it is selected or carries a position mark. Its `aria-label` and selection
 - **Regression guard:** the affected tests, including `tests/test_dashboard_flow_drill.py`,
   `tests/test_dashboard_page.py`, `tests/test_dashboard_assets.py` and `tests/test_flow.py`.
 
+### Test record (2026-12-22)
+
+- `tests/test_dashboard_page_logic.py`, `tests/test_dashboard_flow_aggregate.py`,
+  `tests/test_dashboard_assets.py` (unchanged), `tests/test_dashboard_flow_drill.py`,
+  `tests/test_dashboard_page.py`, `tests/test_dashboard_live.py`,
+  `tests/test_dashboard_answer_page.py`, `tests/test_flow.py`: 89 passed, 1 skipped.
+- `python3 tools/affected_tests.py --run uv run pytest -q -n 8`: 2551 passed, 3 skipped. The full
+  suite was left to gating.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
+- Manual, in headless Chromium against a loopback server run from this worktree on the real data
+  dir: a merged (IDEA-1529), a parked (IDEA-1160) and an implementing (IDEA-1534) campaign and
+  `#/flow`, at 1440 px and 360 px, light and dark.
+  - No console or CSP errors and no sideways page scroll in any of the 16 views.
+  - At 1440 px the three campaigns span the card without scrolling. `#/flow` has four-digit
+    counts (1412 units) and scrolls 14 px inside its box.
+  - At 360 px each campaign opened scrolled to its mark, and `#/flow` at the left.
+  - Hover, focus (`element.focus()`, not a Tab key press) and click showed edges of that node
+    only, and leaving or blurring hid them. Cards drew no overlay edge.
+  - Screenshots looked at: merged light 1440, `#/flow` dark 1440, a selected node, parked light
+    360 and the cards. No count touched a line or a box in them.
+
+### As shipped
+
+- Boxes are 100 units wide (112 before), so figure lines wrap sooner: over 17 characters (18
+  before), or over 19 for `time not recorded` lines (22 before).
+- Pills keep 4 units from node boxes, more than the 2 required. A current group's outer ring is
+  not something pills avoid.
+- On a marked group, the first draw brings the frame's centre into view. On a narrow page the
+  frame's marker, at its corner, can be outside it.
+- The geometry check both page tests use is `checkGeometry` in `tests/js/fakedom.js`.
+
 ## Rollout / migration
 
 Static assets only; no data moves. It takes effect when the dashboard serves the new files and the
@@ -231,11 +262,11 @@ page is reloaded. Revert the commit to roll back.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

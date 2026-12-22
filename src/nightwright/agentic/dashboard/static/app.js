@@ -1258,6 +1258,7 @@ function createApp(env) {
     ag.doc = null;
     if (filters === null) return;
     ["agg-msg", "agg-summary", "agg-graph", "agg-node", "agg-other"].forEach(function (id) { put(id, []); });
+    ag.scroll = null;
     renderAggBar();
     loadAgg();
   }
@@ -1395,12 +1396,15 @@ function createApp(env) {
     var focused = active && active.getAttribute ? active.getAttribute("data-node") : null;
     var nodes = {};
     put("agg-summary", aggSummary(d));
-    put("agg-graph", [flowLib.renderFlow(doc, d.definition, d, d.caption,
-                                         { view: "full", selected: ag.node, onSelect: aggSelect,
-                                           nodes: nodes, edgeWeights: edgeWeights(d) })]);
+    var left = ag.scroll ? ag.scroll.scrollLeft || 0 : 0;
+    ag.scroll = flowScroll(flowLib.renderFlow(doc, d.definition, d, d.caption,
+                                              { view: "full", selected: ag.node, onSelect: aggSelect,
+                                                nodes: nodes, edgeWeights: edgeWeights(d) }));
+    put("agg-graph", [ag.scroll]);
     put("agg-node", aggNode(d));
     put("agg-other", aggOther(d));
-    if (focused && nodes[focused]) nodes[focused].focus();
+    if (focused && nodes[focused]) nodes[focused].focus({ preventScroll: true });
+    ag.scroll.scrollLeft = left;
   }
 
   var dv = { cid: null, doc: null, gen: 0, loading: null, open: {}, raw: false, node: null, loop: null, flowSig: null,
@@ -1433,6 +1437,7 @@ function createApp(env) {
     dv.node = null;
     dv.loop = null;
     dv.flowSig = null;
+    dv.scroll = null;
     dv.gen += 1;
     if (cid) {
       put("drill-title", [el("span", "", cid)]);
@@ -1487,6 +1492,24 @@ function createApp(env) {
   }
 
   /* ---- the drilldown's flow graph and node selection (SPEC-0611) ---- */
+
+  function viewWidth(svg) { return Number(svg.getAttribute("viewBox").split(" ")[2]); }
+
+  /* SPEC-0615: the full graph scrolls sideways in its own box rather than shrink its text; the
+     least width depends on the counts, so it is set here (CSSOM, the CSP allows no attribute) */
+  function flowScroll(svg) {
+    var box = el("div", "flow-scroll");
+    svg.style.minWidth = viewWidth(svg) + "px";
+    box.appendChild(svg);
+    return box;
+  }
+
+  function scrollToMark(box, svg) {
+    var x = svg.getAttribute("data-mark-x");
+    if (x === null) return;
+    var scale = (box.scrollWidth || viewWidth(svg)) / viewWidth(svg);
+    box.scrollLeft = Math.max(0, Number(x) * scale - (box.clientWidth || 0) / 2);
+  }
 
   function flowOk(d) {
     return !!(d.flow_definition && !isErr(d.flow_definition) && d.flow && !isErr(d.flow) && d.flow.nodes);
@@ -1631,7 +1654,8 @@ function createApp(env) {
     var sig = JSON.stringify([ok, ok && d.flow_definition, drawn, dv.node, a, lp && lp.loop]);
     if (sig === dv.flowSig) return;
     dv.flowSig = sig;
-    if (!ok) { put("drill-flow", [el("p", "muted", "flow not available")]); return; }
+    if (!ok) { dv.scroll = null; put("drill-flow", [el("p", "muted", "flow not available")]); return; }
+    var left = dv.scroll ? dv.scroll.scrollLeft || 0 : null;      /* null: the first draw */
     var active = doc.activeElement;
     var focused = active && active.getAttribute ? active.getAttribute("data-node") : null;
     var onLoop = active && active.getAttribute ? active.getAttribute("data-loop") : null;
@@ -1643,8 +1667,11 @@ function createApp(env) {
     var head = [el("p", "", caption), el("p", "muted flow-loop", loopText(o))];
     var bar = lp ? loopBar(a, lp) : null;
     var panel = lp ? loopPanel(lp, a.gaps) : el("p", "muted art-none", artifactsOk(a) ? "artifacts not recorded" : "artifacts not available");
-    put("drill-flow", head.concat(bar ? [bar] : [], [svg, panel], flowNotes(o)));
-    if (focused && nodes[focused]) nodes[focused].focus();
+    var box = dv.scroll = flowScroll(svg);
+    put("drill-flow", head.concat(bar ? [bar] : [], [box, panel], flowNotes(o)));
+    if (focused && nodes[focused]) nodes[focused].focus({ preventScroll: true });
+    if (left === null) scrollToMark(box, svg);
+    else box.scrollLeft = left;
     if (bar && onLoop) {
       Array.prototype.forEach.call(bar.children, function (b) {
         if (b.getAttribute && b.getAttribute("data-loop") === onLoop) b.focus();

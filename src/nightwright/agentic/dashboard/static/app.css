@@ -189,14 +189,20 @@ button.tl-line.quiet, .tl-line.quiet { color: var(--muted); }
 
 /* SPEC-0611: the drilldown's full flow graph. */
 .card.flow-full { padding-left: 0.5rem; padding-right: 0.5rem; }
-.flow-full .flow-graph { max-width: 28rem; margin: 0 auto; }
+.flow-scroll { max-width: 100%; overflow-x: auto; }
 .flow-full .flow-node { cursor: pointer; }
 .flow-full .flow-node:focus { outline: none; }
 .flow-full .flow-node:focus-visible .flow-box { stroke: var(--fg); stroke-width: 3.5; }
 .flow-fig, .flow-count, .flow-frame-label { fill: var(--fg); font-size: 10px; text-anchor: middle; }
-.flow-edge-label { fill: var(--fg); font-size: 10px; text-anchor: start; paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
+.flow-edge-label { fill: var(--fg); font-size: 10px; text-anchor: middle; paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
 .flow-count { font-weight: 700; paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
-.flow-frame-label { fill: var(--muted); text-anchor: start; }
+.flow-head { fill: var(--fg); font-size: 12px; font-weight: 700; text-anchor: middle; }
+.flow-frame-label { text-anchor: start; }
+.flow-pill { fill: var(--card); stroke: var(--line); stroke-width: 1; }
+/* SPEC-0615: an edge never taken shows with its nodes; an empty node recedes */
+.flow-edge.is-overlay, .flow-arrow.is-overlay { display: none; }
+.flow-edge.is-overlay.is-shown, .flow-arrow.is-overlay.is-shown { display: inline; }
+.flow-node.is-empty { opacity: 0.6; }
 .flow-frame { fill: none; stroke: var(--line); stroke-width: 1; }
 .flow-edge.is-internal { stroke-width: 1; }
 .flow-arrow { fill: var(--muted); }

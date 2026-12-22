@@ -5,7 +5,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { Document, Clock } = require("./fakedom.js");
+const { Document, Clock, checkGeometry, overlayEdges } = require("./fakedom.js");
 
 const STATIC = path.join(__dirname, "..", "..", "src", "nightwright", "agentic", "dashboard", "static");
 const APP = require(path.join(STATIC, "app.js"));
@@ -135,6 +135,27 @@ test("sample line, loops, edge counts, weights and other transitions", SKIP, asy
   const other = t.at("agg-other").textContent;
   assert.ok(other.startsWith("Other transitions"));
   d.other.forEach((o) => assert.ok(other.includes(`${o.from} → ${o.to} ×${o.count}`)));
+});
+
+test("left to right in a scroll box, four-digit pills clear, overlay edges on select", SKIP, async () => {
+  const d = fixture().all;
+  d.definition.edges.filter((e) => e.counted && d.edges[e.id]).forEach((e) => { d.edges[e.id] = 8888; });
+  const t = await open("#/flow", () => resp(200, d));
+  const svg = svgOf(t);
+  const [box] = byClass(t.at("agg-graph"), "flow-scroll");
+  assert.equal(box.children[0], svg);
+  assert.equal(svg.style.minWidth, svg.attrs.viewBox.split(" ")[2] + "px");
+  assert.equal(box.scrollLeft, 0, "#/flow starts at the left");
+  assert.ok(checkGeometry(svg, d.definition) > 0);          // LR order, boxes, paths and pills
+  const hidden = overlayEdges(d.definition, d.edges, "full");
+  assert.equal(byClass(svg, "flow-edge").filter((p) => p.classList.contains("is-overlay")).length, hidden.length);
+  assert.equal(byClass(svg, "is-shown").length, 0);
+  box.scrollLeft = 77;
+  nodeOf(t, "implement").click();
+  const touching = hidden.filter((e) => e.from === "implement" || e.to === "implement");
+  assert.ok(touching.length > 0);
+  assert.equal(byClass(svgOf(t), "flow-edge").filter((p) => p.classList.contains("is-shown")).length, touching.length);
+  assert.equal(byClass(t.at("agg-graph"), "flow-scroll")[0].scrollLeft, 77);
 });
 
 test("node detail shows time and cost with their coverage", SKIP, async () => {
