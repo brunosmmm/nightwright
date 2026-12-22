@@ -15,6 +15,8 @@ from click.testing import CliRunner
 from nightwright.agentic import collator, flow as FL, history as H, journey as JY, packet
 from nightwright.agentic import personas as PS
 from nightwright.agentic import queue as Q
+from nightwright.agentic import store
+from nightwright.agentic.profiles import resolve_profile
 from nightwright.cli import cli
 
 pytestmark = pytest.mark.fast
@@ -95,6 +97,61 @@ def test_definition_shape_and_consistency():
         "review_packet>reviewers", "reviewers>collator", "collator>review_triage"}
     assert "gate_triage>close" in ids
     assert doc["ports"] == {"REVIEWING": {"entry": "review_packet", "exit": "review_triage"}}
+
+
+# the Design table: id: (kind, parent, states, personas, compact [col,row], full [col,row])
+REVIEWER_NAMES = tuple(PS.REVIEWER_PERSONAS)
+DESIGN_NODES = {
+    "spec": ("group", None, ("SPEC_WRITING", "SPEC_REVIEW"),
+             ("spec_writer", "spec_reviewer"), [0, 0], None),
+    "spec_write": ("step", "spec", ("SPEC_WRITING",), ("spec_writer",), None, [0, 0]),
+    "spec_review": ("decision", "spec", ("SPEC_REVIEW",), ("spec_reviewer",), None, [1, 0]),
+    "implement": ("step", None, ("IMPLEMENTING",), ("implementer",), [1, 0], [2, 0]),
+    "gates": ("group", None, ("GATING", "TRIAGING"), ("gate_triager",), [2, 0], None),
+    "gate_run": ("decision", "gates", ("GATING",), (), None, [3, 0]),
+    "gate_triage": ("step", "gates", ("TRIAGING",), ("gate_triager",), None, [3, 1]),
+    "review": ("group", None, ("REVIEWING", "DIVERGENCE_TRIAGE"),
+               ("review_marshal", *REVIEWER_NAMES, "findings_collator", "review_triager",
+                "divergence_triager"), [3, 0], None),
+    "review_packet": ("step", "review", ("REVIEWING",), ("review_marshal",), None, [4, 0]),
+    "reviewers": ("step", "review", ("REVIEWING",), REVIEWER_NAMES, None, [5, 0]),
+    "collator": ("step", "review", ("REVIEWING",), ("findings_collator",), None, [6, 0]),
+    "review_triage": ("decision", "review", ("REVIEWING",), ("review_triager",), None, [7, 0]),
+    "divergence": ("decision", "review", ("DIVERGENCE_TRIAGE",), ("divergence_triager",),
+                   None, [7, 1]),
+    "close": ("step", None, ("CLOSING",), ("conflict_resolver",), [4, 0], [8, 0]),
+    "delivered": ("terminal", None, ("MERGED", "HANDED_OFF"), (), [5, 0], [9, 0]),
+}
+DESIGN_LOOP_EDGES = {
+    "gates>implement", "review>implement", "close>gates", "spec_review>spec_write",
+    "gate_triage>gate_run", "gate_triage>implement", "review_triage>implement",
+    "divergence>implement", "close>gate_triage",
+}
+DESIGN_FORWARD_EDGES = {
+    "spec>implement", "implement>gates", "gates>review", "gates>close", "review>close",
+    "close>delivered", "spec_write>spec_review", "spec_review>implement",
+    "spec_write>implement", "implement>gate_run", "gate_run>gate_triage",
+    "gate_run>review_packet", "gate_run>close", "gate_triage>close", "review_packet>reviewers",
+    "reviewers>collator", "collator>review_triage", "review_triage>divergence",
+    "review_triage>close",
+}
+
+
+def test_definition_matches_the_design_table():
+    doc = FL.definition()
+    assert [n["id"] for n in doc["nodes"]] == list(DESIGN_NODES)
+    for node in doc["nodes"]:
+        kind, parent, states, personas, compact, full = DESIGN_NODES[node["id"]]
+        assert (node["kind"], node["parent"]) == (kind, parent), node["id"]
+        assert node["level"] == ("compact" if compact else "full"), node["id"]
+        assert sorted(node["states"]) == sorted(states), node["id"]
+        assert sorted(node["personas"]) == sorted(personas), node["id"]
+        assert doc["layout"]["compact"].get(node["id"]) == compact, node["id"]
+        assert doc["layout"]["full"].get(node["id"]) == full, node["id"]
+    assert {e["id"]: e["kind"] for e in doc["edges"]} == {
+        **dict.fromkeys(DESIGN_LOOP_EDGES, "loop"),
+        **dict.fromkeys(DESIGN_FORWARD_EDGES, "forward")}
+    assert FL.OVERLAY_STATES == ("QUEUED", "OPENING", "WAITING", "PARKED", "ABANDONED")
 
 
 def test_definition_is_a_copy():
@@ -384,6 +441,13 @@ def test_cli_overlay_matches_history_and_writes_nothing(invoke):
     history = H.campaign_history(invoke.cfg, LOOP_CID, cache=False)
     assert doc["schema"] == "nw.flow.overlay.v1" and doc["campaign"] == LOOP_CID
     assert doc["caption"] in text.output and "implement" in text.output
+    state = store.campaign_state(invoke.cfg, LOOP_CID)
+    ledger = store.read_ledger(invoke.cfg, LOOP_CID)
+    limit = resolve_profile(invoke.cfg, state.get("profile")).get("loop_max")
+    loops = (state.get("counters") or {}).get("loops", 0)
+    assert limit is not None and doc["loop_max"] == limit and doc["loops"] == loops
+    assert doc["caption"] == JY.why(state, ledger, JY.waiting_for(state, ledger),
+                                    loops=f"{loops}/{limit}")
     wall = {p["phase"]: p["wall_s"] for p in history["phases"]}
     for node, phase in (("spec", "spec"), ("implement", "implement"), ("gates", "gate"),
                         ("close", "close"), ("review", "review")):
@@ -409,3 +473,92 @@ def test_cli_spec_id_and_unknown(invoke):
     assert invoke("SPEC-0394").exit_code == 0
     missing = invoke("NOPE")
     assert missing.exit_code == 1 and "no campaign 'NOPE'" in missing.stderr
+
+
+def _campaign(cfg, state, ledger, runs=()):
+    """Write one campaign (state, ledger, run records) into the temporary data dir."""
+    root = store.campaign_dir(cfg, state["id"])
+    root.mkdir(parents=True)
+    (root / "state.json").write_text(json.dumps(state))
+    (root / "ledger.jsonl").write_text("".join(json.dumps(e) + "\n" for e in ledger))
+    for rid, record in runs:
+        run_dir = store.runs_dir(cfg, state["id"]) / rid
+        run_dir.mkdir(parents=True)
+        (run_dir / "run.json").write_text(json.dumps(record))
+
+
+def test_cli_waiting_campaign_uses_project_limit_and_reviewers(invoke):
+    repo = invoke.tmp / "repo"
+    personas, profiles = repo / ".nw" / "personas", repo / ".nw" / "profiles"
+    personas.mkdir(parents=True)
+    profiles.mkdir(parents=True)
+    (personas / "docs_reviewer.yaml").write_text(
+        "schema: nw.persona.v1\nname: docs_reviewer\nrole: reviewer\n"
+        "template: docs_reviewer.md\n")
+    (personas / "docs_reviewer.md").write_text("Review the docs.\n")
+    (profiles / "balanced.yaml").write_text("schema: nw.profile.v1\nloop_max: 7\n")
+    state = {"id": "IDEA-1-20261201-aaaa", "state": "WAITING", "created_at": _ts(0),
+             "profile": "balanced", "repo": {"root": str(repo)}, "counters": {"loops": 2},
+             "waiting": {"resume_to": "REVIEWING", "reason": "no_slot"}}
+    ledger = _moves(*LOOPING, ("WAITING", "no_slot"))
+    _campaign(invoke.cfg, state, ledger, [("001", _run("docs_reviewer", 1.5, 30, 1))])
+
+    result = invoke(state["id"], "--json")
+    assert result.exit_code == 0, result.output
+    doc = json.loads(result.output)
+    limit = resolve_profile(invoke.cfg, "balanced", project_root=str(repo))["loop_max"]
+    assert limit == 7 and doc["loop_max"] == limit
+    assert doc["caption"] == JY.why(state, ledger, JY.waiting_for(state, ledger), loops="2/7")
+    assert doc["caption"] == "waiting for a campaign slot, then review"
+    assert doc["badge"] == {"kind": "waiting", "node": "review", "leaf": None, "owner": None,
+                            "reason": "no_slot"}
+    assert doc["unplaced"] == {"runs": 0, "cost_usd": None}
+    assert doc["nodes"]["reviewers"]["runs"] == 1
+    assert doc["nodes"]["reviewers"]["cost_usd"] == 1.5
+
+
+def _cells(output, node):
+    """The cells of `node`'s row in the text node table."""
+    for line in output.splitlines():
+        cells = [c.strip() for c in line.split("\u2502")][1:-1]
+        if cells and cells[0].removesuffix(" *") == node:
+            return cells
+    raise AssertionError(f"no row for {node} in:\n{output}")
+
+
+def test_cli_text_parked_with_unplaced_other_and_gaps(invoke):
+    state = {"id": "IDEA-2-20261201-bbbb", "state": "PARKED", "created_at": _ts(0),
+             "profile": "balanced", "park": {"reason": "loop_exhausted"},
+             "counters": {"loops": 3}}
+    ledger = [*_moves(("OPENING", "admitted"), ("SPEC_WRITING", "opened"),
+                      ("CLOSING", "waived"), ("GATING", "regate"),
+                      ("TRIAGING", "gates_failed"), ("IMPLEMENTING", "triage_fix"),
+                      ("PARKED", "loop_exhausted")),
+              {"type": "run.start", "persona": "implementer", "run_id": "003", "ts": _ts(6)}]
+    _campaign(invoke.cfg, state, ledger, [("001", _run("implementer", 0.0)),
+                                          ("002", _run("mystery", 0.25))])
+    result = invoke(state["id"])
+    assert result.exit_code == 0, result.output
+    lines = [line.strip() for line in result.output.splitlines()]
+    assert f"{state['id']}  PARKED  loops 3/3" in lines
+    assert "parked: loop limit reached (3/3)" in lines
+    assert "parked (conductor) at implement: loop_exhausted" in lines
+    assert _cells(result.output, "implement")[3] == "not recorded"          # cost, not $0.00
+    assert _cells(result.output, "delivered")[2:4] == ["not recorded"] * 2  # time, cost
+    assert "unplaced: 1 runs, cost $0.25" in lines
+    at = lines.index("other transitions:")
+    assert lines[at + 1:at + 3] == ["CLOSING -> GATING  1", "SPEC_WRITING -> CLOSING  1"]
+    assert "run 003: no run record" in lines[lines.index("gaps:") + 1:]
+
+
+def test_cli_text_unknown_state_prints_its_name(invoke):
+    state = {"id": "IDEA-3-20261201-cccc", "state": "NEWTHING", "created_at": _ts(0),
+             "profile": "no_such_profile"}
+    _campaign(invoke.cfg, state, _moves(("OPENING", "admitted"), ("NEWTHING", "new")),
+              [("001", _run("mystery", None))])
+    result = invoke(state["id"])
+    assert result.exit_code == 0, result.output
+    lines = [line.strip() for line in result.output.splitlines()]
+    assert f"{state['id']}  NEWTHING  loops 0/?" in lines
+    assert "unplaced: 1 runs, cost not recorded" in lines
+    assert _cells(result.output, "implement")[2:4] == ["not recorded"] * 2

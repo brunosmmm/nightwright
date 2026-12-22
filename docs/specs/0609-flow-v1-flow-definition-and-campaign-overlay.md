@@ -347,6 +347,10 @@ history layer's. `_campaign_history`'s output does not change.
   `nw campaign history <cid> --json`; loops and cost agreed with `nw campaign show`. Captions were
   `merged: closed`, `parked: loop limit reached (3/3)` and `merged: closed`.
 
+After review loop 1, `tests/test_flow.py` also pins the Design table and edge kinds literally, and
+checks the CLI's `loop_max`, waiting caption, project-declared reviewer and text-mode sections:
+29 passed. Only that test file changed; the guard tests and `spec_lint` were rerun.
+
 ### As shipped (2026-12-21)
 
 Additions and readings beyond the Design text, mostly from the spec review:
