@@ -1,10 +1,11 @@
 ---
 id: SPEC-0624
 title: "Dashboard drilldown: cost gauge per node as share of the run cap, most-cost tag, header cost bar"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-22
+updated: 2026-12-22
 source_idea: IDEA-1549
 tags: [dashboard, flow]
 depends_on: [SPEC-0619, SPEC-0620, SPEC-0622, SPEC-0623]
