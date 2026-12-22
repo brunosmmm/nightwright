@@ -1,9 +1,10 @@
 ---
 id: SPEC-0627
 title: "Dashboard home: show the spec title next to the number on in-flight and delivered rows"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-22
+updated: 2026-12-22
 kind: feature
 source_idea: IDEA-1562
 tags: [dashboard]
