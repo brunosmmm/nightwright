@@ -411,7 +411,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             AU.audit(srv.cfg, **base, result=r.result, status=r.status,
                      detail=r.body.get("error"))
             return self._send(r.status, r.body, headers=nostore)
-        except OSError as e:
+        except Exception as e:                  # noqa: BLE001 - an answer, never a dropped socket
             AU.audit(srv.cfg, **base, result="500", status=500, detail=str(e))
             return self._send(500, {"error": f"{type(e).__name__}: {e}"}, headers=nostore)
         if action != "plan":

@@ -11,7 +11,10 @@ import json
 import math
 import time
 
+from .. import escalations as ESC
+from .. import followups
 from .. import mailbox as MB
+from .. import store
 from . import answers as ANS
 from . import campaign as CP
 
@@ -47,6 +50,36 @@ def _word(cfg, cid, parked_at) -> dict | None:
     return None
 
 
+def last_review_keys(st: dict, events) -> list[str]:
+    """The `finding_key`s of the findings recorded in the REVIEWING visit of the newest
+    `review_outcome`: what the last finished review found, whatever happened after it."""
+    end = max((i for i, e in enumerate(events) if e.get("type") == "review_outcome"), default=None)
+    if end is None:
+        return []
+    moves = [(i, e) for i, e in enumerate(events) if e.get("type") == "transition"]
+    start = max((i for i, e in moves if i < end and e.get("to") == "REVIEWING"), default=0)
+    stop = min((i for i, e in moves if i > end), default=len(events))
+    keys = [followups.finding_key(st.get("spec_id"), str(e.get("title") or ""),
+                                  [str(f) for f in e.get("files") or [] if f is not None])
+            for e in events[start:stop]
+            if e.get("type") == "finding" and e.get("severity") != "info"]
+    return list(dict.fromkeys(keys))
+
+
+def waits_on(park: dict, decision: dict | None) -> str:
+    """Whose move it is. `queue`: it resumes by itself (`park.auto`). `you`: the park is the
+    human's, or the conductor looked at it and chose to leave it. A park the conductor made
+    itself (`human`) is its own to end, and the queue's bookkeeping waits say nothing."""
+    from .. import queue as Q
+    reason = park.get("reason")
+    if isinstance(park.get("auto"), dict) and park["auto"].get("rule"):
+        return "queue"
+    if Q.park_owner(reason) == "human":
+        return "you"
+    left = decision and decision["kind"] == "wait" and decision["by"] != "queue"
+    return "you" if left and reason != "human" else "conductor"
+
+
 def modes_of(cid, st: dict) -> list[str]:
     """The resume modes the queue would accept for this park."""
     from .. import queue as Q
@@ -78,15 +111,21 @@ def handover(cfg, cid, st: dict, events) -> dict | None:
         if isinstance(d, dict):
             decision = {"kind": d.get("kind"), "by": e.get("author") or e.get("by"),
                         "at": e.get("ts"), "text": CP.clean(e.get("text"))}
-    owner = Q.park_owner(park.get("reason"))
-    waits = "you" if owner == "human" or (decision or {}).get("kind") == "wait" else "conductor"
+    try:
+        esc = ESC.open_for(cfg, cid)
+    except (ValueError, OSError):
+        esc = None
     rounds = [{k: e.get(k) for k in ("loop", "score", "pass_score", "major", "must_fix")}
               for e in events if e.get("type") == "review_outcome"]
     try:
         loop_max = H.loop_max(cfg, st)
     except Exception:                       # noqa: BLE001 - a broken profile hides one figure
         loop_max = None
-    return {"parked_at": parked_at, "owner": owner, "waits_on": waits, "decision": decision,
+    return {"parked_at": parked_at, "owner": Q.park_owner(park.get("reason")),
+            "waits_on": waits_on(park, decision), "decision": decision,
+            "resume_at": (park.get("auto") or {}).get("resume_at"),
+            "question": {"id": esc["id"], "text": CP.clean(esc.get("question"))} if esc else None,
+            "last_review": last_review_keys(st, events),
             "word": _word(cfg, cid, parked_at), "rounds": rounds,
             "loops": int((st.get("counters") or {}).get("loops", 0) or 0), "loop_max": loop_max,
             "estimated_usd": (st.get("cost") or {}).get("estimated_usd"),
@@ -94,6 +133,27 @@ def handover(cfg, cid, st: dict, events) -> dict | None:
 
 
 # ---- requests -------------------------------------------------------------------------------
+
+def _text(v, name, n, **kw) -> str:
+    v = ANS._str(v, name, n, **kw)
+    try:
+        v.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ANS._bad(f"{name} is not valid text")
+    return v.strip()
+
+
+def _amount(v) -> float | None:
+    if v is None:
+        return None
+    try:
+        cap = float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else math.nan
+    except OverflowError:
+        cap = math.nan
+    if not math.isfinite(cap) or cap <= 0:
+        raise ANS._bad("raise_cap must be a positive amount in USD")
+    return cap
+
 
 def parse_request(body, *, apply: bool) -> tuple[str, dict, str, str | None]:
     """`(form, fields, canonical request, plan_token)`, or a 400 `Refusal`."""
@@ -114,19 +174,15 @@ def parse_request(body, *, apply: bool) -> tuple[str, dict, str, str | None]:
         if f["mode"] not in MODES:
             raise ANS._bad("mode must be one of " + ", ".join(MODES))
         note = body.get("note")
-        note = "" if note is None else ANS._str(note, "note", ANS.NOTE_MAX, empty_ok=True)
-        f["note"] = note.strip() or None
-        cap = body.get("raise_cap")
-        if cap is not None and (isinstance(cap, bool) or not isinstance(cap, (int, float))
-                                or not math.isfinite(cap) or cap <= 0):
-            raise ANS._bad("raise_cap must be a positive amount in USD")
-        f["raise_cap"] = None if cap is None else float(cap)
+        f["note"] = None if note is None else \
+            _text(note, "note", ANS.NOTE_MAX, empty_ok=True) or None
+        f["raise_cap"] = _amount(body.get("raise_cap"))
     elif form == "abandon":
         f["keep_worktree"] = body.get("keep_worktree", False)
         if not isinstance(f["keep_worktree"], bool):
             raise ANS._bad("keep_worktree must be true or false")
     else:
-        f["text"] = ANS._str(body.get("text"), "text", ANS.TEXT_MAX).strip()
+        f["text"] = _text(body.get("text"), "text", ANS.TEXT_MAX)
     token = body.get("plan_token")
     if token_ok and not isinstance(token, str):
         raise ANS._bad("plan_token is required: plan the action first, then confirm it")
@@ -153,8 +209,21 @@ def _as_record(cid, st) -> dict:
             "answered_at": json.dumps(st.get("park"), sort_keys=True)}
 
 
+def _brief(st: dict, target: str) -> str | None:
+    """What a `loop_exhausted` park still asks for. The queue drops the implementer's brief at
+    that park, so without this the next implementer run would not be told what to fix."""
+    park = st.get("park") or {}
+    if park.get("reason") != "loop_exhausted" or target != "IMPLEMENTING" \
+            or (st.get("pending_brief") or {}).get("fix_brief") or not park.get("detail"):
+        return None
+    return f"What the campaign parked on, still to be fixed: {park['detail']}"
+
+
 def _plan(cfg, cid, st, form, f) -> tuple[dict, str, list[str]]:
     from .. import queue as Q
+    esc = ESC.open_for(cfg, cid)
+    asked = [f"Withdraws the open question {esc['id']} without an answer: "
+             f"{CP.clean(esc.get('question')).splitlines()[0]}"] if esc else []
     try:
         if form == "abandon":
             p = Q.plan_abandon(cfg, cid, keep_worktree=f["keep_worktree"], by=BY)
@@ -163,12 +232,14 @@ def _plan(cfg, cid, st, form, f) -> tuple[dict, str, list[str]]:
                   if p["remove_worktree"] else "The worktree stays on disk."]
             if p.get("branch"):
                 fx.append(f"The branch {p['branch']} is kept.")
-            return p, "Abandon this campaign", fx
+            return p, "Abandon this campaign", fx + asked
         cap_now = (st.get("cost") or {}).get("cap_usd")
         if f["raise_cap"] is not None and cap_now is not None and f["raise_cap"] <= float(cap_now):
             raise ANS._bad(f"the new cap must be above the current ${float(cap_now):.2f}")
-        p = Q.plan_resume(cfg, cid, to="REVIEWING" if f["mode"] == "review" else None,
-                          note=f["note"], raise_cap=f["raise_cap"],
+        to = "REVIEWING" if f["mode"] == "review" else None
+        brief = _brief(st, to or (st.get("park") or {}).get("resume_to") or "IMPLEMENTING")
+        note = "\n\n".join(x for x in (brief, f["note"]) if x) or None
+        p = Q.plan_resume(cfg, cid, to=to, note=note, raise_cap=f["raise_cap"],
                           reset_loops=f["mode"] == "fresh", by=BY)
     except ValueError as e:
         raise ANS._bad(str(e))
@@ -178,10 +249,19 @@ def _plan(cfg, cid, st, form, f) -> tuple[dict, str, list[str]]:
         fx.append("The fix-loop count goes back to 0.")
     if p["raise_cap"] is not None:
         fx.append(f"The cost cap becomes ${p['raise_cap']:.2f}.")
-    if p["note"]:
-        fx.append("Your note goes to the next implementer run.")
+    if brief:
+        fx.append("The implementer is told what the campaign parked on.")
+    if f["note"]:
+        fx.append("Your note goes to the implementer." if p["to"] == "IMPLEMENTING" else
+                  "Your note is kept for the next run that takes a fix brief.")
+    spent = float((st.get("cost") or {}).get("total_usd") or 0)
+    cap = p["raise_cap"] if p["raise_cap"] is not None else cap_now
+    if cap is not None and spent >= float(cap):
+        fx.append(f"It has spent ${spent:.2f} of a ${float(cap):.2f} cap, so expect it to stop "
+                  "at the cap again.")
     if p["waits_for_slot"]:
         fx.append("All slots are busy, so it waits for the next free one.")
+    fx += asked
     return p, "Resume this campaign", fx
 
 
@@ -196,12 +276,20 @@ def plan(cfg, cid, body, identity, csrf, now: float | None = None) -> dict:
     return {"summary": summary, "effects": effects, "plan_token": token}
 
 
-def _mail(cfg, cid, text, kind) -> str | None:
+def _mail(cfg, cid, text, kind) -> tuple[bool, str | None]:
+    """`(delivered, error)`. The inbox line is written before the conductor is woken, so a
+    failure after it is a delivered message nobody was woken for."""
     try:
+        before = max((m["seq"] for m in MB.read_inbox(cfg, "conductor")), default=0)
         MB.send(cfg, to="conductor", frm=BY, text=text, kind=kind, campaign=cid)
-    except (ValueError, OSError) as e:
-        return str(e)
-    return None
+        return True, None
+    except Exception as e:                  # noqa: BLE001 - reported, never raised past a write
+        try:
+            there = any(m.get("from") == BY and m.get("text") == text
+                        for m in MB.read_inbox(cfg, "conductor", after_seq=before))
+        except Exception:                   # noqa: BLE001
+            there = False
+        return there, f"{type(e).__name__}: {e}"
 
 
 def apply(cfg, cid, body, identity, csrf, now: float | None = None) -> dict:
@@ -209,29 +297,33 @@ def apply(cfg, cid, body, identity, csrf, now: float | None = None) -> dict:
     from .. import queue as Q
     now = time.time() if now is None else now
     form, f, canon, token = parse_request(body, apply=True)
-    st = _read(cfg, cid)
+    _parked(cid, _read(cfg, cid))
     if form == "ask":
-        err = _mail(cfg, cid, f["text"], "request")
-        if err:
+        sent, err = _mail(cfg, cid, f["text"], "request")
+        if not sent:
             raise ANS.Refusal(500, {"error": f"the message was not sent: {err}"})
-        return {"summary": "Sent to the conductor"}
-    _parked(cid, st)
-    try:
-        ANS.check_token(csrf, token, identity, _as_record(cid, st), canon, now)
-    except ANS.Refusal as r:
-        if r.result == "bad_plan_token":
-            r.body["error"] = "the campaign or this request changed since the preview: check it again"
-        raise
-    p, _, _ = _plan(cfg, cid, st, form, f)
-    try:
-        after = (Q.apply_resume if form == "resume" else Q.apply_abandon)(cfg, p)
-    except ValueError as e:                 # it moved between the check and the write
-        raise ANS.Refusal(409, {"error": str(e), "status": "not_parked"})
+        return {"summary": "Sent to the conductor", **({"mail_error": err} if err else {})}
+    with store.item_lock(cfg, cid):         # what the token vouches for is what is written
+        st = _read(cfg, cid)
+        _parked(cid, st)
+        try:
+            ANS.check_token(csrf, token, identity, _as_record(cid, st), canon, now)
+        except ANS.Refusal as r:
+            if r.result != "bad_plan_token":
+                raise
+            raise ANS.Refusal(409, {"error": "the campaign or this request changed since the "
+                                             "preview: preview it again", "status": "changed",
+                                    "reason": "bad_plan_token"}, result="bad_plan_token")
+        p, _, _ = _plan(cfg, cid, st, form, f)
+        try:
+            after = (Q.apply_resume if form == "resume" else Q.apply_abandon)(cfg, p)
+        except ValueError as e:
+            raise ANS.Refusal(409, {"error": str(e), "status": "not_applied"})
     state = (after or {}).get("state")
     done = "Resumed" if form == "resume" else "Abandoned"
     detail = f" ({f['mode']}, to {p['to']})" if form == "resume" else ""
-    err = _mail(cfg, cid, f"The human {done.lower()} {cid} from the dashboard{detail}. "
-                          "Already applied; nothing to do.", "info")
+    _, err = _mail(cfg, cid, f"The human {done.lower()} {cid} from the dashboard{detail}. "
+                             "Already applied; nothing to do.", "info")
     out = {"summary": done, "state": state}
     if err:
         out["mail_error"] = err

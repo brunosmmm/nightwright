@@ -357,14 +357,14 @@ function roundsCaption(rounds) {
   return out;
 }
 
-/* the last review's findings (blocking first) and all the others, newest loop first */
-function splitFindings(found) {
+/* the last review's findings (by the server's `keys`, blocking first) and all the others, newest
+   loop first */
+function splitFindings(found, keys) {
   var rank = function (f) { var i = BLOCKING.indexOf(f.severity); return i >= 0 ? i : BLOCKING.length + (f.severity === "nit" ? 1 : 0); };
   var newest = function (f) { return Math.max.apply(null, (f.loops || []).concat(0)); };
-  var top = found.reduce(function (m, f) { return Math.max(m, newest(f)); }, 0);
   var sorted = found.slice().sort(function (a, b) { return newest(b) - newest(a) || rank(a) - rank(b); });
-  return { last: sorted.filter(function (f) { return newest(f) === top; }),
-           earlier: sorted.filter(function (f) { return newest(f) !== top; }) };
+  return { last: sorted.filter(function (f) { return keys.indexOf(f.key) >= 0; }),
+           earlier: sorted.filter(function (f) { return keys.indexOf(f.key) < 0; }) };
 }
 
 /* the error a review round in which every reviewer failed ended with; null for any other line */
@@ -1721,7 +1721,7 @@ function createApp(env) {
     ag.scroll.scrollLeft = left;
   }
 
-  var dv = { act: newAct(), cardSig: null, cid: null, doc: null, gen: 0, loading: null, open: {}, raw: false, node: null, loop: null, flowSig: null,
+  var dv = { act: newAct(), park: null, cardSig: null, cid: null, doc: null, gen: 0, loading: null, open: {}, raw: false, node: null, loop: null, flowSig: null,
              timer: null, updated: null, tlSig: null, runsSig: null,      /* SPEC-0617 */
              tail: { ctrl: null, run: null, lines: [], ended: false, gen: 0, retry: null, note: "" } };
 
@@ -1758,6 +1758,7 @@ function createApp(env) {
     if ($("drill-updated")) setText("drill-updated", "");
     dv.gen += 1;
     dv.act = newAct();
+    dv.park = null;
     dv.cardSig = null;
     if (cid) {
       put("drill-title", [el("span", "", cid)]);
@@ -1825,6 +1826,10 @@ function createApp(env) {
     var s0 = d.state;
     put("drill-title", [el("span", "", (isErr(s0) || !s0 ? d.campaign : (s0.label || d.campaign)) + " · " + d.campaign)]);
     var h = parkedNow(d);
+    if (h && dv.park !== h.parked_at) {       /* another park: what was typed or said is about the last one */
+      dv.park = h.parked_at;
+      dv.act = newAct();
+    }
     showCard("drill-findings-card", !!h);
     showCard("drill-run-card", !h);
     if (h) renderHandover(d, h);
@@ -1833,7 +1838,7 @@ function createApp(env) {
       var n = [row("state", String(s1.state) + (s1.loop ? " · loop " + s1.loop : "")),
                costBar(s1, d.flow, d.flow_medians)];
       if (s1.title) n.unshift(el("p", "", s1.title));
-      if (dv.act.done) n.unshift(el("p", "msg ok", dv.act.done));
+      if (dv.act.done) n.unshift(keyed("act-msg", el("p", "msg ok", dv.act.done)));
       if (s1.park) n.push(parkBlock(d, s1.park));
       return n;
     }));
@@ -1911,14 +1916,19 @@ function createApp(env) {
     card.appendChild(left);
     card.appendChild(right);
     putKeepingFocus("drill-state", [card]);
-    renderFindings(found);
+    renderFindings(found, h.last_review || []);
   }
 
   function moveText(h, ageText) {
     var since = ageText ? " for " + ageText : "";
+    if (h.waits_on === "queue") {
+      var left = h.resume_at ? (Date.parse(h.resume_at) - serverNow()) / 1000 : 0;
+      return "Parked" + since + ". The queue resumes it by itself" + (left > 0 ? " in about " + formatAge(left) : " soon") + ", so you can leave it.";
+    }
+    if (h.question) return "Waiting on you" + since + ". It asks: " + h.question.text.split("\n")[0] + " Answer " + h.question.id + " under Needs you on the home page.";
     if (h.owner === "human") return "Waiting on you" + since + ".";
     if (h.waits_on === "you") return "Waiting on you" + since + ". The conductor chose to leave it parked, so nothing moves until you act.";
-    return "Parked" + since + ". The conductor is handling it, and you can still act here.";
+    return "Parked" + since + ". It is with the conductor, and you can still act here.";
   }
 
   function quote(who, key, text) {
@@ -1970,13 +1980,14 @@ function createApp(env) {
     return item;
   }
 
-  function renderFindings(found) {
+  function renderFindings(found, keys) {
     if (!$("drill-findings")) return;
     if (!found || !found.length) { put("drill-findings", [el("p", "muted", "No findings recorded.")]); return; }
-    var parts = splitFindings(found);
+    var parts = splitFindings(found, keys);
     var n = parts.last.map(function (g) { return findingLine(g, false); });
+    if (!n.length) n.push(el("p", "muted", keys.length ? "Its findings are no longer listed." : "No finished review left findings."));
     if (parts.earlier.length) {
-      n.push(remembered("earlier", "park-full", "Earlier findings (" + parts.earlier.length + ")", parts.earlier.map(function (g) { return findingLine(g, true); })));
+      n.push(remembered("earlier", "park-full", "Other findings (" + parts.earlier.length + ")", parts.earlier.map(function (g) { return findingLine(g, true); })));
     }
     putKeepingFocus("drill-findings", n);
   }
@@ -1985,6 +1996,7 @@ function createApp(env) {
 
   function openAct(name) {
     var a = dv.act;
+    if (a.busy) return;
     a.open = a.open === name ? null : name;
     a.msg = a.confirm = null;
     redrawAct();
@@ -1996,7 +2008,7 @@ function createApp(env) {
     if (mode === "review") return ["Review again", "Runs the reviewers on the code as it is, with no new fixes first."];
     if (mode === "fresh") return ["Start the loops over", "Sets the loop count back to 0" + (h.loop_max ? ", so it can use all " + h.loop_max + " again." : ".")];
     return s.park.reason === "loop_exhausted" && spent && h.resume_to === "IMPLEMENTING"
-      ? ["One more try", "Fixes the findings once more, then parks again if the gates or review still fail."]
+      ? ["One more try", "Has the implementer fix what it parked on. It usually parks again if the gates or review still fail."]
       : ["Continue", "Picks up at " + step + ", where it stopped."];
   }
 
@@ -2006,14 +2018,14 @@ function createApp(env) {
     [["resume", "Resume"], ["ask", "Ask the conductor"], ["abandon", "Abandon"]].forEach(function (x) {
       var b = button(x[1], "act act-" + x[0], function () { openAct(x[0]); });
       b.setAttribute("aria-expanded", String(a.open === x[0]));
-      if (a.busy) b.disabled = true;
+      if (a.busy) b.setAttribute("aria-disabled", "true");
       bar.appendChild(keyed("act-" + x[0], b));
     });
     box.appendChild(bar);
     if (a.msg) {
       var m = el("p", "msg " + a.msg.cls, a.msg.text);
       m.setAttribute("role", "status");
-      box.appendChild(m);
+      box.appendChild(keyed("act-msg", m));
     }
     if (!a.open) return box;
     var form = el("div", "act-form");
@@ -2021,7 +2033,9 @@ function createApp(env) {
     else if (a.open === "resume") resumeForm(form, s, h);
     else if (a.open === "abandon") {
       form.appendChild(el("p", "", "Ends this campaign for good. Its branch is kept."));
-      form.appendChild(check("Keep the worktree on disk", a.keep, function (on) { a.keep = on; }));
+      var keep = check("Keep the worktree on disk", a.keep, function (on) { a.keep = on; });
+      keyed("keep", keep.children[0]);
+      form.appendChild(keep);
       form.appendChild(submit("Preview", planAct));
     } else {
       form.appendChild(field("textarea", "Message to the conductor", a.text, function (v) { a.text = v; }));
@@ -2031,10 +2045,19 @@ function createApp(env) {
     return box;
   }
 
+  /* busy is said, not `disabled`: a disabled button would drop the keyboard focus */
   function submit(label, fn) {
     var b = button(dv.act.busy ? "Working\u2026" : label, "act-go", fn);
-    b.disabled = dv.act.busy;
-    return keyed("act-go", b);
+    if (dv.act.busy) b.setAttribute("aria-disabled", "true");
+    return keyed("act-go:" + label, b);
+  }
+
+  /* after an answer the reader is taken to it: the preview, or the message */
+  function focusAct(key) {
+    var hit = findKey($("drill-state"), key);
+    if (!hit) return;
+    hit.setAttribute("tabindex", "-1");
+    hit.focus({ preventScroll: true });
   }
 
   function resumeForm(form, s, h) {
@@ -2045,6 +2068,7 @@ function createApp(env) {
       radio.setAttribute("type", "radio");
       radio.setAttribute("name", "resume-mode");
       radio.checked = a.mode === mode;
+      keyed("mode:" + mode, radio);
       radio.addEventListener("change", function () { a.mode = mode; });
       lab.appendChild(radio);
       words.appendChild(el("span", "mode-name", t[0]));
@@ -2062,7 +2086,7 @@ function createApp(env) {
   }
 
   function confirmAct() {
-    var a = dv.act, c = a.confirm, box = el("div", "confirm");
+    var a = dv.act, c = a.confirm, box = keyed("act-confirm", el("div", "confirm"));
     box.appendChild(el("p", "summary", c.res.summary + "?"));
     (c.res.effects || []).forEach(function (t) { box.appendChild(el("p", "effect", t)); });
     var go = submit(c.body.form === "abandon" ? "Abandon" : "Resume", applyAct);
@@ -2099,7 +2123,7 @@ function createApp(env) {
   async function planAct() {
     var a = dv.act, body = actBody();
     if (a.busy) return;
-    if (body.raise_cap !== undefined && !(body.raise_cap > 0)) {
+    if (body.raise_cap !== undefined && !(body.raise_cap > 0 && isFinite(body.raise_cap))) {
       a.msg = { cls: "err", text: "Write the cost cap as a number, such as 20." };
       return redrawAct();
     }
@@ -2108,6 +2132,7 @@ function createApp(env) {
     if (r.status === 200 && r.body.plan_token) a.confirm = { body: body, res: r.body };
     else actFailed(r);
     redrawAct();
+    focusAct(a.confirm ? "act-confirm" : "act-msg");
   }
 
   async function applyAct() {
@@ -2127,11 +2152,26 @@ function createApp(env) {
     if (r.status === 200) {
       a.open = null;
       a.text = body.form === "ask" ? "" : a.text;
-      var said = r.body.summary + "." + (r.body.mail_error ? " The conductor was not told: " + r.body.mail_error : "");
+      var said = r.body.summary + "." + (r.body.mail_error ? " The conductor was not notified: " + r.body.mail_error : "");
       a.msg = { cls: "ok", text: said };
-      if (body.form !== "ask") { a.done = said; loadDrill(); refetch(); }
+      if (body.form !== "ask") { settled(r.body.state, said); return; }
     } else actFailed(r);
     redrawAct();
+    focusAct("act-msg");
+  }
+
+  /* it left the park: the card goes at once, and a load begun before the write is dropped */
+  function settled(state, said) {
+    var d = dv.doc;
+    dv.act.done = said;
+    d.handover = null;
+    d.state.state = state || d.state.state;
+    d.state.park = null;
+    renderDrill();
+    focusAct("act-msg");
+    dv.gen += 1;
+    if (!dv.loading) loadDrill();
+    refetch();
   }
 
   function actFailed(r) {

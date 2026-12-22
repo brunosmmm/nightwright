@@ -431,7 +431,7 @@ button.tl-line.quiet, .tl-line.quiet { color: var(--muted); }
 .acts-bar button { padding: 0.5rem 1.1rem; font-weight: 600; text-align: center; }
 .acts-bar .act-resume { background: var(--c-ok); border-color: var(--c-ok); color: var(--c-on-ok); }
 .acts-bar button[aria-expanded="true"] { outline: 2px solid var(--fg); outline-offset: 2px; }
-.acts button:disabled { opacity: 0.55; }
+.acts button[aria-disabled="true"] { opacity: 0.55; }
 /* abandoning is not a failure, so no red (SPEC-0620): the confirm button is set apart by weight */
 .acts-bar button.danger { background: var(--fg); border-color: var(--fg); color: var(--card); }
 .act-form { margin-top: 1rem; max-width: 40rem; }

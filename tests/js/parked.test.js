@@ -60,7 +60,7 @@ const round = (score, major, must_fix = 0) => ({ loop: 0, score, pass_score: 80,
 const HAND = { parked_at: "2026-09-23T10:00:00+00:00", owner: "conductor", waits_on: "you",
   decision: { kind: "wait", text: "leave it" }, word: { from: "steward:X", text: "the human decides" },
   rounds: [round(0, 20, 5), round(74, 0), round(16, 3)], loops: 3, loop_max: 3, estimated_usd: 109,
-  resume_to: "IMPLEMENTING", modes: ["continue", "review", "fresh"] };
+  resume_to: "IMPLEMENTING", modes: ["continue", "review", "fresh"], last_review: ["b", "c"], question: null, resume_at: null };
 const find = (key, severity, loops) => ({ key, title: "T" + key, severity, loops, personas: ["test_reviewer"], detail: "d", files: [] });
 const FLOW = { findings: [find("a", "must_fix", [1]), find("b", "minor", [3]), find("c", "major", [3]), find("d", "nit", [2])] };
 const failed = (id) => ({ id, kind: "review_round", seqs: [], text: "Review round — 2 reviewers (8s, $0.00): ✗ conformance error ✗ tests error · 2 findings (2 info)",
@@ -97,11 +97,15 @@ test("a campaign that is not parked keeps the plain block", async () => {
   assert.ok(!hiddenCard(t, "drill-run-card") && hiddenCard(t, "drill-findings-card"));
 });
 
-test("the last review's findings come first, blocking on top; the others sit under Earlier", () => {
-  const parts = APP.splitFindings(FLOW.findings);
+test("the last review's findings come first, blocking on top; the others sit in a closed list", async () => {
+  const parts = APP.splitFindings(FLOW.findings, ["b", "c"]);
   assert.deepEqual(parts.last.map((f) => f.key), ["c", "b"]);
   assert.deepEqual(parts.earlier.map((f) => f.key), ["d", "a"]);
-  assert.deepEqual(APP.splitFindings([]), { last: [], earlier: [] });
+  const t = await parked();
+  const box = t.doc.getElementById("drill-findings");
+  assert.deepEqual(box.children.map((c) => c.classList.contains("find")), [true, true, false]);
+  assert.ok(box.children[0].textContent.includes("Tc"));
+  assert.ok(box.children[2].textContent.startsWith("Other findings (2)") && !box.children[2].open);
 });
 
 test("only consecutive all-error review rounds fold", () => {
@@ -148,4 +152,65 @@ test("a reload leaves an open form alone, and an empty question is not sent", as
   await click(t, "act-go");
   assert.equal(posts(t).length, 0);
   assert.ok(text(t, "drill-state").includes("Write a message first."));
+});
+
+const story = (loops) => ({ loops, lines: 9, events: 9 });
+const group = (id, lines) => ({ id, header: id, seqs: [], lines });
+
+test("in the timeline failed rounds are one line and older loops are closed", async () => {
+  const t = await parked({ raw: {}, story: story([
+    { id: "l0", header: "Loop 1", groups: [group("g0", [okRound])] },
+    { id: "l1", header: "Loop 2", groups: [group("g1", [failed("1"), failed("2"), okRound])] }]) });
+  const lines = () => byClass(t, "drill-timeline", "tl-line").map((e) => e.textContent);
+  assert.equal(lines().length, 2);
+  assert.ok(lines()[0].includes("2 review rounds in a row failed"));
+  assert.deepEqual(byClass(t, "drill-timeline", "tl-group").map((e) => e.textContent), ["▾ g1"]);
+  byClass(t, "drill-timeline", "tl-loop-toggle")[0].click();
+  assert.equal(byClass(t, "drill-timeline", "tl-group").length, 2);
+});
+
+test("new data rebuilds the card but keeps the typed text and the focus", async () => {
+  const t = await parked();
+  await click(t, "act-ask");
+  const area = () => t.doc.getElementById("drill-state").find((e) => e.tag === "textarea")[0];
+  const old = area();
+  old.value = "half a sentence";
+  old.dispatch ? old.dispatch("input") : old.listeners.input.forEach((f) => f({}));
+  old.focus();
+  t.body = { ...t.body, handover: { ...HAND, estimated_usd: 200 } };
+  await t.clock.advance(61000, settle);
+  assert.notEqual(area(), old, "it was rebuilt");
+  assert.equal(area().value, "half a sentence");
+  assert.equal(t.doc.activeElement, area());
+});
+
+test("after a preview the focus is on it, and no action button is ever disabled", async () => {
+  const t = await parked();
+  let answer;
+  t.routes.push([(u) => u.endsWith("/plan"), () => new Promise((r) => { answer = r; })]);
+  await click(t, "act-resume");
+  byClass(t, "drill-state", "act-go")[0].focus();
+  await click(t, "act-go");
+  assert.equal(byClass(t, "drill-state", "act-go")[0].textContent, "Working…");
+  assert.ok(byClass(t, "drill-state", "act-go").every((b) => !b.disabled));
+  answer(resp(200, { summary: "Resume this campaign", effects: [], plan_token: "1.t" }));
+  await settle();
+  assert.equal(t.doc.activeElement, byClass(t, "drill-state", "confirm")[0]);
+});
+
+test("whose move: the queue's own resume, an open question, and a second park drops the old message", async () => {
+  let t = await parked({ handover: { ...HAND, waits_on: "queue" } });
+  assert.ok(text(t, "drill-state").includes("The queue resumes it by itself"));
+  t = await parked({ handover: { ...HAND, question: { id: "ESC-0001", text: "Ship it?" } } });
+  assert.ok(text(t, "drill-state").includes("Ship it? Answer ESC-0001"));
+  t.routes.unshift([(u) => u.endsWith("/apply"), () => resp(200, { summary: "Sent to the conductor" })]);
+  await click(t, "act-ask");
+  const area = t.doc.getElementById("drill-state").find((e) => e.tag === "textarea")[0];
+  area.value = "x";
+  area.dispatch ? area.dispatch("input") : area.listeners.input.forEach((f) => f({}));
+  await click(t, "act-go");
+  assert.ok(text(t, "drill-state").includes("Sent to the conductor."));
+  t.body = { ...t.body, handover: { ...HAND, parked_at: "2026-11-04T10:00:30+00:00" } };
+  await t.clock.advance(61000, settle);
+  assert.ok(!text(t, "drill-state").includes("Sent to the conductor."));
 });
