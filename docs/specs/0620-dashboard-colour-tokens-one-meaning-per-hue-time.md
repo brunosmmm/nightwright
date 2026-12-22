@@ -1,7 +1,7 @@
 ---
 id: SPEC-0620
 title: "Dashboard colour tokens: one meaning per hue, contrast check and recolouring of existing marks"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-22
 updated: 2026-12-22
