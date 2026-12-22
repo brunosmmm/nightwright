@@ -95,12 +95,23 @@ A new static file, added to `assets.ROUTES` (`application/javascript`) and loade
 `module.exports` under node), which returns one `<svg>` element and reads nothing else. `app.js`
 takes it from `env.flow`, defaulting to the browser global or the `require`d file.
 
+- `flow.js` holds one URL literal, the SVG namespace `http://www.w3.org/2000/svg`, which
+  `createElementNS` requires and which is never fetched. `test_no_external_urls_in_any_file`
+  removes exactly that string from `flow.js` before its checks; every other `http://`,
+  `https://` or protocol-relative reference stays forbidden, in that file and all others.
 - Elements are made with `createElementNS`, text goes in through `textContent`, styling is by
   class in `app.css`. No `style` attribute, `<style>` element or `innerHTML`.
 - Positions come from `layout.compact` `[col, row]`, scaled by constants; the SVG has a
   `viewBox` and `width="100%"`, so it fits a 360 px screen without horizontal scroll.
+- **Labels:** node labels render at 10 CSS px or more in a card 320 px wide and do not overlap or
+  clip. The `viewBox` is at most 270 units wide, so the scale factor at that card width (and in
+  the full-width card of a 360 px screen) is at least 1, and labels are at least 10 units. Labels
+  of even and odd columns sit on two baselines under the node row, and the outer column centres
+  leave room for the first and last label. Edges are drawn before nodes and labels, and each
+  label has a halo in the card's background colour, so an edge passing behind it does not strike
+  it through.
 - Edges: a forward edge between adjacent columns is a straight line, a longer forward edge arcs
-  above, a `kind: loop` edge arcs below. An edge with a count in `overlay.edges` has class
+  above, a `kind: loop` edge arcs below the lower label baseline. An edge with a count in `overlay.edges` has class
   `is-taken` (solid); one without has `is-untaken` (faint, dashed). No numbers on edges.
 - The marked node is `overlay.current`, else `overlay.badge.node`. Each mark differs by shape as
   well as color:
@@ -124,14 +135,18 @@ takes it from `env.flow`, defaulting to the browser global or the `require`d fil
 ### Card grid (`app.js`, `index.html`, `app.css`)
 
 A new first section of `<main>`: `<section class="card"><h2>Flows</h2><div id="flow"></div>`.
-The grid is CSS `repeat(auto-fill, minmax(18rem, 1fr))`, one column on a phone.
+The grid is CSS `repeat(auto-fill, minmax(min(20rem, 100%), 1fr))`, one column on a phone; a
+card's side padding is at most 0.5rem.
 
 - **Order:** `needs_you`, `active`, `conductor_handling`, `waiting`, `delivered`, each in the
   payload's own order. A campaign in more than one list gets one card, from the first of these
   that holds it (so a campaign with a pending park request shows as active).
-- **Card:** an `<a href="#/c/<campaign>">` covering the whole card, holding the title (row label
-  and spec id, as in the Active list), the graph, the badge text, the loop text and the caption.
-  Activating it opens the existing drilldown. A row without a campaign id is not a link.
+- **Card:** a `<button type="button">` covering the whole card, whose click handler sets
+  `location.hash` to `#/c/` + `encodeURIComponent(campaign)` and routes, as `link()` does; no
+  `href` is written (SPEC-0413). Its contents are phrasing elements (`span`, `svg`) laid out as
+  blocks by CSS: the title (row label and spec id, as in the Active list), the graph, the badge
+  text, the loop text and the caption. Activating it opens the existing drilldown. A row without
+  a campaign id is a plain `div`.
 - **Loop text:** `loop N/M`; `loop N/M (at limit)` when `N >= M`; `loop N (limit not recorded)`
   when `loop_max` is null.
 - **Caption:** the row's `why`, else `flow.caption`.
@@ -177,7 +192,10 @@ controls move down the page; the order is tuned from use.
       and badge text of the table above, including the human and conductor park cases.
 - [ ] A card shows the title, the loop text in its three forms and the caption, and its SVG's
       `aria-label` equals the caption.
-- [ ] Activating a card sets the location hash to `#/c/<campaign>`.
+- [ ] Activating a card (a `button`) sets the location hash to `#/c/` +
+      `encodeURIComponent(campaign)`; no `href` is set from data.
+- [ ] Node labels render at 10 CSS px or more in a 320 px card and at 360 px screen width, none
+      overlapping or clipped.
 - [ ] A new snapshot from the stream updates the cards without a reload.
 - [ ] An unknown state, a row overlay error and a missing definition render without a script
       error.
@@ -200,19 +218,22 @@ controls move down the page; the order is tuned from use.
     not move. `seed` already has human-parked and merged campaigns.
   - `tests/js/page_logic.test.js`, with `createElementNS` added to `tests/js/fakedom.js`, run on
     real `seed_flow` snapshot output: card count and order, lit and badge classes, markers, badge,
-    loop and caption text, `aria-label`, hash on activation, redraw on a second snapshot, and the
+    loop and caption text, `aria-label`, `viewBox` width, the two label baselines, hash on
+    activation, redraw on a second snapshot, and the
     unknown-state, error-row, failed-section and no-definition cases.
     `tests/test_dashboard_page_logic.py` names `flow.js` as a page source, so that
     `tools/affected_tests.py` selects the node tests when it changes (asserted there).
   - `tests/test_dashboard_assets.py`, `test_dashboard_packaging.py`, `test_dashboard_page.py` and
     `test_dashboard_snapshot.py` are extended for the new route, file and keys (their one marker
-    stays). The existing read-only and import-graph tests cover `flowcards`.
+    stays). In `test_dashboard_assets.py`, `flow.js` gets the forbidden-token checks of `app.js`,
+    and the external-URL test allows only the SVG namespace string, in `flow.js` only. The existing read-only and import-graph tests cover `flowcards`.
 - **Performance:** on the real data dir, time `SN.build` (median of 5, one process, so the cache
   is warm from the second) before and after the change, and the first cold build. Record the
   numbers and the snapshot size in bytes here.
 - **Manual verification:** serve against the real data dir; in a desktop browser and at 360 px on
   the phone, in light and dark: compare five live or recent campaigns' cards with
-  `nw campaign show`; open one card and return; watch one card change without reload; turn on
+  `nw campaign show`; at 360 px every node label is readable and none overlaps (also in the
+  narrowest desktop card); open one card and return; watch one card change without reload; turn on
   reduced motion; check the browser console shows no CSP violation. Record the results here.
 - **Regression guard:** the existing dashboard tests pass; the existing page sections and the
   drilldown are unchanged; `nw queue watch` output is untouched (`queue.py` is not edited).
