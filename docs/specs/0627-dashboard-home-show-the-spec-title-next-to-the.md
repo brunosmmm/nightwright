@@ -1,7 +1,7 @@
 ---
 id: SPEC-0627
 title: "Dashboard home: show the spec title next to the number on in-flight and delivered rows"
-status: accepted
+status: done
 owner: user
 created: 2026-12-22
 updated: 2026-12-22
@@ -91,22 +91,22 @@ set to it. It is set only through `textContent` and `setAttribute`, never as mar
 
 ## Acceptance criteria
 
-- [ ] An in-flight row (any of `needs_you`, `active`, `conductor_handling`, `waiting`) with
+- [x] An in-flight row (any of `needs_you`, `active`, `conductor_handling`, `waiting`) with
       a `spec_title` shows the id and, in a `span.row-title` in the same `row-head`, the
       title.
-- [ ] A delivered item with a `spec_title` shows it the same way, both with and without a
+- [x] A delivered item with a `spec_title` shows it the same way, both with and without a
       campaign link; the state word and cost remain the second and third children.
-- [ ] An idea campaign with no spec yet shows its idea heading next to the idea id, taken
+- [x] An idea campaign with no spec yet shows its idea heading next to the idea id, taken
       from `spec_title` as the snapshot builder produces it.
-- [ ] A row whose `spec_title` is missing, `null`, blank, not a string or equal to the id
+- [x] A row whose `spec_title` is missing, `null`, blank, not a string or equal to the id
       has no `row-title` element and shows the same text as before this spec.
-- [ ] A very long title is present in full in both `textContent` and the `title` attribute.
-- [ ] `.row-title` is line-clamped with hidden overflow and breaks long words; `.row-head`
+- [x] A very long title is present in full in both `textContent` and the `title` attribute.
+- [x] `.row-title` is line-clamped with hidden overflow and breaks long words; `.row-head`
       wraps, so the title moves below the id on narrow screens without horizontal scrolling.
-- [ ] A later snapshot that changes only a row's `spec_title` updates the shown title, on
+- [x] A later snapshot that changes only a row's `spec_title` updates the shown title, on
       in-flight rows and delivered items.
-- [ ] A title containing markup renders literally.
-- [ ] No file under `src/` other than `static/app.js` and `static/app.css` changes.
+- [x] A title containing markup renders literally.
+- [x] No file under `src/` other than `static/app.js` and `static/app.css` changes.
 
 ## Test plan
 
@@ -140,6 +140,43 @@ set to it. It is set only through `textContent` and `setAttribute`, never as mar
   `python3 tools/affected_tests.py --run uv run pytest -q`; the existing SPEC-0610 and
   SPEC-0621 page tests pass unchanged.
 
+### Test record (2026-12-22)
+
+- `uv run pytest -q tests/test_dashboard_page_logic.py tests/test_dashboard_flow_cards.py
+  tests/test_dashboard_assets.py`: 42 passed (runs the node tests, including the real
+  snapshot ones, none skipped).
+- `uv run pytest -q tests/test_dashboard*.py tests/test_test_waits.py`: 649 passed, 3 skipped.
+  The other modules that read the fixtures or page assets (`test_agentic_artifacts`,
+  `test_flow_aggregate`, `test_flow_medians`, `test_flow_node_metrics`,
+  `test_history_fixture`) with `tests/test_spec_lint*.py`: 321 passed.
+- `python3 tools/affected_tests.py --run uv run pytest -q` (86 of 408 files): 2972 passed,
+  3 skipped, 1 error. The error is the teardown time budget of `test_history_fixture.py`
+  (21.5 s over 20 s) during this 20-minute run; the module alone gives 189 passed. The full
+  suite is left to gating.
+- `python3 tools/test_tiers.py --check`: exit 0. No new test module.
+- Manual, pre-merge: `nw serve --dashboard --bind 127.0.0.1:18799` on a seeded throwaway data
+  dir (`seed_flow` plus titled specs), driven in headless Chromium. At 1100 px the titles sit
+  beside the ids, a 300-character one is clamped to 2 lines, every `title` attribute equals the
+  full text, and a click on a title opens its campaign (`#/c/SPEC-0902-…`). At 360 and 320 px
+  the title is below the id and `scrollWidth` equals the viewport width. The delivered strip
+  was checked at 360 and 1100 px. The hover tooltip itself does not show in headless mode, so
+  only the attribute was checked.
+- Not done: the look at the service on `127.0.0.1:8791`, which is only possible after merge.
+  The "Test plan executed" box under Definition of done covers everything but that step.
+
+### As shipped
+
+As designed, with two CSS rules added in `static/app.css`:
+
+- `@media (max-width: 24rem) { .row-title { flex-basis: 100% } }`. With the 12rem basis alone,
+  a short id and its title still shared a line at 360 px (a 204 px title column), while the
+  Test plan expects the title below the id there.
+- `button.camp.row-head { align-items: baseline; align-content: center }`: a linked delivered
+  item is a `button.camp`, whose `align-items: center` outranks `.row-head`.
+
+`rowLabel` absorbed `titleOf`; `labelOf` moved to module level. The `seed_flow` fixture gained
+one idea campaign with no spec (`IDEA-0924`).
+
 ## Rollout / migration
 
 No data or schema change. The page assets ship with the code; the running dashboard service
@@ -147,11 +184,11 @@ serves them once it runs the merged version.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

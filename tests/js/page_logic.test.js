@@ -505,6 +505,7 @@ test("flow cards on real snapshot output", { skip: !process.env.NW_DASH_FIXTURE 
     const r = rowOf(want[i]);
     assert.equal(card.tag, "button");
     assert.ok(textOf(card, "flow-title").includes(r.label));
+    assert.equal(textOf(card, "row-title"), r.spec_title || "");     // SPEC-0627
     const svg = svgOf(card);
     const caption = r.why || r.flow.caption;
     assert.equal(textOf(card, "flow-caption"), caption);
@@ -574,6 +575,11 @@ test("flow cards on real snapshot output", { skip: !process.env.NW_DASH_FIXTURE 
   const dirty = titled(t, "SPEC-0903");                 // no ledger: no node, still the badge
   assert.equal(markedOf(dirty).length, 0);
   assert.equal(textOf(dirty, "flow-badge"), "parked: conductor \u00b7 main_dirty");
+
+  // SPEC-0627: an idea campaign with no spec yet is named by its heading
+  const idea = titled(t, "IDEA-0924");
+  assert.equal(textOf(idea, "flow-title"), "IDEA-0924");
+  assert.equal(textOf(idea, "row-title"), "Show what each campaign is about");
 
   assert.equal(titled(t, "SPEC-0904"), undefined);
   const done = t.doc.getElementById("done").children.find((c) => c.textContent.includes("SPEC-0904"));
@@ -2588,4 +2594,89 @@ test("SPEC-0625 drill flow: the marked, taller boxes do not overlap on the loope
     onSelect() {}, repeat: APP.repeatMarks(def, d.flow), status: APP.statusMarks(def, d.flow) });
   assert.equal(byClass(svg, "is-timeout").length, def.nodes.length);
   checkRepeats(svg, def);
+});
+
+// ---- SPEC-0627: the spec title beside the id on home rows ---------------------------------
+
+test("SPEC-0627 rowLabel: the id as before, the title whole, on one line, or empty", () => {
+  const spec = { campaign: "C", label: "SPEC-1", spec_id: "SPEC-1" };
+  assert.deepEqual(APP.rowLabel({ ...spec, spec_title: "A title" }), { id: "SPEC-1", title: "A title" });
+  assert.equal(APP.rowLabel(spec).title, "");
+  for (const bad of [null, undefined, "", "  \n\t ", 7, ["x"], { a: 1 }, "SPEC-1", " SPEC-1 "]) {
+    assert.equal(APP.rowLabel({ ...spec, spec_title: bad }).title, "", JSON.stringify(bad));
+  }
+  assert.equal(APP.rowLabel({ ...spec, spec_title: "  two\n\n  words\there " }).title, "two words here");
+  const long = "word ".repeat(100).trim() + "!";
+  assert.equal(long.length, 500);
+  assert.equal(APP.rowLabel({ ...spec, spec_title: long }).title, long);
+  assert.equal(APP.rowLabel({ campaign: "I", label: "IDEA-7", spec_id: null, spec_title: "x" }).id, "IDEA-7");
+  assert.equal(APP.rowLabel({ label: "IDEA-7", spec_id: "SPEC-2" }).id, "IDEA-7 SPEC-2");
+  assert.equal(APP.rowLabel({ campaign: "C" }).id, "C");
+  assert.equal(APP.rowLabel({}).id, "-");
+});
+
+const headOf = (node) => byClass(node, "row-head")[0];
+const titleSpan = (node) => byClass(node, "row-title")[0];
+const assertTitle = (node, id, title) => {
+  const span = titleSpan(node);
+  assert.equal(span.tag, "span");
+  assert.equal(span.textContent, title);
+  assert.equal(span.getAttribute("title"), title);
+  assert.ok(headOf(node).children.includes(span));
+  assert.equal(headOf(node).textContent, id + title);
+};
+const doneOf = (t) => t.doc.getElementById("done").children;
+
+test("SPEC-0627 rows: every in-flight list and the delivered strip show the title", async () => {
+  const titledRow = (c, title, over = {}) => flowRow(c, { label: `L-${c}`, spec_id: `L-${c}`, spec_title: title, ...over });
+  const long = "x".repeat(600);
+  const bad = "<img src=x onerror=alert(1)>";
+  const t = await show(home({
+    flow_definition: DEF,
+    needs_you: [titledRow("N", "needs title")],
+    active: [titledRow("A", long), titledRow("B", undefined), titledRow("M", bad)],
+    conductor_handling: [titledRow("H", "handled title")],
+    waiting: [titledRow("W", "waiting title")],
+    delivered: [titledRow("D", "done title", { state: "MERGED", cost_usd: 1.5 }),
+      titledRow(undefined, "unlinked title", { label: "L-U", spec_id: "L-U", state: "HANDED_OFF", cost_usd: 2 }),
+      titledRow("P", " ", { state: "ABANDONED", cost_usd: 3 })],
+  }));
+  const card = (c) => titled(t, `L-${c}`);
+  for (const [c, title] of [["N", "needs title"], ["A", long], ["H", "handled title"], ["W", "waiting title"], ["M", bad]]) {
+    assertTitle(card(c), `L-${c}`, title);
+    assert.equal(card(c).children[0], headOf(card(c)));
+  }
+  assert.equal(titleSpan(card("B")), undefined);
+  assert.equal(headOf(card("B")).textContent, "L-B");
+  assert.ok(!t.doc.created.some((e) => e.tag === "img"));
+
+  const [linked, plain, untitled] = doneOf(t);
+  assertTitle(linked, "L-D", "done title");
+  assertTitle(plain, "L-U", "unlinked title");
+  for (const item of [linked, plain, untitled]) assert.equal(item.children[0], headOf(item));
+  assert.equal(linked.children[0].tag, "button");
+  assert.equal(plain.children[0].tag, "span");
+  assert.deepEqual([linked, plain, untitled].map((i) => i.children.slice(1).map((c) => c.textContent)),
+    [["delivered", "$1.50"], ["handed off", "$2.00"], ["abandoned", "$3.00"]]);
+  assert.equal(titleSpan(untitled), undefined);
+  assert.equal(untitled.textContent, "L-Pabandoned$3.00");
+
+  linked.children[0].click();                                 // the title is inside the button
+  assert.equal(t.location.hash, "#/c/D");
+});
+
+test("SPEC-0627 rows: a snapshot that changes only spec_title redraws the row", async () => {
+  const body = (rev, title) => home({ rev, flow_definition: DEF, active: [flowRow("A", { spec_title: title })],
+    delivered: [flowRow("D", { state: "MERGED", cost_usd: 1, spec_title: title })] });
+  const t = await show(body("r1", "the idea heading"));
+  const [card] = cardsOf(t);
+  const [item] = doneOf(t);
+  t.script.push(ok(body("r2", "the idea heading"), GEN));
+  await t.app.poll();
+  assert.equal(cardsOf(t)[0], card);
+  assert.equal(doneOf(t)[0], item);
+  t.script.push(ok(body("r3", "the spec title"), GEN));
+  await t.app.poll();
+  assertTitle(cardsOf(t)[0], "SPEC-1", "the spec title");
+  assertTitle(doneOf(t)[0], "SPEC-1", "the spec title");
 });

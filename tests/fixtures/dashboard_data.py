@@ -139,6 +139,8 @@ def seed(tmp_path: Path, now=None) -> dict:
 LOOPING = "SPEC-0921-20261103-aaaa"      # IMPLEMENTING after two gate fix loops
 HANDLED = "SPEC-0922-20261103-bbbb"      # PARKED, the conductor's
 PAUSED = "SPEC-0923-20261103-cccc"       # WAITING to resume gating
+UNSPECCED = "IDEA-0924-20261103-dddd"    # an idea campaign with no spec yet
+UNSPECCED_HEADING = "Show what each campaign is about"
 
 
 def _ledger(cfg, cid, now, *states):
@@ -165,6 +167,8 @@ def seed_flow(tmp_path: Path, now=None) -> dict:
     _campaign(cfg, PAUSED, "WAITING", now, waiting={
         "reason": "close_train", "since": _iso(now, 3), "resume_to": "GATING"})
     _ledger(cfg, PAUSED, now, "IMPLEMENTING", "GATING", "WAITING")
+    _campaign(cfg, UNSPECCED, "IMPLEMENTING", now, kind="idea", spec_id=None,  # SPEC-0627
+              idea={"id": "IDEA-0924", "heading": UNSPECCED_HEADING})
     return fx
 
 

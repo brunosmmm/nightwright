@@ -221,10 +221,20 @@ button.tl-line.quiet, .tl-line.quiet { color: var(--muted); }
 .flight-row + .flight-row { border-top: 1px solid var(--line); padding-top: 0.5rem; }
 .flight-facts { min-width: 0; overflow-wrap: anywhere; }
 .flight-row .flow-graph { max-width: 28rem; }
+/* SPEC-0627: the spec title beside the id, on cards and delivered items; below it when narrow */
+.row-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.5rem; min-width: 0;
+            max-width: 100%; text-align: left; }
+.row-title { flex: 1 1 12rem; min-width: 0; font-weight: 400; overflow: hidden; overflow-wrap: anywhere;
+             display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
+/* a linked delivered item is a `button.camp`: centre its lines in the 44 px touch target */
+button.camp.row-head { align-items: baseline; align-content: center; }
+.done-item .row-title { max-width: 24rem; }
+@media (max-width: 24rem) { .row-title { flex-basis: 100%; } }   /* phones: below the id */
 @media (min-width: 40rem) {
   .flight-row { flex-direction: row; align-items: flex-start; }
   .flight-row > .flow-card { flex: 2 1 0; }
   .flight-facts { flex: 1 1 0; }
+  .row-title { -webkit-line-clamp: 2; line-clamp: 2; }
 }
 #done-card { padding-top: 0; padding-bottom: 0; }
 #done-summary { padding: 0.7rem 0; cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }

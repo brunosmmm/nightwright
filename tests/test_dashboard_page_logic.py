@@ -60,6 +60,14 @@ def test_overlay_edges_and_empty_nodes_are_styled():
     assert 0 < float(declared(".flow-node.is-empty")["opacity"]) < 1
 
 
+def test_row_titles_are_clamped_and_wrap_below_the_id():
+    """SPEC-0627: a long title is cut by CSS only, and the row wraps when it does not fit."""
+    title = declared(".row-title")
+    assert title["overflow"] == "hidden" and title["overflow-wrap"] == "anywhere"
+    assert int(title["-webkit-line-clamp"]) > 0
+    assert declared(".row-head")["flex-wrap"] == "wrap"
+
+
 def test_the_sticky_header_is_opaque_and_above_the_page():
     """SPEC-0618: without a z-index, later translucent elements paint over the header."""
     top = declared(".top")

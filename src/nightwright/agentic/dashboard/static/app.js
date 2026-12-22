@@ -428,6 +428,17 @@ function healthLevel(snap, conn) {
   return assess(snap, conn).level;
 }
 
+function labelOf(r) { return (r && (r.label || r.spec_id || r.campaign)) || "-"; }
+
+/* SPEC-0627: what a home row calls its campaign: the label (plus the spec id when it differs)
+   and the snapshot's spec title, on one line and never cut; "" when it would add nothing. */
+function rowLabel(r) {
+  var id = labelOf(r);
+  if (r.spec_id && r.spec_id !== id) id += " " + r.spec_id;
+  var title = typeof r.spec_title === "string" ? r.spec_title.replace(/\s+/g, " ").trim() : "";
+  return { id: id, title: title === id ? "" : title };
+}
+
 function createApp(env) {
   var doc = env.document;
   /* SPEC-0610: the graph renderer (flow.js) */
@@ -545,13 +556,6 @@ function createApp(env) {
     r.appendChild(el("span", "k", key));
     r.appendChild(el("span", "v", value));
     return r;
-  }
-
-  function labelOf(r) { return (r && (r.label || r.spec_id || r.campaign)) || "-"; }
-
-  function titleOf(r) {
-    var title = labelOf(r);
-    return r.spec_id && r.spec_id !== title ? title + " " + r.spec_id : title;
   }
 
   /* ---- the decisions inbox (SPEC-0403 payload, SPEC-0429 answers) ---- */
@@ -961,6 +965,13 @@ function createApp(env) {
     return "loop " + o.loops + "/" + o.loop_max + (o.loops >= o.loop_max ? " (at limit)" : "");
   }
 
+  /* SPEC-0627: `node` shows the id; the title goes beside it. CSS clamps it, the DOM keeps it all */
+  function addTitle(node, title) {
+    node.classList.add("row-head");
+    if (title) node.appendChild(el("span", "row-title", title)).setAttribute("title", title);
+    return node;
+  }
+
   function flowCard(r, definition) {
     var o = r.flow;
     var ok = !!definition && !isErr(definition) && !!o && !isErr(o);
@@ -972,7 +983,10 @@ function createApp(env) {
       card = el("div", "");
     }
     card.classList.add("flow-card");
-    card.appendChild(el("span", "flow-title", titleOf(r)));
+    var name = rowLabel(r);
+    var head = card.appendChild(el("span", ""));
+    head.appendChild(el("span", "flow-title", name.id));
+    addTitle(head, name.title);
     var caption = String(r.why || (ok && o.caption) || "");
     if (ok) {
       card.appendChild(flowLib.renderFlow(doc, definition, o, caption));
@@ -1001,7 +1015,7 @@ function createApp(env) {
     var failed = model.failed.filter(function (f) { return f[0] !== "delivered"; });
     var cards = model.inflight.map(function (e) {
       var r = e.row;
-      return { campaign: r.campaign, label: r.label, spec_id: r.spec_id,
+      return { campaign: r.campaign, label: r.label, spec_id: r.spec_id, spec_title: r.spec_title,
                state: r.state, why: r.why, flow: r.flow };
     });
     var sig = JSON.stringify([snap.flow_definition, cards, failed]);
@@ -1028,15 +1042,17 @@ function createApp(env) {
     setText("done-summary", model.doneSummary);
     var failed = model.failed.filter(function (f) { return f[0] === "delivered"; });
     var rows = model.done.map(function (r) {
-      return { campaign: r.campaign, label: r.label, spec_id: r.spec_id, state: r.state,
-               cost_usd: r.cost_usd };
+      return { campaign: r.campaign, label: r.label, spec_id: r.spec_id, spec_title: r.spec_title,
+               state: r.state, cost_usd: r.cost_usd };
     });
     var sig = JSON.stringify([rows, failed]);
     if (sig === doneSig) return;
     doneSig = sig;
     var nodes = rows.map(function (r) {
       var item = el("div", "done-item");
-      item.appendChild(r.campaign ? link(titleOf(r), r.campaign) : el("span", "", titleOf(r)));
+      var name = rowLabel(r);
+      var head = r.campaign ? link(name.id, r.campaign) : el("span", "", name.id);
+      item.appendChild(addTitle(head, name.title));
       item.appendChild(el("span", "muted", DONE_WORDS[r.state] || r.state));
       item.appendChild(el("span", "muted", formatUsd(r.cost_usd)));
       return item;
@@ -2791,5 +2807,6 @@ if (typeof window !== "undefined") {
   if (/(^\?|&)selftest=1(&|$)/.test(window.location.search)) window.setTimeout(selftest, 4000);
 } else {
   module.exports = { statusMarks: statusMarks, costMarks: costMarks, repeatMarks: repeatMarks, timeShares: timeShares, createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd, homeModel: homeModel,
-    parkCause: parkCause, splitFindings: splitFindings, foldFailed: foldFailed, roundsCaption: roundsCaption };
+    parkCause: parkCause, splitFindings: splitFindings, foldFailed: foldFailed, roundsCaption: roundsCaption,
+    rowLabel: rowLabel };
 }
