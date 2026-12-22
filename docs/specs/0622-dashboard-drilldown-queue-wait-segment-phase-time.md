@@ -109,7 +109,11 @@ Segments, in this order, each only when its seconds are above 0:
   more than 100%.
 - The bar is one `aria-hidden` flex row. Widths are proportional to seconds (`style.flexGrow`,
   set through the CSSOM because the CSP allows no style attribute), with a 2 px minimum and a
-  2 px gap. A segment of 12% or more carries its name inside.
+  2 px gap. A segment of 12% or more carries its name inside, in `--fg` on a solid `--card`
+  label box (never directly on the grey or the hatching); a name that does not fit its segment is
+  clipped with an ellipsis (`overflow: hidden; text-overflow: ellipsis; white-space: nowrap`),
+  and the list below always gives it in full. The name never sets the segment's width
+  (`flex-basis: 0`, `min-width: 2px`).
 - Below it, a list gives every segment as swatch, name, duration and share, so nothing depends
   on colour.
 - With `time.work_s` 0, only the wait and pending segments appear, with the line
@@ -141,8 +145,16 @@ flag is drawn and a muted line says `medians not available`.
 
 ### Legend
 
-`#legend` gains entries for queue wait (hatched swatch), other wait (grey swatch), share of work
-time (blue swatch) and `⏱` "slower than the project median".
+`#legend` gains four entries after the two existing ones. Each new entry uses the existing markup
+(swatch span, glyph span, text span); the glyphs are `▨` for queue wait, `‖` for other wait, `◧`
+for share of work and `⏱`.
+
+| Swatch class | Swatch | Glyph | Text |
+|---|---|---|---|
+| `swatch-queue` | `--c-queue` hatching | `▨` | queue wait |
+| `swatch-idle` | solid `--c-queue` | `‖` | other wait |
+| `swatch-work` | solid `--c-time-4` | `◧` | share of work time |
+| `swatch-slow` | `1px solid var(--fg)` border | `⏱` | slower than the project median |
 
 ## Alternatives considered
 
@@ -172,7 +184,10 @@ time (blue swatch) and `⏱` "slower than the project median".
 - [ ] A failing or absent `flow_medians` leaves the rest of the drilldown working.
 - [ ] The server's campaign route returns `flow_medians`, and building it writes nothing.
 - [ ] Cards, the aggregate view and document, the CLI table and `dominant` are unchanged.
-- [ ] The legend has the four new entries, and `tools/dashboard_contrast.py` exits 0.
+- [ ] The legend has the two existing entries followed by the four new ones, each with the stated
+      swatch, glyph and text, and `tools/dashboard_contrast.py` exits 0.
+- [ ] A segment of 12% or more shows its name in `--fg` on a solid `--card` box, clipped with an
+      ellipsis when it does not fit; the list gives every name in full.
 
 ## Test plan
 
@@ -194,8 +209,10 @@ time (blue swatch) and `⏱` "slower than the project median".
 - **Regression guard:** `python3 tools/affected_tests.py --run uv run pytest -q`, including
   `tests/test_dashboard_tokens.py`, `tests/test_dashboard_assets.py`,
   `tests/test_dashboard_flow_drill.py` and `tests/test_dashboard_flow_aggregate.py`;
-  `python3 tools/dashboard_contrast.py` exits 0. Only expectations that list exact keys or
-  drilldown `most time` text may be changed.
+  `python3 tools/dashboard_contrast.py` exits 0. Only these expectations may be changed: those
+  that list exact keys, drilldown `most time` text, and the legend entry list in
+  `test_legend_is_outside_the_views_with_its_two_entries` (renamed, now listing the two existing
+  entries followed by the four new ones).
 - **Manual verification:** in a browser on `nw serve --dashboard`, open
   `#/c/IDEA-1535-20261222-272a`, at 1280 and 390 px, light and dark. Expected: a hatched queue
   wait of about 3h 11m and about 89% leading the bar; `Implement` near 6% of wall time, tinted at
