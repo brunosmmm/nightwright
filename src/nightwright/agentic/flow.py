@@ -4,6 +4,7 @@ this module. Every function here is pure: no filesystem, config or clock access.
 from __future__ import annotations
 
 import copy
+import datetime as dt
 import statistics
 
 from . import collator, packet
@@ -103,6 +104,9 @@ _COMPACT_OF = {s: n["id"] for n in _DEFINITION["nodes"] if n["level"] == "compac
 # the one leaf holding a state; a state shared by several leaves (REVIEWING) has none
 _LEAF_OF = {s: n["id"] for n in _LEAVES for s in n["states"] if s not in _PORTS}
 _REVIEWING_LEAVES = tuple(n["id"] for n in _LEAVES if "REVIEWING" in n["states"])
+_NODE_STATES = frozenset(_LEAF_OF) | frozenset(_PORTS)
+# waiting in one of these is waiting for the step ahead
+_HELD_STATES = frozenset({"QUEUED", "OPENING", "WAITING", "PARKED"})
 
 
 def definition() -> dict:
@@ -291,6 +295,137 @@ def _cost(runs) -> tuple:
     return (round(sum(costs), 6) if costs else None), len(runs) - len(costs)
 
 
+def _merge(spans) -> list:
+    """The union of `(start, end)` spans, as disjoint ones in order."""
+    out: list = []
+    for a, b in sorted(spans):
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
+def _uncovered(start, end, merged) -> list:
+    """The parts of `[start, end]` that no span of `merged` covers."""
+    out, at = [], start
+    for a, b in merged:
+        if a >= end:
+            break
+        if a > at:
+            out.append((at, a))
+        at = max(at, b)
+    if end > at:
+        out.append((at, end))
+    return out
+
+
+def _length(spans) -> float:
+    return sum((b - a).total_seconds() for a, b in spans)
+
+
+def _work_spans(ledger, runs, leaf_of_persona, start, end, now) -> list:
+    """`(leaf or None, start, end)` per agent run and gate, clipped to the window."""
+    moves = sorted(filter(None, (H._parse_ts(e.get("ts")) for e in ledger
+                                 if e.get("type") == "transition")))
+    spans = []
+    for run in runs:
+        began = H._parse_ts(run.get("started_at"))
+        if not began:
+            continue
+        moved = next((t for t in moves if t > began), None)
+        duration = run.get("duration_s")
+        if run.get("status") == "running":
+            ended = moved or now      # a dead runner's run must not absorb later idle time
+        elif duration is not None:
+            ended = began + dt.timedelta(seconds=duration)
+        else:
+            ended = moved
+        spans.append((leaf_of_persona.get(run.get("persona")), began, ended))
+    for event in ledger:
+        duration = event.get("duration_s")
+        if event.get("type") != "gate" or not isinstance(duration, (int, float)):
+            continue
+        took = dt.timedelta(seconds=max(0, duration))
+        began = H._parse_ts(event.get("started_at"))
+        if not began:                 # the event is appended when the gate ends
+            stamp = H._parse_ts(event.get("ts"))
+            began = stamp - took if stamp else None
+        if began:
+            spans.append(("gate_run", began, began + took))
+    return [(leaf, max(a, start), min(b, end)) for leaf, a, b in spans
+            if b and min(b, end) > max(a, start)]
+
+
+def _awaited_leaf(state, visits, index):
+    """The leaf that the `_HELD_STATES` visit at `index` waits for."""
+    later = next((v.state for v in visits[index + 1:] if v.state in _NODE_STATES), None)
+    if later:
+        return _port(later, "entry")
+    key = {"WAITING": "waiting", "PARKED": "park"}.get(state.get("state"))
+    resume = (state.get(key) or {}).get("resume_to") if key else None
+    if resume in _NODE_STATES:
+        return _port(resume, "entry")
+    last = next((v.state for v in reversed(visits) if v.state in _NODE_STATES), None)
+    return _port(last, "exit") if last else None
+
+
+def _timing(state, ledger, runs, leaf_of_persona, now) -> tuple:
+    """`(work, wait, time)`: seconds per leaf that has any, and the overlay's `time` object."""
+    now = H._aware(now)
+    start, end = H.visit_bounds(state, ledger, now)
+    visits = H.phase_visits(state, ledger, start, end)
+    end = max(start, end or (visits[-1].end if visits else start))
+    spans = _work_spans(ledger, runs, leaf_of_persona, start, end, now)
+    covered = _merge((a, b) for _, a, b in spans)
+    work = {leaf: _length(_merge((a, b) for at, a, b in spans if at == leaf))
+            for leaf in {at for at, _, _ in spans}}
+    reviews = sorted((began, leaf_of_persona[r.get("persona")]) for r in runs
+                     if leaf_of_persona.get(r.get("persona")) in _REVIEWING_LEAVES
+                     and (began := H._parse_ts(r.get("started_at"))))
+    wait: dict = {}
+    pending = 0.0
+    for i, visit in enumerate(visits):
+        idle = _uncovered(visit.start, min(visit.end, end), covered)
+        # a running gate has no record yet: its open tail is neither work nor wait
+        if (i == len(visits) - 1 and visit.state == state.get("state") == "GATING"
+                and idle and idle[-1][1] == end):
+            pending = _length([idle.pop()])
+        for a, b in idle:
+            if visit.state == "REVIEWING":
+                leaf = next((at for began, at in reviews if a <= began < visit.end),
+                            "review_triage")
+            elif visit.state in _HELD_STATES:
+                leaf = _awaited_leaf(state, visits, i)
+            else:
+                leaf = _LEAF_OF.get(visit.state)
+            if leaf:
+                wait[leaf] = wait.get(leaf, 0.0) + _length([(a, b)])
+    wall = (end - start).total_seconds()
+    idle_s = wall - _length(covered) - pending
+    off_work = work.pop(None, 0.0)
+    off_wait = max(0.0, idle_s - sum(wait.values()))     # also the time in no state visit
+    wall_s, work_s = round(wall), round(_length(covered))
+    pending_s = min(round(pending), wall_s - work_s)
+    return work, wait, {"wall_s": wall_s, "work_s": work_s,
+                        "wait_s": wall_s - work_s - pending_s, "pending_s": pending_s,
+                        "off_node_work_s": round(off_work), "off_node_wait_s": round(off_wait)}
+
+
+def _add_timing(nodes, work, wait) -> None:
+    """`work_s` and `wait_s` on every node: null unless reached, a group's the sum of its
+    reached leaves."""
+    reached = {n["id"]: (round(work.get(n["id"], 0)), round(wait.get(n["id"], 0)))
+               for n in _LEAVES
+               if nodes[n["id"]]["visits"] or nodes[n["id"]]["runs"]
+               or n["id"] in work or n["id"] in wait}
+    for nid, row in nodes.items():
+        ids = [n["id"] for n in _LEAVES if n["parent"] == nid] if nid in _PARENTS else [nid]
+        mine = [reached[i] for i in ids if i in reached]
+        row["work_s"] = sum(w for w, _ in mine) if mine else None
+        row["wait_s"] = sum(w for _, w in mine) if mine else None
+
+
 def overlay(state, ledger, *, runs, now, loop_max=None, waiting=None, gaps=(),
             reviewers=()) -> dict:
     """The campaign on both views. `runs` is `history.campaign_history(...)["runs"]` (or
@@ -332,8 +467,10 @@ def overlay(state, ledger, *, runs, now, loop_max=None, waiting=None, gaps=(),
         nodes[nid] = {"visits": count, "time_s": round(sum(spent)) if spent else None,
                       "time_basis": "agent" if nid in _REVIEWING_LEAVES else "wall",
                       "cost_usd": cost, "cost_unrecorded_runs": unrecorded, "runs": len(mine)}
+    work, wait, time = _timing(state, ledger, runs, leaf_of_persona, now)
+    _add_timing(nodes, work, wait)
     longest = max((n["id"] for n in _LEAVES), key=lambda i: nodes[i]["time_s"] or 0)
-    out.update(state=state.get("state"),
+    out.update(time=time, state=state.get("state"),
                current_leaf=_current_leaf(state, ledger, leaf_of_persona), nodes=nodes,
                dominant=longest if (nodes[longest]["time_s"] or 0) > 0 else None,
                run_nodes=run_nodes, event_nodes=_event_nodes(ledger, run_nodes),

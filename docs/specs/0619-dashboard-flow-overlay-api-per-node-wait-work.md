@@ -1,7 +1,7 @@
 ---
 id: SPEC-0619
 title: "Dashboard flow overlay API: per-node work and wait time"
-status: accepted
+status: done
 owner: user
 kind: feature
 created: 2026-12-22
@@ -114,22 +114,22 @@ nothing and reads no other campaign (SPEC-0611).
 
 ## Acceptance criteria
 
-- [ ] Every overlay node has `work_s` and `wait_s`, the overlay has the `time` object, and
+- [x] Every overlay node has `work_s` and `wait_s`, the overlay has the `time` object, and
       `nw campaign flow --json` equals the drilldown's `flow` section.
-- [ ] `work_s` follows the interval rules: a timed-out run counts, overlapping runs on one leaf
+- [x] `work_s` follows the interval rules: a timed-out run counts, overlapping runs on one leaf
       count once, a running run with no later transition counts up to `now`, gate time is on
       `gate_run`.
-- [ ] An orphaned `run.start` (no `run.end`, no run record) followed by a park leaves the parked
+- [x] An orphaned `run.start` (no `run.end`, no run record) followed by a park leaves the parked
       time in `wait_s`, not in `work_s`.
-- [ ] Queue wait before a step, parked or waiting time, and idle time in `REVIEWING` are in the
+- [x] Queue wait before a step, parked or waiting time, and idle time in `REVIEWING` are in the
       `wait_s` of the node named by the wait rules, including a live `WAITING` campaign's
       `resume_to`.
-- [ ] `time.wait_s == time.wall_s - time.work_s - time.pending_s`; on a fixture with no
+- [x] `time.wait_s == time.wall_s - time.work_s - time.pending_s`; on a fixture with no
       overlapping leaves, node plus off-node figures sum to the totals within 1 s per leaf.
-- [ ] A live `GATING` campaign's open tail is in `pending_s` and in no node's `wait_s`.
-- [ ] A group's `work_s` and `wait_s` are the sums of its reached leaves, and an unreached node
+- [x] A live `GATING` campaign's open tail is in `pending_s` and in no node's `wait_s`.
+- [x] A group's `work_s` and `wait_s` are the sums of its reached leaves, and an unreached node
       has both null.
-- [ ] Existing `time_s`, `cost_usd`, `visits`, `dominant` and the aggregate document are
+- [x] Existing `time_s`, `cost_usd`, `visits`, `dominant` and the aggregate document are
       unchanged, and building either document writes nothing.
 
 ## Test plan
@@ -149,6 +149,39 @@ nothing and reads no other campaign (SPEC-0611).
   `nw campaign log <cid>`. Then `GET /api/campaigns/<cid>` on `nw serve dashboard` and check that
   `flow.time` is present; note both results in this spec.
 
+### Test record (2026-12-22)
+
+- `uv run pytest -q tests/test_flow_node_metrics.py tests/test_flow.py
+  tests/test_dashboard_flow_drill.py tests/test_dashboard_flow_aggregate.py
+  tests/test_dashboard_campaign.py`: 85 passed. `python3 tools/test_tiers.py --check` exits 0.
+- `python3 tools/affected_tests.py --run uv run pytest -q` (57 of 406 test files): 2371 passed.
+- The full suite was left to gating.
+- Manual, on the merged campaign `IDEA-1517-20261128-cf52` (6 loops, parked twice):
+  `uv run nw campaign flow <cid> --json` gave `time` = wall 2086, work 1525, wait 561, pending
+  and off-node 0; wall is the 16:41:06 to 17:15:52 span of `nw campaign log`. `implement` had
+  `work_s` 136 (the log's 8 implementer runs sum to 135.7 s) and `wait_s` 25 (160 s in
+  `IMPLEMENTING` less that work).
+- Manual: `GET /api/campaigns/<cid>` on `nw serve --dashboard` (loopback, spare port) returned
+  `flow.time` and `implement` figures equal to the CLI's.
+- Every campaign in this host's data dir (389) builds without error and has no negative total.
+  Node plus off-node wait is within 2 s of `time.wait_s`.
+
+### As shipped (2026-12-22)
+
+Built to the Design, with these differences:
+
+- A `gate` event without `started_at` is `[ts - duration_s, ts]`, not `[ts, ts + duration_s]`:
+  the event is appended when the gate ends. `history._gate_intervals` is unchanged.
+- A live `PARKED` campaign's trailing wait goes to the entry leaf of `park.resume_to`, as a
+  `WAITING` one's goes to `waiting.resume_to`. When either `resume_to` is not a node state
+  (`QUEUED`, for example), the leaf of the last node state is used.
+- A node with a work interval is reached even with no visit or run, so a gate run while
+  `CLOSING` shows on `gate_run`.
+- `time.off_node_wait_s` also holds any part of the window that no state visit covers.
+- Node work can add up to more than `time.work_s` when intervals of different leaves overlap. On
+  real data this happens when a gate keeps running across a park into later steps (44 s in one
+  campaign).
+
 ## Rollout / migration
 
 No data migration: every figure is derived from records that already exist. Older ledgers lacking
@@ -156,11 +189,11 @@ a field omit that interval. A running dashboard needs a restart to serve the fie
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

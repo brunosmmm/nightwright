@@ -279,7 +279,7 @@ def test_looping_campaign():
     assert nodes["gate_run"]["visits"] == 3 and nodes["gate_triage"]["visits"] == 1
     assert nodes["review"]["visits"] == 2 and nodes["reviewers"]["visits"] == 2
     assert nodes["spec"] == {"visits": 0, "time_s": None, "time_basis": "wall", "cost_usd": None,
-                             "cost_unrecorded_runs": 0, "runs": 0}
+                             "cost_unrecorded_runs": 0, "runs": 0, "work_s": None, "wait_s": None}
     assert nodes["implement"]["cost_usd"] == 2.0
     assert nodes["implement"]["cost_unrecorded_runs"] == 2 and nodes["implement"]["runs"] == 3
     assert nodes["review_packet"]["cost_usd"] is None
