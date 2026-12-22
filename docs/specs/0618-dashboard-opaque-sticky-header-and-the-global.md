@@ -1,7 +1,7 @@
 ---
 id: SPEC-0618
 title: "Dashboard: sticky header stays on top, and the health line counts parked campaigns"
-status: accepted
+status: done
 owner: user
 created: 2026-12-22
 updated: 2026-12-22
@@ -97,20 +97,20 @@ A parked campaign is amber, not red: red is kept for a runner or conductor that 
 
 ## Acceptance criteria
 
-- [ ] The `.top` rule declares `position: sticky`, a positive `z-index`,
+- [x] The `.top` rule declares `position: sticky`, a positive `z-index`,
       `background: var(--bg)` and `border-bottom: 1px solid var(--line)`.
-- [ ] In a browser, in light and dark, a dimmed or delivered flow card scrolled under the header
+- [x] In a browser, in light and dark, a dimmed or delivered flow card scrolled under the header
       is not visible through it, and the header's bottom hairline is visible.
-- [ ] With a healthy runner and conductor and one `conductor_handling` row, `healthLevel` is
+- [x] With a healthy runner and conductor and one `conductor_handling` row, `healthLevel` is
       `amber` and the reason is `1 parked`.
-- [ ] With one `needs_you` row and an empty inbox, the result is `amber`, `1 need you`; with the
+- [x] With one `needs_you` row and an empty inbox, the result is `amber`, `1 need you`; with the
       same campaign also in `inbox.parks`, it is still `1 need you`, not 2.
-- [ ] With both a human-owned and a conductor-owned park, the reason is
+- [x] With both a human-owned and a conductor-owned park, the reason is
       `1 need you, 1 parked`.
-- [ ] With empty `needs_you`, `conductor_handling` and inbox, and nothing else wrong, the result
+- [x] With empty `needs_you`, `conductor_handling` and inbox, and nothing else wrong, the result
       is `green`, `all good`, even when `waiting` has rows or `totals.conductor_handling` is
       non-zero.
-- [ ] With the runner or conductor down and a parked campaign, the level stays `red`.
+- [x] With the runner or conductor down and a parked campaign, the level stays `red`.
 
 ## Test plan
 
@@ -137,6 +137,23 @@ A parked campaign is amber, not red: red is kept for a runner or conductor that 
 - **Regression guard:** `python3 tools/affected_tests.py --run uv run pytest -q`; the existing
   `healthLevel across the four levels` test passes unchanged.
 
+### Test record (2026-12-22)
+
+- `uv run pytest -q tests/test_dashboard_page_logic.py tests/test_dashboard_assets.py
+  tests/test_dashboard_page.py`: 33 passed, 1 skipped.
+- `python3 tools/affected_tests.py --run uv run pytest -q -n 4`: 2555 passed, 3 skipped. It
+  includes the unchanged `healthLevel across the four levels` test. The full suite was left to
+  gating.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Manual, scripted over the DevTools protocol in headless Chromium at 390x640, against
+  `uv run nw serve --dashboard --bind 127.0.0.1:8792` from this worktree with live data:
+  - A delivered card's graph (opacity 0.6) was scrolled under the header, in emulated light and
+    dark. All 741 probed points hit the header, the screenshots show no graph through it, and the
+    bottom hairline is visible.
+  - With `z-index` set back to `auto` in the page, all 741 points hit the graph and the dark
+    screenshot shows it over the header text. This reproduces the defect and its cause.
+  - The health line read `1 parked` with an amber dot.
+
 ## Rollout / migration
 
 Static files only; no data moves. A running dashboard picks up the change when it serves the
@@ -144,11 +161,11 @@ merged code (restart the dashboard service if it keeps the old assets).
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

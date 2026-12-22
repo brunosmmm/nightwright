@@ -152,8 +152,11 @@ function assess(snap, conn) {
   if (runner.lease.stale) amber.push("stale lease");
   if (runner.draining) amber.push("draining");
   if (runner.runner_code && runner.runner_code.stale) amber.push("stale code");
-  var need = needCount(snap);
+  /* SPEC-0618: a park shows whoever owns it; needs_you only when the inbox counts nothing */
+  var need = needCount(snap) || (Array.isArray(snap.needs_you) ? snap.needs_you.length : 0);
   if (need) amber.push(need + " need you");
+  var parked = Array.isArray(snap.conductor_handling) ? snap.conductor_handling.length : 0;
+  if (parked) amber.push(parked + " parked");
   var errs = errorSections(snap);
   if (errs.length) amber.push(errs.length + " section" + (errs.length === 1 ? "" : "s") + " in error");
   if (amber.length) return { level: "amber", reason: amber.join(", ") };

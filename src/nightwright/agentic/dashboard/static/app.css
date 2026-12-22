@@ -39,7 +39,7 @@ body {
 
 .top, main { max-width: 100%; padding: 0.75rem; }
 
-.top { position: sticky; top: 0; background: var(--bg); border-bottom: 1px solid var(--line); }
+.top { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--line); }
 
 .status { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; font-weight: 600; }
 

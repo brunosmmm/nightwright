@@ -378,6 +378,30 @@ test("healthLevel across the four levels", () => {
   assert.equal(H(null, "none"), "grey");
 });
 
+test("SPEC-0618: the health line counts parked campaigns, whoever owns them", async () => {
+  const base = snap();
+  const inbox = (parks) => ({ escalations: [], parks });
+  const row = { campaign: "C9", label: "SPEC-9" };
+  const down = { ...base.health, runner: { ...base.health.runner, lease: { held: false } } };
+  const cases = [
+    [{ conductor_handling: [row] }, "amber", "1 parked"],
+    [{ needs_you: [row] }, "amber", "1 need you"],
+    [{ needs_you: [row], inbox: inbox([row]) }, "amber", "1 need you"],
+    [{ needs_you: [row], inbox: inbox([row]), conductor_handling: [row] }, "amber", "1 need you, 1 parked"],
+    [{ conductor_handling: [], waiting: [row], totals: { ...base.totals, conductor_handling: 6 } }, "green", "all good"],
+    [{ conductor_handling: [row], health: down }, "red", "runner down"],
+  ];
+  for (const [over, level, reason] of cases) {
+    const s = snap(over);
+    assert.equal(APP.healthLevel(s, "ok"), level, JSON.stringify(over));
+    const t = setup();
+    t.script.push(ok(s, GEN));
+    t.app.start();
+    await t.app.idle();
+    assert.equal(t.text("reason"), reason, JSON.stringify(over));
+  }
+});
+
 test("an error section renders as one muted line and the others still render", async () => {
   const s = snap({ active: { error: "RuntimeError: bad active" }, health: { ...snap().health, stewards: { error: "KeyError: x" } } });
   const t = setup();
