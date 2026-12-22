@@ -259,6 +259,13 @@ figure with `J/N` and `K/N` coverage (J = the node's `time_campaigns`, K = its `
   stood in for both, as in SPEC-0611 to SPEC-0613. The Definition of done boxes are ticked on that
   basis.
 
+- **Added after review:** the unfiltered CLI text's time and cost coverage (with K below N) and an
+  edges-table row against `--json`; a late response for old filters is dropped; two requests to
+  the server reuse one reader's memo; also unplaced runs, control-character stripping and the memo
+  rebuild on new reviewer names. Each of these behaviours, broken on purpose, made a test fail. The
+  same affected command: 2511 passed, 7 skipped; tier check exit 0. No product code changed, and
+  the manual checks were not rerun.
+
 ### As shipped
 
 - A box's figure line that is too long for it (large sums) is split in two, and every box grows

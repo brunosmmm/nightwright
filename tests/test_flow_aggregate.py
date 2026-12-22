@@ -220,6 +220,67 @@ def test_aggregate_sums_median_null_and_caption():
     assert empty["span"] == {"first": None, "last": None} and empty["edges"] == {}
 
 
+def _cells(text):
+    """The text tables' rows: first cell -> all cells."""
+    rows = [[c.strip() for c in line.split("│")[1:-1]]
+            for line in text.splitlines() if line.startswith("│")]
+    return {row[0]: row for row in rows}
+
+
+def test_cli_text_shows_recorded_figures_with_coverage_and_the_edges_table(cfg, monkeypatch):
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    monkeypatch.setattr(console, "width", 200)
+
+    def run(*args):
+        result = CliRunner().invoke(cli, ["campaign", "flow", "--aggregate", *args])
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    doc = json.loads(run("--json"))
+    rows = _cells(run())
+    size, node = doc["sample"]["campaigns"], doc["nodes"]["implement"]
+    assert 0 < node["cost_campaigns"] < size and node["campaigns"] != size
+    spent, cost = rows["implement"][2].removesuffix(" (most time)"), rows["implement"][3]
+    assert spent.endswith(f"s {node['time_campaigns']}/{size}")
+    assert cost == f"${node['cost_usd']:.2f} {node['cost_campaigns']}/{size}"
+
+    eid = "implement>gate_run"
+    count, campaigns = doc["edges"][eid], doc["edge_campaigns"][eid]
+    assert count != campaigns
+    assert rows[eid] == [eid, str(count), str(campaigns)]
+
+
+def test_cli_text_shows_unplaced_runs_and_strips_control_characters(cfg, monkeypatch):
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    monkeypatch.setattr(console, "width", 200)
+    mystery = {"run_id": "002-mystery", "persona": "mystery"}
+    agg_events(cfg, AGG_MERGED, NOW,
+               (0, "run.start", mystery),
+               (0, "run.end", {**mystery, "duration_s": 1.0, "cost_usd": 0.25,
+                               "charged_usd": 0.25}),
+               (0, "transition", {"from": "GATING", "to": "BOGUS\x1b[31m"}))
+
+    doc = read(cfg)
+    assert doc["unplaced"]["runs"] > 0 and doc["unplaced"]["cost_usd"] > 0
+    result = CliRunner().invoke(cli, ["campaign", "flow", "--aggregate"])
+    assert result.exit_code == 0, result.output
+    assert (f"unplaced: {doc['unplaced']['runs']} runs, cost "
+            f"${doc['unplaced']['cost_usd']:.2f}") in result.output
+    assert "GATING -> BOGUS[31m  1 in 1" in result.output and "\x1b" not in result.output
+
+
+def test_a_change_of_reviewer_names_rebuilds_terminal_summaries(cfg, monkeypatch):
+    built, real = [], FL.overlay
+    monkeypatch.setattr(FL, "overlay",
+                        lambda st, ev, **kw: built.append(st["id"]) or real(st, ev, **kw))
+    reader = FLR.AggregateReader(cfg)
+    read(cfg, reader)
+    built.clear()
+    monkeypatch.setattr(FLR, "_reviewer_names", lambda root: ("another_reviewer",))
+    read(cfg, reader)
+    assert {AGG_MERGED, AGG_ABANDONED} <= set(built)
+
+
 def test_cli_text_json_and_usage_errors(cfg, monkeypatch):
     monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
     monkeypatch.setattr(console, "width", 200)       # no cell of the node table wraps

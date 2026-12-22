@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from fixtures.dashboard_data import AGG_UNREADABLE, seed_aggregate
+from fixtures.dashboard_data import (AGG_ABANDONED, AGG_MERGED, AGG_UNREADABLE,
+                                     seed_aggregate)
 from nightwright.agentic import flow as FL
 from nightwright.agentic import flowread as FLR
 from nightwright.cli import cli
@@ -64,6 +65,18 @@ def test_the_endpoint_is_the_cli_document_plus_the_definition(s, monkeypatch, qu
     assert status == 200 and doc["definition"] == FL.full_definition()
     assert set(doc) == set(want) | {"definition"}
     assert settled(doc) == settled(want)
+
+
+def test_requests_share_one_reader_and_its_memo(s, monkeypatch):
+    built, real = [], FL.overlay
+    monkeypatch.setattr(FL, "overlay",
+                        lambda st, ev, **kw: built.append(st["id"]) or real(st, ev, **kw))
+    assert get(s)[0] == 200
+    assert {AGG_MERGED, AGG_ABANDONED} <= set(built)
+    built.clear()
+    assert get(s)[0] == 200
+    assert built, "live campaigns are rebuilt"
+    assert not {AGG_MERGED, AGG_ABANDONED} & set(built)
 
 
 def test_bad_date_unknown_project_failure_and_identity(s, monkeypatch):

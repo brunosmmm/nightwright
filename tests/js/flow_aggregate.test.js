@@ -94,6 +94,19 @@ test("routing and filters", SKIP, async () => {
   assert.equal(t.calls.length, before + 1);
 });
 
+test("a late response for old filters is dropped", SKIP, async () => {
+  const fx = fixture();
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const t = await open("#/flow", (p) => (p.project ? resp(200, fx.project) : held));
+  await t.go("#/flow/Other");
+  const newer = textOf(t, "agg-sample");
+  assert.ok(newer.startsWith("1 campaign: "), newer);
+  release(resp(200, fx.all));
+  await settled();
+  assert.equal(textOf(t, "agg-sample"), newer);
+});
+
 test("sample line, loops, edge counts, weights and other transitions", SKIP, async () => {
   const fx = fixture();
   const d = fx.all;
