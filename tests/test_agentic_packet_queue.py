@@ -112,7 +112,10 @@ def test_two_loops_packet_per_loop_and_delta_review(tmp_path, monkeypatch):
     # reviewer prompts: loop 1 full, loop 2 delta with the delta and only its own findings
     advs = [r for r in runner.reqs if r.persona == ADV]
     confs = [r for r in runner.reqs if r.persona == CONF]
-    assert "review mode: `full`" in advs[0].prompt and "packet-loop-1.json" in advs[0].prompt
+    assert "review mode: `full`" in advs[0].prompt and '"ac_map": [' in advs[0].prompt
+    marshals = [r for r in runner.reqs if r.persona == MARSHAL]
+    for r in advs + confs + marshals:
+        assert "packet-loop-" not in r.prompt
     assert "review mode: `delta`" in advs[1].prompt and "+better" in advs[1].prompt
     assert "feature text is wrong" in advs[1].prompt
     assert "feature text is wrong" not in confs[1].prompt.split("Your open findings")[1]
@@ -225,7 +228,8 @@ def test_marshal_failure_leaves_null_map_and_reviews_run(tmp_path, monkeypatch):
     assert PK.validate(doc) == []
     evs = S.read_ledger(cfg, cid, types=["review_packet"])
     assert evs[-1]["ac_map"] is False
-    assert "packet-loop-1.json" in next(r for r in runner.reqs if r.persona == CONF).prompt
+    prompt = next(r for r in runner.reqs if r.persona == CONF).prompt
+    assert '"ac_map_error"' in prompt and "packet-loop-" not in prompt
 
 
 def test_packet_build_failure_falls_back_to_todays_prompt(tmp_path, monkeypatch):

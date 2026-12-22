@@ -161,25 +161,29 @@ def _records(path: Path) -> list:
     return [r for r in recs or [] if isinstance(r, dict)]
 
 
-def history_note(cfg, state) -> str:
+def history_note(cfg, state, persona) -> str:
     """The findings history a fresh loop ≥ 2 run gets: the latest review packet and each
-    `findings-loop-N.json` with its in-scope findings. Empty before the first review."""
+    `findings-loop-N.json` with its in-scope findings. Empty before the first review.
+    SPEC-0626: a reviewer cannot read the campaign dir, so its note names no file."""
+    paths = persona not in REVIEWERS
     packets = _latest(cfg, state, "packet-loop-")
     files = _latest(cfg, state, "findings-loop-")
     if not files:                       # no review has been collated yet: loop 1
         return ""
     lines = ["## Findings history (this run starts a fresh session)", ""]
-    if packets:
+    if packets and paths:
         lines.append(f"The latest review packet is `{packets[-1][1]}` (loop {packets[-1][0]}): "
                      "every finding of earlier loops with its status, the ACs and the gates.")
     for loop, path in files:
         recs = [r for r in _records(path) if r.get("scope") != "out"]
-        lines += ["", f"- Loop {loop}: `{path}` ({len(recs)} in scope)"]
+        lines += ["", f"- Loop {loop}: `{path}` ({len(recs)} in scope)" if paths
+                  else f"- Loop {loop} ({len(recs)} in scope)"]
         for r in recs[:_HISTORY_MAX]:
             tie = r.get("tie") if r.get("tie") not in (None, "none") else None
             lines.append(f"  - {r.get('severity')}{f' [{tie}]' if tie else ''}: {r.get('title')}")
         if len(recs) > _HISTORY_MAX:
-            lines.append(f"  - … {len(recs) - _HISTORY_MAX} more in the file")
+            lines.append(f"  - … {len(recs) - _HISTORY_MAX} more "
+                         f"{'in the file' if paths else 'not listed'}")
     return "\n".join(lines)
 
 
@@ -250,7 +254,7 @@ def shape(cfg, state, persona, ctx, prompt, *, backend, model, tier) -> dict:
     if persona in SPEC_PERSONAS:                            # SPEC-0572
         return _shape_spec(cfg, state, persona, ctx, prompt, backend=backend, model=model,
                            tier=tier)
-    history = history_note(cfg, state)
+    history = history_note(cfg, state, persona)
     fresh = prompt.rstrip("\n") + "\n\n" + history + "\n" if history else prompt
     out: dict = {"prompt": fresh}
     if not resumable(backend):

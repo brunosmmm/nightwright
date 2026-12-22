@@ -40,6 +40,7 @@ _DIFF_PROMPT_MAX_LINES = 1500
 _HUNKS_MAX = 400
 _TESTS_MAX = 200
 _EVIDENCE_MAX = 400
+_VIEW_MAX_CHARS = 40_000         # SPEC-0626: the packet as inlined into reviewer prompts
 _AC_HEAD_RE = re.compile(r"^##\s+Acceptance criteria\s*$", re.IGNORECASE)
 _BOX_RE = re.compile(r"^\s*[-*]\s+\[[ xX]\]\s+(.*)$")
 
@@ -527,26 +528,56 @@ def apply_marshal(cfg, state, verdict, error=None) -> dict:
 
 # ---- reviewers -------------------------------------------------------------------------------
 
+def view(doc) -> str:
+    """The packet as inlined into a reviewer's prompt (SPEC-0626; reviewers cannot read the
+    packet file): indented JSON without paths, pointers and the marshal's candidates, cut at a
+    line boundary over `_VIEW_MAX_CHARS`."""
+    out = {k: doc.get(k) for k in ("loop", "mode", "head", "base", "prev_head", "acs", "ac_map")}
+    if "ac_map_error" in doc:
+        out["ac_map_error"] = doc["ac_map_error"]
+    gates = doc.get("gates") or {}
+    out["gates"] = {
+        "results": [{k: v for k, v in r.items() if k != "log"} if isinstance(r, dict) else r
+                    for r in gates.get("results") or []],
+        "failing": gates.get("failing") or [], "flaky": gates.get("flaky") or []}
+    out["diff_stat"] = (doc.get("diff") or {}).get("stat")
+    out["delta_stat"] = (doc.get("delta") or {}).get("stat")
+    out["findings"] = doc.get("findings")
+    text = json.dumps(out, indent=2, ensure_ascii=False)
+    if len(text) <= _VIEW_MAX_CHARS:
+        return text
+    cut = text.rfind("\n", 0, _VIEW_MAX_CHARS + 1)
+    return f"{text[:cut]}\n… packet truncated: {text[cut:].count(chr(10))} more line(s)"
+
+
 FULL_NOTE = """\
 ## Review packet (read it first)
 
-This loop's review packet is `{{packet_path}}` (review mode: `{{review_mode}}`). Read it before
-anything else: it holds the spec's acceptance criteria verbatim (`acs`, ids `AC1..`), the diff
-stat (full text in `diff.path`, next to the packet), the gate results, an AC -> hunks/tests map
+This loop's review packet (review mode: `{{review_mode}}`) is included below; there is no packet
+file to open. Read it before anything else: it holds the spec's acceptance criteria verbatim
+(`acs`, ids `AC1..`), the diff stat (`diff_stat`), the gate results, an AC -> hunks/tests map
 (`ac_map`; `coverage: none` means no code or test was found for that AC; the map is a hint, so
-check it) and pointers to the spec, the runs and the gate logs. You may open any raw file it
-points to, and any file in the worktree.
+check it) and the findings so far. You may open any file in the worktree.
+
+```json
+{{packet_view}}
+```
 
 Every finding also has a `basis`: `initial` in this first loop. Return `prior_status: []`."""
 
 DELTA_NOTE = """\
 ## Review packet (read it first) — delta review
 
-This loop's review packet is `{{packet_path}}` (review mode: `{{review_mode}}`). Read it before
-anything else: the spec's acceptance criteria (`acs`), the gate results, the AC -> hunks/tests
-map (`ac_map`, a hint), every earlier finding with its status, and pointers. The diff shown
-above is only the **delta** since the head reviewed in the previous loop (`{{base}}`); the full
-diff against the base is in the packet's `diff.path`. You may open any raw file.
+This loop's review packet (review mode: `{{review_mode}}`) is included below; there is no packet
+file to open. Read it before anything else: it holds the spec's acceptance criteria (`acs`), the
+gate results, the AC -> hunks/tests map (`ac_map`, a hint) and every earlier finding with its
+status. The diff shown above is only the **delta** since the head reviewed in the previous loop
+(`{{base}}`). The full diff against the base is not attached: `diff_stat` lists the changed
+files, which you can read in the worktree. You may open any file in the worktree.
+
+```json
+{{packet_view}}
+```
 
 This is loop {{packet_loop}}. Do not re-review the whole change:
 
@@ -595,7 +626,7 @@ def review_values(cfg, state, persona) -> dict | None:
     if doc is None:
         return None
     vals = {"packet_path": str(path_of(cfg, state)), "review_mode": doc.get("mode") or "full",
-            "packet_loop": doc.get("loop")}
+            "packet_loop": doc.get("loop"), "packet_view": view(doc)}
     if doc.get("mode") == "delta" and doc.get("delta"):
         cdir = store.campaign_dir(cfg, state["id"])
         try:
@@ -606,7 +637,7 @@ def review_values(cfg, state, persona) -> dict | None:
         if len(lines) > _DIFF_PROMPT_MAX_LINES:
             lines = lines[:_DIFF_PROMPT_MAX_LINES] + [
                 f"… delta truncated: {len(lines) - _DIFF_PROMPT_MAX_LINES} more line(s); "
-                f"read {cdir / doc['delta']['path']} for the rest"]
+                "read the changed files in the worktree for the rest"]
         vals.update(diff="\n".join(lines) or "(the delta is empty)",
                     base=str(doc.get("prev_head") or "")[:12],
                     prior_findings=_reviewer_findings_text(own_open(doc, persona)))

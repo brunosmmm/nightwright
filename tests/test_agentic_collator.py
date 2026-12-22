@@ -233,6 +233,27 @@ def _mark_prior_fixed(runner, cfg, cid):
     runner._next_entry = next_entry
 
 
+def test_collator_input_carries_the_current_packets_ac_map(tmp_path):
+    """SPEC-0626: the collator cannot read the packet file, so the map comes in its input."""
+    cfg = {"data_dir": str(tmp_path / "data")}
+    state = {"id": "c1", "counters": {"loops": 0}, "repo": {}, "spec": {},
+             "lean": {"packet": True, "collator": True}}
+
+    def values():
+        v = CO.collator_values(cfg, state, {})
+        return v, json.loads(v["collator_input"])["ac_map"]
+    assert values()[1] is None                                   # no packet
+    ac_map = [{"ac": "AC1", "hunks": ["a.py:1"], "tests": [], "coverage": "partial"}]
+    cdir = S.campaign_dir(cfg, "c1")
+    cdir.mkdir(parents=True, exist_ok=True)
+    (cdir / PK.name(1)).write_text(json.dumps({"schema": PK.SCHEMA_ID, "ac_map": ac_map}))
+    state["packet"] = {"loop": 1, "ok": True}
+    assert values()[1] == ac_map
+    state["packet"] = {"loop": 1, "ok": False}                   # not a current packet
+    assert values()[1] is None
+    assert "ac_map" not in CO.input_doc(cfg, state, {})
+
+
 @pytest.mark.integration
 def test_in_scope_reaches_implementer_out_of_scope_becomes_followup(tmp_path, monkeypatch):
     repo, cfg = _setup(tmp_path)
@@ -267,6 +288,7 @@ def test_in_scope_reaches_implementer_out_of_scope_becomes_followup(tmp_path, mo
     coll = next(r for r in runner.reqs if r.persona == CO.NAME)
     assert coll.read_only and coll.model == "haiku" and coll.effort == "medium"
     assert f"{ADV}#1" in coll.prompt and "pyproject name is odd" in coll.prompt
+    assert "packet-loop-" not in coll.prompt and '"ac_map": [' in coll.prompt     # SPEC-0626
     # filed once: the close found its key on the ledger and did not file it again
     [group] = _ideas(cfg)
     assert "(1 finding)" in group.heading

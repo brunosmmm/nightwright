@@ -228,9 +228,12 @@ def input_doc(cfg, state, verdicts: dict, changed=None) -> dict:
 
 
 def collator_values(cfg, state, verdicts: dict) -> dict:
-    """The collator's prompt values: `collator_input` (JSON) and `packet_path`."""
-    doc = input_doc(cfg, state, verdicts)
-    packet = str(PK.path_of(cfg, state)) if PK.current_ok(state) else "(no packet this loop)"
+    """The collator's prompt values: `collator_input` (JSON, with this loop's packet `ac_map`
+    or null) and `packet_path`."""
+    current = PK.current_ok(state)
+    pkt = PK.load(cfg, state) if current else None
+    doc = {**input_doc(cfg, state, verdicts), "ac_map": (pkt or {}).get("ac_map")}
+    packet = str(PK.path_of(cfg, state)) if current else "(no packet this loop)"
     return {"collator_input": json.dumps(doc, indent=2, ensure_ascii=False),
             "packet_path": packet}
 

@@ -289,3 +289,66 @@ def test_flag_off_begin_review_is_unchanged(world):
     Q._begin_review(st)
     assert st["packet"] == {"loop": 1, "ok": True} and "packet_prev" not in st
     assert set(st["last_review"]) == {"entry_run"}
+
+
+# ---- SPEC-0626: the inlined view --------------------------------------------------------------
+
+def _view_doc(**over):
+    doc = {"schema": PK.SCHEMA_ID, "campaign": "IDEA-1", "spec_id": "SPEC-0001", "loop": 2,
+           "mode": "delta", "head": "h", "base": "b", "prev_head": "p",
+           "acs": [{"id": "AC1", "text": 'says "hello" at C:\\x — {{packet_path}}'}],
+           "ac_map": [{"ac": "AC1", "hunks": ["a.py:1"], "tests": [], "coverage": "partial"}],
+           "candidates": {"hunks": ["a.py:1"], "tests": []},
+           "gates": {"results": [{"name": "lint", "ok": True, "log": "gates/001-lint.log"}],
+                     "failing": [], "flaky": ["t"]},
+           "diff": {"stat": [{"path": "a.py"}], "path": "packet-loop-2.diff"},
+           "delta": {"stat": [{"path": "b.py"}], "path": "packet-loop-2.delta.diff"},
+           "findings": [{"id": "k1", "title": "a finding"}],
+           "pointers": {"spec": "s.md", "diff": "d", "runs": "runs/", "gate_logs": ["g.log"]}}
+    doc.update(over)
+    return doc
+
+
+def test_view_keys_order_and_dropped_parts():
+    doc = _view_doc()
+    before = json.dumps(doc)
+    out = PK.view(doc)
+    got = json.loads(out)
+    assert list(got) == ["loop", "mode", "head", "base", "prev_head", "acs", "ac_map", "gates",
+                         "diff_stat", "delta_stat", "findings"]
+    assert got["acs"] == doc["acs"] and got["ac_map"] == doc["ac_map"]
+    assert got["gates"] == {"results": [{"name": "lint", "ok": True}], "failing": [],
+                            "flaky": ["t"]}
+    assert got["diff_stat"] == doc["diff"]["stat"] and got["delta_stat"] == doc["delta"]["stat"]
+    assert got["findings"] == doc["findings"]
+    assert ".log" not in out and ".diff" not in out and "runs/" not in out
+    assert "—" in out                                        # ensure_ascii=False
+    assert json.dumps(doc) == before                         # not modified
+    failed = json.loads(PK.view(_view_doc(ac_map=None, ac_map_error="boom", delta=None)))
+    assert list(failed)[6:8] == ["ac_map", "ac_map_error"]
+    assert failed["ac_map_error"] == "boom" and failed["delta_stat"] is None
+
+
+def test_view_over_the_cap_is_cut_at_a_line():
+    doc = _view_doc(findings=[{"id": f"k{i}", "evidence": "e" * 390} for i in range(200)])
+    small = json.loads(PK.view(_view_doc(findings=[])))
+    whole = json.dumps({**small, "findings": doc["findings"]}, indent=2,
+                       ensure_ascii=False).splitlines()
+    body, marker = PK.view(doc).rsplit("\n", 1)
+    kept = body.splitlines()
+    assert len(body) <= PK._VIEW_MAX_CHARS
+    assert kept == whole[:len(kept)]                          # cut at a line boundary
+    assert marker == f"… packet truncated: {len(whole) - len(kept)} more line(s)"
+    assert '"AC1"' in body                                    # ACs are cut last
+
+
+def test_note_inlines_the_view_and_keeps_braces_literal():
+    for mode in ("full", "delta"):
+        doc = _view_doc(mode=mode)
+        out = PK.note({"review_mode": mode, "packet_view": PK.view(doc), "packet_loop": 2,
+                       "base": "p", "prior_findings": "(none)", "packet_path": "/data/x.json"})
+        block = out.split("```json\n", 1)[1].split("\n```", 1)[0]
+        assert json.loads(block)["acs"] == doc["acs"]        # `{{packet_path}}` stays literal
+        assert "/data/x.json" not in out and "there is no packet\nfile to open" in out
+        assert "diff.path" not in out and "gate logs" not in out
+        assert "any file in the worktree" in out

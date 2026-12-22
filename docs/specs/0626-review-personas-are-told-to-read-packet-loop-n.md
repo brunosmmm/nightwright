@@ -1,7 +1,7 @@
 ---
 id: SPEC-0626
 title: "Inline the review packet into persona prompts instead of pointing at a file they cannot read"
-status: accepted
+status: done
 owner: user
 created: 2026-12-22
 updated: 2026-12-22
@@ -132,6 +132,15 @@ lines are unchanged. The implementer's history note is unchanged.
   packet loads, else `null`. `input_doc` itself is unchanged. It keeps returning `packet_path`
   for templates that use it.
 
+### As shipped
+
+- The check that a queued run's collator prompt has no `packet-loop-` path is in
+  `tests/test_agentic_collator.py` (the queued run with the collator on), not in
+  `tests/test_agentic_packet_queue.py`, which runs without the collator.
+- Because the view carries `findings` verbatim, a reviewer's prompt now also holds other
+  reviewers' findings. The tests that asserted their absence now check only the
+  "Your open findings from earlier loops" section.
+
 ## Alternatives considered
 
 - **Add the campaign dir to `add_dirs`** — exposes other reviewers' verdicts and campaign
@@ -142,25 +151,25 @@ lines are unchanged. The implementer's history note is unchanged.
 
 ## Acceptance criteria
 
-- [ ] With a packet, a reviewer's prompt (built-in and declared reviewer personas, `full` and
+- [x] With a packet, a reviewer's prompt (built-in and declared reviewer personas, `full` and
       `delta` mode) contains the packet's AC texts, `ac_map` entries, gate results and prior
       findings.
-- [ ] The packet note in that prompt contains no campaign-dir path, no `packet-loop-`, no
+- [x] The packet note in that prompt contains no campaign-dir path, no `packet-loop-`, no
       `diff.path` and no gate log path.
-- [ ] A resumed reviewer's continuation prompt satisfies both criteria above.
-- [ ] A reviewer's fresh prompt at loop 2+ with `lean.sessions` on, including `fresh_prompt` of
+- [x] A resumed reviewer's continuation prompt satisfies both criteria above.
+- [x] A reviewer's fresh prompt at loop 2+ with `lean.sessions` on, including `fresh_prompt` of
       a resumed run, lists the earlier in-scope findings and contains no `packet-loop-` or
       `findings-loop-` path.
-- [ ] The implementer's history note still names the latest packet and each
+- [x] The implementer's history note still names the latest packet and each
       `findings-loop-N.json`.
-- [ ] A truncated delta's note names no file path and points to the worktree.
-- [ ] A view over `_VIEW_MAX_CHARS` is cut at a line boundary and ends with the
+- [x] A truncated delta's note names no file path and points to the worktree.
+- [x] A view over `_VIEW_MAX_CHARS` is cut at a line boundary and ends with the
       `packet truncated` line; a smaller view parses as JSON with the keys in the Design table.
-- [ ] A reviewer's `RunRequest.add_dirs` is still `(worktree,)`, and `request_to_job` accepts it.
-- [ ] The marshal and collator prompts contain no `packet-loop-` path.
-- [ ] `collator_input` has `ac_map` equal to the current packet's map, and `null` when there is
+- [x] A reviewer's `RunRequest.add_dirs` is still `(worktree,)`, and `request_to_job` accepts it.
+- [x] The marshal and collator prompts contain no `packet-loop-` path.
+- [x] `collator_input` has `ac_map` equal to the current packet's map, and `null` when there is
       no current packet.
-- [ ] With `lean.packet` and `lean.sessions` off, reviewer prompts and schemas are unchanged.
+- [x] With `lean.packet` and `lean.sessions` off, reviewer prompts and schemas are unchanged.
 
 ## Test plan
 
@@ -189,6 +198,20 @@ lines are unchanged. The implementer's history note is unchanged.
 - **Regression guard:** `python3 tools/affected_tests.py --run uv run pytest -q`; the existing
   flag-off tests (`test_flag_off_begin_review_is_unchanged`) stay unchanged and pass.
 
+### Test record (2026-12-22)
+
+- `uv run pytest -q tests/test_agentic_{packet,personas,packet_queue,sessions,collator}.py`:
+  all passed (153 before the final rewrap of `review_marshal.md`).
+- `python3 tools/affected_tests.py --run uv run pytest -q`: 4014 passed, 3 skipped, 2 failed
+  (`test_dashboard_tailnet_cli.py::test_no_tailnet_exits_3_naming_tailscale_up[hang-*]`, which
+  assert that port 8791 is free; `tests/test_dashboard_tailnet_cli.py` alone then passed, 36
+  passed).
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Manual: `packet.view` / `packet.note` on the `packet-loop-1.json` of IDEA-1549-20261222-5f24
+  (read only): view 8995 characters (file 13085), its 10 ACs and 10 map entries equal the
+  packet's, no data-dir path, `packet-loop-` or `gates/` in the note.
+- The full suite was left to gating.
+
 ## Rollout / migration
 
 No data moves. The change applies to persona runs built after it lands. A campaign already in
@@ -196,11 +219,11 @@ review picks up the new note on its next run, from the packet files it already h
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual rendering check performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual rendering check performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

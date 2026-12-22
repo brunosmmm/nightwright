@@ -1252,14 +1252,69 @@ def _write_packet(cfg, st, PK, *, mode="full", findings=(), delta_text=""):
     return doc
 
 
-def test_full_mode_prompt_references_the_packet(tmp_path):
+def _inlined(prompt):
+    """The packet view fenced in a reviewer prompt."""
+    note = prompt.split("## Review packet (read it first)", 1)[1]
+    return json.loads(note.split("```json\n", 1)[1].split("\n```", 1)[0])
+
+
+def _declared_reviewer(tmp_path):
+    root = tmp_path / "proj"
+    pdir = root / ".nw" / "personas"
+    pdir.mkdir(parents=True)
+    (pdir / "docs_reviewer.md").write_text("Review {{spec_id}} in {{worktree}}.\n")
+    (pdir / "docs_reviewer.yaml").write_text(
+        "schema: nw.persona.v1\nname: docs_reviewer\nrole: reviewer\ntemplate: docs_reviewer.md\n")
+    return {**_project_cfg(), "_root": str(root)}
+
+
+@pytest.mark.parametrize("mode", ["full", "delta"])
+@pytest.mark.parametrize("persona", sorted(PS.REVIEWER_PERSONAS) + ["docs_reviewer"])
+def test_reviewer_prompt_inlines_the_packet(tmp_path, persona, mode):
+    """SPEC-0626: the packet is in the prompt and no campaign-dir file is named."""
+    from nightwright.agentic import runner as R
+    cfg = _cfg(tmp_path)
+    st, PK = _packet_state(tmp_path, lean={"packet": True}, loops=int(mode == "delta"))
+    finding = {"id": "k1", "persona": "test_reviewer", "loop": 1, "severity": "major",
+               "title": "no test for AC1", "status": "open", "evidence": "", "files": []}
+    doc = _write_packet(cfg, st, PK, mode=mode, findings=[finding], delta_text="+d\n")
+    doc.update(acs=[{"id": "AC1", "text": "the CLI prints ok"}],
+               ac_map=[{"ac": "AC1", "hunks": ["a.py:1"], "tests": [], "coverage": "partial"}],
+               gates={"results": [{"name": "lint", "ok": True, "log": "gates/001-lint.log"}],
+                      "failing": [], "flaky": []})
+    (S.campaign_dir(cfg, st["id"]) / PK.name(doc["loop"])).write_text(json.dumps(doc))
+    req = PS.build_request(cfg, resolve_profile(cfg), _declared_reviewer(tmp_path), st, persona,
+                           run_dir=tmp_path / "r")
+    got = _inlined(req.prompt)
+    assert got["acs"] == doc["acs"] and got["ac_map"] == doc["ac_map"]
+    assert got["gates"]["results"] == [{"name": "lint", "ok": True}]
+    assert got["findings"] == [finding]
+    note = req.prompt.split("## Review packet (read it first)", 1)[1]
+    for bad in (str(S.campaign_dir(cfg, st["id"])), "packet-loop-", "d.diff", "gates/001"):
+        assert bad not in note
+    assert req.add_dirs == (Path(st["repo"]["worktree"]),)
+    assert R.request_to_job(req, st["repo"]["worktree"])["persona"] == persona
+
+
+def test_truncated_delta_points_to_the_worktree(tmp_path):
+    cfg = _cfg(tmp_path)
+    st, PK = _packet_state(tmp_path, lean={"packet": True}, loops=1)
+    _write_packet(cfg, st, PK, mode="delta", delta_text="+x\n" * (PK._DIFF_PROMPT_MAX_LINES + 3))
+    diff = PK.review_values(cfg, st, "test_reviewer")["diff"]
+    assert diff.splitlines()[-1] == ("… delta truncated: 3 more line(s); read the changed files "
+                                     "in the worktree for the rest")
+    assert str(S.campaign_dir(cfg, st["id"])) not in diff
+
+
+def test_full_mode_prompt_holds_the_packet(tmp_path):
     cfg = _cfg(tmp_path)
     st, PK = _packet_state(tmp_path, lean={"packet": True})
     _write_packet(cfg, st, PK)
     req = PS.build_request(cfg, resolve_profile(cfg), _project_cfg(), st,
                            "conformance_reviewer", run_dir=tmp_path / "r")
     assert "## Review packet (read it first)" in req.prompt
-    assert "review mode: `full`" in req.prompt and "packet-loop-1.json" in req.prompt
+    assert "review mode: `full`" in req.prompt and "packet-loop-1.json" not in req.prompt
+    assert _inlined(req.prompt)["acs"] == [{"id": "AC1", "text": "x"}]
     props = req.json_schema["properties"]
     assert props["prior_status"]["items"]["properties"]["status"]["enum"] == ["fixed", "open"]
     assert props["findings"]["items"]["properties"]["basis"]["enum"] == list(PK.BASES)
@@ -1279,7 +1334,8 @@ def test_delta_mode_prompt_has_delta_and_only_own_findings(tmp_path):
                            run_dir=tmp_path / "r")
     assert "review mode: `delta`" in req.prompt and "+delta line" in req.prompt
     assert "`k1` loop 1 major: no test for AC1" in req.prompt
-    assert "adversarial thing" not in req.prompt and "already fixed" not in req.prompt
+    own = req.prompt.split("Your open findings", 1)[1]
+    assert "adversarial thing" not in own and "already fixed" not in own
     assert "Diff against `pppppppppppp`" in req.prompt          # base = the previous loop's head
     assert "delta_regression" in req.prompt and "missed_ac" in req.prompt
 

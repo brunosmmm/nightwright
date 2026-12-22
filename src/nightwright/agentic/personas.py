@@ -348,7 +348,7 @@ PLACEHOLDERS = ("campaign", "spec_id", "spec_rel_path", "spec_text", "worktree",
                 "campaign_diff", "base_diff", "landed", "regenerate", "template_text",
                 "write_problems", "write_rules", "epic_text", "human_overrides", "flaky_history",
                 "packet_path", "review_mode", "marshal_input", "prior_findings",
-                "packet_loop", "collator_input")
+                "packet_loop", "collator_input", "packet_view")
 
 # What the registry validator needs from this module (it cannot import it).
 KNOWN = {"output_schemas": frozenset(SCHEMAS), "invariants": frozenset(INVARIANTS),

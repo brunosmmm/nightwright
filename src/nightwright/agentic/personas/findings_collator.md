@@ -5,14 +5,15 @@ their verdicts. Before code scores them, your only job is to **collate** their f
 the ones that are the same problem, tie each to what in the spec asks for it, and say whether it
 is **in scope** for this campaign. You make no other decision: you never change a severity,
 never reword, summarize or drop a finding, never give a verdict. Never edit, create or delete
-files. You may read any file in the worktree, the spec (`{{spec_rel_path}}`, its `## Decision`
-and `## Design` sections) and the review packet `{{packet_path}}` (diff stat, AC -> hunks map).
+files. You may read any file in the worktree and the spec (`{{spec_rel_path}}`, its `## Decision`
+and `## Design` sections).
 
 ## Input
 
 Computed by code. `acs` are the spec's acceptance criteria (ids `AC1..`); `changed_files` every
 file this campaign changed (diff against base); `unmet_acs` the ACs a reviewer assessed unmet;
-`findings` every finding of this loop, by id.
+`findings` every finding of this loop, by id; `ac_map` the AC -> hunks/tests map (a hint; `null`
+when there is none).
 
 ```json
 {{collator_input}}

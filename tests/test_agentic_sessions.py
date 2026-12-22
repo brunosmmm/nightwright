@@ -228,6 +228,14 @@ def test_loop_two_implementer_and_reviewers_resume_their_sessions(tmp_path, monk
     assert "feature text is wrong" in i2.prompt and "## Procedure" not in i2.prompt
     assert "## Procedure" in i2.fresh_prompt and "## Findings history" in i2.fresh_prompt
     assert "findings-loop-1.json" in i2.prompt
+    for r in _by(runner, ADV)[1:]:
+        for prompt in (r.prompt, r.fresh_prompt):       # SPEC-0626: no campaign-dir file
+            assert "packet-loop-" not in prompt and "findings-loop-" not in prompt
+            view = json.loads(prompt.split("```json\n", 1)[1].split("\n```", 1)[0])
+            assert view["acs"] and view["ac_map"] and view["gates"]["results"]
+            assert [f["title"] for f in view["findings"]] == ["feature text is wrong"]
+        assert "## Findings history" in r.fresh_prompt
+        assert "- Loop 1 (1 in scope)\n  - must_fix [diff:feature.txt]: feature text is wrong" in r.fresh_prompt
     for persona in (CONF, ADV):
         r1, r2 = _by(runner, persona)
         assert r1.persist_session and r1.resume_session is None
@@ -236,7 +244,8 @@ def test_loop_two_implementer_and_reviewers_resume_their_sessions(tmp_path, monk
         assert "+better" in r2.prompt                  # the delta, not the whole change
         assert "delta review" in r2.prompt
     assert "feature text is wrong" in _by(runner, ADV)[1].prompt      # its own prior finding
-    assert "feature text is wrong" not in _by(runner, CONF)[1].prompt
+    assert "feature text is wrong" not in _by(runner, CONF)[1].prompt.split(
+        "Your open findings")[1]
     for persona in (MARSHAL, CO.NAME):          # never kept, never resumed
         for r in _by(runner, persona):
             assert not r.persist_session and r.resume_session is None
@@ -266,7 +275,10 @@ def test_a_non_resumable_backend_runs_the_same_flow_fresh(tmp_path, monkeypatch)
     i2 = _by(runner, "implementer")[1]
     assert "## Procedure" in i2.prompt and "## Findings history" in i2.prompt
     assert "findings-loop-1.json" in i2.prompt and "packet-loop-1.json" in i2.prompt
-    assert "## Findings history" in _by(runner, ADV)[1].prompt
+    adv2 = _by(runner, ADV)[1].prompt
+    assert "## Findings history" in adv2
+    assert "- Loop 1 (1 in scope)\n  - must_fix [diff:feature.txt]: feature text is wrong" in adv2
+    assert "packet-loop-" not in adv2 and "findings-loop-" not in adv2
     assert "## Findings history" not in _by(runner, "implementer")[0].prompt   # loop 1
     assert "## Findings history" not in _by(runner, ADV)[0].prompt
     assert "sessions" not in st
