@@ -27,9 +27,9 @@ campaign is still hard:
 
 The data is already recorded. `gate` ledger events carry `ok` and per-command `timed_out`; run
 rows carry `status: "timeout"`; reviewers and the gate triager write one `finding` event per
-finding; `followups.finding_key` fingerprints a finding (spec id, normalized title, files); and
-`packet-loop-N.json` and `last_review.verdicts` carry each prior finding's `open`, `fixed` or
-`waived` report.
+finding; `followups.finding_key` fingerprints a finding (spec id, normalized title, files); a
+reviewer's `run.end` event carries its `verdict.prior_status` (each prior finding `open` or
+`fixed`); and `packet-loop-N.json` items mark `waived` findings.
 
 ## Goals / Non-goals
 
@@ -96,18 +96,23 @@ Choices made here:
     `must_fix`), else the latest severity.
   - `node`: the leaf of the latest event's persona (persona `close` gives `close`), else null.
   - `loops`: the sorted distinct loops of its events, plus the loop of each `open` report.
-  - `status`: `waived` if any report says so; else the status of the latest-loop report, or
+  - `status`: `waived` if any report says so; else the status of the latest report, or
     `open` when an event is later than that report; null when there is no report.
 - A report is `(key, persona, loop, status)`. A report for a key with no event is ignored.
-  A report with a null loop takes the loop of that persona's latest `run.end`.
+  "Latest report" means the last in ledger order; a `waived` report has a null loop and adds no
+  loop.
 - Order: not resolved (`open` or null) before `fixed` and `waived`; then high severity first;
   then more loops first; then first appearance.
 
-`flowread.campaign_overlay` builds `reports` from each readable `packet-loop-N.json` item
-(`id`, `persona`, `status_loop`, `status`) and from `state.last_review.verdicts[persona]
-.prior_status` (`id`, `persona`, null loop, `status`). A packet item without `status_loop` adds
-only a `waived` status. A missing or unreadable file is skipped. The aggregate document is
+`finding_groups` takes `open` and `fixed` reports from the ledger itself: each `run.end` event
+with `verdict_ok` true gives one report per `verdict.prior_status` entry (`id`, the event's
+persona, the ledger loop of that event, `status`). `flowread.campaign_overlay` passes as
+`reports` only the `waived` items of each readable `packet-loop-N.json`; their `status_loop` is
+not used as a loop number. A missing or unreadable file is skipped. The aggregate document is
 unchanged.
+
+`counters.loops`, `status_loop` and packet file names are never a source of loop numbers: they
+restart when a retry or auto-resume re-arms the budget.
 
 ### Node marks (`static/app.js`, `static/flow.js`)
 
@@ -121,9 +126,11 @@ the redraw signature.
 | `gate_run` with `gate_ok + gate_fail > 0` | — | `✓ {ok} ✗ {fail}` | `{ok} gate runs passed, {fail} failed` |
 | `timeouts > 0` | `is-timeout` | `◷ {n} timed out` | `{n} timed out` |
 | largest `loops.length` of the node's findings ≥ 2 | `has-repeat-finding` | `R×{N}` | `a finding seen in {N} loops` |
-| non-terminal or terminal node, `visits` 0, `runs` 0, no timeout, `flow.gaps` empty | `is-unreached` | `never reached` if `finished`, else `not reached yet` (replaces `none recorded`) | the same words |
+| `visits` 0, `runs` 0, no timeout, no edge with a count in `flow.edges` starts or ends at the node, and (for `gate_run`) `gate_ok + gate_fail` 0; `flow.gaps` empty | `is-unreached` | `never reached` if `finished`, else `not reached yet` (replaces `none recorded`) | the same words |
 | as above but `flow.gaps` not empty | `is-nodata` | `no data` (replaces `none recorded`) | `no data` |
 | non-terminal node, visited or run, `time_s` and `cost_usd` both null | `is-nodata` | unchanged | unchanged |
+
+A node with no visit and no run that does have a counted edge keeps `none recorded`.
 
 - The added lines use the existing tag line style, so box height and layout follow them as they
   do for the SPEC-0624 lines. The `R×N` line also has the class `flow-rbadge`.
@@ -153,7 +160,7 @@ that is not parked shows no park block, as today.
 
 | Selector | Style |
 |---|---|
-| `.is-timeout .flow-box` | stroke `--c-fail`; `stroke-width: 2`; `stroke-dasharray: 8 4`. Placed before the state-mark rules, which override it |
+| `.flow-node.is-timeout:not(.is-current):not(.is-parked):not(.is-waiting):not(.is-abandoned):not(:focus-visible) .flow-box` | stroke `--c-fail`; `stroke-width: 2`; `stroke-dasharray: 8 4` |
 | `.flow-node.is-unreached .flow-box` | fill `--bg`; stroke `--grey`; `stroke-dasharray: 3 4` |
 | `.flow-node.is-nodata` | `opacity: 0.55`; solid outline |
 | `.flow-rbadge` | `font-weight: 700` |
@@ -181,14 +188,15 @@ in N loops". The park rows wrap at 390 px without horizontal page overflow.
       event counts in neither; `Gate run` shows `✓ n ✗ m` only when their sum is above 0.
 - [ ] `timeouts` counts timed-out runs and, on `gate_run` and `gates`, timed-out gate events; a
       node with `timeouts > 0` has `is-timeout`, the `◷` line and the words.
-- [ ] A parked, current, waiting or abandoned node with a timeout keeps its state stroke.
+- [ ] A parked, current, waiting or abandoned node with a timeout keeps its state stroke, and a
+      focused one keeps the focus outline.
 - [ ] An unreached node is `is-unreached` with `never reached` (finished) or `not reached yet`
       (live); with ledger gaps it is `no data` instead; a visited node with neither time nor
-      cost is `is-nodata`.
+      cost is `is-nodata`; a node that a counted edge enters or leaves is never `is-unreached`.
 - [ ] Events with the same fingerprint give one group; a different title or file set gives
       another; `info` events give none; two different implementer blockers give two.
-- [ ] `loops` is 1-based, includes loops known only from an `open` report (packet file or
-      latest verdicts), and does not reset after a budget reset.
+- [ ] `loops` is 1-based, includes loops known only from an `open` report (`prior_status`
+      of `run.end` events), and does not reset after a budget reset.
 - [ ] `status`, `severity`, `node` and the group order follow the Design rules.
 - [ ] A node gets `R×N` only when one of its findings was seen in 2 or more loops, with N the
       largest such number.
@@ -204,14 +212,18 @@ in N loops". The park rows wrap at 390 px without horizontal page overflow.
   - `tests/test_flow_node_metrics.py`: gate counts including an interrupted event; timeouts from
     runs, gate events and groups; `finished`; `finding_groups` grouping by fingerprint (same
     title and reordered files merge; different files split; `info` skipped; blockers split);
-    loop numbering across fix transitions and a budget reset; reports from packet items and
-    latest verdicts (including a null loop); status, severity, node and order; a missing or
-    corrupt packet file.
-  - `tests/test_dashboard_tokens.py`: the legend entry list and the Style table.
+    loop numbering across fix transitions and a budget reset; `open` and `fixed` reports from
+    `run.end` verdicts, including one after a budget reset where `counters.loops` restarted at 0;
+    `waived` from packet items; status, severity, node and order; a missing or corrupt packet
+    file.
+  - `tests/test_dashboard_tokens.py`: the legend entry list and the Style table; the timeout
+    outline rule excludes the four state classes and `:focus-visible`.
 - **Automated tests (JS):** extend `tests/js/page_logic.test.js` (run by
   `tests/test_dashboard_page_logic.py`):
   - `statusMarks`: every row of the Node marks table, a selected and a parked node, missing
-    `nodes` and `findings`.
+    `nodes` and `findings`, and a merged campaign with a passed review and no triager or marshal
+    run (`review_triage` and `review_packet` are not `is-unreached` and do not say
+    `never reached`).
   - drilldown graph: classes, lines, `aria-label` words, no overlap on the looped fixture, and
     none of the marks in cards or the aggregate view.
   - park block: short detail, long detail with and without `": "`, rows and their order,
