@@ -523,7 +523,14 @@ def test_shifted_queue_lists_every_fixture_campaign(tmp_path):
 
     async def drive():
         async with app.run_test(size=TH.SIZE) as pilot:
-            assert await pilot_until(pilot, lambda: "delivered (8)" in TH.visible_text(app))
+            def painted():
+                # DataTable widens its columns on a later idle than the one that adds the rows,
+                # so the short group header can show while the idents are still cut off.
+                text = TH.visible_text(app)
+                rows = _delivered(app)
+                return "delivered (8)" in text and bool(rows) and _clipped(rows[0]) in text
+
+            assert await pilot_until(pilot, painted), TH.visible_text(app)
             _assert_size(app)
             assert _ID_W == 30
             rows = _delivered(app)
