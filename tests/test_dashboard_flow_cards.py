@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from fixtures.dashboard_data import LOOPING, PAUSED, seed_flow
+from fixtures.dashboard_data import ACTIVE, LOOPING, PAUSED, seed_flow
 from test_dashboard_cli import run_nw
 from test_dashboard_readonly import tree
 from nightwright.agentic import flow as FL
@@ -73,6 +73,69 @@ def test_unchanged_files_are_not_read_again_and_gone_campaigns_leave(fx, monkeyp
     FC.decorate(cfg, dp)
     assert set(FC._CACHE) == {str(S.campaign_dir(cfg, LOOPING))}
     assert dp == {"active": [{"campaign": LOOPING}]}           # not mutated
+
+
+@pytest.fixture
+def reads(monkeypatch):
+    """The campaigns the overlay cache reads, from an empty cache."""
+    real, seen = FC._read, []
+    monkeypatch.setattr(FC, "_CACHE", {})
+    monkeypatch.setattr(FC, "_read", lambda c, cid: seen.append(cid) or real(c, cid))
+    return seen
+
+
+def test_a_state_only_write_is_read_again(fx, reads):
+    cfg = fx["cfg"]
+    SN.build(cfg)
+    reads.clear()
+    state = S.read_state(cfg, LOOPING)
+    state["counters"]["loops"] = 12                        # a longer file, whatever the mtime
+    S.write_state(cfg, LOOPING, state)
+    doc = SN.build(cfg)
+    assert reads == [LOOPING]
+    assert _rows(doc)["active", LOOPING]["flow"]["loops"] == 12
+
+
+def test_a_write_during_a_read_is_picked_up_by_the_next_build(fx, reads, monkeypatch):
+    cfg, counted, raced = fx["cfg"], FC._read, []
+
+    def racing(c, cid):
+        got = counted(c, cid)
+        if cid == LOOPING and not raced:
+            raced.append(cid)
+            with open(S.campaign_dir(c, cid) / "ledger.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps({"type": "note"}) + "\n")
+        return got
+
+    monkeypatch.setattr(FC, "_read", racing)
+    SN.build(cfg)
+    assert raced
+    reads.clear()
+    SN.build(cfg)
+    assert reads == [LOOPING]                  # the stat predates the write, so it is stale
+    reads.clear()
+    SN.build(cfg)
+    assert reads == []
+
+
+def test_loop_max_comes_from_each_repos_project_profile(fx, tmp_path):
+    cfg = fx["cfg"]
+    default = resolve_profile(cfg, "balanced")["loop_max"]
+    limits = {LOOPING: default + 2, ACTIVE: default + 4}     # same profile, two repo roots
+    for cid, limit in limits.items():
+        root = tmp_path / cid
+        (root / ".nw" / "profiles").mkdir(parents=True)
+        (root / ".nw" / "profiles" / "balanced.yaml").write_text(
+            f"schema: nw.profile.v1\nloop_max: {limit}\n")
+        state = S.read_state(cfg, cid)
+        state["repo"]["root"] = str(root)
+        S.write_state(cfg, cid, state)
+    rows = _rows(SN.build(cfg))
+    for cid, limit in limits.items():
+        row = rows["active", cid]
+        assert row["flow"]["loop_max"] == limit, cid
+        assert row["loops"].endswith(f"/{limit}"), cid
+    assert rows["waiting", PAUSED]["flow"]["loop_max"] == default          # no root
 
 
 def test_one_failing_overlay_marks_that_row_only(fx, monkeypatch):

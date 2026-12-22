@@ -69,6 +69,22 @@ def test_flow_js_names_no_node_and_sets_no_style():
     assert not re.search(r"""\bstyle\s*[=:(]|["'`]style["'`]|\.style\b""", js)
 
 
+def test_flow_label_size_is_pinned():
+    """SPEC-0610: labels are at least 10 px only at 10 viewBox units or more in a graph as wide
+    as its card, and the overlap check in page_logic.test.js (6 units a character) holds only
+    up to 10. A change here has to move that check and the renderer's layout with it."""
+    css = re.sub(r"/\*.*?\*/", "", shipped("app.css"), flags=re.S)
+    rules = [(sel.strip(), body) for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)]
+
+    def values(cls, prop):
+        return [v.strip() for sel, body in rules if re.search(rf"\.{cls}(?![-\w])", sel)
+                for v in re.findall(rf"(?<![-\w]){prop}\s*:\s*([^;]+)", body)]
+
+    assert values("flow-label", "font-size") == ["10px"]
+    assert values("flow-label", "font") == []                 # no shorthand overrides it
+    assert values("flow-graph", "width") == ["100%"]
+
+
 def test_index_html_has_no_inline_code():
     html = shipped("index.html")
     for m in re.finditer(r"<script\b([^>]*)>(.*?)</script>", html, re.S):

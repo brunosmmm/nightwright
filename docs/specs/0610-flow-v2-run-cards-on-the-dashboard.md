@@ -264,6 +264,16 @@ controls move down the page; the order is tuned from use.
   - **Not done:** the check on a physical phone and the reading of a desktop browser console;
     the 360 px headless window and `report-uri` stood in for them.
 
+### Test record (2026-12-21, after review loop 1)
+
+Tests only, for gaps the review named: the label font size and graph width in `app.css`; a
+`state.json`-only write and a write during a read both re-read that campaign; `loop_max` from
+two repo roots' project profiles; the encoded card hash; a `flow_definition` error on the page.
+Each of the first four was also seen to fail with the product code deliberately broken (then
+restored).
+`python3 tools/affected_tests.py --run uv run pytest -q -n 8` passed and
+`python3 tools/test_tiers.py --check` exits 0.
+
 ### As shipped
 
 - The signature is `renderFlow(doc, definition, overlay, caption)`, not `stateName`: the

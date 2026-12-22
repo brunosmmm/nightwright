@@ -79,7 +79,7 @@ function setup({ t0 = GEN + 5000, hash = "", stored = {}, visible = true } = {})
   const app = APP.createApp(env);
   const text = (id) => doc.getElementById(id).textContent;
   const writes = () => DATA_IDS.reduce((n, id) => n + doc.getElementById(id).replaced, 0);
-  return { app, doc, clock, calls, script, state, store, replaced, text, writes };
+  return { app, doc, clock, calls, script, state, store, replaced, text, writes, location: env.location };
 }
 
 const ok = (body, date) => () => resp(200, body, { date: date === undefined ? undefined : httpDate(date), etag: `"${body.rev}"` });
@@ -584,6 +584,7 @@ test("flow cards: activation sets the hash, a new snapshot redraws, an equal one
   assert.notEqual(cardsOf(t)[0], first);
   assert.ok(markedOf(cardsOf(t)[0])[0].textContent.includes("Beta"));
   cardsOf(t)[0].click();
+  assert.equal(t.location.hash, "#/c/C%201");
   assert.equal(t.app.drill().cid, "C 1");
   assert.ok(!t.doc.attrWrites.some(([, k]) => k === "href"));
 });
@@ -599,6 +600,9 @@ test("flow cards: row error, missing definition, failed section and empty grid",
   const nodef = await show(snap({ active: [flowRow("D"), flowRow(undefined)] }));
   assert.ok(nodef.text("flow").includes("flow not available"));
   assert.equal(cardsOf(nodef)[1].tag, "div");            // no campaign id: not a button
+  const broken = await show(snap({ flow_definition: { error: "boom" }, active: [flowRow("B")] }));
+  assert.ok(broken.text("flow").includes("flow not available") && broken.text("flow").includes("why B"));
+  assert.equal(svgOf(cardsOf(broken)[0]), undefined);
   const empty = await show(snap({ flow_definition: DEF, active: [] }));
   assert.equal(empty.text("flow"), "No campaigns to show.");
 });
