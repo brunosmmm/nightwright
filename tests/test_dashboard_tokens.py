@@ -17,7 +17,8 @@ TOKENS = {
     "--c-ok": ("#137a3e", "#3ccf79"), "--c-on-ok": ("#ffffff", "#16181d"),
     "--c-wait": ("#8a6100", "#f0b429"), "--c-repeat": ("#a94a00", "#ff9248"),
     "--c-fail": ("#b3261e", "#ff6b64"), "--c-on-fail": ("#ffffff", "#16181d"),
-    "--c-cost": ("#6b3fb5", "#b99bff"), "--c-queue": ("#6b7280", "#8a919c"),
+    "--c-cost": ("#6b3fb5", "#b99bff"), "--c-cost-near": ("#a3246f", "#ff7ac0"),
+    "--c-queue": ("#6b7280", "#8a919c"),
     "--c-time-1": ("#e8f1fd", "#17222f"), "--c-time-2": ("#cfe1fa", "#1b2f4a"),
     "--c-time-3": ("#b0cdf6", "#1f3d64"), "--c-time-4": ("#8fb8f1", "#254b7d"),
 }
@@ -203,7 +204,11 @@ def test_legend_is_outside_the_views_with_its_entries():
                        ("swatch-slow", "⏱", "slower than the project median"),
                        ("swatch-repeat", "⧉", "repeated (2 visits)"),
                        ("swatch-repeat-high", "⧉", "3 or more visits, or at the loop limit"),
-                       ("swatch-loop", "↻", "loop-back taken")]
+                       ("swatch-loop", "↻", "loop-back taken"),
+                       ("swatch-cost", "▬", "cost: highest run's share of its cap"),
+                       ("swatch-cost-near", "▲", "80% of cap or more"),
+                       ("swatch-loopcost", "▨", "cost of fix loops"),
+                       ("swatch-typical", "│", "typical campaign cost")]
     assert "repeating-linear-gradient" in declared(".swatch-queue")["background"]
     assert "var(--c-queue)" in declared(".swatch-queue")["background"]
     assert declared(".swatch-idle")["background"] == "var(--c-queue)"
@@ -265,3 +270,33 @@ def test_repetition_marks():
         assert d["border"] == f"2px solid var({token})"
         assert d["box-shadow"].count(f"var({token})") == outlines
     assert declared(".swatch-loop")["border-top"] == "2px dashed var(--c-repeat)"
+
+
+def test_cost_marks():
+    """SPEC-0624: the node gauge, the header's bar and their swatches."""
+    d = declared(".flow-gauge-track")
+    assert (d["fill"], d["stroke"], d["stroke-width"]) == ("var(--card)", "var(--muted)", "1")
+    assert declared(".flow-gauge")["fill"] == "var(--c-cost)"
+    assert declared(".is-near-cap .flow-gauge")["fill"] == "var(--c-cost-near)"
+    assert declared(".flow-tag")["font-weight"] == "700"
+    bar = declared(".cost-bar")
+    assert (bar["position"], bar["display"]) == ("relative", "flex") and "var(--muted)" in bar["border"]
+    assert declared(".cost-first")["background"] == "var(--c-cost)"
+    assert declared(".cost-bar.is-near .cost-first")["background"] == "var(--c-cost-near)"
+    for sel, token in ((".cost-loop", "--c-cost"), (".cost-bar.is-near .cost-loop", "--c-cost-near"),
+                       (".swatch-loopcost", "--c-cost")):
+        background = declared(sel)["background"]
+        assert background.startswith("repeating-linear-gradient(135deg,"), sel
+        assert f"var({token})" in background, sel
+    tick = declared(".cost-tick")
+    assert (tick["position"], tick["width"], tick["background"]) == ("absolute", "2px", "var(--fg)")
+    assert tick["top"].startswith("-") and tick["bottom"].startswith("-")        # taller than the bar
+    assert declared(".swatch-cost")["background"] == "var(--c-cost)"
+    assert declared(".swatch-cost-near")["background"] == "var(--c-cost-near)"
+    assert declared(".swatch-typical")["border-left"] == "2px solid var(--fg)"
+    assert users_of("--c-cost-near") == {
+        ".is-near-cap .flow-gauge", ".cost-bar.is-near .cost-first",
+        ".cost-bar.is-near .cost-loop", ".swatch-cost-near"}
+    cost = [decls for selectors, decls in rules()
+            if any(re.search(r"cost|flow-gauge|swatch-typical", s) for s in selectors)]
+    assert cost and not any("--c-fail" in v or "--c-ok" in v for d in cost for v in d.values())

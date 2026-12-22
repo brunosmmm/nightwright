@@ -14,6 +14,7 @@
   --c-fail: #b3261e;
   --c-on-fail: #ffffff;
   --c-cost: #6b3fb5;
+  --c-cost-near: #a3246f;
   --c-queue: #6b7280;
   --c-time-1: #e8f1fd;
   --c-time-2: #cfe1fa;
@@ -36,6 +37,7 @@
     --c-fail: #ff6b64;
     --c-on-fail: #16181d;
     --c-cost: #b99bff;
+    --c-cost-near: #ff7ac0;
     --c-queue: #8a919c;
     --c-time-1: #17222f;
     --c-time-2: #1b2f4a;
@@ -352,3 +354,21 @@ button.tl-line.quiet, .tl-line.quiet { color: var(--muted); }
                       box-shadow: 2px 2px 0 var(--card), 3px 3px 0 var(--c-fail),
                                   5px 5px 0 var(--card), 6px 6px 0 var(--c-fail); }
 .swatch-loop { height: 0; border-top: 2px dashed var(--c-repeat); border-radius: 0; }
+
+/* SPEC-0624: cost in the drilldown: a gauge per node of the share of a run's cap, and the header's
+   bar of the campaign against its cap. Fix loops are hatched; near a cap the hue turns warm and a
+   ▲ says so without colour. */
+.flow-gauge-track { fill: var(--card); stroke: var(--muted); stroke-width: 1; }
+.flow-gauge { fill: var(--c-cost); }
+.is-near-cap .flow-gauge { fill: var(--c-cost-near); }
+.flow-tag { font-weight: 700; }
+.cost-bar { position: relative; display: flex; height: 0.75rem; margin: 0.35rem 0; border: 1px solid var(--muted); }
+.cost-first { background: var(--c-cost); }
+.cost-loop { background: repeating-linear-gradient(135deg, var(--c-cost) 0 3px, transparent 3px 6px); }
+.cost-bar.is-near .cost-first { background: var(--c-cost-near); }
+.cost-bar.is-near .cost-loop { background: repeating-linear-gradient(135deg, var(--c-cost-near) 0 3px, transparent 3px 6px); }
+.cost-tick { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--fg); }
+.swatch-cost { background: var(--c-cost); }
+.swatch-cost-near { background: var(--c-cost-near); }
+.swatch-loopcost { background: repeating-linear-gradient(135deg, var(--c-cost) 0 3px, transparent 3px 6px); }
+.swatch-typical { width: 0; margin: 0 7px; border-left: 2px solid var(--fg); border-radius: 0; }

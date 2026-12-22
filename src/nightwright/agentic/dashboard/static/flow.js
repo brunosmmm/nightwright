@@ -29,6 +29,7 @@
   var PILL_H = 14, CLEAR = 2;             /* a pill and what it keeps from everything else */
   var STACKS = [5, 8], STACK = 8;         /* SPEC-0623: the outlines' offsets and their reach */
   var LEVELS = ["", "is-repeat", "is-repeat-high"];
+  var GAUGE_W = 80, GAUGE_H = 6, NEAR_CAP = 0.8;          /* SPEC-0624: a node's cost gauge */
   /* characters of a figure line that fit a box: digits are wider than words */
   var LINE_MAX = 17, LINE_MAX_WORDS = 19;
 
@@ -238,6 +239,21 @@
        most work, adds its share and slow lines and tints it; without it the longest is tagged */
     var time = opts.time || null;
     var tagged = time ? time.top : overlay.dominant, tag = time ? "most work" : "most time";
+    /* SPEC-0624: `opts.cost` ({frac, top}, the drilldown's) adds a gauge of the share of a run's
+       cap and tags the node with the most cost */
+    var cost = opts.cost || { frac: {}, top: null };
+    function costLines(id) {
+      var f = cost.frac[id];
+      if (f === undefined) return { lines: [], words: [], near: false };
+      var near = f >= NEAR_CAP, share = percent(f);
+      return { lines: [(near ? "\u25b2 " : "") + share + " of cap", ""],     /* "": the gauge's slot */
+               words: ["highest run " + share.replace("%", " percent") + " of its cap"]
+                 .concat(near ? ["near cap"] : []),
+               near: near, frac: f };
+    }
+    function tags(id) {
+      return (tagged === id ? [tag] : []).concat(cost.top === id ? ["most cost"] : []);
+    }
     function timeLines(id) {
       var out = { lines: [], words: [] };
       if (!time) return out;
@@ -256,8 +272,8 @@
     /* a box grows, all alike, when a long figure line was split (SPEC-0614) */
     var boxH = definition.nodes.reduce(function (h, n) {
       var row = (overlay.nodes || {})[n.id] || { visits: 0, runs: 0 };
-      var count = 1 + figures(n, row).lines.length + timeLines(n.id).lines.length +
-        (tagged === n.id ? 1 : 0);
+      var count = 1 + figures(n, row).lines.length + costLines(n.id).lines.length +
+        timeLines(n.id).lines.length + tags(n.id).length;
       return Math.max(h, count * LINE_H + 4);
     }, BOX_H);
     var weights = opts.edgeWeights || {};    /* SPEC-0614: {edge id: 1..4} */
@@ -367,18 +383,19 @@
       var figRow = (overlay.nodes || {})[n.id] || { visits: 0, runs: 0 };
       var fig = figures(n, figRow);
       var dominant = tagged === n.id;
-      var more = timeLines(n.id);
+      var more = timeLines(n.id), spend = costLines(n.id), mine = tags(n.id);
       var tint = time && time.tint[n.id], slow = !!(time && time.slow[n.id]);
       var selected = opts.selected === n.id;
       var m = n.id === leaf ? markOf(overlay) : null;
       var empty = !figRow.visits && !figRow.runs && !selected && !m;
       var level = repeat.nodes[n.id];
       var again = level ? [level === 2 ? "heavily repeated" : "repeated"] : [];
-      var words = [n.label].concat(fig.words, again, more.words, dominant ? [tag] : []);
+      var words = [n.label].concat(fig.words, again, more.words, spend.words, mine);
       var g = el("g", "flow-node" + (m ? " " + m.cls : "") + (dominant ? " is-dominant" : "") +
                       (tint ? " is-t" + tint : "") + (slow ? " is-slow" : "") +
                       (selected ? " is-selected" : "") + (empty ? " is-empty" : "") +
-                      (level ? " " + LEVELS[level] : ""),
+                      (level ? " " + LEVELS[level] : "") + (spend.near ? " is-near-cap" : "") +
+                      (cost.top === n.id ? " is-costliest" : ""),
                  { tabindex: "0", role: "button", "aria-pressed": selected ? "true" : "false",
                    "aria-label": words.join(", "), "data-node": n.id });
       STACKS.slice(0, level || 0).forEach(function (off) {        /* behind the opaque box */
@@ -389,10 +406,21 @@
       if (selected) g.appendChild(rect("flow-inner", left(n.id), top(n.id), BOX_W, boxH, -3, 6));
       if (m && m.marker) g.appendChild(el("text", "flow-marker", { x: right(n.id) - 9, y: top(n.id) + 13 }, m.marker));
       if (slow) g.appendChild(el("text", "flow-clock", { x: left(n.id) + 9, y: top(n.id) + 13 }, "\u23f1"));
-      var lines = [n.label].concat(fig.lines, more.lines, dominant ? [tag] : []);
+      var lines = [n.label].concat(fig.lines, spend.lines, more.lines, mine);
       var first = cy(n.id) - (lines.length - 1) * LINE_H / 2 + 3.5;
+      var tagsFrom = lines.length - mine.length;
+      var slot = spend.lines.length ? fig.lines.length + 2 : -1;          /* under `NN% of cap` */
       lines.forEach(function (text, i) {
-        g.appendChild(el("text", i ? "flow-fig" : "flow-label", { x: cx(n.id), y: first + i * LINE_H }, text));
+        var y = first + i * LINE_H;
+        if (i === slot) {
+          var x = cx(n.id) - GAUGE_W / 2, gy = y - 7;
+          g.appendChild(el("rect", "flow-gauge-track", { x: x, y: gy, width: GAUGE_W, height: GAUGE_H }));
+          g.appendChild(el("rect", "flow-gauge",
+                           { x: x, y: gy, width: Math.min(spend.frac, 1) * GAUGE_W, height: GAUGE_H }));
+          return;
+        }
+        var cls = i ? "flow-fig" + (i >= tagsFrom ? " flow-tag" : "") : "flow-label";
+        g.appendChild(el("text", cls, { x: cx(n.id), y: y }, text));
       });
       g.addEventListener("click", function () { opts.onSelect(n.id); });
       g.addEventListener("keydown", function (ev) {

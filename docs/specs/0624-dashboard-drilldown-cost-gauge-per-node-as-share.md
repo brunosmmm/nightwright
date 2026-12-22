@@ -1,7 +1,7 @@
 ---
 id: SPEC-0624
 title: "Dashboard drilldown: cost gauge per node as share of the run cap, most-cost tag, header cost bar"
-status: accepted
+status: done
 owner: user
 kind: feature
 created: 2026-12-22
@@ -192,25 +192,25 @@ No cost selector uses `--c-fail` or `--c-ok`.
 
 ## Acceptance criteria
 
-- [ ] Every overlay node has `budget_frac`, equal to the highest run share on it or null, and
+- [x] Every overlay node has `budget_frac`, equal to the highest run share on it or null, and
       the overlay has `loop_cost_usd`, the cost of runs with `loop >= 1`.
-- [ ] `flow_medians.cost` is the median total cost of the project's other campaigns delivered in
+- [x] `flow_medians.cost` is the median total cost of the project's other campaigns delivered in
       the last 30 days with their sample count, and null with fewer than 5 or no project; the
       per-node medians are unchanged.
-- [ ] A drilldown node with a `budget_frac` shows `NN% of cap` and a gauge of that width, clamped
+- [x] A drilldown node with a `budget_frac` shows `NN% of cap` and a gauge of that width, clamped
       to the track; a node without one shows neither.
-- [ ] At 0.8 or more the node has `is-near-cap`, a `▲` and `near cap` in its `aria-label`; below
+- [x] At 0.8 or more the node has `is-near-cap`, a `▲` and `near cap` in its `aria-label`; below
       0.8 it has none of them.
-- [ ] Exactly the leaf with the highest `cost_usd` is tagged `most cost`, and none when no node
+- [x] Exactly the leaf with the highest `cost_usd` is tagged `most cost`, and none when no node
       has a cost; a node can carry both tags.
-- [ ] The header shows cost, cap and percent, a fill split into first-pass and hatched loop
+- [x] The header shows cost, cap and percent, a fill split into first-pass and hatched loop
       parts, and a tick at the typical cost, with the words of the Design in each case (near,
       no cap, median above the cap, not enough data, medians or flow unavailable).
-- [ ] No cost selector uses `--c-fail` or `--c-ok`; `--c-cost-near` is used only by the near
+- [x] No cost selector uses `--c-fail` or `--c-ok`; `--c-cost-near` is used only by the near
       states and its legend swatch; `tools/dashboard_contrast.py` exits 0.
-- [ ] The legend lists the earlier entries followed by the four new ones.
-- [ ] No pill or edge label overlaps a node box or repetition stack in the looped test fixture.
-- [ ] Flow cards, the aggregate view and document, the home rows and lists and the CLI tables are
+- [x] The legend lists the earlier entries followed by the four new ones.
+- [x] No pill or edge label overlaps a node box or repetition stack in the looped test fixture.
+- [x] Flow cards, the aggregate view and document, the home rows and lists and the CLI tables are
       unchanged, and no `style` attribute is added.
 
 ## Test plan
@@ -245,6 +245,35 @@ No cost selector uses `--c-fail` or `--c-ok`.
   `aria-label`s, element lists and coordinates that follow the taller boxes, and the drilldown
   header's former cost line and `progress` element.
 
+### Test record (2026-12-22)
+
+- `python3 tools/affected_tests.py --run uv run pytest -q`: 2706 passed, 3 skipped, 1 failed
+  (`tests/test_flow.py::test_looping_campaign`, an exact overlay node row without
+  `budget_frac`). The expectation was updated; `tests/test_flow.py`, `test_flow_medians.py`,
+  `test_flow_node_metrics.py`, `test_dashboard_tokens.py` and `test_dashboard_page_logic.py`
+  (which runs the JS tests, none skipped) then passed: 116 tests. The full suite is left to
+  gating.
+- `python3 tools/test_tiers.py --check` and `python3 tools/dashboard_contrast.py` exit 0.
+- Manual, in headless Chromium (Playwright) against the dashboard server over a temporary copy
+  of recent nightwright campaigns, at 1280 and 390 px, light and dark:
+  `IDEA-1529-20261222-27f8` (looped) and `IDEA-1548-20261222-fba2` (no loops). Node percents
+  equal the highest `cost_usd / max_budget_usd` of the runs' `run.json`; the tag is on the
+  costliest node; the header's figures, hatch and tick match `GET /api/campaigns/<cid>`
+  ($4.28 of $15.00, fix loops $2.99, typical $3.59 of 20; $3.71 of $15.00, typical $3.75).
+  No red or green in the cost marks, no text outside its box, no horizontal page overflow, no
+  console errors. Neither came near a cap, so the copy of the second was edited (cap $4, an
+  implementer budget giving 93%): node and header turned `--c-cost-near` with `▲`.
+
+### As shipped (2026-12-22)
+
+As designed, with these details:
+
+- With no cap, the header's words line (fix loops, typical campaign) still shows; only the bar
+  and the percent are left out.
+- The bar's widths and tick position are rounded to four decimals of a percent.
+- `tests/test_flow_medians.py`'s failing-reader stub now fails in `references`, which
+  `campaign_medians` calls.
+
 ## Rollout / migration
 
 No data migration: every figure comes from records that already exist. A run without a recorded
@@ -252,11 +281,11 @@ cost or cap has no share. A running dashboard needs a restart, and an open page 
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual checks performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual checks performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

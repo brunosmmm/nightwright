@@ -884,6 +884,9 @@ function shareLines(flow, id) {
 const mostWork = (d) => d.flow_definition.nodes.map((n) => n.id)
   .reduce((best, id) => ((d.flow.nodes[id].work_s || 0) > (best ? d.flow.nodes[best].work_s : 0) ? id : best), null);
 
+const mostCost = (d) => d.flow_definition.nodes.filter((n) => n.kind !== "terminal").map((n) => n.id)
+  .reduce((best, id) => ((d.flow.nodes[id].cost_usd || 0) > (best ? d.flow.nodes[best].cost_usd : 0) ? id : best), null);
+
 // the node table, written out again from the spec
 function expectedFigs(node, row, dominant, share) {
   if (!row.visits && !row.runs) return ["none recorded"].concat(share, dominant ? ["most work"] : []);
@@ -1079,7 +1082,8 @@ test("drill flow: every node shows the figures of its own row", DRILL_SKIP, asyn
     const t = await openDrill(d);
     for (const n of d.flow_definition.nodes) {
       assert.deepEqual(figsOf(t, n.id),
-        expectedFigs(n, d.flow.nodes[n.id], mostWork(d) === n.id, shareLines(d.flow, n.id)), n.id);
+        expectedFigs(n, d.flow.nodes[n.id], mostWork(d) === n.id, shareLines(d.flow, n.id))
+          .concat(mostCost(d) === n.id ? ["most cost"] : []), n.id);
     }
   }
 });
@@ -2025,13 +2029,13 @@ test("SPEC-0622 drill flow: tints, share lines, most work and the slow flag", DR
   assert.deepEqual(tints, [["implement", "is-t4"], ["gate_run", "is-t2"], ["reviewers", "is-t1"],
     ["collator", "is-t1"]]);
   assert.equal(byClass(flowCardOf(t), "flow-group").filter((g) => /is-t\d/.test(String(g.classList))).length, 0);
-  assert.deepEqual(figsOf(t, "implement").slice(-3), ["78% of work", "\u23f1 median 3m", "most work"]);
+  assert.deepEqual(figsOf(t, "implement").slice(-4), ["78% of work", "\u23f1 median 3m", "most work", "most cost"]);
   assert.equal(figsOf(t, "collator").at(-1), "<1% of work");
   const slow = nodeOf(t, "implement");
   assert.ok(slow.classList.contains("is-slow"));
   assert.equal(textOf(slow, "flow-clock"), "\u23f1");
   assert.match(slow.attrs["aria-label"],
-    /, 78% of work, slow: typical run 12 minutes, project median 3 minutes, most work$/);
+    /, 78% of work, slow: typical run 12 minutes, project median 3 minutes, most work, most cost$/);
   assert.equal(byClass(flowCardOf(t), "is-slow").length, 1);
   assert.equal(byClass(flowCardOf(t), "flow-clock").length, 1);
   assert.ok(!flowCardOf(t).textContent.includes("medians not available"));
@@ -2236,4 +2240,143 @@ test("SPEC-0623 drill flow: edge labels and frames make room; cards and the aggr
     assert.equal(byClass(card, "flow-stack").length + byClass(card, "is-repeat").length +
       byClass(card, "is-repeat-high").length, 0);
   }
+});
+
+// ---- SPEC-0624: the node cost gauge, the most-cost tag and the header's cost bar ------------
+
+test("SPEC-0624 costMarks: shares per step, the costliest and nothing without data", () => {
+  const nodes = { a: { budget_frac: 0.5, cost_usd: 2 }, b: { budget_frac: 0, cost_usd: 3 },
+    c: { budget_frac: null, cost_usd: 3 }, z: { budget_frac: 0.9, cost_usd: 99 },
+    group: { budget_frac: 1, cost_usd: 100 } };
+  assert.deepEqual(APP.costMarks(REP_DEF, { nodes }), { frac: { a: 0.5, b: 0 }, top: "b" });   // a tie
+  const free = { a: { budget_frac: null, cost_usd: null }, b: { cost_usd: 0 } };
+  assert.deepEqual(APP.costMarks(REP_DEF, { nodes: free }), { frac: {}, top: null });
+  for (const flow of [{}, undefined]) assert.deepEqual(APP.costMarks(REP_DEF, flow), { frac: {}, top: null });
+});
+
+// the looped fixture with shares below, at and above the line, and one step without
+function costDoc() {
+  const d = loopedDoc();
+  Object.values(d.flow.nodes).forEach((n) => { n.budget_frac = null; n.cost_usd = null; });
+  const set = (id, frac, cost) => Object.assign(d.flow.nodes[id],
+    { budget_frac: frac, cost_usd: cost, runs: 1, cost_unrecorded_runs: 0 });
+  set("spec_write", 0.004, 0.1); set("implement", 0.79, 4); set("gate_triage", 0.8, 1);
+  set("review_triage", 1.04, 2); set("divergence", null, 1);
+  return d;
+}
+const gaugeOf = (g) => byClass(g, "flow-gauge").map((e) => Number(e.attrs.width));
+
+test("SPEC-0624 drill flow: gauges, near-cap marks, both tags and no overlap", DRILL_SKIP, async () => {
+  const d = costDoc();
+  d.flow.time = times({ work_s: 1000 });
+  Object.values(d.flow.nodes).forEach((n) => { n.work_s = null; });
+  d.flow.nodes.implement.work_s = 800;
+  const t = await openDrill(d);
+  const svg = svgOf(flowCardOf(t));
+  checkRepeats(svg, d.flow_definition);
+  const want = { spec_write: ["<1% of cap", 0.32, false], implement: ["79% of cap", 63.2, false],
+    gate_triage: ["\u25b2 80% of cap", 64, true], review_triage: ["\u25b2 104% of cap", 80, true] };
+  for (const n of d.flow_definition.nodes) {
+    const g = groupOf(svg, n.id), label = g.attrs["aria-label"];
+    const line = figsOf(t, n.id).filter((s) => s.endsWith("of cap"));
+    if (!want[n.id]) {
+      assert.deepEqual([line, gaugeOf(g), byClass(g, "flow-gauge-track").length], [[], [], 0], n.id);
+      assert.ok(!g.classList.contains("is-near-cap") && !/of its cap|near cap/.test(label), label);
+      continue;
+    }
+    const [text, width, near] = want[n.id];
+    assert.deepEqual(line, [text], n.id);
+    assert.ok(Math.abs(gaugeOf(g)[0] - width) < 1e-9, `${n.id} ${gaugeOf(g)}`);
+    const track = byClass(g, "flow-gauge-track")[0].attrs, fill = byClass(g, "flow-gauge")[0].attrs;
+    assert.deepEqual([Number(track.width), Number(track.height), fill.x], [80, 6, track.x]);
+    const box = rectAt(byClass(g, "flow-box")[0]), bar = rectAt(byClass(g, "flow-gauge-track")[0]);
+    assert.ok(bar.x0 >= box.x0 && bar.x1 <= box.x1 && bar.y0 >= box.y0 && bar.y1 <= box.y1, n.id);
+    assert.equal(g.classList.contains("is-near-cap"), near, n.id);
+    assert.equal(label.includes(", near cap"), near, label);
+    assert.equal(line[0].startsWith("\u25b2"), near);
+  }
+  assert.match(groupOf(svg, "review_triage").attrs["aria-label"],
+    /, highest run 104 percent of its cap, near cap(,|$)/);
+  assert.deepEqual(byClass(svg, "is-costliest").map((g) => g.attrs["data-node"]), ["implement"]);
+  assert.deepEqual(figsOf(t, "implement").slice(-2), ["most work", "most cost"]);
+  assert.deepEqual(byClass(groupOf(svg, "implement"), "flow-tag").map((e) => e.textContent),
+    ["most work", "most cost"]);
+  assert.match(groupOf(svg, "implement").attrs["aria-label"],
+    /highest run 79 percent of its cap, most work, most cost$/);
+
+  Object.values(d.flow.nodes).forEach((n) => { n.cost_usd = null; });
+  const none = svgOf(flowCardOf(await openDrill(d)));
+  assert.equal(byClass(none, "is-costliest").length, 0);
+  assert.ok(!none.textContent.includes("most cost"));
+});
+
+test("SPEC-0624 cards and the aggregate view have no gauge and no cost tag", DRILL_SKIP, () => {
+  const d = costDoc();
+  const t = setup();
+  const full = FLOW.renderFlow(t.doc, d.flow_definition, d.flow, "c",    // the aggregate passes no `cost`
+    { view: "full", selected: null, onSelect: () => {} });
+  const snapshot = JSON.parse(fs.readFileSync(process.env.NW_DASH_FIXTURE, "utf8")).flow_snapshot;
+  const cards = snapshot.active.filter((r) => r.flow && !r.flow.error)
+    .map((r) => FLOW.renderFlow(t.doc, snapshot.flow_definition, r.flow, "c"));
+  for (const svg of [full, ...cards]) {
+    assert.equal(byClass(svg, "flow-gauge").length + byClass(svg, "flow-gauge-track").length +
+      byClass(svg, "is-near-cap").length + byClass(svg, "is-costliest").length, 0);
+    assert.ok(!svg.textContent.includes("of cap") && !svg.textContent.includes("most cost"));
+  }
+});
+
+const stateOf = (t) => t.doc.getElementById("drill-state");
+const costOf = (t) => byClass(stateOf(t), "cost")[0];
+const partsOf = (t) => byClass(stateOf(t), "cost-bar")[0].children
+  .map((e) => [[...e.classList.set][0], e.style.width || e.style.left]);
+const linesIn = (t) => costOf(t).children.filter((e) => e.tag === "p").map((e) => e.textContent);
+async function header({ cost = 4, cap = 10, loop = 1, median = 5, medians, flow } = {}) {
+  const d = drillDoc();
+  Object.assign(d.state, { cost_usd: cost, cap_usd: cap });
+  d.flow.loop_cost_usd = loop;
+  d.flow_medians = medians !== undefined ? medians : { project: "P", window_days: 30, nodes: {},
+    cost: median === null ? null : { median_usd: median, samples: 7 } };
+  if (flow !== undefined) d.flow = flow;
+  return openDrill(d);
+}
+const TYPICAL = "typical campaign $5.00 (median of 7 delivered in 30 days)";
+
+test("SPEC-0624 drill header: the line, the parts, the tick and the words", DRILL_SKIP, async () => {
+  const t = await header();
+  assert.deepEqual(linesIn(t), ["$4.00 of $10.00 cap \u00b7 40%", "fix loops $1.00 \u00b7 " + TYPICAL]);
+  assert.equal(byClass(stateOf(t), "cost-bar")[0].attrs["aria-hidden"], "true");
+  assert.deepEqual(partsOf(t), [["cost-first", "30%"], ["cost-loop", "10%"], ["cost-tick", "50%"]]);
+  assert.ok(!byClass(stateOf(t), "cost-bar")[0].classList.contains("is-near"));
+  assert.equal(stateOf(t).find((e) => e.tag === "progress").length, 0);
+  assert.equal(stateOf(t).find((e) => e.attrs.style !== undefined).length, 0);
+
+  const near = await header({ cost: 8, loop: 0 });
+  assert.equal(linesIn(near)[0], "\u25b2 $8.00 of $10.00 cap \u00b7 80%");
+  assert.equal(linesIn(near)[1], TYPICAL);
+  assert.deepEqual(partsOf(near), [["cost-first", "80%"], ["cost-tick", "50%"]]);
+  assert.ok(byClass(stateOf(near), "cost-bar")[0].classList.contains("is-near"));
+
+  const over = await header({ cost: 12, loop: 20, median: 15 });      // loop cost above the total
+  assert.equal(linesIn(over)[0], "\u25b2 $12.00 of $10.00 cap \u00b7 120%");
+  assert.equal(linesIn(over)[1], "fix loops $12.00 \u00b7 typical campaign $15.00 (median of 7 delivered in 30 days), above this cap");
+  assert.deepEqual(partsOf(over), [["cost-first", "0%"], ["cost-loop", "100%"], ["cost-tick", "100%"]]);
+});
+
+test("SPEC-0624 drill header: no cap, no median, and unavailable sections", DRILL_SKIP, async () => {
+  for (const cap of [null, 0]) {
+    const t = await header({ cap, cost: null, loop: 0 });
+    assert.deepEqual(linesIn(t), ["$0.00 \u00b7 no cap", TYPICAL]);
+    assert.equal(byClass(stateOf(t), "cost-bar").length, 0);
+  }
+  const few = await header({ median: null });
+  assert.equal(linesIn(few)[1], "fix loops $1.00 \u00b7 typical campaign: not enough data");
+  assert.deepEqual(partsOf(few).map((p) => p[0]), ["cost-first", "cost-loop"]);
+  for (const medians of [null, { error: "boom" }]) {
+    const t = await header({ medians });
+    assert.equal(linesIn(t)[1], "fix loops $1.00");
+    assert.deepEqual(partsOf(t).map((p) => p[0]), ["cost-first", "cost-loop"]);
+  }
+  const noFlow = await header({ flow: { error: "boom" } });
+  assert.deepEqual(linesIn(noFlow), ["$4.00 of $10.00 cap \u00b7 40%", TYPICAL]);
+  assert.deepEqual(partsOf(noFlow), [["cost-first", "40%"], ["cost-tick", "50%"]]);
 });

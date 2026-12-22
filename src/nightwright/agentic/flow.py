@@ -507,10 +507,13 @@ def overlay(state, ledger, *, runs, now, loop_max=None, waiting=None, gaps=(),
             count = visits[nid]
             spent = [seconds[s] for s in node["states"] if s in seconds]
         cost, unrecorded = _cost(mine)
+        # SPEC-0624: the run that came closest to its own persona's cap
+        fracs = [r["budget_frac"] for r in mine if r.get("budget_frac") is not None]
         # the `review` group's time is wall time: only its REVIEWING leaves sum run durations
         nodes[nid] = {"visits": count, "time_s": round(sum(spent)) if spent else None,
                       "time_basis": "agent" if nid in _REVIEWING_LEAVES else "wall",
-                      "cost_usd": cost, "cost_unrecorded_runs": unrecorded, "runs": len(mine)}
+                      "cost_usd": cost, "cost_unrecorded_runs": unrecorded, "runs": len(mine),
+                      "budget_frac": max(fracs, default=None)}
     work, wait, time = _timing(state, ledger, runs, leaf_of_persona, now)
     _add_timing(nodes, work, wait)
     longest = max((n["id"] for n in _LEAVES), key=lambda i: nodes[i]["time_s"] or 0)
@@ -519,6 +522,7 @@ def overlay(state, ledger, *, runs, now, loop_max=None, waiting=None, gaps=(),
                dominant=longest if (nodes[longest]["time_s"] or 0) > 0 else None,
                run_nodes=run_nodes, event_nodes=_event_nodes(ledger, run_nodes),
                unplaced={"runs": len(unplaced), "cost_usd": _cost(unplaced)[0]},
+               loop_cost_usd=_cost([r for r in runs if (r.get("loop") or 0) >= 1])[0] or 0,
                other=other, gaps=list(gaps))
     return out
 

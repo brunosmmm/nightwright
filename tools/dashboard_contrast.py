@@ -16,7 +16,8 @@ DEFAULT_CSS = Path(__file__).resolve().parent.parent / "src/nightwright/agentic/
 TEXT, NON_TEXT = 4.5, 3.0
 PAIRS: list[tuple[str, str, float]] = (
     [(fg, bg, TEXT)
-     for fg in ("--fg", "--muted", "--c-ok", "--c-wait", "--c-repeat", "--c-fail", "--c-cost")
+     for fg in ("--fg", "--muted", "--c-ok", "--c-wait", "--c-repeat", "--c-fail", "--c-cost",
+                "--c-cost-near")
      for bg in ("--bg", "--card")]
     + [("--c-on-ok", "--c-ok", TEXT), ("--c-on-fail", "--c-fail", TEXT)]
     + [("--fg", f"--c-time-{n}", TEXT) for n in range(1, 5)]

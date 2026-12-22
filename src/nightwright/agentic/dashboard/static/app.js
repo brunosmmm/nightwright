@@ -260,6 +260,20 @@ function repeatMarks(definition, flow) {
   return out;
 }
 
+/* SPEC-0624: what the drilldown's nodes say about cost. `frac[id]` is the share of its own cap
+   that the node's closest run used; `top` is the node with the highest cost. */
+function costMarks(definition, flow) {
+  var out = { frac: {}, top: null };
+  var nodes = (flow && flow.nodes) || {}, most = 0;
+  definition.nodes.forEach(function (n) {
+    if (n.kind === "terminal" || !nodes[n.id]) return;
+    if (typeof nodes[n.id].budget_frac === "number") out.frac[n.id] = nodes[n.id].budget_frac;
+    var cost = num(nodes[n.id].cost_usd);
+    if (cost > most) { most = cost; out.top = n.id; }
+  });
+  return out;
+}
+
 /* conn: "ok" | "stale" | "error" | "denied" | "none" (nothing received yet) */
 function assess(snap, conn) {
   if (!snap) {
@@ -752,6 +766,47 @@ function createApp(env) {
     bar.setAttribute("aria-valuenow", String(Math.max(0, pct)));
     bar.setAttribute("aria-valuemax", "100");
     box.appendChild(bar);
+    return box;
+  }
+
+  /* SPEC-0624: the drilldown header's cost against the cap: the fill, its fix-loop end hatched,
+     a tick at the project's typical campaign cost, and the same in words */
+  function costBar(state, flow, medians) {
+    var cost = num(state.cost_usd) || 0, cap = num(state.cap_usd);
+    var box = el("div", "cost");
+    if (cap === null || cap <= 0) {
+      box.appendChild(el("p", "", formatUsd(cost) + " · no cap"));
+      cap = null;
+    }
+    var near = cap !== null && cost / cap >= 0.8;
+    var loop = Math.min((flow && !isErr(flow) && num(flow.loop_cost_usd)) || 0, cost);
+    var known = medians && !isErr(medians);
+    var typical = known ? medians.cost : null;
+    var median = typical ? num(typical.median_usd) : null;
+    if (cap !== null) {
+      box.appendChild(el("p", "", (near ? "▲ " : "") + formatUsd(cost) + " of " + formatUsd(cap) +
+                         " cap · " + Math.round(cost / cap * 100) + "%"));
+      var bar = el("div", "cost-bar" + (near ? " is-near" : ""));
+      bar.setAttribute("aria-hidden", "true");
+      var whole = Math.min(cost / cap, 1), first = Math.min((cost - loop) / cap, 1);
+      var part = function (cls, style, share) {
+        var e = el("div", cls);
+        e.style[style] = Math.round(share * 1e6) / 1e4 + "%";  /* CSSOM: no style attribute */
+        bar.appendChild(e);
+      };
+      part("cost-first", "width", first);
+      if (loop > 0) part("cost-loop", "width", whole - first);
+      if (median !== null) part("cost-tick", "left", Math.min(median / cap, 1));
+      box.appendChild(bar);
+    }
+    var words = [];
+    if (loop > 0) words.push("fix loops " + formatUsd(loop));
+    if (median !== null) {
+      words.push("typical campaign " + formatUsd(median) + " (median of " + typical.samples +
+                 " delivered in " + medians.window_days + " days)" +
+                 (cap !== null && median > cap ? ", above this cap" : ""));
+    } else if (known) words.push("typical campaign: not enough data");
+    if (words.length) box.appendChild(el("p", "muted", words.join(" · ")));
     return box;
   }
 
@@ -1649,7 +1704,8 @@ function createApp(env) {
     var s0 = d.state;
     put("drill-title", [el("span", "", (isErr(s0) || !s0 ? d.campaign : (s0.label || d.campaign)) + " · " + d.campaign)]);
     put("drill-state", section(s0, function (s1) {
-      var n = [row("state", String(s1.state) + (s1.loop ? " · loop " + s1.loop : "")), costNode(s1)];
+      var n = [row("state", String(s1.state) + (s1.loop ? " · loop " + s1.loop : "")),
+               costBar(s1, d.flow, d.flow_medians)];
       if (s1.title) n.unshift(el("p", "", s1.title));
       if (s1.park) n.push(row("park", s1.park.reason + (s1.park.detail ? ": " + s1.park.detail : "")));
       return n;
@@ -1884,6 +1940,7 @@ function createApp(env) {
                                  { view: "full", selected: dv.node, onSelect: selectNode, nodes: nodes,
                                    time: { tint: time.tint, share: time.share, top: time.top, slow: slow },
                                    repeat: repeatMarks(d.flow_definition, o),
+                                   cost: costMarks(d.flow_definition, o),
                                    edgeLabels: lp ? edgeLabels(lp) : null });
     var head = [el("p", "", caption), el("p", "muted flow-loop", loopText(o))];
     var bar = lp ? loopBar(a, lp) : null;
@@ -2221,5 +2278,5 @@ if (typeof window !== "undefined") {
   app.start();
   if (/(^\?|&)selftest=1(&|$)/.test(window.location.search)) window.setTimeout(selftest, 4000);
 } else {
-  module.exports = { repeatMarks: repeatMarks, timeShares: timeShares, createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd, homeModel: homeModel };
+  module.exports = { costMarks: costMarks, repeatMarks: repeatMarks, timeShares: timeShares, createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd, homeModel: homeModel };
 }

@@ -16,6 +16,7 @@ from . import store
 from .profiles import resolve_profile
 
 MEDIAN_DAYS = 30                                        # SPEC-0622: the project median's window
+COST_SAMPLES_MIN = 5                                    # SPEC-0624: fewer give no typical cost
 
 
 def campaign_overlay(cfg, cid, state, events, *, now, gaps=()) -> dict:
@@ -65,21 +66,24 @@ def _summary(cfg, cid, row, reviewers, now) -> dict:
     state, events, gaps = _read_campaign(cfg, cid)
     runs, gaps = H.campaign_run_rows(cfg, cid, state, events, now=now, gaps=gaps)
     doc = FL.overlay(state, events, runs=runs, now=now, gaps=gaps, reviewers=reviewers)
+    cost = state.get("cost")
     return {**row, "loops": H.count_loops(events),
+            "total_usd": cost.get("total_usd") if isinstance(cost, dict) else None,
             "durations": FL.node_durations(events, runs, FL._persona_leaves(reviewers)),
             **{key: doc[key] for key in ("edges", "other", "nodes", "unplaced", "gaps")}}
 
 
 def campaign_medians(cfg, cid, state, events, reader, *, now, gaps=()) -> dict:
     """SPEC-0622: the drilldown's `flow_medians`, this campaign's typical run per leaf against
-    the project's (`reader.medians`). No project, no nodes."""
-    project, nodes = state.get("project"), {}
+    the project's (`reader.references`), and the project's typical campaign cost (SPEC-0624).
+    No project, no nodes and no cost."""
+    project, nodes, cost = state.get("project"), {}, None
     if project:
         runs, _ = H.campaign_run_rows(cfg, cid, state, events, now=now, gaps=gaps)
         leaves = FL._persona_leaves(_reviewer_names((state.get("repo") or {}).get("root")))
-        nodes = FL.compare_durations(FL.node_durations(events, runs, leaves),
-                                     reader.medians(project, exclude=cid, now=now))
-    return {"project": project, "window_days": MEDIAN_DAYS, "nodes": nodes}
+        medians, cost = reader.references(project, exclude=cid, now=now)
+        nodes = FL.compare_durations(FL.node_durations(events, runs, leaves), medians)
+    return {"project": project, "window_days": MEDIAN_DAYS, "nodes": nodes, "cost": cost}
 
 
 class AggregateReader:
@@ -104,8 +108,14 @@ class AggregateReader:
         """SPEC-0622: `{leaf: {"median_s", "samples"}}` over the other campaigns of `project`
         delivered in the last `MEDIAN_DAYS`. A campaign gives one sample per leaf, the median of
         its durations there."""
+        return self.references(project, exclude=exclude, now=now)[0]
+
+    def references(self, project, *, exclude=None, now=None) -> tuple:
+        """`(nodes, cost)` from one selection of campaigns: `nodes` is what `medians` returns;
+        `cost` (SPEC-0624) is `{"median_usd", "samples"}` over their positive total costs, None
+        with fewer than `COST_SAMPLES_MIN`."""
         if not project:
-            return {}
+            return {}, None
         now = now or dt.datetime.now().astimezone()
         with self._lock:
             scopes, signatures, _ = self._scan()
@@ -119,8 +129,12 @@ class AggregateReader:
         for summary in summaries:
             for leaf, durations in summary["durations"].items():
                 samples.setdefault(leaf, []).append(statistics.median(durations))
-        return {leaf: {"median_s": statistics.median(values), "samples": len(values)}
-                for leaf, values in samples.items()}
+        totals = [s["total_usd"] for s in summaries
+                  if isinstance(s["total_usd"], (int, float)) and s["total_usd"] > 0]
+        cost = ({"median_usd": statistics.median(totals), "samples": len(totals)}
+                if len(totals) >= COST_SAMPLES_MIN else None)
+        return ({leaf: {"median_s": statistics.median(values), "samples": len(values)}
+                 for leaf, values in samples.items()}, cost)
 
     def _scan(self) -> tuple:
         """`(scopes, signatures, unreadable)` of every campaign in the data dir."""

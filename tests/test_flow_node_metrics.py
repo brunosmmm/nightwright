@@ -256,3 +256,31 @@ def test_building_the_documents_writes_nothing(tmp_path):
     assert "time" in overlay and "time" in drilldown["flow"]
     assert "time" not in aggregate and aggregate["sample"]["campaigns"]
     assert all("work_s" not in n and "wait_s" not in n for n in aggregate["nodes"].values())
+
+
+def _spent(persona, cost, frac, loop=0):
+    return {**_run(persona, 12, 1), "cost_usd": cost, "budget_frac": frac, "loop": loop}
+
+
+def test_a_node_carries_the_highest_budget_share_of_its_runs():
+    """SPEC-0624: the maximum, never a mean; a group counts its leaves' runs."""
+    runs = [_spent("implementer", 1.0, 0.25), _spent("implementer", 4.0, 0.98),
+            _spent("implementer", 1.0, None), _spent("conformance_reviewer", 2.0, 0.4),
+            _spent("test_reviewer", 3.0, 1.04), _spent("gate_triager", None, None)]
+    doc = _overlay(_state("REVIEWING"), _moves((10, "OPENING"), (11, "IMPLEMENTING")), runs)
+    got = {i: doc["nodes"][i]["budget_frac"] for i in doc["nodes"]}
+    assert (got["implement"], got["reviewers"], got["review"]) == (0.98, 1.04, 1.04)
+    assert got["gate_triage"] is None and got["close"] is None
+    assert all("budget_frac" in row for row in doc["nodes"].values())
+
+
+@pytest.mark.parametrize("runs,want", [
+    ([], 0),
+    ([_spent("implementer", 2.0, 0.1)], 0),                                    # no loop
+    ([_spent("implementer", 2.0, 0.1), _spent("implementer", 1.25, 0.1, 1),
+      _spent("gate_triager", 0.5, 0.1, 2), _spent("implementer", None, None, 1),
+      _spent("implementer", -1.0, None, 1)], 1.75),
+    ([_spent("mystery", 0.3, None, 1), _spent("implementer", 0.1, 0.1, 1)], 0.4),   # unplaced
+])
+def test_loop_cost_is_the_cost_of_fix_loop_runs(runs, want):
+    assert _overlay(_state("IMPLEMENTING"), [], runs)["loop_cost_usd"] == want

@@ -10,6 +10,7 @@ import pytest
 from fixtures.dashboard_data import _campaign, agg_events, make_cfg
 from nightwright.agentic import flow as FL
 from nightwright.agentic import flowread as FLR
+from nightwright.agentic import store
 from nightwright.agentic.dashboard import campaign as CP
 from nightwright.agentic.dashboard import server as SV
 
@@ -70,7 +71,7 @@ def test_only_leaves_with_both_figures_are_compared():
     assert got["implement"]["own_s"] == 20.0
 
 
-def _seed(cfg, cid, state, durations, *, ago=DAY, project="Meta-Tools", gates=()):
+def _seed(cfg, cid, state, durations, *, ago=DAY, project="Meta-Tools", gates=(), usd=None):
     """A campaign that ran an implementer per duration and then `gates`, ending `ago` minutes
     before NOW."""
     _campaign(cfg, cid, state, NOW, created_min=ago + 120, project=project)
@@ -82,6 +83,15 @@ def _seed(cfg, cid, state, durations, *, ago=DAY, project="Meta-Tools", gates=()
     events += [(ago + 60, "gate", {"duration_s": seconds}) for seconds in gates]
     events.append((ago, "transition", {"from": "GATING", "to": state}))
     agg_events(cfg, cid, NOW, *events)
+    if usd is not None:
+        _set_cost(cfg, cid, usd)
+
+
+def _set_cost(cfg, cid, usd):
+    path = store.campaign_dir(cfg, cid) / "state.json"
+    state = json.loads(path.read_text())
+    state["cost"] = {**(state.get("cost") or {}), "total_usd": usd}
+    path.write_text(json.dumps(state))
 
 
 @pytest.fixture
@@ -126,7 +136,8 @@ def test_the_drilldown_section(cfg):
     doc = CP.build(cfg, "me", FLR.AggregateReader(cfg))
     assert doc["flow_medians"] == {"project": "Meta-Tools", "window_days": 30, "nodes": {
         "implement": {"own_s": 400.0, "median_s": 100.0, "samples": 5, "slow": True},
-        "gate_run": {"own_s": 400.0, "median_s": 100.0, "samples": 5, "slow": True}}}
+        "gate_run": {"own_s": 400.0, "median_s": 100.0, "samples": 5, "slow": True}},
+        "cost": {"median_usd": 1.25, "samples": 5}}
     assert "flow_medians" not in CP.build(cfg, "me")
     aggregate = FLR.AggregateReader(cfg).read(now=NOW)        # summaries carry them, it does not
     assert aggregate["sample"]["campaigns"] and '"durations"' not in json.dumps(aggregate)
@@ -135,12 +146,13 @@ def test_the_drilldown_section(cfg):
 def test_a_campaign_with_no_project_has_no_nodes(cfg):
     _seed(cfg, "loose", "IMPLEMENTING", [400.0], ago=0, project=None)
     doc = CP.build(cfg, "loose", FLR.AggregateReader(cfg))
-    assert doc["flow_medians"] == {"project": None, "window_days": 30, "nodes": {}}
+    assert doc["flow_medians"] == {"project": None, "window_days": 30, "nodes": {},
+                                   "cost": None}
 
 
 def test_a_failing_reader_fails_that_section_alone(cfg):
     class Broken:
-        def medians(self, *a, **k):
+        def references(self, *a, **k):
             raise ValueError("no medians")
     doc = CP.build(cfg, "me", Broken())
     assert doc["flow_medians"] == {"error": "ValueError: no medians"}
@@ -168,3 +180,33 @@ def test_the_server_route_returns_the_section_and_writes_nothing(cfg):
         srv.server_close()
     assert body["flow_medians"]["nodes"]["implement"]["slow"] is True
     assert tree() == before
+
+
+def _costs(cfg, **usd):
+    for cid, value in usd.items():
+        _set_cost(cfg, cid.replace("_", "-"), value)
+
+
+def test_the_typical_campaign_cost(cfg):
+    """SPEC-0624: the median total of the same selection as the durations, from 5 samples."""
+    # every campaign outside the selection is expensive: one counted would move the median
+    _costs(cfg, me=900.0, other_project=900.0, abandoned=900.0, live=900.0, old=900.0,
+           merged_0=1.0, merged_1=2.0, merged_2=4.0, merged_3=8.0, handed=16.0)
+    reader = FLR.AggregateReader(cfg)
+    nodes, cost = reader.references("Meta-Tools", exclude="me", now=NOW)
+    assert cost == {"median_usd": 4.0, "samples": 5}
+    assert nodes == reader.medians("Meta-Tools", exclude="me", now=NOW) == {
+        "implement": {"median_s": 100.0, "samples": 5},
+        "gate_run": {"median_s": 100.0, "samples": 5}}
+    assert CP.build(cfg, "me", reader)["flow_medians"]["cost"] == cost
+    assert reader.references(None, now=NOW) == ({}, None)
+    assert '"total_usd": 16' not in json.dumps(reader.read(now=NOW))     # the aggregate is as before
+
+
+@pytest.mark.parametrize("costless", [0.0, None])
+def test_a_costless_campaign_is_no_sample_and_four_are_too_few(cfg, costless):
+    _costs(cfg, merged_0=1.0, merged_1=2.0, merged_2=4.0, merged_3=8.0, handed=costless)
+    assert FLR.AggregateReader(cfg).references("Meta-Tools", exclude="me", now=NOW)[1] is None
+    _seed(cfg, "fifth", "MERGED", [100.0], usd=3.0)
+    assert FLR.AggregateReader(cfg).references("Meta-Tools", exclude="me", now=NOW)[1] == {
+        "median_usd": 3.0, "samples": 5}
