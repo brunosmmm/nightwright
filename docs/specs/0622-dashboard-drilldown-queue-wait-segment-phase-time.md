@@ -1,7 +1,7 @@
 ---
 id: SPEC-0622
 title: "Dashboard drilldown: queue-wait segment, phase time-share bar, node time tint and slow flag"
-status: accepted
+status: done
 owner: user
 kind: feature
 created: 2026-12-22
@@ -157,6 +157,21 @@ for share of work and `⏱`.
 | `swatch-work` | solid `--c-time-4` | `◧` | share of work time |
 | `swatch-slow` | `1px solid var(--fg)` border | `⏱` | slower than the project median |
 
+### As shipped
+
+Built to the Design, with these points settled from the spec review (`806c1d41cee1`):
+
+- **A `gate_run` sample is one `GATING` visit**, not one `gate` event: the sum of the positive
+  `duration_s` of its gates. A single event would mix a fast check with the test suite, and a
+  zero-duration event adds nothing. A visit that has not ended yet gives no sample.
+- The box lines are the label, the figure lines, `N% of work`, `⏱ median <duration>`, then
+  `most work`. The `aria-label` carries the share line too, before the slow words.
+- **Rollout, corrected:** the first drilldown after a restart reads the state and ledger of every
+  campaign once to find the project's, then summarizes the recent ones, under the lock shared
+  with the aggregate view; later loads use the memo.
+- `timeShares` takes only the overlay, so the leaf order for the `top` tie is a list in
+  `app.js`; a test pins it to the flow definition.
+
 ## Alternatives considered
 
 - **Treat all of `wait_s` as queue wait** - calls time parked on a human "queue".
@@ -169,25 +184,25 @@ for share of work and `⏱`.
 
 ## Acceptance criteria
 
-- [ ] `time.queue_s` is the idle time in `QUEUED` only, is at most `time.wait_s`, and is in both
+- [x] `time.queue_s` is the idle time in `QUEUED` only, is at most `time.wait_s`, and is in both
       `nw campaign flow --json` and the drilldown's `flow`; parked and waiting time are not in it.
-- [ ] The drilldown header shows the segments of the table in order, with duration and share of
+- [x] The drilldown header shows the segments of the table in order, with duration and share of
       wall time; queue wait is grey and hatched, other wait grey and solid.
-- [ ] With zero work time there are no phase segments, tints, share lines or `most work` tag, and
+- [x] With zero work time there are no phase segments, tints, share lines or `most work` tag, and
       the text says so; with zero or missing wall time no bar is drawn and no `NaN` appears.
-- [ ] Each leaf with work is tinted by the stated thresholds and says its percentage of work;
+- [x] Each leaf with work is tinted by the stated thresholds and says its percentage of work;
       `most work` is on the leaf with the most work seconds, and `most time` is not shown in the
       drilldown.
-- [ ] `flow_medians` samples only other `merged` or `handed_off` campaigns of the same project
+- [x] `flow_medians` samples only other `merged` or `handed_off` campaigns of the same project
       closed in the last 30 days, one sample per campaign and leaf, from finished durations.
-- [ ] A node is flagged only with 5 or more samples, at least 1.5 times and at least 60 s over
+- [x] A node is flagged only with 5 or more samples, at least 1.5 times and at least 60 s over
       the median; the flag is a glyph, a text line and words in the `aria-label`.
-- [ ] A failing or absent `flow_medians` leaves the rest of the drilldown working.
-- [ ] The server's campaign route returns `flow_medians`, and building it writes nothing.
-- [ ] Cards, the aggregate view and document, the CLI table and `dominant` are unchanged.
-- [ ] The legend has the two existing entries followed by the four new ones, each with the stated
+- [x] A failing or absent `flow_medians` leaves the rest of the drilldown working.
+- [x] The server's campaign route returns `flow_medians`, and building it writes nothing.
+- [x] Cards, the aggregate view and document, the CLI table and `dominant` are unchanged.
+- [x] The legend has the two existing entries followed by the four new ones, each with the stated
       swatch, glyph and text, and `tools/dashboard_contrast.py` exits 0.
-- [ ] A segment of 12% or more shows its name in `--fg` on a solid `--card` box, clipped with an
+- [x] A segment of 12% or more shows its name in `--fg` on a solid `--card` box, clipped with an
       ellipsis when it does not fit; the list gives every name in full.
 
 ## Test plan
@@ -221,6 +236,24 @@ for share of work and `⏱`.
   page overflow. Compare any clock flag with `flow_medians` from
   `GET /api/campaigns/<cid>`. Note the results in this spec.
 
+### Test record (2026-12-22)
+
+- `python3 tools/affected_tests.py --run uv run pytest -q -n 4`: 2739 passed, 3 skipped. It
+  includes `tests/test_flow_medians.py` (new), `tests/test_flow_node_metrics.py` and the JS
+  tests through `tests/test_dashboard_page_logic.py`. The full suite was left to gating.
+- `python3 tools/test_tiers.py --check` and `python3 tools/dashboard_contrast.py` exit 0.
+- Changed expectations: the `time` keys (`queue_s`), the legend test (renamed
+  `test_legend_is_outside_the_views_with_its_entries`), the drilldown's `most time` text, its
+  figure lines and one `aria-label` (they gain the share line), the tagged node in that fixture
+  (the most work, not the longest) and `aria-hidden` in the JS list of written attributes.
+- Manual, headless Chromium against this worktree's dashboard server (`make_server` on loopback,
+  the real data dir), `#/c/IDEA-1535-20261222-272a` at 1280 and 390 px, light and dark:
+  hatched queue wait 3h 11m, 89%, leading the bar; `Implement` 12m, 6% of wall, level 4 tint,
+  `most work`; no `most time`; labels readable on the tints; no horizontal page overflow; no
+  console errors. No clock flag, which agrees with `flow_medians` (every node `slow: false`,
+  e.g. `implement` 720 s against a median of 613 s over 18 samples). The slow flag is covered by
+  the JS tests only. The first campaign request took 1.8 s, later ones 0.07 s.
+
 ## Rollout / migration
 
 No data migration: every figure comes from existing records. A running dashboard needs a restart,
@@ -229,11 +262,11 @@ campaigns once; later loads use the memo.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual checks performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual checks performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

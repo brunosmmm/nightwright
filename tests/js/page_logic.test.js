@@ -17,7 +17,7 @@ const DATA_IDS = ["flow", "needs", "spend", "done", "health", "events"];
 // every attribute the page sets; of the SVG ones (SPEC-0610) only aria-label is data-derived
 const ATTRS = ["max", "aria-valuenow", "aria-valuemax", "title", "data-esc", "type", "open",
   "viewBox", "width", "role", "aria-label", "x", "y", "rx", "height", "d",
-  "tabindex", "aria-pressed", "data-node", "data-mark-x", "data-edge", "data-loop"];
+  "tabindex", "aria-pressed", "data-node", "data-mark-x", "data-edge", "data-loop", "aria-hidden"];
 
 const GEN = Date.parse("2026-11-04T10:00:00+00:00");
 const settle = () => new Promise((r) => setImmediate(r));
@@ -843,11 +843,13 @@ test("drill flow: nodes, frames, edges, figures, dominant and geometry on real o
   assert.match(figsOf(t, "reviewers")[0], /^×2 · 30s agent$/);
   assert.equal(figsOf(t, "reviewers")[1], "$0.50+");
   assert.equal(d.flow.dominant, "implement");
-  assert.deepEqual(byClass(svg, "is-dominant").map((g) => g.attrs["data-node"]), ["implement"]);
-  assert.equal(figsOf(t, "implement").at(-1), "most time");
-  assert.equal(card.textContent.split("most time").length, 2);
+  // SPEC-0622: the tag follows the most work, not the overlay's `dominant`
+  assert.deepEqual(byClass(svg, "is-dominant").map((g) => g.attrs["data-node"]), [mostWork(d)]);
+  assert.equal(figsOf(t, mostWork(d)).at(-1), "most work");
+  assert.equal(card.textContent.split("most work").length, 2);
+  assert.ok(!card.textContent.includes("most time"));
   assert.match(nodeOf(t, "reviewers").attrs["aria-label"],
-    /^Reviewers, 2 visits, agent time 30 seconds, cost \$0\.50, 2 runs, 1 without a recorded cost$/);
+    /^Reviewers, 2 visits, agent time 30 seconds, cost \$0\.50, 2 runs, 1 without a recorded cost, \d+% of work, most work$/);
   // the position: the open reviewer run's leaf
   assert.deepEqual(byClass(svg, "is-current").map((g) => g.attrs["data-node"]), ["reviewers"]);
   assert.equal(byClass(svg, "flow-ring").length, 1);
@@ -867,10 +869,20 @@ test("drill flow: nodes, frames, edges, figures, dominant and geometry on real o
   assert.ok(flowCardOf(full).textContent.includes("Other transitionsnone"));
 });
 
+// SPEC-0622: the share line and the most-work leaf, written out again from the spec
+function shareLines(flow, id) {
+  const w = flow.nodes[id].work_s, all = flow.time.work_s;
+  if (!(all > 0 && w > 0)) return [];
+  const f = Math.min(w / all, 1);
+  return [`${f < 0.01 ? "<1" : Math.round(f * 100)}% of work`];
+}
+const mostWork = (d) => d.flow_definition.nodes.map((n) => n.id)
+  .reduce((best, id) => ((d.flow.nodes[id].work_s || 0) > (best ? d.flow.nodes[best].work_s : 0) ? id : best), null);
+
 // the node table, written out again from the spec
-function expectedFigs(node, row, dominant) {
-  if (!row.visits && !row.runs) return ["none recorded"];
-  if (node.kind === "terminal") return [`×${row.visits}`];
+function expectedFigs(node, row, dominant, share) {
+  if (!row.visits && !row.runs) return ["none recorded"].concat(share, dominant ? ["most work"] : []);
+  if (node.kind === "terminal") return [`×${row.visits}`].concat(share, dominant ? ["most work"] : []);
   const s = row.time_s;
   const dur = s === null ? "time not recorded" : (s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m`
     : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`) + (row.time_basis === "agent" ? " agent" : "");
@@ -880,7 +892,7 @@ function expectedFigs(node, row, dominant) {
     out.push(row.cost_usd === null ? "cost not recorded"
       : `$${row.cost_usd.toFixed(2)}${row.cost_unrecorded_runs ? "+" : ""}`);
   }
-  return dominant ? out.concat("most time") : out;
+  return out.concat(share, dominant ? ["most work"] : []);
 }
 
 test("drill flow: headers, the review row and the lanes", DRILL_SKIP, async () => {
@@ -1061,7 +1073,8 @@ test("drill flow: every node shows the figures of its own row", DRILL_SKIP, asyn
   for (const d of [drillDoc(), distinct]) {
     const t = await openDrill(d);
     for (const n of d.flow_definition.nodes) {
-      assert.deepEqual(figsOf(t, n.id), expectedFigs(n, d.flow.nodes[n.id], d.flow.dominant === n.id), n.id);
+      assert.deepEqual(figsOf(t, n.id),
+        expectedFigs(n, d.flow.nodes[n.id], mostWork(d) === n.id, shareLines(d.flow, n.id)), n.id);
     }
   }
 });
@@ -1886,4 +1899,159 @@ test("SPEC-0617: a refresh leaves the tail of the same run alone; a new run swit
   t.current.current_run = "002-reviewer";
   await t.pass(10000);
   assert.deepEqual(tails(), ["001-implementer", "002-reviewer"]);
+});
+
+// ---- SPEC-0622: the time bar, the node tints and the slow flag ----------------------------
+
+const FLOW = require(path.join(STATIC, "flow.js"));
+const work = (ids) => Object.fromEntries(Object.entries(ids).map(([id, work_s]) => [id, { work_s }]));
+const times = (over) => ({ wall_s: 1000, work_s: 400, wait_s: 600, queue_s: 500, pending_s: 0,
+  off_node_work_s: 0, off_node_wait_s: 0, ...over });
+
+test("SPEC-0622 timeShares: segments in order, their shares of wall time", () => {
+  const got = APP.timeShares({ time: times({ wall_s: 10000, work_s: 1500, wait_s: 8400, queue_s: 8000,
+    pending_s: 100, off_node_work_s: 50 }), nodes: work({ spec: 40, implement: 800, gates: 0, review: 500, close: 110 }) });
+  assert.deepEqual(got.segments.map((s) => [s.name, s.seconds, s.percent, s.style]), [
+    ["Queue wait", 8000, "80%", "queue"], ["Other wait", 400, "4%", "idle"], ["Spec", 40, "<1%", "work"],
+    ["Implement", 800, "8%", "work"], ["Review", 500, "5%", "work"], ["Close", 110, "1%", "work"],
+    ["Other work", 50, "<1%", "other"], ["Gate running", 100, "1%", "pending"]]);
+  assert.equal(got.segments[0].share, 0.8);
+});
+
+test("SPEC-0622 timeShares: tint thresholds, the top leaf and its tie", () => {
+  const tint = (w) => APP.timeShares({ time: times({ work_s: 1000 }), nodes: work({ implement: w }) }).tint.implement;
+  assert.deepEqual([99, 100, 249, 250, 499, 500, 2000].map(tint), [1, 2, 2, 3, 3, 4, 4]);
+  const got = APP.timeShares({ time: times({ work_s: 100 }),
+    nodes: work({ close: 40, implement: 40, gate_run: 20, review: 90, collator: 0 }) });
+  assert.equal(got.top, "implement");                       // first in definition order; no groups
+  assert.deepEqual(got.share, { implement: 0.4, gate_run: 0.2, close: 0.4 });
+  assert.equal(APP.timeShares({ time: times({ work_s: 10 }), nodes: work({ close: 30 }) }).share.close, 1);
+});
+
+test("SPEC-0622 timeShares: no work, no wall time and no time", () => {
+  const idle = APP.timeShares({ time: times({ work_s: 0, wait_s: 900, queue_s: 500, pending_s: 100 }),
+    nodes: work({ implement: 0, spec: 0 }) });
+  assert.deepEqual(idle.segments.map((s) => s.name), ["Queue wait", "Other wait", "Gate running"]);
+  assert.deepEqual([idle.tint, idle.share, idle.top], [{}, {}, null]);
+  for (const flow of [{ time: times({ wall_s: 0, work_s: 0, wait_s: 0, queue_s: 0 }), nodes: {} }, { nodes: {} },
+    undefined]) {
+    assert.deepEqual(APP.timeShares(flow), { segments: [], tint: {}, share: {}, top: null });
+  }
+});
+
+test("SPEC-0622 the leaf order is the definition's", DRILL_SKIP, () => {
+  const d = drillDoc();
+  const nodes = work(Object.fromEntries(d.flow_definition.nodes.map((n) => [n.id, 1])));
+  const got = APP.timeShares({ time: times({ work_s: 1000 }), nodes });
+  assert.deepEqual(Object.keys(got.share), d.flow_definition.nodes.map((n) => n.id));
+});
+
+// the drilldown fixture with round figures: queue 3h 11m of 3h 36m, `implement` the most work
+function timedDoc() {
+  const d = drillDoc();
+  d.flow.time = times({ wall_s: 12972, work_s: 1000, wait_s: 11972, queue_s: 11460 });
+  Object.values(d.flow.nodes).forEach((n) => { n.work_s = null; });
+  Object.entries({ spec: 0, implement: 780, gates: 150, gate_run: 150, review: 70, reviewers: 61,
+    collator: 9, close: 0 }).forEach(([id, w]) => { d.flow.nodes[id].work_s = w; });
+  delete d.flow_medians;
+  return d;
+}
+const timeOf = (t) => t.doc.getElementById("drill-time");
+
+test("SPEC-0622 drill header: the bar and the list", DRILL_SKIP, async () => {
+  const t = await openDrill(timedDoc());
+  const bar = byClass(timeOf(t), "time-bar")[0];
+  assert.equal(bar.attrs["aria-hidden"], "true");
+  assert.deepEqual(bar.children.map((s) => [s.classList.contains("seg-queue"), s.style.flexGrow, s.textContent]),
+    [[true, "11460", "Queue wait"], [false, "512", ""], [false, "780", ""], [false, "150", ""], [false, "70", ""]]);
+  const items = byClass(timeOf(t), "time-item").map((i) => i.children.slice(1).map((c) => c.textContent));
+  assert.deepEqual(items, [["Queue wait", "3h 11m", "88%"], ["Other wait", "8m", "4%"],
+    ["Implement", "13m", "6%"], ["Gates", "2m", "1%"], ["Review", "1m", "<1%"]]);
+  assert.ok(byClass(timeOf(t), "time-item")[1].children[0].classList.contains("seg-idle"));
+  assert.ok(!timeOf(t).textContent.includes("No work time recorded."));
+  t.location.hash = "#/c/OTHER";
+  t.app.route();
+  assert.equal(timeOf(t).children.length, 0);
+});
+
+test("SPEC-0622 drill header: no work time, no time", DRILL_SKIP, async () => {
+  const idle = timedDoc();
+  Object.assign(idle.flow.time, { work_s: 0, wait_s: 12972 });
+  Object.values(idle.flow.nodes).forEach((n) => { n.work_s = n.work_s === null ? null : 0; });
+  const t = await openDrill(idle);
+  assert.ok(timeOf(t).textContent.includes("No work time recorded."));
+  assert.equal(byClass(timeOf(t), "time-item").length, 2);
+  const graph = flowCardOf(t);
+  assert.ok(!graph.textContent.includes("% of work") && !graph.textContent.includes("most work"));
+  assert.equal(byClass(graph, "flow-node").filter((g) => /is-t\d|is-dominant/.test(String(g.classList))).length, 0);
+
+  for (const change of [(d) => { d.flow.time.wall_s = 0; }, (d) => { delete d.flow.time; },
+    (d) => { d.flow = { error: "boom" }; }]) {
+    const d = timedDoc();
+    change(d);
+    const none = await openDrill(d);
+    assert.equal(timeOf(none).textContent, "No time recorded.");
+    assert.equal(byClass(timeOf(none), "time-bar").length, 0);
+    assert.ok(!flowCardOf(none).textContent.includes("NaN"));
+  }
+});
+
+const SLOW = { project: "P", window_days: 30, nodes: {
+  implement: { own_s: 720, median_s: 200, samples: 6, slow: true },
+  gate_run: { own_s: 100, median_s: 90, samples: 6, slow: false } } };
+
+test("SPEC-0622 drill flow: tints, share lines, most work and the slow flag", DRILL_SKIP, async () => {
+  const d = timedDoc();
+  d.flow_medians = SLOW;
+  const t = await openDrill(d);
+  const tints = byClass(flowCardOf(t), "flow-node").flatMap((g) => [...g.classList.set]
+    .filter((c) => /^is-t\d$/.test(c)).map((c) => [g.attrs["data-node"], c]));
+  assert.deepEqual(tints, [["implement", "is-t4"], ["gate_run", "is-t2"], ["reviewers", "is-t1"],
+    ["collator", "is-t1"]]);
+  assert.equal(byClass(flowCardOf(t), "flow-group").filter((g) => /is-t\d/.test(String(g.classList))).length, 0);
+  assert.deepEqual(figsOf(t, "implement").slice(-3), ["78% of work", "\u23f1 median 3m", "most work"]);
+  assert.equal(figsOf(t, "collator").at(-1), "<1% of work");
+  const slow = nodeOf(t, "implement");
+  assert.ok(slow.classList.contains("is-slow"));
+  assert.equal(textOf(slow, "flow-clock"), "\u23f1");
+  assert.match(slow.attrs["aria-label"],
+    /, 78% of work, slow: typical run 12 minutes, project median 3 minutes, most work$/);
+  assert.equal(byClass(flowCardOf(t), "is-slow").length, 1);
+  assert.equal(byClass(flowCardOf(t), "flow-clock").length, 1);
+  assert.ok(!flowCardOf(t).textContent.includes("medians not available"));
+  checkGeometry(svgOf(flowCardOf(t)), d.flow_definition);
+});
+
+test("SPEC-0622 drill flow: failing or absent medians, and a redraw when only they change", DRILL_SKIP, async () => {
+  const bad = timedDoc();
+  bad.flow_medians = { error: "boom" };
+  const t = await openDrill(bad);
+  assert.ok(svgOf(flowCardOf(t)) && byClass(flowCardOf(t), "is-t4").length === 1);
+  assert.equal(byClass(timeOf(t), "time-bar").length, 1);
+  assert.equal(byClass(flowCardOf(t), "is-slow").length, 0);
+  assert.ok(flowCardOf(t).textContent.includes("medians not available"));
+
+  const absent = await openDrill(timedDoc());
+  assert.equal(byClass(flowCardOf(absent), "is-slow").length, 0);
+  assert.ok(!flowCardOf(absent).textContent.includes("medians not available"));
+
+  const live = await openLive(timedDoc());
+  const before = svgOf(flowCardOf(live));
+  await live.pass(10000);
+  assert.ok(svgOf(flowCardOf(live)) === before, "an unchanged reload keeps the graph");
+  live.current.flow_medians = SLOW;
+  await live.pass(10000);
+  assert.ok(svgOf(flowCardOf(live)) !== before);
+  assert.equal(byClass(flowCardOf(live), "is-slow").length, 1);
+});
+
+test("SPEC-0622 renderFlow without opts.time is unchanged", DRILL_SKIP, () => {
+  const d = drillDoc();
+  const t = setup();
+  const svg = FLOW.renderFlow(t.doc, d.flow_definition, d.flow, d.flow.caption,
+    { view: "full", selected: null, onSelect: () => {} });
+  assert.equal(byClass(svg, "is-slow").length, 0);
+  assert.equal(byClass(svg, "flow-node").filter((g) => /is-t\d/.test(String(g.classList))).length, 0);
+  assert.ok(!svg.textContent.includes("% of work") && !svg.textContent.includes("most work"));
+  assert.ok(svg.textContent.includes("most time"));
 });

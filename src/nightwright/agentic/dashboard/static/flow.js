@@ -66,6 +66,9 @@
     return n(Math.floor(s / 3600), "hour") + " " + n(Math.floor((s % 3600) / 60), "minute");
   }
 
+  /* SPEC-0622: a share of work time; some work never reads 0% */
+  function percent(f) { return f > 0 && f < 0.01 ? "<1%" : Math.round(f * 100) + "%"; }
+
   function usd(v) { return "$" + Number(v).toFixed(2); }
 
   /* a node's figures: the lines in its box and the same in words; a missing value is said */
@@ -224,10 +227,30 @@
     var width = 2 * PAD + (lastCol + 1) * BOX_W + lastCol * gap;
     /* SPEC-0613: the lines of `opts.edgeLabels` ({edge id: [lines]}) go under their source node */
     var labels = opts.edgeLabels || {};
+    /* SPEC-0622: `opts.time` ({tint, share, top, slow}, the drilldown's) tags the node with the
+       most work, adds its share and slow lines and tints it; without it the longest is tagged */
+    var time = opts.time || null;
+    var tagged = time ? time.top : overlay.dominant, tag = time ? "most work" : "most time";
+    function timeLines(id) {
+      var out = { lines: [], words: [] };
+      if (!time) return out;
+      if (time.share[id]) {
+        out.lines.push(percent(time.share[id]) + " of work");
+        out.words.push(out.lines[0]);
+      }
+      var slow = time.slow[id];
+      if (slow) {
+        out.lines.push("\u23f1 median " + duration(slow.median_s));
+        out.words.push("slow: typical run " + durationWords(slow.own_s) +
+                       ", project median " + durationWords(slow.median_s));
+      }
+      return out;
+    }
     /* a box grows, all alike, when a long figure line was split (SPEC-0614) */
     var boxH = definition.nodes.reduce(function (h, n) {
       var row = (overlay.nodes || {})[n.id] || { visits: 0, runs: 0 };
-      var count = 1 + figures(n, row).lines.length + (overlay.dominant === n.id ? 1 : 0);
+      var count = 1 + figures(n, row).lines.length + timeLines(n.id).lines.length +
+        (tagged === n.id ? 1 : 0);
       return Math.max(h, count * LINE_H + 4);
     }, BOX_H);
     var weights = opts.edgeWeights || {};    /* SPEC-0614: {edge id: 1..4} */
@@ -333,12 +356,15 @@
     definition.nodes.forEach(function (n) {
       var figRow = (overlay.nodes || {})[n.id] || { visits: 0, runs: 0 };
       var fig = figures(n, figRow);
-      var dominant = overlay.dominant === n.id;
+      var dominant = tagged === n.id;
+      var more = timeLines(n.id);
+      var tint = time && time.tint[n.id], slow = !!(time && time.slow[n.id]);
       var selected = opts.selected === n.id;
       var m = n.id === leaf ? markOf(overlay) : null;
       var empty = !figRow.visits && !figRow.runs && !selected && !m;
-      var words = [n.label].concat(fig.words, dominant ? ["most time"] : []);
+      var words = [n.label].concat(fig.words, more.words, dominant ? [tag] : []);
       var g = el("g", "flow-node" + (m ? " " + m.cls : "") + (dominant ? " is-dominant" : "") +
+                      (tint ? " is-t" + tint : "") + (slow ? " is-slow" : "") +
                       (selected ? " is-selected" : "") + (empty ? " is-empty" : ""),
                  { tabindex: "0", role: "button", "aria-pressed": selected ? "true" : "false",
                    "aria-label": words.join(", "), "data-node": n.id });
@@ -346,7 +372,8 @@
       if (m && overlay.current) g.appendChild(rect("flow-ring", left(n.id), top(n.id), BOX_W, boxH, 3, 6));
       if (selected) g.appendChild(rect("flow-inner", left(n.id), top(n.id), BOX_W, boxH, -3, 6));
       if (m && m.marker) g.appendChild(el("text", "flow-marker", { x: right(n.id) - 9, y: top(n.id) + 13 }, m.marker));
-      var lines = [n.label].concat(fig.lines, dominant ? ["most time"] : []);
+      if (slow) g.appendChild(el("text", "flow-clock", { x: left(n.id) + 9, y: top(n.id) + 13 }, "\u23f1"));
+      var lines = [n.label].concat(fig.lines, more.lines, dominant ? [tag] : []);
       var first = cy(n.id) - (lines.length - 1) * LINE_H / 2 + 3.5;
       lines.forEach(function (text, i) {
         g.appendChild(el("text", i ? "flow-fig" : "flow-label", { x: cx(n.id), y: first + i * LINE_H }, text));

@@ -354,7 +354,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def _campaign(self, cid):
         try:
-            doc = CP.build(self.server.cfg, cid)
+            from . import aggregate as AGG          # SPEC-0622: the medians share its memo
+            doc = CP.build(self.server.cfg, cid,
+                           reader=AGG.beside(self.server.cfg, self.server.cache))
         except Exception as e:                  # noqa: BLE001 - keep serving
             return self._send(503, {"error": f"{type(e).__name__}: {e}"})
         if doc is None:

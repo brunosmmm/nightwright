@@ -184,7 +184,7 @@ def test_wait_and_fail_are_used_only_where_stated():
     assert not (users_of("--c-wait") | users_of("--c-fail")) & set(NOTICES)
 
 
-def test_legend_is_outside_the_views_with_its_two_entries():
+def test_legend_is_outside_the_views_with_its_entries():
     html = shipped("index.html")
     assert html.count('<details id="legend" class="card">') == 1
     start = html.index('<details id="legend"')
@@ -193,7 +193,16 @@ def test_legend_is_outside_the_views_with_its_two_entries():
     entries = re.findall(r'<p class="legend-item"><span class="swatch (swatch-\w+)"[^>]*></span>'
                          r'<span[^>]*>([^<]+)</span><span>([^<]+)</span></p>', legend)
     assert entries == [("swatch-ok", "✓", "OK, current or ready"),
-                       ("swatch-wait", "…", "waiting")]
+                       ("swatch-wait", "…", "waiting"),
+                       ("swatch-queue", "▨", "queue wait"),
+                       ("swatch-idle", "‖", "other wait"),
+                       ("swatch-work", "◧", "share of work time"),
+                       ("swatch-slow", "⏱", "slower than the project median")]
+    assert "repeating-linear-gradient" in declared(".swatch-queue")["background"]
+    assert "var(--c-queue)" in declared(".swatch-queue")["background"]
+    assert declared(".swatch-idle")["background"] == "var(--c-queue)"
+    assert declared(".swatch-work")["background"] == "var(--c-time-4)"
+    assert declared(".swatch-slow")["border"] == "1px solid var(--fg)"
     assert declared(".swatch-ok")["border"] == "3px solid var(--c-ok)"
     assert declared(".swatch-wait")["border"] == "3px dotted var(--c-wait)"
     # outside the four view containers, so routing never hides it

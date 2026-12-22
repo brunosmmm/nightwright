@@ -198,6 +198,44 @@ function homeModel(snap) {
            doneSummary: doneSummary(snap.totals, done.length, failed) };
 }
 
+/* ---- the drilldown's time shares (SPEC-0622) ---- */
+
+/* the flow's leaves in definition order, which breaks a tie for the most work */
+var TIME_LEAVES = ["spec_write", "spec_review", "implement", "gate_run", "gate_triage",
+  "review_packet", "reviewers", "collator", "review_triage", "divergence", "close", "delivered"];
+var TIME_PHASES = [["spec", "Spec"], ["implement", "Implement"], ["gates", "Gates"],
+  ["review", "Review"], ["close", "Close"]];
+
+/* What a campaign's flow overlay says about its time: the header bar's `segments` (their share is
+   of wall time), and per leaf its `share` of work time and `tint` level; `top` has the most work. */
+function timeShares(flow) {
+  var out = { segments: [], tint: {}, share: {}, top: null };
+  var t = (flow && flow.time) || {}, nodes = (flow && flow.nodes) || {};
+  var work = function (id) { return (nodes[id] && nodes[id].work_s) || 0; };
+  function segment(name, seconds, style) {
+    if (!(seconds > 0) || !(t.wall_s > 0)) return;
+    var f = seconds / t.wall_s;
+    out.segments.push({ name: name, seconds: seconds, share: f, style: style,
+                        percent: f < 0.01 ? "<1%" : Math.round(f * 100) + "%" });
+  }
+  segment("Queue wait", t.queue_s || 0, "queue");
+  segment("Other wait", t.wait_s - (t.queue_s || 0), "idle");
+  TIME_PHASES.forEach(function (p) { segment(p[1], work(p[0]), "work"); });
+  segment("Other work", t.off_node_work_s, "other");
+  segment("Gate running", t.pending_s, "pending");
+  if (!(t.work_s > 0)) return out;
+  var most = 0;
+  TIME_LEAVES.forEach(function (id) {
+    var w = work(id);
+    if (!(w > 0)) return;
+    var f = Math.min(w / t.work_s, 1);
+    out.share[id] = f;
+    out.tint[id] = f < 0.1 ? 1 : f < 0.25 ? 2 : f < 0.5 ? 3 : 4;
+    if (w > most) { most = w; out.top = id; }
+  });
+  return out;
+}
+
 /* conn: "ok" | "stale" | "error" | "denied" | "none" (nothing received yet) */
 function assess(snap, conn) {
   if (!snap) {
@@ -1523,7 +1561,7 @@ function createApp(env) {
     dv.gen += 1;
     if (cid) {
       put("drill-title", [el("span", "", cid)]);
-      ["drill-state", "drill-flow", "drill-run", "drill-tail", "drill-timeline", "drill-runs"].forEach(function (id) { if ($(id)) put(id, []); });
+      ["drill-state", "drill-time", "drill-flow", "drill-run", "drill-tail", "drill-timeline", "drill-runs"].forEach(function (id) { if ($(id)) put(id, []); });
       loadDrill();
     }
   }
@@ -1592,10 +1630,32 @@ function createApp(env) {
       if (s1.park) n.push(row("park", s1.park.reason + (s1.park.detail ? ": " + s1.park.detail : "")));
       return n;
     }));
+    renderDrillTime();
     put("drill-run", [el("p", "muted", d.current_run ? d.current_run + (d.running ? " · running" : " · ended") : "no runs yet")]);
     renderDrillFlow();
     renderTimeline();
     renderRuns();
+  }
+
+  /* SPEC-0622: the header's time bar, and under it every segment in words */
+  function renderDrillTime() {
+    if (!$("drill-time")) return;
+    var f = dv.doc.flow, t = f && !isErr(f) ? f.time : null;
+    if (!t || !(t.wall_s > 0)) { put("drill-time", [el("p", "muted", "No time recorded.")]); return; }
+    var bar = el("div", "time-bar"), list = el("ul", "time-list");
+    bar.setAttribute("aria-hidden", "true");
+    timeShares(f).segments.forEach(function (s) {
+      var seg = el("div", "time-seg seg-" + s.style);
+      seg.style.flexGrow = String(s.seconds);        /* CSSOM: the CSP allows no style attribute */
+      if (s.share >= 0.12) seg.appendChild(el("span", "time-name", s.name));
+      bar.appendChild(seg);
+      var item = el("li", "time-item"), swatch = el("span", "swatch seg-" + s.style);
+      swatch.setAttribute("aria-hidden", "true");
+      [swatch, el("span", "", s.name), el("span", "", flowLib.duration(s.seconds)),
+       el("span", "muted", s.percent)].forEach(function (n) { item.appendChild(n); });
+      list.appendChild(item);
+    });
+    put("drill-time", [bar, list].concat(t.work_s > 0 ? [] : [el("p", "muted", "No work time recorded.")]));
   }
 
   /* ---- the drilldown's flow graph and node selection (SPEC-0611) ---- */
@@ -1782,7 +1842,8 @@ function createApp(env) {
     var drawn = ok && Object.assign({}, o, { run_nodes: null, event_nodes: null });
     var a = d.artifacts;
     var lp = pickedLoop(a);
-    var sig = JSON.stringify([ok, ok && d.flow_definition, drawn, dv.node, a, lp && lp.loop]);
+    var med = d.flow_medians;                                  /* SPEC-0622 */
+    var sig = JSON.stringify([ok, ok && d.flow_definition, drawn, dv.node, a, lp && lp.loop, med]);
     if (sig === dv.flowSig) return;
     dv.flowSig = sig;
     if (!ok) { dv.scroll = null; put("drill-flow", [el("p", "muted", "flow not available")]); return; }
@@ -1792,14 +1853,19 @@ function createApp(env) {
     var onLoop = active && active.getAttribute ? active.getAttribute("data-loop") : null;
     var caption = String(o.caption || "");
     var nodes = {};
+    var time = timeShares(o), slow = {};
+    var medians = med && !isErr(med) ? med.nodes || {} : {};
+    Object.keys(medians).forEach(function (id) { if (medians[id].slow) slow[id] = medians[id]; });
     var svg = flowLib.renderFlow(doc, d.flow_definition, o, caption,
                                  { view: "full", selected: dv.node, onSelect: selectNode, nodes: nodes,
+                                   time: { tint: time.tint, share: time.share, top: time.top, slow: slow },
                                    edgeLabels: lp ? edgeLabels(lp) : null });
     var head = [el("p", "", caption), el("p", "muted flow-loop", loopText(o))];
     var bar = lp ? loopBar(a, lp) : null;
     var panel = lp ? loopPanel(lp, a.gaps) : el("p", "muted art-none", artifactsOk(a) ? "artifacts not recorded" : "artifacts not available");
     var box = dv.scroll = flowScroll(svg);
-    put("drill-flow", head.concat(bar ? [bar] : [], [box, panel], flowNotes(o)));
+    var unread = med && isErr(med) ? [el("p", "muted", "medians not available")] : [];
+    put("drill-flow", head.concat(bar ? [bar] : [], [box], unread, [panel], flowNotes(o)));
     if (focused && nodes[focused]) nodes[focused].focus({ preventScroll: true });
     if (left === null) scrollToMark(box, svg);
     else box.scrollLeft = left;
@@ -2130,5 +2196,5 @@ if (typeof window !== "undefined") {
   app.start();
   if (/(^\?|&)selftest=1(&|$)/.test(window.location.search)) window.setTimeout(selftest, 4000);
 } else {
-  module.exports = { createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd, homeModel: homeModel };
+  module.exports = { timeShares: timeShares, createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd, homeModel: homeModel };
 }

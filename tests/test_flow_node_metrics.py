@@ -53,9 +53,9 @@ def _figures(doc, *ids):
     return {i: (doc["nodes"][i]["work_s"], doc["nodes"][i]["wait_s"]) for i in ids}
 
 
-def _time(wall, work, wait, pending=0, off_work=0, off_wait=0):
-    return {"wall_s": wall, "work_s": work, "wait_s": wait, "pending_s": pending,
-            "off_node_work_s": off_work, "off_node_wait_s": off_wait}
+def _time(wall, work, wait, pending=0, off_work=0, off_wait=0, queue=0):
+    return {"wall_s": wall, "work_s": work, "wait_s": wait, "queue_s": queue,
+            "pending_s": pending, "off_node_work_s": off_work, "off_node_wait_s": off_wait}
 
 
 def _finished():
@@ -84,7 +84,7 @@ def test_work_and_wait_of_a_finished_campaign():
         "divergence": (None, None),
         "close": (0, 3660),                 # the park waits for the step it resumes into
         "delivered": (0, 0)}
-    assert doc["time"] == _time(6120, 1380, 4740, off_work=60)
+    assert doc["time"] == _time(6120, 1380, 4740, off_work=60, queue=600)
 
 
 def test_node_and_off_node_figures_sum_to_the_totals():
@@ -104,7 +104,7 @@ def test_work_outside_the_window_is_clipped():
     doc = _overlay(_state("MERGED"), ledger, runs, now=500)
     assert _figures(doc, "implement", "gate_run", "close") == {
         "implement": (480, 600), "gate_run": (60, 120), "close": (0, 0)}
-    assert doc["time"] == _time(1320, 600, 720, off_work=120)
+    assert doc["time"] == _time(1320, 600, 720, off_work=120, queue=420)
 
 
 def test_a_group_is_the_sum_of_its_reached_leaves():
@@ -122,16 +122,45 @@ def test_the_other_figures_of_a_node_do_not_move():
 def test_a_campaign_with_nothing_recorded():
     doc = _overlay(_state("QUEUED"), [], now=5)
     assert _figures(doc, *LEAVES) == {i: (None, None) for i in LEAVES}
-    assert doc["time"] == _time(300, 0, 300, off_wait=300)
+    assert doc["time"] == _time(300, 0, 300, off_wait=300, queue=300)
 
 
 IMPLEMENTED = ((10, "OPENING"), (11, "IMPLEMENTING"))
 
 
+# SPEC-0622: queue wait is the idle time in QUEUED alone
+@pytest.mark.parametrize("state,steps,now,queue,wait", [
+    # queued ten minutes, then an opening minute that is wait but not queue wait
+    ("MERGED", (*IMPLEMENTED, (12, "MERGED")), 500, 600, 720),
+    # parked and waiting time are not in it
+    ("PARKED", (*IMPLEMENTED, (12, "PARKED")), 60, 600, 3600),
+    ("WAITING", (*IMPLEMENTED, (12, "WAITING")), 60, 600, 3600),
+    ("QUEUED", (), 45, 2700, 2700),
+])
+def test_queue_seconds_are_the_idle_time_in_queued(state, steps, now, queue, wait):
+    ledger = _moves(*steps)
+    if state == "MERGED":
+        ledger.append({"type": "close", "ts": _ts(12)})
+    time = _overlay(_state(state), ledger, now=now)["time"]
+    assert (time["queue_s"], time["wait_s"]) == (queue, wait)
+
+
+def test_a_campaign_never_queued_has_no_queue_seconds():
+    ledger = [{"type": "transition", "from": "QUEUED", "to": "IMPLEMENTING", "ts": _ts(0)}]
+    time = _overlay(_state("IMPLEMENTING"), ledger, now=30)["time"]
+    assert (time["queue_s"], time["wait_s"]) == (0, 1800)
+
+
+def test_work_during_the_queue_is_not_queue_wait():
+    ledger = _moves(*IMPLEMENTED)
+    time = _overlay(_state("IMPLEMENTING"), ledger, [_run("implementer", 2, 5)], now=30)["time"]
+    assert time["queue_s"] == 300
+
+
 @pytest.mark.parametrize("gates,figures,time", [
-    ([], (0, 0), _time(1800, 300, 780, pending=720)),
+    ([], (0, 0), _time(1800, 300, 780, pending=720, queue=600)),
     # a recorded gate in the open visit: idle before it is wait, only the tail is pending
-    ([_gate(19, 1)], (60, 60), _time(1800, 360, 840, pending=600)),
+    ([_gate(19, 1)], (60, 60), _time(1800, 360, 840, pending=600, queue=600)),
 ])
 def test_live_gating_tail_is_pending(gates, figures, time):
     ledger = _moves(*IMPLEMENTED, (18, "GATING")) + gates
@@ -207,7 +236,7 @@ def test_an_orphaned_run_does_not_absorb_the_park(tmp_path):
     events = S.read_ledger(cfg, "c1")
     doc = FLR.campaign_overlay(cfg, "c1", state, events, now=T0 + dt.timedelta(minutes=60))
     assert _figures(doc, "implement")["implement"] == (180, 3420)
-    assert doc["time"] == _time(3600, 180, 3420)
+    assert doc["time"] == _time(3600, 180, 3420, queue=600)
 
 
 def test_building_the_documents_writes_nothing(tmp_path):

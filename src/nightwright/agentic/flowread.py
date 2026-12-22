@@ -5,6 +5,7 @@ queue-side module."""
 from __future__ import annotations
 
 import datetime as dt
+import statistics
 import threading
 
 from . import flow as FL
@@ -13,6 +14,8 @@ from . import journey as JY
 from . import persona_defs as PD
 from . import store
 from .profiles import resolve_profile
+
+MEDIAN_DAYS = 30                                        # SPEC-0622: the project median's window
 
 
 def campaign_overlay(cfg, cid, state, events, *, now, gaps=()) -> dict:
@@ -63,7 +66,20 @@ def _summary(cfg, cid, row, reviewers, now) -> dict:
     runs, gaps = H.campaign_run_rows(cfg, cid, state, events, now=now, gaps=gaps)
     doc = FL.overlay(state, events, runs=runs, now=now, gaps=gaps, reviewers=reviewers)
     return {**row, "loops": H.count_loops(events),
+            "durations": FL.node_durations(events, runs, FL._persona_leaves(reviewers)),
             **{key: doc[key] for key in ("edges", "other", "nodes", "unplaced", "gaps")}}
+
+
+def campaign_medians(cfg, cid, state, events, reader, *, now, gaps=()) -> dict:
+    """SPEC-0622: the drilldown's `flow_medians`, this campaign's typical run per leaf against
+    the project's (`reader.medians`). No project, no nodes."""
+    project, nodes = state.get("project"), {}
+    if project:
+        runs, _ = H.campaign_run_rows(cfg, cid, state, events, now=now, gaps=gaps)
+        leaves = FL._persona_leaves(_reviewer_names((state.get("repo") or {}).get("root")))
+        nodes = FL.compare_durations(FL.node_durations(events, runs, leaves),
+                                     reader.medians(project, exclude=cid, now=now))
+    return {"project": project, "window_days": MEDIAN_DAYS, "nodes": nodes}
 
 
 class AggregateReader:
@@ -84,7 +100,30 @@ class AggregateReader:
         with self._lock:
             return self._read(project, since, until, now)
 
-    def _read(self, project, since, until, now) -> dict:
+    def medians(self, project, *, exclude=None, now=None) -> dict:
+        """SPEC-0622: `{leaf: {"median_s", "samples"}}` over the other campaigns of `project`
+        delivered in the last `MEDIAN_DAYS`. A campaign gives one sample per leaf, the median of
+        its durations there."""
+        if not project:
+            return {}
+        now = now or dt.datetime.now().astimezone()
+        with self._lock:
+            scopes, signatures, _ = self._scan()
+            rows = [s["row"] for s in scopes.values()
+                    if s["row"]["outcome"] in ("merged", "handed_off")
+                    and s["row"]["campaign"] != exclude]
+            selected = H.filter_index(rows, project=project,
+                                      since=now - dt.timedelta(days=MEDIAN_DAYS))
+            summaries = self._summarize(selected, scopes, signatures, now, [])
+        samples: dict = {}
+        for summary in summaries:
+            for leaf, durations in summary["durations"].items():
+                samples.setdefault(leaf, []).append(statistics.median(durations))
+        return {leaf: {"median_s": statistics.median(values), "samples": len(values)}
+                for leaf, values in samples.items()}
+
+    def _scan(self) -> tuple:
+        """`(scopes, signatures, unreadable)` of every campaign in the data dir."""
         cfg = self.cfg
         cids = H._campaign_dir_names(cfg)
         for memo in (self._scopes, self._summaries):
@@ -100,8 +139,11 @@ class AggregateReader:
                 scopes[cid] = kept[1]
             except Exception as e:                      # noqa: BLE001 - name it, sum the rest
                 unreadable.append({"campaign": cid, "reason": f"{type(e).__name__}: {e}"})
-        rows = [s["row"] for s in scopes.values()]
-        selected = H.filter_index(rows, project=project, since=since, until=until)
+        return scopes, signatures, unreadable
+
+    def _summarize(self, selected, scopes, signatures, now, unreadable) -> list:
+        """The summaries of the `selected` rows; an unreadable one is named in `unreadable`."""
+        cfg = self.cfg
         names: dict = {}                                # root -> reviewer names, per read
         summaries = []
         for row in selected:
@@ -119,6 +161,13 @@ class AggregateReader:
                 summaries.append(kept[1])
             except Exception as e:                      # noqa: BLE001 - name it, sum the rest
                 unreadable.append({"campaign": cid, "reason": f"{type(e).__name__}: {e}"})
+        return summaries
+
+    def _read(self, project, since, until, now) -> dict:
+        scopes, signatures, unreadable = self._scan()
+        rows = [s["row"] for s in scopes.values()]
+        selected = H.filter_index(rows, project=project, since=since, until=until)
+        summaries = self._summarize(selected, scopes, signatures, now, unreadable)
         return FL.aggregate(
             summaries, filters={"project": project, "since": since, "until": until},
             projects=sorted({r["project"] for r in rows

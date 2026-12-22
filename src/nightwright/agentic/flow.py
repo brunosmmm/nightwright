@@ -384,13 +384,15 @@ def _timing(state, ledger, runs, leaf_of_persona, now) -> tuple:
                      if leaf_of_persona.get(r.get("persona")) in _REVIEWING_LEAVES
                      and (began := H._parse_ts(r.get("started_at"))))
     wait: dict = {}
-    pending = 0.0
+    pending = queued = 0.0
     for i, visit in enumerate(visits):
         idle = _uncovered(visit.start, min(visit.end, end), covered)
         # a running gate has no record yet: its open tail is neither work nor wait
         if (i == len(visits) - 1 and visit.state == state.get("state") == "GATING"
                 and idle and idle[-1][1] == end):
             pending = _length([idle.pop()])
+        if visit.state == "QUEUED":
+            queued += _length(idle)
         for a, b in idle:
             if visit.state == "REVIEWING":
                 leaf = next((at for began, at in reviews if a <= began < visit.end),
@@ -407,9 +409,51 @@ def _timing(state, ledger, runs, leaf_of_persona, now) -> tuple:
     off_wait = max(0.0, idle_s - sum(wait.values()))     # also the time in no state visit
     wall_s, work_s = round(wall), round(_length(covered))
     pending_s = min(round(pending), wall_s - work_s)
+    wait_s = wall_s - work_s - pending_s
     return work, wait, {"wall_s": wall_s, "work_s": work_s,
-                        "wait_s": wall_s - work_s - pending_s, "pending_s": pending_s,
+                        "wait_s": wait_s, "queue_s": min(round(queued), wait_s),
+                        "pending_s": pending_s,
                         "off_node_work_s": round(off_work), "off_node_wait_s": round(off_wait)}
+
+
+def _seconds_of(row):
+    value = row.get("duration_s")
+    return value if isinstance(value, (int, float)) else None
+
+
+def node_durations(ledger, runs, leaf_of_persona) -> dict:
+    """`{leaf: [seconds]}` of finished work (SPEC-0622): one sample per ended agent run, and on
+    `gate_run` one per ended GATING visit, the sum of its gates' positive durations (one gate
+    command alone would mix a fast check with the test suite)."""
+    out: dict = {}
+    for run in runs:
+        leaf, took = leaf_of_persona.get(run.get("persona")), _seconds_of(run)
+        if leaf and took is not None and run.get("status") != "running":
+            out.setdefault(leaf, []).append(took)
+    gating, total = False, 0.0
+    for event in ledger:
+        if event.get("type") == "transition":
+            if total:
+                out.setdefault("gate_run", []).append(total)
+            gating, total = event.get("to") == "GATING", 0.0
+        elif gating and event.get("type") == "gate":
+            total += max(0, _seconds_of(event) or 0)
+    return out
+
+
+def compare_durations(own, project) -> dict:
+    """Per leaf with both figures, this campaign's median duration (`own` is `node_durations`)
+    against the project's (`{leaf: {"median_s", "samples"}}`)."""
+    out = {}
+    for leaf, durations in own.items():
+        ref = project.get(leaf)
+        if not durations or not ref:
+            continue
+        own_s, median_s = statistics.median(durations), ref["median_s"]
+        out[leaf] = {"own_s": own_s, "median_s": median_s, "samples": ref["samples"],
+                     "slow": (ref["samples"] >= 5 and own_s >= 1.5 * median_s
+                              and own_s - median_s >= 60)}
+    return out
 
 
 def _add_timing(nodes, work, wait) -> None:
