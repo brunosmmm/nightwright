@@ -25,6 +25,7 @@ Background processes are always reaped: `fake.close()` (the fixture's teardown) 
 left."""
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import signal
@@ -302,15 +303,20 @@ class SlurmFake:
 
     # ---- state ---------------------------------------------------------------------------------
 
-    def _load(self) -> dict:
+    def _read(self) -> dict:
         return json.loads(self.state_path.read_text())
 
+    def _load(self) -> dict:
+        # a fake command rewrites the file in place: without the lock a reader can see it empty
+        with open(self.state_path, "rb") as f:
+            fcntl.flock(f, fcntl.LOCK_SH)
+            return self._read()
+
     def _edit(self, fn) -> None:
-        import fcntl
         fd = os.open(self.state_path, os.O_RDWR)
         fcntl.flock(fd, fcntl.LOCK_EX)
         try:
-            st = self._load()
+            st = self._read()
             fn(st)
             self.state_path.write_text(json.dumps(st))
         finally:
