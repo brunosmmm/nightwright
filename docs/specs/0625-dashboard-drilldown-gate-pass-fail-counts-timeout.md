@@ -1,10 +1,11 @@
 ---
 id: SPEC-0625
 title: "Dashboard drilldown: gate pass/fail counts, timeout markers, and per-finding park rows with repeat badges"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-22
+updated: 2026-12-22
 source_idea: IDEA-1550
 tags: [dashboard, flow]
 depends_on: [SPEC-0619, SPEC-0620, SPEC-0624]
