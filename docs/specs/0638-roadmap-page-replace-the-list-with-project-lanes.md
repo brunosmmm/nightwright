@@ -1,9 +1,10 @@
 ---
 id: SPEC-0638
 title: "Roadmap page: replace the list with project lanes"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-23
+updated: 2026-12-23
 milestone: "M9: agentic workflow"
 kind: feature
 tags: [agentic, dashboard, observability, queue]
