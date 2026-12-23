@@ -81,20 +81,25 @@ class Box:
 def test_a_dropped_connection_and_a_sleep_do_not_cancel_the_job(tmp_path, monkeypatch):
     box = Box(tmp_path, monkeypatch)
     box.drop_once()
+    followed = []
 
     def backoff(seconds, stop):
+        # while the job is followed: a code-change exec must find nothing here to detach
+        assert not RG._ATTACHED
+        assert not list(RJ.jobs_dir(box.w.cfg).glob("*.json"))
+        followed.append(seconds)
         box.asleep += RJ.DEFAULT_JOB_LEASE_S + 100 if not box.release.exists() else 0
         box.release.touch()
         time.sleep(seconds)
         return False
     monkeypatch.setattr(RG, "_sleep", backoff)
     run = box.run()
-    assert run.ok and not run.interrupted
+    assert followed and run.ok and not run.interrupted
     assert [r.name for r in run.results] == ["one", "two"]
     assert box.runs.read_text() == "x\n"
     assert box.verbs().count("submit") == 1 and box.verbs().count("attach") >= 2
     assert "gate-job" not in box.verbs() and "cancel" not in box.verbs()
-    assert not list(RJ.jobs_dir(box.w.cfg).glob("*.json")) and not RG._ATTACHED
+    assert not list(RJ.jobs_dir(box.w.cfg).glob("*.json"))
 
 
 # ---- path selection -------------------------------------------------------------------------
@@ -215,20 +220,41 @@ def test_an_unreachable_worker_past_the_ttl_is_given_up_and_cancelled(tmp_path, 
     assert not list(box.gates_dir.glob("001-*"))
 
 
-def test_a_job_pending_at_its_deadline_is_slurm_pending(tmp_path, monkeypatch):
+@pytest.mark.parametrize("started,stage", [(False, "slurm_pending"), (True, "deadline")])
+def test_a_lease_free_job_is_given_up_at_its_own_deadline(tmp_path, monkeypatch, started, stage):
+    """Queued in Slurm: `max_pending_s` from the submit. Started: `timeout_s + worker_ttl_s` from
+    the start. The real attach and deadline logic decide; `attach` and `poll` are faked."""
     box = Box(tmp_path, monkeypatch)
-    cancels = []
+    max_pending = 1000                      # well under `timeout_s + worker_ttl_s`
+    box.w.cfg["agentic"]["slurm"] = {"max_pending_s": max_pending}
+    frame = '{"schema":"nw.job.frame.v1","job_id":"%s",'
+    frames = [frame + '"type":"slot_wait","n":1,"reason":"Resources"}']
+    if started:
+        frames.append(frame + '"type":"started","n":2,"slot_wait_s":1}')
+    emit = "".join(f"printf '{f}\\n' \"$5\"; " for f in frames)
+    flag = tmp_path / "cancelled"           # after the cancel, its `attach` is the real one
+    box.register(prelude=(
+        f'case "$4" in attach) if [ ! -e {flag} ]; then {emit}exec sleep 600; fi;; '
+        f"""poll) echo '{{"type":"status","state":"running"}}'; exit 0;; """
+        f'cancel) : > {flag};; esac\n'))
+    feed, spans = RG._Job.feed, []
 
-    def pending(job, stop):
-        job.feed({"type": "slot_wait", "n": 1, "reason": "Resources", "job_id": job.job_id})
-        return "deadline", None
-    monkeypatch.setattr(RG, "_submit", lambda *a: None)
-    monkeypatch.setattr(RG, "_attach", pending)
-    monkeypatch.setattr(RG, "_cancel", lambda w, j: cancels.append(j))
-    monkeypatch.setattr(RG, "_call", lambda *a, **k: None)
+    def fed(job, got):
+        out = feed(job, got)
+        if got["type"] == ("started" if started else "slot_wait"):
+            span = job.timeout_s + RJ.settings(job.cfg)["worker_ttl_s"] if started \
+                else max_pending
+            assert job.timeout_s > max_pending
+            assert job.deadline - RG._now() == pytest.approx(span, abs=60)
+            spans.append(span)
+            box.asleep += span + 60         # past it
+        return out
+    monkeypatch.setattr(RG._Job, "feed", fed)
     with pytest.raises(RG.RemoteFailure) as e:
         box.run()
-    assert e.value.stage == "slurm_pending" and not e.value.cooldown and len(cancels) == 1
+    assert len(spans) == 1
+    assert e.value.stage == stage and not e.value.cooldown
+    _cancelled_on_the_worker(box)
 
 
 # ---- waking up with the deadline passed ---------------------------------------------------------

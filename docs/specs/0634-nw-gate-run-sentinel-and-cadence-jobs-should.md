@@ -215,6 +215,11 @@ SIGTERM and SIGHUP into its stop, leaving an ignored SIGHUP ignored (`nohup`):
   (5030) ended `cancelled`. `squeue` was not queried directly.
 - **Not performed:** manual steps 1 and 2 (suspend the laptop for 20 minutes), which need a
   person. Step 1 has to run on the code without this change.
+- After review (loop 1): the deadline test now lets the real attach and deadline logic give a
+  lease-free job up, queued (`slurm_pending`) and started (`deadline`), with `attach` and `poll`
+  faked; `_ATTACHED` and the job records are checked while the job is followed. Both failed
+  when the code was broken on purpose (wrong deadline span; registering in `_ATTACHED`). The
+  new module's 23 tests pass.
 
 ### As shipped
 
