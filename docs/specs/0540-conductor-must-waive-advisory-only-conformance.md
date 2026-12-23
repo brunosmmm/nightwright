@@ -1,7 +1,7 @@
 ---
 id: SPEC-0540
 title: Conductor waives advisory-only review parks
-status: in-progress
+status: done
 owner: user
 created: 2026-11-10
 updated: 2026-12-22
@@ -469,8 +469,16 @@ Where the code goes further than the Design above, or differs from it:
   reviewers, spec-review loop, collator, tiers and security 262; decisions, escalations and guards
   159; store, waits, tiers, dashboard, lean queue and lint 115; gitops, park decision and autopark
   101. `spec_lint` and the tier check exit 0.
-- Open: the affected set (`tools/affected_tests.py`) at the close gate for the rebased branch. The
-  spec stays `in-progress` until it is green.
+- After the second independent review (commit `2fb7eda4`), run by file: waiver, skills and
+  completion 276 passed; queue 192; reviewers, spec-review loop, collator, tiers and security 266;
+  decisions, escalations and guards 159; store, waits, tiers, dashboard, lean queue and lint 115;
+  gitops, park decision and autopark 101. Ten mutations of the reviewed-commit, fence, deep-review
+  and resume checks each failed a test.
+- Close gate on `2fb7eda4` (`nw gate run --tier close`, GATEJOB-5023): spec-lint, docs-tests and
+  pytest green.
+- One run of `test_e2e_interrupted_pass_keeps_state_and_respawns_only_the_missing` failed and 20
+  repeats passed. The race is in the test, not this spec: a delay after the first reviewer finishes
+  fails it on the code before these fixes too.
 - Full suite left to campaign gating.
 
 ## Rollout / migration
@@ -484,7 +492,7 @@ routing until `code_changed` re-invokes the skill.
 
 - [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass. No manual steps.
-- [ ] No regressions: the affected tests pass at the close gate on the rebased branch.
+- [x] No regressions: the affected tests pass at the close gate on the rebased branch.
 - [x] Spec body updated to match what shipped.
 - [x] `docs/LEDGER.md` regenerated (`python3 tools/spec_lint.py --write-ledger`).
 
