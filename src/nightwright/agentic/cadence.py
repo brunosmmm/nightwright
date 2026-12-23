@@ -278,13 +278,15 @@ def finish(cfg, project, job, ok, sha, error=None, *, now=None) -> None:
 
 
 def abort(cfg, project, job, *, now=None) -> None:
-    """An interrupted run: drop `inflight`, restore `forced`; counters and `last_*` untouched."""
+    """An interrupted run: drop `inflight`, restore `forced` (a `force` made during the run
+    stands, SPEC-0633); counters and `last_*` untouched."""
     with locked(cfg, project):
         doc = _load_locked(cfg, project)
         row = doc["jobs"].get(job)
         if row is None or "inflight" not in row:
             return
-        row["forced"] = bool((row.pop("inflight") or {}).get("forced"))
+        inflight = row.pop("inflight") or {}
+        row["forced"] = bool(row.get("forced") or inflight.get("forced"))
         _write(cfg, project, doc)
 
 
@@ -342,19 +344,21 @@ def _find_job(pcfg, job) -> dict:
     return hit
 
 
-def run(cfg, project, job, *, project_cfg=None, stop=None, now=None, reason=None) -> dict:
+def run(cfg, project, job, *, project_cfg=None, stop=None, now=None, reason=None,
+        cut=None) -> dict:
     """Run cadence job `job` of `project` once on the base HEAD (SPEC-0493): under the sentinel
     run lock (Busy before anything when held), in the sentinel worktree, holding one gate slot,
     on a worker when one is placeable and the header would be accepted, else locally. A red or
     green run is settled through `redmain` with source `cadence:<job>`; `ok` None (a failure, a
     `RemoteFailure`) calls neither hook; an interrupt calls `abort`. Returns
-    `{project, job, ok, sha, interrupted, error, deferred, reason, failing, logs}`."""
+    `{project, job, ok, sha, interrupted, error, deferred, reason, failing, logs}`. `cut`
+    (SPEC-0633) kills a running local gate; `stop` must also be set by it."""
     with SN.run_lock(cfg, project):
         return _run_locked(cfg, project, job, project_cfg=project_cfg, stop=stop, now=now,
-                           reason=reason)
+                           reason=reason, cut=cut)
 
 
-def _run_locked(cfg, project, job, *, project_cfg, stop, now, reason) -> dict:
+def _run_locked(cfg, project, job, *, project_cfg, stop, now, reason, cut) -> dict:
     from . import redmain as RM
     from . import remote_gates as RG
     pcfg = project_cfg or P.project_config(cfg, project)
@@ -392,6 +396,8 @@ def _run_locked(cfg, project, job, *, project_cfg, stop, now, reason) -> dict:
             if hold.interrupted:
                 interrupted = True
             elif hold.pool is not None:
+                if RM.waits_on(cfg, project, f"{RM.CADENCE_PREFIX}{job}"):     # SPEC-0633
+                    state["job_class"] = "campaign"
                 try:
                     r = RG.run_detached(hold.pool, one, state, cfg, seq, logs, stop=stop)
                 except RG.RemoteFailure as f:
@@ -404,7 +410,7 @@ def _run_locked(cfg, project, job, *, project_cfg, stop, now, reason) -> dict:
             else:
                 rel = f"{seq:03d}-{gate['name']}.log"
                 results.append(G.run_gate_with_retries(gate, wt, env, logs / rel, ph,
-                                                       log_rel=rel, stop=stop))
+                                                       log_rel=rel, stop=stop, cut=cut))
         shutil.rmtree(tmp, ignore_errors=True)
         interrupted = interrupted or any(r.interrupted for r in results)
     except BaseException as e:

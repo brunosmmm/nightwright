@@ -444,12 +444,13 @@ def _with_used(final: GateResult, runs: list) -> GateResult:
     return replace(final, resources={**final.resources, "used": used})
 
 
-def _wait_deadline(proc: subprocess.Popen, deadline: float) -> int | None:
-    """Exit code, or None once the monotonic `deadline` passes. Short slices, so no single
-    blocking call stands between the gate and its deadline."""
+def _wait_deadline(proc: subprocess.Popen, deadline: float,
+                   cut: threading.Event | None = None) -> int | None:
+    """Exit code, or None once the monotonic `deadline` passes or `cut` is set (SPEC-0633).
+    Short slices, so no single blocking call stands between the gate and its deadline."""
     while True:
         left = deadline - time.monotonic()
-        if left <= 0:
+        if left <= 0 or (cut is not None and cut.is_set()):
             return proc.poll()
         try:
             return proc.wait(timeout=min(1.0, left))
@@ -457,9 +458,10 @@ def _wait_deadline(proc: subprocess.Popen, deadline: float) -> int | None:
             pass
 
 
-def _timeout_kill(proc: subprocess.Popen, timeout_s: int) -> tuple[int | None, str]:
-    """Kill an overrun gate under `hard_deadline_s()`: the kill runs in a daemon thread and
-    `run_gate` stops waiting for it at the bound (SPEC-0392). -> (exit code, sidecar error)."""
+def _bounded_kill(proc: subprocess.Popen, why: str) -> tuple[int | None, str]:
+    """Kill an overrun or cut gate under `hard_deadline_s()`: the kill runs in a daemon thread
+    and `run_gate` stops waiting for it at the bound (SPEC-0392). -> (exit code, sidecar
+    error, which starts with `why`)."""
     out: list = []
     th = threading.Thread(target=lambda: out.append(_kill_tree(proc)), daemon=True,
                           name="gate-kill")
@@ -467,8 +469,8 @@ def _timeout_kill(proc: subprocess.Popen, timeout_s: int) -> tuple[int | None, s
     bound = hard_deadline_s()
     th.join(bound)
     if th.is_alive():
-        return None, f"timed out after {timeout_s}s; kill did not complete within {bound:g}s"
-    error = f"timed out after {timeout_s}s; process group killed"
+        return None, f"{why}; kill did not complete within {bound:g}s"
+    error = f"{why}; process group killed"
     if out and out[0]:
         error += f"; survivors: {' '.join(map(str, out[0]))}"
     return proc.returncode, error
@@ -500,12 +502,14 @@ def _write_sidecar(log_path: Path, result: GateResult, *, timeout_s: int, starte
 
 def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
              log_rel: str | None = None, cmd_override: str | None = None,
-             attempt: int | None = None, inherit_env: bool = True) -> GateResult:
+             attempt: int | None = None, inherit_env: bool = True,
+             cut: threading.Event | None = None) -> GateResult:
     """Run one gate in `worktree / gate["cwd"]`, combined output to `log_path`, timeout
     `gate["timeout_s"]` (kills the whole process group). `ok` = exit code 0. The log is the
     command's output only; command, cwd, exit, timing and errors go to the JSON sidecar.
     `cmd_override` (SPEC-0289, a targeted rerun) replaces the expanded `cmd`; `attempt` marks
-    a retry's sidecar."""
+    a retry's sidecar. Setting `cut` (SPEC-0633) kills this gate's process group alone, and the
+    result is `interrupted`; a gate not yet started does not start."""
     cmd = cmd_override if cmd_override is not None else expand_cmd(gate["cmd"], **placeholders)
     cwd = Path(worktree) / gate.get("cwd", ".")
     timeout_s = int(gate.get("timeout_s", 1200))
@@ -533,6 +537,7 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
     error = None
     exit_code = None
     interrupted = False
+    cut_hit = False
     with log:
         proc = None
         try:
@@ -540,6 +545,9 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
                 if _stopping:
                     interrupted = True
                     error = "not started: the runner is stopping"
+                elif cut is not None and cut.is_set():
+                    interrupted = True
+                    error = "not started: the run was cut"
                 else:
                     proc = _MeteredPopen(cmd, shell=True, cwd=str(cwd), env=child_env,
                                          stdout=log, stderr=subprocess.STDOUT,
@@ -551,19 +559,25 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
             error = f"failed to start: {e}"
         if proc is not None:
             try:
-                exit_code = _wait_deadline(proc, started + timeout_s)
+                exit_code = _wait_deadline(proc, started + timeout_s, cut)
                 if exit_code is None:
-                    timed_out = True
-                    exit_code, error = _timeout_kill(proc, timeout_s)
+                    cut_hit = (cut is not None and cut.is_set()
+                               and time.monotonic() < started + timeout_s)
+                    timed_out = not cut_hit
+                    exit_code, error = _bounded_kill(
+                        proc, "interrupted: the run was cut" if cut_hit
+                        else f"timed out after {timeout_s}s")
             finally:
                 with _LOCK:
                     _LIVE.pop(proc, None)
                     stopping = _stopping
-            if stopping and not timed_out and exit_code != 0:
+            if cut_hit:
+                interrupted = True
+            elif stopping and not timed_out and exit_code != 0:
                 interrupted = True
                 error = "interrupted: the runner is stopping; process group killed"
     duration = round(time.monotonic() - started, 3)
-    ok = proc is not None and exit_code == 0 and not timed_out
+    ok = proc is not None and exit_code == 0 and not timed_out and not cut_hit
     summary = None
     if proc is not None and not interrupted:        # SPEC-0284: never decides `ok`
         summary = gate_results.parse(gate.get("results"), log_path, cwd, started_ns)
@@ -688,7 +702,8 @@ def run_gate_with_retries(gate: dict, worktree, env: dict, log_path, placeholder
                           log_rel: str | None = None, stop: threading.Event | None = None,
                           deadline: float | None = None,
                           previous: dict | None = None,
-                          inherit_env: bool = True) -> GateResult:
+                          inherit_env: bool = True,
+                          cut: threading.Event | None = None) -> GateResult:
     """`run_gate` with the SPEC-0358 `failed_first` prelude, then the SPEC-0289 ladder.
 
     With `gate["failed_first"]` and a qualifying `previous` result (see `_previous_ids`) the round
@@ -697,17 +712,20 @@ def run_gate_with_retries(gate: dict, worktree, env: dict, log_path, placeholder
     is the gate's result: no main run, no ladder. A stop during it gives an interrupted result.
     Otherwise (green, timed out, ids not runnable) the normal run and ladder follow, with the
     prelude first in `attempts`.
+
+    `cut` (SPEC-0633) goes to every `run_gate`; a caller that wants no further attempt either
+    passes a `stop` that is also set by it.
     """
     log_path = Path(log_path)
     ids = _previous_ids(gate, previous, expand_cmd(gate["cmd"], **placeholders))
     if not ids or _stop_requested(stop):
         return _run_ladder(gate, worktree, env, log_path, placeholders, log_rel=log_rel,
-                           stop=stop, deadline=deadline, inherit_env=inherit_env)
+                           stop=stop, deadline=deadline, inherit_env=inherit_env, cut=cut)
     ppath = log_path.with_name(f"{log_path.stem}.ff.log")
     prel = f"{Path(log_rel).with_suffix('').as_posix()}.ff.log" if log_rel else str(ppath)
     cmd = targeted_cmd(gate, expand_cmd(gate["cmd"], **placeholders), ids, placeholders)
     pre = run_gate(gate, worktree, env, ppath, placeholders, log_rel=prel, cmd_override=cmd,
-                   attempt=-1, inherit_env=inherit_env)
+                   attempt=-1, inherit_env=inherit_env, cut=cut)
     rec = _attempt(-1, "failed-first", pre)
     if pre.interrupted or (not pre.ok and not pre.timed_out
                            and pre.exit_code not in TARGETED_UNRESOLVED_EXITS):
@@ -715,7 +733,7 @@ def run_gate_with_retries(gate: dict, worktree, env: dict, log_path, placeholder
     if _stop_requested(stop):                       # a stop between the prelude and the main run
         return replace(pre, ok=False, interrupted=True, attempts=(rec,))
     final = _run_ladder(gate, worktree, env, log_path, placeholders, log_rel=log_rel,
-                        stop=stop, deadline=deadline, inherit_env=inherit_env)
+                        stop=stop, deadline=deadline, inherit_env=inherit_env, cut=cut)
     attempts = (rec, *(final.attempts or (_attempt(0, "full", final),)))
     final = replace(final, attempts=attempts,
                     duration_s=round(final.duration_s + pre.duration_s, 3))
@@ -730,7 +748,8 @@ def run_gate_with_retries(gate: dict, worktree, env: dict, log_path, placeholder
 
 def _run_ladder(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
                 log_rel: str | None = None, stop: threading.Event | None = None,
-                deadline: float | None = None, inherit_env: bool = True) -> GateResult:
+                deadline: float | None = None, inherit_env: bool = True,
+                cut: threading.Event | None = None) -> GateResult:
     """`run_gate` plus the SPEC-0289 retry ladder (`gate["retries"]`).
 
     A failing pytest gate with a complete failing-id list first re-runs only those ids: a
@@ -743,7 +762,7 @@ def _run_ladder(gate: dict, worktree, env: dict, log_path, placeholders: dict, *
     would, going by attempt 0's duration, end after it. A targeted rerun that exits with a
     pytest usage/no-tests code never ran the ids, so it is not "reproduced": the ladder goes on."""
     first = run_gate(gate, worktree, env, log_path, placeholders, log_rel=log_rel,
-                     inherit_env=inherit_env)
+                     inherit_env=inherit_env, cut=cut)
     retries = int(gate.get("retries") or 0)
     if first.ok or first.interrupted or first.timed_out or retries <= 0:
         return first
@@ -765,7 +784,7 @@ def _run_ladder(gate: dict, worktree, env: dict, log_path, placeholders: dict, *
                 else str(rpath))
         cmd = targeted_cmd(gate, first.cmd, ids, placeholders) if kind == "targeted" else None
         r = run_gate(gate, worktree, env, rpath, placeholders, log_rel=rrel,
-                     cmd_override=cmd, attempt=n, inherit_env=inherit_env)
+                     cmd_override=cmd, attempt=n, inherit_env=inherit_env, cut=cut)
         attempts.append(_attempt(n, kind, r))
         runs.append(r)
         last = r

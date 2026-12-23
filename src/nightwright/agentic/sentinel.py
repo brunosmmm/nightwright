@@ -550,17 +550,18 @@ def _failing(results) -> list[str]:
     return ids or [r.name for r in results if r.required and not r.ok]
 
 
-def run(cfg, project, *, project_cfg=None, stop=None, now=None, _hooks=None) -> dict:
+def run(cfg, project, *, project_cfg=None, stop=None, now=None, cut=None, _hooks=None) -> dict:
     """Run the project's close gates (no `paths` skip, no reuse) on the base HEAD in the
     sentinel worktree under a normal gate slot, then settle the state, all under the project's
     run lock (Busy when another run holds it). Returns
     `{project, ok, sha, suspects, failing, interrupted, results}`; an interrupted run settles
-    nothing. A finished run (or one that raised) is noted for `backoff`."""
+    nothing. A finished run (or one that raised) is noted for `backoff`. `cut` (SPEC-0633) kills
+    a running local gate; `stop` must also be set by it, so no further gate starts."""
     with run_lock(cfg, project):
         tested = {}
         try:
             out = _run_locked(cfg, project, project_cfg=project_cfg, stop=stop, now=now,
-                              hooks=_hooks or {}, tested=tested)
+                              cut=cut, hooks=_hooks or {}, tested=tested)
         except Exception as e:
             _note_run(cfg, project, sha=tested.get("sha"), ok=None,
                       error=f"{type(e).__name__}: {e}"[:500], now=now)
@@ -570,7 +571,8 @@ def run(cfg, project, *, project_cfg=None, stop=None, now=None, _hooks=None) -> 
         return out
 
 
-def _run_locked(cfg, project, *, project_cfg, stop, now, hooks, tested) -> dict:
+def _run_locked(cfg, project, *, project_cfg, stop, now, cut, hooks, tested) -> dict:
+    from . import redmain as RM
     pcfg = project_cfg or P.project_config(cfg, project)
     root = pcfg.get("_root")
     if not root:
@@ -599,6 +601,8 @@ def _run_locked(cfg, project, *, project_cfg, stop, now, hooks, tested) -> dict:
             interrupted = True
         elif hold.pool is not None:             # SPEC-0379: a worker-box slot, run there
             from . import remote_gates as RG
+            if RM.waits_on(cfg, project, RM.SENTINEL):      # SPEC-0633: merges wait for it
+                state["job_class"] = "campaign"
             try:
                 run = RG.run_detached(hold.pool, {**pcfg, "gates": P.gates_for(pcfg, "close")},
                                       state, cfg, seq, logs, stop=stop)
@@ -614,7 +618,7 @@ def _run_locked(cfg, project, *, project_cfg, stop, now, hooks, tested) -> dict:
                     break
                 rel = f"{seq:03d}-{gate['name']}.log"
                 results.append(G.run_gate_with_retries(gate, wt, env, logs / rel, ph,
-                                                       log_rel=rel, stop=stop))
+                                                       log_rel=rel, stop=stop, cut=cut))
     shutil.rmtree(tmp, ignore_errors=True)
     interrupted = interrupted or any(r.interrupted for r in results)
     out = {"project": project, "sha": sha, "interrupted": interrupted,

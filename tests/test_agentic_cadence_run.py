@@ -10,6 +10,8 @@ from types import SimpleNamespace
 import pytest
 from click.testing import CliRunner
 
+import waits
+
 from test_agentic_close import _commit, _git_env, world  # noqa: F401
 from nightwright.agentic import cadence as CAD
 from nightwright.agentic import events as E
@@ -491,3 +493,78 @@ def test_cli_status_running_column(cw, monkeypatch):
     with SN.run_lock(cfg, PROJECT):
         r = _cli(cfg, monkeypatch, ["gate", "cadence", "status", "--project", PROJECT, "--json"])
     assert {j["running"] for j in json.loads(r.output)["jobs"]} == {"yes"}
+
+
+# ---- SPEC-0633: red-waited class, force during a run, the cut -------------------------------
+
+@pytest.mark.parametrize("source,enabled,expected", [
+    (None, True, "bulk"), ("cadence:tui", True, "campaign"), ("cadence:perf", True, "bulk"),
+    ("sentinel", True, "bulk"), ("cadence:tui", False, "bulk")])
+def test_remote_header_class_per_cadence_source(cw, monkeypatch, source, enabled, expected):
+    cfg = cw["cfg"]
+    if source:
+        RM.on_red(cfg, PROJECT, git.rev_parse(cw["root"]), ["t::a"], root=str(cw["root"]),
+                  source=source)
+    cfg["agentic"]["red_main"] = {"enabled": enabled}
+    _worker(monkeypatch)
+    monkeypatch.setattr(RG, "header_refusal", lambda *a: None)
+    monkeypatch.setattr(gate_slots, "acquire", _slot("box"))
+    classes = []
+
+    def detached(worker, pcfg, state, c, seq, logs, stop=None):
+        head = RG._header(pcfg, state, c, seq, "j", "repo-000000000000", "0" * 40, "0" * 40,
+                          [], 0)
+        classes.append(head["payload"]["job_class"])
+        return G.GateRun(seq=seq, ok=True, results=(), started_at="", duration_s=1.0,
+                         worker=worker)
+    monkeypatch.setattr(RG, "run_detached", detached)
+    CAD.run(cfg, PROJECT, "tui", project_cfg=cw["pcfg"], now=NOW)
+    assert classes == [expected]
+
+
+def test_force_during_a_run_yields_one_follow_up_even_when_interrupted(cw):
+    cfg, pcfg = cw["cfg"], cw["pcfg"]
+    sha = git.rev_parse(cw["root"])
+    pcfg["cadence"] = [_job("tui", every_n_merges=10)]
+    CAD.ensure(cfg, PROJECT, project_cfg=pcfg, now=NOW)
+    for end in ("finish", "abort"):
+        CAD.begin(cfg, PROJECT, "tui", sha, now=NOW)
+        CAD.force(cfg, PROJECT, "tui", now=NOW)
+        CAD.force(cfg, PROJECT, "tui", now=NOW)
+        if end == "finish":
+            CAD.finish(cfg, PROJECT, "tui", True, sha, now=NOW)
+        else:
+            CAD.abort(cfg, PROJECT, "tui", now=NOW)
+        assert _row(cfg, "tui")["forced"] is True
+        assert CAD.pick(cfg, PROJECT, project_cfg=pcfg, base_sha=sha, now=NOW) \
+            == ("tui", "forced")
+        CAD.begin(cfg, PROJECT, "tui", sha, now=NOW)
+        CAD.finish(cfg, PROJECT, "tui", True, sha, now=NOW)
+        assert CAD.pick(cfg, PROJECT, project_cfg=pcfg, base_sha=sha, now=NOW) is None
+
+
+def test_cut_local_cadence_run_keeps_forced_and_counters(cw, monkeypatch, tmp_path):
+    cfg, pcfg = cw["cfg"], cw["pcfg"]
+    started = tmp_path / "started"
+    pcfg["cadence"] = [{"name": "tui", "cmd": f"echo x >> {started}; sleep 60",
+                        "timeout_s": 90, "retries": 2, "every_n_merges": 10}]
+    monkeypatch.setattr(Q, "registered_projects", lambda cfg: [PROJECT])
+    monkeypatch.setattr(SN, "projects", lambda cfg: [])
+    CAD.force(cfg, PROJECT, "tui")
+    before = _row(cfg, "tui")
+    ctx = SimpleNamespace(cfg=cfg, stop=threading.Event())
+    pool = Q.StepPool()
+    try:
+        assert Q._sentinel_step(ctx, pool, []) == PROJECT
+        assert waits.until(started.exists)
+        pool.sentinel_cut.set()
+        out = pool.sentinel[1].result(timeout=20)
+    finally:
+        ctx.stop.set()
+        pool.end(timeout=5)
+    assert out["interrupted"] is True
+    assert len(started.read_text().splitlines()) == 1
+    row = _row(cfg, "tui")
+    assert row["forced"] is True and "inflight" not in row
+    assert row["merges_since"] == before["merges_since"]
+    assert row.get("last_run_at") == before.get("last_run_at")

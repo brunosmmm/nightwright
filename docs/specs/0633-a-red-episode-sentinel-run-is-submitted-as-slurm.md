@@ -1,7 +1,7 @@
 ---
 id: SPEC-0633
 title: A sentinel run that a red episode waits on is class campaign, and a merge does not restart it
-status: accepted
+status: done
 owner: user
 created: 2026-12-22
 updated: 2026-12-22
@@ -129,28 +129,28 @@ in any project. This is the existing drain behaviour for an in-process gate, and
 
 ## Acceptance criteria
 
-- [ ] With an open episode of source `sentinel`, the job header of a remote sentinel run has
+- [x] With an open episode of source `sentinel`, the job header of a remote sentinel run has
       `payload.job_class == "campaign"`, including the run made due by a merged fix.
-- [ ] With an open episode of source `cadence:<job>`, the header of that job's run is
+- [x] With an open episode of source `cadence:<job>`, the header of that job's run is
       `campaign`; runs of other cadence jobs and of the full sentinel are `bulk`.
-- [ ] With no open episode, or red-main disabled, sentinel and cadence headers are `bulk`.
-- [ ] Merges recorded while a run is in flight neither stop it nor start a second one; after it
+- [x] With no open episode, or red-main disabled, sentinel and cadence headers are `bulk`.
+- [x] Merges recorded while a run is in flight neither stop it nor start a second one; after it
       finishes, at most one follow-up run of that source starts.
-- [ ] A fix that merges during a sentinel run that ends red on a sha without the fix leaves
+- [x] A fix that merges during a sentinel run that ends red on a sha without the fix leaves
       `due_reason` set, and one follow-up run starts. A red result on a sha containing every
       merged fix clears it.
-- [ ] A code change while a red-waited run is in flight does not exec until the run finishes,
+- [x] A code change while a red-waited run is in flight does not exec until the run finishes,
       however long the drain has lasted; then the runner execs.
-- [ ] A code change while a routine run is in flight does not exec before the run finishes or
+- [x] A code change while a routine run is in flight does not exec before the run finishes or
       1800 s of drain have passed.
-- [ ] After 1800 s a routine run is interrupted and the runner execs; a cadence job keeps its
+- [x] After 1800 s a routine run is interrupted and the runner execs; a cadence job keeps its
       `forced` flag and counters, and the sentinel state is unchanged.
-- [ ] The cut applies to local runs too: a running local gate's process group is killed, the
+- [x] The cut applies to local runs too: a running local gate's process group is killed, the
       run returns `interrupted`, no further attempt or gate starts, and other running gates are
       unaffected. A cut during worktree setup takes effect when setup ends.
-- [ ] A run that finished during a drain is journalled `sentinel_done` or `cadence_done`
+- [x] A run that finished during a drain is journalled `sentinel_done` or `cadence_done`
       before the exec; a held exec is journalled `reexec_held`, a cut run `sentinel_cut`.
-- [ ] A signal during a held exec stops the run and the runner without an exec.
+- [x] A signal during a held exec stops the run and the runner without an exec.
 
 ## Test plan
 
@@ -177,6 +177,20 @@ in any project. This is the existing drain behaviour for an in-process gate, and
 - **Regression guard:** `python3 tools/affected_tests.py --run uv run pytest -q` passes, and
   `tests/test_slurm_job_classes.py` passes unchanged.
 
+### Test record (2026-12-22)
+
+- `tests/test_redmain.py`, `tests/test_agentic_sentinel.py`,
+  `tests/test_agentic_cadence_run.py`: 122 passed. `tests/test_agentic_reexec.py`,
+  `tests/test_agentic_gates.py`, `tests/test_slurm_job_classes.py` (unchanged): 129 passed.
+- `python3 tools/test_tiers.py --check` exits 0.
+- `python3 tools/affected_tests.py --run uv run pytest -q -n 8` (223 of 412 files):
+  7691 passed, 8 skipped, 5 failed, 2 errors. The failing modules were rerun without `-n`:
+  279 passed, 1 failed. The one left, `test_tui_queue_model.py::test_queue_action_matches_cli`
+  (a `park` case), is intermittent: it compares two `at` timestamps taken separately, and it
+  passed 7 of 7 on another run. It does not touch the changed code. The full suite is left to
+  gating.
+- Manual verification (`squeue` partition at a red episode): **pending** the next red episode.
+
 ## Rollout / migration
 
 No data or config migration. It takes effect when the runner loads the new code. The re-exec
@@ -185,12 +199,23 @@ once.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual step performed or noted as pending a red
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual step performed or noted as pending a red
       episode.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
+
+### As shipped (2026-12-22)
+
+- `agentic/queue.py`: `_RunStop` is the combined stop, `_sentinel_harvest` the factored
+  harvest (also used by `_sentinel_step`), `pool.sentinel_held` keeps `reexec_held` to once
+  per run.
+- `agentic/gates.py`: `_timeout_kill` became `_bounded_kill(proc, why)`, shared by the timeout
+  and the cut. A cut that lands between two retry attempts leaves the existing sidecar text
+  "interrupted: the runner is stopping".
+- The bound is checked only while the exec is otherwise allowed: with the user config invalid
+  (SPEC-0226) nothing is cut, since no exec is pending.
 
 ## Open questions
 

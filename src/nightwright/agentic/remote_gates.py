@@ -508,7 +508,8 @@ def _header(project_cfg: dict, campaign_state: dict, cfg, seq: int, job_id: str,
 
 def job_class(campaign_state: dict) -> str:
     """SPEC-0511: the Slurm job class of a gate run for this campaign-shaped state: an explicit
-    `job_class`, else by its id: `GATEJOB-NNNN` (`nw gate run`, SPEC-0381) is `gatejob`, a
+    `job_class` (SPEC-0633: a sentinel or cadence run that a red episode waits on sets
+    `campaign`), else by its id: `GATEJOB-NNNN` (`nw gate run`, SPEC-0381) is `gatejob`, a
     `sentinel-<project>` full-suite run (SPEC-0379) and a `sentinel-<project>-<job>` cadence run
     (SPEC-0493; every cadence job is a SPEC-0489 heavy tier) are `bulk`, a campaign is
     `campaign`. Persona jobs are `persona` (`remote_personas._header`)."""

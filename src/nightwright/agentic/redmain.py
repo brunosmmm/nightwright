@@ -285,6 +285,18 @@ def source_of(rec: dict | None) -> str:
     return str((rec or {}).get("source") or SENTINEL)
 
 
+def waits_on(cfg, project, source) -> bool:
+    """SPEC-0633: a run of `source` is red-waited: red-main is enabled, the project's episode is
+    open and this source opened it. An unreadable record gives False."""
+    try:
+        if not enabled(cfg):
+            return False
+        rec = read(cfg, project)
+    except (OSError, ValueError):
+        return False
+    return bool(rec and rec.get("open")) and source_of(rec) == source
+
+
 def cadence_job(source) -> str | None:
     """The job name of a `cadence:<job>` source, else None."""
     s = str(source or "")
@@ -364,8 +376,6 @@ def on_red(cfg, project, sha, failing, *, root=None, base=None, logs=(), now=Non
             opened = True
             _save(cfg, project, rec)
         else:
-            if source == SENTINEL:
-                _clear_due(rec)
             rec.pop("awaiting_refresh", None)
             old = rec.get("fingerprint")
             union = list(dict.fromkeys(list(rec.get("failing") or []) + failing))[:FAILING_MAX]
@@ -382,6 +392,12 @@ def on_red(cfg, project, sha, failing, *, root=None, base=None, logs=(), now=Non
                     fx["outcome"] = "failed"
                     fx["why"] = f"merged, base still red at {str(sha)[:10]}"
                     _hist(rec, f"{fx['campaign']} merged but the base stayed red", now)
+            # SPEC-0633: a merged fix that this run's sha lacks keeps the follow-up due
+            if source == SENTINEL and not any(
+                    fx.get("outcome") == "merged"
+                    and _is_ancestor(root, fx.get("merged_sha"), sha) is False
+                    for fx in rec.get("fixes") or []):
+                _clear_due(rec)
             changed = rec["fingerprint"] != old
             _hist(rec, f"red again at {str(sha)[:10]}", now)
             _save(cfg, project, rec)

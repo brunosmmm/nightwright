@@ -6092,6 +6092,8 @@ class StepPool:
         self.detach_all = False                    # SPEC-0229: set by the stop / crash sweep
         self.deferred_noted: set = set()           # SPEC-0311: exclusive re-gates already journaled
         self.sentinel = None                       # SPEC-0359: (project, future) in flight
+        self.sentinel_cut = None                   # SPEC-0633: that run's cut Event
+        self.sentinel_held = None                  # SPEC-0633: the future journaled `reexec_held`
 
     def hooks(self, run_dir=None, phase: str = "spawning") -> RunHooks:
         return RunHooks(self.lock, run_dir, phase, self)
@@ -6553,6 +6555,73 @@ def _sentinel_busy(pool: StepPool) -> bool:
     return fl is not None and not fl[1].done()
 
 
+REEXEC_ROUTINE_WAIT_S = 1800   # SPEC-0633: how long a drain waits for a routine run
+
+
+class _RunStop:
+    """SPEC-0633: one sentinel or cadence run's stop: the runner's `stop` or the run's own
+    `cut`."""
+
+    def __init__(self, stop, cut):
+        self.stop, self.cut = stop, cut
+
+    def is_set(self) -> bool:
+        return self.stop.is_set() or self.cut.is_set()
+
+    def wait(self, timeout=None) -> bool:
+        end = None if timeout is None else time.monotonic() + timeout
+        while not self.is_set():
+            left = 0.1 if end is None else min(0.1, end - time.monotonic())
+            if left <= 0:
+                return False
+            self.cut.wait(left)
+        return True
+
+
+def _sentinel_harvest(cfg, pool: StepPool) -> None:
+    """Journal a finished sentinel or cadence run and free `pool.sentinel`; else nothing."""
+    fl = pool.sentinel
+    if fl is None or not fl[1].done():
+        return
+    project, fut = fl[0], fl[1]
+    pool.sentinel = None
+    if len(fl) > 2:
+        _cadence_harvest(cfg, project, fl[2], fut)
+        return
+    try:
+        out = fut.result()
+        journal(cfg, "sentinel_done", project=project, ok=out.get("ok"),
+                sha=out.get("sha"), interrupted=out.get("interrupted"))
+    except SN.Busy as e:
+        journal(cfg, "sentinel_skipped", project=project, reason=str(e))
+    except Exception as e:
+        journal(cfg, "sentinel_failed", project=project, error=f"{type(e).__name__}: {e}")
+
+
+def _exec_held(cfg, pool: StepPool, drain_started: float) -> bool:
+    """SPEC-0633: a code-change re-exec waits for the sentinel or cadence run in flight. A run
+    a red episode waits on holds it until it finishes; a routine one for
+    `REEXEC_ROUTINE_WAIT_S` of drain (`drain_started`, monotonic), after which it is cut and
+    held until it returns. A finished run is harvested here, before the exec."""
+    if not _sentinel_busy(pool):
+        _sentinel_harvest(cfg, pool)
+        return False
+    fl = pool.sentinel
+    project, fut = fl[0], fl[1]
+    job = fl[2] if len(fl) > 2 else None
+    red = RM.waits_on(cfg, project,
+                      f"{RM.CADENCE_PREFIX}{job}" if job is not None else RM.SENTINEL)
+    if pool.sentinel_held is not fut:
+        pool.sentinel_held = fut
+        journal(cfg, "reexec_held", project=project, job=job, red_waits=red)
+    cut = pool.sentinel_cut
+    if (not red and cut is not None and not cut.is_set()
+            and time.monotonic() - drain_started >= REEXEC_ROUTINE_WAIT_S):
+        cut.set()
+        journal(cfg, "sentinel_cut", project=project, job=job)
+    return True
+
+
 def _sentinel_step(ctx: _Ctx, pool: StepPool, busy: list) -> str | None:
     """SPEC-0359 §4: start one due sentinel on a worker thread, only when no campaign waits for
     a gate slot (a live waiter marker, or a GATING campaign whose gate step did not start) and
@@ -6568,23 +6637,9 @@ def _sentinel_step(ctx: _Ctx, pool: StepPool, busy: list) -> str | None:
     `pool.sentinel` slot (a 3-tuple `(project, future, job)`), harvested here as
     `cadence_done` / `cadence_failed`."""
     cfg = ctx.cfg
-    fl = pool.sentinel
-    if fl is not None:
-        project, fut = fl[0], fl[1]
-        if not fut.done():
-            return None
-        pool.sentinel = None
-        if len(fl) > 2:
-            _cadence_harvest(cfg, project, fl[2], fut)
-        else:
-            try:
-                out = fut.result()
-                journal(cfg, "sentinel_done", project=project, ok=out.get("ok"),
-                        sha=out.get("sha"), interrupted=out.get("interrupted"))
-            except SN.Busy as e:
-                journal(cfg, "sentinel_skipped", project=project, reason=str(e))
-            except Exception as e:
-                journal(cfg, "sentinel_failed", project=project, error=f"{type(e).__name__}: {e}")
+    _sentinel_harvest(cfg, pool)
+    if pool.sentinel is not None:
+        return None
     if ctx.stop.is_set():
         return None
     candidates = SN.projects(cfg)
@@ -6622,7 +6677,10 @@ def _sentinel_step(ctx: _Ctx, pool: StepPool, busy: list) -> str | None:
                 pool.deferred_noted.add(key)
                 journal(cfg, "sentinel_deferred", project=project, reason=why)
             continue
-        pool.sentinel = (project, pool.submit(lambda: SN.run(cfg, project, project_cfg=pcfg, stop=ctx.stop)))
+        cut = pool.sentinel_cut = threading.Event()
+        stop = _RunStop(ctx.stop, cut)
+        pool.sentinel = (project, pool.submit(
+            lambda: SN.run(cfg, project, project_cfg=pcfg, stop=stop, cut=cut)))
         journal(cfg, "sentinel_started", project=project)
         return project
     return _cadence_scan(ctx, pool)
@@ -6683,8 +6741,11 @@ def _cadence_scan(ctx: _Ctx, pool: StepPool) -> str | None:
         if hit is None:
             continue
         job, why = hit
+        cut = pool.sentinel_cut = threading.Event()
+        stop = _RunStop(ctx.stop, cut)
         pool.sentinel = (project, pool.submit(
-            lambda: CAD.run(cfg, project, job, project_cfg=pcfg, stop=ctx.stop, reason=why)), job)
+            lambda: CAD.run(cfg, project, job, project_cfg=pcfg, stop=stop, reason=why,
+                            cut=cut)), job)
         journal(cfg, "cadence_started", project=project, job=job, reason=why)
         return project
     return None
@@ -8987,7 +9048,8 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
     mode (SPEC-0229: it admits and opens, plans detachable persona steps only, starts no gate,
     close or FakeRunner step) and re-executes the same command, keeping its lease, at the first
     0.2 s check where nothing blocks: persona runs in `wait` are detached, in-process work
-    done. `stop` is journaled with reason `code_changed`.
+    done. A sentinel or cadence run in flight holds the exec (SPEC-0633, `_exec_held`).
+    `stop` is journaled with reason `code_changed`.
 
     With `config_loader` (SPEC-0226, a callable returning a fresh cfg), the loop re-reads the
     user config before each tick when its file changed; in-flight steps keep the cfg they were
@@ -9037,6 +9099,7 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
         watch = ConfigWatch(cfg, config_loader) if config_loader else None
         slots = _SlotWatch(cfg, pool)
         drain_since = None
+        drain_t0 = 0.0                                    # SPEC-0633: `drain_since`, monotonic
 
         last_blocked_key = None                           # SPEC-0268: dedupe admission_blocked
 
@@ -9130,6 +9193,7 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
                             # SPEC-0194 + SPEC-0229: keep admitting; no new in-process work;
                             # exec once nothing blocks it
                             draining, drain_since = True, store.now_iso()
+                            drain_t0 = time.monotonic()
                             journal(cfg, "draining", ticks=ticks, **restart)
                             drain_info()
                     else:
@@ -9150,7 +9214,8 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
                             if set(pool.flights) != before:
                                 slots.check(lease)
                                 drain_info()
-                        got = None if exec_blocked else pool.try_detach_all()
+                        got = (None if exec_blocked or _exec_held(cfg, pool, drain_t0)
+                               else pool.try_detach_all())
                         if got is not None:
                             detached, reason, exec_now = got, "code_changed", True
                             break

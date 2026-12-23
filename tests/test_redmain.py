@@ -494,3 +494,37 @@ def test_holding_brief_and_step_name_the_cadence_source(w):
     assert RM.step({}, PROJECT, now=NOW + 60, red=one) == ("open_fixforward", "attempt 1 of 2")
     # a legacy episode (no source) still localizes
     assert RM.step({}, PROJECT, now=NOW + 60, red=_rec(fixes=two["fixes"]))[0] == "localize"
+
+
+# ---- SPEC-0633: red-waited runs, and the follow-up after a fix -----------------------------
+
+def test_waits_on_truth_table(w):
+    cfg, sha = w["cfg"], git.rev_parse(w["root"])
+    assert not RM.waits_on(cfg, PROJECT, "sentinel")            # no episode
+    RM.on_red(cfg, PROJECT, sha, ["t::a"], root=str(w["root"]), now=NOW)
+    assert RM.waits_on(cfg, PROJECT, "sentinel")
+    assert not RM.waits_on(cfg, PROJECT, "cadence:tui")
+    assert not RM.waits_on(cfg, "other", "sentinel")
+    off = {**cfg, "agentic": {"red_main": {"enabled": False}}}
+    assert not RM.waits_on(off, PROJECT, "sentinel")
+    RM.on_green(cfg, PROJECT, sha, now=NOW)
+    assert not RM.waits_on(cfg, PROJECT, "sentinel")            # closed
+    RM.path(cfg, PROJECT).write_text("{not json", encoding="utf-8")
+    assert not RM.waits_on(cfg, PROJECT, "sentinel")
+
+
+@pytest.mark.parametrize("contains_fix", [False, True])
+def test_red_keeps_due_reason_only_for_a_sha_without_the_merged_fix(w, contains_fix):
+    cfg, root = w["cfg"], w["root"]
+    old = git.rev_parse(root)
+    RM.on_red(cfg, PROJECT, old, ["t::a"], root=str(root), now=NOW)
+    fix = _commit(root, "fix.txt", "fix\n", "fix")
+    rec = RM.read(cfg, PROJECT)
+    rec["fixes"] = [{"campaign": "F1", "kind": "fixforward", "outcome": "merged",
+                     "merged_sha": fix}]
+    RM._save(cfg, PROJECT, rec)
+    RM.set_due(cfg, PROJECT, "fix merged (F1)", now=NOW)
+    RM.on_red(cfg, PROJECT, fix if contains_fix else old, ["t::a"], root=str(root), now=NOW)
+    assert RM.due_reason(cfg, PROJECT) == (None if contains_fix else "fix merged (F1)")
+    assert RM.read(cfg, PROJECT)["fixes"][0]["outcome"] == ("failed" if contains_fix
+                                                            else "merged")

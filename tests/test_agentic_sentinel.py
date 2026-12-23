@@ -718,3 +718,143 @@ def test_red_settle_opens_an_episode_and_never_escalates(world, monkeypatch):
     assert len(E.read_since(cfg, 0, types=["red_main"])) == 1
     SN.settle(cfg, PROJECT, sha, True, root=str(root))
     assert not RM.is_red(cfg, PROJECT)
+
+
+# ---- SPEC-0633: red-waited class, one follow-up, the cut ------------------------------------
+
+def _red_main_on(sw):
+    sw["cfg"]["agentic"]["red_main"] = {"enabled": True}
+
+
+@pytest.mark.parametrize("episode,enabled,expected", [
+    (None, True, "bulk"), ("sentinel", True, "campaign"), ("cadence:tui", True, "bulk"),
+    ("sentinel", False, "bulk")])
+def test_remote_header_class_follows_the_open_episode(sw, monkeypatch, episode, enabled,
+                                                      expected):
+    from nightwright.agentic import gates as G
+    from nightwright.agentic import redmain as RM
+    from nightwright.agentic import remote_gates as RG
+    from nightwright.agentic import workers as WK
+    cfg = sw["cfg"]
+    _red_main_on(sw)
+    if episode:
+        RM.on_red(cfg, PROJECT, git.rev_parse(sw["root"]), ["t::a"], root=str(sw["root"]),
+                  source=episode)
+    cfg["agentic"]["red_main"] = {"enabled": enabled}
+    monkeypatch.setattr(WK, "gate_pools", lambda cfg, *a, **k: [("box", 6)])
+    monkeypatch.setattr(RG, "ineligible", lambda *a: None)
+    monkeypatch.setattr(RG, "header_refusal", lambda *a: None)
+    monkeypatch.setattr(gate_slots, "acquire", _fake_slot("box"))
+    classes = []
+
+    def detached(worker, pcfg, state, cfg, seq, gates_dir, stop=None):
+        head = RG._header(pcfg, state, cfg, seq, "j", "repo-000000000000", "0" * 40, "0" * 40,
+                          [], 0)
+        classes.append(head["payload"]["job_class"])
+        return G.GateRun(seq=seq, ok=True, results=(), started_at="", duration_s=1.0,
+                         worker=worker)
+    monkeypatch.setattr(RG, "run_detached", detached)
+    SN.run(cfg, PROJECT, project_cfg=sw["pcfg"])
+    assert classes == [expected]
+
+
+def _wait_gate(tmp_path, name, **kw):
+    """A close gate that marks `<name>.started`, then waits for `<name>.go`."""
+    started, go = tmp_path / f"{name}.started", tmp_path / f"{name}.go"
+    cmd = f"echo x >> {started}; while test ! -f {go}; do sleep 0.05; done; {kw.pop('then', 'true')}"
+    return {"name": name, "cmd": cmd, "when": "close", "required": True, "timeout_s": 60,
+            **kw}, started, go
+
+
+def test_merges_during_a_run_give_one_follow_up(real_sched, tmp_path):
+    sw, ctx, pool = real_sched
+    cfg, root = sw["cfg"], sw["root"]
+    gate, started, go = _wait_gate(tmp_path, "full")
+    sw["pcfg"]["gates"] = [gate]
+    _due(cfg)
+    assert Q._sentinel_step(ctx, pool, []) == PROJECT
+    assert waits.until(started.exists)
+    first = pool.sentinel[1]
+    for i in range(3):
+        SN.record_merge(cfg, PROJECT, f"c{i}", _merge_on_main(sw, f"m{i}.txt"), root=root,
+                        project_cfg=sw["pcfg"])
+        assert Q._sentinel_step(ctx, pool, []) is None and pool.sentinel[1] is first
+    assert not first.done()                                  # not stopped by the merges
+    go.touch()
+    assert first.result()["interrupted"] is False
+    assert Q._sentinel_step(ctx, pool, []) == PROJECT        # one follow-up
+    assert pool.sentinel[1].result()["ok"]
+    assert Q._sentinel_step(ctx, pool, []) is None and pool.sentinel is None
+    assert len(started.read_text().splitlines()) == 2
+
+
+def test_fix_merged_during_a_red_run_gets_one_follow_up(real_sched, tmp_path):
+    from nightwright.agentic import redmain as RM
+    sw, ctx, pool = real_sched
+    cfg, root = sw["cfg"], sw["root"]
+    _red_main_on(sw)
+    _merge_on_main(sw, "broken.txt")
+    gate, started, go = _wait_gate(tmp_path, "full", then="test ! -f broken.txt")
+    sw["pcfg"]["gates"] = [gate]
+    RM.on_red(cfg, PROJECT, git.rev_parse(root), ["t::a"], root=str(root))
+    _due(cfg)
+    assert Q._sentinel_step(ctx, pool, []) == PROJECT
+    assert waits.until(started.exists)
+    git.git(root, "rm", "-q", "broken.txt")
+    git.git(root, "commit", "-q", "-m", "fix")
+    rec = RM.read(cfg, PROJECT)
+    rec["fixes"] = [{"campaign": "F1", "kind": "fixforward", "outcome": "merged",
+                     "merged_sha": git.rev_parse(root)}]
+    RM._save(cfg, PROJECT, rec)
+    RM.set_due(cfg, PROJECT, "fix merged (F1)")
+    go.touch()
+    assert pool.sentinel[1].result()["ok"] is False
+    assert RM.due_reason(cfg, PROJECT) == "fix merged (F1)"
+    assert Q._sentinel_step(ctx, pool, []) == PROJECT
+    assert pool.sentinel[1].result()["ok"] is True
+    assert not RM.read(cfg, PROJECT)["open"]
+
+
+def test_cut_kills_a_running_local_gate_only(real_sched, tmp_path):
+    from nightwright.agentic import gates as G
+    sw, ctx, pool = real_sched
+    cfg = sw["cfg"]
+    slow, started, _go = _wait_gate(tmp_path, "slow", retries=2)
+    second, second_started, _ = _wait_gate(tmp_path, "second")
+    other, other_started, other_go = _wait_gate(tmp_path, "other")
+    sw["pcfg"]["gates"] = [slow, second]
+    survivor = pool.submit(G.run_gate, other, tmp_path, {}, tmp_path / "o" / "001-other.log", {})
+    try:
+        _due(cfg)
+        before = SN.read(cfg, PROJECT)
+        assert Q._sentinel_step(ctx, pool, []) == PROJECT
+        assert waits.until(started.exists) and waits.until(other_started.exists)
+        pool.sentinel_cut.set()
+        out = pool.sentinel[1].result(timeout=20)
+        assert out["interrupted"] is True and [r["name"] for r in out["results"]] == ["slow"]
+        assert len(started.read_text().splitlines()) == 1 and not second_started.exists()
+        assert not survivor.done()
+        assert [g["name"] for g in G.live_deadlines()] == ["other"]
+        after = SN.read(cfg, PROJECT)
+        assert after["reuses_since_green"] == before["reuses_since_green"]
+        assert after["last_green_sha"] == before["last_green_sha"]
+        assert SN.last_run(cfg, PROJECT) is None
+    finally:
+        other_go.touch()
+    assert survivor.result(timeout=30).ok
+
+
+def test_cut_during_worktree_setup_starts_no_gate(real_sched, tmp_path):
+    sw, ctx, pool = real_sched
+    cfg = sw["cfg"]
+    setup, started, go = _wait_gate(tmp_path, "setup")
+    gate, gate_started, _ = _wait_gate(tmp_path, "full")
+    sw["pcfg"]["worktrees"] = {"setup": [setup["cmd"]]}
+    sw["pcfg"]["gates"] = [gate]
+    _due(cfg)
+    assert Q._sentinel_step(ctx, pool, []) == PROJECT
+    assert waits.until(started.exists)
+    pool.sentinel_cut.set()
+    go.touch()
+    assert pool.sentinel[1].result(timeout=30)["interrupted"] is True
+    assert not gate_started.exists()
