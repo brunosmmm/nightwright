@@ -96,6 +96,8 @@ class spy_titles:
 def snapshot(cfg, cid):
     st = state_of(cfg, cid)
     park = {k: v for k, v in (st.get("park") or {}).items() if k != "since"}  # ignore timestamps
+    if "park_request" in park:                                  # SPEC-0631: its `at` too
+        park["park_request"] = {k: v for k, v in park["park_request"].items() if k != "at"}
     return (st["state"], st.get("priority"), json.dumps(park, sort_keys=True),
             bool(st.get("park_requested")), json.dumps(st.get("pending_brief"), sort_keys=True))
 

@@ -409,6 +409,66 @@ def _enter_slot_or_wait(cfg, st: dict, to: str, reason: str, *, by="tick", busy=
     return _transition(cfg, st, to, reason, by=by, extra_events=extra_events)
 
 
+# ---- holds (SPEC-0631): a request to park stays on the campaign until a resume or abandon ----
+
+def _holder(req: dict) -> str:
+    return req.get("by") or "human"
+
+
+def _request_of(req) -> dict | None:
+    """The hold a park request carries. A `human_decision` request is not one (the open
+    escalation guards it); the request it replaced is."""
+    if isinstance(req, dict) and req.get("reason") == "human_decision":
+        req = req.get("replaces")
+    if not isinstance(req, dict):
+        return None
+    return {k: req.get(k) for k in ("reason", "detail", "at", "by")}
+
+
+def _stronger_hold(standing: dict | None, new: dict | None) -> dict | None:
+    """Which of two requests holds: a human's replaces any, an agent's only its own."""
+    if standing is None or new is None:
+        return new or standing
+    return new if _holder(new) in ("human", _holder(standing)) else standing
+
+
+def hold_of(state: dict) -> dict | None:
+    """The request holding the campaign: the park's `park_request` when PARKED, else the
+    pending `park_requested`."""
+    if state.get("state") == "PARKED":
+        return (state.get("park") or {}).get("park_request") or None
+    return _request_of(state.get("park_requested"))
+
+
+def hold_text(req: dict) -> str:
+    """The one view line for a hold (SPEC-0631 §5)."""
+    return f"held by {_holder(req)} ({req.get('at') or '?'}): {req.get('detail') or '-'}"
+
+
+def hold_line(state: dict) -> str | None:
+    """The one line every park view shows: the hold, else the pending request; None without."""
+    if state.get("state") == "PARKED":
+        held = hold_of(state)
+        return hold_text(held) if held else None
+    req = state.get("park_requested")
+    if not isinstance(req, dict) or state.get("state") in TERMINAL_STATES:
+        return None
+    return f"park requested by {_holder(req)}: {req.get('detail') or req.get('reason') or '-'}"
+
+
+def _refuse_held(cid: str, state: dict, by: str) -> None:
+    """SPEC-0631 §2: only a human or the holder releases a hold; anyone but the queue itself
+    may release the queue's."""
+    held = hold_of(state)
+    if not held or by == "human":
+        return
+    who = _holder(held)
+    if by != "queue" and who in (by, "queue"):
+        return
+    raise ValueError(f"{cid}: {who} asked to hold it ({held.get('at') or '?'}): "
+                     f"{held.get('detail')}; only {who} or a human can resume it")
+
+
 def _resume_target(st: str) -> str:
     """Where a human park on an active item resumes to: the step that was interrupted
     (OPENING restarts from QUEUED; TRIAGING re-runs its gates; REVIEWING re-runs the review)."""
@@ -1696,7 +1756,32 @@ def _record_backlog(cfg, st: dict, ready: bool, blocked_by: list) -> None:
     with store.item_lock(cfg, st["id"]):
         st["backlog"] = {"ready": ready, "blocked_by": blocked_by, "since": store.now_iso()}
         store.append_event(cfg, st["id"], "backlog", {"ready": ready, "blocked_by": blocked_by})
-        store.write_state(cfg, st["id"], st)
+        _write_snapshot(cfg, st["id"], st)
+
+
+def _write_snapshot(cfg, cid: str, state: dict) -> bool:
+    """Write a tick's snapshot without losing a request made since it was read (SPEC-0631 §3):
+    nothing when the campaign's `state` moved on disk, else `park_requested` comes from disk."""
+    with store.item_lock(cfg, cid):
+        try:
+            on_disk = store.read_state(cfg, cid)
+        except ValueError:
+            on_disk = state                             # nothing stored to lose
+        if on_disk.get("state") != state.get("state"):
+            return False
+        if "park_requested" in on_disk:
+            state["park_requested"] = on_disk["park_requested"]
+        else:
+            state.pop("park_requested", None)
+        store.write_state(cfg, cid, state)
+    return True
+
+
+def _moved_since(cfg, state: dict) -> bool:
+    """A state-changing tick write of `state` is stale: the campaign's `state` or its pending
+    park request changed on disk (SPEC-0631 §3). Call under the item lock."""
+    on_disk = store.read_state(cfg, state["id"])
+    return any(on_disk.get(k) != state.get(k) for k in ("state", "park_requested"))
 
 
 # ---- state helpers -------------------------------------------------------------------------
@@ -1821,22 +1906,30 @@ def _notify_steward(cfg, state: dict, to: str, reason: str, seq, by: str) -> Non
         return
     try:
         state["steward_notified"] = (done + [key])[-_STEWARD_NOTIFIED_KEEP:]
-        store.write_state(cfg, state["id"], state)
+        _write_snapshot(cfg, state["id"], state)
     except Exception:                     # noqa: BLE001 — the mail went out; the marker is best-effort
         pass
 
 
 def _park(cfg, state: dict, reason: str, detail: str, resume_to: str, *, by="tick",
           extra_events=(), extra=None, count=True, budget=None, auto_ok=True):
-    """Park `state`. `extra` is merged into `state["park"]` (SPEC-0232 `escalated_from`);
+    """Park `state`. `extra` is merged into `state["park"]` (SPEC-0232 `escalated_from`); a
+    hold (pending, standing, or `extra["park_request"]`) is kept as `park.park_request` and
+    such a park gets no `park.auto` (SPEC-0631).
     `count=False` keeps a PARKED→PARKED re-park out of `counters.parks`. `budget` is the run a
     `cost_cap` park blocked (SPEC-0302); `auto_ok=False` keeps the queue from deciding it. A park the queue decides itself carries `park.auto`;
     its `wait` decision record is written by the tick, never here: `_park` runs under the
     campaign lock and `decisions.record` would take the decisions lock after it."""
     if count:
         _counters(state)["parks"] += 1
+    extra = dict(extra or {})
+    held = (state.get("park") or {}).get("park_request") if state.get("state") == "PARKED" else None
+    for req in (_request_of(state.get("park_requested")), extra.pop("park_request", None)):
+        held = _stronger_hold(held, req)
     state["park"] = {"reason": reason, "detail": detail, "since": store.now_iso(),
-                     "resume_to": resume_to, **(extra or {})}
+                     "resume_to": resume_to, **extra}
+    if held:
+        state["park"]["park_request"] = held
     if state.get("kind") in RM.RED_KINDS:
         # SPEC-0420: the queue decides a red-base fix's park (the episode counts it failed)
         state["park"]["red_main"] = state.get("red_episode")
@@ -1846,7 +1939,7 @@ def _park(cfg, state: dict, reason: str, detail: str, resume_to: str, *, by="tic
         state["park"]["decision_request"] = pending
     state.pop("park_requested", None)
     extra_events = list(extra_events)
-    if reason in ("base_moving", "cost_cap") and by == "tick" and auto_ok:
+    if reason in ("base_moving", "cost_cap") and by == "tick" and auto_ok and not held:
         import datetime as dt
         try:                  # a bad config value or a bug must never block the park itself
             sett = AP.settings(cfg)
@@ -2849,7 +2942,7 @@ def _prepare_run(ctx: _Ctx, state: dict, persona: str, step: Step | None = None)
         })
         counters["runs"] = run_no
         try:
-            store.write_state(cfg, cid, state)
+            _write_snapshot(cfg, cid, state)
         except (ValueError, OSError) as e:
             raise _RunStarted(e, run_id, budget) from e
     return run_id, req, budget
@@ -4091,9 +4184,6 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
                 extra = {}
                 if park.get("escalated_from"):
                     extra["escalated_from"] = park["escalated_from"]
-                if requested:           # SPEC-0540: the step's own park must not lose the request
-                    extra["park_request"] = {k: requested.get(k)
-                                             for k in ("reason", "detail", "at", "by")}
                 _park(cfg, current, park["reason"], park["detail"], park["resume_to"],
                       extra_events=events, extra=extra or None, auto_ok=not park.get("no_auto"))
                 row["to"], row["reason"] = "PARKED", park["reason"]
@@ -4208,7 +4298,7 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
             with store.item_lock(cfg, cid):
                 for etype, payload in events:
                     store.append_event(cfg, cid, etype, payload)
-                store.write_state(cfg, cid, state)
+                _write_snapshot(cfg, cid, state)
             row["to"], row["reason"] = res.from_state, "interrupted"
             return row
         if kind == "resolve":
@@ -5043,7 +5133,7 @@ def _apply_spec_write(ctx, state, counters, res, row, events, finish):
         with store.item_lock(cfg, cid):
             for etype, payload in events:
                 store.append_event(cfg, cid, etype, payload)
-            store.write_state(cfg, cid, state)
+            _write_snapshot(cfg, cid, state)
         row["to"], row["reason"] = res.from_state, "interrupted"
         return row
     if not isinstance(w, dict):          # SPEC-0441: no payload must park, never raise
@@ -5180,7 +5270,7 @@ def _apply_spec_review(ctx, state, profile, counters, res, row, events, finish):
         with store.item_lock(cfg, cid):
             for etype, payload in events:
                 store.append_event(cfg, cid, etype, payload)
-            store.write_state(cfg, cid, state)
+            _write_snapshot(cfg, cid, state)
         row["to"], row["reason"] = res.from_state, "interrupted"
         return row
     spec = state.get("spec") or {}
@@ -5582,7 +5672,7 @@ def _apply_triager(ctx, state, profile, counters, res, row, events):
             with store.item_lock(cfg, cid):
                 for etype, payload in events:
                     store.append_event(cfg, cid, etype, payload)
-                store.write_state(cfg, cid, state)
+                _write_snapshot(cfg, cid, state)
             row["to"], row["reason"] = res.from_state, "interrupted"
             return row
     verdict = rr.verdict if rr is not None and rr.verdict_ok else None
@@ -5742,7 +5832,7 @@ def _apply_reviews(ctx, state, profile, counters, res, row, events, finish):
         with store.item_lock(cfg, cid):
             for etype, payload in events:
                 store.append_event(cfg, cid, etype, payload)
-            store.write_state(cfg, cid, state)
+            _write_snapshot(cfg, cid, state)
         row["to"], row["reason"] = res.from_state, "interrupted"
         return row
     if bad is not None:
@@ -6687,6 +6777,9 @@ def _red_abandon(cfg, cid: str, rule: str, why: str) -> bool:
     if s in ("PARKED", "QUEUED", "WAITING"):
         if (st.get("park") or {}).get("reason") == "human_decision":
             return False                          # the human's escalation decides it
+        held = hold_of(st)
+        if held and _holder(held) == "human":
+            return False                          # SPEC-0631: a human asked to hold it
         _record_queue_decision(cfg, cid, "abandon", rule, why, action="abandon")
         apply_abandon(cfg, plan_abandon(cfg, cid, by="queue"))
         return True
@@ -6704,7 +6797,10 @@ def _red_abandon(cfg, cid: str, rule: str, why: str) -> bool:
 def _admit_red_fix(ctx: _Ctx, report: TickReport, st: dict) -> None:
     """SPEC-0420 §3: a fix campaign is admitted at once, one slot over the profile's `slots`
     (a queue full of held closes must not starve it)."""
-    _transition(ctx.cfg, st, "OPENING", "red_main_admitted", by="queue")
+    with store.item_lock(ctx.cfg, st["id"]):
+        if _moved_since(ctx.cfg, st):
+            return
+        _transition(ctx.cfg, st, "OPENING", "red_main_admitted", by="queue")
     report.admitted += 1
     report.steps.append(_apply(ctx, st, _do_open(ctx, st)))
 
@@ -7005,6 +7101,11 @@ def _auto_resume_step(cfg, flying, *, busy_count, slots, report) -> list:
                                    busy_count=busy_count)
     resumed = []
     for st in list(pending):
+        if hold_of(st):             # SPEC-0631: state written before it can have both
+            _auto_give_up(cfg, st["id"], st["park"]["auto"].get("rule") or "auto_resume_failed",
+                          "the park holds a request")
+            pending.remove(st)
+            continue
         if not st["park"]["auto"].get("rule"):        # corrupt: nothing to record or resume
             _auto_give_up(cfg, st["id"], "auto_resume_failed", "park.auto has no rule")
             pending.remove(st)
@@ -7024,7 +7125,9 @@ def _auto_resume_step(cfg, flying, *, busy_count, slots, report) -> list:
         n = int(((cur.get("counters") or {}).get("auto_resumes") or {}).get(rule, 0))
         note = f"queue: {rule} auto-resume {n + 1}/{sett['max_per_campaign']}"
         error, resume_recorded = None, False
-        if cur_park.get("reason") != _AUTO_REASON.get(rule):
+        if hold_of(cur):
+            error = "the park holds a request"
+        elif cur_park.get("reason") != _AUTO_REASON.get(rule):
             error = f"park reason is now {cur_park.get('reason')}"
         elif ESC.open_for(cfg, cid) is not None:
             error = "an escalation is open"
@@ -7099,7 +7202,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     for st in store.list_campaigns(cfg, state="PARKED"):
         ctx.progress()
         park = st.get("park") or {}
-        if park.get("reason") != "config_invalid" or st["id"] in flying:
+        if park.get("reason") != "config_invalid" or hold_of(st) or st["id"] in flying:
             continue
         try:
             ctx.project(st)
@@ -7110,8 +7213,11 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
         frm = st.get("state")
         _record_queue_decision(cfg, st["id"], "resume", "parked.config_invalid",
                                "project config loads again", action=f"resume to {to}")
-        st["park"] = None
-        _enter_slot_or_wait(cfg, st, to, "config_recovered", busy=n_busy(), slots=slots)
+        with store.item_lock(cfg, st["id"]):
+            if _moved_since(cfg, st) or hold_of(store.read_state(cfg, st["id"])):
+                continue
+            st["park"] = None
+            _enter_slot_or_wait(cfg, st, to, "config_recovered", busy=n_busy(), slots=slots)
         report.steps.append({"campaign": st["id"], "from": frm, "to": st["state"],
                              "action": "recover", "reason": "config_recovered",
                              "run_id": None, "cost_usd": None})
@@ -7138,8 +7244,11 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
         if st.get("park_requested") or st["id"] in flying:
             continue
         to = (st.get("waiting") or {}).get("resume_to") or "IMPLEMENTING"
-        st.pop("waiting", None)
-        _transition(cfg, st, to, "slot_free")
+        with store.item_lock(cfg, st["id"]):
+            if _moved_since(cfg, st):
+                continue
+            st.pop("waiting", None)
+            _transition(cfg, st, to, "slot_free")
         report.steps.append({"campaign": st["id"], "from": "WAITING", "to": to,
                              "action": "continue", "reason": "slot_free",
                              "run_id": None, "cost_usd": None})
@@ -7161,7 +7270,10 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
         for st in pick_admissions([s for s in queued if s["id"] not in flying], n_busy(),
                                   slots, lambda s: ready[s["id"]]):
             ctx.progress()
-            _transition(cfg, st, "OPENING", "admitted")
+            with store.item_lock(cfg, st["id"]):
+                if _moved_since(cfg, st):
+                    continue
+                _transition(cfg, st, "OPENING", "admitted")
             report.admitted += 1
             admitted_ids.add(st["id"])
             report.steps.append(_apply(ctx, st, _do_open(ctx, st)))
@@ -7224,7 +7336,9 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
         if step.kind == "none":
             continue
         if step.kind == "park":
-            report.steps.append(_park_row(cfg, st, step))
+            row = _park_row(cfg, st, step)
+            if row:
+                report.steps.append(row)
             continue
         if step.kind == "open":
             ctx.progress()
@@ -7642,7 +7756,7 @@ def _prepare_marshal(ctx: _Ctx, pgate: PG.Gate, st: dict, step: Step, profile: d
     with store.item_lock(cfg, cid):
         for etype, payload in events:
             store.append_event(cfg, cid, etype, payload)
-        store.write_state(cfg, cid, st)
+        _write_snapshot(cfg, cid, st)
     pgate.release_campaign_reservations(cid, step.personas)
     pgate.release_admit_charge(cid)
     return None
@@ -7666,7 +7780,7 @@ def _apply_marshal(ctx, state, counters, res, row, events, finish):
             with store.item_lock(cfg, cid):
                 for etype, payload in events:
                     store.append_event(cfg, cid, etype, payload)
-                store.write_state(cfg, cid, state)
+                _write_snapshot(cfg, cid, state)
             row["to"], row["reason"] = res.from_state, "interrupted"
             return row
     verdict = rr.verdict if rr is not None and rr.verdict_ok else None
@@ -7818,7 +7932,7 @@ def _apply_collator(ctx, state, profile, counters, res, row, events, finish):
             with store.item_lock(cfg, cid):
                 for etype, payload in events:
                     store.append_event(cfg, cid, etype, payload)
-                store.write_state(cfg, cid, state)
+                _write_snapshot(cfg, cid, state)
             row["to"], row["reason"] = res.from_state, "interrupted"
             return row
     valid = _valid_verdicts(state, profile)
@@ -7990,8 +8104,10 @@ def _cost_policy_step(ctx, st: dict, profile: dict, pcfg, step: Step, report) ->
             step = plan_step(st, profile, pcfg, **ctx.cost_args(profile))
             continue
         if decision.action == "escalate":
-            report.steps.append(_park_row(cfg, st, step))
-            _cost_escalate(cfg, st["id"], decision, ledger)
+            row = _park_row(cfg, st, step)
+            if row:
+                report.steps.append(row)
+                _cost_escalate(cfg, st["id"], decision, ledger)
             return None
         return step
     return step
@@ -8010,7 +8126,7 @@ def _cost_policy_parked(cfg, flying, *, busy_count, slots, report) -> list:
     for st in store.list_campaigns(cfg, state="PARKED"):
         cid, park = st["id"], st.get("park") or {}
         if park.get("reason") != "cost_cap" or isinstance(park.get("auto"), dict) \
-                or cid in flying or ESC.open_for(cfg, cid) is not None:
+                or hold_of(st) or cid in flying or ESC.open_for(cfg, cid) is not None:
             continue
         try:
             profile = resolve_profile(cfg, st.get("profile"),
@@ -8065,12 +8181,16 @@ def _cost_policy_parked(cfg, flying, *, busy_count, slots, report) -> list:
     return resumed
 
 
-def _park_row(cfg, state: dict, step: Step) -> dict:
+def _park_row(cfg, state: dict, step: Step) -> dict | None:
+    """Park as planned; None (nothing written) when the campaign changed since it was read."""
     frm = state.get("state")
     by = step.by or ("human" if step.reason == "human" else "tick")
     extra = {"escalated_from": None} if step.reason == "human_decision" else None
-    _park(cfg, state, step.reason, step.detail or step.reason, step.resume_to or frm, by=by,
-          extra=extra, budget=step.budget)
+    with store.item_lock(cfg, state["id"]):
+        if _moved_since(cfg, state):
+            return None
+        _park(cfg, state, step.reason, step.detail or step.reason, step.resume_to or frm, by=by,
+              extra=extra, budget=step.budget)
     return {"campaign": state["id"], "from": frm, "to": "PARKED", "action": "park",
             "run_id": None, "cost_usd": None, "reason": step.reason}
 
@@ -9120,7 +9240,8 @@ def park_view(cfg, state: dict, now, sett) -> dict:
     park and its ledger (`park` / `note` events); nothing is stored."""
     park = state.get("park") or {}
     reason = park.get("reason")
-    owner = park_owner(reason)
+    held = hold_of(state)
+    owner = "human" if held and _holder(held) == "human" else park_owner(reason)
     led = store.read_ledger(cfg, state["id"], types=["park", "note"])
     last = next((e for e in reversed(led) if e.get("type") == "park"), None)
     park_seq = (last or {}).get("seq") or 0
@@ -9222,6 +9343,8 @@ def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=
         if hb and EV._open_run(cfg, r["id"]):         # a run in flight is not held
             hb = None
         items[-1]["held_by"] = hb                     # SPEC-0345
+        if hold_line(r):                              # SPEC-0631: who asked to hold it
+            items[-1]["hold"] = hold_line(r)
     rl = PG.read_rate_limit(cfg)
     return {"schema": "nw.queue.v1", "lease": L.lease_status(cfg),
             "slots": {"total": slots, "busy": busy}, "items": items,
@@ -11485,21 +11608,40 @@ def apply_park(cfg, plan: dict) -> dict:
     cid, by = plan["campaign"], plan.get("by") or "human"
     with store.item_lock(cfg, cid):
         st = store.read_state(cfg, cid)
-        if st.get("state") in TERMINAL_STATES or st.get("state") == "PARKED":
+        if st.get("state") in TERMINAL_STATES:
             raise ValueError(f"{cid} is {st.get('state')}; nothing to park")
         _refuse_pending_escalation(cfg, st)
-        if plan["mode"] == "deferred":
-            st["park_requested"] = {"reason": "human", "detail": plan["reason"],
-                                    "at": store.now_iso(), "by": by}
-            if plan.get("decision"):
-                st["park_requested"]["decision_request"] = plan["decision"]
-            store.append_event(cfg, cid, "note", {"text": f"park requested: {plan['reason']}",
-                                                  "author": by}, by=by)
+        req = {"reason": "human", "detail": plan["reason"], "at": store.now_iso(), "by": by}
+        # SPEC-0631: an agent's request never replaces another actor's (hold or pending)
+        standing = hold_of(st)
+        outranked = _stronger_hold(standing, req) is not req
+        note = f"park requested: {plan['reason']}"
+        if outranked:
+            note += f" (not recorded as the hold: {_holder(standing)} holds it)"
+        note_ev = ("note", {"text": note, "author": by})
+        if st.get("state") == "PARKED":         # it parked after the plan: attach the hold
+            park = st.setdefault("park", {})
+            if not outranked:
+                park["park_request"] = req
+            if plan.get("decision") and not park.get("decision_request"):
+                park["decision_request"] = plan["decision"]
+            park.pop("auto", None)
+            store.append_event(cfg, cid, *note_ev, by=by)
             store.write_state(cfg, cid, st)
             return st
-        out = _park(cfg, st, "human", plan["reason"], plan["resume_to"], by=by,
-                    extra={"decision_request": plan["decision"]} if plan.get("decision")
-                    else None)
+        if plan["mode"] == "deferred":
+            if not outranked:
+                st["park_requested"] = dict(req)
+                if plan.get("decision"):
+                    st["park_requested"]["decision_request"] = plan["decision"]
+            store.append_event(cfg, cid, *note_ev, by=by)
+            store.write_state(cfg, cid, st)
+            return st
+        extra = {"park_request": req}
+        if plan.get("decision"):
+            extra["decision_request"] = plan["decision"]
+        out = _park(cfg, st, "human", plan["reason"], plan["resume_to"], by=by, extra=extra,
+                    extra_events=[note_ev] if outranked else ())
     _cancel_remote_jobs(cfg, cid)               # SPEC-0341: the park ends the gate step
     return out
 
@@ -11882,7 +12024,7 @@ def _park_key(cfg, state: dict) -> list:
     park = state.get("park") or {}
     led = store.read_ledger(cfg, state["id"], types=["park"])
     return [park.get("reason"), park.get("detail"), park.get("since"),
-            led[-1].get("seq") if led else None]
+            led[-1].get("seq") if led else None, park.get("park_request")]
 
 
 def _check_same_park(cfg, campaign, key: list, *, decided=None) -> None:
@@ -12201,6 +12343,7 @@ def plan_resume(cfg, campaign, *, to=None, note=None, raise_cap=None, reset_loop
     st = store.read_state(cfg, campaign)
     if st.get("state") != "PARKED":
         raise ValueError(f"{campaign} is {st.get('state')}, not PARKED")
+    _refuse_held(campaign, st, by)
     decision = _require_decision(cfg, st, by, decision)
     park = st.get("park") or {}
     target = to or park.get("resume_to") or "IMPLEMENTING"
@@ -12223,6 +12366,7 @@ def apply_resume(cfg, plan: dict, *, busy=None, slots=None) -> dict:
     cid, by = plan["campaign"], plan.get("by") or "human"
     if plan.get("expect_park"):             # SPEC-0540: resume this park only, not a later one
         _check_same_park(cfg, cid, plan["expect_park"])
+    _refuse_held(cid, store.read_state(cfg, cid), by)     # before a decision is recorded
     _write_decision(cfg, cid, plan.get("decision"))
     if plan.get("expect_park"):
         plan["decision_written"] = bool(plan.get("decision"))
@@ -12232,6 +12376,7 @@ def apply_resume(cfg, plan: dict, *, busy=None, slots=None) -> dict:
         st = store.read_state(cfg, cid)
         if st.get("state") != "PARKED":
             raise ValueError(f"{cid} is {st.get('state')}, not PARKED")
+        _refuse_held(cid, st, by)
         if plan.get("auto_rule") and \
                 ((st.get("park") or {}).get("auto") or {}).get("rule") != plan["auto_rule"]:
             raise ValueError(f"{cid}: the park changed since the automatic resume was planned")

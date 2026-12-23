@@ -256,7 +256,7 @@ def _resume(cfg, plan, *, by):
             st = store.read_state(cfg, cid)
             park = st.get("park") or {}
             if st.get("state") != "PARKED" or park.get("reason") != "restart" \
-                    or park.get("restart_id") != rid:
+                    or park.get("restart_id") != rid or Q.hold_of(st):   # SPEC-0631
                 continue
             to = park.get("resume_to") or "IMPLEMENTING"
             st["park"] = None

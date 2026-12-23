@@ -436,9 +436,9 @@ def header_lines(cfg, state) -> list:
     if park:
         lines.append(Text(f"parked {park.get('reason')}: {park.get('detail', '')} "
                           f"→ resume to {park.get('resume_to')}", style="yellow"))
-    elif state.get("park_requested"):
-        lines.append(Text(f"park requested: {state['park_requested'].get('detail', '')}",
-                          style="yellow"))
+    hold = Q.hold_line(state)                       # SPEC-0631: who asked to hold it
+    if hold:
+        lines.append(Text(hold, style="yellow"))
     fu = _followups_line(state)
     if fu:
         lines.append(fu)

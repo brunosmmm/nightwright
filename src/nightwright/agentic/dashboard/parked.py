@@ -66,12 +66,19 @@ def last_review_keys(st: dict, events) -> list[str]:
     return list(dict.fromkeys(keys))
 
 
+def _human_hold(park: dict) -> bool:
+    held = park.get("park_request")
+    return bool(held) and (held.get("by") or "human") == "human"
+
+
 def waits_on(park: dict, decision: dict | None) -> str:
-    """Whose move it is. `queue`: it resumes by itself (`park.auto`). `you`: the park is the
-    human's, or the conductor looked at it and chose to leave it. A park the conductor made
+    """Whose move it is. `queue`: it resumes by itself (`park.auto`). `you`: the park or its
+    hold (SPEC-0631) is the human's, or the conductor looked at it and chose to leave it. A park the conductor made
     itself (`human`) is its own to end, and the queue's bookkeeping waits say nothing."""
     from .. import queue as Q
     reason = park.get("reason")
+    if _human_hold(park):
+        return "you"
     if isinstance(park.get("auto"), dict) and park["auto"].get("rule"):
         return "queue"
     if Q.park_owner(reason) == "human":
@@ -121,7 +128,9 @@ def handover(cfg, cid, st: dict, events) -> dict | None:
         loop_max = H.loop_max(cfg, st)
     except Exception:                       # noqa: BLE001 - a broken profile hides one figure
         loop_max = None
-    return {"parked_at": parked_at, "owner": Q.park_owner(park.get("reason")),
+    hold = Q.hold_line(st)
+    return {**({"hold": hold} if hold else {}), "parked_at": parked_at,
+            "owner": "human" if _human_hold(park) else Q.park_owner(park.get("reason")),
             "waits_on": waits_on(park, decision), "decision": decision,
             "resume_at": (park.get("auto") or {}).get("resume_at"),
             "question": {"id": esc["id"], "text": CP.clean(esc.get("question"))} if esc else None,

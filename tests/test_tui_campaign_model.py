@@ -72,7 +72,7 @@ def test_sized_parked_header_shows_every_line(env, tmp_path):
     cid2 = _campaign(cfg, repo, "SPEC-0001-c", "QUEUED",
                      park_requested={"reason": "human", "detail": "hold"})
     lines2 = _plain(AM.load_campaign(cfg, cid2).header)
-    assert lines2[2].endswith("(missing)") and lines2[3] == "park requested: hold"
+    assert lines2[2].endswith("(missing)") and lines2[3] == "park requested by human: hold"
 
 
 def test_followups_line_distinct_ids_and_counts_only(env):

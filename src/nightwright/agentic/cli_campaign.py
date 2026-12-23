@@ -79,6 +79,9 @@ def _summary(st: dict, cfg=None, backlog=None) -> dict:
         rv = Q.row_view(cfg, st, (backlog or {}).get(st.get("id")))
         out.update({k: rv[k] for k in ("title", "priority", "depends_on", "blocked_by",
                                        "waiting_on", "park_reason")})
+    hold = Q.hold_line(st)                            # SPEC-0631
+    if hold:
+        out["hold"] = hold
     return out
 
 
@@ -96,7 +99,8 @@ def _list_table(title: str, items: list[dict], width: int, backlog=None) -> "Tab
                      "state": Text(str(r["state"]), style=R.state_style(r["state"])),
                      "title": Text(str(r.get("title") or "—")),
                      "blocked_by": _blocked_cell({**r, "backlog": (backlog or {}).get(r["id"])}),
-                     "park": Text(str(r.get("park_reason") or ""), style="yellow"),
+                     "park": Text(" · ".join(filter(None, (str(r.get("park_reason") or ""),
+                                                          r.get("hold")))), style="yellow"),
                      "pri": str(r.get("priority")), "cost": cost,
                      "project": R.project_text(r["project"]), "loops": str(r["loops"]),
                      "age": str(r["updated_at"] or "")})
@@ -593,6 +597,9 @@ def attach(campaign_group):
             p = st["park"]
             console.print(f"  [yellow]parked[/] {p.get('reason')}: {p.get('detail', '')}  "
                           f"→ resume to {p.get('resume_to')}")
+        hold = Q.hold_line(st)                                        # SPEC-0631
+        if hold:
+            console.print(Text(f"  {hold}", style="yellow"), highlight=False)
         if raw:
             for ev in st["last_events"]:
                 console.print(Text("  ") + R.campaign_event(ev), highlight=False)

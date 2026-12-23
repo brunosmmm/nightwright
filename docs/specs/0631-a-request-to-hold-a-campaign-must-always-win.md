@@ -1,7 +1,7 @@
 ---
 id: SPEC-0631
 title: A request to hold a campaign always wins
-status: accepted
+status: done
 owner: user
 created: 2026-12-22
 updated: 2026-12-22
@@ -140,19 +140,19 @@ why.
 
 ## Acceptance criteria
 
-- [ ] A park requested during `CLOSING` followed by a `base_moving` result parks with
+- [x] A park requested during `CLOSING` followed by a `base_moving` result parks with
       `park_request`, has no `auto`, and is still `PARKED` after ticks past the resume delay.
-- [ ] `config_recovered`, the cost-cap policy, `restart` resume and `_auto_resume_step` (with
+- [x] `config_recovered`, the cost-cap policy, `restart` resume and `_auto_resume_step` (with
       pre-existing `auto`) each leave a held park `PARKED`.
-- [ ] A request written between the tick's listing read and its park, admission or slot write is
+- [x] A request written between the tick's listing read and its park, admission or slot write is
       still honoured; `apply_park` on a campaign that parked after planning attaches the hold.
-- [ ] A park requested while a step runs survives the run-start write and that step being
+- [x] A park requested while a step runs survives the run-start write and that step being
       interrupted, and the campaign then parks with the hold.
-- [ ] A conductor's or steward's resume of another's hold fails at plan and at apply, naming who
+- [x] A conductor's or steward's resume of another's hold fails at plan and at apply, naming who
       asked and why; a human's succeeds; an agent can resume its own or a `queue` hold.
-- [ ] An agent's park request does not replace a human's pending one.
-- [ ] Escalating a held park (immediate and deferred) keeps the hold, also after withdrawal.
-- [ ] CLI list and show, TUI detail and overview, and the dashboard block show who asked and why.
+- [x] An agent's park request does not replace a human's pending one.
+- [x] Escalating a held park (immediate and deferred) keeps the hold, also after withdrawal.
+- [x] CLI list and show, TUI detail and overview, and the dashboard block show who asked and why.
 
 ## Test plan
 
@@ -172,6 +172,33 @@ why.
 - **Regression guard:** affected tests
   (`python3 tools/affected_tests.py --run uv run pytest -q`) and `python3 tools/spec_lint.py`.
 
+### Test record (2026-12-22)
+
+- `tests/test_campaign_hold.py`: 47 passed (all the automated cases above).
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Affected tests (232 files), run with `-n 8` in two batches because one run exceeds 10 minutes.
+  Failures found were fixed and their files re-run green: the `nw-conduct` row wording, three
+  existing tests whose expected output this spec changes (`test_agentic_dashboard.py`,
+  `test_tui_campaign_model.py`, `test_tui_queue_tab.py`), and tests that run a step for a
+  campaign with no `state.json`. `test_history_fixture.py` exceeded its 20 s file budget once
+  under parallel load; it passed without `-n`.
+- The full suite was left to gating.
+
+### As shipped
+
+- An agent's request replaces no other actor's pending or standing request (not only a
+  human's); it is a ledger `note` only. A human's replaces any.
+- `_red_abandon` leaves a parked, queued or waiting campaign with a human's hold unchanged.
+- When `apply_park` attaches to a park, the plan's `decision` becomes
+  `park.decision_request` if the park has none.
+- `_write_snapshot` still writes when the campaign has no `state.json` yet. The unknown-kind
+  path already re-read the campaign under the lock and is unchanged.
+- `_park_key` includes `park_request`, so a `waive-advisory` planned before a hold was attached
+  does not release it. `apply_resume` also checks the hold before it records the decision.
+- "Show" is `nw campaign show` (`cli_campaign.py`); `nw campaign list` shows the hold too. The
+  hold goes first in a detail cell, so a narrow terminal cuts the park detail before it.
+- The TUI's pending-request lines now name who asked.
+
 ## Rollout / migration
 
 No data migration; `park_request` already exists and stays optional. Parks written before this
@@ -180,11 +207,11 @@ and dashboard to load the change.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated and `python3 tools/spec_lint.py` exits 0.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated and `python3 tools/spec_lint.py` exits 0.
 
 ## Open questions
 

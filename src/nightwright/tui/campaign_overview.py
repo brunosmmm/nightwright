@@ -130,7 +130,10 @@ def reason(history: dict, state: dict | None = None):
             why += f" (from {park['escalated_from']})"
         detail = str(park.get("detail") or "").strip()
         resume = f" → resume to {park['resume_to']}" if park.get("resume_to") else ""
-        return "why parked", f"{why}: {detail}{resume}" if detail else why + resume, "yellow"
+        from nightwright.agentic import queue as Q
+        hold = Q.hold_line(state)                   # SPEC-0631
+        line = f"{why}: {detail}{resume}" if detail else why + resume
+        return "why parked", f"{hold} · {line}" if hold else line, "yellow"
     if header.get("outcome") == "abandoned":
         for kinds in (("decision",), ("escalation",)):
             hit = next((r for r in reversed(records) if r.get("kind") in kinds
@@ -145,8 +148,9 @@ def reason(history: dict, state: dict | None = None):
         return "why abandoned", "no reason recorded", "red"
     requested = state.get("park_requested")
     if requested and _live(header):
-        return "park requested", str((requested or {}).get("detail") or "").strip() or "-", \
-            "yellow"
+        by = (requested or {}).get("by") or "human"              # SPEC-0631
+        detail = str((requested or {}).get("detail") or "").strip() or "-"
+        return "park requested", f"by {by}: {detail}", "yellow"
     if _live(header):
         gate = _last_failed_gate(history.get("gates") or [])
         if gate:

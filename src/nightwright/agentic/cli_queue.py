@@ -179,7 +179,8 @@ def _queue_table(payload: dict, width: int | None = None) -> Group:
             cell.append(" ").append("!", style="red")
         rows.append({"campaign": _campaign_cell(it), "state": cell, "title": _list_title(it),
                      "blocked_by": _blocked_cell(it),
-                     "park": Text(str(it.get("park_reason") or ""), style="yellow"),
+                     "park": Text(" · ".join(filter(None, (str(it.get("park_reason") or ""),
+                                                          it.get("hold")))), style="yellow"),
                      "pri": str(it.get("priority")), "cost": _cost_cell(it),
                      "project": R.project_text(it.get("project")), "loops": str(it["loops"]),
                      "size": it.get("size") or "-", "tone": it.get("tone") or "-",
@@ -213,6 +214,12 @@ def _queue_table(payload: dict, width: int | None = None) -> Group:
     return Group(*parts, _backlog_table(backlog, width))
 
 
+def _detail_cell(it: dict) -> Text:
+    """A parked table's detail; a hold (SPEC-0631) goes first, so a narrow cut keeps it."""
+    detail = str((it.get("park") or {}).get("detail") or "")
+    return Text(" · ".join(filter(None, (it.get("hold"), detail))), style="dim")
+
+
 def _list_needs_you(items: list, width: int | None = None) -> Table:
     """SPEC-0222: parks only the human can resolve."""
     rows = []
@@ -220,7 +227,7 @@ def _list_needs_you(items: list, width: int | None = None) -> Table:
         park = it.get("park") or {}
         rows.append({"campaign": _campaign_cell(it), "title": _list_title(it),
                      "reason": str(park.get("reason") or "?"),
-                     "detail": Text(str(park.get("detail") or ""), style="dim"),
+                     "detail": _detail_cell(it),
                      "resume": Text(str(park.get("resume_to") or ""),
                                     style=R.state_style(park.get("resume_to")))})
     cols = [_col("campaign", "campaign", fixed=True), _col("title", "title", flex=True),
@@ -983,7 +990,7 @@ def _needs_you_table(items: list, limit=None) -> Table:
         reason = park.get("reason") or "?"
         t.add_row(_campaign_cell(it), R.project_text(it.get("project")),
                   _title_cell(it.get("spec_title")), reason,
-                  Text(str(park.get("detail") or ""), style="dim"),
+                  _detail_cell(it),
                   Text(str(park.get("resume_to") or ""), style=R.state_style(park.get("resume_to"))),
                   _ago(it.get("park_age_s")))
     _more_row(t, more)
@@ -991,6 +998,18 @@ def _needs_you_table(items: list, limit=None) -> Table:
 
 
 def _decision_cell(it: dict) -> Text:
+    """The `_note_cell` of a conductor's row, behind who holds it when someone does."""
+    hold = it.get("hold")
+    if not hold:
+        return _note_cell(it)
+    out = Text(hold, style="yellow")
+    if it.get("state") == "PARKED":
+        out.append(" · ")
+        out.append_text(_note_cell(it))
+    return out
+
+
+def _note_cell(it: dict) -> Text:
     """SPEC-0222: the conductor's latest note and its age, `overdue`, or `pending`."""
     park = it.get("park") or {}
     decision = park.get("decision")

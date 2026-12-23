@@ -1919,6 +1919,7 @@ function createApp(env) {
     dv.cardSig = sig;
     var n = [el("p", "park-title", s.title || s.label || d.campaign), el("p", "park-cause", parkCause(s.park, h))];
     n.push(el("p", "park-move" + (h.waits_on === "you" ? " is-you" : ""), moveText(h, ageText)));
+    if (h.hold) n.push(el("p", "park-hold", h.hold));
     if (h.word) n.push(quote("The steward's last word", "word", h.word.text));
     else if (h.decision) n.push(quote("The conductor's last note", "word", h.decision.text));
     var scored = h.rounds.filter(function (r) { return num(r.score) !== null && num(r.pass_score) !== null; });
