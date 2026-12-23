@@ -85,7 +85,8 @@ the base moved. Cadence sources need no change: `CAD.force` during a run survive
 - `_sentinel_step` and `_cadence_scan` give each run its own `threading.Event`
   (`pool.sentinel_cut`) and pass a stop that is set when either `ctx.stop` or that event is
   set. It must offer `is_set()` and `wait(timeout)`, because `gate_slots.acquire` calls
-  `stop.wait`; `remote_gates._Either` has only `is_set()`.
+  `stop.wait`; `remote_gates._Either` has only `is_set()`. They also pass the event itself as
+  `cut=` to `SN.run` / `CAD.run`, which hand it to `run_gate_with_retries` for local gates.
 - A helper `_exec_held(cfg, pool, drain_started) -> bool` decides in the draining loop of
   `run()`:
   `got = None if exec_blocked or _exec_held(...) else pool.try_detach_all()`.
@@ -96,6 +97,13 @@ the base moved. Cadence sources need no change: `CAD.force` during a run survive
   - routine, older: set `pool.sentinel_cut` and return True until the future is done. The run
     returns `interrupted`: `run_detached` cancels the remote job, the sentinel settles
     nothing, and cadence calls `abort`, which restores `forced` and leaves the counters.
+- Local runs (`agentic/gates.py`): `run_gate_with_retries` passes a per-run cut event to
+  `run_gate`, which polls it while it waits for the gate process. When the event is set,
+  `run_gate` kills that gate's process group (as the timeout kill does) and returns
+  `interrupted=True`. No further attempt or gate starts. `terminate_all` is not used, so other
+  gates are unaffected. Worktree setup commands are not interrupted; the cut takes effect after
+  them. The event is the optional `cut` argument of both functions; without it they behave as
+  today.
 - Before the exec, a finished run still on `pool.sentinel` is harvested, so `sentinel_done` or
   `cadence_done` is journalled. Factor the harvest out of `_sentinel_step` for this, since the
   sentinel step does not run while draining.
@@ -136,6 +144,9 @@ in any project. This is the existing drain behaviour for an in-process gate, and
       1800 s of drain have passed.
 - [ ] After 1800 s a routine run is interrupted and the runner execs; a cadence job keeps its
       `forced` flag and counters, and the sentinel state is unchanged.
+- [ ] The cut applies to local runs too: a running local gate's process group is killed, the
+      run returns `interrupted`, no further attempt or gate starts, and other running gates are
+      unaffected. A cut during worktree setup takes effect when setup ends.
 - [ ] A run that finished during a drain is journalled `sentinel_done` or `cadence_done`
       before the exec; a held exec is journalled `reexec_held`, a cut run `sentinel_cut`.
 - [ ] A signal during a held exec stops the run and the runner without an exec.
@@ -150,6 +161,11 @@ in any project. This is the existing drain behaviour for an in-process gate, and
     an open episode; merges during a run give one follow-up.
   - `tests/test_agentic_cadence_run.py`: header class per cadence source; an interrupted run
     keeps `forced` and counters; `force` during a run yields exactly one follow-up.
+  - `tests/test_agentic_cadence_run.py` and `tests/test_agentic_sentinel.py`, with real gate
+    processes and no fake future: a local cadence run and a local sentinel run with a real
+    sleeping gate are cut and return `interrupted` within a few seconds; an unrelated running
+    gate survives. The gate has `retries` set and the sentinel a second gate, to show that
+    neither starts; a cut set during worktree setup starts no gate.
   - `tests/test_agentic_reexec.py`: with `_EXEC` replaced and a sentinel future controlled by
     the test: held for red-waited past the bound; held then released for routine; cut after
     the bound (bound patched to a small value); journal entries; signal during the hold. Wait
