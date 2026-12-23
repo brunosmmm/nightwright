@@ -490,3 +490,13 @@ def test_the_parent_project(cfg, closed_plain):
     assert got[S(4)] == {"id": S(2), "title": "Spec 2"}
     assert got[S(5)] == {"id": S(900), "title": None}
     assert got[S(6)] is None and got["OTHR-0001"] is None
+
+
+def test_a_parent_that_cannot_be_read_has_no_title(cfg):
+    raw_spec(cfg, 1, f"id: {S(1)}\ntitle: Fix: thing\nstatus: done")          # not YAML
+    with open(f"{cfg['specs_dir']}/0002-s2.md", "w", encoding="utf-8") as f:   # filed as 0002
+        f.write(f"---\nid: {S(7)}\nstatus: done\n---\n")
+    spec(cfg, 3, parent=S(1)), spec(cfg, 4, parent=S(7))
+    rows = by_id(RV.build(cfg))
+    assert rows[S(3)]["parent"] == {"id": S(1), "title": None}
+    assert rows[S(4)]["parent"] == {"id": S(7), "title": None}

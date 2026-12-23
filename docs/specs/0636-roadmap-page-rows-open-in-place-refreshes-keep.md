@@ -222,6 +222,16 @@ No new pytest module; each extended module keeps its one tier marker.
   elements at the same position (within 1 px at 360 px), with the focus outline and all rows still
   open.
 
+### Test record (2026-12-23), after review
+
+Tests only. Added AC8 anchor cases for a first visible row that changes section or nesting parent,
+a row under a parent that changes section, and siblings that are removed or leave the list; AC1
+cases for a parent that exists but cannot be read; and a check that the rows carry no `role` or
+`tabindex` and only click listeners. `uv run pytest -q -n 4 tests/test_roadmap_view.py
+tests/test_dashboard_page_logic.py`: 54 passed. Each of these temporary breakages made a test
+fail: dropping the section check, the parent check or both from the unmoved rule, dropping either
+surviving-sibling skip, and removing the `except` around the parent's file read.
+
 ### As shipped
 
 As designed. Two details the Design did not name: the header's id is `topbar`, and the page reads

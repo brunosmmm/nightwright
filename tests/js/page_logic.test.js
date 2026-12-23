@@ -1505,6 +1505,11 @@ test("roadmap: a row opens and closes in place, without a request; nested rows s
   assert.ok(!kids.classList.contains("hidden"));
   assert.equal(t.calls.length, n);
   assert.equal(t.location.hash, "#/roadmap");
+  for (const e of [roadList(t), ...roadList(t).all()]) {   // a native button needs no more
+    assert.equal(e.attrs.role, undefined);
+    assert.equal(e.attrs.tabindex, undefined);
+    assert.ok(Object.keys(e.listeners).every((type) => type === "click"));
+  }
 });
 
 test("roadmap: the details show needs, frees, parent project and the campaign link", ROAD_SKIP, async () => {
@@ -1613,6 +1618,25 @@ test("roadmap: the first unmoved row on screen stays where it was", ROAD_SKIP, a
   // the parent's button is above the viewport: the nested row under it is the anchor
   assert.deepEqual(await scrolled(doc(r("P", r("P1"), r("P2")), r("Q")),
                                   doc(r("P", r("P0"), r("P1"), r("P2")), r("Q")), 60), [50]);
+  // the first row moves to another section: B is the anchor (A would ask for nothing)
+  const can = (...rows) => ["can_start", rows];
+  const parked = (...rows) => ["parked", rows];
+  assert.deepEqual(await scrolled(doc(r("A"), r("B"), r("C")),
+                                  mkDoc(t, parked(r("A")), can(r("N"), r("B"), r("C")))), [50]);
+  // it moves under another parent: B again (A would ask for 200)
+  assert.deepEqual(await scrolled(doc(r("A"), r("B"), r("P")),
+                                  doc(r("N"), r("M"), r("B"), r("P", r("A")))), [50]);
+  // its parent, above the viewport, changes section: the nested row is no anchor (it would ask for nothing)
+  assert.deepEqual(await scrolled(doc(r("P", r("P1")), r("B")),
+                                  mkDoc(t, parked(r("P", r("P1"))), can(r("N"), r("B"))), 60), [50]);
+  // a sibling that left is not judged against: removed below the anchor (C would ask for nothing) ...
+  assert.deepEqual(await scrolled(doc(r("A"), r("B"), r("C")), doc(r("N"), r("A"), r("C"))), [50]);
+  // ... removed above it (C would ask for 100) ...
+  assert.deepEqual(await scrolled(doc(r("A"), r("B"), r("C")),
+                                  doc(r("N"), r("M"), r("B"), r("X"), r("C")), 60), [50]);
+  // ... and gone to a section above (C would ask for 50)
+  assert.deepEqual(await scrolled(doc(r("A"), r("B"), r("C")),
+                                  mkDoc(t, parked(r("B")), can(r("N"), r("A"), r("C")))), [100]);
   // rows added above, and nothing to correct when they come below
   assert.deepEqual(await scrolled(doc(r("A"), r("B")), doc(r("M"), r("N"), r("A"), r("B"))), [100]);
   assert.deepEqual(await scrolled(doc(r("A"), r("B")), doc(r("A"), r("B"), r("N"))), []);
