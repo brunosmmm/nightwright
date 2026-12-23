@@ -372,6 +372,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0519](./specs/0519-retire-count-slots-and-gate-job-tokens.md) | Retire nw's own admission: count-based gate slots, persona slots and SPEC-0500 gate-job tokens give way to Slurm | feature | draft | M9: agentic workflow | 2026-11-09 |
 | [SPEC-0520](./specs/0520-retire-placement-cooldown-retry-drain-lost-paths.md) | Retire nw's placement, worker cooldown, cross-worker retry, drain internals, lease and lost-job kill paths, and the sync gate-job path | feature | draft | M9: agentic workflow | 2026-11-09 |
 | [SPEC-0521](./specs/0521-retire-pull-workers.md) | Retire pull workers: remove the coordinator job API, pull_jobs, pull_worker and nw serve --jobs | feature | draft | M9: agentic workflow | 2026-11-09 |
+| [SPEC-0540](./specs/0540-conductor-must-waive-advisory-only-conformance.md) | Conductor waives advisory-only review parks | feature | in-progress | — | 2026-12-22 |
 | [SPEC-0552](./specs/0552-leaner-agentic-campaign-loop.md) | Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions) | epic | accepted | — | 2026-11-11 |
 | [SPEC-0556](./specs/0556-resumable-implementer-and-reviewer-sessions.md) | Resumable implementer and reviewer sessions per backend, with a fresh-session fallback | feature | in-progress | — | 2026-11-11 |
 | [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) | Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) | feature | accepted | — | 2026-11-12 |
@@ -850,7 +851,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0536](./specs/0536-history-cache-opt-in.md) | History cache opt-in (replaces SPEC-0472 Decision 1) | feature | done | — | 2026-11-10 |
 | [SPEC-0538](./specs/0538-worker-host-config-is-unmanaged-add-nw-workers.md) | Add nw workers config and the forced nw worker config-set verb | feature | done | M9: agentic workflow | 2026-11-10 |
 | [SPEC-0539](./specs/0539-backlog-readiness-queue-py-1123-checks-spec-file.md) | Backlog readiness reads the campaign spec from its worktree or branch | feature | done | M9: agentic workflow | 2026-11-10 |
-| [SPEC-0540](./specs/0540-conductor-must-waive-advisory-only-conformance.md) | Conductor waives advisory-only review parks | feature | done | — | 2026-12-22 |
 | [SPEC-0541](./specs/0541-queue-a-campaign-from-a-public-request-alone.md) | Write a spec from a public request alone (request-only writer path) | feature | done | — | 2026-11-10 |
 | [SPEC-0546](./specs/0546-main-dirty-plan-classifier.md) | nw queue main-dirty-plan, the read-only main_dirty classifier | feature | done | — | 2026-11-11 |
 | [SPEC-0547](./specs/0547-main-dirty-conductor-owned-plan-and-escalate.md) | main_dirty is conductor-owned; the skill row plans and escalates | feature | done | — | 2026-11-11 |

@@ -1,7 +1,7 @@
 ---
 id: SPEC-0540
 title: Conductor waives advisory-only review parks
-status: done
+status: in-progress
 owner: user
 created: 2026-11-10
 updated: 2026-12-22
@@ -435,9 +435,13 @@ Where the code goes further than the Design above, or differs from it:
 - After the SPEC-0269 bare-join guard fix in `tests/test_advisory_waiver.py`: the gate's affected
   selection (without `-x`) 4239 passed, 6 skipped; `tests/test_test_waits.py`,
   `tests/test_advisory_waiver.py` and `tests/test_skills.py` 149 passed; tier check exit 0.
-- After landing on main (squashed, 2026-12-22): `tests/test_advisory_waiver.py`,
-  `tests/test_skills.py` and `tests/test_completion.py` 196 passed; the reviewer, spec-review loop,
-  collator, tier and security modules 262 passed; `tests/test_agentic_queue.py` 192 passed.
+- The lines above are for the campaign branch, before it was rebased. On the rebased branch with the
+  safety-check fixes (2026-12-22), run by file: waiver, skills and completion 242 passed; queue 192;
+  reviewers, spec-review loop, collator, tiers and security 262; decisions, escalations and guards
+  159; store, waits, tiers, dashboard, lean queue and lint 115; gitops, park decision and autopark
+  101. `spec_lint` and the tier check exit 0.
+- Open: the affected set (`tools/affected_tests.py`) at the close gate for the rebased branch. The
+  spec stays `in-progress` until it is green.
 - Full suite left to campaign gating.
 
 ## Rollout / migration
@@ -451,7 +455,7 @@ routing until `code_changed` re-invokes the skill.
 
 - [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass. No manual steps.
-- [x] No regressions.
+- [ ] No regressions: the affected tests pass at the close gate on the rebased branch.
 - [x] Spec body updated to match what shipped.
 - [x] `docs/LEDGER.md` regenerated (`python3 tools/spec_lint.py --write-ledger`).
 
