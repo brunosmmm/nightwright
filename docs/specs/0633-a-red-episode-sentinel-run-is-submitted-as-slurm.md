@@ -1,9 +1,10 @@
 ---
 id: SPEC-0633
 title: A sentinel run that a red episode waits on is class campaign, and a merge does not restart it
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-22
+updated: 2026-12-22
 kind: feature
 source_idea: IDEA-1216
 ---
