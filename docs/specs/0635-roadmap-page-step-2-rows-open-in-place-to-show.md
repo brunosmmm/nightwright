@@ -200,6 +200,9 @@ No new pytest module; each extended or rewritten module keeps its one tier marke
   - Build time 2.0 s and 1.9 s.
 - The redraw while open was not seen on real data. On a seeded fixture data dir in the same
   browser, a campaign state change showed in the open page after 20 s.
+- After review: added a page test for coming back to the roadmap from a drilldown (no
+  `If-None-Match`, the list redrawn), which fails with the ETag reset in `routeRoad` removed, and a
+  check that a failed fetch waits 60 s. `tests/test_dashboard_page_logic.py`: 8 passed.
 
 ### As shipped
 

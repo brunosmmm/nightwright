@@ -1344,6 +1344,18 @@ test("roadmap: the list is `nw queue roadmap`, with campaign links", ROAD_SKIP, 
   assert.ok(fs.readFileSync(path.join(STATIC, "index.html"), "utf8").includes('href="#/roadmap"'));
 });
 
+test("roadmap: coming back from a drilldown fetches without the old ETag and redraws", ROAD_SKIP, async () => {
+  const t = await openRoad();
+  await t.wait(6000);                                      // past any retry of the first load
+  roadRow(t, "SPEC-0931").click();
+  await settled(t);
+  const n = roadCalls(t).length;
+  await t.go("#/roadmap");
+  assert.equal(roadCalls(t).length, n + 1);
+  assert.equal(roadCalls(t)[n].opts.headers["If-None-Match"], undefined);
+  assert.deepEqual(pageLines(t), t.docs.lines);
+});
+
 test("roadmap: every optional field reads as the CLI prints it", ROAD_SKIP, async () => {
   const docs = roadDocs();
   const t = await openRoad("#/roadmap", () => resp(200, docs.full, { etag: '"f"' }));
@@ -1429,6 +1441,15 @@ test("roadmap: a failed fetch keeps the list; a later 304 or 200 clears the mess
     assert.equal(roadMsg(t), "");
   }
   assert.equal(roadList(t).replaced, writes + 1);          // only the changed 200 drew
+
+  await t.wait(6000);                                      // past the retry of the last 200
+  t.road = () => resp(503, { error: "ValueError: no roadmap" });
+  await t.bump("r5");
+  const n = roadCalls(t).length;
+  await t.wait(59000);                                     // a failure waits 60 s, not 6 s
+  assert.equal(roadCalls(t).length, n);
+  await t.wait(1000);
+  assert.equal(roadCalls(t).length, n + 1);
 });
 
 test("roadmap: no request while closed or hidden; a late response is dropped", ROAD_SKIP, async () => {
