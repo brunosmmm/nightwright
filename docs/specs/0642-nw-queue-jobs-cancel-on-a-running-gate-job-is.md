@@ -2,7 +2,7 @@
 id: SPEC-0642
 title: "nw queue jobs cancel on a gate job ends it cancelled, not as a transport failure with a worker cooldown"
 short_title: "Cancel a gate job without a cooldown"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-23
 updated: 2026-12-23
@@ -192,11 +192,20 @@ runner to get the fix. No data migration.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed (live check pending post-merge, see As shipped).
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
+
+## As shipped
+
+The automated tests and the review (score 82) passed. The manual live Slurm check (slow
+`nw gate run`, then `nw queue jobs cancel <GATEJOB>`: expect `cancelled`, exit 130, no worker
+cooldown) is **pending post-merge**: the steward ran it on `main` before this spec merged and
+saw the old behaviour (`transport_error`, exit 4, cooldown), which reproduces the bug and does
+not test the fix. After merge and `nw workers update`, the steward reruns the exact check; a
+failure there is filed as a fix idea.
 
 ## Open questions
 
