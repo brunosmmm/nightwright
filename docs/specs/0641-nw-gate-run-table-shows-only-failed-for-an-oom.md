@@ -2,7 +2,7 @@
 id: SPEC-0641
 title: "nw gate run shows the infra label (oom) for an infra-killed gate"
 short_title: "Gate jobs show oom, not just failed"
-status: accepted
+status: done
 owner: user
 kind: feature
 created: 2026-12-23
@@ -67,16 +67,16 @@ header is unchanged.
 
 ## Acceptance criteria
 
-- [ ] Every row in the `gates` list of a new gate job's JSON has an `infra` key: `"oom"` for an
+- [x] Every row in the `gates` list of a new gate job's JSON has an `infra` key: `"oom"` for an
       OOM-killed gate, `null` for a gate with no infra outcome.
-- [ ] For a required OOM-killed gate, the printed row reads `<name>: oom` and the header reads
+- [x] For a required OOM-killed gate, the printed row reads `<name>: oom` and the header reads
       `failed (oom)`; the exit code is 1.
-- [ ] For an optional OOM-killed gate, the row reads `oom (optional)` and the header has no
+- [x] For an optional OOM-killed gate, the row reads `oom (optional)` and the header has no
       `(oom)` suffix.
-- [ ] Another infra code prints its `INFRA_LABELS` text (`slurm_timeout` reads
+- [x] Another infra code prints its `INFRA_LABELS` text (`slurm_timeout` reads
       `slurm timeout`), and the header lists each distinct label of the required rows once, in
       row order.
-- [ ] A red gate without `infra`, and a stored record whose rows lack the key, print as before.
+- [x] A red gate without `infra`, and a stored record whose rows lack the key, print as before.
 
 ## Test plan
 
@@ -97,17 +97,30 @@ header is unchanged.
 - **Regression guard:** `python3 tools/affected_tests.py --run uv run pytest -q` and
   `python3 tools/spec_lint.py`.
 
+### Test record (2026-12-23)
+
+- `uv run pytest -q tests/test_gate_jobs.py`: 93 passed.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- `python3 tools/affected_tests.py --run uv run pytest -q -n 6`: 2521 passed (55 of 418 test
+  files). The first serial run of the same selection was stopped at the shell's 10-minute limit.
+  The full suite was left to gating.
+- `python3 tools/spec_lint.py`: exit 0.
+- Manual: the Test plan's `nw gate run --mem 256M` command ran as GATEJOB-5049 on `morais-server`:
+  header `failed (oom)`, row `cmd-1: oom`, exit 1, and `"infra": "oom"` in
+  `nw gate status GATEJOB-5049 --json`. The worktree was not clean (the change was not yet
+  committed), so the job gated a stash commit of it.
+
 ## Rollout / migration
 
 No data migration. Old gate job records have no `infra` key and print as before.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual step performed or the skip recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual step performed or the skip recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated (status + date).
 
 ## Open questions
 

@@ -20,6 +20,7 @@ from nightwright.agentic import project as P
 from nightwright.agentic import queue as Q
 from nightwright.agentic import remote_gates as RG
 from nightwright.agentic import workers as WK
+from nightwright.agentic.cli_gate import _report
 from nightwright.agentic.cli_queue import _gate_jobs_line, _workers_line
 from nightwright.cli import cli
 
@@ -48,7 +49,7 @@ def gw(tmp_path, monkeypatch):
     monkeypatch.setattr(P, "find_project_for_cwd", lambda c, cwd=None: None)
     monkeypatch.delenv("NW_MAILBOX_ADDR", raising=False)
     calls = []
-    behaviour = {"ok": True, "raise": None, "block": None}
+    behaviour = {"ok": True, "raise": None, "block": None, "outcomes": None}
 
     def detached(worker, pcfg, state, c, seq, gates_dir, stop=None, *, keep_changed=False):
         calls.append({"worker": worker, "gates": [g["name"] for g in pcfg["gates"]],
@@ -62,6 +63,13 @@ def gw(tmp_path, monkeypatch):
             raise RG.RemoteFailure(behaviour.get("stage") or "ssh", behaviour["raise"])
         gates_dir.mkdir(parents=True, exist_ok=True)
         res = []
+        if behaviour["outcomes"] is not None:       # SPEC-0641: (name, ok, required, infra)
+            res = [G.GateResult(name=n, required=req, ok=ok, exit_code=0 if ok else 1,
+                                timed_out=False, duration_s=0.5, log=f"gates/{n}.log", tail="",
+                                infra=infra)
+                   for n, ok, req, infra in behaviour["outcomes"]]
+            green = all(r.ok for r in res if r.required)
+            return G.GateRun(seq, green, tuple(res), "", 0.5, worker=worker)
         for g in pcfg["gates"]:
             (gates_dir / f"{seq:03d}-{g['name']}.log").write_text(f"log of {g['name']}\n")
             res.append(G.GateResult(name=g["name"], required=True, ok=behaviour["ok"],
@@ -121,6 +129,65 @@ def test_red_run_exits_1_with_failing_ids_and_log_path(gw, monkeypatch):
     r = _invoke(gw["cfg"], monkeypatch, "run", "--worktree", str(gw["repo"]), *CMD)
     assert r.exit_code == 1, r.output
     assert "tests/t.py::test_x" in r.output and "gatejobs/GATEJOB-0001/gates" in r.output
+
+
+# ---- SPEC-0641: an infra outcome shows its label, not a bare FAIL ----------------------------
+
+def _outcomes_run(gw, monkeypatch, *outcomes):
+    """One run whose gates end as `outcomes`; the CLI result, its rows and header."""
+    _workers(gw["cfg"], ("box", 4))
+    gw["b"]["outcomes"] = list(outcomes)
+    r = _invoke(gw["cfg"], monkeypatch, "run", "--worktree", str(gw["repo"]), *CMD)
+    rows = J.payload(gw["cfg"], J.read(gw["cfg"], "GATEJOB-0001"))["gates"]
+    return r, rows, r.output.splitlines()[0]
+
+
+def test_required_oom_gate_is_labelled_in_json_row_and_header(gw, monkeypatch):
+    r, rows, head = _outcomes_run(gw, monkeypatch, ("unit", False, True, "oom"),
+                                  ("lint", True, True, None))
+    assert r.exit_code == 1, r.output
+    assert [g["infra"] for g in rows] == ["oom", None]
+    assert head.startswith("GATEJOB-0001: failed (oom) on box in ")
+    assert "  unit: oom  " in r.output and "  lint: ok  " in r.output
+    assert "FAIL" not in r.output
+
+
+def test_optional_oom_gate_labels_the_row_but_not_the_header(gw, monkeypatch):
+    r, rows, head = _outcomes_run(gw, monkeypatch, ("unit", True, True, None),
+                                  ("extra", False, False, "oom"))
+    assert r.exit_code == 0, r.output
+    assert rows[1]["infra"] == "oom"
+    assert head.startswith("GATEJOB-0001: passed on box in ")
+    assert "  extra: oom (optional)  " in r.output
+
+
+def test_header_lists_each_required_infra_label_once_in_row_order(gw, monkeypatch):
+    r, _, head = _outcomes_run(gw, monkeypatch, ("a", False, True, "oom"),
+                               ("b", False, True, "slurm_timeout"), ("c", False, True, "oom"),
+                               ("d", False, False, "node_fail"), ("e", True, True, "preempted"))
+    assert r.exit_code == 1, r.output
+    assert head.startswith("GATEJOB-0001: failed (oom, slurm timeout) on box in ")
+    assert "  b: slurm timeout  " in r.output and "  d: node failure (optional)  " in r.output
+    assert "  e: ok  " in r.output
+
+
+def test_red_gate_without_infra_prints_as_before(gw, monkeypatch):
+    r, rows, head = _outcomes_run(gw, monkeypatch, ("unit", False, True, None),
+                                  ("extra", False, False, None))
+    assert r.exit_code == 1, r.output
+    assert [g["infra"] for g in rows] == [None, None]
+    assert head.startswith("GATEJOB-0001: failed on box in ")
+    assert "  unit: FAIL  " in r.output and "  extra: fail (optional)  " in r.output
+
+
+def test_report_reads_a_record_whose_rows_have_no_infra_key(gw, capsys):
+    rec = {"id": "GATEJOB-0001", "status": "failed", "worker": "box", "duration": 3.1,
+           "result": [{"name": "unit", "ok": False, "required": True, "log": None},
+                      {"name": "extra", "ok": False, "required": False, "log": None}]}
+    assert _report(gw["cfg"], rec, False) == 1
+    out = capsys.readouterr().out
+    assert out.splitlines()[0] == "GATEJOB-0001: failed on box in 3.1s"
+    assert "  unit: FAIL  " in out and "  extra: fail (optional)  " in out
 
 
 def test_no_placeable_worker_exits_3_and_never_runs_locally(gw, monkeypatch):

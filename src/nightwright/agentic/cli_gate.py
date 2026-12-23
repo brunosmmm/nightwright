@@ -17,6 +17,7 @@ from ..console import console
 from ..report import _dump_json
 from . import gate_jobs as J
 from . import otel as OT
+from .journey import INFRA_LABELS
 from .scoped_signals import stop_on_signals as _stop_on_signals
 
 
@@ -54,10 +55,18 @@ def _report(cfg, rec: dict, as_json: bool, reused: bool = False) -> int:
     st = out["status"]
     where = f" on {out['worker']}" if out["worker"] else ""
     dur = f" in {out['duration']}s" if out["duration"] is not None else ""
-    console.print(f"{out['id']}: {st}{where}{dur}"
+    # SPEC-0641: an infra outcome (OOM kill, ...) is not a red test, so say which it was.
+    labels = [None if g["ok"] or not g.get("infra")
+              else INFRA_LABELS.get(g["infra"], g["infra"]) for g in out["gates"]]
+    why = dict.fromkeys(label for g, label in zip(out["gates"], labels)
+                        if label and g["required"])
+    infra = f" ({', '.join(why)})" if why else ""
+    console.print(f"{out['id']}: {st}{infra}{where}{dur}"
                   + (" (reused a running job)" if reused else ""), highlight=False)
-    for g in out["gates"]:
-        mark = "ok" if g["ok"] else ("FAIL" if g["required"] else "fail (optional)")
+    for g, label in zip(out["gates"], labels):
+        mark = "ok" if g["ok"] else (label or ("FAIL" if g["required"] else "fail"))
+        if not (g["ok"] or g["required"]):
+            mark += " (optional)"
         console.print(f"  {g['name']}: {mark}  {g.get('log') or ''}", highlight=False)
     if out["failing"]:
         console.print("failing: " + ", ".join(out["failing"][:20]), highlight=False)
