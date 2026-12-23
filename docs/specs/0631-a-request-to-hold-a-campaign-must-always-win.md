@@ -1,9 +1,10 @@
 ---
 id: SPEC-0631
 title: A request to hold a campaign always wins
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-22
+updated: 2026-12-22
 kind: feature
 source_idea: IDEA-1569
 tags: [agentic, conductor, queue]
