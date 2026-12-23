@@ -4,7 +4,7 @@ title: "Slurm job classes: campaign > gatejob > persona > bulk, as class partiti
 status: in-progress
 owner: user
 created: 2026-11-09
-updated: 2026-11-10
+updated: 2026-12-22
 milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, workers, slurm, priority]
@@ -133,10 +133,10 @@ rejected, so the fallback never fires for a QOS until slurmdbd enforces it.
 - [x] The worker submits with the mapped partition (and QOS when configured); a rejected
       mapping falls back to `agentic.slurm.partition` (not `-p nw`, which the box lacks) with a
       warning (stderr + `job.json`, not a frame).
-- [x] On the box, with a campaign gate and a gatejob both pending for cpus, the campaign gate
+- [ ] On the box, with a campaign gate and a gatejob both pending for cpus, the campaign gate
       starts first; a `bulk` job running when a campaign gate needs its cpus is requeued.
-      *Proven with this branch's worker as `bruno` (As shipped); the same run through the `nw`
-      user's deployed worker and `nw gate run` / a real campaign gate is pending.*
+      *OPEN (audit 2026-12-22). Proven with this branch's worker as `bruno` (As shipped); not yet
+      seen through the `nw` user's deployed worker with `nw gate run` and a real campaign gate.*
 
 ## Test plan
 
@@ -182,6 +182,34 @@ the `nw` user's install or the live worker config; removed afterwards):**
 `nw workers check box --slurm` showing the `classes` check; a campaign gate, an `nw gate run`
 and a bulk sentinel through the `nw` user with `squeue -u nw -o '%i %j %P %T %r %Q'`. Until
 then the spec stays `in-progress`.
+
+**Audit 2026-12-22 (`/nw-verify`): not closed; the third acceptance criterion is open and its
+box is unticked.** The first two hold: `tests/test_slurm_job_classes.py` passes on 9fcd8b55, and
+the deployed workers place jobs in the class partitions (sentinel job 1288 in `nw-bulk` on
+`morais-server`, 2026-12-22).
+
+- *Seen live through the deployed worker:* bulk yields to gatejob. Sentinel job 496 was reported
+  `PENDING` in `nw-bulk` for about 2 h behind `nw-gatejob` jobs, and started at once when moved to
+  class `campaign` (conductor decision 2026-11-11 00:45, IDEA-1216). Job 780 was reported pending
+  in `nw-bulk` behind higher partitions the same way on 2026-11-11.
+- *Not seen there:* a campaign gate starting before an earlier pending gatejob, and a running
+  `bulk` job requeued for a campaign gate. Job 496 was the waiting job, not a preempted one; the
+  records do not say whether a gatejob was pending when it started. A search of nw's campaign,
+  decision and mailbox records found no deployed preemption.
+- *Why the run as `bruno` is not enough.* It does show that Slurm orders and preempts these
+  partitions with this code, and preemption is by partition, so the submitting user should not
+  matter. But the Test plan asks for the `nw` user, `nw gate run` and a real campaign gate, which
+  that run bypassed. What happens after the preemption also changed since: SPEC-0515 replaced the
+  TERM handling recorded above, and was itself only exercised as `bruno`. And gates now also run
+  on `morais-server`, whose preemption settings this spec has no record of.
+- *To close:* on a deployed Slurm worker, with a `bulk` job running and the cpus full, queue an
+  `nw gate run` and then a campaign gate. Record the `squeue -u nw` output showing the campaign
+  gate starting first and the bulk job requeued, then its second attempt finishing. Also record
+  `nw workers check <worker> --slurm` with the `classes` check. At the audit `box` refused the
+  `nw` SSH login, so `morais-server` was the only reachable worker.
+
+IDEA-1216 (a red-episode sentinel starves as `bulk`) is a separate change to the class table, not
+part of this criterion.
 
 ## Rollout / migration
 

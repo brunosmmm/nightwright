@@ -2,10 +2,10 @@
 id: SPEC-0506
 title: "Files a remote gate is allowed to write (the regenerated ledger) come back to the worktree; the run is not repeated locally"
 short_title: Remote gate file write-back
-status: in-progress
+status: done
 owner: user
 created: 2026-11-09
-updated: 2026-11-09
+updated: 2026-12-22
 milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, gates, workers, ledger, performance]
@@ -146,3 +146,22 @@ because absent fields fall back. Supersedes nothing (refines SPEC-0338's `tree` 
   campaign gate after `nw workers update`.
 
 - Landing: rebased onto main (SPEC-0507/0522/0523) and merged on the human's order for an immediate merge; the post-rebase box gate was waived. Verified post-rebase: spec_lint, focused tests (test_gates_placement_reason, test_remote_gates_writes, test_worker_job_retry, test_queue_exclusive_regate); the pre-rebase gates/worker/remote_gates test files all passed.
+- Real-worker check, closed 2026-12-22 (`/nw-verify` audit). The pending stale-ledger campaign
+  gate happened in ordinary campaigns on the deployed `box` worker, not in a staged throwaway
+  branch. In each ledger below the note "applied 1 file(s) regenerated on box: docs/LEDGER.md"
+  is directly followed by that run's `gate` event with `placement.where` `remote`, `worker` `box`
+  and `changed` `['docs/LEDGER.md']`, so the remote run was the run of record:
+
+  | campaign | gate_seq | gate event |
+  |---|---|---|
+  | IDEA-1160-20261110-5c16 | 1 and 6 | 2026-11-10 10:14 and 13:30, green |
+  | IDEA-1166-20261110-26ae | 3 | 2026-11-10 11:06, green |
+  | IDEA-1159-20261110-02ed | 6 | 2026-11-10 12:57, red run (spec-lint itself green) |
+  | IDEA-1186-20261112-8f82 | 1 | 2026-11-12 09:04, green |
+  | IDEA-1144-20261112-6fcf | 1 | 2026-11-12 09:36, green |
+
+  The worktree files themselves were not inspected; the note is only written after the
+  hash-checked replace. The fallback paths (undeclared, moved tree, oversize, bad hash) are
+  covered by automated tests only. `tests/test_remote_gates_writes.py` passes on 9fcd8b55.
+- Later change: a commit-bound job (SPEC-0600, `payload.bind`) omits `writes_ok`, so a gate
+  write there still takes the `tree` failure. Every other job behaves as described here.
