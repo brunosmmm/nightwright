@@ -493,7 +493,9 @@ def test_cancel_a_running_job_then_cancel_a_done_one(src, tmp_path, wenv):
     assert until(lambda: not _alive(pid))
     # the job process itself ends too, and with it its hold on job.lock
     assert until(lambda: not _alive(job_pid))
-    assert WJ._lock_held(_job_dir(wenv, h["job_id"])) is False
+    # `_alive` reads the leader's state, a zombie while its threads may still be exiting: the
+    # flock goes with the last of them
+    assert until(lambda: WJ._lock_held(_job_dir(wenv, h["job_id"])) is False)
     again = LB.run(wenv, f"nw worker cancel {h['job_id']}")
     assert again.returncode == 0 and _recs(again)[-1]["state"] == "done"
 
