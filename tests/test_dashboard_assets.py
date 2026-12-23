@@ -171,6 +171,39 @@ def test_roadmap_phone_folds_lanes_and_hides_the_lines():
     assert ".road-wait.is-narrow { display: block; }" in phone
 
 
+def test_roadmap_phone_fold_button_is_on_the_name_row():
+    """SPEC-0639: at most 760 px the lane head is a grid, the title and the fold button share its
+    first row and every other line spans both columns."""
+    css = re.sub(r"/\*.*?\*/", "", shipped("app.css"), flags=re.S)
+    wide, phone = css.split("@media (max-width: 760px) {")[0], css.split("@media (max-width: 760px) {")[1]
+    phone = phone[:phone.index("\n}\n")]
+    assert re.search(r"\.road-head \{ display: grid; grid-template-columns: minmax\(0, 1fr\) auto;", phone)
+    assert ".road-head > * { grid-column: 1 / -1; }" in phone
+    assert ".road-head > h3 { grid-column: 1; }" in phone
+    assert ".road-head > .road-fold { grid-column: 2; }" in phone
+    assert ".road-words:empty { display: none; }" in phone
+    assert "#road-list button.road-fold { display: none; }" in wide
+    assert not re.search(r"\.road-head \{", wide)        # the wide head is not a grid
+
+
+def test_roadmap_panel_action_area_has_no_box():
+    """SPEC-0639: the resting action area draws nothing; the preview and messages keep a light
+    surface, and what sits on the dark panel has a `--card` focus outline."""
+    area = declared(".road-panel .road-act:not(:empty)")
+    assert area == {"margin-top": "0.5rem"}
+    for surface in (".road-panel .road-preview", ".road-panel .road-act .msg"):
+        assert declared(surface)["background"] == "var(--card)", surface
+        assert {"padding", "border-radius"} <= set(declared(surface)), surface
+    assert declared(".road-panel .road-preview")["color"] == "var(--fg)"
+    assert "color" not in declared(".road-panel .road-act .msg")    # ok / err / warn keep theirs
+    assert declared("button")["background"] == "var(--card)"        # the go button's own look
+    assert declared("button")["color"] == "var(--fg)"
+    for rule in ("#road-list .road-panel button.road-go:focus-visible",
+                 ".road-panel .road-preview:focus-visible",
+                 ".road-panel .road-act .msg:focus-visible"):
+        assert declared(rule)["outline-color"] == "var(--card)", rule
+
+
 def test_the_roadmap_scripts_build_no_html_and_set_no_style():
     """SPEC-0638: text enters through `textContent`, styling is by class; the list is gone."""
     app = shipped("app.js")                       # other views set CSSOM styles

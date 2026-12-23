@@ -1389,6 +1389,7 @@ test("roadmap: lanes, cards, counts and the first and last lines", ROAD_SKIP, as
   assert.deepEqual(roadCards(t).map((c) => [words(c, "road-title")[0], words(c, "road-words-card")[0]]), [
     ["name E4", "1 of 1 finished"], ["name E3", "0 of 1 finished. Waits for name E4 to close"],
     ["name E5", "No parts yet"]]);
+  assert.equal(byClass(closing, "road-counts")[0].textContent, "1 project, 1 waiting, 1 not ready");
   assert.equal(roadList(t).children[0].textContent.split(". ")[0],
     "5 specs have nothing in their way, 1 is waiting, 1 project is ready to close");
   assert.match(roadList(t).children[0].textContent, /free slots?\.$/);
@@ -1397,6 +1398,15 @@ test("roadmap: lanes, cards, counts and the first and last lines", ROAD_SKIP, as
   await redraw(t, mkDoc(t, ["open_projects", [epic("E1"), mkRow(t, "A", of("E1"))]]));
   assert.equal(lanesOf(t).length, 1);
   assert.deepEqual(idsIn(lanesOf(t)[0]), ["A"]);
+
+  /* SPEC-0639: zero groups are left out, the project count never */
+  const closingCount = () => byClass(lanesOf(t).at(-1), "road-counts")[0].textContent;
+  const done = { parts: { finished: 1, total: 1 } };
+  await redraw(t, mkDoc(t, ["to_close", [epic("E1", done), epic("E2", done)]]));
+  assert.equal(closingCount(), "2 projects");
+  await redraw(t, mkDoc(t, ["open_projects", [epic("E1", { parts: null })]]));
+  assert.equal(closingCount(), "0 projects, 1 not ready");
+  assert.equal(roadCards(t).length, 1);
 });
 
 test("roadmap: state words, marks, Holds up, heights and colours", ROAD_SKIP, async () => {
@@ -1516,7 +1526,22 @@ test("roadmap: selecting lights the chain, dims the rest and fills the panel", R
   assert.ok(panelOf(t).textContent.includes("Nothing in its way"));
   assert.ok(panelOf(t).textContent.includes("Also needs A first"));
   assert.deepEqual(words(panelOf(t), "road-mark"), ["a note"]);
-  namesOf(t)[0].click();                                // an epic dims nothing
+  /* SPEC-0639: an id `Waits for` lists is not repeated under `Also needs` */
+  const alsoLines = () => byClass(panelOf(t), "road-info")[0].children.map((c) => c.textContent)
+    .filter((x) => x.startsWith("Also needs"));
+  await redraw(t, mkDoc(t, ["can_start", [mkRow(t, "A"), mkRow(t, "N"),
+    mkRow(t, "D", { needs: ["A"], also_needs: ["A"], section: "blocked" })]]));
+  choose(t, "A"); choose(t, "D");
+  assert.ok(panelOf(t).textContent.includes("Waits for A"));
+  assert.deepEqual(alsoLines(), []);
+  await redraw(t, mkDoc(t, ["can_start", [mkRow(t, "A"), mkRow(t, "N"),
+    mkRow(t, "D", { needs: ["A"], also_needs: ["A", "N"], section: "blocked" })]]));
+  assert.deepEqual(alsoLines(), ["Also needs N N"]);
+  await redraw(t, mkDoc(t, ["open_projects", [
+    mkRow(t, "E", { kind: "epic", short_title: "Epic", section: "open_projects",
+      progress: { finished: 0, started: 0, not_started: 0, total: 0 } }),
+    mkRow(t, "D")]]));
+  namesOf(t).concat(roadCards(t))[0].click();                                // an epic dims nothing
   assert.ok(panelOf(t).textContent.includes("title E"));
   assert.ok(!roadList(t).classList.contains("is-picking"));
 });

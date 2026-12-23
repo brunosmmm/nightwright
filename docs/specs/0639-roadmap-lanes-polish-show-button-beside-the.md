@@ -2,7 +2,7 @@
 id: SPEC-0639
 title: "Roadmap lanes polish: phone Show button, Also needs, Ready to close count, panel action area, one short name"
 short_title: Roadmap lanes polish
-status: accepted
+status: done
 owner: user
 created: 2026-12-23
 updated: 2026-12-23
@@ -112,20 +112,20 @@ changes, so its review hash stays the same (SPEC-0638).
 
 ## Acceptance criteria
 
-- [ ] AC1: at 360, 390 and 760 px each lane's `Show` / `Hide` is on the same row as the lane's
+- [x] AC1: at 360, 390 and 760 px each lane's `Show` / `Hide` is on the same row as the lane's
       name, at the right, at least 44 px high; the other head lines use the full width; a long name
       wraps and the page does not scroll sideways. Above 760 px the page looks as before.
-- [ ] AC2: the panel's `Also needs` line has no id that `Waits for` lists; it is absent when no id
+- [x] AC2: the panel's `Also needs` line has no id that `Waits for` lists; it is absent when no id
       is left; an id that is only in `also_needs` is still shown.
-- [ ] AC3: the Ready to close lane's count line follows the table: its project count equals the
+- [x] AC3: the Ready to close lane's count line follows the table: its project count equals the
       first line's, waiting cards are counted as `W waiting`, other unready cards as `L not ready`,
       zero parts omitted. Every card is still shown.
-- [ ] AC4: in the panel, a resting action area draws no box around the button; the preview and
+- [x] AC4: in the panel, a resting action area draws no box around the button; the preview and
       messages have a `--card` surface; plain lines are readable on the dark panel; focus is visible
       on the go button, preview, message, Confirm and Cancel, in light and dark.
-- [ ] AC5: SPEC-0515 has `short_title: Infra failure outcomes`, its review hash is unchanged and
+- [x] AC5: SPEC-0515 has `short_title: Infra failure outcomes`, its review hash is unchanged and
       `spec_lint` passes.
-- [ ] AC6: SPEC-0638 carries the dated note.
+- [x] AC6: SPEC-0638 carries the dated note.
 
 ## Test plan
 
@@ -154,6 +154,27 @@ No new test module; each extended module keeps its one tier marker, and
 - **AC6:** inspect the SPEC-0638 diff.
 - **Regression guard:** `python3 tools/affected_tests.py --run uv run pytest -q`.
 
+### Test record (2026-12-23)
+
+- Automated: `tests/test_dashboard_assets.py` and `tests/test_dashboard_page_logic.py` 40 passed;
+  `python3 tools/affected_tests.py --run uv run pytest -q -n 4` 2756 passed, 3 skipped;
+  `tools/dashboard_contrast.py` passes (no new colour pair: all are already listed);
+  `tools/test_tiers.py --check` exits 0; `spec_lint` passes. The full suite is left to gating.
+- AC5: the SPEC-0515 diff is one line and its `review_hash` equals the one before. AC6: the
+  SPEC-0638 diff adds only the note.
+- Manual: the worktree's dashboard on a loopback port over the real data, driven in headless
+  Chromium, light and dark.
+  - 360, 390, 760 px: all six lanes have the 44 px fold button on the name's row, flush right; the
+    other head lines span the head; no sideways scroll, also with a 115-character stand-in name.
+    At 1500 px the button is hidden. The 390 px view matches the mockup except that our button is
+    bordered, as before.
+  - SPEC-0516: `Waits for` lists 0510 and 0511 and there is no `Also needs` line.
+  - The lane reads `7 projects, 1 waiting`; the first line says 7 projects.
+  - SPEC-0506: the go button was reached with Tab, the preview opened with Enter, Tab reached
+    Confirm and Cancel, and Cancel returned the focus to the go button. Confirm was not pressed.
+    The focus ring was visible on each. No refusal or apply was produced: the `err`, `ok` and
+    `warn` message surfaces and rings were checked by computed style on stand-in nodes.
+
 ## Rollout / migration
 
 1. `app.css`, `app.js` and their tests.
@@ -167,11 +188,11 @@ dashboard process must be restarted to serve it.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status and date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status and date).
 
 ## Open questions
 

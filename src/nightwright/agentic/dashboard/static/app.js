@@ -1581,8 +1581,13 @@ function createApp(env) {
       });
     if (cards.length) lanes.push({ key: "closing", type: "closing", cards: cards });
     var clear = specs.filter(function (r) { return !inTheWay(r); }).length;
+    /* SPEC-0639: each card is closable, waiting on an open child, or not ready */
+    var ready = cards.filter(function (c) { return closable(c.epic); }).length;
+    var waiting = cards.filter(function (c) {
+      return !closable(c.epic) && openEpics(c.epic).length;
+    }).length;
     return { rows: rows, specs: specs, lanes: lanes, held: held, clear: clear,
-             closable: cards.filter(function (c) { return closable(c.epic); }).length };
+             closable: ready, waiting: waiting, unready: cards.length - ready - waiting };
   }
 
   /* ---- words and marks ---- */
@@ -1889,7 +1894,9 @@ function createApp(env) {
       var head, body;
       if (spec.type === "project") head = paintProject(lane, spec, plan);
       else if (spec.type === "loose") head = paintPlain(lane, "Not in a project", plural(spec.ids.length, "spec", "specs"));
-      else head = paintPlain(lane, "Ready to close", plural(spec.cards.length, "project", "projects"));
+      else head = paintPlain(lane, "Ready to close", [plural(m.closable, "project", "projects"),
+        m.waiting ? m.waiting + " waiting" : "", m.unready ? m.unready + " not ready" : ""]
+        .filter(Boolean).join(", "));
       body = spec.cards ? paintCards(lane, spec, plan) : paintGraph(lane, spec, plan);
       setKids(lane.head, head);
       setKids(lane.body, body);
@@ -1962,7 +1969,8 @@ function createApp(env) {
     if (r.spec_status) lines.push(["", "Status: " + r.spec_status]);
     lines.push(["", r.needs.length ? "Waits for " + list(r.needs) : "Nothing in its way"]);
     if (r.frees_ids.length) lines.push(["", "Holds up " + list(r.frees_ids)]);
-    if (r.also_needs.length) lines.push(["", "Also needs " + list(r.also_needs)]);
+    var also = r.also_needs.filter(function (id) { return r.needs.indexOf(id) < 0; });
+    if (also.length) lines.push(["", "Also needs " + list(also)]);
     if (r.parent) lines.push(["", "Part of: " + r.parent.id + (r.parent.title ? " " + r.parent.title : "")]);
     var sig = JSON.stringify([r.id, stateWords(r), lines, r.campaign]);
     if (sig !== p.sig) {

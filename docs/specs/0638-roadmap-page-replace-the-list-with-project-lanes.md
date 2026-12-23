@@ -28,6 +28,9 @@ Its layout and behaviour are part of this spec. Where this text and the mockup d
 wins: the mockup has no campaigns running, uses `innerHTML` and inline styles, and simulates the
 phone with a button.
 
+Note (2026-12-23): the phone lane head, the panel's Also needs line and action area, and the Ready to
+close count were changed by SPEC-0639.
+
 ## Goals / Non-goals
 
 **Goals**
