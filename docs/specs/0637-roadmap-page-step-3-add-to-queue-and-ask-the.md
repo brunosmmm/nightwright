@@ -1,9 +1,10 @@
 ---
 id: SPEC-0637
 title: "Roadmap page step 3: Add to queue, and Ask the conductor to check and close, with preview and confirm"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-23
+updated: 2026-12-23
 milestone: "M9: agentic workflow"
 kind: feature
 tags: [agentic, dashboard, observability, queue]
