@@ -61,20 +61,32 @@ writes nothing. It walks the ledger in `seq` order and takes review outcomes fro
   wait for a slot, or a park and resume while an attempt is open starts nothing.
 - **Sent back by review.** A review outcome `fix` ends the open attempt: `end: "review"`. A later
   `pass` outcome before the next entry to `IMPLEMENTING` (a human waiver) reopens that attempt with
-  the new score.
+  the new score. A `pass` outcome on an open attempt sets its `score` and `to_fix`. Any other
+  outcome with no open attempt is ignored.
 - **Sent back after failed tests or a closing check.** Entering `TRIAGING` from `GATING` (`tests`)
-  or from `CLOSING` (`closing`) marks the open attempt as failed. The failure is dropped if the
-  campaign then enters `GATING` or `CLOSING` (retry or waiver). It ends the attempt if the campaign
+  or from `CLOSING` (`closing`) marks the open attempt as failed. The mark is dropped if the
+  campaign then enters `GATING`, `REVIEWING` or `CLOSING` (retry or waiver). It ends the attempt if the campaign
   then enters `IMPLEMENTING` (triage fix, automatic resume, or a human resume of a triage park) or
   `DIVERGENCE_TRIAGE`. An entry to `IMPLEMENTING` that ends an attempt this way also starts the next.
 - **Sent back by a limit.** A transition to `PARKED` with reason `loop_exhausted`, `round_budget`
-  or `diverging` ends the open attempt, with `end` taken from the failure mark.
+  or `diverging` ends the open attempt, with `end` taken from the failure mark, or `review` when a
+  review `fix` already ended it.
+- **Reopened.** An attempt that was sent back, by a limit or otherwise, is reopened (`end`, `score`
+  and `to_fix` all `null`) when the campaign then enters `GATING`, `REVIEWING` or `CLOSING` before
+  the next entry to `IMPLEMENTING`, as after a human or conductor resume. A campaign in `WAITING`
+  whose `resume_to` is one of those three counts as entering it. No new attempt starts and the
+  number of attempts is unchanged. A later `fix` outcome or triage send-back ends it again.
 - The count covers the whole life of the campaign. A resume does not reset it.
 
 ### Snapshot data
 
 `flowcards.decorate` adds `progress` to each row of `needs_you`, `active`, `conductor_handling` and
 `waiting` (not `delivered`). The keys `flow` and the rest of the row are unchanged.
+
+When a row's `waiting_for` is not null, `flowcards.decorate` also sets
+`wait_text = journey.waiting_text(row["waiting_for"])` on the row, outside the `progress` cache.
+This covers waits in states other than `WAITING`: a `CLOSING` campaign queued in the close train,
+and a `GATING` or `CLOSING` campaign waiting for a gate slot.
 
 ```json
 {"stages": ["spec", "build", "tests", "review", "close", "delivered"],
@@ -97,7 +109,7 @@ writes nothing. It walks the ledger in `seq` order and takes review outcomes fro
   | Kind | Base stages |
   |---|---|
   | `idea` | spec, build, tests, review, close, delivered |
-  | `merge` | close, delivered |
+  | `merge`, `revert` | close, delivered |
   | `split` | spec, close, delivered |
   | `fixforward` | build, tests, close, delivered |
   | any other | build, tests, review, close, delivered |
@@ -107,8 +119,9 @@ writes nothing. It walks the ledger in `seq` order and takes review outcomes fro
 - `park_reason` is the park reason of a `PARKED` campaign.
 
 `progress` is kept in the `flowcards` per-campaign cache entry. It is recomputed only when the
-campaign's `state.json` or `ledger.jsonl` signature, or its resolved limits, change; an unchanged
-campaign is neither reread nor recomputed. The value holds no age or clock, so it does not move
+campaign's `state.json` or `ledger.jsonl` signature, or its resolved limits, change; for an
+unchanged campaign `flowcards.decorate` neither rereads nor recomputes. The ledger reads the
+queue-side view already does are unchanged. The value holds no age or clock, so it does not move
 `rev`. A failure yields `{"error": "<Type>: <message>"}` for that row alone.
 
 ### Row text (`static/app.js`)
@@ -127,7 +140,7 @@ attempt is open, else `N + 1`.
 | `GATING` / `TRIAGING` | `…, running tests` / `…, in triage` |
 | `REVIEWING` / `CLOSING` | `…, in review` / `…, closing` |
 | `DIVERGENCE_TRIAGE` | `After N attempts, in triage` |
-| `WAITING` | `…, waiting` (`Spec, waiting` when `at` is spec) |
+| `WAITING`, or `GATING` / `CLOSING` with `wait_text` | `…, waiting` (`Spec, waiting` when `at` is spec) |
 | `PARKED` | `Parked after N attempts` (`Parked before the first attempt` when N is 0) |
 | `ABANDONED` | `Abandoned after N attempts` |
 
@@ -155,19 +168,35 @@ An `ol.track` with an `aria-label` naming the campaign. Items, left to right, on
      `below <pass_score>` when `to_fix` is 0 (`sent back` when `pass_score` is `null`);
    - for `tests` or `closing`: a hatched placeholder with no fill and no pass line, `Tests failed`
      or `Closing check failed`, and `sent back`.
-3. **Current box.**
+3. **Current box.** Only when `stages` has `build`; a campaign with no build stage has no box,
+   the idle one included.
    - Open attempt: its number and Build, Tests, Review (only those in `stages`), each done, current
-     or not started. When parked or waiting, the step at `at` is marked so and the box adds
-     `Parked: <reason>` or `Waiting: <row.why>`.
-   - Every attempt sent back (parked, waiting, divergence triage): no number or steps, only
-     `Parked: <reason>`, `Waiting: <row.why>` or `Triage: fix rounds not converging`.
-   - No attempt yet: a dashed idle box with the three steps not started. A park or wait during the
-     spec is marked on Spec.
+     or not started. In `ABANDONED` none is current and the box adds `Abandoned`.
+   - Every attempt sent back, in `PARKED`, `WAITING`, `DIVERGENCE_TRIAGE` or `ABANDONED`: no number
+     or steps, only the parked or waiting line below, `Triage: fix rounds not converging` or
+     `Abandoned`.
+   - No attempt yet, or every attempt sent back in `SPEC_WRITING`, `SPEC_REVIEW`, `QUEUED` or
+     `OPENING` (a spec rework after the chips): a dashed idle box with the three steps not started.
 4. **Close** and **Delivered**.
 
+**Parked and waiting.** A row is parked when its state is `PARKED`. Otherwise it is waiting when it
+has `wait_text`, in any state, or its state is `WAITING`.
+
+- The step at `at` is marked parked or waiting, in amber, when that step is drawn: Spec, a step in
+  the current box, or Close. A waiting step is not also marked current.
+- The line is `Parked: <reason>`, or the wait line: `wait_text` with its first letter upper-cased
+  (`Waiting to close behind X`, `Waiting for a gate slot (…)`), or `Waiting` when there is none.
+- The line is written in the current box. With no current box, it is written in the Spec item when
+  `at` is spec, else in the Close item.
+
+So a merge campaign parked on a rebase conflict has Close marked parked and
+`Parked: rebase conflict` in the Close item. An idea campaign parked at close has Close marked
+parked and the line in its current box. A `CLOSING` row behind a close train reads `…, waiting`
+with Close marked waiting; a `GATING` row waiting for a gate slot reads `…, waiting` with Tests
+marked waiting.
+
 `<reason>` is `no fix rounds left` for `loop_exhausted`, else the reason code with underscores as
-spaces. The owner (`Needs you` or `Conductor`) is shown in the facts. A waiting row names what it
-waits on through `row.why`.
+spaces. The owner (`Needs you` or `Conductor`) is shown in the facts.
 
 **Gauge.** An SVG with `aria-hidden="true"`: the fill is a `rect` whose `y` and `height` attributes
 come from the score (0 to 100), and the pass line is a `line` at `pass_score`, omitted when it is
@@ -187,8 +216,9 @@ drilldown control (id, title as in SPEC-0627, headline and phrases) and, as its 
 drilldown. A row with no campaign has plain text in place of the control.
 
 Facts, three lines:
-- **who:** the running persona's name, `Tests` or `Closing` while gates run, `Idle`, `Waiting`, or
-  for a parked row `Needs you` / `Conductor`;
+- **who:** for a parked row `Needs you` / `Conductor`; else `Waiting` for a waiting row (see
+  Track), even while its state is `GATING` or `CLOSING`; else the running persona's name, `Tests`
+  or `Closing` while gates run, or `Idle`;
 - **cost:** `$2.63 of $15.00` (`formatUsd`), or `$2.63 · no cap`; `, at cap` when spent reaches the
   cap. In-flight rows no longer draw the cost bar;
 - **age:** the ticking age, waiting time or park age, as today.
@@ -202,9 +232,10 @@ There is no sideways scroll at 390 px.
 
 ### Redraw and failures
 
-Rows are redrawn only when their content changes (the signature includes `progress`, state, `why`,
-label and title), so focus survives ticks and ages keep ticking, as today. When `progress` is
-missing or `{error}`, the row shows id, title, state, `flow not available` and the facts. A failed
+Rows are redrawn only when their content changes (the signature includes `progress`, `wait_text`, state,
+`why`, label and title), so focus survives ticks and ages keep ticking, as today. When `progress` is
+missing or `{error}`, the row shows id, title, state, `flow not available`, the wait line when it
+has `wait_text`, and the facts. A failed
 list still shows its error line, and an empty page still says `Nothing in flight.`
 
 The home-only card code in `app.js` (`flowCard`, `badgeText`) and its `.flow-card` /
@@ -227,6 +258,8 @@ The home-only card code in `app.js` (`flowCard`, `badgeText`) and its `.flow-car
 - [ ] A review `fix`, a triage fix after failed tests, a triage fix after a failed closing check,
       and a limit park each end an attempt as sent back; a `retry_gate` or waiver does not.
 - [ ] The count survives a resume that resets the loop counter.
+- [ ] After a limit park, a resume to `GATING`, `REVIEWING` or `CLOSING` reopens the last attempt
+      with no new attempt; a later `fix` or triage send-back ends it again.
 - [ ] IDEA-1573-20261222-798a gives five attempts: 29, 72, 85, 70 sent back, then 81 passed. Cut
       before the fourth attempt's review it reads three times, getting better; cut at its park it
       reads `Parked after 4 attempts`, `not getting better`, `no fix rounds left`.
@@ -239,11 +272,16 @@ The home-only card code in `app.js` (`flowCard`, `badgeText`) and its `.flow-car
 - [ ] Spec shows `N rounds` only when revised.
 - [ ] `pass_score` and the gauge line follow the campaign's profile (70 for `frugal`, 90 for
       `thorough`).
-- [ ] Merge, split, fix-forward and idea campaigns show only their stages.
+- [ ] Merge, revert, split, fix-forward and idea campaigns show only their stages.
 - [ ] Parked (owner and reason), waiting (and on what), queued, abandoned and
       `flow not available` rows are each still shown in words.
-- [ ] A second snapshot build over unchanged campaigns reads no ledger and recomputes no
-      `progress`, and `rev` is unchanged. One broken campaign does not fail its section.
+- [ ] A `CLOSING` row behind a close train reads `…, waiting`, marks Close and says
+      `Waiting to close behind X`; a `GATING` row waiting for a gate slot reads `…, waiting`, marks
+      Tests and says `Waiting for a gate slot (…)`; both facts say `Waiting`.
+- [ ] A parked merge campaign shows the mark and `Parked: <reason>` on Close; an idea campaign
+      parked at close marks Close and shows the reason in its current box.
+- [ ] On a second build over unchanged campaigns, `flowcards.decorate` reads no ledger and derives
+      no `progress`, and `rev` is unchanged. One broken campaign does not fail its section.
 - [ ] The facts show who, cost against cap and a ticking age.
 - [ ] The track is an `ol` outside any button, states have glyphs and hidden words, the gauge is
       `aria-hidden`, and the page has no inline style.
@@ -264,12 +302,18 @@ The home-only card code in `app.js` (`flowCard`, `badgeText`) and its `.flow-car
     review send-back, one with a failed-tests send-back, IDEA-1573-20261222-798a and
     IDEA-1160-20261110-5c16. It asserts the attempts lists, including the cuts named in the
     criteria. Small synthetic ledgers cover: closing-check send-back, `retry_gate`, wait and
-    resume, waiver `pass` after `fix`, limit park from triage, legacy notes, `spec_rounds`,
-    `stages` per kind, `pass_score` per profile and its fallbacks, and `fix_rounds_left`.
+    resume, waiver `pass` after `fix`, limit park from triage, a limit park resumed to `REVIEWING`
+    (then `pass`, and then `fix`), to `GATING`, and waiting with `resume_to` `GATING`, legacy notes,
+    `spec_rounds`, `stages` per kind (`revert` included), `pass_score` per profile and its fallbacks, and `fix_rounds_left`.
   - `tests/test_dashboard_flow_cards.py`: `progress` on the four in-flight sections and not on
-    `delivered`, the cache (no reread, no recompute), stable `rev`, and the per-row error.
+    `delivered`; `wait_text` for close-train and gate-slot rows, following `waiting_for` without a
+    ledger change; the cache (a second `decorate` over unchanged campaigns makes no
+    `store.read_ledger` call and no derivation, counted by stubs); stable `rev`; and the per-row
+    error.
   - `tests/js/page_logic.test.js` (run by `tests/test_dashboard_page_logic.py`): `progressModel`
-    for every row of the headline table, the phrases, trend, chip folding and box variants; DOM
+    for every row of the headline table, the phrases, trend, chip folding and box variants,
+    including a parked merge campaign, an idea campaign parked at close, a `CLOSING` row behind a
+    close train, a `GATING` row waiting for a gate slot and a spec rework after chips; DOM
     cases for the `ol`, gauge attributes, `aria-hidden`, hidden words, no `style` attribute, facts,
     drilldown clicks, `flow not available`, and no redraw on an unchanged snapshot. Cases that
     assert the old flow card are rewritten.
