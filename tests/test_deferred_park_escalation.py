@@ -157,6 +157,29 @@ def test_defer_options_need_findings_and_a_campaign_that_is_not_a_merge(tmp_path
     assert len(_plan(cfg, third)["options"]) == 2
 
 
+@pytest.mark.parametrize("unreadable", ["unknown profile", "raises"])
+def test_defer_with_an_unreadable_review(tmp_path, monkeypatch, unreadable):
+    cfg = _cfg(tmp_path)
+    if unreadable == "raises":
+        def refuse(*a, **kw):
+            raise ValueError("cannot be read")
+
+        _camp(cfg)
+        monkeypatch.setattr(ESC, "answerable_findings", refuse)
+    else:
+        _camp(cfg, profile="no-such-profile")
+    rec = _defer(cfg, facts=["the steward's fact"])
+    assert [o["label"].split(":")[0] for o in rec["options"]] == \
+        ["One more try", "Abandon the campaign"]
+    assert rec["facts"] == ["parked loop_exhausted: 3 of 3 loops used", "the steward's fact"]
+
+
+def test_defer_cuts_a_long_park_detail(tmp_path):
+    cfg = _cfg(tmp_path)
+    _camp(cfg, park={"detail": "x" * 1000})
+    assert _plan(cfg)["facts"][0] == f"parked loop_exhausted: {'x' * 300}…"
+
+
 def test_defer_explicit_options_and_capped_facts(tmp_path):
     cfg = _cfg(tmp_path)
     review = F.review()
@@ -247,11 +270,48 @@ def test_ship_with_follow_ups_reason_is_the_note(tmp_path):
     assert plan["answer"]["reason"] == "good enough for now"
 
 
+def _rereview(cfg, findings) -> None:
+    """Replace the stored review's findings after the deferral listed them."""
+    st = S.read_state(cfg, CID)
+    st["last_review"]["verdicts"][F.REVIEWER]["findings"] = findings
+    S.write_state(cfg, CID, st)
+
+
+def test_ship_with_follow_ups_waives_only_the_listed_findings(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    _camp(cfg)
+    rec = _defer(cfg)
+    listed = F.review()["verdicts"][F.REVIEWER]["findings"]
+    _rereview(cfg, [*listed, {"severity": "major", "title": "Found later", "files": []}])
+    now = ESC.answerable_findings(cfg, S.read_state(cfg, CID))
+    assert "conformance_reviewer#2" in [f["id"] for f in now]     # the review did grow
+    _nw(cfg, monkeypatch, "escalations", "answer", rec["id"], "--choose", "2", "--yes")
+    assert ESC.read(cfg, rec["id"])["answer"]["waive"] == IDS
+    assert [w["id"] for w in S.read_state(cfg, CID)["human_overrides"]["waive"]] == IDS
+
+
+def test_ship_with_follow_ups_refused_when_a_listed_finding_is_gone(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    _camp(cfg)
+    rec = _defer(cfg)
+    _rereview(cfg, F.review()["verdicts"][F.REVIEWER]["findings"][:1])
+    before = S.read_state(cfg, CID)
+    out = _nw(cfg, monkeypatch, "escalations", "answer", rec["id"], "--choose", "2", "--yes",
+              code=1)
+    assert "conformance_reviewer#1" in out and "is not a finding" in out
+    assert ESC.read(cfg, rec["id"])["status"] == "open"
+    assert S.read_state(cfg, CID) == before and "human_overrides" not in before
+
+
 def test_skills_name_the_defer_command():
     steward = (ROOT / "skills/nw-steward/SKILL.md").read_text(encoding="utf-8")
     conduct = (ROOT / "skills/nw-conduct/SKILL.md").read_text(encoding="utf-8")
     assert "nw queue escalate <cid> --defer" in steward
     assert "--from steward:<P> --yes" in steward
-    assert "answered only with the human's own words" in " ".join(steward.split())
+    text = " ".join(steward.split())
+    assert "**first** (this queue write is yours" in text
+    assert "nw escalations answer <id> --choose <n> --by steward:<P> --yes" in text
+    assert '"Human away" leaves that record open' in text
+    assert "answered only with the human's own words" in text
     assert "nw queue escalate <campaign> --defer" in conduct
     assert "do not record a `wait`" in " ".join(conduct.split())

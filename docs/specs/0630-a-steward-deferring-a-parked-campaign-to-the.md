@@ -173,6 +173,10 @@ does what the label says.
   files: `--defer` opened ESC-0001 with the three default options and 16 finding facts. A
   headless Firefox screenshot of the dashboard showed it under Needs you. `notify-send` returned
   ok; the notification itself was not watched on screen.
+- Loop 1 (review): added tests for a review that changes between `--defer` and the answer, an
+  unreadable review, the cut park detail and the rest of the steward instructions.
+  `tests/test_deferred_park_escalation.py`: 20 passed. The new review tests fail when the answer
+  recomputes the findings, or when the unreadable-review guard is removed.
 
 ### As shipped
 
