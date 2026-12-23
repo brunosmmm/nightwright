@@ -2,9 +2,10 @@
 id: SPEC-0642
 title: "nw queue jobs cancel on a gate job ends it cancelled, not as a transport failure with a worker cooldown"
 short_title: "Cancel a gate job without a cooldown"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-23
+updated: 2026-12-23
 kind: feature
 source_idea: IDEA-1591
 tags: [gates, remote, slurm, queue]
