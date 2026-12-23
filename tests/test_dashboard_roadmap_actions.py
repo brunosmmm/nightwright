@@ -11,7 +11,7 @@ from nightwright.agentic import mailbox as MB
 from nightwright.agentic import roadmap_view as RV
 from nightwright.agentic import store as S
 from nightwright.agentic.dashboard import answers as ANS
-from test_agentic_e2e import SPEC_ACCEPTED, added, make_cfg, make_repo, script
+from test_agentic_e2e import SPEC_ACCEPTED, added, make_cfg, make_repo, script, write_review
 from test_dashboard_answers import Srv, mask, tree
 from waits import WAIT_S
 
@@ -225,7 +225,6 @@ def test_apply_refuses_when_a_campaign_appeared(world, monkeypatch):
     ("owner: t\n", "owner: t\ndepends_on: [SPEC-0002]\n", "still needs SPEC-0002"),
     ("status: accepted", "status: draft", "is draft, not accepted"),
     ("status: accepted", "status: done", "finished or gone"),
-    ("run the gates", "run all the gates", ""),
 ])
 def test_apply_refuses_after_the_spec_changed(world, old, new, words):
     plan = preview(world["srv"])
@@ -233,8 +232,22 @@ def test_apply_refuses_after_the_spec_changed(world, old, new, words):
     path.write_text(path.read_text().replace(old, new))
     before = tree(world["cfg"])
     st, out = confirm(world["srv"], plan)
-    assert st == 409 and words in out["error"], out          # the last: review or token
+    assert st == 409 and words in out["error"], out
     assert tree(world["cfg"]) == before
+
+
+@pytest.mark.parametrize("sid,form,name", [
+    (ADD, "add", "0001-trivial.md"), (CLOSE, "close", "0002-ticked.md"),
+])
+def test_the_token_is_bound_to_the_spec_text(world, sid, form, name):
+    """Only the body changes, so every condition still holds and the token alone refuses."""
+    plan = preview(world["srv"], sid, form)
+    path = world["repo"] / "docs" / "specs" / name
+    path.write_text(path.read_text().replace("run the gates", "run all the gates"))
+    if form == "add":                               # reviews are keyed by the text's sha
+        write_review(world["cfg"], path, sid)
+    refused(world, sid, form, plan, "preview it again", "changed")
+    assert MB.read_inbox(world["cfg"], "conductor") == [] and campaigns(world["cfg"]) == []
 
 
 def test_apply_refuses_a_changed_plan_value_and_a_bad_or_expired_token(world, monkeypatch):
@@ -285,6 +298,11 @@ def test_both_routes_refuse_a_denied_identity(world, monkeypatch):
         st, out = s.post(url(step), {"form": "add"})
         assert (st, out["reason"]) == (403, "identity")
     assert campaigns(world["cfg"]) == []
+
+
+def test_the_workflow_doc_names_both_actions():
+    text = " ".join((ROOT / "docs" / "WORKFLOW.md").read_text().split())
+    assert "Add to queue" in text and "Ask the conductor to check and close" in text
 
 
 # ---- the conductor's rule ---------------------------------------------------------------------

@@ -1703,15 +1703,17 @@ function createApp(env) {
     e.actSig = sig;
     var nodes = [];
     function add(node, key) { node.nwKey = key; nodes.push(node); return node; }
+    /* focus can be put on these, also on the node a later paint makes in their place */
+    function landing(node, key) { node.setAttribute("tabindex", "-1"); return add(node, key); }
     function act(text, cls, key, fn) {
       var b = button(text, cls, fn);
       b.nwKey = key;
       if (e.busy) b.setAttribute("aria-disabled", "true");
       return b;
     }
-    if (e.msg) add(el("p", "msg " + e.msg.cls, e.msg.text), "msg").setAttribute("role", "status");
+    if (e.msg) landing(el("p", "msg " + e.msg.cls, e.msg.text), "msg").setAttribute("role", "status");
     if (pre) {
-      var box = add(el("div", "road-preview"), "preview"), bar = el("div", "road-choices");
+      var box = landing(el("div", "road-preview"), "preview"), bar = el("div", "road-choices");
       [pre.res.summary].concat(pre.res.effects || []).forEach(function (line, i) {
         box.appendChild(el("p", i ? "" : "road-summary", line));
       });
@@ -1745,9 +1747,7 @@ function createApp(env) {
       if (after !== before) env.scrollBy(0, after - before);
     }
     var key = to || held, hit = key && findKey(e.act, key);
-    if (!hit) return;
-    if (key === "preview" || key === "msg") hit.setAttribute("tabindex", "-1");
-    if (doc.activeElement !== hit) hit.focus({ preventScroll: true });
+    if (hit && doc.activeElement !== hit) hit.focus({ preventScroll: true });
   }
   async function planRow(e) {
     if (e.busy || !e.action) return;

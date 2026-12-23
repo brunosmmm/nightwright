@@ -555,8 +555,10 @@ def test_add_is_offered_exactly_where_every_condition_holds(cfg, admit):
     assert {k for k, v in got.items() if v == {"kind": "add"}} == {S(1), S(14)}
     assert got[S(17)]["kind"] == "close"
     assert all(v is None for k, v in got.items() if k not in (S(1), S(14), S(17)))
-    assert loose in got or len(got) == 19
+    assert len(got) == 19                           # 18 specs and the loose campaign's row
     assert sorted(asked) == [S(1), S(14), S(15), S(16)]     # never for a row already excluded
+    (row,) = [r for r in flat(RV.build(cfg)) if r["campaign"] == loose]
+    assert row["spec_status"] is None and row["action"] is None
     rows = by_id(RV.build(cfg))
     assert RV.action_blocker(cfg, rows[S(15)], "add") == "no spec review"
 
@@ -581,20 +583,25 @@ def test_close_is_offered_on_ticked_specs_and_finished_epics(cfg, admit):
 def test_a_request_is_read_from_the_mailbox(cfg, admit, monkeypatch):
     spec(cfg, 1, body=TICKED)
     spec(cfg, 2, body=TICKED)
+    spec(cfg, 3, body=TICKED)
 
-    def ask(n, kind="request"):
-        return MB.send(cfg, to="conductor", frm="human", kind=kind,
-                       text=f"Check and close {S(n)}: title")
+    def ask(n, kind="request", frm="human", **kw):
+        return MB.send(cfg, to="conductor", frm=frm, kind=kind,
+                       text=f"Check and close {S(n)}: title", **kw)
 
-    def reply(msg, text, kind="answer"):
-        return MB.send(cfg, to="human", frm="conductor", kind=kind, re=msg["id"], text=text)
+    def reply(msg, text, kind="answer", frm="conductor"):
+        return MB.send(cfg, to="human", frm=frm, kind=kind, re=msg["id"], text=text)
 
     ask(2, kind="info")                             # not a request
     first = ask(1)
     reply(first, "working on it", kind="info")      # another kind leaves it open
+    reply(first, "not the conductor", frm="human")  # so does another sender's answer
+    ask(2, frm="conductor")                         # not from the human
+    ask(3, campaign=camp(cfg, "IDEA-8-20261223-c001", "MERGED"))    # about a campaign
     got = actions(cfg)
     assert got[S(1)] == {"kind": "close", "requested_at": first["ts"], "answer": None}
-    assert got[S(2)]["requested_at"] is None
+    untouched = {"kind": "close", "requested_at": None, "answer": None}
+    assert got[S(2)] == untouched and got[S(3)] == untouched
     done = reply(first, "two  boxes\nare\tmissing " + "x" * 600)
     got = actions(cfg)[S(1)]
     assert got["requested_at"] is None and got["answer"]["at"] == done["ts"]

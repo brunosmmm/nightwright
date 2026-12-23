@@ -329,6 +329,12 @@ One new module, `tests/test_dashboard_roadmap_actions.py`, with
   review (SPEC-0496) or an unmet dependency (SPEC-0572). Build time 1.42 s with the `plan_add`
   calls and 0.70 s without: under the 1 s limit on the difference.
 - The `nw-conduct` rows were read against AC12 and the `docs/WORKFLOW.md` text against AC14.
+- After review: the result and preview nodes now carry `tabindex="-1"` from the paint that makes
+  them, so a refetch cannot drop the focus. In headless Chromium, `document.activeElement` was
+  still the result message 8 s after the roadmap showed the change, for both actions. Added tests
+  for that focus, for the token's binding to the spec text (both forms), for the sender and
+  campaign filters on requests and answers, and for the two actions in `docs/WORKFLOW.md`; the
+  focus, token and filter tests each failed with the guarded code removed.
 
 ### As shipped
 

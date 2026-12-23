@@ -2997,6 +2997,9 @@ test("roadmap actions: preview, Cancel without an apply, Confirm with the token,
   assert.ok(roadCalls(t).filter((c) => !c.opts.method).length > gets);
   await redraw(t, mkDoc(t, ["queued", [mkRow(t, "A", { state: "QUEUED" })]]));
   assert.equal(actText(t, "A"), "Added to queue as A-20261223-0001");     // the result stays
+  const msg = byClass(actOf(roadRow(t, "A")), "msg")[0];                 // and keeps the focus:
+  assert.equal(t.doc.activeElement, msg);
+  assert.equal(msg.attrs.tabindex, "-1");                                // a browser needs this
 });
 
 test("roadmap actions: a close request, its mail error, a refusal and a timeout", ROAD_SKIP, async () => {
