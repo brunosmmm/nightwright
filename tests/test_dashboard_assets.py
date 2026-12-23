@@ -146,6 +146,16 @@ def test_roadmap_links_are_tall_focusable_and_use_tokens():
             assert re.fullmatch(r"var\(--[a-z][a-z0-9-]*\)|none|inherit", decls[prop]), (selectors, prop)
 
 
+def test_roadmap_actions_are_tall_focusable_and_wrap():
+    """SPEC-0637: the action buttons are 44 px targets with a focus outline and wrap at 360 px."""
+    button = declared(".road-act button")
+    assert button["min-height"] == "44px" and button["max-width"] == "100%"
+    assert button["overflow-wrap"] == "anywhere"
+    assert declared(".road-act button:focus-visible")["outline"].endswith("var(--fg)")
+    assert declared(".road-choices")["flex-wrap"] == "wrap"
+    assert declared(".road-act")["min-width"] == "0"
+
+
 def test_the_roadmap_diagram_is_gone():
     """SPEC-0635: no diagram rule, renderer or container is left."""
     gone = r"road-(graph|scroll|node|box|edge|arrow|head|status|cycle|cycles|external|member|bar|project|legend|caption)\b"

@@ -638,14 +638,15 @@ function createApp(env) {
     return h;
   }
 
-  async function post(path, body) {
+  async function post(path, body, ms) {
     var r;
+    ms = ms || WRITE_MS;
     try {
       r = await bounded(path, { method: "POST", cache: "no-store", credentials: "same-origin",
-                                headers: writeHeaders(), body: JSON.stringify(body) }, WRITE_MS, readJson);
+                                headers: writeHeaders(), body: JSON.stringify(body) }, ms, readJson);
     } catch (e) {
       return { status: 0, timeout: !!(e && e.timeout),
-               body: { error: e && e.timeout ? "No reply from the dashboard within " + (WRITE_MS / 1000) + " s." : MSG_ERR } };
+               body: { error: e && e.timeout ? "No reply from the dashboard within " + (ms / 1000) + " s." : MSG_ERR } };
     }
     var out = r.val;
     return { status: r.res.status, body: out && typeof out === "object" && !Array.isArray(out) ? out : {} };
@@ -1428,7 +1429,8 @@ function createApp(env) {
   /* ---- the queue roadmap (SPEC-0635) ---- */
   var ROAD_MS = 60000, ROAD_RETRY_MS = 6000;     /* the retry: past the server's default refresh_s */
   var INTERNAL_PROJECT = "Meta-Tools";           /* rules.INTERNAL_PROJECT: not named on a row */
-  var rd = { open: false, gen: 0, etag: null, inflight: null, again: false, timer: null, view: null };
+  var rd = { open: false, gen: 0, etag: null, inflight: null, again: false, timer: null, view: null,
+             plans: 0 };
   /* an old #/roadmap/<project> link shows the same list */
   function routeIsRoad() { return /^#\/roadmap(?:\/[^&]*)?$/.test(String(env.location.hash || "")); }
   function clearRoadTimer() {
@@ -1638,7 +1640,10 @@ function createApp(env) {
   /* a row's elements: a button that opens the details under it, and the nested rows' list */
   function roadEntry() {
     var e = { item: el("li"), details: el("div", "road-details hidden"), kids: el("ul"), open: false,
-              link: null, text: null, more: null };
+              link: null, text: null, more: null,
+              /* SPEC-0637: the action area, its open preview and the last result */
+              act: el("div", "road-act"), actSig: null, id: null, action: null, preview: null,
+              msg: null, busy: false };
     e.button = button("", "road-row", function () {
       e.open = !e.open;
       e.button.setAttribute("aria-expanded", String(e.open));
@@ -1662,6 +1667,7 @@ function createApp(env) {
      r.blocked_by.length ? "blocked: " + r.blocked_by.join("; ") : null,
      r.ticked_not_closed ? "ticked, not closed" : null,
      r.parts ? r.parts.finished + "/" + r.parts.total + " parts finished" : null,
+     r.action && r.action.requested_at ? "close requested" : null,
      r.note].forEach(function (mark) { if (mark) parts.push(["road-mark", mark]); });
     var text = JSON.stringify(parts);
     if (text === e.text) return;
@@ -1675,22 +1681,138 @@ function createApp(env) {
                  "Frees: " + (r.frees_ids.join(", ") || "nothing")];
     if (r.parent) lines.push("Part of: " + r.parent.id + (r.parent.title ? " " + r.parent.title : ""));
     var more = JSON.stringify([lines, r.campaign]);
-    if (more === e.more) return;
-    e.more = more;
-    var nodes = lines.map(function (line) { return el("p", "", line); });
-    e.link = r.campaign ? link("Open campaign " + r.campaign, r.campaign) : null;
-    if (e.link) nodes.push(e.link);
-    e.details.replaceChildren.apply(e.details, nodes);
+    if (more !== e.more) {
+      e.more = more;
+      var nodes = lines.map(function (line) { return el("p", "", line); });
+      e.link = r.campaign ? link("Open campaign " + r.campaign, r.campaign) : null;
+      if (e.link) nodes.push(e.link);
+      nodes.push(e.act);
+      e.details.replaceChildren.apply(e.details, nodes);
+    }
+    e.id = r.id;
+    e.action = r.action || null;
+    if (e.preview && (!e.action || e.action.kind !== e.preview.kind)) e.preview = null;
+    paintAct(e);
+  }
+  /* ---- add to queue / ask to close (SPEC-0637) ---- */
+  /* Writes only what changed; an open preview is not rebuilt by a refresh. */
+  function paintAct(e) {
+    var a = e.action, pre = e.preview;
+    var sig = JSON.stringify([pre ? pre.n : a, e.busy, e.msg]);
+    if (sig === e.actSig) return;
+    e.actSig = sig;
+    var nodes = [];
+    function add(node, key) { node.nwKey = key; nodes.push(node); return node; }
+    function act(text, cls, key, fn) {
+      var b = button(text, cls, fn);
+      b.nwKey = key;
+      if (e.busy) b.setAttribute("aria-disabled", "true");
+      return b;
+    }
+    if (e.msg) add(el("p", "msg " + e.msg.cls, e.msg.text), "msg").setAttribute("role", "status");
+    if (pre) {
+      var box = add(el("div", "road-preview"), "preview"), bar = el("div", "road-choices");
+      [pre.res.summary].concat(pre.res.effects || []).forEach(function (line, i) {
+        box.appendChild(el("p", i ? "" : "road-summary", line));
+      });
+      bar.appendChild(act("Confirm", "road-confirm", "confirm", function () { applyRow(e); }));
+      bar.appendChild(act("Cancel", "road-cancel", "cancel", function () {
+        if (e.busy) return;
+        e.preview = null;
+        repaintAct(e, "go");
+      }));
+      box.appendChild(bar);
+    } else if (a && a.requested_at) {
+      add(el("p", "", "Close requested " + String(a.requested_at).slice(0, 10) + " " +
+             clock(a.requested_at) + ", not answered yet"), "sent");
+    } else if (a) {
+      if (a.answer) add(el("p", "road-answer", "Conductor answered: " + a.answer.text), "answer");
+      add(act(a.kind === "add" ? "Add to queue" : "Ask the conductor to check and close",
+              "road-go", "go", function () { planRow(e); }), "go");
+    }
+    e.act.replaceChildren.apply(e.act, nodes);
+  }
+  /* a paint the reader asked for: SPEC-0636's scroll correction, and the focus stays in the row
+     or goes to `to` (the preview or the message) */
+  function repaintAct(e, to) {
+    var active = doc.activeElement;
+    var held = active && e.act.contains(active) ? active.nwKey : null;
+    var anchor = roadAnchor(null);
+    var before = anchor && anchor.button.getBoundingClientRect().top;
+    paintAct(e);
+    if (anchor && env.scrollBy) {
+      var after = anchor.button.getBoundingClientRect().top;
+      if (after !== before) env.scrollBy(0, after - before);
+    }
+    var key = to || held, hit = key && findKey(e.act, key);
+    if (!hit) return;
+    if (key === "preview" || key === "msg") hit.setAttribute("tabindex", "-1");
+    if (doc.activeElement !== hit) hit.focus({ preventScroll: true });
+  }
+  async function planRow(e) {
+    if (e.busy || !e.action) return;
+    var gen = rd.gen, kind = e.action.kind;
+    var path = "/api/roadmap/" + encodeURIComponent(e.id) + "/plan";
+    e.busy = true;
+    e.msg = null;
+    repaintAct(e);
+    var r = await post(path, { form: kind }, ROAD_READ_MS);
+    if (badCsrf(r) && await refreshCsrf()) r = await post(path, { form: kind }, ROAD_READ_MS);
+    e.busy = false;
+    if (gen !== rd.gen) return;
+    var to = null;
+    if (r.status === 200 && r.body.plan_token) {
+      if (e.action && e.action.kind === kind) {      /* else a refresh took the action away */
+        rd.plans += 1;
+        e.preview = { kind: kind, res: r.body, n: rd.plans };
+        to = "preview";
+      }
+    } else {
+      e.msg = { cls: "err", text: refusalText(r) };
+      to = "msg";
+    }
+    repaintAct(e, to);
+  }
+  async function applyRow(e) {
+    var pre = e.preview;
+    if (e.busy || !pre) return;
+    var gen = rd.gen;
+    e.busy = true;
+    e.msg = null;
+    repaintAct(e);
+    var r = await post("/api/roadmap/" + encodeURIComponent(e.id) + "/apply",
+                       { form: pre.kind, plan_token: pre.res.plan_token }, ROAD_READ_MS);
+    if (badCsrf(r)) await refreshCsrf();
+    e.busy = false;
+    if (gen !== rd.gen) return;
+    e.preview = null;
+    if (r.status === 200) {
+      var done = pre.kind === "add" ? "Added to queue as " + r.body.campaign : "Request sent to the conductor";
+      e.msg = r.body.mail_error
+        ? { cls: "warn", text: done + ". The mail reported an error: " + r.body.mail_error }
+        : { cls: "ok", text: done };
+    } else {
+      e.msg = { cls: "err", text: refusalText(r) +
+                (r.status === 0 || r.status >= 500 ? " It may have been applied: check the row." : "") };
+    }
+    repaintAct(e, "msg");
+    loadRoad("rev");
   }
   /* the focused row control inside the list, if any */
   function roadFocus() {
     var active = doc.activeElement;
-    var entry = active && rd.view.order.find(function (e) { return e.button === active || e.link === active; });
-    return entry ? { entry: entry, link: entry.link === active } : null;
+    var entry = active && rd.view.order.find(function (e) {
+      return e.button === active || e.link === active || e.act.contains(active);
+    });
+    if (!entry) return null;
+    return { entry: entry, link: entry.link === active,
+             key: entry.act.contains(active) ? active.nwKey : null };
   }
   function restoreFocus(focus) {
     if (!focus || rd.view.order.indexOf(focus.entry) < 0) return;
-    var target = (focus.link && focus.entry.link) || focus.entry.button;
+    var target = (focus.link && focus.entry.link) ||
+      (focus.key && (findKey(focus.entry.act, focus.key) || findKey(focus.entry.act, "msg"))) ||
+      focus.entry.button;
     if (doc.activeElement !== target) target.focus({ preventScroll: true });
   }
 

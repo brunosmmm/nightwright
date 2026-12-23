@@ -1329,7 +1329,8 @@ async function openRoad(hash = "#/roadmap", road) {
 }
 
 const detailsOf = (row) => row.parentNode.children[1];
-const detailLines = (row) => detailsOf(row).children.map((c) => c.textContent);
+const actOf = (row) => byClass(detailsOf(row), "road-act")[0];
+const detailLines = (row) => detailsOf(row).children.filter((c) => c !== actOf(row)).map((c) => c.textContent);
 const campaignLink = (row) => byClass(detailsOf(row), "camp")[0];
 
 test("roadmap: the list is `nw queue roadmap`, with campaign links", ROAD_SKIP, async () => {
@@ -1466,7 +1467,8 @@ test("roadmap: a failed fetch keeps the list; a later 304 or 200 clears the mess
 const mkRow = (t, id, over = {}) => ({ ...t.docs.doc.sections[0].rows[0], id, key: `Meta-Tools/${id}`,
   title: `title ${id}`, project: "Meta-Tools", spec_status: "accepted", campaign: null, state: null,
   needs: [], frees: 0, frees_ids: [], parent: null, also_needs: [], after: [], cycle: [], blocked_by: [],
-  park_reason: null, hold: null, ticked_not_closed: false, parts: null, note: null, children: [], ...over });
+  park_reason: null, hold: null, ticked_not_closed: false, parts: null, note: null, action: null,
+  children: [], ...over });
 const mkDoc = (t, ...sections) => ({ ...t.docs.doc,
   sections: sections.map(([key, rows]) => ({ key, title: key.toUpperCase(), rows })) });
 /* a changed 200 with this document */
@@ -2910,4 +2912,137 @@ test("SPEC-0627 rows: a snapshot that changes only spec_title redraws the row", 
   await t.app.poll();
   assertTitle(cardsOf(t)[0], "SPEC-1", "the spec title");
   assertTitle(doneOf(t)[0], "SPEC-1", "the spec title");
+});
+
+/* ---- add to queue / ask to close (SPEC-0637) ---- */
+
+const PLAN = { summary: "Add A to the queue", effects: ["Profile balanced.", "A slot is free."], plan_token: "9.tok" };
+const ADD = { action: { kind: "add" } };
+const CLOSE = (over = {}) => ({ action: { kind: "close", requested_at: null, answer: null, ...over } });
+const actButtons = (t, id) => actOf(roadRow(t, id)).find((e) => e.tag === "button");
+const actText = (t, id) => actOf(roadRow(t, id)).textContent;
+const press = async (t, id, label) => {
+  const b = actButtons(t, id).find((e) => e.textContent === label);
+  assert.ok(b, `no ${label}: ${actText(t, id)}`);
+  b.focus();
+  b.click();
+  await settled(t);
+  return b;
+};
+const posts = (t) => t.calls.filter((c) => c.opts.method === "POST");
+
+/* rows A (add), B (close), C (none); `t.reply(url, body)` answers the POSTs */
+async function actRoad(rows) {
+  const t = setup({ hash: "#/roadmap" });
+  t.env.csrf = () => "c1";
+  t.docs = roadDocs();
+  t.rev = "r1";
+  t.tag = "a";
+  t.body = mkDoc(t, ["can_start", rows ? rows(t)
+    : [mkRow(t, "A", ADD), mkRow(t, "B", CLOSE()), mkRow(t, "C")]]);
+  t.reply = (url) => resp(200, url.endsWith("/plan") ? PLAN : { summary: "ok", campaign: "A-20261223-0001" });
+  const answer = () => {
+    const { url, opts } = t.calls[t.calls.length - 1];
+    if (opts.method === "POST") return t.reply(url, JSON.parse(opts.body));
+    if (url === "/api/roadmap") {
+      return opts.headers["If-None-Match"] === `"${t.tag}"` ? resp(304, null) : resp(200, t.body, { etag: `"${t.tag}"` });
+    }
+    return resp(200, snap({ rev: t.rev }), { etag: `"${t.rev}"`, date: httpDate(GEN) });
+  };
+  for (let i = 0; i < 300; i += 1) t.script.push(answer);
+  t.go = async (h) => { t.location.hash = h; t.app.route(); await settled(t); };
+  t.bump = async (rev) => { t.rev = rev; await t.app.poll(); await settled(t); };
+  t.wait = (ms) => t.clock.advance(ms, () => settled(t));
+  t.app.start();
+  await settled(t);
+  for (const r of roadRows(t)) r.click();
+  return t;
+}
+
+test("roadmap actions: a button per action, the sent mark and the answer", ROAD_SKIP, async () => {
+  const t = await actRoad((t) => [mkRow(t, "A", ADD), mkRow(t, "B", CLOSE()), mkRow(t, "C"),
+    mkRow(t, "D", CLOSE({ requested_at: "2026-12-23T10:00:00+00:00" })),
+    mkRow(t, "E", CLOSE({ answer: { at: "x", text: "one <box> open" } }))]);
+  assert.deepEqual(actButtons(t, "A").map((b) => b.textContent), ["Add to queue"]);
+  assert.deepEqual(actButtons(t, "B").map((b) => b.textContent), ["Ask the conductor to check and close"]);
+  assert.equal(actText(t, "C"), "");
+  assert.match(actText(t, "D"), /^Close requested 2026-12-23 \d\d:\d\d, not answered yet$/);
+  assert.equal(actButtons(t, "D").length, 0);
+  assert.ok(roadRow(t, "D").textContent.includes("close requested"));
+  assert.ok(!roadRow(t, "B").textContent.includes("close requested"));
+  assert.ok(actText(t, "E").startsWith("Conductor answered: one <box> open"));
+  assert.equal(actButtons(t, "E").length, 1);
+});
+
+test("roadmap actions: preview, Cancel without an apply, Confirm with the token, then a refetch", ROAD_SKIP, async () => {
+  const t = await actRoad();
+  await press(t, "A", "Add to queue");
+  assert.equal(posts(t)[0].url, "/api/roadmap/A/plan");
+  assert.deepEqual(JSON.parse(posts(t)[0].opts.body), { form: "add" });
+  assert.equal(posts(t)[0].opts.headers["X-NW-CSRF"], "c1");
+  for (const line of [PLAN.summary, ...PLAN.effects]) assert.ok(actText(t, "A").includes(line), line);
+  assert.ok(t.doc.activeElement.classList.contains("road-preview"));
+  await press(t, "A", "Cancel");
+  assert.equal(posts(t).length, 1);
+  assert.equal(t.doc.activeElement.textContent, "Add to queue");
+  await press(t, "A", "Add to queue");
+  const gets = roadCalls(t).filter((c) => !c.opts.method).length;
+  await press(t, "A", "Confirm");
+  const apply = posts(t)[posts(t).length - 1];
+  assert.equal(apply.url, "/api/roadmap/A/apply");
+  assert.deepEqual(JSON.parse(apply.opts.body), { form: "add", plan_token: "9.tok" });
+  assert.equal(apply.opts.headers["X-NW-CSRF"], "c1");
+  assert.ok(actText(t, "A").startsWith("Added to queue as A-20261223-0001"));
+  assert.ok(t.doc.activeElement.classList.contains("msg"));
+  assert.ok(roadCalls(t).filter((c) => !c.opts.method).length > gets);
+  await redraw(t, mkDoc(t, ["queued", [mkRow(t, "A", { state: "QUEUED" })]]));
+  assert.equal(actText(t, "A"), "Added to queue as A-20261223-0001");     // the result stays
+});
+
+test("roadmap actions: a close request, its mail error, a refusal and a timeout", ROAD_SKIP, async () => {
+  const t = await actRoad();
+  t.reply = (url) => resp(200, url.endsWith("/plan") ? PLAN : { summary: "ok", mail_error: "not woken" });
+  await press(t, "B", "Ask the conductor to check and close");
+  await press(t, "B", "Confirm");
+  assert.ok(actText(t, "B").startsWith("Request sent to the conductor. The mail reported an error: not woken"));
+  t.reply = () => resp(409, { error: "A has a live campaign", status: "not_applied" });
+  await press(t, "A", "Add to queue");
+  assert.ok(actText(t, "A").includes("A has a live campaign"));
+  assert.ok(!actText(t, "A").includes("Confirm"));
+  t.reply = (url) => (url.endsWith("/plan") ? resp(200, PLAN) : new Promise(() => {}));
+  await press(t, "A", "Add to queue");
+  await press(t, "A", "Confirm");
+  await t.wait(30001);
+  assert.ok(actText(t, "A").includes("within 30 s"), actText(t, "A"));
+  assert.ok(actText(t, "A").includes("may have been applied: check the row"));
+});
+
+test("roadmap actions: a second activation while busy sends nothing", ROAD_SKIP, async () => {
+  const t = await actRoad();
+  let release;
+  t.reply = () => new Promise((r) => { release = r; });
+  await press(t, "A", "Add to queue");
+  const busy = actButtons(t, "A")[0];
+  assert.equal(busy.attrs["aria-disabled"], "true");
+  assert.equal(busy.attrs.disabled, undefined);
+  assert.equal(t.doc.activeElement, busy);
+  busy.click();
+  assert.equal(posts(t).length, 1);
+  release(resp(200, PLAN));
+  await settled(t);
+  await press(t, "A", "Confirm");
+  for (const b of actButtons(t, "A")) b.click();
+  assert.equal(posts(t).length, 2);
+});
+
+test("roadmap actions: a 200 keeps the preview and focus; a lost action drops it", ROAD_SKIP, async () => {
+  const t = await actRoad();
+  await press(t, "A", "Add to queue");
+  const confirm = actButtons(t, "A")[0];
+  confirm.focus();
+  await redraw(t, mkDoc(t, ["can_start", [mkRow(t, "B", CLOSE()), mkRow(t, "A", { ...ADD, frees: 2 })]]));
+  assert.equal(actButtons(t, "A")[0], confirm);
+  assert.equal(t.doc.activeElement, confirm);
+  await redraw(t, mkDoc(t, ["can_start", [mkRow(t, "A")]]));
+  assert.equal(actText(t, "A"), "");
 });

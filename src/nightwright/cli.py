@@ -2373,8 +2373,10 @@ def spec_reviews_cmd(cfg, verdict, as_json):
 @click.option("--json", "as_json", is_flag=True, help="emit nw.spec.verify.v1")
 @click.option("--strict", is_flag=True,
               help="exit 1 if any mechanical check failed (SPEC-0117)")
+@click.option("--file", "file_", type=click.Path(dir_okay=False),
+              help="audit this copy of the spec, e.g. one in a worktree (SPEC-0637)")
 @click.pass_obj
-def spec_verify_cmd(cfg, spec_id, as_json, strict):
+def spec_verify_cmd(cfg, spec_id, as_json, strict, file_):
     """Post-hoc Definition-of-Done audit for an internal SPEC-NNNN (SPEC-0117).
 
     Mechanical checks only (AC boxes, Test plan present, epic children/Breakdown). Does not
@@ -2385,14 +2387,16 @@ def spec_verify_cmd(cfg, spec_id, as_json, strict):
     nw spec verify SPEC-0117
     nw spec verify SPEC-0117 --json
     nw spec verify SPEC-0117 --strict
+    nw spec verify SPEC-0117 --strict --file WORKTREE/docs/specs/0117-slug.md
     """
     import json as _json
     import sys
 
-    from .verify import verify_spec
+    from .verify import verify_spec, verify_spec_copy
 
     try:
-        report = verify_spec(cfg, spec_id)
+        report = verify_spec(cfg, spec_id) if file_ is None else \
+            verify_spec_copy(file_, spec_id)
     except ValueError as e:
         raise click.ClickException(str(e))
     if as_json:

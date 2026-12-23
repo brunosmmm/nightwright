@@ -173,6 +173,15 @@ The dashboard's `#/roadmap` view (SPEC-0635, `GET /api/roadmap`) shows the same 
 in place (SPEC-0636) to what it needs, what it frees, its parent project and the link to its
 campaign's drilldown; a refresh keeps open rows, focus and the reading position.
 
+An opened row can also act (SPEC-0637), with a preview and a confirm step each time:
+
+- **Add to queue**, on an accepted spec that `nw queue add SPEC-NNNN` would admit now and that
+  needs nothing: it queues it with that command's defaults and mails the conductor that it did.
+- **Ask the conductor to check and close**, on a ticked spec that is not closed and on an epic
+  whose parts are all finished: it only mails the conductor a `request`. The conductor has
+  `/nw-verify` run in a worktree, sets `done` and merges only if the audit passes, and answers the
+  request. The row shows `Close requested` until then, and the answer afterwards.
+
 `nw campaign flow --aggregate [--project P] [--since D] [--until D] [--json]` and the
 dashboard's `#/flow` page (SPEC-0614, `GET /api/flow/aggregate`) sum the flow over many
 campaigns: transition counts, node time and cost, and loops, with the sample size.

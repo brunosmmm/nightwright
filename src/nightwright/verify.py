@@ -8,6 +8,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import yaml
+
 from .specmeta import sections, split_frontmatter
 from .specs import _find_spec, _is_outbound_spec_id, _specs_dir
 
@@ -65,6 +67,23 @@ def verify_spec(cfg, spec_id: str) -> dict:
     specs_dir = Path(_specs_dir(cfg))
     path = _find_spec(specs_dir, spec_id)
     return verify_spec_file(path, specs_dir=specs_dir, spec_id=spec_id)
+
+
+def verify_spec_copy(path, spec_id: str) -> dict:
+    """`nw spec verify <id> --file` (SPEC-0637): audit that copy, with its directory as
+    `specs_dir`, never the registered one. Raises ValueError when the file is missing or its front
+    matter `id` is another."""
+    path = Path(path)
+    if not path.is_file():
+        raise ValueError(f"spec file not found: {path}")
+    try:
+        fm, _ = split_frontmatter(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as e:
+        raise ValueError(f"{path}: unreadable front matter: {e}")
+    found = (fm or {}).get("id")
+    if str(found) != spec_id:
+        raise ValueError(f"{path} is {found or 'no id'}, not {spec_id}")
+    return verify_spec_file(path, specs_dir=path.parent, spec_id=spec_id)
 
 
 def verify_spec_file(path, *, specs_dir=None, spec_id: str | None = None) -> dict:

@@ -13,7 +13,7 @@ from . import dashboard_dir
 SCHEMA = "nw.dashboard.audit.v1"
 MAX_BYTES = 5 * 1024 * 1024
 FIELDS = ("reason", "status", "method", "path", "login", "node", "node_ip", "user_agent",
-          "detail", "esc_id", "campaign", "form", "summary", "result")
+          "detail", "esc_id", "campaign", "spec_id", "form", "summary", "result")
 ACTIONS = ("refused", "plan", "answer", "apply")
 _lock = threading.Lock()
 

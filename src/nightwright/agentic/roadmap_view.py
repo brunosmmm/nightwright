@@ -1,6 +1,7 @@
 """`nw.dashboard.roadmap.v1` (SPEC-0632): every unfinished internal spec and every live campaign,
 grouped by what can start and what blocks it, each waiting row nested under one blocker. Read-only;
-admission and delivery are `queue`'s own rules. Queue side: never imports the dashboard."""
+admission and delivery are `queue`'s own rules. Each row's `action` (SPEC-0637) says what the
+dashboard may offer on it. Queue side: never imports the dashboard."""
 from __future__ import annotations
 
 import os
@@ -15,6 +16,7 @@ from .. import specs as SP
 from ..rules import INTERNAL_PROJECT
 from ..spec_scope import is_internal_idea
 from ..specmeta import split_frontmatter
+from . import mailbox as MB
 from . import queue as Q
 from . import store
 
@@ -28,6 +30,10 @@ SECTIONS = (("running", "Running"), ("parked", "Parked"), ("queued", "Queued"),
             ("open_projects", "Open projects"))
 _NOTES = {"ABANDONED": "campaign abandoned", "MERGED": "campaign merged",
           "HANDED_OFF": "campaign handed off"}
+_UNREADABLE_NOTE = "unreadable front matter"
+CLOSE_REQUEST = "Check and close "          # how a close request starts, written and matched
+_CLOSE_RE = re.compile(re.escape(CLOSE_REQUEST) + r"([A-Z]+-\d+):")
+ANSWER_MAX = 500
 # a backtick fence's info string holds no backtick (CommonMark): such a line is inline code
 _FENCE_RE = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$")
 _BOX_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+\[([ xX~-])\]")    # `~` / `-`: partly done
@@ -169,7 +175,8 @@ def _row(rid: str, **fields) -> dict:
             "project": INTERNAL_PROJECT, "campaign": None, "state": None, "park_reason": None,
             "blocked_by": [], "after": [], "also_needs": [], "cycle": [], "frees": 0,
             "ticked_not_closed": False, "parts": None, "note": None, "hold": None,
-            "key": None, "needs": [], "frees_ids": [], "parent": None, "children": [], **fields}
+            "key": None, "needs": [], "frees_ids": [], "parent": None, "children": [],
+            "action": None, **fields}
 
 
 def _campaign_fields(cfg, st: dict, backlog: dict) -> tuple[dict, dict]:
@@ -278,7 +285,7 @@ def _collect(cfg, specs_dir, specs: dict, campaigns: list) -> tuple[dict, dict, 
         if group:
             newest[sid] = _newest(group).get("state")
         if fm.get(UNREADABLE):
-            row["note"] = "unreadable front matter"
+            row["note"] = _UNREADABLE_NOTE
         rows[sid] = row
     for st in loose:
         key = str(st.get("id"))
@@ -363,6 +370,74 @@ def _section(row: dict, st: dict | None, newest: str | None, blocked: bool,
     return "needs_acceptance"
 
 
+def action_blocker(cfg, row: dict, kind: str) -> str | None:
+    """Why the row does not allow `kind` (`add` or `close`), in words for the human; None when it
+    does (SPEC-0637). The view and the dashboard's apply route both ask here. Writes nothing."""
+    sid = row["id"]
+    if row["spec_status"] is None or row["project"] != INTERNAL_PROJECT:    # a loose campaign
+        return f"{sid} is not an internal spec"
+    if row["note"] == _UNREADABLE_NOTE:
+        return f"{sid} has unreadable front matter"
+    if row["state"] and row["state"] not in store.TERMINAL_STATES:
+        return f"{sid} has a live campaign {row['campaign']} ({row['state']})"
+    epic, parts = row["kind"] == "epic", row["parts"]
+    closable = (bool(parts and parts["total"] and parts["finished"] == parts["total"]) if epic
+                else row["ticked_not_closed"])
+    if kind == "close":
+        if closable:
+            return None
+        return (f"{sid} has unfinished parts or none" if epic else
+                f"{sid} is not fully ticked and open")
+    if epic:
+        return f"{sid} is an epic: its parts are queued, not the epic"
+    if row["spec_status"] != "accepted":
+        return f"{sid} is {row['spec_status']}, not accepted"
+    if row["state"] in ("MERGED", "HANDED_OFF"):
+        return f"{sid} already has a {row['state']} campaign {row['campaign']}"
+    if row["needs"]:
+        return f"{sid} still needs {', '.join(row['needs'])}"
+    if row["cycle"]:
+        return f"{sid} is in a dependency cycle with {', '.join(row['cycle'])}"
+    if closable:
+        return f"{sid} is fully ticked: check and close it instead of building it again"
+    try:
+        Q.plan_add(cfg, sid)
+    except (Exception, SystemExit) as e:    # noqa: BLE001 - "not allowed", never a failed build
+        return str(e) or type(e).__name__
+    return None
+
+
+def close_requests(cfg) -> dict:
+    """`{spec id: (the newest close request, the conductor's answer to it or None)}`, read from
+    the mailbox: there is no other record of a request (SPEC-0637)."""
+    newest = {}
+    for m in MB.read_inbox(cfg, "conductor"):           # append-only: a later line is newer
+        if m.get("from") == "human" and m.get("kind") == "request" and not m.get("campaign"):
+            found = _CLOSE_RE.match(str(m.get("text") or ""))
+            if found:
+                newest[found.group(1)] = m
+    answers = {str(m.get("re")): m for m in MB.read_inbox(cfg, "human")
+               if m.get("kind") == "answer" and m.get("from") == "conductor"}
+    return {sid: (m, answers.get(str(m.get("id")))) for sid, m in newest.items()}
+
+
+def _actions(cfg, rows) -> None:
+    requests = None
+    for row in rows:
+        if action_blocker(cfg, row, "close") is None:
+            if requests is None:                        # the inboxes, at most once per build
+                requests = close_requests(cfg)
+            sent, answer = requests.get(row["id"], (None, None))
+            row["action"] = {
+                "kind": "close",
+                "requested_at": sent.get("ts") if sent and not answer else None,
+                "answer": {"at": answer.get("ts"),
+                           "text": " ".join(str(answer.get("text") or "").split())[:ANSWER_MAX]}
+                if answer else None}
+        elif action_blocker(cfg, row, "add") is None:
+            row["action"] = {"kind": "add"}
+
+
 def build(cfg) -> dict:
     """The roadmap document. Raises ValueError without an internal specs directory."""
     with Q.read_once():
@@ -424,6 +499,7 @@ def _build(cfg) -> dict:
             parts[sid] = rows[sid]["parts"] = {
                 "finished": sum(s in CLOSED for s in kids), "total": len(kids)}
 
+    _actions(cfg, rows.values())                        # after `needs`, `cycle` and `parts`
     for parent, kids in children.items():
         rows[parent]["children"] = [rows[k] for k in sorted(kids, key=order)]
     found: dict = {}

@@ -12,6 +12,7 @@
 - SPEC-0434: the CSRF / plan-token secret persists under `agentic/dashboard/secret`, so a page
   outlives a restart; a successful answer expires the snapshot cache's watermark check.
 - SPEC-0635: `GET /api/roadmap` from the roadmap cache beside the snapshot cache.
+- SPEC-0637: `POST /api/roadmap/<SPEC-NNNN>/plan|apply` (`roadmap_actions`), audited.
 - SPEC-0614: `GET /api/flow/aggregate`, the flow across campaigns (`aggregate.py`, lazy).
 - SPEC-0430: `GET /api/campaigns/<cid>` and the live run tail `GET /api/campaigns/<cid>/tail`.
 - SPEC-0432: the default bind `auto[:PORT]`, one process with a loopback listener (mode `local`)
@@ -19,8 +20,9 @@
   `TailnetSupervisor`. Both share the snapshot cache, the stream hub and the CSRF secret; the
   auth mode belongs to the listening socket, never to a request header.
 
-The only queue-side write is `escalations.apply_answer`; the server's own files live under
-`agentic/dashboard/` (`audit.jsonl`, `server.json`). Not imported by any queue-side module."""
+The queue-side writes are `escalations.apply_answer`, a parked campaign's resume / abandon
+(SPEC-0629), the roadmap's `queue.apply_add` (SPEC-0637) and mail from the human; the server's own
+files live under `agentic/dashboard/` (`audit.jsonl`, `server.json`). Not imported by any queue-side module."""
 from __future__ import annotations
 
 import contextlib
@@ -52,6 +54,7 @@ POST_MAX = 16 * 1024                # a write's JSON body (SPEC-0429)
 DEFAULT_TAIL_POLL_S = 1.0
 _ESC_ROUTE = re.compile(r"^/api/escalations/([^/]+)/(plan|answer)$")
 _ACT_ROUTE = re.compile(r"^/api/campaigns/([^/]+)/(plan|apply)$")      # SPEC-0629
+_ROAD_ROUTE = re.compile(r"^/api/roadmap/([^/]+)/(plan|apply)$")       # SPEC-0637
 _CAMPAIGN_ROUTE = re.compile(r"^/api/campaigns/([^/]+)(/tail)?$")
 
 
@@ -289,6 +292,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self._refuse(405, "method_not_allowed", "method not allowed",
                                     headers=[("Allow", "POST")])
             return self._post_answer(m.group(1), m.group(2), n, body, campaign=True)
+        m = _ROAD_ROUTE.match(path)
+        if m:
+            if method != "POST":
+                return self._refuse(405, "method_not_allowed", "method not allowed",
+                                    headers=[("Allow", "POST")])
+            return self._post_answer(m.group(1), m.group(2), n, body, roadmap=True)
         try:
             asset = AS.read_asset(path)
         except Exception as e:                  # noqa: BLE001 - a broken install must not kill us
@@ -372,11 +381,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     # ---- writes (SPEC-0428 checks, SPEC-0429 routes) ----------------------------------------
 
-    def _post_answer(self, target, action, n, raw, *, campaign=False):
-        """One checked write: an escalation's plan / answer, or (`campaign`, SPEC-0629) a parked
-        campaign's plan / apply."""
+    def _post_answer(self, target, action, n, raw, *, campaign=False, roadmap=False):
+        """One checked write: an escalation's plan / answer, (`campaign`, SPEC-0629) a parked
+        campaign's plan / apply, or (`roadmap`, SPEC-0637) a roadmap row's."""
         srv = self.server
-        tag = {"campaign": target[:100]} if campaign else {"esc_id": target[:40]}
+        tag = ({"campaign": target[:100]} if campaign else
+               {"spec_id": target[:40]} if roadmap else {"esc_id": target[:40]})
         ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
         if n is None or n > POST_MAX:
             return self._refuse(413, "body_too_large", f"the body is over {POST_MAX} bytes",
@@ -402,6 +412,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if campaign:
             from . import parked as PK
             fn = PK.plan if action == "plan" else PK.apply
+        elif roadmap:
+            from . import roadmap_actions as RA
+            fn = RA.plan if action == "plan" else RA.apply
         else:
             fn = ANS.plan if action == "plan" else ANS.answer
         nostore = [("Cache-Control", "no-store")]

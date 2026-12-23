@@ -1,7 +1,7 @@
 ---
 id: SPEC-0637
 title: "Roadmap page step 3: Add to queue, and Ask the conductor to check and close, with preview and confirm"
-status: accepted
+status: done
 owner: user
 created: 2026-12-23
 updated: 2026-12-23
@@ -226,33 +226,33 @@ error. Without the option nothing changes.
 
 ## Acceptance criteria
 
-- [ ] AC1: `action` is `{"kind": "add"}` exactly for rows that meet every Add condition: it is null
+- [x] AC1: `action` is `{"kind": "add"}` exactly for rows that meet every Add condition: it is null
       for a draft, a proposed or `in-progress` spec, an epic, unmet `needs`, a cycle, a live
       campaign (queued, running or parked), a last campaign `MERGED` or `HANDED_OFF`, a spec
       `plan_add` refuses, a loose campaign row and unreadable front matter.
-- [ ] AC2: `action.kind` is `close` for a ticked, not closed spec and for an epic with every child
+- [x] AC2: `action.kind` is `close` for a ticked, not closed spec and for an epic with every child
       finished, with no live campaign, and not for an epic with an unfinished or no child.
-- [ ] AC3: `GET /api/roadmap` still equals `nw queue roadmap --json`, the text of
+- [x] AC3: `GET /api/roadmap` still equals `nw queue roadmap --json`, the text of
       `nw queue roadmap` is unchanged, and building the view writes nothing.
-- [ ] AC4: `plan` returns the listed effects, including the split, revision and slot lines when
+- [x] AC4: `plan` returns the listed effects, including the split, revision and slot lines when
       they apply, and writes nothing outside `agentic/dashboard/`.
-- [ ] AC5: an applied add leaves the campaign state and ledger that `nw queue add --yes` leaves,
+- [x] AC5: an applied add leaves the campaign state and ledger that `nw queue add --yes` leaves,
       apart from the actor, and mails the conductor once; a mail failure keeps the campaign.
-- [ ] AC6: an applied close request appends one `request` mail from `human` to `conductor` and
+- [x] AC6: an applied close request appends one `request` mail from `human` to `conductor` and
       changes no spec file; two confirms send one mail.
-- [ ] AC7: apply refuses with a 409 and a reason, writing nothing, when a condition no longer holds
+- [x] AC7: apply refuses with a 409 and a reason, writing nothing, when a condition no longer holds
       (campaign appeared, new unmet dependency, status changed, row gone, request already open),
       when the spec file or a bound plan value changed, and when the token expired or is bad.
-- [ ] AC8: both routes refuse a missing CSRF value, a foreign origin, a non-JSON body, an unknown
+- [x] AC8: both routes refuse a missing CSRF value, a foreign origin, a non-JSON body, an unknown
       field and a denied identity, and every attempt is audited.
-- [ ] AC9: `requested_at` is set from the newest unanswered request, survives a server restart, and
+- [x] AC9: `requested_at` is set from the newest unanswered request, survives a server restart, and
       is replaced by `answer` once the conductor replies to it.
-- [ ] AC10: the page shows the button, preview, Cancel, result, refusal, sent mark and answer as
+- [x] AC10: the page shows the button, preview, Cancel, result, refusal, sent mark and answer as
       described; a second activation while busy sends nothing; a refresh keeps an open preview and
       focus, and drops the preview when the action goes away.
-- [ ] AC11: at 360 px, with a preview open, nothing scrolls sideways and the buttons are at least
+- [x] AC11: at 360 px, with a preview open, nothing scrolls sideways and the buttons are at least
       44 px high, in light and dark; no inline style, `innerHTML`, CSP or dependency change.
-- [ ] AC12: `skills/nw-conduct/SKILL.md` has the `message.close_check` row, with the same prefix
+- [x] AC12: `skills/nw-conduct/SKILL.md` has the `message.close_check` row, with the same prefix
       the server writes, and it states: the brief authorises `done` if the audit passes; the pass
       rule (`nw spec verify <id> --strict --file …` exits 0 and every acceptance criterion, Test
       plan step and Definition of done item is true, manual steps performed or recorded as
@@ -264,9 +264,9 @@ error. Without the option nothing changes.
       the merge campaign is abandoned, with the reason; a failing one at once. The
       `conductor_digest` row sends `merged` close-request campaigns to it, and a merge park
       follows the normal park row with any replacement merge keeping the note.
-- [ ] AC13: `nw spec verify <id> --file PATH` audits that file, not the registered copy, and fails
+- [x] AC13: `nw spec verify <id> --file PATH` audits that file, not the registered copy, and fails
       on a missing file or another id; without `--file` it behaves as before.
-- [ ] AC14: `docs/WORKFLOW.md` describes both actions.
+- [x] AC14: `docs/WORKFLOW.md` describes both actions.
 
 ## Test plan
 
@@ -305,6 +305,37 @@ One new module, `tests/test_dashboard_roadmap_actions.py`, with
   (`python3 tools/affected_tests.py --run uv run pytest -q`), which include the skill, import-graph,
   read-only and CSP tests; `tools/dashboard_contrast.py`; `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-12-23)
+
+- New `tests/test_dashboard_roadmap_actions.py` (routes over real sockets, AC4 to AC9, AC12), and new
+  cases in `tests/test_roadmap_view.py` (AC1 to AC3, AC9), `tests/test_verify.py` (AC13),
+  `tests/js/page_logic.test.js` (AC10) and `tests/test_dashboard_assets.py` (AC11): pass.
+- `python3 tools/affected_tests.py --guards --exclude-marks integration,tui,remote,perf --run uv run
+  pytest -q -n 6`: 7229 passed, 7 skipped, 2 failed. `test_skills` failed on the new skill row's
+  event cell, which was reworded; `test_federation_mail::test_outbox_batches_are_capped_by_count_and_bytes`
+  passed when run again. Both files then passed. The full suite was left to gating.
+- `python3 tools/test_tiers.py --check`, `python3 tools/dashboard_contrast.py` and
+  `python3 tools/spec_lint.py` exit 0.
+- Manual, fixture repo and data dir served from the worktree, headless Chromium at 1280 px and
+  360 px, light and dark: previewed both actions (focus on the preview, no sideways scroll at
+  360 px, buttons 44 px or more); with the page's roadmap refetch held, queued the spec from the CLI
+  between preview and Confirm and saw `... has a live campaign ... (QUEUED)`; added another spec;
+  sent a close request (`close requested` mark), answered it with `nw mailbox send` and saw
+  `Conductor answered: ...` with the button back. When the refetch is not held, the refresh drops the
+  preview as soon as the action goes away.
+- Manual, real data dir, read only: Add was offered on SPEC-0411 (accepted, abandoned campaign);
+  Close on the finished epics SPEC-0055, 0087, 0148, 0310, 0348, 0400 and 0608 and on the ticked
+  SPEC-0465 and SPEC-0506. Accepted specs without an action had a live campaign (SPEC-0637), no
+  review (SPEC-0496) or an unmet dependency (SPEC-0572). Build time 1.42 s with the `plan_add`
+  calls and 0.70 s without: under the 1 s limit on the difference.
+- The `nw-conduct` rows were read against AC12 and the `docs/WORKFLOW.md` text against AC14.
+
+### As shipped
+
+- A dashboard audit line has a new `spec_id` field for these routes (`dashboard/audit.py`).
+- A plan token that is malformed or does not match is a 409 `changed`.
+- `nw spec verify --file` goes through a new `verify.verify_spec_copy`.
+
 ## Rollout / migration
 
 Ship the view key, routes, page and skill row together; they are in one package. An open tab needs
@@ -313,11 +344,11 @@ migration and no flag.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 

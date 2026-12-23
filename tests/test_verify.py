@@ -125,3 +125,25 @@ t
 
     r2 = runner.invoke(cli, ["spec", "verify", "SPEC-9006", "--strict"])
     assert r2.exit_code == 1
+
+
+def test_cli_verify_file_audits_that_copy(cfg_specs, monkeypatch, tmp_path):
+    """SPEC-0637: the close audit checks the spec in its worktree, not the registered one."""
+    cfg, specs = cfg_specs
+    body = "## Acceptance criteria\n- [x] a\n## Test plan\nt\n"
+    _write_spec(specs, "9007", body, status="done")
+    other = tmp_path / "worktree"
+    other.mkdir()
+    copy = _write_spec(other, "9007", body.replace("[x]", "[ ]"), status="done")
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+
+    def run(sid, *extra):
+        return CliRunner().invoke(cli, ["spec", "verify", sid, "--strict", *extra])
+
+    assert run("SPEC-9007").exit_code == 0
+    r = run("SPEC-9007", "--file", str(copy))
+    assert r.exit_code == 1 and "unchecked" in r.output, r.output
+    r = run("SPEC-9007", "--file", str(other / "nope.md"))
+    assert r.exit_code == 1 and "spec file not found" in r.output
+    r = run("SPEC-9008", "--file", str(copy))
+    assert r.exit_code == 1 and "not SPEC-9008" in r.output

@@ -1,6 +1,7 @@
 """SPEC-0632: `nw.dashboard.roadmap.v1` and `nw queue roadmap` on a seeded specs dir and data dir."""
 import datetime as dt
 import json
+from pathlib import Path
 
 import pytest
 import yaml
@@ -8,6 +9,7 @@ from click.testing import CliRunner
 
 from fixtures.dashboard_data import _campaign, make_cfg
 from nightwright import org as ORG
+from nightwright.agentic import mailbox as MB
 from nightwright.agentic import queue as Q
 from nightwright.agentic import roadmap_view as RV
 from nightwright.cli import cli
@@ -500,3 +502,116 @@ def test_a_parent_that_cannot_be_read_has_no_title(cfg):
     rows = by_id(RV.build(cfg))
     assert rows[S(3)]["parent"] == {"id": S(1), "title": None}
     assert rows[S(4)]["parent"] == {"id": S(7), "title": None}
+
+
+# ---- the row's action (SPEC-0637) -------------------------------------------------------------
+
+TICKED = "## Acceptance criteria\n- [x] done\n"
+
+
+@pytest.fixture
+def admit(monkeypatch):
+    """`plan_add` admits every spec but those in `refuse`; records what it was asked."""
+    asked, refuse = [], {}
+
+    def plan_add(cfg, spec_id, **kw):
+        asked.append(spec_id)
+        if spec_id in refuse:
+            raise refuse[spec_id]
+        return {}
+
+    monkeypatch.setattr(Q, "plan_add", plan_add)
+    return asked, refuse
+
+
+def actions(cfg):
+    return {r["id"]: r["action"] for r in flat(RV.build(cfg))}
+
+
+def test_add_is_offered_exactly_where_every_condition_holds(cfg, admit):
+    asked, refuse = admit
+    spec(cfg, 1)                                    # allowed
+    spec(cfg, 2, "draft")
+    spec(cfg, 3, "proposed")
+    spec(cfg, 4, "in-progress")
+    spec(cfg, 5, kind="epic")
+    spec(cfg, 6, deps=(2,))
+    spec(cfg, 7, deps=(8,))
+    spec(cfg, 8, deps=(7,))
+    for n, state in ((9, "QUEUED"), (10, "IMPLEMENTING"), (11, "PARKED"), (12, "MERGED"),
+                     (13, "HANDED_OFF"), (14, "ABANDONED")):
+        spec(cfg, n)
+        camp(cfg, f"SPEC-{n:04d}-20261223-a0{n}", state, n)
+    spec(cfg, 15)
+    spec(cfg, 16)
+    refuse[S(15)] = ValueError("no spec review")
+    refuse[S(16)] = RuntimeError("boom")            # any error: not allowed, the build goes on
+    spec(cfg, 17, body=TICKED)
+    with open(f"{cfg['specs_dir']}/0018-bad.md", "w", encoding="utf-8") as f:
+        f.write("---\nid: SPEC-0018\nstatus: accepted\ntitle: [\n---\n")
+    loose = camp(cfg, "IDEA-7-20261223-b001", "PARKED")
+
+    got = actions(cfg)
+    assert {k for k, v in got.items() if v == {"kind": "add"}} == {S(1), S(14)}
+    assert got[S(17)]["kind"] == "close"
+    assert all(v is None for k, v in got.items() if k not in (S(1), S(14), S(17)))
+    assert loose in got or len(got) == 19
+    assert sorted(asked) == [S(1), S(14), S(15), S(16)]     # never for a row already excluded
+    rows = by_id(RV.build(cfg))
+    assert RV.action_blocker(cfg, rows[S(15)], "add") == "no spec review"
+
+
+def test_close_is_offered_on_ticked_specs_and_finished_epics(cfg, admit):
+    spec(cfg, 1, body=TICKED)
+    spec(cfg, 2, "draft", deps=(9,), body=TICKED)    # status and needs do not matter
+    spec(cfg, 3, body="- [x] a\n- [ ] b\n")
+    spec(cfg, 4, kind="epic")
+    spec(cfg, 5, "done", parent=S(4))
+    spec(cfg, 6, kind="epic", body=TICKED)
+    spec(cfg, 7, "accepted", parent=S(6))
+    spec(cfg, 8, kind="epic", body=TICKED)           # no child
+    spec(cfg, 10, body=TICKED)
+    camp(cfg, "SPEC-0010-20261223-a010", "IMPLEMENTING", 10)
+    got = actions(cfg)
+    close = {"kind": "close", "requested_at": None, "answer": None}
+    assert [k for k, v in sorted(got.items()) if v == close] == [S(1), S(2), S(4)]
+    assert got[S(6)] is None and got[S(8)] is None and got[S(10)] is None
+
+
+def test_a_request_is_read_from_the_mailbox(cfg, admit, monkeypatch):
+    spec(cfg, 1, body=TICKED)
+    spec(cfg, 2, body=TICKED)
+
+    def ask(n, kind="request"):
+        return MB.send(cfg, to="conductor", frm="human", kind=kind,
+                       text=f"Check and close {S(n)}: title")
+
+    def reply(msg, text, kind="answer"):
+        return MB.send(cfg, to="human", frm="conductor", kind=kind, re=msg["id"], text=text)
+
+    ask(2, kind="info")                             # not a request
+    first = ask(1)
+    reply(first, "working on it", kind="info")      # another kind leaves it open
+    got = actions(cfg)
+    assert got[S(1)] == {"kind": "close", "requested_at": first["ts"], "answer": None}
+    assert got[S(2)]["requested_at"] is None
+    done = reply(first, "two  boxes\nare\tmissing " + "x" * 600)
+    got = actions(cfg)[S(1)]
+    assert got["requested_at"] is None and got["answer"]["at"] == done["ts"]
+    assert got["answer"]["text"].startswith("two boxes are missing x")
+    assert len(got["answer"]["text"]) == RV.ANSWER_MAX
+    second = ask(1)                                 # only the newest request counts
+    assert actions(cfg)[S(1)] == {"kind": "close", "requested_at": second["ts"], "answer": None}
+
+    reads = []
+    real = MB.read_inbox
+    monkeypatch.setattr(MB, "read_inbox", lambda c, a, *k: reads.append(a) or real(c, a, *k))
+    root = cfg["specs_dir"].removesuffix("/repo/docs/specs")
+
+    def tree():
+        return {str(p): p.read_bytes() for p in Path(root).rglob("*") if p.is_file()}
+
+    before = tree()
+    assert json.dumps(RV.build(cfg)) == json.dumps(RV.build(cfg))
+    assert tree() == before
+    assert sorted(reads) == ["conductor", "conductor", "human", "human"]    # once per build

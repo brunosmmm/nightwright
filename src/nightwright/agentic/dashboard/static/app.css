@@ -302,6 +302,15 @@ button.road-row:focus-visible { outline: 2px solid var(--fg); outline-offset: 2p
 .road-details p { margin: 0.25rem 0; }
 .road-details button.camp { min-height: 44px; max-width: 100%; overflow-wrap: anywhere; }
 .road-details button.camp:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+/* SPEC-0637: the row's action area */
+.road-act { min-width: 0; }
+.road-preview { padding: 0.25rem; }
+.road-choices { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.road-act button { min-height: 44px; max-width: 100%; margin: 0.25rem 0; overflow-wrap: anywhere; }
+.road-act button[aria-disabled="true"] { opacity: 0.55; }
+.road-act button:focus-visible, .road-preview:focus-visible, .road-act .msg:focus-visible {
+  outline: 2px solid var(--fg); outline-offset: 2px; }
+.road-summary, .road-go, .road-confirm { font-weight: 600; }
 /* SPEC-0636: the page corrects the reading position itself, so the browser must not as well */
 #road, .top { overflow-anchor: none; }
 
