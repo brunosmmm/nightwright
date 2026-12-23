@@ -366,6 +366,13 @@ No new pytest module; each extended module keeps its one tier marker, and
   redrawing the lines is covered by the node test (in the browser the seeded columns were already
   at their minimum width, so the path did not change).
 
+After review (2026-12-23): added node tests for lane order, the graph and grid split, project
+head words, `Holds up` with an epic or another project's id, lit lines, `Also needs` and panel
+marks, preview on reselect and the kept sideways scroll (the fake DOM now drops `scrollLeft` on
+re-insert, as a browser does); a layout case with one id in two projects; the schema's 1 and 40
+against 0 and 41; comment cases for the review hash; and a plan token refused after a
+`short_title` edit.
+
 ### As shipped (2026-12-23)
 
 Points the review raised that the text above leaves open:
@@ -380,7 +387,11 @@ Points the review raised that the text above leaves open:
 - Selecting an epic (project name or card) dims nothing.
 - Every button and link of the view is at least 44 px high at all widths.
 - The `short_title` line is dropped from the review hash only when parsing the front matter with
-  and without it shows that it is a key of its own.
+  and without it shows that it is a key of its own, and nothing but the value follows the colon:
+  a line with a `# comment` is hashed.
+- In `Not in a project`, which mixes projects, lines, `Waits for` and `Holds up` match ids within
+  one project, and a cycle with one member in the graph is in the graph whole.
+- The panel's `Close` and `Open campaign` buttons take a `--card` focus outline.
 - `tools/dashboard_contrast.py` reads `--token/N` as `color-mix` of N percent into `--card`.
 - Short titles were also given to 0055, 0087 and 0411.
 

@@ -21,9 +21,9 @@
   }
 
   function holds(rows) {
-    var ids = new Set(rows.map(function (r) { return r.id; })), out = {};
+    var at = new Set(rows.map(function (r) { return r.project + "\n" + r.id; })), out = {};
     rows.forEach(function (r) {
-      out[r.key] = r.frees_ids.filter(function (id) { return ids.has(id); }).length;
+      out[r.key] = r.frees_ids.filter(function (id) { return at.has(r.project + "\n" + id); }).length;
     });
     return out;
   }

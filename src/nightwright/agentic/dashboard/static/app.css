@@ -348,6 +348,9 @@ button.camp.row-head { align-items: baseline; align-content: center; }
 #road-list button.road-close { float: right; padding: 0.5rem 0.75rem; color: var(--card); background: var(--fg);
                                border: 1px solid var(--card); border-radius: 6px; }
 .road-panel button.camp { color: var(--fg); background: var(--card); overflow-wrap: anywhere; }
+/* these sit on the dark panel itself, where the page's --fg outline would not show */
+#road-list .road-panel button.road-close:focus-visible,
+#road-list .road-panel button.camp:focus-visible { outline-color: var(--card); }
 .road-panel .road-act:not(:empty) { margin-top: 0.5rem; padding: 0.5rem; border-radius: 6px;
                                     color: var(--fg); background: var(--card); }
 @media (max-width: 760px) {

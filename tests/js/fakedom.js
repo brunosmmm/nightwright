@@ -67,6 +67,10 @@ class Element {
     this.written += 1;
   }
   blur(moved) {
+    // as in a browser, a subtree that is detached or re-inserted loses its sideways scroll too
+    moved.filter((c) => c.nodeType === 1).forEach((c) => [c, ...c.all()].forEach((e) => {
+      if (e.scrollLeft) e.scrollLeft = 0;
+    }));
     const active = this.doc.activeElement;
     if (active && moved.some((c) => c.nodeType === 1 && c.contains(active))) this.doc.activeElement = null;
   }

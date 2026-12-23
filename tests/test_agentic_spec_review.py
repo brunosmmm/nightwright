@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import jsonschema
 import pytest
 
 from test_agentic_e2e import make_cfg, make_repo, run_cli, script, write_review
@@ -208,11 +209,20 @@ def test_the_short_title_line_does_not_change_the_review_hash(eol):
     "short_title: &a accepted\n", "short_title: *a\n", "short_title: !!str x\n",
     "short_title: |\n  x\n", "short_title: [x]\n", "short_title: two\n  lines\n",
     "short_title: two\n\n  lines\n", 'short_title: "open\n  quote"\n', "short_title: 12\n",
-    "short_title:\n",
+    "short_title:\n", "short_title: Name # more text\n", 'short_title: "Name" # more text\n',
+    'short_title: "a" # "b"\n', "short_title: 'a' # 'b'\n", "short_title: Name\t#\n",
 ])
 def test_an_unclear_short_title_line_is_hashed(lines):
     text = _NAMED.format(lines).encode()
     assert SR.review_hash(text) == hashlib.sha256(text).hexdigest()
+
+
+@pytest.mark.parametrize("length,ok", [(0, False), (1, True), (40, True), (41, False)])
+def test_the_schema_bounds_short_title(length, ok):
+    schema = json.loads((ROOT / "docs" / "specs" / "spec.schema.json").read_text())
+    fm = {"id": "SPEC-0001", "title": "T", "status": "draft", "owner": "u", "created": "2026-12-23",
+          "short_title": "x" * length}
+    assert jsonschema.Draft202012Validator(schema).is_valid(fm) is ok
 
 
 def test_a_line_that_closes_a_quoted_value_is_hashed():

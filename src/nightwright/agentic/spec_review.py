@@ -61,10 +61,13 @@ def _without_short_title(data: bytes) -> bytes:
     try:
         line = lines[at].decode("utf-8")
         one = yaml.safe_load(line)
+        # nothing but the value on the line: YAML would hide a `# comment` from every check below
+        value = [t for t in yaml.scan(line) if isinstance(t, yaml.ScalarToken)][-1]
         name = one["short_title"]
         full = yaml.safe_load(b"".join(lines[1:end]).decode("utf-8"))
         cut = yaml.safe_load(b"".join(lines[1:at] + lines[at + 1:end]).decode("utf-8"))
         alone = (set(one) == {"short_title"} and isinstance(name, str) and 1 <= len(name) <= 40
+                 and value.end_mark.index == len(line.rstrip(" \t\r\n"))
                  and not line[len(key):].strip().startswith(("&", "*", "!", "|", ">", "{", "["))
                  # a key of its own: a continued value or a quoted neighbour fails here
                  and full.pop("short_title") == name and full == (cut or {}))

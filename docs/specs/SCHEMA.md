@@ -10,7 +10,7 @@ by a **Markdown body** with a conventional set of sections.
 |---|---|---|---|
 | `id` | ✔ | `SPEC-NNNN` | Zero-padded to 4 digits; must match the filename number. |
 | `title` | ✔ | string | Short human title. |
-| `short_title` | – | string | 1 to 40 characters, for places with little room such as the dashboard roadmap (SPEC-0638). Write it on one line: that line is not part of the spec-review hash, so adding or changing it voids no review. |
+| `short_title` | – | string | 1 to 40 characters, for places with little room such as the dashboard roadmap (SPEC-0638). Write it on one line, with no comment after it: that line is not part of the spec-review hash, so adding or changing it voids no review. |
 | `status` | ✔ | enum | See lifecycle below. |
 | `owner` | ✔ | string | Accountable person. |
 | `created` | ✔ | date | `YYYY-MM-DD`. |

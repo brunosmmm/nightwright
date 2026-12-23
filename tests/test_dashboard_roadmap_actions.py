@@ -250,6 +250,14 @@ def test_the_token_is_bound_to_the_spec_text(world, sid, form, name):
     assert MB.read_inbox(world["cfg"], "conductor") == [] and campaigns(world["cfg"]) == []
 
 
+def test_the_token_covers_the_short_title_line(world):
+    """SPEC-0638: the name voids no review, but the preview was of another file."""
+    plan = preview(world["srv"])
+    path = world["repo"] / "docs" / "specs" / "0001-trivial.md"
+    path.write_text(path.read_text().replace("---\n", "---\nshort_title: Trivial\n", 1))
+    refused(world, ADD, "add", plan, "preview it again", "changed")
+
+
 def test_apply_refuses_a_changed_plan_value_and_a_bad_or_expired_token(world, monkeypatch):
     s, cfg = world["srv"], world["cfg"]
     plan = preview(s)

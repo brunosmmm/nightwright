@@ -127,6 +127,11 @@ def test_roadmap_wraps_and_never_scrolls_sideways():
     assert declared(".road-scroll")["max-width"] == "100%"
     wide = shipped("app.css").split("@media (max-width: 760px) {")[0]
     assert re.search(r"\.road-graph \{[^}]*grid-auto-flow: column; grid-auto-columns: minmax\(10rem, 1fr\)", wide)
+    assert declared(".road-panel button.camp")["background"] == "var(--card)"
+    for button in ("road-close", "camp"):                   # they sit on the panel's --fg
+        rule = f"#road-list .road-panel button.{button}:focus-visible"
+        assert declared(rule)["outline-color"] == "var(--card)", button
+    assert re.search(r"\.road-solo \{[^}]*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)", wide)
     for selectors, decls in road_rules():
         if selectors != [".road-scroll"]:
             assert not {"overflow-x", "white-space", "text-overflow"} & set(decls), selectors

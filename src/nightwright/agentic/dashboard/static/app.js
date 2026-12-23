@@ -1553,6 +1553,13 @@ function createApp(env) {
     if (loose.length) {
       var all = lanesLib.layout(specs, loose), tied = new Set();
       all.edges.forEach(function (x) { tied.add(x.from); tied.add(x.to); });
+      /* a cycle has no line between its members: one tied member brings the others along */
+      var rowAt = new Map(specs.map(function (r) { return [r.key, r]; }));
+      var tiedAt = new Set(Array.from(tied, function (k) { return at(rowAt.get(k)); }));
+      loose.forEach(function (k) {
+        var r = rowAt.get(k);
+        if (r.cycle.some(function (id) { return tiedAt.has(r.project + "\n" + id); })) tied.add(k);
+      });
       var solo = [];
       all.columns.forEach(function (cells) {
         cells.forEach(function (c) { if (c.key && !tied.has(c.key)) solo.push(c.key); });
@@ -1748,7 +1755,8 @@ function createApp(env) {
     setCls(lane.box, "road-lane" + (open ? " is-open" : ""));
   }
   function paintBlock(e, r, held, inLane, sources) {
-    var n = held[r.key], written = r.needs.filter(function (id) { return !inLane.has(id); });
+    var n = held[r.key];
+    var written = r.needs.filter(function (id) { return !inLane.has(r.project + "\n" + id); });
     var all = sources.concat(written).sort();
     var parts = [["road-id", specNo(r.id)], ["road-title", shortName(r)], ["road-state", stateWords(r)]];
     marks(r, true).forEach(function (m) { parts.push(["road-mark", m]); });
@@ -1796,7 +1804,10 @@ function createApp(env) {
   }
   function paintGraph(lane, spec, plan) {
     var rows = new Map(plan.model.specs.map(function (r) { return [r.key, r]; }));
-    var inLane = new Set(spec.ids.map(function (k) { return rows.get(k).id; }));
+    var inLane = new Set(spec.ids.map(function (k) {     /* ids repeat across projects */
+      var r = rows.get(k);
+      return r.project + "\n" + r.id;
+    }));
     function block(key) {
       var e = plan.entries.get(key), r = rows.get(key);
       var sources = spec.graph.edges.filter(function (x) { return x.to === key; })
