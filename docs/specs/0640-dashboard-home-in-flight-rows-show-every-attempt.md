@@ -2,9 +2,10 @@
 id: SPEC-0640
 title: "Dashboard home: In flight rows show every attempt and send-back with its review score"
 short_title: "In flight rows show every attempt"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-23
+updated: 2026-12-23
 kind: feature
 source_idea: IDEA-1587
 depends_on: [SPEC-0639]
