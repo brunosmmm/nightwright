@@ -1,5 +1,6 @@
 """SPEC-0634: `run_detached` (`nw gate run`, the sentinel, cadence) submits and re-attaches, so
 its job survives a sleeping coordinator; every exit without a result cancels the job."""
+import json
 import os
 import signal
 import sys
@@ -55,6 +56,8 @@ class Box:
         monkeypatch.setattr(RG, "_now", lambda: time.time() + self.asleep)
         monkeypatch.setattr(RJ, "_wall", lambda: time.time() + self.asleep)
         monkeypatch.setattr(RG, "BACKOFF_START_S", 0.1)
+        # the best-effort cancel must not time out on a loaded test box
+        monkeypatch.setattr(RG, "CANCEL_GRACE_S", waits.WAIT_S)
 
     def register(self, *, info=ASYNC, prelude=""):
         ssh = _script(self.w.tmp / "ssh-log",
@@ -196,7 +199,7 @@ def test_a_lost_submit_reply_cancels_the_job(tmp_path, monkeypatch, stopped):
     box.register(prelude=f'case "$*" in *" submit"*) {box.r.ssh} "$@" >/dev/null; exit 255;; esac\n')
     if stopped:                             # a stop during the upload wins over the failure
         submit = RG._submit
-        monkeypatch.setattr(RG, "_submit", lambda *a: stop.set() or submit(*a))
+        monkeypatch.setattr(RG, "_submit", lambda *a, **k: stop.set() or submit(*a, **k))
         assert box.run(stop=stop).interrupted
         assert not RG.WK.load(box.w.cfg)[0].get("cooldown_until")
     else:
@@ -205,6 +208,42 @@ def test_a_lost_submit_reply_cancels_the_job(tmp_path, monkeypatch, stopped):
         assert e.value.stage == "ssh"
     _cancelled_on_the_worker(box)
     assert not list(box.gates_dir.glob("001-*"))
+
+
+def test_a_stop_cuts_a_hung_submit(tmp_path, monkeypatch):
+    box = Box(tmp_path, monkeypatch)
+    monkeypatch.setattr(RG, "STOP_GRACE_S", 0.3)
+    box.register(prelude='case "$*" in *" submit"*) exec sleep 600;; esac\n')
+    stop = threading.Event()
+    t = threading.Thread(target=lambda: waits.until(lambda: "submit" in box.verbs())
+                         and stop.set(), daemon=True)
+    t.start()
+    began = time.monotonic()
+    assert box.run(stop=stop).interrupted
+    waits.join(t)
+    assert time.monotonic() - began < waits.WAIT_S and "cancel" in box.verbs()
+
+
+@pytest.mark.parametrize("ago,given_up", [(100, False), (100_000, True), (None, True)])
+def test_after_a_sleep_a_job_that_started_unseen_is_timed_from_its_start(tmp_path, monkeypatch,
+                                                                         ago, given_up):
+    c = {"wall": 1_800_000_000.0}
+    monkeypatch.setattr(RG, "_now", lambda: c["wall"])
+    monkeypatch.setattr(RJ, "_wall", lambda: c["wall"])
+    monkeypatch.setattr(RJ, "_mono", lambda: 1000.0)
+    monkeypatch.setattr(RG, "poll", lambda *a, **k: "running")
+    cfg = {"data_dir": str(tmp_path)}
+    rec = {"job_id": "J", "campaign": "C-1", "lease": "none", "timeout_s": 600,
+           "deadline_at": RJ.iso(c["wall"] + 6 * 3600)}
+    job = RG._Job(cfg, {"name": "box"}, rec, {}, 1, gates_dir=tmp_path)
+    c["wall"] += 7 * 3600                   # asleep
+    at = None if ago is None else c["wall"] - ago
+    frames = [] if at is None else [{"type": "started", "job_id": "J", "at": RJ.iso(at)}]
+    monkeypatch.setattr(RG, "_call", lambda *a, **k: (0, frames, b""))
+    assert job.past_deadline() is given_up
+    if not given_up:
+        ttl = RJ.settings(cfg)["worker_ttl_s"]
+        assert job.started and job.deadline == pytest.approx(at + 600 + ttl, abs=1)
 
 
 def test_an_unreachable_worker_past_the_ttl_is_given_up_and_cancelled(tmp_path, monkeypatch):
@@ -264,13 +303,15 @@ def test_after_a_sleep_an_unreachable_worker_has_until_the_ttl(tmp_path, monkeyp
     monkeypatch.setattr(RG, "_now", lambda: c["wall"])
     monkeypatch.setattr(RJ, "_wall", lambda: c["wall"])
     monkeypatch.setattr(RJ, "_mono", lambda: c["mono"])
-    monkeypatch.setattr(RG, "poll", lambda *a, **k: None)
+    polls = []
+    monkeypatch.setattr(RG, "poll", lambda *a, **k: polls.append(a))
     cfg = {"data_dir": str(tmp_path)}
     ttl = RJ.settings(cfg)["worker_ttl_s"]
     rec = {"job_id": "J", "campaign": "C-1", "deadline_at": RJ.iso(c["wall"] + 600)}
     job = RG._Job(cfg, {"name": "box"}, rec, {}, 1, gates_dir=tmp_path)
     c["wall"] += 4000                       # asleep
     assert not job.past_deadline()
+    assert not job.past_deadline() and len(polls) == 1      # not one ssh per attach turn
     c["wall"] += ttl - 1
     c["mono"] += ttl - 1
     assert not job.past_deadline()
@@ -284,20 +325,39 @@ def test_after_a_sleep_an_unreachable_worker_has_until_the_ttl(tmp_path, monkeyp
 
 # ---- the same result as `gate-job` --------------------------------------------------------------
 
-def test_keep_changed_and_logs_match_the_gate_job_path(tmp_path, monkeypatch):
+@pytest.mark.parametrize("keep_changed", [True, False])
+def test_changed_logs_and_accounting_match_the_gate_job_path(tmp_path, monkeypatch, keep_changed):
+    """`False` is the sentinel's and cadence's: a gate that writes files fails with `tree`."""
+    frame = RG._frame
+
+    def from_slurm(line, job_id):
+        got = frame(line, job_id)
+        return {**got, "slurm_job_id": 7} if got["type"] == "done" else got
+    monkeypatch.setattr(RG, "_frame", from_slurm)
+    monkeypatch.setattr(RG, "_poll_status", lambda w, j: {"slurm": {"job_id": 7}})
     got = {}
     for name, info in (("async", ASYNC), ("sync", {"features": []})):
         (tmp_path / name).mkdir()
         box = Box(tmp_path / name, monkeypatch, info=info)
         box.w.project["gates"] = [_gate("w", "echo out; echo new > written.txt"),
                                   _gate("red", "echo boom; exit 3")]
-        run = box.run(keep_changed=True)
+        try:
+            run = box.run(keep_changed=keep_changed)
+        except RG.RemoteFailure as f:
+            got[name] = (f.stage, f.cooldown, sorted(box.gates_dir.glob("001-*")))
+        else:
+            slurm = [json.loads(p.read_text())["resources"]["slurm"]
+                     for p in sorted(box.gates_dir.glob("001-*.json"))]
+            got[name] = (run.ok, run.changed, run.interrupted,
+                         [(r.name, r.ok, r.exit_code, r.log, r.tail) for r in run.results],
+                         sorted((p.name, p.read_bytes() if p.suffix == ".log" else b"")
+                                for p in box.gates_dir.iterdir()), slurm)
         assert ("gate-job" in box.verbs()) is (name == "sync")
-        got[name] = (run.ok, run.changed, run.interrupted,
-                     [(r.name, r.ok, r.exit_code, r.log, r.tail) for r in run.results],
-                     sorted((p.name, p.read_bytes() if p.suffix == ".log" else b"")
-                            for p in box.gates_dir.iterdir()))
-    assert got["async"] == got["sync"] and got["async"][1] == ("written.txt",)
+    assert got["async"] == got["sync"]
+    if keep_changed:
+        assert got["async"][1] == ("written.txt",) and got["async"][-1] == [{"job_id": 7}] * 2
+    else:
+        assert got["async"] == ("tree", got["async"][1], [])
 
 
 def test_a_standalone_job_accounts_and_reports_infra_without_a_campaign(tmp_path, monkeypatch):
@@ -369,17 +429,35 @@ def test_the_sentinel_run_leaves_an_ignored_sighup_ignored(monkeypatch):
     assert seen == [signal.SIG_IGN]
 
 
-@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP])
-def test_a_signal_stops_the_runner(tmp_path, hup, sig):
-    cfg = {"data_dir": str(tmp_path / "data"), "config_dir": str(tmp_path / "cfg")}
-    ticks = []
+@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+def test_a_signal_to_the_runner_cancels_its_sentinel_job(tmp_path, monkeypatch, hup, sig):
+    """The runner launches the sentinel on its own thread; only what says one is due is faked. A
+    slow cancel: with no campaign in flight the runner still waits for the run to end."""
+    box = Box(tmp_path, monkeypatch)
+    box.register(prelude='case "$*" in *" cancel "*) sleep 7;; esac\n')     # past `pool.end`
+    cfg = {"data_dir": str(tmp_path / "runner"), "config_dir": str(tmp_path / "runner-cfg")}
+    got = []
 
-    def on_tick(report):
-        ticks.append(report)
-        if len(ticks) == 1:
-            signal.raise_signal(sig)
-    Q.run(cfg, max_ticks=5, poll_interval_s=0.05, reexec=False, on_tick=on_tick)
-    assert len(ticks) == 1
+    def sentinel(cfg_, project, *, project_cfg, stop, cut):
+        run = box.run(stop=stop)
+        got.append(run)
+        return {"project": project, "sha": box.w.base, "ok": False, "results": [],
+                "interrupted": run.interrupted, "suspects": [], "failing": []}
+    pcfg = {"project": "demo", "base": "main", "_root": str(box.w.repo), "gates": []}
+    monkeypatch.setattr(P, "project_config", lambda *a, **k: pcfg)
+    monkeypatch.setattr(SN, "projects", lambda *a: ["demo"])
+    monkeypatch.setattr(SN, "check_due", lambda *a, **k: not got)
+    monkeypatch.setattr(SN, "time_due", lambda *a, **k: False)
+    monkeypatch.setattr(SN, "running", lambda *a: False)
+    monkeypatch.setattr(SN, "backoff", lambda *a: None)
+    monkeypatch.setattr(SN, "run", sentinel)
+    t = threading.Thread(target=lambda: waits.until(lambda: _gate_two_running(box))
+                         and os.kill(os.getpid(), sig), daemon=True)
+    t.start()
+    Q.run(cfg, max_ticks=600, poll_interval_s=0.1, reexec=False)
+    waits.join(t)
+    assert [r.interrupted for r in got] == [True]
+    _cancelled_on_the_worker(box)
 
 
 def test_the_runner_leaves_an_ignored_sighup_ignored(tmp_path):

@@ -563,8 +563,11 @@ def run(cfg, project, *, project_cfg=None, stop=None, now=None, cut=None, _hooks
             out = _run_locked(cfg, project, project_cfg=project_cfg, stop=stop, now=now,
                               cut=cut, hooks=_hooks or {}, tested=tested)
         except Exception as e:
-            _note_run(cfg, project, sha=tested.get("sha"), ok=None,
-                      error=f"{type(e).__name__}: {e}"[:500], now=now)
+            # SPEC-0634: a stop's signal also fails this process's children (a terminal's
+            # SIGINT reaches them): an interruption, not a failed run to back off from
+            if stop is None or not stop.is_set():
+                _note_run(cfg, project, sha=tested.get("sha"), ok=None,
+                          error=f"{type(e).__name__}: {e}"[:500], now=now)
             raise
         if not out["interrupted"]:
             _note_run(cfg, project, sha=out["sha"], ok=out["ok"], now=now)

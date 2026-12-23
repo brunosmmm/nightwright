@@ -474,6 +474,22 @@ def test_sigint_to_the_cli_run_kills_a_local_gate(sw, monkeypatch, tmp_path):
     assert "interrupted" in r.output, r.output
 
 
+@pytest.mark.parametrize("stopped", [True, False])
+def test_an_error_in_a_stopped_run_is_not_recorded_as_failed(sw, monkeypatch, stopped):
+    """SPEC-0634: a terminal's SIGINT fails the run's git children too."""
+    noted, stop = [], threading.Event()
+    if stopped:
+        stop.set()
+
+    def died(*a, **k):
+        raise OSError("git died of SIGINT")
+    monkeypatch.setattr(SN, "_run_locked", died)
+    monkeypatch.setattr(SN, "_note_run", lambda *a, **k: noted.append(k))
+    with pytest.raises(OSError):
+        SN.run(sw["cfg"], PROJECT, project_cfg=sw["pcfg"], stop=stop)
+    assert bool(noted) is not stopped
+
+
 def test_cli_run_and_clear_report_git_errors_cleanly(sw, monkeypatch):
     cfg = sw["cfg"]
     sw["pcfg"]["merge"] = {**sw["pcfg"]["merge"], "base": "renamed-away"}

@@ -9265,7 +9265,9 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
                         time.sleep(min(0.2, max(0.0, deadline - time.monotonic())))
                 if exec_now:
                     break
-            if pool.flights:
+            # SPEC-0634: a stopped sentinel or cadence run alone drains too (`_STOP_BOUND_S`),
+            # so it can cancel its worker job
+            if pool.flights or (stop.is_set() and _sentinel_busy(pool)):
                 drained = _drain(cfg, pool, lease, reason=reason, interval=interval,
                                  slots=slots, stop=stop)
                 emit(drained)

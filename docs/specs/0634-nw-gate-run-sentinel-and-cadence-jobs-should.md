@@ -220,6 +220,15 @@ SIGTERM and SIGHUP into its stop, leaving an ignored SIGHUP ignored (`nohup`):
   faked; `_ATTACHED` and the job records are checked while the job is followed. Both failed
   when the code was broken on purpose (wrong deadline span; registering in `_ATTACHED`). The
   new module's 23 tests pass.
+- After review (loop 2): the runner is now tested end to end (SIGINT, SIGTERM, SIGHUP to a
+  runner whose own sentinel job gets `cancel`), which supersedes the gap noted above. Parity
+  with `gate-job` covers both `keep_changed` values and real accounting. New tests cover a hung
+  `submit`, an unread `started` frame, the wake poll gap and a stopped run's error. The new
+  module's 29 tests pass, as do the queue, sentinel and cadence modules (661 passed). The
+  remote, Slurm, sentinel, cadence and gate-job modules: 652 passed, 1 failed (the runner test,
+  before the runner fix). Two `test_sync_gate_slurm_pending.py` tests (`gate-job` path,
+  untouched) failed under `-n 6` in one run and passed alone.
+- Real Slurm worker again: GATEJOB-5031 passed; SIGINT (5032) ended `cancelled` within seconds.
 
 ### As shipped
 
@@ -231,6 +240,13 @@ SIGTERM and SIGHUP into its stop, leaving an ignored SIGHUP ignored (`nohup`):
 - The signal helper is `scoped_signals.stop_on_signals`; `cli_gate` imports it as
   `_stop_on_signals`.
 - The shared loop is `remote_gates._attach_until_done`.
+- The Design said the runner's drain already waits for a sentinel or cadence run. It did so
+  only with a campaign step in flight; alone, the run got 5 s before the runner exited. A
+  stopped runner now drains for it too (`queue.run`).
+- A stop during `submit` gives the upload `STOP_GRACE_S`, then kills the ssh client.
+- After a sleep, a lease-free job whose `started` frame is still unread is timed from that
+  frame before the deadline gives it up, and unanswered polls are `WAKE_POLL_S` apart.
+- `sentinel.run` does not record an error raised in a stopped run as a failed run.
 - A standalone `GateRun` also carries `job_id` and `event_uid`, which `gate-job` runs lack.
 - The `<seq>-*` cleanup runs on any exception, so on the `gate-job` path too.
 - A standalone job writes no record, but the no-op `RJ.update` still creates

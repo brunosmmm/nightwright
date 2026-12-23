@@ -1214,7 +1214,7 @@ def _run_standalone(worker: dict, state: dict, cfg, seq: int, job_id: str, heade
            **({"lease": "none"} if free else {})}
     job = run = None
     try:
-        _submit(worker, header, bundle, cfg)
+        _submit(worker, header, bundle, cfg, stop=stop)
         rec["accepted_at"] = RJ.iso(_now())     # from here an `unknown` job is a lost one
         job = _Job(cfg, worker, rec, {"gates": header["payload"]["gates"]}, seq,
                    gates_dir=gates_dir, keep_changed=keep_changed)
@@ -1249,6 +1249,7 @@ BACKOFF_MAX_S = 60.0
 CANCEL_GRACE_S = 10.0               # a cancel attaches this long for the job's `done`
 CALL_TIMEOUT_S = 60.0               # one `poll` / `cancel` call
 QUIET_POLL_S = 30.0                 # SPEC-0522: an attach silent this long asks `poll` directly
+WAKE_POLL_S = 5.0                   # SPEC-0634: after a sleep, the gap between unanswered polls
 _now = time.time                    # the wall clock of `last_seen_at` / `deadline_at` (tests swap it)
 
 
@@ -1441,7 +1442,33 @@ def accounting(cfg, worker: dict, job_id: str, frame: dict, gates_dir: Path, seq
     return None
 
 
-def _submit(worker: dict, header: dict, bundle: Path, cfg) -> None:
+def _upload(argv: list, data: bytes, timeout: float, stop) -> subprocess.CompletedProcess:
+    """`subprocess.run` with `input`, which a `stop` cuts (SPEC-0634): the upload gets
+    `STOP_GRACE_S` more, so a submit about to answer is cancelled cleanly, then is killed."""
+    proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, start_new_session=True)
+    end, stop_at = time.monotonic() + timeout, None
+    try:
+        while True:
+            try:
+                out, err = proc.communicate(data, timeout=_POLL_S)
+                return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+            except subprocess.TimeoutExpired:
+                data = None                     # `communicate` keeps what is left to send
+                now = time.monotonic()
+                if now >= end:
+                    raise
+                if stop_at is None and stop is not None and G._stop_requested(stop):
+                    stop_at = now + STOP_GRACE_S
+                if stop_at is not None and now >= stop_at:
+                    raise RemoteFailure("upload", "stopped during `nw worker submit`")
+    finally:
+        _end(proc, 0.0)
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            _close(stream)
+
+
+def _submit(worker: dict, header: dict, bundle: Path, cfg, stop=None) -> None:
     """`nw worker submit` with the header line and the bundle on stdin; returns once the worker
     printed `accepted` (or the current state of an identical earlier submit). SPEC-0334: a pull
     worker's job is queued for its lease instead."""
@@ -1456,8 +1483,7 @@ def _submit(worker: dict, header: dict, bundle: Path, cfg) -> None:
         data += bundle.read_bytes()
     upload_s = settings(cfg)["slot_wait_s"] + header["bundle_bytes"] / UPLOAD_MIN_BPS
     try:
-        p = subprocess.run(_argv(worker, "submit"), input=data, capture_output=True,
-                           timeout=upload_s, start_new_session=True)
+        p = _upload(_argv(worker, "submit"), data, upload_s, stop)
     except subprocess.TimeoutExpired:
         raise RemoteFailure("upload", f"`nw worker submit` did not answer within {upload_s:g}s")
     except OSError as e:
@@ -1545,6 +1571,7 @@ class _Job:
         # SPEC-0634: `gates_dir` marks a standalone run (no campaign state to read)
         self.standalone, self.keep_changed = gates_dir is not None, keep_changed
         self.woke = False                       # SPEC-0634: this process slept while following
+        self.repoll_at = 0.0                    # monotonic: no `past_deadline` poll before
         self.bind = bind                        # SPEC-0600: a bound job's `payload.bind`
         self.job_id = rec["job_id"]
         self.gates = project_cfg.get("gates") or []                    # SPEC-0506: `writes`
@@ -1577,20 +1604,42 @@ class _Job:
         final frame may be an infra outcome). SPEC-0513: time the coordinator spent asleep
         does not count against the worker's TTL (`last_seen` moves forward by it). SPEC-0634:
         after a sleep, a worker not yet reachable (the network is still coming back) has until
-        `worker_ttl_s` before the passed deadline gives the job up."""
+        `worker_ttl_s` before the passed deadline gives the job up, and a job that started
+        unseen is timed from its start."""
         slept = self.clock.slept()
         self.woke = self.woke or slept > 0
         self.last_seen += slept
         if _now() < self.deadline:
             return False
+        ttl = RJ.settings(self.cfg)["worker_ttl_s"]
+        if time.monotonic() < self.repoll_at and _now() - self.last_seen <= ttl:
+            return False                        # not one ssh per turn of the attach loop
         state = poll(self.worker, self.job_id, self.seen)
         if state in ("done", "error"):
             self.deadline = math.inf
             return False
-        if state is None and self.woke \
-                and _now() - self.last_seen <= RJ.settings(self.cfg)["worker_ttl_s"]:
+        if self.woke and state is None and _now() - self.last_seen <= ttl:
+            self.repoll_at = time.monotonic() + WAKE_POLL_S
             return False
+        if self.woke and state is not None and self.lease_free and not self.started \
+                and self._rearm_unread():
+            return _now() >= self.deadline
         return True
+
+    def _start_deadline(self, frame: dict) -> float:
+        """SPEC-0513: a lease-free job's deadline, from its `started` frame."""
+        at = min(RJ.epoch(frame.get("at")) or _now(), _now())
+        return at + self.timeout_s + RJ.settings(self.cfg)["worker_ttl_s"]
+
+    def _rearm_unread(self) -> bool:
+        """SPEC-0634: a job that started while this process slept has its `started` frame still
+        unread, so the deadline is the submit's. True when the worker has that frame."""
+        got = _call(self.worker, "poll", self.job_id, "--from", self.seen)
+        for frame in got[1] if got else []:
+            if frame.get("type") == "started" and frame.get("job_id") == self.job_id:
+                self.started, self.deadline = True, self._start_deadline(frame)
+                return True
+        return False
 
     def saw_worker(self, **fields) -> None:
         self.last_seen = _now()
@@ -1622,8 +1671,7 @@ class _Job:
             self.worker_wait = _num(frame, "slot_wait_s")
             if self.lease_free and n > self.cursor:
                 # SPEC-0513: from the job's start, not its submit (Slurm's queue time is free)
-                at = min(RJ.epoch(frame.get("at")) or _now(), _now())
-                self.deadline = at + self.timeout_s + RJ.settings(self.cfg)["worker_ttl_s"]
+                self.deadline = self._start_deadline(frame)
                 RJ.update(self.cfg, self.job_id, deadline_at=RJ.iso(self.deadline))
         elif kind == "attempt":
             # SPEC-0515: a requeued job (preemption, a node failure) reruns from scratch:
