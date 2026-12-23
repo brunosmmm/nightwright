@@ -1,9 +1,10 @@
 ---
 id: SPEC-0632
 title: "Roadmap list data: all unfinished specs, grouped by what can start and what blocks it, with `nw queue roadmap`"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-22
+updated: 2026-12-22
 milestone: "M9: agentic workflow"
 kind: feature
 tags: [agentic, observability, queue, cli]
