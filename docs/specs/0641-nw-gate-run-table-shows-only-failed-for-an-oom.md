@@ -2,10 +2,11 @@
 id: SPEC-0641
 title: "nw gate run shows the infra label (oom) for an infra-killed gate"
 short_title: "Gate jobs show oom, not just failed"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-23
+updated: 2026-12-23
 source_idea: IDEA-1592
 tags: [gates, cli]
 ---
