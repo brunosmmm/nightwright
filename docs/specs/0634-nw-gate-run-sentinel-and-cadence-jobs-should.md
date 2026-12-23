@@ -1,9 +1,10 @@
 ---
 id: SPEC-0634
 title: "nw gate run, sentinel and cadence jobs survive a laptop sleep: submit and re-attach instead of a gate-job that cancels on disconnect"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-22
+updated: 2026-12-22
 kind: feature
 milestone: "M9: agentic workflow"
 tags: [agentic, workers, slurm, gates]
