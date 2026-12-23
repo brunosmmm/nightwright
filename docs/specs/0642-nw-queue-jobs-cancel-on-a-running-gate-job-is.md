@@ -1,0 +1,174 @@
+---
+id: SPEC-0642
+title: "nw queue jobs cancel on a gate job ends it cancelled, not as a transport failure with a worker cooldown"
+short_title: "Cancel a gate job without a cooldown"
+status: proposed
+owner: user
+created: 2026-12-23
+kind: feature
+source_idea: IDEA-1591
+tags: [gates, remote, slurm, queue]
+---
+
+## Context
+
+Live Slurm checks on 2026-12-23 showed that `nw queue jobs cancel`
+([SPEC-0512](./0512-nw-queue-jobs-governance-over-slurm.md)) on a running standalone gate job
+records the job as `transport_error` and puts the only gate worker in a 10-minute cooldown
+(`remote_gates.COOLDOWN_S`). `nw gate cancel` on the same job does neither.
+
+The two commands cancel from different ends:
+
+- `nw gate cancel` sends SIGTERM to the coordinator process. Its stop flag is set, so the
+  interrupted run is expected and the job ends `cancelled`.
+- `nw queue jobs cancel` runs `nw worker cancel` on the worker (`queue_jobs._cancel`): it writes
+  the job's `cancel` file and runs `scancel`. The job ends with a `done` frame that has
+  `interrupted: true`. The coordinator did not ask for this and its job record is not
+  `cancelled`, so `_Job._done` (`remote_gates.py`) raises `RemoteFailure("interrupted", …)`,
+  which sets the cooldown by default. `gate_jobs` then records `transport_error`.
+
+The `done` frame cannot tell a deliberate cancel from a host that is going away (a signal, an
+expired lease). The worker can: every deliberate cancel goes through `nw worker cancel`, which
+leaves the `cancel` file in the job directory.
+
+## Goals / Non-goals
+
+**Goals**
+
+- A standalone gate job cancelled on the worker ends `cancelled`, as with `nw gate cancel`.
+- No deliberate cancel on the worker puts the worker in cooldown, for standalone and campaign
+  gate jobs.
+- A run the worker cut short on its own (signal, expired lease) stays a transport failure with
+  a cooldown.
+
+**Non-goals**
+
+- Persona jobs: their coordinator path (`remote_personas.py`) is unchanged.
+- An `scancel` run by hand outside nw: it leaves no `cancel` file and keeps today's handling
+  ([SPEC-0515](./0515-slurm-infra-outcomes-oom-timeout-preemption.md)).
+- A cancelled pending job that Slurm has already forgotten before anyone reads it (past
+  `MinJobAge`): it still reads `lost`.
+- Changing which Slurm commands `nw queue jobs cancel` or `nw gate cancel` run.
+- Stopping a campaign by cancelling its gate job. Parking the campaign does that.
+
+## Decision
+
+The worker marks the `done` frame of a deliberately cancelled run with `cancel_requested: true`.
+The coordinator treats such a frame as a cancel, never as a fault of the worker:
+
+- **Standalone jobs** (`nw gate run`, sentinel, cadence): the run is returned as interrupted.
+  A gate job ends `cancelled`; no `RemoteFailure` is raised and no cooldown is set.
+- **Campaign gate jobs:** the campaign still needs a verdict, so the gate falls back and re-runs
+  as it does today, but the failure has stage `cancelled` and `cooldown=False`.
+
+## Design
+
+### Worker: mark the frame (`worker.py`, `_Frames.emit`)
+
+When `emit` writes a `done` frame whose `interrupted` is true, and `self.log` is set and
+`self.log.parent / "cancel"` exists, it adds `cancel_requested: true`.
+
+This one place covers every `done` emitter that has a job directory: the slot wait and the gate
+loop in `worker._run_gates`, the cancel before the run in `worker_job.py`, and the frame
+`executor_slurm._finish` writes for a cancelled job (including one cancelled while pending).
+
+A SIGTERM from Slurm itself, an expired lease, stdin EOF and other signals write no `cancel`
+file, so their frames do not carry the key.
+
+### Coordinator: read it (`remote_gates.py`, `_Job._done`)
+
+For a `done` frame with `interrupted: true`, in this order:
+
+1. `self.cancelled()` (abandon or park): `self.interrupted()`, as today.
+2. `_flag(frame, "cancel_requested", required=False)` is true:
+   - `self.standalone`: `self.interrupted()`.
+   - otherwise: raise `RemoteFailure("cancelled", "the job was cancelled on the worker (nw
+     queue jobs cancel or nw worker cancel)", cooldown=False)`.
+3. Else raise `RemoteFailure("interrupted", …)` with cooldown, as today.
+
+`gate_jobs.py` needs no change: an interrupted run already ends the job `cancelled`
+(`cancelled while running`, exit code 130). Sentinel and cadence already handle an interrupted
+run as a stop, so a cancelled run is never counted as red.
+
+The synchronous `gate-job` path is unchanged: `nw worker cancel` refuses such a job, and
+`nw queue jobs cancel` then stops the coordinator process.
+
+### CLI help (`cli_queue_jobs.py`)
+
+The `cancel` help says that a standalone gate job ends cancelled and that a campaign's gate
+re-runs as a fallback.
+
+## Alternatives considered
+
+- **`nw queue jobs cancel` signals the coordinator process for every `GATEJOB-` job** — only
+  covers the CLI on the coordinator that owns the job; `nw worker cancel` on the worker and
+  campaign, sentinel and cadence jobs would still cool the worker down.
+- **The coordinator asks the worker for the `cancel` file after an interrupted run** — one more
+  SSH call, which can fail, for a fact the frame can carry.
+- **No cooldown for any interrupted run** — loses the protection against a host that is going
+  away.
+- **A cancelled campaign gate returns an interrupted run** — the loop uses that for stop, park
+  and abandon; with none of them in progress the campaign has no verdict to act on.
+
+## Acceptance criteria
+
+- [ ] A running async job cancelled with `nw worker cancel` ends with a `done` frame holding
+      `interrupted: true` and `cancel_requested: true`.
+- [ ] Under the Slurm executor, both a running and a pending job cancelled that way end with
+      the same two keys.
+- [ ] A run interrupted without a `cancel` file (expired lease, or SIGTERM from Slurm or a
+      signal) has no `cancel_requested: true` in any frame.
+- [ ] A standalone run (`run_detached`) whose job is cancelled on the worker returns an
+      interrupted run, raises no `RemoteFailure`, and leaves the worker's `cooldown_until`
+      unset.
+- [ ] A gate job whose run is interrupted this way is recorded `cancelled`, not
+      `transport_error`, and `nw gate run` exits 130.
+- [ ] A campaign gate job cancelled on the worker falls back with a `worker_failed` event of
+      stage `cancelled` and `cooldown: false`, and leaves `cooldown_until` unset.
+- [ ] An interrupted `done` frame without `cancel_requested` still falls back with a cooldown.
+- [ ] A `cancel_requested` value that is not a boolean is a `protocol` failure.
+- [ ] `nw queue jobs cancel --help` states both outcomes (standalone and campaign).
+
+## Test plan
+
+- **Automated tests** (all extend existing modules, which keep their one tier marker; no new
+  module):
+  - `tests/test_worker_jobs.py`: after `cancel` of a running job, the `done` frame has
+    `cancel_requested`; the expired-lease case does not.
+  - `tests/test_executor_slurm.py`: running and pending cancel give a `done` frame with the
+    key; a TERM with no `cancel` file gives none.
+  - `tests/test_remote_gates_detached.py`: on the loopback worker, cancel the job on the worker
+    while its gate runs, with no coordinator stop; the run is interrupted, nothing is raised,
+    `cooldown_until` is unset.
+  - `tests/test_remote_gates.py`: a campaign (async) job cancelled on the worker falls back
+    with stage `cancelled` and no cooldown; a non-boolean `cancel_requested` is `protocol`. The
+    existing `test_a_worker_side_interruption_falls_back_with_cooldown` passes unchanged.
+  - `tests/test_gate_jobs.py`: a job whose `run_detached` returns an interrupted run, with no
+    stop set, ends `cancelled` with exit code 130.
+  - `tests/test_queue_jobs_governance.py`: the `cancel` help text names both outcomes.
+- **Manual verification** (live Slurm gate worker, after `nw workers update`):
+  1. Start `nw gate run` in a worktree with a slow gate.
+  2. While it runs, `nw queue jobs` for the id, then `nw queue jobs cancel <GATEJOB-id>`.
+  3. Expect `nw gate list` to show `cancelled`, `nw gate run` to exit 130, and
+     `nw workers list` to show no cooldown.
+- **Regression guard:** `python3 tools/affected_tests.py --run uv run pytest -q`,
+  `python3 tools/test_tiers.py --check` exits 0 (when the tool exists), and
+  `python3 tools/spec_lint.py` exits 0.
+
+## Rollout / migration
+
+The new frame key is additive. An older coordinator ignores it, and an older worker does not
+send it, which keeps today's behaviour. Update workers with `nw workers update` and restart the
+runner to get the fix. No data migration.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass; manual steps performed.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
