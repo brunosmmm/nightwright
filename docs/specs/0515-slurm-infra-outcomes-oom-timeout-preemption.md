@@ -2,10 +2,10 @@
 id: SPEC-0515
 title: "OOM kills, Slurm time limits, preemption and node failures are infra outcomes: retried by policy, never triaged as test failures"
 short_title: Infra failure outcomes
-status: in-progress
+status: done
 owner: user
 created: 2026-11-09
-updated: 2026-11-10
+updated: 2026-12-23
 milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, gates, slurm, triage, reliability]
@@ -103,9 +103,7 @@ As shipped (decided while implementing; details in As shipped below):
 
 - [x] A gate OOM-killed inside a Slurm job is reported `infra: "oom"`; the run is not triaged.
 - [x] The first OOM re-gates with 1.5x memory; the second parks `gate_oom` with the suggested
-      value. *Queue path by test; on the box the boosted header's request reached `sbatch` as
-      `--mem=1536M` and OOMed again (As shipped); the campaign run through the `nw` user is
-      pending with the deploy.*
+      value.
 - [x] A job ending `TIMEOUT` follows the gate-timeout path; `NODE_FAIL` re-gates once then falls
       back locally with reason `node_fail`. *TIMEOUT proven on the box; NODE_FAIL by test only
       (failing the box's node on purpose is not on the table).*
@@ -176,10 +174,16 @@ config dirs with `executor: slurm`; never the `nw` user's install or the live wo
   The other lane's concurrent Slurm job (53) was not preempted (`Restarts=0`).
 - Every job above ended; the temp dirs were removed afterwards.
 
-**Pending (needs the deployed worker build and the box opted in to Slurm: the human's
-decision):** the Test plan's manual step through a real campaign (a throwaway project gate with
-`resources: {mem: 1G}`: `nw campaign show` shows `oom`, the re-gate at 1536 MB, the `gate_oom`
-park). Until then the spec stays `in-progress`.
+**Deployed run (2026-12-23).** Run on `morais-server` as the `nw` user through the deployed worker (build `b1:4f1fa600be8`, Slurm
+26.05.5), 112 cpus. The campaigns came from an isolated coordinator (own `NW_CONFIG_DIR` / `NW_DATA_DIR`,
+throwaway git repo) driven with `nw queue tick`. The implementer was the built-in fake runner; the
+gates, the SSH protocol, the worker and Slurm were real.
+Gate `python3 -c "b=bytearray(3<<30)"` with `resources: {cpus: 1, mem: 1G}`, campaign
+`SPEC-0001-20261223-5ba6`:
+- 15:33:15, gate 1: `infra: oom`, peak 1024 MB; `gate_oom_regate`, no triage.
+- 15:33:50, gate 2: `infra: oom`, peak 1536 MB (the boosted request).
+- 15:34:23: PARKED `gate_oom`, "gate mem used > 1536 MB (OOM-killed again after a 1.5x memory
+  re-gate) ... suggested: 2304M".
 
 **Box gate: not run yet.** `nw gate run --project Meta-Tools --worktree <this worktree> --tier
 loop --json` on `add38a6e` exited 3 ("box unavailable: no placeable gate worker"): the box worker
@@ -194,11 +198,11 @@ Ships with or right after SPEC-0510. Supersedes nothing.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual step performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual step performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Risks
 

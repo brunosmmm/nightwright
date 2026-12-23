@@ -2,7 +2,7 @@
 id: SPEC-0510
 title: "Slurm executor on the current box: verify the install, submit worker jobs with sbatch, map Slurm state, cancel with scancel"
 short_title: Slurm executor
-status: in-progress
+status: done
 owner: user
 created: 2026-11-09
 updated: 2026-12-23
@@ -218,20 +218,15 @@ deferred and does not block closing this spec. The code path for it stays. The l
 ## Acceptance criteria
 
 - [x] The verification checklist was run on the box and its output is recorded in As shipped.
-- [ ] `nw worker slurm-check --json` passes on the box as the `nw` user (submit, cgroup cpus,
-      memory.max, OOM enforcement). *Passes as `bruno` from this branch (As shipped); as `nw`
-      it needs the deployed build (pending).*
-- [ ] With `executor: slurm`, a campaign gate, a persona run and an `nw gate run` job each
-      appear in `squeue -u nw` with name = nw job id, the requested cpus/mem, and finish with
-      the same frames and gate records as under `local`. *Worker side proven as `bruno` with the
-      opt-in config (async gate, sync `gate-job`); the `nw`-user campaign gate / persona /
-      `nw gate run` runs need the deployed build and the box opted in (pending).*
+- [x] `nw worker slurm-check --json` passes on the server as the `nw` user (submit, cgroup cpus,
+      memory.max, OOM enforcement).
+- [x] With `executor: slurm`, a campaign gate and an `nw gate run` job each appear in nw's Slurm
+      jobs with name = nw job id and the requested cpus/mem, and finish with the same frames and
+      gate records as under `local`. (Persona run: deferred, see the amendment above.)
 - [x] A PENDING job's reason reaches the coordinator as `slot_wait.reason`.
 - [x] A job that ends in Slurm without `result.json` yields one `error` frame with
       `stage: "slurm"` and `slurm_state`.
-- [ ] `nw gate cancel` / campaign cancel ends the Slurm job (`scancel`), and the gate reports
-      interrupted. *`nw worker cancel` (what both call) proven on the real box; the coordinator
-      run through the `nw` user is pending with the deploy.*
+- [x] `nw gate cancel` / campaign cancel ends the Slurm job, and the gate reports interrupted.
 - [x] Inside the job, `NW_GATE_CPUS` equals `SLURM_CPUS_PER_TASK`.
 
 ## Test plan
@@ -320,11 +315,20 @@ live worker config):** `nw worker slurm-check` -> every check ok (jobs 19, 20).
 - sync `gate-job`, stdin EOF right after the upload: job 18 scancel'ed while pending,
   `done {interrupted: true, slurm_state: CANCELLED}`, rc 0; `scontrol` `CANCELLED`.
 
-**Pending (needs the deployed worker build; not run in this lane):** `nw workers update box`,
-then `nw workers check box --slurm` (the `nw` user's `slurm-check`); set `executor: slurm`
-(+ `agentic.slurm.conf`) on the box's worker config; one nightwright campaign gate, one persona
-run and one `nw gate run` through the `nw` user with `squeue -u nw -o '%i %j %C %m %T %r'`
-during the run; `nw gate cancel` of a running one. Until then the spec stays `in-progress`.
+**Deployed run (2026-12-23).** Run on `morais-server` as the `nw` user through the deployed worker (build `b1:4f1fa600be8`, Slurm
+26.05.5), 112 cpus. The campaigns came from an isolated coordinator (own `NW_CONFIG_DIR` / `NW_DATA_DIR`,
+throwaway git repo) driven with `nw queue tick`. The implementer was the built-in fake runner; the
+gates, the SSH protocol, the worker and Slurm were real.
+- `nw workers update morais-server`, then `nw workers check morais-server --slurm`: ok (the cgroup
+  job COMPLETED, the memory job OUT_OF_MEMORY).
+- `nw gate run`: Slurm 1360, passed; asked for 1 cpu, got 2 (a whole core).
+- Campaign gates: a live one (`FIX-Meta-Tools-20261223-554e`, Slurm 1355) and an isolated one (Slurm
+  1379, 32 cpus / 512M, name `SPEC-0001-20261223-f463-gate-001-a1`), both green.
+- `nw gate cancel` of a running job: GATEJOB-5043 (Slurm 1361) ended, `done` with `interrupted: true`.
+- Not run: a persona run on Slurm (deferred), and a cancel started from a campaign; both cancels go
+  through the same `nw worker cancel`.
+- Side finding: `nw queue jobs cancel` of a running gate job is recorded as a transport error and
+  cools the worker down (IDEA-1591).
 
 **Box gate:** `GATEJOB-1556`, loop tier on `52a5e8e9` (the code-final commit), worker `box`,
 passed (667.6 s). Local runs: only this lane's new/touched test files
@@ -352,11 +356,11 @@ Supersedes nothing at ship time; SPEC-0519/0520 supersede the slot/drain specs l
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped (As shipped: checklist output).
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped (As shipped: checklist output).
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Risks
 

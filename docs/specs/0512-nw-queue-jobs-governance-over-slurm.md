@@ -4,7 +4,7 @@ title: "nw queue jobs: list, hold, release, top, bump, class, requeue and cancel
 status: in-progress
 owner: user
 created: 2026-11-09
-updated: 2026-11-10
+updated: 2026-12-23
 milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, queue, slurm, governance, cli]
@@ -158,6 +158,13 @@ grammar"). Jobs were real nw jobs (`nw worker submit`, bundles, `sleep` gates):
 **Pending:** the same through the `nw` user (deployed worker + box opted into `executor:
 slurm`, the human's call); a visible `top` (needs a priority weight on the box). Until then
 `in-progress`.
+
+**Deployed run (2026-12-23).** On `morais-server` as `nw`: requeue, hold, bump, release, class and cancel
+worked on GATEJOB-5045 (Slurm 1363; the first requeue came before the job had reached Slurm and
+failed, a repeat worked). `nw queue jobs` listed two pending jobs at once, 1372 (Resources) and 1373
+(Priority). **`top` is refused there:** "scontrol top: Access/permission denied for job 1373". The server's
+`SchedulerParameters` is empty, so it lacks `enable_user_top`, and all priority weights are 0. This
+spec stays `in-progress` for `top` alone; it needs a root change to the server's Slurm config.
 
 ## Rollout / migration
 

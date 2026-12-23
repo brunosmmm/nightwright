@@ -1,10 +1,10 @@
 ---
 id: SPEC-0511
 title: "Slurm job classes: campaign > gatejob > persona > bulk, as class partitions now and a QOS ladder once slurmdbd runs"
-status: in-progress
+status: done
 owner: user
 created: 2026-11-09
-updated: 2026-12-22
+updated: 2026-12-23
 milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, workers, slurm, priority]
@@ -133,10 +133,8 @@ rejected, so the fallback never fires for a QOS until slurmdbd enforces it.
 - [x] The worker submits with the mapped partition (and QOS when configured); a rejected
       mapping falls back to `agentic.slurm.partition` (not `-p nw`, which the box lacks) with a
       warning (stderr + `job.json`, not a frame).
-- [ ] On the box, with a campaign gate and a gatejob both pending for cpus, the campaign gate
+- [x] On the server, with a campaign gate and a gatejob both pending for cpus, the campaign gate
       starts first; a `bulk` job running when a campaign gate needs its cpus is requeued.
-      *OPEN (audit 2026-12-22). Proven with this branch's worker as `bruno` (As shipped); not yet
-      seen through the `nw` user's deployed worker with `nw gate run` and a real campaign gate.*
 
 ## Test plan
 
@@ -178,10 +176,24 @@ the `nw` user's install or the live worker config; removed afterwards):**
   cancel: it ends `done` interrupted (result.json) while Slurm queues it again (BeginTime
   ~2 min). What a requeued attempt means to the coordinator is SPEC-0515's.
 
-**Pending (deployed `nw` worker + the box opted into `executor: slurm`, the human's call):**
-`nw workers check box --slurm` showing the `classes` check; a campaign gate, an `nw gate run`
-and a bulk sentinel through the `nw` user with `squeue -u nw -o '%i %j %P %T %r %Q'`. Until
-then the spec stays `in-progress`.
+**Deployed run (2026-12-23).** Run on `morais-server` as the `nw` user through the deployed worker (build `b1:4f1fa600be8`, Slurm
+26.05.5), 112 cpus. The campaigns came from an isolated coordinator (own `NW_CONFIG_DIR` / `NW_DATA_DIR`,
+throwaway git repo) driven with `nw queue tick`. The implementer was the built-in fake runner; the
+gates, the SSH protocol, the worker and Slurm were real.
+The other jobs were `nw gate run` jobs that only slept, to hold cpus:
+
+| Time | Event |
+|---|---|
+| 15:40:54 | running: bulk job 1376 (32 cpus, `nw-bulk`) and filler 1377 (72 cpus, `nw-gatejob`) |
+| 15:40:59 | `nw gate run` job 1378 (60 cpus) PENDING (Resources) |
+| 15:41:04 | campaign gate 1379 (32 cpus, `nw-campaign`) submitted, PENDING |
+| 15:41:06 | bulk 1376 preempted and requeued (restarts 1) |
+| 15:41:35 | campaign gate 1379 RUNNING; 1378, submitted earlier, still PENDING |
+| 15:42:05 | gate run job 1378 starts |
+| 15:44:00 | bulk 1376 starts again (Slurm's BeginTime delay), passes at 15:44:45 |
+
+Also seen: an `nw gate run` job preempts a `bulk` job too (partition tiers), and the final gate of an
+`nw queue merge` runs on the coordinator, not on the server.
 
 **Audit 2026-12-22 (`/nw-verify`): not closed; the third acceptance criterion is open and its
 box is unticked.** The first two hold: `tests/test_slurm_job_classes.py` passes on 9fcd8b55, and
@@ -218,11 +230,11 @@ Supersedes nothing now; SPEC-0519 supersedes SPEC-0500's ordering when nw's toke
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual step performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual step performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Risks
 
