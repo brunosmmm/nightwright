@@ -1,10 +1,11 @@
 ---
 id: SPEC-0630
 title: "nw queue escalate --defer: a deferral of a parked campaign opens a human-only escalation with default options"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-22
+updated: 2026-12-22
 source_idea: IDEA-1566
 depends_on: [SPEC-0232, SPEC-0235]
 ---
