@@ -112,9 +112,9 @@ that cannot be found or read gives `"title": null`.
   the button's top. The header in `index.html` gets an id so the page can measure it.
 - A row's **surviving siblings** are the nearest previous and next rows of the old list that are
   still in the same list (same section and same parent) after the refresh.
-- A row is **unmoved** when it and every row it is nested under keep the same section and parent,
-  and its previous and next surviving siblings still precede and follow it. A missing sibling on a
-  side puts no condition on that side.
+- A row is **unmoved** when it and every row it is nested under each keep the same section and
+  nesting parent, and each of them still follows its previous surviving sibling and precedes its
+  next one. A missing sibling on a side puts no condition on that side.
 - The **anchor** is the first unmoved row on screen, in the old document order. It is picked and
   measured before any write, measured again after all writes, and the page calls
   `scrollBy(0, after - before)` when the two differ. With no anchor the page does not scroll.
@@ -152,8 +152,8 @@ that cannot be found or read gives `"title": null`.
 - [ ] AC7: a 304 and an equal 200 write nothing in `#road-list`; a changed 200 writes only the
       parts that differ.
 - [ ] AC8: the first unmoved row on screen keeps its position across a refresh, including when the
-      first visible row is reordered within its section, when a parent's button is above the
-      viewport, and when a message appears or clears.
+      first visible row is reordered within its section (also when it has nested rows), when a
+      parent's button is above the viewport, and when a message appears or clears.
 - [ ] AC9: at 360 px, open rows included, nothing scrolls sideways, row buttons and campaign links
       are at least 44 px high, in light and dark, with only SPEC-0620 tokens and open state shown by
       more than color. No extra roles, `tabindex` or key handlers, no `innerHTML`, no inline
@@ -184,9 +184,10 @@ No new pytest module; each extended module keeps its one tier marker.
     campaign that changes the first one's key does the same.
   - AC7: no `replaceChildren` call and no changed dump after a 304 and an equal 200; a 200 that
     changes one row's title leaves the other row contents unwritten.
-  - AC8: the anchor cases by `scrollBy` amount: first visible row reordered within its section; a
-    parent whose button is above the viewport; rows added above; a message shown on a failed fetch
-    and cleared again; no row on screen (no `scrollBy`).
+  - AC8: the anchor cases by `scrollBy` amount: first visible row reordered within its section;
+    the first visible row, with nested rows, reordered within its section: neither it nor a row
+    nested under it is the anchor; a parent whose button is above the viewport; rows added above; a
+    message shown on a failed fetch and cleared again; no row on screen (no `scrollBy`).
 - **Assets** (`tests/test_dashboard_assets.py`), AC9: 44 px for `button.road-row` and the campaign
   link in the details, the `▸`/`▾` rules, `overflow-anchor: none`, wrapping in the details, and the
   underline assertion on `.road-id` replaced.
