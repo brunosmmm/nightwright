@@ -675,6 +675,7 @@ def test_apply_reviews_loop_exhausted_still_notes_the_score(opened2):
     row, st = apply_reviews(ctx, cfg, cid, [(A, _rr(rv("fix", "major", brief="bad"))),
                                             (B, _rr(rv("pass")))])
     assert st["state"] == "PARKED" and st["park"]["reason"] == "loop_exhausted"
+    assert "the conformance review still asks for fixes" in st["park"]["detail"]
     assert "bad" in st["park"]["detail"]
     assert "review score 85/80 fix" in _notes(cfg, cid)
 

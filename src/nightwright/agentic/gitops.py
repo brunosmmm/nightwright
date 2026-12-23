@@ -90,6 +90,25 @@ def status_porcelain(repo, untracked=True) -> list[str]:
     return [ln for ln in git(repo, *args).stdout.splitlines() if ln.strip()]
 
 
+def status_porcelain_paths(repo, untracked=True) -> set[str]:
+    """Paths from `git status --porcelain -z` (both sides of a rename)."""
+    args = ["status", "--porcelain", "-z"]
+    if not untracked:
+        args.append("--untracked-files=no")
+    parts = git(repo, *args).stdout.split("\0")
+    paths, i = set(), 0
+    while i < len(parts):
+        entry = parts[i]
+        i += 1
+        if not entry or len(entry) < 4:
+            continue
+        paths.add(entry[3:])
+        if entry[0] in "RC" and i < len(parts) and parts[i]:
+            paths.add(parts[i])
+            i += 1
+    return paths
+
+
 def is_clean(repo, untracked=False) -> bool:
     return not status_porcelain(repo, untracked=untracked)
 

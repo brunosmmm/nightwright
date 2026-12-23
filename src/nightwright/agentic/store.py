@@ -374,6 +374,16 @@ def item_lock(cfg, campaign_id):
 
 
 @contextmanager
+def waive_lock(cfg, campaign_id):
+    """Exclusive lock on `campaigns/<id>/.waive.lock` (SPEC-0540): one `waive-advisory` apply
+    at a time. Taken before `item_lock` and the decisions lock, never inside them."""
+    d = campaign_dir(cfg, campaign_id)
+    d.mkdir(parents=True, exist_ok=True)
+    with _flocked(d / ".waive.lock"):
+        yield
+
+
+@contextmanager
 def add_lock(cfg):
     """Queue-wide exclusive lock on `<agentic>/add.lock` (SPEC-0209): held around the
     duplicate re-check and `create_campaign` of `nw queue add`, so two concurrent adds of the

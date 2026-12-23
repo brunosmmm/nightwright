@@ -850,6 +850,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0536](./specs/0536-history-cache-opt-in.md) | History cache opt-in (replaces SPEC-0472 Decision 1) | feature | done | — | 2026-11-10 |
 | [SPEC-0538](./specs/0538-worker-host-config-is-unmanaged-add-nw-workers.md) | Add nw workers config and the forced nw worker config-set verb | feature | done | M9: agentic workflow | 2026-11-10 |
 | [SPEC-0539](./specs/0539-backlog-readiness-queue-py-1123-checks-spec-file.md) | Backlog readiness reads the campaign spec from its worktree or branch | feature | done | M9: agentic workflow | 2026-11-10 |
+| [SPEC-0540](./specs/0540-conductor-must-waive-advisory-only-conformance.md) | Conductor waives advisory-only review parks | feature | done | — | 2026-12-22 |
 | [SPEC-0541](./specs/0541-queue-a-campaign-from-a-public-request-alone.md) | Write a spec from a public request alone (request-only writer path) | feature | done | — | 2026-11-10 |
 | [SPEC-0546](./specs/0546-main-dirty-plan-classifier.md) | nw queue main-dirty-plan, the read-only main_dirty classifier | feature | done | — | 2026-11-11 |
 | [SPEC-0547](./specs/0547-main-dirty-conductor-owned-plan-and-escalate.md) | main_dirty is conductor-owned; the skill row plans and escalates | feature | done | — | 2026-11-11 |

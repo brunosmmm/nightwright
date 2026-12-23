@@ -2504,6 +2504,73 @@ def attach(queue_group):
         _print_plan(f"resume {campaign}", plan)
         console.print(f"[green]✓[/] {campaign} → {plan['to']}" if do_write else _NOT_WRITTEN)
 
+    @queue_group.command("waive-advisory")
+    @click.argument("campaign", shell_complete=C.complete_campaign_id)
+    @click.option("--by", default="conductor", shell_complete=C.complete_actor,
+                  help="who waives (default: conductor)")
+    @click.option("--yes", "do_write", is_flag=True, help="apply (default is dry-run)")
+    @click.option("--json", "as_json", is_flag=True, help="emit nw.queue.waive_advisory.v1 JSON")
+    @click.pass_obj
+    def queue_waive_advisory(cfg, campaign, by, do_write, as_json):
+        """Waive an advisory-only conformance or unchanged spec-review park (SPEC-0540)."""
+        try:
+            actor = _actor(cfg, by)
+        except ValueError as e:
+            raise click.ClickException(str(e))
+        plan = None
+
+        def _emit_refuse(clf: dict) -> None:
+            shown = {"campaign": campaign, "classification": clf, "written": False}
+            if as_json:
+                _dump_json({"schema": "nw.queue.waive_advisory.v1", **shown})
+            else:
+                _print_plan(f"waive-advisory {campaign}", clf)
+            raise click.ClickException(clf["message"])
+
+        def _emit_already(payload: dict) -> None:
+            if as_json:
+                _dump_json({"schema": "nw.queue.waive_advisory.v1", **payload})
+            else:
+                console.print("already applied")
+
+        try:
+            if do_write:
+                out = Q.apply_waive_advisory(cfg, campaign, by=actor)
+                if out.get("kind") == "already_applied":
+                    _emit_already(out)
+                    return
+                plan = {"campaign": campaign, "classification": out["classification"],
+                        "written": True, "state": out["state"].get("state")}
+            else:
+                plan = Q.plan_waive_advisory(cfg, campaign, by=actor)
+                if plan.get("kind") == "already_applied":
+                    _emit_already({"campaign": campaign, "kind": "already_applied",
+                                   "written": False})
+                    return
+                clf = plan["classification"]
+                if clf["kind"] == "refuse":
+                    _emit_refuse(clf)
+        except ValueError as e:
+            try:
+                refuse_plan = Q.plan_waive_advisory(cfg, campaign, by=actor)
+                clf = refuse_plan["classification"]
+                if clf["kind"] == "refuse" and str(e) == clf["message"]:
+                    _emit_refuse(clf)
+            except ValueError:
+                pass
+            raise click.ClickException(str(e))
+        if as_json:
+            _dump_json({"schema": "nw.queue.waive_advisory.v1", **plan,
+                        "written": bool(do_write)})
+            return
+        clf = plan["classification"]
+        _print_plan(f"waive-advisory {campaign}", clf)
+        if do_write:
+            st = out["state"]
+            console.print(f"[green]✓[/] {campaign} → {st.get('state')}")
+        else:
+            console.print(_NOT_WRITTEN)
+
     @queue_group.command("sweep-prs")
     @click.option("--limit", default=20, show_default=True, type=click.IntRange(min=1),
                   help="check at most N HANDED_OFF campaigns")

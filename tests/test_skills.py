@@ -623,6 +623,66 @@ def test_conduct_skill_has_red_main_rows_and_fixes_red_rule_spec_0420():
     assert "merge <branch> fixes-red" in steward
 
 
+def test_conduct_skill_advisory_waiver_rows_spec_0540():
+    conduct = (REPO_SKILLS_DIR / "nw-conduct" / "SKILL.md").read_text(encoding="utf-8")
+    loop = _conduct_row("parked` `loop_exhausted")
+    specx = _conduct_row("parked` `spec_review_exhausted")
+    cost = _conduct_row("parked` `cost_cap")
+    route = conduct.split("- **Human-decision route**", 1)[1].split("\n- **Mail identity", 1)[0]
+    route_flat = re.sub(r"\s+", " ", route.replace("\n", " "))
+    escalate_opts = ('--option "waive the unresolved majors"', '--option "rework the spec"')
+    loop_decision = (
+        'nw queue decision <id> "Unresolved major findings remain after review" '
+        "--kind escalate --rule parked.loop_exhausted --by conductor")
+    specx_decision = (
+        'nw queue decision <id> "Unresolved major findings remain after review" '
+        "--kind escalate --rule parked.spec_review_exhausted --by conductor")
+    loop_escalate = (
+        'nw queue escalate <id> --question "Unresolved major findings remain after review" '
+        f'{escalate_opts[0]} {escalate_opts[1]} --recommend 2 --topic scope '
+        '--fact "<id> <severity> <title>" --from conductor --yes')
+    for text in (loop, specx, route):
+        assert "nw queue waive-advisory" in text
+    for text in (loop, specx):
+        assert "nw queue waive-advisory <id> --by conductor --yes" in text
+        assert "already applied" in text
+        assert "do not run `--yes`" in text
+        assert "<id> is <state>, not PARKED" in text
+        assert "stop and retry `nw queue waive-advisory <id> --by conductor --yes`" in text
+        assert "`not an advisory-only review park`" in text or "not an advisory-only review park" in text
+        assert "`worktree is dirty`" in text or "worktree is dirty" in text
+        assert "continue with the rest of" in text
+        assert loop_escalate in text
+        assert escalate_opts[0] in text and escalate_opts[1] in text
+        assert "Do not mail the steward" in text
+    assert loop_decision in loop
+    assert specx_decision in specx
+    assert "nw queue events --campaign <id> --type run_failed" in loop
+    assert "do not `nw mailbox send`" in loop.lower() or "do not `nw mailbox send`" in loop
+    assert "do not `nw queue escalate`" in loop.lower() or "does not `nw queue escalate`" in loop
+    assert "do not `nw mailbox send`" in specx.lower() or "does not `nw mailbox send`" in specx
+    assert "do not `nw queue escalate`" in specx.lower() or "does not `nw queue escalate`" in specx
+    assert "IMPLEMENTING" in specx
+    assert "spec review verdict is split" in specx
+    assert "Do not run `nw queue waive-advisory`" in cost
+    assert "do not mail a steward" in cost
+    assert "does not call `nw queue escalate` for a `cost_cap` park" in cost
+    assert "nw queue waive-advisory" in route
+    assert "nw queue escalate --from conductor" in route_flat
+    assert "does not call\n  `nw queue escalate` for a `cost_cap` park" in route or \
+           "does not call `nw queue escalate` for a `cost_cap` park" in route
+    assert "kind: cost" in route
+    assert "no steward mail" in route_flat
+    assert "loop_exhausted" in route_flat
+    assert "spec_review_exhausted" in route_flat
+    assert "do not open a second escalation" in route_flat
+    assert "do not run `nw queue waive-advisory`" in route_flat
+    assert "do not mail a steward" in route_flat
+    assert "keeps that queue escalation" in route_flat
+    for row, decision in ((loop, loop_decision), (specx, specx_decision)):
+        assert row.index(loop_escalate) < row.index(decision)
+
+
 def test_launch_stale_skill_rows():                                  # SPEC-0424
     row = _conduct_row("launch_stale")
     assert "steward:<P>" in row and "--rule launch_stale" in row and "data.fix" in row

@@ -1,0 +1,1331 @@
+"""SPEC-0540: advisory-only review park waiver — classify and `nw queue waive-advisory`."""
+import hashlib
+import json
+import os
+import threading
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+
+import waits
+from test_agentic_e2e import _git, added, make_cfg, make_repo, script, write_review
+from nightwright.agentic import decisions as DEC
+from nightwright.agentic import escalations as ESC
+from nightwright.agentic import gitops as G
+from nightwright.agentic import mailbox as MB
+from nightwright.agentic import queue as Q
+from nightwright.agentic import spec_review as SR
+from nightwright.agentic import spec_write as SW
+from nightwright.agentic import store as S
+from nightwright.agentic.close import SPEC_AT_OPEN
+from nightwright.cli import cli
+
+pytestmark = pytest.mark.fast
+
+CONF, TEST, ADV = "conformance_reviewer", "test_reviewer", "adversarial_reviewer"
+PROFILE = {"loop_max": 3, "reviewers": [CONF, TEST, ADV],
+           "review": {"pass_score": 80}}
+_WAIVER_SENTENCE = (
+    "Waived by the conductor: advisory-only review (0 major, 0 must_fix findings)."
+)
+_WAIVER_LEDGER_NOTE = "conductor waived advisory-only review (0 major, 0 must_fix)"
+_WAIVE_REASON = "advisory-only: waived by the conductor"
+_COMMIT_TRAILER = "Co-Authored-By: nightwright test <nightwright@test>"
+_DECISION_MARK = "Ship `feature.txt`."
+_PRIOR_AS_SHIPPED = "- Prior ship note: unchanged body."
+_PRIOR_TEST_RECORD = "- prior tests ran"
+_ENV = lambda cfg: {"NW_DATA_DIR": cfg["data_dir"]}
+
+
+def _waiver_bullet(by="conductor"):
+    if by == "conductor":
+        lead = _WAIVER_SENTENCE
+    else:
+        lead = f"Waived by {by}: advisory-only review (0 major, 0 must_fix findings)."
+    return f"- {lead}"
+
+
+def _clock_log_index(spec_text: str) -> int:
+    pos = 0
+    for line in spec_text.splitlines(keepends=True):
+        if Q._WAIVER_CLOCK_LOG_HEADING_RE.match(line.rstrip("\r\n")):
+            return pos
+        pos += len(line)
+    return len(spec_text)
+
+
+def _enrich_spec_for_waiver(worktree: Path, spec_rel: str) -> str:
+    spec_path = worktree / spec_rel
+    enrich = (
+        "\n### As shipped\n\n"
+        f"{_PRIOR_AS_SHIPPED}\n\n"
+        "### Test record (2026-01-01)\n\n"
+        f"{_PRIOR_TEST_RECORD}\n\n"
+        "## Clock Log\n\n"
+        "- clock entry\n"
+    )
+    spec_path.write_text(spec_path.read_text().rstrip() + enrich)
+    _git(worktree, "add", spec_rel)
+    _git(worktree, "commit", "-q", "-m", "enrich spec sections")
+    return spec_path.read_text()
+
+
+def _assert_waive_resume_decision(cfg, cid, rule, *, by="conductor"):
+    dec = [d for d in DEC.read(cfg, campaign=cid) if d.get("kind") == "resume"]
+    assert dec and dec[-1]["rule"] == rule
+    assert dec[-1]["by"] == by
+    assert dec[-1]["rationale"] == _WAIVER_LEDGER_NOTE
+
+
+def _assert_waiver_placement(spec_text: str, *, by="conductor"):
+    bullet = _waiver_bullet(by)
+    assert bullet in spec_text
+    assert _DECISION_MARK in spec_text
+    assert _PRIOR_AS_SHIPPED in spec_text
+    assert _PRIOR_TEST_RECORD in spec_text
+    assert spec_text.find(bullet) < _clock_log_index(spec_text)
+    assert spec_text.count(bullet) == 1
+
+
+def _last_commit_message(worktree) -> str:
+    return _git(worktree, "log", "-1", "--format=%B")
+
+
+def _rv(verdict, *findings, score=88, loop=3, ac_assessment=None):
+    return {"verdict": verdict, "score": score,
+            "ac_assessment": ac_assessment if ac_assessment is not None else [],
+            "fix_brief": "fix", "findings": list(findings), "loop": loop}
+
+
+def _f(sev, title, files=("a.py",)):
+    return {"severity": sev, "title": title, "files": list(files)}
+
+
+def _score_only_fix_verdicts():
+    minors = [_f("minor", f"n{i}") for i in range(5)]
+    minors.append(_f("nit", "n5"))
+    return {
+        CONF: _rv("pass", score=95),
+        TEST: _rv("fix", *minors, score=76),
+        ADV: _rv("pass", score=90),
+    }
+
+
+def test_classify_conformance_minor_nit_waive():
+    detail = "3/3 implement loops used; the conformance review still asks for fixes: fix"
+    st = {
+        "park": {"reason": "loop_exhausted", "detail": detail},
+        "last_review": {"verdicts": _score_only_fix_verdicts(), "waived": []},
+    }
+    out = Q.classify_advisory_park(st, PROFILE)
+    assert out["kind"] == "waive" and out["target"] == "CLOSING"
+    assert out["waived"] and all(f["severity"] in ("minor", "nit") for f in out["waived"])
+    assert {f["id"] for f in out["waived"]} == {f"{TEST}#{i}" for i in range(6)}
+    assert {f["severity"] for f in out["waived"]} == {"minor", "nit"}
+    assert {f["title"] for f in out["waived"]} == {f"n{i}" for i in range(6)}
+
+
+def test_classify_conformance_refuses_major():
+    detail = "3/3 implement loops used; the conformance review still asks for fixes: x"
+    major = _f("major", "blocker")
+    st = {
+        "park": {"reason": "loop_exhausted", "detail": detail},
+        "last_review": {"verdicts": {
+            CONF: _rv("fix", major, score=70),
+            TEST: _rv("pass", score=90),
+            ADV: _rv("pass", score=95),
+        }, "waived": []},
+    }
+    out = Q.classify_advisory_park(st, PROFILE)
+    assert out["kind"] == "refuse" and out["message"] == "unresolved major or must_fix findings"
+    assert len(out["findings"]) == 1
+    assert out["findings"][0]["id"] == f"{CONF}#0"
+    assert out["findings"][0]["severity"] == "major"
+    assert out["findings"][0]["title"] == "blocker"
+
+
+def test_classify_conformance_refuses_must_fix_and_synthetic_ac():
+    detail = "3/3 implement loops used; the conformance review still asks for fixes: x"
+    must = _f("must_fix", "ship stopper")
+    ac_st = {
+        "park": {"reason": "loop_exhausted", "detail": detail},
+        "last_review": {"verdicts": {
+            CONF: _rv("pass", _f("minor", "n0"),
+                      ac_assessment=[{"ac": "AC one", "met": False}], score=81),
+            TEST: _rv("pass", score=90),
+            ADV: _rv("pass", score=95),
+        }, "waived": []},
+    }
+    out = Q.classify_advisory_park(ac_st, PROFILE)
+    assert out["kind"] == "refuse"
+    f = out["findings"][0]
+    assert f["id"] == f"{CONF}#ac0" and f["severity"] == "major" and f["title"] == "AC one"
+
+    must_st = {
+        "park": {"reason": "loop_exhausted", "detail": detail},
+        "last_review": {"verdicts": {
+            CONF: _rv("fix", must, score=60),
+            TEST: _rv("pass", score=90),
+            ADV: _rv("pass", score=95),
+        }, "waived": []},
+    }
+    out2 = Q.classify_advisory_park(must_st, PROFILE)
+    assert out2["findings"][0]["severity"] == "must_fix"
+
+
+def test_classify_demoted_adversarial_left_advisory():
+    detail = "3/3 implement loops used; the conformance review still asks for fixes: x"
+    minors = [_f("minor", f"n{i}") for i in range(6)]
+    st = {
+        "park": {"reason": "loop_exhausted", "detail": detail},
+        "last_review": {"verdicts": {
+            CONF: _rv("pass", score=95, loop=3),
+            TEST: _rv("fix", *minors, score=76, loop=3),
+            ADV: _rv("fix", _f("major", "clip"), score=54, loop=3),
+        }, "waived": []},
+    }
+    out = Q.classify_advisory_park(st, PROFILE)
+    assert out["kind"] == "waive"
+    assert len(out["waived"]) == 6
+    assert all(f["severity"] in ("minor", "nit") for f in out["waived"])
+    assert any("clip" in x["title"] for x in out["left_advisory"])
+    assert not any("clip" in x["title"] for x in out["waived"])
+
+
+def test_classify_conformance_skips_stored_waived_minors():
+    detail = "3/3 implement loops used; the conformance review still asks for fixes: x"
+    stored_id = f"{TEST}#0"
+    minors = [_f("minor", f"n{i}") for i in range(7)]
+    verdicts = {
+        CONF: _rv("pass", score=95),
+        TEST: _rv("fix", *minors, score=72),
+        ADV: _rv("pass", score=90),
+    }
+    st = {
+        "park": {"reason": "loop_exhausted", "detail": detail},
+        "last_review": {
+            "verdicts": verdicts,
+            "waived": [{
+                "id": stored_id, "personas": [TEST], "severity": "minor", "title": "n0",
+                "detail": None, "files": ["a.py"], "ac": None, "category": None,
+                "reason": "earlier waive",
+            }],
+        },
+    }
+    out = Q.classify_advisory_park(st, PROFILE)
+    assert out["kind"] == "waive" and out["target"] == "CLOSING"
+    waived_ids = {f["id"] for f in out["waived"]}
+    assert stored_id not in waived_ids
+    assert waived_ids == {f"{TEST}#{i}" for i in range(1, 7)}
+
+
+_OTHER_PARKS = [
+    ("loop_exhausted", "3/3 implement loops used; still failing gates: pytest"),
+    ("cost_cap", "cap hit; the conformance review still asks for fixes"),
+    ("spec_review_exhausted", "the spec reviewer failed 3 times"),
+]
+
+
+@pytest.mark.parametrize("reason,detail", _OTHER_PARKS)
+def test_classify_refuses_other_parks(reason, detail):
+    st = {"park": {"reason": reason, "detail": detail},
+          "last_review": {"verdicts": _score_only_fix_verdicts(), "waived": []}}
+    review = {"verdict": "revise", "findings": [{"severity": "minor", "title": "n"}]}
+    out = Q.classify_advisory_park(st, PROFILE, review)
+    assert out["kind"] == "refuse" and out["message"] == "not an advisory-only review park"
+    assert out["findings"] == []
+
+
+@pytest.mark.parametrize("reason,detail", _OTHER_PARKS)
+def test_waive_yes_refuses_other_parks(waiver_world, reason, detail):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    st = S.read_state(cfg, cid)
+    st["park"] = {"reason": reason, "detail": detail, "resume_to": "IMPLEMENTING"}
+    S.write_state(cfg, cid, st)
+    spec_b = (worktree / spec_rel).read_bytes()
+    head = _git(worktree, "rev-parse", "HEAD")
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code != 0 and "not an advisory-only review park" in r.output
+    assert S.read_state(cfg, cid)["state"] == "PARKED"
+    assert (worktree / spec_rel).read_bytes() == spec_b
+    assert _git(worktree, "rev-parse", "HEAD") == head
+
+
+def test_classify_lists_every_blocking_finding_and_no_minor():
+    detail = "3/3 implement loops used; the conformance review still asks for fixes: x"
+    st = {"park": {"reason": "loop_exhausted", "detail": detail},
+          "last_review": {"verdicts": {
+              CONF: _rv("fix", _f("must_fix", "a"), _f("minor", "m"), score=40),
+              TEST: _rv("fix", _f("major", "b"), _f("nit", "n"), score=50),
+              ADV: _rv("pass", score=95)}, "waived": []}}
+    out = Q.classify_advisory_park(st, PROFILE)
+    assert [f["title"] for f in out["findings"]] == ["a", "b"]
+
+
+def test_classify_refuses_unknown_spec_review_verdict():
+    st = {"park": {"reason": "spec_review_exhausted", "detail": Q._UNCHANGED_SPEC_REVIEW_DETAIL}}
+    out = Q.classify_advisory_park(st, PROFILE, {"verdict": "accept", "findings": []})
+    assert out["message"] == "not an advisory-only review park"
+
+
+def test_classify_refuses_passing_triage_without_stored_waiver():
+    detail = "3/3 implement loops used; the conformance review still asks for fixes: x"
+    st = {"park": {"reason": "loop_exhausted", "detail": detail},
+          "last_review": {"verdict": "pass", "waived": [],
+                          "verdicts": {CONF: _rv("pass", score=95)}}}
+    out = Q.classify_advisory_park(st, PROFILE)
+    assert out["kind"] == "refuse" and out["message"] == "not an advisory-only review park"
+
+
+def test_classify_unchanged_spec_review_waive():
+    review = {"verdict": "revise", "findings": [{"severity": "minor", "title": "typos"}]}
+    st = {"park": {"reason": "spec_review_exhausted",
+                   "detail": Q._UNCHANGED_SPEC_REVIEW_DETAIL}}
+    out = Q.classify_advisory_park(st, PROFILE, review)
+    assert out["kind"] == "waive" and out["target"] == "IMPLEMENTING"
+    assert out["waived"][0]["id"] == "spec_reviewer#0"
+
+
+def test_classify_spec_review_refuses_major_must_fix():
+    review = {"verdict": "revise", "findings": [
+        {"severity": "major", "title": "big"},
+        {"severity": "must_fix", "title": "critical"},
+    ]}
+    st = {"park": {"reason": "spec_review_exhausted", "detail": Q._UNCHANGED_SPEC_REVIEW_DETAIL}}
+    out = Q.classify_advisory_park(st, PROFILE, review)
+    assert out["message"] == "unresolved major or must_fix findings"
+    assert {f["id"] for f in out["findings"]} == {"spec_reviewer#0", "spec_reviewer#1"}
+
+
+def test_classify_spec_review_unknown_severity_counts_minor():
+    review = {"verdict": "revise", "findings": [{"severity": "weird", "title": "x"}]}
+    st = {"park": {"reason": "spec_review_exhausted", "detail": Q._UNCHANGED_SPEC_REVIEW_DETAIL}}
+    out = Q.classify_advisory_park(st, PROFILE, review)
+    assert out["kind"] == "waive" and out["waived"][0]["severity"] == "minor"
+
+
+@pytest.fixture
+def waiver_world(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path, extra_fm="kind: feature\n")
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    cid = added(cfg, monkeypatch)
+    Q.tick(cfg)                                              # OPENING: creates the worktree
+    st = S.read_state(cfg, cid)
+    worktree = st["repo"]["worktree"]
+    spec_rel = st["spec"]["rel_path"]
+    cap = 10.0
+    detail = "3/3 implement loops used; the conformance review still asks for fixes: fix nit"
+    st.update(state="PARKED", park={"reason": "loop_exhausted", "detail": detail,
+                                      "resume_to": "IMPLEMENTING"},
+              last_review={"score": 76, "verdict": "fix", "waived": [],
+                           "verdicts": {k: {**v, "loop": 3}
+                                        for k, v in _score_only_fix_verdicts().items()}},
+              cost={**(st.get("cost") or {}), "cap_usd": cap})
+    S.write_state(cfg, cid, st)
+    return cfg, cid, Path(worktree), spec_rel, cap
+
+
+def test_waive_dry_run_and_apply_conformance(waiver_world, monkeypatch):
+    cfg, cid, worktree, spec_rel, cap = waiver_world
+    spec_path = worktree / spec_rel
+    _enrich_spec_for_waiver(worktree, spec_rel)
+    snap = S.campaign_dir(cfg, cid) / SPEC_AT_OPEN
+    snap_before = snap.read_bytes() if snap.is_file() else None
+    mails = []
+    monkeypatch.setattr(MB, "send", lambda *a, **k: mails.append((a, k)))
+    runner = CliRunner()
+    spec_before = spec_path.read_bytes()
+    head_before = _git(worktree, "rev-parse", "HEAD")
+    state_before = S.read_state(cfg, cid)
+    dry = runner.invoke(cli, ["queue", "waive-advisory", cid], env=_ENV(cfg))
+    assert dry.exit_code == 0 and "waive" in dry.output.lower()
+    assert spec_path.read_bytes() == spec_before
+    assert _git(worktree, "rev-parse", "HEAD") == head_before
+    assert S.read_state(cfg, cid) == state_before
+    head = head_before
+    yes = runner.invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert yes.exit_code == 0, yes.output
+    new_head = _git(worktree, "rev-parse", "HEAD")
+    assert new_head != head
+    touched = _git(worktree, "diff-tree", "--no-commit-id", "--name-only", "-r", new_head).split()
+    assert touched == [spec_rel]
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "CLOSING"
+    assert st["last_review"]["verdict"] == "pass" and st["last_review"]["score"] == 76
+    assert st["last_review"]["findings"] == 0 and st["last_review"]["must_fix"] == 0
+    st0 = state_before
+    clf = Q.classify_advisory_park(st0, PROFILE)
+    tri_map = Q._triage_field_map(st0, PROFILE)
+    waived = [w for w in st["last_review"]["waived"] if w.get("reason") == _WAIVE_REASON]
+    assert len(waived) == len(clf["waived"])
+    for slim in clf["waived"]:
+        full = next(w for w in waived if w["id"] == slim["id"])
+        assert full["id"] == slim["id"] and full["severity"] == slim["severity"]
+        assert full["title"] == slim["title"]
+        assert full["reason"] == _WAIVE_REASON
+        expect = tri_map[slim["id"]]
+        assert full["personas"] == expect["personas"]
+        assert full["files"] == expect["files"]
+        assert full["detail"] == expect["detail"]
+        assert full["ac"] == expect["ac"]
+        assert full["category"] == expect["category"]
+    spec_text = spec_path.read_text()
+    _assert_waiver_placement(spec_text)
+    assert spec_text.count("### As shipped") == 2
+    for slim in clf["waived"]:
+        assert f"- {slim['id']} {slim['severity']} {slim['title']}" in spec_text
+    assert _waiver_bullet() in _git(worktree, "show", f"HEAD:{spec_rel}")
+    msg = _last_commit_message(worktree)
+    assert f"nw({cid}): waive advisory-only review findings" in msg
+    assert _COMMIT_TRAILER in msg
+    if snap_before is not None:
+        assert snap.read_bytes() == snap_before
+    assert not mails
+    outcomes = [e for e in S.read_ledger(cfg, cid, types=["review_outcome"])
+                if e.get("outcome") == "pass"]
+    assert len(outcomes) == 1
+    ro = outcomes[0]
+    assert ro["major"] == 0 and ro["must_fix"] == 0 and ro["score"] == 76
+    assert ro["pass_score"] == 80 and ro["loop"] == int((state_before.get("counters") or {}).get("loops") or 0)
+    _assert_waive_resume_decision(cfg, cid, "parked.loop_exhausted")
+    assert (st.get("cost") or {}).get("cap_usd") == cap
+    assert not [e for e in ESC.list_all(cfg) if e.get("campaign") == cid]
+    assert any(e.get("text") == _WAIVER_LEDGER_NOTE
+               for e in S.read_ledger(cfg, cid, types=["note"]))
+    head_after_first = new_head
+    _forbid_classification(monkeypatch)
+    again = runner.invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert again.exit_code == 0 and "already applied" in again.output
+    dry_again = runner.invoke(cli, ["queue", "waive-advisory", cid], env=_ENV(cfg))
+    assert dry_again.exit_code == 0 and "already applied" in dry_again.output
+    assert _git(worktree, "rev-parse", "HEAD") == head_after_first
+    assert spec_path.read_text().count(_WAIVER_SENTENCE) == 1
+
+
+def test_waive_uncommitted_waiver_sentence_commits(waiver_world):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    spec_path = worktree / spec_rel
+    _enrich_spec_for_waiver(worktree, spec_rel)
+    head = _git(worktree, "rev-parse", "HEAD")
+    st = S.read_state(cfg, cid)
+    clf = Q.classify_advisory_park(st, PROFILE)
+    before = spec_path.read_text()
+    spec_path.write_text(Q._spec_text_with_waiver(spec_path.read_text(), "conductor",
+                                                  clf["waived"], clf.get("left_advisory")))
+    runner = CliRunner()
+    r = runner.invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code == 0, r.output
+    assert _git(worktree, "rev-parse", "HEAD") != head
+    assert _waiver_bullet() in _git(worktree, "show", f"HEAD:{spec_rel}")
+    text = spec_path.read_text()
+    _assert_waiver_placement(text)
+    assert text.count("### As shipped") == 2
+    assert _PRIOR_AS_SHIPPED in text
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "CLOSING"
+    assert before.count(_waiver_bullet()) == 0
+
+
+def test_waive_conformance_resume_failure_retry(waiver_world, monkeypatch):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    _enrich_spec_for_waiver(worktree, spec_rel)
+    real = Q.apply_resume
+    calls = {"n": 0}
+
+    def flaky(cfg, plan, **kw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ValueError("resume failed")
+        return real(cfg, plan, **kw)
+
+    monkeypatch.setattr(Q, "apply_resume", flaky)
+    runner = CliRunner()
+    r1 = runner.invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r1.exit_code != 0
+    st_fail = S.read_state(cfg, cid)
+    assert st_fail["state"] == "PARKED"
+    assert st_fail["last_review"]["verdict"] == "fix"
+    assert not [w for w in st_fail["last_review"].get("waived") or []
+                if w.get("reason") == _WAIVE_REASON]
+    waiver_head = _git(worktree, "rev-parse", "HEAD")
+    assert _waiver_bullet() in (worktree / spec_rel).read_text()
+    assert (worktree / spec_rel).read_text().count(_waiver_bullet()) == 1
+    outcomes_before = len([e for e in S.read_ledger(cfg, cid, types=["review_outcome"])
+                           if e.get("outcome") == "pass"])
+    r2 = runner.invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r2.exit_code == 0, r2.output
+    assert _git(worktree, "rev-parse", "HEAD") == waiver_head
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "CLOSING"
+    assert (worktree / spec_rel).read_text().count(_waiver_bullet()) == 1
+    assert (worktree / spec_rel).read_text().count("### As shipped") == 2
+    outcomes = [e for e in S.read_ledger(cfg, cid, types=["review_outcome"])
+                if e.get("outcome") == "pass"]
+    assert len(outcomes) == outcomes_before + 1
+    assert st["last_review"]["score"] == 76
+
+
+def test_waive_dirty_worktree(waiver_world):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    spec_before = (worktree / spec_rel).read_bytes()
+    (worktree / "extra.txt").write_text("dirty\n")
+    runner = CliRunner()
+    r = runner.invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code != 0 and "worktree is dirty" in r.output
+    assert S.read_state(cfg, cid)["state"] == "PARKED"
+    assert (worktree / spec_rel).read_bytes() == spec_before
+
+
+def _spec_review_parked(tmp_path, monkeypatch, findings):
+    repo = make_repo(tmp_path)
+    spec_path = repo / "docs/specs/0001-trivial.md"
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    write_review(cfg, spec_path, "SPEC-0001", verdict="revise", findings=findings)
+    sha = SR.spec_sha256(spec_path)
+    cid = added(cfg, monkeypatch)
+    Q.tick(cfg)
+    st = S.read_state(cfg, cid)
+    worktree = Path(st["repo"]["worktree"])
+    st.update(state="PARKED",
+              park={"reason": "spec_review_exhausted",
+                    "detail": Q._UNCHANGED_SPEC_REVIEW_DETAIL,
+                    "resume_to": "SPEC_REVIEW"},
+              spec_review={"sha": sha, "round": 1})
+    S.write_state(cfg, cid, st)
+    return cfg, cid, worktree, st["spec"]["rel_path"]
+
+
+def test_waive_spec_review_apply(tmp_path, monkeypatch):
+    findings = [{"severity": "minor", "title": "nitpick"},
+                {"severity": "nit", "title": "comma"}]
+    cfg, cid, worktree, spec_rel = _spec_review_parked(tmp_path, monkeypatch, findings)
+    spec_path = worktree / spec_rel
+    mails = []
+    monkeypatch.setattr(MB, "send", lambda *a, **k: mails.append((a, k)))
+    st_brief = S.read_state(cfg, cid)
+    st_brief["pending_brief"] = {
+        "source": "spec_reviewer",
+        "fix_brief": "DISTINCTIVE_WAIVE_SPEC_REVIEW_BRIEF",
+        "must_fix": [{"title": "[minor] nitpick", "detail": "nitpick"}],
+        "human_notes": [],
+    }
+    S.write_state(cfg, cid, st_brief)
+    spec_path.write_text(spec_path.read_text().replace("status: accepted", "status: draft", 1))
+    _git(worktree, "add", spec_rel)
+    _git(worktree, "commit", "-m", "spec draft")
+    head_before = _git(worktree, "rev-parse", "HEAD")
+    assert "status: draft" in _git(worktree, "show", f"HEAD:{spec_rel}")
+    st0 = S.read_state(cfg, cid)
+    spec_id = st0["spec"]["id"]
+    esc_before = {e["id"] for e in ESC.list_all(cfg) if e.get("campaign") == cid}
+    runner = CliRunner()
+    r = runner.invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code == 0, r.output
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "IMPLEMENTING"
+    assert st.get("pending_brief") is None and st.get("park") is None
+    text = spec_path.read_text()
+    head_spec = _git(worktree, "show", f"HEAD:{spec_rel}")
+    assert "status: accepted" in text and _waiver_bullet() in text
+    for i, f in enumerate(findings):
+        sev = f["severity"] if f["severity"] in ("must_fix", "major", "minor", "nit") else "minor"
+        assert f"- spec_reviewer#{i} {sev} {f['title']}" in text
+    accept_commit = _git(worktree, "rev-parse", "HEAD")
+    assert accept_commit != head_before
+    show = _git(worktree, "show", accept_commit, "--", spec_rel)
+    assert "status: accepted" in show and _waiver_bullet() in show
+    msg = _last_commit_message(worktree)
+    assert f"accept {spec_id}" in msg and "(round 1)" in msg
+    assert msg.strip().startswith("nw(")
+    assert _COMMIT_TRAILER in msg
+    assert not mails
+    esc_after = {e["id"] for e in ESC.list_all(cfg) if e.get("campaign") == cid}
+    assert esc_after == esc_before
+    assert any(e.get("text") == _WAIVER_LEDGER_NOTE
+               for e in S.read_ledger(cfg, cid, types=["note"]))
+    again = runner.invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert again.exit_code == 0 and "already applied" in again.output
+    snap = S.campaign_dir(cfg, cid) / SPEC_AT_OPEN
+    snap_bytes = snap.read_bytes()
+    assert snap.is_file() and snap_bytes.decode("utf-8").rstrip("\n") == head_spec.rstrip("\n")
+    assert st["spec"]["sha256_at_open"] == hashlib.sha256(snap_bytes).hexdigest()
+    spec_accepted = [e for e in S.read_ledger(cfg, cid) if e["type"] == "spec_accepted"]
+    assert len(spec_accepted) == 1
+    assert spec_accepted[0]["spec_id"] == spec_id and spec_accepted[0]["round"] == 1
+    trans = [e for e in S.read_ledger(cfg, cid, types=["transition"])
+             if e.get("from") == "PARKED" and e.get("to") in ("IMPLEMENTING", "WAITING")]
+    assert trans and trans[-1]["reason"] == "spec_accepted"
+    assert not list(S.runs_dir(cfg, cid).glob("*spec_reviewer*"))
+    _assert_waive_resume_decision(cfg, cid, "parked.spec_review_exhausted")
+
+
+def test_waive_spec_review_retry_after_accept_commit(tmp_path, monkeypatch):
+    cfg, cid, worktree, spec_rel = _spec_review_parked(
+        tmp_path, monkeypatch, [{"severity": "minor", "title": "nit"}])
+    real_finish = Q._waive_spec_review_finish
+    real_accept = Q._commit_accept
+    accept_calls = []
+
+    def track_accept(*a, **k):
+        accept_calls.append(1)
+        return real_accept(*a, **k)
+
+    calls = {"n": 0}
+
+    def flaky_finish(*a, **kw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ValueError("transition failed")
+        return real_finish(*a, **kw)
+
+    monkeypatch.setattr(Q, "_commit_accept", track_accept)
+    monkeypatch.setattr(Q, "_waive_spec_review_finish", flaky_finish)
+    runner = CliRunner()
+    r1 = runner.invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r1.exit_code != 0
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "PARKED" and st["park"]["reason"] == "spec_review_exhausted"
+    accept_head = _git(worktree, "rev-parse", "HEAD")
+    assert "status: accepted" in _git(worktree, "show", f"HEAD:{spec_rel}")
+    r2 = runner.invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r2.exit_code == 0, r2.output
+    assert _git(worktree, "rev-parse", "HEAD") == accept_head
+    assert len(accept_calls) == 1
+    assert len([e for e in S.read_ledger(cfg, cid, types=["commit"])
+                if "accept" in json.dumps(e).lower()]) == 1
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "IMPLEMENTING"
+    assert st.get("park") is None and st.get("pending_brief") is None
+    assert (worktree / spec_rel).read_text().count(_waiver_bullet()) == 1
+    snap = S.campaign_dir(cfg, cid) / SPEC_AT_OPEN
+    head_spec = _git(worktree, "show", f"HEAD:{spec_rel}")
+    snap_bytes = snap.read_bytes()
+    assert snap_bytes.decode("utf-8").rstrip("\n") == head_spec.rstrip("\n")
+    assert st["spec"]["sha256_at_open"] == hashlib.sha256(snap_bytes).hexdigest()
+    spec_accepted = [e for e in S.read_ledger(cfg, cid) if e["type"] == "spec_accepted"]
+    assert len(spec_accepted) == 1
+    assert spec_accepted[0]["spec_id"] == st["spec"]["id"]
+    assert spec_accepted[0]["round"] == 1
+    trans = [e for e in S.read_ledger(cfg, cid, types=["transition"])
+             if e.get("from") == "PARKED" and e.get("to") in ("IMPLEMENTING", "WAITING")]
+    assert trans and trans[-1]["reason"] == "spec_accepted"
+    _assert_waive_resume_decision(cfg, cid, "parked.spec_review_exhausted")
+
+
+def _forbid_classification(monkeypatch):
+    def forbidden(*_a, **_k):
+        raise AssertionError("classified a campaign that is not PARKED")
+
+    monkeypatch.setattr(Q, "classify_advisory_park", forbidden)
+    monkeypatch.setattr(SR, "load_review", forbidden)
+
+
+def test_waive_not_parked_without_note(waiver_world, monkeypatch):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    _forbid_classification(monkeypatch)
+    runner = CliRunner()
+    env = _ENV(cfg)
+    spec_b = (worktree / spec_rel).read_bytes()
+    head = _git(worktree, "rev-parse", "HEAD")
+    st = S.read_state(cfg, cid)
+    st["state"] = "IMPLEMENTING"
+    S.write_state(cfg, cid, st)
+    r = runner.invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=env)
+    assert r.exit_code != 0 and "not an advisory-only review park" in r.output
+    assert (worktree / spec_rel).read_bytes() == spec_b
+    assert _git(worktree, "rev-parse", "HEAD") == head
+
+
+def test_waive_failed_commit_leaves_parked_and_spec_at_head(waiver_world, monkeypatch):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    head = _git(worktree, "rev-parse", "HEAD")
+
+    def boom(*_a, **_k):
+        raise ValueError("commit failed")
+
+    monkeypatch.setattr(SW, "commit_staged", boom)
+    runner = CliRunner()
+    r = runner.invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code != 0
+    assert S.read_state(cfg, cid)["state"] == "PARKED"
+    assert _git(worktree, "rev-parse", "HEAD") == head
+    assert _waiver_bullet() not in (worktree / spec_rel).read_text()
+
+
+def test_classify_spec_review_split_refuse():
+    review = {"verdict": "split", "findings": []}
+    st = {"park": {"reason": "spec_review_exhausted", "detail": Q._UNCHANGED_SPEC_REVIEW_DETAIL}}
+    out = Q.classify_advisory_park(st, PROFILE, review)
+    assert out["message"] == "spec review verdict is split"
+
+
+def test_waive_refuse_dry_run_exit_1(waiver_world):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    spec_b = (worktree / spec_rel).read_bytes()
+    head = _git(worktree, "rev-parse", "HEAD")
+    st = S.read_state(cfg, cid)
+    st["last_review"]["verdicts"][CONF] = _rv("fix", _f("major", "no waiving"), score=70, loop=3)
+    S.write_state(cfg, cid, st)
+    state_b = S.read_state(cfg, cid)
+    runner = CliRunner()
+    r = runner.invoke(cli, ["queue", "waive-advisory", cid], env=_ENV(cfg))
+    assert r.exit_code != 0 and "unresolved major" in r.output
+    assert "no waiving" in r.output and f"{CONF}#0" in r.output
+    assert (worktree / spec_rel).read_bytes() == spec_b
+    assert _git(worktree, "rev-parse", "HEAD") == head
+    assert S.read_state(cfg, cid) == state_b
+
+
+def test_waiver_title_newline_flattened(tmp_path):
+    title = "nit\n## Goals\ninjected"
+    text = Q._waiver_subsection_text("conductor", [{"id": "x#0", "severity": "minor", "title": title}],
+                                      [])
+    assert "## Goals" not in text
+    assert "nit" in text and "injected" in text
+
+
+def test_waive_conformance_demoted_adversarial_apply(waiver_world):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    st = S.read_state(cfg, cid)
+    st["counters"] = {**(st.get("counters") or {}), "loops": 2}
+    minors = [_f("minor", f"n{i}") for i in range(6)]
+    st["last_review"]["verdicts"] = {
+        CONF: _rv("pass", score=95, loop=3),
+        TEST: _rv("fix", *minors, score=76, loop=3),
+        ADV: _rv("fix", _f("major", "clip"), score=54, loop=3),
+    }
+    hw, at = Q.human_overrides_of(st)
+    tri = Q.triage_reviews(st["last_review"]["verdicts"], PROFILE, [], hw, at)
+    st["last_review"]["advisory"] = tri["advisory"]
+    S.write_state(cfg, cid, st)
+    clf = Q.classify_advisory_park(S.read_state(cfg, cid), PROFILE)
+    assert clf["kind"] == "waive" and clf["left_advisory"]
+    runner = CliRunner()
+    r = runner.invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code == 0, r.output
+    spec_text = (worktree / spec_rel).read_text()
+    assert "left advisory (follow-up):" in spec_text and "clip" in spec_text
+    st = S.read_state(cfg, cid)
+    waived = [w for w in st["last_review"]["waived"] if w.get("reason") == _WAIVE_REASON]
+    assert len(waived) == 6
+    assert all(w["severity"] in ("minor", "nit") for w in waived)
+    waived_ids = {w["id"] for w in st["last_review"]["waived"]}
+    assert f"{ADV}#0" not in waived_ids
+    adv_ids = {f["id"] for f in st["last_review"].get("advisory") or []}
+    assert f"{ADV}#0" in adv_ids
+    assert f"- left advisory (follow-up): {ADV}#0 major clip" in spec_text
+    assert st["last_review"]["verdict"] == "pass"
+    outcomes = [e for e in S.read_ledger(cfg, cid, types=["review_outcome"])
+                if e.get("outcome") == "pass"]
+    assert len(outcomes) == 1
+    ro = outcomes[0]
+    assert ro["major"] == 0 and ro["must_fix"] == 0 and ro["loop"] == 2
+    assert ro["score"] == st["last_review"]["score"]
+
+
+def test_waive_refuse_conformance_no_verdicts(waiver_world):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    st = S.read_state(cfg, cid)
+    st["last_review"] = {"score": 76, "verdict": "fix", "waived": [], "verdicts": {}}
+    S.write_state(cfg, cid, st)
+    spec_b = (worktree / spec_rel).read_bytes()
+    head = _git(worktree, "rev-parse", "HEAD")
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code != 0 and "not an advisory-only review park" in r.output
+    assert (worktree / spec_rel).read_bytes() == spec_b
+    assert _git(worktree, "rev-parse", "HEAD") == head
+
+
+def test_waive_refuse_missing_spec_review(tmp_path, monkeypatch):
+    cfg, cid, worktree, spec_rel = _spec_review_parked(
+        tmp_path, monkeypatch, [{"severity": "minor", "title": "n"}])
+    st = S.read_state(cfg, cid)
+    st["spec_review"] = {"sha": "deadbeef", "round": 1}
+    S.write_state(cfg, cid, st)
+    spec_b = (worktree / spec_rel).read_bytes()
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code != 0 and "not an advisory-only review park" in r.output
+    assert (worktree / spec_rel).read_bytes() == spec_b
+
+
+def test_waive_human_override_list_shape_ignored_still_blocks(waiver_world):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    st = S.read_state(cfg, cid)
+    st["last_review"]["verdicts"][CONF] = _rv(
+        "fix", _f("major", "blocked"), score=70, loop=3)
+    st["human_overrides"] = [{"id": f"{CONF}#0", "waive": True}]
+    S.write_state(cfg, cid, st)
+    spec_b = (worktree / spec_rel).read_bytes()
+    head = _git(worktree, "rev-parse", "HEAD")
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code != 0 and "unresolved major" in r.output
+    assert (worktree / spec_rel).read_bytes() == spec_b
+    assert _git(worktree, "rev-parse", "HEAD") == head
+
+
+def test_classify_human_override_waive_dict_removes_major():
+    detail = "3/3 implement loops used; the conformance review still asks for fixes: x"
+    minors = [_f("minor", f"n{i}") for i in range(6)]
+    major = _f("major", "blocker")
+    st = {
+        "park": {"reason": "loop_exhausted", "detail": detail},
+        "last_review": {"verdicts": {
+            CONF: _rv("pass", score=95),
+            TEST: _rv("fix", major, *minors, score=76),
+            ADV: _rv("pass", score=90),
+        }, "waived": []},
+        "human_overrides": {"waive": [{"id": f"{TEST}#0", "title": "blocker"}]},
+    }
+    out = Q.classify_advisory_park(st, PROFILE)
+    assert out["kind"] == "waive"
+    assert out["target"] == "CLOSING"
+
+
+def test_classify_human_attest_prevents_synthetic_ac_major():
+    detail = "3/3 implement loops used; the conformance review still asks for fixes: x"
+    minors = [_f("minor", f"n{i}") for i in range(6)]
+    st = {
+        "park": {"reason": "loop_exhausted", "detail": detail},
+        "last_review": {"verdicts": {
+            CONF: _rv("pass", *minors,
+                      ac_assessment=[{"ac": "AC one", "met": False}], score=76),
+            TEST: _rv("pass", score=90),
+            ADV: _rv("pass", score=95),
+        }, "waived": []},
+        "human_overrides": {"attest": [{"ac": "AC one"}]},
+    }
+    out = Q.classify_advisory_park(st, PROFILE)
+    assert out["kind"] == "waive"
+    assert out["target"] == "CLOSING"
+    assert not any(f["id"].endswith("ac0") for f in out.get("findings") or [])
+
+
+def test_waive_spec_dirty_human_edit_refused(waiver_world):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    spec_path = worktree / spec_rel
+    spec_path.write_text(spec_path.read_text().replace("status: accepted", "status: draft", 1))
+    spec_b = spec_path.read_bytes()
+    head = _git(worktree, "rev-parse", "HEAD")
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code != 0 and "worktree is dirty" in r.output
+    assert S.read_state(cfg, cid)["state"] == "PARKED"
+    assert _git(worktree, "rev-parse", "HEAD") == head
+    assert spec_path.read_bytes() == spec_b
+
+
+def test_waive_spec_review_commit_accept_failure(tmp_path, monkeypatch):
+    cfg, cid, worktree, spec_rel = _spec_review_parked(
+        tmp_path, monkeypatch, [{"severity": "minor", "title": "n"}])
+
+    def boom(*_a, **_k):
+        raise ValueError("SPEC-0540 accept boom")
+
+    monkeypatch.setattr(Q, "_commit_accept", boom)
+    head = _git(worktree, "rev-parse", "HEAD")
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code != 0
+    assert "SPEC-0540 accept boom" in r.output
+    assert "accept failed" not in r.output
+    assert S.read_state(cfg, cid)["state"] == "PARKED"
+    assert _git(worktree, "rev-parse", "HEAD") == head
+    assert _waiver_bullet() not in (worktree / spec_rel).read_text()
+
+
+def test_waive_crlf_spec_preserves_line_endings(waiver_world):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    spec_path = worktree / spec_rel
+    _enrich_spec_for_waiver(worktree, spec_rel)
+    lf = spec_path.read_bytes()
+    spec_path.write_bytes(lf.replace(b"\n", b"\r\n"))
+    _git(worktree, "add", spec_rel)
+    _git(worktree, "commit", "-q", "-m", "crlf spec")
+    before = spec_path.read_bytes()
+    assert b"\r\n" in before and b"\n" not in before.replace(b"\r\n", b"")
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code == 0, r.output
+    after = spec_path.read_bytes()
+    assert b"\r\n" in after and b"\n" not in after.replace(b"\r\n", b"")
+    clock = b"## Clock Log"
+    assert after[:after.index(clock)].startswith(before[:before.index(clock)])
+    assert _waiver_bullet().encode() in after
+
+
+def test_spec_has_waiver_sentence_requires_bullet_line():
+    quoted = f"\nDesign quotes `{_WAIVER_SENTENCE}` here.\n"
+    assert not Q._spec_has_waiver(quoted, "conductor")
+    assert not Q._spec_has_waiver(f"{_waiver_bullet()}\n", "conductor")
+    shipped = f"### As shipped\n\n{_waiver_bullet()}\n"
+    assert Q._spec_has_waiver(shipped, "conductor")
+    fenced = f"```markdown\n{_waiver_bullet()}\n```\n"
+    assert not Q._spec_has_waiver(fenced, "conductor")
+
+
+def test_waive_quoted_waiver_text_in_spec_still_appends_bullet(waiver_world):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    spec_path = worktree / spec_rel
+    spec_path.write_text(spec_path.read_text().rstrip() + f"\n\n`{_WAIVER_SENTENCE}`\n")
+    _git(worktree, "add", spec_rel)
+    _git(worktree, "commit", "-q", "-m", "quote waiver in prose")
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code == 0, r.output
+    text = spec_path.read_text()
+    assert text.count(_waiver_bullet()) == 1
+    assert _waiver_bullet() in text
+
+
+def test_waive_design_fence_still_appends_finding_bullets(waiver_world):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    spec_path = worktree / spec_rel
+    clf = Q.classify_advisory_park(S.read_state(cfg, cid), PROFILE)
+    fence = (
+        "\n## Design (example)\n\n```markdown\n### As shipped\n\n"
+        f"{_waiver_bullet()}\n```\n"
+    )
+    spec_path.write_text(spec_path.read_text().rstrip() + fence)
+    _git(worktree, "add", spec_rel)
+    _git(worktree, "commit", "-q", "-m", "design fence example")
+    runner = CliRunner()
+    r = runner.invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code == 0, r.output
+    text = spec_path.read_text()
+    assert _waiver_bullet() in text
+    for slim in clf["waived"]:
+        assert f"- {slim['id']} {slim['severity']} {slim['title']}" in text
+    before_as = text.count("### As shipped")
+    again = runner.invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert again.exit_code == 0 and "already applied" in again.output
+    assert spec_path.read_text().count("### As shipped") == before_as
+
+
+def test_waive_spec_review_accept_changed_nothing_stays_parked(tmp_path, monkeypatch):
+    cfg, cid, worktree, spec_rel = _spec_review_parked(
+        tmp_path, monkeypatch, [{"severity": "minor", "title": "n"}])
+
+    def accept_changed_nothing(*_a, **_k):
+        _git(worktree, "reset", "--hard", "HEAD")
+        raise ValueError("the accept changed nothing")
+
+    monkeypatch.setattr(Q, "_commit_accept", accept_changed_nothing)
+    head_spec = _git(worktree, "show", f"HEAD:{spec_rel}")
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code != 0
+    assert S.read_state(cfg, cid)["state"] == "PARKED"
+    assert (worktree / spec_rel).read_text().rstrip("\n") == head_spec.rstrip("\n")
+    assert _waiver_bullet() not in (worktree / spec_rel).read_text()
+    assert not any(e.get("text") == _WAIVER_LEDGER_NOTE
+                   for e in S.read_ledger(cfg, cid, types=["note"]))
+    assert not any(e["type"] == "spec_accepted" for e in S.read_ledger(cfg, cid))
+
+
+def test_waive_dirty_staged_spec_index_skew(waiver_world):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    spec_path = worktree / spec_rel
+    before = spec_path.read_bytes()
+    head = _git(worktree, "rev-parse", "HEAD")
+    staged = spec_path.read_text() + "\n# index-only\n"
+    spec_path.write_text(staged)
+    _git(worktree, "add", spec_rel)
+    spec_path.write_bytes(before)
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code != 0 and "worktree is dirty" in r.output
+    assert S.read_state(cfg, cid)["state"] == "PARKED"
+    assert spec_path.read_bytes() == before
+    assert _git(worktree, "rev-parse", "HEAD") == head
+
+
+def test_waive_dirty_quoted_rename_other_path(waiver_world):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    old, new = '"old name".txt', '"new name".txt'
+    (worktree / old).write_text("x\n")
+    _git(worktree, "add", old)
+    _git(worktree, "commit", "-q", "-m", "quoted path")
+    _git(worktree, "mv", old, new)
+    spec_before = (worktree / spec_rel).read_bytes()
+    head = _git(worktree, "rev-parse", "HEAD")
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code != 0 and "worktree is dirty" in r.output
+    assert S.read_state(cfg, cid)["state"] == "PARKED"
+    assert (worktree / spec_rel).read_bytes() == spec_before
+    assert _git(worktree, "rev-parse", "HEAD") == head
+
+
+def test_waive_dirty_status_porcelain_failure(waiver_world, monkeypatch):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+
+    def boom(*_a, **_k):
+        raise G.GitError(["status"], 128, "failed")
+
+    monkeypatch.setattr(G, "status_porcelain_paths", boom)
+    spec_before = (worktree / spec_rel).read_bytes()
+    head = _git(worktree, "rev-parse", "HEAD")
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code != 0 and "worktree is dirty" in r.output
+    assert S.read_state(cfg, cid)["state"] == "PARKED"
+    assert (worktree / spec_rel).read_bytes() == spec_before
+    assert _git(worktree, "rev-parse", "HEAD") == head
+
+
+def test_waive_by_steward(waiver_world):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    steward_bullet = _waiver_bullet("steward:Meta-Tools")
+    r = CliRunner().invoke(
+        cli, ["queue", "waive-advisory", cid, "--by", "steward:Meta-Tools", "--yes"],
+        env=_ENV(cfg))
+    assert r.exit_code == 0, r.output
+    text = (worktree / spec_rel).read_text()
+    assert steward_bullet in text
+    assert _waiver_bullet("conductor") not in text
+    assert text.count(steward_bullet) == 1
+    assert "## Clock Log" not in text
+    tail = text[text.index("### As shipped"):]
+    assert tail.startswith(f"### As shipped\n\n{steward_bullet}\n")
+    assert all(ln.startswith("- ") for ln in tail.splitlines()[2:])
+    _assert_waive_resume_decision(cfg, cid, "parked.loop_exhausted", by="steward:Meta-Tools")
+
+
+def test_waiver_long_title_not_truncated(waiver_world):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    long_title = (
+        "minor polish on error strings and ledger copy for the advisory waiver path "
+        "across conformance and spec review parks"
+    )
+    assert len(long_title) > 80
+    st = S.read_state(cfg, cid)
+    minors = [_f("minor", long_title if i == 0 else f"n{i}") for i in range(6)]
+    st["last_review"]["verdicts"] = {
+        CONF: _rv("pass", score=95),
+        TEST: _rv("fix", *minors, score=76),
+        ADV: _rv("pass", score=90),
+    }
+    S.write_state(cfg, cid, st)
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code == 0, r.output
+    text = (worktree / spec_rel).read_text()
+    assert f"- {TEST}#0 minor {long_title}" in text
+    assert "…" not in text.split(f"- {TEST}#0 minor {long_title}")[1].split("\n", 1)[0]
+
+
+def test_waive_conformance_pass_score_from_profile(waiver_world, monkeypatch):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    _enrich_spec_for_waiver(worktree, spec_rel)
+    _ps, weights = Q.review_params(PROFILE)
+    monkeypatch.setattr(Q, "review_params", lambda _profile: (85, weights))
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code == 0, r.output
+    ro = [e for e in S.read_ledger(cfg, cid, types=["review_outcome"]) if e.get("outcome") == "pass"]
+    assert len(ro) == 1 and ro[0]["pass_score"] == 85
+    assert S.read_state(cfg, cid)["state"] == "CLOSING"
+
+
+def test_waive_spec_review_round_from_state(tmp_path, monkeypatch):
+    cfg, cid, worktree, spec_rel = _spec_review_parked(
+        tmp_path, monkeypatch, [{"severity": "minor", "title": "nit"}])
+    st = S.read_state(cfg, cid)
+    st["spec_review"]["round"] = 4
+    S.write_state(cfg, cid, st)
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code == 0, r.output
+    accepted = [e for e in S.read_ledger(cfg, cid) if e["type"] == "spec_accepted"]
+    assert len(accepted) == 1 and accepted[0]["round"] == 4
+    assert "(round 4)" in _last_commit_message(worktree)
+
+
+def test_waive_spec_clock_logistics_prefix_does_not_split(waiver_world):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    spec_path = worktree / spec_rel
+    body = spec_path.read_text().rstrip() + "\n\n## Clock Logistics\n\n- time note\n"
+    spec_path.write_text(body)
+    _git(worktree, "add", spec_rel)
+    _git(worktree, "commit", "-q", "-m", "clock logistics heading")
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code == 0, r.output
+    text = spec_path.read_text()
+    logistics = text.find("## Clock Logistics")
+    clock = _clock_log_index(text)
+    waiver = text.find(_waiver_bullet())
+    assert logistics < waiver < clock
+
+
+def test_waive_spec_symlink_refuses(waiver_world, tmp_path):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    spec_path = worktree / spec_rel
+    outside = tmp_path / "outside-spec.md"
+    outside.write_text(spec_path.read_text(), encoding="utf-8")
+    spec_path.unlink()
+    os.symlink(outside, spec_path)
+    _git(worktree, "add", spec_rel)
+    _git(worktree, "commit", "-q", "-m", "spec symlink")
+    outside_before = outside.read_text(encoding="utf-8")
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code != 0 and "worktree is dirty" in r.output
+    assert outside.read_text(encoding="utf-8") == outside_before
+    assert _waiver_bullet() not in outside.read_text(encoding="utf-8")
+    assert S.read_state(cfg, cid)["state"] == "PARKED"
+
+
+def test_waive_skip_worktree_hidden_edit_refuses(waiver_world):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    spec_path = worktree / spec_rel
+    head = _git(worktree, "rev-parse", "HEAD")
+    _git(worktree, "update-index", "--skip-worktree", spec_rel)
+    spec_path.write_text(spec_path.read_text() + "\n# hidden edit\n")
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code != 0 and "worktree is dirty" in r.output
+    assert S.read_state(cfg, cid)["state"] == "PARKED"
+    assert _git(worktree, "rev-parse", "HEAD") == head
+    assert _waiver_bullet() not in spec_path.read_text()
+
+
+def test_waive_refuse_json_stdout_is_one_document(waiver_world):
+    cfg, cid, _, _, _ = waiver_world
+    st = S.read_state(cfg, cid)
+    st["last_review"]["verdicts"][CONF] = _rv("fix", _f("major", "block"), score=70, loop=3)
+    S.write_state(cfg, cid, st)
+    for extra in ([], ["--yes"]):
+        r = CliRunner().invoke(
+            cli, ["queue", "waive-advisory", cid, "--json", *extra], env=_ENV(cfg))
+        assert r.exit_code != 0
+        payload = json.loads(r.stdout)
+        assert payload["schema"] == "nw.queue.waive_advisory.v1" and payload["written"] is False
+        assert payload["classification"]["kind"] == "refuse"
+
+
+@pytest.mark.parametrize("target,park", [("CLOSING", "conformance"), ("IMPLEMENTING", "spec")])
+def test_waive_full_slot_waits(request, tmp_path, monkeypatch, target, park):
+    if park == "conformance":
+        cfg, cid = request.getfixturevalue("waiver_world")[:2]
+    else:
+        cfg, cid = _spec_review_parked(
+            tmp_path, monkeypatch, [{"severity": "minor", "title": "n"}])[:2]
+    monkeypatch.setattr(Q, "slots_for", lambda _cfg: 0)
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code == 0, r.output
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "WAITING" and st["waiting"]["resume_to"] == target
+
+
+def test_waive_after_crash_between_verdict_and_resume(waiver_world, monkeypatch):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+
+    class Killed(BaseException):
+        pass
+
+    def killed(*_a, **_k):
+        raise Killed()
+
+    real = Q.apply_resume
+    monkeypatch.setattr(Q, "apply_resume", killed)
+    with pytest.raises(Killed):
+        Q.apply_waive_advisory(cfg, cid)
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "PARKED" and st["last_review"]["verdict"] == "pass"
+    head = _git(worktree, "rev-parse", "HEAD")
+    monkeypatch.setattr(Q, "apply_resume", real)
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code == 0, r.output
+    assert S.read_state(cfg, cid)["state"] == "CLOSING"
+    assert _git(worktree, "rev-parse", "HEAD") == head
+    assert (worktree / spec_rel).read_text().count(_waiver_bullet()) == 1
+
+
+def test_waive_duplicate_run_waits_and_records_one_decision(waiver_world, monkeypatch):
+    cfg, cid, _, _, _ = waiver_world
+    real = Q.apply_resume
+    second, blocked = [], []
+    other = threading.Thread(target=lambda: second.append(Q.apply_waive_advisory(cfg, cid)))
+
+    def resume_with_a_duplicate(*a, **kw):
+        other.start()
+        other.join(0.3)
+        assert other.is_alive()
+        blocked.append(True)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(Q, "apply_resume", resume_with_a_duplicate)
+    Q.apply_waive_advisory(cfg, cid)
+    waits.join(other)
+    assert blocked == [True]
+    assert [o["kind"] for o in second] == ["already_applied"]
+    assert len([d for d in DEC.read(cfg, campaign=cid) if d.get("kind") == "resume"]) == 1
+
+
+def test_waive_conformance_after_earlier_waiver_appends_its_own_findings(waiver_world):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    spec_path = worktree / spec_rel
+    earlier = [{"id": "spec_reviewer#0", "severity": "minor", "title": "older"}]
+    spec_path.write_text(Q._spec_text_with_waiver(spec_path.read_text(), "conductor", earlier, []))
+    _git(worktree, "add", spec_rel)
+    _git(worktree, "commit", "-q", "-m", "earlier spec-review waiver")
+    head = _git(worktree, "rev-parse", "HEAD")
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code == 0, r.output
+    assert _git(worktree, "rev-parse", "HEAD") != head
+    text = spec_path.read_text()
+    assert text.count("### As shipped") == 2 and text.count(_waiver_bullet()) == 2
+    assert "- spec_reviewer#0 minor older" in text and f"- {TEST}#0 minor n0" in text
+
+
+def test_waiver_spec_write_is_atomic(tmp_path, monkeypatch):
+    spec = tmp_path / "spec.md"
+    spec.write_bytes(b"before\n")
+    spec.chmod(0o640)
+
+    def full(_fd):
+        raise OSError("No space left on device")
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "fsync", full)
+        assert "No space" in Q._write_worktree_spec_bytes(tmp_path, "spec.md", b"after\n")
+    assert spec.read_bytes() == b"before\n"
+    assert [p.name for p in tmp_path.iterdir()] == ["spec.md"]
+    assert Q._write_worktree_spec_bytes(tmp_path, "spec.md", b"after\n") is None
+    assert spec.read_bytes() == b"after\n" and spec.stat().st_mode & 0o777 == 0o640
+
+
+def test_waive_spec_write_failure_is_reported_as_such(waiver_world, monkeypatch):
+    cfg, cid, _, _, _ = waiver_world
+    monkeypatch.setattr(Q, "_write_worktree_spec_bytes", lambda *_a: "disk full")
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code != 0 and "spec write failed: disk full" in r.output
+    assert S.read_state(cfg, cid)["state"] == "PARKED"
+
+
+def test_waive_spec_review_dry_run_and_dirty_tree(tmp_path, monkeypatch):
+    cfg, cid, worktree, spec_rel = _spec_review_parked(
+        tmp_path, monkeypatch, [{"severity": "minor", "title": "n"}])
+    spec_b = (worktree / spec_rel).read_bytes()
+    head = _git(worktree, "rev-parse", "HEAD")
+    state = S.read_state(cfg, cid)
+    dry = CliRunner().invoke(cli, ["queue", "waive-advisory", cid], env=_ENV(cfg))
+    assert dry.exit_code == 0 and S.read_state(cfg, cid) == state
+    (worktree / "extra.txt").write_text("dirty\n")
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code != 0 and "worktree is dirty" in r.output
+    assert S.read_state(cfg, cid)["state"] == "PARKED"
+    assert (worktree / spec_rel).read_bytes() == spec_b
+    assert _git(worktree, "rev-parse", "HEAD") == head
+
+
+def test_waive_spec_review_uncommitted_waiver_on_draft(tmp_path, monkeypatch):
+    cfg, cid, worktree, spec_rel = _spec_review_parked(
+        tmp_path, monkeypatch, [{"severity": "minor", "title": "n"}])
+    spec_path = worktree / spec_rel
+    spec_path.write_text(spec_path.read_text().replace("status: accepted", "status: draft", 1))
+    _git(worktree, "add", spec_rel)
+    _git(worktree, "commit", "-q", "-m", "spec draft")
+    spec_path.write_text(Q._spec_text_with_waiver(
+        spec_path.read_text(), "conductor",
+        [{"id": "spec_reviewer#0", "severity": "minor", "title": "n"}], []))
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
+    assert r.exit_code == 0, r.output
+    head_spec = _git(worktree, "show", f"HEAD:{spec_rel}")
+    assert "status: accepted" in head_spec and head_spec.count(_waiver_bullet()) == 1
+    assert S.read_state(cfg, cid)["state"] == "IMPLEMENTING"
+
+
+# ---- triage rules that landed after the first version (SPEC-0553, 0554, 0555, 0597) ----------
+
+_LOOP_DETAIL = "3/3 implement loops used; the conformance review still asks for fixes: x"
+
+
+def _parked_with(verdicts, **extra):
+    return {"park": {"reason": "loop_exhausted", "detail": _LOOP_DETAIL},
+            "last_review": {"verdicts": verdicts, "waived": []}, **extra}
+
+
+def test_all_pass_minors_below_pass_score_park_then_classify_as_waive():
+    """The park this spec exists for: nobody asks for a fix, the summed minors miss the score."""
+    verdicts = {CONF: _rv("pass", *[_f("minor", f"c{i}") for i in range(3)]),
+                TEST: _rv("pass", *[_f("minor", f"t{i}") for i in range(3)]),
+                ADV: _rv("pass")}
+    step = Q.decide_reviews({"counters": {"loops": 3}}, PROFILE, verdicts)
+    assert (step.kind, step.reason) == ("park", "loop_exhausted")
+    assert step.combined["triage"]["score_only"] and step.combined["triage"]["score"] == 76
+    # the one automatic resume does not fire: no round had a must-fix
+    assert not Q._maybe_loop_auto_resume(
+        {}, {"must_fix_baseline": []}, step.combined["brief"]["must_fix"])
+    st = _parked_with(verdicts)
+    st["park"]["detail"] = step.detail
+    out = Q.classify_advisory_park(st, PROFILE)
+    assert out["kind"] == "waive" and out["target"] == "CLOSING" and len(out["waived"]) == 6
+
+
+def test_classify_uses_the_collated_scopes():
+    verdicts = {CONF: _rv("pass"), ADV: _rv("pass"),
+                TEST: _rv("fix", _f("major", "elsewhere"), *[_f("minor", f"n{i}") for i in range(6)])}
+    for p, v in verdicts.items():
+        v["run"] = f"001-{p}"
+    st = _parked_with(verdicts, lean={"packet": True, "collator": True})
+    assert Q.classify_advisory_park(st, PROFILE)["message"] == \
+        "unresolved major or must_fix findings"
+    st["last_review"]["collation"] = {"runs": {p: v["run"] for p, v in verdicts.items()},
+                                      "status": "done", "scopes": {f"{TEST}#0": ["out", "none"]}}
+    out = Q.classify_advisory_park(st, PROFILE)
+    assert out["kind"] == "waive"
+    assert {f["id"] for f in out["waived"]} == {f"{TEST}#{i}" for i in range(1, 7)}
+
+
+def test_classify_leaves_delta_demoted_findings_advisory():
+    verdicts = {CONF: _rv("pass"), ADV: _rv("pass"),
+                TEST: _rv("fix", dict(_f("minor", "outside"), demoted=True),
+                          *[_f("minor", f"n{i}") for i in range(6)])}
+    out = Q.classify_advisory_park(_parked_with(verdicts), PROFILE)
+    assert out["kind"] == "waive"
+    assert [f["id"] for f in out["left_advisory"]] == [f"{TEST}#0"]
+    assert f"{TEST}#0" not in {f["id"] for f in out["waived"]} and len(out["waived"]) == 6
+
+
+def test_classify_refuses_a_security_major_from_the_adversarial_reviewer():
+    from nightwright.agentic.profiles import SECURITY_CATEGORIES
+    verdicts = {CONF: _rv("pass"), TEST: _rv("pass"),
+                ADV: _rv("pass", dict(_f("major", "hole"), category=sorted(SECURITY_CATEGORIES)[0]))}
+    out = Q.classify_advisory_park(_parked_with(verdicts), PROFILE)
+    assert out["message"] == "unresolved major or must_fix findings"
+    assert [f["id"] for f in out["findings"]] == [f"{ADV}#0"]
+
+
+def test_waive_keeps_the_deep_review_of_a_raised_campaign(waiver_world, monkeypatch):
+    cfg, cid, _, _, _ = waiver_world
+    st = S.read_state(cfg, cid)
+    st.update(raised=True, lean={"tiers": True})
+    S.write_state(cfg, cid, st)
+    profile = Q.resolve_profile(cfg, st.get("profile"))
+    monkeypatch.setattr(Q, "resolve_profile",
+                        lambda *a, **k: {**profile, "reviewers": [CONF, TEST, ADV]})
+    real = Q.apply_resume
+
+    def boom(*_a, **_k):
+        raise ValueError("resume failed")
+
+    monkeypatch.setattr(Q, "apply_resume", boom)
+    with pytest.raises(ValueError, match="resume failed"):
+        Q.apply_waive_advisory(cfg, cid)
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "PARKED" and not st.get("deep_close") and not st.get("review_carry")
+
+    monkeypatch.setattr(Q, "apply_resume", real)
+    out = Q.apply_waive_advisory(cfg, cid)
+    assert out["classification"]["target"] == "REVIEWING"
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "REVIEWING" and st["deep_close"]["status"] == "pending"
+    assert "verdicts" not in st["last_review"]              # a fresh review of every persona
+    assert {e["title"] for e in st["review_carry"]} == {f"n{i}" for i in range(6)}
+    assert [e["status"] for e in S.read_ledger(cfg, cid, types=["deep_close"])] == ["pending"]
+
+    # the deep review ran: a second advisory park closes
+    st.update(state="PARKED", park={"reason": "loop_exhausted", "detail": _LOOP_DETAIL},
+              deep_close={"status": "done"},
+              last_review={"score": 76, "verdict": "fix", "waived": [],
+                           "verdicts": _score_only_fix_verdicts()})
+    assert Q.classify_advisory_park(st, Q.resolve_profile())["target"] == "CLOSING"
+
+
+def test_waive_by_unknown_actor_is_a_clean_error_and_by_completes(waiver_world):
+    from types import SimpleNamespace
+    from nightwright import completion as C
+    cfg, cid, _, _, _ = waiver_world
+    r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--by", "nobody"], env=_ENV(cfg))
+    assert r.exit_code == 1 and "unknown address 'nobody'" in r.output
+    ctx = SimpleNamespace(obj=cfg, params={}, parent=None, find_root=lambda: ctx)
+    assert "conductor" in [i.value for i in C.complete_actor(ctx, None, "con")]

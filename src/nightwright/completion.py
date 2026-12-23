@@ -398,6 +398,13 @@ def complete_project(ctx, param, incomplete):
 
 
 @_soft
+def complete_actor(ctx, param, incomplete):
+    """Who a queue command acts as: `conductor`, `human` or `steward:<Project>`."""
+    from .agentic.mailbox import known_addresses
+    return _items(known_addresses(_cfg_from_ctx(ctx)), incomplete)
+
+
+@_soft
 def complete_profile(ctx, param, incomplete):
     """Workflow profile names from the builtin, user, config and cwd-project layers (SPEC-0278)."""
     from .agentic.profiles import known_profiles
