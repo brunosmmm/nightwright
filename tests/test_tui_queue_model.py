@@ -1,4 +1,5 @@
 """SPEC-0241: the TUI queue tab's view model (no Textual needed)."""
+import datetime as dt
 import os
 
 import pytest
@@ -173,6 +174,9 @@ def _view(cfg, cid):
 ])
 def test_queue_action_matches_cli(tmp_path, monkeypatch, action, key, kw, cli):
     # one seed per side: the TUI path and the CLI path start from identical data
+    # one clock too: stamps have 1 s resolution (park.park_request.at), and the sides may straddle it
+    real_now_iso, frozen = S.now_iso, dt.datetime.now().astimezone()
+    monkeypatch.setattr(S, "now_iso", lambda now=None: real_now_iso(now or frozen))
     results = []
     for side in ("tui", "cli"):
         root = tmp_path / side
