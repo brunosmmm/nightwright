@@ -408,7 +408,9 @@ def _project_ledger_event(ev: dict, st: dict, sett: dict, warned: bool):
     if t == "park":
         return "parked", {"reason": ev.get("reason"), "detail": ev.get("detail"),
                           "resume_to": ev.get("resume_to"), "auto": ev.get("auto"),
-                          **({"red_main": ev["red_main"]} if ev.get("red_main") else {})}
+                          **({"red_main": ev["red_main"]} if ev.get("red_main") else {}),
+                          **({"park_request": ev["park_request"]}            # SPEC-0631
+                             if ev.get("park_request") else {})}
     if t == "close_held":                                   # SPEC-0420: informational
         return "close_held", {"episode": ev.get("episode"), "reason": ev.get("reason")}
     if t == "cap_raised":                                    # SPEC-0422: informational
@@ -838,7 +840,9 @@ def ping_digest(cfg, now=None) -> dict:
                            "reason": park.get("reason"), "detail": park.get("detail"),
                            "since": since, "parked_for_s": round(_age_s(since, now) or 0),
                            "decided": view["decided"], "owner": view["owner"],
-                           "overdue": view["overdue"]})
+                           "overdue": view["overdue"],
+                           **({"park_request": park["park_request"]}          # SPEC-0631
+                              if park.get("park_request") else {})})
         elif st.get("state") == "WAITING":
             w = st.get("waiting") or {}
             waiting.append({"campaign": st["id"], "spec_id": st.get("spec_id"), **_label_kw(st),

@@ -182,12 +182,22 @@ why.
   `test_tui_campaign_model.py`, `test_tui_queue_tab.py`), and tests that run a step for a
   campaign with no `state.json`. `test_history_fixture.py` exceeded its 20 s file budget once
   under parallel load; it passed without `-n`.
+- After review: `tests/test_campaign_hold.py` 72 passed; `tests/js/parked.test.js` 12 passed
+  under `test_dashboard_parked.py`. Removing any one of the park-key, snapshot-helper,
+  state-moved, red-fix, attach or cost-escalation guards fails a test. Queue, events,
+  conductor, dashboard, federation, waiver and TUI queue/campaign tests pass;
+  `test_federation_mail.py` failed once under parallel load and passed without `-n`.
 - The full suite was left to gating.
 
 ### As shipped
 
-- An agent's request replaces no other actor's pending or standing request (not only a
-  human's); it is a ledger `note` only. A human's replaces any.
+- An agent's request replaces no other agent's or human's pending or standing request (not
+  only a human's); it is a ledger `note` only. It does replace the queue's, which any agent
+  may release, so the agent's own hold stands. A human's replaces any.
+- The `parked` event and the `conductor_ping` digest's parked items carry `park_request` when
+  the park is held, so the `nw-conduct` row can match.
+- `config_recovered` records its `resume` decision after the transition, so a skipped one
+  records none.
 - `_red_abandon` leaves a parked, queued or waiting campaign with a human's hold unchanged.
 - When `apply_park` attaches to a park, the plan's `decision` becomes
   `park.decision_request` if the park has none.

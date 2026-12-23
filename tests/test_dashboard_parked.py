@@ -337,4 +337,4 @@ def test_the_card_under_node():
     r = subprocess.run([node, "--test", str(ROOT / "tests" / "js" / "parked.test.js")], cwd=ROOT,
                        capture_output=True, text=True, timeout=WAIT_S)
     assert r.returncode == 0, f"node --test parked.test.js failed:\n{r.stdout}\n{r.stderr}"
-    assert re.search(r"skipped\s+0\b", r.stdout) and re.search(r"pass\s+11\b", r.stdout)
+    assert re.search(r"skipped\s+0\b", r.stdout) and re.search(r"pass\s+12\b", r.stdout)

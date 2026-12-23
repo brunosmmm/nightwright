@@ -90,6 +90,14 @@ test("the card gives the cause, whose move it is, the last word and every score"
   assert.ok(hiddenCard(t, "drill-run-card") && !hiddenCard(t, "drill-findings-card"));
 });
 
+test("a held park says who asked and why; an unheld one has no such line", async () => {
+  const line = "held by steward:X (2026-11-04T09:00:00+00:00): wait for the demo";
+  const held = await parked({ handover: { ...HAND, hold: line } });
+  assert.deepEqual(byClass(held, "drill-state", "park-hold").map((e) => e.textContent), [line]);
+  const free = await parked();
+  assert.equal(byClass(free, "drill-state", "park-hold").length, 0);
+});
+
 test("a campaign that is not parked keeps the plain block", async () => {
   const t = await parked({ handover: null, state: { state: "GATING", label: "SPEC-1", loop: 1, cost_usd: 1, cap_usd: 5, park: null } });
   assert.equal(byClass(t, "drill-state", "handover").length, 0);

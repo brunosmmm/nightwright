@@ -1,15 +1,21 @@
 """SPEC-0631: a request to hold a campaign always wins — no automatic resume leaves it, no tick
 write loses it, only its holder or a human releases it, and every park view says who asked."""
 import io
+from types import SimpleNamespace
 
 import pytest
 from rich.console import Console
 
+from test_advisory_waiver import waiver_world  # noqa: F401  (fixture)
 from test_agentic_e2e import added, impl_done, make_cfg, make_repo, run_cli, script
 from test_agentic_queue import PROFILE, _rr
 from nightwright.agentic import cli_queue as CQ
 from nightwright.agentic import close as CL
+from nightwright.agentic import decisions as D
 from nightwright.agentic import escalations as ESC
+from nightwright.agentic import events as E
+from nightwright.agentic import mailbox as MB
+from nightwright.agentic import packet as PKT
 from nightwright.agentic import queue as Q
 from nightwright.agentic import restart as RS
 from nightwright.agentic import store as S
@@ -82,12 +88,17 @@ def test_hold_requested_during_closing_survives_base_moving(world, monkeypatch):
     assert S.read_state(cfg, cid)["state"] == "PARKED"
 
 
-@pytest.mark.parametrize("by", ["human", "conductor", "queue"])
+def _recoveries(cfg, cid) -> list:
+    return [r for r in D.read(cfg, campaign=cid) if r["rule"] == "parked.config_invalid"]
+
+
+@pytest.mark.parametrize("by", ["human", "conductor", "queue", None])
 def test_config_recovered_leaves_a_held_park(world, by):
     cfg, cid = world
     _parked(cfg, cid, reason="config_invalid", by=by)
-    Q.tick(cfg)
-    assert S.read_state(cfg, cid)["state"] == "PARKED"
+    Q.tick(cfg, admit=False)
+    assert (S.read_state(cfg, cid)["state"] == "PARKED") is bool(by)     # None: the control
+    assert len(_recoveries(cfg, cid)) == (0 if by else 1)
 
 
 def test_cost_policy_leaves_a_held_park(world):
@@ -102,13 +113,15 @@ def test_cost_policy_leaves_a_held_park(world):
     assert Q._cost_policy_parked(cfg, set(), **kw)
 
 
-def test_restart_resume_leaves_a_held_park(world, monkeypatch):
+@pytest.mark.parametrize("by", ["human", None])
+def test_restart_resume_leaves_a_held_park(world, monkeypatch, by):
     cfg, cid = world
     monkeypatch.setattr(RS, "_save", lambda *a: None)
-    _parked(cfg, cid, reason="restart", restart_id="r1")
+    _parked(cfg, cid, reason="restart", restart_id="r1", by=by)
     plan = {"id": "r1", "targets": [{"campaign": cid}]}
     RS._resume(cfg, plan, by="human")
-    assert S.read_state(cfg, cid)["state"] == "PARKED" and plan["resumed"] == []
+    assert (S.read_state(cfg, cid)["state"] == "PARKED") is bool(by)     # None: the control
+    assert len(plan["resumed"]) == (0 if by else 1)
 
 
 def test_auto_resume_gives_up_a_park_left_with_auto_and_a_hold(world):
@@ -179,11 +192,107 @@ def test_request_after_the_listing_blocks_the_slot_write(world, monkeypatch):
 def test_request_after_the_listing_blocks_config_recovery(world, monkeypatch):
     cfg, cid = world
     _parked(cfg, cid, reason="config_invalid", by=None)
-    _inject_at(monkeypatch, cfg, cid, "_record_queue_decision",
-               park={"reason": "config_invalid", "detail": "d", "resume_to": "IMPLEMENTING",
-                     "park_request": _req()})
-    Q.tick(cfg)
+    real = Q._Ctx.project
+
+    def project(ctx, st):                       # between the listing and the recovery write
+        _set(cfg, cid, park={**st["park"], "park_request": _req()})
+        return real(ctx, st)
+
+    monkeypatch.setattr(Q._Ctx, "project", project)
+    Q.tick(cfg, admit=False)
     assert S.read_state(cfg, cid)["state"] == "PARKED"
+    assert not _recoveries(cfg, cid)            # a skipped resume records no decision
+
+
+def test_request_after_the_listing_blocks_red_fix_admission(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, [impl_done()]))
+    cid = added(cfg, monkeypatch)
+    stale = S.read_state(cfg, cid)
+    _set(cfg, cid, park_requested=_req())
+    report = Q.TickReport()
+    Q._admit_red_fix(Q._Ctx(cfg), report, stale)
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "QUEUED" and st["park_requested"]["by"] == "human", st
+    assert report.admitted == 0 and report.steps == []
+
+
+@pytest.mark.parametrize("state,kind,persona", [
+    ("SPEC_WRITING", "write_spec", "spec_writer"),
+    ("SPEC_REVIEW", "spec_review", "spec_reviewer"),
+    ("REVIEWING", "review", "review_triager"),
+    ("REVIEWING", "review", PKT.MARSHAL),
+    ("REVIEWING", "review", Q.CO.NAME)])
+def test_request_survives_every_interrupted_write(world, state, kind, persona):
+    cfg, cid = world
+    stale = _set(cfg, cid, state=state, last_review={})
+    _set(cfg, cid, park_requested=_req())
+    step = Q.Step(kind, persona=persona)
+    res = Q.StepResult(cid, step, state, run_id=f"009-{persona}", budget=0.5,
+                       run_result=_rr(None, ok=False, interrupted=True), interrupted=True)
+    if kind == "review":
+        res = Q.StepResult(cid, step, state, reviews=[res])
+    assert Q._apply(Q._Ctx(cfg), stale, res)["reason"] == "interrupted"
+    st = S.read_state(cfg, cid)
+    assert st["state"] == state and st["park_requested"]["by"] == "human", st
+
+
+def test_backlog_write_keeps_a_request(world):
+    cfg, cid = world
+    stale = S.read_state(cfg, cid)
+    _set(cfg, cid, park_requested=_req())
+    Q._record_backlog(cfg, stale, True, [])
+    st = S.read_state(cfg, cid)
+    assert st["backlog"]["ready"] and st["park_requested"]["by"] == "human"
+
+
+def test_steward_notice_write_keeps_a_request(world, monkeypatch):
+    cfg, cid = world
+    stale = S.read_state(cfg, cid)
+    _set(cfg, cid, park_requested=_req())
+    monkeypatch.setattr(E, "reader_holder", lambda *a: {"pid": 1})
+    monkeypatch.setattr(MB, "validate_address", lambda c, addr: addr)
+    monkeypatch.setattr(MB, "send", lambda *a, **kw: {"id": "m1"})
+    Q._notify_steward(cfg, {**stale, "project": "P"}, "PARKED", "r", 7, "tick")
+    st = S.read_state(cfg, cid)
+    assert st["steward_notified"] == ["PARKED#7"] and st["park_requested"]["by"] == "human"
+
+
+def test_marshal_prepare_write_keeps_a_request(world, monkeypatch):
+    cfg, cid = world
+    stale = _set(cfg, cid, state="REVIEWING")
+    _set(cfg, cid, park_requested=_req())
+    monkeypatch.setattr(PKT, "current", lambda st: {"ok": False, "loop": 0})
+    gate = SimpleNamespace(release_campaign_reservations=lambda *a: None,
+                           release_admit_charge=lambda *a: None)
+    Q._prepare_marshal(Q._Ctx(cfg), gate, stale, Q.Step("review"), PROFILE, [], Q.TickReport())
+    assert S.read_state(cfg, cid)["park_requested"]["by"] == "human"
+
+
+def test_snapshot_write_is_dropped_when_the_state_moved(world):
+    cfg, cid = world
+    stale = S.read_state(cfg, cid)
+    _parked(cfg, cid)
+    before = S.read_state(cfg, cid)
+    assert Q._write_snapshot(cfg, cid, stale) is False
+    assert S.read_state(cfg, cid) == before and before["park"]["park_request"]
+
+
+@pytest.mark.parametrize("requested", [True, False])
+def test_cost_escalation_waits_when_the_park_is_stale(world, monkeypatch, requested):
+    cfg, cid = world
+    cfg["agentic"]["cost_cap_policy"] = {"enabled": True}
+    ctx, report, escalated = Q._Ctx(cfg), Q.TickReport(), []
+    monkeypatch.setattr(Q, "_cost_phantom_first", lambda *a: False)
+    monkeypatch.setattr(Q, "_cost_decide",
+                        lambda *a: (SimpleNamespace(action="escalate"), []))
+    monkeypatch.setattr(Q, "_cost_escalate", lambda *a: escalated.append(a))
+    stale = S.read_state(cfg, cid)
+    if requested:
+        _set(cfg, cid, park_requested=_req())
+    step = Q.Step("park", reason="cost_cap", budget=4.0)
+    assert Q._cost_policy_step(ctx, stale, PROFILE, {}, step, report) is None
+    assert len(escalated) == len(report.steps) == (0 if requested else 1)   # False: control
 
 
 def test_apply_park_on_a_campaign_that_parked_after_the_plan(world):
@@ -196,6 +305,57 @@ def test_apply_park_on_a_campaign_that_parked_after_the_plan(world):
     assert S.read_state(cfg, cid)["park"]["decision_request"]["rule"] == "parked.held"
     assert "park requested: wait for the demo" in \
         S.read_ledger(cfg, cid, types=["note"])[-1]["text"]
+
+
+def test_agent_attaching_to_a_humans_hold_does_not_replace_it(world):
+    cfg, cid = world
+    plan = _plan_park(cfg, cid, "conductor", "mine")
+    _parked(cfg, cid, reason="base_moving", by="human")
+    st = Q.apply_park(cfg, plan)
+    assert st["park"]["park_request"]["by"] == "human"
+    assert S.read_state(cfg, cid)["park"]["park_request"]["detail"] == "wait for the demo"
+    assert "not recorded as the hold: human holds it" in \
+        S.read_ledger(cfg, cid, types=["note"])[-1]["text"]
+
+
+def test_waive_planned_before_a_hold_refuses_at_apply(waiver_world, monkeypatch):
+    cfg, cid = waiver_world[:2]
+    st = S.read_state(cfg, cid)
+    st["repo"]["head"] = Q.git.rev_parse(waiver_world[2])
+    S.write_state(cfg, cid, st)
+    real = Q.plan_resume
+
+    def plan_then_hold(*a, **kw):
+        plan = real(*a, **kw)
+        # the waiver's own actor holds it, so only the same-park check can refuse
+        _set(cfg, cid, park={**S.read_state(cfg, cid)["park"],
+                             "park_request": _req("conductor")})
+        return plan
+
+    monkeypatch.setattr(Q, "plan_resume", plan_then_hold)
+    with pytest.raises(ValueError, match="the park changed"):
+        Q.apply_waive_advisory(cfg, cid, by="conductor")
+    after = S.read_state(cfg, cid)
+    assert after["state"] == "PARKED" and after["park"]["park_request"]["by"] == "conductor"
+
+
+@pytest.mark.parametrize("by", ["human", None])
+def test_parked_event_and_digest_carry_the_hold(world, by):
+    cfg, cid = world
+    if by:
+        _set(cfg, cid, park_requested=_req(by))
+    st = S.read_state(cfg, cid)
+    Q._park(cfg, st, "loop_exhausted", "3/3", "IMPLEMENTING")
+    kind, data = E._project_ledger_event(S.read_ledger(cfg, cid, types=["park"])[-1], st,
+                                         E.settings(cfg), False)
+    row = next(p for p in E.ping_digest(cfg)["parked"] if p["campaign"] == cid)
+    assert kind == "parked"
+    for seen in (data, row):
+        if by:
+            assert seen["park_request"]["by"] == by
+            assert seen["park_request"]["detail"] == "wait for the demo"
+        else:
+            assert "park_request" not in seen
 
 
 def _request_during_run_start(monkeypatch, cfg, cid):
@@ -266,8 +426,9 @@ def test_resume_permission_at_plan_and_apply(world, holder, by, ok):
 
 @pytest.mark.parametrize("first,second,winner", [
     ("human", "conductor", "human"), ("steward:P", "conductor", "steward:P"),
-    ("queue", "conductor", "queue"), ("conductor", "human", "human"),
-    ("conductor", "conductor", "conductor")])
+    ("queue", "conductor", "conductor"), ("queue", "steward:P", "steward:P"),
+    ("conductor", "queue", "conductor"), ("human", "queue", "human"),
+    ("conductor", "human", "human"), ("conductor", "conductor", "conductor")])
 @pytest.mark.parametrize("mode", ["deferred", "immediate"])
 def test_request_precedence(world, mode, first, second, winner):
     cfg, cid = world
@@ -278,6 +439,16 @@ def test_request_precedence(world, mode, first, second, winner):
     assert held["detail"] == ("first" if winner != second else "second")
     assert "park requested: second" in str(S.read_ledger(cfg, cid, types=["note"])) \
         or (mode == "immediate" and winner == second)
+
+
+def test_a_stewards_park_over_a_queue_request_is_the_stewards_hold(world):
+    cfg, cid = world
+    _set(cfg, cid, park_requested=_req("queue", "red base"))
+    Q.apply_park(cfg, _plan_park(cfg, cid, "steward:P", "mine"))
+    assert S.read_state(cfg, cid)["state"] == "PARKED"
+    with pytest.raises(ValueError, match="steward:P asked to hold it"):
+        Q.plan_resume(cfg, cid, by="conductor",
+                      decision={**DECIDE, "kind": "resume"})
 
 
 # ---- escalations ---------------------------------------------------------------------------------

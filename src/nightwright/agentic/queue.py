@@ -426,10 +426,13 @@ def _request_of(req) -> dict | None:
 
 
 def _stronger_hold(standing: dict | None, new: dict | None) -> dict | None:
-    """Which of two requests holds: a human's replaces any, an agent's only its own."""
+    """Which of two requests holds: a human's replaces any, an agent's replaces its own and
+    the queue's (which any agent may release)."""
     if standing is None or new is None:
         return new or standing
-    return new if _holder(new) in ("human", _holder(standing)) else standing
+    if _holder(new) == "human" or _holder(standing) in ("queue", _holder(new)):
+        return new
+    return standing
 
 
 def hold_of(state: dict) -> dict | None:
@@ -7211,13 +7214,14 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             continue
         to = park.get("resume_to") or "QUEUED"
         frm = st.get("state")
-        _record_queue_decision(cfg, st["id"], "resume", "parked.config_invalid",
-                               "project config loads again", action=f"resume to {to}")
         with store.item_lock(cfg, st["id"]):
             if _moved_since(cfg, st) or hold_of(store.read_state(cfg, st["id"])):
                 continue
             st["park"] = None
             _enter_slot_or_wait(cfg, st, to, "config_recovered", busy=n_busy(), slots=slots)
+        # outside the item lock (`record` takes the decisions lock first), and only once resumed
+        _record_queue_decision(cfg, st["id"], "resume", "parked.config_invalid",
+                               "project config loads again", action=f"resume to {to}")
         report.steps.append({"campaign": st["id"], "from": frm, "to": st["state"],
                              "action": "recover", "reason": "config_recovered",
                              "run_id": None, "cost_usd": None})
