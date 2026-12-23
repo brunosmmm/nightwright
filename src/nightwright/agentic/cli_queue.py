@@ -1911,6 +1911,24 @@ def attach(queue_group):
             return
         console.print(_graph_render(g, console.width))
 
+    @queue_group.command("roadmap")
+    @click.option("--json", "as_json", is_flag=True,
+                  help="emit nw.dashboard.roadmap.v1 JSON")
+    @click.pass_obj
+    def queue_roadmap(cfg, as_json):
+        """Every unfinished spec and live campaign (SPEC-0632), grouped by what can start and
+        what blocks it, waiting rows under their blocker. Read-only."""
+        from . import roadmap_view as RV
+        try:
+            doc = RV.build(cfg)
+        except ValueError as e:
+            raise click.ClickException(str(e))
+        if as_json:
+            _dump_json(doc)
+            return
+        for line in RV.text_lines(doc):
+            console.print(Text(line), soft_wrap=True)     # a full title is never cut
+
     @queue_group.command("unqueued")
     @click.option("--project", shell_complete=C.complete_project, help="filter by project")
     @click.option("--status", "statuses", multiple=True,

@@ -1,0 +1,424 @@
+"""`nw.dashboard.roadmap.v1` (SPEC-0632): every unfinished internal spec and every live campaign,
+grouped by what can start and what blocks it, each waiting row nested under one blocker. Read-only;
+admission and delivery are `queue`'s own rules. Queue side: never imports the dashboard."""
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+import yaml
+
+from .. import org as ORG
+from .. import specs as SP
+from ..rules import INTERNAL_PROJECT
+from ..spec_scope import is_internal_idea
+from ..specmeta import split_frontmatter
+from . import queue as Q
+from . import store
+
+SCHEMA = "nw.dashboard.roadmap.v1"
+UNFINISHED = ("draft", "proposed", "accepted", "in-progress")
+CLOSED = ("done", "superseded", "rejected")                # an epic child in one of these is finished
+SECTIONS = (("running", "Running"), ("parked", "Parked"), ("queued", "Queued"),
+            ("can_start", "Can start"), ("unattended", "Started but nobody working on it"),
+            ("stopped", "Stopped earlier"), ("needs_acceptance", "Needs acceptance"),
+            ("blocked", "Blocked"), ("to_close", "Projects to close"),
+            ("open_projects", "Open projects"))
+_NOTES = {"ABANDONED": "campaign abandoned", "MERGED": "campaign merged",
+          "HANDED_OFF": "campaign handed off"}
+_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+_BOX_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+\[([ xX])\]")
+_BLOCK_RE = re.compile(r"^---\n(.*?)\n---\n", re.S)
+_PLAIN_FIELDS = {key: re.compile(rf"[ \t]+({value})[ \t]*") for key, value in
+                 (("id", r"[A-Z]+-\d+"), ("status", r"[a-z-]+"), ("parent", r"[A-Z]+-\d+"))}
+_STARS_RE = re.compile(r"^\*+[ \t]")
+_HEADING_RE = re.compile(r"^\*+[ \t]+([^\s*]+)(?=\s|$)")
+_PROPERTY_RE = re.compile(r"^:([^:\s]+):\s*(.*)$")
+
+
+def ticked_not_closed(body: str) -> bool:
+    """At least one checkbox and none unticked; fenced code blocks are ignored."""
+    fence, boxes = None, 0
+    for line in body.splitlines():
+        m = _FENCE_RE.match(line)
+        if fence:
+            if m and m.group(1).startswith(fence) and not m.group(2).strip():
+                fence = None
+            continue
+        if m:
+            fence = m.group(1)
+            continue
+        box = _BOX_RE.match(line)
+        if box:
+            if box.group(1) == " ":
+                return False
+            boxes += 1
+    return boxes > 0
+
+
+def _closed_fields(text: str) -> dict | None:
+    """`{id, status, parent}` of a finished spec written as plain lines, the common case; None
+    otherwise. Full YAML over every finished spec would cost most of the build."""
+    block = _BLOCK_RE.match(text)
+    if not block:
+        return None
+    fields = {}
+    for key, pattern in _PLAIN_FIELDS.items():
+        lines = re.findall(rf"^{key}:(.*)$", block.group(1), re.M)
+        if not lines and key == "parent":
+            continue
+        value = pattern.fullmatch(lines[0]) if len(lines) == 1 else None
+        if not value:
+            return None
+        fields[key] = value.group(1)
+    return fields if fields["status"] in CLOSED else None
+
+
+def _read_specs(specs_dir) -> dict:
+    """`{id: (front matter, body)}` of every readable spec file; a finished spec carries only the
+    fields `_closed_fields` reads."""
+    out = {}
+    for path in sorted(Path(specs_dir).glob("[0-9]*.md")):
+        if path.name.endswith(".contract.md"):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+            fm, body = _closed_fields(text), ""
+            if fm is None:
+                fm, body = split_frontmatter(text)
+        except (OSError, ValueError, yaml.YAMLError, RecursionError, MemoryError):
+            continue
+        if isinstance(fm, dict) and fm.get("id"):
+            out[str(fm["id"])] = (fm, body)
+    return out
+
+
+def _dep_ids(fm: dict) -> list[str]:
+    ids = Q._readiness_dep_ids(fm)
+    if ids is None:                     # invalid list: admission blocks it, so show what it says
+        raw = fm.get("depends_on")
+        ids = [str(d) for d in (raw if isinstance(raw, list) else [raw])]
+    return ids
+
+
+def _delivered(cfg, specs_dir, specs: dict, dep: str, spec_id: str, project: str) -> bool:
+    """Delivery for a spec with no queued campaign, as `unqueued_view` decides it."""
+    known = specs.get(dep, ({},))[0]
+    # an internal spec already read; `superseded` needs its whole front matter and replacements
+    if known and str(known.get("status") or "") != "superseded":
+        return Q.dependency_met(specs_dir, dep, known, {spec_id})[0]
+    if (Q._dep_campaign(cfg, dep, project) or {}).get("state") == "MERGED":
+        return True
+    try:
+        fm = Q._read_frontmatter_text(Q._find_dep_spec(specs_dir, dep))
+    except (OSError, ValueError, SystemExit):
+        return False
+    return fm is not None and Q.dependency_met(specs_dir, dep, fm, {spec_id})[0]
+
+
+def _unmet(cfg, specs_dir, specs: dict, row: dict, st: dict | None) -> list[str]:
+    """The undelivered dependency ids of one row: `depends_on` (the list admission reads for a
+    queued campaign) and the unmet `after` specs of its live campaign."""
+    queued = bool(st) and st.get("state") == "QUEUED"
+    fm = specs[row["id"]][0] if row["spec_status"] else None       # a listed spec's row
+    deps = _dep_ids(fm) if fm is not None else list(Q._spec_meta(st)["depends_on"])
+    if queued:
+        admission = Q._graph_deps(st)
+        deps = deps if admission is None else admission
+    by_campaign = (bool(st) and (queued or fm is None)
+                   and bool((st.get("spec") or {}).get("rel_path"))
+                   and bool((st.get("repo") or {}).get("root")))
+    out = []
+    for dep in map(str, deps):
+        if by_campaign:
+            met = Q._dep_blocker(cfg, st, dep, st.get("spec_id")) is None
+        else:
+            met = _delivered(cfg, specs_dir, specs, dep, row["id"], row["project"])
+        if not met and dep not in out:
+            out.append(dep)
+    for entry in Q.after_entries(st or {}):
+        if entry["kind"] == "spec" and entry["ref"] not in out and not Q.after_met(cfg, st, entry)[0]:
+            out.append(entry["ref"])
+    return out
+
+
+def _newest(sts: list) -> dict:
+    return max(sts, key=lambda s: (s.get("created_at") or "", s.get("id") or ""))
+
+
+def _row(rid: str, **fields) -> dict:
+    return {"id": rid, "title": None, "spec_status": None, "kind": "feature",
+            "project": INTERNAL_PROJECT, "campaign": None, "state": None, "park_reason": None,
+            "blocked_by": [], "after": [], "also_needs": [], "cycle": [], "frees": 0,
+            "ticked_not_closed": False, "parts": None, "note": None, "hold": None,
+            "children": [], **fields}
+
+
+def _campaign_fields(cfg, st: dict, backlog: dict) -> tuple[dict, dict]:
+    """The row fields a live campaign gives, and its `row_view`."""
+    rv = Q.row_view(cfg, st, backlog.get(st.get("id")))
+    return ({"campaign": st.get("id"), "state": st.get("state"),
+             "park_reason": rv["park_reason"], "blocked_by": rv["blocked_by"],
+             "after": rv.get("after") or [], "hold": Q.hold_line(st)}, rv)
+
+
+def _idea_heads(text: str, states: set):
+    """The idea headings of one org file as `.state` / `.properties`: all `idea_is_open` and
+    `is_internal_idea` read. orgparse takes ~10 s over the real corpus; this takes milliseconds."""
+    head, drawer = None, False
+    for line in text.splitlines():
+        if _STARS_RE.match(line):
+            m = _HEADING_RE.match(line)
+            if head:
+                yield head
+            head = (SimpleNamespace(state=m.group(1), properties={})
+                    if m and m.group(1) in states else None)
+            drawer = False
+        elif head:
+            word = line.strip()
+            if word.upper() == ":PROPERTIES:":
+                drawer = True
+            elif word.upper() == ":END:":
+                drawer = False
+            elif drawer and (prop := _PROPERTY_RE.match(word)):
+                head.properties[prop.group(1).upper()] = prop.group(2)
+    if head:
+        yield head
+
+
+def _open_ideas(cfg) -> int | None:
+    """Open internal ideas over the org corpus; None when the ideas file (or another org source)
+    cannot be read, never a false 0."""
+    path = cfg.get("org_ideas_file")
+    if not path and not cfg.get("org_files"):
+        return None
+    todo, done = ORG._split_keywords(cfg.get("org_idea_keywords") or [])
+    states, count = {*todo, *done}, 0
+    try:
+        if path:
+            Path(os.path.expanduser(str(path))).read_text(encoding="utf-8")
+        for source in ORG._iter_org_paths(cfg):
+            text = Path(source).read_text(encoding="utf-8")
+            count += sum(1 for t in _idea_heads(text, states)
+                         if Q.idea_is_open(t) and is_internal_idea(t))
+    except (OSError, ValueError):
+        return None
+    return count
+
+
+def _collect(cfg, specs_dir, specs: dict, campaigns: list) -> tuple[dict, dict, dict]:
+    """`(rows, live, newest)` keyed by row key: a listed spec's id, else the campaign id."""
+    listed = {sid: fm for sid, (fm, _) in specs.items()
+              if str(fm.get("status") or "") in UNFINISHED and sid != "SPEC-0000"}
+    claims: dict = {}
+    for sid, fm in listed.items():
+        if fm.get("source_idea"):
+            claims.setdefault(Q._canon_id(str(fm["source_idea"])), []).append(sid)
+
+    def owner(st):
+        if (st.get("project") or INTERNAL_PROJECT) != INTERNAL_PROJECT:
+            return None
+        if st.get("spec_id"):
+            return st["spec_id"] if st["spec_id"] in listed else None
+        idea = Q._idea_id_of(st)
+        hits = claims.get(Q._canon_id(idea), []) if idea else []
+        return hits[0] if len(hits) == 1 else None
+
+    groups: dict = {sid: [] for sid in listed}
+    loose = []
+    for st in campaigns:
+        sid = owner(st)
+        if sid:
+            groups[sid].append(st)
+        elif st.get("state") not in store.TERMINAL_STATES:
+            loose.append(st)
+
+    backlog = {b["campaign"]: b for b in Q.backlog_view(cfg)}
+    rows, live, newest = {}, {}, {}
+    for sid, group in groups.items():
+        fm, body = specs[sid]
+        row = _row(sid, title=fm.get("title") and str(fm["title"]),
+                   spec_status=str(fm["status"]), kind=str(fm.get("kind") or "feature"),
+                   ticked_not_closed=ticked_not_closed(body))
+        alive = [s for s in group if s.get("state") not in store.TERMINAL_STATES]
+        if alive:
+            live[sid] = Q._pick_campaign(alive)
+            row.update(_campaign_fields(cfg, live[sid], backlog)[0])
+        elif group:
+            last = _newest(group)
+            row.update(campaign=last.get("id"), state=last.get("state"),
+                       note=_NOTES.get(last.get("state")))
+        if group:
+            newest[sid] = _newest(group).get("state")
+        rows[sid] = row
+    for st in loose:
+        key = str(st.get("id"))
+        live[key] = st
+        fields, rv = _campaign_fields(cfg, st, backlog)
+        rows[key] = _row(Q.campaign_label(st), title=rv["title"], kind=st.get("kind") or "spec",
+                         project=st.get("project") or INTERNAL_PROJECT, **fields)
+    return rows, live, newest
+
+
+def _frees(rows: dict, deps_of: dict, spec_keys: set) -> None:
+    """How many listed specs wait on each row, directly or through other rows, each once."""
+    waiters: dict = {}
+    for key, deps in deps_of.items():
+        for dep in deps:
+            waiters.setdefault(dep, []).append(key)
+    for key, row in rows.items():
+        seen, todo = {key}, [key]
+        while todo:
+            for w in waiters.get(todo.pop(), ()):
+                if w not in seen:
+                    seen.add(w)
+                    todo.append(w)
+        row["frees"] = len((seen - {key}) & spec_keys)
+
+
+def _section(row: dict, st: dict | None, newest: str | None, blocked: bool,
+             parts: dict | None) -> str:
+    """The first section of the spec's table that takes a top-level row."""
+    if st:
+        state = st.get("state")
+        if state == "PARKED":
+            return "parked"
+        return "queued" if state in ("QUEUED", "WAITING") else "running"
+    if blocked:
+        return "blocked"
+    if row["kind"] == "epic":
+        closed = parts and parts["total"] and parts["finished"] == parts["total"]
+        return "to_close" if closed else "open_projects"
+    if newest == "ABANDONED":
+        return "stopped"
+    if row["spec_status"] == "in-progress":
+        return "unattended"
+    if row["spec_status"] == "accepted":
+        # a delivered or PR-open campaign must not read as "can start"
+        return "unattended" if newest in ("MERGED", "HANDED_OFF") else "can_start"
+    return "needs_acceptance"
+
+
+def build(cfg) -> dict:
+    """The roadmap document. Raises ValueError without an internal specs directory."""
+    specs_dir = SP._specs_dir(cfg)
+    specs = _read_specs(specs_dir)
+    campaigns = store.list_campaigns(cfg, include_terminal=True)
+    rows, live, newest = _collect(cfg, specs_dir, specs, campaigns)
+    spec_keys = {k for k in rows if k in specs}
+
+    index: dict = {(INTERNAL_PROJECT, k): k for k in spec_keys}
+    by_spec: dict = {}
+    for key, st in live.items():
+        if key not in spec_keys and st.get("spec_id"):
+            by_spec.setdefault((rows[key]["project"], str(st["spec_id"])), []).append(st)
+    for where, group in by_spec.items():
+        index.setdefault(where, str(Q._pick_campaign(group)["id"]))
+
+    unmet = {key: _unmet(cfg, specs_dir, specs, row, live.get(key)) for key, row in rows.items()}
+    at = {key: {d: index.get((rows[key]["project"], d)) for d in deps}
+          for key, deps in unmet.items()}
+    deps_of = {key: [k for k in found.values() if k] for key, found in at.items()}
+    cycle_of = {k: set(c) for c in Q._cycles(sorted(rows), deps_of) for k in c}
+    _frees(rows, deps_of, spec_keys)
+
+    def order(key):
+        return -rows[key]["frees"], rows[key]["id"], key
+
+    top = []
+    children: dict = {}
+    for key, row in rows.items():
+        state = (live.get(key) or {}).get("state")
+        held = state == "PARKED" or state in Q.ACTIVE_STATES       # never nested
+        cycle = cycle_of.get(key)
+        parent = None
+        if cycle:
+            row["cycle"] = sorted(rows[k]["id"] for k in cycle if k != key) or [row["id"]]
+        elif not held and deps_of[key]:
+            parent = min(deps_of[key], key=order)
+        row["also_needs"] = [d for d, k in at[key].items()
+                             if (k is None or k != parent)
+                             and not (cycle and not held and k in cycle)]
+        if parent:
+            children.setdefault(parent, []).append(key)
+        else:
+            top.append(key)
+
+    parts = {}
+    for sid in spec_keys:
+        if rows[sid]["kind"] == "epic":
+            kids = [str(fm.get("status") or "") for fm, _ in specs.values()
+                    if str(fm.get("parent") or "") == sid]
+            parts[sid] = rows[sid]["parts"] = {
+                "finished": sum(s in CLOSED for s in kids), "total": len(kids)}
+
+    for parent, kids in children.items():
+        rows[parent]["children"] = [rows[k] for k in sorted(kids, key=order)]
+    found: dict = {}
+    for key in sorted(top, key=order):
+        blocked = bool(unmet[key]) or key in cycle_of
+        section = _section(rows[key], live.get(key), newest.get(key), blocked, parts.get(key))
+        found.setdefault(section, []).append(rows[key])
+
+    states = [s.get("state") for s in campaigns]
+    total = Q.slots_for(cfg)
+    busy = sum(s in Q.SLOT_STATES for s in states)
+    return {
+        "schema": SCHEMA,
+        "summary": {
+            "running": sum(s in Q.ACTIVE_STATES for s in states),
+            "parked": states.count("PARKED"),
+            "queued": states.count("QUEUED") + states.count("WAITING"),
+            "slots": {"total": total, "busy": busy, "free": max(0, total - busy)},
+            "finished": sum(str(fm.get("status") or "") == "done" for fm, _ in specs.values()),
+            "ideas": _open_ideas(cfg),
+        },
+        "sections": [{"key": k, "title": t, "rows": found[k]} for k, t in SECTIONS if k in found],
+    }
+
+
+def _text_row(row: dict, nested: bool) -> str:
+    live = row["state"] and row["state"] not in store.TERMINAL_STATES
+    bits = [row["id"], row["title"] or "—",
+            str(row["state"] if live else row["spec_status"])]
+    if row["project"] != INTERNAL_PROJECT:
+        bits.append(row["project"])
+    if row["frees"]:
+        bits.append(f"Frees {row['frees']}")
+    if row["also_needs"]:
+        bits.append("also needs " + ", ".join(row["also_needs"]))
+    if nested and row["state"] in ("QUEUED", "WAITING"):
+        bits.append("queued")
+    if row["cycle"]:
+        bits.append("cycle with " + ", ".join(row["cycle"]))
+    if row["park_reason"]:
+        bits.append(f"parked: {row['park_reason']}")
+    if row["hold"]:
+        bits.append(row["hold"])
+    if row["blocked_by"]:
+        bits.append("blocked: " + "; ".join(row["blocked_by"]))
+    if row["ticked_not_closed"]:
+        bits.append("ticked, not closed")
+    if row["parts"]:
+        bits.append(f"{row['parts']['finished']}/{row['parts']['total']} parts finished")
+    if row["note"]:
+        bits.append(row["note"])
+    return "  ".join(" ".join(str(b).split()) for b in bits)     # one row, one line
+
+
+def text_lines(doc: dict) -> list[str]:
+    """`nw queue roadmap` without `--json`; titles are never cut."""
+    s = doc["summary"]
+    queued = f"{s['queued']} queued" if s["queued"] else "nothing queued"
+    out = [f"{s['running']} running · {s['slots']['free']} free slots · {queued}"]
+    for section in doc["sections"]:
+        out += ["", section["title"]]
+        stack = [(r, 1) for r in reversed(section["rows"])]
+        while stack:
+            row, depth = stack.pop()
+            out.append("  " * depth + _text_row(row, depth > 1))
+            stack += [(c, depth + 1) for c in reversed(row["children"])]
+    ideas = "unknown" if s["ideas"] is None else s["ideas"]
+    return out + ["", f"{s['finished']} finished · open ideas: {ideas}"]

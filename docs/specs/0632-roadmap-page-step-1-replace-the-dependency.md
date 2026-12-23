@@ -1,7 +1,7 @@
 ---
 id: SPEC-0632
 title: "Roadmap list data: all unfinished specs, grouped by what can start and what blocks it, with `nw queue roadmap`"
-status: accepted
+status: done
 owner: user
 created: 2026-12-22
 updated: 2026-12-22
@@ -179,26 +179,26 @@ finished and idea counts.
 
 ## Acceptance criteria
 
-- [ ] The view has exactly one row for every internal `draft`, `proposed`, `accepted` and
+- [x] The view has exactly one row for every internal `draft`, `proposed`, `accepted` and
       `in-progress` spec, epics included and `SPEC-0000` excluded, and one for every live campaign
       without such a spec; another project's spec with no live campaign has none.
-- [ ] Every combination of spec status and campaign history puts a top-level row in exactly one
+- [x] Every combination of spec status and campaign history puts a top-level row in exactly one
       section, the first the table gives it; sections are in table order and empty ones absent.
-- [ ] `campaign`, `state` and `note` follow "Which rows exist" for live, terminal-only and
+- [x] `campaign`, `state` and `note` follow "Which rows exist" for live, terminal-only and
       campaign-less specs, and an unfinished spec with every box ticked has `ticked_not_closed`.
-- [ ] A spec with unmet dependencies on listed rows that is not running or parked appears once,
+- [x] A spec with unmet dependencies on listed rows that is not running or parked appears once,
       nested under the one with the largest `frees` (then lowest id), with every other unmet
       dependency in `also_needs`; unmet `after` specs count, and delivery agrees with admission for
       `done`, unfinished and `superseded`-with-pending-replacement dependencies.
-- [ ] `frees` counts each transitively waiting spec once; children and section rows are ordered by
+- [x] `frees` counts each transitively waiting spec once; children and section rows are ordered by
       it; a dependency cycle terminates, its members are listed once each and name the cycle.
-- [ ] `summary` gives the running, parked, queued, slot, finished and idea counts as defined;
+- [x] `summary` gives the running, parked, queued, slot, finished and idea counts as defined;
       an unreadable ideas file gives `ideas: null`.
-- [ ] `nw queue roadmap` prints the text described above and, with `--json`, the document of
+- [x] `nw queue roadmap` prints the text described above and, with `--json`, the document of
       `build`; it writes nothing and does not call `unqueued_view`.
-- [ ] `nw queue graph` output, `nw queue unqueued` output, `/api/roadmap` and the dashboard page
+- [x] `nw queue graph` output, `nw queue unqueued` output, `/api/roadmap` and the dashboard page
       are unchanged.
-- [ ] On the real data the view builds in under 2 s and its counts match a recount from the spec
+- [x] On the real data the view builds in under 2 s and its counts match a recount from the spec
       files and the queue.
 
 ## Test plan
@@ -226,6 +226,43 @@ finished and idea counts.
   dependencies, waiting specs, the largest `Frees` and the epics with every child finished, and
   compare. Record the results here.
 
+### Test record (2026-12-22)
+
+- `tests/test_roadmap_view.py` (new, fast tier): 21 passed.
+- With `tests/test_agentic_queue_visibility.py` and `tests/test_dashboard_*.py`, unchanged:
+  750 passed, 3 skipped.
+- `python3 tools/affected_tests.py --guards --exclude-marks integration,tui,remote,perf --run
+  uv run pytest -q -n 4`: 2466 passed, 1 failed (`tests/test_rich_output_guard.py`: the command
+  printed with `click.echo`). Fixed; that guard and the view and visibility tests then passed
+  (63 passed). The heavy tiers and the full suite are left to gating.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
+- Manual, real data dir with this worktree's specs: ran `nw queue roadmap`. An independent
+  recount from the spec files and the queue matched the view: 36 unfinished (12 epics, 24 work),
+  10 work specs without unfinished dependencies and 14 waiting, largest `Frees` 11 (SPEC-0510),
+  7 epics with every child finished, 548 finished, 2 running and 3 queued. The idea count (367)
+  equals what `load_tasks` gives with `idea_is_open`.
+- Timing on 8 CPUs, load about 5: `build` 1.94 s on the first run, then 1.35 s; `nw queue
+  roadmap --json` 1.99 to 2.06 s including interpreter start. At load 12 to 14 `build` took 2.4
+  to 3.7 s.
+
+### As shipped
+
+- **Sections 4 and 5 (spec review finding):** an `accepted` spec whose newest campaign is
+  `MERGED` or `HANDED_OFF` is in **Started but nobody working on it**, not **Can start**: its work
+  is already delivered or has an open PR.
+- Rows carry one extra key, `hold`: the SPEC-0631 `held by …` / `park requested by …` line, which
+  the text output prints.
+- `frees` counts listed specs only; a campaign row without a listed spec can carry a waiting
+  chain but is not counted. A self-loop's `cycle` is the row's own id, so it stays visible.
+- `ideas` reads only the headings and property drawers of the org sources (parsing them with
+  orgparse took about 10 s) and applies `idea_is_open` and `is_internal_idea` to them. It counts
+  every configured org source, and is `null` when any of them or the ideas file cannot be read.
+- A finished spec is read for `id`, `status` and `parent` only, falling back to full YAML when
+  they are not plain lines.
+- **Limit of the 2 s target:** a `QUEUED` idea campaign without a spec that no `after` entry
+  blocks makes `backlog_view` reparse the org corpus (admission's `_idea_task`), about 10 s
+  more each on the real data. `nw queue list` pays the same. Not changed here.
+
 ## Rollout / migration
 
 Additive: a new module and a new subcommand, with no data migration and no flag. Add the command to
@@ -233,11 +270,11 @@ Additive: a new module and a new subcommand, with no data migration and no flag.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated (status and date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated (status and date).
 
 ## Open questions
 
