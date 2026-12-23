@@ -2,9 +2,10 @@
 id: SPEC-0639
 title: "Roadmap lanes polish: phone Show button, Also needs, Ready to close count, panel action area, one short name"
 short_title: Roadmap lanes polish
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-23
+updated: 2026-12-23
 milestone: "M9: agentic workflow"
 kind: feature
 tags: [agentic, dashboard]
