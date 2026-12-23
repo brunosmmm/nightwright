@@ -199,6 +199,155 @@ function homeModel(snap) {
            doneSummary: doneSummary(snap.totals, done.length, failed) };
 }
 
+/* ---- an in-flight row in words (SPEC-0640) ---- */
+
+var ORDINALS = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth", "Ninth", "Tenth"];
+var PHASE_WORDS = { IMPLEMENTING: "building", GATING: "running tests", TRIAGING: "in triage",
+  REVIEWING: "in review", CLOSING: "closing" };
+var STAGE_ORDER = ["spec", "build", "tests", "review", "close", "delivered"];
+var STAGE_LABELS = { spec: "Spec", build: "Build", tests: "Tests", review: "Review", close: "Close",
+  delivered: "Delivered" };
+var BOX_STAGES = ["build", "tests", "review"];
+
+function waitsOn(row) { return typeof row.wait_text === "string" && row.wait_text !== ""; }
+
+function isWaiting(row) { return row.state !== "PARKED" && (waitsOn(row) || row.state === "WAITING"); }
+
+function waitLine(row) {
+  return waitsOn(row) ? row.wait_text.charAt(0).toUpperCase() + row.wait_text.slice(1) : "Waiting";
+}
+
+function counted(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
+
+function headline(row, p, n, open, build) {
+  var state = row.state;
+  var plain = !build || (!n && state === "CLOSING");     /* no attempt to speak of */
+  var k = open ? n : n + 1;
+  var which = k <= ORDINALS.length ? ORDINALS[k - 1] + " attempt" : "Attempt " + k;
+  if (state === "SPEC_WRITING") return "Spec, being written";
+  if (state === "SPEC_REVIEW") return "Spec, in review";
+  if (state === "QUEUED") return "Queued";
+  if (state === "OPENING") return "Opening";
+  if (state === "DIVERGENCE_TRIAGE") return "After " + counted(n, "attempt") + ", in triage";
+  if (state === "ABANDONED") return plain ? "Abandoned" : "Abandoned after " + counted(n, "attempt");
+  if (state === "PARKED") {
+    if (plain) return "Parked";
+    return n ? "Parked after " + counted(n, "attempt") : "Parked before the first attempt";
+  }
+  if (state === "WAITING" || ((state === "GATING" || state === "CLOSING") && waitsOn(row))) {
+    if (p.at === "spec") return "Spec, waiting";
+    return plain ? "Waiting" : which + ", waiting";
+  }
+  if (!PHASE_WORDS[state]) return String(state || "");
+  return plain ? "Closing" : which + ", " + PHASE_WORDS[state];
+}
+
+/* one sent-back attempt: how it ended, and the gauge's score when a review ended it */
+function attemptChip(a, passScore) {
+  var score = a.end === "review" ? num(a.score) : null;
+  var chip = { kind: "chip", n: a.n, title: "Review", sub: "sent back", score: score, pass: num(passScore) };
+  if (a.end === "tests") chip.title = "Tests failed";
+  else if (a.end === "closing") chip.title = "Closing check failed";
+  else if (score !== null) {
+    chip.title = "Review " + score;
+    if (num(a.to_fix) > 0) chip.sub = a.to_fix + " to fix";
+    else if (chip.pass !== null) chip.sub = "below " + chip.pass;
+  }
+  return chip;
+}
+
+/* What an in-flight row says: `headline`, the send-back `phrase` and fix `rounds`, and the
+   `track`'s items. Without a usable `progress` it is `available: false`. */
+function progressModel(row) {
+  var p = row.progress;
+  if (!p || isErr(p)) {
+    return { available: false, headline: String(row.state || ""), line: waitsOn(row) ? waitLine(row) : null };
+  }
+  var attempts = p.attempts || [], n = attempts.length;
+  var last = n ? attempts[n - 1] : null;
+  var open = last && !last.end ? last : null;
+  var back = attempts.filter(function (a) { return a.end; });
+  var stages = p.stages || [], at = p.at || null;
+  var build = stages.indexOf("build") >= 0;
+  var model = { available: true, headline: headline(row, p, n, open, build), phrase: null, rounds: null,
+                track: [] };
+
+  if (n) {
+    var sent = back.length;
+    var text = !sent ? "Not sent back" : sent === 1 ? "Sent back once" :
+      sent === 2 ? "Sent back twice" : "Sent back " + sent + " times";
+    var scored = attempts.filter(function (a) { return num(a.score) !== null; });
+    if (sent && scored.length >= 2 && !(open && num(open.score) !== null)) {
+      var latest = num(scored[scored.length - 1].score);
+      var better = scored.slice(0, -1).every(function (a) { return latest > num(a.score); });
+      text += better ? ", getting better" : ", not getting better";
+    }
+    model.phrase = { text: text, back: sent > 0 };
+  }
+  var left = num(p.fix_rounds_left);
+  if (back.length && left !== null) {
+    model.rounds = left === 0 ? "no fix rounds left" : counted(left, "fix round") + " left";
+  }
+
+  var abandoned = row.state === "ABANDONED";
+  var held = row.state === "PARKED" ? "parked" : isWaiting(row) ? "waiting" : null;
+  var line = null;
+  if (held === "parked") {
+    var reason = p.park_reason === "loop_exhausted" ? "no fix rounds left" :
+      String(p.park_reason || "").replace(/_/g, " ");
+    line = reason ? "Parked: " + reason : "Parked";
+  } else if (held) line = waitLine(row);
+
+  function status(stage) {
+    if (held && stage === at) return held;
+    if (stage === at) return abandoned ? "todo" : "current";
+    return at && STAGE_ORDER.indexOf(stage) < STAGE_ORDER.indexOf(at) ? "done" : "todo";
+  }
+  function step(stage, state) { return { label: STAGE_LABELS[stage], status: state || status(stage) }; }
+  function has(stage) { return stages.indexOf(stage) >= 0; }
+
+  var spec = null;
+  if (has("spec")) {
+    spec = { kind: "spec", line: null, step: step("spec",
+      !at && p.spec_rounds > 0 ? "done" : null) };
+    if (p.spec_rounds >= 2) spec.step.rounds = p.spec_rounds + " rounds";
+    model.track.push(spec);
+  }
+  var chips = back.map(function (a) { return attemptChip(a, p.pass_score); });
+  if (chips.length > 4) {
+    chips = [{ kind: "old", title: (chips.length - 3) + " earlier", sub: "all sent back" }]
+      .concat(chips.slice(-3));
+  }
+  model.track = model.track.concat(chips);
+
+  var box = null;
+  if (build) {
+    box = { kind: "box", n: null, idle: false, held: held, line: null, note: null, steps: [] };
+    var inBox = BOX_STAGES.filter(has);
+    if (open) {
+      box.n = open.n;
+      box.steps = inBox.map(function (s) { return step(s); });
+      if (abandoned) box.note = "Abandoned";
+    } else if (n && (held || abandoned || row.state === "DIVERGENCE_TRIAGE")) {
+      if (row.state === "DIVERGENCE_TRIAGE") box.note = "Triage: fix rounds not converging";
+      if (abandoned) box.note = "Abandoned";
+    } else {
+      box.idle = true;
+      box.steps = inBox.map(function (s) { return step(s, held && s === at ? held : "todo"); });
+    }
+    model.track.push(box);
+  }
+  var end = { kind: "end", line: null, steps: ["close", "delivered"].filter(has).map(function (s) {
+    return step(s);
+  }) };
+  model.track.push(end);
+  if (line) {
+    var host = box || (at === "spec" && spec) || end;
+    host.line = { text: line, status: held };
+  }
+  return model;
+}
+
 /* ---- the drilldown's time shares (SPEC-0622) ---- */
 
 /* the flow's leaves in definition order, which breaks a tie for the most work */
@@ -877,27 +1026,6 @@ function createApp(env) {
     put("spend", [s]);
   }
 
-  function costNode(r) {
-    var cost = num(r.cost_usd);
-    var cap = num(r.cap_usd);
-    var box = el("div", "cost");
-    if (cost === null) cost = 0;
-    if (cap === null || cap <= 0) {
-      box.appendChild(el("p", "", formatUsd(cost) + " · no cap"));
-      return box;
-    }
-    box.appendChild(el("p", "", formatUsd(cost) + " / " + formatUsd(cap)));
-    var ratio = cost / cap;
-    var pct = Math.min(100, Math.round(ratio * 100));
-    var bar = el("progress", ratio >= 1 ? "crit" : ratio >= 0.8 ? "warn" : "");
-    bar.setAttribute("max", "100");
-    bar.value = Math.min(100, ratio * 100);
-    bar.setAttribute("aria-valuenow", String(Math.max(0, pct)));
-    bar.setAttribute("aria-valuemax", "100");
-    box.appendChild(bar);
-    return box;
-  }
-
   /* SPEC-0624: the drilldown header's cost against the cap: the fill, its fix-loop end hatched,
      a tick at the project's typical campaign cost, and the same in words */
   function costBar(state, flow, medians) {
@@ -939,32 +1067,12 @@ function createApp(env) {
     return box;
   }
 
-  function activityNode(r) {
-    var a = r.activity || {};
-    if (a.kind === "run") {
-      var n = ageNode("p", "", String(a.persona || "run") + " · ", a.elapsed_s);
-      return n;
-    }
-    return el("p", "muted", a.kind === "gates" ? "gates" : "idle");
-  }
-
-  /* ---- flow cards (SPEC-0610) and in-flight rows (SPEC-0621) ---- */
+  /* ---- in-flight rows (SPEC-0621, SPEC-0640) and the delivered strip ---- */
 
   var DONE_WORDS = { MERGED: "delivered", HANDED_OFF: "handed off", ABANDONED: "abandoned" };
   var flowSig = null;
   var flightFacts = [];   /* the facts block of each in-flight row, in row order */
   var doneSig = null;
-
-  function badgeText(o, state) {
-    var b = o.badge;
-    if (!b) {
-      if (o.current) return "";
-      return state === "QUEUED" || state === "OPENING" ? "not started" : String(state || "");
-    }
-    if (b.kind !== "parked") return b.kind;
-    return "parked: " + (b.owner === "human" ? "needs you" : "conductor") +
-      (b.reason ? " \u00b7 " + b.reason : "");
-  }
 
   function loopText(o) {
     if (num(o.loop_max) === null) return "loop " + o.loops + " (limit not recorded)";
@@ -978,59 +1086,154 @@ function createApp(env) {
     return node;
   }
 
-  function flowCard(r, definition) {
-    var o = r.flow;
-    var ok = !!definition && !isErr(definition) && !!o && !isErr(o);
-    var card;
-    if (r.campaign) {
-      card = link("", r.campaign);
-      card.classList.remove("camp");
-    } else {
-      card = el("div", "");
+  var GLYPHS = { done: "\u2713", current: "", todo: "", parked: "!", waiting: "\u2026" };
+  var STATUS_WORDS = { done: "done", current: "current", todo: "not started", parked: "parked",
+    waiting: "waiting" };
+
+  function glyph(status) {
+    var i = el("i", "", GLYPHS[status]);
+    i.setAttribute("aria-hidden", "true");
+    return i;
+  }
+
+  function stepNode(step) {
+    var node = el("span", "tk-step is-" + step.status);
+    node.appendChild(glyph(step.status));
+    node.appendChild(el("span", "", step.label));
+    if (step.rounds) node.appendChild(el("em", "", step.rounds));
+    node.appendChild(el("span", "sr", " " + STATUS_WORDS[step.status]));
+    return node;
+  }
+
+  /* the parked or waiting line */
+  function lineNode(line) {
+    var node = el("span", "tk-step tk-line is-" + line.status);
+    node.appendChild(glyph(line.status));
+    node.appendChild(el("span", "", line.text));
+    return node;
+  }
+
+  function attemptNumber(n) {
+    var node = el("span", "tk-n");
+    node.appendChild(el("span", "sr", "Attempt "));
+    node.appendChild(el("span", "", n));
+    return node;
+  }
+
+  /* a score's fill and the profile's pass line, by SVG attributes (no inline style); without a
+     score a hatched placeholder */
+  function gauge(score, pass) {
+    var svg = doc.createElementNS(SVG_NS, "svg");
+    svg.classList.add("tk-gauge");
+    svg.setAttribute("viewBox", "0 0 12 100");
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("aria-hidden", "true");
+    if (score === null) {
+      svg.classList.add("is-none");
+      return svg;
     }
-    card.classList.add("flow-card");
+    var part = function (tag, attrs) {
+      var e = doc.createElementNS(SVG_NS, tag);
+      Object.keys(attrs).forEach(function (k) { e.setAttribute(k, String(attrs[k])); });
+      svg.appendChild(e);
+    };
+    var within = function (v) { return Math.max(0, Math.min(100, v)); };
+    part("rect", { x: 0, width: 12, y: 100 - within(score), height: within(score) });
+    if (pass !== null) part("line", { x1: 0, x2: 12, y1: 100 - within(pass), y2: 100 - within(pass) });
+    return svg;
+  }
+
+  function trackItem(item) {
+    var li;
+    if (item.kind === "spec") {
+      li = el("li", "tk-spec");
+      li.appendChild(stepNode(item.step));
+    } else if (item.kind === "chip" || item.kind === "old") {
+      li = el("li", item.kind === "old" ? "tk-chip is-old" : "tk-chip");
+      if (item.kind === "chip") {
+        li.appendChild(attemptNumber(item.n));
+        li.appendChild(gauge(item.score, item.pass));
+      }
+      var words = li.appendChild(el("span", "tk-c"));
+      words.appendChild(el("b", "", item.title));
+      words.appendChild(el("span", "", item.sub));
+    } else if (item.kind === "box") {
+      li = el("li", "tk-box" + (item.idle ? " idle" : "") + (item.held ? " is-held" : ""));
+      if (item.n !== null) li.appendChild(attemptNumber(item.n));
+      item.steps.forEach(function (st) { li.appendChild(stepNode(st)); });
+    } else {
+      li = el("li", "tk-end");
+      item.steps.forEach(function (st) { li.appendChild(stepNode(st)); });
+    }
+    if (item.line) li.appendChild(lineNode(item.line));
+    if (item.note) li.appendChild(el("span", "muted", item.note));
+    return li;
+  }
+
+  /* one row without its facts: the drilldown control (id, title, headline) and, beside it, the
+     track, so that the list is not flattened inside a button */
+  function flightMain(r) {
+    var main = el("div", "flight-main");
+    var head = main.appendChild(r.campaign ? link("", r.campaign) : el("div", ""));
+    head.classList.remove("camp");
+    head.classList.add("flight-head");
     var name = rowLabel(r);
-    var head = card.appendChild(el("span", ""));
-    head.appendChild(el("span", "flow-title", name.id));
-    addTitle(head, name.title);
-    var caption = String(r.why || (ok && o.caption) || "");
-    if (ok) {
-      card.appendChild(flowLib.renderFlow(doc, definition, o, caption));
-      var badge = badgeText(o, r.state);
-      if (badge) card.appendChild(el("span", "flow-badge", badge));
-      card.appendChild(el("span", "flow-loop", loopText(o)));
-    } else {
-      card.appendChild(el("span", "flow-badge", r.state || ""));
+    var title = head.appendChild(el("span", ""));
+    title.appendChild(el("span", "flight-id", name.id));
+    addTitle(title, name.title);
+    var model = progressModel(r);
+    var say = head.appendChild(el("span", "say"));
+    say.appendChild(el("strong", "", model.headline));
+    if (!model.available) {
+      say.appendChild(el("span", "muted", "flow not available"));
+      if (model.line) say.appendChild(el("span", "say-wait", model.line));
+      return main;
     }
-    card.appendChild(el("span", "flow-caption muted", caption));
-    if (!ok) card.appendChild(el("span", "muted", "flow not available"));
-    return card;
+    if (model.phrase) say.appendChild(el("span", model.phrase.back ? "say-back" : "", model.phrase.text));
+    if (model.rounds) say.appendChild(el("span", "muted", model.rounds));
+    var track = main.appendChild(el("ol", "track"));
+    track.setAttribute("aria-label", "Progress of " + name.id);
+    model.track.forEach(function (item) { track.appendChild(trackItem(item)); });
+    if (r.campaign) {
+      track.classList.add("is-linked");
+      track.addEventListener("click", function () { head.click(); });
+    }
+    return main;
   }
 
   function factNodes(list, r) {
-    if (list === "active") {
-      return [el("p", "muted", r.state), activityNode(r), costNode(r), ageNode("p", "muted", "age ", r.age_s)];
-    }
-    if (list === "waiting") return [costNode(r), ageNode("p", "muted", "waiting ", r.waiting_s)];
-    return [costNode(r), ageNode("p", "muted", "parked ", r.park_age_s)];
+    var a = r.activity || {};
+    var who = r.state === "PARKED" ? (list === "needs_you" ? "Needs you" : "Conductor")
+      : isWaiting(r) ? "Waiting"
+      : a.kind === "run" ? String(a.persona || "run").replace(/_/g, " ").replace(/^./, function (c) {
+        return c.toUpperCase();
+      })
+      : a.kind === "gates" ? (r.state === "CLOSING" ? "Closing" : "Tests") : "Idle";
+    var cost = num(r.cost_usd) || 0, cap = num(r.cap_usd);
+    var spent = cap === null || cap <= 0 ? formatUsd(cost) + " \u00b7 no cap"
+      : formatUsd(cost) + " of " + formatUsd(cap) + (cost >= cap ? ", at cap" : "");
+    var age = list === "active" ? ageNode("p", "muted", "age ", r.age_s)
+      : list === "waiting" ? ageNode("p", "muted", "waiting ", r.waiting_s)
+      : ageNode("p", "muted", "parked ", r.park_age_s);
+    return [el("p", "", who), el("p", "", spent), age];
   }
 
-  /* Rows and cards are redrawn only when what a card shows changes, so keyboard focus survives
-     ticks; the facts are refilled on every render, because render() drops the ticking ages. */
+  /* Rows are redrawn only when what one shows changes, so keyboard focus survives ticks; the
+     facts are refilled on every render, because render() drops the ticking ages. */
   function renderFlows(snap, model) {
     var failed = model.failed.filter(function (f) { return f[0] !== "delivered"; });
     var cards = model.inflight.map(function (e) {
       var r = e.row;
       return { campaign: r.campaign, label: r.label, spec_id: r.spec_id, spec_title: r.spec_title,
-               state: r.state, why: r.why, flow: r.flow };
+               state: r.state, why: r.why, progress: r.progress, wait_text: r.wait_text };
     });
-    var sig = JSON.stringify([snap.flow_definition, cards, failed]);
+    var sig = JSON.stringify([cards, failed]);
     if (sig !== flowSig) {
       flowSig = sig;
       flightFacts = [];
       var nodes = cards.map(function (c) {
         var line = el("div", "flight-row");
-        line.appendChild(flowCard(c, snap.flow_definition));
+        line.appendChild(flightMain(c));
         flightFacts.push(line.appendChild(el("div", "flight-facts")));
         return line;
       });
@@ -3400,5 +3603,5 @@ if (typeof window !== "undefined") {
 } else {
   module.exports = { statusMarks: statusMarks, costMarks: costMarks, repeatMarks: repeatMarks, timeShares: timeShares, createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd, homeModel: homeModel,
     parkCause: parkCause, splitFindings: splitFindings, foldFailed: foldFailed, roundsCaption: roundsCaption,
-    rowLabel: rowLabel };
+    rowLabel: rowLabel, progressModel: progressModel };
 }

@@ -10,6 +10,7 @@ from test_dashboard_cli import run_nw
 from test_dashboard_readonly import tree
 from nightwright.agentic import flow as FL
 from nightwright.agentic import store as S
+from nightwright.agentic.dashboard import attempts as AT
 from nightwright.agentic.dashboard import flowcards as FC
 from nightwright.agentic.dashboard import snapshot as SN
 from nightwright.agentic.profiles import resolve_profile
@@ -158,6 +159,72 @@ def test_a_state_without_a_repo_or_a_known_profile_still_overlays(fx):
     assert FC.decorate(fx["cfg"], {"active": {"error": "x"}}) == {"active": {"error": "x"}}
 
 
+IN_FLIGHT = ("needs_you", "active", "conductor_handling", "waiting")
+
+
+def test_in_flight_rows_carry_progress_and_delivered_ones_do_not(fx):
+    cfg = fx["cfg"]
+    rows = _rows(SN.build(cfg))
+    for (section, cid), row in rows.items():
+        if section == "delivered":
+            assert "progress" not in row and "wait_text" not in row, cid
+            continue
+        state = S.read_state(cfg, cid)
+        loop_max, pass_score = FC._limits(cfg, state, {})
+        assert row["progress"] == AT.progress(state, S.read_ledger(cfg, cid), loop_max=loop_max,
+                                              pass_score=pass_score), (section, cid)
+    assert rows["active", LOOPING]["progress"]["fix_rounds_left"] == \
+        max(0, resolve_profile(cfg, "balanced")["loop_max"] - 2)
+
+
+@pytest.mark.parametrize("waiting,text", [
+    ({"kind": "close_train", "behind": ACTIVE}, "waiting to close behind "),
+    ({"kind": "gate_slot", "slots": 1, "held": [ACTIVE]}, "waiting for a gate slot (1/1 held: "),
+])
+def test_wait_text_follows_waiting_for_without_a_ledger_change(fx, reads, waiting, text):
+    dp = {"active": [{"campaign": LOOPING, "waiting_for": waiting}]}
+    assert FC.decorate(fx["cfg"], dp)["active"][0]["wait_text"].startswith(text)
+    reads.clear()
+    dp["active"][0]["waiting_for"] = None
+    assert "wait_text" not in FC.decorate(fx["cfg"], dp)["active"][0]
+    assert reads == []
+
+
+def test_unchanged_campaigns_are_neither_read_nor_derived_again(fx, monkeypatch):
+    cfg, derived, ledgers = fx["cfg"], [], []
+    monkeypatch.setattr(FC, "_CACHE", {})
+    real, read = AT.progress, S.read_ledger
+    monkeypatch.setattr(AT, "progress",
+                        lambda state, ledger, **kw: derived.append(state["id"]) or real(state, ledger, **kw))
+    rows = {k: [{"campaign": r["campaign"]} for r in v]
+            for k, v in SN.build(cfg).items() if k in IN_FLIGHT}
+    cold = len(derived)
+    assert cold == sum(map(len, rows.values()))
+    monkeypatch.setattr(S, "read_ledger", lambda c, cid: ledgers.append(cid) or read(c, cid))
+    FC.decorate(cfg, rows)
+    assert ledgers == [] and len(derived) == cold
+    with open(S.campaign_dir(cfg, LOOPING) / "ledger.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({"type": "note"}) + "\n")
+    FC.decorate(cfg, rows)
+    assert ledgers == [LOOPING] and derived[cold:] == [LOOPING]
+
+
+def test_one_failing_progress_marks_that_row_only(fx, monkeypatch):
+    real = AT.progress
+
+    def boom(state, ledger, **kw):
+        if state["id"] == PAUSED:
+            raise KeyError("x")
+        return real(state, ledger, **kw)
+
+    monkeypatch.setattr(FC, "_CACHE", {})
+    monkeypatch.setattr(AT, "progress", boom)
+    rows = _rows(SN.build(fx["cfg"]))
+    bad = rows.pop(("waiting", PAUSED))
+    assert bad["progress"] == {"error": "KeyError: 'x'"} and "error" not in bad["flow"]
+    assert all("error" not in r.get("progress", {}) for r in rows.values())
+
+
 def test_rev_is_stable_and_a_build_writes_nothing(fx):
     before = tree(fx["data"])
     a = SN.build(fx["cfg"], now=fx["now"])
@@ -166,6 +233,8 @@ def test_rev_is_stable_and_a_build_writes_nothing(fx):
     assert a["generated_at"] != b["generated_at"] and a["rev"] == b["rev"]
     later = SN.build(fx["cfg"], now=fx["now"] + dt.timedelta(minutes=15))
     assert [r["flow"] for r in _rows(later).values()] == [r["flow"] for r in _rows(a).values()]
+    assert [r.get("progress") for r in _rows(later).values()] == \
+        [r.get("progress") for r in _rows(a).values()]
     assert tree(fx["data"]) == before
 
 

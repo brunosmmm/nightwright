@@ -246,13 +246,46 @@ def test_home_sections_order_and_closed_strip():
     assert "<h2>Counts</h2>" not in main and "<h2>Active</h2>" not in main
 
 
-def test_home_footer_is_quiet_and_row_graphs_are_capped():
-    """SPEC-0621: no card look on the footer; a full-width row does not enlarge the graph."""
+def test_home_footer_is_quiet():
+    """SPEC-0621: no card look on the footer."""
     foot = declared("#foot")
     assert foot["color"] == "var(--muted)" and foot["font-size"] == "0.85rem"
     assert foot["border-top"] == "1px solid var(--line)"
     assert "background" not in foot and "border" not in foot
-    assert declared(".flight-row .flow-graph")["max-width"] == "28rem"
+
+
+def test_in_flight_rows_wrap_on_a_narrow_card():
+    """SPEC-0640: facts beside the track; on a narrow card one column, wrapping chips, full-width
+    Spec, current box and Close group, and no connectors."""
+    css = re.sub(r"/\*.*?\*/", "", shipped("app.css"), flags=re.S)
+    assert re.search(r"#flow \{ container-type: inline-size; \}", css)
+    assert re.search(r"\.flight-row \{[^}]*grid-template-columns: minmax\(0,1fr\) 170px", css)
+    assert re.search(r"\.track \{[^}]*flex-wrap: wrap", css)
+    narrow = css[css.index("@container (max-width: 760px)"):css.index(".row-head {")]
+    for rule in (r"\.flight-row \{ grid-template-columns: minmax\(0,1fr\);",
+                 r"\.flight-facts \{ flex-direction: row; flex-wrap: wrap;",
+                 r"\.track > li::before \{ display: none; \}",
+                 r"\.track > li\.tk-spec, \.track > li\.tk-box, \.track > li\.tk-end \{ flex: 1 0 100%; \}",
+                 r"\.tk-chip \{ flex: 0 1 auto;"):
+        assert re.search(rule, narrow), rule
+    for gone in (".flow-card", ".flight-row .flow-graph"):
+        assert gone not in css, gone
+
+
+def test_in_flight_colours_keep_one_meaning():
+    """SPEC-0640: orange for repetition, amber for waiting or parked, green for the current step."""
+    css = re.sub(r"/\*.*?\*/", "", shipped("app.css"), flags=re.S)
+    rows = css[css.index("#flow { container-type"):css.index(".row-head {")]
+    used = {}
+    for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", rows):
+        for token in re.findall(r"var\((--c-[a-z-]+)\)", body):
+            used.setdefault(token, set()).update(s.strip() for s in selector.split(","))
+    assert used == {
+        "--c-repeat": {".say-back", ".tk-chip", ".tk-c b", ".tk-gauge", ".tk-gauge rect",
+                       ".tk-gauge.is-none"},
+        "--c-wait": {".say-wait", ".tk-box.is-held", ".tk-step.is-parked", ".tk-step.is-waiting",
+                     ".tk-step.is-parked i", ".tk-step.is-waiting i"},
+        "--c-ok": {".tk-step.is-current i"}}
 
 
 def test_index_html_has_no_inline_code():

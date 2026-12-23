@@ -158,10 +158,10 @@ def test_page_over_real_http_with_a_ledger_change(stub):
     out = run_node(stub, "full")
     assert out["spend"] == f"spend today ${dp['totals']['spend_today_usd']:.2f}"
     assert "ESC-0001" in out["needs"] and "main_not_on_base" in out["needs"]
-    assert "$1.25 / $10.00" in out["flow_before"]
+    assert "$1.25 of $10.00" in out["flow_before"]
     assert out["second_status"] == 304 and out["rebuilt_on_304"] is False
     assert out["after_change_status"] == 200
-    assert "$4.50 / $10.00" in out["flow_after"]
+    assert "$4.50 of $10.00" in out["flow_after"]
     assert out["banner_401"].startswith("The dashboard refused this request")
     assert out["banner_403"].startswith("This device is not allowed")
     assert out["banner_after"] == ""

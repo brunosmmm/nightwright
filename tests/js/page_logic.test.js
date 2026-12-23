@@ -116,9 +116,7 @@ test("real snapshot on the SPEC-0401 fixture renders the page", { skip: !process
   assert.equal(rows.length, model.inflight.length);
   const i = model.inflight.findIndex((e) => e.list === "active");
   const a = model.inflight[i].row;
-  assert.ok(rows[i].textContent.includes(`$${a.cost_usd.toFixed(2)} / $${a.cap_usd.toFixed(2)}`));
-  const bar = rows[i].find((e) => e.tag === "progress")[0];
-  assert.equal(bar.attrs["aria-valuenow"], String(Math.min(100, Math.round((a.cost_usd / a.cap_usd) * 100))));
+  assert.ok(rows[i].textContent.includes(`$${a.cost_usd.toFixed(2)} of $${a.cap_usd.toFixed(2)}`));
   const needs = t.text("needs");
   assert.ok(needs.includes("ESC-0001") && needs.includes("main_not_on_base"), needs);
   assert.ok(t.text("health").includes("runner") && t.text("health").includes("herdr watch"));
@@ -256,13 +254,12 @@ test("ages tick from the server clock", async () => {
   t.app.start();
   await t.app.idle();
   assert.ok(t.text("flow").includes("age 15s"), t.text("flow"));
-  assert.ok(t.text("flow").includes("implementer · 55s"), t.text("flow"));   // elapsed_s, not age_s
+  assert.ok(t.text("flow").includes("Implementer"), t.text("flow"));
   assert.ok(t.text("health").includes("heartbeat ok"), t.text("health"));             // healthy: no age
   assert.equal(t.text("updated"), `data as of ${hms(GEN + 5000)} · checked 0s ago`);
   await t.clock.advance(10000, settle);                                                // no request yet? one 304 at 15 s only
   assert.equal(t.calls.length, 1);
   assert.ok(t.text("flow").includes("age 25s"));
-  assert.ok(t.text("flow").includes("implementer · 1m"));
   // across a 304 whose Date moved on: 20 s after the first response shows 35 s
   t.script.push(() => resp(304, null, { date: httpDate(GEN + 20000) }));
   await t.clock.advance(10000, settle);
@@ -436,23 +433,6 @@ test("recent events: newest first, at most 20, time in a title attribute", async
   assert.equal(rows[0].children[0].attrs.title, evs[29].ts);
 });
 
-test("no cap shows the cost with no bar; bar classes follow the ratio", async () => {
-  let n = 0;
-  const mk = (cost, cap) => ({ ...snap().active[0], campaign: `C${++n}`, cost_usd: cost, cap_usd: cap });
-  const t = setup();
-  t.script.push(ok(snap({ active: [mk(1, null), mk(8, 10), mk(12, 10), mk(1, 10)] }), GEN));
-  t.app.start();
-  await t.app.idle();
-  const bars = t.doc.created.filter((e) => e.tag === "progress");
-  assert.equal(bars.length, 3);
-  assert.ok(t.text("flow").includes("$1.00 · no cap"));
-  assert.ok(bars[0].classList.contains("warn"));
-  assert.ok(bars[1].classList.contains("crit"));
-  assert.equal(bars[1].attrs["aria-valuenow"], "100");
-  assert.equal(bars[1].value, 100);
-  assert.equal(bars[2].classList.toString(), "");
-});
-
 test("SPEC-0428: no token: an old #token= fragment is dropped and never sent; no Authorization header", async () => {
   const t = setup({ hash: "#token=abc", stored: { "nw-dashboard-token": "old" } });
   t.script.push(ok(snap(), GEN));
@@ -475,16 +455,17 @@ test("SPEC-0428: no token: an old #token= fragment is dropped and never sent; no
   assert.ok(!("Authorization" in none.calls[0].opts.headers));
 });
 
-// ---- SPEC-0610: the flow cards ----------------------------------------------------------
+// ---- SPEC-0640: the in-flight rows -------------------------------------------------------
 
 const rowsOf = (t) => t.doc.getElementById("flow").children;
-// each in-flight row's card; an error or empty line stands for itself
-const cardsOf = (t) => rowsOf(t).map((c) => (c.classList.contains("flight-row") ? c.children[0] : c));
+// each in-flight row's drilldown control; an error or empty line stands for itself
+const cardsOf = (t) => rowsOf(t).map((c) => (c.classList.contains("flight-row") ? c.children[0].children[0] : c));
 const byClass = (node, cls) => node.find((e) => e.classList.contains(cls));
 const textOf = (card, cls) => byClass(card, cls).map((e) => e.textContent).join("|");
 const svgOf = (card) => card.find((e) => e.tag === "svg")[0];
-const markedOf = (card) => byClass(card, "flow-node").filter((g) => g.classList.set.size > 1);
-const titled = (t, text) => cardsOf(t).find((c) => textOf(c, "flow-title").includes(text));
+const titled = (t, text) => rowsOf(t).find((c) => textOf(c, "flight-id").includes(text));
+const trackOf = (node) => node.find((e) => e.tag === "ol")[0];
+const factsOf = (t) => rowsOf(t).map((r) => r.children[1].children.map((c) => c.textContent));
 
 async function show(body, opts) {
   const t = setup(opts);
@@ -494,98 +475,40 @@ async function show(body, opts) {
   return t;
 }
 
-test("flow cards on real snapshot output", { skip: !process.env.NW_DASH_FIXTURE }, async () => {
+const att = (n, end = null, score = null, toFix = null) => ({ n, end, score, to_fix: toFix });
+const back = (n, score = 50, toFix = 2) => att(n, "review", score, toFix);
+const ALL = ["spec", "build", "tests", "review", "close", "delivered"];
+const prog = (over = {}) => ({ stages: ALL, spec_rounds: 1, pass_score: 80, fix_rounds_left: 2,
+  at: "build", park_reason: null, attempts: [att(1)], ...over });
+
+test("in-flight rows on real snapshot output", { skip: !process.env.NW_DASH_FIXTURE }, async () => {
   const s = JSON.parse(fs.readFileSync(process.env.NW_DASH_FIXTURE, "utf8")).flow_snapshot;
   const t = await show(s);
   const lists = ["needs_you", "active", "conductor_handling", "waiting"];
   const want = [...new Set(lists.flatMap((k) => s[k].map((r) => r.campaign)))];
-  const cards = cardsOf(t);
-  assert.equal(cards.length, want.length);
-  const at = s.flow_definition.layout.compact;
-  const primary = s.flow_definition.edges.filter((e) =>
-    e.kind === "forward" && !at[e.from][1] && !at[e.to][1] && at[e.to][0] - at[e.from][0] === 1);
-  assert.equal(primary.length, 5);
+  assert.equal(rowsOf(t).length, want.length);
   const rowOf = (cid) => lists.flatMap((k) => s[k]).find((r) => r.campaign === cid);
-  cards.forEach((card, i) => {
+  rowsOf(t).forEach((row, i) => {
     const r = rowOf(want[i]);
-    assert.equal(card.tag, "button");
-    assert.ok(textOf(card, "flow-title").includes(r.label));
-    assert.equal(textOf(card, "row-title"), r.spec_title || "");     // SPEC-0627
-    const svg = svgOf(card);
-    const caption = r.why || r.flow.caption;
-    assert.equal(textOf(card, "flow-caption"), caption);
-    assert.equal(svg.attrs["aria-label"], caption);
-    assert.equal(svg.attrs.role, "img");
-    assert.equal(svg.attrs.width, "100%");
-    assert.equal(svg.attrs.viewBox, "0 0 264 64");
-    const [, , width, height] = svg.attrs.viewBox.split(" ").map(Number);
-    assert.ok(width <= 270);
-    assert.equal(byClass(card, "flow-node").length, s.flow_definition.nodes.length);
-    // SPEC-0616: a card draws the primary edges only, each a straight horizontal line
-    const paths = byClass(card, "flow-edge");
-    assert.equal(paths.length, primary.length);
-    assert.equal(byClass(card, "is-overlay").length, 0);
-    paths.forEach((p, k) => {
-      const line = /^M(\S+) (\S+) L(\S+) (\S+)$/.exec(p.attrs.d);
-      assert.ok(line && line[2] === line[4] && Number(line[1]) < Number(line[3]), p.attrs.d);
-      assert.equal(p.classList.contains("is-taken"), Boolean(r.flow.edges[primary[k].id]), primary[k].id);
-      assert.equal(p.classList.contains("is-untaken"), !r.flow.edges[primary[k].id], primary[k].id);
-    });
-    // boxes, rings and labels (10-unit text, 3 units of descender) lie inside the viewBox
-    byClass(card, "flow-box").concat(byClass(card, "flow-ring")).forEach((b) => {
-      const { x, y } = b.attrs;
-      assert.ok(Number(x) >= 0 && Number(x) + Number(b.attrs.width) <= width);
-      assert.ok(Number(y) >= 0 && Number(y) + Number(b.attrs.height) <= height);
-    });
-    byClass(card, "flow-label").forEach((l) => assert.ok(Number(l.attrs.y) + 3 <= height, l.textContent));
-    // labels: two baselines, neighbours never share one, and same-baseline ones are far apart
-    const labels = byClass(card, "flow-label");
-    const xs = labels.map((l) => Number(l.attrs.x));
-    const ys = labels.map((l) => Number(l.attrs.y));
-    assert.equal(new Set(ys).size, 2);
-    // a generous 6 units a character at 10 units of font: no overlap, nothing clipped
-    const half = labels.map((l) => l.textContent.length * 3);
-    labels.forEach((l, a) => {
-      assert.ok(xs[a] - half[a] >= 0 && xs[a] + half[a] <= width, l.textContent);
-      labels.forEach((m, b) => {
-        if (a < b && ys[a] === ys[b]) assert.ok(Math.abs(xs[a] - xs[b]) >= half[a] + half[b]);
-      });
-    });
+    const head = cardsOf(t)[i];
+    assert.equal(head.tag, "button");
+    assert.ok(textOf(head, "flight-id").includes(r.label));
+    assert.equal(textOf(head, "row-title"), r.spec_title || "");     // SPEC-0627
+    const model = APP.progressModel(r);
+    assert.ok(model.available, r.campaign);
+    assert.equal(head.find((e) => e.tag === "strong")[0].textContent, model.headline);
+    assert.ok(trackOf(row).getAttribute("aria-label").includes(r.label));
+    assert.equal(head.find((e) => e.tag === "ol").length, 0);         // never inside the button
+    assert.equal(row.find((e) => e.classList.contains("flow-graph")).length, 0);
   });
   const loop = titled(t, "SPEC-0921");
-  assert.equal(markedOf(loop).length, 1);
-  assert.ok(markedOf(loop)[0].classList.contains("is-current"));
-  assert.ok(markedOf(loop)[0].textContent.includes("Implement"));
-  assert.equal(byClass(loop, "flow-ring").length, 1);
-  assert.equal(textOf(loop, "flow-badge"), "");
-  assert.equal(byClass(loop, "is-taken").length, 1);    // implement>gates; the fix loop is not drawn
-  assert.match(textOf(loop, "flow-loop"), /^loop 2\/\d+( \(at limit\))?$/);
-
-  const human = titled(t, "SPEC-0902");
-  assert.ok(markedOf(human)[0].classList.contains("owner-human"));
-  assert.ok(markedOf(human)[0].classList.contains("is-parked"));
-  assert.equal(textOf(markedOf(human)[0], "flow-marker"), "!");
-  assert.equal(textOf(human, "flow-badge"), "parked: needs you \u00b7 human_decision");
-
-  const handled = titled(t, "SPEC-0922");
-  assert.ok(markedOf(handled)[0].classList.contains("owner-conductor"));
-  assert.equal(textOf(markedOf(handled)[0], "flow-marker"), "C");
-  assert.equal(textOf(handled, "flow-badge"), "parked: conductor \u00b7 loop_exhausted");
-
-  const paused = titled(t, "SPEC-0923");
-  assert.ok(markedOf(paused)[0].classList.contains("is-waiting"));
-  assert.equal(textOf(markedOf(paused)[0], "flow-marker"), "\u2026");
-  assert.equal(textOf(paused, "flow-badge"), "waiting");
-
-  const dirty = titled(t, "SPEC-0903");                 // no ledger: no node, still the badge
-  assert.equal(markedOf(dirty).length, 0);
-  assert.equal(textOf(dirty, "flow-badge"), "parked: conductor \u00b7 main_dirty");
-
-  // SPEC-0627: an idea campaign with no spec yet is named by its heading
-  const idea = titled(t, "IDEA-0924");
-  assert.equal(textOf(idea, "flow-title"), "IDEA-0924");
-  assert.equal(textOf(idea, "row-title"), "Show what each campaign is about");
-
+  assert.equal(textOf(loop, "say-back"), "Sent back once");
+  assert.ok(loop.textContent.includes("Second attempt, building"), loop.textContent);
+  assert.ok(titled(t, "SPEC-0902").textContent.includes("Parked: human decision"));
+  assert.equal(factsOf(t)[want.indexOf(rowOf(want.find((c) => c.startsWith("SPEC-0922"))).campaign)][0],
+    "Conductor");
+  assert.ok(titled(t, "SPEC-0923").textContent.includes("Waiting for a campaign slot"));
+  assert.ok(titled(t, "IDEA-0924").textContent.includes("Show what each campaign is about"));
   assert.equal(titled(t, "SPEC-0904"), undefined);
   const done = t.doc.getElementById("done").children.find((c) => c.textContent.includes("SPEC-0904"));
   assert.ok(done && done.textContent.includes("delivered"), t.text("done"));
@@ -598,84 +521,220 @@ const DEF = {
   layout: { compact: { a: [0, 0], b: [1, 0] } },
 };
 
-function flowRow(campaign, over = {}, flow = {}) {
+function flowRow(campaign, over = {}) {
   return { campaign, spec_id: "SPEC-1", label: "SPEC-1", state: "IMPLEMENTING", why: "why " + campaign,
-    flow: { current: "a", badge: null, edges: {}, loops: 1, loop_max: 3, caption: "cap", ...flow }, ...over };
+    progress: prog(), ...over };
 }
 
-test("flow cards: only the primary edges are drawn, whatever was taken", async () => {
-  const def = {
-    schema: "nw.flow.v1", id: "default",
-    nodes: ["a", "b", "c"].map((id) => ({ id, label: id.toUpperCase() })),
-    edges: [["a", "b", "forward"], ["b", "c", "forward"], ["c", "a", "loop"], ["a", "c", "forward"]]
-      .map(([from, to, kind]) => ({ id: `${from}>${to}`, from, to, kind })),
-    layout: { compact: { a: [0, 0], b: [1, 0], c: [2, 0] } },
+const model = (state, progress = {}, over = {}) =>
+  APP.progressModel(flowRow("C", { state, progress: prog(progress), ...over }));
+const boxOf = (m) => m.track.find((i) => i.kind === "box");
+const specOf = (m) => m.track.find((i) => i.kind === "spec");
+const endOf = (m) => m.track.find((i) => i.kind === "end");
+const statuses = (item) => (item.steps || []).map((s) => s.status);
+
+test("SPEC-0640 progressModel: the headline table", () => {
+  const two = [back(1), att(2)];
+  const cases = [
+    ["SPEC_WRITING", {}, "Spec, being written"], ["SPEC_REVIEW", {}, "Spec, in review"],
+    ["QUEUED", {}, "Queued"], ["OPENING", {}, "Opening"],
+    ["IMPLEMENTING", { attempts: two }, "Second attempt, building"],
+    ["GATING", { attempts: two }, "Second attempt, running tests"],
+    ["TRIAGING", { attempts: two }, "Second attempt, in triage"],
+    ["REVIEWING", { attempts: two }, "Second attempt, in review"],
+    ["CLOSING", { attempts: two }, "Second attempt, closing"],
+    ["DIVERGENCE_TRIAGE", { attempts: [back(1)] }, "After 1 attempt, in triage"],
+    ["WAITING", { attempts: [back(1)] }, "Second attempt, waiting"],
+    ["WAITING", { at: "spec", attempts: [] }, "Spec, waiting"],
+    ["PARKED", { attempts: [back(1), back(2)] }, "Parked after 2 attempts"],
+    ["PARKED", { attempts: [] }, "Parked before the first attempt"],
+    ["ABANDONED", { attempts: two }, "Abandoned after 2 attempts"],
+    ["CLOSING", { attempts: [] }, "Closing"],
+    ["CLOSING", { stages: ["close", "delivered"], attempts: [] }, "Closing"],
+    ["PARKED", { stages: ["close", "delivered"], attempts: [] }, "Parked"],
+    ["WAITING", { stages: ["close", "delivered"], attempts: [], at: "close" }, "Waiting"],
+    ["IMPLEMENTING", { attempts: Array.from({ length: 11 }, (_, i) => (i < 10 ? back(i + 1) : att(11))) },
+      "Attempt 11, building"],
+    ["IMPLEMENTING", { attempts: Array.from({ length: 10 }, (_, i) => (i < 9 ? back(i + 1) : att(10))) },
+      "Tenth attempt, building"],
+  ];
+  for (const [state, progress, want] of cases) assert.equal(model(state, progress).headline, want, state);
+  for (const state of ["GATING", "CLOSING"]) {
+    assert.equal(model(state, { attempts: two }, { wait_text: "waiting" }).headline, "Second attempt, waiting");
+  }
+});
+
+test("SPEC-0640 progressModel: send-back phrase, trend and fix rounds", () => {
+  const say = (attempts, over = {}) => {
+    const m = model("IMPLEMENTING", { attempts, ...over });
+    return [m.phrase && m.phrase.text, m.phrase && m.phrase.back, m.rounds];
   };
-  const t = await show(snap({ flow_definition: def,
-    active: [flowRow("P", {}, { edges: { "a>b": 2, "c>a": 1, "a>c": 3 } })] }));
-  const paths = byClass(cardsOf(t)[0], "flow-edge");
-  assert.deepEqual(paths.map((p) => [...p.classList.set].sort()),
-    [["flow-edge", "is-taken"], ["flow-edge", "is-untaken"]]);
-  assert.deepEqual(paths.map((p) => p.attrs.d), ["M32 14 L115 14", "M139 14 L222 14"]);
+  assert.deepEqual(say([]), [null, null, null]);
+  assert.deepEqual(say([att(1)]), ["Not sent back", false, null]);
+  assert.deepEqual(say([back(1), att(2)]), ["Sent back once", true, "2 fix rounds left"]);
+  assert.deepEqual(say([back(1, 29), back(2, 72), att(3)], { fix_rounds_left: 1 }),
+    ["Sent back twice, getting better", true, "1 fix round left"]);
+  assert.deepEqual(say([back(1, 29), back(2, 72), back(3, 85), att(4)], { fix_rounds_left: 0 }),
+    ["Sent back 3 times, getting better", true, "no fix rounds left"]);
+  assert.deepEqual(say([back(1, 29), back(2, 72), back(3, 85), back(4, 70)], { fix_rounds_left: null }),
+    ["Sent back 4 times, not getting better", true, null]);
+  assert.equal(say([back(1, 0), back(2, 0), att(3)])[0], "Sent back twice, not getting better");
+  // the open attempt has a score: it passed review, so no trend
+  assert.equal(say([back(1, 29), att(2, null, 90, 0)])[0], "Sent back once");
 });
 
-test("flow cards: order, dedupe, loop text and badges; delivered ones leave the grid", async () => {
-  const badge = (kind, node) => ({ kind, node, owner: null, reason: null });
-  const t = await show(snap({
-    flow_definition: DEF,
-    needs_you: [flowRow("N")],
-    active: [flowRow("A", {}, { loops: 3 }), flowRow("N")],
-    conductor_handling: [flowRow("A"), flowRow("H", {}, { loop_max: null })],
-    waiting: [flowRow("Q", { state: "QUEUED" }, { current: null }),
-      flowRow("U", { state: "NEW_STATE" }, { current: null })],
-    delivered: [flowRow("X", { state: "ABANDONED", why: undefined }, { current: null, badge: badge("abandoned", "b") }),
-      flowRow("H2", { state: "HANDED_OFF" })],
-  }));
-  const cards = cardsOf(t);
-  assert.deepEqual(cards.map((c) => textOf(c, "flow-caption")),
-    ["why N", "why A", "why H", "why Q", "why U"]);
-  assert.deepEqual(cards.map((c) => textOf(c, "flow-loop")), ["loop 1/3", "loop 3/3 (at limit)",
-    "loop 1 (limit not recorded)", "loop 1/3", "loop 1/3"]);
-  assert.equal(textOf(cards[3], "flow-badge"), "not started");
-  assert.equal(markedOf(cards[3]).length, 0);
-  assert.equal(textOf(cards[4], "flow-badge"), "NEW_STATE");
-  assert.equal(markedOf(cards[4]).length, 0);
-  assert.deepEqual(t.doc.getElementById("done").children.map((c) => c.children[1].textContent),
-    ["abandoned", "handed off"]);
+test("SPEC-0640 progressModel: chips and their folding", () => {
+  const chips = (attempts, over = {}) => model("IMPLEMENTING", { attempts, ...over }).track
+    .filter((i) => i.kind === "chip" || i.kind === "old").map((c) => [c.title, c.sub, c.score ?? null]);
+  assert.deepEqual(chips([back(1, 44), back(2, 72, 0), att(3, "tests"), att(4, "closing", 81, 0), att(5)]), [
+    ["Review 44", "2 to fix", 44], ["Review 72", "below 80", 72], ["Tests failed", "sent back", null],
+    ["Closing check failed", "sent back", null]]);
+  assert.equal(chips([back(1, 72, 0), att(2)], { pass_score: null })[0][1], "sent back");
+  assert.equal(chips([back(1, 60, 0), att(2)], { pass_score: 70 })[0][1], "below 70");
+  const seven = [1, 2, 3, 4, 5, 6, 7].map((n) => back(n, n * 10));
+  assert.deepEqual(chips([...seven, att(8)]).map((c) => c[0]),
+    ["4 earlier", "Review 50", "Review 60", "Review 70"]);
 });
 
-test("flow cards: activation sets the hash, a new snapshot redraws, an equal one does not", async () => {
-  const body = (rev, row) => snap({ rev, flow_definition: DEF, active: [row] });
-  const t = await show(body("r1", flowRow("C 1")));
-  const first = cardsOf(t)[0];
-  t.script.push(ok(body("r2", flowRow("C 1", { cost_usd: 9 })), GEN));
-  await t.app.poll();
-  assert.equal(cardsOf(t)[0], first);                    // unchanged input keeps the node
-  t.script.push(ok(body("r3", flowRow("C 1", {}, { current: "b" })), GEN));
-  await t.app.poll();
-  assert.notEqual(cardsOf(t)[0], first);
-  assert.ok(markedOf(cardsOf(t)[0])[0].textContent.includes("Beta"));
-  cardsOf(t)[0].click();
+test("SPEC-0640 progressModel: the current box, parked and waiting", () => {
+  const open = model("GATING", { at: "tests" });
+  assert.deepEqual([boxOf(open).n, statuses(boxOf(open))], [1, ["done", "current", "todo"]]);
+  assert.deepEqual(statuses(endOf(open)), ["todo", "todo"]);
+  assert.equal(specOf(open).step.status, "done");
+  assert.equal(specOf(open).step.rounds, undefined);
+  assert.equal(specOf(model("GATING", { spec_rounds: 2 })).step.rounds, "2 rounds");
+  assert.deepEqual(statuses(endOf(model("CLOSING", { at: "close" }))), ["current", "todo"]);
+
+  // a spec rework after the chips: an idle box, Spec current
+  const rework = model("SPEC_WRITING", { at: "spec", attempts: [back(1)] });
+  assert.ok(boxOf(rework).idle && boxOf(rework).n === null);
+  assert.deepEqual(statuses(boxOf(rework)), ["todo", "todo", "todo"]);
+  assert.equal(specOf(rework).step.status, "current");
+  assert.ok(boxOf(model("QUEUED", { at: null, attempts: [] })).idle);
+
+  // parked with every attempt sent back: the line alone
+  const spent = model("PARKED", { attempts: [back(1)], at: "build", park_reason: "loop_exhausted" });
+  assert.deepEqual(boxOf(spent).steps, []);
+  assert.deepEqual(boxOf(spent).line, { text: "Parked: no fix rounds left", status: "parked" });
+
+  const merge = model("PARKED", { stages: ["close", "delivered"], attempts: [], at: "close",
+    park_reason: "rebase_conflict" });
+  assert.equal(boxOf(merge), undefined);
+  assert.equal(statuses(endOf(merge))[0], "parked");
+  assert.equal(endOf(merge).line.text, "Parked: rebase conflict");
+
+  const atClose = model("PARKED", { at: "close", park_reason: "spec_status" });
+  assert.equal(statuses(endOf(atClose))[0], "parked");
+  assert.equal(boxOf(atClose).line.text, "Parked: spec status");
+  assert.equal(endOf(atClose).line, null);
+
+  const train = model("CLOSING", { at: "close" }, { wait_text: "waiting to close behind SPEC-9" });
+  assert.equal(train.headline, "First attempt, waiting");
+  assert.equal(statuses(endOf(train))[0], "waiting");
+  assert.equal(boxOf(train).line.text, "Waiting to close behind SPEC-9");
+
+  const slot = model("GATING", { at: "tests" }, { wait_text: "waiting for a gate slot (1/1 held)" });
+  assert.deepEqual(statuses(boxOf(slot)), ["done", "waiting", "todo"]);
+  assert.equal(boxOf(slot).line.text, "Waiting for a gate slot (1/1 held)");
+  assert.equal(model("WAITING", { attempts: [back(1)] }).track.find((i) => i.line).line.text, "Waiting");
+
+  const split = model("PARKED", { stages: ["spec", "close", "delivered"], attempts: [], at: "spec",
+    park_reason: "cost_cap" });
+  assert.equal(specOf(split).line.text, "Parked: cost cap");
+  assert.equal(specOf(split).step.status, "parked");
+
+  assert.equal(boxOf(model("DIVERGENCE_TRIAGE", { attempts: [back(1)] })).note,
+    "Triage: fix rounds not converging");
+  const gone = model("ABANDONED", { at: "tests" });
+  assert.deepEqual(statuses(boxOf(gone)), ["done", "todo", "todo"]);
+  assert.equal(boxOf(gone).note, "Abandoned");
+  assert.equal(boxOf(model("ABANDONED", { attempts: [back(1)] })).note, "Abandoned");
+
+  const fix = model("GATING", { stages: ["build", "tests", "close", "delivered"], at: "tests" });
+  assert.deepEqual(boxOf(fix).steps.map((s) => s.label), ["Build", "Tests"]);
+  assert.equal(specOf(fix), undefined);
+});
+
+test("SPEC-0640 rows: the track is a list beside the button, with glyphs, hidden words and a gauge", async () => {
+  const progress = prog({ at: "tests", attempts: [back(1, 44), att(2, "tests"), att(3)] });
+  const t = await show(snap({ active: [flowRow("C 1", { state: "GATING", progress,
+    activity: { kind: "gates" }, cost_usd: 15, cap_usd: 15, age_s: 60 })] }));
+  const [row] = rowsOf(t);
+  const [main] = row.children;
+  assert.deepEqual(main.children.map((c) => c.tag), ["button", "ol"]);
+  const track = trackOf(row);
+  assert.equal(track.getAttribute("aria-label"), "Progress of SPEC-1");
+  assert.deepEqual(track.children.map((li) => li.classList.toString()),
+    ["tk-spec", "tk-chip", "tk-chip", "tk-box", "tk-end"]);
+  assert.equal(track.children[1].textContent, "Attempt 1Review 442 to fix");
+  assert.equal(track.children[2].textContent, "Attempt 2Tests failedsent back");
+  const [full, empty] = byClass(track, "tk-gauge");
+  for (const g of [full, empty]) assert.equal(g.getAttribute("aria-hidden"), "true");
+  const [fill, pass] = full.children;
+  assert.deepEqual([fill.tag, fill.getAttribute("y"), fill.getAttribute("height")], ["rect", "56", "44"]);
+  assert.deepEqual([pass.tag, pass.getAttribute("y1")], ["line", "20"]);
+  assert.ok(empty.classList.contains("is-none") && empty.children.length === 0);
+  assert.equal(track.children[3].textContent, "Attempt 3\u2713Build doneTests currentReview not started");
+  assert.ok(track.find((e) => e.tag === "i").every((i) => i.getAttribute("aria-hidden") === "true"));
+  assert.ok(!t.doc.attrWrites.some(([, k]) => k === "style" || k === "href"));
+  assert.ok(t.doc.created.every((e) => Object.keys(e.style).length === 0));
+  assert.deepEqual(factsOf(t), [["Tests", "$15.00 of $15.00, at cap", "age 1m"]]);
+  track.click();
   assert.equal(t.location.hash, "#/c/C%201");
   assert.equal(t.app.drill().cid, "C 1");
-  assert.ok(!t.doc.attrWrites.some(([, k]) => k === "href"));
+  cardsOf(t)[0].click();
+  assert.equal(t.location.hash, "#/c/C%201");
 });
 
-test("flow cards: row error, missing definition, failed section and empty grid", async () => {
-  const err = await show(snap({ flow_definition: DEF, active: [flowRow("E", { flow: { error: "boom" } })],
-    waiting: { error: "nope" } }));
-  const [card, line] = cardsOf(err);
-  assert.ok(card.textContent.includes("flow not available") && card.textContent.includes("why E"));
-  assert.ok(card.textContent.includes("IMPLEMENTING"));
-  assert.equal(svgOf(card), undefined);
+test("SPEC-0640 rows: facts say who, what was spent and how old", async () => {
+  const run = { kind: "run", persona: "review_collator", elapsed_s: 5 };
+  const active = (c, over) => flowRow(c, { cost_usd: 2.63, cap_usd: 15, age_s: 5, activity: run, ...over });
+  const t = await show(home({
+    needs_you: [flowRow("N", { state: "PARKED", cost_usd: 1, cap_usd: 10, park_age_s: 5 })],
+    active: [active("A"), active("T", { state: "CLOSING", activity: { kind: "gates" }, cap_usd: null }),
+      active("I", { activity: { kind: "idle" } }),
+      active("S", { state: "GATING", activity: { kind: "gates" }, wait_text: "waiting for a gate slot" })],
+    conductor_handling: [flowRow("H", { state: "PARKED", cost_usd: 0, park_age_s: 5 })],
+  }));
+  assert.deepEqual(factsOf(t).map((f) => f[0]),
+    ["Needs you", "Review collator", "Closing", "Idle", "Waiting", "Conductor"]);
+  assert.equal(factsOf(t)[1][1], "$2.63 of $15.00");
+  assert.equal(factsOf(t)[2][1], "$2.63 \u00b7 no cap");
+  assert.equal(t.doc.created.filter((e) => e.tag === "progress").length, 0);
+});
+
+test("SPEC-0640 rows: one redraw per change, keeping focus otherwise", async () => {
+  const body = (rev, over) => snap({ rev, active: [flowRow("C 1", over)] });
+  const t = await show(body("r1"));
+  const first = cardsOf(t)[0];
+  first.focus();
+  t.script.push(ok(body("r2", { cost_usd: 9 }), GEN));
+  await t.app.poll();
+  assert.ok(cardsOf(t)[0] === first && t.doc.activeElement === first);
+  for (const [rev, over] of [["r3", { progress: prog({ at: "tests" }) }],
+    ["r4", { progress: prog({ at: "tests" }), wait_text: "waiting for a gate slot" }]]) {
+    const before = cardsOf(t)[0];
+    t.script.push(ok(body(rev, over), GEN));
+    await t.app.poll();
+    assert.ok(cardsOf(t)[0] !== before, rev);
+  }
+});
+
+test("SPEC-0640 rows: flow not available, no campaign, failed section and empty page", async () => {
+  const err = await show(snap({ active: [flowRow("E", { progress: { error: "boom" }, cost_usd: 1 }),
+    flowRow("G", { state: "GATING", progress: undefined, wait_text: "waiting for a gate slot" }),
+    flowRow(undefined)], waiting: { error: "nope" } }));
+  const [bad, gone, plain, line] = rowsOf(err);
+  for (const want of ["SPEC-1", "IMPLEMENTING", "flow not available"]) {
+    assert.ok(bad.textContent.includes(want), want);
+  }
+  assert.equal(trackOf(bad), undefined);
+  assert.equal(svgOf(bad), undefined);
+  assert.ok(bad.textContent.includes("$1.00"));
+  assert.ok(gone.textContent.includes("Waiting for a gate slot"));
+  assert.equal(plain.children[0].children[0].tag, "div");        // no campaign id: not a button
   assert.equal(line.textContent, "waiting: nope");
-  const nodef = await show(snap({ active: [flowRow("D"), flowRow(undefined)] }));
-  assert.ok(nodef.text("flow").includes("flow not available"));
-  assert.equal(cardsOf(nodef)[1].tag, "div");            // no campaign id: not a button
-  const broken = await show(snap({ flow_definition: { error: "boom" }, active: [flowRow("B")] }));
-  assert.ok(broken.text("flow").includes("flow not available") && broken.text("flow").includes("why B"));
-  assert.equal(svgOf(cardsOf(broken)[0]), undefined);
-  const empty = await show(snap({ flow_definition: DEF, active: [] }));
+  const empty = await show(snap({ active: [] }));
   assert.equal(empty.text("flow"), "Nothing in flight.");
 });
 
@@ -732,13 +791,13 @@ test("SPEC-0621 homeModel: the delivered strip's summary", () => {
 
 test("SPEC-0621 rows: facts by list, ages tick, cards and focus survive a facts-only render", async () => {
   const body = (rev, park, run, waited) => home({ rev, flow_definition: DEF,
-    needs_you: [flowRow("N", { cost_usd: 2, cap_usd: 10, park_age_s: park })],
-    active: [flowRow("A", run)],
+    needs_you: [flowRow("N", { state: "PARKED", cost_usd: 2, cap_usd: 10, park_age_s: park })],
+    active: [flowRow("A", { state: "GATING", ...run })],
     waiting: [flowRow("W", { state: "WAITING", cost_usd: 3, cap_usd: null, waiting_s: waited })] });
   const t = await show(body("r1", 100, { cost_usd: 1, cap_usd: 10, age_s: 10, activity: { kind: "gates" } }, 20));
   const facts = () => rowsOf(t).map((r) => r.children[1].textContent);
-  assert.deepEqual(facts(), ["$2.00 / $10.00parked 1m", "IMPLEMENTINGgates$1.00 / $10.00age 10s",
-    "$3.00 \u00b7 no capwaiting 20s"]);
+  assert.deepEqual(facts(), ["Needs you$2.00 of $10.00parked 1m", "Tests$1.00 of $10.00age 10s",
+    "Waiting$3.00 \u00b7 no capwaiting 20s"]);
   const nodes = rowsOf(t).slice();
   const card = cardsOf(t)[0];
   card.focus();
@@ -750,8 +809,8 @@ test("SPEC-0621 rows: facts by list, ages tick, cards and focus survive a facts-
   assert.ok(rowsOf(t).length === nodes.length && rowsOf(t).every((r, i) => r === nodes[i]), "rows rebuilt");
   assert.ok(cardsOf(t)[0] === card, "card rebuilt");
   assert.ok(t.doc.activeElement === card, "focus lost");
-  assert.deepEqual(facts(), ["$2.00 / $10.00parked 3m",
-    "IMPLEMENTINGimplementer \u00b7 50s$4.00 / $20.00age 30s", "$3.00 \u00b7 no capwaiting 45s"]);
+  assert.deepEqual(facts(), ["Needs you$2.00 of $10.00parked 3m", "Implementer$4.00 of $20.00age 30s",
+    "Waiting$3.00 \u00b7 no capwaiting 45s"]);
   await t.clock.advance(14000, settle);
   assert.ok(facts()[1].endsWith("age 44s"), facts()[1]);
 });
@@ -3077,7 +3136,7 @@ test("SPEC-0627 rows: every in-flight list and the delivered strip show the titl
       titledRow(undefined, "unlinked title", { label: "L-U", spec_id: "L-U", state: "HANDED_OFF", cost_usd: 2 }),
       titledRow("P", " ", { state: "ABANDONED", cost_usd: 3 })],
   }));
-  const card = (c) => titled(t, `L-${c}`);
+  const card = (c) => cardsOf(t).find((x) => textOf(x, "flight-id").includes(`L-${c}`));
   for (const [c, title] of [["N", "needs title"], ["A", long], ["H", "handled title"], ["W", "waiting title"], ["M", bad]]) {
     assertTitle(card(c), `L-${c}`, title);
     assert.equal(card(c).children[0], headOf(card(c)));

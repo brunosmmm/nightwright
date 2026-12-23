@@ -2,7 +2,7 @@
 id: SPEC-0640
 title: "Dashboard home: In flight rows show every attempt and send-back with its review score"
 short_title: "In flight rows show every attempt"
-status: accepted
+status: done
 owner: user
 created: 2026-12-23
 updated: 2026-12-23
@@ -252,45 +252,45 @@ The home-only card code in `app.js` (`flowCard`, `badgeText`) and its `.flow-car
 
 ## Acceptance criteria
 
-- [ ] An In flight row has no mini flow graph, badge, loop text or caption; it has id, title,
+- [x] An In flight row has no mini flow graph, badge, loop text or caption; it has id, title,
       headline and track in the mockup's order, with the facts beside or under them.
-- [ ] A retry of the same tests, a wait for a slot, and a park and resume during an open attempt do
+- [x] A retry of the same tests, a wait for a slot, and a park and resume during an open attempt do
       not change the attempt count.
-- [ ] A review `fix`, a triage fix after failed tests, a triage fix after a failed closing check,
+- [x] A review `fix`, a triage fix after failed tests, a triage fix after a failed closing check,
       and a limit park each end an attempt as sent back; a `retry_gate` or waiver does not.
-- [ ] The count survives a resume that resets the loop counter.
-- [ ] After a limit park, a resume to `GATING`, `REVIEWING` or `CLOSING` reopens the last attempt
+- [x] The count survives a resume that resets the loop counter.
+- [x] After a limit park, a resume to `GATING`, `REVIEWING` or `CLOSING` reopens the last attempt
       with no new attempt; a later `fix` or triage send-back ends it again.
-- [ ] IDEA-1573-20261222-798a gives five attempts: 29, 72, 85, 70 sent back, then 81 passed. Cut
+- [x] IDEA-1573-20261222-798a gives five attempts: 29, 72, 85, 70 sent back, then 81 passed. Cut
       before the fourth attempt's review it reads three times, getting better; cut at its park it
       reads `Parked after 4 attempts`, `not getting better`, `no fix rounds left`.
-- [ ] IDEA-1160-20261110-5c16 gives ten attempts, all sent back; after its seventh send-back the row
+- [x] IDEA-1160-20261110-5c16 gives ten attempts, all sent back; after its seventh send-back the row
       reads `Eighth attempt, building` with `4 earlier` and chips 5, 6 and 7.
-- [ ] Headlines, send-back phrases, trend and fix-rounds text are as in the tables and rules above,
+- [x] Headlines, send-back phrases, trend and fix-rounds text are as in the tables and rules above,
       including `Not sent back` as plain text and no fix-rounds text before a send-back.
-- [ ] Chips show score, gauge and `N to fix` or `below <pass score>`; other endings show
+- [x] Chips show score, gauge and `N to fix` or `below <pass score>`; other endings show
       `Tests failed` or `Closing check failed` with no gauge fill; at most four chip items show.
-- [ ] Spec shows `N rounds` only when revised.
-- [ ] `pass_score` and the gauge line follow the campaign's profile (70 for `frugal`, 90 for
+- [x] Spec shows `N rounds` only when revised.
+- [x] `pass_score` and the gauge line follow the campaign's profile (70 for `frugal`, 90 for
       `thorough`).
-- [ ] Merge, revert, split, fix-forward and idea campaigns show only their stages.
-- [ ] Parked (owner and reason), waiting (and on what), queued, abandoned and
+- [x] Merge, revert, split, fix-forward and idea campaigns show only their stages.
+- [x] Parked (owner and reason), waiting (and on what), queued, abandoned and
       `flow not available` rows are each still shown in words.
-- [ ] A `CLOSING` row behind a close train reads `…, waiting`, marks Close and says
+- [x] A `CLOSING` row behind a close train reads `…, waiting`, marks Close and says
       `Waiting to close behind X`; a `GATING` row waiting for a gate slot reads `…, waiting`, marks
       Tests and says `Waiting for a gate slot (…)`; both facts say `Waiting`.
-- [ ] A parked merge campaign shows the mark and `Parked: <reason>` on Close; an idea campaign
+- [x] A parked merge campaign shows the mark and `Parked: <reason>` on Close; an idea campaign
       parked at close marks Close and shows the reason in its current box.
-- [ ] On a second build over unchanged campaigns, `flowcards.decorate` reads no ledger and derives
+- [x] On a second build over unchanged campaigns, `flowcards.decorate` reads no ledger and derives
       no `progress`, and `rev` is unchanged. One broken campaign does not fail its section.
-- [ ] The facts show who, cost against cap and a ticking age.
-- [ ] The track is an `ol` outside any button, states have glyphs and hidden words, the gauge is
+- [x] The facts show who, cost against cap and a ticking age.
+- [x] The track is an `ol` outside any button, states have glyphs and hidden words, the gauge is
       `aria-hidden`, and the page has no inline style.
-- [ ] Orange, amber and green are used only as stated under "Words and colour".
-- [ ] An unchanged snapshot does not redraw rows; focus and ticking ages survive.
-- [ ] At 390 px chips wrap, the current box is full width and nothing scrolls sideways; at 390 px
+- [x] Orange, amber and green are used only as stated under "Words and colour".
+- [x] An unchanged snapshot does not redraw rows; focus and ticking ages survive.
+- [x] At 390 px chips wrap, the current box is full width and nothing scrolls sideways; at 390 px
       and about 1500 px, light and dark, the page matches the mockup's layout.
-- [ ] The drilldown and "Across all campaigns" graphs are unchanged.
+- [x] The drilldown and "Across all campaigns" graphs are unchanged.
 
 ## Test plan
 
@@ -329,6 +329,31 @@ The home-only card code in `app.js` (`flowCard`, `badgeText`) and its `.flow-car
 - **Regression guard:** `python3 tools/affected_tests.py --run uv run pytest -q`; the drilldown and
   aggregate flow tests pass unchanged; `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-12-23)
+
+- `tests/test_dashboard_attempts.py` and `tests/test_dashboard_flow_cards.py` pass. So do all
+  `tests/test_dashboard*.py`, including the node page tests on a real snapshot fixture.
+  `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
+- Manual: this branch's server (`dashboard.server.make_server`, loopback) driven with headless
+  Chromium at 390 px and 1500 px, light and dark. Real data dir: the two in-flight campaigns (a
+  fix-forward and this one) showed their own stages. Temporary data dir with real campaigns cut
+  mid-way: IDEA-1585, IDEA-1572, IDEA-1461, IDEA-1573 (before the fourth review and at its park)
+  and IDEA-1160 (after the seventh send-back) read as their ledgers and the criteria say. Layout
+  matched the mockup, no sideways scroll, no console or CSP message.
+- The full suite was left to gating.
+
+### As shipped
+
+- Manual verification used `make_server` from a small script: there is no `nw dashboard serve`
+  command.
+- Cases the Design leaves open: `at` is `review` in `DIVERGENCE_TRIAGE`, and the last working
+  stage in `ABANDONED` (so earlier steps show done). A limit park on an open attempt with no
+  failure mark and no review `fix` ends it as `review`. A review send-back with no score shows
+  `Review` / `sent back` with the hatched placeholder.
+- A `WAITING` row's wait line is the campaign-slot wait (`Waiting for a campaign slot …`).
+- The `progress` CSS rules stay: the colour-token tests name them, although no page element draws
+  a `<progress>` now.
+
 ## Rollout / migration
 
 No data migration. Attempts are derived from existing ledgers. The snapshot key is additive, so an
@@ -336,11 +361,11 @@ old page ignores it; a reload picks up the new assets.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and noted.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and noted.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -1,18 +1,21 @@
 """SPEC-0610: each dashboard campaign row's flow overlay (`flow.compact_overlay`), with the
-parsed campaign files cached between builds.
+parsed campaign files cached between builds. SPEC-0640: each in-flight row also gets its attempts
+(`attempts.progress`), cached with those files, and the words of what it waits for.
 
 Reads campaign state and ledgers only and writes nothing; no queue-side module imports it
 (SPEC-0400 invariant 2)."""
 from __future__ import annotations
 
 from .. import flow as FL
+from .. import journey as JY
 from .. import store
-from ..profiles import resolve_profile
+from ..profiles import resolve_profile, review_params
+from . import attempts as AT
 
 SECTIONS = ("needs_you", "active", "conductor_handling", "waiting", "delivered")
 
-# campaign dir -> (signature, (state, ledger)): the campaigns of the latest build only. Replaced
-# whole, never mutated in place.
+# campaign dir -> [signature, (state, ledger), (limits, progress) or None]: the campaigns of the
+# latest build only. Replaced whole, never mutated in place (a build fills only its own entries).
 _CACHE: dict = {}
 
 
@@ -36,24 +39,49 @@ def _campaign(cfg, campaign_id, seen: dict) -> tuple:
     if key not in seen:
         sig = (_stat(d / "state.json"), _stat(d / "ledger.jsonl"))
         hit = _CACHE.get(key)
-        seen[key] = hit if hit and hit[0] == sig else (sig, _read(cfg, campaign_id))
+        seen[key] = list(hit) if hit and hit[0] == sig else [sig, _read(cfg, campaign_id), None]
     return seen[key][1]
 
 
-def _loop_max(cfg, state, limits: dict):
+def _limits(cfg, state, limits: dict) -> tuple:
+    """`(loop_max, pass_score)` of the campaign's resolved profile; both None when it cannot be
+    resolved."""
     key = (state.get("profile"), (state.get("repo") or {}).get("root"))
     if key not in limits:
         try:
-            limits[key] = resolve_profile(cfg, key[0], project_root=key[1]).get("loop_max")
+            profile = resolve_profile(cfg, key[0], project_root=key[1])
+            limits[key] = (profile.get("loop_max"), review_params(profile)[0])
         except (ValueError, OSError):
-            limits[key] = None
+            limits[key] = (None, None)
     return limits[key]
+
+
+def _loop_max(cfg, state, limits: dict):
+    return _limits(cfg, state, limits)[0]
+
+
+def _progress(cfg, campaign_id, seen: dict, limits: dict) -> dict:
+    """The row's `progress`, derived again only when the campaign's files or limits moved."""
+    try:
+        state, ledger = _campaign(cfg, campaign_id, seen)
+        entry = seen[str(store.campaign_dir(cfg, campaign_id))]
+        key = _limits(cfg, state, limits)
+        if entry[2] is None or entry[2][0] != key:
+            try:
+                got = AT.progress(state, ledger, loop_max=key[0], pass_score=key[1])
+            except Exception as e:                  # noqa: BLE001 - cached like a result
+                got = {"error": f"{type(e).__name__}: {e}"}
+            entry[2] = (key, got)
+        return entry[2][1]
+    except Exception as e:                          # noqa: BLE001 - one row, not the section
+        return {"error": f"{type(e).__name__}: {e}"}
 
 
 def decorate(cfg, payload: dict) -> dict:
     """`payload`'s card sections as new rows, each with `flow`: the overlay, or
-    `{"error": ...}` when that campaign's failed. A section that is not a list is left out,
-    and `payload` is not mutated."""
+    `{"error": ...}` when that campaign's failed. In-flight rows also get `progress` (same error
+    form) and, when they wait, `wait_text`. A section that is not a list is left out, and
+    `payload` is not mutated."""
     global _CACHE
     seen: dict = {}
     limits: dict = {}
@@ -71,6 +99,11 @@ def decorate(cfg, payload: dict) -> dict:
                                              waiting=row.get("waiting_for"))
             except Exception as e:                  # noqa: BLE001 - one row, not the section
                 overlay = {"error": f"{type(e).__name__}: {e}"}
-            out[name].append({**row, "flow": overlay})
+            new = {**row, "flow": overlay}
+            if name != "delivered":
+                new["progress"] = _progress(cfg, row.get("campaign"), seen, limits)
+                if row.get("waiting_for") is not None:
+                    new["wait_text"] = JY.waiting_text(row["waiting_for"])
+            out[name].append(new)
     _CACHE = seen
     return {**payload, **out}

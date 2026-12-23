@@ -1,0 +1,17 @@
+{"state": {"id": "IDEA-1461-20261116-312b", "kind": "idea", "profile": "cursor", "state": "MERGED", "counters": {"loops": 1}},
+ "ledger": [
+  {"seq": 3, "type": "transition", "from": "QUEUED", "to": "OPENING", "reason": "admitted"},
+  {"seq": 5, "type": "transition", "from": "OPENING", "to": "SPEC_WRITING", "reason": "opened"},
+  {"seq": 11, "type": "transition", "from": "SPEC_WRITING", "to": "SPEC_REVIEW", "reason": "spec_written"},
+  {"seq": 25, "type": "transition", "from": "SPEC_REVIEW", "to": "SPEC_WRITING", "reason": "spec_revise"},
+  {"seq": 31, "type": "transition", "from": "SPEC_WRITING", "to": "SPEC_REVIEW", "reason": "spec_written"},
+  {"seq": 34, "type": "transition", "from": "SPEC_REVIEW", "to": "IMPLEMENTING", "reason": "spec_accepted"},
+  {"seq": 39, "type": "transition", "from": "IMPLEMENTING", "to": "GATING", "reason": "implemented"},
+  {"seq": 41, "type": "transition", "from": "GATING", "to": "TRIAGING", "reason": "gates_failed"},
+  {"seq": 47, "type": "transition", "from": "TRIAGING", "to": "IMPLEMENTING", "reason": "triage_fix"},
+  {"seq": 52, "type": "transition", "from": "IMPLEMENTING", "to": "GATING", "reason": "implemented"},
+  {"seq": 54, "type": "transition", "from": "GATING", "to": "REVIEWING", "reason": "gates_green"},
+  {"seq": 93, "type": "review_outcome", "loop": 1, "score": 84, "pass_score": 80, "outcome": "pass", "major": 0, "must_fix": 0},
+  {"seq": 95, "type": "transition", "from": "REVIEWING", "to": "CLOSING", "reason": "review_pass"},
+  {"seq": 111, "type": "transition", "from": "CLOSING", "to": "MERGED", "reason": "closed"}
+ ]}

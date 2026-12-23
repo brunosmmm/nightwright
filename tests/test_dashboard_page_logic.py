@@ -93,9 +93,9 @@ def test_the_sticky_header_is_opaque_and_above_the_page():
     assert top["border-bottom"] == "1px solid var(--line)"
 
 
-def test_card_flow_edges_are_solid_and_the_full_view_keeps_its_dashes():
-    """SPEC-0616: an edge not yet taken is solid on a campaign card only."""
-    assert declared(".flow-card .flow-edge.is-untaken")["stroke-dasharray"] == "none"
+def test_the_full_view_keeps_its_untaken_dashes():
+    """SPEC-0616: an edge not yet taken is dashed in the full view (SPEC-0640: the home page
+    draws no graph)."""
     assert declared(".flow-edge.is-untaken")["stroke-dasharray"] == "3 3"
 
 

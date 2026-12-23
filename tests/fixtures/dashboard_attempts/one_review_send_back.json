@@ -1,0 +1,18 @@
+{"state": {"id": "IDEA-1572-20261222-60d5", "kind": "idea", "profile": "cursor", "state": "MERGED", "counters": {"loops": 1}},
+ "ledger": [
+  {"seq": 44, "type": "transition", "from": "QUEUED", "to": "OPENING", "reason": "admitted"},
+  {"seq": 46, "type": "transition", "from": "OPENING", "to": "SPEC_WRITING", "reason": "opened"},
+  {"seq": 52, "type": "transition", "from": "SPEC_WRITING", "to": "SPEC_REVIEW", "reason": "spec_written"},
+  {"seq": 62, "type": "transition", "from": "SPEC_REVIEW", "to": "SPEC_WRITING", "reason": "spec_revise"},
+  {"seq": 68, "type": "transition", "from": "SPEC_WRITING", "to": "SPEC_REVIEW", "reason": "spec_written"},
+  {"seq": 71, "type": "transition", "from": "SPEC_REVIEW", "to": "IMPLEMENTING", "reason": "spec_accepted"},
+  {"seq": 76, "type": "transition", "from": "IMPLEMENTING", "to": "GATING", "reason": "implemented"},
+  {"seq": 78, "type": "transition", "from": "GATING", "to": "REVIEWING", "reason": "gates_green"},
+  {"seq": 110, "type": "review_outcome", "loop": 0, "score": 0, "pass_score": 80, "outcome": "fix", "major": 2, "must_fix": 2},
+  {"seq": 112, "type": "transition", "from": "REVIEWING", "to": "IMPLEMENTING", "reason": "review_fix"},
+  {"seq": 118, "type": "transition", "from": "IMPLEMENTING", "to": "GATING", "reason": "implemented"},
+  {"seq": 120, "type": "transition", "from": "GATING", "to": "REVIEWING", "reason": "gates_green"},
+  {"seq": 146, "type": "review_outcome", "loop": 1, "score": 87, "pass_score": 80, "outcome": "pass", "major": 0, "must_fix": 0},
+  {"seq": 148, "type": "transition", "from": "REVIEWING", "to": "CLOSING", "reason": "review_pass"},
+  {"seq": 162, "type": "transition", "from": "CLOSING", "to": "MERGED", "reason": "closed"}
+ ]}

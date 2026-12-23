@@ -190,15 +190,11 @@ button.tl-line.quiet, .tl-line.quiet { color: var(--muted); }
 .tl-kid.tone-warn { padding-left: 0.35rem; }
 .tl-kid.waived { color: var(--muted); }
 
-/* SPEC-0610: flow cards. Every mark differs by shape (outline, marker, weight) as well as color. */
-.flow-card { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; padding: 0.5rem;
-             border: 1px solid var(--line); border-radius: 0.5rem; overflow-wrap: anywhere; }
-.flow-title, .flow-badge { font-weight: 600; }
+/* SPEC-0610: flow graphs. Every mark differs by shape (outline, marker, weight) as well as color. */
 .flow-graph { display: block; width: 100%; height: auto; }
 .flow-graph.is-dim { opacity: 0.45; }
 .flow-edge { fill: none; stroke: var(--muted); stroke-width: 1.5; }
 .flow-edge.is-untaken { stroke: var(--grey); stroke-width: 1; stroke-dasharray: 3 3; opacity: 0.6; }
-.flow-card .flow-edge.is-untaken { stroke-dasharray: none; }   /* SPEC-0616: solid on cards */
 .flow-box, .flow-ring { fill: var(--card); stroke: var(--grey); stroke-width: 1.5; }
 .flow-ring { fill: none; }
 .flow-label, .flow-marker { fill: var(--fg); font-size: 10px; text-anchor: middle; }
@@ -217,10 +213,69 @@ button.tl-line.quiet, .tl-line.quiet { color: var(--muted); }
 .statusline { margin: 0; font-size: 1.5rem; line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
 .spend { margin: 0.25rem 0 0.75rem; }
 #flow { display: flex; flex-direction: column; gap: 0.5rem; }
-.flight-row { display: flex; flex-direction: column; gap: 0.25rem 0.75rem; }
-.flight-row + .flight-row { border-top: 1px solid var(--line); padding-top: 0.5rem; }
-.flight-facts { min-width: 0; overflow-wrap: anywhere; }
-.flight-row .flow-graph { max-width: 28rem; }
+/* SPEC-0640: each row's headline and track of attempts; the facts beside it on a wide card.
+   Orange is repetition, amber waiting or parked, green the current step. */
+#flow { container-type: inline-size; }
+.flight-row { display: grid; grid-template-columns: minmax(0,1fr) 170px; gap: 0.5rem 1.25rem; }
+.flight-row + .flight-row { border-top: 1px solid var(--line); padding-top: 0.75rem; }
+.flight-main { min-width: 0; }
+.flight-head { display: block; width: 100%; min-width: 0; overflow-wrap: anywhere; }
+button.flight-head { border: 0; background: none; padding: 0; }
+.flight-id { font-weight: 600; }
+.say { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.125rem 1rem; margin: 0.125rem 0 0.75rem; }
+.say strong { font-size: 1.2rem; }
+.say-back { color: var(--c-repeat); font-weight: 600; }
+.say-wait { color: var(--c-wait); }
+.flight-facts { display: flex; flex-direction: column; gap: 0.125rem; min-width: 0; font-size: 0.9rem;
+                overflow-wrap: anywhere; }
+.flight-facts p { margin: 0; }
+.track { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; margin: 0; padding: 0;
+         list-style: none; }
+.track.is-linked { cursor: pointer; }
+.track > li { position: relative; display: flex; flex-wrap: wrap; align-items: center; min-width: 0;
+              box-sizing: border-box; min-height: 56px; max-width: 100%; overflow-wrap: anywhere; }
+.track > li + li::before { content: ""; position: absolute; left: -22px; width: 22px; top: 50%;
+                           border-top: 2px solid var(--line); }
+.track > li.tk-chip + li::before, .track > li.tk-spec + li:not(.idle)::before { border-color: var(--grey); }
+.tk-chip { gap: 9px; padding: 6px 12px 6px 10px; border: 1.5px solid var(--c-repeat); border-radius: 8px; }
+.tk-chip.is-old { border-style: dashed; }
+.tk-n { color: var(--muted); font-weight: 700; }
+.tk-c { display: flex; flex-direction: column; font-size: 0.85rem; line-height: 1.3; }
+.tk-c b { color: var(--c-repeat); }
+.tk-c span { color: var(--muted); }
+.tk-gauge { flex: none; width: 12px; height: 40px; border-radius: 3px;
+            background: color-mix(in srgb, var(--c-repeat) 14%, var(--card)); }
+.tk-gauge rect { fill: var(--c-repeat); }
+.tk-gauge line { stroke: var(--fg); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.tk-gauge.is-none { background: repeating-linear-gradient(135deg, var(--c-repeat) 0 2px, transparent 2px 6px); }
+.tk-box { gap: 6px 16px; padding: 6px 16px 6px 12px; border: 2px solid var(--fg); border-radius: 8px; }
+.tk-box.idle { border: 1.5px dashed var(--line); }
+.tk-box.is-held { border-color: var(--c-wait); }
+.tk-end { gap: 6px 22px; }
+.tk-step { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); }
+.tk-step em { font-size: 0.85rem; font-style: normal; }
+.tk-step i { flex: none; width: 18px; height: 18px; border: 2px solid var(--grey); border-radius: 50%;
+             font-size: 11px; font-style: normal; font-weight: 700; line-height: 14px; text-align: center; }
+.tk-step.is-done { color: var(--fg); }
+.tk-step.is-done i { background: var(--grey); color: var(--card); }
+.tk-step.is-current { color: var(--fg); font-weight: 700; }
+.tk-step.is-current i { border: 5px solid var(--c-ok); background: var(--card); }
+.tk-step.is-todo i { border-color: var(--line); }
+.tk-step.is-parked, .tk-step.is-waiting { color: var(--c-wait); font-weight: 700; }
+.tk-step.is-parked i, .tk-step.is-waiting i { border-color: var(--c-wait); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@container (max-width: 760px) {
+  .flight-row { grid-template-columns: minmax(0,1fr); gap: 10px; }
+  .flight-facts { flex-direction: row; flex-wrap: wrap; gap: 2px 14px; }
+  .track { gap: 8px; }
+  .track > li::before { display: none; }
+  .track > li { min-height: 0; }
+  .track > li.tk-spec, .track > li.tk-box, .track > li.tk-end { flex: 1 0 100%; }
+  .tk-end { gap: 6px 16px; }
+  .tk-box { gap: 6px 12px; padding: 10px 12px; }
+  .tk-chip { flex: 0 1 auto; padding: 5px 9px 5px 8px; }
+  .tk-gauge { height: 32px; }
+}
 /* SPEC-0627: the spec title beside the id, on cards and delivered items; below it when narrow */
 .row-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.5rem; min-width: 0;
             max-width: 100%; text-align: left; }
@@ -231,9 +286,6 @@ button.camp.row-head { align-items: baseline; align-content: center; }
 .done-item .row-title { max-width: 24rem; }
 @media (max-width: 24rem) { .row-title { flex-basis: 100%; } }   /* phones: below the id */
 @media (min-width: 40rem) {
-  .flight-row { flex-direction: row; align-items: flex-start; }
-  .flight-row > .flow-card { flex: 2 1 0; }
-  .flight-facts { flex: 1 1 0; }
   .row-title { -webkit-line-clamp: 2; line-clamp: 2; }
 }
 #done-card { padding-top: 0; padding-bottom: 0; }
