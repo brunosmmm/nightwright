@@ -1,6 +1,7 @@
 ---
 id: SPEC-0310
 title: "Remote workers: run gates, persona runs and campaigns on other machines"
+short_title: Remote workers
 status: accepted
 owner: user
 created: 2026-10-30

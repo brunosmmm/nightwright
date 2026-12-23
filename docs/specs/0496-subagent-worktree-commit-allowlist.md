@@ -1,6 +1,7 @@
 ---
 id: SPEC-0496
 title: Sub-agents in a worktree can commit; allowed command forms are documented
+short_title: Sub-agent commits
 status: accepted
 owner: user
 created: 2026-11-09

@@ -1,6 +1,7 @@
 ---
 id: SPEC-0556
 title: Resumable implementer and reviewer sessions per backend, with a fresh-session fallback
+short_title: Resumable agent sessions
 status: in-progress
 owner: user
 created: 2026-11-11

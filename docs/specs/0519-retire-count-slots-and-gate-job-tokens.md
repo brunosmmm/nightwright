@@ -1,6 +1,7 @@
 ---
 id: SPEC-0519
 title: "Retire nw's own admission: count-based gate slots, persona slots and SPEC-0500 gate-job tokens give way to Slurm"
+short_title: Retire nw admission
 status: draft
 owner: user
 created: 2026-11-09

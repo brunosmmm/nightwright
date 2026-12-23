@@ -1,6 +1,7 @@
 ---
 id: SPEC-0513
 title: "Slurm jobs survive a sleeping coordinator: no lease self-cancel, pending time does not count against the deadline, re-attach on wake"
+short_title: Jobs survive sleep
 status: in-progress
 owner: user
 created: 2026-11-09

@@ -40,8 +40,8 @@ class Element {
   }
   // SPEC-0429: the inbox controls listen for clicks / input; `fire` stands in for the browser
   addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
-  fire(type) { (this.listeners[type] || []).forEach((fn) => fn({ type, preventDefault() {} })); }
-  click() { this.fire("click"); }
+  fire(type, more) { (this.listeners[type] || []).forEach((fn) => fn({ type, preventDefault() {}, ...more })); }
+  click(more) { this.fire("click", more); }
   // SPEC-0611: the flow nodes take keys and keep the focus across a redraw
   key(k) { (this.listeners.keydown || []).forEach((fn) => fn({ type: "keydown", key: k, preventDefault() {} })); }
   focus(options) { this.focused = options; this.doc.activeElement = this; }
@@ -52,6 +52,12 @@ class Element {
   // SPEC-0636: as in a browser, a node has one parent, never goes inside itself, and a subtree
   // that is detached or re-inserted loses the focus
   appendChild(n) { this.blur([n]); this.adopt(n); this.children.push(n); return n; }
+  removeChild(n) {
+    this.blur([n]);
+    this.children = this.children.filter((c) => c !== n);
+    n.parentNode = null;
+    return n;
+  }
   replaceChildren(...nodes) {
     this.blur([...this.children, ...nodes]);
     this.children.forEach((c) => { c.parentNode = null; });
@@ -70,7 +76,7 @@ class Element {
     n.parentNode = this;
   }
   // SPEC-0636: the layout is the test's
-  getBoundingClientRect() { return (this.doc.layout && this.doc.layout(this)) || { top: 0, bottom: 0 }; }
+  getBoundingClientRect() { return (this.doc.layout && this.doc.layout(this)) || { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }; }
   setAttribute(k, v) { this.attrs[k] = String(v); this.doc.attrWrites.push([this.tag, k, String(v)]); }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   get textContent() { return this.children.map((c) => c.textContent).join(""); }

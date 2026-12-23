@@ -1,6 +1,7 @@
 ---
 id: SPEC-0520
 title: "Retire nw's placement, worker cooldown, cross-worker retry, drain internals, lease and lost-job kill paths, and the sync gate-job path"
+short_title: Retire nw placement
 status: draft
 owner: user
 created: 2026-11-09

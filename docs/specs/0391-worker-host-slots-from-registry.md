@@ -1,6 +1,7 @@
 ---
 id: SPEC-0391
 title: A gate job carries the worker's registry slots as the worker host's slot limit
+short_title: Gate job slot limit
 status: in-progress
 owner: user
 created: 2026-11-02

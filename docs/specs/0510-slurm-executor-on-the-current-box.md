@@ -1,6 +1,7 @@
 ---
 id: SPEC-0510
 title: "Slurm executor on the current box: verify the install, submit worker jobs with sbatch, map Slurm state, cancel with scancel"
+short_title: Slurm executor
 status: in-progress
 owner: user
 created: 2026-11-09

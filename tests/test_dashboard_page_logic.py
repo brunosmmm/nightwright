@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 NODE_TESTS = ("page_logic.test.js", "fakedom.js")          # tests/js/
 PAGE_SOURCE = "app.js"                                      # .../dashboard/static/
 FLOW_SOURCE = "flow.js"                                     # SPEC-0610, beside it
+LANES_SOURCE = "lanes.js"                                   # SPEC-0638
 NODE_DRIVERS = ("tests/test_dashboard_page_logic.py", "tests/test_dashboard_page.py")
 
 
@@ -110,7 +111,8 @@ def test_the_full_flow_graph_scrolls_in_its_box_at_full_width():
 
 @pytest.mark.integration
 @pytest.mark.parametrize("source,drivers", [(PAGE_SOURCE, NODE_DRIVERS),
-                                            (FLOW_SOURCE, NODE_DRIVERS[:1])])
+                                            (FLOW_SOURCE, NODE_DRIVERS[:1]),
+                                            (LANES_SOURCE, NODE_DRIVERS[:1])])
 def test_an_app_js_edit_selects_the_node_driving_tests(source, drivers):
     r = subprocess.run([sys.executable, "tools/affected_tests.py", "--changed",
                         f"src/nightwright/agentic/dashboard/static/{source}", "--json"],

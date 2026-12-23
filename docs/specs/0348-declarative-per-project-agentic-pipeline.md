@@ -1,6 +1,7 @@
 ---
 id: SPEC-0348
 title: "Declarative per-project agentic pipeline: steps, personas and routing as data, with a lean fast-track lane"
+short_title: Per-project pipeline
 status: accepted
 owner: user
 created: 2026-11-01

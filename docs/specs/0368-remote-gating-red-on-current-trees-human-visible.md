@@ -1,6 +1,7 @@
 ---
 id: SPEC-0368
 title: "Remote gates gate a stat-dirty tree at HEAD instead of falling back, and expose done.changed on the run"
+short_title: Stat-dirty remote gates
 status: in-progress
 owner: user
 created: 2026-11-01

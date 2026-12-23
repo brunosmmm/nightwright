@@ -22,6 +22,9 @@ PAIRS: list[tuple[str, str, float]] = (
     + [("--c-on-ok", "--c-ok", TEXT), ("--c-on-fail", "--c-fail", TEXT)]
     + [("--fg", f"--c-time-{n}", TEXT) for n in range(1, 5)]
     + [("--c-queue", "--card", NON_TEXT), ("--grey", "--card", NON_TEXT)]
+    # SPEC-0638: text on the roadmap's tinted blocks and on its inverted panel
+    + [(fg, tint, TEXT) for fg in ("--fg", "--muted") for tint in ("--c-ok/12", "--c-wait/12")]
+    + [("--card", "--fg", TEXT)]
 )
 
 DARK_ROOT = re.compile(r"@media\s*\(\s*prefers-color-scheme\s*:\s*dark\s*\)\s*\{\s*:root\s*\{([^{}]*)\}")
@@ -59,19 +62,33 @@ def ratio(a: str, b: str) -> float:
     return (high + 0.05) / (low + 0.05)
 
 
+def mix(colour: str, into: str, percent: int) -> str:
+    """CSS `color-mix(in srgb, colour percent%, into)` of two hex colours."""
+    def channels(c: str) -> list[int]:
+        luminance(c)                                        # raises on anything but a hex colour
+        digits = c[1:] if len(c) == 7 else "".join(d * 2 for d in c[1:])
+        return [int(digits[i:i + 2], 16) for i in (0, 2, 4)]
+    pairs = zip(channels(colour), channels(into))
+    return "#" + "".join(f"{round((a * percent + b * (100 - percent)) / 100):02x}" for a, b in pairs)
+
+
 def check(css: str) -> tuple[list[str], bool]:
     """`(report lines, all pairs pass)`."""
     lines, ok = [], True
     for scheme, tokens in schemes(css).items():
         for fg, bg, minimum in PAIRS:
             name = f"{scheme} {fg} on {bg}"
-            missing = [t for t in (fg, bg) if t not in tokens]
+            bg_token, _, percent = bg.partition("/")          # `--token/N`: N% of it in --card
+            missing = [t for t in (fg, bg_token, *(["--card"] if percent else [])) if t not in tokens]
             if missing:
                 lines.append(f"FAIL {name}: missing {', '.join(missing)}")
                 ok = False
                 continue
             try:
-                value = ratio(tokens[fg], tokens[bg])
+                back = tokens[bg_token]
+                if percent:
+                    back = mix(back, tokens["--card"], int(percent))
+                value = ratio(tokens[fg], back)
             except ValueError as e:
                 lines.append(f"FAIL {name}: {e}")
                 ok = False

@@ -1,6 +1,7 @@
 ---
 id: SPEC-0515
 title: "OOM kills, Slurm time limits, preemption and node failures are infra outcomes: retried by policy, never triaged as test failures"
+short_title: OOM kills
 status: in-progress
 owner: user
 created: 2026-11-09

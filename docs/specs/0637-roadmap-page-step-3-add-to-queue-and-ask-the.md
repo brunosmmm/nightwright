@@ -25,6 +25,8 @@ somebody runs `/nw-verify` on it.
 acting from the dashboard: a plan that writes nothing, a plan token, a confirm step, and the same
 checks again on apply.
 
+Note (2026-12-23): the page layout of this spec was replaced by SPEC-0638.
+
 ## Goals / Non-goals
 
 **Goals**

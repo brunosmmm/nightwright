@@ -12,7 +12,8 @@ pytestmark = pytest.mark.fast
 EXPECTED_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
                 "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 FILES = {"index.html": "text/html; charset=utf-8", "app.js": "application/javascript; charset=utf-8",
-         "app.css": "text/css; charset=utf-8", "flow.js": "application/javascript; charset=utf-8"}
+         "app.css": "text/css; charset=utf-8", "flow.js": "application/javascript; charset=utf-8",
+         "lanes.js": "application/javascript; charset=utf-8"}
 SVG_NS = "http://www.w3.org/2000/svg"                        # SPEC-0610: createElementNS only
 
 
@@ -22,11 +23,11 @@ def shipped(name):
 
 def test_read_asset_allow_table():
     for path, name in (("/", "index.html"), ("/app.js", "app.js"), ("/app.css", "app.css"),
-                       ("/flow.js", "flow.js")):
+                       ("/flow.js", "flow.js"), ("/lanes.js", "lanes.js")):
         data, ctype = assets.read_asset(path)
         assert data == shipped(name).encode("utf-8") and data
         assert ctype == FILES[name]
-    assert set(assets.ROUTES) == {"/", "/app.js", "/app.css", "/flow.js"}
+    assert set(assets.ROUTES) == {"/", "/app.js", "/app.css", "/flow.js", "/lanes.js"}
 
 
 @pytest.mark.parametrize("path", ["/index.html", "/../x", "/app.js?x=1", "/static/app.js", "",
@@ -44,7 +45,7 @@ FORBIDDEN_JS = ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"
                 'setAttribute("style"', "setAttribute('style'"]
 
 
-@pytest.mark.parametrize("name", ["app.js", "flow.js"])
+@pytest.mark.parametrize("name", ["app.js", "flow.js", "lanes.js"])
 def test_app_js_forbidden_tokens(name):
     js = shipped(name)
     assert [t for t in FORBIDDEN_JS if t in js] == []
@@ -54,7 +55,7 @@ def test_app_js_forbidden_tokens(name):
 def test_no_external_urls_in_any_file():
     for name in FILES:
         text = shipped(name)
-        if name == "flow.js":
+        if name in ("flow.js", "app.js"):                   # the SVG namespace, no request
             text = text.replace(f'"{SVG_NS}"', '""')
         assert "http://" not in text and "https://" not in text, name
         assert not re.search(r"""(?:["'(=]\s*)//[A-Za-z0-9]""", text), name       # protocol-relative
@@ -118,32 +119,61 @@ def road_rules():
 
 
 def test_roadmap_wraps_and_never_scrolls_sideways():
-    """SPEC-0635: nothing scrolls sideways at 360 px; long ids, titles and reasons wrap."""
-    html = shipped("index.html")
-    assert '<div id="road-list"></div>' in html and "road-scroll" not in html
+    """SPEC-0638: long ids, titles and reasons wrap, and only a long chain's own box scrolls
+    sideways."""
+    assert '<div id="road-list"></div>' in shipped("index.html")
     assert declared("#road-list")["overflow-wrap"] == "anywhere"
-    assert declared(".road-row")["flex-wrap"] == "wrap"
-    assert declared(".road-row")["min-width"] == "0"
+    assert declared(".road-scroll")["overflow-x"] == "auto"
+    assert declared(".road-scroll")["max-width"] == "100%"
+    wide = shipped("app.css").split("@media (max-width: 760px) {")[0]
+    assert re.search(r"\.road-graph \{[^}]*grid-auto-flow: column; grid-auto-columns: minmax\(10rem, 1fr\)", wide)
     for selectors, decls in road_rules():
-        assert not {"overflow", "overflow-x", "white-space", "text-overflow"} & set(decls), selectors
+        if selectors != [".road-scroll"]:
+            assert not {"overflow-x", "white-space", "text-overflow"} & set(decls), selectors
 
 
-def test_roadmap_links_are_tall_focusable_and_use_tokens():
-    """SPEC-0635/0636: rows and the campaign link are 44 px targets with a focus outline, and an
-    open row differs by shape, not color; colors come from the SPEC-0620 variables."""
-    for target in ("button.road-row", ".road-details button.camp"):
-        assert declared(target)["min-height"] == "44px", target
-        assert declared(f"{target}:focus-visible")["outline"].endswith("var(--fg)"), target
-    assert declared('button.road-row[aria-expanded="false"]::before')["content"] == '"\u25b8"'
-    assert declared('button.road-row[aria-expanded="true"]::before')["content"] == '"\u25be"'
-    assert not declared("button.road-row .road-id")
-    assert declared(".road-details")["overflow-wrap"] == "anywhere"
+def test_roadmap_targets_are_tall_focusable_and_use_tokens():
+    """SPEC-0638: every button of the view is a 44 px target with a focus outline; colors come
+    from the SPEC-0620 variables, tints by `color-mix` with the card."""
+    assert declared("#road-list button")["min-height"] == "44px"
+    assert declared("#road-list button:focus-visible")["outline"].endswith("var(--fg)")
+    for selectors, decls in road_rules():
+        if "min-height" in decls and any("button" in s for s in selectors):
+            assert int(decls["min-height"].removesuffix("px")) >= 44, selectors
     for scroller in ("#road", ".top"):
         assert declared(scroller)["overflow-anchor"] == "none", scroller
     assert 'id="topbar" class="top"' in shipped("index.html")
+    token = r"var\(--[a-z][a-z0-9-]*\)"
+    colour = (rf"{token}|none|inherit|color-mix\(in srgb, {token} \d+%, {token}\)|"
+              rf"repeating-linear-gradient\(135deg, {token} 0 3px, transparent 3px 6px\)")
     for selectors, decls in road_rules():
         for prop in {"color", "background", "fill", "stroke"} & set(decls):
-            assert re.fullmatch(r"var\(--[a-z][a-z0-9-]*\)|none|inherit", decls[prop]), (selectors, prop)
+            assert re.fullmatch(colour, decls[prop]), (selectors, prop)
+
+
+def test_roadmap_phone_folds_lanes_and_hides_the_lines():
+    """SPEC-0638: at most 760 px the fold button shows, a folded lane hides its blocks, there are
+    no lines or gaps, and blocks say all they wait for."""
+    css = re.sub(r"/\*.*?\*/", "", shipped("app.css"), flags=re.S)
+    wide, phone = css.split("@media (max-width: 760px) {")[0], css.split("@media (max-width: 760px) {")[1]
+    phone = phone[:phone.index("\n}\n")]
+    assert "#road-list button.road-fold { display: none; }" in wide
+    assert ".road-wait.is-narrow { display: none; }" in wide
+    assert "#road-list button.road-fold { display: inline-block;" in phone
+    assert ".road-lane:not(.is-open) .road-body" in phone
+    assert ".road-col:empty, .road-gap, .road-lines { display: none; }" in phone
+    assert ".road-wait.is-wide { display: none; }" in phone
+    assert ".road-wait.is-narrow { display: block; }" in phone
+
+
+def test_the_roadmap_scripts_build_no_html_and_set_no_style():
+    """SPEC-0638: text enters through `textContent`, styling is by class; the list is gone."""
+    app = shipped("app.js")                       # other views set CSSOM styles
+    road = app[app.index("---- the queue roadmap"):app.index("---- the campaign drilldown")]
+    for name, text in (("app.js", road), ("lanes.js", shipped("lanes.js"))):
+        assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|\.style\b|[\"']style[\"']", text), name
+    for name in ("app.js", "app.css"):
+        assert not re.search(r"road-(row|details|section)\b", shipped(name)), name
 
 
 def test_roadmap_actions_are_tall_focusable_and_wrap():
@@ -157,8 +187,8 @@ def test_roadmap_actions_are_tall_focusable_and_wrap():
 
 
 def test_the_roadmap_diagram_is_gone():
-    """SPEC-0635: no diagram rule, renderer or container is left."""
-    gone = r"road-(graph|scroll|node|box|edge|arrow|head|status|cycle|cycles|external|member|bar|project|legend|caption)\b"
+    """SPEC-0635: no rule, renderer or container of the old diagram is left."""
+    gone = r"road-(node|box|edge|arrow|status|cycle|cycles|external|member|project|legend|caption)\b"
     for name in ("app.css", "app.js", "flow.js", "index.html"):
         assert not re.search(gone, shipped(name)), name
     assert "renderRoadmap(doc, graph" not in shipped("flow.js")
@@ -196,7 +226,8 @@ def test_index_html_has_no_inline_code():
     assert not re.search(r"\son[a-z]+\s*=", html, re.I)
     assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in html
     assert 'href="/app.css"' in html
-    assert html.index('src="/flow.js" defer') < html.index('src="/app.js" defer')
+    assert html.index('src="/flow.js" defer') < html.index('src="/lanes.js" defer') < html.index(
+        'src="/app.js" defer')
 
 
 def test_css_layout_rules():

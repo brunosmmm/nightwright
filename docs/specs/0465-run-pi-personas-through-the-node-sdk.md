@@ -1,6 +1,7 @@
 ---
 id: SPEC-0465
 title: Run Pi personas through the Node SDK
+short_title: Pi on the Node SDK
 status: in-progress
 owner: user
 created: 2026-11-07

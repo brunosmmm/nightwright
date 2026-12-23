@@ -1,6 +1,7 @@
 ---
 id: SPEC-0492
 title: "Tighter affected selection for specs, hot modules and fixtures"
+short_title: Tighter affected tests
 status: in-progress
 owner: user
 created: 2026-11-09

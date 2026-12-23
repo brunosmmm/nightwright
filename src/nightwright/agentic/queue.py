@@ -2095,8 +2095,9 @@ def _raw_permission_denials(result):
 
 
 def _spec_sha(path) -> str | None:
+    """The spec's review hash (`spec_review.review_hash`), or None when it cannot be read."""
     try:
-        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        return SR.review_hash(Path(path).read_bytes())
     except OSError:
         return None
 

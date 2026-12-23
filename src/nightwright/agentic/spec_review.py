@@ -36,7 +36,41 @@ _RUN_ID_RE = re.compile(r"[^A-Za-z0-9_.-]")
 
 
 def spec_sha256(path) -> str:
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    return review_hash(Path(path).read_bytes())
+
+
+def review_hash(data: bytes) -> str:
+    """The sha256 a spec review is keyed by: the file without its `short_title` line (SPEC-0638),
+    so that naming a spec voids no approval. Every comparison of a file with a review sha uses
+    this one."""
+    return hashlib.sha256(_without_short_title(data)).hexdigest()
+
+
+def _without_short_title(data: bytes) -> bytes:
+    """`data` without the front matter's one-line `short_title`, unless that line can mean
+    anything else: then `data` whole."""
+    key = b"short_title:"
+    lines = data.splitlines(keepends=True)
+    if not lines or lines[0].rstrip(b"\r\n") != b"---":
+        return data
+    end = next((i for i in range(1, len(lines)) if lines[i].rstrip(b"\r\n") == b"---"), 0)
+    hits = [i for i in range(1, end) if lines[i].startswith(key)]
+    if len(hits) != 1:
+        return data
+    at = hits[0]
+    try:
+        line = lines[at].decode("utf-8")
+        one = yaml.safe_load(line)
+        name = one["short_title"]
+        full = yaml.safe_load(b"".join(lines[1:end]).decode("utf-8"))
+        cut = yaml.safe_load(b"".join(lines[1:at] + lines[at + 1:end]).decode("utf-8"))
+        alone = (set(one) == {"short_title"} and isinstance(name, str) and 1 <= len(name) <= 40
+                 and not line[len(key):].strip().startswith(("&", "*", "!", "|", ">", "{", "["))
+                 # a key of its own: a continued value or a quoted neighbour fails here
+                 and full.pop("short_title") == name and full == (cut or {}))
+    except Exception:       # noqa: BLE001 - anything unclear is hashed as written
+        return data
+    return b"".join(lines[:at] + lines[at + 1:]) if alone else data
 
 
 def sidecar_path(spec_path, spec_id) -> Path:

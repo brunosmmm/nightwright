@@ -622,3 +622,39 @@ def test_a_request_is_read_from_the_mailbox(cfg, admit, monkeypatch):
     assert json.dumps(RV.build(cfg)) == json.dumps(RV.build(cfg))
     assert tree() == before
     assert sorted(reads) == ["conductor", "conductor", "human", "human"]    # once per build
+
+
+# ---- SPEC-0638: the keys of the lanes page ---------------------------------------------------------
+
+@pytest.mark.parametrize("title,short", [
+    ("Lanes: more", "Lanes"), ("Lanes; more", "Lanes"), ("Lanes, more", "Lanes"),
+    ("Lanes (more)", "Lanes"), ("Lanes [more]", "Lanes"), ("Lanes \u2014 more", "Lanes"),
+    ("Lanes\u2013more", "Lanes"), ("Lanes - more", "Lanes"), ("Stat-dirty gates", "Stat-dirty gates"),
+    (": odd", ": odd"),
+])
+def test_short_title_is_the_title_up_to_its_first_cut(cfg, title, short):
+    spec(cfg, 1, title=title)
+    camp(cfg, "c-loose", "PARKED", kind="merge", merge={"branch": "topic", "note": "Merge: topic"})
+    rows = by_id(RV.build(cfg))
+    assert rows[S(1)]["short_title"] == short and rows[S(1)]["title"] == title
+    assert rows["merge:topic"]["short_title"] == RV._short_title(rows["merge:topic"]["title"])
+
+
+def test_section_started_progress_and_an_explicit_short_title(cfg):
+    spec(cfg, 1, kind="epic", title="Epic: long", short_title="Mine")
+    for n, status in ((2, "done"), (3, "in-progress"), (4, "accepted"), (5, "superseded"),
+                      (6, "rejected"), (7, "accepted"), (8, "accepted")):
+        spec(cfg, n, status, parent=S(1), **({"deps": [3]} if n == 8 else {}))
+    camp(cfg, "c-run", "IMPLEMENTING", 4)
+    camp(cfg, "c-wait", "QUEUED", 7)
+    doc = RV.build(cfg)
+    rows = by_id(doc)
+    assert rows[S(1)]["short_title"] == "Mine" and rows[S(1)]["section"] == "open_projects"
+    assert {S(n): rows[S(n)]["started"] for n in (3, 4, 7, 8)} == {
+        S(3): True, S(4): True, S(7): False, S(8): False}
+    assert rows[S(8)]["section"] == "blocked" and S(8) not in sections(doc).get("blocked", [])  # nested
+    for key, top in sections(doc).items():
+        assert all(rows[i]["section"] == key for i in top)
+    assert rows[S(1)]["progress"] == {"finished": 1, "started": 2, "not_started": 2, "total": 5}
+    assert rows[S(1)]["parts"] == {"finished": 3, "total": 7}
+    assert all(rows[S(n)]["progress"] is None for n in (3, 4, 7, 8))

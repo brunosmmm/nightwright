@@ -199,7 +199,8 @@ def test_wait_and_fail_are_used_only_where_stated():
         ".dot.amber", ".swatch-wait",
         ".owner-human .flow-box", ".owner-conductor .flow-box", ".is-waiting .flow-box",
         ".owner-human .flow-frame", ".owner-conductor .flow-frame", ".is-waiting .flow-frame",
-        ".handover .park-move.is-you"}                       # SPEC-0629: it waits for the human
+        ".handover .park-move.is-you",                       # SPEC-0629: it waits for the human
+        "#road-list button.is-parked"}                       # SPEC-0638
     assert users_of("--c-fail") == {".dot.red", "progress.crit", ".live.is-offline", ".msg.err",
                                     ".tone-bad", ".tl-kid.tone-bad",
                                     ".is-repeat-high .flow-stack", ".flow-edge.is-repeat-high",

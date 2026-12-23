@@ -1,6 +1,7 @@
 ---
 id: SPEC-0608
 title: "Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow"
+short_title: Flow visualization
 status: accepted
 owner: user
 created: 2026-12-21

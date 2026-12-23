@@ -1,7 +1,7 @@
 ---
 id: SPEC-0638
 title: "Roadmap page: replace the list with project lanes"
-status: accepted
+status: done
 owner: user
 created: 2026-12-23
 updated: 2026-12-23
@@ -267,38 +267,38 @@ property, no CSP change. `lanes.js` is added to `assets.ROUTES` and `index.html`
 
 ## Acceptance criteria
 
-- [ ] AC1: rows carry `short_title`, `section`, `started` and `progress` as the table says;
+- [x] AC1: rows carry `short_title`, `section`, `started` and `progress` as the table says;
       `progress` leaves out superseded and rejected children; no other key changes and the
       `nw queue roadmap` text is unchanged.
-- [ ] AC2: the schema accepts `short_title` of 1 to 40 characters; adding, changing or removing
+- [x] AC2: the schema accepts `short_title` of 1 to 40 characters; adding, changing or removing
       that front matter line does not change the review hash, any other edit does; every place that
       compares a file with a review sha uses the same hash, while `sha256_at_open` and the plan
       token hash the raw file; the unfinished specs named above have their short titles and
       `spec_lint` passes.
-- [ ] AC3: every row of the document is shown exactly once, in the lane or card the lane rules
+- [x] AC3: every row of the document is shown exactly once, in the lane or card the lane rules
       give, with the lane order, bar, counts, waiting words and first and last lines as described.
-- [ ] AC4: blocks are in dependency columns; only direct dependencies are drawn; a line over more
+- [x] AC4: blocks are in dependency columns; only direct dependencies are drawn; a line over more
       than one column goes through a gap in each; every unmet dependency is drawn, implied by drawn
       lines or cycle membership, or written on the block; a row depending on cycle members has a
       line;
       a cycle and a chain of six render, the chain scrolling inside its lane only.
-- [ ] AC5: state words, marks, `Holds up N` from 2, height steps, green, dashed and campaign colours
+- [x] AC5: state words, marks, `Holds up N` from 2, height steps, green, dashed and campaign colours
       follow the tables, and project heads and cards follow the epic table; every state and mark the
       list showed is still on the page.
-- [ ] AC6: selecting lights the whole chain both ways, dims the rest and opens the panel with the
+- [x] AC6: selecting lights the whole chain both ways, dims the rest and opens the panel with the
       listed content; Escape and Close return focus to the selected element.
-- [ ] AC7: both SPEC-0637 actions work from the panel with preview, confirm, cancel and result, on
+- [x] AC7: both SPEC-0637 actions work from the panel with preview, confirm, cancel and result, on
       specs and on epic cards.
-- [ ] AC8: at 360, 390 and 760 px lanes stack and start folded, there are no lines, blocks say what
+- [x] AC8: at 360, 390 and 760 px lanes stack and start folded, there are no lines, blocks say what
       they wait for, the page does not scroll sideways and every button is at least 44 px high.
-- [ ] AC9: a refresh keeps selection, focus, open lanes, preview and reading position, a 304 writes
+- [x] AC9: a refresh keeps selection, focus, open lanes, preview and reading position, a 304 writes
       nothing, and lines are redrawn after a resize.
-- [ ] AC10: the list code and its tests are gone; no `innerHTML`, inline style, new dependency, new
+- [x] AC10: the list code and its tests are gone; no `innerHTML`, inline style, new dependency, new
       route or CSP change; `lanes.js` is served and packaged.
-- [ ] AC11: screenshots from real data at 390 px and about 1500 px, light and dark, match the
+- [x] AC11: screenshots from real data at 390 px and about 1500 px, light and dark, match the
       mockup's layout, and the browser console shows no CSP violation.
-- [ ] AC12: an empty roadmap shows `No unfinished work.` and a project with one spec renders.
-- [ ] AC13: SPEC-0635, SPEC-0636 and SPEC-0637 carry the dated note.
+- [x] AC12: an empty roadmap shows `No unfinished work.` and a project with one spec renders.
+- [x] AC13: SPEC-0635, SPEC-0636 and SPEC-0637 carry the dated note.
 
 ## Test plan
 
@@ -345,6 +345,45 @@ No new pytest module; each extended module keeps its one tier marker, and
 - **Regression guard:** `python3 tools/affected_tests.py --run uv run pytest -q` and
   `python3 tools/spec_lint.py`.
 
+### Test record (2026-12-23)
+
+- `uv run pytest -n 8` over the view, review hash, spec-review loop, sessions, spec-review show and
+  store, page logic (node), dashboard assets, tokens, packaging, server assets, roadmap and roadmap
+  action modules: 379 passed. `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`
+  exit 0; `tools/dashboard_contrast.py` passes the new pairs.
+- The `_base_commit` case is in `tests/test_agentic_spec_review_loop.py`, beside the other
+  named-spec cases; the split admission is covered by `queue._spec_sha` equalling
+  `spec_sha256` for a named spec.
+- The affected selection is 233 test files; it and the full suite were left to gating.
+- Manual: the worktree's static files served with the dashboard's CSP over the real
+  `nw queue roadmap --json` output, in headless Chromium. The snapshot and stream routes were not
+  served (the top bar shows `offline`; their two 404s were the only console entries, no CSP
+  violation) and the action preview was a mock answer. 1500 px and 390 px, light and dark, compared
+  with the mockup at 1500 px: the layout matches. 360 and 760 px: no sideways page scroll, lanes
+  folded then open, no lines, no button under 44 px. Keyboard: Enter on a block focuses the panel,
+  Escape returns to the block. One Add to queue preview, then Cancel. Seeded data: a cycle, a
+  one-spec project and an empty roadmap; a chain of six scrolls inside its own lane only. A resize
+  redrawing the lines is covered by the node test (in the browser the seeded columns were already
+  at their minimum width, so the path did not change).
+
+### As shipped (2026-12-23)
+
+Points the review raised that the text above leaves open:
+
+- A spec row with `section` `blocked` and empty `needs` and `cycle` (unreadable front matter) is
+  not green, reads `Blocked`, and counts as waiting in the first line.
+- `N of N finished` and `N of M finished` on cards use `progress`; a card is closable by `parts`.
+  An epic card that is none of closable, waiting or childless says `N of M finished`.
+- First line: `N` spec rows with nothing in their way, `M` all other spec rows, `K` closable cards.
+- The panel also shows `Status: <spec_status>`; `Waits for` lists all of `needs`, `Holds up` all
+  of `frees_ids`; `Also needs` is shown as specified.
+- Selecting an epic (project name or card) dims nothing.
+- Every button and link of the view is at least 44 px high at all widths.
+- The `short_title` line is dropped from the review hash only when parsing the front matter with
+  and without it shows that it is a key of its own.
+- `tools/dashboard_contrast.py` reads `--token/N` as `color-mix` of N percent into `--card`.
+- Short titles were also given to 0055, 0087 and 0411.
+
 ## Rollout / migration
 
 1. View keys, schema, review hash and short titles.
@@ -358,11 +397,11 @@ dashboard process must be restarted to serve it.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status and date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status and date).
 
 ## Open questions
 

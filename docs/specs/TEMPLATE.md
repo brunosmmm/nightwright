@@ -1,6 +1,7 @@
 ---
 id: SPEC-NNNN
 title: <short title>
+# short_title: "<1-40 characters, one line, for the dashboard roadmap (SPEC-0638)>"
 status: draft
 owner: user
 created: YYYY-MM-DD

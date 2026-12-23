@@ -1,6 +1,7 @@
 ---
 id: SPEC-0411
 title: Closed-campaign history browser tab
+short_title: Campaign history tab
 status: accepted
 owner: user
 created: 2026-11-03

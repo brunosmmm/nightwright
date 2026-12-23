@@ -1,5 +1,6 @@
 """SPEC-0214: the spec review loop inside the campaign (SPEC_REVIEW, in-loop acceptance). Built on
 SPEC-0215's FakeRunner helpers and ledger fixture repo (`test_agentic_spec_writer`)."""
+import hashlib
 import itertools
 import re
 import subprocess
@@ -19,6 +20,7 @@ from nightwright.agentic import personas as PS
 from nightwright.agentic import profiles as PR
 from nightwright.agentic import queue as Q
 from nightwright.agentic import schemas as SC
+from nightwright.agentic import sessions as SS
 from nightwright.agentic import spec_review as SR
 from nightwright.agentic import store as S
 from nightwright.agentic.gitops import GitError
@@ -180,6 +182,46 @@ def test_split_verdict_gives_the_writer_the_narrowing_rule(tmp_path, monkeypatch
     assert len(reviews(cfg, cid)) == 1
 
 
+# ---- SPEC-0638: a spec with a `short_title` ---------------------------------------------------------
+
+def name_spec(wt, name="Short name"):
+    path = wt / SPEC
+    lines = [x for x in path.read_text().splitlines(keepends=True) if not x.startswith("short_title:")]
+    path.write_text("".join([lines[0], f"short_title: {name}\n", *lines[1:]]))
+    _git(wt, "commit", "-q", "-am", f"name it {name}")
+    return path
+
+
+def test_a_named_spec_is_reviewed_by_its_review_hash(tmp_path, monkeypatch):
+    cfg, repo, iid, cid = begin(tmp_path, monkeypatch, [reviewed()])
+    path = name_spec(wtree(cfg, cid))
+    raw = hashlib.sha256(path.read_bytes()).hexdigest()
+    sha = SR.spec_sha256(path)
+    assert sha != raw and Q._spec_sha(path) == sha          # the split admission compares these
+    Q.tick(cfg)
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "IMPLEMENTING", st.get("park")
+    (ev,) = reviews(cfg, cid)
+    assert ev["spec_sha256"] == st["spec_review"]["sha"]
+    assert SR.load_review(cfg, "SPEC-0002", ev["spec_sha256"])["verdict"] == "approve"
+    assert st["spec"]["sha256_at_open"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert SS._base_commit(wtree(cfg, cid), SPEC, ev["spec_sha256"])
+
+
+def test_renaming_a_spec_after_a_revise_reads_as_unchanged(tmp_path, monkeypatch):
+    cfg, repo, iid, cid = begin(tmp_path, monkeypatch, [reviewed("revise", findings=[finding()])])
+    Q.tick(cfg)
+    st = S.read_state(cfg, cid)
+    sha = reviews(cfg, cid)[0]["spec_sha256"]
+    path = name_spec(wtree(cfg, cid))
+    assert SR.spec_sha256(path) == sha
+    st["state"], st["pending_brief"] = "SPEC_REVIEW", None
+    S.write_state(cfg, cid, st)
+    Q.tick(cfg)
+    assert S.read_state(cfg, cid)["state"] != "IMPLEMENTING"
+    assert [e["round"] for e in reviews(cfg, cid)] == [1] and not ledger(cfg, cid, "spec_accepted")
+
+
 # ---- unchanged revision ----------------------------------------------------------------------------
 
 def unchanged(tmp_path, monkeypatch, more=(), clear_brief=False):
@@ -273,9 +315,10 @@ def test_approve_with_a_must_fix_is_a_failed_run(tmp_path, monkeypatch):
     assert "must_fix" in parked(cfg, cid)["detail"] and not reviews(cfg, cid)
 
 
-@pytest.mark.parametrize("how", ["edit_spec", "edit_other", "commit"])
+@pytest.mark.parametrize("how", ["edit_name", "edit_spec", "edit_other", "commit"])
 def test_reviewer_modifying_the_worktree_is_reset_retried_and_parked(tmp_path, monkeypatch, how):
-    bad = {"edit_spec": {"edits": [{"path": SPEC, "append": "\nsneaky\n"}]},
+    bad = {"edit_name": {"shell": [f"sed -i '1a short_title: sneaky' {SPEC}"]},
+           "edit_spec": {"edits": [{"path": SPEC, "append": "\nsneaky\n"}]},
            "edit_other": {"edits": [{"path": "docs/LEDGER.md", "append": "\nsneaky\n"}]},
            "commit": {"edits": [{"path": "other.txt", "write": "x"}],
                       "shell": ["git add other.txt", "git commit -q -m sneaky"]}}[how]

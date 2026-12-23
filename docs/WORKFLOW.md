@@ -169,18 +169,24 @@ per unfinished internal spec, epics included, plus every live campaign without o
 sections Running, Parked, Queued, Can start, Started but nobody working on it, Stopped earlier,
 Needs acceptance, Blocked, Projects to close and Open projects. A waiting row sits under the
 dependency that frees the most (`Frees N`); its other blockers are `also needs`. Read-only.
-The dashboard's `#/roadmap` view (SPEC-0635, `GET /api/roadmap`) shows the same list. A row opens
-in place (SPEC-0636) to what it needs, what it frees, its parent project and the link to its
-campaign's drilldown; a refresh keeps open rows, focus and the reading position.
+The dashboard's `#/roadmap` view (SPEC-0638, `GET /api/roadmap`) shows the same rows as project
+lanes: one lane per open epic with a progress bar, its open specs as blocks in dependency columns
+with lines between direct dependencies, then `Not in a project` and `Ready to close`. A block says
+its state in words and `Holds up N`; green means nothing is in its way, a dashed border that
+nothing has started. Selecting a block lights everything it needs and holds up, and opens a panel
+with the full title, what it waits for and the link to its campaign's drilldown. At 760 px or less
+lanes stack and start folded, and blocks say what they wait for instead of drawing lines. A refresh
+keeps the selection, focus, open lanes and the reading position. An optional `short_title` (1 to 40
+characters) in a spec's front matter names its block; it is not part of the spec-review hash.
 
-An opened row can also act (SPEC-0637), with a preview and a confirm step each time:
+The panel can also act (SPEC-0637), with a preview and a confirm step each time:
 
 - **Add to queue**, on an accepted spec that `nw queue add SPEC-NNNN` would admit now and that
   needs nothing: it queues it with that command's defaults and mails the conductor that it did.
 - **Ask the conductor to check and close**, on a ticked spec that is not closed and on an epic
   whose parts are all finished: it only mails the conductor a `request`. The conductor has
   `/nw-verify` run in a worktree, sets `done` and merges only if the audit passes, and answers the
-  request. The row shows `Close requested` until then, and the answer afterwards.
+  request. The panel shows `Close requested` until then, and the answer afterwards.
 
 `nw campaign flow --aggregate [--project P] [--since D] [--until D] [--json]` and the
 dashboard's `#/flow` page (SPEC-0614, `GET /api/flow/aggregate`) sum the flow over many

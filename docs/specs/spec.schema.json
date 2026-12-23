@@ -17,6 +17,12 @@
       "minLength": 1,
       "description": "Short human title."
     },
+    "short_title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "description": "Short name for places with little room, e.g. the dashboard roadmap (SPEC-0638). Not part of the review hash."
+    },
     "status": {
       "type": "string",
       "enum": ["draft", "proposed", "accepted", "in-progress", "done", "superseded", "rejected"],

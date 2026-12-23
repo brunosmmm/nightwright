@@ -1,6 +1,7 @@
 ---
 id: SPEC-0400
 title: "Remote web dashboard and decisions inbox over Tailscale (nw serve --dashboard)"
+short_title: Remote web dashboard
 status: accepted
 owner: user
 created: 2026-11-03

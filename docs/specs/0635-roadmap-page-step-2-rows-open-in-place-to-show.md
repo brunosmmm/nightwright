@@ -26,6 +26,8 @@ IDEA-1571 (step 2) asks for rows that open in place, and there are no rows yet. 
 missing list page, the first half of that work.** The open rows are a second spec (see Non-goals),
 because both together are too big for one campaign.
 
+Note (2026-12-23): the page layout of this spec was replaced by SPEC-0638.
+
 ## Goals / Non-goals
 
 **Goals**

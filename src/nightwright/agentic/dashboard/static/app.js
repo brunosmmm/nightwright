@@ -7,8 +7,8 @@
    value (env.csrf(), the <meta name="nw-csrf"> the server fills in) as X-NW-CSRF.
    (SPEC-0429) The inbox answers escalations: choose / text / override -> plan -> confirm ->
    answer. (SPEC-0430) #/c/<cid> is a campaign drilldown with a live run tail.
-   (SPEC-0635) #/roadmap lists the unfinished specs from GET /api/roadmap, fetched only while
-   open. (SPEC-0636) Its rows open in place, and a refresh patches them by `key`.
+   (SPEC-0635, SPEC-0638) #/roadmap shows the unfinished specs in project lanes from GET /api/roadmap, fetched only while
+   open. Selecting one opens a panel, and a refresh patches what is shown by row `key`.
    (SPEC-0614) #/flow[/<project>[/<since>[/<until>]]] lays GET /api/flow/aggregate over the full
    flow graph, read when opened, filtered or refreshed.
    (SPEC-0433) Its timeline is the campaign story: collapsible loop/phase groups, one line per
@@ -444,6 +444,10 @@ function createApp(env) {
   var doc = env.document;
   /* SPEC-0610: the graph renderer (flow.js) */
   var flowLib = env.flow || (typeof window !== "undefined" ? window.nwFlow : require("./flow.js"));
+  /* SPEC-0638: the roadmap's lane layout (lanes.js) */
+  var lanesLib = env.lanes || (typeof window !== "undefined" ? window.nwLanes : require("./lanes.js"));
+  if (env.onResize) env.onResize(function () { onRoadResize(); });
+  doc.addEventListener("keydown", function (ev) { if (ev && ev.key === "Escape") closePanel(); });
   var st = {
     snap: null, rev: null, conn: "none", code: null, generatedMs: NaN,
     anchor: null, lastOk: null, startedAt: null, visibleSince: null,
@@ -1430,8 +1434,9 @@ function createApp(env) {
   var ROAD_MS = 60000, ROAD_RETRY_MS = 6000;     /* the retry: past the server's default refresh_s */
   var INTERNAL_PROJECT = "Meta-Tools";           /* rules.INTERNAL_PROJECT: not named on a row */
   var rd = { open: false, gen: 0, etag: null, inflight: null, again: false, timer: null, view: null,
-             plans: 0 };
-  /* an old #/roadmap/<project> link shows the same list */
+             plans: 0, framed: false };
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  /* an old #/roadmap/<project> link shows the same view */
   function routeIsRoad() { return /^#\/roadmap(?:\/[^&]*)?$/.test(String(env.location.hash || "")); }
   function clearRoadTimer() {
     if (rd.timer !== null) { env.clearTimeout(rd.timer); rd.timer = null; }
@@ -1444,7 +1449,8 @@ function createApp(env) {
     rd.gen += 1;                                  /* a response for the view that was left is dropped */
     rd.etag = rd.inflight = null;
     rd.again = false;
-    rd.view = null;                               /* every row starts closed again */
+    rd.view = null;                               /* nothing selected, every lane folded */
+    $("road-list").classList.remove("is-picking");
     if (!open) return;
     put("road-msg", [el("p", "muted", "Loading the roadmap\u2026")]);
     put("road-list", []);
@@ -1489,146 +1495,142 @@ function createApp(env) {
     return p;
   }
   /* SPEC-0636: one response's writes (a new document, the message) with the reading position
-     kept: the first unmoved row on screen stays where it was. */
+     kept: the selected element, else the first block or head that stays in its lane and column,
+     stays where it was. */
   function showRoad(d, msg) {
     var plan = d ? planRoad(d) : null;
     var anchor = roadAnchor(plan);
     var before = anchor && anchor.button.getBoundingClientRect().top;
     if (plan) patchRoad(plan);
     put("road-msg", msg);
+    if (plan) drawLines();
     if (!anchor || !env.scrollBy) return;
     var after = anchor.button.getBoundingClientRect().top;
     if (after !== before) env.scrollBy(0, after - before);
   }
-  /* What is shown: the elements, one entry per row (by `key`) and per section, and the rows'
-     entries in document order. */
+  /* What is shown: one entry per row (by `key`), the lanes, and what the reader chose. */
   function roadView() {
     if (!rd.view) {
-      rd.view = { rows: new Map(), sections: new Map(), order: [], first: el("p", "road-first"),
-                  empty: el("p", "muted", "No unfinished work."), last: el("p", "road-last muted") };
+      rd.view = { rows: new Map(), lanes: new Map(), order: [], shown: [], selected: null,
+                  open: new Set(), first: el("p", "road-first"),
+                  empty: el("p", "muted", "No unfinished work."), last: el("p", "road-last muted"),
+                  panel: null };
     }
     return rd.view;
   }
-  /* Match the new document's rows to the shown ones; nothing on the page is written here. */
-  function planRoad(d) {
-    var view = roadView(), items = [], keys = new Set(), taken = new Set();
-    function walk(rows, section, parent, nested) {
-      return rows.map(function (r, i) {
-        var item = { r: r, section: section, parent: parent, index: i, nested: nested, entry: null };
-        items.push(item);
-        keys.add(r.key);
-        item.kids = walk(r.children, section, item, true);
-        return item;
+
+  /* ---- which lane (SPEC-0638) ---- */
+  function specNo(id) { return String(id).replace(/^SPEC-/, ""); }
+  function shortName(r) { return r.short_title || r.id; }
+  function byId(a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; }
+  function closable(r) { return !!(r.parts && r.parts.total && r.parts.finished === r.parts.total); }
+  function liveState(r) { return !!r.state && ["MERGED", "HANDED_OFF", "ABANDONED"].indexOf(r.state) < 0; }
+  function inTheWay(r) { return r.needs.length > 0 || r.cycle.length > 0 || r.section === "blocked"; }
+
+  function roadModel(d) {
+    var rows = [];
+    (function walk(list) {
+      list.forEach(function (r) { rows.push(r); walk(r.children); });
+    })([].concat.apply([], d.sections.map(function (s) { return s.rows; })));
+    var specs = rows.filter(function (r) { return r.kind !== "epic"; });
+    var epics = rows.filter(function (r) { return r.kind === "epic"; }).sort(byId);
+    function at(r) { return r.project + "\n" + r.id; }
+    var epicAt = new Map(), own = new Map(), loose = [];
+    epics.forEach(function (e) { epicAt.set(at(e), e); own.set(e, []); });
+    function parentOf(r) { return r.parent ? epicAt.get(r.project + "\n" + r.parent.id) : undefined; }
+    specs.forEach(function (r) {
+      var p = parentOf(r);
+      if (p) own.get(p).push(r.key); else loose.push(r.key);
+    });
+    function openEpics(e) { return epics.filter(function (c) { return parentOf(c) === e; }); }
+    var held = lanesLib.holds(specs), lanes = [];
+    epics.filter(function (e) { return own.get(e).length; })
+      .sort(function (a, b) { return own.get(b).length - own.get(a).length || byId(a, b); })
+      .forEach(function (e) {
+        lanes.push({ key: e.key, type: "project", epic: e, ids: own.get(e),
+                     graph: lanesLib.layout(specs, own.get(e)), solo: [], also: openEpics(e) });
       });
+    if (loose.length) {
+      var all = lanesLib.layout(specs, loose), tied = new Set();
+      all.edges.forEach(function (x) { tied.add(x.from); tied.add(x.to); });
+      var solo = [];
+      all.columns.forEach(function (cells) {
+        cells.forEach(function (c) { if (c.key && !tied.has(c.key)) solo.push(c.key); });
+      });
+      lanes.push({ key: "loose", type: "loose", ids: loose, solo: solo,
+                   graph: lanesLib.layout(specs, loose.filter(function (k) { return tied.has(k); })) });
     }
-    var sections = d.sections.map(function (s) {
-      return { key: s.key, title: s.title, items: walk(s.rows, s.key, null, false) };
-    });
-    function take(item, entry) { item.entry = entry; taken.add(entry); }
-    items.forEach(function (item) {
-      var entry = view.rows.get(item.r.key);
-      if (entry) take(item, entry);
-    });
-    /* a key changed (a campaign gained a spec id, a second loose campaign): same campaign */
-    var vanished = new Map();
-    view.order.forEach(function (e) {
-      if (e.campaign && !keys.has(e.key)) vanished.set(e.campaign, e);
-    });
-    items.forEach(function (item) {
-      if (item.entry) return;
-      var entry = item.r.campaign ? vanished.get(item.r.campaign) : null;
-      take(item, entry && !taken.has(entry) ? entry : roadEntry());
-    });
-    var now = new Map();
-    items.forEach(function (item) {
-      now.set(item.entry, { section: item.section, parent: item.parent && item.parent.entry,
-                            index: item.index });
-    });
-    return { d: d, sections: sections, items: items, now: now };
+    var cards = epics.filter(function (e) { return !own.get(e).length; })
+      .sort(function (a, b) { return closable(b) - closable(a) || byId(a, b); })
+      .map(function (e) {
+        var p = e.progress, open = openEpics(e), words;
+        if (closable(e)) words = p.total + " of " + p.total + " finished";
+        else if (open.length) {
+          words = p.finished + " of " + p.total + " finished. Waits for " +
+                  open.map(shortName).join(", ") + " to close";
+        } else if (!e.parts || !e.parts.total) words = "No parts yet";
+        else words = p.finished + " of " + p.total + " finished";
+        return { epic: e, words: words };
+      });
+    if (cards.length) lanes.push({ key: "closing", type: "closing", cards: cards });
+    var clear = specs.filter(function (r) { return !inTheWay(r); }).length;
+    return { rows: rows, specs: specs, lanes: lanes, held: held, clear: clear,
+             closable: cards.filter(function (c) { return closable(c.epic); }).length };
   }
-  /* The first row on screen, in the shown order, that the new document does not move. Without a
-     plan no row moves. */
-  function roadAnchor(plan) {
-    var view = rd.view;
-    if (!view || !view.order.length) return null;
-    var top = $("topbar").getBoundingClientRect().bottom, bottom = env.innerHeight ? env.innerHeight() : 0;
-    return view.order.find(function (e) {
-      var box = e.button.getBoundingClientRect();
-      return box.bottom > top && box.top < bottom && (!plan || roadUnmoved(e, plan.now));
-    }) || null;
+
+  /* ---- words and marks ---- */
+  function campaignWords(r) {
+    if (r.section === "parked") return "Parked";
+    if (r.section === "queued") return "Queued";
+    return r.section === "running" ? "Running: " + String(r.state).toLowerCase() : null;
   }
-  /* The row and every row it is nested under keep the same section and nesting parent, and each
-     still follows its previous surviving sibling and precedes its next one. */
-  function roadUnmoved(entry, now) {
-    function stays(e) {                           /* still in the same list */
-      var n = now.get(e);
-      return !!n && n.section === e.section && n.parent === e.parent;
+  function cycleWords(r) { return r.cycle.length ? "In a cycle with " + r.cycle.map(specNo).join(", ") : null; }
+  function blockWords(r) {
+    var words = campaignWords(r) || cycleWords(r);
+    if (words) return words;
+    if (r.ticked_not_closed) return r.needs.length ? "Built, not closed" : "Built, needs closing";
+    if (r.needs.length) return r.started ? "Started, nobody on it" : "Not started";
+    if (r.section === "blocked") return "Blocked";
+    if (r.section === "stopped") return "Stopped earlier";
+    if (r.section === "unattended") {
+      return r.state === "MERGED" || r.state === "HANDED_OFF" ? "Campaign merged, not closed"
+        : "Started, nobody on it";
     }
-    for (var e = entry; e; e = e.parent) {
-      if (!stays(e)) return false;
-      var i = e.siblings.indexOf(e), at = now.get(e).index, k;
-      for (k = i - 1; k >= 0 && !stays(e.siblings[k]); k -= 1);
-      if (k >= 0 && now.get(e.siblings[k]).index > at) return false;
-      for (k = i + 1; k < e.siblings.length && !stays(e.siblings[k]); k += 1);
-      if (k < e.siblings.length && now.get(e.siblings[k]).index < at) return false;
+    return r.section === "can_start" ? "Can start" : "Needs acceptance";
+  }
+  function epicWords(r) {
+    var words = campaignWords(r) || cycleWords(r);
+    if (words) return words;
+    if (r.section === "blocked") return "Not started";
+    return r.spec_status === "draft" || r.spec_status === "proposed" ? "Needs acceptance" : "";
+  }
+  function stateWords(r) {
+    var words = r.kind === "epic" ? epicWords(r) : blockWords(r);
+    if (r.section === "blocked" && (r.spec_status === "draft" || r.spec_status === "proposed")) {
+      words += ", needs acceptance";
     }
-    return true;
+    return words;
   }
-  /* The `nw.dashboard.roadmap.v1` document, in its order and with `nw queue roadmap`'s words.
-     Only what differs from the page is written. */
-  function patchRoad(plan) {
-    var view = rd.view, d = plan.d, s = d.summary, focus = roadFocus();
-    setLine(view.first, s.running + " running \u00b7 " + s.slots.free + " free slots \u00b7 " +
-            (s.queued ? s.queued + " queued" : "nothing queued"));
-    setLine(view.last, s.finished + " finished \u00b7 open ideas: " + (s.ideas === null ? "unknown" : s.ideas));
-    var nodes = [view.first], sections = new Map();
-    if (!d.sections.length) nodes.push(view.empty);
-    plan.sections.forEach(function (section) {
-      var shown = view.sections.get(section.key);
-      if (!shown) {
-        shown = { box: el("section", "road-section"), head: el("h3"), list: el("ul") };
-        shown.box.appendChild(shown.head);
-        shown.box.appendChild(shown.list);
-      }
-      sections.set(section.key, shown);
-      setLine(shown.head, section.title);
-      setKids(shown.list, patchRows(section.items));
-      nodes.push(shown.box);
-    });
-    nodes.push(view.last);
-    setKids($("road-list"), nodes);
-    view.sections = sections;
-    view.rows = new Map();
-    view.order = plan.items.map(function (item) {
-      var e = item.entry, at = plan.now.get(e);
-      e.key = item.r.key;
-      e.campaign = item.r.campaign;
-      e.section = at.section;
-      e.parent = at.parent;
-      view.rows.set(e.key, e);
-      return e;
-    });
-    var lists = function (items) {
-      var siblings = items.map(function (item) { return item.entry; });
-      items.forEach(function (item) { item.entry.siblings = siblings; lists(item.kids); });
-    };
-    plan.sections.forEach(function (section) { lists(section.items); });
-    restoreFocus(focus);
+  /* `nw queue roadmap`'s own words; `parts` is false where a bar or a card already says it */
+  function marks(r, parts) {
+    var words = stateWords(r);
+    return [r.project !== INTERNAL_PROJECT ? r.project : null,
+            r.needs.length && (r.state === "QUEUED" || r.state === "WAITING") ? "queued" : null,
+            r.cycle.length && words.indexOf("In a cycle") < 0 ? "cycle with " + r.cycle.join(", ") : null,
+            r.park_reason ? "parked: " + r.park_reason : null,
+            r.hold,
+            r.blocked_by.length ? "blocked: " + r.blocked_by.join("; ") : null,
+            r.ticked_not_closed && words.indexOf("Built") !== 0 ? "ticked, not closed" : null,
+            parts && r.parts ? r.parts.finished + "/" + r.parts.total + " parts finished" : null,
+            r.action && r.action.requested_at ? "close requested" : null,
+            r.note].filter(Boolean);
   }
-  /* Children first, so that an element is never put inside its own old subtree. */
-  function patchRows(items) {
-    return items.map(function (item) {
-      var e = item.entry, nodes = [e.button, e.details];
-      paintRow(e, item.r, item.nested);
-      paintDetails(e, item.r);
-      if (item.kids.length) {
-        setKids(e.kids, patchRows(item.kids));
-        nodes.push(e.kids);
-      }
-      setKids(e.item, nodes);
-      return e.item;
-    });
+  function tone(r, go) {
+    var live = liveState(r) && { running: "is-running", parked: "is-parked", queued: "is-queued" }[r.section];
+    return (live || (go ? "is-go" : "")) + (r.started ? "" : " is-new");
   }
+
+  /* ---- patching: only what differs from the page is written ---- */
   function setLine(node, text) {
     if (node.textContent !== text) node.textContent = text;
   }
@@ -1637,62 +1639,392 @@ function createApp(env) {
     if (shown.length === nodes.length && nodes.every(function (n, i) { return shown[i] === n; })) return;
     host.replaceChildren.apply(host, nodes);
   }
-  /* a row's elements: a button that opens the details under it, and the nested rows' list */
+  function setCls(node, cls) {
+    if (node.nwCls === cls) return;
+    (node.nwCls || "").split(" ").forEach(function (c) { if (c) node.classList.remove(c); });
+    cls.split(" ").forEach(function (c) { if (c) node.classList.add(c); });
+    node.nwCls = cls;
+  }
+  function setAttr(node, name, value) {
+    if (node.getAttribute(name) !== value) node.setAttribute(name, value);
+  }
+  /* `[class, text]` pairs as spans, rebuilt only when they differ; the space keeps the words
+     apart when read out */
+  function setParts(node, parts) {
+    var text = JSON.stringify(parts);
+    if (node.nwParts === text) return;
+    node.nwParts = text;
+    var nodes = [];
+    parts.forEach(function (p) { nodes.push(el("span", p[0], p[1]), doc.createTextNode(" ")); });
+    node.replaceChildren.apply(node, nodes);
+  }
+  /* a row's elements: its block, head name or card, and its action area, which the panel shows */
   function roadEntry() {
-    var e = { item: el("li"), details: el("div", "road-details hidden"), kids: el("ul"), open: false,
-              link: null, text: null, more: null,
+    var e = { button: el("button"), data: null,
               /* SPEC-0637: the action area, its open preview and the last result */
               act: el("div", "road-act"), actSig: null, id: null, action: null, preview: null,
               msg: null, busy: false };
-    e.button = button("", "road-row", function () {
-      e.open = !e.open;
-      e.button.setAttribute("aria-expanded", String(e.open));
-      e.details.classList.toggle("hidden", !e.open);
+    e.button.setAttribute("type", "button");
+    e.button.setAttribute("aria-pressed", "false");
+    e.button.addEventListener("click", function (ev) {
+      if (rd.view.selected === e) select(null);
+      else {
+        select(e);
+        if (ev && ev.detail === 0) rd.view.panel.box.focus();    /* a keyboard click */
+      }
     });
-    e.button.setAttribute("aria-expanded", "false");
     return e;
   }
-  /* the row's own text */
-  function paintRow(e, r, nested) {
-    var live = r.state && ["MERGED", "HANDED_OFF", "ABANDONED"].indexOf(r.state) < 0;
-    var parts = [["road-id", r.id], ["road-title", r.title || "\u2014"],
-                 ["road-state", String(live ? r.state : r.spec_status)]];
-    [r.project !== INTERNAL_PROJECT ? r.project : null,
-     r.frees ? "Frees " + r.frees : null,
-     r.also_needs.length ? "also needs " + r.also_needs.join(", ") : null,
-     nested && (r.state === "QUEUED" || r.state === "WAITING") ? "queued" : null,
-     r.cycle.length ? "cycle with " + r.cycle.join(", ") : null,
-     r.park_reason ? "parked: " + r.park_reason : null,
-     r.hold,
-     r.blocked_by.length ? "blocked: " + r.blocked_by.join("; ") : null,
-     r.ticked_not_closed ? "ticked, not closed" : null,
-     r.parts ? r.parts.finished + "/" + r.parts.total + " parts finished" : null,
-     r.action && r.action.requested_at ? "close requested" : null,
-     r.note].forEach(function (mark) { if (mark) parts.push(["road-mark", mark]); });
-    var text = JSON.stringify(parts);
-    if (text === e.text) return;
-    e.text = text;
-    var nodes = [];                               /* the space keeps the words apart when read out */
-    parts.forEach(function (p) { nodes.push(el("span", p[0], p[1]), doc.createTextNode(" ")); });
-    e.button.replaceChildren.apply(e.button, nodes);
+  /* Match the new document's rows to the shown entries; nothing on the page is written here. */
+  function planRoad(d) {
+    var view = roadView(), model = roadModel(d), entries = new Map(), taken = new Set(),
+        keys = new Set(model.rows.map(function (r) { return r.key; }));
+    function take(r, entry) { entries.set(r.key, entry); taken.add(entry); }
+    model.rows.forEach(function (r) { if (view.rows.has(r.key)) take(r, view.rows.get(r.key)); });
+    /* a key changed (a campaign gained a spec id, a second loose campaign): same campaign */
+    var vanished = new Map();
+    view.rows.forEach(function (e, key) {
+      if (e.data.campaign && !keys.has(key)) vanished.set(e.data.campaign, e);
+    });
+    model.rows.forEach(function (r) {
+      if (entries.has(r.key)) return;
+      var entry = r.campaign ? vanished.get(r.campaign) : null;
+      take(r, entry && !taken.has(entry) ? entry : roadEntry());
+    });
+    var places = new Map();                       /* entry -> lane and column, in page order */
+    model.lanes.forEach(function (lane) {
+      function put(key, col) { places.set(entries.get(key), lane.key + ":" + col); }
+      if (lane.epic) put(lane.epic.key, "head");
+      if (lane.cards) lane.cards.forEach(function (c) { put(c.epic.key, "card"); });
+      if (lane.graph) {
+        lane.graph.columns.forEach(function (cells, i) {
+          cells.forEach(function (c) { if (c.key) put(c.key, i); });
+        });
+        lane.solo.forEach(function (key) { put(key, "solo"); });
+      }
+    });
+    return { d: d, model: model, entries: entries, places: places };
   }
-  function paintDetails(e, r) {
-    var lines = ["Needs: " + (r.needs.join(", ") || "nothing"),
-                 "Frees: " + (r.frees_ids.join(", ") || "nothing")];
-    if (r.parent) lines.push("Part of: " + r.parent.id + (r.parent.title ? " " + r.parent.title : ""));
-    var more = JSON.stringify([lines, r.campaign]);
-    if (more !== e.more) {
-      e.more = more;
-      var nodes = lines.map(function (line) { return el("p", "", line); });
-      e.link = r.campaign ? link("Open campaign " + r.campaign, r.campaign) : null;
-      if (e.link) nodes.push(e.link);
-      nodes.push(e.act);
-      e.details.replaceChildren.apply(e.details, nodes);
+  function onScreen(e) {
+    var top = $("topbar").getBoundingClientRect().bottom, bottom = env.innerHeight ? env.innerHeight() : 0;
+    var box = e.button.getBoundingClientRect();
+    return box.bottom > top && box.top < bottom;
+  }
+  /* Without a plan nothing moves. */
+  function roadAnchor(plan) {
+    var view = rd.view;
+    if (!view) return null;
+    var chosen = view.selected;
+    if (chosen && (!plan || plan.places.has(chosen)) && onScreen(chosen)) return chosen;
+    return view.order.find(function (e) {
+      return onScreen(e) && (!plan || plan.places.get(e) === e.place);
+    }) || null;
+  }
+
+  function roadLane(key) {
+    var lane = { box: el("section", "road-lane"), head: el("div", "road-head"), title: el("h3"),
+                 fold: null, words: el("p", "road-words"), bar: el("div", "road-bar"),
+                 counts: el("p", "road-counts muted"), also: el("p", "road-also muted"),
+                 body: el("div", "road-body"), scroll: el("div", "road-scroll"),
+                 graph: el("div", "road-graph"), solo: el("div", "road-solo"),
+                 cards: el("div", "road-cards"), svg: doc.createElementNS(SVG_NS, "svg"),
+                 cols: [], gaps: new Map(), edges: [], drawn: null };
+    lane.svg.setAttribute("aria-hidden", "true");
+    lane.svg.classList.add("road-lines");
+    lane.bar.setAttribute("role", "img");
+    lane.scroll.appendChild(lane.graph);
+    lane.fold = button("Show", "road-fold", function () {
+      var view = rd.view;
+      if (view.open.has(key)) view.open.delete(key); else view.open.add(key);
+      paintFold(lane, key);
+      drawLines();
+    });
+    return lane;
+  }
+  function paintFold(lane, key) {
+    var open = rd.view.open.has(key);
+    setLine(lane.fold, open ? "Hide" : "Show");
+    setAttr(lane.fold, "aria-expanded", String(open));
+    setCls(lane.box, "road-lane" + (open ? " is-open" : ""));
+  }
+  function paintBlock(e, r, held, inLane, sources) {
+    var n = held[r.key], written = r.needs.filter(function (id) { return !inLane.has(id); });
+    var all = sources.concat(written).sort();
+    var parts = [["road-id", specNo(r.id)], ["road-title", shortName(r)], ["road-state", stateWords(r)]];
+    marks(r, true).forEach(function (m) { parts.push(["road-mark", m]); });
+    if (n >= 2) parts.push(["road-holds", "Holds up " + n]);
+    if (written.length) parts.push(["road-wait is-wide", "Waits for " + written.map(specNo).join(", ")]);
+    if (all.length) parts.push(["road-wait is-narrow", "Waits for " + all.map(specNo).join(", ")]);
+    setParts(e.button, parts);
+    setCls(e.button, "road-block " + tone(r, !inTheWay(r) && !liveState(r)) +
+           (n ? " road-h" + Math.min(n, 6) : ""));
+  }
+  function paintProject(lane, spec, plan) {
+    var r = spec.epic, p = r.progress, e = plan.entries.get(r.key);
+    setParts(e.button, [["road-title", shortName(r)]]);
+    setCls(e.button, "road-name " + tone(r, false));
+    var words = [];
+    if (stateWords(r)) words.push(["road-state", stateWords(r)]);
+    marks(r, false).forEach(function (m) { words.push(["road-mark", m]); });
+    if (r.needs.length) words.push(["road-wait", "Waits for " + r.needs.map(specNo).join(", ")]);
+    setParts(lane.words, words);
+    setKids(lane.title, [e.button]);
+    var counts = [p.finished + " of " + p.total + " finished"];
+    var rest = [p.started ? p.started + " started" : null,
+                p.not_started ? p.not_started + " not started" : null].filter(Boolean);
+    if (rest.length) counts.push(rest.join(", "));
+    setAttr(lane.bar, "aria-label", p.finished + " finished, " + p.started + " started, " +
+            p.not_started + " not started");
+    var sig = [p.finished, p.started, p.not_started].join();
+    if (lane.bar.nwSig !== sig) {           /* one segment a spec: widths without inline styles */
+      lane.bar.nwSig = sig;
+      var segs = [];
+      [["is-finished", p.finished], ["is-started", p.started], ["is-rest", p.not_started]].forEach(function (s) {
+        for (var i = 0; i < s[1]; i += 1) segs.push(el("i", s[0]));
+      });
+      lane.bar.replaceChildren.apply(lane.bar, segs);
     }
-    e.id = r.id;
-    e.action = r.action || null;
-    if (e.preview && (!e.action || e.action.kind !== e.preview.kind)) e.preview = null;
-    paintAct(e);
+    setParts(lane.counts, counts.map(function (c) { return ["road-count", c]; }));
+    var also = spec.also.length ? "Also waits for " + spec.also.map(shortName).join(", ") : "";
+    setLine(lane.also, also);
+    return [lane.title, lane.fold, lane.words, lane.bar, lane.counts].concat(also ? [lane.also] : []);
+  }
+  function paintPlain(lane, name, count) {
+    setLine(lane.title, name);
+    setLine(lane.counts, count);
+    return [lane.title, lane.fold, lane.counts];
+  }
+  function paintGraph(lane, spec, plan) {
+    var rows = new Map(plan.model.specs.map(function (r) { return [r.key, r]; }));
+    var inLane = new Set(spec.ids.map(function (k) { return rows.get(k).id; }));
+    function block(key) {
+      var e = plan.entries.get(key), r = rows.get(key);
+      var sources = spec.graph.edges.filter(function (x) { return x.to === key; })
+        .map(function (x) { return rows.get(x.from).id; });
+      paintBlock(e, r, plan.model.held, inLane, sources);
+      return e.button;
+    }
+    var gaps = new Map();
+    lane.edges = spec.graph.edges.map(function (x) {
+      return { from: plan.entries.get(x.from), to: plan.entries.get(x.to), gaps: [] };
+    });
+    var cols = spec.graph.columns.map(function (cells, i) {
+      var col = lane.cols[i] || (lane.cols[i] = el("div", "road-col"));
+      setKids(col, cells.map(function (cell) {
+        if (cell.key) return block(cell.key);
+        var x = spec.graph.edges[cell.gap], id = JSON.stringify([x.from, x.to, i]);
+        var gap = lane.gaps.get(id) || el("span", "road-gap");
+        gaps.set(id, gap);
+        lane.edges[cell.gap].gaps.push(gap);
+        return gap;
+      }));
+      return col;
+    });
+    lane.gaps = gaps;
+    while (cols.length && cols.length < 4) {      /* at least four, so that blocks stay narrow */
+      var i = cols.length;
+      var pad = lane.cols[i] || (lane.cols[i] = el("div", "road-col"));
+      setKids(pad, []);
+      cols.push(pad);
+    }
+    setKids(lane.graph, cols.length ? [lane.svg].concat(cols) : []);
+    setKids(lane.solo, spec.solo.map(block));
+    return (cols.length ? [lane.scroll] : []).concat(spec.solo.length ? [lane.solo] : []);
+  }
+  function paintCards(lane, spec, plan) {
+    setKids(lane.cards, spec.cards.map(function (c) {
+      var r = c.epic, e = plan.entries.get(r.key);
+      var parts = [["road-title", shortName(r)], ["road-words-card", c.words]];
+      if (stateWords(r)) parts.push(["road-state", stateWords(r)]);
+      marks(r, false).forEach(function (m) { parts.push(["road-mark", m]); });
+      if (r.needs.length) parts.push(["road-wait", "Waits for " + r.needs.map(specNo).join(", ")]);
+      setParts(e.button, parts);
+      setCls(e.button, "road-card " + (liveState(r) ? tone(r, false) : closable(r) ? "is-go" : ""));
+      return e.button;
+    }));
+    return [lane.cards];
+  }
+  function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
+  function patchRoad(plan) {
+    var view = rd.view, d = plan.d, s = d.summary, m = plan.model, focus = doc.activeElement;
+    if (!focus || !$("road-list").contains(focus)) focus = null;
+    var held = focus && view.panel && view.panel.box.contains(focus) ? focus : null;
+    var scrolls = [];
+    view.lanes.forEach(function (lane) { scrolls.push([lane.scroll, lane.scroll.scrollLeft]); });
+    var waiting = m.specs.length - m.clear;
+    setLine(view.first, plural(m.clear, "spec has", "specs have") + " nothing in their way, " +
+            waiting + (waiting === 1 ? " is" : " are") + " waiting, " +
+            plural(m.closable, "project is", "projects are") + " ready to close. " +
+            s.running + " running, " + (s.queued ? s.queued + " queued" : "nothing queued") + ", " +
+            plural(s.slots.free, "free slot", "free slots") + ".");
+    setLine(view.last, s.finished + " finished \u00b7 open ideas: " + (s.ideas === null ? "unknown" : s.ideas));
+    view.rows = plan.entries;
+    view.specs = m.specs;
+    view.data = m.rows;
+    m.rows.forEach(function (r) {
+      var e = plan.entries.get(r.key);
+      e.data = r;
+      e.id = r.id;
+      e.action = r.action || null;
+      if (e.preview && (!e.action || e.action.kind !== e.preview.kind)) e.preview = null;
+      paintAct(e);
+    });
+    var lanes = new Map(), nodes = [view.first];
+    if (!m.rows.length) nodes.push(view.empty);
+    m.lanes.forEach(function (spec) {
+      var lane = view.lanes.get(spec.key) || roadLane(spec.key);
+      lanes.set(spec.key, lane);
+      paintFold(lane, spec.key);
+      var head, body;
+      if (spec.type === "project") head = paintProject(lane, spec, plan);
+      else if (spec.type === "loose") head = paintPlain(lane, "Not in a project", plural(spec.ids.length, "spec", "specs"));
+      else head = paintPlain(lane, "Ready to close", plural(spec.cards.length, "project", "projects"));
+      body = spec.cards ? paintCards(lane, spec, plan) : paintGraph(lane, spec, plan);
+      setKids(lane.head, head);
+      setKids(lane.body, body);
+      setKids(lane.box, [lane.head, lane.body]);
+      nodes.push(lane.box);
+    });
+    nodes.push(view.last);
+    view.lanes = lanes;
+    view.order = [];
+    plan.places.forEach(function (place, e) { e.place = place; view.order.push(e); });
+    if (view.selected && !plan.places.has(view.selected)) view.selected = null;
+    if (view.selected) nodes.push(paintPanel());
+    setKids($("road-list"), nodes);
+    paintSelection();
+    scrolls.forEach(function (x) { if (x[0].scrollLeft !== x[1]) x[0].scrollLeft = x[1]; });
+    restoreFocus(focus, held);
+  }
+  /* the element that had the focus, or what stands for it now */
+  function restoreFocus(focus, held) {
+    if (!focus) return;
+    var list = $("road-list"), target = list.contains(focus) ? focus : null;
+    if (!target && held && rd.view.selected) {
+      var panel = rd.view.panel;
+      target = (focus.nwKey && (findKey(panel.box, focus.nwKey) || findKey(panel.box, "msg"))) ||
+        (focus === panel.link && panel.newLink) || rd.view.selected.button;
+    }
+    if (target && doc.activeElement !== target) target.focus({ preventScroll: true });
+  }
+
+  /* ---- selection and the panel ---- */
+  function select(e) {
+    var view = rd.view, was = view.selected;
+    view.selected = e;
+    var anchor = e || was, before = anchor && anchor.button.getBoundingClientRect().top;
+    /* only the panel moves: re-inserting the lanes would drop the focus and their scroll */
+    var list = $("road-list");
+    if (e) {
+      var box = paintPanel();
+      if (!list.contains(box)) list.appendChild(box);
+    } else if (view.panel && list.contains(view.panel.box)) list.removeChild(view.panel.box);
+    paintSelection();
+    drawLines();
+    if (anchor && env.scrollBy) {
+      var after = anchor.button.getBoundingClientRect().top;
+      if (after !== before) env.scrollBy(0, after - before);
+    }
+  }
+  function closePanel() {
+    var was = rd.view && rd.view.selected;
+    if (!was) return;
+    select(null);
+    was.button.focus({ preventScroll: true });
+  }
+  function paintPanel() {
+    var view = rd.view, e = view.selected, r = e.data;
+    if (!view.panel) {
+      var box = el("aside", "road-panel"), close = button("Close", "road-close", closePanel);
+      box.setAttribute("tabindex", "-1");
+      box.setAttribute("aria-label", "Selected");
+      view.panel = { box: box, info: el("div", "road-info"), close: close, link: null, newLink: null,
+                     sig: null };
+    }
+    var p = view.panel, names = new Map();
+    view.data.forEach(function (o) { if (o.project === r.project) names.set(o.id, shortName(o)); });
+    function list(ids) {
+      return ids.map(function (id) { return specNo(id) + (names.has(id) ? " " + names.get(id) : ""); }).join("; ");
+    }
+    var lines = [["road-title-full", r.title || r.id]];
+    marks(r, true).forEach(function (m) { lines.push(["road-mark", m]); });
+    if (r.spec_status) lines.push(["", "Status: " + r.spec_status]);
+    lines.push(["", r.needs.length ? "Waits for " + list(r.needs) : "Nothing in its way"]);
+    if (r.frees_ids.length) lines.push(["", "Holds up " + list(r.frees_ids)]);
+    if (r.also_needs.length) lines.push(["", "Also needs " + list(r.also_needs)]);
+    if (r.parent) lines.push(["", "Part of: " + r.parent.id + (r.parent.title ? " " + r.parent.title : "")]);
+    var sig = JSON.stringify([r.id, stateWords(r), lines, r.campaign]);
+    if (sig !== p.sig) {
+      p.sig = sig;
+      var top = el("p", "road-panel-head");
+      top.appendChild(el("strong", "", r.id));
+      top.appendChild(doc.createTextNode(" "));
+      top.appendChild(el("span", "road-state", stateWords(r)));
+      var nodes = [top].concat(lines.map(function (l) { return el("p", l[0], l[1]); }));
+      p.link = p.newLink;
+      p.newLink = r.campaign ? link("Open campaign " + r.campaign, r.campaign) : null;
+      if (p.newLink) nodes.push(p.newLink);
+      p.info.replaceChildren.apply(p.info, nodes);
+    }
+    setKids(p.box, [p.close, p.info, e.act]);
+    return p.box;
+  }
+  /* the chosen row, and for a block its whole chain lit with the rest dimmed */
+  function paintSelection() {
+    var view = rd.view, e = view.selected, picking = !!e && e.data.kind !== "epic";
+    var lit = picking ? lanesLib.chain(view.specs, e.data.key) : new Set();
+    view.rows.forEach(function (o) {
+      setAttr(o.button, "aria-pressed", String(o === e));
+      o.button.classList.toggle("is-selected", o === e);
+      o.button.classList.toggle("is-lit", picking && lit.has(o.data.key));
+    });
+    $("road-list").classList.toggle("is-picking", picking);
+  }
+
+  /* ---- the lines ---- */
+  function drawLines() {
+    if (!rd.view) return;
+    rd.view.lanes.forEach(drawLane);
+  }
+  function drawLane(lane) {
+    var origin = lane.graph.getBoundingClientRect(), paths = [];
+    function top(e) { return e.button.getBoundingClientRect().top; }
+    function slot(list, edge, pick) {
+      var sorted = list.slice().sort(function (a, b) { return top(pick(a)) - top(pick(b)); });
+      return (sorted.indexOf(edge) + 1) / (sorted.length + 1);
+    }
+    lane.edges.forEach(function (edge) {
+      var a = edge.from.button.getBoundingClientRect(), b = edge.to.button.getBoundingClientRect();
+      var out = lane.edges.filter(function (x) { return x.from === edge.from; });
+      var into = lane.edges.filter(function (x) { return x.to === edge.to; });
+      var px = a.right - origin.left, py = a.top - origin.top + a.height * slot(out, edge, function (x) { return x.to; });
+      var x2 = b.left - origin.left - 2, y2 = b.top - origin.top + b.height * slot(into, edge, function (x) { return x.from; });
+      var d = "M" + px + " " + py;
+      edge.gaps.forEach(function (gap) {            /* flat through each column in between */
+        var z = gap.getBoundingClientRect(), zx = z.left - origin.left, zy = z.top - origin.top + z.height / 2;
+        d += "C" + (px + 30) + " " + py + " " + (zx - 30) + " " + zy + " " + zx + " " + zy +
+             "L" + (zx + z.width) + " " + zy;
+        px = zx + z.width;
+        py = zy;
+      });
+      d += "C" + (px + 30) + " " + py + " " + (x2 - 30) + " " + y2 + " " + x2 + " " + y2;
+      var lit = edge.from.button.classList.contains("is-lit") && edge.to.button.classList.contains("is-lit");
+      paths.push([d, lit], ["M" + (x2 - 6) + " " + (y2 - 4) + "L" + x2 + " " + y2 + "L" + (x2 - 6) + " " + (y2 + 4), lit]);
+    });
+    var sig = JSON.stringify(paths);
+    if (sig === lane.drawn) return;
+    lane.drawn = sig;
+    lane.svg.replaceChildren.apply(lane.svg, paths.map(function (p) {
+      var path = doc.createElementNS(SVG_NS, "path");
+      path.setAttribute("d", p[0]);
+      if (p[1]) path.classList.add("is-lit");
+      return path;
+    }));
+  }
+  function onRoadResize() {
+    if (!rd.view || rd.framed) return;
+    rd.framed = true;                                 /* at most once a frame */
+    env.frame(function () { rd.framed = false; drawLines(); });
   }
   /* ---- add to queue / ask to close (SPEC-0637) ---- */
   /* Writes only what changed; an open preview is not rebuilt by a refresh. */
@@ -1746,7 +2078,7 @@ function createApp(env) {
       var after = anchor.button.getBoundingClientRect().top;
       if (after !== before) env.scrollBy(0, after - before);
     }
-    var key = to || held, hit = key && findKey(e.act, key);
+    var key = to || held, hit = key && rd.view && rd.view.selected === e && findKey(e.act, key);
     if (hit && doc.activeElement !== hit) hit.focus({ preventScroll: true });
   }
   async function planRow(e) {
@@ -1798,24 +2130,6 @@ function createApp(env) {
     repaintAct(e, "msg");
     loadRoad("rev");
   }
-  /* the focused row control inside the list, if any */
-  function roadFocus() {
-    var active = doc.activeElement;
-    var entry = active && rd.view.order.find(function (e) {
-      return e.button === active || e.link === active || e.act.contains(active);
-    });
-    if (!entry) return null;
-    return { entry: entry, link: entry.link === active,
-             key: entry.act.contains(active) ? active.nwKey : null };
-  }
-  function restoreFocus(focus) {
-    if (!focus || rd.view.order.indexOf(focus.entry) < 0) return;
-    var target = (focus.link && focus.entry.link) ||
-      (focus.key && (findKey(focus.entry.act, focus.key) || findKey(focus.entry.act, "msg"))) ||
-      focus.entry.button;
-    if (doc.activeElement !== target) target.focus({ preventScroll: true });
-  }
-
   /* ---- the campaign drilldown (SPEC-0430) ---- */
 
   var NOTHING = "nothing recorded for this node";
@@ -3051,6 +3365,8 @@ if (typeof window !== "undefined") {
     visibility: function () { return window.document.visibilityState; },
     innerHeight: function () { return window.innerHeight; },
     scrollBy: function (x, y) { window.scrollBy(x, y); },
+    onResize: function (fn) { window.addEventListener("resize", fn); },
+    frame: function (fn) { window.requestAnimationFrame(fn); },
     live: typeof window.AbortController === "function" && typeof window.TextDecoder === "function",
     abort: function () { return new window.AbortController(); },
     listen: function (type, fn) { window.addEventListener(type, fn); },

@@ -1,6 +1,7 @@
 ---
 id: SPEC-0514
 title: "Slurm job accounting into gate records, and nw gate stats suggests per-gate requests from measured peak memory and CPU"
+short_title: Slurm job accounting
 status: in-progress
 owner: user
 created: 2026-11-09

@@ -360,12 +360,12 @@ def _git_bytes(worktree, *args) -> bytes | None:
 
 def _base_commit(worktree, rel, sha256) -> str | None:
     """The newest commit of the last `_SPEC_BASE_SCAN` that touched `rel` whose `rel` has the
-    content hash `sha256` (the `spec_review` event's), or None."""
-    import hashlib
+    review hash `sha256` (the `spec_review` event's), or None."""
+    from . import spec_review as SR
     log = _git_bytes(worktree, "log", f"-{_SPEC_BASE_SCAN}", "--format=%H", "--", rel)
     for c in (log or b"").decode().split():
         blob = _git_bytes(worktree, "show", f"{c}:{rel}")
-        if blob is not None and hashlib.sha256(blob).hexdigest() == sha256:
+        if blob is not None and SR.review_hash(blob) == sha256:
             return c
     return None
 

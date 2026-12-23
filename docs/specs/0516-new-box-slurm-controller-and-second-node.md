@@ -1,6 +1,7 @@
 ---
 id: SPEC-0516
 title: "New box as Slurm controller and big node; the current box joins as a configless slurmd; nw workers bootstrap --slurm"
+short_title: Slurm controller box
 status: draft
 owner: user
 created: 2026-11-09

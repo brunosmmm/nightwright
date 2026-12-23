@@ -1,6 +1,7 @@
 ---
 id: SPEC-0055
 title: "Complete the idea terminal-outcome model (close verb, reason, pointers)"
+short_title: Idea terminal outcomes
 status: accepted
 owner: user
 created: 2026-07-24

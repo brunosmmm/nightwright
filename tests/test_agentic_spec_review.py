@@ -1,5 +1,6 @@
 """SPEC-0188: `nw spec review` (fake runner), the sidecar, the `nw queue add` review gate, the
 spec_reviewer persona/profile defaults, and the linter's placeholder rule."""
+import hashlib
 import json
 import subprocess
 import sys
@@ -182,6 +183,50 @@ def test_review_then_queue_add_round_trip(tmp_path, monkeypatch):
     assert run_cli(cfg, monkeypatch, ["spec", "review", "SPEC-0001"]).exit_code == 0
     r = _add(cfg, monkeypatch)
     assert r.exit_code == 0, r.output
+
+
+# ---- SPEC-0638: `short_title` is not part of the review hash -------------------------------
+
+_NAMED = "---\nid: SPEC-0001\ntitle: T\nstatus: accepted\n{}tags: [a]\n---\n\nbody\n"
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n"])
+def test_the_short_title_line_does_not_change_the_review_hash(eol):
+    def sha(text):
+        return SR.review_hash(text.replace("\n", eol).encode())
+
+    plain = _NAMED.format("")
+    for value in ("Name", '"A: quoted name"', "'It''s'", "x" * 40):
+        assert sha(_NAMED.format(f"short_title: {value}\n")) == sha(plain), value
+    assert sha(plain) == hashlib.sha256(plain.replace("\n", eol).encode()).hexdigest()
+    assert sha(plain.replace("title: T", "title: U")) != sha(plain)
+    assert sha(plain + "short_title: Name\n") != sha(plain)          # in the body
+
+
+@pytest.mark.parametrize("lines", [
+    "short_title: a\nshort_title: b\n", "  short_title: Name\n", "short_title: " + "x" * 41 + "\n",
+    "short_title: &a accepted\n", "short_title: *a\n", "short_title: !!str x\n",
+    "short_title: |\n  x\n", "short_title: [x]\n", "short_title: two\n  lines\n",
+    "short_title: two\n\n  lines\n", 'short_title: "open\n  quote"\n', "short_title: 12\n",
+    "short_title:\n",
+])
+def test_an_unclear_short_title_line_is_hashed(lines):
+    text = _NAMED.format(lines).encode()
+    assert SR.review_hash(text) == hashlib.sha256(text).hexdigest()
+
+
+def test_a_line_that_closes_a_quoted_value_is_hashed():
+    text = b'---\nid: SPEC-0001\ntitle: "T\nshort_title: x"\n---\n'
+    assert SR.review_hash(text) == hashlib.sha256(text).hexdigest()
+
+
+def test_a_stored_approval_still_admits_after_the_name_is_added(tmp_path, monkeypatch):
+    repo, cfg = _setup(tmp_path, [])
+    write_review(cfg, _spec(repo), "SPEC-0001")
+    _spec(repo).write_text(_spec(repo).read_text().replace("---\n", "---\nshort_title: Trivial\n", 1))
+    r = _add(cfg, monkeypatch)
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.output)["review"] == "approved"
 
 
 # ---- linter placeholder rule -----------------------------------------------------------------

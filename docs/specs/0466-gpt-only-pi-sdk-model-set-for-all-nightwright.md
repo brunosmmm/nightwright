@@ -1,6 +1,7 @@
 ---
 id: SPEC-0466
 title: GPT-only Pi SDK model set for all nightwright personas
+short_title: GPT-only Pi models
 status: in-progress
 owner: user
 created: 2026-11-08

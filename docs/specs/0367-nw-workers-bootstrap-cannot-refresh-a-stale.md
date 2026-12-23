@@ -1,6 +1,7 @@
 ---
 id: SPEC-0367
 title: "nw workers bootstrap refreshes a stale worker install (build id, --reinstall, stale warning, loud gate rejection)"
+short_title: Stale worker refresh
 status: in-progress
 owner: user
 created: 2026-11-01

@@ -1,6 +1,7 @@
 ---
 id: SPEC-0506
 title: "Files a remote gate is allowed to write (the regenerated ledger) come back to the worktree; the run is not repeated locally"
+short_title: Remote gate file write-back
 status: in-progress
 owner: user
 created: 2026-11-09

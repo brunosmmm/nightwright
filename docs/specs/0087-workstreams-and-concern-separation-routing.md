@@ -1,6 +1,7 @@
 ---
 id: SPEC-0087
 title: "Workstreams and concern separation (routing, streams, filters, hub; umbrella for priority & sort)"
+short_title: Workstreams
 status: accepted
 owner: user
 created: 2026-07-28

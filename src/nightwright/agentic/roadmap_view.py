@@ -42,6 +42,8 @@ _PLAIN_FIELDS = {key: re.compile(rf"[ \t]+({value})[ \t]*") for key, value in
                  (("id", r"[A-Z]+-\d+"), ("status", r"[a-z-]+"), ("parent", r"[A-Z]+-\d+"))}
 UNREADABLE = "_unreadable"                                  # marks `_salvage`d front matter
 _SALVAGE_RE = re.compile(r"^(id|title|status|kind|parent|source_idea):[ \t]*(.*?)[ \t]*$", re.M)
+# where `short_title` cuts a title: these, or a hyphen with spaces round it (SPEC-0638)
+_CUT_RE = re.compile(r"[:;,(\[\u2014\u2013]|\s-\s")
 _STARS_RE = re.compile(r"^\*+[ \t]")
 _HEADING_RE = re.compile(r"^\*+[ \t]+([^\s*]+)(?=\s|$)")
 _PROPERTY_RE = re.compile(r"^:([^:\s]+):\s*(.*)$")
@@ -170,13 +172,39 @@ def _newest(sts: list) -> dict:
     return max(sts, key=lambda s: (s.get("created_at") or "", s.get("id") or ""))
 
 
+def _short_title(title: str | None, own=None) -> str | None:
+    """The spec's `short_title`, else the title up to its first cut; None without a title."""
+    if own:
+        return str(own)
+    if not title:
+        return None
+    return _CUT_RE.split(title, maxsplit=1)[0].strip() or title
+
+
+def _started(row: dict) -> bool:
+    state = row["state"]
+    busy = bool(state) and state not in store.TERMINAL_STATES and state not in ("QUEUED", "WAITING")
+    return row["spec_status"] == "in-progress" or busy
+
+
+def _progress(kids: list) -> dict:
+    """An epic's bar over `[(status, started)]` of its direct children; superseded and rejected
+    ones are left out."""
+    kids = [(s, b) for s, b in kids if s not in ("superseded", "rejected")]
+    finished = sum(s == "done" for s, _ in kids)
+    started = sum(s != "done" and b for s, b in kids)
+    return {"finished": finished, "started": started,
+            "not_started": len(kids) - finished - started, "total": len(kids)}
+
+
 def _row(rid: str, **fields) -> dict:
     return {"id": rid, "title": None, "spec_status": None, "kind": "feature",
             "project": INTERNAL_PROJECT, "campaign": None, "state": None, "park_reason": None,
             "blocked_by": [], "after": [], "also_needs": [], "cycle": [], "frees": 0,
             "ticked_not_closed": False, "parts": None, "note": None, "hold": None,
             "key": None, "needs": [], "frees_ids": [], "parent": None, "children": [],
-            "action": None, **fields}
+            "action": None, "short_title": None, "section": None, "started": False,
+            "progress": None, **fields}
 
 
 def _campaign_fields(cfg, st: dict, backlog: dict) -> tuple[dict, dict]:
@@ -272,6 +300,8 @@ def _collect(cfg, specs_dir, specs: dict, campaigns: list) -> tuple[dict, dict, 
     for sid, group in groups.items():
         fm, body = specs[sid]
         row = _row(sid, title=fm.get("title") and str(fm["title"]),
+                   short_title=_short_title(fm.get("title") and str(fm["title"]),
+                                            fm.get("short_title")),
                    spec_status=str(fm["status"]), kind=str(fm.get("kind") or "feature"),
                    ticked_not_closed=ticked_not_closed(body))
         alive = [s for s in group if s.get("state") not in store.TERMINAL_STATES]
@@ -291,7 +321,8 @@ def _collect(cfg, specs_dir, specs: dict, campaigns: list) -> tuple[dict, dict, 
         key = str(st.get("id"))
         live[key] = st
         fields, rv = _campaign_fields(cfg, st, backlog)
-        rows[key] = _row(Q.campaign_label(st), title=rv["title"], kind=st.get("kind") or "spec",
+        rows[key] = _row(Q.campaign_label(st), title=rv["title"],
+                         short_title=_short_title(rv["title"]), kind=st.get("kind") or "spec",
                          project=st.get("project") or INTERNAL_PROJECT, **fields)
     return rows, live, newest
 
@@ -491,23 +522,28 @@ def _build(cfg) -> dict:
         else:
             top.append(key)
 
+    for row in rows.values():
+        row["started"] = _started(row)
     parts = {}
     for sid in spec_keys:
         if rows[sid]["kind"] == "epic":
-            kids = [str(fm.get("status") or "") for fm, _ in specs.values()
+            kids = [(k, str(fm.get("status") or "")) for k, (fm, _) in specs.items()
                     if str(fm.get("parent") or "") == sid]
             parts[sid] = rows[sid]["parts"] = {
-                "finished": sum(s in CLOSED for s in kids), "total": len(kids)}
+                "finished": sum(s in CLOSED for _, s in kids), "total": len(kids)}
+            rows[sid]["progress"] = _progress(
+                [(s, k in spec_keys and rows[k]["started"]) for k, s in kids])
 
     _actions(cfg, rows.values())                        # after `needs`, `cycle` and `parts`
     for parent, kids in children.items():
         rows[parent]["children"] = [rows[k] for k in sorted(kids, key=order)]
-    found: dict = {}
-    for key in sorted(top, key=order):
+    for key, row in rows.items():                       # nested rows too: the page words them
         unreadable = key in spec_keys and specs[key][0].get(UNREADABLE)
         blocked = bool(unmet[key]) or key in cycle_of or bool(unreadable)   # admission blocks it
-        section = _section(rows[key], live.get(key), newest.get(key), blocked, parts.get(key))
-        found.setdefault(section, []).append(rows[key])
+        row["section"] = _section(row, live.get(key), newest.get(key), blocked, parts.get(key))
+    found: dict = {}
+    for key in sorted(top, key=order):
+        found.setdefault(rows[key]["section"], []).append(rows[key])
 
     states = [s.get("state") for s in campaigns]
     total = Q.slots_for(cfg)

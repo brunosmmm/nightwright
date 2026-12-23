@@ -22,6 +22,8 @@ Every 200 replaces the whole list, so focus is lost and the reading position can
 This is the rest of IDEA-1571. SPEC-0635 left it here (Non-goals, first bullet) with the decisions
 this spec carries out. IDEA-1572 (actions on an opened row) waits for it.
 
+Note (2026-12-23): the page layout of this spec was replaced by SPEC-0638.
+
 ## Goals / Non-goals
 
 **Goals**
