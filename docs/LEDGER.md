@@ -376,7 +376,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0556](./specs/0556-resumable-implementer-and-reviewer-sessions.md) | Resumable implementer and reviewer sessions per backend, with a fresh-session fallback | feature | in-progress | — | 2026-11-11 |
 | [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) | Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) | feature | accepted | — | 2026-11-12 |
 | [SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) | Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow | epic | accepted | M9: agentic workflow | 2026-12-21 |
-| [SPEC-0630](./specs/0630-a-steward-deferring-a-parked-campaign-to-the.md) | nw queue escalate --defer: a deferral of a parked campaign opens a human-only escalation with default options | feature | accepted | — | 2026-12-22 |
 
 ## Done
 
@@ -926,6 +925,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0626](./specs/0626-review-personas-are-told-to-read-packet-loop-n.md) | Inline the review packet into persona prompts instead of pointing at a file they cannot read | feature | done | — | 2026-12-22 |
 | [SPEC-0628](./specs/0628-drilldown-time-view-counts-parked-time-as-other.md) | Drilldown time view: leave parked time out of wall time and wait, and report it on its own | feature | done | — | 2026-12-22 |
 | [SPEC-0629](./specs/0629-dashboard-parked-campaign-handover-card-and-actions.md) | Dashboard drilldown of a parked campaign: a handover card, resume / abandon / ask actions and folded history | feature | done | — | 2026-12-22 |
+| [SPEC-0630](./specs/0630-a-steward-deferring-a-parked-campaign-to-the.md) | nw queue escalate --defer: a deferral of a parked campaign opens a human-only escalation with default options | feature | done | — | 2026-12-22 |
 
 ## Superseded / rejected
 

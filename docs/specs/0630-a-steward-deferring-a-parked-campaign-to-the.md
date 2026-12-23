@@ -1,7 +1,7 @@
 ---
 id: SPEC-0630
 title: "nw queue escalate --defer: a deferral of a parked campaign opens a human-only escalation with default options"
-status: accepted
+status: done
 owner: user
 kind: feature
 created: 2026-12-22
@@ -124,21 +124,21 @@ does what the label says.
 
 ## Acceptance criteria
 
-- [ ] `escalate <cid> --defer --yes` on a `loop_exhausted` park writes one open record of kind
+- [x] `escalate <cid> --defer --yes` on a `loop_exhausted` park writes one open record of kind
       `deferral`, parks `human_decision` with `escalated_from: loop_exhausted` and no `park.auto`,
       mails `human`, runs the notification, and the record appears in the dashboard inbox.
-- [ ] Without `--option` the options follow the table (target, loop reset, cap raise, and "ship
+- [x] Without `--option` the options follow the table (target, loop reset, cap raise, and "ship
       with follow-ups" only when the campaign has answerable findings, is not a merge campaign and
       the override can be planned) and the facts start with the origin reason and findings. Given
       `--option` values replace the default options.
-- [ ] `--defer` is refused without a campaign, on a campaign that is not parked, and with topic
+- [x] `--defer` is refused without a campaign, on a campaign that is not parked, and with topic
       `recovery` or `judgment`. A deferral with `--recommend` is never returned by `timeouts_due`
       and `--auto` refuses it.
-- [ ] A second `--defer` on the same campaign is refused, names the open id and writes nothing.
-- [ ] Choosing "ship with follow-ups" stores waivers for exactly the listed findings and returns
+- [x] A second `--defer` on the same campaign is refused, names the open id and writes nothing.
+- [x] Choosing "ship with follow-ups" stores waivers for exactly the listed findings and returns
       an `override` answer; "one more try" and "abandon" return `choose` answers. Each closes the
       same record from the CLI and from the dashboard answer routes.
-- [ ] Both skills carry the instructions in the Design's Skills section.
+- [x] Both skills carry the instructions in the Design's Skills section.
 
 ## Test plan
 
@@ -161,6 +161,36 @@ does what the label says.
   `nw queue escalate` without `--defer` keeps its current behaviour (existing
   `tests/test_agentic_escalations*.py` pass unchanged).
 
+### Test record (2026-12-22)
+
+- `tests/test_deferred_park_escalation.py` with `tests/test_agentic_escalations*.py`,
+  `tests/test_agentic_escalation_timeout.py` and `tests/test_dashboard_answers.py`: 248 passed.
+  The existing escalation tests are unchanged.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Affected tests (`tools/affected_tests.py --guards --exclude-marks integration,tui,remote,perf`,
+  156 of 410 files): 4474 passed, 3 skipped. The full suite is left to gating.
+- Manual, on a scratch data dir with a copy of the IDEA-1160 campaign and the user's profile
+  files: `--defer` opened ESC-0001 with the three default options and 16 finding facts. A
+  headless Firefox screenshot of the dashboard showed it under Needs you. `notify-send` returned
+  ok; the notification itself was not watched on screen.
+
+### As shipped
+
+Differences from the Design, mostly from the spec-review findings carried into implementation:
+
+- Finding facts are `<id>: <severity>: <title>`. When "Ship with follow-ups" is offered, every
+  waived finding is listed; the cap of 10 applies otherwise (including with `--option`).
+- The "Ship with follow-ups" label ends with `, including <M> unmet acceptance criteria` when the
+  waiver clears any unmet AC.
+- The park detail in the first fact is cut at 300 characters (a real `loop_exhausted` detail
+  carries the whole fix brief).
+- The steward skill says a `deferral` record is answered only with the human's own words; the
+  step 4 "Human away" rule does not apply to it.
+- The dashboard plan response shows the effect text of the answer's own kind, so choosing a
+  waiving option reads as an override.
+- A review that cannot be read (for example an unknown profile) does not block `--defer`; the
+  findings and the follow-up option are left out.
+
 ## Rollout / migration
 
 1. Merge. The record changes are additive (`kind: deferral`, option `waive`).
@@ -170,11 +200,11 @@ does what the label says.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status and date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status and date).
 
 ## Open questions
 

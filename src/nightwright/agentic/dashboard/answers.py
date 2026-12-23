@@ -226,7 +226,9 @@ def plan(cfg, esc_id, body, identity: Identity, csrf, now: float | None = None) 
     classify(cfg, rec)
     p = _plan(cfg, esc_id, kw)
     token, exp = mint_token(csrf, identity, rec, canon, now)
-    return {"plan": _plan_view(p), "effect": _effect(rec, form, bool(p.get("reverses"))),
+    # the answer's own kind: a `choose` of a waiving option is an override (SPEC-0630)
+    effect = _effect(rec, p["answer"]["kind"], bool(p.get("reverses")))
+    return {"plan": _plan_view(p), "effect": effect,
             "plan_token": token,
             "expires_at": dt.datetime.fromtimestamp(exp).astimezone().isoformat(
                 timespec="seconds")}

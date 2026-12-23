@@ -257,12 +257,68 @@ def _create(cfg, fields: dict) -> dict:
 
 # ---- escalate --------------------------------------------------------------------------------
 
+_DEFER_FINDINGS, _DEFER_DETAIL_CHARS = 10, 300
+
+
+def _check_recommend(recommend, opts) -> None:
+    if not opts:
+        raise ValueError("--recommend needs at least one --option")
+    if not 1 <= recommend <= len(opts):
+        raise ValueError(f"--recommend {recommend} is not an option (1-{len(opts)})")
+
+
+def _deferral(cfg, st: dict, given: list) -> tuple[list[dict], list[str]]:
+    """SPEC-0630: the options and the facts of a deferral of the parked `st`: the caller's
+    `given` options, else the default ones. A "ship with follow-ups" default stores the finding
+    ids it waives, and then every finding is a fact."""
+    from . import queue as Q
+    park = st.get("park") or {}
+    origin = park.get("escalated_from") or park.get("reason")
+    try:
+        findings = answerable_findings(cfg, st)
+    except (ValueError, OSError, KeyError, TypeError):    # an unreadable review: still defer
+        findings = []
+    allowed = Q.RESUME_ALLOWLIST.get(origin)
+    target = allowed[0] if allowed else park.get("resume_to") or "IMPLEMENTING"
+    again = f"One more try: resume --to {target} with the open findings as the brief"
+    if origin == "loop_exhausted":
+        again += ", reset the loop counter"
+    cap = (st.get("cost") or {}).get("cap_usd")
+    if origin == "cost_cap" and cap is not None:
+        again += f", raise the cost cap to ${1.5 * float(cap):.2f}"
+    options, ship = [{"label": again}], False
+    if not given and findings and st.get("kind") != "merge":
+        ids = [f["id"] for f in findings]
+        try:                              # offered only when answering it can be planned
+            ov = _plan_override(cfg, {"id": "ESC-0000", "campaign": st["id"]}, ids, (),
+                                "ship with follow-ups")
+        except ValueError:
+            pass
+        else:
+            label = (f"Ship with follow-ups: waive the {len(ids)} open findings "
+                     f"({', '.join(ids)}), file them as follow-ups and review again")
+            if ov["implicitly_attested"]:
+                label += (f", including {len(ov['implicitly_attested'])} unmet acceptance "
+                          f"criteria")
+            options.append({"label": label, "waive": ids})
+            ship = True
+    options.append({"label": "Abandon the campaign"})
+    shown = findings if ship else findings[:_DEFER_FINDINGS]
+    facts = [f"parked {origin}: {_cut(park.get('detail') or '', _DEFER_DETAIL_CHARS)}",
+             *(f"{f['id']}: {f['severity']}: {f['title']}" for f in shown)]
+    if len(findings) > len(shown):
+        facts.append(f"and {len(findings) - len(shown)} more findings")
+    return given or [{"n": i, **o} for i, o in enumerate(options, 1)], facts
+
+
 def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=(),
-                  frm=None, kind=None, topic=None) -> dict:
+                  frm=None, kind=None, topic=None, defer=False) -> dict:
     """Validate and describe an escalation (pure: writes nothing). `kind` (SPEC-0342) says
     what a record is about (`worker_lost`); None for an ordinary question. `topic` (SPEC-0425)
     is one of `TOPICS`; a recommended escalation needs one (a `RECOVERY_KINDS` kind counts as
-    `recovery`), so whether it may time out is always a deliberate choice."""
+    `recovery`), so whether it may time out is always a deliberate choice. `defer` (SPEC-0630)
+    defers a PARKED campaign to the human: a human-only record of kind `deferral`, with default
+    options when none are given."""
     from . import queue as Q
     frm = M.validate_address(cfg, frm or os.environ.get("NW_MAILBOX_ADDR") or "conductor")
     question = (question or "").strip()
@@ -271,11 +327,15 @@ def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=
     opts = [{"n": i, "label": str(o).strip()} for i, o in enumerate(options, 1)]
     if any(not o["label"] for o in opts):
         raise ValueError("empty --option")
-    if recommend is not None:
-        if not opts:
-            raise ValueError("--recommend needs at least one --option")
-        if not 1 <= recommend <= len(opts):
-            raise ValueError(f"--recommend {recommend} is not an option (1-{len(opts)})")
+    if defer:
+        if not campaign:
+            raise ValueError("--defer needs a campaign")
+        if topic in AUTO_TOPICS:
+            raise ValueError(f"--defer is the human's decision: --topic {topic} can time out; "
+                             f"use one of {', '.join(HUMAN_ONLY_TOPICS)}")
+        topic, kind = topic or "scope", "deferral"
+    if recommend is not None and (opts or not defer):
+        _check_recommend(recommend, opts)
     if topic is not None and topic not in TOPICS:
         raise ValueError(f"--topic {topic!r} is not a topic ({', '.join(TOPICS)})")
     if recommend is not None and topic is None and kind not in RECOVERY_KINDS:
@@ -292,10 +352,13 @@ def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=
     s = st.get("state")
     if s in Q.TERMINAL_STATES:
         raise ValueError(f"{campaign} is {s}; nothing to escalate")
+    if defer and s != "PARKED":
+        raise ValueError(f"{campaign} is {s}, not PARKED; --defer defers a parked campaign")
     other = open_for(cfg, campaign)
     if other:
-        raise ValueError(f"{campaign} already has an open escalation, {other['id']}; "
-                         f"withdraw it first (nw escalations withdraw {other['id']})")
+        how = (f"use that record (nw escalations show {other['id']})" if defer else
+               f"withdraw it first (nw escalations withdraw {other['id']})")
+        raise ValueError(f"{campaign} already has an open escalation, {other['id']}; {how}")
     plan.update(spec_id=st.get("spec_id"), project=st.get("project"), state=s)
     if s == "PARKED":
         park = st.get("park") or {}
@@ -305,6 +368,11 @@ def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=
         origin = park.get("escalated_from") if reason == "human_decision" else reason
         plan["park"] = {"escalated_from": origin, "resume_to": park.get("resume_to"),
                         "mode": "immediate"}
+        if defer:
+            plan["options"], found = _deferral(cfg, st, opts)
+            plan["facts"] = found + facts
+            if recommend is not None:
+                _check_recommend(recommend, plan["options"])
         return plan
     pp = Q.plan_park(cfg, campaign, question)
     plan["park"] = {"escalated_from": None, "resume_to": pp["resume_to"], "mode": pp["mode"]}
@@ -672,6 +740,12 @@ def plan_answer(cfg, esc_id, *, choose=None, text=None, waive=(), attest=(), rea
             raise ValueError(f"--choose {v!r} is not an option of {esc_id} "
                              f"(1-{len(opts)} or a label: {', '.join(o['label'] for o in opts)})")
         answer.update(choice=hit["n"], label=hit["label"])
+        if hit.get("waive"):          # SPEC-0630: "ship with follow-ups" is an override
+            ov = _plan_override(cfg, rec, hit["waive"], (), answer["note"]
+                                or f"human chose ship with follow-ups on {esc_id}")
+            answer.update(kind="override", waive=[w["id"] for w in ov["waive"]],
+                          attest=ov["attest"], reason=ov["reason"])
+            plan["override"] = ov
     elif kind == "text":
         if not str(text).strip():
             raise ValueError("empty --text")

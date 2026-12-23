@@ -249,7 +249,10 @@ Your context is not the record; the files are. `nw queue conductor-brief` shows
   conductor never asks the human directly): campaign, the
   facts, what you recommend, what you need decided. First hop: if a steward is armed for the
   campaign's project, mail it (`--to steward:<P> --kind question`); it asks the human and answers
-  with `nw escalations answer`. No steward, or silent past the timeout: `nw queue escalate`. Routine recovery, blocker clearing and
+  with `nw escalations answer`. No steward, or silent past the timeout: `nw queue escalate`.
+  **A steward reply that defers to the human without an `ESC-NNNN`** on a parked campaign: run
+  `nw queue escalate <campaign> --defer --question "…" --fact "…" --from conductor --yes`
+  yourself (SPEC-0630: human-only, default options), and do not record a `wait`. Routine recovery, blocker clearing and
   judgment calls never go to the human. Every "escalate" in the table above means this:
   `nw queue escalate <campaign> --question "…" --option "…" --option "…" --recommend N
   --topic <topic> --fact "…" --yes` (no campaign for a runner or global matter). Every

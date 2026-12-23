@@ -66,6 +66,15 @@ the `--resume` command it names, once; never relaunch or stop yourself.
    on <question>" is **not** an answer: you are the human's channel. Ask the human in this
    session (you may block; you serve one project), then answer the conductor or run
    `nw escalations answer`. Prefer deciding yourself on judgment calls (decide, don't defer).
+   **Deferring a parked campaign:** when a parked campaign needs the human, run
+   `nw queue escalate <cid> --defer --question "…" --fact "…" --from steward:<P> --yes`
+   **first** (this queue write is yours; it opens the record with default options and mails the
+   human), then answer the conductor with the `ESC-NNNN`. You may also ask in your session, and
+   close the record with the human's answer:
+   `nw escalations answer <id> --choose <n> --by steward:<P> --yes`. A second `--defer` is
+   refused and names the open record: use that one. "Human away" leaves that record open. A
+   record of kind `deferral` is answered only with the human's own words; the "Human away …
+   decide it yourself" rule below does not apply to it.
    **Escalations for your project** arrive as `question` mail carrying `ESC-NNNN`: ask the
    human, and on their answer run `nw escalations answer <id> ... --by steward:<P> --yes`.
    **Human away** (no reply, or "you decide"): decide it yourself if it is a judgment call or a

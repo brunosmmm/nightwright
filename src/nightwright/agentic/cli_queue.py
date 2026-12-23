@@ -2439,18 +2439,22 @@ def attach(queue_group):
                        "human-only")
     @click.option("--from", "frm", default=None,
                   help="who escalates (default: $NW_MAILBOX_ADDR, then conductor)")
+    @click.option("--defer", is_flag=True,
+                  help="defer a PARKED campaign to the human (SPEC-0630): human-only, default "
+                       "options unless --option is given")
     @click.option("--yes", "do_write", is_flag=True, help="apply (default is dry-run)")
     @click.option("--json", "as_json", is_flag=True, help="emit nw.queue.escalate.v1 JSON")
     @click.pass_obj
-    def queue_escalate(cfg, campaign, question, options, recommend, facts, topic, frm, do_write,
-                       as_json):
+    def queue_escalate(cfg, campaign, question, options, recommend, facts, topic, frm, defer,
+                       do_write, as_json):
         """Escalate a decision to the human (SPEC-0232): an ESC record, the campaign parked as
         `human_decision`, mail to `human` and a desktop notification. Without CAMPAIGN the
         escalation is about the runner or the queue as a whole and parks nothing."""
         from . import escalations as ESC
         try:
             plan = ESC.plan_escalate(cfg, campaign, question=question, options=options,
-                                     recommend=recommend, facts=facts, frm=frm, topic=topic)
+                                     recommend=recommend, facts=facts, frm=frm, topic=topic,
+                                     defer=defer)
             rec = ESC.apply_escalate(cfg, plan) if do_write else None
         except (ValueError, OSError) as e:
             raise click.ClickException(str(e))
