@@ -18,6 +18,8 @@ _LIMIT_PARKS = frozenset({"loop_exhausted", "round_budget", "diverging"})
 # entering one of these accepts the work: a retry, a waiver or a resume past a send-back
 _ACCEPTING = ("GATING", "REVIEWING", "CLOSING")
 _FAILED_FROM = {"GATING": "tests", "CLOSING": "closing"}
+# where a limit park stopped an attempt with no failure mark; elsewhere nothing ran to name
+_STOPPED_IN = {"GATING": "tests", "TRIAGING": "tests", "CLOSING": "closing"}
 
 
 def _seq(event) -> int:
@@ -30,6 +32,7 @@ def _walk(state: dict, ledger: list, outcomes: list) -> tuple:
     by_seq = {o["seq"]: o for o in outcomes}
     attempts: list = []
     mark = working = None                 # mark: how the open attempt failed, until it is ruled on
+    escalated = None                      # a `park` event's `escalated_from`
 
     def is_open():
         return bool(attempts) and attempts[-1]["end"] is None
@@ -51,12 +54,20 @@ def _walk(state: dict, ledger: list, outcomes: list) -> tuple:
                 attempts[-1].update(end="review", **found)
                 mark = None
             continue
+        if kind == "park":
+            escalated = ev.get("escalated_from")
+        elif kind == "resume" and ev.get("to") in _ACCEPTING:
+            mark = None                   # also when it first waits for a slot
+            reopen()
         if kind != "transition":
             continue
         to = ev.get("to")
         if to == "PARKED":
-            if ev.get("reason") in _LIMIT_PARKS and is_open():
-                attempts[-1]["end"] = mark or "review"
+            reason = ev.get("reason")
+            if reason == "human_decision":        # a limit park under a pending escalation
+                reason = escalated
+            if reason in _LIMIT_PARKS and is_open():
+                attempts[-1]["end"] = mark or _STOPPED_IN.get(working, "limit")
                 mark = None
         elif to == "TRIAGING":
             if is_open():

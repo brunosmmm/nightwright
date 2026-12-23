@@ -341,15 +341,25 @@ The home-only card code in `app.js` (`flowCard`, `badgeText`) and its `.flow-car
   and IDEA-1160 (after the seventh send-back) read as their ledgers and the criteria say. Layout
   matched the mockup, no sideways scroll, no console or CSP message.
 - The full suite was left to gating.
+- After review: `tests/test_dashboard_layout.py` measures the page in headless Chromium at 390 px
+  (no sideways scroll, facts under the track, full-width items, wrapping chips) and at 1500 px
+  (facts beside the track). It passes here and skips on a box with no Chromium.
+  Affected tests (`affected_tests.py --guards`, slow marks excluded): 2141 passed, 3 skipped
+  (manual stub, a busy port, no IPv6). `test_tiers.py --check` and `spec_lint.py` exit 0.
 
 ### As shipped
 
 - Manual verification used `make_server` from a small script: there is no `nw dashboard serve`
   command.
 - Cases the Design leaves open: `at` is `review` in `DIVERGENCE_TRIAGE`, and the last working
-  stage in `ABANDONED` (so earlier steps show done). A limit park on an open attempt with no
-  failure mark and no review `fix` ends it as `review`. A review send-back with no score shows
+  stage in `ABANDONED` (so earlier steps show done). A review send-back with no score shows
   `Review` / `sent back` with the hatched placeholder.
+- A limit park on an open attempt with no failure mark ends it as `tests` when it stopped in
+  `GATING` or `TRIAGING`, as `closing` in `CLOSING`, and otherwise as a fourth `end` value,
+  `"limit"`, drawn as `Sent back` / `limit reached`, so no chip claims a review that did not run.
+- A limit park recorded as `human_decision` (an escalation was pending) is read from the `park`
+  event's `escalated_from`. A `resume` event to `GATING`, `REVIEWING` or `CLOSING` also reopens
+  the attempt, so a resume that waited for a slot stays reopened if parked again.
 - A `WAITING` row's wait line is the campaign-slot wait (`Waiting for a campaign slot …`).
 - The `progress` CSS rules stay: the colour-token tests name them, although no page element draws
   a `<progress>` now.

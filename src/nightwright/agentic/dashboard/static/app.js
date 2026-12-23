@@ -248,6 +248,7 @@ function attemptChip(a, passScore) {
   var chip = { kind: "chip", n: a.n, title: "Review", sub: "sent back", score: score, pass: num(passScore) };
   if (a.end === "tests") chip.title = "Tests failed";
   else if (a.end === "closing") chip.title = "Closing check failed";
+  else if (a.end === "limit") { chip.title = "Sent back"; chip.sub = "limit reached"; }
   else if (score !== null) {
     chip.title = "Review " + score;
     if (num(a.to_fix) > 0) chip.sub = a.to_fix + " to fix";
@@ -291,6 +292,9 @@ function progressModel(row) {
 
   var abandoned = row.state === "ABANDONED";
   var held = row.state === "PARKED" ? "parked" : isWaiting(row) ? "waiting" : null;
+  /* states that draw no attempt once all were sent back; QUEUED and the rest keep the idle box */
+  var stopped = abandoned || ["PARKED", "WAITING", "DIVERGENCE_TRIAGE"].indexOf(row.state) >= 0 ||
+    (held === "waiting" && (row.state === "GATING" || row.state === "CLOSING"));
   var line = null;
   if (held === "parked") {
     var reason = p.park_reason === "loop_exhausted" ? "no fix rounds left" :
@@ -328,7 +332,7 @@ function progressModel(row) {
       box.n = open.n;
       box.steps = inBox.map(function (s) { return step(s); });
       if (abandoned) box.note = "Abandoned";
-    } else if (n && (held || abandoned || row.state === "DIVERGENCE_TRIAGE")) {
+    } else if (n && stopped) {
       if (row.state === "DIVERGENCE_TRIAGE") box.note = "Triage: fix rounds not converging";
       if (abandoned) box.note = "Abandoned";
     } else {

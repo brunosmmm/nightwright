@@ -591,6 +591,8 @@ test("SPEC-0640 progressModel: chips and their folding", () => {
     ["Closing check failed", "sent back", null]]);
   assert.equal(chips([back(1, 72, 0), att(2)], { pass_score: null })[0][1], "sent back");
   assert.equal(chips([back(1, 60, 0), att(2)], { pass_score: 70 })[0][1], "below 70");
+  assert.deepEqual(chips([att(1, "limit"), att(2)]), [["Sent back", "limit reached", null]]);
+  assert.deepEqual(chips([att(1, "review"), att(2)]), [["Review", "sent back", null]]);
   const seven = [1, 2, 3, 4, 5, 6, 7].map((n) => back(n, n * 10));
   assert.deepEqual(chips([...seven, att(8)]).map((c) => c[0]),
     ["4 earlier", "Review 50", "Review 60", "Review 70"]);
@@ -616,6 +618,16 @@ test("SPEC-0640 progressModel: the current box, parked and waiting", () => {
   const spent = model("PARKED", { attempts: [back(1)], at: "build", park_reason: "loop_exhausted" });
   assert.deepEqual(boxOf(spent).steps, []);
   assert.deepEqual(boxOf(spent).line, { text: "Parked: no fix rounds left", status: "parked" });
+
+  // held in the queue after a send-back: still the idle box, with the line
+  const queued = model("QUEUED", { attempts: [back(1)], at: null }, { wait_text: "waiting on X" });
+  assert.ok(boxOf(queued).idle);
+  assert.deepEqual(statuses(boxOf(queued)), ["todo", "todo", "todo"]);
+  assert.equal(boxOf(queued).line.text, "Waiting on X");
+  for (const state of ["GATING", "CLOSING"]) {
+    const spentWait = model(state, { attempts: [back(1)] }, { wait_text: "waiting" });
+    assert.deepEqual(boxOf(spentWait).steps, [], state);
+  }
 
   const merge = model("PARKED", { stages: ["close", "delivered"], attempts: [], at: "close",
     park_reason: "rebase_conflict" });
@@ -686,6 +698,16 @@ test("SPEC-0640 rows: the track is a list beside the button, with glyphs, hidden
   assert.equal(t.location.hash, "#/c/C%201");
 });
 
+test("SPEC-0640 rows: a gauge without a pass line, and a review send-back without a score", async () => {
+  const progress = prog({ pass_score: null, attempts: [back(1, 44), att(2, "review"), att(3)] });
+  const t = await show(snap({ active: [flowRow("C 1", { progress })] }));
+  const track = trackOf(rowsOf(t)[0]);
+  const [scored, unscored] = byClass(track, "tk-gauge");
+  assert.deepEqual(scored.children.map((c) => c.tag), ["rect"]);
+  assert.ok(unscored.classList.contains("is-none") && unscored.children.length === 0);
+  assert.equal(track.children[2].textContent, "Attempt 2Reviewsent back");
+});
+
 test("SPEC-0640 rows: facts say who, what was spent and how old", async () => {
   const run = { kind: "run", persona: "review_collator", elapsed_s: 5 };
   const active = (c, over) => flowRow(c, { cost_usd: 2.63, cap_usd: 15, age_s: 5, activity: run, ...over });
@@ -711,8 +733,12 @@ test("SPEC-0640 rows: one redraw per change, keeping focus otherwise", async () 
   t.script.push(ok(body("r2", { cost_usd: 9 }), GEN));
   await t.app.poll();
   assert.ok(cardsOf(t)[0] === first && t.doc.activeElement === first);
-  for (const [rev, over] of [["r3", { progress: prog({ at: "tests" }) }],
-    ["r4", { progress: prog({ at: "tests" }), wait_text: "waiting for a gate slot" }]]) {
+  const steps = [{ progress: prog({ at: "tests" }) }, { wait_text: "waiting for a gate slot" },
+    { state: "GATING" }, { why: "another why" }, { label: "SPEC-2" }, { spec_title: "A title" }];
+  let shown = {};
+  for (const [i, step] of steps.entries()) {
+    const rev = `r${i + 3}`;
+    const over = shown = { ...shown, ...step };           // one field changes each time
     const before = cardsOf(t)[0];
     t.script.push(ok(body(rev, over), GEN));
     await t.app.poll();

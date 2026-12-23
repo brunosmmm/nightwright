@@ -209,6 +209,27 @@ def test_unchanged_campaigns_are_neither_read_nor_derived_again(fx, monkeypatch)
     assert ledgers == [LOOPING] and derived[cold:] == [LOOPING]
 
 
+def test_progress_follows_a_changed_profile_limit(fx, tmp_path):
+    cfg = fx["cfg"]
+    profile = tmp_path / "repo" / ".nw" / "profiles" / "balanced.yaml"
+    profile.parent.mkdir(parents=True)
+    state = S.read_state(cfg, LOOPING)
+    state["repo"]["root"] = str(tmp_path / "repo")
+    S.write_state(cfg, LOOPING, state)
+    dp = {"active": [{"campaign": LOOPING}]}
+    for loop_max, left in ((5, 3), (9, 7)):            # the campaign's files do not change
+        profile.write_text(f"schema: nw.profile.v1\nloop_max: {loop_max}\n")
+        assert FC.decorate(cfg, dp)["active"][0]["progress"]["fix_rounds_left"] == left
+
+
+def test_a_waiting_for_of_the_wrong_shape_does_not_fail_the_section(fx):
+    dp = {"active": [{"campaign": LOOPING, "waiting_for": {"kind": "gate_slot", "held": 3}},
+                     {"campaign": ACTIVE}]}
+    bad, good = FC.decorate(fx["cfg"], dp)["active"]
+    assert bad["wait_text"] == "waiting" and "error" not in bad["progress"]
+    assert "error" not in good["progress"]
+
+
 def test_one_failing_progress_marks_that_row_only(fx, monkeypatch):
     real = AT.progress
 

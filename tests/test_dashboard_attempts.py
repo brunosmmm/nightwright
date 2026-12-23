@@ -136,8 +136,37 @@ def test_limit_parks_end_the_attempt():
     got = got_of(*START, "TRIAGING", ("PARKED", "loop_exhausted"))
     assert ends(got) == ["tests"]
     for reason in ("loop_exhausted", "round_budget", "diverging"):
-        assert ends(got_of(*START, "REVIEWING", ("PARKED", reason))) == ["review"], reason
+        # no `fix` ended it: no chip may claim that a review did
+        assert ends(got_of(*START, "REVIEWING", ("PARKED", reason))) == ["limit"], reason
+        assert ends(got_of("OPENING", "IMPLEMENTING", ("PARKED", reason))) == ["limit"], reason
+        assert ends(got_of(*START, ("PARKED", reason))) == ["tests"], reason
+        assert ends(got_of(*START, "CLOSING", ("PARKED", reason))) == ["closing"], reason
+        assert ends(got_of(*START, "REVIEWING", "fix:44", ("PARKED", reason))) == ["review"], reason
     assert ends(got_of(*START, "REVIEWING", ("PARKED", "cost_cap"))) == [None]
+
+
+@pytest.mark.parametrize("ruling", [("GATING", "retry_gate"), ("REVIEWING", "gate_waiver")])
+def test_a_retry_or_waiver_drops_the_failure_mark(ruling):
+    steps = (*START, "TRIAGING", ruling, ("PARKED", "human"), "IMPLEMENTING")
+    assert ends(got_of(*steps)) == [None]
+
+
+@pytest.mark.parametrize("escalated,want", [("loop_exhausted", ["tests"]), ("cost_cap", [None]),
+                                            (None, [None])])
+def test_a_limit_park_recorded_as_human_decision(escalated, want):
+    state, ledger = mk(*START, "TRIAGING", ("PARKED", "human_decision"))
+    ledger.insert(-1, {"seq": ledger[-1]["seq"], "type": "park", "reason": "human_decision",
+                       "escalated_from": escalated})
+    assert ends(AT.progress(state, ledger)) == want
+
+
+@pytest.mark.parametrize("resume", ["REVIEWING", "CLOSING"])
+def test_a_resume_that_waited_for_a_slot_stays_reopened_when_parked_again(resume):
+    state, ledger = mk(*START, "REVIEWING", "fix:44", ("PARKED", "loop_exhausted"), "WAITING",
+                       ("PARKED", "human"))
+    seq = ledger[-2]["seq"]                             # the queue records it before WAITING
+    ledger.insert(-2, {"seq": seq, "type": "resume", "to": resume})
+    assert ends(AT.progress(state, ledger)) == [None]
 
 
 @pytest.mark.parametrize("resume", ["REVIEWING", "GATING", "CLOSING"])

@@ -77,6 +77,13 @@ def _progress(cfg, campaign_id, seen: dict, limits: dict) -> dict:
         return {"error": f"{type(e).__name__}: {e}"}
 
 
+def _wait_text(waiting) -> str:
+    try:
+        return JY.waiting_text(waiting)
+    except Exception:                               # noqa: BLE001 - one row, not the section
+        return "waiting"
+
+
 def decorate(cfg, payload: dict) -> dict:
     """`payload`'s card sections as new rows, each with `flow`: the overlay, or
     `{"error": ...}` when that campaign's failed. In-flight rows also get `progress` (same error
@@ -103,7 +110,7 @@ def decorate(cfg, payload: dict) -> dict:
             if name != "delivered":
                 new["progress"] = _progress(cfg, row.get("campaign"), seen, limits)
                 if row.get("waiting_for") is not None:
-                    new["wait_text"] = JY.waiting_text(row["waiting_for"])
+                    new["wait_text"] = _wait_text(row["waiting_for"])
             out[name].append(new)
     _CACHE = seen
     return {**payload, **out}
