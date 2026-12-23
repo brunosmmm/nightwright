@@ -1,0 +1,200 @@
+---
+id: SPEC-0634
+title: "nw gate run, sentinel and cadence jobs survive a laptop sleep: submit and re-attach instead of a gate-job that cancels on disconnect"
+status: proposed
+owner: user
+created: 2026-12-22
+kind: feature
+milestone: "M9: agentic workflow"
+tags: [agentic, workers, slurm, gates]
+depends_on: [SPEC-0633, SPEC-0341]
+source_idea: IDEA-1573
+---
+
+## Context
+
+[SPEC-0513](./0513-slurm-jobs-survive-laptop-sleep.md) lets campaign gates survive a laptop
+sleep. Standalone jobs do not have this. `nw gate run`
+([SPEC-0381](./0381-gate-run-standalone-remote-gating.md)), the base-branch sentinel
+([SPEC-0379](./0379-time-based-sentinel-on-worker-slots.md)) and cadence runs all call
+`remote_gates.run_detached` (`src/nightwright/agentic/remote_gates.py`). It always uses the
+synchronous `nw worker gate-job` stream (`_dispatch`). Under Slurm, `executor_slurm.follow`
+cancels the job when that stream's stdin reaches EOF or stdout closes. So a connection that
+drops while the laptop sleeps cancels the job.
+
+Evidence: GATEJOB-3023 and GATEJOB-3025 were running when the laptop slept for 67 minutes on
+2026-11-13, and both ended `transport_error`. Those job records are gone, so the cause is
+inferred from timing and code. The first step of the implementation is to reproduce it.
+
+Campaign gates already have the other path
+([SPEC-0341](./0341-coordinator-re-attach-job-records-and-adoption.md)): `submit`, then
+`attach`, then re-attach with backoff. A job on a `lease:none` (Slurm) worker keeps running
+while nobody is attached.
+
+## Goals / Non-goals
+
+**Goals**
+- A `run_detached` job on a Slurm worker keeps running through a disconnect longer than
+  `job_lease_s`. The same caller process re-attaches and gets the result without a re-run.
+- Ctrl-C, SIGTERM, `nw gate cancel` and the SPEC-0633 runner cut still cancel the job.
+
+**Non-goals**
+- Deleting `gate-job` or anything else in SPEC-0520. This spec does not depend on SPEC-0516.
+- Adoption by a new process. A caller that dies (crash, SIGKILL, reboot) is not resumed.
+- Keeping a job alive past its lease on a leased (non-Slurm) worker.
+- Retrying a lost standalone job on another worker.
+- Pull workers: they keep their current path.
+
+## Decision
+
+1. `run_detached` uses `submit` + `attach` for every ssh worker whose cached `info` lists
+   `async` (`RJ.has_async`). A worker without it, and a pull worker, keep today's `gate-job`
+   path.
+2. The job is followed by the process that submitted it. No `remote_jobs` record is written.
+   A sleep suspends that process and does not end it, so its in-memory state is enough to
+   re-attach.
+3. Because a disconnect no longer cancels the job, the caller cancels it explicitly: every
+   exit from `run_detached` after the submit was attempted, other than with a job result,
+   sends `nw worker cancel JOB`.
+4. After a detected sleep, a passed deadline does not give a job up while the worker is
+   merely not yet reachable.
+
+This amends SPEC-0379's and SPEC-0381's "synchronous `gate-job` path only".
+
+## Design
+
+All in `agentic/remote_gates.py` unless named otherwise.
+
+**Path selection.** `run_detached` keeps its signature, return value and `RemoteFailure`
+contract. After `prepare`, when `rec.get("mode") != "pull" and RJ.has_async(rec)`, it takes
+the async path; otherwise it calls `_dispatch` as today.
+
+**Submit.** Set `header["attempt"] = 1`, build an in-memory record (`job_id` as today,
+`campaign` = `state["id"]`, `worker`, `seq_or_run`, `cursor` 0, `gates`, `timeout_s`,
+`deadline_at`, and `lease: "none"` when `WK.lease_free`), then call `_submit`. `deadline_at`
+follows `_run_async`: `max_pending_s` from the submit for a lease-free worker (re-armed by
+`started`), else `timeout_s + worker_ttl_s`.
+
+**Follow.** Move the attach / backoff / poll loop out of `_follow` into one function that
+takes a `_Job` and a stop, and returns the `GateRun`, returns None on a stop, or raises
+`_GiveUp`. `_follow` keeps the campaign effects around it (`_ATTACHED`, `detach`, record
+state). The standalone caller has none of them: it never registers in `_ATTACHED` (a
+code-change exec must not detach a sentinel or cadence run) and never writes a record. The
+`RJ.read` / `RJ.update` calls inside `_Job` already do nothing without a record.
+
+**`_Job` for a standalone run.** It takes an optional `gates_dir` and `keep_changed`. With
+`gates_dir` set, logs are written there, and `done` never reads a campaign state: changed
+files go through `_kept_changed` (`keep_changed`) or `_check_changed(frame, None)`, as
+`_dispatch` does for these callers today. Accounting and Slurm infra outcomes (`_infra`) are
+unchanged.
+
+**Cancel.** `run_detached` guards the submit and follow with one `finally`. Unless a
+`GateRun` came from the job's own frames, it sends `_cancel(worker, job_id)` and then
+`attach`es for at most `CANCEL_GRACE_S`, as `cancel_campaign` does. This covers a stop,
+`_GiveUp`, a `RemoteFailure` (including a `_submit` whose reply was lost) and
+`KeyboardInterrupt`. It is best effort: if the worker is unreachable at that moment, the job
+runs until it ends or Slurm's time limit ends it.
+
+**Outcomes.**
+- Stop: an interrupted `GateRun` with the results received so far. `gate_jobs` records
+  `cancelled`; sentinel and cadence behave as in SPEC-0633.
+- `_GiveUp(reason)`: `RemoteFailure(reason, …)`, with the worker cooldown only for a reason
+  in `_BLAME`.
+- A deadline reached on a job that never started and last reported a Slurm pending reason:
+  stage `slurm_pending`, so `nw gate run` still answers `unavailable` ("box busy"), with the
+  cooldown `_dispatch` gives that stage today.
+- Other `RemoteFailure`s: today's handling (cooldown when `f.cooldown`).
+- On any failure the run's `<seq>-*` files are deleted, as today.
+
+**Wake-up race** (`_Job.past_deadline`). Set `self.woke` when `clock.slept()` returns more
+than zero. When the deadline has passed, `woke` is set, `poll` returns None (unreachable) and
+`_now() - last_seen <= worker_ttl_s`, return False. `last_seen` has already been moved
+forward by the sleep. This lets the network come back after a wake. It applies to campaign
+jobs too.
+
+**SIGHUP** (`agentic/cli_gate.py`). A closed terminal used to cancel the job through stdin
+EOF. `_stop_on_signals` therefore also handles SIGHUP, unless SIGHUP is already ignored
+(`nohup`).
+
+## Alternatives considered
+
+- **Write `remote_jobs` records for standalone jobs** — `queue._settle_ended_remote_jobs`
+  would cancel them (they have no campaign directory), and drains would count records that
+  nothing reconciles. Changing those consumers buys only resume after a caller dies, which is
+  not wanted here.
+- **Make `gate-job` ignore stdin EOF under Slurm** — the frames would have nowhere to go and
+  the caller could not re-attach; Ctrl-C would also stop cancelling.
+- **Do SPEC-0520 whole** — a large deletion that waits for the two-node cluster.
+
+## Acceptance criteria
+
+- [ ] The failure is reproduced on the unchanged code (a dropped connection cancels a
+      `run_detached` job) and the result is recorded under As shipped.
+- [ ] With an `async` ssh worker, `run_detached` calls `submit` and `attach`, not
+      `gate-job`. Without `async`, and for a pull worker, it takes today's path.
+- [ ] On a lease-free worker, a dropped attach followed by more than `job_lease_s` of clock
+      does not cancel the job: the caller re-attaches and returns its result, with exactly one
+      `submit` and each gate run once.
+- [ ] A wake with the deadline passed and the worker unreachable for less than
+      `worker_ttl_s` does not give the job up; past `worker_ttl_s` it does.
+- [ ] A stop (SIGINT, SIGTERM, SIGHUP, `nw gate cancel`, or the SPEC-0633 cut) cancels the
+      worker job and returns an interrupted run.
+- [ ] An ignored SIGHUP stays ignored.
+- [ ] Every other exit without a result (`_GiveUp`, `RemoteFailure`, a lost `submit` reply,
+      `KeyboardInterrupt`) sends `cancel` and leaves no `<seq>-*` file.
+- [ ] A job still pending in Slurm at `max_pending_s` makes `nw gate run` end `unavailable`.
+- [ ] Logs, `changed` files (`keep_changed`), accounting and infra outcomes equal those of
+      the `gate-job` path.
+- [ ] A standalone job writes no `remote_jobs` record and is absent from `_ATTACHED`.
+
+## Test plan
+
+- **Reproduce first:** write the dropped-connection test below before the change, run it on
+  the unchanged code, and confirm it fails because the job is cancelled. If it does not,
+  stop and revise this spec.
+- **Automated tests:** new `tests/test_remote_gates_detached.py`, with the single
+  module-level marker `pytestmark = pytest.mark.remote`, built on `remote_support`
+  (`World`, `Remote`), waits from `tests/waits.py`, and clocks swapped (`RG._now`,
+  `RJ._wall` / `RJ._mono`):
+  - kill the client connection mid-gate, advance past `job_lease_s`, assert re-attach, the
+    result, one `submit`, one run of the gate;
+  - path selection with and without the `async` feature, and for a pull worker;
+  - stop mid-gate, `KeyboardInterrupt`, lost `submit` reply, give-up on TTL: each sends
+    `cancel`, the job ends, no `<seq>-*` file remains;
+  - wake with the worker unreachable, inside and beyond `worker_ttl_s`;
+  - pending until `max_pending_s` raises stage `slurm_pending`;
+  - `keep_changed`, accounting and infra frames give the same `GateRun` and logs as
+    `gate-job`;
+  - no file in `remote-jobs`, `_ATTACHED` empty.
+- **Extended tests:** `tests/test_gate_jobs.py` (SIGHUP sets the stop, stays ignored under
+  `SIG_IGN`; `slurm_pending` maps to `unavailable`). It keeps its existing marker.
+- **Tiers:** `python3 tools/test_tiers.py --check` exits 0.
+- **Manual verification** (Slurm box):
+  1. Before deploying, `nw gate run` an ad-hoc command that sleeps 25 minutes, suspend the
+     laptop for 20 minutes, wake it. Expected: `transport_error` (the reproduction).
+  2. Repeat with the change. Expected: the job passes and `sacct` shows one Slurm job.
+  3. Start another, press Ctrl-C; start another and `nw gate cancel` it. Expected: both
+     leave `squeue`.
+- **Regression guard:** affected tests
+  (`python3 tools/affected_tests.py --run uv run pytest -q`), including
+  `test_remote_gates.py`, `test_slurm_lease.py`, `test_gate_jobs.py`,
+  `test_agentic_sentinel.py` and `test_agentic_cadence_run.py`; `python3 tools/spec_lint.py`.
+
+## Rollout / migration
+
+No data migration and no worker upgrade: `submit`, `attach` and `cancel` already exist on
+workers that report `async`. The runner picks the change up on its code-change exec. SPEC-0521
+also edits `remote_gates.py`, so do not implement the two at the same time. SPEC-0520 stays
+draft; its remaining work is the deletion.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
