@@ -2742,10 +2742,13 @@ def attach(queue_group):
         """Run the project's close gates on its base HEAD now (waits for a gate slot like any
         gate run) and settle the reuse state. Exits 1 when the sentinel is red."""
         from . import sentinel as SN
+        from .scoped_signals import stop_on_signals
         cfg = ctx.obj
         pcfg = _sentinel_project(cfg, project)
         try:
-            out = SN.run(cfg, project, project_cfg=pcfg)
+            # SPEC-0634: `cut` too, so a signal also kills a running local gate
+            with stop_on_signals() as stop:
+                out = SN.run(cfg, project, project_cfg=pcfg, stop=stop, cut=stop)
             state = SN.read(cfg, project, root=pcfg.get("_root"), project_cfg=pcfg)
         except (GitError, ValueError, OSError) as e:
             raise click.ClickException(getattr(e, "tail", None) or str(e))

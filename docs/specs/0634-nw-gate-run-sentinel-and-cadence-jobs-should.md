@@ -1,10 +1,10 @@
 ---
 id: SPEC-0634
 title: "nw gate run, sentinel and cadence jobs survive a laptop sleep: submit and re-attach instead of a gate-job that cancels on disconnect"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 kind: feature
 milestone: "M9: agentic workflow"
 tags: [agentic, workers, slurm, gates]
@@ -138,28 +138,28 @@ SIGTERM and SIGHUP into its stop, leaving an ignored SIGHUP ignored (`nohup`):
 
 ## Acceptance criteria
 
-- [ ] The failure is reproduced on the unchanged code (a dropped connection cancels a
+- [x] The failure is reproduced on the unchanged code (a dropped connection cancels a
       `run_detached` job) and the result is recorded under As shipped.
-- [ ] With an `async` ssh worker, `run_detached` calls `submit` and `attach`, not
+- [x] With an `async` ssh worker, `run_detached` calls `submit` and `attach`, not
       `gate-job`. Without `async`, and for a pull worker, it takes today's path.
-- [ ] On a lease-free worker, a dropped attach followed by a detected sleep longer than
+- [x] On a lease-free worker, a dropped attach followed by a detected sleep longer than
       `job_lease_s` (`RJ._wall` and `RG._now` advance, `RJ._mono` does not) does not cancel the
       job: the caller re-attaches and returns its result, with exactly one `submit` and each
       gate run once.
-- [ ] A wake with the deadline passed and the worker unreachable for less than
+- [x] A wake with the deadline passed and the worker unreachable for less than
       `worker_ttl_s` does not give the job up; past `worker_ttl_s` it does.
-- [ ] A stop (SIGINT, SIGTERM, SIGHUP, `nw gate cancel`, or the SPEC-0633 cut) cancels the
+- [x] A stop (SIGINT, SIGTERM, SIGHUP, `nw gate cancel`, or the SPEC-0633 cut) cancels the
       worker job and returns an interrupted run.
-- [ ] SIGINT, SIGTERM and SIGHUP do this in all three entry points: `nw gate run`,
+- [x] SIGINT, SIGTERM and SIGHUP do this in all three entry points: `nw gate run`,
       `nw queue sentinel run` and the runner.
-- [ ] An ignored SIGHUP stays ignored in all three.
-- [ ] SIGINT during a local (no worker slot) `nw queue sentinel run` kills the running gate.
-- [ ] Every other exit without a result (`_GiveUp`, `RemoteFailure`, a lost `submit` reply,
+- [x] An ignored SIGHUP stays ignored in all three.
+- [x] SIGINT during a local (no worker slot) `nw queue sentinel run` kills the running gate.
+- [x] Every other exit without a result (`_GiveUp`, `RemoteFailure`, a lost `submit` reply,
       `KeyboardInterrupt`) sends `cancel` and leaves no `<seq>-*` file.
-- [ ] A job still pending in Slurm at `max_pending_s` makes `nw gate run` end `unavailable`.
-- [ ] Logs, `changed` files (`keep_changed`), accounting and infra outcomes equal those of
+- [x] A job still pending in Slurm at `max_pending_s` makes `nw gate run` end `unavailable`.
+- [x] Logs, `changed` files (`keep_changed`), accounting and infra outcomes equal those of
       the `gate-job` path.
-- [ ] A standalone job writes no `remote_jobs` record and is absent from `_ATTACHED`.
+- [x] A standalone job writes no `remote_jobs` record and is absent from `_ATTACHED`.
 
 ## Test plan
 
@@ -199,6 +199,38 @@ SIGTERM and SIGHUP into its stop, leaving an ignored SIGHUP ignored (`nohup`):
   `test_remote_gates.py`, `test_slurm_lease.py`, `test_gate_jobs.py`,
   `test_agentic_sentinel.py` and `test_agentic_cadence_run.py`; `python3 tools/spec_lint.py`.
 
+### Test record (2026-12-23)
+
+- Reproduced first, on the unchanged code: the new dropped-connection test failed with
+  `RemoteFailure` (`ssh`), and the worker's job ended `done` with `interrupted: true`.
+- `tests/test_remote_gates_detached.py` (new, 22 tests), `test_gate_jobs.py`,
+  `test_agentic_sentinel*.py`, `test_agentic_cadence*.py`, `test_remote_*.py` and
+  `test_slurm_lease.py`: 644 passed. The runner signal tests assert that the loop stops; the
+  `cancel` that a set stop causes is covered by the stop test, not end to end through the runner.
+- `test_sync_gate_slurm_pending.py` (`gate-job` path, untouched) failed one test once under
+  `-n 6`; all 4 passed when run alone.
+- `test_tiers.py --check` and `spec_lint.py` pass. The full suite was left to gating.
+- Real Slurm worker, coordinator run from this worktree: GATEJOB-5024 passed with accounting.
+  SIGINT (5028) and SIGHUP (5029) ended `cancelled` within a few seconds; `nw gate cancel`
+  (5030) ended `cancelled`. `squeue` was not queried directly.
+- **Not performed:** manual steps 1 and 2 (suspend the laptop for 20 minutes), which need a
+  person. Step 1 has to run on the code without this change.
+
+### As shipped
+
+- The dropped-connection failure was reproduced before the change (see the Test record).
+- Found on the real worker: an ssh ControlMaster keeps a killed `attach` client's stderr pipe
+  while the remote `attach` runs, so `_attach` blocked closing it and the `cancel` was sent only
+  after the job had ended (GATEJOB-5025, -5027). `_attach` now leaves a stream its reader
+  thread is still blocked on to that thread. This also applies to campaign jobs.
+- The signal helper is `scoped_signals.stop_on_signals`; `cli_gate` imports it as
+  `_stop_on_signals`.
+- The shared loop is `remote_gates._attach_until_done`.
+- A standalone `GateRun` also carries `job_id` and `event_uid`, which `gate-job` runs lack.
+- The `<seq>-*` cleanup runs on any exception, so on the `gate-job` path too.
+- A standalone job writes no record, but the no-op `RJ.update` still creates
+  `remote-jobs/.lock`.
+
 ## Rollout / migration
 
 No data migration and no worker upgrade: `submit`, `attach` and `cancel` already exist on
@@ -208,11 +240,11 @@ draft; its remaining work is the deletion.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
 - [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

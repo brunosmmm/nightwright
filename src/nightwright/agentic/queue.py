@@ -9106,7 +9106,9 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
         def _handler(signum, _frame):
             stop.set()                      # the main loop does the rest (SPEC-0229)
 
-        for sig in (signal.SIGINT, signal.SIGTERM):
+        # SPEC-0634: SIGHUP too (its sentinel or cadence job must be cancelled), unless ignored
+        hup = () if signal.getsignal(signal.SIGHUP) == signal.SIG_IGN else (signal.SIGHUP,)
+        for sig in (signal.SIGINT, signal.SIGTERM, *hup):
             try:
                 previous[sig] = signal.signal(sig, _handler)
             except ValueError:                                  # not the main thread (tests)

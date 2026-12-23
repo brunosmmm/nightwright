@@ -1158,8 +1158,9 @@ def run(worker: str, project_cfg: dict, campaign_state: dict, cfg, seq: int, own
 def run_detached(worker: str, project_cfg: dict, state: dict, cfg, seq: int, gates_dir: Path,
                  stop: threading.Event | None = None, *, keep_changed: bool = False) -> G.GateRun:
     """SPEC-0379: one gate run on `worker` for a caller that is not a campaign (the base-branch
-    sentinel): the synchronous `gate-job` path only (no `remote_jobs` record, so nothing for a
-    runner restart to adopt), logs written to `gates_dir`, and no campaign ledger. `state` is
+    sentinel): no `remote_jobs` record (so nothing for a runner restart to adopt), logs written
+    to `gates_dir`, and no campaign ledger. SPEC-0634: an ssh worker with `async` gets `submit`
+    + `attach` (`_run_standalone`), any other the synchronous `gate-job`. `state` is
     the campaign-shaped `{id, project, spec_id, repo: {worktree, base}}` `prepare` reads; its
     `id` names the job. A transport failure sets the worker's cooldown (as `_record_failure`
     does) and is raised as RemoteFailure; a stop returns an interrupted run. SPEC-0381:
@@ -1178,20 +1179,67 @@ def run_detached(worker: str, project_cfg: dict, state: dict, cfg, seq: int, gat
             raise RemoteFailure("registry", f"worker {worker!r} is not placeable", cooldown=False)
         header = prepare(rec, project_cfg, state, cfg, seq, job_id, bundle, stop=stop)
         _check_stop(stop)
+        if rec.get("mode") != "pull" and RJ.has_async(rec):
+            return _run_standalone(rec, state, cfg, seq, job_id, header, bundle, stop,
+                                   gates_dir, keep_changed)
         out = _dispatch(rec, header, bundle, cfg, cid, seq, stop, gates_dir=gates_dir,
                         keep_changed=keep_changed)
         return out.run
     except _Stopped:
         return G.GateRun(seq, False, (), started_at, round(time.monotonic() - t0, 3),
                          interrupted=True)
-    except RemoteFailure as f:
+    except BaseException as e:                  # SPEC-0634: `KeyboardInterrupt` too
         for q in gates_dir.glob(f"{seq:03d}-*"):
             q.unlink(missing_ok=True)
-        if f.cooldown:
+        if isinstance(e, RemoteFailure) and e.cooldown:
             set_cooldown(cfg, worker)
         raise
     finally:
         bundle.unlink(missing_ok=True)
+
+
+def _run_standalone(worker: dict, state: dict, cfg, seq: int, job_id: str, header: dict,
+                    bundle: Path, stop, gates_dir: Path, keep_changed: bool) -> G.GateRun:
+    """SPEC-0634: `submit`, then follow the job from this process, so a dropped connection (a
+    sleeping laptop) does not end it. The job record lives in memory only. A disconnect no
+    longer cancels, so every exit without a result from the job's frames cancels it here."""
+    started_at, t0 = store.now_iso(), time.monotonic()
+    header["attempt"] = 1
+    free = WK.lease_free(cfg, worker["name"])
+    span = RJ.max_pending_s(cfg) if free \
+        else header["timeout_s"] + RJ.settings(cfg)["worker_ttl_s"]
+    rec = {"job_id": job_id, "campaign": state["id"], "worker": worker["name"], "seq_or_run": seq,
+           "cursor": 0, "gates": [g["name"] for g in header["payload"]["gates"]],
+           "timeout_s": header["timeout_s"], "deadline_at": RJ.iso(_now() + span),
+           **({"lease": "none"} if free else {})}
+    job = run = None
+    try:
+        _submit(worker, header, bundle, cfg)
+        rec["accepted_at"] = RJ.iso(_now())     # from here an `unknown` job is a lost one
+        job = _Job(cfg, worker, rec, {"gates": header["payload"]["gates"]}, seq,
+                   gates_dir=gates_dir, keep_changed=keep_changed)
+        if not G._stop_requested(stop):         # a stop during the upload: cancel below
+            run = _attach_until_done(job, stop)
+    except RemoteFailure as f:
+        if not G._stop_requested(stop):         # a stop asked for this end
+            if (isinstance(f, _GiveUp) and f.stage == "deadline" and not job.started
+                    and job.wait_reason):
+                raise RemoteFailure("slurm_pending",
+                                    f"the job was still pending in Slurm ({job.wait_reason}) at "
+                                    f"its deadline (agentic.slurm.max_pending_s)",
+                                    cooldown=False) from f
+            raise
+    finally:
+        if run is None:                         # best effort: unreachable, it runs on
+            _cancel(worker, job_id)
+            _call(worker, "attach", job_id, "--from", job.seen if job else 0,
+                  timeout=CANCEL_GRACE_S)
+    if run is not None:
+        return run
+    if job is not None:
+        return job.interrupted()
+    return G.GateRun(seq, False, (), started_at, round(time.monotonic() - t0, 3),
+                     interrupted=True, worker=worker["name"])
 
 
 # ---- async jobs: submit, attach, re-attach, adoption, cancel (SPEC-0341) --------------------
@@ -1491,14 +1539,19 @@ class _Job:
     now: an adopted job's TTL counts from the adoption, not from the dead runner's last frame."""
 
     def __init__(self, cfg, worker: dict, rec: dict, project_cfg: dict, seq: int, *,
-                 bind: dict | None = None):
+                 bind: dict | None = None, gates_dir: Path | None = None,
+                 keep_changed: bool = False):
         self.cfg, self.worker, self.rec, self.seq = cfg, worker, rec, seq
+        # SPEC-0634: `gates_dir` marks a standalone run (no campaign state to read)
+        self.standalone, self.keep_changed = gates_dir is not None, keep_changed
+        self.woke = False                       # SPEC-0634: this process slept while following
         self.bind = bind                        # SPEC-0600: a bound job's `payload.bind`
         self.job_id = rec["job_id"]
         self.gates = project_cfg.get("gates") or []                    # SPEC-0506: `writes`
         self.order = list(rec.get("gates") or [g["name"] for g in project_cfg.get("gates") or []])
         self.names = set(self.order)
-        self.gates_dir = store.gates_dir(cfg, rec["campaign"])
+        self.gates_dir = gates_dir if self.standalone \
+            else store.gates_dir(cfg, rec["campaign"])
         self.cursor = int(rec.get("cursor") or 0)
         self.seen = 0
         self.results: list = []
@@ -1522,12 +1575,20 @@ class _Job:
         job `done` there is only replayed, however late: that costs nothing, and the deadline
         bounds waiting, not results already there (SPEC-0515: an `error` there too, whose
         final frame may be an infra outcome). SPEC-0513: time the coordinator spent asleep
-        does not count against the worker's TTL (`last_seen` moves forward by it)."""
-        self.last_seen += self.clock.slept()
+        does not count against the worker's TTL (`last_seen` moves forward by it). SPEC-0634:
+        after a sleep, a worker not yet reachable (the network is still coming back) has until
+        `worker_ttl_s` before the passed deadline gives the job up."""
+        slept = self.clock.slept()
+        self.woke = self.woke or slept > 0
+        self.last_seen += slept
         if _now() < self.deadline:
             return False
-        if poll(self.worker, self.job_id, self.seen) in ("done", "error"):
+        state = poll(self.worker, self.job_id, self.seen)
+        if state in ("done", "error"):
             self.deadline = math.inf
+            return False
+        if state is None and self.woke \
+                and _now() - self.last_seen <= RJ.settings(self.cfg)["worker_ttl_s"]:
             return False
         return True
 
@@ -1609,13 +1670,15 @@ class _Job:
         if self.bind is not None:               # SPEC-0600: before anything is accepted
             check_bound(self.bind, frame, self.worker["name"])
         accept = None
-        try:                                    # SPEC-0506: where the files would go
-            wt = (store.read_state(self.cfg, self.rec["campaign"]).get("repo") or {})["worktree"]
-            accept = _writes_acceptor(self.cfg, self.rec["campaign"], self.worker["name"],
-                                      self.gates, wt, str(self.rec.get("tree") or ""))
-        except (ValueError, KeyError):
-            pass
-        changed = _check_changed(frame, accept)
+        if not self.standalone:
+            try:                                # SPEC-0506: where the files would go
+                wt = (store.read_state(self.cfg, self.rec["campaign"]).get("repo")
+                      or {})["worktree"]
+                accept = _writes_acceptor(self.cfg, self.rec["campaign"], self.worker["name"],
+                                          self.gates, wt, str(self.rec.get("tree") or ""))
+            except (ValueError, KeyError):
+                pass
+        changed = _kept_changed(frame) if self.keep_changed else _check_changed(frame, accept)
         if [r.name for r in self.results] != self.order:
             raise RemoteFailure("protocol", f"`done` after results for "
                                             f"{[r.name for r in self.results]}, not {self.order}")
@@ -1675,11 +1738,14 @@ def _attach(job: _Job, stop):
     lines: queue.Queue = queue.Queue()
     got = False
     quiet_since = time.monotonic()
+    readers = []
     try:
         for target, stream in ((_reader, proc.stdout), (_drain, proc.stderr)):
-            threading.Thread(target=target,
-                             args=(stream, lines if target is _reader
-                                   else collections.deque(maxlen=5)), daemon=True).start()
+            t = threading.Thread(target=target,
+                                 args=(stream, lines if target is _reader
+                                       else collections.deque(maxlen=5)), daemon=True)
+            t.start()
+            readers.append((t, stream))
         while True:
             if G._stop_requested(stop):
                 return "stopped", None
@@ -1718,17 +1784,59 @@ def _attach(job: _Job, stop):
                 return "done", run
     finally:
         _end(proc, 0.0)                         # attach never cancels the job
-        _close(proc.stdout)
-        _close(proc.stderr)
+        # SPEC-0634: an ssh ControlMaster keeps the client's pipes while the remote `attach`
+        # runs, and closing a stream its thread is blocked on waits for that: the `cancel`
+        # would only be sent after the job ended. Such a stream is left to its thread.
+        for t, stream in readers:
+            t.join(_POLL_S)
+            if not t.is_alive():
+                _close(stream)
+
+
+def _attach_until_done(job: _Job, stop) -> G.GateRun | None:
+    """Attach until `done`. A dropped connection waits with backoff, then `poll --renew`s and
+    re-attaches after `seen`. Raises `_GiveUp` when the worker reports the job lost, stays
+    unreachable past `worker_ttl_s` since `last_seen_at`, or the record's `deadline_at`
+    passes. Returns None on a stop."""
+    cfg, worker, rec = job.cfg, job.worker, job.rec
+    ttl = RJ.settings(cfg)["worker_ttl_s"]
+    delay = BACKOFF_START_S
+    while True:
+        kind, val = _attach(job, stop)
+        if kind == "done":
+            return val
+        if kind == "stopped":
+            return None
+        if kind == "deadline":
+            raise _GiveUp(kind, worker, rec)
+        if kind == "lost":
+            raise _GiveUp(_gone(cfg, rec, val), worker, rec)
+        if val:                                 # frames arrived: the next drop starts over
+            delay = BACKOFF_START_S
+        while True:
+            if job.past_deadline():
+                raise _GiveUp("deadline", worker, rec)
+            if _now() - job.last_seen > ttl:
+                raise _GiveUp("unreachable", worker, rec)
+            if _sleep(delay, stop):
+                return None
+            if job.cancelled():                 # an abandon or a park whose own SSH failed
+                return job.interrupted()
+            delay = min(delay * 2, BACKOFF_MAX_S)
+            state = poll(worker, job.job_id, job.seen)
+            if state is None:
+                continue
+            job.saw_worker()
+            if state in ("lost", "unknown"):
+                raise _GiveUp(_gone(cfg, rec, state), worker, rec)
+            break
 
 
 def _follow(cfg, worker: dict, rec: dict, project_cfg: dict, seq: int, stop, *,
             bind: dict | None = None) -> Outcome:
-    """Attach until `done`. A dropped connection waits with backoff, then `poll --renew`s and
-    re-attaches after `seen`. Gives up (`_GiveUp`) when the worker reports the job lost, stays
-    unreachable past `worker_ttl_s` since `last_seen_at`, or the record's `deadline_at`
-    passes. A stop detaches: the record stays live for the next runner to adopt.
-    SPEC-0334: a pull worker's job is waited for on its record (`pull_jobs.follow_gate`)."""
+    """A campaign job's `_attach_until_done`. A stop detaches: the record stays live for the
+    next runner to adopt. SPEC-0334: a pull worker's job is waited for on its record
+    (`pull_jobs.follow_gate`)."""
     if worker.get("mode") == "pull":
         from . import pull_jobs as PJ
         return PJ.follow_gate(cfg, worker, rec, project_cfg, seq, stop)
@@ -1737,42 +1845,13 @@ def _follow(cfg, worker: dict, rec: dict, project_cfg: dict, seq: int, stop, *,
     with _ATTACHED_LOCK:
         _ATTACHED[rec["campaign"]] = detach_ev
     stop = _Either(stop, detach_ev)
-    ttl = RJ.settings(cfg)["worker_ttl_s"]
-    delay = BACKOFF_START_S
 
     def detach() -> Outcome:
         RJ.update(cfg, job.job_id, state="detached")
         return Outcome(job.interrupted(), job.worker_wait)
     try:
-        while True:
-            kind, val = _attach(job, stop)
-            if kind == "done":
-                return Outcome(val, job.worker_wait)
-            if kind == "stopped":
-                return detach()
-            if kind == "deadline":
-                raise _GiveUp(kind, worker, rec)
-            if kind == "lost":
-                raise _GiveUp(_gone(cfg, rec, val), worker, rec)
-            if val:                             # frames arrived: the next drop starts over
-                delay = BACKOFF_START_S
-            while True:
-                if job.past_deadline():
-                    raise _GiveUp("deadline", worker, rec)
-                if _now() - job.last_seen > ttl:
-                    raise _GiveUp("unreachable", worker, rec)
-                if _sleep(delay, stop):
-                    return detach()
-                if job.cancelled():             # an abandon or a park whose own SSH failed
-                    return Outcome(job.interrupted(), job.worker_wait)
-                delay = min(delay * 2, BACKOFF_MAX_S)
-                state = poll(worker, job.job_id, job.seen)
-                if state is None:
-                    continue
-                job.saw_worker()
-                if state in ("lost", "unknown"):
-                    raise _GiveUp(_gone(cfg, rec, state), worker, rec)
-                break
+        run = _attach_until_done(job, stop)
+        return detach() if run is None else Outcome(run, job.worker_wait)
     except RemoteFailure as f:
         if _leave(rec["campaign"], detach_ev):  # a code-change exec claimed the step first
             return detach()

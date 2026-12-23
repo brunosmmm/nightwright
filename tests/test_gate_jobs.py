@@ -3,6 +3,7 @@
 priority, worker-only pools), exit codes, idempotence, records, events and the views."""
 import json
 import os
+import signal
 import subprocess
 import threading
 
@@ -151,6 +152,27 @@ def test_slurm_pending_past_max_pending_exits_3_not_4(gw, monkeypatch):
     out = json.loads(r.output)
     assert out["status"] == "unavailable"
     assert out["error"].startswith("box busy on box: the job was still pending in Slurm")
+
+
+@pytest.mark.parametrize("ignored", [False, True])
+def test_gate_run_stops_on_sighup_unless_it_is_ignored(gw, monkeypatch, ignored):
+    """SPEC-0634: a closed terminal cancels the job; `nohup` keeps SIGHUP ignored."""
+    _workers(gw["cfg"], ("box", 4))
+    previous = signal.SIG_IGN if ignored else (lambda *a: None)
+    old = signal.signal(signal.SIGHUP, previous)
+    seen = []
+
+    def execute(cfg, job_id, *, stop, wait_s):
+        if not ignored:
+            signal.raise_signal(signal.SIGHUP)
+        seen.append((stop.is_set(), signal.getsignal(signal.SIGHUP) is signal.SIG_IGN))
+        return J.read(cfg, job_id)
+    monkeypatch.setattr(J, "execute", execute)
+    try:
+        _invoke(gw["cfg"], monkeypatch, "run", "--worktree", str(gw["repo"]), *CMD)
+    finally:
+        signal.signal(signal.SIGHUP, old)
+    assert seen == [(not ignored, ignored)]
 
 
 def test_slot_wait_timeout_exits_3(gw, monkeypatch):

@@ -2,6 +2,7 @@
 import datetime as dt
 import json
 import os
+import signal
 import threading
 from types import SimpleNamespace
 
@@ -457,6 +458,20 @@ def test_any_sentinel_error_is_journaled_not_raised_by_the_tick(real_sched, monk
     Q.tick(sw["cfg"], pool=pool, stop=ctx.stop)
     failed = [r for r in Q.read_journal(sw["cfg"]) if r.get("kind") == "sentinel_failed"]
     assert failed and "state dir exploded" in failed[-1]["error"]
+
+
+def test_sigint_to_the_cli_run_kills_a_local_gate(sw, monkeypatch, tmp_path):
+    """SPEC-0634: the CLI passes its stop as `cut` too."""
+    started = tmp_path / "started"
+    sw["pcfg"]["gates"] = [{"name": "full", "cmd": f"touch {started}; sleep 600",
+                            "when": "close", "required": True, "timeout_s": 900}]
+    monkeypatch.setattr(P, "project_config", lambda *a, **k: sw["pcfg"])
+    t = threading.Thread(target=lambda: waits.until(started.exists)
+                         and os.kill(os.getpid(), signal.SIGINT), daemon=True)
+    t.start()
+    r = _cli(sw["cfg"], monkeypatch, ["queue", "sentinel", "run", "--project", PROJECT])
+    waits.join(t)
+    assert "interrupted" in r.output, r.output
 
 
 def test_cli_run_and_clear_report_git_errors_cleanly(sw, monkeypatch):

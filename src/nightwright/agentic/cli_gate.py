@@ -10,8 +10,6 @@ import os
 import signal
 import subprocess
 import sys
-import threading
-from contextlib import contextmanager
 
 import click
 
@@ -19,7 +17,7 @@ from ..console import console
 from ..report import _dump_json
 from . import gate_jobs as J
 from . import otel as OT
-from .scoped_signals import scoped
+from .scoped_signals import stop_on_signals as _stop_on_signals
 
 
 @click.group("gate")
@@ -34,19 +32,6 @@ def gate_group():
     nw gate cancel GATEJOB-0001        stop a waiting or running job
     nw gate cadence run JOB            force a cadence job on the runner's next start
     """
-
-
-@contextmanager
-def _stop_on_signals():
-    """SIGTERM/SIGINT set the yielded stop event while the block runs; the previous handlers
-    are back afterwards (SPEC-0528: an in-process run must not leave them behind)."""
-    stop = threading.Event()
-
-    def _handler(_sig, _frm):
-        stop.set()
-
-    with scoped({signal.SIGTERM: _handler, signal.SIGINT: _handler}):
-        yield stop
 
 
 def _in_session(role: str):
