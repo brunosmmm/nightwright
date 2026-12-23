@@ -113,12 +113,10 @@ def test_health_dot_colours_and_four_distinct_glyphs():
     assert declared(".dot::after")["color"] == "var(--card)"
 
 
-def test_current_and_ready_strokes():
+def test_current_strokes():
     for sel in (".is-current .flow-box", ".is-current .flow-ring", ".is-current .flow-frame"):
         d = declared(sel)
         assert (d["stroke"], d["stroke-width"]) == ("var(--c-ok)", "2"), sel
-    d = declared(".road-node.is-ready .road-box")
-    assert (d["stroke"], d["stroke-width"]) == ("var(--c-ok)", "4")
 
 
 @pytest.mark.parametrize("shape", ["box", "frame"])

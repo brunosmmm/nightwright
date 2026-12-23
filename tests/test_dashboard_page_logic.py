@@ -12,6 +12,7 @@ from pathlib import Path
 
 from fixtures.dashboard_data import (DRILL, LEAN, seed, seed_artifacts, seed_drill, seed_flow,
                                      seed_roadmap)
+from nightwright.agentic import roadmap_view as RV
 from nightwright.agentic.dashboard import assets
 from nightwright.agentic.dashboard import campaign as CP
 from nightwright.agentic.dashboard import roadmap as ROAD
@@ -29,6 +30,22 @@ FLOW_SOURCE = "flow.js"                                     # SPEC-0610, beside 
 NODE_DRIVERS = ("tests/test_dashboard_page_logic.py", "tests/test_dashboard_page.py")
 
 
+def roadmap_fixture(cfg):
+    """The endpoint's document and `nw queue roadmap`'s text of it; `full` adds a row with every
+    optional field, so the page's words are held to the CLI's for each."""
+    doc = json.loads(ROAD.build(cfg).body)
+    full = json.loads(json.dumps(doc))
+    nested = RV._row("SPEC-0998", state="QUEUED", spec_status="accepted")
+    full["sections"][0]["rows"].append(RV._row(
+        "SPEC-0999", spec_status="in-progress", campaign="SPEC-0999-x", state="MERGED",
+        project="other", frees=2, also_needs=["SPEC-0001", "SPEC-0002"], cycle=["SPEC-0003"],
+        park_reason="budget_cap", hold="held by human: wait", blocked_by=["a", "b"],
+        ticked_not_closed=True, parts={"finished": 1, "total": 3}, note="campaign merged",
+        children=[nested]))
+    full["summary"].update(queued=0, ideas=None)
+    return {"doc": doc, "lines": RV.text_lines(doc), "full": full, "full_lines": RV.text_lines(full)}
+
+
 def test_page_logic_under_node(tmp_path):
     node = shutil.which("node")
     assert node, "node is required to run tests/js/page_logic.test.js (the page's JS logic tests)"
@@ -36,8 +53,7 @@ def test_page_logic_under_node(tmp_path):
     doc = SN.build(seed(tmp_path)["cfg"])
     fixture = tmp_path / "snapshot.json"
     flows = SN.build(seed_flow(tmp_path / "flow")["cfg"])            # SPEC-0610
-    road = ROAD.RoadmapCache(seed_roadmap(tmp_path / "road")["cfg"])       # SPEC-0612
-    roadmap = {p: json.loads(road.get(p or None).body) for p in ("", "Meta-Tools")}
+    roadmap = roadmap_fixture(seed_roadmap(tmp_path / "road")["cfg"])     # SPEC-0635
     fixture.write_text(json.dumps({"roadmap": roadmap,
                                    "snapshot": doc, "flow_snapshot": flows,
                                    "drill": CP.build(seed_drill(tmp_path / "drill")["cfg"], DRILL),

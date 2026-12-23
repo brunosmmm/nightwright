@@ -1262,203 +1262,204 @@ test("drill flow: degraded documents keep the rest of the drilldown", DRILL_SKIP
   assert.equal(byClass(b.doc.getElementById("drill-timeline"), "tl").length, want.length);
 });
 
-/* ---- the queue roadmap (SPEC-0612), on real endpoint output ---- */
+/* ---- the queue roadmap (SPEC-0635), on real endpoint output ---- */
 
 const ROAD_SKIP = { skip: !process.env.NW_DASH_FIXTURE };
 const roadDocs = () => JSON.parse(fs.readFileSync(process.env.NW_DASH_FIXTURE, "utf8")).roadmap;
 const settled = async (t) => { for (let i = 0; i < 4; i += 1) { await settle(); await t.app.idle(); } };
 const roadCalls = (t) => t.calls.filter((c) => c.url.startsWith("/api/roadmap"));
 const inId = (t, id) => t.doc.getElementById(id);
-const roadSvg = (t) => inId(t, "road-graph").find((e) => e.tag === "svg")[0];
-const roadNode = (t, id) => byClass(roadSvg(t), "road-node").find((g) => g.attrs["data-node"] === id);
-const linesOf = (g) => g.children.filter((c) => c.tag === "text").map((c) => c.textContent);
-const roadEdges = (t) => byClass(roadSvg(t), "road-edge")
-  .map((e) => [e.attrs["data-from"], e.attrs["data-to"], e.classList.contains("is-met")]).sort();
+const roadList = (t) => inId(t, "road-list");
+const roadRows = (t) => byClass(roadList(t), "road-row");
+const roadRow = (t, id) => roadRows(t).find((r) => byClass(r, "road-id")[0].textContent === id);
+const roadMsg = (t) => inId(t, "road-msg").textContent;
+/* a row as `nw queue roadmap` prints it, indented by its depth */
+const rowLine = (row, depth) => "  ".repeat(depth) +
+  row.children.filter((c) => c.tag === "span").map((c) => c.textContent).join("  ");
 
-/* a page whose fetches are answered by URL; `t.road(project, opts)` may be replaced */
-async function openRoad(hash = "#/roadmap") {
+/* the list read back as the CLI's lines */
+function pageLines(t) {
+  const [first, ...rest] = roadList(t).children;
+  const last = rest.pop();
+  const out = [first.textContent];
+  const walk = (ul, depth) => ul.children.forEach((li) => {
+    assert.equal(li.tag, "li");
+    const [row, kids] = li.children;
+    out.push(rowLine(row, depth));
+    if (kids) walk(kids, depth + 1);
+  });
+  rest.forEach((section) => {
+    assert.equal(section.tag, "section");
+    const [head, ul] = section.children;
+    assert.equal(head.tag, "h3");
+    out.push("", head.textContent);
+    walk(ul, 1);
+  });
+  return [...out, "", last.textContent];
+}
+
+/* a page whose fetches are answered by URL; `t.road(opts)` may be replaced */
+async function openRoad(hash = "#/roadmap", road) {
   const t = setup({ hash });
   t.docs = roadDocs();
   t.rev = "r1";
+  t.body = t.docs.doc;
   t.tag = "a";
-  t.road = (project, opts) => {
-    const etag = `"${t.tag}-${project}"`;
-    return opts.headers["If-None-Match"] === etag ? resp(304, null) : resp(200, t.docs[project], { etag });
+  t.serve = (opts) => {
+    const etag = `"${t.tag}"`;
+    return opts.headers["If-None-Match"] === etag ? resp(304, null) : resp(200, t.body, { etag });
   };
+  t.road = road || t.serve;
   const answer = () => {
     const { url, opts } = t.calls[t.calls.length - 1];
-    if (url.startsWith("/api/roadmap")) return t.road(decodeURIComponent(url.split("?project=")[1] || ""), opts);
+    if (url.startsWith("/api/roadmap")) return t.road(opts);
     if (url.startsWith("/api/campaigns/")) return resp(404, {});
     return resp(200, snap({ rev: t.rev }), { etag: `"${t.rev}"`, date: httpDate(GEN) });
   };
-  for (let i = 0; i < 200; i += 1) t.script.push(answer);
+  for (let i = 0; i < 300; i += 1) t.script.push(answer);
   t.go = async (h) => { t.location.hash = h; t.app.route(); await settled(t); };
+  t.bump = async (rev) => { t.rev = rev; await t.app.poll(); await settled(t); };
+  t.wait = (ms) => t.clock.advance(ms, () => settled(t));
   t.app.start();
   await settled(t);
   return t;
 }
 
-test("roadmap: columns, edges, marks, cycle list, caption and legend", ROAD_SKIP, async () => {
+test("roadmap: the list is `nw queue roadmap`, with campaign links", ROAD_SKIP, async () => {
   const t = await openRoad();
-  const g = t.docs[""];
   assert.ok(!inId(t, "road").classList.contains("hidden") && inId(t, "main").classList.contains("hidden"));
+  assert.deepEqual(pageLines(t), t.docs.lines);
+  assert.ok(t.docs.lines.some((l) => l.startsWith("    ")), "the fixture nests rows");
+  assert.equal(roadMsg(t), "");
 
-  const placed = g.nodes.filter((n) => n.depth !== null);
-  const rect = (id) => byClass(roadNode(t, id), "road-box")[0].attrs;
-  assert.deepEqual(byClass(roadSvg(t), "road-node").map((e) => e.attrs["data-node"]).sort(), placed.map((n) => n.id).sort());
-  const step = Number(rect(placed.find((n) => n.depth === 1).id).x) - Number(rect(placed.find((n) => n.depth === 0).id).x);
-  placed.forEach((n) => assert.equal(Number(rect(n.id).x), 4 + n.depth * step, n.id));
-  for (let depth = 0; depth < 3; depth += 1) {            // payload order, top to bottom
-    const ys = placed.filter((n) => n.depth === depth).map((n) => Number(rect(n.id).y));
-    assert.deepEqual(ys, [...ys].sort((a, b) => a - b));
-    assert.equal(new Set(ys).size, ys.length);
-  }
-  assert.equal(roadSvg(t).attrs.width, roadSvg(t).attrs.viewBox.split(" ")[2]);   // 1 unit = 1 px
-
-  const ids = new Set(placed.map((n) => n.id));
-  const want = g.edges.filter((e) => ids.has(e.from) && ids.has(e.to)).map((e) => [e.from, e.to, e.met]).sort();
-  assert.deepEqual(roadEdges(t), want);
-  assert.ok(want.some((e) => e[2]) && want.some((e) => !e[2]));
-  byClass(roadSvg(t), "road-edge").forEach((e) => assert.ok(e.classList.contains("is-met") !== e.classList.contains("is-unmet")));
-
-  const ready = roadNode(t, "SPEC-0940");
-  assert.ok(ready.classList.contains("is-ready") && linesOf(ready).includes("ready"));
-  const none = roadNode(t, "SPEC-0930");                   // a stub without a campaign
-  assert.ok(none.classList.contains("is-stub") && linesOf(none).includes("no campaign"));
-  assert.equal(none.attrs.role, undefined);
-  const done = roadNode(t, "SPEC-0939");
-  assert.ok(done.classList.contains("is-stub") && linesOf(done).includes("delivered"));
-  assert.ok(!linesOf(done).includes("no campaign"));
-  const title = byClass(roadNode(t, "SPEC-0933"), "road-title")[0].textContent;
-  assert.ok(title.endsWith("\u2026"), title);
-  const full = roadNode(t, "SPEC-0933").find((e) => e.tag === "title")[0].textContent;
-  assert.ok(full.includes("title too long for one box") && full.includes("depends on SPEC-0932: not delivered"), full);
-
-  assert.ok(!roadNode(t, "SPEC-0936") && !roadNode(t, "SPEC-0937"));
-  const cycles = inId(t, "road-cycles").textContent;
-  ["SPEC-0936 \u21c4 SPEC-0937", "SPEC-0936 depends on SPEC-0937: not delivered",
-    "SPEC-0937 depends on SPEC-0936: not delivered", "SPEC-0937 depends on SPEC-0939: delivered",
-    "SPEC-0938 depends on SPEC-0936: not delivered"].forEach((s) => assert.ok(cycles.includes(s), s + " in " + cycles));
-
-  assert.equal(inId(t, "road-caption").textContent, `${g.nodes.length} items \u00b7 3 columns \u00b7 1 ready \u00b7 1 cycle`);
-  assert.ok(inId(t, "road-legend").textContent.includes("Dashed line: not delivered"));
+  const plain = roadRow(t, "SPEC-0930");                   // no campaign: plain text
+  assert.equal(plain.tag, "div");
+  assert.equal(plain.listeners.click, undefined);
+  const linked = roadRow(t, "SPEC-0931");
+  assert.equal(linked.tag, "button");
+  assert.equal(linked.attrs.type, "button");
+  linked.click();
+  assert.equal(t.location.hash, "#/c/SPEC-0931-20261103-aaaa");
+  assert.ok(inId(t, "road").classList.contains("hidden") && !inId(t, "drill").classList.contains("hidden"));
   assert.ok(fs.readFileSync(path.join(STATIC, "index.html"), "utf8").includes('href="#/roadmap"'));
 });
 
-test("roadmap: the selector sets the route; a stub with a campaign shows its state and opens", ROAD_SKIP, async () => {
-  const t = await openRoad();
-  const select = () => inId(t, "road-bar").find((e) => e.tag === "select")[0];
-  assert.deepEqual(select().children.map((o) => [o.value, o.textContent]),
-    [["", "All projects"], ["Meta-Tools", "Meta-Tools"], ["other", "other"]]);
-  select().value = "Meta-Tools";
-  select().fire("change");
-  assert.equal(t.location.hash, "#/roadmap/Meta-Tools");
-  t.app.route();
-  await settled(t);
-  assert.equal(roadCalls(t).at(-1).url, "/api/roadmap?project=Meta-Tools");
-  assert.equal(select().value, "Meta-Tools");
-
-  const ext = roadNode(t, "SPEC-0935");
-  assert.ok(ext.classList.contains("is-stub"));
-  assert.ok(linesOf(ext).includes("IMPLEMENTING") && linesOf(ext).includes("external \u00b7 other"), linesOf(ext));
-  assert.ok(!linesOf(ext).includes("no campaign"));
-  assert.ok(!roadNode(t, "SPEC-0938"));
-  ext.key("Enter");
-  assert.equal(t.location.hash, "#/c/SPEC-0935-20261103-aaaa");
-  t.app.route();
-  assert.equal(t.app.drill().cid, "SPEC-0935-20261103-aaaa");
-  assert.ok(inId(t, "road").classList.contains("hidden") && !inId(t, "drill").classList.contains("hidden"));
-
-  await t.go("#/roadmap");
-  roadNode(t, "SPEC-0931").click();
-  assert.equal(t.location.hash, "#/c/SPEC-0931-20261103-aaaa");
-  await t.go("#/roadmap");
-  inId(t, "road-cycles").find((e) => e.tag === "button" && e.textContent === "SPEC-0936")[0].click();
-  assert.equal(t.location.hash, "#/c/SPEC-0936-20261103-aaaa");
+test("roadmap: every optional field reads as the CLI prints it", ROAD_SKIP, async () => {
+  const docs = roadDocs();
+  const t = await openRoad("#/roadmap", () => resp(200, docs.full, { etag: '"f"' }));
+  assert.deepEqual(pageLines(t), docs.full_lines);
+  assert.equal(roadRow(t, "SPEC-0999").tag, "button");     // a finished campaign is linked too
+  assert.equal(byClass(roadRow(t, "SPEC-0999"), "road-state")[0].textContent, "in-progress");
 });
 
-test("roadmap: a new rev refetches, a 304 keeps the drawing and is retried once, then every 60 s", ROAD_SKIP, async () => {
-  const t = await openRoad();
-  await t.clock.advance(6000, () => settled(t));           // past any retry of the first load
-  const svg = roadSvg(t);
-  let n = roadCalls(t).length;
-  t.rev = "r2";
-  await t.app.poll();
-  await settled(t);
-  assert.equal(roadCalls(t).length, ++n);
-  assert.equal(roadCalls(t).at(-1).opts.headers["If-None-Match"], '"a-"');
-  assert.equal(roadSvg(t), svg);
-  await t.clock.advance(6000, () => settled(t));
-  assert.equal(roadCalls(t).length, ++n);                  // the one retry
-  await t.clock.advance(59000, () => settled(t));
-  assert.equal(roadCalls(t).length, n);
-  await t.clock.advance(1000, () => settled(t));
-  assert.equal(roadCalls(t).length, ++n);
-  assert.equal(roadSvg(t), svg);
-
-  t.tag = "b";                                             // the graph changed: redrawn, focus kept
-  roadNode(t, "SPEC-0931").focus();
-  t.rev = "r3";
-  await t.app.poll();
-  await settled(t);
-  assert.notEqual(roadSvg(t), svg);
-  assert.equal(t.doc.activeElement, roadNode(t, "SPEC-0931"));
-});
-
-test("roadmap: a late response is dropped, a failure shows a message, an empty graph says so", ROAD_SKIP, async () => {
-  const t = await openRoad();
-  const answer = t.road;
+test("roadmap: loading, no unfinished work, and the old project route", ROAD_SKIP, async () => {
   let release;
-  t.road = (project, opts) => (project === "" ? new Promise((r) => { release = r; }) : answer(project, opts));
-  t.tag = "b";
-  t.rev = "r2";
-  await t.app.poll();
-  await t.go("#/roadmap/Meta-Tools");
-  const svg = roadSvg(t);
-  release(resp(200, t.docs[""], { etag: '"late"' }));
+  const t = await openRoad("#/roadmap/Meta-Tools", () => new Promise((r) => { release = r; }));
+  assert.equal(roadMsg(t), "Loading the roadmap\u2026");
+  assert.equal(roadCalls(t)[0].url, "/api/roadmap");
+  release(resp(200, { ...t.docs.doc, sections: [] }, { etag: '"e"' }));
   await settled(t);
-  assert.equal(roadSvg(t), svg);
-  assert.ok(!roadNode(t, "SPEC-0938"));
-
-  t.road = () => resp(503, { error: "ValueError: no graph" });
-  t.rev = "r3";
-  await t.app.poll();
-  await settled(t);
-  assert.ok(inId(t, "road-msg").textContent.includes("503: ValueError: no graph"), inId(t, "road-msg").textContent);
-  assert.equal(roadSvg(t), svg);
-
-  t.road = () => resp(200, { nodes: [], edges: [], roots: [], cycles: [], projects: [] }, { etag: '"e"' });
-  await t.go("#/roadmap");
-  assert.equal(inId(t, "road-graph").textContent, "No open items.");
-  assert.equal(inId(t, "road-msg").textContent, "");
+  assert.equal(roadMsg(t), "");
+  assert.ok(roadList(t).textContent.includes("No unfinished work."));
+  const n = roadCalls(t).length;
+  await t.go("#/roadmap");                                 // the same view: no reload
+  assert.equal(roadCalls(t).length, n);
 });
 
-test("roadmap: no request while the view is closed or the page hidden", ROAD_SKIP, async () => {
+test("roadmap: a new rev refetches, a 200 and a 304 are each retried once, then every 60 s", ROAD_SKIP, async () => {
+  const t = await openRoad();
+  await t.wait(6000);                                      // past any retry of the first load
+  for (const [rev, tag, status] of [["r2", "a", 304], ["r3", "b", 200]]) {
+    t.tag = tag;
+    let n = roadCalls(t).length;
+    const writes = roadList(t).replaced;
+    await t.bump(rev);
+    assert.equal(roadCalls(t).length, ++n);
+    assert.equal(roadList(t).replaced, writes + (status === 200 ? 1 : 0));
+    await t.wait(6000);
+    assert.equal(roadCalls(t).length, ++n, `the one retry after a ${status}`);
+    await t.wait(59000);
+    assert.equal(roadCalls(t).length, n);
+    await t.wait(1000);
+    assert.equal(roadCalls(t).length, ++n);
+    assert.equal(roadList(t).replaced, writes + (status === 200 ? 1 : 0));   // 304s write nothing
+  }
+});
+
+test("roadmap: a rev change during a request causes one more after it", ROAD_SKIP, async () => {
+  let release;
+  const t = await openRoad("#/roadmap", () => new Promise((r) => { release = r; }));
+  await t.bump("r2");
+  await t.bump("r3");
+  assert.equal(roadCalls(t).length, 1);
+  t.road = t.serve;
+  release(resp(200, t.body, { etag: '"a"' }));
+  await settled(t);
+  assert.equal(roadCalls(t).length, 2);
+});
+
+test("roadmap: a response after 10 s is shown, one after 30 s is a failure", ROAD_SKIP, async () => {
+  let release;
+  const slow = () => new Promise((r) => { release = r; });
+  const t = await openRoad("#/roadmap", slow);
+  await t.wait(25000);
+  assert.equal(roadMsg(t), "Loading the roadmap\u2026");
+  release(resp(200, t.body, { etag: '"a"' }));
+  await settled(t);
+  assert.equal(roadMsg(t), "");
+  assert.deepEqual(pageLines(t), t.docs.lines);
+
+  t.road = slow;
+  await t.wait(60000 + 30000);
+  assert.ok(roadMsg(t).includes("unreachable"), roadMsg(t));
+  assert.deepEqual(pageLines(t), t.docs.lines);
+});
+
+test("roadmap: a failed fetch keeps the list; a later 304 or 200 clears the message", ROAD_SKIP, async () => {
+  const t = await openRoad();
+  const writes = roadList(t).replaced;
+  for (const [rev, tag] of [["r2", "a"], ["r4", "b"]]) {
+    t.road = () => resp(503, { error: "ValueError: no roadmap" });
+    await t.bump(rev);
+    assert.ok(roadMsg(t).includes("503: ValueError: no roadmap"), roadMsg(t));
+    assert.deepEqual(pageLines(t), t.docs.lines);
+    t.road = t.serve;
+    t.tag = tag;
+    await t.bump(rev + "x");
+    assert.equal(roadMsg(t), "");
+  }
+  assert.equal(roadList(t).replaced, writes + 1);          // only the changed 200 drew
+});
+
+test("roadmap: no request while closed or hidden; a late response is dropped", ROAD_SKIP, async () => {
   const t = await openRoad("");
-  t.rev = "r2";
-  await t.app.poll();
-  await t.clock.advance(130000, () => settled(t));
+  await t.bump("r2");
+  await t.wait(130000);
   assert.equal(roadCalls(t).length, 0);
+
+  let release;
+  t.road = () => new Promise((r) => { release = r; });
   await t.go("#/roadmap");
   assert.equal(roadCalls(t).length, 1);
   await t.go("");
-  t.rev = "r3";
-  await t.app.poll();
-  await t.clock.advance(130000, () => settled(t));
+  release(resp(200, t.body, { etag: '"late"' }));
+  await settled(t);
+  assert.equal(roadList(t).children.length, 0);
+  t.road = t.serve;
+  await t.bump("r3");
+  await t.wait(130000);
   assert.equal(roadCalls(t).length, 1);
   assert.ok(inId(t, "road").classList.contains("hidden") && !inId(t, "main").classList.contains("hidden"));
 
   await t.go("#/roadmap");
   t.doc.setHidden(true);
   const n = roadCalls(t).length;
-  await t.clock.advance(130000, () => settled(t));
+  await t.wait(130000);
   assert.equal(roadCalls(t).length, n);
   t.doc.setHidden(false);
   await settled(t);
   assert.ok(roadCalls(t).length > n);
 });
-
-// ---- SPEC-0613: the review edges' figures, the loop selector and the loop panel -------------
 
 const leanDoc = () => JSON.parse(fs.readFileSync(process.env.NW_DASH_FIXTURE, "utf8")).lean;
 const edgeText = (t, id) => byClass(flowCardOf(t), "flow-edge-label")

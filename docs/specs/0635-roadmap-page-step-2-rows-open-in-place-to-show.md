@@ -1,10 +1,10 @@
 ---
 id: SPEC-0635
 title: "Roadmap page: replace the dependency diagram with the list of unfinished specs"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 milestone: "M9: agentic workflow"
 kind: feature
 tags: [agentic, dashboard, observability, queue]
@@ -132,23 +132,23 @@ styling is by class, no `innerHTML`, no inline styles; the CSP is unchanged.
 
 ## Acceptance criteria
 
-- [ ] `GET /api/roadmap` returns the document of `nw queue roadmap --json`, with or without
+- [x] `GET /api/roadmap` returns the document of `nw queue roadmap --json`, with or without
       `?project=`; it builds once for repeated requests on unchanged data, rebuilds after a
       spec-file-only edit once `max_stale_s` has passed, answers 304 to its own `ETag` and 503 when
       the builder raises, refuses as before, and writes nothing.
-- [ ] The page shows the first line, the sections and rows in document order with children nested,
+- [x] The page shows the first line, the sections and rows in document order with children nested,
       each row's fields and campaign link as listed, the two final counts, and the loading and
       empty messages.
-- [ ] The diagram, legend, depth columns, cycle list, project selector and their code and tests are
+- [x] The diagram, legend, depth columns, cycle list, project selector and their code and tests are
       gone; `nw queue graph` output is unchanged.
-- [ ] No roadmap request is made while the view is closed or the tab is hidden; a late response is
+- [x] No roadmap request is made while the view is closed or the tab is hidden; a late response is
       dropped; entering the view, the 60 s timer, a visible-again tab, a `rev` change (also during
       a request) and the 6 s retry after a `rev`-triggered 200 or 304 fetch as described.
-- [ ] A response that arrives after 10 s and within 30 s is shown; a failed fetch keeps the list
+- [x] A response that arrives after 10 s and within 30 s is shown; a failed fetch keeps the list
       and shows a message; a later 200 or 304 clears it; a 304 writes nothing in the list.
-- [ ] At 360 px nothing scrolls sideways and linked rows are at least 44 px high, in light and
+- [x] At 360 px nothing scrolls sideways and linked rows are at least 44 px high, in light and
       dark, with only SPEC-0620 tokens and no information carried by color alone.
-- [ ] No new runtime dependency, build step or external request; the CSP is unchanged; no
+- [x] No new runtime dependency, build step or external request; the CSP is unchanged; no
       `innerHTML` or inline style; no queue-side module imports the dashboard.
 
 ## Test plan
@@ -178,6 +178,42 @@ No new pytest module; each extended or rewritten module keeps its one tier marke
   light and dark, compare the page with `nw queue roadmap`; check no sideways scroll at 360 px;
   open a campaign link; keep the page open while the queue changes; record the build time.
 
+### Test record (2026-12-23)
+
+- `tests/test_dashboard_roadmap.py` (rewritten), `tests/test_dashboard_page_logic.py` (node page
+  tests, on real endpoint output and `nw queue roadmap`'s text of it), `tests/test_dashboard_assets.py`
+  and `tests/test_dashboard_tokens.py` pass.
+- `tests/test_agentic_queue_visibility.py`, `tests/test_roadmap_view.py`, every
+  `tests/test_dashboard_*.py` and `tests/test_specs.py`: 781 passed, 3 skipped.
+- Affected tests (`tools/affected_tests.py --guards`, heavy tiers excluded): 2529 passed, 3
+  skipped, 1 failed. The failure,
+  `test_dashboard_snapshot.py::test_one_failing_builder_is_one_error_section`, ran across midnight
+  and its module passes on its own (27/27). The full suite was left to gating.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
+- Manual, real data dir, headless Firefox (no physical phone or desktop window), worktree server:
+  - 360x780 and 1280x900, light and dark: no sideways scroll; 38 rows, 7 linked, the lowest linked
+    row 44 px; screenshots of 360 light and 1280 dark looked at.
+  - The 38 rows equal the rows of `nw queue roadmap`, whitespace aside.
+  - A focused linked row shows a 2 px outline; activating it opens the campaign drilldown.
+  - Held open 75 s and then about 8 minutes: the roadmap document did not change, the list had no
+    DOM write and no message appeared.
+  - Build time 2.0 s and 1.9 s.
+- The redraw while open was not seen on real data. On a seeded fixture data dir in the same
+  browser, a campaign state change showed in the open page after 20 s.
+
+### As shipped
+
+- A linked row is a native `<button type="button">` that sets `#/c/<campaign>`, not an
+  `<a href>`: it is the page's campaign link since SPEC-0430, and the SPEC-0413 asset guard forbids
+  writing `href` from data.
+- The marks of a row are in `nw queue roadmap`'s order: project before `Frees N`, and
+  `also needs` before `queued`.
+- `RoadmapCache` is gone; `roadmap.beside` returns one `SnapshotCache`.
+- Rollout steps 3 and 4 (follow-up idea, IDEA-1572 waiting for it, note on IDEA-1533) are **not
+  done**: `nw` refuses ideas-file writes from a campaign agent. Campaign note #49 has what to
+  write. The status stays `in-progress` for that one box; after those steps, tick it, set `done`
+  and regenerate the ledger.
+
 ## Rollout / migration
 
 1. Land the endpoint and the page together: they ship in one package, and an already open tab needs
@@ -192,11 +228,11 @@ No data migration and no flag.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] SPEC-0612 marked superseded and `docs/LEDGER.md` regenerated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] SPEC-0612 marked superseded and `docs/LEDGER.md` regenerated.
 - [ ] Follow-up idea captured and IDEA-1572 waits for it.
 
 ## Open questions

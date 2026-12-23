@@ -279,26 +279,24 @@ button.camp.row-head { align-items: baseline; align-content: center; }
 .loop-bar button[aria-pressed="true"] { border-color: var(--fg); border-width: 2px; font-weight: 700; }
 .loop-panel { overflow-wrap: anywhere; }
 
-/* SPEC-0612: the queue roadmap. Marks differ by line shape, weight and words, not color alone. */
+/* SPEC-0635: the queue roadmap list. States and marks are words; long text wraps. */
 .navlink { display: inline-flex; align-items: center; flex: none; margin-left: auto; color: inherit; }
 #road { padding: 0.75rem; max-width: 100%; }
-.road-bar select { font: inherit; min-height: 44px; max-width: 100%; padding: 0.25rem 0.5rem;
-                   color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 0.5rem; }
-.road-scroll { max-width: 100%; overflow-x: auto; }
-.road-graph { display: block; }
-.road-node.is-button { cursor: pointer; }
-.road-node:focus { outline: none; }
-.road-box { fill: var(--card); stroke: var(--grey); stroke-width: 1.5; }
-.road-node.is-stub .road-box { stroke-dasharray: 2 3; }
-.road-node.is-ready .road-box { stroke: var(--c-ok); stroke-width: 4; }
-.road-node:focus-visible .road-box { stroke: var(--fg); stroke-width: 3; }
-.road-head, .road-id, .road-status, .road-title, .road-mark, .road-external { fill: var(--fg); font-size: 10px; }
-.road-head, .road-title { fill: var(--muted); }
-.road-id, .road-mark { font-weight: 700; }
-.road-edge { fill: none; stroke: var(--muted); stroke-width: 1.5; }
-.road-edge.is-unmet { stroke-dasharray: 5 4; }
-.road-arrow { fill: var(--muted); }
-.road-cycle { border-top: 1px solid var(--line); padding: 0.25rem 0; overflow-wrap: anywhere; }
+#road-list { overflow-wrap: anywhere; }
+#road-list h3 { margin: 0.75rem 0 0.25rem; }
+#road-list ul { list-style: none; margin: 0; padding: 0; }
+#road-list ul ul { padding-left: 0.75rem; border-left: 2px solid var(--line); }
+#road-list li { border-top: 1px solid var(--line); }
+.road-row { display: flex; flex-wrap: wrap; align-items: baseline; align-content: center; gap: 0 0.75rem;
+            min-width: 0; padding: 0.25rem 0; }
+.road-row > span { min-width: 0; max-width: 100%; }
+button.road-row { width: 100%; min-height: 44px; border: 0; background: none; padding: 0.25rem 0; }
+button.road-row .road-id { text-decoration: underline; }
+button.road-row:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+.road-id { font-weight: 700; }
+.road-title { flex: 1 1 12rem; }
+.road-state { font-weight: 600; }
+.road-mark { color: var(--muted); }
 
 /* SPEC-0614: the flow across campaigns. An edge's width follows its count, which stays written. */
 #agg { padding: 0.75rem; max-width: 100%; }

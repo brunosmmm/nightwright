@@ -332,7 +332,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0609](./specs/0609-flow-v1-flow-definition-and-campaign-overlay.md) Flow V1: flow definition and campaign overlay — done
   - [x] [SPEC-0610](./specs/0610-flow-v2-run-cards-on-the-dashboard.md) Flow V2: run cards on the dashboard — done
   - [x] [SPEC-0611](./specs/0611-flow-v3-campaign-flow-graph-in-the-drilldown.md) Flow V3: campaign flow graph in the drilldown — done
-  - [x] [SPEC-0612](./specs/0612-flow-v4-queue-roadmap-by-dependency-depth.md) Flow V4: queue roadmap by dependency depth — done
+  - [x] [SPEC-0612](./specs/0612-flow-v4-queue-roadmap-by-dependency-depth.md) Flow V4: queue roadmap by dependency depth — superseded
   - [x] [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) Flow V5a: per-loop artifact dataflow summary on the review edges — done
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
 
@@ -376,7 +376,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0556](./specs/0556-resumable-implementer-and-reviewer-sessions.md) | Resumable implementer and reviewer sessions per backend, with a fresh-session fallback | feature | in-progress | — | 2026-11-11 |
 | [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) | Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) | feature | accepted | — | 2026-11-12 |
 | [SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) | Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow | epic | accepted | M9: agentic workflow | 2026-12-21 |
-| [SPEC-0635](./specs/0635-roadmap-page-step-2-rows-open-in-place-to-show.md) | Roadmap page: replace the dependency diagram with the list of unfinished specs | feature | accepted | M9: agentic workflow | 2026-12-22 |
+| [SPEC-0635](./specs/0635-roadmap-page-step-2-rows-open-in-place-to-show.md) | Roadmap page: replace the dependency diagram with the list of unfinished specs | feature | in-progress | M9: agentic workflow | 2026-12-23 |
 
 ## Done
 
@@ -910,7 +910,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0609](./specs/0609-flow-v1-flow-definition-and-campaign-overlay.md) | Flow V1: flow definition and campaign overlay | feature | done | M9: agentic workflow | 2026-12-21 |
 | [SPEC-0610](./specs/0610-flow-v2-run-cards-on-the-dashboard.md) | Flow V2: run cards on the dashboard | feature | done | M9: agentic workflow | 2026-12-21 |
 | [SPEC-0611](./specs/0611-flow-v3-campaign-flow-graph-in-the-drilldown.md) | Flow V3: campaign flow graph in the drilldown | feature | done | M9: agentic workflow | 2026-12-21 |
-| [SPEC-0612](./specs/0612-flow-v4-queue-roadmap-by-dependency-depth.md) | Flow V4: queue roadmap by dependency depth | feature | done | M9: agentic workflow | 2026-12-21 |
 | [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) | Flow V5a: per-loop artifact dataflow summary on the review edges | feature | done | M9: agentic workflow | 2026-12-22 |
 | [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) | Flow V6: aggregate flow across campaigns | feature | done | M9: agentic workflow | 2026-12-22 |
 | [SPEC-0615](./specs/0615-flow-graph-lay-out-left-to-right-instead-of-top.md) | Flow graph: left-to-right layout, count pills and overlay edges on demand | feature | done | — | 2026-12-22 |
@@ -967,6 +966,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0542](./specs/0542-main-dirty-plan-and-escalate.md) | main_dirty is conductor-owned; plan the clear and escalate it | feature | superseded | — | 2026-11-11 |
 | [SPEC-0543](./specs/0543-main-dirty-apply-audited-verb.md) | nw queue main-dirty-apply, the audited main-checkout clear (human or steward run) | feature | superseded | — | 2026-11-11 |
 | [SPEC-0544](./specs/0544-conductor-runs-main-dirty-apply-for-trivial.md) | Conductor runs main-dirty-apply for the trivial class only | feature | superseded | — | 2026-11-11 |
+| [SPEC-0612](./specs/0612-flow-v4-queue-roadmap-by-dependency-depth.md) | Flow V4: queue roadmap by dependency depth | feature | superseded | M9: agentic workflow | 2026-12-22 |
 
 <!-- specs:end -->
 

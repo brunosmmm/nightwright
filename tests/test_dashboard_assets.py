@@ -113,32 +113,38 @@ def declared(selector):
     return out
 
 
-def test_only_the_roadmap_container_scrolls_sideways():
-    """SPEC-0612: the roadmap svg has a fixed pixel size (one unit is one CSS px), so its
-    container must scroll, or the page does at 360 px, and no rule may scale the svg down."""
-    assert '<div id="road-graph" class="road-scroll"></div>' in shipped("index.html")
-    box = declared(".road-scroll")
-    assert box["overflow-x"] == "auto" and box["max-width"] == "100%"
-    for selectors, decls in css_rules():
-        if any(re.search(r"(\.road-scroll|#road-graph)(?![-\w])", s) for s in selectors):
-            assert "overflow" not in decls and decls.get("overflow-x", "auto") == "auto", selectors
-        if any(re.search(r"\.road-graph(?![-\w])|\bsvg\b", s) for s in selectors):
-            assert not {"width", "max-width", "zoom", "transform"} & set(decls), selectors
+def road_rules():
+    return [(sel, decls) for sel, decls in css_rules() if any("road" in s for s in sel)]
 
 
-def test_roadmap_marks_differ_by_line_shape_not_color_alone():
-    """SPEC-0612: unmet edges are dashed and met ones are not, stubs are dotted, ready items
-    have a thicker outline; light and dark come from the existing variables."""
-    assert declared(".road-edge.is-unmet")["stroke-dasharray"] not in ("none", "0")
-    for met in (".road-edge", ".road-edge.is-met"):
-        assert "stroke-dasharray" not in declared(met), met
-    assert declared(".road-node.is-stub .road-box")["stroke-dasharray"] not in ("none", "0")
-    assert float(declared(".road-node.is-ready .road-box")["stroke-width"]) \
-        > float(declared(".road-box")["stroke-width"])
-    for selectors, decls in css_rules():
-        if any("road" in s for s in selectors):
-            for prop in {"color", "background", "fill", "stroke"} & set(decls):
-                assert re.fullmatch(r"var\(--[a-z][a-z0-9-]*\)|none|inherit", decls[prop]), (selectors, prop)
+def test_roadmap_wraps_and_never_scrolls_sideways():
+    """SPEC-0635: nothing scrolls sideways at 360 px; long ids, titles and reasons wrap."""
+    html = shipped("index.html")
+    assert '<div id="road-list"></div>' in html and "road-scroll" not in html
+    assert declared("#road-list")["overflow-wrap"] == "anywhere"
+    assert declared(".road-row")["flex-wrap"] == "wrap"
+    assert declared(".road-row")["min-width"] == "0"
+    for selectors, decls in road_rules():
+        assert not {"overflow", "overflow-x", "white-space", "text-overflow"} & set(decls), selectors
+
+
+def test_roadmap_links_are_tall_focusable_and_use_tokens():
+    """SPEC-0635: linked rows are 44 px targets with a focus outline, underlined so that color
+    is not the only cue; colors come from the SPEC-0620 variables."""
+    assert declared("button.road-row")["min-height"] == "44px"
+    assert declared("button.road-row .road-id")["text-decoration"] == "underline"
+    assert declared("button.road-row:focus-visible")["outline"].endswith("var(--fg)")
+    for selectors, decls in road_rules():
+        for prop in {"color", "background", "fill", "stroke"} & set(decls):
+            assert re.fullmatch(r"var\(--[a-z][a-z0-9-]*\)|none|inherit", decls[prop]), (selectors, prop)
+
+
+def test_the_roadmap_diagram_is_gone():
+    """SPEC-0635: no diagram rule, renderer or container is left."""
+    gone = r"road-(graph|scroll|node|box|edge|arrow|head|status|cycle|cycles|external|member|bar|project|legend|caption)\b"
+    for name in ("app.css", "app.js", "flow.js", "index.html"):
+        assert not re.search(gone, shipped(name)), name
+    assert "renderRoadmap(doc, graph" not in shipped("flow.js")
 
 
 def test_home_sections_order_and_closed_strip():

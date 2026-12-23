@@ -11,7 +11,7 @@
   `apply_answer` (`answers`), audited.
 - SPEC-0434: the CSRF / plan-token secret persists under `agentic/dashboard/secret`, so a page
   outlives a restart; a successful answer expires the snapshot cache's watermark check.
-- SPEC-0612: `GET /api/roadmap` from the `RoadmapCache` beside the snapshot cache.
+- SPEC-0635: `GET /api/roadmap` from the roadmap cache beside the snapshot cache.
 - SPEC-0614: `GET /api/flow/aggregate`, the flow across campaigns (`aggregate.py`, lazy).
 - SPEC-0430: `GET /api/campaigns/<cid>` and the live run tail `GET /api/campaigns/<cid>/tail`.
 - SPEC-0432: the default bind `auto[:PORT]`, one process with a loopback listener (mode `local`)
@@ -71,7 +71,7 @@ class DashboardServer(http.server.ThreadingHTTPServer):
     def __init__(self, cfg, addr, cache, *, mode=None, gate=None, peer=None, hub=None,
                  csrf=None):
         self.cfg, self.cache = cfg, cache
-        self.roadmap = ROAD.beside(cfg, cache)      # SPEC-0612
+        self.roadmap = ROAD.beside(cfg, cache)      # SPEC-0635
         self.mode = mode or A.bind_mode(addr[0])
         if self.mode not in ("local", "whois"):
             raise ValueError(f"unknown auth mode {self.mode!r}")
@@ -311,7 +311,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/snapshot":
             return self._snapshot()
         if path == "/api/roadmap":
-            return self._roadmap((parse_qs(parts.query).get("project") or [None])[0])
+            return self._roadmap()
         if path == "/api/flow/aggregate":
             q = parse_qs(parts.query)               # an empty parameter is dropped: no bound
             return self._aggregate(**{key: (q.get(key) or [None])[0]
@@ -339,9 +339,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._send(304, headers=[etag])
         self._send(200, raw=data, headers=[etag])
 
-    def _roadmap(self, project):
+    def _roadmap(self):
         try:
-            doc = self.server.roadmap.get(project)
+            doc = self.server.roadmap.get()
         except Exception as e:                  # noqa: BLE001 - keep serving
             return self._send(503, {"error": f"{type(e).__name__}: {e}"})
         etag = ("ETag", f'"{doc.rev}"')

@@ -164,15 +164,13 @@ vanishing. Every view has a `--json` twin (`nw.queue.v1`, `nw.campaigns.v1`,
 `nw.queue.backlog.v1`, `nw.queue.graph.v1`, `nw.queue.unqueued.v1`) carrying `title,
 priority, depends_on, blocked_by, waiting_on, park_reason, cost_usd, cap_usd`.
 
-The dashboard's `#/roadmap` view (SPEC-0612, `GET /api/roadmap[?project=P]`) draws the
-`nw.queue.graph.v1` document as one column per dependency `depth`: items in a column do not
-depend on each other.
-
 `nw queue roadmap [--json]` (SPEC-0632, `nw.dashboard.roadmap.v1`) is the spec-first list: one row
 per unfinished internal spec, epics included, plus every live campaign without one, in the
 sections Running, Parked, Queued, Can start, Started but nobody working on it, Stopped earlier,
 Needs acceptance, Blocked, Projects to close and Open projects. A waiting row sits under the
 dependency that frees the most (`Frees N`); its other blockers are `also needs`. Read-only.
+The dashboard's `#/roadmap` view (SPEC-0635, `GET /api/roadmap`) shows the same list; a row with
+a campaign opens its drilldown.
 
 `nw campaign flow --aggregate [--project P] [--since D] [--until D] [--json]` and the
 dashboard's `#/flow` page (SPEC-0614, `GET /api/flow/aggregate`) sum the flow over many

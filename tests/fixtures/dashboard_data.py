@@ -406,6 +406,13 @@ ROADMAP = {930: ("accepted", (), None, "Meta-Tools"),             # stub, `no ca
            939: ("done", (), None, "Meta-Tools"),                # stub, `delivered`
            940: ("accepted", (939,), "QUEUED", "Meta-Tools")}    # ready
 
+# SPEC-0635: internal specs with no campaign: number -> (status, depends_on, more front matter)
+ROADMAP_SPECS = {941: ("accepted", (), {"kind": "epic"}),
+                 942: ("draft", (), {"parent": "SPEC-0941"}),
+                 943: ("done", (), {"parent": "SPEC-0941"}),
+                 944: ("accepted", (930,), {}),                  # 930 <- 944 <- 945
+                 945: ("accepted", (944,), {})}
+
 
 def roadmap_cid(n: int) -> str:
     return f"SPEC-{n:04d}-20261103-aaaa"
@@ -429,6 +436,10 @@ def seed_roadmap(tmp_path: Path, now=None) -> dict:
             _campaign(cfg, roadmap_cid(n), state, now, created_min=1000 - n, project=project,
                       repo={"root": str(repo), "base": "main", "branch": f"nw/{sid}"},
                       spec={"rel_path": rel, "internal": True})
+    for n, (status, deps, more) in ROADMAP_SPECS.items():
+        fm = {"id": f"SPEC-{n:04d}", "title": f"Roadmap item {n}", "status": status,
+              "depends_on": [f"SPEC-{d:04d}" for d in deps], **more}
+        (specs / f"{n:04d}-s{n}.md").write_text(f"---\n{yaml.safe_dump(fm)}---\n", encoding="utf-8")
     return {"cfg": cfg, "data": data, "repo": repo}
 
 

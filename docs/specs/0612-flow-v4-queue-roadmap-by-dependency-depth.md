@@ -1,10 +1,11 @@
 ---
 id: SPEC-0612
 title: "Flow V4: queue roadmap by dependency depth"
-status: done
+status: superseded
 owner: user
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
+superseded_by: SPEC-0635
 milestone: "M9: agentic workflow"
 kind: feature
 tags: [agentic, dashboard, visualization, observability, queue]

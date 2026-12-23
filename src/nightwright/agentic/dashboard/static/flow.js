@@ -1,7 +1,5 @@
 "use strict";
-/* SPEC-0612: renderRoadmap(doc, graph, opts) draws the queue's dependency graph as depth
-   columns, from the `/api/roadmap` document alone (last section).
-   SPEC-0610: one campaign's flow graph as SVG. Every node, label, edge and coordinate comes
+/* SPEC-0610: one campaign's flow graph as SVG. Every node, label, edge and coordinate comes
    from the snapshot's `flow_definition`, the position from the row's `flow` overlay.
    renderFlow(doc, definition, overlay, caption, opts) reads nothing else and returns one <svg>:
    the compact view without `opts`, and with `{view: "full", selected, onSelect}` the drilldown's
@@ -645,114 +643,6 @@
     return svg;
   }
 
-  /* ---- the queue roadmap (SPEC-0612) ---- */
-
-  /* one viewBox unit is one CSS px (the svg has that size), so 10-unit text stays readable and
-     the container scrolls sideways */
-  var R_W = 156, R_H = 80, R_GAP = 36, R_ROW_GAP = 16, R_HEAD = 16, R_PAD = 4;
-  var R_LINES = [15, 29, 43, 58, 72];      /* id, status, title, mark, external */
-
-  function cut(text, n) {
-    var s = String(text === null || text === undefined ? "" : text);
-    return s.length > n ? s.slice(0, n - 1) + "\u2026" : s;
-  }
-
-  /* The `nw.queue.graph.v1` document as depth columns: column n holds the nodes with
-     `depth == n` in payload order; cycle members (`depth` null) and their edges are left to the
-     caller. `opts.onSelect(campaign)` opens a node with a campaign; `opts.nodes` receives each
-     node's element by id; `opts.words` are the page's words for a met and an unmet dependency. */
-  function renderRoadmap(doc, graph, opts) {
-    var el = maker(doc);
-    var at = {}, columns = [], rows = 0;
-    graph.nodes.forEach(function (n) {
-      if (typeof n.depth !== "number") return;
-      while (columns.length <= n.depth) columns.push([]);
-      var col = columns[n.depth];
-      at[n.id] = { x: R_PAD + n.depth * (R_W + R_GAP), y: R_HEAD + R_ROW_GAP + col.length * (R_H + R_ROW_GAP),
-                   depth: n.depth, "in": [], out: [] };
-      col.push(n);
-      rows = Math.max(rows, col.length);
-    });
-    var width = 2 * R_PAD + Math.max(1, columns.length) * (R_W + R_GAP) - R_GAP;
-    var height = R_HEAD + rows * (R_H + R_ROW_GAP) + R_ROW_GAP;
-    var svg = el("svg", "road-graph", { viewBox: "0 0 " + width + " " + height, width: width, height: height,
-                                        role: "group", "aria-label": "queue roadmap" });
-    columns.forEach(function (col, i) {
-      svg.appendChild(el("text", "road-head", { x: R_PAD + i * (R_W + R_GAP), y: 12 }, "depth " + i));
-    });
-
-    /* each edge gets its own spot on both box sides, so solid and dashed never coincide there */
-    var drawn = graph.edges.filter(function (e) { return at[e.from] && at[e.to]; });
-    drawn.forEach(function (e) { at[e.from].out.push(e); at[e.to]["in"].push(e); });
-    Object.keys(at).forEach(function (id) {
-      at[id].out.sort(function (a, b) { return at[a.to].y - at[b.to].y; });
-      at[id]["in"].sort(function (a, b) { return at[a.from].y - at[b.from].y; });
-    });
-    function port(list, e, node) {
-      return Math.round(node.y + R_H * (list.indexOf(e) + 1) / (list.length + 1));
-    }
-    drawn.forEach(function (e, k) {
-      var a = at[e.from], b = at[e.to];
-      var x1 = a.x + R_W, y1 = port(a.out, e, a), x2 = b.x, y2 = port(b["in"], e, b), tip = x2 - 6;
-      var d = "M" + x1 + " " + y1;
-      if (b.depth - a.depth > 1) {      /* along the gap above the target's row, never behind a box */
-        var lane = b.y - R_ROW_GAP / 2 + (k % 3 - 1) * 3;
-        d += " C" + (x1 + 18) + " " + y1 + " " + (x1 + 18) + " " + lane + " " + (x1 + R_GAP) + " " + lane +
-          " L" + (x2 - R_GAP) + " " + lane +
-          " C" + (x2 - 18) + " " + lane + " " + (x2 - 18) + " " + y2 + " " + tip + " " + y2;
-      } else {
-        d += " C" + (x1 + 16) + " " + y1 + " " + (tip - 16) + " " + y2 + " " + tip + " " + y2;
-      }
-      svg.appendChild(el("path", "road-edge " + (e.met ? "is-met" : "is-unmet"),
-                         { d: d + " L" + x2 + " " + y2, "data-from": e.from, "data-to": e.to }));
-      svg.appendChild(el("path", "road-arrow", { d: "M" + x2 + " " + y2 + " L" + tip + " " + (y2 - 3) +
-                                                    " L" + tip + " " + (y2 + 3) + " Z" }));
-    });
-
-    columns.forEach(function (col) {
-      col.forEach(function (n) { svg.appendChild(roadNode(n, at[n.id])); });
-    });
-    return svg;
-
-    function roadNode(n, p) {
-      var status = n.campaign ? n.state : String(n.spec_status || "").replace(/, no campaign$/, "");
-      var mark = "";
-      if (n.ready) mark = "ready";
-      else if (n.stub && !n.campaign) {
-        var out = graph.edges.filter(function (e) { return e.from === n.id; });
-        mark = out.length && out.every(function (e) { return e.met; }) ? opts.words.met : "no campaign";
-      }
-      var external = n.external ? "external" + (n.project ? " \u00b7 " + n.project : "") : "";
-      var g = el("g", "road-node" + (n.ready ? " is-ready" : "") + (n.stub ? " is-stub" : ""),
-                 { "data-node": n.id });
-      var full = [n.id + " \u00b7 " + status + (n.title ? " \u00b7 " + n.title : "")];
-      if (mark) full.push(mark);
-      if (external) full.push(external);
-      graph.edges.forEach(function (e) {
-        if (e.to === n.id) full.push("depends on " + e.from + ": " + (e.met ? opts.words.met : opts.words.unmet));
-      });
-      g.appendChild(el("title", "", {}, full.join("\n")));
-      g.appendChild(el("rect", "road-box", { x: p.x, y: p.y, width: R_W, height: R_H, rx: 5 }));
-      [["road-id", cut(n.id, 24)], ["road-status", cut(status, 24)], ["road-title", cut(n.title, 26)],
-       ["road-mark", mark], ["road-external", cut(external, 26)]].forEach(function (line, i) {
-        if (line[1]) g.appendChild(el("text", line[0], { x: p.x + 7, y: p.y + R_LINES[i] }, line[1]));
-      });
-      if (n.campaign) {
-        g.classList.add("is-button");
-        g.setAttribute("role", "button");
-        g.setAttribute("tabindex", "0");
-        g.addEventListener("click", function () { opts.onSelect(n.campaign); });
-        g.addEventListener("keydown", function (ev) {
-          if (ev.key !== "Enter" && ev.key !== " ") return;
-          ev.preventDefault();
-          opts.onSelect(n.campaign);
-        });
-      }
-      opts.nodes[n.id] = g;
-      return g;
-    }
-  }
-
-  if (typeof window !== "undefined") window.nwFlow = { renderFlow: renderFlow, renderRoadmap: renderRoadmap, duration: duration };
-  else module.exports = { renderFlow: renderFlow, renderRoadmap: renderRoadmap, duration: duration };
+  if (typeof window !== "undefined") window.nwFlow = { renderFlow: renderFlow, duration: duration };
+  else module.exports = { renderFlow: renderFlow, duration: duration };
 })();
