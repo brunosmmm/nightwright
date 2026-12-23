@@ -129,11 +129,18 @@ def test_roadmap_wraps_and_never_scrolls_sideways():
 
 
 def test_roadmap_links_are_tall_focusable_and_use_tokens():
-    """SPEC-0635: linked rows are 44 px targets with a focus outline, underlined so that color
-    is not the only cue; colors come from the SPEC-0620 variables."""
-    assert declared("button.road-row")["min-height"] == "44px"
-    assert declared("button.road-row .road-id")["text-decoration"] == "underline"
-    assert declared("button.road-row:focus-visible")["outline"].endswith("var(--fg)")
+    """SPEC-0635/0636: rows and the campaign link are 44 px targets with a focus outline, and an
+    open row differs by shape, not color; colors come from the SPEC-0620 variables."""
+    for target in ("button.road-row", ".road-details button.camp"):
+        assert declared(target)["min-height"] == "44px", target
+        assert declared(f"{target}:focus-visible")["outline"].endswith("var(--fg)"), target
+    assert declared('button.road-row[aria-expanded="false"]::before')["content"] == '"\u25b8"'
+    assert declared('button.road-row[aria-expanded="true"]::before')["content"] == '"\u25be"'
+    assert not declared("button.road-row .road-id")
+    assert declared(".road-details")["overflow-wrap"] == "anywhere"
+    for scroller in ("#road", ".top"):
+        assert declared(scroller)["overflow-anchor"] == "none", scroller
+    assert 'id="topbar" class="top"' in shipped("index.html")
     for selectors, decls in road_rules():
         for prop in {"color", "background", "fill", "stroke"} & set(decls):
             assert re.fullmatch(r"var\(--[a-z][a-z0-9-]*\)|none|inherit", decls[prop]), (selectors, prop)

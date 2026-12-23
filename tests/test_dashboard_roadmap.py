@@ -48,6 +48,8 @@ def test_the_endpoint_is_the_cli_document(s, monkeypatch, query):
     assert r.exit_code == 0, r.output
     assert json.loads(body) == json.loads(r.output)
     assert json.loads(body)["schema"] == "nw.dashboard.roadmap.v1"
+    found = list(all_rows(json.loads(body)))
+    assert found and all({"key", "needs", "frees_ids", "parent"} <= set(r) for r in found)
 
 
 def test_the_fixture_has_what_the_page_shows(s):

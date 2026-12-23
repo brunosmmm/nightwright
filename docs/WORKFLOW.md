@@ -169,8 +169,9 @@ per unfinished internal spec, epics included, plus every live campaign without o
 sections Running, Parked, Queued, Can start, Started but nobody working on it, Stopped earlier,
 Needs acceptance, Blocked, Projects to close and Open projects. A waiting row sits under the
 dependency that frees the most (`Frees N`); its other blockers are `also needs`. Read-only.
-The dashboard's `#/roadmap` view (SPEC-0635, `GET /api/roadmap`) shows the same list; a row with
-a campaign opens its drilldown.
+The dashboard's `#/roadmap` view (SPEC-0635, `GET /api/roadmap`) shows the same list. A row opens
+in place (SPEC-0636) to what it needs, what it frees, its parent project and the link to its
+campaign's drilldown; a refresh keeps open rows, focus and the reading position.
 
 `nw campaign flow --aggregate [--project P] [--since D] [--until D] [--json]` and the
 dashboard's `#/flow` page (SPEC-0614, `GET /api/flow/aggregate`) sum the flow over many

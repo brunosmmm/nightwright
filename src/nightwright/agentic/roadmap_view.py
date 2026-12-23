@@ -169,7 +169,7 @@ def _row(rid: str, **fields) -> dict:
             "project": INTERNAL_PROJECT, "campaign": None, "state": None, "park_reason": None,
             "blocked_by": [], "after": [], "also_needs": [], "cycle": [], "frees": 0,
             "ticked_not_closed": False, "parts": None, "note": None, "hold": None,
-            "children": [], **fields}
+            "key": None, "needs": [], "frees_ids": [], "parent": None, "children": [], **fields}
 
 
 def _campaign_fields(cfg, st: dict, backlog: dict) -> tuple[dict, dict]:
@@ -290,7 +290,7 @@ def _collect(cfg, specs_dir, specs: dict, campaigns: list) -> tuple[dict, dict, 
 
 
 def _frees(rows: dict, deps_of: dict, spec_keys: set) -> None:
-    """How many listed specs wait on each row, directly or through other rows, each once."""
+    """Which listed specs wait on each row, directly or through other rows, each once."""
     waiters: dict = {}
     for key, deps in deps_of.items():
         for dep in deps:
@@ -302,7 +302,42 @@ def _frees(rows: dict, deps_of: dict, spec_keys: set) -> None:
                 if w not in seen:
                     seen.add(w)
                     todo.append(w)
-        row["frees"] = len((seen - {key}) & spec_keys)
+        row["frees_ids"] = sorted((seen - {key}) & spec_keys)
+        row["frees"] = len(row["frees_ids"])
+
+
+def _keys(rows: dict, live: dict, spec_keys: set) -> None:
+    """Each row's identity across refreshes: `<project>/<spec id>`, or the campaign id of a loose
+    campaign with no spec id or one another loose campaign of its project has too."""
+    loose: dict = {}
+    for key, st in live.items():
+        if key not in spec_keys and st.get("spec_id"):
+            loose.setdefault((rows[key]["project"], str(st["spec_id"])), []).append(key)
+    for key, row in rows.items():
+        row["key"] = f"{row['project']}/{key}" if key in spec_keys else key
+    for (project, sid), group in loose.items():
+        if len(group) == 1:
+            rows[group[0]]["key"] = f"{project}/{sid}"
+
+
+def _parents(specs_dir, specs: dict, rows: dict, spec_keys: set) -> None:
+    """`parent`: the epic each listed spec names. A finished epic was read without its title
+    (`_closed_fields`), so that one file is read in full."""
+    titles: dict = {}
+    for sid in spec_keys:
+        parent = str(specs[sid][0].get("parent") or "")
+        if not parent:
+            continue
+        if parent not in titles:
+            fm = specs.get(parent, ({},))[0]
+            if parent in specs and "title" not in fm:
+                try:
+                    fm = Q._read_frontmatter_text(Q._find_dep_spec(specs_dir, parent)) or {}
+                except (OSError, ValueError, SystemExit, yaml.YAMLError, RecursionError,
+                        MemoryError):
+                    fm = {}
+            titles[parent] = str(fm["title"]) if fm.get("title") else None
+        rows[sid]["parent"] = {"id": parent, "title": titles[parent]}
 
 
 def _section(row: dict, st: dict | None, newest: str | None, blocked: bool,
@@ -355,6 +390,8 @@ def _build(cfg) -> dict:
     deps_of = {key: [k for k in found.values() if k] for key, found in at.items()}
     cycle_of = {k: set(c) for c in Q._cycles(sorted(rows), deps_of) for k in c}
     _frees(rows, deps_of, spec_keys)
+    _keys(rows, live, spec_keys)
+    _parents(specs_dir, specs, rows, spec_keys)
 
     def order(key):
         return -rows[key]["frees"], rows[key]["id"], key
@@ -362,6 +399,7 @@ def _build(cfg) -> dict:
     top = []
     children: dict = {}
     for key, row in rows.items():
+        row["needs"] = list(unmet[key])
         state = (live.get(key) or {}).get("state")
         held = state == "PARKED" or state in Q.ACTIVE_STATES       # never nested
         cycle = cycle_of.get(key)

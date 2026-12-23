@@ -453,3 +453,40 @@ def test_one_build_loads_the_ideas_and_each_dependency_file_once(cfg, tmp_path, 
     assert reads and len(reads) == len(set(reads))
     Q._ideas(cfg), Q._ideas(cfg)                                # outside a build: fresh each time
     assert len(loads) == 3
+
+
+def test_view_keys_needs_frees_ids(cfg):
+    spec(cfg, 1), spec(cfg, 2, deps=(1,)), spec(cfg, 3, deps=(1,)), spec(cfg, 4, deps=(2, 3))
+    spec(cfg, 5, deps=(6,)), spec(cfg, 6, deps=(5,))
+    camp(cfg, "c-one", "PARKED", spec_id="OTHR-0001", project="other")
+    camp(cfg, "c-idea", "PARKED", kind="idea", idea={"id": "IDEA-7", "heading": "Seven"})
+    camp(cfg, "c-two-a", "PARKED", spec_id="OTHR-0002", project="other")
+    camp(cfg, "c-two-b", "PARKED", spec_id="OTHR-0002", project="other")
+    rows = flat(RV.build(cfg))
+    keys = [r["key"] for r in rows]
+    assert len(keys) == len(set(keys))
+    assert sorted(keys) == sorted([*(f"Meta-Tools/{S(n)}" for n in range(1, 7)), "other/OTHR-0001",
+                                   "c-idea", "c-two-a", "c-two-b"])
+    got = {r["id"]: r for r in rows}
+    assert got[S(2)]["needs"] == [S(1)]                     # the nesting parent is included
+    assert got[S(4)]["needs"] == [S(2), S(3)]
+    assert got[S(5)]["needs"] == [S(6)] and got[S(6)]["needs"] == [S(5)]     # a cycle
+    assert got[S(1)]["frees_ids"] == [S(2), S(3), S(4)]     # the diamond counts S(4) once
+    assert all(len(r["frees_ids"]) == r["frees"] for r in rows)
+    assert got["IDEA-7"]["needs"] == [] and got["IDEA-7"]["parent"] is None
+
+
+@pytest.mark.parametrize("closed_plain", [True, False])
+def test_the_parent_project(cfg, closed_plain):
+    spec(cfg, 1, kind="epic")
+    spec(cfg, 2, "done", kind="epic")
+    if not closed_plain:                                    # only full YAML reads it
+        raw_spec(cfg, 2, f'id: "{S(2)}"\ntitle: Spec 2\nstatus: "done"')
+    spec(cfg, 3, parent=S(1)), spec(cfg, 4, parent=S(2)), spec(cfg, 5, parent=S(900))
+    spec(cfg, 6)
+    camp(cfg, "c", "PARKED", spec_id="OTHR-0001", project="other")
+    got = {r["id"]: r["parent"] for r in flat(RV.build(cfg))}
+    assert got[S(3)] == {"id": S(1), "title": "Spec 1"}
+    assert got[S(4)] == {"id": S(2), "title": "Spec 2"}
+    assert got[S(5)] == {"id": S(900), "title": None}
+    assert got[S(6)] is None and got["OTHR-0001"] is None

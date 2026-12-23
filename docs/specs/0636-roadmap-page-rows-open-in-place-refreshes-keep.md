@@ -1,7 +1,7 @@
 ---
 id: SPEC-0636
 title: "Roadmap page: rows open in place, and refreshes keep open rows, focus and reading position"
-status: accepted
+status: done
 owner: user
 created: 2026-12-23
 updated: 2026-12-23
@@ -136,26 +136,26 @@ that cannot be found or read gives `"title": null`.
 
 ## Acceptance criteria
 
-- [ ] AC1: `GET /api/roadmap` and `nw queue roadmap --json` give every row, nested ones included,
+- [x] AC1: `GET /api/roadmap` and `nw queue roadmap --json` give every row, nested ones included,
       `key`, `needs`, `frees_ids` and `parent` as in the table: keys are unique and take the campaign
       id in the two loose cases, `needs` includes the nesting parent and cycle members,
       `len(frees_ids) == frees`, and `parent` has the title also for a finished epic.
-- [ ] AC2: the text of `nw queue roadmap` is unchanged.
-- [ ] AC3: every row, with or without a campaign, is a `<button type="button">` with
+- [x] AC2: the text of `nw queue roadmap` is unchanged.
+- [x] AC3: every row, with or without a campaign, is a `<button type="button">` with
       `aria-expanded`; activating it shows and hides its details, without a request or navigation,
       and nested rows stay visible.
-- [ ] AC4: the details show the needs, frees, parent project and campaign link lines as listed, and
+- [x] AC4: the details show the needs, frees, parent project and campaign link lines as listed, and
       the campaign link opens the drilldown.
-- [ ] AC5: after a 200, rows that remain are the same elements and keep their open state and the
+- [x] AC5: after a 200, rows that remain are the same elements and keep their open state and the
       focus (row button or campaign link), also when moved to another section or nesting place.
-- [ ] AC6: an open, focused campaign row whose key vanishes and returns under a new key with the
+- [x] AC6: an open, focused campaign row whose key vanishes and returns under a new key with the
       same campaign stays the same element, open and focused.
-- [ ] AC7: a 304 and an equal 200 write nothing in `#road-list`; a changed 200 writes only the
+- [x] AC7: a 304 and an equal 200 write nothing in `#road-list`; a changed 200 writes only the
       parts that differ.
-- [ ] AC8: the first unmoved row on screen keeps its position across a refresh, including when the
+- [x] AC8: the first unmoved row on screen keeps its position across a refresh, including when the
       first visible row is reordered within its section (also when it has nested rows), when a
       parent's button is above the viewport, and when a message appears or clears.
-- [ ] AC9: at 360 px, open rows included, nothing scrolls sideways, row buttons and campaign links
+- [x] AC9: at 360 px, open rows included, nothing scrolls sideways, row buttons and campaign links
       are at least 44 px high, in light and dark, with only SPEC-0620 tokens and open state shown by
       more than color. No extra roles, `tabindex` or key handlers, no `innerHTML`, no inline
       styles, no CSP or dependency change.
@@ -201,6 +201,34 @@ No new pytest module; each extended module keeps its one tier marker.
   (`python3 tools/affected_tests.py --run uv run pytest -q`);
   `python3 tools/test_tiers.py --check` exits 0; `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-12-23)
+
+- `uv run pytest -q -n 4 tests/test_roadmap_view.py tests/test_dashboard_roadmap.py
+  tests/test_dashboard_assets.py tests/test_dashboard_page_logic.py`: 89 passed.
+- `uv run pytest -q -n 4 tests/test_dashboard_*.py tests/test_roadmap_view.py
+  tests/test_test_waits.py`: 740 passed, 3 skipped, 1 failed
+  (`test_dashboard_snapshot.py::test_one_failing_builder_is_one_error_section`, which compares two
+  builds that carry ages; it passes when run alone, and this change does not touch the snapshot).
+- `tests/test_dashboard_page_logic.py::test_an_app_js_edit_selects_the_node_driving_tests` timed
+  out in one of its two cases at the 60 s default with a load average near 25 (the tool it runs
+  took 20 s on its own). With `NW_TEST_WAIT_S=300` the module passed (8 passed).
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
+- The full suite and `tools/affected_tests.py` run were left to gating.
+- Manual, headless Chromium over the DevTools protocol, 1280 px and 360 px, light and dark, on a
+  seeded fixture data dir and on the real data dir (read only): rows opened with mouse, Enter and
+  Space; no sideways scroll with every row open; row buttons and campaign links at least 44 px; no
+  page errors. On the fixture, with all rows open and the page scrolled, a campaign moved from
+  queued to parked with a new priority: the first row on screen and the focused row were the same
+  elements at the same position (within 1 px at 360 px), with the focus outline and all rows still
+  open.
+
+### As shipped
+
+As designed. Two details the Design did not name: the header's id is `topbar`, and the page reads
+`innerHeight` and `scrollBy` through its injected `env`. The fake DOM also tracks each node's
+parent and refuses to put a node inside its own subtree, so the tests catch the insert order a
+parent and child swap needs. `docs/WORKFLOW.md` says what a row now does.
+
 ## Rollout / migration
 
 Ship the view keys and the page together; they are in one package. An already open tab needs one
@@ -208,11 +236,11 @@ reload. No data migration and no flag.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 

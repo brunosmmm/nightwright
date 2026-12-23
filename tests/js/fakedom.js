@@ -33,6 +33,8 @@ class Element {
     this.attrs = {};
     this.classList = new ClassList();
     this.replaced = 0;
+    this.written = 0;                   // SPEC-0636: replaceChildren and textContent writes
+    this.parentNode = null;
     this.listeners = {};
     this.style = {};                    // SPEC-0615: what the page sets through CSSOM
   }
@@ -47,13 +49,35 @@ class Element {
   // every element below this one (depth first), for tests to find controls
   all() { return this.children.filter((c) => c.nodeType === 1).flatMap((c) => [c, ...c.all()]); }
   find(pred) { return this.all().filter(pred); }
-  appendChild(n) { this.children.push(n); return n; }
-  replaceChildren(...nodes) { this.children = nodes; this.replaced += 1; }
+  // SPEC-0636: as in a browser, a node has one parent, never goes inside itself, and a subtree
+  // that is detached or re-inserted loses the focus
+  appendChild(n) { this.blur([n]); this.adopt(n); this.children.push(n); return n; }
+  replaceChildren(...nodes) {
+    this.blur([...this.children, ...nodes]);
+    this.children.forEach((c) => { c.parentNode = null; });
+    nodes.forEach((n) => this.adopt(n));
+    this.children = nodes;
+    this.replaced += 1;
+    this.written += 1;
+  }
+  blur(moved) {
+    const active = this.doc.activeElement;
+    if (active && moved.some((c) => c.nodeType === 1 && c.contains(active))) this.doc.activeElement = null;
+  }
+  adopt(n) {
+    if (n.nodeType === 1 && n.contains(this)) throw new Error("HierarchyRequestError");
+    if (n.parentNode) n.parentNode.children = n.parentNode.children.filter((c) => c !== n);
+    n.parentNode = this;
+  }
+  // SPEC-0636: the layout is the test's
+  getBoundingClientRect() { return (this.doc.layout && this.doc.layout(this)) || { top: 0, bottom: 0 }; }
   setAttribute(k, v) { this.attrs[k] = String(v); this.doc.attrWrites.push([this.tag, k, String(v)]); }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   get textContent() { return this.children.map((c) => c.textContent).join(""); }
   set textContent(v) {
     const s = String(v);
+    this.blur(this.children);
+    this.written += 1;
     this.children = s === "" ? [] : [new TextNode(s)];
   }
   get innerHTML() { throw new Error("innerHTML read"); }
@@ -75,12 +99,16 @@ class Document {
     this.listeners = {};
     this.byId = {};
     this.hidden = false;
+    this.innerHeight = 0;
+    this.scrollY = 0;
+    this.scrolls = [];                  // SPEC-0636: every scrollBy
     for (const id of ids) {
       const e = new Element(this, "div");
       e.id = id;
       this.byId[id] = e;
     }
   }
+  scrollBy(x, y) { this.scrolls.push([x, y]); this.scrollY += y; }
   createElement(tag) { const e = new Element(this, tag); this.created.push(e); return e; }
   createElementNS(ns, tag) { const e = this.createElement(tag); e.ns = ns; return e; }
   createTextNode(t) { return new TextNode(t); }

@@ -35,9 +35,9 @@ def roadmap_fixture(cfg):
     optional field, so the page's words are held to the CLI's for each."""
     doc = json.loads(ROAD.build(cfg).body)
     full = json.loads(json.dumps(doc))
-    nested = RV._row("SPEC-0998", state="QUEUED", spec_status="accepted")
+    nested = RV._row("SPEC-0998", key="Meta-Tools/SPEC-0998", state="QUEUED", spec_status="accepted")
     full["sections"][0]["rows"].append(RV._row(
-        "SPEC-0999", spec_status="in-progress", campaign="SPEC-0999-x", state="MERGED",
+        "SPEC-0999", key="other/SPEC-0999", spec_status="in-progress", campaign="SPEC-0999-x", state="MERGED",
         project="other", frees=2, also_needs=["SPEC-0001", "SPEC-0002"], cycle=["SPEC-0003"],
         park_reason="budget_cap", hold="held by human: wait", blocked_by=["a", "b"],
         ticked_not_closed=True, parts={"finished": 1, "total": 3}, note="campaign merged",

@@ -17,7 +17,7 @@ const DATA_IDS = ["flow", "needs", "spend", "done", "health", "events"];
 // every attribute the page sets; of the SVG ones (SPEC-0610) only aria-label is data-derived
 const ATTRS = ["max", "aria-valuenow", "aria-valuemax", "title", "data-esc", "type", "open",
   "viewBox", "width", "role", "aria-label", "x", "y", "rx", "height", "d",
-  "tabindex", "aria-pressed", "data-node", "data-mark-x", "data-edge", "data-loop", "aria-hidden"];
+  "tabindex", "aria-pressed", "aria-expanded", "data-node", "data-mark-x", "data-edge", "data-loop", "aria-hidden"];
 
 const GEN = Date.parse("2026-11-04T10:00:00+00:00");
 const settle = () => new Promise((r) => setImmediate(r));
@@ -62,6 +62,8 @@ function setup({ t0 = GEN + 5000, hash = "", stored = {}, visible = true } = {})
     setTimeout: (f, ms) => clock.setTimeout(f, ms),
     clearTimeout: (id) => clock.clearTimeout(id),
     visibility: () => doc.visibilityState,
+    innerHeight: () => doc.innerHeight,
+    scrollBy: (x, y) => doc.scrollBy(x, y),
     storage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) },
     location: { hash, pathname: "/", search: "" },
     history: { replaceState: (...a) => replaced.push(a) },
@@ -1284,7 +1286,8 @@ function pageLines(t) {
   const out = [first.textContent];
   const walk = (ul, depth) => ul.children.forEach((li) => {
     assert.equal(li.tag, "li");
-    const [row, kids] = li.children;
+    const [row, details, kids] = li.children;
+    assert.ok(details.classList.contains("road-details"));
     out.push(rowLine(row, depth));
     if (kids) walk(kids, depth + 1);
   });
@@ -1325,6 +1328,10 @@ async function openRoad(hash = "#/roadmap", road) {
   return t;
 }
 
+const detailsOf = (row) => row.parentNode.children[1];
+const detailLines = (row) => detailsOf(row).children.map((c) => c.textContent);
+const campaignLink = (row) => byClass(detailsOf(row), "camp")[0];
+
 test("roadmap: the list is `nw queue roadmap`, with campaign links", ROAD_SKIP, async () => {
   const t = await openRoad();
   assert.ok(!inId(t, "road").classList.contains("hidden") && inId(t, "main").classList.contains("hidden"));
@@ -1332,13 +1339,13 @@ test("roadmap: the list is `nw queue roadmap`, with campaign links", ROAD_SKIP, 
   assert.ok(t.docs.lines.some((l) => l.startsWith("    ")), "the fixture nests rows");
   assert.equal(roadMsg(t), "");
 
-  const plain = roadRow(t, "SPEC-0930");                   // no campaign: plain text
-  assert.equal(plain.tag, "div");
-  assert.equal(plain.listeners.click, undefined);
-  const linked = roadRow(t, "SPEC-0931");
-  assert.equal(linked.tag, "button");
-  assert.equal(linked.attrs.type, "button");
-  linked.click();
+  for (const id of ["SPEC-0930", "SPEC-0931"]) {          // with and without a campaign
+    const row = roadRow(t, id);
+    assert.equal(row.tag, "button");
+    assert.equal(row.attrs.type, "button");
+    assert.equal(row.attrs["aria-expanded"], "false");
+  }
+  campaignLink(roadRow(t, "SPEC-0931")).click();
   assert.equal(t.location.hash, "#/c/SPEC-0931-20261103-aaaa");
   assert.ok(inId(t, "road").classList.contains("hidden") && !inId(t, "drill").classList.contains("hidden"));
   assert.ok(fs.readFileSync(path.join(STATIC, "index.html"), "utf8").includes('href="#/roadmap"'));
@@ -1348,19 +1355,21 @@ test("roadmap: coming back from a drilldown fetches without the old ETag and red
   const t = await openRoad();
   await t.wait(6000);                                      // past any retry of the first load
   roadRow(t, "SPEC-0931").click();
+  campaignLink(roadRow(t, "SPEC-0931")).click();
   await settled(t);
   const n = roadCalls(t).length;
   await t.go("#/roadmap");
   assert.equal(roadCalls(t).length, n + 1);
   assert.equal(roadCalls(t)[n].opts.headers["If-None-Match"], undefined);
   assert.deepEqual(pageLines(t), t.docs.lines);
+  assert.equal(roadRow(t, "SPEC-0931").attrs["aria-expanded"], "false");   // closed again
 });
 
 test("roadmap: every optional field reads as the CLI prints it", ROAD_SKIP, async () => {
   const docs = roadDocs();
   const t = await openRoad("#/roadmap", () => resp(200, docs.full, { etag: '"f"' }));
   assert.deepEqual(pageLines(t), docs.full_lines);
-  assert.equal(roadRow(t, "SPEC-0999").tag, "button");     // a finished campaign is linked too
+  assert.equal(campaignLink(roadRow(t, "SPEC-0999")).textContent, "Open campaign SPEC-0999-x");   // finished
   assert.equal(byClass(roadRow(t, "SPEC-0999"), "road-state")[0].textContent, "in-progress");
 });
 
@@ -1387,14 +1396,14 @@ test("roadmap: a new rev refetches, a 200 and a 304 are each retried once, then 
     const writes = roadList(t).replaced;
     await t.bump(rev);
     assert.equal(roadCalls(t).length, ++n);
-    assert.equal(roadList(t).replaced, writes + (status === 200 ? 1 : 0));
+    assert.equal(roadList(t).replaced, writes);            // an equal 200 writes nothing
     await t.wait(6000);
     assert.equal(roadCalls(t).length, ++n, `the one retry after a ${status}`);
     await t.wait(59000);
     assert.equal(roadCalls(t).length, n);
     await t.wait(1000);
     assert.equal(roadCalls(t).length, ++n);
-    assert.equal(roadList(t).replaced, writes + (status === 200 ? 1 : 0));   // 304s write nothing
+    assert.equal(roadList(t).replaced, writes);            // 304s write nothing
   }
 });
 
@@ -1440,7 +1449,7 @@ test("roadmap: a failed fetch keeps the list; a later 304 or 200 clears the mess
     await t.bump(rev + "x");
     assert.equal(roadMsg(t), "");
   }
-  assert.equal(roadList(t).replaced, writes + 1);          // only the changed 200 drew
+  assert.equal(roadList(t).replaced, writes);              // nothing differed
 
   await t.wait(6000);                                      // past the retry of the last 200
   t.road = () => resp(503, { error: "ValueError: no roadmap" });
@@ -1450,6 +1459,182 @@ test("roadmap: a failed fetch keeps the list; a later 304 or 200 clears the mess
   assert.equal(roadCalls(t).length, n);
   await t.wait(1000);
   assert.equal(roadCalls(t).length, n + 1);
+});
+
+/* ---- SPEC-0636: rows open in place, refreshes patch them, the reading position stays ---- */
+
+const mkRow = (t, id, over = {}) => ({ ...t.docs.doc.sections[0].rows[0], id, key: `Meta-Tools/${id}`,
+  title: `title ${id}`, project: "Meta-Tools", spec_status: "accepted", campaign: null, state: null,
+  needs: [], frees: 0, frees_ids: [], parent: null, also_needs: [], after: [], cycle: [], blocked_by: [],
+  park_reason: null, hold: null, ticked_not_closed: false, parts: null, note: null, children: [], ...over });
+const mkDoc = (t, ...sections) => ({ ...t.docs.doc,
+  sections: sections.map(([key, rows]) => ({ key, title: key.toUpperCase(), rows })) });
+/* a changed 200 with this document */
+async function redraw(t, body) {
+  t.seq = (t.seq || 0) + 1;
+  t.body = body;
+  t.tag = `t${t.seq}`;
+  await t.bump(`s${t.seq}`);
+}
+/* rows are 50 px in document order under a 50 px header; a message takes 30 px above them */
+function roadLayout(t, height = 600) {
+  t.doc.innerHeight = height;
+  t.doc.layout = (e) => {
+    if (e === inId(t, "topbar")) return { top: 0, bottom: 50 };
+    const i = roadRows(t).indexOf(e);
+    if (i < 0) return null;
+    const top = 50 + (inId(t, "road-msg").children.length ? 30 : 0) + i * 50 - t.doc.scrollY;
+    return { top, bottom: top + 50 };
+  };
+}
+const isOpen = (row) => row.attrs["aria-expanded"] === "true" && !detailsOf(row).classList.contains("hidden");
+const flatRows = (rows) => rows.flatMap((r) => [r, ...flatRows(r.children)]);
+
+test("roadmap: a row opens and closes in place, without a request; nested rows stay", ROAD_SKIP, async () => {
+  const t = await openRoad();
+  const parent = roadRows(t).find((r) => r.parentNode.children.length === 3);
+  const n = t.calls.length;
+  assert.ok(detailsOf(parent).classList.contains("hidden"));
+  parent.click();
+  assert.ok(isOpen(parent));
+  const kids = parent.parentNode.children[2];
+  assert.ok(!kids.classList.contains("hidden") && kids.children.length);
+  parent.click();
+  assert.equal(parent.attrs["aria-expanded"], "false");
+  assert.ok(detailsOf(parent).classList.contains("hidden"));
+  assert.ok(!kids.classList.contains("hidden"));
+  assert.equal(t.calls.length, n);
+  assert.equal(t.location.hash, "#/roadmap");
+});
+
+test("roadmap: the details show needs, frees, parent project and the campaign link", ROAD_SKIP, async () => {
+  const t = await openRoad();
+  const rows = flatRows(t.docs.doc.sections.flatMap((s) => s.rows));
+  assert.ok(rows.some((r) => r.needs.length) && rows.some((r) => r.frees_ids.length) && rows.some((r) => r.parent));
+  rows.forEach((r, i) => {                                   // the page lists them in this order
+    const want = [`Needs: ${r.needs.join(", ") || "nothing"}`, `Frees: ${r.frees_ids.join(", ") || "nothing"}`];
+    if (r.parent) want.push(`Part of: ${r.parent.id} ${r.parent.title}`);
+    if (r.campaign) want.push(`Open campaign ${r.campaign}`);
+    assert.deepEqual(detailLines(roadRows(t)[i]), want, r.key);
+  });
+  await redraw(t, mkDoc(t, ["can_start", [mkRow(t, "A", { parent: { id: "SPEC-0001", title: null } }),
+                                         mkRow(t, "B")]]));
+  assert.deepEqual(detailLines(roadRow(t, "A")), ["Needs: nothing", "Frees: nothing", "Part of: SPEC-0001"]);
+  assert.deepEqual(detailLines(roadRow(t, "B")), ["Needs: nothing", "Frees: nothing"]);
+});
+
+test("roadmap: a 200 keeps the elements, open rows and focus of rows that move", ROAD_SKIP, async () => {
+  const t = await openRoad();
+  const a = (over) => mkRow(t, "A", { campaign: "c-a", state: "PARKED", ...over });
+  await redraw(t, mkDoc(t, ["parked", [a()]], ["can_start", [mkRow(t, "B"), mkRow(t, "C")]]));
+  const row = roadRow(t, "A"), other = roadRow(t, "B");
+  row.click();
+  row.focus();
+  const moves = [
+    mkDoc(t, ["can_start", [mkRow(t, "B"), mkRow(t, "C"), a()]]),                  // another section
+    mkDoc(t, ["can_start", [mkRow(t, "B", { children: [a()] }), mkRow(t, "C")]]),  // under a parent
+    mkDoc(t, ["can_start", [a({ children: [mkRow(t, "B")] }), mkRow(t, "C")]]),    // parent and child swap
+    mkDoc(t, ["can_start", [mkRow(t, "C", { children: [mkRow(t, "B", { children: [a()] })] })]]),
+    mkDoc(t, ["parked", [a()]], ["can_start", [mkRow(t, "B"), mkRow(t, "C")]]),
+  ];
+  for (const body of moves) {
+    t.doc.activeElement.focused = undefined;
+    await redraw(t, body);
+    assert.equal(roadRow(t, "A"), row);
+    assert.equal(roadRow(t, "B"), other);
+    assert.ok(isOpen(row));
+    assert.equal(t.doc.activeElement, row);
+    assert.equal(roadRows(t).length, 3);
+  }
+  assert.deepEqual(row.focused, { preventScroll: true });
+
+  campaignLink(row).focus();                                // the campaign link keeps the focus
+  await redraw(t, moves[1]);
+  assert.equal(t.doc.activeElement, campaignLink(row));
+  await redraw(t, mkDoc(t, ["can_start", [a({ needs: ["SPEC-0001"] })]]));   // details rewritten
+  assert.equal(t.doc.activeElement, campaignLink(row));
+  await redraw(t, mkDoc(t, ["can_start", [mkRow(t, "A")]]));                 // the link is gone
+  assert.equal(t.doc.activeElement, row);
+  await redraw(t, mkDoc(t, ["can_start", [mkRow(t, "B")]]));                 // the row is gone
+  assert.equal(t.doc.activeElement, null);
+});
+
+test("roadmap: a campaign row whose key changes stays the same, open and focused", ROAD_SKIP, async () => {
+  const t = await openRoad();
+  const a = (key) => mkRow(t, "A", { key, campaign: "c-a", state: "PARKED" });
+  await redraw(t, mkDoc(t, ["parked", [a("c-a")]]));
+  const row = roadRow(t, "A");
+  row.click();
+  row.focus();
+  await redraw(t, mkDoc(t, ["parked", [a("Meta-Tools/SPEC-9")]]));            // gains a spec id
+  assert.equal(roadRow(t, "A"), row);
+  assert.ok(isOpen(row));
+  assert.equal(t.doc.activeElement, row);
+  await redraw(t, mkDoc(t, ["parked", [mkRow(t, "Z", { key: "c-z", campaign: "c-z" }), a("c-a")]]));
+  assert.equal(roadRow(t, "A"), row);
+  assert.ok(isOpen(row) && !isOpen(roadRow(t, "Z")));
+  assert.equal(t.doc.activeElement, row);
+});
+
+test("roadmap: a 304 and an equal 200 write nothing; a change writes only what differs", ROAD_SKIP, async () => {
+  const t = await openRoad();
+  const all = () => [roadList(t), ...roadList(t).all()];
+  const counts = () => new Map(all().map((e) => [e, e.written]));
+  const written = (before) => all().filter((e) => e.written !== before.get(e));
+  const before = counts(), dump = roadList(t).dump();
+  await t.bump("r2");                                       // 304
+  await redraw(t, structuredClone(t.docs.doc));               // equal 200
+  assert.deepEqual(written(before), []);
+  assert.equal(roadList(t).dump(), dump);
+  const body = structuredClone(t.docs.doc);
+  body.sections[0].rows[0].title = "another title";
+  await redraw(t, body);
+  const changed = written(before).filter((e) => before.has(e));
+  assert.deepEqual(changed, [roadRows(t)[0]]);
+});
+
+test("roadmap: the first unmoved row on screen stays where it was", ROAD_SKIP, async () => {
+  const t = await openRoad();
+  roadLayout(t);
+  const r = (id, ...children) => mkRow(t, id, { children });
+  const doc = (...rows) => mkDoc(t, ["can_start", rows]);
+  const scrolled = async (from, to, y = 0) => {
+    await redraw(t, from);
+    t.doc.scrollY = y;
+    t.doc.scrolls.length = 0;
+    await redraw(t, to);
+    return t.doc.scrolls.map((s) => s[1]);
+  };
+  // reordered within its section: A and B are moved, C is the anchor
+  assert.deepEqual(await scrolled(doc(r("A"), r("B"), r("C")), doc(r("N"), r("B"), r("A"), r("C"))), [50]);
+  // with nested rows: A1 is no anchor either (it would ask for 100)
+  assert.deepEqual(await scrolled(doc(r("A", r("A1")), r("B"), r("C")),
+                                  doc(r("N"), r("B"), r("A", r("A1")), r("C"))), [50]);
+  // the parent's button is above the viewport: the nested row under it is the anchor
+  assert.deepEqual(await scrolled(doc(r("P", r("P1"), r("P2")), r("Q")),
+                                  doc(r("P", r("P0"), r("P1"), r("P2")), r("Q")), 60), [50]);
+  // rows added above, and nothing to correct when they come below
+  assert.deepEqual(await scrolled(doc(r("A"), r("B")), doc(r("M"), r("N"), r("A"), r("B"))), [100]);
+  assert.deepEqual(await scrolled(doc(r("A"), r("B")), doc(r("A"), r("B"), r("N"))), []);
+  // no row on screen
+  assert.deepEqual(await scrolled(doc(r("A"), r("B")), doc(r("N"), r("A"), r("B")), 5000), []);
+
+  await redraw(t, doc(r("A"), r("B")));
+  t.doc.scrollY = 0;
+  t.doc.scrolls.length = 0;
+  t.road = () => resp(503, { error: "ValueError: no roadmap" });
+  await t.bump("f1");
+  assert.ok(roadMsg(t));
+  t.road = t.serve;
+  await t.bump("f2");                                       // 304: the message clears
+  assert.equal(roadMsg(t), "");
+  assert.deepEqual(t.doc.scrolls, [[0, 30], [0, -30]]);
+  t.road = () => resp(503, { error: "ValueError: no roadmap" });
+  await t.bump("f3");
+  t.road = t.serve;
+  t.doc.scrolls.length = 0;
+  await redraw(t, doc(r("N"), r("A"), r("B")));               // the list and the message at once
+  assert.deepEqual(t.doc.scrolls, [[0, 20]]);
 });
 
 test("roadmap: no request while closed or hidden; a late response is dropped", ROAD_SKIP, async () => {

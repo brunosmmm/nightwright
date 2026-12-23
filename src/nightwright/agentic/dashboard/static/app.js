@@ -8,7 +8,7 @@
    (SPEC-0429) The inbox answers escalations: choose / text / override -> plan -> confirm ->
    answer. (SPEC-0430) #/c/<cid> is a campaign drilldown with a live run tail.
    (SPEC-0635) #/roadmap lists the unfinished specs from GET /api/roadmap, fetched only while
-   open.
+   open. (SPEC-0636) Its rows open in place, and a refresh patches them by `key`.
    (SPEC-0614) #/flow[/<project>[/<since>[/<until>]]] lays GET /api/flow/aggregate over the full
    flow graph, read when opened, filtered or refreshed.
    (SPEC-0433) Its timeline is the campaign story: collapsible loop/phase groups, one line per
@@ -1428,7 +1428,7 @@ function createApp(env) {
   /* ---- the queue roadmap (SPEC-0635) ---- */
   var ROAD_MS = 60000, ROAD_RETRY_MS = 6000;     /* the retry: past the server's default refresh_s */
   var INTERNAL_PROJECT = "Meta-Tools";           /* rules.INTERNAL_PROJECT: not named on a row */
-  var rd = { open: false, gen: 0, etag: null, inflight: null, again: false, timer: null };
+  var rd = { open: false, gen: 0, etag: null, inflight: null, again: false, timer: null, view: null };
   /* an old #/roadmap/<project> link shows the same list */
   function routeIsRoad() { return /^#\/roadmap(?:\/[^&]*)?$/.test(String(env.location.hash || "")); }
   function clearRoadTimer() {
@@ -1442,6 +1442,7 @@ function createApp(env) {
     rd.gen += 1;                                  /* a response for the view that was left is dropped */
     rd.etag = rd.inflight = null;
     rd.again = false;
+    rd.view = null;                               /* every row starts closed again */
     if (!open) return;
     put("road-msg", [el("p", "muted", "Loading the roadmap\u2026")]);
     put("road-list", []);
@@ -1466,18 +1467,18 @@ function createApp(env) {
       } catch (e) { res = { status: 0 }; }
       if (gen !== rd.gen) return;
       rd.inflight = null;
-      var ok = res.status === 304;                /* the list and the scroll position stay */
+      var ok = res.status === 304, doc200 = null; /* a 304: the list stays as it is */
       if (res.status === 200 && body && body.summary && Array.isArray(body.sections)) {
         ok = true;
         rd.etag = res.headers.get("ETag");
-        drawRoad(body);
+        doc200 = body;
       }
       if (ok) {
-        put("road-msg", []);
+        showRoad(doc200, []);
         if (why === "rev") wait = ROAD_RETRY_MS;  /* the server may not have looked again yet */
       } else {
-        put("road-msg", [el("p", "msg err", "Can't load the roadmap (" + (res.status || "unreachable") +
-                                            (body && body.error ? ": " + body.error : "") + ").")]);
+        showRoad(null, [el("p", "msg err", "Can't load the roadmap (" + (res.status || "unreachable") +
+                                           (body && body.error ? ": " + body.error : "") + ").")]);
       }
       if (rd.again) { rd.again = false; return loadRoad("rev"); }
       if (!hidden()) rd.timer = env.setTimeout(function () { rd.timer = null; loadRoad(); }, wait);
@@ -1485,44 +1486,172 @@ function createApp(env) {
     rd.inflight = p;
     return p;
   }
-  /* The `nw.dashboard.roadmap.v1` document, in its order and with `nw queue roadmap`'s words. */
-  function drawRoad(d) {
-    var s = d.summary;
-    var nodes = [el("p", "road-first", s.running + " running \u00b7 " + s.slots.free + " free slots \u00b7 " +
-                    (s.queued ? s.queued + " queued" : "nothing queued"))];
-    if (!d.sections.length) nodes.push(el("p", "muted", "No unfinished work."));
-    d.sections.forEach(function (section) {
-      var box = el("section", "road-section");
-      box.appendChild(el("h3", "", section.title));
-      box.appendChild(roadRows(section.rows, false));
-      nodes.push(box);
-    });
-    nodes.push(el("p", "road-last muted", s.finished + " finished \u00b7 open ideas: " +
-                  (s.ideas === null ? "unknown" : s.ideas)));
-    put("road-list", nodes);
+  /* SPEC-0636: one response's writes (a new document, the message) with the reading position
+     kept: the first unmoved row on screen stays where it was. */
+  function showRoad(d, msg) {
+    var plan = d ? planRoad(d) : null;
+    var anchor = roadAnchor(plan);
+    var before = anchor && anchor.button.getBoundingClientRect().top;
+    if (plan) patchRoad(plan);
+    put("road-msg", msg);
+    if (!anchor || !env.scrollBy) return;
+    var after = anchor.button.getBoundingClientRect().top;
+    if (after !== before) env.scrollBy(0, after - before);
   }
-  function roadRows(rows, nested) {
-    var list = el("ul");
-    rows.forEach(function (r) {
-      var item = list.appendChild(el("li"));
-      item.appendChild(roadRow(r, nested));
-      if (r.children.length) item.appendChild(roadRows(r.children, true));
-    });
-    return list;
+  /* What is shown: the elements, one entry per row (by `key`) and per section, and the rows'
+     entries in document order. */
+  function roadView() {
+    if (!rd.view) {
+      rd.view = { rows: new Map(), sections: new Map(), order: [], first: el("p", "road-first"),
+                  empty: el("p", "muted", "No unfinished work."), last: el("p", "road-last muted") };
+    }
+    return rd.view;
   }
-  /* a row's own text; with a campaign all of it is the campaign link */
-  function roadRow(r, nested) {
-    var box = r.campaign ? link("", r.campaign) : el("div");
-    box.classList.remove("camp");
-    box.classList.add("road-row");
-    var add = function (cls, text) {            /* the space keeps the words apart when read out */
-      box.appendChild(el("span", cls, text));
-      box.appendChild(doc.createTextNode(" "));
+  /* Match the new document's rows to the shown ones; nothing on the page is written here. */
+  function planRoad(d) {
+    var view = roadView(), items = [], keys = new Set(), taken = new Set();
+    function walk(rows, section, parent, nested) {
+      return rows.map(function (r, i) {
+        var item = { r: r, section: section, parent: parent, index: i, nested: nested, entry: null };
+        items.push(item);
+        keys.add(r.key);
+        item.kids = walk(r.children, section, item, true);
+        return item;
+      });
+    }
+    var sections = d.sections.map(function (s) {
+      return { key: s.key, title: s.title, items: walk(s.rows, s.key, null, false) };
+    });
+    function take(item, entry) { item.entry = entry; taken.add(entry); }
+    items.forEach(function (item) {
+      var entry = view.rows.get(item.r.key);
+      if (entry) take(item, entry);
+    });
+    /* a key changed (a campaign gained a spec id, a second loose campaign): same campaign */
+    var vanished = new Map();
+    view.order.forEach(function (e) {
+      if (e.campaign && !keys.has(e.key)) vanished.set(e.campaign, e);
+    });
+    items.forEach(function (item) {
+      if (item.entry) return;
+      var entry = item.r.campaign ? vanished.get(item.r.campaign) : null;
+      take(item, entry && !taken.has(entry) ? entry : roadEntry());
+    });
+    var now = new Map();
+    items.forEach(function (item) {
+      now.set(item.entry, { section: item.section, parent: item.parent && item.parent.entry,
+                            index: item.index });
+    });
+    return { d: d, sections: sections, items: items, now: now };
+  }
+  /* The first row on screen, in the shown order, that the new document does not move. Without a
+     plan no row moves. */
+  function roadAnchor(plan) {
+    var view = rd.view;
+    if (!view || !view.order.length) return null;
+    var top = $("topbar").getBoundingClientRect().bottom, bottom = env.innerHeight ? env.innerHeight() : 0;
+    return view.order.find(function (e) {
+      var box = e.button.getBoundingClientRect();
+      return box.bottom > top && box.top < bottom && (!plan || roadUnmoved(e, plan.now));
+    }) || null;
+  }
+  /* The row and every row it is nested under keep the same section and nesting parent, and each
+     still follows its previous surviving sibling and precedes its next one. */
+  function roadUnmoved(entry, now) {
+    function stays(e) {                           /* still in the same list */
+      var n = now.get(e);
+      return !!n && n.section === e.section && n.parent === e.parent;
+    }
+    for (var e = entry; e; e = e.parent) {
+      if (!stays(e)) return false;
+      var i = e.siblings.indexOf(e), at = now.get(e).index, k;
+      for (k = i - 1; k >= 0 && !stays(e.siblings[k]); k -= 1);
+      if (k >= 0 && now.get(e.siblings[k]).index > at) return false;
+      for (k = i + 1; k < e.siblings.length && !stays(e.siblings[k]); k += 1);
+      if (k < e.siblings.length && now.get(e.siblings[k]).index < at) return false;
+    }
+    return true;
+  }
+  /* The `nw.dashboard.roadmap.v1` document, in its order and with `nw queue roadmap`'s words.
+     Only what differs from the page is written. */
+  function patchRoad(plan) {
+    var view = rd.view, d = plan.d, s = d.summary, focus = roadFocus();
+    setLine(view.first, s.running + " running \u00b7 " + s.slots.free + " free slots \u00b7 " +
+            (s.queued ? s.queued + " queued" : "nothing queued"));
+    setLine(view.last, s.finished + " finished \u00b7 open ideas: " + (s.ideas === null ? "unknown" : s.ideas));
+    var nodes = [view.first], sections = new Map();
+    if (!d.sections.length) nodes.push(view.empty);
+    plan.sections.forEach(function (section) {
+      var shown = view.sections.get(section.key);
+      if (!shown) {
+        shown = { box: el("section", "road-section"), head: el("h3"), list: el("ul") };
+        shown.box.appendChild(shown.head);
+        shown.box.appendChild(shown.list);
+      }
+      sections.set(section.key, shown);
+      setLine(shown.head, section.title);
+      setKids(shown.list, patchRows(section.items));
+      nodes.push(shown.box);
+    });
+    nodes.push(view.last);
+    setKids($("road-list"), nodes);
+    view.sections = sections;
+    view.rows = new Map();
+    view.order = plan.items.map(function (item) {
+      var e = item.entry, at = plan.now.get(e);
+      e.key = item.r.key;
+      e.campaign = item.r.campaign;
+      e.section = at.section;
+      e.parent = at.parent;
+      view.rows.set(e.key, e);
+      return e;
+    });
+    var lists = function (items) {
+      var siblings = items.map(function (item) { return item.entry; });
+      items.forEach(function (item) { item.entry.siblings = siblings; lists(item.kids); });
     };
+    plan.sections.forEach(function (section) { lists(section.items); });
+    restoreFocus(focus);
+  }
+  /* Children first, so that an element is never put inside its own old subtree. */
+  function patchRows(items) {
+    return items.map(function (item) {
+      var e = item.entry, nodes = [e.button, e.details];
+      paintRow(e, item.r, item.nested);
+      paintDetails(e, item.r);
+      if (item.kids.length) {
+        setKids(e.kids, patchRows(item.kids));
+        nodes.push(e.kids);
+      }
+      setKids(e.item, nodes);
+      return e.item;
+    });
+  }
+  function setLine(node, text) {
+    if (node.textContent !== text) node.textContent = text;
+  }
+  function setKids(host, nodes) {
+    var shown = host.children;
+    if (shown.length === nodes.length && nodes.every(function (n, i) { return shown[i] === n; })) return;
+    host.replaceChildren.apply(host, nodes);
+  }
+  /* a row's elements: a button that opens the details under it, and the nested rows' list */
+  function roadEntry() {
+    var e = { item: el("li"), details: el("div", "road-details hidden"), kids: el("ul"), open: false,
+              link: null, text: null, more: null };
+    e.button = button("", "road-row", function () {
+      e.open = !e.open;
+      e.button.setAttribute("aria-expanded", String(e.open));
+      e.details.classList.toggle("hidden", !e.open);
+    });
+    e.button.setAttribute("aria-expanded", "false");
+    return e;
+  }
+  /* the row's own text */
+  function paintRow(e, r, nested) {
     var live = r.state && ["MERGED", "HANDED_OFF", "ABANDONED"].indexOf(r.state) < 0;
-    add("road-id", r.id);
-    add("road-title", r.title || "\u2014");
-    add("road-state", String(live ? r.state : r.spec_status));
+    var parts = [["road-id", r.id], ["road-title", r.title || "\u2014"],
+                 ["road-state", String(live ? r.state : r.spec_status)]];
     [r.project !== INTERNAL_PROJECT ? r.project : null,
      r.frees ? "Frees " + r.frees : null,
      r.also_needs.length ? "also needs " + r.also_needs.join(", ") : null,
@@ -1533,8 +1662,36 @@ function createApp(env) {
      r.blocked_by.length ? "blocked: " + r.blocked_by.join("; ") : null,
      r.ticked_not_closed ? "ticked, not closed" : null,
      r.parts ? r.parts.finished + "/" + r.parts.total + " parts finished" : null,
-     r.note].forEach(function (mark) { if (mark) add("road-mark", mark); });
-    return box;
+     r.note].forEach(function (mark) { if (mark) parts.push(["road-mark", mark]); });
+    var text = JSON.stringify(parts);
+    if (text === e.text) return;
+    e.text = text;
+    var nodes = [];                               /* the space keeps the words apart when read out */
+    parts.forEach(function (p) { nodes.push(el("span", p[0], p[1]), doc.createTextNode(" ")); });
+    e.button.replaceChildren.apply(e.button, nodes);
+  }
+  function paintDetails(e, r) {
+    var lines = ["Needs: " + (r.needs.join(", ") || "nothing"),
+                 "Frees: " + (r.frees_ids.join(", ") || "nothing")];
+    if (r.parent) lines.push("Part of: " + r.parent.id + (r.parent.title ? " " + r.parent.title : ""));
+    var more = JSON.stringify([lines, r.campaign]);
+    if (more === e.more) return;
+    e.more = more;
+    var nodes = lines.map(function (line) { return el("p", "", line); });
+    e.link = r.campaign ? link("Open campaign " + r.campaign, r.campaign) : null;
+    if (e.link) nodes.push(e.link);
+    e.details.replaceChildren.apply(e.details, nodes);
+  }
+  /* the focused row control inside the list, if any */
+  function roadFocus() {
+    var active = doc.activeElement;
+    var entry = active && rd.view.order.find(function (e) { return e.button === active || e.link === active; });
+    return entry ? { entry: entry, link: entry.link === active } : null;
+  }
+  function restoreFocus(focus) {
+    if (!focus || rd.view.order.indexOf(focus.entry) < 0) return;
+    var target = (focus.link && focus.entry.link) || focus.entry.button;
+    if (doc.activeElement !== target) target.focus({ preventScroll: true });
   }
 
   /* ---- the campaign drilldown (SPEC-0430) ---- */
@@ -2770,6 +2927,8 @@ if (typeof window !== "undefined") {
     setTimeout: function (f, ms) { return window.setTimeout(f, ms); },
     clearTimeout: function (id) { window.clearTimeout(id); },
     visibility: function () { return window.document.visibilityState; },
+    innerHeight: function () { return window.innerHeight; },
+    scrollBy: function (x, y) { window.scrollBy(x, y); },
     live: typeof window.AbortController === "function" && typeof window.TextDecoder === "function",
     abort: function () { return new window.AbortController(); },
     listen: function (type, fn) { window.addEventListener(type, fn); },
