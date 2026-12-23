@@ -568,3 +568,40 @@ def test_cut_local_cadence_run_keeps_forced_and_counters(cw, monkeypatch, tmp_pa
     assert row["forced"] is True and "inflight" not in row
     assert row["merges_since"] == before["merges_since"]
     assert row.get("last_run_at") == before.get("last_run_at")
+
+
+def test_cut_reaches_a_remote_cadence_run_started_by_the_scan(cw, monkeypatch):
+    cfg, pcfg = cw["cfg"], cw["pcfg"]
+    pcfg["cadence"] = [_job("tui", every_n_merges=10)]
+    _worker(monkeypatch)
+    monkeypatch.setattr(RG, "header_refusal", lambda *a: None)
+    monkeypatch.setattr(gate_slots, "acquire", _slot("box"))
+    monkeypatch.setattr(Q, "registered_projects", lambda cfg: [PROJECT])
+    monkeypatch.setattr(SN, "projects", lambda cfg: [])
+    entered = threading.Event()
+
+    def detached(worker, pc, state, c, seq, logs, stop=None):      # a job pending in Slurm
+        entered.set()
+        stopped = waits.until(stop.is_set, timeout=10)
+        return G.GateRun(seq=seq, ok=False, results=(), started_at="", duration_s=1.0,
+                         worker=worker, interrupted=stopped)
+    monkeypatch.setattr(RG, "run_detached", detached)
+    CAD.ensure(cfg, PROJECT, project_cfg=pcfg)
+    CAD.record_merge(cfg, PROJECT, git.rev_parse(cw["root"]), ["a.txt"], project_cfg=pcfg)
+    CAD.force(cfg, PROJECT, "tui")
+    before = _row(cfg, "tui")
+    assert before["merges_since"] == 1
+    ctx = SimpleNamespace(cfg=cfg, stop=threading.Event())
+    pool = Q.StepPool()
+    try:
+        assert Q._sentinel_step(ctx, pool, []) == PROJECT
+        assert waits.until(entered.is_set)
+        pool.sentinel_cut.set()
+        out = pool.sentinel[1].result(timeout=30)
+    finally:
+        ctx.stop.set()
+        pool.end(timeout=5)
+    assert out["interrupted"] is True
+    row = _row(cfg, "tui")
+    assert row["forced"] is True and "inflight" not in row
+    assert row["merges_since"] == 1 and row.get("last_run_at") == before.get("last_run_at")

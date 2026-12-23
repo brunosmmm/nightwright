@@ -231,10 +231,12 @@ def test_recovery_waits_for_a_free_slot(tmp_path, monkeypatch):
 
 # ---- SPEC-0633: the re-exec waits for the sentinel / cadence run in flight -----------------
 
-def _held_loop(tmp_path, monkeypatch, *, red, on_held, job=None):
+def _held_loop(tmp_path, monkeypatch, *, on_held, red=False, job=None, episode=None):
     """The loop with a run planted on `pool.sentinel`, wired as `_sentinel_step` wires one, and
     a code change right after tick 1. The run ends on `release` or when its stop is set.
-    `on_held(seen, release)` runs after every `_exec_held` decision. Returns `seen`."""
+    `on_held(seen, release)` runs after every `_exec_held` decision. `red` stubs `waits_on`;
+    with `episode` (a source) the real one reads an open episode of that source instead.
+    Returns `seen`."""
     root = _code_repo(tmp_path)
     cfg = make_cfg(tmp_path, make_repo(tmp_path), script(tmp_path, []))
     release = threading.Event()
@@ -254,6 +256,8 @@ def _held_loop(tmp_path, monkeypatch, *, red, on_held, job=None):
             seen["fut"] = pool.submit(body, Q._RunStop(k["stop"], seen["cut"]))
             pool.sentinel = ("demo", seen["fut"]) if job is None else ("demo", seen["fut"], job)
             _commit(root, "src/nightwright/x.py", "A = 9\n", "code")
+            if episode:             # after tick 1: every later tick drains, no red-main step
+                Q.RM.on_red(cfg, "demo", "a" * 40, ["t::a"], source=episode)
         return report
 
     def held(cfg, pool, drain_started):
@@ -266,7 +270,8 @@ def _held_loop(tmp_path, monkeypatch, *, red, on_held, job=None):
 
     monkeypatch.setattr(Q, "tick", tick)
     monkeypatch.setattr(Q, "_exec_held", held)
-    monkeypatch.setattr(Q.RM, "waits_on", lambda cfg, project, source: red)
+    if not episode:
+        monkeypatch.setattr(Q.RM, "waits_on", lambda cfg, project, source: red)
     monkeypatch.setattr(Q, "_EXEC", lambda *a: seen["execs"].append(seen["fut"].done()))
     try:
         Q.run(cfg, max_ticks=3000, poll_interval_s=0, reexec=True, code_root=root)
@@ -288,6 +293,7 @@ def _release_after(age):
 
 
 def test_reexec_waits_for_a_red_waited_run_past_the_bound(tmp_path, monkeypatch):
+    assert Q.REEXEC_ROUTINE_WAIT_S == 1800
     monkeypatch.setattr(Q, "REEXEC_ROUTINE_WAIT_S", 0.05)
     seen = _held_loop(tmp_path, monkeypatch, red=True, on_held=_release_after(0.4))
     assert seen["execs"] == [True]                          # once, after the run finished
@@ -296,6 +302,21 @@ def test_reexec_waits_for_a_red_waited_run_past_the_bound(tmp_path, monkeypatch)
     assert held["project"] == "demo" and held["red_waits"] is True
     assert [r["kind"] for r in _kinds(seen, "reexec_held", "sentinel_done", "sentinel_cut",
                                       "stop")] == ["reexec_held", "sentinel_done", "stop"]
+
+
+@pytest.mark.parametrize("episode,job,red", [
+    ("sentinel", None, True), ("cadence:tui", "tui", True),
+    ("cadence:perf", "tui", False), ("cadence:tui", None, False), ("sentinel", "tui", False)])
+def test_only_the_run_of_the_open_episodes_source_outlasts_the_bound(tmp_path, monkeypatch,
+                                                                     episode, job, red):
+    monkeypatch.setattr(Q, "REEXEC_ROUTINE_WAIT_S", 0.05)
+    seen = _held_loop(tmp_path, monkeypatch, episode=episode, job=job,
+                      on_held=_release_after(0.4))
+    assert seen["execs"] == [True]
+    assert seen["cut"].is_set() is not red
+    assert seen["fut"].result()["interrupted"] is not red
+    held, = _kinds(seen, "reexec_held")
+    assert held["red_waits"] is red
 
 
 def test_reexec_waits_for_a_routine_run_that_finishes_in_time(tmp_path, monkeypatch):

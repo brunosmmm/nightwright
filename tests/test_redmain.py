@@ -528,3 +528,18 @@ def test_red_keeps_due_reason_only_for_a_sha_without_the_merged_fix(w, contains_
     assert RM.due_reason(cfg, PROJECT) == (None if contains_fix else "fix merged (F1)")
     assert RM.read(cfg, PROJECT)["fixes"][0]["outcome"] == ("failed" if contains_fix
                                                             else "merged")
+
+
+def test_red_keeps_due_reason_when_any_merged_fix_is_missing(w):
+    cfg, root = w["cfg"], w["root"]
+    RM.on_red(cfg, PROJECT, git.rev_parse(root), ["t::a"], root=str(root), now=NOW)
+    first = _commit(root, "one.txt", "1\n", "fix one")
+    second = _commit(root, "two.txt", "2\n", "fix two")
+    rec = RM.read(cfg, PROJECT)
+    rec["fixes"] = [{"campaign": f"F{i}", "kind": "fixforward", "outcome": "merged",
+                     "merged_sha": sha} for i, sha in enumerate((first, second))]
+    RM._save(cfg, PROJECT, rec)
+    RM.set_due(cfg, PROJECT, "fix merged (F1)", now=NOW)
+    RM.on_red(cfg, PROJECT, first, ["t::a"], root=str(root), now=NOW)
+    assert RM.due_reason(cfg, PROJECT) == "fix merged (F1)"
+    assert [f["outcome"] for f in RM.read(cfg, PROJECT)["fixes"]] == ["failed", "merged"]

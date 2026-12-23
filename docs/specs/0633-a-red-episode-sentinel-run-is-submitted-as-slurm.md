@@ -191,6 +191,16 @@ in any project. This is the existing drain behaviour for an in-process gate, and
   gating.
 - Manual verification (`squeue` partition at a red episode): **pending** the next red episode.
 
+### Test record (2026-12-22, after review)
+
+- Added wiring tests: a held exec against a real open episode (matching and non-matching
+  `sentinel` and `cadence:<job>` sources), a cut reaching a remote cadence run started by
+  `_sentinel_step`, the 1800 s value, and a red result that contains only some merged fixes.
+- `tests/test_agentic_reexec.py`, `tests/test_agentic_cadence_run.py`, `tests/test_redmain.py`,
+  `tests/test_agentic_sentinel.py`: 142 passed.
+- Mutation check, reverted afterwards: the scan passing `ctx.stop`, and `_exec_held` always
+  passing `sentinel`, each make the new tests fail.
+
 ## Rollout / migration
 
 No data or config migration. It takes effect when the runner loads the new code. The re-exec
