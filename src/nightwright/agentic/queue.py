@@ -8717,21 +8717,22 @@ def _terminate_children() -> None:
 
 def _drain(cfg, pool: StepPool, lease, *, reason: str = "signal",
            interval: float = 20.0, slots: "_SlotWatch | None" = None,
-           stop: "threading.Event | None" = None) -> TickReport:
+           stop: "threading.Event | None" = None, since: str | None = None) -> TickReport:
     """Wait for the flights the exit cannot leave behind, applying each as it finishes (main
     thread), before the loop stops or re-execs (SPEC-0213). Persona runs in `wait` are detached
     (`pool.try_detach_all`, SPEC-0225/0229), so this returns once `pool.flights` is empty. While
     it waits, the lease info carries `draining` (SPEC-0224) for the out-of-process watchdog, and
     the stored backlog readiness is refreshed every `interval` seconds. The drain is a declared
     `busy` step (SPEC-0228): the largest flight timeout, from drain start. A harvest refreshes
-    `in_flight` (and `slot_freed_at` on a drop).
+    `in_flight` (and `slot_freed_at` on a drop). `since` is when a drain the loop already
+    published began; it is kept.
 
     With `stop` set (a signal or `ctx.stop`): the gates are ended once (`_terminate_children`),
     and after `_STOP_BOUND_S` every `wait` task is force-detached and the remaining `spawning` /
     `collect` tasks are reported as `abandoned` and left to adoption, as are the unfinished
     in-process tasks (SPEC-0262: recorded, not killed)."""
     report = TickReport(drain=True)
-    since = store.now_iso()
+    since = since or store.now_iso()
     waiting_on = _waiting_on(cfg, pool)
     gate_budget = events_settings(cfg)["gate_budget_s"]
     budget = max((w.get("timeout_s") or gate_budget for w in waiting_on), default=gate_budget)
@@ -9270,7 +9271,7 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
             # so it can cancel its worker job
             if pool.flights or (stop.is_set() and _sentinel_busy(pool)):
                 drained = _drain(cfg, pool, lease, reason=reason, interval=interval,
-                                 slots=slots, stop=stop)
+                                 slots=slots, stop=stop, since=drain_since)
                 emit(drained)
                 detached, abandoned = drained.detached, drained.abandoned
             elif stop.is_set():

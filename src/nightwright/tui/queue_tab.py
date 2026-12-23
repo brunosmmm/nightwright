@@ -199,6 +199,9 @@ class QueueView(QueueActions, Vertical):
             # Signature first: a write that lands during the load triggers another reload.
             self._signature = AM.queue_signature(self.cfg)
             rows, header = await asyncio.to_thread(AM.load_queue, self.cfg)
+            if not self._has_widgets():             # torn down while the load ran
+                self._signature = None
+                return
             previous = self._cursor_target()        # against the rows the cursor is on now
             self.rows, self.header = rows, header
             self.paint(previous)
@@ -208,7 +211,12 @@ class QueueView(QueueActions, Vertical):
         finally:
             self._loading = False
 
+    def _has_widgets(self) -> bool:
+        return bool(self.query("#queue-status"))
+
     def _show_error(self, e: Exception) -> None:
+        if not self._has_widgets():                 # no status line left to show it in
+            return
         self.query_one("#queue-status", Static).update(
             f"[red]queue failed: {escape(str(e) or repr(e))}[/]")
 
