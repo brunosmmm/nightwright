@@ -1,9 +1,10 @@
 ---
 id: SPEC-0636
 title: "Roadmap page: rows open in place, and refreshes keep open rows, focus and reading position"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-23
+updated: 2026-12-23
 milestone: "M9: agentic workflow"
 kind: feature
 tags: [agentic, dashboard, observability, queue]
