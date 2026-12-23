@@ -229,6 +229,9 @@ SIGTERM and SIGHUP into its stop, leaving an ignored SIGHUP ignored (`nohup`):
   before the runner fix). Two `test_sync_gate_slurm_pending.py` tests (`gate-job` path,
   untouched) failed under `-n 6` in one run and passed alone.
 - Real Slurm worker again: GATEJOB-5031 passed; SIGINT (5032) ended `cancelled` within seconds.
+- After review (loop 3): a 2 MiB bundle sent to a `submit` that reads 1 s late passes, so the
+  upload loop's retries keep writing; the test failed when the retry was broken on purpose. The
+  new module's 30 tests pass.
 
 ### As shipped
 

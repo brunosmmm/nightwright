@@ -10,7 +10,7 @@ import time
 import pytest
 import waits
 from click.testing import CliRunner
-from remote_support import CID, Remote, World, _gate, _script
+from remote_support import CID, Remote, World, _gate, _git, _script
 from remote_support import _short_runtime_dir  # noqa: F401 -- autouse
 
 from nightwright.agentic import gates as G
@@ -208,6 +208,24 @@ def test_a_lost_submit_reply_cancels_the_job(tmp_path, monkeypatch, stopped):
         assert e.value.stage == "ssh"
     _cancelled_on_the_worker(box)
     assert not list(box.gates_dir.glob("001-*"))
+
+
+def test_a_big_bundle_reaches_a_submit_that_reads_late(tmp_path, monkeypatch):
+    """Far more than a pipe buffer is still unsent when the upload loop's first `communicate`
+    times out: the retries must go on writing it."""
+    box = Box(tmp_path, monkeypatch)
+    (box.w.repo / "big.bin").write_bytes(os.urandom(2 << 20))
+    _git(box.w.repo, "add", "big.bin")
+    _git(box.w.repo, "commit", "-q", "-m", "big")
+    box.register(prelude='case "$*" in *" submit"*) sleep 1;; esac\n')
+    box.release.touch()
+    upload, sent = RG._upload, []
+    monkeypatch.setattr(RG, "_upload",
+                        lambda argv, data, *a: sent.append(len(data)) or upload(argv, data, *a))
+    run = box.run(stop=threading.Event())
+    assert run.ok and [r.name for r in run.results] == ["one", "two"]
+    assert len(sent) == 1 and sent[0] > 2 << 20
+    assert "submit" in box.verbs() and "cancel" not in box.verbs()
 
 
 def test_a_stop_cuts_a_hung_submit(tmp_path, monkeypatch):
