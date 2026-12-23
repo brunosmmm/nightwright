@@ -1,15 +1,21 @@
 ---
 id: SPEC-0517
 title: "Multi-node job spool: job dirs and repo caches on a shared /srv/nw, checkouts on node-local scratch"
-status: draft
+status: rejected
 owner: user
 created: 2026-11-09
-updated: 2026-11-09
+updated: 2026-12-23
 milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, workers, slurm, storage]
 depends_on: [SPEC-0516, SPEC-0336, SPEC-0388]
 ---
+
+## Rejected (2026-12-23)
+
+This only serves a cluster of two or more nodes, and the human decided that the old box does not come
+back (see SPEC-0516). With one node, job dirs and checkouts already share a local disk. The text
+below is kept as written.
 
 ## Context
 

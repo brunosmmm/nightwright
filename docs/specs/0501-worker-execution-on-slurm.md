@@ -4,13 +4,24 @@ title: "Worker execution on Slurm: Slurm owns admission, placement, priorities a
 status: accepted
 owner: user
 created: 2026-11-09
-updated: 2026-11-09
+updated: 2026-12-23
 milestone: "M9: agentic workflow"
 kind: epic
 tags: [agentic, workers, gates, slurm, scheduling, infra]
 depends_on: [SPEC-0338, SPEC-0340, SPEC-0341, SPEC-0381]
 source_idea: IDEA-1111
 ---
+
+## Update (2026-12-23): one server
+
+Decided by the human; where the text below disagrees, this section wins.
+
+- **One node.** `morais-server` runs Slurm alone. The old box does not come back, so SPEC-0516 and
+  SPEC-0517 are rejected, and so is the acceptance criterion that both boxes take jobs.
+- **The server is shared** with other work, so SPEC-0518 is wanted and must be rewritten for one node.
+- **AI agents stay on the coordinator for now.** Persona runs on the server are possible later, and
+  block neither SPEC-0510 nor this epic.
+- Phase 3 no longer waits for Phase 2.
 
 ## Context
 
@@ -196,9 +207,9 @@ Phase 1, single-node Slurm on the current box (accepted):
 
 Phase 2, the new box (draft):
 
-- [ ] SPEC-0516 — New box as controller and second node; configless `box`; `nw workers bootstrap --slurm`.
-- [ ] SPEC-0517 — Multi-node job spool (shared `/srv/nw`, node-local scratch).
-- [ ] SPEC-0518 — Shared-box policy (only if the box is shared).
+- SPEC-0516 (rejected) — New box as controller and second node; configless `box`; `nw workers bootstrap --slurm`.
+- SPEC-0517 (rejected) — Multi-node job spool (shared `/srv/nw`, node-local scratch).
+- [ ] SPEC-0518 — Shared-server policy (the server is shared; rewrite for one node).
 - [ ] TUI pool strip with Slurm state and pending reasons — not yet specced; scaffold after SPEC-0512 ships.
 
 Phase 3, retire (draft):
@@ -225,7 +236,7 @@ exit criterion.
       by nw id against the real Slurm.
 - [ ] Gate records carry requested and measured cpu/memory for every remote gate.
 - [ ] A coordinator asleep for longer than the old 900 s lease does not lose a Slurm job's result.
-- [ ] Both boxes take jobs from one Slurm cluster (Phase 2).
+- Dropped 2026-12-23: both boxes take jobs from one Slurm cluster (there is one server).
 - [ ] `nw workers update` stays sudo-free on every node.
 
 ## Test plan
@@ -259,5 +270,4 @@ key. Phase 2 adds the new box. Phase 3 deletes the replaced code after the exit 
 
 ## Open questions
 
-- Whether the new box is nw-only or shared is undecided; SPEC-0518 covers the shared branch and
-  stays `draft` until the human decides. This does not block Phases 0-1.
+- None. The server is shared (decided 2026-12-23; SPEC-0518).

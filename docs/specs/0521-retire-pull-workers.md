@@ -4,12 +4,18 @@ title: "Retire pull workers: remove the coordinator job API, pull_jobs, pull_wor
 status: draft
 owner: user
 created: 2026-11-09
-updated: 2026-11-09
+updated: 2026-12-23
 milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, workers, cleanup]
-depends_on: [SPEC-0516]
+depends_on: [SPEC-0510]
 ---
+
+## Note (2026-12-23)
+
+SPEC-0516 is rejected, so this no longer waits for it. Before this is accepted: the finished
+federation specs (SPEC-0529..0533) import helpers from `pull_jobs.py`; move those out first, or the
+deletion breaks federation.
 
 ## Context
 

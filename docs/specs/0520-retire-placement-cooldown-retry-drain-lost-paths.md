@@ -5,12 +5,18 @@ short_title: Retire nw placement
 status: draft
 owner: user
 created: 2026-11-09
-updated: 2026-11-09
+updated: 2026-12-23
 milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, workers, slurm, cleanup]
-depends_on: [SPEC-0516, SPEC-0519, SPEC-0513, SPEC-0515]
+depends_on: [SPEC-0519, SPEC-0513, SPEC-0515]
 ---
+
+## Note (2026-12-23)
+
+There will be no second node (SPEC-0516 is rejected), so this no longer waits for one. Moving
+standalone gate jobs to the async path has shipped as SPEC-0634; what is left here is the deletion.
+Rewrite the parts below that assume two nodes before this is accepted.
 
 ## Context
 

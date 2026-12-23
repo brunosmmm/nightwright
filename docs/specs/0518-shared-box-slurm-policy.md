@@ -4,12 +4,26 @@ title: "Shared-box policy: a compute partition and human QOS for other heavy wor
 status: draft
 owner: user
 created: 2026-11-09
-updated: 2026-11-09
+updated: 2026-12-23
 milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, slurm, policy, multi-tenant]
-depends_on: [SPEC-0516]
+depends_on: [SPEC-0510, SPEC-0511, SPEC-0512]
 ---
+
+## Decision by the human (2026-12-23)
+
+The server **is shared**: it also does other work, outside nightwright. This spec is therefore wanted,
+and no longer waits for SPEC-0516 (rejected: there is one server, `morais-server`, and the old box does
+not come back). It stays `draft` because the design below must first be rewritten:
+
+- It names `big` and a two-node cluster; the only node is `morais-server`.
+- It relies on QOS and account limits, which need `slurmdbd`. The audit of 2026-12-22 found no sign
+  of one. Prefer partition limits or a node-level reservation, which work without it.
+- Find out first how the other work runs: through Slurm, or beside it. Beside it, only a
+  reservation (`CoreSpecCount` / `MemSpecLimit`) protects it. Slurm's recorded memory (about 62 GB on
+  2026-11-16) is below the server's 92 GB, so such a reservation may already exist: check before
+  changing it, and do not raise it by mistake.
 
 ## Context
 
@@ -81,5 +95,5 @@ Only on the human's decision that the box is shared. Supersedes nothing.
 
 ## Open questions
 
-- Is the box shared? (The human decides; this spec stays draft until then.)
+- Does the other work run through Slurm, or beside it?
 - Cap value (70 % proposed).

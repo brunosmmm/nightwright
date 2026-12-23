@@ -5,7 +5,7 @@ short_title: Slurm executor
 status: in-progress
 owner: user
 created: 2026-11-09
-updated: 2026-11-09
+updated: 2026-12-23
 milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, workers, slurm, gates, personas]
@@ -207,6 +207,13 @@ by SPEC-0508 and SPEC-0511..0515.
 - **slurmrestd.** Needs JWT and another daemon; the CLI with `--json` is enough on one host.
 - **Waiting for slurmdbd before Phase 1.** Delays the admission win; state works without it
   (`squeue` + `scontrol` within `MinJobAge`).
+
+## Amendment (2026-12-23)
+
+AI agents (persona runs) stay on the coordinator for now; the human may move them to the server
+later if needed. The persona run in the acceptance criterion and the manual steps below is therefore
+deferred and does not block closing this spec. The code path for it stays. The live checks now run on
+`morais-server`, because the old box does not come back.
 
 ## Acceptance criteria
 

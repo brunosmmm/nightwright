@@ -2,15 +2,23 @@
 id: SPEC-0516
 title: "New box as Slurm controller and big node; the current box joins as a configless slurmd; nw workers bootstrap --slurm"
 short_title: Slurm controller box
-status: draft
+status: rejected
 owner: user
 created: 2026-11-09
-updated: 2026-11-09
+updated: 2026-12-23
 milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, workers, slurm, infra, bootstrap]
 depends_on: [SPEC-0510, SPEC-0511, SPEC-0354]
 ---
+
+## Rejected (2026-12-23)
+
+The human decided that the old box (`morais-Desktop`) does not come back. The new box,
+`morais-server`, already runs Slurm by itself, installed without this spec, so there is no second
+node to join and no controller to move. SPEC-0520 and SPEC-0521 no longer wait for this spec, and
+SPEC-0518 (the shared-server policy) goes on without it. If a second node ever appears, write a new
+spec from the facts of that day. The text below is kept as written.
 
 ## Context
 
