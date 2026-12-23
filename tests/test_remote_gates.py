@@ -545,6 +545,20 @@ def test_a_sync_job_cancelled_on_the_worker_sets_no_cooldown(world, remote, tmp_
         assert world.ledger(["worker_failed"])[0]["cooldown"] is False
 
 
+def test_a_standalone_sync_job_the_worker_cut_short_still_fails_with_cooldown(world, remote,
+                                                                             tmp_path,
+                                                                             monkeypatch):
+    """SPEC-0642 (`_dispatch`, standalone): without `cancel_requested` the worker is blamed."""
+    frame = RG._frame                   # as above: a standalone run's job id has a timestamp
+    monkeypatch.setattr(RG, "_frame", lambda line, _id: frame(line, f"{CID}-gate-001-a0"))
+    _fake_gate_job(remote, "cut", [_frame_line("started", slot_wait_s=0.0),
+                                   _done(ok=False, interrupted=True)])
+    with pytest.raises(RG.RemoteFailure) as e:
+        RG.run_detached("box", world.project, world.state, world.cfg, 1, tmp_path / "logs")
+    assert (e.value.stage, e.value.cooldown) == ("interrupted", True)
+    assert remote.record()["cooldown_until"] is not None
+
+
 @pytest.mark.parametrize("frames", [
     [("done", {"ok": False, "duration_s": 1.0, "interrupted": True, "cancel_requested": "yes"})],
     [("started", {"slot_wait_s": "abc"})],

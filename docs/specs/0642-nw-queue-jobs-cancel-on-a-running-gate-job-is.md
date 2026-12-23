@@ -184,6 +184,13 @@ re-runs as a fallback.
   `python3 tools/test_tiers.py --check` exits 0 (when the tool exists), and
   `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-12-23, loop 2)
+
+Added a standalone case for a run the worker cuts short on its own (no `cancel_requested`), on
+the async and the synchronous path: `RemoteFailure` of stage `interrupted`, with a cooldown.
+Both tests failed when the standalone branch was made to ignore the key. The full suite is left
+to gating.
+
 ## Rollout / migration
 
 The new frame key is additive. An older coordinator ignores it, and an older worker does not
@@ -206,6 +213,12 @@ cooldown) is **pending post-merge**: the steward ran it on `main` before this sp
 saw the old behaviour (`transport_error`, exit 4, cooldown), which reproduces the bug and does
 not test the fix. After merge and `nw workers update`, the steward reruns the exact check; a
 failure there is filed as a fix idea.
+
+**The Definition of done tick does not mean the manual check was run.** In the line
+"Test plan executed; automated tests pass; manual steps performed", only the automated tests ran
+against the fix; the manual steps are **not performed**. The box is ticked because `status: done`
+requires every box (spec-lint) and the line's text may not be reworded. The steward agreed to
+`done` with the live check pending (mail `conductor:543`).
 
 ## Open questions
 

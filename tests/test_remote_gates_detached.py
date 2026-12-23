@@ -172,6 +172,31 @@ def test_a_cancel_on_the_worker_ends_the_run_interrupted_without_cooldown(tmp_pa
     assert box.r.record()["cooldown_until"] is None
 
 
+def test_a_run_the_worker_cut_short_on_its_own_still_fails_with_cooldown(tmp_path, monkeypatch):
+    """SPEC-0642 (`_Job._done`, standalone): an interrupted `done` frame that does not say the
+    cancel was asked for (signal, expired lease) blames the worker."""
+    box = Box(tmp_path, monkeypatch)
+    frame = RG._frame
+
+    def unmarked(line, job_id):
+        got = frame(line, job_id)
+        got.pop("cancel_requested", None)
+        return got
+    monkeypatch.setattr(RG, "_frame", unmarked)
+
+    def cut_on_the_worker():
+        assert waits.until(lambda: _gate_two_running(box))
+        (job,) = box.r.wdata.glob("agentic/worker/jobs/*")
+        RG._cancel(box.r.record(), job.name)
+    t = threading.Thread(target=cut_on_the_worker, daemon=True)
+    t.start()
+    with pytest.raises(RG.RemoteFailure) as e:
+        box.run()
+    waits.join(t)
+    assert (e.value.stage, e.value.cooldown) == ("interrupted", True)
+    assert box.r.record()["cooldown_until"] is not None
+
+
 def test_a_stop_cancels_while_an_ssh_master_holds_the_attach_pipes(tmp_path, monkeypatch):
     """A ControlMaster outlives the killed `ssh` client and keeps its stderr: the cancel must
     not wait for it."""
