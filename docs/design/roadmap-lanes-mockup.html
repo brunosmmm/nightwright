@@ -1,0 +1,1174 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Roadmap mockups</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--fg:#16181d;--muted:#5d6572;--line:#d9dde3;--grey:#8a919c;--ok:#137a3e;--on-ok:#fff;--okbg:#e6f3eb;--fill:#aeb6c1}
+:root.dark{--bg:#0f1115;--card:#181b21;--fg:#e8eaee;--muted:#9aa2ae;--line:#2b303a;--grey:#6d7581;--ok:#3ccf79;--on-ok:#16181d;--okbg:#15291e;--fill:#4c5462}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 Inter,system-ui,sans-serif}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;text-align:left;cursor:pointer}
+:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
+#bar{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--card)}
+#bar button{padding:8px 12px;border-radius:6px;border:1px solid var(--line)}#bar button[aria-pressed=true]{background:var(--fg);color:var(--card);border-color:var(--fg)}#bar .sp{flex:1}
+#why{padding:10px 16px;color:var(--muted);max-width:80ch}
+#frame{container-type:inline-size;margin:0 auto 40px;padding:0 16px;max-width:1500px}#frame.phone{max-width:390px;border:1px solid var(--line);border-radius:18px;padding:12px;background:var(--bg)}
+h2{font-size:1.35rem;margin:6px 0 2px}h3{font-size:1.05rem;margin:0}.sum{margin:0 0 16px;color:var(--muted)}
+.muted{color:var(--muted)}.id{font-size:.8rem;color:var(--muted)}
+/* spec block */
+.b{display:flex;flex-direction:column;justify-content:center;width:100%;min-height:56px;padding:8px 12px;border-radius:8px;border:1.5px solid var(--line);background:var(--card);position:relative;z-index:1}
+.b .t{font-weight:600;overflow-wrap:anywhere}.b .s{font-size:.82rem;color:var(--muted)}
+.b.go{border-color:var(--ok);background:var(--okbg)}.b.go .s{color:var(--ok)}
+.b.new{border-style:dashed}.b .big{font-size:1.5rem;font-weight:700;line-height:1.1;margin-top:6px;color:var(--fg)}
+.picking .b:not(.on),.picking .q:not(.on){opacity:.28}.b.sel{outline:3px solid var(--fg);outline-offset:1px}
+.v{height:6px}.w{display:none;font-size:.82rem;color:var(--muted)}
+/* bar of specs */
+.pb{display:flex;height:10px;gap:0;border-radius:5px;overflow:hidden;background:var(--card);border:1px solid var(--line)}.pb i{display:block}.pb .d{background:var(--fill)}.pb .p{background:repeating-linear-gradient(135deg,var(--fill) 0 3px,transparent 3px 6px)}
+.pb.full .d{background:var(--ok)}
+/* A */
+.lane{display:grid;grid-template-columns:230px minmax(0,1fr);gap:28px;padding:20px 0;border-top:1px solid var(--line)}.lane .hd .pb{margin:10px 0 6px}
+.g{position:relative;display:grid;column-gap:52px;align-items:center}.col{display:flex;flex-direction:column;gap:12px}.g svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.g path{fill:none;stroke:var(--grey);stroke-width:1.5}.picking .g path{opacity:.2}.picking .g path.on{opacity:1;stroke:var(--fg);stroke-width:2.5}
+.close{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}.cl{padding:12px;border-radius:8px;border:1.5px solid var(--ok);background:var(--okbg)}.cl .s{color:var(--ok);font-size:.82rem}
+.solo{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));column-gap:52px;row-gap:12px;margin-top:12px}.cl.wt{border-color:var(--line);background:var(--card)}.cl.wt .s{color:var(--muted)}
+.fold{font-weight:700;width:100%}@container (min-width:761px){.fold{cursor:default;pointer-events:none}}
+/* detail */
+#det{position:sticky;bottom:10px;z-index:5;margin-top:18px;padding:14px 16px;border-radius:12px;background:var(--fg);color:var(--card)}#det .m{opacity:.75}#det p{margin:4px 0}#det .x{float:right;padding:8px 12px;border:1px solid currentColor;border-radius:6px}#det .a{display:inline-block;margin-top:8px;padding:10px 14px;border-radius:6px;background:var(--card);color:var(--fg);font-weight:600}
+@container (max-width:760px){.lane{grid-template-columns:minmax(0,1fr);gap:12px}.g{display:block}.g svg,.v{display:none}.fold{min-height:44px}.fold::after{content:'Show';float:right;font-weight:400;color:var(--muted)}.lane.open .fold::after{content:'Hide'}.lane:not(.open)>:not(.hd){display:none}.g .col+.col{margin-top:12px;padding-left:14px;border-left:3px solid var(--line)}.w{display:block}.b{min-height:52px!important}.solo{grid-template-columns:minmax(0,1fr)}}
+</style></head><body>
+<div id="bar"><b>Roadmap mockup: project lanes</b><span class="sp"></span><button id="ph">Phone width</button><button id="dk">Dark</button></div>
+<div id="why"></div><main id="frame"></main>
+<script>
+const D={
+ "summary": {
+  "running": 0,
+  "parked": 0,
+  "queued": 0,
+  "slots": {
+   "total": 4,
+   "busy": 0,
+   "free": 4
+  },
+  "finished": 553,
+  "ideas": 370
+ },
+ "open": {
+  "SPEC-0519": {
+   "id": "SPEC-0519",
+   "title": "Retire nw's own admission: count-based gate slots, persona slots and SPEC-0500 gate-job tokens give way to Slurm",
+   "status": "draft",
+   "parent": "SPEC-0501",
+   "deps": [
+    "SPEC-0510",
+    "SPEC-0511",
+    "SPEC-0514"
+   ],
+   "kind": "feature",
+   "updated": "2026-11-09",
+   "ac": [
+    0,
+    3
+   ],
+   "sec": "unattended",
+   "frees": [
+    "SPEC-0520"
+   ],
+   "needs": [
+    "SPEC-0510",
+    "SPEC-0511",
+    "SPEC-0514"
+   ],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": null
+  },
+  "SPEC-0512": {
+   "id": "SPEC-0512",
+   "title": "nw queue jobs: list, hold, release, top, bump, class, requeue and cancel nw's Slurm jobs by nw id",
+   "status": "in-progress",
+   "parent": "SPEC-0501",
+   "deps": [
+    "SPEC-0510",
+    "SPEC-0511"
+   ],
+   "kind": "feature",
+   "updated": "2026-11-10",
+   "ac": [
+    4,
+    4
+   ],
+   "sec": "unattended",
+   "frees": [],
+   "needs": [
+    "SPEC-0510",
+    "SPEC-0511"
+   ],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": null
+  },
+  "SPEC-0514": {
+   "id": "SPEC-0514",
+   "title": "Slurm job accounting into gate records, and nw gate stats suggests per-gate requests from measured peak memory and CPU",
+   "status": "in-progress",
+   "parent": "SPEC-0501",
+   "deps": [
+    "SPEC-0504",
+    "SPEC-0510"
+   ],
+   "kind": "feature",
+   "updated": "2026-11-10",
+   "ac": [
+    0,
+    4
+   ],
+   "sec": "unattended",
+   "frees": [
+    "SPEC-0519",
+    "SPEC-0520"
+   ],
+   "needs": [
+    "SPEC-0510"
+   ],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": null
+  },
+  "SPEC-0087": {
+   "id": "SPEC-0087",
+   "title": "Workstreams and concern separation (routing, streams, filters, hub; umbrella for priority & sort)",
+   "status": "accepted",
+   "parent": null,
+   "deps": [],
+   "kind": "epic",
+   "updated": "2026-07-28",
+   "ac": [
+    0,
+    7
+   ],
+   "sec": "to_close",
+   "frees": [],
+   "needs": [],
+   "tnc": false,
+   "action": {
+    "kind": "close",
+    "requested_at": null,
+    "answer": null
+   },
+   "note": null,
+   "parts": {
+    "finished": 8,
+    "total": 8
+   }
+  },
+  "SPEC-0411": {
+   "id": "SPEC-0411",
+   "title": "Closed-campaign history browser tab",
+   "status": "accepted",
+   "parent": "SPEC-0405",
+   "deps": [],
+   "kind": "feature",
+   "updated": "2026-11-03",
+   "ac": [
+    0,
+    11
+   ],
+   "sec": "stopped",
+   "frees": [],
+   "needs": [],
+   "tnc": false,
+   "action": {
+    "kind": "add"
+   },
+   "note": "campaign abandoned",
+   "parts": null
+  },
+  "SPEC-0608": {
+   "id": "SPEC-0608",
+   "title": "Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow",
+   "status": "accepted",
+   "parent": null,
+   "deps": [
+    "SPEC-0401",
+    "SPEC-0402",
+    "SPEC-0406",
+    "SPEC-0430",
+    "SPEC-0554",
+    "SPEC-0555"
+   ],
+   "kind": "epic",
+   "updated": "2026-12-21",
+   "ac": [
+    0,
+    8
+   ],
+   "sec": "to_close",
+   "frees": [],
+   "needs": [],
+   "tnc": false,
+   "action": {
+    "kind": "close",
+    "requested_at": null,
+    "answer": null
+   },
+   "note": null,
+   "parts": {
+    "finished": 6,
+    "total": 6
+   }
+  },
+  "SPEC-0367": {
+   "id": "SPEC-0367",
+   "title": "nw workers bootstrap refreshes a stale worker install (build id, --reinstall, stale warning, loud gate rejection)",
+   "status": "in-progress",
+   "parent": null,
+   "deps": [
+    "SPEC-0354",
+    "SPEC-0336",
+    "SPEC-0338"
+   ],
+   "kind": "feature",
+   "updated": "2026-11-02",
+   "ac": [
+    10,
+    11
+   ],
+   "sec": "stopped",
+   "frees": [],
+   "needs": [],
+   "tnc": false,
+   "action": null,
+   "note": "campaign abandoned",
+   "parts": null
+  },
+  "SPEC-0466": {
+   "id": "SPEC-0466",
+   "title": "GPT-only Pi SDK model set for all nightwright personas",
+   "status": "in-progress",
+   "parent": null,
+   "deps": [
+    "SPEC-0465",
+    "SPEC-0455"
+   ],
+   "kind": "feature",
+   "updated": "None",
+   "ac": [
+    0,
+    4
+   ],
+   "sec": "unattended",
+   "frees": [],
+   "needs": [
+    "SPEC-0465"
+   ],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": null
+  },
+  "SPEC-0516": {
+   "id": "SPEC-0516",
+   "title": "New box as Slurm controller and big node; the current box joins as a configless slurmd; nw workers bootstrap --slurm",
+   "status": "draft",
+   "parent": "SPEC-0501",
+   "deps": [
+    "SPEC-0510",
+    "SPEC-0511",
+    "SPEC-0354"
+   ],
+   "kind": "feature",
+   "updated": "2026-11-09",
+   "ac": [
+    0,
+    4
+   ],
+   "sec": "unattended",
+   "frees": [
+    "SPEC-0517",
+    "SPEC-0518",
+    "SPEC-0520",
+    "SPEC-0521"
+   ],
+   "needs": [
+    "SPEC-0510",
+    "SPEC-0511"
+   ],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": null
+  },
+  "SPEC-0405": {
+   "id": "SPEC-0405",
+   "title": "Rich queue TUI: prioritized live queue, campaign detail popup, closed-campaign history and a cross-campaign findings and decisions browser over one shared history layer",
+   "status": "accepted",
+   "parent": null,
+   "deps": [],
+   "kind": "epic",
+   "updated": "None",
+   "ac": [
+    0,
+    11
+   ],
+   "sec": "open_projects",
+   "frees": [],
+   "needs": [],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": {
+    "finished": 13,
+    "total": 14
+   }
+  },
+  "SPEC-0572": {
+   "id": "SPEC-0572",
+   "title": "Lean spec phase \u2014 resumable spec writer and delta spec re-review (`spec_sessions`)",
+   "status": "accepted",
+   "parent": "SPEC-0552",
+   "deps": [
+    "SPEC-0556",
+    "SPEC-0558"
+   ],
+   "kind": "feature",
+   "updated": "None",
+   "ac": [
+    8,
+    8
+   ],
+   "sec": "unattended",
+   "frees": [],
+   "needs": [
+    "SPEC-0556"
+   ],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": null
+  },
+  "SPEC-0489": {
+   "id": "SPEC-0489",
+   "title": "Test tiers: campaign gates run the fast tier only; heavy tiers run on a per-project cadence",
+   "status": "accepted",
+   "parent": null,
+   "deps": [
+    "SPEC-0328",
+    "SPEC-0359",
+    "SPEC-0378",
+    "SPEC-0379",
+    "SPEC-0381",
+    "SPEC-0420",
+    "SPEC-0421"
+   ],
+   "kind": "epic",
+   "updated": "2026-11-09",
+   "ac": [
+    0,
+    4
+   ],
+   "sec": "open_projects",
+   "frees": [],
+   "needs": [],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": {
+    "finished": 3,
+    "total": 4
+   }
+  },
+  "SPEC-0517": {
+   "id": "SPEC-0517",
+   "title": "Multi-node job spool: job dirs and repo caches on a shared /srv/nw, checkouts on node-local scratch",
+   "status": "draft",
+   "parent": "SPEC-0501",
+   "deps": [
+    "SPEC-0516",
+    "SPEC-0336",
+    "SPEC-0388"
+   ],
+   "kind": "feature",
+   "updated": "2026-11-09",
+   "ac": [
+    0,
+    3
+   ],
+   "sec": "unattended",
+   "frees": [],
+   "needs": [
+    "SPEC-0516"
+   ],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": null
+  },
+  "SPEC-0169": {
+   "id": "SPEC-0169",
+   "title": "Mini agentic workflow: queue, campaigns, headless personas, conductor",
+   "status": "accepted",
+   "parent": null,
+   "deps": [],
+   "kind": "epic",
+   "updated": "2026-10-25",
+   "ac": [
+    0,
+    8
+   ],
+   "sec": "open_projects",
+   "frees": [],
+   "needs": [],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": {
+    "finished": 107,
+    "total": 108
+   }
+  },
+  "SPEC-0511": {
+   "id": "SPEC-0511",
+   "title": "Slurm job classes: campaign > gatejob > persona > bulk, as class partitions now and a QOS ladder once slurmdbd runs",
+   "status": "in-progress",
+   "parent": "SPEC-0501",
+   "deps": [
+    "SPEC-0510"
+   ],
+   "kind": "feature",
+   "updated": "2026-11-10",
+   "ac": [
+    3,
+    3
+   ],
+   "sec": "unattended",
+   "frees": [
+    "SPEC-0512",
+    "SPEC-0516",
+    "SPEC-0517",
+    "SPEC-0518",
+    "SPEC-0519",
+    "SPEC-0520",
+    "SPEC-0521"
+   ],
+   "needs": [
+    "SPEC-0510"
+   ],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": null
+  },
+  "SPEC-0518": {
+   "id": "SPEC-0518",
+   "title": "Shared-box policy: a compute partition and human QOS for other heavy work; nw never preempts humans and is capped",
+   "status": "draft",
+   "parent": "SPEC-0501",
+   "deps": [
+    "SPEC-0516"
+   ],
+   "kind": "feature",
+   "updated": "2026-11-09",
+   "ac": [
+    0,
+    3
+   ],
+   "sec": "unattended",
+   "frees": [],
+   "needs": [
+    "SPEC-0516"
+   ],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": null
+  },
+  "SPEC-0501": {
+   "id": "SPEC-0501",
+   "title": "Worker execution on Slurm: Slurm owns admission, placement, priorities and queues for gate and persona jobs",
+   "status": "accepted",
+   "parent": null,
+   "deps": [
+    "SPEC-0338",
+    "SPEC-0340",
+    "SPEC-0341",
+    "SPEC-0381"
+   ],
+   "kind": "epic",
+   "updated": "2026-11-09",
+   "ac": [
+    0,
+    7
+   ],
+   "sec": "open_projects",
+   "frees": [],
+   "needs": [],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": {
+    "finished": 6,
+    "total": 19
+   }
+  },
+  "SPEC-0391": {
+   "id": "SPEC-0391",
+   "title": "A gate job carries the worker's registry slots as the worker host's slot limit",
+   "status": "in-progress",
+   "parent": null,
+   "deps": [],
+   "kind": "feature",
+   "updated": "2026-11-02",
+   "ac": [
+    4,
+    5
+   ],
+   "sec": "unattended",
+   "frees": [],
+   "needs": [],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": null
+  },
+  "SPEC-0520": {
+   "id": "SPEC-0520",
+   "title": "Retire nw's placement, worker cooldown, cross-worker retry, drain internals, lease and lost-job kill paths, and the sync gate-job path",
+   "status": "draft",
+   "parent": "SPEC-0501",
+   "deps": [
+    "SPEC-0516",
+    "SPEC-0519",
+    "SPEC-0513",
+    "SPEC-0515"
+   ],
+   "kind": "feature",
+   "updated": "2026-11-09",
+   "ac": [
+    0,
+    3
+   ],
+   "sec": "unattended",
+   "frees": [],
+   "needs": [
+    "SPEC-0516",
+    "SPEC-0519",
+    "SPEC-0513",
+    "SPEC-0515"
+   ],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": null
+  },
+  "SPEC-0368": {
+   "id": "SPEC-0368",
+   "title": "Remote gates gate a stat-dirty tree at HEAD instead of falling back, and expose done.changed on the run",
+   "status": "in-progress",
+   "parent": null,
+   "deps": [
+    "SPEC-0338",
+    "SPEC-0341"
+   ],
+   "kind": "feature",
+   "updated": "2026-11-02",
+   "ac": [
+    7,
+    9
+   ],
+   "sec": "stopped",
+   "frees": [
+    "SPEC-0506"
+   ],
+   "needs": [],
+   "tnc": false,
+   "action": null,
+   "note": "campaign abandoned",
+   "parts": null
+  },
+  "SPEC-0513": {
+   "id": "SPEC-0513",
+   "title": "Slurm jobs survive a sleeping coordinator: no lease self-cancel, pending time does not count against the deadline, re-attach on wake",
+   "status": "in-progress",
+   "parent": "SPEC-0501",
+   "deps": [
+    "SPEC-0510",
+    "SPEC-0341"
+   ],
+   "kind": "feature",
+   "updated": "2026-11-10",
+   "ac": [
+    3,
+    4
+   ],
+   "sec": "unattended",
+   "frees": [
+    "SPEC-0520"
+   ],
+   "needs": [
+    "SPEC-0510"
+   ],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": null
+  },
+  "SPEC-0400": {
+   "id": "SPEC-0400",
+   "title": "Remote web dashboard and decisions inbox over Tailscale (nw serve --dashboard)",
+   "status": "accepted",
+   "parent": null,
+   "deps": [
+    "SPEC-0222",
+    "SPEC-0232",
+    "SPEC-0235",
+    "SPEC-0250",
+    "SPEC-0334",
+    "SPEC-0362"
+   ],
+   "kind": "epic",
+   "updated": "2026-11-03",
+   "ac": [
+    0,
+    12
+   ],
+   "sec": "to_close",
+   "frees": [],
+   "needs": [],
+   "tnc": false,
+   "action": {
+    "kind": "close",
+    "requested_at": null,
+    "answer": null
+   },
+   "note": null,
+   "parts": {
+    "finished": 10,
+    "total": 10
+   }
+  },
+  "SPEC-0148": {
+   "id": "SPEC-0148",
+   "title": "Example-heavy docs: SVG captures and workflow architecture",
+   "status": "accepted",
+   "parent": null,
+   "deps": [
+    "SPEC-0141"
+   ],
+   "kind": "epic",
+   "updated": "2026-09-09",
+   "ac": [
+    0,
+    4
+   ],
+   "sec": "to_close",
+   "frees": [],
+   "needs": [],
+   "tnc": false,
+   "action": {
+    "kind": "close",
+    "requested_at": null,
+    "answer": null
+   },
+   "note": null,
+   "parts": {
+    "finished": 6,
+    "total": 6
+   }
+  },
+  "SPEC-0465": {
+   "id": "SPEC-0465",
+   "title": "Run Pi personas through the Node SDK",
+   "status": "in-progress",
+   "parent": null,
+   "deps": [
+    "SPEC-0442",
+    "SPEC-0436"
+   ],
+   "kind": "feature",
+   "updated": "2026-11-08",
+   "ac": [
+    9,
+    9
+   ],
+   "sec": "unattended",
+   "frees": [
+    "SPEC-0466"
+   ],
+   "needs": [],
+   "tnc": true,
+   "action": {
+    "kind": "close",
+    "requested_at": null,
+    "answer": null
+   },
+   "note": null,
+   "parts": null
+  },
+  "SPEC-0506": {
+   "id": "SPEC-0506",
+   "title": "Files a remote gate is allowed to write (the regenerated ledger) come back to the worktree; the run is not repeated locally",
+   "status": "in-progress",
+   "parent": "SPEC-0501",
+   "deps": [
+    "SPEC-0338",
+    "SPEC-0359",
+    "SPEC-0368"
+   ],
+   "kind": "feature",
+   "updated": "2026-11-09",
+   "ac": [
+    5,
+    5
+   ],
+   "sec": "stopped",
+   "frees": [],
+   "needs": [
+    "SPEC-0368"
+   ],
+   "tnc": true,
+   "action": {
+    "kind": "close",
+    "requested_at": null,
+    "answer": null
+   },
+   "note": null,
+   "parts": null
+  },
+  "SPEC-0310": {
+   "id": "SPEC-0310",
+   "title": "Remote workers: run gates, persona runs and campaigns on other machines",
+   "status": "accepted",
+   "parent": "SPEC-0169",
+   "deps": [],
+   "kind": "epic",
+   "updated": "2026-10-31",
+   "ac": [
+    0,
+    12
+   ],
+   "sec": "to_close",
+   "frees": [],
+   "needs": [],
+   "tnc": false,
+   "action": {
+    "kind": "close",
+    "requested_at": null,
+    "answer": null
+   },
+   "note": null,
+   "parts": {
+    "finished": 22,
+    "total": 22
+   }
+  },
+  "SPEC-0510": {
+   "id": "SPEC-0510",
+   "title": "Slurm executor on the current box: verify the install, submit worker jobs with sbatch, map Slurm state, cancel with scancel",
+   "status": "in-progress",
+   "parent": "SPEC-0501",
+   "deps": [
+    "SPEC-0503",
+    "SPEC-0504",
+    "SPEC-0509"
+   ],
+   "kind": "feature",
+   "updated": "2026-11-09",
+   "ac": [
+    4,
+    7
+   ],
+   "sec": "unattended",
+   "frees": [
+    "SPEC-0511",
+    "SPEC-0512",
+    "SPEC-0513",
+    "SPEC-0514",
+    "SPEC-0515",
+    "SPEC-0516",
+    "SPEC-0517",
+    "SPEC-0518",
+    "SPEC-0519",
+    "SPEC-0520",
+    "SPEC-0521"
+   ],
+   "needs": [],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": null
+  },
+  "SPEC-0492": {
+   "id": "SPEC-0492",
+   "title": "Tighter affected selection for specs, hot modules and fixtures",
+   "status": "in-progress",
+   "parent": "SPEC-0489",
+   "deps": [
+    "SPEC-0490",
+    "SPEC-0328",
+    "SPEC-0357",
+    "SPEC-0359",
+    "SPEC-0378",
+    "SPEC-0421"
+   ],
+   "kind": "feature",
+   "updated": "2026-11-10",
+   "ac": [
+    6,
+    6
+   ],
+   "sec": "stopped",
+   "frees": [],
+   "needs": [],
+   "tnc": false,
+   "action": null,
+   "note": "campaign abandoned",
+   "parts": null
+  },
+  "SPEC-0055": {
+   "id": "SPEC-0055",
+   "title": "Complete the idea terminal-outcome model (close verb, reason, pointers)",
+   "status": "accepted",
+   "parent": null,
+   "deps": [],
+   "kind": "epic",
+   "updated": "2026-07-24",
+   "ac": [
+    0,
+    5
+   ],
+   "sec": "to_close",
+   "frees": [],
+   "needs": [],
+   "tnc": false,
+   "action": {
+    "kind": "close",
+    "requested_at": null,
+    "answer": null
+   },
+   "note": null,
+   "parts": {
+    "finished": 2,
+    "total": 2
+   }
+  },
+  "SPEC-0521": {
+   "id": "SPEC-0521",
+   "title": "Retire pull workers: remove the coordinator job API, pull_jobs, pull_worker and nw serve --jobs",
+   "status": "draft",
+   "parent": "SPEC-0501",
+   "deps": [
+    "SPEC-0516"
+   ],
+   "kind": "feature",
+   "updated": "2026-11-09",
+   "ac": [
+    0,
+    3
+   ],
+   "sec": "unattended",
+   "frees": [],
+   "needs": [
+    "SPEC-0516"
+   ],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": null
+  },
+  "SPEC-0552": {
+   "id": "SPEC-0552",
+   "title": "Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions)",
+   "status": "accepted",
+   "parent": null,
+   "deps": [],
+   "kind": "epic",
+   "updated": "None",
+   "ac": [
+    0,
+    5
+   ],
+   "sec": "open_projects",
+   "frees": [],
+   "needs": [],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": {
+    "finished": 7,
+    "total": 9
+   }
+  },
+  "SPEC-0556": {
+   "id": "SPEC-0556",
+   "title": "Resumable implementer and reviewer sessions per backend, with a fresh-session fallback",
+   "status": "in-progress",
+   "parent": "SPEC-0552",
+   "deps": [
+    "SPEC-0555"
+   ],
+   "kind": "feature",
+   "updated": "None",
+   "ac": [
+    6,
+    7
+   ],
+   "sec": "unattended",
+   "frees": [
+    "SPEC-0572"
+   ],
+   "needs": [],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": null
+  },
+  "SPEC-0348": {
+   "id": "SPEC-0348",
+   "title": "Declarative per-project agentic pipeline: steps, personas and routing as data, with a lean fast-track lane",
+   "status": "accepted",
+   "parent": null,
+   "deps": [
+    "SPEC-0201",
+    "SPEC-0219",
+    "SPEC-0237",
+    "SPEC-0328"
+   ],
+   "kind": "epic",
+   "updated": "2026-11-01",
+   "ac": [
+    0,
+    7
+   ],
+   "sec": "to_close",
+   "frees": [],
+   "needs": [],
+   "tnc": false,
+   "action": {
+    "kind": "close",
+    "requested_at": null,
+    "answer": null
+   },
+   "note": null,
+   "parts": {
+    "finished": 3,
+    "total": 3
+   }
+  },
+  "SPEC-0496": {
+   "id": "SPEC-0496",
+   "title": "Sub-agents in a worktree can commit; allowed command forms are documented",
+   "status": "accepted",
+   "parent": null,
+   "deps": [],
+   "kind": "feature",
+   "updated": "None",
+   "ac": [
+    0,
+    4
+   ],
+   "sec": "can_start",
+   "frees": [],
+   "needs": [],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": null
+  },
+  "SPEC-0515": {
+   "id": "SPEC-0515",
+   "title": "OOM kills, Slurm time limits, preemption and node failures are infra outcomes: retried by policy, never triaged as test failures",
+   "status": "in-progress",
+   "parent": "SPEC-0501",
+   "deps": [
+    "SPEC-0510",
+    "SPEC-0504"
+   ],
+   "kind": "feature",
+   "updated": "2026-11-10",
+   "ac": [
+    4,
+    4
+   ],
+   "sec": "unattended",
+   "frees": [
+    "SPEC-0520"
+   ],
+   "needs": [
+    "SPEC-0510"
+   ],
+   "tnc": false,
+   "action": null,
+   "note": null,
+   "parts": null
+  }
+ },
+ "epics": {
+  "SPEC-0087": {
+   "title": "Workstreams and concern separation (routing, streams, filters, hub; umbrella for priority & sort)",
+   "status": "accepted",
+   "counts": {
+    "done": 8
+   },
+   "open": []
+  },
+  "SPEC-0608": {
+   "title": "Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow",
+   "status": "accepted",
+   "counts": {
+    "done": 5,
+    "superseded": 1
+   },
+   "open": []
+  },
+  "SPEC-0501": {
+   "title": "Worker execution on Slurm: Slurm owns admission, placement, priorities and queues for gate and persona jobs",
+   "status": "accepted",
+   "counts": {
+    "draft": 6,
+    "done": 6,
+    "in-progress": 7
+   },
+   "open": [
+    "SPEC-0506",
+    "SPEC-0510",
+    "SPEC-0511",
+    "SPEC-0512",
+    "SPEC-0513",
+    "SPEC-0514",
+    "SPEC-0515",
+    "SPEC-0516",
+    "SPEC-0517",
+    "SPEC-0518",
+    "SPEC-0519",
+    "SPEC-0520",
+    "SPEC-0521"
+   ]
+  },
+  "SPEC-0400": {
+   "title": "Remote web dashboard and decisions inbox over Tailscale (nw serve --dashboard)",
+   "status": "accepted",
+   "counts": {
+    "done": 10
+   },
+   "open": []
+  },
+  "SPEC-0148": {
+   "title": "Example-heavy docs: SVG captures and workflow architecture",
+   "status": "accepted",
+   "counts": {
+    "done": 5,
+    "superseded": 1
+   },
+   "open": []
+  },
+  "SPEC-0310": {
+   "title": "Remote workers: run gates, persona runs and campaigns on other machines",
+   "status": "accepted",
+   "counts": {
+    "superseded": 5,
+    "done": 17
+   },
+   "open": []
+  },
+  "SPEC-0405": {
+   "title": "Rich queue TUI: prioritized live queue, campaign detail popup, closed-campaign history and a cross-campaign findings and decisions browser over one shared history layer",
+   "status": "accepted",
+   "counts": {
+    "done": 13,
+    "accepted": 1
+   },
+   "open": [
+    "SPEC-0411"
+   ]
+  },
+  "SPEC-0552": {
+   "title": "Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions)",
+   "status": "accepted",
+   "counts": {
+    "done": 7,
+    "in-progress": 1,
+    "accepted": 1
+   },
+   "open": [
+    "SPEC-0556",
+    "SPEC-0572"
+   ]
+  },
+  "SPEC-0489": {
+   "title": "Test tiers: campaign gates run the fast tier only; heavy tiers run on a per-project cadence",
+   "status": "accepted",
+   "counts": {
+    "done": 3,
+    "in-progress": 1
+   },
+   "open": [
+    "SPEC-0492"
+   ]
+  },
+  "SPEC-0055": {
+   "title": "Complete the idea terminal-outcome model (close verb, reason, pointers)",
+   "status": "accepted",
+   "counts": {
+    "done": 2
+   },
+   "open": []
+  },
+  "SPEC-0348": {
+   "title": "Declarative per-project agentic pipeline: steps, personas and routing as data, with a lean fast-track lane",
+   "status": "accepted",
+   "counts": {
+    "done": 3
+   },
+   "open": []
+  },
+  "SPEC-0169": {
+   "title": "Mini agentic workflow: queue, campaigns, headless personas, conductor",
+   "status": "accepted",
+   "counts": {
+    "done": 102,
+    "superseded": 5,
+    "accepted": 1
+   },
+   "open": [
+    "SPEC-0310"
+   ]
+  }
+ }
+};const O=D.open,E=D.epics,$=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const short=t=>{let s=t.split(/[:;,(—]| instead of | than /)[0].trim();return s};
+const specs=Object.keys(O).filter(i=>!E[i]).sort();
+const deps=i=>O[i].deps.filter(d=>O[d]&&!E[d]);
+const memo={};const depth=i=>memo[i]??=Math.max(-1,...deps(i).map(depth))+1;
+const up=i=>new Set(deps(i).flatMap(d=>[d,...up(d)]));const down=i=>new Set(specs.filter(x=>up(x).has(i)));
+const direct=i=>{const ds=deps(i);return ds.filter(d=>!ds.some(o=>o!==d&&up(o).has(d)))};
+const n=(k,a,b)=>k+' '+(k==1?a:b);
+let v=(location.hash.slice(1)||'A'),sel=null;
+const state=i=>{const o=O[i];if(o.tnc)return deps(i).length?'Built, not closed':'Built, needs closing';if(o.sec==='stopped'&&!deps(i).length)return 'Stopped earlier';if(o.status==='in-progress')return 'Started, nobody on it';return deps(i).length?'Not started':'Can start'};
+function block(i,o={}){const f=down(i).size,go=!deps(i).length,wt=direct(i),out=o.in&&wt.some(d=>!o.in.has(d));
+ return `<button class="b ${o.q?'q':''} ${go?'go':''} ${O[i].status!=='in-progress'?'new':''}" data-i="${i}" style="${o.h?`min-height:${56+f*13}px`:''}"><span class="id">${i.slice(5)}</span><span class="t">${esc(short(O[i].title))}</span><span class="s">${state(i)}</span>${f>1?`<span class="big">Holds up ${f}</span>`:''}${o.pj?`<span class="pj">${esc(o.pj)}</span>`:''}<span class="w" ${o.w||out?'style="display:block"':''}>${wt.length?'Waits for '+wt.map(d=>d.slice(5)).join(', '):''}</span></button>`}
+const cnt=e=>{const c=E[e].counts,d=c.done||0,p=c['in-progress']||0,r=E[e].open.length;return{d,p,r,t:d+r,nw:r-p}};
+const pbar=e=>{const c=cnt(e);return `<div class="pb ${c.r?'':'full'}" role="img" aria-label="${c.d} of ${c.t} finished"><i class="d" style="width:${100*c.d/c.t}%"></i><i class="p" style="width:${100*c.p/c.t}%"></i></div>`};
+const own=e=>E[e].open.filter(x=>!E[x]);
+const act=Object.keys(E).filter(e=>own(e).length).sort((a,b)=>own(b).length-own(a).length);
+const closing=Object.keys(E).filter(e=>!E[e].open.length).sort();const loose=specs.filter(i=>!O[i].parent);
+const chained=loose.filter(i=>loose.some(x=>deps(x).includes(i)||deps(i).includes(x))),solo=loose.filter(i=>!chained.includes(i));const waitingOnly=Object.keys(E).filter(e=>E[e].open.length&&!own(e).length);
+const pname=i=>O[i].parent?short(E[O[i].parent].title):'';
+const words=e=>{const c=cnt(e);return `${c.d} of ${c.t} finished<br>${[c.p&&c.p+' started',c.nw&&c.nw+' not started'].filter(Boolean).join(', ')}`};
+function graph(ids){const s=new Set(ids),loc={};const ld=i=>loc[i]??=Math.max(-1,...deps(i).filter(d=>s.has(d)).map(ld))+1;const cols=[];ids.forEach(i=>(cols[ld(i)]??=[]).push(i));cols.forEach(c=>c.sort((a,b)=>down(b).size-down(a).size));const k=Math.max(cols.length,4);const body=cols.map(c=>c.map(i=>block(i,{h:1,in:s})));
+ ids.forEach(i=>{const skip=direct(i).filter(d=>s.has(d)&&ld(i)-ld(d)>1);if(!skip.length)return;for(let c=Math.min(...skip.map(ld))+1;c<ld(i);c++){const at=Math.max(-1,...direct(i).filter(d=>s.has(d)&&ld(d)===c).map(d=>cols[c].indexOf(d)));body[c][at<0?body[c].length-1:at]+=`<span class="v" data-to="${i}"></span>`}});
+ return `<div class="g" style="grid-template-columns:repeat(${k},minmax(0,1fr))"><svg aria-hidden="true"></svg>${body.map(c=>`<div class="col">${c.join('')}</div>`).join('')}</div>`}
+const closeCards=()=>closing.map(e=>`<div class="cl"><div class="t"><b>${esc(short(E[e].title))}</b></div><div class="s">${E[e].counts.done} of ${E[e].counts.done} finished</div></div>`).join('')+waitingOnly.map(e=>`<div class="cl wt"><b>${esc(short(E[e].title))}</b><div class="s">${E[e].counts.done} of ${cnt(e).t} finished. Waits for ${E[e].open.map(x=>esc(short(E[x].title))).join(', ')} to close</div></div>`).join('');
+const A=()=>act.map(e=>`<section class="lane"><div class="hd"><h3><button class="fold" aria-expanded="false">${esc(short(E[e].title))}</button></h3>${pbar(e)}<div class="muted">${words(e)}</div></div>${graph(own(e))}</section>`).join('')+`<section class="lane"><div class="hd"><h3><button class="fold" aria-expanded="false">Not in a project</button></h3><div class="muted">${n(loose.length,'spec','specs')}</div></div><div>${graph(chained)}<div class="solo">${solo.map(i=>block(i,{in:new Set(loose)})).join('')}</div></div></section><section class="lane"><div class="hd"><h3><button class="fold" aria-expanded="false">Ready to close</button></h3><div class="muted">${closing.length} projects with every spec finished</div></div><div class="close">${closeCards()}</div></section>`;
+const WHY={A:'One lane per project. The bar is real progress, striped where work has started. Left to right is the order things must happen, green has nothing in its way, and taller blocks hold up more work.'};
+function detail(){if(!sel)return '';const o=O[sel],u=direct(sel),f=[...down(sel)].sort(),nm=l=>l.map(i=>i.slice(5)+' '+esc(short(O[i].title))).join('; ');
+ return `<aside id="det" aria-live="polite"><button class="x">Close</button><b>${sel}</b> <span class="m">${state(sel)}</span><p>${esc(o.title)}</p><p class="m">${u.length?'Waits for '+nm(u):'Nothing in its way'}</p>${f.length?`<p class="m">Holds up ${f.length>3?f.length+': '+f.map(i=>i.slice(5)).join(', '):nm(f)}</p>`:''}${(a=>a?`<button class="a">${a}</button>`:'')(deps(sel).length?'':o.tnc?'Ask the conductor to check and close':o.status==='accepted'?'Add to queue':'')}</aside>`}
+function draw(){document.querySelectorAll('.g').forEach(g=>{const s=g.querySelector('svg'),r=g.getBoundingClientRect(),q={};if(getComputedStyle(s).display==='none')return;g.querySelectorAll('.b').forEach(b=>q[b.dataset.i]=b.getBoundingClientRect());const ch=sel&&new Set([sel,...up(sel),...down(sel)]);let h='';
+ for(const i in q){const ds=direct(i).filter(d=>q[d]);ds.forEach((d,k)=>{const a=q[d],b=q[i],outs=Object.keys(q).filter(x=>direct(x).includes(d)).sort((m,n)=>q[m].top-q[n].top),oi=outs.indexOf(i);const x1=a.right-r.left,y1=a.top-r.top+a.height*(oi+1)/(outs.length+1);const ord=[...ds].sort((m,n)=>q[m].top-q[n].top).indexOf(d);const x2=b.left-r.left-2,y2=b.top-r.top+b.height*(ord+1)/(ds.length+1);
+  const vs=[...g.querySelectorAll(`.v[data-to="${i}"]`)].map(e=>e.getBoundingClientRect()).filter(z=>z.left>a.right);let via='',px=x1,py=y1;vs.forEach(z=>{const zx=z.left-r.left,zy=z.top-r.top+3;via+=`C${px+30} ${py} ${zx-30} ${zy} ${zx} ${zy}L${zx+z.width} ${zy}`;px=zx+z.width;py=zy});
+  h+=`<path class="${ch&&ch.has(d)&&ch.has(i)?'on':''}" d="M${x1} ${y1}${via}C${px+30} ${py} ${x2-30} ${y2} ${x2} ${y2}"/><path class="${ch&&ch.has(d)&&ch.has(i)?'on':''}" d="M${x2-6} ${y2-4}L${x2} ${y2}L${x2-6} ${y2+4}"/>`})}s.innerHTML=h})}
+function mark(){const f=$('#frame');f.classList.toggle('picking',!!sel);const ch=sel?new Set([sel,...up(sel),...down(sel)]):new Set();document.querySelectorAll('.b').forEach(b=>{b.classList.toggle('on',ch.has(b.dataset.i));b.classList.toggle('sel',b.dataset.i===sel)});$('#det')?.remove();f.insertAdjacentHTML('beforeend',detail());draw()}
+function render(){if(!{A}[v])v='A';const m=specs.filter(i=>!deps(i).length).length;$('#why').textContent=WHY[v];$('#frame').innerHTML=`<h2>Roadmap</h2><p class="sum">${m} specs have nothing in their way, ${specs.length-m} are waiting, ${closing.length} projects are ready to close. ${D.summary.running?D.summary.running+' running':'Nothing is running'}, ${D.summary.slots.free} free slots.</p>`+{A}[v]();document.querySelectorAll('[data-v]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v));mark()}
+document.addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;if(t.dataset.v){v=t.dataset.v;sel=null;history.replaceState(0,'','#'+v);render()}else if(t.dataset.i){sel=sel===t.dataset.i?null:t.dataset.i;mark()}else if(t.className==='fold')t.setAttribute('aria-expanded',t.closest('.lane').classList.toggle('open'));else if(t.className==='a')t.textContent='Mockup: nothing sent';else if(t.className==='x'){sel=null;mark()}else if(t.id==='ph'){t.setAttribute('aria-pressed',$('#frame').classList.toggle('phone'));draw()}else if(t.id==='dk')t.setAttribute('aria-pressed',document.documentElement.classList.toggle('dark'))});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){sel=null;mark()}});addEventListener('resize',draw);
+if(matchMedia('(prefers-color-scheme:dark)').matches){document.documentElement.classList.add('dark');$('#dk').setAttribute('aria-pressed',true)}render();
+</script></body></html>
