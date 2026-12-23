@@ -874,6 +874,41 @@ def test_non_first_run_focus_survives_reload(tmp_path, monkeypatch):
     _run(drive())
 
 
+def test_poll_slower_than_the_interval_still_reloads(tmp_path, monkeypatch):
+    """A read that outlasts POLL_S is not superseded by the next tick, so it can finish."""
+    monkeypatch.setattr(CD, "POLL_S", 0.05)
+    real = AM.detail_signature
+
+    def slow(*a, **k):
+        time.sleep(0.2)
+        return real(*a, **k)
+
+    monkeypatch.setattr(AM, "detail_signature", slow)
+    cfg = TH.fixture_cfg(tmp_path)
+    TH.prepare_queue_window(cfg)
+    st = json.loads((S.campaign_dir(cfg, CID_MULTI) / "state.json").read_text(encoding="utf-8"))
+    st["state"] = "REVIEWING"
+    (S.campaign_dir(cfg, CID_MULTI) / "state.json").write_text(json.dumps(st), encoding="utf-8")
+    app = _desk(cfg, tab="queue")
+
+    async def drive():
+        async with app.run_test(size=SIZE) as pilot:
+            await settle(app, pilot)
+            app.open_campaign_detail(CID_MULTI)
+            assert await pilot_until(
+                pilot, lambda: getattr(app.screen, "_signature", None) is not None)
+            s = detail_screen(app)
+            sig0 = s._signature
+            with open(S.campaign_dir(cfg, CID_MULTI) / "ledger.jsonl", "a",
+                      encoding="utf-8") as f:
+                f.write(json.dumps({
+                    "schema": "nw.test.v1", "ts": "2026-11-09T12:00:00-05:00",
+                    "kind": "note", "text": "slow-poll"}) + "\n")
+            assert await pilot_until(pilot, lambda: s._signature != sig0)
+
+    _run(drive())
+
+
 def test_follow_run_json_without_exit(tmp_path, monkeypatch):
     monkeypatch.setattr(CD, "POLL_S", 0.08)
     polls = _spy_polls(monkeypatch)

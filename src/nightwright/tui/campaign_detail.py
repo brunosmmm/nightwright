@@ -240,6 +240,7 @@ class CampaignDetail(QueueActions, ModalScreen):
         self._first_paint = True
         self._last_highlight_row = None
         self._poll_timer = None
+        self._poll_worker = None
         self._focus_tab = "tab-overview"
         self._focus_extra: str | None = None
         self._busy = False                      # an escalation flow is open
@@ -471,8 +472,13 @@ class CampaignDetail(QueueActions, ModalScreen):
         if (self._run_detail_loading_run_id is not None
                 and self._run_detail_loading_run_id == self._selected_run_id):
             return
-        self.run_worker(self._poll_async(), name="campaign-detail-poll",
-                        group="campaign-detail-poll", exclusive=True)
+        # One poll at a time: a read slower than POLL_S must finish, not be cancelled by the next
+        # tick, or the screen never refreshes while reads stay slow.
+        if self._poll_worker is not None and not self._poll_worker.is_finished:
+            return
+        self._poll_worker = self.run_worker(
+            self._poll_async(), name="campaign-detail-poll",
+            group="campaign-detail-poll", exclusive=True)
 
     async def _poll_async(self) -> None:
         if self.view is None or self.view.terminal:
