@@ -51,6 +51,7 @@ conductor to check and close** sends one `request` mail to the conductor and cha
 Both use the preview, token and confirm pattern of SPEC-0629. The `nw-conduct` skill gains the rule
 for handling the close request. Whether a request is still open is read from the mailbox, so there
 is no new state file for it.
+`nw spec verify` gains `--file`, so that the close audit can check the spec in its worktree.
 
 ## Design
 
@@ -99,7 +100,7 @@ Spec status and unmet dependencies do not matter here: the audit decides.
 **Request and answer.** A close request is a message in the `conductor` inbox with `from` =
 `human`, `kind` = `request`, no `campaign`, and text that starts with `Check and close <spec id>:`
 (one constant, used to write and to match). It is answered when the `human` inbox holds a message
-from `conductor` whose `re` is the request's `id`. Only the newest request per spec counts. The
+of `kind` `answer` from `conductor` whose `re` is the request's `id`. Only the newest request per spec counts. The
 answer text is collapsed to one line and cut at 500 characters. The inboxes are read at most once
 per build. An unanswered request stays "sent" with no time limit.
 
@@ -169,12 +170,44 @@ roadmap cache too. The module docstrings of `server.py` that list the queue-side
 
 A new decision row `message.close_check`, ahead of `message.request` and `message.human_order`: a
 `request` from `human` that starts `Check and close `. The conductor does not implement: it has a
-fresh sub-agent run `/nw-verify` on the spec in a worktree. If the audit passes, the sub-agent sets
-`done` (for an epic, only with every child finished), regenerates the ledger and commits, and the
-conductor queues the branch with `nw queue merge <branch> --docs-only`, or without the flag when
-that is refused. If it does not pass, nothing changes. In both cases the conductor answers with
-`nw mailbox send --to human --kind answer --re <msg_id> "…"`, saying what was done or what is
-missing, after the merge is queued in the passing case.
+fresh sub-agent run `/nw-verify` on the spec in a worktree.
+
+**The sub-agent's brief** says that the human's close request is the instruction to set `done` if
+the audit passes (this is the human's say-so that `/nw-verify`'s "never auto-mark `done` for the
+human" asks for). The audit passes only when `nw spec verify <id> --strict --file <the worktree's
+spec file>` exits 0 after the change and every acceptance criterion, Test plan step (manual ones
+included, performed or already recorded as performed or waived in the spec) and Definition of done
+item is true. Automated tests are run as `AGENTS.md` says (affected tests, never the full suite).
+An epic also needs every child finished. A step the sub-agent cannot perform or find recorded is a
+fail: nothing changes and the answer names it.
+
+**Passing.** The sub-agent sets `done`, regenerates the ledger and commits. The conductor queues the
+branch with `nw queue merge <branch> --by conductor --docs-only --note 'close request <msg_id>'`
+(dry run, then `--yes`); when `--docs-only` is refused, the same without the flag (dry run, then
+`--yes`). It does **not** answer yet. It answers only when that merge campaign is `MERGED`; the
+note leads from the `merged` or `parked` event back to the request. Until then the request stays
+open, the row shows `Close requested` and offers no button.
+
+- `merged` arrives only in `conductor_digest`, so that row also says: for each campaign in `merged`
+  whose `merge.note` starts `close request `, answer as `message.close_check` says.
+- A park of the merge campaign follows the normal park row, and a replacement merge carries the
+  same note. The conductor is the requester here, so a branch that needs a fix gets it from a
+  sub-agent, not from mail to a requester.
+- If the merge cannot land, the conductor first abandons the merge campaign, so that nothing is
+  still in flight, and then answers saying why.
+
+**Failing.** Nothing changes, and the conductor answers at once with what is missing.
+
+Every answer is `nw mailbox send --to human --kind answer --re <msg_id> "…"`. The conductor sends
+no `--kind answer` for the request before the final outcome, so no progress note reopens the row.
+
+### A worktree's spec file (`cli.py`)
+
+`nw spec verify` reads the registered specs directory, which during the audit still holds the
+unchanged spec, so its `--strict` result would say nothing about the change. It gains
+`--file PATH`: audit that file through the existing `verify.verify_spec_file`, with the file's
+directory as `specs_dir`. A missing file, or one whose front matter `id` is not the given id, is an
+error. Without the option nothing changes.
 
 `docs/WORKFLOW.md` says what the two actions do.
 
@@ -218,8 +251,21 @@ missing, after the merge is queued in the passing case.
       focus, and drops the preview when the action goes away.
 - [ ] AC11: at 360 px, with a preview open, nothing scrolls sideways and the buttons are at least
       44 px high, in light and dark; no inline style, `innerHTML`, CSP or dependency change.
-- [ ] AC12: `skills/nw-conduct/SKILL.md` has the `message.close_check` row as described, with the
-      same prefix the server writes, and `docs/WORKFLOW.md` describes both actions.
+- [ ] AC12: `skills/nw-conduct/SKILL.md` has the `message.close_check` row, with the same prefix
+      the server writes, and it states: the brief authorises `done` if the audit passes; the pass
+      rule (`nw spec verify <id> --strict --file …` exits 0 and every acceptance criterion, Test
+      plan step and Definition of done item is true, manual steps performed or recorded as
+      performed or waived); a step that cannot be performed or found recorded fails, changes
+      nothing and is named in the answer; the merge is
+      `nw queue merge <branch> --by conductor --docs-only --note 'close request <msg_id>'` (dry
+      run, then `--yes`), or the same without `--docs-only` when refused (dry run, then `--yes`);
+      a passing close is answered only when that merge is `MERGED`, or, if it cannot land, after
+      the merge campaign is abandoned, with the reason; a failing one at once. The
+      `conductor_digest` row sends `merged` close-request campaigns to it, and a merge park
+      follows the normal park row with any replacement merge keeping the note.
+- [ ] AC13: `nw spec verify <id> --file PATH` audits that file, not the registered copy, and fails
+      on a missing file or another id; without `--file` it behaves as before.
+- [ ] AC14: `docs/WORKFLOW.md` describes both actions.
 
 ## Test plan
 
@@ -228,14 +274,17 @@ One new module, `tests/test_dashboard_roadmap_actions.py`, with
 `python3 tools/test_tiers.py --check` must exit 0.
 
 - **View** (`tests/test_roadmap_view.py`), AC1, AC2, AC3, AC9: one case per allowed and refused
-  condition; `plan_add` not called for rows the cheap conditions exclude; a `plan_add` that raises
+  condition; a message of another kind with the request's `re` leaves it open; `plan_add` not called for rows the cheap conditions exclude; a `plan_add` that raises
   gives null and a complete document; sent, answered and newest-request-wins from seeded inboxes;
   two builds give identical JSON; no file written.
 - **Routes** (new module, real sockets, as `tests/test_dashboard_parked.py`), AC4 to AC9: plan
   effects with no write; add compared with a CLI twin; close mail and unchanged spec files;
   concurrent double apply for each form; every 409 case in AC7; the write checks and audit lines;
   mail failure and wake failure; roadmap cache expired after apply. It also checks AC12: the skill
-  file holds the row and the request prefix constant.
+  file holds the row, the request prefix constant, the merge command with `--by conductor`,
+  `--docs-only`, `--note 'close request` and `--yes`, and `--strict --file`.
+- **Verify CLI** (`tests/test_verify.py`), AC13: with `--file`, a `done` copy with an unchecked box
+  exits 1 under `--strict` while the registered copy passes; missing file and wrong id fail.
 - **Endpoint** (`tests/test_dashboard_roadmap.py`), AC3: CLI parity still passes with `action`.
 - **Page** (`tests/js/page_logic.test.js` with `tests/js/fakedom.js`, run by
   `tests/test_dashboard_page_logic.py`), AC10: both buttons and none; preview, Cancel with no
@@ -244,12 +293,13 @@ One new module, `tests/test_dashboard_roadmap_actions.py`, with
   when the action becomes null.
 - **Assets** (`tests/test_dashboard_assets.py`), AC11: 44 px and wrapping rules for the new
   elements; the existing no-inline-style, `innerHTML` and CSP checks pass.
-- **Manual verification** (recorded here), AC4 to AC12: on a seeded fixture data dir and repo
+- **Manual verification** (recorded here), AC4 to AC14: on a seeded fixture data dir and repo
   served from the worktree, never the real queue, in a browser at 1280 px and 360 px, light and
   dark: preview and confirm both actions, queue the spec from the CLI between preview and confirm
   and see the refusal, answer the close request with `nw mailbox send` and see the answer. On the
   real data dir, read only, list which rows offer which action, compare with the conditions, and
-  record the build time. Read the new skill row and the `docs/WORKFLOW.md` text.
+  record the build time. Read the new skill rows against AC12 and the `docs/WORKFLOW.md` text
+  (AC14).
 - **Regression guard:** run the affected tests
   (`python3 tools/affected_tests.py --run uv run pytest -q`), which include the skill, import-graph,
   read-only and CSP tests; `tools/dashboard_contrast.py`; `python3 tools/spec_lint.py` exits 0.
