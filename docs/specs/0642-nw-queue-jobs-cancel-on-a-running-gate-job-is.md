@@ -2,7 +2,7 @@
 id: SPEC-0642
 title: "nw queue jobs cancel on a gate job ends it cancelled, not as a transport failure with a worker cooldown"
 short_title: "Cancel a gate job without a cooldown"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-23
 updated: 2026-12-23
@@ -128,28 +128,28 @@ re-runs as a fallback.
 
 ## Acceptance criteria
 
-- [ ] A running async job cancelled with `nw worker cancel` ends with a `done` frame holding
+- [x] A running async job cancelled with `nw worker cancel` ends with a `done` frame holding
       `interrupted: true` and `cancel_requested: true`.
-- [ ] Under the Slurm executor, both a running and a pending job cancelled that way end with
+- [x] Under the Slurm executor, both a running and a pending job cancelled that way end with
       the same two keys.
-- [ ] A run interrupted without a `cancel` file (expired lease, SIGTERM from Slurm, or a signal
+- [x] A run interrupted without a `cancel` file (expired lease, SIGTERM from Slurm, or a signal
       to a local `gate-job`) has no `cancel_requested: true` in any frame.
-- [ ] Under the Slurm executor, a synchronous `gate-job` cancelled by its own stdin EOF or a
+- [x] Under the Slurm executor, a synchronous `gate-job` cancelled by its own stdin EOF or a
       signal has no `cancel_requested: true` in any frame.
-- [ ] A standalone run (`run_detached`) whose job is cancelled on the worker returns an
+- [x] A standalone run (`run_detached`) whose job is cancelled on the worker returns an
       interrupted run, raises no `RemoteFailure`, and leaves the worker's `cooldown_until`
       unset.
-- [ ] A gate job whose run is interrupted this way is recorded `cancelled`, not
+- [x] A gate job whose run is interrupted this way is recorded `cancelled`, not
       `transport_error`, and `nw gate run` exits 130.
-- [ ] A campaign gate job cancelled on the worker falls back with a `worker_failed` event of
+- [x] A campaign gate job cancelled on the worker falls back with a `worker_failed` event of
       stage `cancelled` and `cooldown: false`, and leaves `cooldown_until` unset.
-- [ ] An interrupted `done` frame without `cancel_requested` still falls back with a cooldown,
+- [x] An interrupted `done` frame without `cancel_requested` still falls back with a cooldown,
       on the async and on the synchronous path.
-- [ ] A synchronous `gate-job` run whose `done` frame has `cancel_requested: true` and no
+- [x] A synchronous `gate-job` run whose `done` frame has `cancel_requested: true` and no
       coordinator stop sets no cooldown: standalone returns an interrupted run, campaign falls
       back with stage `cancelled`.
-- [ ] A `cancel_requested` value that is not a boolean is a `protocol` failure.
-- [ ] `nw queue jobs cancel --help` states both outcomes (standalone and campaign).
+- [x] A `cancel_requested` value that is not a boolean is a `protocol` failure.
+- [x] `nw queue jobs cancel --help` states both outcomes (standalone and campaign).
 
 ## Test plan
 

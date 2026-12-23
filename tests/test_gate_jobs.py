@@ -59,6 +59,8 @@ def gw(tmp_path, monkeypatch):
             behaviour["block"].wait(30)
             if stop is not None and stop.is_set():
                 return G.GateRun(seq, False, (), "", 0.0, interrupted=True)
+        if behaviour.get("interrupted"):
+            return G.GateRun(seq, False, (), "", 0.0, interrupted=True)
         if behaviour["raise"]:
             raise RG.RemoteFailure(behaviour.get("stage") or "ssh", behaviour["raise"])
         gates_dir.mkdir(parents=True, exist_ok=True)
@@ -458,6 +460,16 @@ def test_cancel_stops_a_running_job(gw, monkeypatch):
     assert out["rec"]["status"] == "cancelled" and out["rec"]["exit"] == 130
     r = _invoke(gw["cfg"], monkeypatch, "cancel", rec["id"])
     assert r.exit_code == 0 and "already ended" in r.output
+
+
+def test_a_run_cancelled_on_the_worker_ends_the_job_cancelled(gw, monkeypatch):
+    """SPEC-0642: an interrupted run with no stop set is a cancel, not a transport failure."""
+    _workers(gw["cfg"], ("box", 4))
+    gw["b"]["interrupted"] = True
+    r = _invoke(gw["cfg"], monkeypatch, "run", "--worktree", str(gw["repo"]), *CMD)
+    assert r.exit_code == 130, r.output
+    rec = J.read(gw["cfg"], "GATEJOB-0001")
+    assert rec["status"] == "cancelled" and rec["exit"] == 130
 
 
 def test_dead_process_reads_lost_and_gc_drops_old_final_jobs(gw):

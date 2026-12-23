@@ -836,6 +836,10 @@ def follow(cfg, job: Path, stdin, stdout) -> int:
             if cancel.is_set():
                 if cancelled_at is None:
                     cancelled_at = now
+                    try:                        # SPEC-0642: not a deliberate cancel
+                        (job / "stream_cancel").touch()
+                    except OSError:
+                        pass                    # the cancel matters more than the mark
                     WJ.cancel(cfg, job.name, io.BytesIO())
                 elif now - cancelled_at > FOLLOW_AFTER_CANCEL_S:
                     return W.EXIT_ERROR

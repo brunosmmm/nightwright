@@ -10,6 +10,7 @@ NW_GATE_CPUS from the allocation, SIGTERM -> interrupted, a requeue is attempt 2
 import io
 import json
 import os
+import signal
 import subprocess
 import threading
 import time
@@ -256,6 +257,7 @@ def test_cancel_terms_a_running_job_and_scancels_a_pending_one(wenv, fake):
     frames = _frames(job)
     assert [f["type"] for f in frames] == ["slot_wait", "done"]
     assert frames[-1]["interrupted"] is True and frames[-1]["ok"] is False
+    assert frames[-1]["cancel_requested"] is True               # SPEC-0642
 
 
 def test_the_backstop_scancels_a_job_that_ignored_its_term(wenv, fake):
@@ -331,7 +333,27 @@ def test_sigterm_to_the_batch_step_ends_the_job_interrupted(src, tmp_path, wenv,
     assert fake.finish(jid) == 0
     done = _frames(job)[-1]
     assert done["type"] == "done" and done["interrupted"] is True
+    assert done["cancel_requested"] is True                     # SPEC-0642
     assert _read(job / "result.json")["state"] == "done"
+
+
+def test_a_term_without_a_cancel_file_is_not_a_requested_cancel(src, tmp_path, wenv, fake,
+                                                               monkeypatch):
+    """SPEC-0642: Slurm's own TERM leaves no `cancel` file, so no frame says it was asked for."""
+    monkeypatch.setenv("NW_WORKER_SLURM_END_WAIT_S", "0.2")
+    marker = tmp_path / "never"
+    h, data = _bundle_job(src, tmp_path, [_gate(
+        "wait", f'while [ ! -f "{marker}" ]; do sleep 0.05; done')])
+    cfg = _cfg(wenv)
+    assert _submit(cfg, h, data)[0] == 0
+    job, jid = _job_dir(wenv, h["job_id"]), fake.ids()[0]
+    fake.start(jid)
+    assert until(lambda: "started" in [f["type"] for f in _frames(job)])
+    subprocess.run(["scancel", "--batch", "--signal=TERM", str(jid)], check=True, timeout=30)
+    fake.finish(jid)
+    fake.end(jid, "TIMEOUT")                            # the reader writes the final frame
+    assert _state(cfg, job) == "error"
+    assert not any("cancel_requested" in f for f in _frames(job))
 
 
 def test_a_requeued_job_reruns_as_attempt_two(src, tmp_path, wenv, fake):
@@ -387,6 +409,34 @@ def test_sync_gate_job_submits_and_follows(src, tmp_path, wenv, fake):
     assert res["rc"] == 0
     types = [json.loads(ln)["type"] for ln in out.getvalue().splitlines()]
     assert types == ["accepted", "started", "gate", "done"]     # as under `local`
+
+
+@pytest.mark.parametrize("how", ["eof", "signal", "cancel"])
+def test_sync_gate_job_marks_only_a_requested_cancel(src, tmp_path, wenv, fake, monkeypatch, how):
+    """SPEC-0642: the job's own stream or a signal cancels unmarked; `nw worker cancel` of the
+    same sync job is a requested one."""
+    handlers = []
+    monkeypatch.setattr(W, "_install_stop_handler", lambda fn: handlers.append(fn) or {})
+    h, data = _bundle_job(src, tmp_path, [_gate("hello", "echo hi")])
+    cfg = _cfg(wenv)
+    t, stdin, out, res = _gate_job(cfg, (json.dumps(h) + "\n").encode() + data)
+    try:
+        assert until(lambda: fake.ids())
+        fake.pending(fake.ids()[0], "Resources")
+        assert until(lambda: b"slot_wait" in out.getvalue())
+        if how == "eof":
+            stdin.close()
+        elif how == "signal":
+            handlers[-1](signal.SIGTERM, None)
+        else:
+            assert WJ.cancel(cfg, h["job_id"], io.BytesIO()) == 0
+        join(t)
+    finally:
+        stdin.close()
+        stdin.stream.close()
+    done = json.loads(out.getvalue().splitlines()[-1])
+    assert done["type"] == "done" and done["interrupted"] is True
+    assert done.get("cancel_requested", False) is (how == "cancel")
 
 
 def test_sync_gate_job_stdin_eof_scancels_the_pending_job(src, tmp_path, wenv, fake):

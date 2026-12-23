@@ -275,6 +275,7 @@ def test_a_job_whose_lease_is_not_renewed_cancels_itself(src, tmp_path, wenv):
     WJ._renew(_job_dir(env, h["job_id"]), 2)
     res = _result(env, h["job_id"])
     assert res["state"] == "done" and res["frame"]["interrupted"] is True
+    assert "cancel_requested" not in res["frame"]   # SPEC-0642: nobody cancelled it
     assert until(lambda: not _alive(pid))
 
 
@@ -490,6 +491,7 @@ def test_cancel_a_running_job_then_cancel_a_done_one(src, tmp_path, wenv):
     assert r.returncode == 0 and _recs(r)[-1]["cancel"] == "requested"
     res = _result(wenv, h["job_id"])
     assert res["state"] == "done" and res["frame"]["interrupted"] is True
+    assert res["frame"]["cancel_requested"] is True             # SPEC-0642
     assert until(lambda: not _alive(pid))
     # the job process itself ends too, and with it its hold on job.lock
     assert until(lambda: not _alive(job_pid))
@@ -534,6 +536,7 @@ def test_gate_job_eof_and_signals_still_cancel(src, tmp_path, wenv, how):
         job.proc.send_signal(getattr(signal, how))
     fin = job.final()
     assert fin["type"] == "done" and fin["interrupted"] is True
+    assert not any("cancel_requested" in f for f in job.frames)     # SPEC-0642
     job.close()
     assert job.proc.wait(timeout=WAIT_S) == 0
     assert until(lambda: not _alive(pid))

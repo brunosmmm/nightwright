@@ -488,7 +488,65 @@ def test_a_worker_side_interruption_falls_back_with_cooldown(world, remote, tmp_
     _assert_fell_back(world, remote, run, "interrupted", cooldown=True)
 
 
+@pytest.mark.parametrize("key,stage,cooldown", [
+    ("kept", "cancelled", False), ("dropped", "interrupted", True), ("bad", "protocol", True)])
+def test_an_async_job_cancelled_on_the_worker(world, remote, tmp_path, monkeypatch, key, stage,
+                                              cooldown):
+    """SPEC-0642 (`_Job._done`): the campaign falls back either way; only a `done` frame that
+    does not say the cancel was asked for (`dropped`) blames the worker."""
+    remote.register(info={"protocol": "nw.job.v1", "features": ["async"], "git": "git version 2"})
+    running = tmp_path / "running"
+    world.project["gates"] = [_gate("g", f'case "$NW_DATA_DIR" in *wdata*) : > {running}; '
+                                         f'exec sleep 600;; esac; echo ok')]
+    frame, ids = RG._frame, []
+
+    def edited(line, job_id):
+        got = frame(line, job_id)
+        if got["type"] == "done":
+            assert got["cancel_requested"] is True
+            if key == "dropped":
+                del got["cancel_requested"]
+            elif key == "bad":
+                got["cancel_requested"] = "yes"
+        return got
+    monkeypatch.setattr(RG, "_frame", edited)
+
+    def cancel_on_the_worker():
+        assert until(running.exists)
+        (job,) = remote.wdata.glob("agentic/worker/jobs/*")
+        ids.append(job.name)
+        RG._cancel(remote.record(), job.name)
+    t = threading.Thread(target=cancel_on_the_worker, daemon=True)
+    t.start()
+    run = G.run_all(world.project, world.state, world.cfg, seq=1)
+    join(t)
+    assert run.worker is None and run.ok
+    (ev,) = world.ledger(["worker_failed"])
+    assert (ev["stage"], ev["cooldown"], ev["job_id"]) == (stage, cooldown, ids[0])
+    assert (remote.record()["cooldown_until"] is not None) == cooldown
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+def test_a_sync_job_cancelled_on_the_worker_sets_no_cooldown(world, remote, tmp_path, monkeypatch,
+                                                            standalone):
+    """SPEC-0642 (`_dispatch`): under Slurm `nw worker cancel` accepts a sync `gate-job` too."""
+    frame = RG._frame                   # the fake's job id; a standalone run's has a timestamp
+    monkeypatch.setattr(RG, "_frame", lambda line, _id: frame(line, f"{CID}-gate-001-a0"))
+    _fake_gate_job(remote, "cancelled", [
+        _frame_line("started", slot_wait_s=0.0),
+        _done(ok=False, interrupted=True, cancel_requested=True)])
+    if standalone:
+        run = RG.run_detached("box", world.project, world.state, world.cfg, 1, tmp_path / "logs")
+        assert run.interrupted and not run.ok and run.worker == "box"
+        assert remote.record()["cooldown_until"] is None
+    else:
+        run = G.run_all(world.project, world.state, world.cfg, seq=1)
+        _assert_fell_back(world, remote, run, "cancelled", cooldown=False)
+        assert world.ledger(["worker_failed"])[0]["cooldown"] is False
+
+
 @pytest.mark.parametrize("frames", [
+    [("done", {"ok": False, "duration_s": 1.0, "interrupted": True, "cancel_requested": "yes"})],
     [("started", {"slot_wait_s": "abc"})],
     [("started", {"slot_wait_s": float("inf")})],
     [("done", {"ok": "yes", "duration_s": 1.0})],

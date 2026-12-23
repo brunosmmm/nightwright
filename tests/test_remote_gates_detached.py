@@ -155,6 +155,23 @@ def test_a_stop_mid_gate_cancels_the_job(tmp_path, monkeypatch):
     _cancelled_on_the_worker(box)
 
 
+def test_a_cancel_on_the_worker_ends_the_run_interrupted_without_cooldown(tmp_path, monkeypatch):
+    """SPEC-0642: `nw worker cancel` while a gate runs, with no coordinator stop."""
+    box = Box(tmp_path, monkeypatch)
+
+    def cancel_on_the_worker():
+        assert waits.until(lambda: _gate_two_running(box))
+        (job,) = box.r.wdata.glob("agentic/worker/jobs/*")
+        RG._cancel(box.r.record(), job.name)
+    t = threading.Thread(target=cancel_on_the_worker, daemon=True)
+    t.start()
+    run = box.run()                             # raises no RemoteFailure
+    waits.join(t)
+    assert run.interrupted and not run.ok
+    assert [r.name for r in run.results] == ["one", "two"]    # `two`: cut by the cancel
+    assert box.r.record()["cooldown_until"] is None
+
+
 def test_a_stop_cancels_while_an_ssh_master_holds_the_attach_pipes(tmp_path, monkeypatch):
     """A ControlMaster outlives the killed `ssh` client and keeps its stderr: the cancel must
     not wait for it."""

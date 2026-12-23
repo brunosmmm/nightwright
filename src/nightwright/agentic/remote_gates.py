@@ -655,6 +655,13 @@ def _flag(frame: dict, key: str, *, required: bool) -> bool:
     return v
 
 
+def _cancelled_on_worker() -> RemoteFailure:
+    """SPEC-0642: a campaign's gate job cancelled on the worker: it still needs a verdict, so
+    fall back, without cooldown."""
+    return RemoteFailure("cancelled", "the job was cancelled on the worker (nw queue jobs "
+                                      "cancel or nw worker cancel)", cooldown=False)
+
+
 def _check_changed(frame: dict, accept=None) -> tuple:
     """`done`'s `changed`: the paths the gates wrote in the worker's checkout. Those writes
     never reach the coordinator's worktree (a regenerated ledger, a formatter's output), so a
@@ -875,6 +882,7 @@ def _dispatch(worker: dict, header: dict, bundle: Path, cfg, cid, seq: int, stop
     err_tail: collections.deque = collections.deque(maxlen=20)
     order = [g["name"] for g in header["payload"]["gates"]]
     names = set(order)
+    standalone = gates_dir is not None          # SPEC-0642
     gates_dir = store.gates_dir(cfg, cid) if gates_dir is None else Path(gates_dir)
     results: list = []
     started, worker_wait = False, 0.0
@@ -978,9 +986,14 @@ def _dispatch(worker: dict, header: dict, bundle: Path, cfg, cid, seq: int, stop
                 if not started:
                     worker_wait = _num(frame, "slot_wait_s")
                 if cut and stop_at is None:
-                    # the worker cut the run short on its own (SIGTERM/SIGINT/SIGHUP: the host
-                    # is going away): a transport failure, never a red gate
-                    raise RemoteFailure("interrupted", "the worker interrupted the run (signal)")
+                    if _flag(frame, "cancel_requested", required=False):   # SPEC-0642
+                        if not standalone:
+                            raise _cancelled_on_worker()
+                    else:
+                        # the worker cut the run short on its own (SIGTERM/SIGINT/SIGHUP: the
+                        # host is going away): a transport failure, never a red gate
+                        raise RemoteFailure("interrupted",
+                                            "the worker interrupted the run (signal)")
                 changed = None
                 bind = header["payload"].get("bind")
                 if not cut:
@@ -1718,6 +1731,11 @@ class _Job:
         if cut:
             if self.cancelled():
                 return self.interrupted()       # an abandon or a park cancelled it: no fallback
+            if _flag(frame, "cancel_requested", required=False):
+                # SPEC-0642: a deliberate cancel on the worker, never the worker's fault
+                if self.standalone:
+                    return self.interrupted()
+                raise _cancelled_on_worker()
             raise RemoteFailure("interrupted", "the worker interrupted the run (signal or "
                                                "lease)")
         if self.bind is not None:               # SPEC-0600: before anything is accepted

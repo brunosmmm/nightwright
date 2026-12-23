@@ -685,6 +685,12 @@ class _Frames:
             return
         rec = {"schema": FRAME_SCHEMA, "type": type_, "job_id": self.job_id, "at": now_iso(),
                **payload}
+        # SPEC-0642: a run cut short by `nw worker cancel` (the `cancel` file) says so, unless
+        # the job's own stream or a signal wrote it (`stream_cancel`, `executor_slurm.follow`)
+        if type_ == "done" and rec.get("interrupted") and self.log is not None \
+                and (self.log.parent / "cancel").exists() \
+                and not (self.log.parent / "stream_cancel").exists():
+            rec["cancel_requested"] = True
         if self.log is not None:                # SPEC-0340: a claimed job's frames are numbered
             self.n += 1
             rec["n"] = self.n

@@ -119,7 +119,9 @@ def attach(queue_group):
                       ("top", f"Put a pending job first among nw's jobs of its partition "
                               f"(JOB: {_JOB_HELP})."),
                       ("requeue", f"Requeue a running job (JOB: {_JOB_HELP})."),
-                      ("cancel", f"Cancel a job; its gate reports interrupted (JOB: {_JOB_HELP}).")):
+                      ("cancel", f"Cancel a job; its gate reports interrupted (JOB: {_JOB_HELP}). "
+                                 "A standalone gate job ends cancelled; a campaign's gate re-runs "
+                                 "as a fallback.")):
         _job_command(queue_jobs, verb, doc)
 
     @queue_jobs.command("bump")

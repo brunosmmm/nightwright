@@ -435,3 +435,14 @@ def test_the_cli_lists_as_json_and_text_and_acts(coord):
     assert r.exit_code == 0 and json.loads(r.output)["nice"] == 10
     r = _invoke(coord.cfg, ["jobs", "hold", "C-9"])
     assert r.exit_code == 1 and "no live nw Slurm job" in r.output
+
+
+def test_the_cancel_help_names_both_outcomes():
+    """SPEC-0642: a standalone gate job ends cancelled, a campaign's gate re-runs."""
+    group = click.Group("queue")
+    CQJ.attach(group)
+    r = CliRunner().invoke(group, ["jobs", "cancel", "--help"])
+    assert r.exit_code == 0, r.output
+    text = " ".join(r.output.split())
+    assert "A standalone gate job ends cancelled" in text
+    assert "a campaign's gate re-runs as a fallback" in text
