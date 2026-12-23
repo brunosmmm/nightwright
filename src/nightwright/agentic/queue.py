@@ -688,7 +688,10 @@ ADVERSARIAL_REVIEWER = "adversarial_reviewer"
 _WAIVER_LEDGER_NOTE = "conductor waived advisory-only review (0 major, 0 must_fix)"
 _WAIVER_SENTENCE = "Waived by the conductor: advisory-only review (0 major, 0 must_fix findings)."
 _UNCHANGED_SPEC_REVIEW_DETAIL = "the revision did not change the spec"
-_CONFORMANCE_LOOP_EXHAUSTED_MARK = "the conformance review still asks for fixes"
+# The fixed head of `decide_reviews`' park detail; the brief after it is free text, and so is the
+# whole tail of a failing-gates `loop_exhausted` park.
+_CONFORMANCE_LOOP_EXHAUSTED_RE = re.compile(
+    r"\d+/\d+ implement loops used; the conformance review still asks for fixes: ")
 
 
 def must_fix_titles(items) -> list:
@@ -11543,13 +11546,18 @@ _WAIVER_AS_SHIPPED_RE = re.compile(r"^###\s+As shipped\b", re.I)
 _WAIVER_CLOCK_LOG_HEADING_RE = re.compile(r"^## Clock Log\s*$", re.I)
 
 
-def _spec_has_waiver(text: str, by: str, waived=(), left_advisory=()) -> bool:
-    """True when one unfenced `### As shipped` section holds every bullet of this waiver.
+_WAIVER_LEAD_RE = re.compile(r"- Waived by (?:the (conductor)|(.+?)): advisory-only review "
+                             r"\(0 major, 0 must_fix findings\)\.")
+
+
+def _spec_waiver_author(text: str, waived=(), left_advisory=()) -> str | None:
+    """Who recorded this waiver, or None: one unfenced `### As shipped` section holds a waiver
+    sentence and every finding bullet. Whoever retries, the first author's waiver stands.
 
     The sentence alone is not enough: an earlier waive (spec review) leaves it behind, and a
     later one (conformance) still has to record its own findings."""
-    block = _waiver_subsection_text(by, waived or (), left_advisory or ())
-    wanted = {ln for ln in block.splitlines() if ln.startswith("- ")}
+    block = _waiver_subsection_text("conductor", waived or (), left_advisory or ())
+    wanted = {ln for ln in block.splitlines()[3:]}
     sections, current, fenced = [], None, False
     for line in text.splitlines():
         if _WAIVER_FENCE_RE.match(line):
@@ -11557,13 +11565,17 @@ def _spec_has_waiver(text: str, by: str, waived=(), left_advisory=()) -> bool:
         elif fenced:
             continue
         elif _WAIVER_AS_SHIPPED_RE.match(line):
-            current = set()
+            current = []
             sections.append(current)
         elif re.match(r"^#{1,3}\s", line):
             current = None
         elif current is not None:
-            current.add(line.rstrip())
-    return any(wanted <= section for section in sections)
+            current.append(line.rstrip())
+    for section in sections:
+        lead = next((m for m in map(_WAIVER_LEAD_RE.fullmatch, section) if m), None)
+        if lead and wanted <= set(section):
+            return lead.group(1) or lead.group(2)
+    return None
 
 
 def _split_spec_before_clock_log(text: str) -> tuple[str, str] | None:
@@ -11582,7 +11594,7 @@ def _split_spec_before_clock_log(text: str) -> tuple[str, str] | None:
 
 def _spec_text_with_waiver(text: str, by: str, waived, left_advisory) -> str:
     """Spec bytes after appending the waiver subsection (idempotent when present)."""
-    if _spec_has_waiver(text, by, waived, left_advisory):
+    if _spec_waiver_author(text, waived, left_advisory):
         return text
     block = _waiver_subsection_text(by, waived, left_advisory)
     split = _split_spec_before_clock_log(text)
@@ -11614,7 +11626,7 @@ def _append_waiver_subsection(worktree: Path, spec_rel: str, by: str, waived,
     if read_err or wt_raw is None:
         raise OSError(read_err or f"spec file missing at {spec_rel}")
     text, crlf = _spec_bytes_to_text(wt_raw)
-    if _spec_has_waiver(text, by, waived, left_advisory):
+    if _spec_waiver_author(text, waived, left_advisory):
         return False
     new_raw = _spec_text_to_bytes(_spec_text_with_waiver(text, by, waived, left_advisory), crlf)
     write_err = _write_worktree_spec_bytes(worktree, spec_rel, new_raw)
@@ -11699,25 +11711,27 @@ def classify_advisory_park(state: dict, profile: dict, spec_review=None) -> dict
     def refuse(message, findings=()):
         return {"kind": "refuse", "message": message, "findings": _slim_findings(findings)}
 
-    if reason == "loop_exhausted" and _CONFORMANCE_LOOP_EXHAUSTED_MARK in detail:
+    if reason == "loop_exhausted" and _CONFORMANCE_LOOP_EXHAUSTED_RE.match(detail):
         tri = _waive_triage(state, profile)
         if tri["outcome"] != "fix" and not _conformance_waive_resume_allowed(state):
             return refuse("not an advisory-only review park")
         blocking = tri["blocking"]
-        majors = [f for f in blocking if f["severity"] in ("major", "must_fix")]
+        # a must_fix never waits as advisory: a mark stored before SPEC-0596 could demote one
+        majors = [f for f in blocking if f["severity"] in ("major", "must_fix")] + [
+            f for f in tri["advisory"] if f["severity"] == "must_fix"]
         if majors:
             return refuse("unresolved major or must_fix findings", majors)
         # demoted findings never scored, so there is nothing to waive: an adversarial major
         # (SPEC-0468) and a finding outside the review delta (SPEC-0554) stay advisory
         demoted = set(tri.get("basis_demoted") or ())
-        demoted |= {f["id"] for f in tri["advisory"] if f["severity"] == "major"
-                    and f["personas"] == [ADVERSARIAL_REVIEWER]}
+        demoted |= {f["id"] for f in tri["advisory"] if f["severity"] == "major"}
         left_advisory = [f for f in tri["advisory"] if f["id"] in demoted]
         waived = [f for f in blocking + tri["advisory"]
                   if f["id"] not in demoted and f["severity"] in ("minor", "nit")]
         # SPEC-0553: a hand-raised campaign still gets its one deep review before it closes
         deep = _deep_close_due(state, profile) or TR.deep_pass_pending(state)
-        return {"kind": "waive", "target": "REVIEWING" if deep else "CLOSING", "waived": _slim_findings(waived),
+        return {"kind": "waive", "target": "REVIEWING" if deep else "CLOSING",
+                "waived": _slim_findings(waived),
                 "left_advisory": _slim_findings(left_advisory)}
 
     if reason == "spec_review_exhausted" and detail == _UNCHANGED_SPEC_REVIEW_DETAIL:
@@ -11763,8 +11777,7 @@ def _without_status_lines(text: str) -> str:
     return re.sub(r"(?m)^(status|updated):.*\n", "", head + "\n") + sep + body
 
 
-def _head_is_reviewed_spec(worktree, spec_rel: str, sha: str, *, by, waived,
-                           left_advisory) -> bool:
+def _head_is_reviewed_spec(worktree, spec_rel: str, sha: str, *, waived, left_advisory) -> bool:
     """HEAD holds the reviewed spec, or this waiver's own accept commit of it (a retried
     `--yes`). `sha` is of the worktree bytes at review time, so a CRLF checkout matches."""
     head = git.git(worktree, "show", f"HEAD:{spec_rel}", binary=True).stdout
@@ -11776,22 +11789,90 @@ def _head_is_reviewed_spec(worktree, spec_rel: str, sha: str, *, by, waived,
         return False
     text = _spec_bytes_as_text(head)
     fm, _ = split_frontmatter(text)
-    want = _spec_text_with_waiver(_spec_bytes_as_text(before.stdout), by, waived, left_advisory)
-    return ((fm or {}).get("status") == "accepted"
+    author = _spec_waiver_author(text, waived, left_advisory)
+    want = _spec_text_with_waiver(_spec_bytes_as_text(before.stdout), author, waived, left_advisory)
+    return (author is not None and (fm or {}).get("status") == "accepted"
             and _without_status_lines(text) == _without_status_lines(want))
 
 
-def _refuse_unreviewed_spec(state: dict, clf: dict, *, by: str) -> dict:
-    """Turn a spec-review waive into a refusal when HEAD is not the spec that was reviewed."""
-    if clf["kind"] != "waive" or clf["target"] != "IMPLEMENTING":
+def _unreviewed_head(state: dict, clf: dict) -> tuple | None:
+    """`(HEAD, reviewed commit)` when they differ, else None. The reviewed commit is recorded
+    only with the review packet (`review_heads`, SPEC-0554); without a record nothing is
+    claimed. HEAD may be this waiver's own commit on top of the reviewed one (a retry)."""
+    want = (state.get("review_heads") or {}).get(str(PK.loop_of(state))) if PK.on(state) else None
+    if not want:
+        return None
+    worktree, spec_rel = state["repo"]["worktree"], state["spec"]["rel_path"]
+    head = git.rev_parse(worktree)
+    if head == want:
+        return None
+    parent = git.git(worktree, "rev-parse", "HEAD~1", check=False).stdout.strip()
+    if parent == want and git.git(worktree, "diff", "--name-only", "-z", want,
+                                  head).stdout.split("\0")[:-1] == [spec_rel]:
+        # after a kill the stored review already holds the waivers, so the triage lists none
+        waived = clf["waived"] or [w for w in (state.get("last_review") or {}).get("waived") or []
+                                   if isinstance(w, dict) and w.get("reason") == _WAIVE_REASON]
+        before, now = (_spec_bytes_as_text(git.git(worktree, "show", f"{c}:{spec_rel}",
+                                                   binary=True).stdout) for c in (want, head))
+        author = _spec_waiver_author(now, waived, clf["left_advisory"])
+        if author and now == _spec_text_with_waiver(before, author, waived, clf["left_advisory"]):
+            return None
+    return head, want
+
+
+def _waive_classification(cfg, state: dict, profile: dict) -> dict:
+    """`classify_advisory_park`, refused as well when an escalation is open or HEAD is not what
+    was reviewed."""
+    clf = classify_advisory_park(state, profile, _load_spec_review_for_park(cfg, state))
+    if clf["kind"] != "waive":
         return clf
-    if _head_is_reviewed_spec(state["repo"]["worktree"], state["spec"]["rel_path"],
-                              state["spec_review"]["sha"], by=by, waived=clf["waived"],
-                              left_advisory=clf["left_advisory"]):
+    why = None
+    from . import escalations as ESC
+    rec = ESC.open_for(cfg, state["id"])
+    if rec:
+        why = f"escalation {rec['id']} is open"
+    elif clf["target"] == "IMPLEMENTING":
+        if not _head_is_reviewed_spec(state["repo"]["worktree"], state["spec"]["rel_path"],
+                                      state["spec_review"]["sha"], waived=clf["waived"],
+                                      left_advisory=clf["left_advisory"]):
+            why = "the spec at HEAD differs from the reviewed spec"
+    else:
+        moved = _unreviewed_head(state, clf)
+        if moved:
+            why = f"HEAD {moved[0][:12]} is not the reviewed commit {moved[1][:12]}"
+    if why is None:
         return clf
     return {"kind": "refuse", "findings": [],
-            "message": "not an advisory-only review park: the spec at HEAD differs from "
-                       "the reviewed spec"}
+            "message": f"not an advisory-only review park: {why}"}
+
+
+def _park_key(cfg, state: dict) -> list:
+    """What identifies this park: its fields plus the ledger seq of its `park` event (`since`
+    has one-second resolution)."""
+    park = state.get("park") or {}
+    led = store.read_ledger(cfg, state["id"], types=["park"])
+    return [park.get("reason"), park.get("detail"), park.get("since"),
+            led[-1].get("seq") if led else None]
+
+
+def _check_same_park(cfg, campaign, key: list, *, decided=None) -> None:
+    """ValueError unless the campaign still sits in the park `key` names, with no open
+    escalation. Binding only under the item lock. `decided`: the decision request already
+    recorded; it cannot be taken back (the log is append-only), so a note says it was not
+    applied."""
+    from . import escalations as ESC
+    with store.item_lock(cfg, campaign):
+        st = store.read_state(cfg, campaign)
+        if st.get("state") == "PARKED" and _park_key(cfg, st) == key \
+                and not ESC.open_for(cfg, campaign):
+            return
+        now = st.get("state")
+        if decided:
+            store.append_event(cfg, campaign, "note", {
+                "text": f"the decision \"{decided['rationale']}\" was not applied: the park "
+                        f"changed first; the campaign stays {now}", "author": "queue"})
+    raise ValueError(f"{campaign}: the park changed while the command ran; "
+                     f"nothing was resumed, it is {now}")
 
 
 def _check_waive_args(cfg, campaign, by) -> None:
@@ -11812,8 +11893,7 @@ def plan_waive_advisory(cfg, campaign, *, by="conductor") -> dict:
         raise ValueError("not an advisory-only review park")
     profile = resolve_profile(cfg, st.get("profile"),
                               project_root=(st.get("repo") or {}).get("root"))
-    spec_review = _load_spec_review_for_park(cfg, st)
-    clf = _refuse_unreviewed_spec(st, classify_advisory_park(st, profile, spec_review), by=by)
+    clf = _waive_classification(cfg, st, profile)
     return {"campaign": campaign, "by": by, "classification": clf,
             "park_reason": (st.get("park") or {}).get("reason")}
 
@@ -11855,6 +11935,13 @@ def _commit_waiver_spec(ctx: _Ctx, state: dict, spec_rel: str, message: str) -> 
         raise
 
 
+def _note_landed(landed: dict, worktree, spec_rel: str, head_before: str) -> None:
+    """The commit that holds the waiver (this run's, or an earlier run's it continues)."""
+    landed["commit"] = git.git(worktree, "log", "-n", "1", "--format=%H", "HEAD", "--",
+                               spec_rel).stdout.strip() or None
+    landed["wrote"] = git.rev_parse(worktree) != head_before
+
+
 def _waive_spec_review_commit_phase(cfg, ctx: _Ctx, st: dict, clf: dict, *, by: str) -> None:
     """Accept-commit leg of spec-review waive (SPEC-0540); runs under the campaign lock."""
     worktree = Path(st["repo"]["worktree"])
@@ -11865,7 +11952,7 @@ def _waive_spec_review_commit_phase(cfg, ctx: _Ctx, st: dict, clf: dict, *, by: 
     head_spec = git.git(worktree, "show", f"HEAD:{spec_rel}").stdout
     fm, _ = split_frontmatter(head_spec)
     skip_accept = (_porcelain_is_clean(worktree)
-                   and _spec_has_waiver(head_spec, by, clf["waived"], clf.get("left_advisory"))
+                   and _spec_waiver_author(head_spec, clf["waived"], clf.get("left_advisory"))
                    and (fm or {}).get("status") == "accepted")
     if not skip_accept:
         try:
@@ -11884,12 +11971,12 @@ def _waive_spec_review_commit_phase(cfg, ctx: _Ctx, st: dict, clf: dict, *, by: 
         store.write_state(cfg, cid, st)
 
 
-def _waive_spec_review_finish(cfg, campaign, *, by: str, busy=None, slots=None) -> dict:
+def _waive_spec_review_finish(cfg, campaign, *, by: str, park_key, request, busy=None,
+                              slots=None) -> dict:
     """Snapshot, ledger, and transition after spec-review accept (SPEC-0540)."""
     with store.item_lock(cfg, campaign):
+        _check_same_park(cfg, campaign, park_key, decided=request)
         st = store.read_state(cfg, campaign)
-        if st.get("state") != "PARKED":
-            raise ValueError(f"{campaign} is {st.get('state')}, not PARKED")
         worktree = Path(st["repo"]["worktree"])
         spec = st["spec"]
         spec_rel = spec["rel_path"]
@@ -11921,11 +12008,17 @@ def apply_waive_advisory(cfg, campaign, *, by="conductor", busy=None, slots=None
     The resume runs outside the item lock (`decisions.record` takes the decisions lock first),
     so the waive lock makes a duplicate run wait and then see `already applied`."""
     _check_waive_args(cfg, campaign, by)
+    landed = {"wrote": False, "commit": None}
     with store.waive_lock(cfg, campaign):
-        return _apply_waive_advisory(cfg, campaign, by=by, busy=busy, slots=slots)
+        try:
+            return _apply_waive_advisory(cfg, campaign, by=by, busy=busy, slots=slots,
+                                         landed=landed)
+        except (GitError, ValueError, OSError) as e:
+            e.waive_landed = landed         # what a failed run left behind, for the report
+            raise
 
 
-def _apply_waive_advisory(cfg, campaign, *, by, busy, slots) -> dict:
+def _apply_waive_advisory(cfg, campaign, *, by, busy, slots, landed) -> dict:
     ctx = _Ctx(cfg)
     spec_review_request = None
     conformance_resume = None
@@ -11939,8 +12032,7 @@ def _apply_waive_advisory(cfg, campaign, *, by, busy, slots) -> dict:
             raise ValueError("not an advisory-only review park")
         profile = resolve_profile(cfg, st.get("profile"),
                                   project_root=(st.get("repo") or {}).get("root"))
-        spec_review = _load_spec_review_for_park(cfg, st)
-        clf = _refuse_unreviewed_spec(st, classify_advisory_park(st, profile, spec_review), by=by)
+        clf = _waive_classification(cfg, st, profile)
         if clf["kind"] != "waive":
             raise ValueError(clf["message"])
         worktree = Path(st["repo"]["worktree"])
@@ -11956,6 +12048,8 @@ def _apply_waive_advisory(cfg, campaign, *, by, busy, slots) -> dict:
         rule = ("parked.spec_review_exhausted" if clf["target"] == "IMPLEMENTING"
                 else "parked.loop_exhausted")
         request = DEC.validate_request("resume", rule, _WAIVER_LEDGER_NOTE, by)
+        park_key = _park_key(cfg, st)
+        head_before = git.rev_parse(worktree)
         try:
             _append_waiver_subsection(worktree, spec_rel, by, clf["waived"],
                                       clf.get("left_advisory"))
@@ -11964,6 +12058,7 @@ def _apply_waive_advisory(cfg, campaign, *, by, busy, slots) -> dict:
         if clf["target"] == "IMPLEMENTING":
             spec_review_request = request
             _waive_spec_review_commit_phase(cfg, ctx, st, clf, by=by)
+            _note_landed(landed, worktree, spec_rel, head_before)
         else:
             msg = f"nw({st['id']}): waive advisory-only review findings"
             review_pre = {k: copy.deepcopy(st.get(k))
@@ -11977,6 +12072,7 @@ def _apply_waive_advisory(cfg, campaign, *, by, busy, slots) -> dict:
                 git.git(worktree, "restore", "--source=HEAD", "--staged", "--worktree", "--",
                         spec_rel, check=False)
                 raise ValueError(f"commit failed: {getattr(e, 'tail', None) or e}") from e
+            _note_landed(landed, worktree, spec_rel, head_before)
             if head:
                 st["repo"]["head"] = head
                 store.append_event(cfg, st["id"], "commit", {"sha": head, "message": msg}, by=by)
@@ -12005,34 +12101,41 @@ def _apply_waive_advisory(cfg, campaign, *, by, busy, slots) -> dict:
                                event_note=_WAIVER_LEDGER_NOTE)
             plan["extra_events"] = [
                 ("review_outcome", {"loop": loop_n, "score": pre_score, "pass_score": pass_score,
-                                    "outcome": "pass", "major": 0, "must_fix": 0}),
+                                    "outcome": "pass", "must_fix": lr["must_fix"],
+                                    "major": sum(1 for f in surviving
+                                                 if f["severity"] == "major")}),
                 ("note", {"text": _WAIVER_LEDGER_NOTE, "author": "queue"}),
                 *deep_events,
             ]
+            plan["expect_park"] = park_key
             conformance_resume = plan
-            conformance_rollback = (review_pre, worktree, spec_rel)
+            conformance_rollback = (review_pre, {k: copy.deepcopy(st.get(k)) for k in review_pre})
     if conformance_resume is not None:
         try:
             st = apply_resume(cfg, conformance_resume, busy=busy, slots=slots)
         except (GitError, ValueError, OSError):
-            review_pre, worktree, spec_rel = conformance_rollback
+            landed["wrote"] |= bool(conformance_resume.get("decision_written"))
+            review_pre, review_set = conformance_rollback
             with store.item_lock(cfg, campaign):
                 st = store.read_state(cfg, campaign)
-                if st.get("state") == "PARKED":
+                # only what this run stored: a newer review is not ours to undo
+                if st.get("state") == "PARKED" and all(st.get(k) == v
+                                                       for k, v in review_set.items()):
                     for k, v in review_pre.items():
                         if v is None:
                             st.pop(k, None)
                         else:
                             st[k] = v
                     store.write_state(cfg, campaign, st)
-                    git.git(worktree, "restore", "--source=HEAD", "--staged", "--worktree", "--",
-                            spec_rel, check=False)
             raise
         return {"kind": "waive", "written": True, "campaign": campaign,
                 "classification": clf, "state": st}
     if spec_review_request is not None:
+        _check_same_park(cfg, campaign, park_key)
         _write_decision(cfg, campaign, spec_review_request)
-        st = _waive_spec_review_finish(cfg, campaign, by=by, busy=busy, slots=slots)
+        landed["wrote"] = True
+        st = _waive_spec_review_finish(cfg, campaign, by=by, park_key=park_key,
+                                       request=spec_review_request, busy=busy, slots=slots)
         return {"kind": "waive", "written": True, "campaign": campaign,
                 "classification": clf, "state": st}
     raise RuntimeError("unreachable waive-advisory apply")
@@ -12090,8 +12193,13 @@ def plan_resume(cfg, campaign, *, to=None, note=None, raise_cap=None, reset_loop
 
 def apply_resume(cfg, plan: dict, *, busy=None, slots=None) -> dict:
     cid, by = plan["campaign"], plan.get("by") or "human"
+    if plan.get("expect_park"):             # SPEC-0540: resume this park only, not a later one
+        _check_same_park(cfg, cid, plan["expect_park"])
     _write_decision(cfg, cid, plan.get("decision"))
+    plan["decision_written"] = bool(plan.get("decision"))
     with store.item_lock(cfg, cid):
+        if plan.get("expect_park"):
+            _check_same_park(cfg, cid, plan["expect_park"], decided=plan.get("decision"))
         st = store.read_state(cfg, cid)
         if st.get("state") != "PARKED":
             raise ValueError(f"{cid} is {st.get('state')}, not PARKED")

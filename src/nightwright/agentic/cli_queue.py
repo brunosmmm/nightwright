@@ -2515,8 +2515,9 @@ def attach(queue_group):
         """Waive an advisory-only conformance or unchanged spec-review park (SPEC-0540)."""
         actor = plan = None
 
-        def _emit_refuse(clf: dict) -> None:
-            shown = {"campaign": campaign, "classification": clf, "written": False}
+        def _emit_refuse(clf: dict, **left) -> None:
+            shown = {"campaign": campaign, "classification": clf, "written": False,
+                     "waiver_commit": None, **left}
             if as_json:
                 _dump_json({"schema": "nw.queue.waive_advisory.v1", **shown})
             else:
@@ -2547,14 +2548,24 @@ def attach(queue_group):
                 clf = plan["classification"]
                 if clf["kind"] == "refuse":
                     _emit_refuse(clf)
-        except (ValueError, GitError) as e:
+        except (ValueError, GitError, OSError) as e:
+            landed = getattr(e, "waive_landed", None) or {}
+            if landed.get("wrote") or landed.get("commit"):     # it failed after the commit
+                state = Q.store.read_state(cfg, campaign).get("state")
+                if as_json:
+                    _emit_refuse({"kind": "refuse", "message": str(e), "findings": []},
+                                 written=landed["wrote"], waiver_commit=landed["commit"],
+                                 state=state)
+                raise click.ClickException(
+                    f"{e} (the waiver commit {landed['commit'][:12]} stays on the branch; the "
+                    f"campaign is {state})")
             if actor is not None:
                 try:
                     refuse_plan = Q.plan_waive_advisory(cfg, campaign, by=actor)
                     clf = refuse_plan["classification"]
                     if clf["kind"] == "refuse" and str(e) == clf["message"]:
                         _emit_refuse(clf)
-                except (ValueError, GitError):
+                except (ValueError, GitError, OSError):
                     pass
             if as_json:
                 _emit_refuse({"kind": "refuse", "message": str(e), "findings": []})

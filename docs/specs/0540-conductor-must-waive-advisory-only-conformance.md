@@ -96,8 +96,8 @@ are lists of `{"id", "severity", "title"}` in review order. `findings` is empty 
 
 Eligible parks:
 
-- `park.reason == "loop_exhausted"` and `park.detail` contains
-  `the conformance review still asks for fixes`. Recompute `triage_reviews` from
+- `park.reason == "loop_exhausted"` and `park.detail` begins with
+  `<used>/<max> implement loops used; the conformance review still asks for fixes: `. Recompute `triage_reviews` from
   `last_review.verdicts`, the stored waived ids, and `human_overrides_of(state)`, with
   `profile`. This is a waive when the outcome is `fix` and no `blocking` finding has
   severity `major` or `must_fix`. `target` is `CLOSING`. `waived` is the `minor` and `nit`
@@ -173,8 +173,8 @@ On a waive apply (a `PARKED` campaign whose classification `kind` is `waive`):
    `severity`, `title`, `detail`, `files`, `ac`, `category`. Leave demoted majors in
    `last_review.advisory`. Set `last_review.verdict` to `pass` and leave `last_review.score`
    at the pre-waiver number. Append a ledger `review_outcome` with outcome `pass`, score
-   the pre-waiver `last_review.score`, `pass_score` from the profile, major `0`,
-   must_fix `0`, and loop the campaign's current loop count, the same fields
+   the pre-waiver `last_review.score`, `pass_score` from the profile, major the count of
+   majors left advisory, must_fix `0`, and loop the campaign's current loop count, the same fields
    `_route_reviews` writes. Do not raise the cap in this command. Clear the park and
    resume to `CLOSING` through `apply_resume` (`by` from the flag, decision kind
    `resume`, rule `parked.loop_exhausted`, why
@@ -249,10 +249,10 @@ stay the rules the command records.
 Where the code goes further than the Design above, or differs from it:
 
 - **Idempotency is per waiver.** The subsection is skipped only when one unfenced
-  `### As shipped` section already holds every bullet of this waiver (the sentence plus each
-  waived and left-advisory line). The sentence alone does not count, so a conformance waive after
-  a spec-review waive appends and commits its own subsection. The same check drives the
-  accept-commit retry and the dirty-tree comparison.
+  `### As shipped` section already holds a waiver sentence and every finding bullet of this waiver,
+  whoever wrote it: a retry with another `--by` keeps the first author's waiver. The sentence alone
+  does not count, so a conformance waive after a spec-review waive appends and commits its own
+  subsection. The same check drives the accept-commit retry and the dirty-tree comparison.
 - **Dirty tree** also covers a staged version that differs from the file, skip-worktree or
   otherwise hidden edits, both sides of a rename, a symlinked or non-regular spec, and a failing
   `git status`. All report `worktree is dirty`.
@@ -275,6 +275,22 @@ Where the code goes further than the Design above, or differs from it:
 - **Skill rows:** both rows fall through on `not an advisory-only review park` or
   `worktree is dirty` only while the campaign is still `PARKED`, retry `--yes` once on any other
   failure, and stop when the campaign has moved on.
+- **Only the park that was classified.** Just before the decision is recorded, and again under the
+  item lock just before the campaign leaves `PARKED`, the park must be the classified one (reason,
+  detail, `since`, and the ledger seq of its `park` event) with no open escalation. Otherwise the
+  command fails with `the park changed while the command ran` and the campaign stays as it is. The
+  waiver commit stays on the branch. A decision already recorded cannot be removed (the log is
+  append-only): a ledger note says it was not applied. A retry on an eligible park finds the
+  waiver and adds no second one. The rollback restores `last_review` only when it is still the one
+  this run stored.
+- **An open escalation** refuses the waive up front.
+- **Reviewed commit:** a conformance waive needs `HEAD` to be the commit in
+  `review_heads[<loop>]`, or this waiver's own commit on it. Only campaigns with the review packet
+  (`lean.packet`, SPEC-0554) record it. For every other campaign the queue stores no reviewed
+  commit, so nothing is checked.
+- **Failure after the commit:** the `--json` document has `written` (this run committed or recorded
+  a decision), `waiver_commit` and `state`; the text error names the commit.
+- **Demoted findings:** any demoted major is `left_advisory`; a demoted `must_fix` refuses.
 - **Reviewed spec:** a spec-review waive needs `HEAD` to hold the spec whose sha256 is
   `spec_review.sha` (raw worktree bytes; a CRLF form of an LF blob matches), or this waiver's own
   accept commit of it. Otherwise it refuses with `not an advisory-only review park: the spec at
@@ -325,7 +341,8 @@ Where the code goes further than the Design above, or differs from it:
       for `WAITING` with `waiting.resume_to` `CLOSING`. `last_review.verdict` is `pass`
       and `last_review.score` stays at the pre-waiver number. The ledger gains a
       `review_outcome` with outcome `pass`, score that pre-waiver `last_review.score`,
-      `pass_score` from the profile, major `0`, must_fix `0`, and loop the campaign's
+      `pass_score` from the profile, major the count of majors left advisory (as
+      `_route_reviews` counts them), must_fix `0`, and loop the campaign's
       current loop count. The command does not raise the cap. Each waived finding is on
       `last_review.waived` with reason `advisory-only: waived by the conductor`, the
       ledger has the note `conductor waived advisory-only review (0 major, 0 must_fix)`,
@@ -388,7 +405,7 @@ Where the code goes further than the Design above, or differs from it:
   `remote_workers_golden`, and it does not call `run_test`. The module builds a temporary
   git repo and a parked campaign and asserts each acceptance criterion of
   `classify_advisory_park` and of `nw queue waive-advisory` (dry run, conformance apply
-  including the `review_outcome` with outcome `pass`, major `0`, and must_fix `0` and an
+  including the `review_outcome` with outcome `pass`, its major count, must_fix `0` and an
   unchanged `last_review.score`, spec-review apply, dirty worktree, second `--yes`
   already-applied before classify, not `PARKED` without the waiver note, retry after the
   accept commit landed and the transition did not, failed commit, failure after

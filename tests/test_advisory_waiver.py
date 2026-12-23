@@ -10,6 +10,7 @@ from click.testing import CliRunner
 
 import waits
 from test_agentic_e2e import _git, added, make_cfg, make_repo, script, write_review
+from nightwright.agentic import cost_policy as CPOL
 from nightwright.agentic import decisions as DEC
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import gitops as G
@@ -19,6 +20,7 @@ from nightwright.agentic import spec_review as SR
 from nightwright.agentic import spec_write as SW
 from nightwright.agentic import store as S
 from nightwright.agentic.close import SPEC_AT_OPEN
+from nightwright.agentic.profiles import SECURITY_CATEGORIES
 from nightwright.cli import cli
 
 pytestmark = pytest.mark.fast
@@ -731,7 +733,10 @@ def test_waive_conformance_demoted_adversarial_apply(waiver_world):
                 if e.get("outcome") == "pass"]
     assert len(outcomes) == 1
     ro = outcomes[0]
-    assert ro["major"] == 0 and ro["must_fix"] == 0 and ro["loop"] == 2
+    # the demoted major is counted as `_route_reviews` counts it: cost_policy.converging reads it
+    assert ro["major"] == 1 and ro["must_fix"] == 0 and ro["loop"] == 2
+    converging, why = CPOL.converging(st, S.read_ledger(cfg, cid), cfg)
+    assert converging is False and "1 major" in why
     assert ro["score"] == st["last_review"]["score"]
 
 
@@ -864,12 +869,12 @@ def test_waive_crlf_spec_preserves_line_endings(waiver_world):
 
 def test_spec_has_waiver_sentence_requires_bullet_line():
     quoted = f"\nDesign quotes `{_WAIVER_SENTENCE}` here.\n"
-    assert not Q._spec_has_waiver(quoted, "conductor")
-    assert not Q._spec_has_waiver(f"{_waiver_bullet()}\n", "conductor")
+    assert not Q._spec_waiver_author(quoted)
+    assert not Q._spec_waiver_author(f"{_waiver_bullet()}\n")
     shipped = f"### As shipped\n\n{_waiver_bullet()}\n"
-    assert Q._spec_has_waiver(shipped, "conductor")
+    assert Q._spec_waiver_author(shipped)
     fenced = f"```markdown\n{_waiver_bullet()}\n```\n"
-    assert not Q._spec_has_waiver(fenced, "conductor")
+    assert not Q._spec_waiver_author(fenced)
 
 
 def test_waive_quoted_waiver_text_in_spec_still_appends_bullet(waiver_world):
@@ -1285,13 +1290,17 @@ def test_classify_leaves_delta_demoted_findings_advisory():
     assert f"{TEST}#0" not in {f["id"] for f in out["waived"]} and len(out["waived"]) == 6
 
 
-def test_classify_refuses_a_security_major_from_the_adversarial_reviewer():
-    from nightwright.agentic.profiles import SECURITY_CATEGORIES
-    verdicts = {CONF: _rv("pass"), TEST: _rv("pass"),
-                ADV: _rv("pass", dict(_f("major", "hole"), category=sorted(SECURITY_CATEGORIES)[0]))}
-    out = Q.classify_advisory_park(_parked_with(verdicts), PROFILE)
-    assert out["message"] == "unresolved major or must_fix findings"
-    assert [f["id"] for f in out["findings"]] == [f"{ADV}#0"]
+@pytest.mark.parametrize("persona", [CONF, TEST, ADV])
+@pytest.mark.parametrize("category", sorted(SECURITY_CATEGORIES))
+def test_classify_refuses_a_security_finding_from_every_reviewer(persona, category):
+    for sev in ("major", "must_fix"):
+        for verdict in ("pass", "fix"):
+            for marks in ({}, {"demoted": True}, {"scope": "out"}):
+                verdicts = {p: _rv("pass") for p in (CONF, TEST, ADV)}
+                verdicts[persona] = _rv(verdict, dict(_f(sev, "hole"), category=category, **marks))
+                out = Q.classify_advisory_park(_parked_with(verdicts), PROFILE)
+                assert out["message"] == "unresolved major or must_fix findings", (sev, verdict, marks)
+                assert [f["id"] for f in out["findings"]] == [f"{persona}#0"]
 
 
 def test_waive_keeps_the_deep_review_of_a_raised_campaign(waiver_world, monkeypatch):
@@ -1493,3 +1502,213 @@ def test_waive_json_failures_are_one_document(waiver_world, failure):
         assert r.exit_code != 0
         payload = _doc(r)
         assert payload["written"] is False and payload["classification"]["message"] == message
+
+
+# ---- the safety check's gaps -----------------------------------------------------------------
+
+def _parked_world(request, tmp_path, monkeypatch, kind):
+    if kind == "conformance":
+        return request.getfixturevalue("waiver_world")[:4]
+    return _spec_review_parked(tmp_path, monkeypatch, _ONE_MINOR)
+
+
+def _escalate(cfg, cid):
+    return ESC.apply_escalate(cfg, ESC.plan_escalate(
+        cfg, campaign=cid, question="which way?", options=["a", "b"], recommend=1,
+        facts=[], frm="conductor", topic="scope"))
+
+
+def _repark(cfg, cid):
+    with S.item_lock(cfg, cid):
+        st = S.read_state(cfg, cid)
+        park = st["park"]
+        Q._park(cfg, st, park["reason"], park["detail"], park["resume_to"], by="tick")
+
+
+@pytest.mark.parametrize("change", [_escalate, _repark])
+@pytest.mark.parametrize("kind", ["conformance", "spec"])
+def test_waive_refuses_when_the_park_changes_before_the_transition(
+        request, tmp_path, monkeypatch, kind, change):
+    cfg, cid, worktree, spec_rel = _parked_world(request, tmp_path, monkeypatch, kind)
+    before = S.read_state(cfg, cid)
+    real = DEC.record
+
+    def record_then_change(cfg_, **kw):
+        out = real(cfg_, **kw)
+        monkeypatch.setattr(DEC, "record", real)
+        change(cfg, cid)
+        return out
+
+    monkeypatch.setattr(DEC, "record", record_then_change)
+    r = _waive(cfg, cid, "--yes")
+    assert r.exit_code != 0 and "the park changed" in r.output
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "PARKED"
+    assert st.get("last_review") == before.get("last_review")
+    if change is _escalate:
+        assert st["park"]["reason"] == "human_decision" and ESC.open_for(cfg, cid)
+    # the decision that was already recorded is marked as not applied
+    assert any("was not applied" in (e.get("text") or "")
+               for e in S.read_ledger(cfg, cid, types=["note"]))
+    assert not Q._waiver_note_in_ledger(cfg, cid)
+    # a retry on the original park finishes without a second commit
+    head = _git(worktree, "rev-parse", "HEAD")
+    if change is _escalate:
+        ESC.withdraw(cfg, ESC.open_for(cfg, cid)["id"], "moot", "conductor")
+        st = S.read_state(cfg, cid)
+        st["park"] = before["park"]
+        S.write_state(cfg, cid, st)
+    r = _waive(cfg, cid, "--yes")
+    assert r.exit_code == 0, r.output
+    assert _git(worktree, "rev-parse", "HEAD") == head
+    assert (worktree / spec_rel).read_text().count(_waiver_bullet()) == 1
+
+
+@pytest.mark.parametrize("kind", ["conformance", "spec"])
+def test_waive_records_no_decision_when_the_park_changed_before_it(
+        request, tmp_path, monkeypatch, kind):
+    cfg, cid, _, _ = _parked_world(request, tmp_path, monkeypatch, kind)
+    if kind == "conformance":
+        resume = Q.apply_resume
+        monkeypatch.setattr(Q, "apply_resume",
+                            lambda *a, **kw: (_repark(cfg, cid), resume(*a, **kw))[1])
+    else:
+        commit = Q._waive_spec_review_commit_phase
+        monkeypatch.setattr(Q, "_waive_spec_review_commit_phase",
+                            lambda *a, **kw: (commit(*a, **kw), _repark(cfg, cid)))
+    r = _waive(cfg, cid, "--yes")
+    assert r.exit_code != 0 and "the park changed" in r.output
+    assert not [d for d in DEC.read(cfg, campaign=cid) if d["kind"] == "resume"]
+
+
+def test_waive_rollback_keeps_a_newer_review(waiver_world, monkeypatch):
+    cfg, cid = waiver_world[:2]
+
+    def newer_review(cfg_, plan, **kw):
+        st = S.read_state(cfg, cid)
+        st["last_review"] = {"score": 50, "verdict": "fix", "verdicts": {}}
+        S.write_state(cfg, cid, st)
+        raise ValueError("the park changed")
+
+    monkeypatch.setattr(Q, "apply_resume", newer_review)
+    with pytest.raises(ValueError):
+        Q.apply_waive_advisory(cfg, cid)
+    assert S.read_state(cfg, cid)["last_review"]["score"] == 50
+
+
+def test_waive_refuses_while_an_escalation_is_pending(waiver_world, monkeypatch):
+    cfg, cid, worktree = waiver_world[:3]
+    head = _git(worktree, "rev-parse", "HEAD")
+    monkeypatch.setattr(ESC, "open_for", lambda *_a: {"id": "ESC-0007"})
+    for args in ((), ("--yes",)):
+        r = _waive(cfg, cid, *args)
+        assert r.exit_code != 0 and "ESC-0007" in r.output
+    assert _git(worktree, "rev-parse", "HEAD") == head
+
+
+def test_classify_ignores_the_phrase_quoted_in_a_failing_gates_park():
+    quote = "the conformance review still asks for fixes: x"
+    for detail in (f"3/3 implement loops used; still failing gates: {quote}",
+                   f"3/3 implement loops used; still failing gates: a\n{_LOOP_DETAIL}",
+                   quote):
+        st = _parked_with(_score_only_fix_verdicts())
+        st["park"]["detail"] = detail
+        assert Q.classify_advisory_park(st, PROFILE)["message"] == \
+            "not an advisory-only review park"
+
+
+def test_classify_lists_a_stored_demoted_major_and_refuses_a_demoted_must_fix():
+    minors = [_f("minor", f"n{i}") for i in range(6)]
+    for sev in ("major", "must_fix"):
+        verdicts = {CONF: _rv("pass", dict(_f(sev, "old"), demoted=True)),
+                    TEST: _rv("fix", *minors), ADV: _rv("pass")}
+        out = Q.classify_advisory_park(_parked_with(verdicts), PROFILE)
+        if sev == "major":
+            assert out["kind"] == "waive"
+            assert out["left_advisory"] == [{"id": f"{CONF}#0", "severity": sev, "title": "old"}]
+        else:
+            assert out["message"] == "unresolved major or must_fix findings"
+            assert [f["id"] for f in out["findings"]] == [f"{CONF}#0"]
+
+
+def _record_review_head(cfg, cid, sha):
+    st = S.read_state(cfg, cid)
+    st["lean"] = {"packet": True}
+    loop = int((st.get("counters") or {}).get("loops") or 0) + 1
+    st["review_heads"] = {str(loop): sha}
+    S.write_state(cfg, cid, st)
+
+
+def test_waive_refuses_a_head_nobody_reviewed(waiver_world):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    _record_review_head(cfg, cid, _git(worktree, "rev-parse", "HEAD"))
+    (worktree / "late.txt").write_text("unreviewed\n")
+    _git(worktree, "add", "late.txt")
+    _git(worktree, "commit", "-q", "-m", "after the review")
+    head = _git(worktree, "rev-parse", "HEAD")
+    for args in ((), ("--yes",)):
+        r = _waive(cfg, cid, *args)
+        assert r.exit_code != 0 and "not the reviewed commit" in r.output
+    assert _git(worktree, "rev-parse", "HEAD") == head
+    assert S.read_state(cfg, cid)["state"] == "PARKED"
+
+
+@pytest.mark.parametrize("killed", [False, True])
+def test_waive_retry_accepts_its_own_commit_on_the_reviewed_head(waiver_world, monkeypatch, killed):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    _record_review_head(cfg, cid, _git(worktree, "rev-parse", "HEAD"))
+    real = Q.apply_resume
+
+    def boom(*_a, **_k):
+        raise KeyboardInterrupt if killed else ValueError("resume failed")
+
+    monkeypatch.setattr(Q, "apply_resume", boom)
+    with pytest.raises(KeyboardInterrupt if killed else ValueError):
+        Q.apply_waive_advisory(cfg, cid)
+    head = _git(worktree, "rev-parse", "HEAD")
+    monkeypatch.setattr(Q, "apply_resume", real)
+    r = _waive(cfg, cid, "--yes")
+    assert r.exit_code == 0, r.output
+    assert _git(worktree, "rev-parse", "HEAD") == head
+
+
+@pytest.mark.parametrize("kind", ["conformance", "spec"])
+def test_waive_json_failure_tells_what_landed(request, tmp_path, monkeypatch, kind):
+    cfg, cid, worktree, _ = _parked_world(request, tmp_path, monkeypatch, kind)
+
+    def boom(*_a, **_k):
+        raise OSError("disk full")
+
+    before = _git(worktree, "rev-parse", "HEAD")
+    monkeypatch.setattr(Q, "_enter_slot_or_wait", boom)
+    r = _waive(cfg, cid, "--yes", "--json")
+    head = _git(worktree, "rev-parse", "HEAD")
+    assert r.exit_code != 0 and head != before
+    doc = _doc(r)
+    assert doc["written"] is True and doc["waiver_commit"] == head and doc["state"] == "PARKED"
+    assert "disk full" in doc["classification"]["message"]
+    assert head[:12] in _waive(cfg, cid, "--yes").output
+    # nothing landed: still false
+    (worktree / "extra.txt").write_text("dirty\n")
+    doc = _doc(_waive(cfg, cid, "--yes", "--json"))
+    assert doc["written"] is False and doc["waiver_commit"] is None
+
+
+@pytest.mark.parametrize("kind", ["conformance", "spec"])
+def test_waive_retry_by_another_actor_adds_no_second_waiver(request, tmp_path, monkeypatch, kind):
+    cfg, cid, worktree, spec_rel = _parked_world(request, tmp_path, monkeypatch, kind)
+    _record_review_head(cfg, cid, _git(worktree, "rev-parse", "HEAD"))
+    real = Q._enter_slot_or_wait
+
+    def boom(*_a, **_k):
+        raise ValueError("transition failed")
+
+    monkeypatch.setattr(Q, "_enter_slot_or_wait", boom)
+    assert _waive(cfg, cid, "--yes").exit_code != 0
+    head = _git(worktree, "rev-parse", "HEAD")
+    monkeypatch.setattr(Q, "_enter_slot_or_wait", real)
+    r = _waive(cfg, cid, "--by", "steward:Meta-Tools", "--yes")
+    assert r.exit_code == 0, r.output
+    assert _git(worktree, "rev-parse", "HEAD") == head
+    text = (worktree / spec_rel).read_text()
+    assert text.count("advisory-only review (0 major") == 1 and _waiver_bullet() in text
