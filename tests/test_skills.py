@@ -667,6 +667,18 @@ def test_conduct_skill_advisory_waiver_rows_spec_0540():
         assert "write each `'` inside it as `'\\''`" in row
     assert "IMPLEMENTING" in specx
     assert "spec review verdict is split" in specx
+    # a split verdict has no unresolved majors to ask about
+    majors, split = specx.split("When it exits 1 with `spec review verdict is split`", 1)
+    split = split.split("When it exits 1 with `not an advisory-only review park`", 1)[0]
+    assert "verdict is split" not in majors and loop_escalate in majors
+    assert ('nw queue escalate <id> --question "The spec review recommends splitting this spec" '
+            '--option "split the spec" --option "keep one spec and rework it" --recommend 1 '
+            "--topic scope --fact '<suggested split title>' --from conductor --yes") in split
+    assert ('nw queue decision <id> "The spec review recommends splitting this spec" '
+            "--kind escalate --rule parked.spec_review_exhausted --by conductor") in split
+    assert "nresolved major" not in split
+    for row in (loop, specx):
+        assert "`asked to hold the campaign`, leave it parked and stop" in row
     assert "Do not run `nw queue waive-advisory`" in cost
     assert "do not mail a steward" in cost
     assert "does not call `nw queue escalate` for a `cost_cap` park" in cost

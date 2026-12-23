@@ -680,6 +680,22 @@ def test_apply_reviews_loop_exhausted_still_notes_the_score(opened2):
     assert "review score 85/80 fix" in _notes(cfg, cid)
 
 
+@pytest.mark.parametrize("by", ["human", "steward:P", "conductor", "queue"])
+def test_a_park_request_survives_the_steps_own_park(opened2, by):        # SPEC-0540
+    cfg, cid, ctx = opened2
+    _to_reviewing(cfg, cid, loops=3)
+    req = {"reason": "human", "detail": "wait for the demo", "at": S.now_iso(), "by": by}
+    st = S.read_state(cfg, cid)
+    st["park_requested"] = req
+    S.write_state(cfg, cid, st)
+    _, st = apply_reviews(ctx, cfg, cid, [(A, _rr(rv("fix", "major", brief="bad"))),
+                                          (B, _rr(rv("pass")))])
+    assert st["state"] == "PARKED" and st["park"]["reason"] == "loop_exhausted"
+    assert st["park"]["park_request"] == req and "park_requested" not in st
+    st = Q.apply_resume(cfg, Q.plan_resume(cfg, cid, to="IMPLEMENTING", by="human"))
+    assert st["park"] is None and not st.get("park_requested")
+
+
 def test_no_score_note_for_a_retry_or_escalation(opened2):
     cfg, cid, ctx = opened2
     _to_reviewing(cfg, cid)

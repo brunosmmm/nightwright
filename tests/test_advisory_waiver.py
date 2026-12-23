@@ -9,7 +9,8 @@ import pytest
 from click.testing import CliRunner
 
 import waits
-from test_agentic_e2e import _git, added, make_cfg, make_repo, script, write_review
+from test_agentic_e2e import (_git, added, impl_done, make_cfg, make_repo, review, script,
+                              write_review)
 from nightwright.agentic import cost_policy as CPOL
 from nightwright.agentic import decisions as DEC
 from nightwright.agentic import escalations as ESC
@@ -55,6 +56,13 @@ def _clock_log_index(spec_text: str) -> int:
             return pos
         pos += len(line)
     return len(spec_text)
+
+
+def _reviewed(cfg, cid) -> None:
+    """HEAD is the commit the stored review saw."""
+    st = S.read_state(cfg, cid)
+    st["repo"]["head"] = _git(Path(st["repo"]["worktree"]), "rev-parse", "HEAD")
+    S.write_state(cfg, cid, st)
 
 
 def _enrich_spec_for_waiver(worktree: Path, spec_rel: str) -> str:
@@ -332,6 +340,7 @@ def test_waive_dry_run_and_apply_conformance(waiver_world, monkeypatch):
     cfg, cid, worktree, spec_rel, cap = waiver_world
     spec_path = worktree / spec_rel
     _enrich_spec_for_waiver(worktree, spec_rel)
+    _reviewed(cfg, cid)
     snap = S.campaign_dir(cfg, cid) / SPEC_AT_OPEN
     snap_before = snap.read_bytes() if snap.is_file() else None
     mails = []
@@ -409,6 +418,7 @@ def test_waive_uncommitted_waiver_sentence_commits(waiver_world):
     cfg, cid, worktree, spec_rel, _ = waiver_world
     spec_path = worktree / spec_rel
     _enrich_spec_for_waiver(worktree, spec_rel)
+    _reviewed(cfg, cid)
     head = _git(worktree, "rev-parse", "HEAD")
     st = S.read_state(cfg, cid)
     clf = Q.classify_advisory_park(st, PROFILE)
@@ -432,6 +442,7 @@ def test_waive_uncommitted_waiver_sentence_commits(waiver_world):
 def test_waive_conformance_resume_failure_retry(waiver_world, monkeypatch):
     cfg, cid, worktree, spec_rel, _ = waiver_world
     _enrich_spec_for_waiver(worktree, spec_rel)
+    _reviewed(cfg, cid)
     real = Q.apply_resume
     calls = {"n": 0}
 
@@ -856,6 +867,7 @@ def test_waive_crlf_spec_preserves_line_endings(waiver_world):
     spec_path.write_bytes(lf.replace(b"\n", b"\r\n"))
     _git(worktree, "add", spec_rel)
     _git(worktree, "commit", "-q", "-m", "crlf spec")
+    _reviewed(cfg, cid)
     before = spec_path.read_bytes()
     assert b"\r\n" in before and b"\n" not in before.replace(b"\r\n", b"")
     r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
@@ -883,6 +895,7 @@ def test_waive_quoted_waiver_text_in_spec_still_appends_bullet(waiver_world):
     spec_path.write_text(spec_path.read_text().rstrip() + f"\n\n`{_WAIVER_SENTENCE}`\n")
     _git(worktree, "add", spec_rel)
     _git(worktree, "commit", "-q", "-m", "quote waiver in prose")
+    _reviewed(cfg, cid)
     r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
     assert r.exit_code == 0, r.output
     text = spec_path.read_text()
@@ -901,6 +914,7 @@ def test_waive_design_fence_still_appends_finding_bullets(waiver_world):
     spec_path.write_text(spec_path.read_text().rstrip() + fence)
     _git(worktree, "add", spec_rel)
     _git(worktree, "commit", "-q", "-m", "design fence example")
+    _reviewed(cfg, cid)
     runner = CliRunner()
     r = runner.invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
     assert r.exit_code == 0, r.output
@@ -956,6 +970,7 @@ def test_waive_dirty_quoted_rename_other_path(waiver_world):
     (worktree / old).write_text("x\n")
     _git(worktree, "add", old)
     _git(worktree, "commit", "-q", "-m", "quoted path")
+    _reviewed(cfg, cid)
     _git(worktree, "mv", old, new)
     spec_before = (worktree / spec_rel).read_bytes()
     head = _git(worktree, "rev-parse", "HEAD")
@@ -1025,6 +1040,7 @@ def test_waiver_long_title_not_truncated(waiver_world):
 def test_waive_conformance_pass_score_from_profile(waiver_world, monkeypatch):
     cfg, cid, worktree, spec_rel, _ = waiver_world
     _enrich_spec_for_waiver(worktree, spec_rel)
+    _reviewed(cfg, cid)
     _ps, weights = Q.review_params(PROFILE)
     monkeypatch.setattr(Q, "review_params", lambda _profile: (85, weights))
     r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
@@ -1054,6 +1070,7 @@ def test_waive_spec_clock_logistics_prefix_does_not_split(waiver_world):
     spec_path.write_text(body)
     _git(worktree, "add", spec_rel)
     _git(worktree, "commit", "-q", "-m", "clock logistics heading")
+    _reviewed(cfg, cid)
     r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
     assert r.exit_code == 0, r.output
     text = spec_path.read_text()
@@ -1072,6 +1089,7 @@ def test_waive_spec_symlink_refuses(waiver_world, tmp_path):
     os.symlink(outside, spec_path)
     _git(worktree, "add", spec_rel)
     _git(worktree, "commit", "-q", "-m", "spec symlink")
+    _reviewed(cfg, cid)
     outside_before = outside.read_text(encoding="utf-8")
     r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
     assert r.exit_code != 0 and "worktree is dirty" in r.output
@@ -1173,6 +1191,7 @@ def test_waive_conformance_after_earlier_waiver_appends_its_own_findings(waiver_
     spec_path.write_text(Q._spec_text_with_waiver(spec_path.read_text(), "conductor", earlier, []))
     _git(worktree, "add", spec_rel)
     _git(worktree, "commit", "-q", "-m", "earlier spec-review waiver")
+    _reviewed(cfg, cid)
     head = _git(worktree, "rev-parse", "HEAD")
     r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
     assert r.exit_code == 0, r.output
@@ -1216,6 +1235,7 @@ def test_waive_spec_review_dry_run_and_dirty_tree(tmp_path, monkeypatch):
     dry = CliRunner().invoke(cli, ["queue", "waive-advisory", cid], env=_ENV(cfg))
     assert dry.exit_code == 0 and S.read_state(cfg, cid) == state
     (worktree / "extra.txt").write_text("dirty\n")
+    _git(worktree, "add", "extra.txt")
     r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
     assert r.exit_code != 0 and "worktree is dirty" in r.output
     assert S.read_state(cfg, cid)["state"] == "PARKED"
@@ -1424,7 +1444,7 @@ def test_waive_git_failure_reports_the_cause(request, tmp_path, monkeypatch, par
 def test_waiver_goes_before_the_real_clock_log_not_a_fenced_one():
     text = "# T\n\n```\n## Clock Log\n```\n\nbody\n\n## Clock Log\n\n- e\n"
     head, tail = Q._split_spec_before_clock_log(text)
-    assert head.endswith("body") and tail == "## Clock Log\n\n- e\n"
+    assert head.endswith("body\n\n") and tail == "## Clock Log\n\n- e\n"
     assert Q._split_spec_before_clock_log("```\n## Clock Log\n```\n") is None
 
 
@@ -1690,6 +1710,7 @@ def test_waive_json_failure_tells_what_landed(request, tmp_path, monkeypatch, ki
     assert head[:12] in _waive(cfg, cid, "--yes").output
     # nothing landed: still false
     (worktree / "extra.txt").write_text("dirty\n")
+    _git(worktree, "add", "extra.txt")
     doc = _doc(_waive(cfg, cid, "--yes", "--json"))
     assert doc["written"] is False and doc["waiver_commit"] is None
 
@@ -1712,3 +1733,255 @@ def test_waive_retry_by_another_actor_adds_no_second_waiver(request, tmp_path, m
     assert _git(worktree, "rev-parse", "HEAD") == head
     text = (worktree / spec_rel).read_text()
     assert text.count("advisory-only review (0 major") == 1 and _waiver_bullet() in text
+
+
+# ---- second independent review ---------------------------------------------------------------
+
+def _set(cfg, cid, **over):
+    st = S.read_state(cfg, cid)
+    st.update(over)
+    S.write_state(cfg, cid, st)
+    return st
+
+
+def _refused(cfg, cid, text, *, yes=True):
+    """Dry run and `--yes` both refuse with `text`; nothing moves."""
+    before = S.read_state(cfg, cid)
+    for args in ((), ("--yes",)) if yes else ((),):
+        r = _waive(cfg, cid, "--json", *args)
+        assert r.exit_code != 0, r.output
+        message = _doc(r)["classification"]["message"]
+        assert text in message, message
+    assert S.read_state(cfg, cid) == before
+
+
+def _commit(worktree, rel, text, msg="commit"):
+    (worktree / rel).write_text(text)
+    _git(worktree, "add", rel)
+    _git(worktree, "commit", "-q", "-m", msg)
+    return _git(worktree, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("by", ["human", "steward:Meta-Tools", "conductor"])
+@pytest.mark.parametrize("kind", ["conformance", "spec"])
+def test_waive_refuses_a_park_that_holds_a_park_request(request, tmp_path, monkeypatch, kind, by):
+    cfg, cid, worktree, _ = _parked_world(request, tmp_path, monkeypatch, kind)
+    st = S.read_state(cfg, cid)
+    st["park"]["park_request"] = {"reason": "human", "detail": "wait for the demo", "by": by,
+                                  "at": S.now_iso()}
+    S.write_state(cfg, cid, st)
+    head = _git(worktree, "rev-parse", "HEAD")
+    _refused(cfg, cid, f"not an advisory-only review park: {by} asked to hold the campaign: "
+                       "wait for the demo")
+    assert _git(worktree, "rev-parse", "HEAD") == head
+    # a later resume ends the hold
+    st = Q.apply_resume(cfg, Q.plan_resume(cfg, cid, to="IMPLEMENTING", by="human"))
+    assert st["park"] is None and "park_request" not in json.dumps(st)
+
+
+@pytest.mark.parametrize("record", ["gate", "repo"])
+def test_waive_refuses_an_unreviewed_head_without_the_packet(waiver_world, record):
+    cfg, cid, worktree, _, _ = waiver_world
+    reviewed = _git(worktree, "rev-parse", "HEAD")
+    st = S.read_state(cfg, cid)
+    if record == "gate":                    # the gate's head wins over a newer `repo.head`
+        st["last_gate"] = {"ok": True, "head": reviewed}
+    st["repo"]["head"] = reviewed
+    S.write_state(cfg, cid, st)
+    late = _commit(worktree, "late.txt", "unreviewed\n")
+    if record == "gate":
+        st["repo"]["head"] = late
+        S.write_state(cfg, cid, st)
+    _refused(cfg, cid, "is not the reviewed commit")
+    assert _git(worktree, "rev-parse", "HEAD") == late
+
+
+def test_waive_refuses_when_no_reviewed_commit_is_recorded(waiver_world):
+    cfg, cid = waiver_world[:2]
+    st = S.read_state(cfg, cid)
+    st["repo"]["head"] = None
+    st.pop("last_gate", None)
+    S.write_state(cfg, cid, st)
+    _refused(cfg, cid, "no reviewed commit is recorded")
+
+
+def test_the_gated_head_is_the_commit_the_reviewers_see(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, [impl_done(), review()]))
+    cid = added(cfg, monkeypatch)
+    for _ in range(6):
+        Q.tick(cfg)
+        st = S.read_state(cfg, cid)
+        if st["state"] == "REVIEWING":
+            break
+    assert st["state"] == "REVIEWING"
+    head = _git(Path(st["repo"]["worktree"]), "rev-parse", "HEAD")
+    assert st["last_gate"]["head"] == head == st["repo"]["head"]
+    assert head != st["repo"]["base_sha_at_open"]
+
+
+@pytest.mark.parametrize("edit", ["none", "human commit"])
+def test_waive_after_the_deep_review_of_its_own_commit(waiver_world, monkeypatch, edit):
+    """The deep review runs on the waiver commit, one commit after the gated head."""
+    cfg, cid, worktree, _, _ = waiver_world
+    _set(cfg, cid, raised=True, lean={"tiers": True},
+         last_gate={"ok": True, "head": _git(worktree, "rev-parse", "HEAD")})
+    profile = Q.resolve_profile(cfg)
+    monkeypatch.setattr(Q, "resolve_profile",
+                        lambda *a, **k: {**profile, "reviewers": [CONF, TEST, ADV]})
+    assert Q.apply_waive_advisory(cfg, cid)["classification"]["target"] == "REVIEWING"
+    again = {CONF: _rv("pass"), TEST: _rv("fix", *[_f("minor", f"deep{i}") for i in range(6)]),
+             ADV: _rv("pass")}
+    _set(cfg, cid, state="PARKED", deep_close={"status": "done"},
+         park={"reason": "loop_exhausted", "detail": _LOOP_DETAIL, "resume_to": "IMPLEMENTING"},
+         last_review={"score": 70, "verdict": "fix", "waived": [], "verdicts": again})
+    if edit == "human commit":
+        _commit(worktree, "late.txt", "unreviewed\n")
+        _refused(cfg, cid, "is not the reviewed commit")
+        return
+    r = _waive(cfg, cid, "--yes")
+    assert r.exit_code == 0, r.output
+    assert S.read_state(cfg, cid)["state"] == "CLOSING"
+
+
+def test_spec_review_waive_keeps_a_humans_note(tmp_path, monkeypatch):
+    cfg, cid, _, _ = _spec_review_parked(tmp_path, monkeypatch, _ONE_MINOR)
+    _set(cfg, cid, pending_brief={"source": "spec_reviewer", "must_fix": [],
+                                  "human_notes": ["keep it to the CLI"]})
+    _refused(cfg, cid, "not an advisory-only review park: a human note is waiting for the "
+                       "spec writer")
+    assert S.read_state(cfg, cid)["pending_brief"]["human_notes"] == ["keep it to the CLI"]
+
+
+@pytest.mark.parametrize("findings", [[], None, ["not a finding"]])
+def test_classify_refuses_a_revise_without_findings(findings):
+    st = {"park": {"reason": "spec_review_exhausted", "detail": Q._UNCHANGED_SPEC_REVIEW_DETAIL}}
+    out = Q.classify_advisory_park(st, PROFILE, {"verdict": "revise", "findings": findings})
+    assert out["kind"] == "refuse"
+    assert out["message"] == ("not an advisory-only review park: the review asks for a revision "
+                              "but lists no findings")
+
+
+# mutations that survived the first tests
+
+@pytest.mark.parametrize("extra", ["second file", "other spec text"])
+def test_own_commit_exception_covers_the_waiver_only(waiver_world, extra):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    reviewed = _git(worktree, "rev-parse", "HEAD")
+    st = _set(cfg, cid, last_gate={"ok": True, "head": reviewed})
+    clf = Q.classify_advisory_park(st, Q.resolve_profile(cfg))
+    path = worktree / spec_rel
+    path.write_text(Q._spec_text_with_waiver(path.read_text(), "conductor", clf["waived"],
+                                             clf["left_advisory"]))
+    _git(worktree, "add", spec_rel)
+    _git(worktree, "commit", "-q", "-m", "waiver")
+    assert Q.plan_waive_advisory(cfg, cid)["classification"]["kind"] == "waive"
+    if extra == "second file":
+        (worktree / "late.txt").write_text("unreviewed\n")
+        _git(worktree, "add", "late.txt")
+    else:
+        path.write_text(path.read_text().replace(_DECISION_MARK, _DECISION_MARK + " And more."))
+        assert "And more." in path.read_text()
+        _git(worktree, "add", spec_rel)
+    _git(worktree, "commit", "-q", "--amend", "-m", "waiver and more")
+    _refused(cfg, cid, "is not the reviewed commit")
+
+
+def test_own_accept_commit_exception_needs_the_exact_text(tmp_path, monkeypatch):
+    cfg, cid, worktree, spec_rel = _spec_review_parked(tmp_path, monkeypatch, _ONE_MINOR)
+    _commit_reviewed_draft(cfg, cid, worktree, spec_rel)
+    path = worktree / spec_rel
+    waived = [{"id": "spec_reviewer#0", "severity": "minor", "title": "n"}]
+    text = Q._spec_text_with_waiver(path.read_text(), "conductor", waived, [])
+    text = text.replace("status: draft", "status: accepted", 1)
+    _commit(worktree, spec_rel, text, "accept")
+    assert Q.plan_waive_advisory(cfg, cid)["classification"]["kind"] == "waive"
+    path.write_text(text.replace(_DECISION_MARK, _DECISION_MARK + " And more."))
+    assert "And more." in path.read_text()
+    _git(worktree, "add", spec_rel)
+    _git(worktree, "commit", "-q", "--amend", "-m", "accept and more")
+    _refused(cfg, cid, "the spec at HEAD differs from the reviewed spec")
+
+
+@pytest.mark.parametrize("reviewers, target", [([CONF, TEST, ADV], "REVIEWING"),
+                                               ([CONF, TEST], "CLOSING")])
+def test_a_pending_deep_review_runs_only_while_its_reviewer_exists(reviewers, target):
+    verdicts = {k: v for k, v in _score_only_fix_verdicts().items() if k in reviewers}
+    st = _parked_with(verdicts, deep_close={"status": "pending", "loop": 3}, raised=True,
+                      lean={"tiers": True})
+    out = Q.classify_advisory_park(st, {**PROFILE, "reviewers": reviewers})
+    assert (out["kind"], out["target"]) == ("waive", target)
+
+
+# dirty tree
+
+@pytest.mark.parametrize("kind", ["conformance", "spec"])
+def test_waive_dry_run_reports_a_dirty_tree_as_yes_does(request, tmp_path, monkeypatch, kind):
+    cfg, cid, worktree, _ = _parked_world(request, tmp_path, monkeypatch, kind)
+    (worktree / "README.md").write_text("tracked edit\n")
+    _git(worktree, "add", "README.md")
+    _refused(cfg, cid, "worktree is dirty")
+
+
+def test_spec_review_waive_tolerates_untracked_files_as_the_accept_does(tmp_path, monkeypatch):
+    cfg, cid, worktree, spec_rel = _spec_review_parked(tmp_path, monkeypatch, _ONE_MINOR)
+    (worktree / "scratch.txt").write_text("mine\n")
+    for args in ((), ("--yes",)):
+        r = _waive(cfg, cid, *args)
+        assert r.exit_code == 0, r.output
+    assert S.read_state(cfg, cid)["state"] == "IMPLEMENTING"
+    assert (worktree / "scratch.txt").read_text() == "mine\n"
+    assert _git(worktree, "show", "--name-only", "--format=", "HEAD") == spec_rel
+
+
+def test_conformance_waive_refuses_untracked_files(waiver_world):
+    """The close commits every untracked file, so this one would merge unreviewed."""
+    cfg, cid, worktree = waiver_world[:3]
+    (worktree / "scratch.txt").write_text("nobody reviewed this\n")
+    _refused(cfg, cid, "worktree is dirty")
+
+
+# spec bytes
+
+def test_waiver_keeps_every_existing_byte_of_a_mixed_eol_spec(waiver_world):
+    cfg, cid, worktree, spec_rel, _ = waiver_world
+    _enrich_spec_for_waiver(worktree, spec_rel)
+    path = worktree / spec_rel
+    old = path.read_bytes().replace(b"\n## Clock Log\n", b"trailing  \r\n\n\n## Clock Log\n")
+    assert old.count(b"\r\n") == 1
+    path.write_bytes(old)
+    _git(worktree, "add", spec_rel)
+    _git(worktree, "commit", "-q", "-m", "one CRLF line")
+    _reviewed(cfg, cid)
+    r = _waive(cfg, cid, "--yes")
+    assert r.exit_code == 0, r.output
+    new = path.read_bytes()
+    at = old.index(b"## Clock Log")
+    assert new.startswith(old[:at]) and new.endswith(old[at:])
+    assert _waiver_bullet().encode() in new[at:] and new.count(b"\r\n") == 1
+
+
+@pytest.mark.parametrize("fence", ["````\n```\ncode\n````", "~~~\n```\n~~~",
+                                   "```text\n```python\n```", "```\n~~~\n```",
+                                   "``` inline ``` text", "```\nnever closed"])
+def test_waiver_is_found_after_any_fence(fence):
+    waived = [{"id": "t#0", "severity": "minor", "title": "n"}]
+    text = f"# T\n\n{fence}\n\nbody\n"
+    once = Q._spec_text_with_waiver(text, "conductor", waived, [])
+    assert Q._spec_waiver_author(once, waived) == "conductor"
+    assert Q._spec_text_with_waiver(once, "conductor", waived, []) == once
+    logged = f"# T\n\n{fence}\n\n## Clock Log\n\n- e\n"
+    assert Q._split_spec_before_clock_log(logged)[1] == "## Clock Log\n\n- e\n"
+
+
+def test_a_waiver_quoted_in_a_nested_fence_does_not_count():
+    waived = [{"id": "t#0", "severity": "minor", "title": "n"}]
+    block = Q._waiver_subsection_text("conductor", waived, [])
+    assert Q._spec_waiver_author(f"````\n```\n{block}```\n{block}````\n", waived) is None
+
+
+def test_plain_resume_json_has_no_waiver_field(waiver_world):
+    cfg, cid = waiver_world[:2]
+    r = CliRunner().invoke(cli, ["queue", "resume", cid, "--yes", "--json"], env=_ENV(cfg))
+    assert r.exit_code == 0, r.output
+    assert "decision_written" not in r.stdout

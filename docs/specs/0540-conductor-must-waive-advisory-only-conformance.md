@@ -16,12 +16,18 @@ depends_on: [SPEC-0203, SPEC-0214, SPEC-0422, SPEC-0468]
 A conformance review that is still `fix` after `loop_max` implement loops parks
 `loop_exhausted`. The detail from `decide_reviews` is
 `"<used>/<loop_max> implement loops used; the conformance review still asks for fixes: …"`.
-A spec review whose revision does not change the spec parks `spec_review_exhausted` with
-detail `the revision did not change the spec` ([SPEC-0214](./0214-spec-review-loop-inside-the-campaign-with-in-loop.md),
+A campaign that enters `SPEC_REVIEW` again with the text its one review already answered
+`revise` or `split` parks `spec_review_exhausted` with detail
+`the revision did not change the spec` ([SPEC-0214](./0214-spec-review-loop-inside-the-campaign-with-in-loop.md),
 [SPEC-0230](./0230-single-round-spec-review-headless-admission-of-an.md)).
 
 `skills/nw-conduct/SKILL.md` tells the conductor to mail `steward:<P>` or to escalate
 `parked.loop_exhausted`, and to escalate `parked.spec_review_exhausted` when it recurs.
+That spec-review park is rare. A writer run that leaves the spec untouched does not reach
+it: `validate_spec_change` reports `no change made to <path>` and the campaign parks
+`spec_write_failed`, which this spec does not cover. It takes a resume with
+`--to SPEC_REVIEW`, or a revision that restores the reviewed text.
+
 That routing runs even when every surviving finding is `minor` or `nit` (a score-only
 miss under [SPEC-0203](./0203-review-triage-score-and-routing.md)). Those findings are
 advisory. Asking a steward or the human to waive them stalls the queue on a judgment the
@@ -42,7 +48,8 @@ This spec starts at the park that remains.
 **Goals**
 
 - The conductor waives a conformance `loop_exhausted` park and an unchanged-revision
-  `spec_review_exhausted` park whose review has no blocking `major` or `must_fix`, writes
+  `spec_review_exhausted` park (the spec reached `SPEC_REVIEW` again with the reviewed
+  text) whose review has no blocking `major` or `must_fix`, writes
   that waiver into the spec as a `### As shipped` subsection, and closes the park.
 - Closing a conformance park resumes the campaign to `CLOSING`. Closing an unchanged
   spec-review park accepts the spec and moves the campaign to `IMPLEMENTING`.
@@ -59,6 +66,7 @@ This spec starts at the park that remains.
 - Changing when the queue parks. `decide_reviews` still returns `loop_exhausted`. An
   unchanged spec revision still parks `spec_review_exhausted` and does not start a second
   spec review.
+- A writer that changes nothing (`spec_write_failed`): the conductor's existing row handles it.
 - Gate `loop_exhausted` (`still failing gates`), `triage_escalated`, `implementer_blocked`,
   reviewer-failed or dirty-worktree `spec_review_exhausted`, and `review_escalated`.
 - A new park reason, a new escalation topic, or a change to `human_overrides`
@@ -253,11 +261,13 @@ Where the code goes further than the Design above, or differs from it:
   whoever wrote it: a retry with another `--by` keeps the first author's waiver. The sentence alone
   does not count, so a conformance waive after a spec-review waive appends and commits its own
   subsection. The same check drives the accept-commit retry and the dirty-tree comparison.
-- **Dirty tree** also covers a staged version that differs from the file, skip-worktree or
+- **Dirty tree:** the dry run reports `worktree is dirty` as `--yes` does. A spec-review waive
+  tolerates untracked files, as the queue's own accept does. A conformance waive refuses them: the
+  close commits every untracked file, so one would merge unreviewed. Dirty also covers a staged version that differs from the file, skip-worktree or
   otherwise hidden edits, both sides of a rename, a symlinked or non-regular spec, and a failing
   `git status`. All report `worktree is dirty`.
-- **Spec write** is atomic (temporary file, then `os.replace`), keeps the file mode and CRLF line
-  endings, and fails as `spec write failed: <error>`. Finding titles are flattened to one line.
+- **Spec write** is atomic (temporary file, then `os.replace`), keeps the file mode and every
+  existing byte, uses the line ending most of the file uses for the new lines, and fails as `spec write failed: <error>`. Finding titles are flattened to one line.
 - **Concurrency:** one `--yes` at a time per campaign (`store.waive_lock`), so a duplicate run
   waits and then prints `already applied`. A process killed after the verdict is stored and before
   the resume leaves the campaign `PARKED` with `last_review.verdict` `pass`; a later `--yes`
@@ -268,7 +278,8 @@ Where the code goes further than the Design above, or differs from it:
   scored: it is `left_advisory`, not `waived`. A security major (SPEC-0597) always refuses.
 - **Raised campaigns.** When the one deep review before close (SPEC-0553) is still due, `target`
   is `REVIEWING`, not `CLOSING`: `deep_close` becomes `pending`, the waived and advisory findings
-  go to `review_carry`, and every reviewer runs again. A later advisory park closes.
+  go to `review_carry`, and every reviewer runs again. A later advisory park closes. If the review is pending but the profile
+  no longer has the adversarial reviewer, `target` is `CLOSING`, as for the queue's own close.
 - `--json` emits one `nw.queue.waive_advisory.v1` document on stdout, including for a refusal and
   for `already applied`. A dry run on a waived campaign also prints `already applied`.
 - `--by` completes from the mailbox addresses (SPEC-0582).
@@ -284,10 +295,19 @@ Where the code goes further than the Design above, or differs from it:
   waiver and adds no second one. The rollback restores `last_review` only when it is still the one
   this run stored.
 - **An open escalation** refuses the waive up front.
-- **Reviewed commit:** a conformance waive needs `HEAD` to be the commit in
-  `review_heads[<loop>]`, or this waiver's own commit on it. Only campaigns with the review packet
-  (`lean.packet`, SPEC-0554) record it. For every other campaign the queue stores no reviewed
-  commit, so nothing is checked.
+- **Reviewed commit:** a conformance waive needs `HEAD` to be the commit the review saw, or this
+  waiver's own commit on it. With the review packet (`lean.packet`, SPEC-0554) that is
+  `review_heads[<loop>]`. Without it, it is `last_gate.head`: a green gate goes straight to the
+  review and the queue commits nothing in between. The deep review (SPEC-0553) is the exception: it
+  runs on the waiver commit with no gate before it, so the waive stores that commit as
+  `last_gate.waived_head`, which the next gate replaces. A gate record without a head falls back to
+  `repo.head`; with neither, the waive is refused. A commit made by hand before a resume straight
+  to `REVIEWING` is refused too: without the packet nothing shows that the review saw it.
+- **A park request made during the review** (`nw queue park`, by anyone) stays on the park as
+  `park.park_request` when the step parks for its own reason, and refuses the waive. A resume clears
+  it with the park. The skill rows leave such a campaign parked.
+- **A human's note** still in `pending_brief.human_notes`, or a `revise` review without findings,
+  refuses a spec-review waive.
 - **Failure after the commit:** the `--json` document has `written` (this run committed or recorded
   a decision), `waiver_commit` and `state`; the text error names the commit.
 - **Demoted findings:** any demoted major is `left_advisory`; a demoted `must_fix` refuses.
@@ -299,9 +319,13 @@ Where the code goes further than the Design above, or differs from it:
   alike, before any lock creates a directory.
 - Git failures are reported as errors carrying git's output; with `--json` every `ValueError` or
   git failure is one `refuse` document with a non-zero exit.
-- A `## Clock Log` line inside a code fence is ignored. An untouched CRLF checkout of an LF spec
+- A `## Clock Log` line or waiver inside a code fence is ignored. A fence closes on its own character
+  at its own length or longer; one that never closes is not treated as a fence. An untouched CRLF checkout of an LF spec
   is not dirty. A spec-review waive drops a pending decision request as a resume does.
 - The skill rows pass `--fact` in single quotes, not the double quotes of the Design text.
+- A `split` verdict escalates with its own question,
+  `The spec review recommends splitting this spec`, and the options `split the spec` and
+  `keep one spec and rework it`: it has no unresolved majors to ask about.
 
 ## Alternatives considered
 
@@ -383,8 +407,10 @@ Where the code goes further than the Design above, or differs from it:
 - [x] The `parked.spec_review_exhausted` skill row contains `nw queue waive-advisory` and
       `IMPLEMENTING`, and on `spec review verdict is split` or unresolved majors runs
       `nw queue escalate` with `--from conductor` and `--topic scope` and no steward mail.
-      After that command returns it records
-      `nw queue decision <id> "Unresolved major findings remain after review" --kind escalate --rule parked.spec_review_exhausted --by conductor`.
+      After that command returns it records `nw queue decision` with the same question text,
+      `--kind escalate --rule parked.spec_review_exhausted --by conductor`. The question is
+      `Unresolved major findings remain after review`, or for a split
+      `The spec review recommends splitting this spec`.
 - [x] The `parked.cost_cap` skill row says not to run `nw queue waive-advisory`. The
       Human-decision route says an advisory-only review park is waived with
       `nw queue waive-advisory`, unresolved major or must_fix findings on a
@@ -393,6 +419,9 @@ Where the code goes further than the Design above, or differs from it:
       already has the queue's human escalation (`kind: cost`). The route says the
       conductor keeps that queue escalation, does not open another, and does not call
       `nw queue escalate` for a `cost_cap` park.
+- [x] A waive is refused when the park holds a park request, when a human's note is waiting for the
+      spec writer, when a `revise` has no findings, and when `HEAD` is not the reviewed commit
+      (with or without the review packet) or no reviewed commit is recorded.
 - [x] The queue still parks a spent conformance loop as `loop_exhausted`, and an unchanged
       spec revision still parks `spec_review_exhausted` with detail
       `the revision did not change the spec` and starts no second review.

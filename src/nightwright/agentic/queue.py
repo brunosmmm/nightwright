@@ -4091,6 +4091,9 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
                 extra = {}
                 if park.get("escalated_from"):
                     extra["escalated_from"] = park["escalated_from"]
+                if requested:           # SPEC-0540: the step's own park must not lose the request
+                    extra["park_request"] = {k: requested.get(k)
+                                             for k in ("reason", "detail", "at", "by")}
                 _park(cfg, current, park["reason"], park["detail"], park["resume_to"],
                       extra_events=events, extra=extra or None, auto_ok=not park.get("no_auto"))
                 row["to"], row["reason"] = "PARKED", park["reason"]
@@ -11541,13 +11544,36 @@ def _waiver_subsection_text(by: str, waived, left_advisory) -> str:
     return "\n".join(lines) + "\n"
 
 
-_WAIVER_FENCE_RE = re.compile(r"^\s*(```|~~~)")
+_WAIVER_FENCE_RE = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$")
 _WAIVER_AS_SHIPPED_RE = re.compile(r"^###\s+As shipped\b", re.I)
 _WAIVER_CLOCK_LOG_HEADING_RE = re.compile(r"^## Clock Log\s*$", re.I)
 
 
 _WAIVER_LEAD_RE = re.compile(r"- Waived by (?:the (conductor)|(.+?)): advisory-only review "
                              r"\(0 major, 0 must_fix findings\)\.")
+
+
+def _unfenced_lines(text: str):
+    """`(offset, line)` of every line outside a code fence. A fence ends at a line of the same
+    character, at least as long, with nothing after it; an opener that never ends is no fence
+    (else a waiver appended below it would stay invisible and be added again)."""
+    lines, pos = [], 0
+    for line in text.splitlines(keepends=True):
+        lines.append((pos, line))
+        pos += len(line)
+    i = 0
+    while i < len(lines):
+        m = _WAIVER_FENCE_RE.match(lines[i][1].rstrip())
+        if m:
+            mark = m.group(1)
+            end = next((j for j in range(i + 1, len(lines))
+                        if (t := lines[j][1].strip()) and len(t) >= len(mark)
+                        and set(t) == {mark[0]}), None)
+            if end is not None:
+                i = end + 1
+                continue
+        yield lines[i]
+        i += 1
 
 
 def _spec_waiver_author(text: str, waived=(), left_advisory=()) -> str | None:
@@ -11558,13 +11584,9 @@ def _spec_waiver_author(text: str, waived=(), left_advisory=()) -> str | None:
     later one (conformance) still has to record its own findings."""
     block = _waiver_subsection_text("conductor", waived or (), left_advisory or ())
     wanted = {ln for ln in block.splitlines()[3:]}
-    sections, current, fenced = [], None, False
-    for line in text.splitlines():
-        if _WAIVER_FENCE_RE.match(line):
-            fenced = not fenced
-        elif fenced:
-            continue
-        elif _WAIVER_AS_SHIPPED_RE.match(line):
+    sections, current = [], None
+    for _, line in _unfenced_lines(text):
+        if _WAIVER_AS_SHIPPED_RE.match(line):
             current = []
             sections.append(current)
         elif re.match(r"^#{1,3}\s", line):
@@ -11580,43 +11602,30 @@ def _spec_waiver_author(text: str, waived=(), left_advisory=()) -> str | None:
 
 def _split_spec_before_clock_log(text: str) -> tuple[str, str] | None:
     """``(head, tail)`` before the first level-2 ``## Clock Log`` heading, or ``None``."""
-    pos, fenced = 0, False
-    for line in text.splitlines(keepends=True):
-        if _WAIVER_FENCE_RE.match(line):
-            fenced = not fenced
-        elif not fenced and _WAIVER_CLOCK_LOG_HEADING_RE.match(line.rstrip("\r\n")):
-            head = text[:pos].rstrip()
-            tail = text[pos:]
-            return head, tail
-        pos += len(line)
+    for pos, line in _unfenced_lines(text):
+        if _WAIVER_CLOCK_LOG_HEADING_RE.match(line.rstrip("\r\n")):
+            return text[:pos], text[pos:]
     return None
 
 
 def _spec_text_with_waiver(text: str, by: str, waived, left_advisory) -> str:
-    """Spec bytes after appending the waiver subsection (idempotent when present)."""
+    """`text` plus the waiver subsection (idempotent when present). Nothing that was there
+    changes; the new lines use the line ending most of the text uses."""
     if _spec_waiver_author(text, waived, left_advisory):
         return text
-    block = _waiver_subsection_text(by, waived, left_advisory)
-    split = _split_spec_before_clock_log(text)
-    if split is not None:
-        head, tail = split
-        return head + "\n\n" + block + tail
-    return text.rstrip() + "\n\n" + block
+    head, tail = _split_spec_before_clock_log(text) or (text, "")
+    if not head.endswith("\n"):
+        gap = "\n\n"
+    else:
+        gap = "" if not head.splitlines()[-1].strip() else "\n"
+    new = gap + _waiver_subsection_text(by, waived, left_advisory)
+    if 2 * text.count("\r\n") > text.count("\n"):
+        new = new.replace("\n", "\r\n")
+    return head + new + tail
 
 
-def _spec_file_crlf(raw: bytes) -> bool:
-    return b"\r\n" in raw
-
-
-def _spec_bytes_to_text(raw: bytes) -> tuple[str, bool]:
-    crlf = _spec_file_crlf(raw)
-    text = raw.decode("utf-8")
-    return (text.replace("\r\n", "\n") if crlf else text), crlf
-
-
-def _spec_text_to_bytes(text: str, crlf: bool) -> bytes:
-    body = text.replace("\n", "\r\n") if crlf else text
-    return body.encode("utf-8")
+def _spec_raw_with_waiver(raw: bytes, by: str, waived, left_advisory) -> bytes:
+    return _spec_text_with_waiver(raw.decode("utf-8"), by, waived, left_advisory).encode("utf-8")
 
 
 def _append_waiver_subsection(worktree: Path, spec_rel: str, by: str, waived,
@@ -11625,55 +11634,57 @@ def _append_waiver_subsection(worktree: Path, spec_rel: str, by: str, waived,
     wt_raw, read_err = _read_worktree_spec_bytes(worktree, spec_rel)
     if read_err or wt_raw is None:
         raise OSError(read_err or f"spec file missing at {spec_rel}")
-    text, crlf = _spec_bytes_to_text(wt_raw)
-    if _spec_waiver_author(text, waived, left_advisory):
+    new_raw = _spec_raw_with_waiver(wt_raw, by, waived, left_advisory)
+    if new_raw == wt_raw:
         return False
-    new_raw = _spec_text_to_bytes(_spec_text_with_waiver(text, by, waived, left_advisory), crlf)
     write_err = _write_worktree_spec_bytes(worktree, spec_rel, new_raw)
     if write_err:
         raise OSError(write_err)
     return True
 
 
-def _worktree_dirty_for_waiver(worktree, spec_rel: str, *, by, waived, left_advisory) -> bool:
-    """True when the tree is not clean or the spec diff is more than the waiver subsection."""
+def _worktree_dirty_for_waiver(worktree, spec_rel: str, *, by, waived, left_advisory,
+                               untracked: bool) -> bool:
+    """True when the tree is not clean or the spec diff is more than the waiver subsection.
+    `untracked`: whether an untracked file counts."""
     worktree = Path(worktree)
     if _spec_rel_unsafe_for_waiver(worktree, spec_rel):
         return True
-    paths = git.status_porcelain_paths(worktree, untracked=True)
-    extra = {p for p in paths if p != spec_rel}
-    if extra:
-        return True
-    hidden = set(git.hidden_changes(worktree))
-    if hidden - {spec_rel}:
-        return True
-    if spec_rel in hidden:
+    paths = git.status_porcelain_paths(worktree, untracked=untracked)
+    if set(paths) - {spec_rel} or git.hidden_changes(worktree):
         return True
     wt_raw, read_err = _read_worktree_spec_bytes(worktree, spec_rel)
     if read_err or wt_raw is None:
         return True
-    wt_text, wt_crlf = _spec_bytes_to_text(wt_raw)
     head_raw = git.git(worktree, "show", f"HEAD:{spec_rel}", binary=True).stdout
-    if (spec_rel not in paths and b"\r\n" not in head_raw
-            and wt_raw == head_raw.replace(b"\n", b"\r\n")):
-        return False                    # an untouched CRLF checkout of an LF blob
-    head_text, head_crlf = _spec_bytes_to_text(head_raw)
-    crlf = head_crlf or wt_crlf
-    expected = _spec_text_to_bytes(
-        _spec_text_with_waiver(head_text, by, waived, left_advisory), crlf)
-    index_show = git.git(worktree, "show", f":{spec_rel}", check=False, binary=True)
-    if index_show.returncode == 0 and index_show.stdout != wt_raw:
-        if not (index_show.stdout == head_raw and wt_raw == expected):
-            return True
-    if wt_raw == head_raw:
+    # the CRLF form is a CRLF checkout of an LF blob (git says whether it is an untouched one)
+    crlf_raw = head_raw.replace(b"\n", b"\r\n") if b"\r\n" not in head_raw else head_raw
+    if wt_raw == crlf_raw and spec_rel not in paths:
         return False
-    if wt_raw == expected:
-        return False
-    return True
+    if wt_raw != head_raw and wt_raw not in [_spec_raw_with_waiver(b, by, waived, left_advisory)
+                                             for b in (head_raw, crlf_raw)]:
+        return True
+    index = git.git(worktree, "show", f":{spec_rel}", check=False, binary=True)
+    return index.returncode == 0 and index.stdout not in (wt_raw, head_raw)
 
 
-def _porcelain_is_clean(worktree) -> bool:
-    return not git.status_porcelain_paths(worktree, untracked=True)
+def _refuse_dirty_for_waiver(state: dict, clf: dict, *, by) -> None:
+    """ValueError when the waiver cannot be written: the dry run and `--yes` ask the same.
+
+    A spec-review waive tolerates untracked files, as the queue's own accept does: it commits
+    named paths, and what is left is gated and reviewed with the implementation. A conformance
+    waive does not: the close commits every untracked file, so it would merge unreviewed."""
+    spec_rel = (state.get("spec") or {}).get("rel_path")
+    if not spec_rel:
+        raise ValueError("not an advisory-only review park")
+    try:
+        dirty = _worktree_dirty_for_waiver(
+            state["repo"]["worktree"], spec_rel, by=by, waived=clf["waived"],
+            left_advisory=clf.get("left_advisory"), untracked=clf["target"] != "IMPLEMENTING")
+    except (GitError, OSError):
+        dirty = True
+    if dirty:
+        raise ValueError("worktree is dirty")
 
 
 def _spec_rel_in_porcelain(worktree, spec_rel: str) -> bool:
@@ -11729,7 +11740,9 @@ def classify_advisory_park(state: dict, profile: dict, spec_review=None) -> dict
         waived = [f for f in blocking + tri["advisory"]
                   if f["id"] not in demoted and f["severity"] in ("minor", "nit")]
         # SPEC-0553: a hand-raised campaign still gets its one deep review before it closes
-        deep = _deep_close_due(state, profile) or TR.deep_pass_pending(state)
+        # (a pending one whose reviewer left the profile never runs: close, as the queue does)
+        deep = _deep_close_due(state, profile) or (
+            TR.deep_pass_pending(state) and TR.DEEP_PERSONA in reviewers_of(profile))
         return {"kind": "waive", "target": "REVIEWING" if deep else "CLOSING",
                 "waived": _slim_findings(waived),
                 "left_advisory": _slim_findings(left_advisory)}
@@ -11749,6 +11762,9 @@ def classify_advisory_park(state: dict, profile: dict, spec_review=None) -> dict
             sev = f.get("severity") if f.get("severity") in SEVERITIES else "minor"
             recs.append({"id": f"spec_reviewer#{i}", "severity": sev,
                          "title": f.get("title") or ""})
+        if not recs:
+            return refuse("not an advisory-only review park: the review asks for a revision but "
+                          "lists no findings")
         majors = [f for f in recs if f["severity"] in ("major", "must_fix")]
         if majors:
             return refuse("unresolved major or must_fix findings", majors)
@@ -11795,13 +11811,24 @@ def _head_is_reviewed_spec(worktree, spec_rel: str, sha: str, *, waived, left_ad
             and _without_status_lines(text) == _without_status_lines(want))
 
 
-def _unreviewed_head(state: dict, clf: dict) -> tuple | None:
-    """`(HEAD, reviewed commit)` when they differ, else None. The reviewed commit is recorded
-    only with the review packet (`review_heads`, SPEC-0554); without a record nothing is
-    claimed. HEAD may be this waiver's own commit on top of the reviewed one (a retry)."""
-    want = (state.get("review_heads") or {}).get(str(PK.loop_of(state))) if PK.on(state) else None
+def _reviewed_head(state: dict) -> str | None:
+    """The commit the parked review saw: the packet's record (`review_heads`, SPEC-0554), else
+    the waiver commit a deep review ran on, else the head the last gate ran on (nothing commits
+    between a green gate and its review), else the queue's last commit."""
+    if PK.on(state):
+        want = (state.get("review_heads") or {}).get(str(PK.loop_of(state)))
+        if want:
+            return want
+    gate = state.get("last_gate") or {}
+    return gate.get("waived_head") or gate.get("head") or (state.get("repo") or {}).get("head")
+
+
+def _unreviewed_head(state: dict, clf: dict) -> str | None:
+    """Why HEAD is not the reviewed commit, or None when it is. HEAD may be this waiver's own
+    commit on top of the reviewed one (a retry)."""
+    want = _reviewed_head(state)
     if not want:
-        return None
+        return "no reviewed commit is recorded"
     worktree, spec_rel = state["repo"]["worktree"], state["spec"]["rel_path"]
     head = git.rev_parse(worktree)
     if head == want:
@@ -11817,29 +11844,32 @@ def _unreviewed_head(state: dict, clf: dict) -> tuple | None:
         author = _spec_waiver_author(now, waived, clf["left_advisory"])
         if author and now == _spec_text_with_waiver(before, author, waived, clf["left_advisory"]):
             return None
-    return head, want
+    return f"HEAD {head[:12]} is not the reviewed commit {want[:12]}"
 
 
 def _waive_classification(cfg, state: dict, profile: dict) -> dict:
-    """`classify_advisory_park`, refused as well when an escalation is open or HEAD is not what
-    was reviewed."""
+    """`classify_advisory_park`, refused as well when an escalation is open, someone asked for a
+    park, a human's note is unread, or HEAD is not what was reviewed."""
     clf = classify_advisory_park(state, profile, _load_spec_review_for_park(cfg, state))
     if clf["kind"] != "waive":
         return clf
     why = None
     from . import escalations as ESC
     rec = ESC.open_for(cfg, state["id"])
+    held = (state.get("park") or {}).get("park_request")
     if rec:
         why = f"escalation {rec['id']} is open"
+    elif held:
+        why = f"{held.get('by') or 'human'} asked to hold the campaign: {held.get('detail')}"
+    elif clf["target"] == "IMPLEMENTING" and (state.get("pending_brief") or {}).get("human_notes"):
+        why = "a human note is waiting for the spec writer"
     elif clf["target"] == "IMPLEMENTING":
         if not _head_is_reviewed_spec(state["repo"]["worktree"], state["spec"]["rel_path"],
                                       state["spec_review"]["sha"], waived=clf["waived"],
                                       left_advisory=clf["left_advisory"]):
             why = "the spec at HEAD differs from the reviewed spec"
     else:
-        moved = _unreviewed_head(state, clf)
-        if moved:
-            why = f"HEAD {moved[0][:12]} is not the reviewed commit {moved[1][:12]}"
+        why = _unreviewed_head(state, clf)
     if why is None:
         return clf
     return {"kind": "refuse", "findings": [],
@@ -11894,6 +11924,8 @@ def plan_waive_advisory(cfg, campaign, *, by="conductor") -> dict:
     profile = resolve_profile(cfg, st.get("profile"),
                               project_root=(st.get("repo") or {}).get("root"))
     clf = _waive_classification(cfg, st, profile)
+    if clf["kind"] == "waive":
+        _refuse_dirty_for_waiver(st, clf, by=by)
     return {"campaign": campaign, "by": by, "classification": clf,
             "park_reason": (st.get("park") or {}).get("reason")}
 
@@ -11951,7 +11983,7 @@ def _waive_spec_review_commit_phase(cfg, ctx: _Ctx, st: dict, clf: dict, *, by: 
     rnd = int((st.get("spec_review") or {}).get("round") or 1)
     head_spec = git.git(worktree, "show", f"HEAD:{spec_rel}").stdout
     fm, _ = split_frontmatter(head_spec)
-    skip_accept = (_porcelain_is_clean(worktree)
+    skip_accept = (git.is_clean(worktree, untracked=False)
                    and _spec_waiver_author(head_spec, clf["waived"], clf.get("left_advisory"))
                    and (fm or {}).get("status") == "accepted")
     if not skip_accept:
@@ -12036,15 +12068,8 @@ def _apply_waive_advisory(cfg, campaign, *, by, busy, slots, landed) -> dict:
         if clf["kind"] != "waive":
             raise ValueError(clf["message"])
         worktree = Path(st["repo"]["worktree"])
-        spec_rel = (st.get("spec") or {}).get("rel_path")
-        if not spec_rel:
-            raise ValueError("not an advisory-only review park")
-        try:
-            if _worktree_dirty_for_waiver(worktree, spec_rel, by=by, waived=clf["waived"],
-                                          left_advisory=clf.get("left_advisory")):
-                raise ValueError("worktree is dirty")
-        except (GitError, OSError):
-            raise ValueError("worktree is dirty")
+        _refuse_dirty_for_waiver(st, clf, by=by)
+        spec_rel = st["spec"]["rel_path"]
         rule = ("parked.spec_review_exhausted" if clf["target"] == "IMPLEMENTING"
                 else "parked.loop_exhausted")
         request = DEC.validate_request("resume", rule, _WAIVER_LEDGER_NOTE, by)
@@ -12062,7 +12087,7 @@ def _apply_waive_advisory(cfg, campaign, *, by, busy, slots, landed) -> dict:
         else:
             msg = f"nw({st['id']}): waive advisory-only review findings"
             review_pre = {k: copy.deepcopy(st.get(k))
-                          for k in ("last_review", "deep_close", "review_carry")}
+                          for k in ("last_review", "deep_close", "review_carry", "last_gate")}
             try:
                 if _spec_rel_in_porcelain(worktree, spec_rel):
                     head = _commit_waiver_spec(ctx, st, spec_rel, msg)
@@ -12073,8 +12098,8 @@ def _apply_waive_advisory(cfg, campaign, *, by, busy, slots, landed) -> dict:
                         spec_rel, check=False)
                 raise ValueError(f"commit failed: {getattr(e, 'tail', None) or e}") from e
             _note_landed(landed, worktree, spec_rel, head_before)
+            st["repo"]["head"] = git.rev_parse(worktree)
             if head:
-                st["repo"]["head"] = head
                 store.append_event(cfg, st["id"], "commit", {"sha": head, "message": msg}, by=by)
             lr = st.setdefault("last_review", {})
             pre_score = lr.get("score")
@@ -12094,6 +12119,9 @@ def _apply_waive_advisory(cfg, campaign, *, by, busy, slots, landed) -> dict:
                 _merge_carry(st, {"blocking": [], "advisory": lr["advisory"],
                                   "waived": lr["waived"]})
                 st["deep_close"] = {"status": "pending", "loop": loop_n}
+                # that review sees the waiver commit, not the gated one; the next gate drops this
+                st["last_gate"] = {**(st.get("last_gate") or {}),
+                                   "waived_head": st["repo"]["head"]}
                 deep_events = [("deep_close", {"status": "pending", "loop": loop_n,
                                                "persona": TR.DEEP_PERSONA, "tier": "deep"})]
             store.write_state(cfg, campaign, st)
@@ -12196,7 +12224,8 @@ def apply_resume(cfg, plan: dict, *, busy=None, slots=None) -> dict:
     if plan.get("expect_park"):             # SPEC-0540: resume this park only, not a later one
         _check_same_park(cfg, cid, plan["expect_park"])
     _write_decision(cfg, cid, plan.get("decision"))
-    plan["decision_written"] = bool(plan.get("decision"))
+    if plan.get("expect_park"):
+        plan["decision_written"] = bool(plan.get("decision"))
     with store.item_lock(cfg, cid):
         if plan.get("expect_park"):
             _check_same_park(cfg, cid, plan["expect_park"], decided=plan.get("decision"))
