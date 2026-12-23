@@ -21,6 +21,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import zlib
@@ -1444,28 +1445,32 @@ def accounting(cfg, worker: dict, job_id: str, frame: dict, gates_dir: Path, seq
 
 def _upload(argv: list, data: bytes, timeout: float, stop) -> subprocess.CompletedProcess:
     """`subprocess.run` with `input`, which a `stop` cuts (SPEC-0634): the upload gets
-    `STOP_GRACE_S` more, so a submit about to answer is cancelled cleanly, then is killed."""
-    proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, start_new_session=True)
+    `STOP_GRACE_S` more, so a submit about to answer is cancelled cleanly, then is killed.
+    `data` goes through a file: on CPython 3.12 a `communicate` that timed out does not write
+    the rest of its `input` when retried."""
     end, stop_at = time.monotonic() + timeout, None
-    try:
-        while True:
-            try:
-                out, err = proc.communicate(data, timeout=_POLL_S)
-                return subprocess.CompletedProcess(argv, proc.returncode, out, err)
-            except subprocess.TimeoutExpired:
-                data = None                     # `communicate` keeps what is left to send
-                now = time.monotonic()
-                if now >= end:
-                    raise
-                if stop_at is None and stop is not None and G._stop_requested(stop):
-                    stop_at = now + STOP_GRACE_S
-                if stop_at is not None and now >= stop_at:
-                    raise RemoteFailure("upload", "stopped during `nw worker submit`")
-    finally:
-        _end(proc, 0.0)
-        for stream in (proc.stdin, proc.stdout, proc.stderr):
-            _close(stream)
+    with tempfile.TemporaryFile() as spool:
+        spool.write(data)
+        spool.seek(0)
+        proc = subprocess.Popen(argv, stdin=spool, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, start_new_session=True)
+        try:
+            while True:
+                try:
+                    out, err = proc.communicate(timeout=_POLL_S)
+                    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+                except subprocess.TimeoutExpired:
+                    now = time.monotonic()
+                    if now >= end:
+                        raise
+                    if stop_at is None and stop is not None and G._stop_requested(stop):
+                        stop_at = now + STOP_GRACE_S
+                    if stop_at is not None and now >= stop_at:
+                        raise RemoteFailure("upload", "stopped during `nw worker submit`")
+        finally:
+            _end(proc, 0.0)
+            for stream in (proc.stdout, proc.stderr):
+                _close(stream)
 
 
 def _submit(worker: dict, header: dict, bundle: Path, cfg, stop=None) -> None:

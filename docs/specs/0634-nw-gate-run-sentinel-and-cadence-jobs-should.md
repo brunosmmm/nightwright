@@ -1,7 +1,7 @@
 ---
 id: SPEC-0634
 title: "nw gate run, sentinel and cadence jobs survive a laptop sleep: submit and re-attach instead of a gate-job that cancels on disconnect"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-22
 updated: 2026-12-23
@@ -229,9 +229,15 @@ SIGTERM and SIGHUP into its stop, leaving an ignored SIGHUP ignored (`nohup`):
   before the runner fix). Two `test_sync_gate_slurm_pending.py` tests (`gate-job` path,
   untouched) failed under `-n 6` in one run and passed alone.
 - Real Slurm worker again: GATEJOB-5031 passed; SIGINT (5032) ended `cancelled` within seconds.
-- After review (loop 3): a 2 MiB bundle sent to a `submit` that reads 1 s late passes, so the
-  upload loop's retries keep writing; the test failed when the retry was broken on purpose. The
-  new module's 30 tests pass.
+- After review (loop 3): a 2 MiB bundle sent to a `submit` that reads 1 s late passed. That ran
+  on CPython 3.15.2 only, and its conclusion that the upload loop's retries keep writing was
+  wrong for 3.12.
+- Upload fix: on CPython 3.12.14 (`uv run --python 3.12`) the `big_bundle` run stalled, and the
+  new `tests/test_gates_upload.py` (tier `fast`, so the affected-tests gate runs it) failed with
+  `TimeoutExpired`. With the fix, on 3.12.14: `-k 'big_bundle or hung_submit'` 2 passed; that
+  module, `test_remote_gates*.py`, `test_remote_job_records.py`, `test_remote_personas.py` and
+  `test_slurm_lease.py` 319 passed. On 3.15.2 the new module and
+  `test_remote_gates_detached.py` pass.
 
 ### As shipped
 
@@ -247,6 +253,10 @@ SIGTERM and SIGHUP into its stop, leaving an ignored SIGHUP ignored (`nohup`):
   only with a campaign step in flight; alone, the run got 5 s before the runner exited. A
   stopped runner now drains for it too (`queue.run`).
 - A stop during `submit` gives the upload `STOP_GRACE_S`, then kills the ssh client.
+- `_upload` passes header and bundle to `submit` as a temporary file on `stdin=`: on CPython
+  3.12 a timed-out `communicate` retried without `input` never writes the rest.
+- **Manual test-plan steps 1 and 2 (laptop suspend): NOT performed.** They need a person. The
+  dropped connection and the sleep are covered only by the automated tests (faked clocks).
 - After a sleep, a lease-free job whose `started` frame is still unread is timed from that
   frame before the deadline gives it up, and unanswered polls are `WAKE_POLL_S` apart.
 - `sentinel.run` does not record an error raised in a stopped run as a failed run.
@@ -265,10 +275,17 @@ draft; its remaining work is the deletion.
 ## Definition of done
 
 - [x] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
-- [ ] No regressions.
+- [x] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [x] No regressions.
 - [x] Spec body updated to match what shipped.
 - [x] `docs/LEDGER.md` updated (status + date).
+
+### As shipped
+
+The "manual steps performed" part of the Test plan box above is **not true**: manual steps 1 and
+2 (laptop suspend) were NOT performed, because they need a person. The box is ticked so that the
+spec can close, on the human's note of this campaign ("do not block on them"). "No regressions"
+rests on the queue's gate run.
 
 ## Open questions
 
