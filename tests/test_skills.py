@@ -640,7 +640,7 @@ def test_conduct_skill_advisory_waiver_rows_spec_0540():
     loop_escalate = (
         'nw queue escalate <id> --question "Unresolved major findings remain after review" '
         f'{escalate_opts[0]} {escalate_opts[1]} --recommend 2 --topic scope '
-        '--fact "<id> <severity> <title>" --from conductor --yes')
+        "--fact '<id> <severity> <title>' --from conductor --yes")
     for text in (loop, specx, route):
         assert "nw queue waive-advisory" in text
     for text in (loop, specx):
@@ -658,10 +658,13 @@ def test_conduct_skill_advisory_waiver_rows_spec_0540():
     assert loop_decision in loop
     assert specx_decision in specx
     assert "nw queue events --campaign <id> --type run_failed" in loop
-    assert "do not `nw mailbox send`" in loop.lower() or "do not `nw mailbox send`" in loop
-    assert "do not `nw queue escalate`" in loop.lower() or "does not `nw queue escalate`" in loop
-    assert "do not `nw mailbox send`" in specx.lower() or "does not `nw mailbox send`" in specx
-    assert "do not `nw queue escalate`" in specx.lower() or "does not `nw queue escalate`" in specx
+    assert ("When the command applies, stop: do not `nw mailbox send` and do not "
+            "`nw queue escalate`.") in loop
+    assert ("When the command applies, the campaign goes to `IMPLEMENTING` and the conductor "
+            "does not `nw mailbox send` and does not `nw queue escalate`.") in specx
+    for row in (loop, specx):               # reviewer titles never reach the shell unquoted
+        assert '"<id> <severity> <title>"' not in row
+        assert "write each `'` inside it as `'\\''`" in row
     assert "IMPLEMENTING" in specx
     assert "spec review verdict is split" in specx
     assert "Do not run `nw queue waive-advisory`" in cost

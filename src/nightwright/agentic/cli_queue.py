@@ -2513,11 +2513,7 @@ def attach(queue_group):
     @click.pass_obj
     def queue_waive_advisory(cfg, campaign, by, do_write, as_json):
         """Waive an advisory-only conformance or unchanged spec-review park (SPEC-0540)."""
-        try:
-            actor = _actor(cfg, by)
-        except ValueError as e:
-            raise click.ClickException(str(e))
-        plan = None
+        actor = plan = None
 
         def _emit_refuse(clf: dict) -> None:
             shown = {"campaign": campaign, "classification": clf, "written": False}
@@ -2534,6 +2530,7 @@ def attach(queue_group):
                 console.print("already applied")
 
         try:
+            actor = _actor(cfg, by)
             if do_write:
                 out = Q.apply_waive_advisory(cfg, campaign, by=actor)
                 if out.get("kind") == "already_applied":
@@ -2550,14 +2547,17 @@ def attach(queue_group):
                 clf = plan["classification"]
                 if clf["kind"] == "refuse":
                     _emit_refuse(clf)
-        except ValueError as e:
-            try:
-                refuse_plan = Q.plan_waive_advisory(cfg, campaign, by=actor)
-                clf = refuse_plan["classification"]
-                if clf["kind"] == "refuse" and str(e) == clf["message"]:
-                    _emit_refuse(clf)
-            except ValueError:
-                pass
+        except (ValueError, GitError) as e:
+            if actor is not None:
+                try:
+                    refuse_plan = Q.plan_waive_advisory(cfg, campaign, by=actor)
+                    clf = refuse_plan["classification"]
+                    if clf["kind"] == "refuse" and str(e) == clf["message"]:
+                        _emit_refuse(clf)
+                except (ValueError, GitError):
+                    pass
+            if as_json:
+                _emit_refuse({"kind": "refuse", "message": str(e), "findings": []})
             raise click.ClickException(str(e))
         if as_json:
             _dump_json({"schema": "nw.queue.waive_advisory.v1", **plan,

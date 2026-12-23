@@ -11568,9 +11568,11 @@ def _spec_has_waiver(text: str, by: str, waived=(), left_advisory=()) -> bool:
 
 def _split_spec_before_clock_log(text: str) -> tuple[str, str] | None:
     """``(head, tail)`` before the first level-2 ``## Clock Log`` heading, or ``None``."""
-    pos = 0
+    pos, fenced = 0, False
     for line in text.splitlines(keepends=True):
-        if _WAIVER_CLOCK_LOG_HEADING_RE.match(line.rstrip("\r\n")):
+        if _WAIVER_FENCE_RE.match(line):
+            fenced = not fenced
+        elif not fenced and _WAIVER_CLOCK_LOG_HEADING_RE.match(line.rstrip("\r\n")):
             head = text[:pos].rstrip()
             tail = text[pos:]
             return head, tail
@@ -11640,6 +11642,9 @@ def _worktree_dirty_for_waiver(worktree, spec_rel: str, *, by, waived, left_advi
         return True
     wt_text, wt_crlf = _spec_bytes_to_text(wt_raw)
     head_raw = git.git(worktree, "show", f"HEAD:{spec_rel}", binary=True).stdout
+    if (spec_rel not in paths and b"\r\n" not in head_raw
+            and wt_raw == head_raw.replace(b"\n", b"\r\n")):
+        return False                    # an untouched CRLF checkout of an LF blob
     head_text, head_crlf = _spec_bytes_to_text(head_raw)
     crlf = head_crlf or wt_crlf
     expected = _spec_text_to_bytes(
@@ -11752,7 +11757,53 @@ def _load_spec_review_for_park(cfg, state: dict) -> dict | None:
     return SR.load_review(cfg, spec_id, sha)
 
 
+def _without_status_lines(text: str) -> str:
+    """`text` without the front-matter lines an accept rewrites."""
+    head, sep, body = text.partition("\n---\n")
+    return re.sub(r"(?m)^(status|updated):.*\n", "", head + "\n") + sep + body
+
+
+def _head_is_reviewed_spec(worktree, spec_rel: str, sha: str, *, by, waived,
+                           left_advisory) -> bool:
+    """HEAD holds the reviewed spec, or this waiver's own accept commit of it (a retried
+    `--yes`). `sha` is of the worktree bytes at review time, so a CRLF checkout matches."""
+    head = git.git(worktree, "show", f"HEAD:{spec_rel}", binary=True).stdout
+    if _spec_snapshot_bytes_match_hash(head, sha):
+        return True
+    last = git.git(worktree, "log", "-n", "1", "--format=%H", "HEAD", "--", spec_rel).stdout.strip()
+    before = git.git(worktree, "show", f"{last}~1:{spec_rel}", check=False, binary=True)
+    if before.returncode or not _spec_snapshot_bytes_match_hash(before.stdout, sha):
+        return False
+    text = _spec_bytes_as_text(head)
+    fm, _ = split_frontmatter(text)
+    want = _spec_text_with_waiver(_spec_bytes_as_text(before.stdout), by, waived, left_advisory)
+    return ((fm or {}).get("status") == "accepted"
+            and _without_status_lines(text) == _without_status_lines(want))
+
+
+def _refuse_unreviewed_spec(state: dict, clf: dict, *, by: str) -> dict:
+    """Turn a spec-review waive into a refusal when HEAD is not the spec that was reviewed."""
+    if clf["kind"] != "waive" or clf["target"] != "IMPLEMENTING":
+        return clf
+    if _head_is_reviewed_spec(state["repo"]["worktree"], state["spec"]["rel_path"],
+                              state["spec_review"]["sha"], by=by, waived=clf["waived"],
+                              left_advisory=clf["left_advisory"]):
+        return clf
+    return {"kind": "refuse", "findings": [],
+            "message": "not an advisory-only review park: the spec at HEAD differs from "
+                       "the reviewed spec"}
+
+
+def _check_waive_args(cfg, campaign, by) -> None:
+    """Refuse a bad `by` or campaign id before anything is locked or created."""
+    DEC.validate_request("resume", "parked.loop_exhausted", _WAIVER_LEDGER_NOTE, by)
+    if Path(campaign).name != campaign:
+        raise ValueError(f"bad campaign id {campaign!r}")
+    store.read_state(cfg, campaign)     # ValueError: no such campaign
+
+
 def plan_waive_advisory(cfg, campaign, *, by="conductor") -> dict:
+    _check_waive_args(cfg, campaign, by)
     st = store.read_state(cfg, campaign)
     if st.get("state") != "PARKED":
         if _waiver_note_in_ledger(cfg, campaign):
@@ -11762,7 +11813,7 @@ def plan_waive_advisory(cfg, campaign, *, by="conductor") -> dict:
     profile = resolve_profile(cfg, st.get("profile"),
                               project_root=(st.get("repo") or {}).get("root"))
     spec_review = _load_spec_review_for_park(cfg, st)
-    clf = classify_advisory_park(st, profile, spec_review)
+    clf = _refuse_unreviewed_spec(st, classify_advisory_park(st, profile, spec_review), by=by)
     return {"campaign": campaign, "by": by, "classification": clf,
             "park_reason": (st.get("park") or {}).get("reason")}
 
@@ -11854,6 +11905,7 @@ def _waive_spec_review_finish(cfg, campaign, *, by: str, busy=None, slots=None) 
         extra = [("spec_accepted", {"spec_id": spec["id"], "round": rnd}),
                  ("note", {"text": _WAIVER_LEDGER_NOTE, "author": "queue"})]
         st["pending_brief"] = None
+        _drop_decision_request(cfg, st)
         st["park"] = None
         st.pop("park_requested", None)
         st = _enter_slot_or_wait(cfg, st, "IMPLEMENTING", "spec_accepted", by=by,
@@ -11868,6 +11920,7 @@ def apply_waive_advisory(cfg, campaign, *, by="conductor", busy=None, slots=None
 
     The resume runs outside the item lock (`decisions.record` takes the decisions lock first),
     so the waive lock makes a duplicate run wait and then see `already applied`."""
+    _check_waive_args(cfg, campaign, by)
     with store.waive_lock(cfg, campaign):
         return _apply_waive_advisory(cfg, campaign, by=by, busy=busy, slots=slots)
 
@@ -11887,7 +11940,7 @@ def _apply_waive_advisory(cfg, campaign, *, by, busy, slots) -> dict:
         profile = resolve_profile(cfg, st.get("profile"),
                                   project_root=(st.get("repo") or {}).get("root"))
         spec_review = _load_spec_review_for_park(cfg, st)
-        clf = classify_advisory_park(st, profile, spec_review)
+        clf = _refuse_unreviewed_spec(st, classify_advisory_park(st, profile, spec_review), by=by)
         if clf["kind"] != "waive":
             raise ValueError(clf["message"])
         worktree = Path(st["repo"]["worktree"])
@@ -11920,10 +11973,10 @@ def _apply_waive_advisory(cfg, campaign, *, by, busy, slots) -> dict:
                     head = _commit_waiver_spec(ctx, st, spec_rel, msg)
                 else:
                     head = None
-            except (GitError, ValueError, OSError):
+            except (GitError, ValueError, OSError) as e:
                 git.git(worktree, "restore", "--source=HEAD", "--staged", "--worktree", "--",
                         spec_rel, check=False)
-                raise ValueError("commit failed")
+                raise ValueError(f"commit failed: {getattr(e, 'tail', None) or e}") from e
             if head:
                 st["repo"]["head"] = head
                 store.append_event(cfg, st["id"], "commit", {"sha": head, "message": msg}, by=by)

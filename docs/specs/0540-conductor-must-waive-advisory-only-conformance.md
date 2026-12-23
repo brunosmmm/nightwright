@@ -271,10 +271,21 @@ Where the code goes further than the Design above, or differs from it:
   go to `review_carry`, and every reviewer runs again. A later advisory park closes.
 - `--json` emits one `nw.queue.waive_advisory.v1` document on stdout, including for a refusal and
   for `already applied`. A dry run on a waived campaign also prints `already applied`.
-- `--by` completes from the mailbox addresses (SPEC-0582); an unknown one is a plain error.
+- `--by` completes from the mailbox addresses (SPEC-0582).
 - **Skill rows:** both rows fall through on `not an advisory-only review park` or
   `worktree is dirty` only while the campaign is still `PARKED`, retry `--yes` once on any other
   failure, and stop when the campaign has moved on.
+- **Reviewed spec:** a spec-review waive needs `HEAD` to hold the spec whose sha256 is
+  `spec_review.sha` (raw worktree bytes; a CRLF form of an LF blob matches), or this waiver's own
+  accept commit of it. Otherwise it refuses with `not an advisory-only review park: the spec at
+  HEAD differs from the reviewed spec`.
+- A bad `--by` (including `human`) or an unknown campaign id is refused, dry run and `--yes`
+  alike, before any lock creates a directory.
+- Git failures are reported as errors carrying git's output; with `--json` every `ValueError` or
+  git failure is one `refuse` document with a non-zero exit.
+- A `## Clock Log` line inside a code fence is ignored. An untouched CRLF checkout of an LF spec
+  is not dirty. A spec-review waive drops a pending decision request as a resume does.
+- The skill rows pass `--fact` in single quotes, not the double quotes of the Design text.
 
 ## Alternatives considered
 
