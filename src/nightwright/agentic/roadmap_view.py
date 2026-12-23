@@ -28,11 +28,14 @@ SECTIONS = (("running", "Running"), ("parked", "Parked"), ("queued", "Queued"),
             ("open_projects", "Open projects"))
 _NOTES = {"ABANDONED": "campaign abandoned", "MERGED": "campaign merged",
           "HANDED_OFF": "campaign handed off"}
-_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
-_BOX_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+\[([ xX])\]")
+# a backtick fence's info string holds no backtick (CommonMark): such a line is inline code
+_FENCE_RE = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$")
+_BOX_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+\[([ xX~-])\]")    # `~` / `-`: partly done
 _BLOCK_RE = re.compile(r"^---\n(.*?)\n---\n", re.S)
 _PLAIN_FIELDS = {key: re.compile(rf"[ \t]+({value})[ \t]*") for key, value in
                  (("id", r"[A-Z]+-\d+"), ("status", r"[a-z-]+"), ("parent", r"[A-Z]+-\d+"))}
+UNREADABLE = "_unreadable"                                  # marks `_salvage`d front matter
+_SALVAGE_RE = re.compile(r"^(id|title|status|kind|parent|source_idea):[ \t]*(.*?)[ \t]*$", re.M)
 _STARS_RE = re.compile(r"^\*+[ \t]")
 _HEADING_RE = re.compile(r"^\*+[ \t]+([^\s*]+)(?=\s|$)")
 _PROPERTY_RE = re.compile(r"^:([^:\s]+):\s*(.*)$")
@@ -52,7 +55,7 @@ def ticked_not_closed(body: str) -> bool:
             continue
         box = _BOX_RE.match(line)
         if box:
-            if box.group(1) == " ":
+            if box.group(1) not in "xX":
                 return False
             boxes += 1
     return boxes > 0
@@ -76,22 +79,35 @@ def _closed_fields(text: str) -> dict | None:
     return fields if fields["status"] in CLOSED else None
 
 
+def _salvage(path: Path, text: str) -> dict:
+    """What a spec whose front matter does not parse still says in plain lines, so that it stays
+    listed and counted in its epic instead of vanishing."""
+    block = _BLOCK_RE.match(text)
+    got = {k: v.strip("\"'") for k, v in _SALVAGE_RE.findall(block.group(1) if block else "")}
+    if not re.fullmatch(r"[A-Z]+-\d+", got.get("id", "")):
+        got["id"] = f"SPEC-{path.name[:4]}"
+    return {**got, "title": got.get("title") or path.stem, "status": got.get("status") or "?",
+            UNREADABLE: True}
+
+
 def _read_specs(specs_dir) -> dict:
-    """`{id: (front matter, body)}` of every readable spec file; a finished spec carries only the
-    fields `_closed_fields` reads."""
+    """`{id: (front matter, body)}` of every spec file; a finished spec carries only the fields
+    `_closed_fields` reads, one that does not parse what `_salvage` finds."""
     out = {}
     for path in sorted(Path(specs_dir).glob("[0-9]*.md")):
         if path.name.endswith(".contract.md"):
             continue
+        text, body = "", ""
         try:
             text = path.read_text(encoding="utf-8")
-            fm, body = _closed_fields(text), ""
+            fm = _closed_fields(text)
             if fm is None:
                 fm, body = split_frontmatter(text)
         except (OSError, ValueError, yaml.YAMLError, RecursionError, MemoryError):
-            continue
-        if isinstance(fm, dict) and fm.get("id"):
-            out[str(fm["id"])] = (fm, body)
+            fm = None
+        if not (isinstance(fm, dict) and fm.get("id")):
+            fm, body = _salvage(path, text), ""
+        out[str(fm["id"])] = (fm, body)
     return out
 
 
@@ -107,7 +123,7 @@ def _delivered(cfg, specs_dir, specs: dict, dep: str, spec_id: str, project: str
     """Delivery for a spec with no queued campaign, as `unqueued_view` decides it."""
     known = specs.get(dep, ({},))[0]
     # an internal spec already read; `superseded` needs its whole front matter and replacements
-    if known and str(known.get("status") or "") != "superseded":
+    if known and not known.get(UNREADABLE) and str(known.get("status") or "") != "superseded":
         return Q.dependency_met(specs_dir, dep, known, {spec_id})[0]
     if (Q._dep_campaign(cfg, dep, project) or {}).get("state") == "MERGED":
         return True
@@ -190,12 +206,16 @@ def _idea_heads(text: str, states: set):
 
 def _open_ideas(cfg) -> int | None:
     """Open internal ideas over the org corpus; None when the ideas file (or another org source)
-    cannot be read, never a false 0."""
+    is missing or cannot be read, never a false 0."""
     path = cfg.get("org_ideas_file")
     if not path and not cfg.get("org_files"):
         return None
     todo, done = ORG._split_keywords(cfg.get("org_idea_keywords") or [])
     states, count = {*todo, *done}, 0
+    for entry in cfg.get("org_files") or []:    # a missing path would read as an empty glob
+        entry = os.path.expanduser(str(entry))
+        if not any(c in entry for c in "*?[") and not os.path.exists(entry):
+            return None
     try:
         if path:
             Path(os.path.expanduser(str(path))).read_text(encoding="utf-8")
@@ -210,8 +230,13 @@ def _open_ideas(cfg) -> int | None:
 
 def _collect(cfg, specs_dir, specs: dict, campaigns: list) -> tuple[dict, dict, dict]:
     """`(rows, live, newest)` keyed by row key: a listed spec's id, else the campaign id."""
-    listed = {sid: fm for sid, (fm, _) in specs.items()
-              if str(fm.get("status") or "") in UNFINISHED and sid != "SPEC-0000"}
+    listed = {}
+    for sid, (fm, _) in specs.items():
+        status = str(fm.get("status") or "")
+        # an unreadable status may be unfinished: list it unless it clearly says closed
+        unfinished = status not in CLOSED if fm.get(UNREADABLE) else status in UNFINISHED
+        if unfinished and sid != "SPEC-0000":
+            listed[sid] = fm
     claims: dict = {}
     for sid, fm in listed.items():
         if fm.get("source_idea"):
@@ -252,6 +277,8 @@ def _collect(cfg, specs_dir, specs: dict, campaigns: list) -> tuple[dict, dict, 
                        note=_NOTES.get(last.get("state")))
         if group:
             newest[sid] = _newest(group).get("state")
+        if fm.get(UNREADABLE):
+            row["note"] = "unreadable front matter"
         rows[sid] = row
     for st in loose:
         key = str(st.get("id"))
@@ -303,6 +330,11 @@ def _section(row: dict, st: dict | None, newest: str | None, blocked: bool,
 
 def build(cfg) -> dict:
     """The roadmap document. Raises ValueError without an internal specs directory."""
+    with Q.read_once():
+        return _build(cfg)
+
+
+def _build(cfg) -> dict:
     specs_dir = SP._specs_dir(cfg)
     specs = _read_specs(specs_dir)
     campaigns = store.list_campaigns(cfg, include_terminal=True)
@@ -358,7 +390,8 @@ def build(cfg) -> dict:
         rows[parent]["children"] = [rows[k] for k in sorted(kids, key=order)]
     found: dict = {}
     for key in sorted(top, key=order):
-        blocked = bool(unmet[key]) or key in cycle_of
+        unreadable = key in spec_keys and specs[key][0].get(UNREADABLE)
+        blocked = bool(unmet[key]) or key in cycle_of or bool(unreadable)   # admission blocks it
         section = _section(rows[key], live.get(key), newest.get(key), blocked, parts.get(key))
         found.setdefault(section, []).append(rows[key])
 

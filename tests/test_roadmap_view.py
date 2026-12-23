@@ -7,6 +7,7 @@ import yaml
 from click.testing import CliRunner
 
 from fixtures.dashboard_data import _campaign, make_cfg
+from nightwright import org as ORG
 from nightwright.agentic import queue as Q
 from nightwright.agentic import roadmap_view as RV
 from nightwright.cli import cli
@@ -242,7 +243,9 @@ def test_summary(cfg, tmp_path):
 @pytest.mark.parametrize("body,expected", [
     ("- [x] a\n- [X] b\n", True), ("- [x] a\n- [ ] b\n", False), ("no boxes\n", False),
     ("- [x] a\n```\n- [ ] sample\n```\n", True), ("````\n```\n- [x] sample\n````\n", False),
-    ("  1. [x] numbered\n~~~md\n- [ ] sample\n~~~\n", True)])
+    ("  1. [x] numbered\n~~~md\n- [ ] sample\n~~~\n", True),
+    ("- [x] a\n```x``` is the syntax\n- [ ] b\n", False), ("- [x] a\n- [-] b\n", False),
+    ("- [x] a\n- [~] b\n", False)])
 def test_ticked_not_closed(cfg, body, expected):
     spec(cfg, 1, "in-progress", body=body)
     assert by_id(RV.build(cfg))[S(1)]["ticked_not_closed"] is expected
@@ -259,6 +262,9 @@ def test_cli_text_and_json_write_nothing(cfg, tmp_path, monkeypatch):
     spec(cfg, 3, kind="epic"), spec(cfg, 30, "done", parent=S(3))
     spec(cfg, 4), camp(cfg, "c4", "ABANDONED", 4)
     camp(cfg, "c5", "PARKED", spec_id="OTHR-0001", project="other", park={"reason": "budget_cap"})
+    spec(cfg, 6, deps=(7,)), spec(cfg, 7, deps=(6,))
+    spec(cfg, 8), camp(cfg, "c8", "QUEUED", 8,
+                       park_requested={"by": "pat", "detail": "wait for me", "reason": "manual"})
     monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
     monkeypatch.setattr(Q, "unqueued_view", lambda *a, **k: pytest.fail("unqueued_view called"))
     before = _snapshot(tmp_path)
@@ -270,7 +276,10 @@ def test_cli_text_and_json_write_nothing(cfg, tmp_path, monkeypatch):
     assert _snapshot(tmp_path) == before
     lines = text.output.splitlines()
     free = Q.slots_for(cfg)
-    assert lines[0] == f"0 running · {free} free slots · 1 queued"
+    assert lines[0] == f"0 running · {free} free slots · 2 queued"
+    assert f"  {S(6)}  Spec 6  accepted  Frees 1  cycle with {S(7)}" in lines
+    held = next(l for l in lines if l.startswith(f"  {S(8)}"))
+    assert "park requested by pat: wait for me" in held, held
     assert f"  {S(1)}  {' '.join(title.split())}  accepted  Frees 1" in lines
     child = next(l for l in lines if l.startswith(f"    {S(2)}"))
     for piece in ("QUEUED", "also needs SPEC-0900", "  queued  ", "blocked: waiting on SPEC-0001",
@@ -284,3 +293,163 @@ def test_cli_text_and_json_write_nothing(cfg, tmp_path, monkeypatch):
 
 def test_nothing_queued(cfg):
     assert RV.text_lines(RV.build(cfg))[0].endswith("· nothing queued")
+
+
+def test_parked_and_waiting_rows(cfg):
+    spec(cfg, 1)
+    spec(cfg, 2, deps=(1,)), camp(cfg, "c2", "PARKED", 2, park={"reason": "gate_red"})
+    spec(cfg, 3), camp(cfg, "c3", "WAITING", 3)
+    spec(cfg, 4, deps=(1,)), camp(cfg, "c4", "WAITING", 4)
+    spec(cfg, 5, deps=(900,)), camp(cfg, "c5", "QUEUED", 5)     # nothing listed to nest under
+    doc = RV.build(cfg)
+    rows = by_id(doc)
+    assert sections(doc) == {"parked": [S(2)], "queued": [S(3), S(5)], "can_start": [S(1)]}
+    assert rows[S(2)]["also_needs"] == [S(1)]
+    assert ids(rows[S(1)]["children"]) == [S(4)]
+    assert rows[S(5)]["also_needs"] == [S(900)]
+
+
+def test_a_queued_campaign_uses_the_admission_list(cfg, monkeypatch):
+    spec(cfg, 1), spec(cfg, 2), spec(cfg, 3, "done")
+    spec(cfg, 4, deps=(1,)), camp(cfg, "c4", "QUEUED", 4)
+    # the campaign's branch copy of the spec, which admission reads, says otherwise
+    monkeypatch.setattr(Q, "_admission_frontmatter", lambda st: {
+        "id": S(4), "status": "accepted", "depends_on": [S(2), S(3)]})
+    rows = by_id(RV.build(cfg))
+    assert ids(rows[S(2)]["children"]) == [S(4)] and rows[S(1)]["children"] == []
+    assert rows[S(4)]["also_needs"] == []                       # done, so hidden
+
+
+def test_rows_without_a_listed_spec_have_dependencies(cfg, tmp_path):
+    other = {**cfg, "specs_dir": str(tmp_path / "other" / "docs" / "specs")}
+    (tmp_path / "other" / "docs" / "specs").mkdir(parents=True)
+    spec(other, 1), spec(other, 2, deps=(1,)), spec(other, 3, deps=(1,))
+    spec(cfg, 1)                                                # same id, another project
+    camp(other, "o1", "PARKED", 1, project="other")
+    camp(other, "o2", "QUEUED", 2, project="other")
+    camp(other, "o3", "WAITING", 3, project="other")
+    spec(cfg, 5, deps=(50,)), camp(cfg, "c50", "PARKED", 50)    # its spec is not on the base yet
+    doc = RV.build(cfg)
+    got = {(r["id"], r["project"]): r for r in flat(doc)}
+    loose = got[S(1), "other"]
+    assert [(r["id"], r["project"]) for r in loose["children"]] == [(S(2), "other"),
+                                                                   (S(3), "other")]
+    assert loose["frees"] == 0                                  # no listed spec waits on it
+    assert got[S(1), "Meta-Tools"]["children"] == [] and got[S(1), "Meta-Tools"]["frees"] == 0
+    assert ids(got[S(50), "Meta-Tools"]["children"]) == [S(5)]
+    assert got[S(50), "Meta-Tools"]["frees"] == 1
+
+
+def test_children_are_ordered_by_frees_before_id(cfg):
+    spec(cfg, 1), spec(cfg, 2, deps=(1,)), spec(cfg, 3, deps=(1,)), spec(cfg, 4, deps=(3,))
+    assert ids(by_id(RV.build(cfg))[S(1)]["children"]) == [S(3), S(2)]
+
+
+def test_no_free_slot_below_zero(cfg):
+    total = Q.slots_for(cfg)
+    for n in range(1, total + 3):
+        spec(cfg, n), camp(cfg, f"c{n}", "IMPLEMENTING", n)
+    assert RV.build(cfg)["summary"]["slots"] == {"total": total, "busy": total + 2, "free": 0}
+
+
+@pytest.mark.parametrize("state,section", [("IMPLEMENTING", "running"), ("PARKED", "parked"),
+                                           ("QUEUED", "queued")])
+def test_a_live_cycle_member_keeps_its_own_section(cfg, state, section):
+    spec(cfg, 1, deps=(2,)), spec(cfg, 2, deps=(1,))
+    camp(cfg, "c1", state, 1)
+    doc = RV.build(cfg)
+    rows = by_id(doc)
+    assert sections(doc) == {section: [S(1)], "blocked": [S(2)]}
+    assert rows[S(1)]["cycle"] == [S(2)] and rows[S(2)]["cycle"] == [S(1)]
+    assert rows[S(1)]["also_needs"] == ([] if state == "QUEUED" else [S(2)])
+
+
+def test_section_precedence(cfg):
+    spec(cfg, 1, "draft"), camp(cfg, "c1", "ABANDONED", 1)
+    spec(cfg, 2, "in-progress"), camp(cfg, "c2", "ABANDONED", 2)
+    spec(cfg, 3, kind="epic"), camp(cfg, "c3", "ABANDONED", 3)
+    spec(cfg, 4, kind="epic", deps=(900,))
+    assert sections(RV.build(cfg)) == {"stopped": [S(1), S(2)], "blocked": [S(4)],
+                                       "open_projects": [S(3)]}
+
+
+def test_the_row_takes_the_newest_live_campaign_then_the_highest_id(cfg):
+    spec(cfg, 1), spec(cfg, 2), spec(cfg, 3)
+    camp(cfg, "c1-new", "IMPLEMENTING", 1, age=10), camp(cfg, "c1-old", "PARKED", 1, age=50)
+    camp(cfg, "c2-a", "IMPLEMENTING", 2), camp(cfg, "c2-b", "PARKED", 2)
+    camp(cfg, "c3-b", "ABANDONED", 3), camp(cfg, "c3-a", "MERGED", 3)
+    rows = by_id(RV.build(cfg))
+    assert [rows[S(n)]["campaign"] for n in (1, 2, 3)] == ["c1-new", "c2-b", "c3-b"]
+
+
+def raw_spec(cfg, n, front):
+    with open(f"{cfg['specs_dir']}/{n:04d}-s{n}.md", "w", encoding="utf-8") as f:
+        f.write(f"---\n{front}\n---\n- [x] a\n")
+
+
+def test_an_unreadable_spec_stays_listed_and_keeps_its_epic_open(cfg):
+    spec(cfg, 1, kind="epic")
+    raw_spec(cfg, 2, f'id: "{S(2)}"\nstatus: "done"\nparent: "{S(1)}"')       # full YAML
+    raw_spec(cfg, 3, f"id: {S(3)}\ntitle: Fix: thing\nstatus: accepted\nparent: {S(1)}")
+    raw_spec(cfg, 4, "title: [unclosed")                         # nothing to go by
+    spec(cfg, 5, deps=(3,))
+    doc = RV.build(cfg)
+    rows = by_id(doc)
+    assert sections(doc) == {"blocked": [S(3), S(4)], "open_projects": [S(1)]}
+    assert rows[S(1)]["parts"] == {"finished": 1, "total": 2}
+    assert rows[S(3)]["note"] == "unreadable front matter" and rows[S(3)]["title"] == "Fix: thing"
+    assert ids(rows[S(3)]["children"]) == [S(5)]
+
+
+@pytest.mark.parametrize("state", ["PARKED", "QUEUED", "IMPLEMENTING"])
+def test_invalid_yaml_under_a_live_campaign_does_not_fail_the_view(cfg, state):
+    raw_spec(cfg, 1, f"id: {S(1)}\ntitle: Fix: thing\nstatus: accepted")
+    camp(cfg, "c1", state, 1)
+    assert by_id(RV.build(cfg))[S(1)]["campaign"] == "c1"
+
+
+def test_a_merged_campaign_delivers_an_outbound_dependency(cfg):
+    spec(cfg, 1, depends_on=["OTHR-0001"])
+    assert sections(RV.build(cfg)) == {"blocked": [S(1)]}
+    camp(cfg, "o", "MERGED", spec_id="OTHR-0001")
+    assert sections(RV.build(cfg)) == {"can_start": [S(1)]}
+
+
+def test_an_org_source_that_cannot_be_read_gives_no_idea_count(cfg, tmp_path):
+    bad = tmp_path / "bad.org"
+    bad.write_bytes(b"\xff\xfe")
+    for extra in (str(bad), str(tmp_path / "gone")):
+        doc = RV.build({**cfg, "org_files": [*cfg["org_files"], extra]})
+        assert doc["summary"]["ideas"] is None
+        assert RV.text_lines(doc)[-1].endswith("open ideas: unknown")
+    assert RV.build({**cfg, "org_files": [str(tmp_path / "*.nothing")]})["summary"]["ideas"] == 0
+
+
+def test_no_specs_directory_is_a_cli_error(cfg, monkeypatch):
+    def none(_cfg):
+        raise ValueError("cannot locate the internal specs directory")
+    monkeypatch.setattr("nightwright.specs._specs_dir", none)
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    r = CliRunner().invoke(cli, ["queue", "roadmap"])
+    assert r.exit_code == 1 and "cannot locate the internal specs directory" in r.output
+
+
+def test_one_build_loads_the_ideas_and_each_dependency_file_once(cfg, tmp_path, monkeypatch):
+    (tmp_path / "ideas.org").write_text("#+TODO: IDEA INCUBATE SPECCED | DONE_IDEA\n"
+                                        "* IDEA one\n:PROPERTIES:\n:ID: IDEA-1\n:END:\n"
+                                        "* IDEA two\n:PROPERTIES:\n:ID: IDEA-2\n:END:\n")
+    for n in (1, 2):
+        camp(cfg, f"i{n}", "QUEUED", kind="idea", idea={"id": f"IDEA-{n}", "heading": "h"})
+    spec(cfg, 1, "superseded", superseded_by=S(2)), spec(cfg, 2)
+    spec(cfg, 3, deps=(1,)), spec(cfg, 4, deps=(1,))
+    loads, reads = [], []
+    real_load, real_read = ORG.load_tasks, Q._load_frontmatter_text
+    monkeypatch.setattr(ORG, "load_tasks", lambda c: loads.append(1) or real_load(c))
+    monkeypatch.setattr(Q, "_load_frontmatter_text",
+                        lambda p: reads.append(str(p)) or real_read(p))
+    rows = by_id(RV.build(cfg))
+    assert rows["IDEA-1"]["blocked_by"] == [] and rows[S(3)]["also_needs"] == [S(1)]
+    assert len(loads) == 1
+    assert reads and len(reads) == len(set(reads))
+    Q._ideas(cfg), Q._ideas(cfg)                                # outside a build: fresh each time
+    assert len(loads) == 3

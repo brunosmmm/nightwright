@@ -1339,7 +1339,33 @@ def _parse_frontmatter_text(text: str) -> dict | None:
     return fm if isinstance(fm, dict) else None
 
 
+_READ_ONCE = threading.local()
+
+
+@contextmanager
+def read_once():
+    """SPEC-0632: for one read-only view on this thread, load the org ideas and read each
+    dependency spec file once. The rules are unchanged, and nothing outside sees the memo."""
+    outer = getattr(_READ_ONCE, "memo", None)
+    _READ_ONCE.memo = {} if outer is None else outer
+    try:
+        yield
+    finally:
+        _READ_ONCE.memo = outer
+
+
 def _read_frontmatter_text(path) -> dict | None:
+    """`_load_frontmatter_text`, once per file inside `read_once`."""
+    memo = getattr(_READ_ONCE, "memo", None)
+    if memo is None:
+        return _load_frontmatter_text(path)
+    key = ("front matter", str(path))
+    if key not in memo:
+        memo[key] = _load_frontmatter_text(path)
+    return memo[key]
+
+
+def _load_frontmatter_text(path) -> dict | None:
     """Frontmatter of the spec file at `path`: ``None`` when it is unreadable (missing, not a
     regular file, over `MAX_WORKTREE_SPEC_BYTES`, not UTF-8, invalid YAML, too deep); ``{}`` when
     the file has no mapping frontmatter (a present spec with no status)."""
@@ -4979,10 +5005,17 @@ def _clear_handed_off_on_requeue(cfg, spec_id: str, campaign: str, by: str,
 
 
 def _ideas(cfg):
-    """Every idea task, freshly loaded (org writes can land within one mtime tick)."""
+    """Every idea task, freshly loaded (org writes can land within one mtime tick); inside
+    `read_once`, loaded once."""
+    memo = getattr(_READ_ONCE, "memo", None)
+    if memo is not None and "ideas" in memo:
+        return list(memo["ideas"])
     from .. import org as ORG
     ORG.invalidate_tasks_cache()
-    return ORG.filter_tasks(ORG.load_tasks(cfg), is_idea=True)
+    ideas = ORG.filter_tasks(ORG.load_tasks(cfg), is_idea=True)
+    if memo is not None:
+        memo["ideas"] = list(ideas)
+    return ideas
 
 
 def _dispatch_resolver(ctx: _Ctx, state: dict, res: StepResult, park: dict, events: list) -> str:
@@ -9496,7 +9529,7 @@ def _spec_meta(state: dict) -> dict:
         return {"title": hit[1]["title"], "depends_on": list(hit[1]["depends_on"])}
     try:
         fm, _ = split_frontmatter(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, yaml.YAMLError, RecursionError):
         return none
     fm = fm if isinstance(fm, dict) else {}
     meta = {"title": str(fm.get("title") or "") or None,

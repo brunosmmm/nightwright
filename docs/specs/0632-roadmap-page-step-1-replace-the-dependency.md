@@ -244,24 +244,46 @@ finished and idea counts.
 - Timing on 8 CPUs, load about 5: `build` 1.94 s on the first run, then 1.35 s; `nw queue
   roadmap --json` 1.99 to 2.06 s including interpreter start. At load 12 to 14 `build` took 2.4
   to 3.7 s.
+- After the review fixes: `tests/test_roadmap_view.py` 42 passed; 12 deliberate breakages of the
+  view (never-nested parked rows, the admission list, row ordering, the slot clamp, the hold and
+  cycle text, the once-per-build read and others) each failed it. The fast-tier tests that use the
+  changed `queue` helpers, with the dashboard tests: 1545 passed, 3 skipped.
+  `tools/test_tiers.py --check` exit 0. On real data at load about 3.5, `build` took 1.28 to
+  1.31 s, `nw queue roadmap --json` 2.00 to 2.06 s including interpreter start, and the recount
+  matched again (35 unfinished, 23 work, 9 without unfinished dependencies, 14 waiting).
 
 ### As shipped
 
-- **Sections 4 and 5 (spec review finding):** an `accepted` spec whose newest campaign is
-  `MERGED` or `HANDED_OFF` is in **Started but nobody working on it**, not **Can start**: its work
-  is already delivered or has an open PR.
+- **Sections 4 and 5 differ from the table above** (spec review finding). This entry overrides
+  those two rows, the "first the table gives it" reading of the second acceptance criterion and
+  the test plan's "older abandoned campaign" bullet for this case; the Design and Test plan text
+  stay as accepted. As built:
+  - **Can start:** a non-epic `accepted` spec with no unmet dependency whose newest campaign is
+    not `ABANDONED`, `MERGED` or `HANDED_OFF`.
+  - **Started but nobody working on it:** a non-epic spec with no unmet dependency and no live
+    campaign that is `in-progress` with a newest campaign not `ABANDONED`, or `accepted` with a
+    newest campaign `MERGED` or `HANDED_OFF` (its work is delivered or has an open PR).
 - Rows carry one extra key, `hold`: the SPEC-0631 `held by …` / `park requested by …` line, which
   the text output prints.
 - `frees` counts listed specs only; a campaign row without a listed spec can carry a waiting
   chain but is not counted. A self-loop's `cycle` is the row's own id, so it stays visible.
 - `ideas` reads only the headings and property drawers of the org sources (parsing them with
   orgparse took about 10 s) and applies `idea_is_open` and `is_internal_idea` to them. It counts
-  every configured org source, and is `null` when any of them or the ideas file cannot be read.
+  every configured org source, and is `null` when the ideas file or any of them is missing or
+  cannot be read.
 - A finished spec is read for `id`, `status` and `parent` only, falling back to full YAML when
   they are not plain lines.
-- **Limit of the 2 s target:** a `QUEUED` idea campaign without a spec that no `after` entry
-  blocks makes `backlog_view` reparse the org corpus (admission's `_idea_task`), about 10 s
-  more each on the real data. `nw queue list` pays the same. Not changed here.
+- A spec whose front matter does not parse is not dropped: its `id`, `title`, `status` and
+  `parent` are read from plain lines (the file name gives the id if need be). Unless its status
+  clearly says closed it is listed with the note `unreadable front matter`, in **Blocked** when
+  no campaign is live, and it keeps its epic open.
+- A box marked `[-]` or `[~]` counts as unticked.
+- **Two changes in `queue.py`:** `read_once()` lets one `build` load the org ideas and each
+  dependency spec file once, on this thread only and without changing any admission rule; and
+  `_spec_meta` no longer raises on invalid YAML, which also covers the other list views.
+- **Limit of the 2 s target:** when a `QUEUED` idea campaign without a spec is not blocked by an
+  `after` entry, admission's idea lookup loads the org corpus, about 10 s more on the real data.
+  It is now once per build, not once per such campaign.
 
 ## Rollout / migration
 
