@@ -54,8 +54,9 @@ lists no `supersedes`, and SPEC-0638 gets a visible dated note.
 Inside `@media (max-width: 760px)`, `.road-head` becomes a grid with the columns
 `minmax(0, 1fr) auto`. The `h3` takes the first column and the fold button the second, on the same
 row, at the right. Every other child of the head (state words, bar, counts, `Also waits for`) spans
-both columns (`grid-column: 1 / -1`). The button keeps its 44 px minimum height, does not wrap its
-label (`white-space: nowrap`), and a long project name wraps in its own column. This covers all
+both columns (`grid-column: 1 / -1`). The button keeps its 44 px minimum height; the `auto` column keeps
+its label on one line (no `white-space` rule, which the SPEC-0638 asset test forbids), and a long
+project name wraps in its own column. This covers all
 three lane kinds (project, `Not in a project`, `Ready to close`). The head's DOM order (title, then
 fold) already matches, so `app.js` does not change for this. Wider screens keep their rules.
 
@@ -139,7 +140,7 @@ No new test module; each extended module keeps its one tier marker, and
     project count alone; with none closable it starts `0 projects`.
 - **Assets** (`tests/test_dashboard_assets.py`):
   - AC1: the 760 px media block holds the `.road-head` grid, the full-width rule for its other
-    children and the fold button's column and `nowrap`; the wide rules still hide the button.
+    children and the fold button's column; the wide rules still hide the button.
   - AC4: `.road-panel .road-act:not(:empty)` declares no background or padding; the panel rules
     give the go button, preview and message the colours and focus outlines above.
   - `python3 tools/dashboard_contrast.py` still passes; add any new text and background pair to it.
