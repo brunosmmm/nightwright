@@ -399,23 +399,25 @@ def _rg_dirs_live_matches(base: Path, stored_dirs) -> bool:
     known = {rel: mtime for rel, mtime in key}
     found: set[str] = set()
 
-    def walk_dirs(root: Path, prefix: str) -> bool:
+    def walk_dirs(root: str | Path, prefix: str) -> bool:
+        # scandir, not Path.iterdir: this runs for every terminal campaign on each warm read
         try:
-            entries = list(root.iterdir())
+            with os.scandir(root) as it:
+                entries = list(it)
         except OSError:
             return prefix in known
         for ent in entries:
-            if not ent.is_dir():
-                continue
-            rel = f"{prefix}/{ent.name}"
             try:
+                if not ent.is_dir():
+                    continue
+                rel = f"{prefix}/{ent.name}"
                 live_m = ent.stat().st_mtime_ns
             except OSError:
                 return False
             if rel not in known or known[rel] != live_m:
                 return False
             found.add(rel)
-            if not walk_dirs(ent, rel):
+            if not walk_dirs(ent.path, rel):
                 return False
         return True
 
@@ -545,12 +547,12 @@ def _campaign_records_files_match(cfg, cid: str, stored: dict | None, rg_dirs=No
             return False
     elif not _rg_dirs_live_matches(base, rg_dirs):
         return _campaign_file_cursors(cfg, cid) == stored
-    agentic = store.agentic_dir(cfg)
+    agentic = os.fspath(store.agentic_dir(cfg))
     for rel, cursor in stored.items():
         if not isinstance(cursor, dict) or not _is_records_run_gates_path(rel):
             continue
         try:
-            st = (agentic / rel).stat()
+            st = os.stat(os.path.join(agentic, rel))
         except OSError:
             return False
         if st.st_size != cursor.get("size") or st.st_mtime_ns != cursor.get("mtime_ns"):
