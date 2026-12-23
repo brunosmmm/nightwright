@@ -1,0 +1,320 @@
+---
+id: SPEC-0638
+title: "Roadmap page: replace the list with project lanes"
+status: proposed
+owner: user
+created: 2026-12-23
+milestone: "M9: agentic workflow"
+kind: feature
+tags: [agentic, dashboard, observability, queue]
+source_idea: IDEA-1583
+depends_on: [SPEC-0620, SPEC-0632, SPEC-0635, SPEC-0636, SPEC-0637]
+---
+
+## Context
+
+The dashboard's `#/roadmap` page is a list of unfinished specs
+([SPEC-0635](./0635-roadmap-page-step-2-rows-open-in-place-to-show.md),
+[SPEC-0636](./0636-roadmap-page-rows-open-in-place-refreshes-keep.md),
+[SPEC-0637](./0637-roadmap-page-step-3-add-to-queue-and-ask-the.md)) over the data of
+[SPEC-0632](./0632-roadmap-page-step-1-replace-the-dependency.md). The human does not like the
+list: it does not show how far each project is, what order things must happen in, or which work
+holds up the most. They were shown three clickable mockups with real data and left the choice to
+the steward, who chose project lanes.
+
+The reference is [`docs/design/roadmap-lanes-mockup.html`](../design/roadmap-lanes-mockup.html).
+Its layout and behaviour are part of this spec. Where this text and the mockup differ, this text
+wins: the mockup has no campaigns running, uses `innerHTML` and inline styles, and simulates the
+phone with a button.
+
+## Goals / Non-goals
+
+**Goals**
+- One lane per open project with a progress bar, and its open specs as blocks in dependency order.
+- What holds up the most is visible at a glance, and selecting a block shows its whole chain.
+- Nothing the list shows today is lost, including campaign states and the SPEC-0637 actions.
+- It works at 360 px and at about 1500 px, in light and dark, under the existing CSP.
+
+**Non-goals**
+- No new route, action, dependency or build step. `nw queue roadmap` text output does not change.
+- No change to which actions a row offers, to admission, or to delivery rules.
+- No zoom, drag, filter or search on the page.
+
+## Decision
+
+The list is replaced, in one change, by project lanes built from `GET /api/roadmap`. The document
+gains four row keys and nothing else. The lane layout is a pure function in a new static file,
+and the page draws blocks as native buttons with SVG lines behind them. Specs get an optional
+`short_title` front matter key.
+
+This replaces the **page** rules of earlier specs. Their other rules stay in force, so they stay
+`done` and this spec lists no `supersedes`; instead each gets a visible dated note (see Rollout).
+
+| Earlier rule | Replaced by |
+|---|---|
+| SPEC-0635 Page: first line, sections, rows, last line | Lanes and blocks below. Fetching, timers, errors and messages stay. |
+| SPEC-0636 Row and details, Patching, Reading position | Panel, Refresh below. |
+| SPEC-0637 Page: action area inside an opened row | The same action area inside the panel. |
+| SPEC-0632 and SPEC-0637 server, view, routes, CLI | Unchanged, apart from the new keys. |
+
+## Design
+
+### Data (`agentic/roadmap_view.py`)
+
+New keys only, so the schema name stays `nw.dashboard.roadmap.v1`. `_text_row` ignores them.
+
+| Key | Value |
+|---|---|
+| `short_title` | The spec's `short_title`; else its `title` cut at the first `:`, `;`, `,`, `(`, `[`, em dash, en dash or spaced hyphen, and trimmed. An empty cut gives the full title. A hyphen inside a word does not cut. A campaign row without a spec uses its title the same way. Null when there is no title. |
+| `section` | The `_section` key of this row, for nested rows too, so that the page words the state by the same rule as `nw queue roadmap`. |
+| `started` | True when the row's `spec_status` is `in-progress`, or it has a live campaign that is neither `QUEUED` nor `WAITING`. |
+| `progress` | Epic rows only, else null: `{"finished", "started", "not_started", "total"}` over the epic's direct children whose status is not `superseded` or `rejected`. `finished` counts `done`; `started` counts unfinished children for which `started` is true; `not_started` is the rest. |
+
+`parts` is unchanged (the close action reads it).
+
+### Short titles (`docs/specs/spec.schema.json`, `agentic/spec_review.py`)
+
+- The schema gains optional `short_title`: a string of 1 to 40 characters. `docs/specs/SCHEMA.md`
+  and `TEMPLATE.md` describe it.
+- Spec reviews are keyed by the spec file's SHA-256, so adding a name would void an approval and
+  make Add to queue refuse the spec. `spec_sha256` therefore hashes the file without the
+  `short_title:` line of its front matter. A file without that line hashes as before, so stored
+  reviews stay valid. Body lines are never dropped.
+- Every spec that is unfinished at build time and whose cut title is longer than 32 characters or
+  reads badly gets a `short_title`. Starting list (skip any that finished meanwhile):
+  0310 Remote workers, 0348 Per-project pipeline, 0367 Stale worker refresh, 0368 Stat-dirty
+  remote gates, 0391 Gate job slot limit, 0400 Remote web dashboard, 0465 Pi on the Node SDK,
+  0466 GPT-only Pi models, 0492 Tighter affected tests, 0496 Sub-agent commits, 0506 Remote gate
+  file write-back, 0510 Slurm executor, 0513 Jobs survive sleep, 0514 Slurm job accounting,
+  0515 OOM kills, 0516 Slurm controller box, 0519 Retire nw admission, 0520 Retire nw placement,
+  0556 Resumable agent sessions, 0608 Flow visualization.
+
+### Which lane (page)
+
+The page flattens every `sections[].rows[].children` tree into rows by `key`. An **epic row** has
+`kind` `epic`; every other row is a **spec row** and is shown as exactly one block. Each epic row
+is shown exactly once too.
+
+1. **Project lanes:** one per epic row that has at least one spec row whose `parent.id` is its id.
+   Most such rows first, then by id.
+2. **Not in a project:** spec rows whose parent is null or is not an epic row in the document,
+   including loose campaigns and other projects' campaigns (which show the project name). Rows
+   with a dependency line inside this lane form a graph; the rest follow in a grid of four columns.
+3. **Ready to close:** a card for every other epic row. Words, first match:
+   closable (`progress` or `parts` all finished, `parts.total > 0`): `N of N finished`; has open
+   child epics: `N of M finished. Waits for <their short titles> to close`; `parts.total` 0:
+   `No parts yet`. A card also shows the epic's campaign state and marks.
+
+A lane with nothing in it is not shown. A project lane that also has an open child epic says
+`Also waits for` and its name. The head of a project lane has the epic's short title (a button that
+selects the epic row), its state words and marks when it has any beyond open, the bar and the
+counts: `F of T finished`, then `S started, U not started` (zero parts omitted).
+
+The bar is solid for finished, striped for started and empty for not started. It has `role="img"`
+and a label with the three counts.
+
+Above the lanes: `N specs have nothing in their way, M are waiting, K projects are ready to close.`,
+then running, queued and free slots from `summary`. Below them: the finished and open ideas counts
+as today. With no rows the page says `No unfinished work.`
+
+### Layout (`static/lanes.js`, new, pure, no DOM)
+
+Input: all spec rows and the ids of one lane. Output: columns of ids, direct edges, and gap markers.
+
+- **Direct dependencies:** from each row's `needs`, matched to rows of the same project. A
+  dependency reachable through a longer path (over all spec rows) is left out.
+- **Columns:** a row's column is one more than the highest column of its dependencies in the lane,
+  else 0. Members of a `cycle` share one column and have no line between them; the walk always
+  ends. Within a column, most held up first, then by id.
+- **Gaps:** an edge that spans more than one column gets a 6 px gap element in every column between,
+  after the block in that column that the target directly depends on, else after the last block.
+  The line runs flat through that gap, never behind a block.
+- **Width:** at least four columns (empty ones pad). A column is at least 10rem wide; a longer
+  chain scrolls sideways inside its own lane box (`overflow-x: auto`), never the page. Columns come
+  from `grid-auto-flow: column` in the stylesheet, so no inline style is needed.
+
+A dependency with no line (outside the lane, an epic, or not listed) is written on the block:
+`Waits for NNNN` (other ids as they are).
+
+### Block
+
+A native `<button type="button" aria-pressed>` with: the number, `short_title` (else the id), the
+state words, the marks, `Holds up N` in large type when N is 2 or more, and the `Waits for` line.
+N counts the ids in `frees_ids` that are spec rows. A block with N of 1 or more is taller in steps
+by class (capped at N = 6).
+
+State words, first match:
+
+| Condition | Words |
+|---|---|
+| `section` `parked` | `Parked` |
+| `section` `queued` | `Queued` |
+| `section` `running` | `Running: ` and the campaign state in lower case |
+| `cycle` not empty | `In a cycle with NNNN` |
+| `ticked_not_closed` | `Built, needs closing`, or `Built, not closed` when `needs` is not empty |
+| `needs` not empty | `Started, nobody on it` when `started`, else `Not started` |
+| `section` `stopped` | `Stopped earlier` |
+| `section` `unattended` | `Started, nobody on it`, or `Campaign merged, not closed` when `state` is `MERGED` or `HANDED_OFF` |
+| `section` `can_start` | `Can start` |
+| otherwise | `Needs acceptance` |
+
+A blocked `draft` or `proposed` spec adds `needs acceptance`. **Marks** are the list's words,
+unchanged: the project when not the internal one, `queued` on a queued row with `needs`,
+`parked: <reason>`, the hold line, `blocked: …`, `F/T parts finished`, `close requested` and the
+note. A long mark is clamped to three lines on the block and shown whole in the panel.
+
+Appearance, SPEC-0620 tokens only (tints by `color-mix` with `--card`):
+
+- **Green** (`--c-ok` border and tint): a spec row with empty `needs` and `cycle` and no live
+  campaign.
+- **Dashed border:** `started` is false.
+- **Live campaign:** replaces green. Running: thick `--c-ok` border without tint. Parked: `--c-wait`
+  border and tint. Queued or waiting: `--c-queue` border. The words above say which.
+
+`tools/dashboard_contrast.py` gains the new text and background pairs.
+
+### Selection and panel
+
+- Selecting a block, a project name or a card sets it selected; selecting it again clears. All
+  blocks it needs and all it holds up, directly or not, are lit with it, and the lines between
+  lit blocks are thicker. Everything else in the graphs is dimmed.
+- One panel, sticky at the bottom, at most 70vh high with its own scroll: id, full title, state
+  words and all marks in full, `Waits for` (ids and short titles, else `Nothing in its way`),
+  `Holds up` (likewise, else nothing), `Also needs`, `Part of`, `Open campaign <id>` when the row
+  has a campaign, the SPEC-0637 action area with its preview, Confirm, Cancel and messages, and
+  `Close`.
+- Selecting with the keyboard moves focus to the panel; a pointer click leaves it on the block.
+  `Escape` or `Close` clears the selection and focuses the element that was selected.
+- The action area behaves exactly as SPEC-0637 says (CSRF, `aria-disabled` while busy, preview not
+  rebuilt by a refresh, focus on preview or message, fetch after apply). Its preview and result
+  belong to the row, so they are there again when the row is selected again.
+
+### Phone (at most 760 px)
+
+Lanes stack. Each has a `Show` / `Hide` button with `aria-expanded` (at least 44 px, hidden on
+wider screens so that it is not focusable there) and starts folded to name, bar and counts. The
+Ready to close and Not in a project lanes fold the same way. Open lanes show blocks in one column,
+in column order, later columns marked by a left rule. No lines or gaps are shown, and every block
+with a direct dependency says `Waits for` all of them. No sideways page scroll; every button is at
+least 44 px high.
+
+### Lines
+
+SVG `path` elements in one `aria-hidden` SVG per graph, built with `createElementNS`, positioned
+from `getBoundingClientRect`, with an arrow at the target. They are redrawn after a patch, a
+selection, a lane opening and a window resize (at most once per animation frame).
+
+### Refresh
+
+- Blocks, heads and cards are patched by row `key`, with the SPEC-0636 campaign fallback when a key
+  changes; only what differs is written. A 304 or an equal 200 writes nothing.
+- Selection, focus, open lanes (by epic key, and `loose` and `closing`), an open preview and each
+  lane box's sideways scroll are kept. A selected row that vanishes closes the panel. Leaving the
+  view clears them all, as today.
+- Reading position: the anchor is the selected element if on screen, else the first block or lane
+  head on screen whose lane and column do not change. The page scrolls by its movement. With no
+  anchor it does not scroll. `overflow-anchor: none` stays.
+
+### Removal and CSP
+
+The list's rendering code, the `.road-*` rules that only it used and their tests are removed.
+Text enters through `textContent`; styling is by class. No `innerHTML`, no `style` attribute or
+property, no CSP change. `lanes.js` is added to `assets.ROUTES` and `index.html`.
+
+## Alternatives considered
+
+- **Keep the list and add progress bars** — the order and the chains stay invisible.
+- **The other two mockups** — the steward chose lanes; this spec does not reopen that.
+- **A graph library** — a new dependency for a layout of a few dozen nodes.
+- **Layout on the server** — column and gap positions are presentation and would grow the API.
+- **Split into several specs** — half a redesign on the live page is worse than either version.
+- **Short names only for specs without a review** — leaves the most important names long.
+
+## Acceptance criteria
+
+- [ ] AC1: rows carry `short_title`, `section`, `started` and `progress` as the table says;
+      `progress` leaves out superseded and rejected children; no other key changes and the
+      `nw queue roadmap` text is unchanged.
+- [ ] AC2: the schema accepts `short_title` of 1 to 40 characters; adding, changing or removing
+      that front matter line does not change `spec_sha256`, any other edit does; the unfinished
+      specs named above have their short titles and `spec_lint` passes.
+- [ ] AC3: every row of the document is shown exactly once, in the lane or card the lane rules
+      give, with the lane order, bar, counts, waiting words and first and last lines as described.
+- [ ] AC4: blocks are in dependency columns; only direct dependencies are drawn; a line over more
+      than one column goes through a gap in each; other dependencies are written on the block;
+      a cycle and a chain of six render, the chain scrolling inside its lane only.
+- [ ] AC5: state words, marks, `Holds up N` from 2, height steps, green, dashed and campaign colours
+      follow the tables; every state and mark the list showed is still on the page.
+- [ ] AC6: selecting lights the whole chain both ways, dims the rest and opens the panel with the
+      listed content; Escape and Close return focus to the selected element.
+- [ ] AC7: both SPEC-0637 actions work from the panel with preview, confirm, cancel and result, on
+      specs and on epic cards.
+- [ ] AC8: at 360, 390 and 760 px lanes stack and start folded, there are no lines, blocks say what
+      they wait for, the page does not scroll sideways and every button is at least 44 px high.
+- [ ] AC9: a refresh keeps selection, focus, open lanes, preview and reading position, a 304 writes
+      nothing, and lines are redrawn after a resize.
+- [ ] AC10: the list code and its tests are gone; no `innerHTML`, inline style, new dependency, new
+      route or CSP change; `lanes.js` is served and packaged.
+- [ ] AC11: screenshots from real data at 390 px and about 1500 px, light and dark, match the
+      mockup's layout, and the browser console shows no CSP violation.
+- [ ] AC12: an empty roadmap shows `No unfinished work.` and a project with one spec renders.
+- [ ] AC13: SPEC-0635, SPEC-0636 and SPEC-0637 carry the dated note.
+
+## Test plan
+
+No new pytest module; each extended module keeps its one tier marker, and
+`python3 tools/test_tiers.py --check` must exit 0.
+
+- **View** (`tests/test_roadmap_view.py`), AC1: one case per cut character, a hyphenated word, an
+  explicit `short_title`, an empty cut; `section` on nested and top rows; `started` for each case;
+  `progress` with done, started, queued, superseded and rejected children. Existing text
+  assertions pass unchanged.
+- **Review hash** (`tests/test_agentic_spec_review.py`), AC2: the hash is equal with and without the line
+  and differs for a body or title edit and for a `short_title:` line in the body; a stored approval
+  still admits after the name is added.
+- **Layout** (`tests/js/page_logic.test.js`, run by `tests/test_dashboard_page_logic.py`), AC4:
+  direct-dependency reduction, a path through another lane, columns, ordering, gap placement, a
+  two-row and a three-row cycle, a chain of six, a single row, an empty input.
+- **Page** (same files, fake DOM extended with `createElementNS` and `resize`), on real endpoint
+  output from `seed_roadmap` and edited copies of it: AC3 lane assignment (project, nested project,
+  waiting, closable, childless epic, loose campaign, other project) and counts; AC5 each row of the
+  state table and each mark; AC6 lit set, panel content, keyboard and pointer focus, Escape; AC7 the
+  SPEC-0637 page cases moved to the panel; AC8 fold buttons and `aria-expanded`; AC9 a key change,
+  a vanished selected row, a 304, an open preview across a refresh, the scroll correction, a
+  resize; AC12. A geometry case sets block and gap boxes and checks that a skipping path crosses
+  each middle column at the gap's height.
+- **Assets** (`tests/test_dashboard_assets.py`, `tests/test_dashboard_packaging.py`,
+  `tests/test_dashboard_tokens.py`), AC8 and AC10: `lanes.js` served and packaged; no `innerHTML`
+  or style setting in it or `app.js`; media-query rules for folding, hidden lines and 44 px;
+  tokens and contrast. `tests/test_dashboard_roadmap.py` and
+  `tests/test_dashboard_roadmap_actions.py` still pass.
+- **Manual** (AC4, AC7 to AC9, AC11): serve the dashboard from the worktree over the real data.
+  Take screenshots at 390 px and 1500 px in light and dark and compare each with the mockup opened
+  at the same size. Check no sideways scroll at 360 px, lines after a resize, keyboard use, the
+  console, and one action preview followed by Cancel. Use seeded data for a cycle, an empty
+  roadmap, a one-spec project and a chain of six. Note the results in a Test record here.
+- **Regression guard:** `python3 tools/affected_tests.py --run uv run pytest -q` and
+  `python3 tools/spec_lint.py`.
+
+## Rollout / migration
+
+1. View keys, schema, review hash and short titles.
+2. `lanes.js`, the page, CSS, removal of the list, tests.
+3. Add to the Context of SPEC-0635, SPEC-0636 and SPEC-0637, without other edits:
+   `Note (date): the page layout of this spec was replaced by SPEC-0638.`
+4. Update the roadmap page description in `docs/WORKFLOW.md`.
+
+All ships in one change. There is no data migration; a browser gets the new page on reload, and a
+dashboard process must be restarted to serve it.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status and date).
+
+## Open questions
+
+None.
