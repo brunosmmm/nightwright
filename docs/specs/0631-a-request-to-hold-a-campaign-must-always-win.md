@@ -1,6 +1,6 @@
 ---
 id: SPEC-0631
-title: A request to hold a campaign always wins, and a human's resume note never goes unread
+title: A request to hold a campaign always wins
 status: proposed
 owner: user
 created: 2026-12-22
@@ -12,20 +12,17 @@ depends_on: [SPEC-0232, SPEC-0302, SPEC-0540, SPEC-0629]
 
 ## Context
 
-The independent review of SPEC-0540 found three ways a person's request is silently overridden.
-All references are to `src/nightwright/agentic/`.
+The independent review of SPEC-0540 found that a request to hold a campaign is silently
+overridden. All references are to `src/nightwright/agentic/`.
 
 1. **A hold is overridden by an automatic resume.** `nw queue park` during `CLOSING`, followed by
    a `base_moving` close result, parks with the step's own reason. SPEC-0540 records the request
    as `park.park_request`, but `queue._park` still schedules `park.auto`, and 60 s later the
    campaign is back in `CLOSING` and can merge. Other queue paths that leave `PARKED`
    (`config_recovered`, the cost-cap policy, `restart._resume`) ignore the request too.
-   Separately, `_park_row` and the tick's admission and slot transitions write the campaign from
-   a snapshot read earlier, so a request written in between is overwritten (found by reading).
-2. **A note goes unread.** `apply_resume` puts a note in `pending_brief.human_notes`. After a
-   resume to `REVIEWING`, the same minors park the campaign again and a conformance waive sends it
-   to `CLOSING` with the note still there; a review that passes does the same. The conductor's
-   resume notes land in the same list with no author.
+2. **A request can be overwritten.** `_park_row`, the tick's admission and slot transitions, the
+   run-start write and the interrupted-step writes store a snapshot read earlier, so a request
+   written in between is lost (found by reading).
 3. **Holds are invisible and partly honoured.** Escalating a held park re-parks it as
    `human_decision` without the request, so a withdrawal loses it. A conductor's
    `nw queue resume` does not look for a hold. CLI, TUI and dashboard park views do not show it.
@@ -34,15 +31,21 @@ All references are to `src/nightwright/agentic/`.
 
 **Goals**
 - A park made from, or during, a request to hold is never left by an automatic resume.
+- No tick write loses a pending request.
 - The hold survives re-parks and escalations; other agents' resumes refuse and name who asked.
-- A human's resume note is delivered to a persona that acts on it before the campaign closes.
 - Park views say who asked for the hold and why.
 
 **Non-goals**
+- **Unread resume notes**, the second part of IDEA-1569. It gets its own spec, which depends on
+  this one. That spec covers: recording each note's author; counting a note as read only when an
+  implement or spec-write run returns a valid verdict (`verdict_ok`) that is not `blocked`, and
+  otherwise carrying it into the next brief; refusing waivers and diverting `CLOSING` to
+  `IMPLEMENTING` while a human's note is unread; a held park for `merge`, `revert` and split
+  campaigns; and dashboard note text that matches each resume target (implementer, spec writer,
+  or implementer before close). This spec leaves note handling and its page text unchanged.
 - A new command to hold an already parked campaign (`plan_park` still refuses `PARKED`; only the
   race in Design §3 attaches a hold to a park).
 - Refusing an agent's `abandon` of a held campaign.
-- Making reviewers prove they acted on a note; only implementer and spec-writer runs count.
 
 ## Decision
 
@@ -51,9 +54,7 @@ All references are to `src/nightwright/agentic/`.
 2. **Who may release it.** A human always. An agent may release a hold it placed itself, or one
    the queue placed (`by: queue`, SPEC-0420 red-base rules). Every other agent is refused and told
    who asked and why. The queue never resumes a held park by itself, whoever placed the hold.
-3. **A human's note is read before close.** Resume notes are recorded with their author. While a
-   human's note is unread, waivers refuse, and a campaign that reaches `CLOSING` goes to
-   `IMPLEMENTING` with the note instead of closing. Agents' notes block nothing.
+3. **A pending request is never lost** to a tick write, a re-park or an escalation.
 
 Letting an agent release its own hold reads "agents' resumes refuse while it stands" as "may not
 override somebody else's hold": otherwise every conductor park would need the human to undo it.
@@ -89,15 +90,24 @@ in the tick, `_cost_policy_parked` (no resume, no decision record) and `restart.
 both `auto` and a hold, which state written before this change can have.
 `_waive_classification` keeps refusing any held park, as SPEC-0540 does.
 
-### 3. The races
+### 3. Writes and races
 
-- `_park_row` and the tick's listing-snapshot transitions (`slot_free`, `admitted`,
-  `red_main_admitted`, `config_recovered`) re-read the campaign under its item lock. When `state`
-  or `park_requested` differs from the snapshot, they write nothing; the next tick decides.
-  Read and write happen under the same lock hold.
-- When `apply_park` finds the campaign `PARKED` although its plan saw it live, it no longer
-  raises: it attaches the request as `park.park_request` (human precedence as above), removes
-  `park.auto`, appends a `note` and returns the state.
+Every tick write of a campaign snapshot re-reads the campaign and writes under one item lock hold.
+
+- **Writes that keep the state.** One helper, `_write_snapshot(cfg, cid, state) -> bool`, writes
+  nothing when the on-disk `state` differs from the snapshot's. Otherwise it first takes
+  `park_requested` from disk (set, or removed when disk has none), then writes. It replaces the
+  direct `store.write_state` of a snapshot in `_record_backlog`, `_notify_steward`,
+  `_prepare_run` (run start), `_prepare_marshal`, the interrupted-step branches of `_apply_step`,
+  `_apply_spec_write`, `_apply_spec_review`, `_apply_triager`, `_apply_reviews`, `_apply_marshal`
+  and `_apply_collator`, and the unknown-kind path. Writes that already re-read the campaign under
+  the lock and modify that copy stay as they are. A new tick write of a snapshot uses the helper.
+- **Writes that change the state.** `_park_row` and the listing-snapshot transitions (`slot_free`,
+  `admitted`, `red_main_admitted`, `config_recovered`) write nothing when `state` or
+  `park_requested` on disk differs from the snapshot; the next tick decides.
+- **A park that wins the race.** When `apply_park` finds the campaign `PARKED` although its plan
+  saw it live, it no longer raises: it attaches the request as `park.park_request` (human
+  precedence as above), removes `park.auto`, appends a `note` and returns the state.
 
 ### 4. Escalations
 
@@ -105,39 +115,7 @@ Because `_park` preserves the hold, escalating a held park keeps `park_request`,
 the escalation leaves it standing. A deferred escalation's `replaces` request becomes the hold
 when it parks. An answered escalation does not release a hold; the human resumes.
 
-### 5. Notes
-
-`state["resume_notes"]` is a list of `{text, by, at}`, appended by `apply_resume` for every note;
-`text` is the exact string added to `pending_brief.human_notes`. Add `resume_notes` to the keys
-`_apply` copies onto the fresh state.
-
-`plan_resume` gains `context: str | None`, generated text placed before `note` in the brief. The
-dashboard passes its "parked on" text as `context` and only the typed text as `note`. With no
-typed note, the entry is recorded with `by: queue`, so it blocks nothing. The
-`spec_review_unavailable` target choice keeps looking at whether there is any note or context.
-
-`unread_human_notes(state)` returns the `by: human` entries of `resume_notes`, plus every
-`pending_brief.human_notes` string with no entry (written before this change, author unknown, so
-treated as a human's).
-
-An entry is read, and removed, when an implement or spec-write result is applied and its `text`
-is in the `human_notes` of the brief that run had. Do this in one helper used where `_apply`
-drops the brief for those runs. A brief rebuilt without the note leaves the entry unread.
-
-**Waivers.** `_waive_classification` refuses both targets (`IMPLEMENTING` and the conformance
-ones) with `a human note is waiting: …` when `unread_human_notes` is non-empty. This replaces
-SPEC-0540's "any note" check, so a conductor's own note no longer blocks a spec-review waive.
-
-**Close.** Every dispatch of a `CLOSING` campaign (close or conflict-resolve step, whatever led
-there) first checks `unread_human_notes`. When non-empty:
-- a campaign with an implement step moves to `IMPLEMENTING` through `_enter_slot_or_wait`
-  (reason `human_note_unread`), with a `pending_brief` of `source: human` holding the unread
-  texts. It does not count as a fix loop. Gates and review then run as after any implement.
-- a `merge`, `revert` or split campaign parks `human`, `resume_to: CLOSING`, with the notes in the
-  detail and as a `by: human` `park_request`. The notes are marked read at that park, so the
-  human's next resume can close.
-
-### 6. Views
+### 5. Views
 
 One formatter, `held by <by> (<at>): <detail>`, used by:
 - `nw queue` list and show (`cli_queue.py`), including the parked tables with a detail column; a
@@ -148,20 +126,16 @@ One formatter, `held by <by> (<at>): <detail>`, used by:
 
 A parked row's `owner` is `human` when the hold is a human's.
 
-On the dashboard, a typed note for a resume not targeting `IMPLEMENTING` reads "Your note goes to
-the implementer before the campaign can close." For a campaign with no implement step it reads
-"The campaign stops again with your note before it closes."
-
-`skills/nw-conduct` gains a row: a held park is left alone; tell the human who asked and why.
+`skills/nw-conduct` gains a row: a held park is left to its holder; tell the human who asked and
+why.
 
 ## Alternatives considered
 
 - **Only the human may release any hold** — conductor parks would all become human work.
-- **Park with a new `unread_note` reason instead of implementing** — stops work and asks the human
-  to repeat what the note already says.
-- **Change `human_notes` entries to objects** — every brief builder and renderer copies that list;
-  a separate record also survives a rebuilt brief.
-- **Count a passing review as reading the note** — a pass does not show the note was acted on.
+- **Guard only `_park_row` and the admission transitions** — a request made while a step runs
+  would still be erased when that step is interrupted.
+- **Make `store.write_state` always keep the on-disk request** — resume, abandon and withdrawal
+  remove it on purpose, and the store cannot tell those from a stale snapshot.
 
 ## Acceptance criteria
 
@@ -171,18 +145,13 @@ the implementer before the campaign can close." For a campaign with no implement
       pre-existing `auto`) each leave a held park `PARKED`.
 - [ ] A request written between the tick's listing read and its park, admission or slot write is
       still honoured; `apply_park` on a campaign that parked after planning attaches the hold.
+- [ ] A park requested while a step runs survives the run-start write and that step being
+      interrupted, and the campaign then parks with the hold.
 - [ ] A conductor's or steward's resume of another's hold fails at plan and at apply, naming who
       asked and why; a human's succeeds; an agent can resume its own or a `queue` hold.
 - [ ] An agent's park request does not replace a human's pending one.
 - [ ] Escalating a held park (immediate and deferred) keeps the hold, also after withdrawal.
-- [ ] With a human's unread note, a conformance waive and a spec-review waive refuse.
-- [ ] With a human's unread note, a passing review leads to an implement run whose brief holds the
-      note, not to a close; after that run the campaign can close.
-- [ ] A conductor's note blocks neither a waive nor a close; nor does a dashboard resume with no
-      typed note.
-- [ ] A campaign with no implement step parks with the note and closes after a human resume.
 - [ ] CLI list and show, TUI detail and overview, and the dashboard block show who asked and why.
-- [ ] The dashboard's note text matches what happens for each resume target and campaign kind.
 
 ## Test plan
 
@@ -192,15 +161,11 @@ the implementer before the campaign can close." For a campaign with no implement
   - each other queue exit from `PARKED` against a held park; `auto` left over from before;
   - a request injected after the listing read, for park, admission and slot writes; the
     `apply_park` parked-meanwhile case;
+  - a request injected after a run starts and before its interrupted result is applied, for an
+    implement step and a review step; one injected before the run-start write (fails today);
   - resume permission by actor and hold owner, at plan and apply; request precedence;
   - escalate then withdraw, immediate and deferred (fails today);
-  - resume `--to REVIEWING` with a note, same minors, conformance waive refuses (fails today);
-    the same with a passing review reaches `IMPLEMENTING` with the note (fails today);
-  - conductor note and context-only resume do not block; merge campaign park and resume;
-  - a brief rebuilt without the note leaves it unread;
-  - CLI output, overview line and dashboard handover text show the hold and the note wording.
-- Update the existing assertions in `tests/test_advisory_waiver.py` and
-  `tests/test_agentic_dashboard.py` that depend on the replaced note check or page text.
+  - CLI output, TUI detail, overview line and dashboard handover text show the hold.
 - `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** none beyond the automated cases; they drive the real tick.
 - **Regression guard:** affected tests
@@ -208,9 +173,9 @@ the implementer before the campaign can close." For a campaign with no implement
 
 ## Rollout / migration
 
-No data migration. `resume_notes` and `park_request` are optional. Parks written before this
-change with `park_request` and `auto` are given up by `_auto_resume_step`; unattributed notes
-count as a human's. Restart the runner and dashboard to load the change.
+No data migration; `park_request` already exists and stays optional. Parks written before this
+change with both `park_request` and `auto` are given up by `_auto_resume_step`. Restart the runner
+and dashboard to load the change.
 
 ## Definition of done
 
