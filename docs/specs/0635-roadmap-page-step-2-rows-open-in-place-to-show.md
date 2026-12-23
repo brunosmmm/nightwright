@@ -1,7 +1,7 @@
 ---
 id: SPEC-0635
 title: "Roadmap page: replace the dependency diagram with the list of unfinished specs"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-22
 updated: 2026-12-22
