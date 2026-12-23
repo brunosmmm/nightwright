@@ -1,7 +1,7 @@
 ---
 id: SPEC-0635
 title: "Roadmap page: replace the dependency diagram with the list of unfinished specs"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-22
 updated: 2026-12-23
@@ -212,10 +212,10 @@ No new pytest module; each extended or rewritten module keeps its one tier marke
 - The marks of a row are in `nw queue roadmap`'s order: project before `Frees N`, and
   `also needs` before `queued`.
 - `RoadmapCache` is gone; `roadmap.beside` returns one `SnapshotCache`.
-- Rollout steps 3 and 4 (follow-up idea, IDEA-1572 waiting for it, note on IDEA-1533) are **not
-  done**: `nw` refuses ideas-file writes from a campaign agent. Campaign note #49 has what to
-  write. The status stays `in-progress` for that one box; after those steps, tick it, set `done`
-  and regenerate the ledger.
+- Rollout steps 3 and 4 were done by the conductor after the implementer's run, because `nw`
+  refuses ideas-file writes from a campaign agent: IDEA-1578 is the follow-up (open rows, focus and
+  reading position), IDEA-1572 waits for it, and IDEA-1533 carries the note on obsolete and covered
+  follow-ups.
 
 ## Rollout / migration
 
@@ -236,7 +236,7 @@ No data migration and no flag.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
 - [x] SPEC-0612 marked superseded and `docs/LEDGER.md` regenerated.
-- [ ] Follow-up idea captured and IDEA-1572 waits for it.
+- [x] Follow-up idea captured and IDEA-1572 waits for it. (Done by the conductor: IDEA-1578, `nw queue after IDEA-1572-20261222-60d5 --add IDEA-1578`; note on IDEA-1533.)
 
 ## Open questions
 
