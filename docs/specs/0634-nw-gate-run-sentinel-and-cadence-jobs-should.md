@@ -34,11 +34,13 @@ while nobody is attached.
 ## Goals / Non-goals
 
 **Goals**
-- A `run_detached` job on a Slurm worker keeps running through a disconnect longer than
-  `job_lease_s`. The same caller process re-attaches and gets the result without a re-run.
-- Ctrl-C, SIGTERM, `nw gate cancel` and the SPEC-0633 runner cut still cancel the job.
+- A `run_detached` job on a Slurm worker keeps running through a laptop sleep longer than
+  `job_lease_s`; the same caller process re-attaches and gets the result without a re-run.
+- Ctrl-C, SIGTERM, SIGHUP, `nw gate cancel` and the SPEC-0633 runner cut still cancel the job.
 
 **Non-goals**
+- A disconnect while the caller is awake and longer than `worker_ttl_s` still gives the job up
+  and cancels it, as for campaign gates.
 - Deleting `gate-job` or anything else in SPEC-0520. This spec does not depend on SPEC-0516.
 - Adoption by a new process. A caller that dies (crash, SIGKILL, reboot) is not resumed.
 - Keeping a job alive past its lease on a leased (non-Slurm) worker.
@@ -112,9 +114,16 @@ than zero. When the deadline has passed, `woke` is set, `poll` returns None (unr
 forward by the sleep. This lets the network come back after a wake. It applies to campaign
 jobs too.
 
-**SIGHUP** (`agentic/cli_gate.py`). A closed terminal used to cancel the job through stdin
-EOF. `_stop_on_signals` therefore also handles SIGHUP, unless SIGHUP is already ignored
-(`nohup`).
+**Signals.** A closed terminal or a `kill` used to cancel the job through stdin EOF; now only
+an explicit cancel does. Every process that can call `run_detached` therefore turns SIGINT,
+SIGTERM and SIGHUP into its stop, leaving an ignored SIGHUP ignored (`nohup`):
+- `cli_gate._stop_on_signals` gains SIGHUP (`nw gate run` and `nw gate _exec`).
+- `nw queue sentinel run` (`cli_queue.py`) wraps `SN.run` in the same helper and passes the
+  event as `stop`. It passes it as `cut` (SPEC-0633) too: a run without a worker slot runs its
+  gates locally, and `cut` kills the running gate, so Ctrl-C still ends such a run.
+- The runner loop (`queue.py`) handles SIGHUP like SIGTERM. Its drain already waits for a
+  sentinel or cadence run (`_sentinel_busy`, up to `_STOP_BOUND_S`), which lets that run send
+  `cancel`.
 
 ## Alternatives considered
 
@@ -132,14 +141,18 @@ EOF. `_stop_on_signals` therefore also handles SIGHUP, unless SIGHUP is already 
       `run_detached` job) and the result is recorded under As shipped.
 - [ ] With an `async` ssh worker, `run_detached` calls `submit` and `attach`, not
       `gate-job`. Without `async`, and for a pull worker, it takes today's path.
-- [ ] On a lease-free worker, a dropped attach followed by more than `job_lease_s` of clock
-      does not cancel the job: the caller re-attaches and returns its result, with exactly one
-      `submit` and each gate run once.
+- [ ] On a lease-free worker, a dropped attach followed by a detected sleep longer than
+      `job_lease_s` (`RJ._wall` and `RG._now` advance, `RJ._mono` does not) does not cancel the
+      job: the caller re-attaches and returns its result, with exactly one `submit` and each
+      gate run once.
 - [ ] A wake with the deadline passed and the worker unreachable for less than
       `worker_ttl_s` does not give the job up; past `worker_ttl_s` it does.
 - [ ] A stop (SIGINT, SIGTERM, SIGHUP, `nw gate cancel`, or the SPEC-0633 cut) cancels the
       worker job and returns an interrupted run.
-- [ ] An ignored SIGHUP stays ignored.
+- [ ] SIGINT, SIGTERM and SIGHUP do this in all three entry points: `nw gate run`,
+      `nw queue sentinel run` and the runner.
+- [ ] An ignored SIGHUP stays ignored in all three.
+- [ ] SIGINT during a local (no worker slot) `nw queue sentinel run` kills the running gate.
 - [ ] Every other exit without a result (`_GiveUp`, `RemoteFailure`, a lost `submit` reply,
       `KeyboardInterrupt`) sends `cancel` and leaves no `<seq>-*` file.
 - [ ] A job still pending in Slurm at `max_pending_s` makes `nw gate run` end `unavailable`.
@@ -156,18 +169,23 @@ EOF. `_stop_on_signals` therefore also handles SIGHUP, unless SIGHUP is already 
   module-level marker `pytestmark = pytest.mark.remote`, built on `remote_support`
   (`World`, `Remote`), waits from `tests/waits.py`, and clocks swapped (`RG._now`,
   `RJ._wall` / `RJ._mono`):
-  - kill the client connection mid-gate, advance past `job_lease_s`, assert re-attach, the
-    result, one `submit`, one run of the gate;
+  - kill the client connection mid-gate, then a detected sleep longer than `job_lease_s`
+    (`RJ._wall` and `RG._now` advance, `RJ._mono` does not), assert re-attach, the result, one
+    `submit`, one run of the gate;
   - path selection with and without the `async` feature, and for a pull worker;
   - stop mid-gate, `KeyboardInterrupt`, lost `submit` reply, give-up on TTL: each sends
     `cancel`, the job ends, no `<seq>-*` file remains;
   - wake with the worker unreachable, inside and beyond `worker_ttl_s`;
+  - SIGTERM and SIGHUP to `nw queue sentinel run` and to the runner set the stop, and the
+    worker job gets `cancel`; an ignored SIGHUP stays ignored in both;
+  - SIGINT to `nw queue sentinel run` during a local gate kills that gate;
   - pending until `max_pending_s` raises stage `slurm_pending`;
   - `keep_changed`, accounting and infra frames give the same `GateRun` and logs as
     `gate-job`;
   - no file in `remote-jobs`, `_ATTACHED` empty.
-- **Extended tests:** `tests/test_gate_jobs.py` (SIGHUP sets the stop, stays ignored under
-  `SIG_IGN`; `slurm_pending` maps to `unavailable`). It keeps its existing marker.
+- **Extended tests:** `tests/test_gate_jobs.py` (`nw gate run`: SIGHUP sets the stop,
+  stays ignored under `SIG_IGN`; `slurm_pending` maps to `unavailable`). It keeps its existing
+  marker.
 - **Tiers:** `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification** (Slurm box):
   1. Before deploying, `nw gate run` an ad-hoc command that sleeps 25 minutes, suspend the
