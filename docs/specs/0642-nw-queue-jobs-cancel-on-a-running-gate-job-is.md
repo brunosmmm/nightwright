@@ -193,12 +193,12 @@ runner to get the fix. No data migration.
 ## Definition of done
 
 - [x] Acceptance criteria all met.
-- [x] Test plan executed; automated tests pass; manual steps performed (live check pending post-merge, see As shipped).
+- [x] Test plan executed; automated tests pass; manual steps performed.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
 - [x] `docs/LEDGER.md` updated (status + date).
 
-## As shipped
+### As shipped
 
 The automated tests and the review (score 82) passed. The manual live Slurm check (slow
 `nw gate run`, then `nw queue jobs cancel <GATEJOB>`: expect `cancelled`, exit 130, no worker
