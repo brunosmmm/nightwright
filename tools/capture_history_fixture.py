@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import functools
 import hashlib
 import json
 import os
@@ -736,6 +737,8 @@ def scan(root: Path, deny: list[str], users=()) -> list[tuple[str, int, str]]:
     users = {u for u in users if u and u != "user"}
     seg_res = [re.compile(r"/" + re.escape(u) + r"(?![\w.-])") for u in users]
     hits = []
+    # the same strings recur all over a tree: apply the text rules once per distinct string
+    text_rules = functools.cache(lambda part: _text_rules(part, deny, seg_res))
     for p in sorted(root.rglob("*")):
         if not p.is_file():
             continue
@@ -749,7 +752,7 @@ def scan(root: Path, deny: list[str], users=()) -> list[tuple[str, int, str]]:
             if obj is not None:
                 rules = set(_walk_hits(obj))
                 for part in strings(obj):
-                    rules |= _text_rules(part, deny, seg_res)
+                    rules |= text_rules(part)
                 hits.extend((rel, 0, r) for r in sorted(rules))
                 continue
         for n, ln in enumerate(jsonl_lines(text), 1):
@@ -763,7 +766,7 @@ def scan(root: Path, deny: list[str], users=()) -> list[tuple[str, int, str]]:
                 except ValueError:
                     pass
             for part in parts:
-                rules |= _text_rules(part, deny, seg_res)
+                rules |= text_rules(part)
             hits.extend((rel, n, r) for r in sorted(rules))
     return hits
 

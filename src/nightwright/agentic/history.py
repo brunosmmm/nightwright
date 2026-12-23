@@ -95,15 +95,11 @@ def _jsonl(
         with path.open("rb") as stream:
             line = 0
             while True:
-                offset = stream.tell()
+                offset = committed          # counted, not tell(): that is a syscall per line
                 raw = stream.readline()
-                if not raw:
+                if not raw.endswith(b"\n"):  # end of file, or a partial last line
                     break
-                if not raw.endswith(b"\n"):
-                    if raw:
-                        stream.seek(offset)
-                    break
-                committed = stream.tell()
+                committed += len(raw)
                 line += 1
                 if not raw.strip():
                     continue
@@ -1256,8 +1252,13 @@ def _uncached_history_index(cfg, *, now=None, progress=None) -> list[dict]:
         conductor_shares = None
     cids = _campaign_dir_names(cfg)
     rows = []
+    # One snapshot of the global logs for the whole index: reading them per campaign is O(n²).
+    # Index rows carry no gaps, so the ones these two reads report are dropped.
+    global_recs = _global_records(cfg, cids, []) if cids else []
+    runner_down = _runner_intervals(cfg, [])
     for done, cid in enumerate(cids, 1):
-        doc = _campaign_history(cfg, cid, now, conductor_shares)
+        doc = _campaign_history(cfg, cid, now, conductor_shares,
+                                shared_global=global_recs, runner_down=runner_down)
         rows.append(_index_row_from_doc(doc))
         if progress:
             progress(done, len(cids))

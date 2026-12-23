@@ -709,8 +709,9 @@ def _v1_cursors_match(root: Path, v1_files: dict) -> bool:
     return True
 
 
-def _v1_cursors_match_records_quiet(root: Path, v1_files: dict) -> bool:
-    """Fingerprint-match arm: stat only the three stamped cache files, not campaigns/*.json."""
+def _v1_cursors_match_records_quiet(root: Path, v1_files: dict, sources: dict | None = None) -> bool:
+    """Fingerprint-match arm: stat only the three stamped cache files, not campaigns/*.json.
+    Pass the already parsed `sources` when you have it: sources.json is large."""
     if not isinstance(v1_files, dict):
         return False
     for name in ("version", "index.jsonl", "records.jsonl"):
@@ -730,7 +731,7 @@ def _v1_cursors_match_records_quiet(root: Path, v1_files: dict) -> bool:
         if not _cursor_matches(sources_path, cursor):
             return False
     elif sources_path.is_file():
-        if not _sources_ok(_read_json(sources_path)):
+        if not _sources_ok(_read_json(sources_path) if sources is None else sources):
             return False
     return True
 
@@ -893,7 +894,7 @@ def _cache_tree_corrupt(root: Path, sources: dict | None = None) -> bool:
             return True
     v1_files = (sources or {}).get("v1_files")
     fast = _sources_ok(sources) and isinstance(v1_files, dict) and (
-        _v1_cursors_match_records_quiet(root, v1_files)
+        _v1_cursors_match_records_quiet(root, v1_files, sources)
         or _v1_cursors_match(root, v1_files)
     )
     if fast:
@@ -2281,7 +2282,10 @@ def _cold_fill(cfg, root: Path, *, now=None, progress=None, _hold_guard: bool = 
         return _persist()
 
 
-def _ensure_writable_cache(cfg, root: Path, *, now=None, progress=None) -> bool:
+def _ensure_writable_cache(cfg, root: Path, *, now=None, progress=None,
+                           sources_out: dict | None = None) -> bool:
+    """True when it cold filled. When the cache is found intact and nothing is pending,
+    `sources_out` receives the parsed sources.json, so the caller need not parse it again."""
     sources_peek = _read_json(root / "sources.json")
     if (
         _sources_ok(sources_peek)
@@ -2291,8 +2295,10 @@ def _ensure_writable_cache(cfg, root: Path, *, now=None, progress=None) -> bool:
         and not (root / "index.writes.jsonl").is_file()
     ):
         v1_peek = (sources_peek or {}).get("v1_files") or {}
-        if isinstance(v1_peek, dict) and _v1_cursors_match_records_quiet(root, v1_peek):
+        if isinstance(v1_peek, dict) and _v1_cursors_match_records_quiet(root, v1_peek, sources_peek):
             if not _cache_tree_corrupt(root, sources_peek):
+                if sources_out is not None:
+                    sources_out.update(sources_peek)
                 return False
     if _cache_tree_corrupt(root, sources_peek):
         with _cache_write_guard(root):
@@ -2306,7 +2312,7 @@ def _ensure_writable_cache(cfg, root: Path, *, now=None, progress=None) -> bool:
         and (root / "records.jsonl").is_file()
     ):
         v1 = (sources_peek or {}).get("v1_files") or {}
-        if isinstance(v1, dict) and _v1_cursors_match_records_quiet(root, v1):
+        if isinstance(v1, dict) and _v1_cursors_match_records_quiet(root, v1, sources_peek):
             return False
     sources = _read_json(root / "sources.json")
     if _sources_ok(sources) and (root / "index.jsonl").is_file() and (root / "records.jsonl").is_file():
@@ -2773,7 +2779,7 @@ def _cache_refresh_quiet(cfg, root: Path, sources: dict) -> bool:
     if not _sources_unchanged_light(cfg, sources):
         return False
     v1_files = sources.get("v1_files") or {}
-    if not isinstance(v1_files, dict) or not _v1_cursors_match_records_quiet(root, v1_files):
+    if not isinstance(v1_files, dict) or not _v1_cursors_match_records_quiet(root, v1_files, sources):
         return False
     index_rows = _read_index(root)
     live = _live_campaign_ids(cfg)
@@ -2805,14 +2811,14 @@ def _records_cache_quiet(cfg, root: Path, sources: dict) -> bool:
     if fp == _INDEX_QUIET_KEY:
         if not _sources_unchanged_light(cfg, sources):
             return False
-        if not _v1_cursors_match_records_quiet(root, v1_files):
+        if not _v1_cursors_match_records_quiet(root, v1_files, sources):
             return False
         live_cids, missing = _live_refresh_targets(cfg, index_rows)
         return not live_cids and not missing
     else:
         if not _sources_unchanged_light(cfg, sources):
             return False
-        if not _v1_cursors_match_records_quiet(root, v1_files):
+        if not _v1_cursors_match_records_quiet(root, v1_files, sources):
             return False
         stale = _stale_terminal_ids_for_records(cfg, index_rows, sources)
         if stale:
@@ -3360,7 +3366,8 @@ def history_index(cfg, *, now=None, progress=None, cache=None) -> list[dict]:
 
 def _history_index_cached(cfg, now, progress, root: Path) -> list[dict]:
     H = _lazy_history()
-    cold_filled = _ensure_writable_cache(cfg, root, now=now, progress=progress)
+    peeked: dict = {}
+    cold_filled = _ensure_writable_cache(cfg, root, now=now, progress=progress, sources_out=peeked)
     if cold_filled:
         index_rows = _read_index(root)
         records = _read_records(root)
@@ -3396,7 +3403,7 @@ def _history_index_cached(cfg, now, progress, root: Path) -> list[dict]:
             _apply_conductor(index_rows, shares)
         return [_public_index_row(row) for row in _sort_index(index_rows)]
 
-    sources = _read_json(root / "sources.json") or {}
+    sources = peeked or _read_json(root / "sources.json") or {}
     if _cache_refresh_quiet(cfg, root, sources):
         index_rows = _read_index(root)
         if progress:
