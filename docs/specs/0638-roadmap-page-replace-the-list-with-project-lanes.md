@@ -77,9 +77,23 @@ New keys only, so the schema name stays `nw.dashboard.roadmap.v1`. `_text_row` i
 - The schema gains optional `short_title`: a string of 1 to 40 characters. `docs/specs/SCHEMA.md`
   and `TEMPLATE.md` describe it.
 - Spec reviews are keyed by the spec file's SHA-256, so adding a name would void an approval and
-  make Add to queue refuse the spec. `spec_sha256` therefore hashes the file without the
-  `short_title:` line of its front matter. A file without that line hashes as before, so stored
-  reviews stay valid. Body lines are never dropped.
+  make Add to queue refuse the spec. One function in `agentic/spec_review.py` computes the
+  **review hash** from bytes: the SHA-256 of the file without its `short_title` line. A file
+  without that line hashes as before, so stored reviews stay valid.
+- The line is dropped only when it is in the front matter, starts at column 0, is the only line
+  there that starts with `short_title:`, and holds a one-line plain or fully quoted value of 1 to
+  40 characters that does not start with `&`, `*`, `!`, `|`, `>`, `{` or `[`. Its line ending goes
+  with it (LF or CRLF); every other byte is hashed. Otherwise nothing is dropped.
+- Every site that compares a file with a review sha uses that function:
+  `spec_review.spec_sha256(path)` (admission, the review store key, the legacy sidecar, review
+  show and list); `queue._spec_sha`, for all its callers (the split's `review_sha` check, the
+  "one review per campaign" `after_revision` / `unchanged` test, the resume of an approved review,
+  and the campaign review's `sha` that the `spec_review` event stores); and
+  `sessions._base_commit`, which hashes git blobs. `queue._spec_sha` also detects a reviewer that
+  edits the spec; an edit of only the name is still caught there by the `git.is_clean` check
+  beside it.
+- `sha256_at_open` and its snapshot check, and the dashboard plan token
+  (`roadmap_actions`), keep hashing the raw file.
 - Every spec that is unfinished at build time and whose cut title is longer than 32 characters or
   reads badly gets a `short_title`. Starting list (skip any that finished meanwhile):
   0310 Remote workers, 0348 Per-project pipeline, 0367 Stale worker refresh, 0368 Stat-dirty
@@ -103,12 +117,26 @@ is shown exactly once too.
 3. **Ready to close:** a card for every other epic row. Words, first match:
    closable (`progress` or `parts` all finished, `parts.total > 0`): `N of N finished`; has open
    child epics: `N of M finished. Waits for <their short titles> to close`; `parts.total` 0:
-   `No parts yet`. A card also shows the epic's campaign state and marks.
+   `No parts yet`. A card also shows the epic's state words and marks.
 
 A lane with nothing in it is not shown. A project lane that also has an open child epic says
 `Also waits for` and its name. The head of a project lane has the epic's short title (a button that
-selects the epic row), its state words and marks when it has any beyond open, the bar and the
-counts: `F of T finished`, then `S started, U not started` (zero parts omitted).
+selects the epic row), its state words and marks, the bar and the counts: `F of T finished`, then
+`S started, U not started` (zero parts omitted).
+
+**Epic state words** (project head and card) do not use the block table. First match:
+
+| Condition | Words |
+|---|---|
+| `section` `parked`, `queued` or `running` | as in the block table |
+| `cycle` not empty | `In a cycle with NNNN` |
+| `section` `blocked` | `Not started` |
+| `spec_status` `draft` or `proposed` | `Needs acceptance` |
+| otherwise (`open_projects`, `to_close`) | no state words |
+
+A blocked `draft` or `proposed` epic adds `needs acceptance`. Marks are those of a block, except
+`F/T parts finished`, which the bar or card words replace. A head or card whose epic has `needs`
+also says `Waits for` them.
 
 The bar is solid for finished, striped for started and empty for not started. It has `role="img"`
 and a label with the three counts.
@@ -121,11 +149,16 @@ as today. With no rows the page says `No unfinished work.`
 
 Input: all spec rows and the ids of one lane. Output: columns of ids, direct edges, and gap markers.
 
-- **Direct dependencies:** from each row's `needs`, matched to rows of the same project. A
-  dependency reachable through a longer path (over all spec rows) is left out.
-- **Columns:** a row's column is one more than the highest column of its dependencies in the lane,
-  else 0. Members of a `cycle` share one column and have no line between them; the walk always
-  ends. Within a column, most held up first, then by id.
+- **Graph:** built over all spec rows from each row's `needs`, matched to rows of the same
+  project. Each cycle is collapsed into one node; direct edges and columns work on that graph, so
+  the walk always ends.
+- **Columns:** a row's column is one more than the highest column of any lane row it reaches by any
+  path, including paths through rows outside the lane, else 0. Members of a `cycle` share one
+  column and have no line between them. Within a column, most held up first, then by id.
+- **Direct edges:** between lane rows only. A dependency is left out only when a longer path to it,
+  in the collapsed graph, runs entirely inside the lane; so one that is implied only through
+  another lane is drawn. A line ends at the member that needs the dependency. A target that
+  depends on several members of one cycle gets one line, from the member highest in the column.
 - **Gaps:** an edge that spans more than one column gets a 6 px gap element in every column between,
   after the block in that column that the target directly depends on, else after the last block.
   The line runs flat through that gap, never behind a block.
@@ -133,8 +166,9 @@ Input: all spec rows and the ids of one lane. Output: columns of ids, direct edg
   chain scrolls sideways inside its own lane box (`overflow-x: auto`), never the page. Columns come
   from `grid-auto-flow: column` in the stylesheet, so no inline style is needed.
 
-A dependency with no line (outside the lane, an epic, or not listed) is written on the block:
-`Waits for NNNN` (other ids as they are).
+A dependency that is not a row of this lane (another lane, an epic, or not listed) is written on
+the block: `Waits for NNNN` (other ids as they are). So every unmet dependency is drawn, implied
+by drawn lines or cycle membership, or written.
 
 ### Block
 
@@ -161,7 +195,7 @@ State words, first match:
 A blocked `draft` or `proposed` spec adds `needs acceptance`. **Marks** are the list's words,
 unchanged: the project when not the internal one, `queued` on a queued row with `needs`,
 `parked: <reason>`, the hold line, `blocked: …`, `F/T parts finished`, `close requested` and the
-note. A long mark is clamped to three lines on the block and shown whole in the panel.
+note; also `cycle with …` and `ticked, not closed` when the state words do not already say so. A long mark is clamped to three lines on the block and shown whole in the panel.
 
 Appearance, SPEC-0620 tokens only (tints by `color-mix` with `--card`):
 
@@ -194,8 +228,8 @@ Appearance, SPEC-0620 tokens only (tints by `color-mix` with `--card`):
 Lanes stack. Each has a `Show` / `Hide` button with `aria-expanded` (at least 44 px, hidden on
 wider screens so that it is not focusable there) and starts folded to name, bar and counts. The
 Ready to close and Not in a project lanes fold the same way. Open lanes show blocks in one column,
-in column order, later columns marked by a left rule. No lines or gaps are shown, and every block
-with a direct dependency says `Waits for` all of them. No sideways page scroll; every button is at
+in column order, later columns marked by a left rule. No lines or gaps are shown, so every block
+says `Waits for` all its direct dependencies: the sources of its lines and the written ones. No sideways page scroll; every button is at
 least 44 px high.
 
 ### Lines
@@ -236,15 +270,20 @@ property, no CSP change. `lanes.js` is added to `assets.ROUTES` and `index.html`
       `progress` leaves out superseded and rejected children; no other key changes and the
       `nw queue roadmap` text is unchanged.
 - [ ] AC2: the schema accepts `short_title` of 1 to 40 characters; adding, changing or removing
-      that front matter line does not change `spec_sha256`, any other edit does; the unfinished
-      specs named above have their short titles and `spec_lint` passes.
+      that front matter line does not change the review hash, any other edit does; every place that
+      compares a file with a review sha uses the same hash, while `sha256_at_open` and the plan
+      token hash the raw file; the unfinished specs named above have their short titles and
+      `spec_lint` passes.
 - [ ] AC3: every row of the document is shown exactly once, in the lane or card the lane rules
       give, with the lane order, bar, counts, waiting words and first and last lines as described.
 - [ ] AC4: blocks are in dependency columns; only direct dependencies are drawn; a line over more
-      than one column goes through a gap in each; other dependencies are written on the block;
+      than one column goes through a gap in each; every unmet dependency is drawn, implied by drawn
+      lines or cycle membership, or written on the block; a row depending on cycle members has a
+      line;
       a cycle and a chain of six render, the chain scrolling inside its lane only.
 - [ ] AC5: state words, marks, `Holds up N` from 2, height steps, green, dashed and campaign colours
-      follow the tables; every state and mark the list showed is still on the page.
+      follow the tables, and project heads and cards follow the epic table; every state and mark the
+      list showed is still on the page.
 - [ ] AC6: selecting lights the whole chain both ways, dims the rest and opens the panel with the
       listed content; Escape and Close return focus to the selected element.
 - [ ] AC7: both SPEC-0637 actions work from the panel with preview, confirm, cancel and result, on
@@ -271,14 +310,23 @@ No new pytest module; each extended module keeps its one tier marker, and
   assertions pass unchanged.
 - **Review hash** (`tests/test_agentic_spec_review.py`), AC2: the hash is equal with and without the line
   and differs for a body or title edit and for a `short_title:` line in the body; a stored approval
-  still admits after the name is added.
+  still admits after the name is added; each form that must not be dropped (second line, indented,
+  too long, `&` or `*` value) changes the hash; a CRLF file behaves the same.
+- **Queue** (`tests/test_agentic_spec_review_loop.py`, `tests/test_agentic_sessions.py`), AC2, on
+  a spec with `short_title`: the campaign review's `spec_review` event sha equals `spec_sha256`;
+  adding or changing the line after a `revise` review reads as unchanged; `_base_commit` finds the
+  base commit; a split admission still matches; a reviewer that edits only the name is still
+  reported as having modified the worktree; `sha256_at_open` stays the raw file's hash.
 - **Layout** (`tests/js/page_logic.test.js`, run by `tests/test_dashboard_page_logic.py`), AC4:
-  direct-dependency reduction, a path through another lane, columns, ordering, gap placement, a
-  two-row and a three-row cycle, a chain of six, a single row, an empty input.
+  direct-dependency reduction; a dependency implied only through another lane, which is drawn and
+  sets the column; columns, ordering, gap placement; a two-row and a three-row cycle; a two-row
+  cycle with a third row that depends on both members, which gets one line from the higher one; a
+  chain of six, a single row, an empty input.
 - **Page** (same files, fake DOM extended with `createElementNS` and `resize`), on real endpoint
   output from `seed_roadmap` and edited copies of it: AC3 lane assignment (project, nested project,
   waiting, closable, childless epic, loose campaign, other project) and counts; AC5 each row of the
-  state table and each mark; AC6 lit set, panel content, keyboard and pointer focus, Escape; AC7 the
+  state table and each mark, and each row of the epic table, including an accepted open epic with no
+  state words; AC6 lit set, panel content, keyboard and pointer focus, Escape; AC7 the
   SPEC-0637 page cases moved to the panel; AC8 fold buttons and `aria-expanded`; AC9 a key change,
   a vanished selected row, a 304, an open preview across a refresh, the scroll correction, a
   resize; AC12. A geometry case sets block and gap boxes and checks that a skipping path crosses
