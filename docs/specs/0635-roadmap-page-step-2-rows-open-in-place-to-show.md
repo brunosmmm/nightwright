@@ -215,7 +215,8 @@ No new pytest module; each extended or rewritten module keeps its one tier marke
 - Rollout steps 3 and 4 were done by the conductor after the implementer's run, because `nw`
   refuses ideas-file writes from a campaign agent: IDEA-1578 is the follow-up (open rows, focus and
   reading position), IDEA-1572 waits for it, and IDEA-1533 carries the note on obsolete and covered
-  follow-ups.
+  follow-ups. As read from the queue on 2026-12-23, IDEA-1572 waits through the follow-up's queued
+  campaign, `IDEA-1579-20261223-c4d6`, whose idea IDEA-1579 is closed as a duplicate of IDEA-1578.
 
 ## Rollout / migration
 
@@ -236,7 +237,7 @@ No data migration and no flag.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
 - [x] SPEC-0612 marked superseded and `docs/LEDGER.md` regenerated.
-- [x] Follow-up idea captured and IDEA-1572 waits for it. (Done by the conductor: IDEA-1578, `nw queue after IDEA-1572-20261222-60d5 --add IDEA-1578`; note on IDEA-1533.)
+- [x] Follow-up idea captured and IDEA-1572 waits for it.
 
 ## Open questions
 
