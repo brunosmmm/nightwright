@@ -18,9 +18,9 @@ then spent 32 on two local runs of the affected tests: its own 10-minute command
 the first, and the second was at 92% when the run deadline hit. IDEA-1587 hit the same limit the
 same day.
 
-The queue runs that selection again anyway: the `pytest-affected` loop gate after the
-implementer returns, and the close gate on the rebased tree (SPEC-0378). Two texts send the
-implementer to do it locally as well:
+The queue runs that selection again anyway, minus the heavy tiers: the `pytest-affected` loop
+gate after the implementer returns, and the close gate on the rebased tree (SPEC-0378). Two
+texts send the implementer to do it locally as well:
 
 - `AGENTS.md` (a context file the implementer is told to follow), Definition of Done: "While
   iterating, run only the **affected tests** (`python3 tools/affected_tests.py --run uv run
@@ -34,7 +34,8 @@ implementer to do it locally as well:
 ## Goals / Non-goals
 
 **Goals**
-- A campaign implementer spends no run time on a test selection that the gate runs again.
+- A campaign implementer spends no run time on the affected-test selection, which the gates run
+  again for the tiers they cover.
 - The implementer prompt and `AGENTS.md` say the same thing.
 - Touched test files still run locally, including heavy-tier ones that the gates exclude.
 
@@ -50,15 +51,17 @@ A campaign implementer never runs the affected-test selection or the full suite,
 or narrow the selection is. It runs only:
 
 1. the test files it added or changed,
-2. the test files the spec's Test plan names, and
-3. the tests that *Last gate results* lists as failing.
+2. the test files the spec's Test plan names,
+3. the tests that *Last gate results* lists as failing, and
+4. in a red-base fix (no spec), the failing tests that *The spec* lists.
 
-The project's gates run the rest, and their run satisfies any context-file or Test plan step
-that asks for the affected tests or the full suite. When none of the project's gate commands
-runs tests, the repo's own test rules apply unchanged.
+The project's gates run the affected tests of the tiers they cover, and their run satisfies any
+context-file or Test plan step that asks for the affected tests or the full suite. When none of
+the project's gate commands runs tests, the repo's own test rules apply unchanged.
 
-The rule is unconditional rather than tied to a width threshold: the gate repeats the run at
-every width, so a threshold would only add a number to tune and a step to compute it.
+The rule is unconditional rather than tied to a width threshold: the gate repeats the run,
+minus the heavy tiers, at every width, so a threshold would only add a number to tune and a step
+to compute it.
 
 ## Design
 
@@ -68,12 +71,13 @@ Replace the first two sentences of procedure step 5 (from "While iterating" up t
 gates") with text that says, in this order:
 
 - While iterating, run only the test files you added or changed, the test files the spec's Test
-  plan names, and the tests *Last gate results* lists as failing.
+  plan names, the tests *Last gate results* lists as failing and, in a red-base fix, the failing
+  tests the brief lists.
 - Do not run the affected-test selection (for nightwright itself:
   `tools/affected_tests.py --run`) or the full suite, neither locally nor through `nw gate run`,
   even when the context files or the Test plan ask for it.
-- The project's gates run those tests after you return, and the triager sends back any
-  failures.
+- The project's gates run the affected tests of the tiers they cover after you return, and the
+  triager sends back any failures.
 - When none of the project's gate commands runs tests, follow the context files' test rules
   instead.
 
@@ -93,9 +97,10 @@ In the Definition of Done, extend the Test plan item. The existing "While iterat
 stays for work outside a campaign, and the item adds the exception:
 
 - a nightwright campaign implementer does **not** run the affected selection (SPEC-0645);
-- it runs the test files it added or changed, those the Test plan names and those the last gate
-  listed as failing;
-- the queue's gates run the affected set, and that run satisfies this item.
+- it runs the test files it added or changed, those the Test plan names, those the last gate
+  listed as failing and, in a red-base fix, the failing tests the brief lists;
+- the queue's gates run the affected tests of the tiers they cover, and that run satisfies this
+  item.
 
 The sentence that limits the "While iterating" rule must be explicit ("outside a campaign"), so
 the two do not read as contradicting each other.
@@ -107,12 +112,18 @@ test modules too. So the local run of touched files is the only run of a touched
 module before merge (the SPEC-0493 cadence jobs run it afterwards). This is why rule 1 covers
 every tier.
 
+An affected heavy-tier module that the branch did not touch and the Test plan does not name no
+longer runs before merge; the SPEC-0493 cadence jobs run it after merge, and a failure there
+opens a red-base fix. This is accepted. Such a red-base fix skips steps 2, 4, 6 and 7 of the
+prompt but not step 5, and it has no Test plan and normally does not change the failing test
+files. Rule 4 is what lets it run them.
+
 ## Alternatives considered
 
 - **Skip the selection only when it is wide** — needs a threshold and a selection step, and a
-  narrow selection is still run again by the gate.
+  narrow selection is still run again by the gate, minus the heavy tiers.
 - **Send the selection to the worker box with `nw gate run`** — the agent still waits for it
-  inside its 45 minutes, and the gate still runs it again.
+  inside its 45 minutes, and the gate still runs it again, minus the heavy tiers.
 - **Raise the implementer's time limit** — pays for the duplicate run instead of removing it.
 - **Deny `tools/affected_tests.py` in the implementer's allowed tools** — `uv run pytest` can
   run the same tests, and the implementer may still list the selection or work on the tool.
@@ -120,7 +131,8 @@ every tier.
 ## Acceptance criteria
 
 - [ ] The built implementer prompt tells the agent to run only the test files it added or
-      changed, the test files the Test plan names and the tests the last gate listed as failing.
+      changed, the test files the Test plan names, the tests the last gate listed as failing and,
+      in a red-base fix, the failing tests the brief lists.
 - [ ] The prompt forbids running the affected-test selection and the full suite, locally or
       through `nw gate run`, even when context files or the Test plan ask for it.
 - [ ] The prompt says the context files' test rules apply when no gate command runs tests.
@@ -136,8 +148,9 @@ every tier.
 
 - **Automated tests** (existing modules, which keep their tier markers; no new test file):
   - `tests/test_agentic_personas.py`: rewrite `test_implementer_prompt_targeted_tests` to
-    assert each new sentence of steps 5 and 7 on the unwrapped prompt, and that the three old
-    phrases are absent. Keep its cheap-gates assertions.
+    assert each new sentence of steps 5 and 7 on the unwrapped prompt, including that a red-base
+    fix may run the failing tests the brief lists, and that the three old phrases are absent.
+    Keep its cheap-gates assertions.
   - `tests/test_gate_docs.py`: add a test that reads `AGENTS.md`, unwraps the lines and asserts
     the SPEC-0645 campaign exception and the "outside a campaign" limit.
   - Run: `uv run pytest -q tests/test_agentic_personas.py tests/test_gate_docs.py
@@ -146,7 +159,8 @@ every tier.
   - `python3 tools/spec_lint.py` exits 0.
 - **Manual verification:** read steps 5 and 7 of `implementer.md` against the `AGENTS.md` item
   and confirm that they do not contradict each other.
-- **Regression guard:** the queue's gates run the affected tests; the implementer does not.
+- **Regression guard:** the queue's gates run the affected tests of the tiers they cover; the
+  implementer does not run the selection.
 
 ## Rollout / migration
 
