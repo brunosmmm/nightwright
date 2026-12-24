@@ -24,8 +24,9 @@ code no longer have a purpose. Line counts are from 2026-12-23.
   while the worker is full.
 - **The synchronous path.** `remote_gates._dispatch` and its upload helpers (218 lines) run
   `nw worker gate-job` over one SSH connection, and the Slurm executor has its own half of it (105 lines).
-  SPEC-0634 moved standalone jobs to `submit` and `attach`. The old path is now reached only for a worker
-  without the `async` feature, for a pull worker, and for a gate run whose seq already has a job record.
+  SPEC-0634 moved standalone jobs to `submit` and `attach`. Once SPEC-0521 has removed pull workers, the
+  old path is reached only for a worker without the `async` feature and for a gate run whose seq already
+  has a job record.
   SPEC-0513, SPEC-0515, SPEC-0600 and SPEC-0642 each had to be implemented in both paths.
 
 The first draft of this spec also removed cooldown, drain, the lease, the heartbeat and the lost-job
@@ -57,7 +58,10 @@ No spec is superseded as a whole. These keep their status and get a one-line poi
 | SPEC-0345 | Affinity in gate placement. Persona affinity stays. |
 | SPEC-0374 | The `local_overflow` option. Waiting for a worker instead of going local stays. |
 | SPEC-0338, SPEC-0341, SPEC-0634 | The fallback to synchronous `gate-job`. |
+| SPEC-0336 | `gate-job` over SSH. The local command stays. |
 | SPEC-0510 | The Slurm executor's synchronous submit-and-follow. |
+| SPEC-0513 | The pending handling of the synchronous `gate-job`. |
+| SPEC-0642 | The synchronous path and the `stream_cancel` marker. |
 
 ## Design
 
@@ -80,9 +84,10 @@ No spec is superseded as a whole. These keep their status and get a one-line poi
 
 **Synchronous path, coordinator (`remote_gates.py`)**
 
-- Delete `_dispatch`, `_start_io`, `_writer`, `_write_all`, and the constants `RUN_TIMEOUT_MARGIN_S` and
-  `END_GRACE_S`. `_reader`, `_drain`, `_close`, `_end`, `_kept_changed` and `settings` have other callers
-  and stay.
+- Delete `_dispatch`, `_start_io`, `_writer`, `_write_all` and the constant `END_GRACE_S`.
+- `RUN_TIMEOUT_MARGIN_S` stays, because `gate_resources.job_request` uses it for the Slurm time limit. Its
+  comment is reworded to say so. `_reader`, `_drain`, `_close`, `_end`, `_kept_changed` and `settings` have
+  other callers and stay.
 - `run` and `run_detached`: a worker without `async` raises
   `RemoteFailure("registry", "worker NAME does not report the async protocol; run nw workers check NAME",
   cooldown=False)`. A campaign gate then runs locally with that reason; a standalone job ends as a
@@ -100,8 +105,9 @@ No spec is superseded as a whole. These keep their status and get a one-line poi
   `stream_cancel` check, which nothing writes any more.
 - `_gate_job_local` and the `nw worker gate-job` command stay.
 
-**Docs:** the dispatch and lost-job paragraphs of `docs/WORKFLOW.md`, and the `worker` row of
-`docs/product/reference/index.md`.
+**Docs:** `docs/WORKFLOW.md` (the `nw worker` and ssh-command section, the dispatch and lost-job
+paragraphs, and `local_overflow`), `docs/product/loop/closing-and-queue.md` (the worker host's commands)
+and the `worker` row of `docs/product/reference/index.md`.
 
 About 450 source lines go.
 
@@ -123,20 +129,25 @@ About 450 source lines go.
 
 ## Acceptance criteria
 
-- [ ] `_dispatch`, `_start_io`, `_writer`, `retry_pools`, `_affine_first`, `local_overflow`,
-      `max_remote_attempts` and `on_attempt` do not appear in `src/`.
+- [ ] `remote_gates.py` no longer defines `_dispatch`, `_start_io`, `_writer`, `_write_all`, `retry_pools`
+      or `_affine_first`. The words `local_overflow`, `max_remote_attempts` and `on_attempt` do not appear
+      in `src/`.
 - [ ] A lost campaign gate job runs locally once, with placement reason `no_retry_pool` and one
-      `worker_job_retried` event whose `to_worker` is null. The same holds after a crash between the loss
-      and the local run.
+      `worker_job_retried` event whose `to_worker` is null. The same holds when a crash leaves the
+      record `lost`, before `_retry` has run.
 - [ ] Campaign gates, `nw gate run`, sentinel and cadence jobs reach the worker only through `submit` and
       `attach`.
-- [ ] A worker without `async` is sent nothing and gets no cooldown; the campaign gate runs locally and
-      records why.
+- [ ] A worker without `async` is sent nothing and gets no cooldown. A campaign gate runs locally and
+      records why; a standalone job ends as a transport failure that names `nw workers check`.
 - [ ] A gate run whose seq already has a job record runs remotely under a new attempt number.
+- [ ] A config that still sets `max_remote_attempts` (even to an invalid value) or `local_overflow: true`
+      raises nothing and changes no placement.
 - [ ] `nw worker ssh-command` refuses `gate-job`, and under the Slurm executor `nw worker gate-job` returns
       the `executor` error frame and claims nothing.
 - [ ] The drain and `update --when-idle` tests pass unmodified. A transport failure still sets the
       cooldown, and three losses in an hour still raise the escalation.
+- [ ] Outside the specs and the ledger, nothing under `docs/` says that `gate-job` is reachable over SSH or
+      offers `local_overflow` or `max_remote_attempts`.
 - [ ] The specs in the Decision table have their pointer; the ledger is regenerated.
 
 ## Test plan
@@ -159,18 +170,21 @@ About 450 source lines go.
 - **Adapt** the remaining users of the old path: `test_remote_gates_writes.py`,
   `test_gates_placement_reason.py`, `test_remote_workers_integration.py` and `test_worker_ssh_command.py`
   (`gate-job` moves to the refused commands).
-- **New tests:** one for each of acceptance criteria 2, 4, 5 and 6. Those involving Slurm use
-  `tests/slurm_fake.py`.
+- **New tests:** a lost job, with and without a crash; a worker without `async`, for a campaign gate and for
+  a standalone job; a seq that already has a record; leftover config values; and the two refusals of
+  `gate-job`. Those involving Slurm use `tests/slurm_fake.py`.
 - **Regression guard:** affected tests of `gates.py`, `remote_gates.py`, `workers.py`, `worker.py` and
-  `executor_slurm.py`; `test_workers_drain.py` and `test_worker.py` pass unmodified.
+  `executor_slurm.py`; `test_workers_drain.py`, `test_worker.py` and `test_gate_resources.py` pass
+  unmodified.
 - **Manual check on the server (after merge):** `nw workers update morais-server --when-idle`, then one
   `nw gate run` and one campaign gate. Both pass, and `nw queue jobs` shows them while they run.
 
 ## Rollout / migration
 
-After SPEC-0521, which removes the pull-worker callers of the same code. Implement as two commits, each with its tests: first the retry and worker ordering, then
-the synchronous path. Coordinator and worker can be updated in either order. A new coordinator never
-sends `gate-job`, and the current one already uses `submit` with this server.
+After SPEC-0521, which removes the pull-worker branches from the same code. Implement as two commits,
+each with its tests: first the retry and worker ordering, then the synchronous path. Coordinator and
+worker can be updated in either order. A new coordinator never sends `gate-job`, and the current one
+already uses `submit` with this server.
 
 ## Definition of done
 
