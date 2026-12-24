@@ -194,6 +194,9 @@ repo, ship together.
 - `python3 tools/test_tiers.py --check`: exit 0.
 - Manual: `python3 tools/spec_lint.py --write-ledger`, then `python3 tools/spec_lint.py` exits 0.
   SPEC-0501's ledger line reads `(10/19 done · 2 rejected)`; SPEC-0516 and SPEC-0517 are `[-]`.
+- After review: added `test_docs_epic_rejected.py` (the rule and box convention in the docs),
+  the next hint and `epic_children` cases for an undecided child, and the page assertions for
+  `F/T parts finished, R rejected` and for a rejected part beside an open sub-epic.
 
 ## Rollout / migration
 

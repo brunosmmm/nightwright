@@ -1506,7 +1506,9 @@ test("roadmap: rejected parts are counted apart, and closing follows parts.closa
     epic("E2", { finished: 1, rejected: 2, total: 3, closable: true }, { finished: 1, total: 1, rejected: 2 }),
     epic("E3", { rejected: 2, total: 2 }, { rejected: 2 }),
     /* equal numbers are not enough: only the document says an epic may be closed */
-    epic("E4", { finished: 1, total: 1 }, { finished: 1, total: 1 })]]));
+    epic("E4", { finished: 1, total: 1 }, { finished: 1, total: 1 }),
+    epic("E5", { rejected: 1, total: 2 }, { not_started: 1, total: 1, rejected: 1 }),
+    { ...epic("E6", { total: 1 }, { not_started: 1, total: 1 }), parent: { id: "E5", title: "E5" } }]]));
   const [project, closing] = lanesOf(t);
   assert.deepEqual(words(project, "road-count"), ["1 of 2 finished", "1 not started", "1 rejected"]);
   const card = (id) => roadCards(t).find((c) => words(c, "road-title")[0] === `name ${id}`);
@@ -1514,7 +1516,9 @@ test("roadmap: rejected parts are counted apart, and closing follows parts.closa
     ["1 of 1 finished, 2 rejected", "All parts rejected", "1 of 1 finished"]);
   assert.deepEqual(["E2", "E3", "E4"].map((id) => card(id).classList.contains("is-go")),
     [true, false, false]);
-  assert.equal(byClass(closing, "road-counts")[0].textContent, "1 project, 2 not ready");
+  assert.equal(words(card("E5"), "road-words-card")[0],
+    "0 of 1 finished, 1 rejected. Waits for name E6 to close");
+  assert.equal(byClass(closing, "road-counts")[0].textContent, "1 project, 1 waiting, 3 not ready");
 });
 
 test("roadmap: state words, marks, Holds up, heights and colours", ROAD_SKIP, async () => {
@@ -1550,14 +1554,14 @@ test("roadmap: state words, marks, Holds up, heights and colours", ROAD_SKIP, as
   await redraw(t, mkDoc(t, ["queued", [
     mkRow(t, "A", { state: "QUEUED", section: "queued", needs: ["SPEC-0001"], project: "other",
       cycle: ["SPEC-0003"], park_reason: "budget_cap", hold: "held by human: wait",
-      blocked_by: ["a", "b"], ticked_not_closed: true, parts: { finished: 1, rejected: 0, total: 3, closable: false },
+      blocked_by: ["a", "b"], ticked_not_closed: true, parts: { finished: 1, rejected: 1, total: 3, closable: false },
       note: "campaign merged", action: { kind: "close", requested_at: "2026-12-23T10:00:00+00:00" },
       frees_ids: ids }),
     mkRow(t, "K", { project: "other", frees_ids: ["B"] }),
     ...ids.map((id) => mkRow(t, id, { project: "other" }))]]));
   const a = roadRow(t, "A");
   assert.deepEqual(words(a, "road-mark"), ["other", "queued", "cycle with SPEC-0003", "parked: budget_cap",
-    "held by human: wait", "blocked: a; b", "ticked, not closed", "1/3 parts finished",
+    "held by human: wait", "blocked: a; b", "ticked, not closed", "1/3 parts finished, 1 rejected",
     "close requested", "campaign merged"]);
   assert.deepEqual(words(a, "road-holds"), ["Holds up 7"]);
   assert.ok(a.classList.contains("road-h6"));

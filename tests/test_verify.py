@@ -106,6 +106,7 @@ t
     ("done", ("rejected", "rejected"), "fail", "every child was rejected"),
     ("accepted", ("rejected",), "warn", "every child was rejected"),
     ("done", ("done", "rejected", "accepted"), "fail", "unfinished children: SPEC-9102=accepted"),
+    ("accepted", ("done", "accepted"), "warn", "unfinished children: SPEC-9101=accepted"),
 ])
 def test_verify_epic_children_with_rejected(cfg_specs, epic_status, children, want, message):
     cfg, specs = cfg_specs

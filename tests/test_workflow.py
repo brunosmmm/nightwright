@@ -268,6 +268,7 @@ def test_next_complete_internal_epic(tmp_path):
 @pytest.mark.parametrize("children, want", [
     (("done", "superseded", "rejected"), "nw tasks"),
     (("rejected", "rejected"), "/nw-rework IDEA-003"),
+    (("done", "accepted"), "/nw-rework IDEA-003"),
 ])
 def test_next_internal_epic_with_rejected_children(tmp_path, epic_status, children, want):
     cfg = _cfg(tmp_path)
