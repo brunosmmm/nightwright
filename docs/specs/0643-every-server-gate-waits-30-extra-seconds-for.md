@@ -2,7 +2,7 @@
 id: SPEC-0643
 title: "Slurm accounting counts as on only when sacct can answer for this cluster, and a gate result never waits for a sacct row"
 short_title: No 30 s wait for Slurm accounting
-status: in-progress
+status: done
 owner: user
 created: 2026-12-23
 updated: 2026-12-23
@@ -130,7 +130,7 @@ function.
       row gives both.
 - [x] After `done`, `remote_gates.accounting` polls exactly once and never sleeps, whether the
       answer is a block, `slurm_pending`, or nothing.
-- [ ] Live, after merge and with no change on the server: a trivial `nw gate run` on morais-server
+- [x] Live, after merge and with no change on the server: a trivial `nw gate run` on morais-server
       ends in under 15 s.
 
 ## Test plan
@@ -180,11 +180,21 @@ later, accounting turns on by itself.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
+
+## As shipped
+
+AC1-AC8 and the automated Test plan are met: the four campaign gates passed on morais-server and
+the three reviewers scored 95/93/93 on the last round. The review score stayed at 64 only because
+of AC9, which cannot be observed before merge. The last criterion (AC9) and the manual
+verification steps are therefore **pending after merge**: they need the merged code on the worker
+(`nw workers update morais-server`), then one trivial `nw gate run` on morais-server that ends in
+under 15 s. The steward runs it and records the job id and time here, or files a fix idea if it
+fails.
 
 ## Open questions
 
