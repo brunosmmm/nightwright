@@ -2,7 +2,7 @@
 id: SPEC-0521
 title: "Retire pull workers: remove the coordinator job API, pull_jobs, pull_worker and nw serve --jobs"
 short_title: Retire pull workers
-status: accepted
+status: in-progress
 owner: user
 created: 2026-11-09
 updated: 2026-12-23

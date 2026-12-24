@@ -23,7 +23,7 @@ from . import decisions as D
 from . import events as E
 from . import hosts as H
 from . import mailbox as MB
-from . import pull_jobs as PJ
+from . import serve_common as SC
 from . import store
 from . import workers as WK
 
@@ -32,7 +32,7 @@ log = logging.getLogger(__name__)
 FEDERATION_REF = "secrets/federation.json"
 EMPTY_BODY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 SKEW_S = 120
-MAX_RESPONSE_BYTES = PJ.MAX_FRAMES_BYTES
+MAX_RESPONSE_BYTES = SC.MAX_BODY_BYTES
 SIG_V_HEADER = "X-NW-Sig-V"
 SIG_VERSION = "2"
 UNAUTHORIZED_BODY = b'{"error":"unauthorized"}'
@@ -84,8 +84,9 @@ def _mkdir_private(d: Path) -> None:
 
 
 def _write_private_fsync(path: Path, text: str) -> None:
-    """`PJ.write_private` plus an fsync of the temp file before the rename, so a crash cannot
-    leave the registry naming a host whose secret file is empty."""
+    """Write `text` to `path` with mode 0600 from the start (parents 0700), replacing it, with an
+    fsync of the temp file before the rename, so a crash cannot leave the registry naming a host
+    whose secret file is empty."""
     _mkdir_private(path.parent)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

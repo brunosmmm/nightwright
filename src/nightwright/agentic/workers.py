@@ -28,7 +28,7 @@ NW_CMD_RE = re.compile(r"[A-Za-z0-9._/~+-]+")
 IDENTITY_RE = re.compile(r"/[A-Za-z0-9._/+-]+")  # an absolute private-key path (SPEC-0354)
 MIN_SLOTS, MAX_SLOTS = 1, 16
 DEFAULT_KINDS = ["gate"]
-MODES = ("ssh", "pull")                         # SPEC-0334: how the coordinator reaches it
+MODES = ("ssh",)                                # how the coordinator reaches it
 CHECK_TIMEOUT_S = 30.0
 LOCAL = None                                    # the local pool's name in `gate_pools`/`acquire`
 
@@ -125,6 +125,9 @@ def _check_record(rec) -> None:
     if not isinstance(name, str) or not NAME_RE.fullmatch(name):
         raise ValueError(f"worker name {name!r} is invalid")
     mode = rec.get("mode", "ssh")
+    if mode == "pull":                          # before MODES, whose message would not say why
+        raise ValueError(f"worker {name}: pull workers were retired (SPEC-0521); delete its "
+                         f"entry from workers.json")
     if mode not in MODES:
         raise ValueError(f"worker {name}: mode {mode!r} is not one of {list(MODES)}")
     ex = rec.get("executor")
@@ -135,11 +138,6 @@ def _check_record(rec) -> None:
         if ex not in ALLOWED["executor"]:
             raise ValueError(f"worker {name}: executor {ex!r} is not one of "
                              f"{sorted(ALLOWED['executor'])}")
-    if mode == "pull":                          # SPEC-0334: no SSH; a token hash instead
-        th = rec.get("token_sha256")
-        if not isinstance(th, str) or not re.fullmatch(r"[0-9a-f]{64}", th):
-            raise ValueError(f"worker {name}: a pull worker needs a hex token_sha256")
-        return
     ssh = rec.get("ssh")
     if not isinstance(ssh, str) or not DEST_RE.fullmatch(ssh) or ssh.startswith("-"):
         raise ValueError(f"worker {name}: ssh destination {ssh!r} is invalid")
@@ -522,7 +520,7 @@ def reconcile_draining(cfg, names: list[str], *, progress=None) -> set[str]:
     not_busy: set[str] = set()
     for name in names:
         w = by_name.get(name)
-        if w is None or w.get("mode") == "pull":
+        if w is None:
             continue
         if not _eligible_reconcile(cfg, name):
             continue
@@ -683,10 +681,6 @@ def check(cfg, rec: dict, *, record: bool = False) -> dict:
     clears a `claude` failure (`check_failed: "claude"`): the probe does not check claude."""
     w = normalize(cfg, rec)
     out = {"name": w["name"], "ok": False, "errors": [], "warnings": [], "info": None}
-    if w["mode"] == "pull":                     # SPEC-0334: nothing to reach over SSH
-        out["ok"] = True
-        out["warnings"].append("a pull worker is not probed; it shows up when it leases a job")
-        return out
     if _check(cfg, w, out):
         # the key that authenticated (an ssh_config IdentityFile fallback, an unrestricted
         # line) is not the forced one: later connections must not multiplex onto its master

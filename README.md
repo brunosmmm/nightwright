@@ -39,7 +39,7 @@ nw idea   nw spec new    nw queue add → one campaign per spec or idea
    questions. They talk over a file **mailbox** (`<data_dir>/agentic/mailbox/`); decisions
    that need a human become **escalations**.
 
-**Remote workers** ship gate dispatch, persona dispatch, pull workers, and `nw gate` for a campaign-less run.
+**Remote workers** ship gate dispatch, persona dispatch, and `nw gate` for a campaign-less run.
 `nw worker` is the job runner and `nw workers` is the registry. Still open is federation: a project host
 running its own queue. A declarative pipeline definition is planned.
 

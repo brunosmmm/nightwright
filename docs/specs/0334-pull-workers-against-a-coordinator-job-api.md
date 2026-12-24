@@ -1,12 +1,13 @@
 ---
 id: SPEC-0334
 title: "Pull workers against a coordinator job API"
-status: done
+status: superseded
 owner: user
 created: 2026-10-31
-updated: 2026-11-02
+updated: 2026-12-23
 source_idea: IDEA-561
 parent: SPEC-0310
+superseded_by: SPEC-0521
 tags: [agentic, remote, workers, security, api]
 depends_on: [SPEC-0342, SPEC-0344]
 ---

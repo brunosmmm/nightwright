@@ -59,7 +59,7 @@ def test_real_tree_taxonomy():
     assert len(tiers) == len(set(tiers))
     name = {Path(rel).name: t for rel, t in tiers.items()}
     assert [n for n, t in name.items() if t == "perf"] == ["test_tui_budget.py"]
-    for n in ("test_herdr.py", "test_agentic_gates.py", "test_pull_workers_security.py"):
+    for n in ("test_herdr.py", "test_agentic_gates.py"):
         assert name[n] != "perf", n
     for n, t in name.items():
         if n.startswith("test_tui_") and n != "test_tui_budget.py":

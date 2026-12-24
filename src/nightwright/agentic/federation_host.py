@@ -15,12 +15,12 @@ from urllib.parse import parse_qs, urlsplit
 from . import events as E
 from . import federation as F
 from . import mailbox as MB
-from . import pull_jobs as PJ
+from . import serve_common as SC
 from . import store
 
 DEFAULT_BIND = "127.0.0.1:8792"
-HANDLER_TIMEOUT_S = PJ.HANDLER_TIMEOUT_S
-MAX_BODY_BYTES = PJ.MAX_FRAMES_BYTES
+HANDLER_TIMEOUT_S = SC.HANDLER_TIMEOUT_S
+MAX_BODY_BYTES = SC.MAX_BODY_BYTES
 
 
 def status_document(cfg) -> dict:
@@ -317,12 +317,12 @@ def _post_one(cfg, m, seen: list[dict], rpath) -> dict:
 
 def make_federate_server(cfg, bind: str = DEFAULT_BIND, *, tls_cert=None, tls_key=None,
                          client_ca=None) -> FederateServer:
-    host, port = PJ.split_bind(bind)
+    host, port = SC.split_bind(bind)
     if bool(tls_cert) != bool(tls_key):
         raise ValueError("--tls-cert and --tls-key go together")
     if client_ca:
         raise ValueError("--client-ca is not supported with --federate")
-    why = PJ.check_bind(host, bool(tls_cert))
+    why = SC.check_bind(host, bool(tls_cert))
     if why:
         raise ValueError(f"refusing to bind: {why}")
     if not F.read_federation(cfg):

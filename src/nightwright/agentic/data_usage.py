@@ -139,8 +139,8 @@ def _retention(sid: str, cfg) -> dict:
                  f"final/lost jobs older than {_num(gj['retention_days'])} d")
     if sid == "remote-jobs":
         return r("on-campaign-end", "remote_jobs.prune",
-                 "final records (and pull-job frames/uploads) dropped when their campaign "
-                 "ends; live and queued ones kept")
+                 "final records dropped when their campaign ends; live and queued "
+                 "ones kept")
     if sid == "runner-jobs":
         return r("age", None, f"finished or cancelled jobs removed after {_num(RJ.KEEP_S / 86400)} d")
     return r("forever", None, "kept forever (no sweep)")

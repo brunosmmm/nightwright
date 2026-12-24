@@ -502,3 +502,31 @@ def test_add_identity_is_stored_and_listed(cfg, invoke):
     assert res.exit_code == 0, res.output
     assert json.loads(WK.path(cfg).read_text())["workers"][0]["identity"] == "/k/id"
     assert json.loads(invoke("list", "--json").output)["workers"][0]["identity"] == "/k/id"
+
+
+@pytest.mark.parametrize("extra", [{}, {"token_sha256": "a" * 64}, {"ssh": "me@old"}])
+def test_a_leftover_pull_entry_is_refused_with_the_reason(cfg, invoke, extra):
+    """SPEC-0521: strict readers say why and exit non-zero; `load` returns no workers."""
+    _seed(cfg, _w("box"), {"name": "old", "mode": "pull", "slots": 1, **extra})
+    before = WK.path(cfg).read_bytes()
+    msg = "worker old: pull workers were retired (SPEC-0521); delete its entry from workers.json"
+    with pytest.raises(ValueError) as e:
+        WK.read_strict(cfg)
+    assert str(e.value) == msg
+    assert WK.load(cfg) == []
+    r = invoke("list")
+    assert r.exit_code != 0
+    assert msg in r.output
+    assert WK.path(cfg).read_bytes() == before
+
+
+@pytest.mark.parametrize("args,said", [
+    (["serve", "--jobs"], "No such option"),
+    (["worker", "serve"], "No such command"),
+    (["workers", "token", "box", "--rotate"], "No such command"),
+    (["workers", "add", "box", "--pull"], "No such option")])
+def test_the_pull_worker_commands_are_gone(cfg, monkeypatch, args, said):
+    """SPEC-0521."""
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    r = CliRunner().invoke(cli, args)
+    assert r.exit_code == 2 and said in r.output, r.output

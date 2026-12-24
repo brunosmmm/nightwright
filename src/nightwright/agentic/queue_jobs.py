@@ -41,10 +41,8 @@ def slurm_workers(cfg, name: str | None = None) -> list[dict]:
         rec = next((r for r in recs if r["name"] == name), None)
         if rec is None:
             raise GovernError(f"no worker named {name!r} (nw workers list)")
-        if rec.get("mode") == "pull":
-            raise GovernError(f"worker {name} is a pull worker: nothing reaches it over SSH")
         return [rec]
-    return [r for r in recs if r.get("mode") != "pull" and WK.runs_slurm(cfg, r["name"])]
+    return [r for r in recs if WK.runs_slurm(cfg, r["name"])]
 
 
 def _schema_line(lines: list[dict], schema: str) -> dict | None:

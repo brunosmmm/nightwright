@@ -44,7 +44,7 @@ def test_queue_side_sources_name_no_dashboard_import():
 
 # ---- SPEC-0414: the server modules ---------------------------------------------------------
 
-SERVE_SIDE = ("pull_jobs", "cli_worker")
+SERVE_SIDE = ("serve_common", "cli_worker")
 
 
 def _module_level_imports(path):
@@ -65,7 +65,7 @@ def _module_level_imports(path):
     yield from walk(ast.parse(path.read_text(encoding="utf-8")).body)
 
 
-def test_pull_jobs_and_cli_worker_import_no_dashboard_at_module_level():
+def test_serve_common_and_cli_worker_import_no_dashboard_at_module_level():
     root = Path(nightwright.__file__).parent / "agentic"
     for m in SERVE_SIDE:
         bad = [n for n in _module_level_imports(root / f"{m}.py") if "dashboard" in n.split(".")]

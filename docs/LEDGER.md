@@ -227,7 +227,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0331](./specs/0331-remote-gates-over-ssh-on-one-worker-host.md) Remote gates over SSH on one worker host — superseded
   - [x] [SPEC-0332](./specs/0332-worker-owned-async-jobs.md) Worker-owned async jobs — superseded
   - [x] [SPEC-0333](./specs/0333-remote-persona-runs-with-bundle-write-back.md) Remote persona runs with bundle write-back — superseded
-  - [x] [SPEC-0334](./specs/0334-pull-workers-against-a-coordinator-job-api.md) Pull workers against a coordinator job API — done
+  - [x] [SPEC-0334](./specs/0334-pull-workers-against-a-coordinator-job-api.md) Pull workers against a coordinator job API — superseded
   - [x] [SPEC-0335](./specs/0335-federation-over-a-networked-mailbox.md) Federation over a networked mailbox — superseded
   - [x] [SPEC-0336](./specs/0336-gate-worker-job-runner-and-forced-command.md) Gate worker job runner and forced-command dispatcher — done
   - [x] [SPEC-0337](./specs/0337-worker-registry-and-multi-pool-gate-slots.md) Worker registry and multi-pool gate slots — done
@@ -317,7 +317,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [-] [SPEC-0518](./specs/0518-shared-box-slurm-policy.md) Shared-box policy: a compute partition and human QOS for other heavy work; nw never preempts humans and is capped — rejected
   - [-] [SPEC-0519](./specs/0519-retire-count-slots-and-gate-job-tokens.md) Retire nw's gate-job tokens and line: Slurm orders waiting jobs; nw keeps one in-flight limit per worker — rejected
   - [ ] [SPEC-0520](./specs/0520-retire-placement-cooldown-retry-drain-lost-paths.md) Retire the cross-worker gate retry and the synchronous gate-job path — accepted
-  - [ ] [SPEC-0521](./specs/0521-retire-pull-workers.md) Retire pull workers: remove the coordinator job API, pull_jobs, pull_worker and nw serve --jobs — accepted
+  - [ ] [SPEC-0521](./specs/0521-retire-pull-workers.md) Retire pull workers: remove the coordinator job API, pull_jobs, pull_worker and nw serve --jobs — in-progress
 - **[SPEC-0552](./specs/0552-leaner-agentic-campaign-loop.md) — Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions)** · accepted · (7/9 done)
   - [x] [SPEC-0553](./specs/0553-role-tiers-backend-mapping-and-size-tone-cap.md) Role tiers (marshal/judge/deep), per-backend tier mapping and the hand-only size/tone cap — done
   - [x] [SPEC-0554](./specs/0554-marshal-review-packet-and-delta-reviews.md) Marshal review packet (packet-loop-N.json) and delta reviews from loop 2 — done
@@ -360,7 +360,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0496](./specs/0496-subagent-worktree-commit-allowlist.md) | Sub-agents in a worktree can commit; allowed command forms are documented | feature | accepted | — | 2026-11-09 |
 | [SPEC-0501](./specs/0501-worker-execution-on-slurm.md) | Worker execution on Slurm: Slurm owns admission, placement, priorities and queues for gate and persona jobs | epic | accepted | M9: agentic workflow | 2026-12-23 |
 | [SPEC-0520](./specs/0520-retire-placement-cooldown-retry-drain-lost-paths.md) | Retire the cross-worker gate retry and the synchronous gate-job path | feature | accepted | M9: agentic workflow | 2026-12-23 |
-| [SPEC-0521](./specs/0521-retire-pull-workers.md) | Retire pull workers: remove the coordinator job API, pull_jobs, pull_worker and nw serve --jobs | feature | accepted | M9: agentic workflow | 2026-12-23 |
+| [SPEC-0521](./specs/0521-retire-pull-workers.md) | Retire pull workers: remove the coordinator job API, pull_jobs, pull_worker and nw serve --jobs | feature | in-progress | M9: agentic workflow | 2026-12-23 |
 | [SPEC-0552](./specs/0552-leaner-agentic-campaign-loop.md) | Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions) | epic | accepted | — | 2026-11-11 |
 | [SPEC-0556](./specs/0556-resumable-implementer-and-reviewer-sessions.md) | Resumable implementer and reviewer sessions per backend, with a fresh-session fallback | feature | in-progress | — | 2026-11-11 |
 | [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) | Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) | feature | accepted | — | 2026-11-12 |
@@ -676,7 +676,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0328](./specs/0328-tiered-gates-affected-test-selection.md) | Tiered gates (when: loop | close | always) + static affected-test selection for fix loops | feature | done | M9: agentic workflow | 2026-10-31 |
 | [SPEC-0329](./specs/0329-deflake-load-dependent-tests.md) | Deflake the load-dependent tests: condition waits, deterministic sync, and two real races in production code | feature | done | M9: agentic workflow | 2026-10-31 |
 | [SPEC-0330](./specs/0330-rename-to-nightwright.md) | Rename wt to nightwright (CLI nw): hard cut, legacy-readable stored data, migrate-from-wt, cutover runbook | feature | done | M9: agentic workflow | 2026-10-31 |
-| [SPEC-0334](./specs/0334-pull-workers-against-a-coordinator-job-api.md) | Pull workers against a coordinator job API | feature | done | — | 2026-11-02 |
 | [SPEC-0336](./specs/0336-gate-worker-job-runner-and-forced-command.md) | Gate worker job runner and forced-command dispatcher | feature | done | — | 2026-10-31 |
 | [SPEC-0337](./specs/0337-worker-registry-and-multi-pool-gate-slots.md) | Worker registry and multi-pool gate slots | feature | done | — | 2026-11-01 |
 | [SPEC-0338](./specs/0338-remote-gate-dispatch-with-local-fallback.md) | Remote gate dispatch with local fallback | feature | done | — | 2026-11-01 |
@@ -961,6 +960,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0331](./specs/0331-remote-gates-over-ssh-on-one-worker-host.md) | Remote gates over SSH on one worker host | feature | superseded | — | 2026-10-31 |
 | [SPEC-0332](./specs/0332-worker-owned-async-jobs.md) | Worker-owned async jobs | feature | superseded | — | 2026-11-01 |
 | [SPEC-0333](./specs/0333-remote-persona-runs-with-bundle-write-back.md) | Remote persona runs with bundle write-back | feature | superseded | — | 2026-11-01 |
+| [SPEC-0334](./specs/0334-pull-workers-against-a-coordinator-job-api.md) | Pull workers against a coordinator job API | feature | superseded | — | 2026-12-23 |
 | [SPEC-0335](./specs/0335-federation-over-a-networked-mailbox.md) | Federation over a networked mailbox | feature | superseded | — | 2026-11-09 |
 | [SPEC-0355](./specs/0355-faster-code-gating.md) | Faster code gating: narrow affected-test fallbacks, close reuse of a green loop gate, failed-first reruns | feature | superseded | M9: agentic workflow | 2026-11-01 |
 | [SPEC-0361](./specs/0361-herdr-reporter-nw-herdr-watch-pushes-queue-tokens.md) | herdr reporter: nw herdr watch pushes queue tokens and notifications | feature | superseded | — | 2026-11-01 |

@@ -20,8 +20,8 @@ from nightwright.agentic import cli_hosts
 from nightwright.agentic import federation as F
 from nightwright.agentic import federation_host as FH
 from nightwright.agentic import hosts as H
-from nightwright.agentic import pull_jobs as PJ
 from nightwright.agentic import queue as Q
+from nightwright.agentic import serve_common as SC
 from nightwright.agentic import store as S
 from nightwright.cli import cli
 
@@ -96,13 +96,6 @@ def _resp_sig(secret, method, path, hdrs, raw, status):
     assert (hdrs.get(F.SIG_V_HEADER) or hdrs.get(F.SIG_V_HEADER.lower())) == F.SIG_VERSION
     assert F.verify(secret, method, path, raw, mac, int(ts), direction="resp", status=status,
                     now=NOW) is None
-
-
-def _lease_checker_threads():
-    for t in threading.enumerate():
-        fn = getattr(getattr(t, "_target", None), "__func__", None)
-        if fn is PJ.PullServer.check_leases:
-            yield t
 
 
 def _mini_tls_pair(tmp_path):
@@ -182,7 +175,7 @@ def test_add_stores_0600_secrets_and_hash_only_record(tmp_path, monkeypatch):
     rec = H.load(cfg)[0]
     assert set(rec) == {"name", "url", "token_sha256", "secret_ref", "enabled", "status_cache"}
     assert rec["secret_ref"] == "secrets/hosts/box.key"
-    assert rec["token_sha256"] == PJ.token_hash(blob["token"])
+    assert rec["token_sha256"] == SC.token_hash(blob["token"])
     assert tok_p.read_text() == blob["token"] + "\n"
     assert key_p.read_text() == blob["secret"] + "\n"
     r0 = _invoke(cfg, monkeypatch, "add", "pzero", "--url", "http://127.0.0.1:0")
@@ -948,8 +941,6 @@ def test_status_maps_queue_payload_items(tmp_path, monkeypatch):
     lease_hdrs = dict(resp.getheaders())
     assert resp.status == 404
     _resp_sig("abc", "GET", "/v1/lease", lease_hdrs, lease_raw, resp.status)
-    assert not isinstance(srv, PJ.PullServer)
-    assert not list(_lease_checker_threads())
     srv.shutdown()
     srv.server_close()
 
@@ -970,10 +961,8 @@ def test_bind_and_serve_flags(tmp_path, monkeypatch):
 
     with monkeypatch.context() as m:
         m.setattr(FH, "make_federate_server", _no_server)
-        m.setattr(PJ, "make_server", _no_server)
-        # Exactly one of --jobs, --dashboard, --federate: none, and any two, are usage errors.
-        for flags in ([], ["--jobs", "--dashboard"], ["--jobs", "--federate"],
-                      ["--dashboard", "--federate"], ["--jobs", "--dashboard", "--federate"]):
+        # Exactly one of --dashboard and --federate: none, and both, are usage errors.
+        for flags in ([], ["--dashboard", "--federate"]):
             r_mode = CliRunner().invoke(cli, ["serve", *flags])
             assert r_mode.exit_code == 2, (flags, r_mode.output)
             assert "exactly one of" in r_mode.output, (flags, r_mode.output)

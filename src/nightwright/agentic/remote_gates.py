@@ -435,14 +435,13 @@ def cut(worker: dict, project_cfg: dict, campaign_state: dict, cfg, job_id: str,
     if mb and mb not in asked:
         asked.append(mb)
     key = repo_key(campaign_state.get("project") or project_cfg.get("project"), wt)
-    if worker.get("mode") != "pull":            # SPEC-0334: a pull worker gets everything
-        try:
-            WK.ensure_record_ssh_dir(cfg, worker)
-        except OSError as e:
-            # the coordinator's own directory, not the worker's fault: no cooldown
-            raise RemoteFailure("ssh", f"ssh socket directory unusable: {e}", cooldown=False)
+    try:
+        WK.ensure_record_ssh_dir(cfg, worker)
+    except OSError as e:
+        # the coordinator's own directory, not the worker's fault: no cooldown
+        raise RemoteFailure("ssh", f"ssh socket directory unusable: {e}", cooldown=False)
     _check_stop(stop)
-    have = [] if worker.get("mode") == "pull" else _have(worker, key, asked, stop)
+    have = _have(worker, key, asked, stop)
     _check_stop(stop)
     refs = [(f"{W.JOB_REFS}{job_id}", sha), (f"{W.JOB_REFS}{job_id}-base", base_sha)]
     try:
@@ -1123,7 +1122,7 @@ def run(worker: str, project_cfg: dict, campaign_state: dict, cfg, seq: int, own
     SPEC-0343: the record is re-read after the slot is taken; a worker that is no longer
     `placeable` (draining, disabled, or without the `gate` kind) gets nothing sent, as an
     unregistered one. SPEC-0600: `bind_commit` makes it a commit-bound job (`prepare`,
-    `check_bound`); a pull worker cannot verify one, so it gets nothing sent."""
+    `check_bound`)."""
     cid = campaign_state["id"]
     job_id = f"{cid}-gate-{seq:03d}-a0"
     bundle = store.child_tmp(cfg, cid, owner) / "job.bundle"
@@ -1139,9 +1138,6 @@ def run(worker: str, project_cfg: dict, campaign_state: dict, cfg, seq: int, own
             why = "takes no gates (no 'gate' in kinds)" \
                 if rec["enabled"] and not rec["draining"] else "is draining or disabled"
             raise RemoteFailure("registry", f"worker {worker} {why}", cooldown=False)
-        if bind_commit and rec.get("mode") == "pull":
-            raise RemoteFailure("registry", f"worker {worker} is a pull worker: a commit-bound "
-                                            f"job is not sent to one", cooldown=False)
         if RJ.has_async(rec) and RJ.read(cfg, RJ.gate_job_id(cid, seq, attempt)) is None:
             job_id = RJ.gate_job_id(cid, seq, attempt)
             return _run_async(rec, project_cfg, campaign_state, cfg, seq, job_id, bundle, stop,
@@ -1193,7 +1189,7 @@ def run_detached(worker: str, project_cfg: dict, state: dict, cfg, seq: int, gat
             raise RemoteFailure("registry", f"worker {worker!r} is not placeable", cooldown=False)
         header = prepare(rec, project_cfg, state, cfg, seq, job_id, bundle, stop=stop)
         _check_stop(stop)
-        if rec.get("mode") != "pull" and RJ.has_async(rec):
+        if RJ.has_async(rec):
             return _run_standalone(rec, state, cfg, seq, job_id, header, bundle, stop,
                                    gates_dir, keep_changed)
         out = _dispatch(rec, header, bundle, cfg, cid, seq, stop, gates_dir=gates_dir,
@@ -1333,10 +1329,6 @@ def _leave(cid, ev: threading.Event) -> bool:
 # the give-up reasons that blame the worker (its cooldown): not `deadline`, and not
 # `unaccepted` (a job the worker never accepted: the coordinator died during its submit)
 _BLAME = ("unreachable", "lost")
-# SPEC-0334: the give-up reasons that charge the worker nothing: no cooldown and no recorded
-# loss (`rotated`: `nw workers token --rotate` released a pull worker's live jobs). The retry
-# still excludes the worker and counts the attempt against `max_remote_attempts` (SPEC-0342)
-UNCHARGED = ("rotated",)
 
 
 class _GiveUp(RemoteFailure):
@@ -1378,9 +1370,7 @@ def _lines(raw: bytes) -> list[dict]:
 
 def _call(worker: dict, *args, timeout: float = CALL_TIMEOUT_S, input: bytes | None = None):
     """One short SSH call: `(returncode, JSON lines)`, or None when SSH could not run or timed
-    out (and always for a pull worker, SPEC-0334: nothing reaches it over SSH)."""
-    if worker.get("mode") == "pull":
-        return None
+    out."""
     try:
         p = subprocess.run(_argv(worker, *args), input=input, capture_output=True,
                            timeout=timeout, start_new_session=True,
@@ -1488,14 +1478,7 @@ def _upload(argv: list, data: bytes, timeout: float, stop) -> subprocess.Complet
 
 def _submit(worker: dict, header: dict, bundle: Path, cfg, stop=None) -> None:
     """`nw worker submit` with the header line and the bundle on stdin; returns once the worker
-    printed `accepted` (or the current state of an identical earlier submit). SPEC-0334: a pull
-    worker's job is queued for its lease instead."""
-    if worker.get("mode") == "pull":
-        from . import pull_jobs as PJ
-        try:
-            return PJ.submit(cfg, worker, header, bundle)
-        except OSError as e:
-            raise RemoteFailure("queue", f"could not queue the job: {e}", cooldown=False)
+    printed `accepted` (or the current state of an identical earlier submit)."""
     data = (json.dumps(header, ensure_ascii=False) + "\n").encode("utf-8")
     if header["bundle_bytes"]:
         data += bundle.read_bytes()
@@ -1906,11 +1889,7 @@ def _attach_until_done(job: _Job, stop) -> G.GateRun | None:
 def _follow(cfg, worker: dict, rec: dict, project_cfg: dict, seq: int, stop, *,
             bind: dict | None = None) -> Outcome:
     """A campaign job's `_attach_until_done`. A stop detaches: the record stays live for the
-    next runner to adopt. SPEC-0334: a pull worker's job is waited for on its record
-    (`pull_jobs.follow_gate`)."""
-    if worker.get("mode") == "pull":
-        from . import pull_jobs as PJ
-        return PJ.follow_gate(cfg, worker, rec, project_cfg, seq, stop)
+    next runner to adopt."""
     job = _Job(cfg, worker, rec, project_cfg, seq, bind=bind)
     detach_ev = threading.Event()
     with _ATTACHED_LOCK:
@@ -1937,16 +1916,6 @@ def _cancel(worker: dict, job_id: str) -> None:
     _call(worker, "cancel", job_id, timeout=CANCEL_GRACE_S)
 
 
-def _cancel_job(cfg, worker: dict, job_id: str) -> None:
-    """`_cancel`; SPEC-0334: a pull worker's job gets `cancel_requested` instead (the server
-    answers its worker's next request with `cancel: true`)."""
-    if worker.get("mode") == "pull":
-        from . import pull_jobs as PJ
-        PJ.request_cancel(cfg, job_id)
-        return
-    _cancel(worker, job_id)
-
-
 def _cancelled(cfg, worker: dict | None, rec: dict, seq: int) -> Outcome | None:
     """The record was `cancelled` (an abandon or a park) while the step still ran: an
     interrupted run, never a fallback. None when it was not."""
@@ -1967,25 +1936,17 @@ def _give_up(cfg, cid, worker: dict | None, rec: dict, seq: int, reason: str, *,
     if (out := _cancelled(cfg, worker, rec, seq)) is not None:
         return out
     job_id = rec["job_id"]
-    pull = rec.get("pull") or (RJ.read(cfg, job_id) or {}).get("pull")
-    if pull:                                    # SPEC-0334: the API server writes this job's
-        from . import pull_jobs as PJ           # gate files under the job's lock. `lost` is
-        with PJ.job_lock(cfg, job_id):          # written under it, so a frames post after it
-            lost = RJ.update(cfg, job_id, state="lost", lost_reason=reason) or rec   # gets 410
-    else:                                       # and the files deleted below stay deleted
-        lost = RJ.update(cfg, job_id, state="lost", lost_reason=reason) or rec
+    lost = RJ.update(cfg, job_id, state="lost", lost_reason=reason) or rec
     store.append_event(cfg, cid, "worker_job_lost",
                        {"worker": rec["worker"], "job_id": job_id,
                         "attempt": rec.get("attempt"), "reason": reason}, by="gates")
     if worker is not None:
-        _cancel_job(cfg, worker, job_id)
-    if pull:                                    # the queue entry and bundle, even when the
-        PJ.unqueue(cfg, job_id)                 # worker is no longer registered
+        _cancel(worker, job_id)
     for p in store.gates_dir(cfg, cid).glob(f"{seq:03d}-*"):
         p.unlink(missing_ok=True)
     if reason in _BLAME:
         set_cooldown(cfg, rec["worker"])
-    if count and reason not in UNCHARGED:
+    if count:
         _record_loss(cfg, cid, rec["worker"], job_id, reason)
     return Outcome(None, 0.0, RemoteFailure(reason, f"remote job {job_id}: {reason}"),
                    lost=lost)
@@ -2026,7 +1987,7 @@ def _failed(cfg, cid, worker: dict, rec: dict, seq: int, f: RemoteFailure) -> Ou
         return _give_up(cfg, cid, worker, rec, seq, "job_error")
     RJ.update(cfg, rec["job_id"], state="local")
     _record_failure(cfg, cid, worker["name"], rec["job_id"], seq, f)
-    _cancel_job(cfg, worker, rec["job_id"])
+    _cancel(worker, rec["job_id"])
     return Outcome(None, f.worker_wait_s, f)
 
 
@@ -2098,7 +2059,7 @@ def cancel_campaign(cfg, cid, job_id: str | None = None) -> list[str]:
         RJ.update(cfg, rec["job_id"], state="cancelled")    # first: a live step reads it
         worker = workers.get(rec.get("worker"))
         if worker is not None:
-            _cancel_job(cfg, worker, rec["job_id"])
+            _cancel(worker, rec["job_id"])
             _call(worker, "attach", rec["job_id"], "--from", int(rec.get("cursor") or 0),
                   timeout=CANCEL_GRACE_S)
         out.append(rec["job_id"])

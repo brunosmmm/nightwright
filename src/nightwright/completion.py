@@ -184,7 +184,6 @@ UNCOMPLETED_EXEMPT: dict[str, str] = {
     "workers on:name": _WORKERS,
     "workers rm:name": _WORKERS,
     "workers set:name": _WORKERS,
-    "workers token:name": _WORKERS,
     "workers update:name": _WORKERS,
     # jobs
     "gate _exec:job_id": _JOBS,
@@ -278,7 +277,6 @@ UNCOMPLETED_EXEMPT: dict[str, str] = {
     "snapshot:through": _CLOSED,
     "spec reserve:for_": _FREE,
     "worker have:shas": _CLOSED,
-    "worker serve:kinds": _CLOSED,
     "worker slurm-ctl:arg": _FREE,
     "workers add:kinds": _CLOSED,
     "workers set:kinds": _CLOSED,

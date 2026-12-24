@@ -607,16 +607,15 @@ def test_detached_record_jobs_poll_marks_lost(cfg, monkeypatch):
     assert len(lines) == 1 and lines[0]["prior_state"] == "detached"
 
 
-def test_attached_campaign_and_pull_skipped(cfg, monkeypatch, tmp_path):
-    tok = "a" * 64
-    _seed(cfg, _w(), _w("pull", mode="pull", token_sha256=tok, ssh="", nw=""))
+def test_attached_campaign_skipped(cfg, monkeypatch, tmp_path):
+    _seed(cfg, _w())
     jid = _job(cfg, state="attached", accepted_at="t")
     ev = threading.Event()
     RG._ATTACHED["c-1"] = ev
     try:
         probe = _Probe([])
         monkeypatch.setattr(WK, "_reconcile_run", probe)
-        WK.reconcile_draining(cfg, ["box", "pull"])
+        WK.reconcile_draining(cfg, ["box"])
         assert probe.calls == []
         assert not WK._drained(cfg, "box")
         ghost = _job(cfg, job_id="c-2-gate-002-a1", campaign="c-2", worker="box",
@@ -628,14 +627,6 @@ def test_attached_campaign_and_pull_skipped(cfg, monkeypatch, tmp_path):
         assert RJ.read(cfg, ghost)["state"] == "lost"
         assert not WK._drained(cfg, "box")
         assert len(_journal(cfg, "worker_job_reconciled")) == 1
-        pj = "c-2-gate-001-a1"
-        _job(cfg, job_id=pj, worker="pull", campaign="c-2", state="attached", accepted_at="t")
-        before = dict(RJ.read(cfg, pj))
-        probe_pull = _Probe([])
-        monkeypatch.setattr(WK, "_reconcile_run", probe_pull)
-        WK.reconcile_draining(cfg, ["pull"])
-        assert probe_pull.calls == []
-        assert RJ.read(cfg, pj) == before
     finally:
         RG._ATTACHED.pop("c-1", None)
     cp = {"data_dir": str(tmp_path / "persona" / "data"), "agentic": {"gates": {"slots": 1}}}

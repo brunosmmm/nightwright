@@ -603,21 +603,11 @@ def test_bogus_set_exits_2_before_ensure(coord_world, monkeypatch):
     assert WK.path(cfg).read_bytes() == before
 
 
-def test_pull_and_unknown(coord_world):
+def test_unknown_name_and_key(coord_world):
     st, cfg, *_ = coord_world
-    records = json.loads(WK.path(cfg).read_text())["workers"]
-    pull = {"name": "pull", "mode": "pull", "token_sha256": "a" * 64, "slots": 1}
-    records.append(pull)
     p = WK.path(cfg)
-    p.write_text(json.dumps({"schema": WK.SCHEMA, "workers": records}))
     before = p.read_bytes()
-    r = CliRunner().invoke(cli, ["workers", "config", "pull", "get"])
-    assert r.exit_code == 1 and before == p.read_bytes()
-    assert not (st / "argv").exists()
     r = CliRunner().invoke(cli, ["workers", "config", "nope", "get"])
-    assert r.exit_code == 1 and before == p.read_bytes()
-    assert not (st / "argv").exists()
-    r = CliRunner().invoke(cli, ["workers", "config", "pull", "set", "executor", "slurm"])
     assert r.exit_code == 1 and before == p.read_bytes()
     assert not (st / "argv").exists()
     r = CliRunner().invoke(cli, ["workers", "config", "nope", "set", "executor", "slurm"])

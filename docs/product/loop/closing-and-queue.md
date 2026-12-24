@@ -125,15 +125,14 @@ campaign waiting for or holding a gate slot, or whose gate is deferred behind a 
 gate, until the hold, drain or deferral passes its bound.
 
 **Remote workers.** A second machine can run gates and persona jobs. Gate
-dispatch, persona dispatch, pull workers (`nw worker serve`, `nw serve --jobs`), drain,
-bootstrap, and self-update are implemented. The coordinator still owns the queue, ledger,
+dispatch, persona dispatch, drain, bootstrap, and self-update are implemented. The coordinator still owns the queue, ledger,
 rebase, and merge. A campaign gate falls back locally when its worker transport fails. A
 sentinel transport failure does not. What is not built is federation: a project
 host running its own queue and steward, with one conductor and a networked mailbox.
 The remote-workers epic stays accepted until that child lands.
 
-The coordinator registry is `nw workers` (`add` with `--ssh` or `--pull`, `bootstrap`,
-`list`, `check`, `set`, `on`, `off`, `drain`, `clear-cooldown`, `rm`, `token`, `update`).
+The coordinator registry is `nw workers` (`add` with `--ssh`, `bootstrap`,
+`list`, `check`, `set`, `on`, `off`, `drain`, `clear-cooldown`, `rm`, `update`).
 The worker host answers `nw worker` (`gate-job`, `have`, `info`, `ssh-command`, async
 `submit` / `attach` / `poll` / `cancel` / `jobs`, `gc`, `update`, `serve`, and
 `claude-check` / `cursor-check` / `pi-check`). `add` and `bootstrap` register gate jobs

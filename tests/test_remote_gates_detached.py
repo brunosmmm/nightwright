@@ -111,7 +111,6 @@ def test_a_dropped_connection_and_a_sleep_do_not_cancel_the_job(tmp_path, monkey
     ({"info": ASYNC}, "standalone"),
     ({"info": {"features": []}}, "gate-job"),
     ({}, "gate-job"),
-    ({"mode": "pull"}, "gate-job"),
 ])
 def test_only_an_async_ssh_worker_takes_the_submit_path(tmp_path, monkeypatch, worker, path):
     taken = []

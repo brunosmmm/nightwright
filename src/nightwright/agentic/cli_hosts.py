@@ -13,7 +13,7 @@ from .. import completion as C
 from . import federation as F
 from . import federation_host as FH
 from . import hosts as H
-from . import pull_jobs as PJ
+from . import serve_common as SC
 from .store import now_iso
 
 
@@ -66,7 +66,7 @@ def hosts_add(cfg, name, url):
     if any(isinstance(r, dict) and r.get("name") == name for r in H.load(cfg)):
         raise click.ClickException(f"host {name!r} already registered")
     token, secret = F.new_host_credential()
-    rec = {"name": name, "url": url, "token_sha256": PJ.token_hash(token),
+    rec = {"name": name, "url": url, "token_sha256": SC.token_hash(token),
            "secret_ref": F.host_secret_ref(name), "enabled": True, "status_cache": None}
     p = H.path(cfg)
     fd = H._acquire_lock(cfg)

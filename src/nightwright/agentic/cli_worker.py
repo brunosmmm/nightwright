@@ -38,7 +38,6 @@ def worker_group():
     nw worker slurm-jobs --json        this worker's live nw Slurm jobs (SPEC-0512)
     nw worker slurm-ctl VERB JOB [ARG] hold|release|top|requeue|cancel|nice|class
     nw worker ssh-command              the forced command for the worker's SSH key
-    nw worker serve --enrol BLOB       a pull worker: dial the coordinator (SPEC-0334)
     """
 
 
@@ -332,32 +331,7 @@ def worker_ssh_command():
     raise SystemExit(W.ssh_command())
 
 
-@worker_group.command("serve")
-@click.option("--enrol", "blob", default=None, metavar="BLOB",
-              help="the one-time blob `nw workers add --pull` printed; stored in "
-                   "<config_dir>/coordinator.json (0600)")
-@click.option("--config", "conf", default=None, type=click.Path(dir_okay=False),
-              help="a coordinator.json to use (default <config_dir>/coordinator.json)")
-@click.option("--kinds", default="gate,persona", show_default=True, metavar="KIND[,KIND]",
-              help="job kinds this worker leases")
-@click.option("--slots", type=click.IntRange(1, 64), default=1, show_default=True,
-              help="jobs run at once")
-@click.pass_obj
-def worker_serve(cfg, blob, conf, kinds, slots):
-    """Pull worker (SPEC-0334): lease jobs from `nw serve --jobs`, run them with the same job
-    process as `submit`, and post their frames back. Runs until revoked or interrupted."""
-    from . import pull_worker as PW
-    try:
-        doc = PW.load_conf(cfg, blob, conf)
-    except ValueError as e:
-        raise click.UsageError(str(e))
-    ks = [k.strip() for k in kinds.split(",") if k.strip()]
-    sys.exit(PW.Loop(cfg, doc, kinds=ks, slots=slots).run())
-
-
 @click.command("serve")
-@click.option("--jobs", "jobs", is_flag=True,
-              help="serve the pull-worker job API (default bind 127.0.0.1:8790)")
 @click.option("--federate", "federate", is_flag=True,
               help="serve the federation host API (SPEC-0529; default bind 127.0.0.1:8792)")
 @click.option("--dashboard", "dashboard", is_flag=True,
@@ -367,14 +341,12 @@ def worker_serve(cfg, blob, conf, kinds, slots):
                    "whenever Tailscale has one (re-checked every 15 s, bound and closed live; "
                    "a logged-out Tailscale is never an exit)")
 @click.option("--bind", default=None, metavar="ADDR:PORT",
-              help="--jobs: loopback or a Tailscale address without TLS; --dashboard: "
+              help="--federate: loopback or a Tailscale address without TLS; --dashboard: "
                    "`auto[:PORT]` (the default: loopback + tailnet), a loopback address "
                    "(loopback only), or `tailscale[:PORT]` / one of this host's own tailnet "
                    "addresses (tailnet only; exits 3 when there is none)")
 @click.option("--tls-cert", default=None, type=click.Path(exists=True, dir_okay=False))
 @click.option("--tls-key", default=None, type=click.Path(exists=True, dir_okay=False))
-@click.option("--client-ca", default=None, type=click.Path(exists=True, dir_okay=False),
-              help="require client certificates signed by this CA, CN = the worker's name")
 @click.option("--code-root", default=None, hidden=True,       # SPEC-0404 (tests)
               type=click.Path(exists=True, file_okay=False),
               help="--dashboard: watch this checkout for code changes instead of nightwright's own")
@@ -386,54 +358,34 @@ def worker_serve(cfg, blob, conf, kinds, slots):
                    "yet, retry for up to SECONDS before exiting 3 (SPEC-0427; a tailscale unit "
                    "passes 60). The default `auto` bind never needs it")
 @click.pass_obj
-def serve_cmd(cfg, jobs, dashboard, federate, bind, tls_cert, tls_key, client_ca, code_root,
-              no_code_watch, tailnet_wait):
-    """Serve jobs to pull workers (--jobs, SPEC-0334), the federation host API (--federate,
-    SPEC-0529), or the dashboard (--dashboard, SPEC-0400). Exactly one mode flag is required."""
-    if sum(bool(x) for x in (jobs, dashboard, federate)) != 1:
-        raise click.UsageError("give exactly one of --jobs, --dashboard, and --federate")
-    if client_ca and federate:
-        raise click.UsageError("--federate does not take --client-ca")
+def serve_cmd(cfg, dashboard, federate, bind, tls_cert, tls_key, code_root, no_code_watch,
+              tailnet_wait):
+    """Serve the federation host API (--federate, SPEC-0529) or the dashboard (--dashboard,
+    SPEC-0400). Exactly one mode flag is required."""
+    if dashboard == federate:
+        raise click.UsageError("give exactly one of --dashboard and --federate")
     if federate and (code_root or no_code_watch or tailnet_wait):
         raise click.UsageError("--federate does not take --code-root, --no-code-watch, or "
                                "--tailnet-wait (they are --dashboard options)")
     if dashboard:
-        return _serve_dashboard(cfg, bind, tls_cert, tls_key, client_ca, code_root=code_root,
+        return _serve_dashboard(cfg, bind, tls_cert, tls_key, code_root=code_root,
                                 no_code_watch=no_code_watch, tailnet_wait=tailnet_wait)
-    if federate:
-        from . import federation as F
-        from . import federation_host as FH
-        p = F.federation_path(cfg)
-        if not F.read_federation(cfg):
-            raise click.ClickException(f"missing or invalid {p}")
-        try:
-            srv = FH.make_federate_server(cfg, bind or FH.DEFAULT_BIND, tls_cert=tls_cert,
-                                          tls_key=tls_key)
-        except (ValueError, OSError) as e:
-            raise click.ClickException(str(e))
-        host, port = srv.server_address[:2]
-        if ":" in host:
-            host = f"[{host}]"
-        try:
-            click.echo(f"nw serve: federation on {'https' if tls_cert else 'http'}://{host}:{port}",
-                       err=True)
-            srv.serve_forever(poll_interval=0.5)
-        except KeyboardInterrupt:
-            pass
-        finally:
-            srv.stopping.set()
-            srv.server_close()
-        return
-    from . import pull_jobs as PJ
+    from . import federation as F
+    from . import federation_host as FH
+    p = F.federation_path(cfg)
+    if not F.read_federation(cfg):
+        raise click.ClickException(f"missing or invalid {p}")
     try:
-        srv = PJ.make_server(cfg, bind or PJ.DEFAULT_BIND, tls_cert=tls_cert, tls_key=tls_key,
-                             client_ca=client_ca)
+        srv = FH.make_federate_server(cfg, bind or FH.DEFAULT_BIND, tls_cert=tls_cert,
+                                      tls_key=tls_key)
     except (ValueError, OSError) as e:
         raise click.ClickException(str(e))
     host, port = srv.server_address[:2]
+    if ":" in host:
+        host = f"[{host}]"
     try:
         # Echo inside the try: a SIGINT sent on seeing this line must reach the handler.
-        click.echo(f"nw serve: job API on {'https' if tls_cert else 'http'}://{host}:{port}",
+        click.echo(f"nw serve: federation on {'https' if tls_cert else 'http'}://{host}:{port}",
                    err=True)
         srv.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
@@ -448,7 +400,7 @@ class _TailnetMissingExit(click.ClickException):
     exit_code = 3
 
 
-def _serve_dashboard(cfg, bind, tls_cert, tls_key, client_ca, *, code_root=None,
+def _serve_dashboard(cfg, bind, tls_cert, tls_key, *, code_root=None,
                      no_code_watch=False, tailnet_wait=0):
     """`nw serve --dashboard` (SPEC-0414, SPEC-0416, SPEC-0404, SPEC-0432). The default bind
     `auto[:PORT]` serves loopback at once and the tailnet whenever this host has an address (a
@@ -468,7 +420,7 @@ def _serve_dashboard(cfg, bind, tls_cert, tls_key, client_ca, *, code_root=None,
         auto_port = DS.auto_port(spec)
     except DA.BindRefused as e:
         raise click.UsageError(str(e))
-    if auto_port is not None and (tls_cert or tls_key or client_ca):
+    if auto_port is not None and (tls_cert or tls_key):
         raise click.UsageError("TLS is not supported with --dashboard")
     waiting_rec = False
     # SPEC-0427 `--tailnet-wait` (tailnet-only binds): retry a missing tailnet address every 5 s
@@ -509,7 +461,7 @@ def _serve_dashboard(cfg, bind, tls_cert, tls_key, client_ca, *, code_root=None,
         signal.signal(signal.SIGTERM, prev_term)
         if waiting_rec:
             DS.remove_server_json(cfg)
-    if tls_cert or tls_key or client_ca:
+    if tls_cert or tls_key:
         raise click.UsageError("TLS is not supported with --dashboard")
     try:
         if auto_port is not None:                   # SPEC-0432: one cache, hub and CSRF secret

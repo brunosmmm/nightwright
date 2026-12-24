@@ -1041,9 +1041,6 @@ def _retry(lost, waited, *, project_cfg, campaign_state, cfg, cid, worktree, seq
                                              worker=lost.get("worker")))
     while True:
         attempt = int(lost.get("attempt") or 1) + 1
-        # SPEC-0334: a `rotated` loss is not charged (no cooldown, no recorded loss), but its
-        # worker is still excluded (it exits on its next 401 until re-enrolled) and the
-        # attempt still counts: the SPEC-0342 retry budget is the same for every reason
         excluded = list(dict.fromkeys(
             [w for w in [*(lost.get("excluded_workers") or []), lost.get("worker")] if w]))
         pools = None

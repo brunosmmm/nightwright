@@ -119,15 +119,6 @@ def test_loopback_with_tls_flags_is_refused_with_the_tls_message(fx, tls_files):
     assert not (dash(fx) / "server.json").exists()
 
 
-def test_client_ca_alone_is_refused_with_the_tls_message(fx, tmp_path):
-    ca = tmp_path / "ca.pem"
-    ca.write_text("dummy")
-    r = run_serve(fx, "--dashboard", "--bind", "127.0.0.1:0", "--client-ca", str(ca))
-    assert r.returncode == 2
-    assert "TLS is not supported with --dashboard" in r.stderr
-    assert not (dash(fx) / "server.json").exists()
-
-
 def test_port_in_use_exits_1(fx):
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
@@ -142,48 +133,7 @@ def test_port_in_use_exits_1(fx):
 
 def test_exactly_one_mode_flag(fx):
     assert run_serve(fx).returncode == 2
-    assert run_serve(fx, "--jobs", "--dashboard").returncode == 2
-
-
-def test_jobs_keeps_its_default_bind(fx):
-    out = run_serve(fx, "--help").stdout
-    assert "--jobs" in out and "--dashboard" in out and "8790" in out
-
-
-def test_jobs_alone_serves_on_its_default_bind(fx):
-    """AC3: `nw serve --jobs` with no `--bind` really starts and listens on 127.0.0.1:8790."""
-    if listening(8790):
-        pytest.skip("127.0.0.1:8790 is busy")
-    proc = subprocess.Popen([*nw_argv(), "serve", "--jobs"], env=nw_env(fx),
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    try:
-        first = proc.stderr.readline()             # the readiness echo: SIGINT is safe after it
-        assert proc.poll() is None, first
-        assert until(lambda: listening(8790))
-        proc.send_signal(signal.SIGINT)            # `--jobs` stops on KeyboardInterrupt
-        _, err = proc.communicate(timeout=30)
-        err = first + err
-    finally:
-        stop(proc)
-    assert proc.returncode == 0, err
-    assert "job API on http://127.0.0.1:8790" in err
-    assert not (dash(fx) / "server.json").exists()     # nothing of the dashboard mode
-
-
-def test_jobs_with_an_explicit_bind_uses_it(fx):
-    proc = subprocess.Popen([*nw_argv(), "serve", "--jobs", "--bind", "127.0.0.1:0"],
-                            env=nw_env(fx), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            text=True)
-    try:
-        line = proc.stderr.readline()
-        assert proc.poll() is None, line
-        assert line.startswith("nw serve: job API on http://127.0.0.1:")
-        assert not line.rstrip().endswith(":8790")
-        proc.send_signal(signal.SIGINT)
-        proc.communicate(timeout=30)
-    finally:
-        stop(proc)
-    assert proc.returncode == 0
+    assert run_serve(fx, "--federate", "--dashboard").returncode == 2
 
 
 def test_dashboard_without_bind_binds_8791(fx):
@@ -280,7 +230,7 @@ def test_signal_handlers_are_installed_before_server_json_is_written(fx, monkeyp
     old = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
     try:
         with pytest.raises(Stop):
-            CW._serve_dashboard(fx["cfg"], "127.0.0.1:0", None, None, None)
+            CW._serve_dashboard(fx["cfg"], "127.0.0.1:0", None, None)
     finally:
         signal.signal(signal.SIGTERM, old[0])
         signal.signal(signal.SIGINT, old[1])
