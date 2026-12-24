@@ -186,7 +186,7 @@ later, accounting turns on by itself.
 - [x] Spec body updated to match what shipped.
 - [x] `docs/LEDGER.md` updated (status + date).
 
-## As shipped
+### As shipped
 
 AC1-AC8 and the automated Test plan are met: the four campaign gates passed on morais-server and
 the three reviewers scored 95/93/93 on the last round. The review score stayed at 64 only because
