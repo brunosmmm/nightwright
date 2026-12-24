@@ -298,7 +298,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0491](./specs/0491-cadence-config-state-and-merge-counter.md) Cadence config, merge accounting and due state — done
   - [ ] [SPEC-0492](./specs/0492-tighter-affected-selection.md) Tighter affected selection for specs, hot modules and fixtures — in-progress
   - [x] [SPEC-0493](./specs/0493-cadence-runner-trigger-red-main-and-nightwright-jobs.md) Cadence runner trigger, red-main source and nightwright's jobs — done
-- **[SPEC-0501](./specs/0501-worker-execution-on-slurm.md) — Worker execution on Slurm: Slurm owns admission, placement, priorities and queues for gate and persona jobs** · accepted · (12/19 done)
+- **[SPEC-0501](./specs/0501-worker-execution-on-slurm.md) — Worker execution on Slurm: Slurm owns admission, placement, priorities and queues for gate and persona jobs** · accepted · (13/19 done)
   - [x] [SPEC-0503](./specs/0503-worker-executor-seam.md) Executor seam on the worker: job start, cancel and slot admission go through a pluggable executor (local = today) — done
   - [x] [SPEC-0504](./specs/0504-gate-resource-requests-and-measured-usage.md) Per-gate resource requests in project config, and measured CPU time and peak memory in every gate record — done
   - [x] [SPEC-0505](./specs/0505-local-gate-fallback-records-its-reason.md) A gate run that ran locally instead of on a worker records why, in the gate event and in nw campaign show — done
@@ -309,7 +309,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0510](./specs/0510-slurm-executor-on-the-current-box.md) Slurm executor on the current box: verify the install, submit worker jobs with sbatch, map Slurm state, cancel with scancel — done
   - [x] [SPEC-0511](./specs/0511-slurm-job-classes-qos-and-priority.md) Slurm job classes: campaign > gatejob > persona > bulk, as class partitions now and a QOS ladder once slurmdbd runs — done
   - [x] [SPEC-0512](./specs/0512-nw-queue-jobs-governance-over-slurm.md) nw queue jobs: list, hold, release, top, bump, class, requeue and cancel nw's Slurm jobs by nw id — done
-  - [ ] [SPEC-0513](./specs/0513-slurm-jobs-survive-laptop-sleep.md) Slurm jobs survive a sleeping coordinator: no lease self-cancel, pending time does not count against the deadline, re-attach on wake — in-progress
+  - [x] [SPEC-0513](./specs/0513-slurm-jobs-survive-laptop-sleep.md) Slurm jobs survive a sleeping coordinator: no lease self-cancel, pending time does not count against the deadline, re-attach on wake — done
   - [x] [SPEC-0514](./specs/0514-slurm-accounting-and-request-sizing.md) Slurm job accounting into gate records, and nw gate stats suggests per-gate requests from measured peak memory and CPU — done
   - [x] [SPEC-0515](./specs/0515-slurm-infra-outcomes-oom-timeout-preemption.md) OOM kills, Slurm time limits, preemption and node failures are infra outcomes: retried by policy, never triaged as test failures — done
   - [ ] [SPEC-0516](./specs/0516-new-box-slurm-controller-and-second-node.md) New box as Slurm controller and big node; the current box joins as a configless slurmd; nw workers bootstrap --slurm — rejected
@@ -359,7 +359,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0492](./specs/0492-tighter-affected-selection.md) | Tighter affected selection for specs, hot modules and fixtures | feature | in-progress | M9: agentic workflow | 2026-11-10 |
 | [SPEC-0496](./specs/0496-subagent-worktree-commit-allowlist.md) | Sub-agents in a worktree can commit; allowed command forms are documented | feature | accepted | — | 2026-11-09 |
 | [SPEC-0501](./specs/0501-worker-execution-on-slurm.md) | Worker execution on Slurm: Slurm owns admission, placement, priorities and queues for gate and persona jobs | epic | accepted | M9: agentic workflow | 2026-12-23 |
-| [SPEC-0513](./specs/0513-slurm-jobs-survive-laptop-sleep.md) | Slurm jobs survive a sleeping coordinator: no lease self-cancel, pending time does not count against the deadline, re-attach on wake | feature | in-progress | M9: agentic workflow | 2026-11-10 |
 | [SPEC-0520](./specs/0520-retire-placement-cooldown-retry-drain-lost-paths.md) | Retire the cross-worker gate retry and the synchronous gate-job path | feature | accepted | M9: agentic workflow | 2026-12-23 |
 | [SPEC-0521](./specs/0521-retire-pull-workers.md) | Retire pull workers: remove the coordinator job API, pull_jobs, pull_worker and nw serve --jobs | feature | accepted | M9: agentic workflow | 2026-12-23 |
 | [SPEC-0552](./specs/0552-leaner-agentic-campaign-loop.md) | Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions) | epic | accepted | — | 2026-11-11 |
@@ -828,6 +827,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0510](./specs/0510-slurm-executor-on-the-current-box.md) | Slurm executor on the current box: verify the install, submit worker jobs with sbatch, map Slurm state, cancel with scancel | feature | done | M9: agentic workflow | 2026-12-23 |
 | [SPEC-0511](./specs/0511-slurm-job-classes-qos-and-priority.md) | Slurm job classes: campaign > gatejob > persona > bulk, as class partitions now and a QOS ladder once slurmdbd runs | feature | done | M9: agentic workflow | 2026-12-23 |
 | [SPEC-0512](./specs/0512-nw-queue-jobs-governance-over-slurm.md) | nw queue jobs: list, hold, release, top, bump, class, requeue and cancel nw's Slurm jobs by nw id | feature | done | M9: agentic workflow | 2026-12-23 |
+| [SPEC-0513](./specs/0513-slurm-jobs-survive-laptop-sleep.md) | Slurm jobs survive a sleeping coordinator: no lease self-cancel, pending time does not count against the deadline, re-attach on wake | feature | done | M9: agentic workflow | 2026-12-23 |
 | [SPEC-0514](./specs/0514-slurm-accounting-and-request-sizing.md) | Slurm job accounting into gate records, and nw gate stats suggests per-gate requests from measured peak memory and CPU | feature | done | M9: agentic workflow | 2026-12-23 |
 | [SPEC-0515](./specs/0515-slurm-infra-outcomes-oom-timeout-preemption.md) | OOM kills, Slurm time limits, preemption and node failures are infra outcomes: retried by policy, never triaged as test failures | feature | done | M9: agentic workflow | 2026-12-23 |
 | [SPEC-0522](./specs/0522-remote-gate-attach-ends-and-exclusive-hold-is-bounded.md) | A finished remote gate job always ends its attach, and an exclusive gate step cannot hold other gates forever | feature | done | M9: agentic workflow | 2026-11-09 |

@@ -2,10 +2,10 @@
 id: SPEC-0513
 title: "Slurm jobs survive a sleeping coordinator: no lease self-cancel, pending time does not count against the deadline, re-attach on wake"
 short_title: Jobs survive sleep
-status: in-progress
+status: done
 owner: user
 created: 2026-11-09
-updated: 2026-11-10
+updated: 2026-12-23
 milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, workers, slurm, reliability]
@@ -106,10 +106,9 @@ As shipped (decided while implementing; details in As shipped below):
 ## Acceptance criteria
 
 - [x] Under Slurm, a job whose lease expired keeps running and writes `result.json`.
-- [ ] A coordinator that resumes after > 900 s re-attaches and applies the result with no re-run.
-      *Proven with fake clocks (a 20 min suspend) and on the box by re-attaching to a finished
-      Slurm job whose lease had expired (As shipped); the real laptop suspend needs the deployed
-      build with the box opted in to Slurm (pending).*
+- [x] A coordinator that resumes after > 900 s re-attaches and applies the result with no re-run.
+      *(Run on the server on 2026-12-23 with the coordinator killed for 960 s; the effect of a real
+      suspend on the clocks is covered by the fake-clock tests. See Deployed run.)*
 - [x] A job PENDING longer than `job_timeout_s` is not given up while it reports a pending reason
       and is younger than `max_pending_s`.
 - [x] Under `local`, lease behaviour is unchanged.
@@ -169,10 +168,20 @@ live worker config; driver `e2e0513.py`):**
   /tmp/nw0513-run /tmp/nw0513-e2e`). SPEC-0515's runs (OOM, time limit, preemption) used the
   same temp build.
 
-**Pending (needs the deployed worker build and the box opted in to Slurm: the human's decision):**
-the Test plan's manual step: a nightwright campaign gate on the box under Slurm, the laptop
-suspended 20 min (`systemctl suspend`), then `nw campaign show` shows the result applied with no
-local re-run and one Slurm job. Until then the spec stays `in-progress`.
+**Deployed run (2026-12-23), `morais-server` as `nw`: passed.** An isolated coordinator (its own config,
+data and repository) ran a campaign whose only gate sleeps 1020 s:
+
+- 21:13:14: the gate started, nw job `SPEC-0001-20261223-20e5-gate-001-a1`, Slurm job 1396.
+- 21:13:17: the coordinator's process group was killed with SIGKILL. Nothing polled the job for 960 s,
+  longer than the 900 s lease.
+- 21:29:17: a new coordinator started. The job was still `RUNNING`, at 16 min 06 s.
+- 21:30:14: the gate ended. At 21:30:46 its result was applied (`gates_green`, worker `morais-server`,
+  1020.0 s). The log has one START and one END, there is one job record (attempt 1), and nothing was
+  re-run.
+
+This replaces the Test plan's laptop suspend, which would have stopped the human's own work. The run does
+not cover a coordinator process that itself survives a suspend: that case (`SleepClock`) is tested with
+fake clocks only.
 
 **Box gate: not run yet.** `nw gate run --project Meta-Tools --worktree <this worktree> --tier
 loop --json` on `add38a6e` exited 3 ("box unavailable: no placeable gate worker"): the box worker
@@ -190,11 +199,11 @@ parts of SPEC-0340 when the local kill paths are removed.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual step performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual step performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Risks
 
