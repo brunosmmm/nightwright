@@ -2,9 +2,10 @@
 id: SPEC-0644
 title: "Rejected epic children count as decided, not as delivered"
 short_title: "Rejected epic children are decided"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-23
+updated: 2026-12-23
 kind: feature
 tags: [specs, epic, lint, roadmap]
 source_idea: IDEA-1589
