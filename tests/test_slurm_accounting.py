@@ -131,11 +131,12 @@ def test_a_timed_out_sacctmgr_is_off(fake, tmp_path, monkeypatch):
     assert cut == [ES.ACCT_PROBE_S]
 
 
-def test_the_probe_is_cached(fake):
-    fake.accounting()
-    assert ES.accounting_on(_sett())
+@pytest.mark.parametrize("registered", [True, False])
+def test_the_probe_is_cached(fake, registered):
+    fake.accounting(registered=registered)
+    assert ES.accounting_on(_sett()) is registered
     n = len(fake.calls())
-    assert ES.accounting_on(_sett()) and len(fake.calls()) == n
+    assert ES.accounting_on(_sett()) is registered and len(fake.calls()) == n
 
 
 @pytest.mark.parametrize("configured, bound", [(30.0, 5.0), (2.5, 2.5), (0, 5.0)])
@@ -155,7 +156,7 @@ def test_accounting_calls_are_bounded(fake, monkeypatch, configured, bound):
     assert seen == [("scontrol", bound), ("sacctmgr", bound), ("sacct", bound)]
 
 
-@pytest.mark.parametrize("unfinished", ["RUNNING", "COMPLETING"])
+@pytest.mark.parametrize("unfinished", ["PENDING", "REQUEUED", "RUNNING", "COMPLETING"])
 def test_an_unfinished_row_is_neither_returned_nor_kept(fake, tmp_path, unfinished):
     fake.accounting()
     fake._edit(lambda st: st["jobs"].__setitem__("100", {

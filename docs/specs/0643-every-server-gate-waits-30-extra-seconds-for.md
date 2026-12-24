@@ -114,21 +114,21 @@ function.
 
 ## Acceptance criteria
 
-- [ ] With slurmdbd storage and no row for `ClusterName` in `sacctmgr show cluster` (empty, or only
+- [x] With slurmdbd storage and no row for `ClusterName` in `sacctmgr show cluster` (empty, or only
       other clusters), `accounting_on` is False: submits carry no `--wckey`, `acct_block` never
       calls `sacct`, and `poll` carries neither `slurm` nor `slurm_pending`. The `_lookup`
       job-state fallback still calls `sacct`, unchanged.
-- [ ] With the cluster registered (names compared ignoring case), `accounting_on` is True: submits
+- [x] With the cluster registered (names compared ignoring case), `accounting_on` is True: submits
       carry `--wckey=<project>` and a finished row is returned as the `slurm` block.
-- [ ] With accounting storage none, `accounting_on` is False and `sacctmgr` is not called.
-- [ ] When `scontrol` or `sacctmgr` fails, is missing or times out, or `ClusterName` is absent,
+- [x] With accounting storage none, `accounting_on` is False and `sacctmgr` is not called.
+- [x] When `scontrol` or `sacctmgr` fails, is missing or times out, or `ClusterName` is absent,
       `accounting_on` is False and no error reaches the submit or the poll.
-- [ ] A second `accounting_on` within `ACCT_CACHE_S` in one process makes no new Slurm call.
-- [ ] `scontrol show config`, `sacctmgr` and `sacct` for accounting run with a timeout of at most
+- [x] A second `accounting_on` within `ACCT_CACHE_S` in one process makes no new Slurm call.
+- [x] `scontrol show config`, `sacctmgr` and `sacct` for accounting run with a timeout of at most
       5 s.
-- [ ] A row with a non-final `State` gives no block and no `slurm_acct.json`; the same job's final
+- [x] A row with a non-final `State` gives no block and no `slurm_acct.json`; the same job's final
       row gives both.
-- [ ] After `done`, `remote_gates.accounting` polls exactly once and never sleeps, whether the
+- [x] After `done`, `remote_gates.accounting` polls exactly once and never sleeps, whether the
       answer is a block, `slurm_pending`, or nothing.
 - [ ] Live, after merge and with no change on the server: a trivial `nw gate run` on morais-server
       ends in under 15 s.
@@ -160,6 +160,16 @@ function.
      time under As shipped.
 - **Regression guard:** affected tests of `executor_slurm.py`, `worker_job.py` and
   `remote_gates.py` (`python3 tools/affected_tests.py --run uv run pytest -q`).
+
+### Test record (2026-12-23)
+
+- `uv run pytest -q tests/test_slurm_accounting.py`: 28 passed.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Mutation check: with `PENDING |` removed from the state filter in `acct_block`, the `PENDING`
+  and `REQUEUED` cases fail; the source was restored.
+- The affected tests were left to gating.
+- Pending until after merge: the manual verification steps and the live criterion (under 15 s on
+  morais-server). The spec stays `in-progress` until they are recorded.
 
 ## Rollout / migration
 
