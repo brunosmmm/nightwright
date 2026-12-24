@@ -64,7 +64,8 @@ Cursor may load from `~/.claude/plugins` even when you are not using Claude Code
   add one before writing code.
 - **Heavy gates go to the box.** To run the project's gates/tests when they are heavy enough to
   need the worker box, use `nw gate run` (SPEC-0381; see the nw-orient skill's "Gating on the
-  worker box" section), not a local full suite.
+  worker box" section), not a local full suite. A campaign implementer does not send the
+  affected selection or the full suite there either (SPEC-0645).
 - **Clock in/out on the linked idea** (SPEC-0060/0061): `nw idea clock-in <IDEA-ID>` when you
   start working a spec's implementation, `nw idea clock-out <IDEA-ID>` when you pause or
   finish. This is supplemental wall-time data alongside nightwright's passive transcript tracking —
@@ -76,9 +77,14 @@ A spec may be set `status: done` only when **all** of these are true:
 
 - [ ] Every item under **Acceptance criteria** is checked and actually true.
 - [ ] The **Test plan** has been executed: automated tests written and passing, and any
-      manual verification performed and noted in the spec. While iterating, run only the
-      **affected tests** (`python3 tools/affected_tests.py --run uv run pytest -q`,
-      SPEC-0328) plus the files you touched; do not run the full suite by hand.
+      manual verification performed and noted in the spec. While iterating outside a campaign,
+      run only the **affected tests** (`python3 tools/affected_tests.py --run uv run pytest -q`,
+      SPEC-0328) plus the files you touched; do not run the full suite by hand. A nightwright
+      campaign implementer does **not** run the affected selection (SPEC-0645): it runs the test
+      files it added or changed, those the Test plan names, those the last gate listed as failing
+      and, in a red-base fix, the failing tests the brief lists. The queue's gates run the
+      affected tests of the tiers they cover, and that run satisfies this item's affected-tests
+      run.
 - [ ] **No regressions:** the affected tests pass at the queue's close gate (SPEC-0378); the
       full suite (`uv run pytest`) runs only as the periodic sentinel on main (SPEC-0379).
       Agents never run the full suite themselves or wait on it; outside the queue (a human or

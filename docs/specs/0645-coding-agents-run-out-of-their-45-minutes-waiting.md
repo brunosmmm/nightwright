@@ -2,7 +2,7 @@
 id: SPEC-0645
 title: "Campaign implementers leave the affected tests to the gate and run only the test files they touched"
 short_title: "Leave affected tests to the gate"
-status: accepted
+status: done
 owner: user
 created: 2026-12-23
 updated: 2026-12-23
@@ -131,17 +131,17 @@ files. Rule 4 is what lets it run them.
 
 ## Acceptance criteria
 
-- [ ] The built implementer prompt tells the agent to run only the test files it added or
+- [x] The built implementer prompt tells the agent to run only the test files it added or
       changed, the test files the Test plan names, the tests the last gate listed as failing and,
       in a red-base fix, the failing tests the brief lists.
-- [ ] The prompt forbids running the affected-test selection and the full suite, locally or
+- [x] The prompt forbids running the affected-test selection and the full suite, locally or
       through `nw gate run`, even when context files or the Test plan ask for it.
-- [ ] The prompt says the context files' test rules apply when no gate command runs tests.
-- [ ] The prompt says the gate's test run counts as the affected-tests and no-regressions check,
+- [x] The prompt says the context files' test rules apply when no gate command runs tests.
+- [x] The prompt says the gate's test run counts as the affected-tests and no-regressions check,
       does not block `status: done`, and is recorded in the `### Test record`.
-- [ ] The prompt no longer contains "plus the tests of directly related modules", "Run the full
+- [x] The prompt no longer contains "plus the tests of directly related modules", "Run the full
       test suite at most once" or "gating runs the full suite".
-- [ ] `AGENTS.md` says a campaign implementer does not run the affected selection, names what it
+- [x] `AGENTS.md` says a campaign implementer does not run the affected selection, names what it
       runs instead, cites SPEC-0645 and limits the "While iterating, run only the affected
       tests" rule to work outside a campaign.
 
@@ -163,6 +163,16 @@ files. Rule 4 is what lets it run them.
 - **Regression guard:** the queue's gates run the affected tests of the tiers they cover; the
   implementer does not run the selection.
 
+### Test record (2026-12-23)
+
+- `uv run pytest -q tests/test_agentic_personas.py tests/test_gate_docs.py tests/test_skills.py`:
+  170 passed.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- `python3 tools/spec_lint.py --write-ledger` and `python3 tools/spec_lint.py`: exit 0.
+- Manual verification: steps 5 and 7 of `implementer.md` were read against the `AGENTS.md`
+  Definition of Done item; they name the same local runs and do not contradict each other.
+- The affected tests were left to gating.
+
 ## Rollout / migration
 
 No data or configuration changes. The new prompt applies to implementer runs started by an
@@ -171,8 +181,8 @@ implementer verdicts; this observation is not a condition for `done`.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual step performed.
-- [ ] No regressions (the queue's gates).
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual step performed.
+- [x] No regressions (the queue's gates).
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).

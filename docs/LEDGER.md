@@ -366,7 +366,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0556](./specs/0556-resumable-implementer-and-reviewer-sessions.md) | Resumable implementer and reviewer sessions per backend, with a fresh-session fallback | feature | in-progress | — | 2026-11-11 |
 | [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) | Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) | feature | accepted | — | 2026-11-12 |
 | [SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) | Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow | epic | accepted | M9: agentic workflow | 2026-12-21 |
-| [SPEC-0645](./specs/0645-coding-agents-run-out-of-their-45-minutes-waiting.md) | Campaign implementers leave the affected tests to the gate and run only the test files they touched | feature | accepted | — | 2026-12-23 |
 
 ## Done
 
@@ -936,6 +935,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0640](./specs/0640-dashboard-home-in-flight-rows-show-every-attempt.md) | Dashboard home: In flight rows show every attempt and send-back with its review score | feature | done | — | 2026-12-23 |
 | [SPEC-0641](./specs/0641-nw-gate-run-table-shows-only-failed-for-an-oom.md) | nw gate run shows the infra label (oom) for an infra-killed gate | feature | done | — | 2026-12-23 |
 | [SPEC-0642](./specs/0642-nw-queue-jobs-cancel-on-a-running-gate-job-is.md) | nw queue jobs cancel on a gate job ends it cancelled, not as a transport failure with a worker cooldown | feature | done | — | 2026-12-23 |
+| [SPEC-0645](./specs/0645-coding-agents-run-out-of-their-45-minutes-waiting.md) | Campaign implementers leave the affected tests to the gate and run only the test files they touched | feature | done | — | 2026-12-23 |
 
 ## Superseded / rejected
 

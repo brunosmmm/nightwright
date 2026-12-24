@@ -150,14 +150,24 @@ def test_personas_state_spec_change_guard_rules():
 def test_implementer_prompt_targeted_tests(tmp_path):
     ctx = PS.build_context(_cfg(tmp_path), _state(tmp_path), _project_cfg())
     p = " ".join(PS.build_prompt("implementer", ctx).split())   # unwrap the hard line breaks
-    assert ("run targeted tests only: the test files you touched plus the tests of directly "
-            "related modules") in p
-    assert "Run the full test suite at most once, at the end, or skip it" in p
-    assert ("gating runs the full suite after you return and the triager sends back any "
-            "failures") in p
-    assert ("The gate's full-suite run counts as the no-regressions check, so skipping your own "
-            "full run does not block `status: done`") in p
-    assert "say in the `### Test record` that the full suite was left to gating" in p
+    # SPEC-0645: what runs locally, what never does, and what the gates cover
+    assert ("While iterating, run only the test files you added or changed, the test files the "
+            "spec's Test plan names, the tests *Last gate results* lists as failing and, in a "
+            "red-base fix, the failing tests that *The spec* lists.") in p
+    assert ("Do not run the affected-test selection (for nightwright itself: "
+            "`tools/affected_tests.py --run`) or the full suite, neither locally nor through "
+            "`nw gate run`, even when the context files or the Test plan ask for it.") in p
+    assert ("The project's gates run the affected tests of the tiers they cover after you "
+            "return, and the triager sends back any failures.") in p
+    assert ("When none of the project's gate commands runs tests, follow the context files' "
+            "test rules instead.") in p
+    assert ("When a project gate command runs tests, the gate's test run counts as the "
+            "affected-tests and no-regressions check, so not running them yourself does not "
+            "block `status: done`; say in the `### Test record` that the affected tests were "
+            "left to gating.") in p
+    for old in ("plus the tests of directly related modules",
+                "Run the full test suite at most once", "gating runs the full suite"):
+        assert old not in p, old
     # cheap gates: generic instruction, spec-lint only as the "for nightwright itself" example
     assert "The cheap gates among the project's gate commands" in p
     assert "(listed in the repo's `.nw/project.yaml` and allowed for you; for nightwright itself: spec-lint)" in p
