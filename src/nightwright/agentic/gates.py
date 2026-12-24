@@ -911,14 +911,12 @@ def run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
     SPEC-0341: `adopt` is the campaign's live remote job record (`seq` is its seq): the run
     re-enters that job (`remote_gates.adopt`) instead of starting one; giving up on it falls
     back locally as a transport failure does.
-    SPEC-0342: a give-up retries the job (`_retry`): attempt + 1 on a worker no earlier attempt
-    was lost on, local once `max_remote_attempts` is used up. `lost` is a `lost` record whose
-    next attempt a crash never wrote (`seq` is its seq): the run continues that chain.
+    SPEC-0342: a lost job's next attempt is a local run (`_retry`). `lost` is a `lost` record
+    whose next attempt a crash never wrote (`seq` is its seq): the run continues from it.
     SPEC-0600: `bind_commit` makes a remote run a commit-bound job: it runs on exactly that
     commit, on a worker of the coordinator's build, and is accepted only if the worker echoes
     that commit, its tree and the build id; anything else is a coordinator run with a
-    placement reason (`close_unbound`, `build_mismatch`, `no_retry_pool`, ...). A bound job is
-    never retried on another worker. A local run (`local=True`) is just local."""
+    placement reason (`close_unbound`, `build_mismatch`, `no_retry_pool`, ...). A local run (`local=True`) is just local."""
     cid = campaign_state["id"]
     project_cfg = {**project_cfg, "gates": P.gates_for(project_cfg, tier)}
     job = cadence_job_of(project_cfg, campaign_state) if tier == "close" else None
@@ -939,13 +937,11 @@ def run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
         owner = f"gate-{seq:03d}"
         store.child_tmp(cfg, cid, owner, create=True)
     retry = dict(project_cfg=project_cfg, campaign_state=campaign_state, cfg=cfg, cid=cid,
-                 worktree=worktree, seq=seq, owner=owner, stop=stop, tier=tier,
-                 announce=announce, worker=worker, bind_commit=bind_commit)
+                 worktree=worktree, seq=seq, stop=stop, tier=tier, announce=announce)
     try:                                        # SPEC-0253: only the owner removes its dir
         pools = skip = repool = None
         if adopt is not None or lost is not None:
             from . import remote_gates as RG
-            RJ.settings(cfg)                    # SPEC-0342: a bad max_remote_attempts raises
             head, tree = head_tree(worktree)    # SPEC-0359: adoption requires the same tree
             if lost is not None:                # SPEC-0342: the crash left no next attempt
                 for p in store.gates_dir(cfg, cid).glob(f"{seq:03d}-*"):
@@ -967,8 +963,6 @@ def run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
             from . import remote_gates as RG    # lazy: remote_gates imports this module
             pools = RG.pools_for(cfg, project_cfg, campaign_state, seq=seq, worker=worker,
                                  why_out=why_pools)
-            if pools is not None:
-                RJ.settings(cfg)                # SPEC-0342: a bad max_remote_attempts raises
             if worker is None:                  # SPEC-0343: a worker drained mid-wait is passed
                 from . import workers as WK     # over (`--worker` has no other pool to take)
                 skip = lambda p: not WK.placeable_by_name(cfg, p)   # noqa: E731
@@ -1013,93 +1007,18 @@ def run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
         store.clear_child_tmp(cfg, cid, owner)
 
 
-def _retry(lost, waited, *, project_cfg, campaign_state, cfg, cid, worktree, seq, owner, stop,
-           tier, announce, worker, head, tree, bind_commit=None) -> GateRun:
-    """SPEC-0342: the lost job's next attempts (the remote slot is already released). Each
-    gets `attempt + 1` and `excluded_workers` = the lost record's plus its worker, and acquires
-    from `remote_gates.retry_pools` (the eligible pools without them; SPEC-0374: local only
-    when no other worker is placeable, or last with `agentic.gates.local_overflow`), and
-    re-reads that placement while it waits. Past `max_remote_attempts`, or with no remote pool left, it
-    runs locally. Every new attempt appends `worker_job_retried` (`to_worker` None: local); a
-    remote one appends it only once the job is about to be sent (`on_attempt`), so a stop
-    before that leaves the record `lost` with no event and the next step continues the chain.
-    A retry sent to a worker without `async` (no record, its `-a0` id in the event) sets the lost
-    record `local` before it is sent: it is the chain's last attempt.
-    A local run, including a transport failure's fallback (SPEC-0338, no further retry), sets
-    the lost record `local` first, so a crash during it never restarts remote attempts.
-    SPEC-0600: a commit-bound job (`bind_commit`) is never retried on another worker: the lost
-    record goes `local` and the gates run on the coordinator (`no_retry_pool`)."""
+def _retry(lost, waited, *, project_cfg, campaign_state, cfg, cid, worktree, seq, stop, tier,
+           announce, head, tree) -> GateRun:
+    """SPEC-0520: a lost job's next attempt is the local run (the remote slot is already
+    released). The record is set `local` first, so a crash during the run never starts from
+    it again."""
     from . import remote_gates as RG
-    limit = RJ.settings(cfg)["max_remote_attempts"]
-    if bind_commit:
-        RJ.update(cfg, lost["job_id"], state="local")
-        RG.retried(cfg, cid, lost, int(lost.get("attempt") or 1) + 1, None)
-        return _fallback(project_cfg, campaign_state, cfg, cid, worktree, seq, stop, tier,
-                         announce, waited, head=head, tree=tree,
-                         why=local_placement("no_retry_pool", "a commit-bound job is not "
-                                             "retried on another worker",
-                                             worker=lost.get("worker")))
-    while True:
-        attempt = int(lost.get("attempt") or 1) + 1
-        excluded = list(dict.fromkeys(
-            [w for w in [*(lost.get("excluded_workers") or []), lost.get("worker")] if w]))
-        pools = None
-        if attempt <= limit:
-            pools = RG.retry_pools(cfg, project_cfg, campaign_state, seq=seq, excluded=excluded,
-                                   worker=worker)
-        if pools is None:
-            RJ.update(cfg, lost["job_id"], state="local")
-            RG.retried(cfg, cid, lost, attempt, None)
-            why = local_placement("retries_exhausted", f"attempt {attempt} is past "
-                                  f"max_remote_attempts {limit}", worker=lost.get("worker")) \
-                if attempt > limit else local_placement(
-                    "no_retry_pool", "no other remote worker is placeable",
-                    worker=lost.get("worker"))
-            return _fallback(project_cfg, campaign_state, cfg, cid, worktree, seq, stop, tier,
-                             announce, waited, head=head, tree=tree, why=why)
-        repool = None
-        if worker is None:                      # SPEC-0374: re-read placement while waiting
-            from . import workers as WK
-            repool = lambda ex=tuple(excluded): WK.gate_pools(cfg, exclude=ex)  # noqa: E731
-        with gate_slots.acquire(cfg, cid, stop=stop, on_wait=announce, pools=pools,
-                                repool=repool) as hold:
-            waited = round(waited + hold.waited_s, 1)
-            if hold.interrupted:                # the record stays `lost`: the next step retries
-                return GateRun(seq, False, (), store.now_iso(), 0.0, interrupted=True,
-                               slot_wait_s=waited)
-            if hold.pool is None:               # no eligible worker left (or overflow): local
-                RJ.update(cfg, lost["job_id"], state="local")
-                RG.retried(cfg, cid, lost, attempt, None)
-                run = _run_all_held(project_cfg, campaign_state, cfg, cid, worktree, seq, stop,
-                                    tier)
-                return replace(run, slot_wait_s=waited, head=head, tree=tree,
-                               placement=local_placement(
-                                   "no_placeable_worker", "no other remote worker is placeable "
-                                   "for the retry", worker=lost.get("worker")))
-            sent = []
-
-            def on_attempt(job_id, recorded, lost=lost, attempt=attempt, to=hold.pool):
-                sent.append(to)
-                if not recorded:                # a `gate-job` worker: no record of its own
-                    # and never retried (its failure is a transport failure), so the chain
-                    # ends here: a stop during it starts afresh instead of re-sending
-                    RJ.update(cfg, lost["job_id"], state="local")
-                RG.retried(cfg, cid, lost, attempt, to, job_id=job_id)
-            out = RG.run(hold.pool, project_cfg, campaign_state, cfg, seq, owner, stop,
-                         tier=tier, attempt=attempt, excluded=excluded, on_attempt=on_attempt)
-        waited = round(waited + out.worker_wait_s, 1)
-        if out.run is not None:
-            return replace(out.run, slot_wait_s=waited, head=head, tree=tree)
-        if out.lost is None:                    # a transport failure: local, no further retry
-            RJ.update(cfg, lost["job_id"], state="local")
-            if not sent:                        # nothing was sent: this local run is the attempt
-                RG.retried(cfg, cid, lost, attempt, None)
-            if out.failure is not None and out.failure.rejected:    # SPEC-0367
-                render.warn(RG.rejection_notice(cfg, hold.pool, out.failure))
-            return _fallback(project_cfg, campaign_state, cfg, cid, worktree, seq, stop, tier,
-                             announce, waited, head=head, tree=tree,
-                             why=failure_placement(out.failure, hold.pool))
-        lost = out.lost
+    RJ.update(cfg, lost["job_id"], state="local")
+    RG.retried(cfg, cid, lost)
+    return _fallback(project_cfg, campaign_state, cfg, cid, worktree, seq, stop, tier, announce,
+                     waited, head=head, tree=tree,
+                     why=local_placement("no_retry_pool", "a lost remote job is not retried "
+                                         "remotely", worker=lost.get("worker")))
 
 
 def _fallback(project_cfg, campaign_state, cfg, cid, worktree, seq, stop, tier, announce,

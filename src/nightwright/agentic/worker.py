@@ -62,7 +62,7 @@ FINISH_GC_ENV = "NW_WORKER_FINISH_GC"
 EXIT_ERROR = 3
 EXIT_REFUSED = 2
 UPDATING_ERROR = "worker updating"
-SSH_SUBCOMMANDS = ("info", "have", "gate-job", "gc", "submit", "attach", "poll", "cancel", "jobs",
+SSH_SUBCOMMANDS = ("info", "have", "gc", "submit", "attach", "poll", "cancel", "jobs",
                    "claude-check", "cursor-check", "pi-check", "update", "slurm-check",
                    "slurm-jobs", "slurm-ctl", "config-set")
 # when this interpreter started (SPEC-0369): a claim that began before an install did is the old
@@ -685,11 +685,9 @@ class _Frames:
             return
         rec = {"schema": FRAME_SCHEMA, "type": type_, "job_id": self.job_id, "at": now_iso(),
                **payload}
-        # SPEC-0642: a run cut short by `nw worker cancel` (the `cancel` file) says so, unless
-        # the job's own stream or a signal wrote it (`stream_cancel`, `executor_slurm.follow`)
+        # SPEC-0642: a run cut short by `nw worker cancel` (the `cancel` file) says so
         if type_ == "done" and rec.get("interrupted") and self.log is not None \
-                and (self.log.parent / "cancel").exists() \
-                and not (self.log.parent / "stream_cancel").exists():
+                and (self.log.parent / "cancel").exists():
             rec["cancel_requested"] = True
         if self.log is not None:                # SPEC-0340: a claimed job's frames are numbered
             self.n += 1
@@ -1597,7 +1595,7 @@ def _slurm_ctl_args(args: list[str]) -> bool:
 def check_ssh_command(original: str | None) -> list[str]:
     """The `nw worker` argv (`[sub, *args]`) `SSH_ORIGINAL_COMMAND` asks for, else raise
     `ValueError(reason)`. The grammar is literal: `info [--json]`;
-    `have --repo <key> <sha>...`; `gate-job`; `gc [--keep-days <n>]`; and SPEC-0340's
+    `have --repo <key> <sha>...`; `gc [--keep-days <n>]`; and SPEC-0340's
     `submit`; `attach <job> [--from <n>]`; `poll <job> [--from <n>] [--renew]`;
     `cancel <job>`; `jobs [--json]`; SPEC-0344's `claude-check [--auth]`; SPEC-0436's
     `cursor-check`; SPEC-0465's `pi-check`; SPEC-0369's `update [--force]`; SPEC-0510's
@@ -1621,8 +1619,6 @@ def check_ssh_command(original: str | None) -> list[str]:
     elif sub == "have":
         ok = (len(args) >= 3 and args[0] == "--repo" and bool(KEY_RE.match(args[1]))
               and all(SHA_RE.match(a) for a in args[2:]))
-    elif sub == "gate-job":
-        ok = args == []
     elif sub == "gc":
         ok = args == [] or (len(args) == 2 and args[0] == "--keep-days"
                             and bool(DIGITS_RE.match(args[1])))

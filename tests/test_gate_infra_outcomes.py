@@ -3,7 +3,7 @@
 Worker: OOM detection from a stand-in cgroup `memory.events` (the classifier, and the real
 `nw worker run-job` inside a fake Slurm job), and a TERM from Slurm without a `cancel` file
 leaves no final frame. Coordinator: each `slurm_state` of the job's `error` frame mapped to a
-gate infra code (async `_Job` and the sync `gate-job` stream), the `attempt` frame of a requeued
+gate infra code (`_Job`), the `attempt` frame of a requeued
 job. Queue: `infra_only` / `decide_gate_infra` as pure functions and through `_apply` (boost,
 park `gate_oom`, Slurm timeout -> the gate-timeout path, node failure -> re-gate then local),
 the triager never started; the local run's placement reason `node_fail`; rendering."""
@@ -237,29 +237,6 @@ def test_an_attempt_frame_drops_the_earlier_attempt(tmp_path):
     run = job.feed(_frame(7, "done", ok=True, interrupted=False, duration_s=1.0, slot_wait_s=1.0,
                           changed=[]))
     assert run.ok and [r.name for r in run.results] == ["g1", "g2"]
-
-
-def test_the_sync_stream_maps_a_slurm_end_and_an_attempt(tmp_path):
-    """The sync `gate-job` stream (`_dispatch`): an `attempt` frame resets the results, an
-    infra `error` frame ends the run as infra, no fallback."""
-    frames = [_frame(None, "accepted"), _frame(None, "started", slot_wait_s=0.0),
-              _gate_frame(None, "g1", ok=False), _frame(None, "attempt", attempt=2),
-              _frame(None, "started", slot_wait_s=0.0), _gate_frame(None, "g1"),
-              _slurm_error(None, "OUT_OF_MEMORY")]
-    out = tmp_path / "frames.jsonl"
-    out.write_text("".join(json.dumps({k: v for k, v in f.items() if v is not None}) + "\n"
-                           for f in frames))
-    ssh = tmp_path / "ssh"
-    ssh.write_text(f"#!/bin/sh\ncat '{out}'\nexec cat >/dev/null\n")
-    ssh.chmod(0o755)
-    worker = {"name": "box", "ssh_argv": [str(ssh)], "ssh": "box", "nw": "nw"}
-    header = {"job_id": JOB, "bundle_bytes": 0, "timeout_s": 60,
-              "payload": {"gates": [{"name": "g1", "cmd": "x"}, {"name": "g2", "cmd": "y"}]}}
-    o = RG._dispatch(worker, header, tmp_path / "none", {"data_dir": str(tmp_path / "c")}, "C-1",
-                     1, None, gates_dir=tmp_path / "gates")
-    assert o.failure is None and o.run is not None and o.run.worker == "box"
-    g1, g2 = o.run.results
-    assert g1.ok and (g2.infra, g2.ok) == ("oom", False)
 
 
 # ---- queue -------------------------------------------------------------------------------------

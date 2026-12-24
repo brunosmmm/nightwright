@@ -532,13 +532,6 @@ def test_detach_spawns_the_exec_child_and_records_its_pid(gw, monkeypatch):
     assert len(spawned) == 1
 
 
-def test_local_overflow_never_offers_the_local_pool(gw):
-    _workers(gw["cfg"], ("box", 2))
-    gw["cfg"]["agentic"]["gates"]["local_overflow"] = True
-    assert WK.gate_pools(gw["cfg"])[-1][0] is WK.LOCAL
-    assert J.worker_pools(gw["cfg"]) == [("box", 2)]
-
-
 def test_live_campaign_marker_blocks_a_free_slot_until_wait_s(gw):
     cfg = gw["cfg"]
     _workers(cfg, ("box", 2))

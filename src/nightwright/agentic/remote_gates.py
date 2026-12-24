@@ -2,10 +2,9 @@
 
 `gates.run_all` claims the seq, then waits on `pools_for`'s pool list. A remote hold calls `run`:
 it cuts the commit under test (`git stash create` of a dirty tree, else HEAD) and the base into
-a git bundle against what the worker already has (`nw worker have`), runs
-`ssh <dest> nw worker gate-job` (SPEC-0336), streams the `nw.job.v1` header and the bundle,
-reads the frames, writes each gate's files where a local run writes them, and builds the
-`GateRun`. A transport failure (SSH, protocol, an `error` frame, EOF, a timeout) returns no run:
+a git bundle against what the worker already has (`nw worker have`), sends the `nw.job.v1`
+header and the bundle with `ssh <dest> nw worker submit`, follows the job with `attach`,
+writes each gate's files where a local run writes them, and builds the `GateRun`. A transport failure (SSH, protocol, an `error` frame, EOF, a timeout) returns no run:
 the caller re-runs the same gates locally under the same seq. A gate failure is a result."""
 from __future__ import annotations
 
@@ -38,17 +37,15 @@ from . import worker as W
 
 COOLDOWN_S = 600
 DEFAULT_SLOT_WAIT_S = 300.0         # `agentic.workers.slot_wait_s`: the wait for `started`
-RUN_TIMEOUT_MARGIN_S = 120.0        # from `started`, the kill timer is `timeout_s` + this
+RUN_TIMEOUT_MARGIN_S = 120.0        # a gate job's Slurm time limit is its job timeout + this
 MAX_JOB_TIMEOUT_S = 4 * 3600
 STOP_GRACE_S = 10.0                 # a stop waits this long for `done` before killing SSH
-END_GRACE_S = 10.0                  # after `done` or a failure, the SSH process gets this to exit
 HAVE_TIMEOUT_S = 60.0
 UPLOAD_MIN_BPS = 256 * 1024         # the header + bundle upload may take `slot_wait_s` + bytes/this
 MAX_FILE_BYTES = W.MAX_LOG_BYTES + (1 << 20)   # a gate file's decompressed size, at most
 FINDING_GATE = "remote-eligibility"
 REJECTED_GATE = "worker-rejected"
 _POLL_S = 0.2
-_CHUNK = 1 << 16
 _GATE_FIELDS = tuple(f.name for f in fields(G.GateResult))
 # gate keys the worker never sees (SPEC-0376): a tier-filtered list keeps `reuse_from` on a close
 # gate but not the loop gate it names, which `validate_header` (here and on the worker) refuses
@@ -223,7 +220,7 @@ def pools_for(cfg, project_cfg: dict, campaign_state: dict, *, seq: int,
                              "(see `nw workers list`)")
         pools = [(worker, rec["slots"])]
     else:
-        pools = _affine_first(cfg, campaign_state, WK.gate_pools(cfg))
+        pools = WK.gate_pools(cfg)
     if all(name is WK.LOCAL for name, _n in pools):
         return None
     worktree = (campaign_state.get("repo") or {}).get("worktree")
@@ -241,48 +238,6 @@ def pools_for(cfg, project_cfg: dict, campaign_state: dict, *, seq: int,
     if why_out is not None:                     # SPEC-0505: the reason for the local run
         why_out["ineligible"] = why["title"]
     return None
-
-
-def _affine_first(cfg, campaign_state: dict, pools: list) -> list:
-    """SPEC-0345: the campaign's affine worker's pool first, unless it is failing (a full one
-    falls through to the next pool). A failing worker (disabled, last check failed, or it lost
-    a job of this campaign since the affinity was last set, which also voids the affinity) goes
-    after the other remote pools, even when the registry order put it first. Gate runs only
-    read the affinity, never set it."""
-    from . import persona_gate as PG
-    by_name = {name: (name, n) for name, n in pools}
-    names = PG.order(cfg, campaign_state, [name for name, _n in pools])
-    recs = {w["name"]: w for w in WK.load(cfg)}
-    aff = PG.affinity(cfg, campaign_state)
-
-    def bad(name) -> bool:
-        if name is WK.LOCAL:
-            return False
-        rec = recs.get(name)
-        return (name == aff) if rec is None else PG.failing(cfg, campaign_state, rec)
-
-    ok = [n for n in names if n is not WK.LOCAL and not bad(n)]
-    worse = [n for n in names if bad(n)]
-    local = [n for n in names if n is WK.LOCAL]
-    return [by_name[n] for n in ok + worse + local]
-
-
-def retry_pools(cfg, project_cfg: dict, campaign_state: dict, *, seq: int, excluded,
-                worker: str | None = None) -> list | None:
-    """SPEC-0342: the `pools` of a lost job's next attempt: `pools_for`'s list (its
-    eligibility checks first) without the `excluded` workers (SPEC-0374: worker pools only,
-    unless `agentic.gates.local_overflow` appends the local pool); None (local only) when no
-    remote pool is left."""
-    try:
-        pools = pools_for(cfg, project_cfg, campaign_state, seq=seq, worker=worker)
-    except ValueError:                          # `--worker`'s worker was disabled since
-        return None
-    if pools is None:
-        return None
-    pools = [p for p in pools if p[0] not in set(excluded)]
-    if all(name is WK.LOCAL for name, _n in pools):
-        return None
-    return pools
 
 
 # ---- the commit under test and the bundle ----------------------------------------------------
@@ -542,35 +497,7 @@ def header_refusal(project_cfg: dict, campaign_state: dict, cfg, seq: int) -> st
     return None
 
 
-# ---- the gate-job connection -----------------------------------------------------------------
-
-def _writer(fd: int, header: dict, bundle: Path, cancel: threading.Event,
-            written: threading.Event) -> None:
-    """Header line, then the bundle, on a private dup of SSH's stdin (closed when done, so a
-    close of the original by the main thread gives the worker EOF). stdin stays open.
-    `written` is set once the writer is done, sent or not."""
-    try:
-        data = (json.dumps(header, ensure_ascii=False) + "\n").encode("utf-8")
-        _write_all(fd, data, cancel)
-        if header["bundle_bytes"]:
-            with open(bundle, "rb") as f:
-                while not cancel.is_set():
-                    chunk = f.read(_CHUNK)
-                    if not chunk:
-                        break
-                    _write_all(fd, chunk, cancel)
-    except OSError:
-        pass                                    # the remote went away: the reader sees EOF
-    finally:
-        os.close(fd)
-        written.set()
-
-
-def _write_all(fd: int, data: bytes, cancel: threading.Event) -> None:
-    view = memoryview(data)
-    while view and not cancel.is_set():
-        view = view[os.write(fd, view):]
-
+# ---- reading the SSH connection --------------------------------------------------------------
 
 def _reader(stream, lines: queue.Queue) -> None:
     try:
@@ -835,26 +762,6 @@ def _take_gate(frame: dict, gates_dir: Path, seq: int, names: set,
         raise RemoteFailure("protocol", f"gate result: {e}")
 
 
-def _start_io(proc, header: dict, bundle: Path, cancel: threading.Event,
-              written: threading.Event, lines: queue.Queue, err_tail: collections.deque) -> None:
-    """The writer (on a dup of SSH's stdin), reader and stderr threads. A failure to start them
-    is an `ssh` failure on the coordinator's side (no cooldown); the caller's `finally` ends
-    SSH."""
-    fd = None
-    try:
-        fd = os.dup(proc.stdin.fileno())
-        threading.Thread(target=_writer, args=(fd, header, bundle, cancel, written),
-                         daemon=True).start()
-        fd = None                               # the writer owns it now
-        for target, args in ((_reader, (proc.stdout, lines)), (_drain, (proc.stderr, err_tail))):
-            threading.Thread(target=target, args=args, daemon=True).start()
-    except (OSError, RuntimeError) as e:
-        raise RemoteFailure("ssh", f"cannot start the gate-job I/O: {e}", cooldown=False)
-    finally:
-        if fd is not None:
-            os.close(fd)
-
-
 def _kept_changed(frame: dict):
     """SPEC-0381: `done`'s `changed` for a run with no local re-run (a standalone gate job):
     recorded, never a fallback. `null` stays None; a malformed value is a protocol failure."""
@@ -864,184 +771,6 @@ def _kept_changed(frame: dict):
     if not isinstance(changed, list) or not all(isinstance(p, str) for p in changed):
         raise RemoteFailure("protocol", f"`done` frame: bad changed {changed!r}")
     return tuple(changed)
-
-
-def _dispatch(worker: dict, header: dict, bundle: Path, cfg, cid, seq: int, stop, *,
-              gates_dir: Path | None = None, keep_changed: bool = False,
-              worktree=None) -> Outcome:
-    argv = worker["ssh_argv"] + [worker["ssh"], worker["nw"], "worker", "gate-job"]
-    slot_wait_s = settings(cfg)["slot_wait_s"]
-    try:
-        proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, start_new_session=True)
-    except OSError as e:
-        raise RemoteFailure("ssh", f"ssh failed to start: {e}")
-    cancel, written = threading.Event(), threading.Event()
-    lines: queue.Queue = queue.Queue()
-    err_tail: collections.deque = collections.deque(maxlen=20)
-    order = [g["name"] for g in header["payload"]["gates"]]
-    names = set(order)
-    standalone = gates_dir is not None          # SPEC-0642
-    gates_dir = store.gates_dir(cfg, cid) if gates_dir is None else Path(gates_dir)
-    results: list = []
-    started, worker_wait = False, 0.0
-    wait_reason = None                          # SPEC-0510: Slurm's pending reason, if any
-    # SPEC-0513 (GATEJOB-1671): while the worker reports the job PENDING in Slurm (a
-    # `slot_wait` frame with a `reason`), `slot_wait_s` does not run out: each such frame
-    # re-arms the wait for `started` by `slot_wait_s` + one frame interval, capped at
-    # `max_pending_s` from the first such frame (`pending_cap`, never moved after it)
-    pending_cap, pending_last = None, None
-    t0, started_at = time.monotonic(), store.now_iso()
-    # the upload (header + bundle) gets its own bound, scaled to the bundle; the wait for
-    # `started` is bounded by `slot_wait_s` from the end of the upload
-    upload_s = slot_wait_s + header["bundle_bytes"] / UPLOAD_MIN_BPS
-    deadline, upload_seen = t0 + upload_s, False
-    stop_at = None
-    grace = END_GRACE_S
-
-    def stderr_tail() -> str:
-        return f": {err_tail[-1]}" if err_tail else ""
-
-    def interrupted() -> Outcome:
-        return Outcome(G.GateRun(seq, False, tuple(results), started_at,
-                                 round(time.monotonic() - t0, 3), interrupted=True,
-                                 worker=worker["name"]), worker_wait)
-    try:
-        _start_io(proc, header, bundle, cancel, written, lines, err_tail)
-        while True:
-            if stop_at is None and G._stop_requested(stop):     # SPEC-0229: cancel, wait, kill
-                cancel.set()
-                _close(proc.stdin)
-                stop_at = time.monotonic() + STOP_GRACE_S
-            now = time.monotonic()
-            if not upload_seen and written.is_set():
-                upload_seen = True
-                if not started and pending_cap is None:
-                    deadline = now + slot_wait_s
-            if stop_at is not None and now >= stop_at:
-                grace = 0.0
-                return interrupted()
-            if stop_at is None and now >= deadline:
-                if not upload_seen and not started:
-                    # a link too slow for this bundle fails the same way next run: cooldown
-                    raise RemoteFailure("upload", f"the header and {header['bundle_bytes']} B "
-                                                  f"bundle were not sent within {upload_s:g}s"
-                                                  f"{stderr_tail()}")
-                if not started and pending_cap is not None and now >= pending_cap:
-                    # queueing on a busy box, not a broken link: a distinct stage
-                    raise RemoteFailure("slurm_pending", f"the job was still pending in Slurm "
-                                                         f"({wait_reason}) after "
-                                                         f"{RJ.max_pending_s(cfg):g}s "
-                                                         f"(agentic.slurm.max_pending_s)",
-                                        cooldown=False)
-                if not started and pending_last is not None:
-                    raise RemoteFailure("slot_wait", f"the job left Slurm's queue "
-                                                     f"({wait_reason}) but sent no `started` "
-                                                     f"within {now - pending_last:.0f}s",
-                                        cooldown=False)
-                if not started:
-                    raise RemoteFailure("slot_wait", f"the worker held no gate slot after "
-                                                     f"{slot_wait_s:g}s", cooldown=False)
-                raise RemoteFailure("timeout", f"no `done` within {header['timeout_s']}s + "
-                                               f"{RUN_TIMEOUT_MARGIN_S:g}s of `started`")
-            try:
-                line = lines.get(timeout=_POLL_S)
-            except queue.Empty:
-                continue
-            if line is None:                    # EOF before `done`
-                if stop_at is not None:
-                    return interrupted()
-                rc = _end(proc, END_GRACE_S)
-                raise RemoteFailure("ssh", f"the connection ended before `done` (exit {rc})"
-                                           f"{stderr_tail()}")
-            if not line.strip():
-                continue
-            frame = _frame(line, header["job_id"])
-            kind = frame["type"]
-            if kind == "error":
-                stage = str(frame.get("stage") or "error")
-                code = infra_code(frame)        # SPEC-0515: Slurm ended the job (OOM, time)
-                run = None if code is None else infra_run(
-                    seq, results, header["payload"]["gates"], code, frame,
-                    started_at=started_at, duration_s=round(time.monotonic() - t0, 3),
-                    worker=worker["name"], wait_reason=wait_reason)
-                if run is not None:
-                    return Outcome(run, worker_wait)
-                # `claim` (a duplicate job id) and `validate` (the coordinator's own header)
-                # say nothing about the host
-                raise _error_failure(stage, frame, rejected=stage == "validate")
-            if kind == "attempt":               # SPEC-0515: a requeue reruns the job afresh
-                results = []
-            if kind == "started":
-                started = True
-                worker_wait = _num(frame, "slot_wait_s")
-                deadline = time.monotonic() + header["timeout_s"] + RUN_TIMEOUT_MARGIN_S
-            elif kind == "gate":
-                results.append(_take_gate(frame, gates_dir, seq, names))
-            elif kind == "done":
-                ok, cut = _flag(frame, "ok", required=True), \
-                    _flag(frame, "interrupted", required=False)
-                duration = _num(frame, "duration_s")
-                if not started:
-                    worker_wait = _num(frame, "slot_wait_s")
-                if cut and stop_at is None:
-                    if _flag(frame, "cancel_requested", required=False):   # SPEC-0642
-                        if not standalone:
-                            raise _cancelled_on_worker()
-                    else:
-                        # the worker cut the run short on its own (SIGTERM/SIGINT/SIGHUP: the
-                        # host is going away): a transport failure, never a red gate
-                        raise RemoteFailure("interrupted",
-                                            "the worker interrupted the run (signal)")
-                changed = None
-                bind = header["payload"].get("bind")
-                if not cut:
-                    if bind is not None:        # SPEC-0600: before anything is accepted
-                        check_bound(bind, frame, worker["name"])
-                    accept = None
-                    if worktree is not None and not keep_changed:    # SPEC-0506
-                        try:
-                            run_tree = _git(worktree, "rev-parse", f"{header['commit']}^{{tree}}")
-                        except RemoteFailure:
-                            run_tree = ""
-                        accept = _writes_acceptor(cfg, cid, worker["name"],
-                                                  header["payload"]["gates"], worktree, run_tree)
-                    changed = _kept_changed(frame) if keep_changed \
-                        else _check_changed(frame, accept)
-                    if [r.name for r in results] != order:
-                        raise RemoteFailure("protocol", f"`done` after results for "
-                                                        f"{[r.name for r in results]}, not "
-                                                        f"{order}")
-                    # the run's verdict is the received results', as a local run computes it
-                    ok = all(r.ok for r in results if r.required)
-                    accounting(cfg, worker, header["job_id"], frame, gates_dir, seq, results)
-                return Outcome(G.GateRun(seq, ok, tuple(results),
-                                         str(frame.get("started_at") or started_at), duration,
-                                         interrupted=cut, worker=worker["name"],
-                                         changed=changed, wait_reason=wait_reason,
-                                         **({"build_id": bind["build_id"], "bound": True}
-                                            if bind is not None and not cut else {})),
-                               worker_wait)
-            elif kind == "slot_wait" and isinstance(frame.get("reason"), str):
-                wait_reason = frame["reason"][:200]     # SPEC-0510: a Slurm job's pending reason
-                if not started:                 # SPEC-0513: pending in Slurm is queueing
-                    pending_last = now = time.monotonic()
-                    if pending_cap is None:
-                        upload_seen = True      # the worker submitted: it has the bundle
-                        pending_cap = now + RJ.max_pending_s(cfg)
-                    deadline = min(pending_cap, max(deadline, now + slot_wait_s
-                                                    + gate_slots.WAIT_EVENT_S))
-            # `accepted` and `slot_wait` are progress only
-    except RemoteFailure as f:
-        grace = min(grace, 2.0)
-        if stop_at is not None:                 # a stop asked for this end: no fallback
-            return interrupted()
-        f.worker_wait_s = worker_wait if started else 0.0
-        raise
-    finally:
-        cancel.set()
-        _close(proc.stdin)
-        _end(proc, grace)
 
 
 # ---- failure bookkeeping ---------------------------------------------------------------------
@@ -1104,21 +833,24 @@ def _record_failure(cfg, cid, name: str, job_id: str, seq: int, f: RemoteFailure
         set_cooldown(cfg, name)
 
 
+def _require_async(worker: dict) -> None:
+    """A worker that does not report `async` gets no gates; no cooldown, nothing is sent."""
+    if not RJ.has_async(worker):
+        name = worker["name"]
+        raise RemoteFailure("registry", f"worker {name} does not report the async protocol; "
+                                        f"run nw workers check {name}", cooldown=False)
+
+
 def run(worker: str, project_cfg: dict, campaign_state: dict, cfg, seq: int, owner: str,
-        stop: threading.Event | None = None, *, tier: str | None = None, attempt: int = 1,
-        excluded=(), on_attempt=None, bind_commit: str | None = None) -> Outcome:
+        stop: threading.Event | None = None, *, tier: str | None = None,
+        bind_commit: str | None = None) -> Outcome:
     """One remote gate run under the caller's claim (`owner`) and remote slot. A transport
     failure is recorded (`worker_failed`, the worker's cooldown, this run's `gates/<seq>-*`
-    files deleted) and returned with `run=None`, for the caller's local fallback. SPEC-0341: a
-    worker whose cached `info` lists `async` gets `submit` + `attach` with a job record
-    (`_run_async`); any other keeps the synchronous `gate-job`. A seq that already has a job
-    record (an explicit seq; `gates.next_gate_seq` allocates past every record) also keeps
-    `gate-job`: the worker may still hold that job id. `tier` is written to the record.
-    SPEC-0342: `attempt` and `excluded` (the workers earlier attempts were lost on) are a lost
-    job's retry: the job id carries the attempt and the record its exclusions.
-    `on_attempt(job_id, recorded)` is called once the job is about to be sent (its record
-    written, for an async worker; `recorded` False for a `gate-job` one, which has none and
-    keeps its `-a0` id), so a stop or a transport failure before that leaves no trace of it.
+    files deleted) and returned with `run=None`, for the caller's local fallback. The job goes
+    by `submit` + `attach` with a job record (`_run_async`); a worker whose cached `info` lacks
+    `async` is sent nothing (no cooldown). A seq that already has a job record (an explicit
+    seq; `gates.next_gate_seq` allocates past every record) takes the next attempt number
+    without one, so the worker never sees a job id twice. `tier` is written to the record.
     SPEC-0343: the record is re-read after the slot is taken; a worker that is no longer
     `placeable` (draining, disabled, or without the `gate` kind) gets nothing sent, as an
     unregistered one. SPEC-0600: `bind_commit` makes it a commit-bound job (`prepare`,
@@ -1138,18 +870,13 @@ def run(worker: str, project_cfg: dict, campaign_state: dict, cfg, seq: int, own
             why = "takes no gates (no 'gate' in kinds)" \
                 if rec["enabled"] and not rec["draining"] else "is draining or disabled"
             raise RemoteFailure("registry", f"worker {worker} {why}", cooldown=False)
-        if RJ.has_async(rec) and RJ.read(cfg, RJ.gate_job_id(cid, seq, attempt)) is None:
-            job_id = RJ.gate_job_id(cid, seq, attempt)
-            return _run_async(rec, project_cfg, campaign_state, cfg, seq, job_id, bundle, stop,
-                              tier, attempt=attempt, excluded=excluded, on_attempt=on_attempt,
-                              bind_commit=bind_commit)
-        header = prepare(rec, project_cfg, campaign_state, cfg, seq, job_id, bundle, stop=stop,
-                         bind_commit=bind_commit)
-        _check_stop(stop)                       # no job is started only to be cancelled
-        if on_attempt is not None:
-            on_attempt(job_id, False)
-        return _dispatch(rec, header, bundle, cfg, cid, seq, stop,
-                         worktree=(campaign_state.get("repo") or {}).get("worktree"))
+        _require_async(rec)
+        attempt = 1
+        while RJ.read(cfg, RJ.gate_job_id(cid, seq, attempt)) is not None:
+            attempt += 1
+        job_id = RJ.gate_job_id(cid, seq, attempt)
+        return _run_async(rec, project_cfg, campaign_state, cfg, seq, job_id, bundle, stop,
+                          tier, attempt=attempt, bind_commit=bind_commit)
     except _Stopped:                            # SPEC-0229: nothing was sent, nothing ran
         return Outcome(G.GateRun(seq, False, (), started_at, round(time.monotonic() - t0, 3),
                                  interrupted=True))
@@ -1169,8 +896,8 @@ def run_detached(worker: str, project_cfg: dict, state: dict, cfg, seq: int, gat
                  stop: threading.Event | None = None, *, keep_changed: bool = False) -> G.GateRun:
     """SPEC-0379: one gate run on `worker` for a caller that is not a campaign (the base-branch
     sentinel): no `remote_jobs` record (so nothing for a runner restart to adopt), logs written
-    to `gates_dir`, and no campaign ledger. SPEC-0634: an ssh worker with `async` gets `submit`
-    + `attach` (`_run_standalone`), any other the synchronous `gate-job`. `state` is
+    to `gates_dir`, and no campaign ledger. SPEC-0634: the job goes by `submit` + `attach`
+    (`_run_standalone`); a worker without `async` is sent nothing. `state` is
     the campaign-shaped `{id, project, spec_id, repo: {worktree, base}}` `prepare` reads; its
     `id` names the job. A transport failure sets the worker's cooldown (as `_record_failure`
     does) and is raised as RemoteFailure; a stop returns an interrupted run. SPEC-0381:
@@ -1187,14 +914,11 @@ def run_detached(worker: str, project_cfg: dict, state: dict, cfg, seq: int, gat
         rec = next((w for w in WK.load(cfg) if w["name"] == worker), None)
         if rec is None or not WK.placeable(rec):
             raise RemoteFailure("registry", f"worker {worker!r} is not placeable", cooldown=False)
+        _require_async(rec)
         header = prepare(rec, project_cfg, state, cfg, seq, job_id, bundle, stop=stop)
         _check_stop(stop)
-        if RJ.has_async(rec):
-            return _run_standalone(rec, state, cfg, seq, job_id, header, bundle, stop,
-                                   gates_dir, keep_changed)
-        out = _dispatch(rec, header, bundle, cfg, cid, seq, stop, gates_dir=gates_dir,
-                        keep_changed=keep_changed)
-        return out.run
+        return _run_standalone(rec, state, cfg, seq, job_id, header, bundle, stop,
+                               gates_dir, keep_changed)
     except _Stopped:
         return G.GateRun(seq, False, (), started_at, round(time.monotonic() - t0, 3),
                          interrupted=True)
@@ -1487,7 +1211,9 @@ def _submit(worker: dict, header: dict, bundle: Path, cfg, stop=None) -> None:
         stage = str(err.get("stage") or "error")
         raise RemoteFailure(stage, str(err.get("error") or ""),
                             cooldown=stage not in ("claim", "validate"),
-                            rejected=stage == "build")      # SPEC-0600
+                            # SPEC-0367 / SPEC-0600: a stale install refuses the header or
+                            # the build
+                            rejected=stage in ("validate", "build"))
     state = _status_of(lines)
     if p.returncode != 0 or state not in ("accepted", "running", "done"):
         tail = (p.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-1:] or [""]
@@ -1518,7 +1244,7 @@ def adoptable(rec: dict, worktree) -> bool | None:
 
 def _run_async(worker: dict, project_cfg: dict, campaign_state: dict, cfg, seq: int,
                job_id: str, bundle: Path, stop, tier: str | None = None, *, attempt: int = 1,
-               excluded=(), on_attempt=None, bind_commit: str | None = None) -> Outcome:
+               bind_commit: str | None = None) -> Outcome:
     """Prepare, submit (`attempt`), write the job record, then follow the job."""
     cid = campaign_state["id"]
     header = prepare(worker, project_cfg, campaign_state, cfg, seq, job_id, bundle, stop=stop,
@@ -1538,13 +1264,10 @@ def _run_async(worker: dict, project_cfg: dict, campaign_state: dict, cfg, seq: 
     # crash right after it) still has a record, so the job is cancelled (`_failed`) or adopted
     rec = RJ.create(cfg, job_id=job_id, campaign=cid, worker=worker["name"], attempt=attempt,
                     seq=seq, submitted_at=submitted, deadline_at=submitted + span,
-                    tier=tier, commit=header["commit"], head=head, tree=tree,
-                    excluded_workers=excluded)
+                    tier=tier, commit=header["commit"], head=head, tree=tree)
     rec = RJ.update(cfg, job_id, gates=[g["name"] for g in header["payload"]["gates"]],
                     timeout_s=header["timeout_s"],
                     **({"lease": "none"} if free else {})) or rec
-    if on_attempt is not None:
-        on_attempt(job_id, True)
     _submit(worker, header, bundle, cfg)
     # the worker holds the job now: an `unknown` from here on is a job it lost
     rec = RJ.update(cfg, job_id, accepted_at=RJ.iso(_now())) or rec
@@ -1955,15 +1678,14 @@ def _record_loss(cfg, cid, name: str, job_id: str, reason: str) -> None:
         store.append_event(cfg, cid, "note", {"text": err, "author": "gates"}, by="gates")
 
 
-def retried(cfg, cid, lost: dict, attempt: int, to_worker: str | None, *,
-            job_id: str | None = None) -> None:
-    """SPEC-0342: `worker_job_retried` for a lost job's next attempt (`to_worker` None: it runs
-    locally). `job_id` is the id the attempt was sent with; by default the attempt's
-    `<cid>-gate-<seq>-a<attempt>`."""
+def retried(cfg, cid, lost: dict) -> None:
+    """SPEC-0342: `worker_job_retried` for a lost job's next attempt, which runs locally
+    (`to_worker` null)."""
     seq = int(lost.get("seq_or_run") or 0)
+    attempt = int(lost.get("attempt") or 1) + 1
     store.append_event(cfg, cid, "worker_job_retried",
-                       {"job_id": job_id or RJ.gate_job_id(cid, seq, attempt),
-                        "from_worker": lost.get("worker"), "to_worker": to_worker,
+                       {"job_id": RJ.gate_job_id(cid, seq, attempt),
+                        "from_worker": lost.get("worker"), "to_worker": None,
                         "attempt": attempt}, by="gates")
 
 

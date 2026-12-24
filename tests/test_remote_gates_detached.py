@@ -107,23 +107,33 @@ def test_a_dropped_connection_and_a_sleep_do_not_cancel_the_job(tmp_path, monkey
 
 # ---- path selection -------------------------------------------------------------------------
 
-@pytest.mark.parametrize("worker,path", [
-    ({"info": ASYNC}, "standalone"),
-    ({"info": {"features": []}}, "gate-job"),
-    ({}, "gate-job"),
-])
-def test_only_an_async_ssh_worker_takes_the_submit_path(tmp_path, monkeypatch, worker, path):
+def test_an_async_ssh_worker_takes_the_submit_path(tmp_path, monkeypatch):
     taken = []
     run = G.GateRun(1, True, (), "", 0.0)
-    rec = {"name": "box", "enabled": True, "draining": False, **worker}
+    rec = {"name": "box", "enabled": True, "draining": False, "info": ASYNC}
     monkeypatch.setattr(RG.WK, "load", lambda cfg: [rec])
     monkeypatch.setattr(RG.WK, "placeable", lambda r: True)
     monkeypatch.setattr(RG, "prepare", lambda *a, **k: {})
     monkeypatch.setattr(RG, "_run_standalone", lambda *a: taken.append("standalone") or run)
-    monkeypatch.setattr(RG, "_dispatch",
-                        lambda *a, **k: taken.append("gate-job") or RG.Outcome(run))
     assert RG.run_detached("box", {}, {"id": "C-1"}, {}, 1, tmp_path) is run
-    assert taken == [path]
+    assert taken == ["standalone"]
+
+
+@pytest.mark.parametrize("worker", [{"info": {"features": []}}, {}])
+def test_a_standalone_job_for_a_worker_without_async_is_a_transport_failure(tmp_path,
+                                                                           monkeypatch, worker):
+    """SPEC-0520: nothing is sent, the worker gets no cooldown."""
+    sent = []
+    rec = {"name": "box", "enabled": True, "draining": False, **worker}
+    monkeypatch.setattr(RG.WK, "load", lambda cfg: [rec])
+    monkeypatch.setattr(RG.WK, "placeable", lambda r: True)
+    monkeypatch.setattr(RG, "prepare", lambda *a, **k: sent.append("prepare"))
+    monkeypatch.setattr(RG, "set_cooldown", lambda *a: sent.append("cooldown"))
+    with pytest.raises(RG.RemoteFailure) as e:
+        RG.run_detached("box", {}, {"id": "C-1"}, {}, 1, tmp_path)
+    assert (e.value.stage, e.value.cooldown) == ("registry", False)
+    assert "nw workers check box" in e.value.error
+    assert sent == []
 
 
 # ---- every exit without a result cancels ----------------------------------------------------
@@ -385,7 +395,7 @@ def test_after_a_sleep_an_unreachable_worker_has_until_the_ttl(tmp_path, monkeyp
 # ---- the same result as `gate-job` --------------------------------------------------------------
 
 @pytest.mark.parametrize("keep_changed", [True, False])
-def test_changed_logs_and_accounting_match_the_gate_job_path(tmp_path, monkeypatch, keep_changed):
+def test_changed_logs_and_accounting_of_a_standalone_job(tmp_path, monkeypatch, keep_changed):
     """`False` is the sentinel's and cadence's: a gate that writes files fails with `tree`."""
     frame = RG._frame
 
@@ -394,29 +404,21 @@ def test_changed_logs_and_accounting_match_the_gate_job_path(tmp_path, monkeypat
         return {**got, "slurm_job_id": 7} if got["type"] == "done" else got
     monkeypatch.setattr(RG, "_frame", from_slurm)
     monkeypatch.setattr(RG, "_poll_status", lambda w, j: {"slurm": {"job_id": 7}})
-    got = {}
-    for name, info in (("async", ASYNC), ("sync", {"features": []})):
-        (tmp_path / name).mkdir()
-        box = Box(tmp_path / name, monkeypatch, info=info)
-        box.w.project["gates"] = [_gate("w", "echo out; echo new > written.txt"),
-                                  _gate("red", "echo boom; exit 3")]
-        try:
-            run = box.run(keep_changed=keep_changed)
-        except RG.RemoteFailure as f:
-            got[name] = (f.stage, f.cooldown, sorted(box.gates_dir.glob("001-*")))
-        else:
-            slurm = [json.loads(p.read_text())["resources"]["slurm"]
-                     for p in sorted(box.gates_dir.glob("001-*.json"))]
-            got[name] = (run.ok, run.changed, run.interrupted,
-                         [(r.name, r.ok, r.exit_code, r.log, r.tail) for r in run.results],
-                         sorted((p.name, p.read_bytes() if p.suffix == ".log" else b"")
-                                for p in box.gates_dir.iterdir()), slurm)
-        assert ("gate-job" in box.verbs()) is (name == "sync")
-    assert got["async"] == got["sync"]
-    if keep_changed:
-        assert got["async"][1] == ("written.txt",) and got["async"][-1] == [{"job_id": 7}] * 2
-    else:
-        assert got["async"] == ("tree", got["async"][1], [])
+    box = Box(tmp_path, monkeypatch)
+    box.w.project["gates"] = [_gate("w", "echo out; echo new > written.txt"),
+                              _gate("red", "echo boom; exit 3")]
+    if not keep_changed:
+        with pytest.raises(RG.RemoteFailure) as e:
+            box.run(keep_changed=False)
+        assert (e.value.stage, e.value.cooldown) == ("tree", False)
+        assert not list(box.gates_dir.glob("001-*"))
+        return
+    run = box.run(keep_changed=True)
+    assert (run.ok, run.changed, run.interrupted) == (False, ("written.txt",), False)
+    assert [(r.name, r.ok, r.exit_code) for r in run.results] == [("w", True, 0),
+                                                                  ("red", False, 3)]
+    assert [json.loads(p.read_text())["resources"]["slurm"]
+            for p in sorted(box.gates_dir.glob("001-*.json"))] == [{"job_id": 7}] * 2
 
 
 def test_a_standalone_job_accounts_and_reports_infra_without_a_campaign(tmp_path, monkeypatch):

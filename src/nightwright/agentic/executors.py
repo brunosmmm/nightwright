@@ -1,5 +1,5 @@
 """The worker's executor seam (SPEC-0503): how a claimed job starts, is cancelled, reports its
-live state and is admitted on the host, and how the synchronous `gate-job` runs.
+live state and is admitted on the host, and how the local `gate-job` command runs.
 
 `local` (the default) is today's behaviour: a detached `python -m nightwright.agentic.worker_job`
 process in its own session (`worker_job._spawn`), a `cancel` file its `_watch` thread obeys, the
@@ -133,8 +133,8 @@ def for_job(cfg, job: Path, rec: dict | None = None) -> Executor:
 
 
 def refuse_gate_job(stdin, stdout, err: W.WorkerError) -> int:
-    """`gate-job` under an unknown executor: read the header line (for its job id), print one
-    `error` frame (`stage: "executor"`) and claim nothing."""
+    """`gate-job` refused (an unknown executor, or Slurm): read the header line (for its job
+    id), print one `error` frame (`stage: "executor"`) and claim nothing."""
     frames = W._Frames(None, stdout)
     try:
         h = json.loads(stdin.readline(W.MAX_HEADER_BYTES).decode("utf-8"))

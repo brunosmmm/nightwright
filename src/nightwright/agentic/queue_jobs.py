@@ -155,8 +155,8 @@ def _ctl(w: dict, verb: str, job_id: str, *arg) -> dict:
 
 def _cancel(cfg, w: dict, row: dict, job: str) -> dict:
     """`nw worker cancel` (SPEC-0510: the cancel file + scancel) for an async job; a standalone
-    `GATEJOB-` job runs as a sync `gate-job`, ended by stopping its coordinator process (as
-    `nw gate cancel`), which closes the stream and the worker scancels it."""
+    `GATEJOB-` job is ended by stopping its coordinator process (as `nw gate cancel`), which
+    cancels the job on the worker."""
     gid = job if job.startswith("GATEJOB-") else None
     if gid is None and str(row["job_id"]).startswith("GATEJOB-"):
         gid = str(row["job_id"]).split("-gate-", 1)[0]

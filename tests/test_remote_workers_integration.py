@@ -508,33 +508,6 @@ def remote_name(remote, c):
     raise AssertionError("unknown remote")
 
 
-def test_a_late_frame_of_the_dead_attempt_is_ignored(tmp_path, monkeypatch, camps):
-    """Attempt 1 is killed and the job retried; a well-formed `gate` frame naming attempt 1 then
-    reaches the coordinator on attempt 2's stream. It is refused: nothing carries the dead
-    attempt's uid, the campaign still merges, and the one seq-1 gate event is not the forged one."""
-    c = tracked(camps, build(tmp_path, monkeypatch, "two", blocking=True, lease_s=3))
-    first = job_id_of(c)
-    install_forge(c, "stale", first, argv_glob="*-gate-001-a2*")
-    # the rejected worker is on cooldown, so the reviewer runs on the coordinator's own runner:
-    # its script (the implementer ran on a worker, which never advanced it) starts at the review
-    script(tmp_path, [review()])
-    t, _out = start_queue(c)
-    assert until(lambda: c.started.is_file() and first in worker_jobs(c)
-                 and (worker_jobs(c)[first][1] / "proc.json").is_file())
-    jdir = worker_jobs(c)[first][1]
-    os.killpg(os.getpgid(json.loads((jdir / "proc.json").read_text())["pid"]), signal.SIGKILL)
-    c.go.write_text("go\n")
-    join(t, timeout=120)
-    assert S.read_state(c.cfg, c.cid)["state"] == "MERGED"
-    marks = [json.loads(ln) for f in tmp_path.glob("forged-*") for ln in f.read_text().splitlines()]
-    assert marks and all(m["job_id"] == first for m in marks)      # the late frame was delivered
-    assert [e["job_id"] for e in ledger(c, ["worker_job_lost"])][:1] == [first]
-    gates = [g for g in ledger(c, ["gate"]) if g["gate_seq"] == 1]
-    assert len(gates) == 1 and "stale" not in json.dumps(gates[0])
-    assert not any(str(e.get("event_uid", "")).startswith(first) for e in ledger(c))
-    assert any(e["type"] in ("worker_failed", "worker_job_retried") for e in ledger(c))
-
-
 # ---- a coordinator restart --------------------------------------------------------------------
 
 _COORDINATOR = """import json, sys
@@ -737,7 +710,7 @@ def stale_result_bundle(repo: Path, tmp: Path) -> dict:
 
 
 def install_dup(c):
-    """Deliver one `gate` frame twice on each worker's gate-job stream."""
+    """Deliver one `gate` frame twice on each worker's `attach` stream."""
     tmp_path = c.tmp
     dup = tmp_path / "dup.py"
     dup.write_text(_DUP)
@@ -753,7 +726,7 @@ def install_dup(c):
     WK.path(c.cfg).write_text(json.dumps(reg))
 
 
-def install_forge(c, mode, spec, argv_glob="*attach*|*gate-job*|*persona*"):
+def install_forge(c, mode, spec, argv_glob="*attach*|*persona*"):
     """Put the frame forger (`_FORGE`) in front of every worker's `ssh_argv`: it forges one frame
     after the `started` frame of each stream whose argv matches `argv_glob`, and notes it in
     `<tmp>/forged-<worker>`."""

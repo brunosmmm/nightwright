@@ -18,7 +18,7 @@ from nightwright.agentic import gates as G
 from nightwright.agentic import remote_gates as RG
 from nightwright.agentic import store as S
 
-from remote_support import (CID, DISK_GUARD_OFF, Remote, World, _DATES, _IDENTITY,  # noqa: F401
+from remote_support import (INFO, CID, DISK_GUARD_OFF, Remote, World, _DATES, _IDENTITY,  # noqa: F401
                             _cfg, _commit, _gate, _git, _script, no_disk_guard)
 from remote_support import _short_runtime_dir  # noqa: F401  (autouse fixture)
 from waits import join, until
@@ -367,7 +367,7 @@ def test_second_run_bundles_less_and_leaves_the_base_out(world, remote, spy):
     first, second = spy
     assert first["header"]["have"] == [] and "-base" in first["heads"]
     assert second["header"]["have"] == [world.base]
-    assert "-base" not in second["heads"] and f"gate-002-a0" in second["heads"]
+    assert "-base" not in second["heads"] and f"gate-002-a1" in second["heads"]
     assert 0 < second["header"]["bundle_bytes"] < first["header"]["bundle_bytes"]
     assert not world.ledger(["worker_failed"])
     assert _git(world.repo, "for-each-ref", "refs/nw/gate-jobs/") == ""
@@ -393,7 +393,7 @@ def _assert_fell_back(world, remote, run, stage, cooldown):
     assert run.worker is None and run.seq == 1 and run.ok, why()
     assert all(r.cwd == str(world.repo) for r in run.results), why()
     (ev,) = world.ledger(["worker_failed"])
-    assert ev["worker"] == "box" and ev["job_id"] == f"{CID}-gate-001-a0"
+    assert ev["worker"] == "box" and ev["job_id"] == f"{CID}-gate-001-a1"
     assert ev["stage"] == stage, ev
     assert (remote.record()["cooldown_until"] is not None) == cooldown, why()
     names = sorted(p.name for p in world.gates_dir.iterdir())
@@ -407,40 +407,25 @@ def _assert_fell_back(world, remote, run, stage, cooldown):
     assert _git(world.repo, "for-each-ref", "refs/nw/gate-jobs/") == ""
 
 
-def _run_drop(world, remote, variant):
-    """A gate run whose ssh drops after the `gate` frame, and the outcome it must have."""
-    world.split_counter()
-    remote.register(ssh=remote.variants[variant])
-    run = G.run_all(world.project, world.state, world.cfg, seq=1)
-    _assert_fell_back(world, remote, run, "ssh", cooldown=True)
-    assert len(run.results) == 3
-
-
 @pytest.mark.parametrize("variant,stage", [("unreachable", "have"), ("job255", "ssh"), ("have", "have"),
-                                           ("garbage", "protocol"), ("drop", "ssh")])
+                                           ("garbage", "protocol")])
 def test_transport_failures_fall_back_with_cooldown(world, remote, variant, stage):
-    if variant == "drop":
-        return _run_drop(world, remote, variant)
+    world.split_counter()                       # a submitted job runs beside the local re-run
     remote.register(ssh=remote.variants[variant])
     run = G.run_all(world.project, world.state, world.cfg, seq=1)
     _assert_fell_back(world, remote, run, stage, cooldown=True)
 
 
-def test_drop_ssh_survives_a_slow_worker_side(world, remote):
-    """The stage is `ssh` however long the worker side lingers before the connection drops."""
-    _run_drop(world, remote, "slowdrop")
-
-
-def test_a_drop_deletes_the_worker_files_the_local_run_does_not_rewrite(world, remote):
+def test_a_failed_attach_deletes_the_worker_files_the_local_run_does_not_rewrite(world, remote):
     """The worker's `.r1` files of a gate that failed remotely must go: the local re-run passes
     on its first try and writes no `.r1` of its own."""
     world.project["gates"] = [_gate("g", 'case "$NW_DATA_DIR" in *wdata*) exit 1;; esac; '
                                          'echo ok', retries=1)]
-    remote.register(ssh=remote.variants["drop"])
+    remote.register(ssh=remote.variants["garble"])
     run = G.run_all(world.project, world.state, world.cfg, seq=1)
     assert run.worker is None and run.seq == 1 and run.ok
     (ev,) = world.ledger(["worker_failed"])
-    assert ev["stage"] == "ssh" and remote.record()["cooldown_until"] is not None
+    assert ev["stage"] == "protocol" and remote.record()["cooldown_until"] is not None
     (sent,) = [f for f in remote.frames() if f["type"] == "gate"]
     assert "001-g.r1.log" in sent["files"] and "001-g.r1.json" in sent["files"]
     assert sorted(p.name for p in world.gates_dir.iterdir()) == ["001-g.json", "001-g.log"]
@@ -460,31 +445,18 @@ def test_job_timeout_is_the_budget_plus_every_attempt_capped_at_4h():
 
 def _frame_line(kind, **kw):
     from nightwright.agentic import worker as W
-    return json.dumps({"schema": W.FRAME_SCHEMA, "job_id": f"{CID}-gate-001-a0", "type": kind,
+    return json.dumps({"schema": W.FRAME_SCHEMA, "job_id": f"{CID}-gate-001-a1", "type": kind,
                        **kw})
 
 
-@pytest.mark.parametrize("how", ["signal", "frame"])
-def test_a_worker_side_interruption_falls_back_with_cooldown(world, remote, tmp_path, how):
-    """`done` with `interrupted: true` the coordinator never asked for (the worker host got
-    SIGTERM) is a transport failure: fall back, not a red gate."""
-    if how == "signal":
-        ppid = tmp_path / "gate-job.pid"
-        world.project["gates"][0]["cmd"] = (f'case "$NW_DATA_DIR" in *wdata*) echo $PPID > {ppid}; '
-                                            f'exec sleep 600;; esac; echo ok')
-        t = threading.Thread(target=lambda: until(
-            lambda: ppid.exists() and ppid.read_text().strip())
-            and os.kill(int(ppid.read_text()), 15))
-        t.start()
-    else:
-        lines = [_frame_line("started", slot_wait_s=0.0),
-                 _frame_line("done", ok=False, started_at="x", duration_s=0.1, slot_wait_s=0.0,
-                             interrupted=True)]
-        remote.register(ssh=_gate_job_variant(
-            remote, "cut", "; ".join(f"echo '{ln}'" for ln in lines) + "; exec cat >/dev/null"))
+def test_a_worker_side_interruption_falls_back_with_cooldown(world, remote):
+    """`done` with `interrupted: true` the coordinator never asked for is a transport failure:
+    fall back, not a red gate."""
+    _fake_gate_job(remote, "cut", [
+        _frame_line("started", slot_wait_s=0.0),
+        _frame_line("done", ok=False, started_at="x", duration_s=0.1, slot_wait_s=0.0,
+                    interrupted=True)])
     run = G.run_all(world.project, world.state, world.cfg, seq=1)
-    if how == "signal":
-        join(t)
     _assert_fell_back(world, remote, run, "interrupted", cooldown=True)
 
 
@@ -526,31 +498,25 @@ def test_an_async_job_cancelled_on_the_worker(world, remote, tmp_path, monkeypat
     assert (remote.record()["cooldown_until"] is not None) == cooldown
 
 
-@pytest.mark.parametrize("standalone", [False, True])
-def test_a_sync_job_cancelled_on_the_worker_sets_no_cooldown(world, remote, tmp_path, monkeypatch,
-                                                            standalone):
-    """SPEC-0642 (`_dispatch`): under Slurm `nw worker cancel` accepts a sync `gate-job` too."""
+def test_a_standalone_job_cancelled_on_the_worker_sets_no_cooldown(world, remote, tmp_path,
+                                                                  monkeypatch):
+    """SPEC-0642 (`_Job._done`, standalone): a cancel asked for on the worker is not its fault."""
     frame = RG._frame                   # the fake's job id; a standalone run's has a timestamp
-    monkeypatch.setattr(RG, "_frame", lambda line, _id: frame(line, f"{CID}-gate-001-a0"))
+    monkeypatch.setattr(RG, "_frame", lambda line, _id: frame(line, f"{CID}-gate-001-a1"))
     _fake_gate_job(remote, "cancelled", [
         _frame_line("started", slot_wait_s=0.0),
         _done(ok=False, interrupted=True, cancel_requested=True)])
-    if standalone:
-        run = RG.run_detached("box", world.project, world.state, world.cfg, 1, tmp_path / "logs")
-        assert run.interrupted and not run.ok and run.worker == "box"
-        assert remote.record()["cooldown_until"] is None
-    else:
-        run = G.run_all(world.project, world.state, world.cfg, seq=1)
-        _assert_fell_back(world, remote, run, "cancelled", cooldown=False)
-        assert world.ledger(["worker_failed"])[0]["cooldown"] is False
+    run = RG.run_detached("box", world.project, world.state, world.cfg, 1, tmp_path / "logs")
+    assert run.interrupted and not run.ok and run.worker == "box"
+    assert remote.record()["cooldown_until"] is None
 
 
-def test_a_standalone_sync_job_the_worker_cut_short_still_fails_with_cooldown(world, remote,
+def test_a_standalone_job_the_worker_cut_short_still_fails_with_cooldown(world, remote,
                                                                              tmp_path,
                                                                              monkeypatch):
-    """SPEC-0642 (`_dispatch`, standalone): without `cancel_requested` the worker is blamed."""
+    """SPEC-0642 (standalone): without `cancel_requested` the worker is blamed."""
     frame = RG._frame                   # as above: a standalone run's job id has a timestamp
-    monkeypatch.setattr(RG, "_frame", lambda line, _id: frame(line, f"{CID}-gate-001-a0"))
+    monkeypatch.setattr(RG, "_frame", lambda line, _id: frame(line, f"{CID}-gate-001-a1"))
     _fake_gate_job(remote, "cut", [_frame_line("started", slot_wait_s=0.0),
                                    _done(ok=False, interrupted=True)])
     with pytest.raises(RG.RemoteFailure) as e:
@@ -623,8 +589,10 @@ def test_a_gate_frame_naming_a_bad_file_falls_back_and_writes_nothing(world, rem
 
 
 def _fake_gate_job(remote, name, lines):
+    """The job is submitted to the real worker; its `attach` answers with `lines`."""
+    numbered = [json.dumps({"n": n, **json.loads(ln)}) for n, ln in enumerate(lines, 1)]
     remote.register(ssh=_gate_job_variant(
-        remote, name, "; ".join(f"echo '{ln}'" for ln in lines) + "; exec cat >/dev/null"))
+        remote, name, "; ".join(f"echo '{ln}'" for ln in numbered) + "; exit 0"))
 
 
 def _gate_result(name, ok=True):
@@ -691,28 +659,6 @@ def test_changed_null_falls_back_without_cooldown(world, remote):
     assert remote.record()["cooldown_until"] is None
 
 
-def test_an_io_setup_failure_falls_back_and_ends_ssh(world, remote, monkeypatch):
-    """`os.dup` of SSH's stdin failing (fd exhaustion) is a coordinator-side failure: fall
-    back without cooldown, and the started SSH process is still ended."""
-    import types
-    from nightwright.agentic import remote_gates as RG
-    procs = []
-    real_popen = RG.subprocess.Popen
-
-    def popen(*a, **kw):
-        procs.append(real_popen(*a, **kw))
-        return procs[-1]
-
-    def dup(fd):
-        raise OSError(24, "Too many open files")
-    monkeypatch.setattr(RG, "os", types.SimpleNamespace(**{**vars(os), "dup": dup}))
-    monkeypatch.setattr(RG.subprocess, "Popen", popen)
-    run = G.run_all(world.project, world.state, world.cfg, seq=1)
-    monkeypatch.undo()
-    _assert_fell_back(world, remote, run, "ssh", cooldown=False)
-    assert procs and all(p.poll() is not None for p in procs)
-
-
 def _big_commit(world, mib=2):
     (world.repo / "big.bin").write_bytes(os.urandom(mib << 20))
     _git(world.repo, "add", "big.bin")
@@ -726,7 +672,8 @@ def test_an_upload_longer_than_the_slot_wait_stays_remote(world, remote, spy):
     # the slot wait restarts when the upload ends, so it must cover the worker's own work on the
     # bundle (a slow box needs >1s); the upload outlasts it by one second
     world.cfg["agentic"]["workers"] = {"slot_wait_s": 4}
-    remote.register(ssh=_gate_job_variant(remote, "slowup", f'sleep 5; exec {remote.ssh} "$@"'))
+    remote.register(ssh=_gate_job_variant(remote, "slowup", f'sleep 5; exec {remote.ssh} "$@"',
+                                          verb="submit"))
     run = G.run_all(world.project, world.state, world.cfg, seq=1)
     assert spy[0]["header"]["bundle_bytes"] > 2 << 20
     assert run.worker == "box" and run.ok and not world.ledger(["worker_failed"])
@@ -739,7 +686,7 @@ def test_an_upload_past_its_bound_falls_back_with_cooldown(world, remote, monkey
     _big_commit(world)
     monkeypatch.setattr(RG, "UPLOAD_MIN_BPS", 1 << 40)     # the bound is ~`slot_wait_s`
     world.cfg["agentic"]["workers"] = {"slot_wait_s": 1}
-    remote.register(ssh=_gate_job_variant(remote, "stuckup", "exec sleep 600"))
+    remote.register(ssh=_gate_job_variant(remote, "stuckup", "exec sleep 600", verb="submit"))
     run = G.run_all(world.project, world.state, world.cfg, seq=1)
     _assert_fell_back(world, remote, run, "upload", cooldown=True)
 
@@ -881,7 +828,7 @@ def test_an_identity_worker_gets_its_own_controlpath_dir_created(world, remote, 
     p = WK.path(world.cfg)
     p.write_text(json.dumps({"schema": WK.SCHEMA, "workers": [
         {"name": "box", "ssh": "me@box", "slots": 1, "nw": "nw",
-         "identity": str(world.tmp / "nw_worker_ed25519")}]}))
+         "identity": str(world.tmp / "nw_worker_ed25519"), "info": INFO}]}))
     argv = remote.record()["ssh_argv"]
     assert f"ControlPath={second}/%C-{WK.identity_tag(str(world.tmp / 'nw_worker_ed25519'))}" \
         in argv
@@ -908,7 +855,7 @@ def test_a_no_cooldown_fallback_waits_for_a_local_slot(world, remote):
     """The worker is not cooled down after a `claim` error, so a fallback acquire over every
     pool would take its free slot again; it must wait for the local one."""
     world.cfg["agentic"]["gates"]["slots"] = 1
-    (remote.wdata / "agentic" / "worker" / "jobs" / f"{CID}-gate-001-a0").mkdir(parents=True)
+    (remote.wdata / "agentic" / "worker" / "jobs" / f"{CID}-gate-001-a1").mkdir(parents=True)
     out = {}
     with GS.acquire(world.cfg, "other"):
         t = threading.Thread(target=lambda: out.update(run=G.run_all(
@@ -952,17 +899,8 @@ def test_a_fallback_run_counts_the_fallback_wait(world, remote):
     assert run.slot_wait_s >= 1.5
 
 
-def test_coordinator_timeout_falls_back_with_cooldown(world, remote, monkeypatch):
-    from nightwright.agentic import remote_gates as RG
-    monkeypatch.setattr(RG, "job_timeout_s", lambda cfg, gates: 1)
-    monkeypatch.setattr(RG, "RUN_TIMEOUT_MARGIN_S", 0.5)
-    world.project["gates"][0]["cmd"] = 'case "$NW_DATA_DIR" in *wdata*) sleep 30;; esac; echo ok'
-    run = G.run_all(world.project, world.state, world.cfg, seq=1)
-    _assert_fell_back(world, remote, run, "timeout", cooldown=True)
-
-
 def test_duplicate_job_id_falls_back_without_cooldown(world, remote):
-    (remote.wdata / "agentic" / "worker" / "jobs" / f"{CID}-gate-001-a0").mkdir(parents=True)
+    (remote.wdata / "agentic" / "worker" / "jobs" / f"{CID}-gate-001-a1").mkdir(parents=True)
     run = G.run_all(world.project, world.state, world.cfg, seq=1)
     _assert_fell_back(world, remote, run, "claim", cooldown=False)
 
@@ -981,9 +919,11 @@ def test_failing_bundle_step_falls_back_without_cooldown(world, remote, monkeypa
     _assert_fell_back(world, remote, run, "bundle", cooldown=False)
 
 
-def _gate_job_variant(remote, name, body):
-    """A fake ssh whose `gate-job` runs `body` (sh) and whose other commands reach the worker."""
-    return _script(remote.w.tmp / f"ssh-{name}", f'case "$*" in *gate-job*) {body};; esac\n'
+def _gate_job_variant(remote, name, body, verb="attach"):
+    """A fake ssh whose `verb` runs `body` (sh) and whose other commands reach the worker."""
+    if any(g["name"] == "flaky" for g in remote.w.project["gates"]):
+        remote.w.split_counter()            # a submitted job runs beside the local re-run
+    return _script(remote.w.tmp / f"ssh-{name}", f'case "$*" in *{verb}*) {body};; esac\n'
                                                 f'exec {remote.ssh} "$@"')
 
 
@@ -994,8 +934,7 @@ def _error_frame(stage):
 
 
 def test_an_error_frame_falls_back_with_cooldown(world, remote):
-    remote.register(ssh=_gate_job_variant(
-        remote, "err-checkout", f"echo '{_error_frame('checkout')}'; exec cat >/dev/null"))
+    _fake_gate_job(remote, "err-checkout", [_error_frame("checkout")])
     run = G.run_all(world.project, world.state, world.cfg, seq=1)
     _assert_fell_back(world, remote, run, "checkout", cooldown=True)
     assert world.ledger(["worker_failed"])[0]["error"] == "checkout went wrong"
@@ -1004,7 +943,8 @@ def test_an_error_frame_falls_back_with_cooldown(world, remote):
 def test_a_validate_error_frame_falls_back_without_cooldown(world, remote):
     """The backstop: a header the worker refuses is the coordinator's doing, not the host's."""
     remote.register(ssh=_gate_job_variant(
-        remote, "err-validate", f"echo '{_error_frame('validate')}'; exec cat >/dev/null"))
+        remote, "err-validate", f"cat >/dev/null; echo '{_error_frame('validate')}'; exit 3",
+        verb="submit"))
     run = G.run_all(world.project, world.state, world.cfg, seq=1)
     _assert_fell_back(world, remote, run, "validate", cooldown=False)
 
@@ -1074,28 +1014,6 @@ def test_a_base_name_the_worker_would_refuse_stays_local(world, remote):
     assert len(world.ledger(["finding"])) == 1
 
 
-@pytest.mark.parametrize("reply", ["error", "garbage"])
-def test_an_error_after_a_stop_is_an_interruption(world, remote, tmp_path, reply):
-    """Once a stop closed stdin, whatever the worker answers ends the run as interrupted: no
-    `worker_failed`, no cooldown, no local re-run."""
-    marker = tmp_path / "job-started"
-    line = _error_frame("checkout") if reply == "error" else "garbage"
-    remote.register(ssh=_gate_job_variant(
-        remote, f"stop-{reply}", f"touch {marker}; cat >/dev/null; echo '{line}'"))
-    stop = threading.Event()
-    out = {}
-    t = threading.Thread(target=lambda: out.update(run=G.run_all(
-        world.project, world.state, world.cfg, seq=1, stop=stop)))
-    t.start()
-    assert until(marker.exists)
-    stop.set()
-    join(t)
-    run = out["run"]
-    assert run.interrupted and not run.ok and run.worker == "box" and run.seq == 1
-    assert not world.ledger(["worker_failed"]) and remote.record()["cooldown_until"] is None
-    assert not world.gates_dir.exists() or not list(world.gates_dir.iterdir())
-
-
 def _hold_worker_slots(remote, n=2):
     """Hold the worker host's local gate slots (its default pool of 2) from this process."""
     import contextlib
@@ -1112,7 +1030,6 @@ def _worker_waiting(remote):
 def test_slot_wait_does_not_count_against_the_run_timeout(world, remote, monkeypatch):
     from nightwright.agentic import remote_gates as RG
     monkeypatch.setattr(RG, "job_timeout_s", lambda cfg, gates: 1)
-    monkeypatch.setattr(RG, "RUN_TIMEOUT_MARGIN_S", 2.0)
     world.cfg["agentic"]["workers"] = {"slot_wait_s": 60}
     world.project["gates"] = [_gate("ok", "echo ok")]
     out = {}
@@ -1121,18 +1038,11 @@ def test_slot_wait_does_not_count_against_the_run_timeout(world, remote, monkeyp
             world.project, world.state, world.cfg, seq=1)))
         t.start()
         assert _worker_waiting(remote)
-        threading.Event().wait(4.0)             # held past timeout_s + margin (3 s)
+        threading.Event().wait(4.0)             # held past timeout_s
     join(t)
     run = out["run"]
     assert run.worker == "box" and run.ok and not world.ledger(["worker_failed"])
     assert run.slot_wait_s >= 3.0
-
-
-def test_worker_slot_wait_past_the_limit_falls_back_without_cooldown(world, remote):
-    world.cfg["agentic"]["workers"] = {"slot_wait_s": 1}
-    with _hold_worker_slots(remote):
-        run = G.run_all(world.project, world.state, world.cfg, seq=1)
-    _assert_fell_back(world, remote, run, "slot_wait", cooldown=False)
 
 
 def test_registry_slots_raise_the_worker_hosts_own_limit(world, remote):
@@ -1164,32 +1074,6 @@ def test_stop_during_the_fallback_local_wait(world, remote):
     run = out["run"]
     assert run.interrupted and not run.ok and run.seq == 1 and run.results == ()
     assert not S.child_tmp(world.cfg, CID, "gate-001").exists()
-
-
-def test_stop_mid_run_ends_the_workers_gate(world, remote, tmp_path):
-    pidfile = tmp_path / "gate.pid"
-    world.project["gates"] = [_gate("slow", f"echo $$ > {pidfile}; exec sleep 600")]
-    stop = threading.Event()
-    out = {}
-    t = threading.Thread(target=lambda: out.update(run=G.run_all(
-        world.project, world.state, world.cfg, seq=1, stop=stop)))
-    t.start()
-    assert until(lambda: pidfile.exists() and pidfile.read_text().strip())
-    pid = int(pidfile.read_text())
-    stop.set()
-    join(t)
-    run = out["run"]
-    assert run.interrupted and not run.ok and run.worker == "box"
-    assert not world.ledger(["worker_failed"])
-
-    def gone():
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return True
-        return False
-    assert until(gone)
-
 
 
 def test_a_worker_removed_between_slot_and_dispatch_falls_back_without_cooldown(
@@ -1283,14 +1167,14 @@ def test_frame_job_id_is_required_except_on_error_frames():
 def test_a_stop_during_have_ends_it_at_once_and_sends_no_job(world, remote, tmp_path,
                                                             monkeypatch):
     """A stop while `nw worker have` hangs on a slow host ends that SSH call at once (not after
-    `HAVE_TIMEOUT_S`), starts no `gate-job`, and returns an interrupted run: no
+    `HAVE_TIMEOUT_S`), submits no job, and returns an interrupted run: no
     `worker_failed`, no cooldown, no local re-run."""
     from nightwright.agentic import remote_gates as RG
     monkeypatch.setattr(RG, "HAVE_TIMEOUT_S", 600.0)
     have, job = tmp_path / "have.pid", tmp_path / "job-started"
     remote.register(ssh=_script(tmp_path / "ssh-slowhave",
                                 f'case "$*" in *" have "*) echo $$ > {have}; exec sleep 600;; '
-                                f'*gate-job*) touch {job};; esac\nexec {remote.ssh} "$@"'))
+                                f'*submit*) touch {job};; esac\nexec {remote.ssh} "$@"'))
     stop = threading.Event()
     out = {}
     t = threading.Thread(target=lambda: out.update(run=G.run_all(
@@ -1320,11 +1204,12 @@ def test_a_stop_during_have_ends_it_at_once_and_sends_no_job(world, remote, tmp_
 @pytest.mark.parametrize("sticky", [False, True])
 def test_a_stop_after_prepare_starts_no_job(world, remote, tmp_path, monkeypatch, sticky):
     """A stop (the caller's event, or the runner's sticky `terminate_all`) that lands once the
-    bundle is cut starts no `gate-job` only to cancel it."""
+    bundle is cut submits no job only to cancel it."""
     from nightwright.agentic import remote_gates as RG
     job = tmp_path / "job-started"
     remote.register(ssh=_gate_job_variant(remote, "late-job",
-                                          f'touch {job}; exec {remote.ssh} "$@"'))
+                                          f'touch {job}; exec {remote.ssh} "$@"',
+                                          verb="submit"))
     stop = threading.Event()
     real = RG.prepare
 
@@ -1430,7 +1315,7 @@ def test_a_validate_rejection_is_loud_and_deduplicated(world, remote, capfd):
     frame = json.dumps({"schema": "nw.job.frame.v1", "type": "error", "stage": "validate",
                         "error": "unknown gate key warm"})
     remote.register(ssh=_gate_job_variant(
-        remote, "rej-validate", f"echo '{frame}'; exec cat >/dev/null"))
+        remote, "rej-validate", f"cat >/dev/null; echo '{frame}'; exit 3", verb="submit"))
     run, err = _reject_once(world, remote, capfd)
     assert run.worker is None and run.ok
     (ev,) = world.ledger(["worker_failed"])
@@ -1462,7 +1347,7 @@ def test_a_done_without_changed_is_a_rejection(world, remote, capfd):
     assert "worker box rejected the remote gate job (protocol:" in err
 
 
-@pytest.mark.parametrize("variant", ["unreachable", "job255", "drop"])
+@pytest.mark.parametrize("variant", ["unreachable", "job255"])
 def test_transport_failures_are_not_rejections(world, remote, capfd, variant):
     remote.register(ssh=remote.variants[variant])
     run, err = _reject_once(world, remote, capfd)

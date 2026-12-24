@@ -38,7 +38,6 @@ def execs(monkeypatch, own):
     ("nw worker info --json", ["info", "--json"]),
     (f"/home/nw/.local/bin/nw worker have --repo proj.x_1-y {SHA} {'b' * 64}",
      ["have", "--repo", "proj.x_1-y", SHA, "b" * 64]),
-    ("nw worker gate-job", ["gate-job"]),
     ("nw worker gc", ["gc"]),
     ("nw worker gc --keep-days 0", ["gc", "--keep-days", "0"]),
     ("nw worker update", ["update"]),                       # SPEC-0369
@@ -58,6 +57,7 @@ def test_allowed_commands_are_execd(execs, own, cmd, argv):
     None, "", "   ",
     "nw queue run",
     "nw worker ssh-command",
+    "nw worker gate-job",                                   # SPEC-0520: local only
     "nw worker frobnicate",
     "nw worker info; rm -rf ~",
     "nw worker info && id",

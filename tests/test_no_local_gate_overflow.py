@@ -1,5 +1,5 @@
 """SPEC-0374: a gate never overflows to the local pool while a worker is placeable; a waiter
-re-evaluates placement; `agentic.gates.local_overflow` restores the old overflow."""
+re-evaluates placement; a leftover `local_overflow` is ignored."""
 import json
 import threading
 
@@ -54,9 +54,6 @@ def test_pools_are_worker_only_while_a_worker_is_placeable(cfg):
     _seed(cfg, _w("box", draining=True))
     assert WK.gate_pools(cfg) == [(None, 2)]
     assert WK.gate_pools({"data_dir": cfg["data_dir"] + "x"}) == [(None, 2)]
-    _seed(cfg, _w("a"), _w("b"))
-    assert WK.gate_pools(cfg, exclude=["a"]) == [("b", 1)]
-    assert WK.gate_pools(cfg, exclude=["a", "b"]) == [(None, 2)]
 
 
 def test_box_free_takes_the_box(cfg):
@@ -100,16 +97,11 @@ def test_no_placeable_worker_is_local(cfg):
         assert hold.pool is None
 
 
-def test_local_overflow_opt_out_restores_overflow(cfg):
+def test_a_leftover_local_overflow_changes_nothing(cfg):
+    """SPEC-0520: the option is gone; a config that still sets it is ignored."""
     cfg["agentic"]["gates"]["local_overflow"] = True
     _seed(cfg, _w("box"))
-    assert WK.gate_pools(cfg) == [("box", 1), (None, 2)]
-    with GS.acquire(cfg, "OTHER", pools=[("box", 1)]):
-        with GS.acquire(cfg, "C1", pools=WK.gate_pools(cfg)) as hold:
-            assert hold.pool is None
-    for bad in ("true", 1, "yes", None):
-        cfg["agentic"]["gates"]["local_overflow"] = bad
-        assert not WK.local_overflow(cfg) and WK.gate_pools(cfg) == [("box", 1)]
+    assert WK.gate_pools(cfg) == [("box", 1)]
 
 
 def test_bad_repool_keeps_the_current_list(cfg):

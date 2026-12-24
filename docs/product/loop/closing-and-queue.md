@@ -133,7 +133,7 @@ The remote-workers epic stays accepted until that child lands.
 
 The coordinator registry is `nw workers` (`add` with `--ssh`, `bootstrap`,
 `list`, `check`, `set`, `on`, `off`, `drain`, `clear-cooldown`, `rm`, `update`).
-The worker host answers `nw worker` (`gate-job`, `have`, `info`, `ssh-command`, async
+The worker host answers `nw worker` (`have`, `info`, `ssh-command`, async
 `submit` / `attach` / `poll` / `cancel` / `jobs`, `gc`, `update`, `serve`, and
 `claude-check` / `cursor-check` / `pi-check`). `add` and `bootstrap` register gate jobs
 only; persona dispatch needs `nw workers set NAME --kinds gate,persona`. Setup and the

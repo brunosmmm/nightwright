@@ -126,20 +126,18 @@ def _script(path, body):
     return str(path)
 
 
-_DROP_AFTER_GATE = """import subprocess, sys, os, time
+# relays `attach` up to its first `gate` frame, then breaks the protocol
+_GARBLE_AFTER_GATE = """import subprocess, sys
 p = subprocess.Popen(sys.argv[1:], stdout=subprocess.PIPE)
 for line in p.stdout:
     sys.stdout.buffer.write(line)
     sys.stdout.buffer.flush()
     if b'"type": "gate"' in line:
-        time.sleep(DROP_DELAY_S)
-        os._exit(255)
+        sys.stdout.buffer.write(b'garbage' + bytes([10]))
+        sys.stdout.buffer.flush()
+        break
+p.kill()
 """
-
-# The slow-drop variant holds the connection open this long after relaying the `gate` frame
-# before dropping it: the stall a loaded box puts between the worker's job and the drop. The
-# plain variant drops at once.
-SLOW_DROP_S = 3.0
 
 
 DISK_GUARD_OFF = {"workers": {"min_free_gb": 0}}
@@ -169,23 +167,19 @@ class Remote:
             f'shift\nexport SSH_ORIGINAL_COMMAND="$*" NW_DATA_DIR={self.wdata} '
             f'NW_CONFIG_DIR={self.wcfgdir} NW_WORKER_FINISH_GC=0\n'
             f'exec {sys.executable} -m nightwright worker ssh-command'))
-        (tmp / f"drop{suffix}.py").write_text(_DROP_AFTER_GATE.replace("DROP_DELAY_S", "0"))
-        (tmp / f"drop-slow{suffix}.py").write_text(_DROP_AFTER_GATE.replace("DROP_DELAY_S", str(SLOW_DROP_S)))
+        (tmp / f"garble{suffix}.py").write_text(_GARBLE_AFTER_GATE)
         self.variants = {
             "unreachable": _script(tmp / f"ssh-255{suffix}", "echo 'ssh: connect: refused' >&2\nexit 255"),
-            "job255": _script(tmp / f"ssh-job255{suffix}", f'case "$*" in *gate-job*) exit 255;; esac\n'
+            "job255": _script(tmp / f"ssh-job255{suffix}", f'case "$*" in *submit*) exit 255;; esac\n'
                                                   f'exec {self.ssh} "$@"'),
             "have": _script(tmp / f"ssh-have{suffix}", f'case "$*" in *" have "*) exit 255;; esac\n'
                                              f'exec {self.ssh} "$@"'),
-            "garbage": _script(tmp / f"ssh-garbage{suffix}", f'case "$*" in *gate-job*) echo garbage; '
-                                                    f'exec cat >/dev/null;; esac\n'
+            "garbage": _script(tmp / f"ssh-garbage{suffix}", f'case "$*" in *attach*) echo garbage; '
+                                                    f'exit 0;; esac\n'
                                                     f'exec {self.ssh} "$@"'),
-            "drop": _script(tmp / f"ssh-drop{suffix}", f'case "$*" in *gate-job*) exec {sys.executable} '
-                                              f'{tmp / f"drop{suffix}.py"} {self.ssh} "$@";; esac\n'
-                                              f'exec {self.ssh} "$@"'),
-            "slowdrop": _script(tmp / f"ssh-slowdrop{suffix}", f'case "$*" in *gate-job*) exec {sys.executable} '
-                                                      f'{tmp / f"drop-slow{suffix}.py"} {self.ssh} "$@";; '
-                                                      f'esac\nexec {self.ssh} "$@"'),
+            "garble": _script(tmp / f"ssh-garble{suffix}", f'case "$*" in *attach*) exec {sys.executable} '
+                                                  f'{tmp / f"garble{suffix}.py"} {self.ssh} "$@";; '
+                                                  f'esac\nexec {self.ssh} "$@"'),
         }
 
     def register(self, ssh=None, **kw):
@@ -193,15 +187,15 @@ class Remote:
         p = WK.path(self.w.cfg)
         p.parent.mkdir(parents=True, exist_ok=True)
         rec = {"name": "box", "ssh": "me@box", "slots": 1, "nw": "nw",
-               "ssh_argv": [ssh or self.ssh], **kw}
+               "ssh_argv": [ssh or self.ssh], "info": INFO, **kw}
         p.write_text(json.dumps({"schema": WK.SCHEMA, "workers": [rec]}))
 
     def record(self):
         from nightwright.agentic import workers as WK
         return WK.load(self.w.cfg)[0]
 
-    def frames(self, seq=1):
-        job = self.wdata / "agentic" / "worker" / "jobs" / f"{CID}-gate-{seq:03d}-a0"
+    def frames(self, seq=1, attempt=1):
+        job = self.wdata / "agentic" / "worker" / "jobs" / f"{CID}-gate-{seq:03d}-a{attempt}"
         return [json.loads(ln) for ln in (job / "frames.jsonl").read_text().splitlines()]
 
 

@@ -22,7 +22,7 @@ def worker_group():
     \b
     nw worker info --json              protocol, version, tools, free space
     nw worker have --repo KEY SHA...   which commits the object cache holds
-    nw worker gate-job                 one job: header + bundle on stdin, frames on stdout
+    nw worker gate-job                 one job, run here (`local` executor; not over SSH)
     nw worker submit                   the same job, detached: prints `accepted` and exits
     nw worker attach JOB --from N      follow a submitted job's frames after N
     nw worker poll JOB --from N        the frames after N once, plus a status line
@@ -208,7 +208,8 @@ def worker_have(cfg, repo, shas):
 @click.pass_obj
 def worker_gate_job(cfg):
     """Run one gate job: a nw.job.v1 header line and bundle on stdin, nw.job.frame.v1 frames
-    on stdout. Exit 0 after `done`, 3 after `error`; EOF on stdin before `done` cancels."""
+    on stdout. Exit 0 after `done`, 3 after `error`; EOF on stdin before `done` cancels.
+    A local command for the `local` executor only (SPEC-0520): not reachable over SSH."""
     raise SystemExit(W.gate_job(cfg, sys.stdin.buffer, sys.stdout.buffer))
 
 
@@ -322,7 +323,7 @@ def worker_update(cfg, force):
 @worker_group.command("ssh-command")
 def worker_ssh_command():
     """The SSH forced command: exec `nw worker
-    <info|have|gate-job|gc|submit|attach|poll|cancel|jobs|claude-check|cursor-check|update|
+    <info|have|gc|submit|attach|poll|cancel|jobs|claude-check|cursor-check|update|
     slurm-check|slurm-jobs|slurm-ctl|config-set>` from SSH_ORIGINAL_COMMAND, refuse
     anything else (exit 2).
 

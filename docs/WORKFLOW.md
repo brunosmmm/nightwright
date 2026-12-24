@@ -307,10 +307,11 @@ fails on leftovers); never add one to hide a new dynamic param.
 ## Remote gate worker
 
 A second machine can run gates for the queue over SSH (SPEC-0310). The worker side is
-`nw worker` (SPEC-0336): `gate-job` reads one job (a `nw.job.v1` header line and a git bundle)
-on stdin, runs the gate commands it was sent in a throwaway clone, and streams
-`nw.job.frame.v1` frames back. `info`, `have` and `gc` answer the coordinator and keep the
-worker's object cache bounded.
+`nw worker` (SPEC-0336): `submit` reads one job (a `nw.job.v1` header line and a git bundle)
+on stdin and starts it; the job runs the gate commands it was sent in a throwaway clone, and
+`attach` streams its `nw.job.frame.v1` frames back. `info`, `have` and `gc` answer the
+coordinator and keep the worker's object cache bounded. `nw worker gate-job`, which runs one
+job in the calling process, is a local command for the `local` executor only; SSH refuses it.
 
 **Threat model.** A gate is a command, so the worker's SSH key is equivalent to **shell access
 as the worker user**. The forced command limits the SSH surface to `nw worker` subcommands; it
@@ -332,15 +333,14 @@ Setup on the worker (all of it is mandatory):
 
    `restrict` disables port, agent and X11 forwarding and the pty. `nw worker ssh-command`
    reads `SSH_ORIGINAL_COMMAND` and execs only `nw worker info [--json]`,
-   `have --repo <key> <sha>...`, `gate-job`, `gc [--keep-days <n>]` and the async job
+   `have --repo <key> <sha>...`, `gc [--keep-days <n>]` and the async job
    commands (SPEC-0340) `submit`, `attach <job> [--from <n>]`,
    `poll <job> [--from <n>] [--renew]`, `cancel <job>` and `jobs [--json]`; SPEC-0538's
    `config-set get`, `config-set get executor`, `config-set set executor local` and
    `config-set set executor slurm`; anything else exits 2
    with `refused: <reason>` and runs nothing.
 
-**Async jobs (SPEC-0340).** `nw worker submit` takes the same header and bundle as
-`gate-job`, starts a detached job process and returns at once; the job survives the SSH
+**Async jobs (SPEC-0340).** `nw worker submit` takes the header and bundle, starts a detached job process and returns at once; the job survives the SSH
 connection. `attach <job> --from <n>` replays and follows its numbered frames (exit 0 after
 `done`, 3 after `error`, 4 when the job is `lost`) and renews the job lease while connected;
 a job nobody renews for `agentic.workers.job_lease_s` (default 900 s) cancels itself. A job
@@ -350,7 +350,8 @@ process that stops heartbeating (`job_heartbeat_s`, default 10 s) for `job_lost_
 **Executor (SPEC-0503).** How the worker host starts, cancels and admits a job is its
 executor, chosen by the host's own `agentic.workers.executor` (default `local`: the detached
 job process and gate slots above). An unknown name refuses `submit` and `gate-job` with an
-`error` frame, `stage: "executor"`, and claims nothing; `nw worker info --json` reports
+`error` frame, `stage: "executor"`, and claims nothing (the `slurm` executor refuses
+`gate-job` the same way); `nw worker info --json` reports
 `executor` and the feature `executor:<name>`. The job body is also `nw worker run-job JOBDIR`
 (started on the host by an executor, not over SSH); a rerun of the same dir is a new attempt
 (`NW_JOB_ATTEMPT`) that starts from fresh scratch and writes an `attempt` frame first.
@@ -424,10 +425,10 @@ run (the loop's GATING run, the close re-gate, `nw queue gates`) takes a slot fr
 workers' pools. SPEC-0374: while any worker is placeable (enabled, not draining, out of
 cooldown) a gate waits for a worker slot and never takes a local one; the wait re-reads the
 registry, so a worker going into cooldown, off or draining sends its waiters to the local
-pool. `agentic.gates.local_overflow: true` restores the old local-last overflow. A remote run bundles the commit under test (a
+pool. A remote run bundles the commit under test (a
 `git stash create` commit when tracked files are modified, else HEAD) and the base against
-what the worker already has (`nw worker have`), runs `nw worker gate-job` over SSH, and
-writes the returned `gates/<seq>-<name>.{log,json}` files where a local run writes them; the
+what the worker already has (`nw worker have`), runs `nw worker submit` and `attach` over
+SSH, and writes the returned `gates/<seq>-<name>.{log,json}` files where a local run writes them; the
 `gate` event gains `worker: <name>`. A transport failure (SSH, protocol, an `error` frame,
 a drop, a timeout) appends `worker_failed`, puts the worker in a 600 s cooldown, and re-runs
 the same gates locally under the same seq. A gate that fails on the worker is a result and
@@ -440,30 +441,27 @@ worker's `done` frame lists the files the gates changed there, and a run that ch
 re-run locally under the same seq (`worker_failed` with `stage: "tree"`, no cooldown), so the
 worktree the runner commits is always the one a local run leaves. A gate that writes the tree
 on every run therefore never gains from a worker; give it `remote: false` to skip the wasted
-remote run. `agentic.workers.slot_wait_s` (default 300) bounds the
-wait for the worker's own slot, counted from the end of the upload; past it the run falls
-back locally without a cooldown. The upload of the header and bundle has its own bound
-(`slot_wait_s` + one second per 256 KiB of bundle); past it the run falls back with
-`stage: "upload"` and a cooldown, since a link too slow for the bundle fails the same way on
-the next run.
+remote run. A job
+waiting for the worker's own slot is bounded by its deadline (below). The upload of the
+header and bundle in `submit` has its own bound (`agentic.workers.slot_wait_s`, default 300,
+plus one second per 256 KiB of bundle); past it the run falls back with `stage: "upload"` and
+a cooldown, since a link too slow for the bundle fails the same way on the next run.
 `nw queue gates <campaign> --worker <name>` forces one worker (its cooldown ignored);
 `--local` never uses one. `nw workers off <name>` returns gates to local at any time.
 
-**Re-attach and adoption (SPEC-0341).** A worker whose cached `info` (written by
-`nw workers check` / `add`) lists the `async` feature gets `nw worker submit` and
-`attach --from <n>` instead of `gate-job`; `check` warns about a worker without it, which
-keeps the synchronous `gate-job`. Each such job has a record at
+**Re-attach and adoption (SPEC-0341).** A remote job is `nw worker submit` followed by
+`attach --from <n>`. A worker whose cached `info` (written by `nw workers check` / `add`)
+lacks the `async` feature is sent nothing (`check` warns about it): a campaign gate runs
+locally and records why, and a standalone job ends as a transport failure that names
+`nw workers check`; neither sets a cooldown. Each job has a record at
 `<data_dir>/agentic/remote-jobs/<job_id>.json` (`nw.remote_job.v1`: worker, attempt, gate seq,
 the last applied frame `cursor`, `state`, `deadline_at`, `last_seen_at`). A dropped
 connection backs off (2, 4, 8 … 60 s), runs `poll --renew` and re-attaches after its cursor;
 the step gives up, appending `worker_job_lost {worker, job_id, attempt, reason}` and running
 the gates locally, when the worker reports the job `lost`, stays unreachable longer than
-`agentic.workers.worker_ttl_s` (default 300), or the record's `deadline_at` passes. SPEC-0342:
-before running locally, a given-up job is retried as attempt + 1 on a worker none of its
-attempts was lost on (the first free slot of the eligible pools, local last, so a full fleet
-runs it locally at once), up to `agentic.workers.max_remote_attempts` (default 2) remote
-attempts; each new attempt appends `worker_job_retried {job_id, from_worker, to_worker,
-attempt}` (`to_worker: null` for the local run). Losses are counted per worker in
+`agentic.workers.worker_ttl_s` (default 300), or the record's `deadline_at` passes. The local
+run is the job's next attempt: it appends `worker_job_retried {job_id, from_worker,
+to_worker: null, attempt}`. Losses are counted per worker in
 `<data_dir>/agentic/worker-losses.json`: three within a sliding hour raise one campaign-less
 escalation (`kind: worker_lost`, options `off` / `keep`, nothing parked), and the queue tick
 carries out the answer (`off` disables the worker as `nw workers off` does). A runner

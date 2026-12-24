@@ -1,4 +1,4 @@
-"""SPEC-0342: lost-job retry across workers, the loss window and the worker escalation.
+"""SPEC-0342: a lost job's local run (SPEC-0520), the loss window and the worker escalation.
 Offline: two loopback workers (SPEC-0338's fake `ssh` running `nw worker ssh-command`, each
 against its own temp data dir), both with a cached `info` listing `async`. The third gate
 blocks on a `GO` file so a test can kill a job mid-run."""
@@ -13,7 +13,6 @@ import pytest
 
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import events as EV
-from nightwright.agentic import gate_slots as GS
 from nightwright.agentic import gates as G
 from nightwright.agentic import queue as Q
 from nightwright.agentic import remote_gates as RG
@@ -115,276 +114,36 @@ def _retried(w, cid=CID):
             for e in S.read_ledger(w.cfg, cid, types=["worker_job_retried"])]
 
 
-def _clear_cooldowns(w):
-    def fn(records):
-        for r in records:
-            r.pop("cooldown_until", None)
-    WK.update(w.cfg, fn)
+# ---- a lost job runs locally (SPEC-0520) -------------------------------------------------------
+
+LOCAL_EVENT = {"job_id": A2, "from_worker": "b1", "to_worker": None, "attempt": 2}
 
 
-# ---- retry -----------------------------------------------------------------------------------
-
-@pytest.mark.parametrize("limit", [None, 3])
-def test_lost_job_retries_on_the_second_worker_then_runs_locally(aw, boxes, monkeypatch, limit):
-    """Attempt 1 on b1 is killed: attempt 2 on b2. Attempt 2 is killed too: with the default
-    limit (2) the attempts are used up, with 3 both workers are excluded; either way local.
-    Each abandoned attempt's `gates/` files are gone before the next attempt starts."""
-    b1, b2 = boxes
-    if limit is not None:
-        aw.cfg["agentic"]["workers"] = {"max_remote_attempts": limit}
-    seen = []
-    real = RG.retried
-
-    def spy(cfg, cid, lost, attempt, to_worker, **kw):
-        seen.append((attempt, to_worker, sorted(p.name for p in aw.gates_dir.glob("001-*"))))
-        return real(cfg, cid, lost, attempt, to_worker, **kw)
-    monkeypatch.setattr(RG, "retried", spy)
-    t, out = _thread(lambda: _gate_step(aw))
-    assert until(lambda: b1.running(A1))
-    b1.kill(A1)
-    assert until(lambda: b2.running(A2))
-    assert (rec := RJ.read(aw.cfg, A2))["excluded_workers"] == ["b1"] and rec["attempt"] == 2
-    assert rec["seq_or_run"] == 1 and RJ.read(aw.cfg, A1)["state"] == "lost"
-    b2.kill(A2)
-    aw.release()
-    join(t)
-    run = out["r"].gate_run
-    assert run.worker is None and run.ok and run.seq == 1          # the local run
-    lost = S.read_ledger(aw.cfg, CID, types=["worker_job_lost"])
-    assert [(e["worker"], e["job_id"], e["attempt"]) for e in lost] == [("b1", A1, 1),
-                                                                         ("b2", A2, 2)]
-    assert _retried(aw) == [
-        {"job_id": A2, "from_worker": "b1", "to_worker": "b2", "attempt": 2},
-        {"job_id": A3, "from_worker": "b2", "to_worker": None, "attempt": 3}]
-    assert seen == [(2, "b2", []), (3, None, [])]
-    assert RJ.read(aw.cfg, A1)["state"] == "lost" and RJ.read(aw.cfg, A2)["state"] == "local"
-    assert RJ.read(aw.cfg, A3) is None
-
-
-def test_busy_second_worker_runs_the_retry_locally_at_once(aw, boxes, monkeypatch):
-    """With `agentic.gates.local_overflow` (SPEC-0374's opt-out) a full fleet runs the retry
-    locally at once, as before SPEC-0374."""
-    aw.cfg["agentic"].setdefault("gates", {})["local_overflow"] = True
-    b1, b2 = boxes
-    pools_seen = []
-    real = GS.acquire
-
-    def acquire(cfg, cid, **kw):
-        pools_seen.append(kw.get("pools"))
-        return real(cfg, cid, **kw)
-    monkeypatch.setattr(GS, "acquire", acquire)
-    with real(aw.cfg, "OTHER", pools=[("b2", 1)]) as hold:      # b2's only slot is held
-        assert hold.pool == "b2"
-        t, out = _thread(lambda: _gate_step(aw))
-        assert until(lambda: b1.running(A1))
-        b1.kill(A1)
-        aw.release()
-        join(t)
-    run = out["r"].gate_run
-    assert run.worker is None and run.ok
-    assert _retried(aw) == [{"job_id": A2, "from_worker": "b1", "to_worker": None,
-                             "attempt": 2}]
-    assert RJ.read(aw.cfg, A2) is None and RJ.read(aw.cfg, A1)["state"] == "local"
+def _assert_ran_locally_once(w, b2, run):
+    assert run.worker is None and run.ok and run.seq == 1
+    assert run.placement["reason"] == "no_retry_pool" and run.placement["worker"] == "b1"
+    assert _retried(w) == [LOCAL_EVENT]
+    assert RJ.read(w.cfg, A1)["state"] == "local" and RJ.read(w.cfg, A2) is None
     assert not (b2.wdata / "agentic" / "worker" / "jobs").exists()
-    # the retry's pools: gate_pools without b1 (in cooldown now, excluded anyway), local last
-    assert pools_seen[-1] == [p for p in WK.gate_pools(aw.cfg) if p[0] != "b1"] \
-        == [("b2", 1), (None, 2)]
 
 
-def test_retry_pools_drop_the_excluded_workers_and_keep_local_last(aw, boxes):
-    st = S.read_state(aw.cfg, CID)
-    assert WK.gate_pools(aw.cfg) == [("b1", 1), ("b2", 1)]               # SPEC-0374
-    assert RG.retry_pools(aw.cfg, aw.project, st, seq=1, excluded=["b1"]) == [("b2", 1)]
-    assert RG.retry_pools(aw.cfg, aw.project, st, seq=1, excluded=["b2"]) == [("b1", 1)]
-    assert RG.retry_pools(aw.cfg, aw.project, st, seq=1, excluded=["b1", "b2"]) is None
-    assert RG.retry_pools(aw.cfg, aw.project, st, seq=1, excluded=["b1"], worker="b1") is None
-
-
-
-def test_retry_pools_with_an_unregistered_or_disabled_pinned_worker_is_local(aw, boxes):
-    """`--worker` names a worker `pools_for` refuses now (removed, or disabled since): the
-    retry runs locally instead of failing the step."""
-    st = S.read_state(aw.cfg, CID)
-    assert RG.retry_pools(aw.cfg, aw.project, st, seq=1, excluded=["b1"], worker="gone") is None
-
-    def off(records):
-        for r in records:
-            if r["name"] == "b2":
-                r["enabled"] = False
-    WK.update(aw.cfg, off)
-    assert RG.retry_pools(aw.cfg, aw.project, st, seq=1, excluded=["b1"], worker="b2") is None
-
-
-def test_worker_job_retried_is_projected_into_the_global_events(aw, boxes):
+def test_a_lost_job_runs_locally_once(aw, boxes):
+    """With a free second worker: it gets nothing."""
     b1, b2 = boxes
     t, out = _thread(lambda: _gate_step(aw))
     assert until(lambda: b1.running(A1))
     b1.kill(A1)
     aw.release()
     join(t)
-    assert out["r"].gate_run.worker == "b2" and out["r"].gate_run.ok
+    _assert_ran_locally_once(aw, b2, out["r"].gate_run)
     EV.sync(aw.cfg)
     (ev,) = EV.read_since(aw.cfg, types=["worker_job_retried"])
-    assert ev["campaign"] == CID
-    assert ev["data"] == {"job_id": A2, "from_worker": "b1", "to_worker": "b2", "attempt": 2}
-
-
-# ---- a stop or a transport failure during the retry ------------------------------------------
-
-def test_stop_while_the_retry_waits_for_a_slot_leaves_the_record_lost(aw, boxes, monkeypatch):
-    """Every pool of the retry (b2; SPEC-0374: the local slots are not in it, held anyway) is
-    held: the retry waits, a stop
-    ends the step with nothing sent. The record stays `lost` with no `worker_job_retried`, and
-    the next step continues the chain (one event, attempt 2 on b2)."""
-    b1, b2 = boxes
-    real = GS.acquire
-    waiting = threading.Event()
-
-    def acquire(cfg, cid, **kw):
-        if kw.get("pools") == [("b2", 1)]:
-            waiting.set()
-        return real(cfg, cid, **kw)
-    monkeypatch.setattr(GS, "acquire", acquire)
-    stop = threading.Event()
-    with real(aw.cfg, "O1", pools=[("b2", 1)]), real(aw.cfg, "O2"), real(aw.cfg, "O3"):
-        t, out = _thread(lambda: _gate_step(aw, stop))
-        assert until(lambda: b1.running(A1))
-        b1.kill(A1)
-        assert waiting.wait(30)
-        stop.set()
-        join(t)
-    run = out["r"].gate_run
-    assert run.interrupted and not run.ok and run.seq == 1
-    assert RJ.read(aw.cfg, A1)["state"] == "lost" and RJ.read(aw.cfg, A2) is None
-    assert not _retried(aw)
-    assert not (b2.wdata / "agentic" / "worker" / "jobs").exists()
-    monkeypatch.undo()
-    G.reset()
-    aw.release()
-    res = _gate_step(aw)
-    assert res.gate_run.ok and res.gate_run.worker == "b2" and res.gate_run.seq == 1
-    assert RJ.read(aw.cfg, A2)["excluded_workers"] == ["b1"]
-    assert _retried(aw) == [{"job_id": A2, "from_worker": "b1", "to_worker": "b2",
-                             "attempt": 2}]
-
-
-def test_stop_before_the_retry_is_sent_appends_no_event(aw, boxes, monkeypatch):
-    """A stop right after the retry took b2's slot, before submit: no record, no event; the
-    next step's continuation appends the only `worker_job_retried`."""
-    b1, b2 = boxes
-    real = RG.prepare
-    stop = threading.Event()
-
-    def prepare(worker, project_cfg, campaign_state, cfg, seq, job_id, *a, **k):
-        out = real(worker, project_cfg, campaign_state, cfg, seq, job_id, *a, **k)
-        if job_id == A2:
-            stop.set()
-        return out
-    monkeypatch.setattr(RG, "prepare", prepare)
-    t, out = _thread(lambda: _gate_step(aw, stop))
-    assert until(lambda: b1.running(A1))
-    b1.kill(A1)
-    join(t)
-    assert out["r"].gate_run.interrupted
-    assert RJ.read(aw.cfg, A1)["state"] == "lost" and RJ.read(aw.cfg, A2) is None
-    assert not _retried(aw)
-    monkeypatch.undo()
-    G.reset()
-    aw.release()
-    res = _gate_step(aw)
-    assert res.gate_run.ok and res.gate_run.worker == "b2"
-    assert _retried(aw) == [{"job_id": A2, "from_worker": "b1", "to_worker": "b2",
-                             "attempt": 2}]
-
-
-@pytest.mark.parametrize("crash", [False, True])
-def test_transport_failure_of_a_retry_sets_the_lost_record_local(aw, boxes, monkeypatch,
-                                                                   crash):
-    """The retry to b2 fails before anything is sent: the lost record goes `local`, the event
-    says `to_worker: null`, and the run is local with no further retry. A crash during that
-    local run does not restart remote attempts on the next step."""
-    b1, b2 = boxes
-    real = RG.prepare
-
-    def prepare(worker, project_cfg, campaign_state, cfg, seq, job_id, *a, **k):
-        if job_id == A2:
-            raise RG.RemoteFailure("bundle", "prepare failed")
-        return real(worker, project_cfg, campaign_state, cfg, seq, job_id, *a, **k)
-    monkeypatch.setattr(RG, "prepare", prepare)
-
-    class Crash(BaseException):
-        pass
-
-    if crash:
-        def boom(*a, **k):
-            raise Crash()
-        monkeypatch.setattr(G, "_fallback", boom)
-    t, out = _thread(lambda: _gate_step(aw))
-    assert until(lambda: b1.running(A1))
-    b1.kill(A1)
-    aw.release()
-    join(t)
-    assert RJ.read(aw.cfg, A1)["state"] == "local" and RJ.read(aw.cfg, A2) is None
-    assert _retried(aw) == [{"job_id": A2, "from_worker": "b1", "to_worker": None,
-                             "attempt": 2}]
-    assert [e["worker"] for e in S.read_ledger(aw.cfg, CID, types=["worker_failed"])] == ["b2"]
-    if not crash:
-        assert out["r"].gate_run.ok and out["r"].gate_run.worker is None
-        return
-    assert isinstance(out.get("e"), Crash)
-    monkeypatch.undo()
-    G.reset()
-    res = _gate_step(aw)                        # no `lost` record to continue: a fresh run
-    assert res.gate_run.ok and res.gate_run.seq != 1
-    assert RJ.read(aw.cfg, A2) is None and len(_retried(aw)) == 1
-
-def _sync(w, name):
-    """Worker `name` without the `async` feature: it keeps the synchronous `gate-job`."""
-    def fn(records):
-        for r in records:
-            if r["name"] == name:
-                r["info"] = {**ASYNC_INFO, "features": []}
-    WK.update(w.cfg, fn)
-
-
-@pytest.mark.parametrize("stopped", [False, True])
-def test_retry_to_a_sync_worker_ends_the_chain(aw, boxes, monkeypatch, stopped):
-    """b2 has no `async`: the retry is a `gate-job` with no record of its own. The event names
-    the id it was sent with (`-a0`) and the lost record goes `local` before it is sent, so a
-    stop during that dispatch starts afresh on the next step: no second `worker_job_retried`."""
-    b1, b2 = boxes
-    _sync(aw, "b2")
-    sync_id = f"{CID}-gate-001-a0"
-    stop = threading.Event()
-    if stopped:
-        def dispatch(rec, header, bundle, cfg, cid, seq, stop_, **_kw):
-            assert RJ.read(cfg, A1)["state"] == "local" and _retried(aw)
-            stop.set()
-            return RG.Outcome(G.GateRun(seq, False, (), S.now_iso(), 0.0, interrupted=True))
-        monkeypatch.setattr(RG, "_dispatch", dispatch)
-    t, out = _thread(lambda: _gate_step(aw, stop))
-    assert until(lambda: b1.running(A1))
-    b1.kill(A1)
-    aw.release()
-    join(t)
-    assert RJ.read(aw.cfg, A1)["state"] == "local" and RJ.read(aw.cfg, A2) is None
-    assert _retried(aw) == [{"job_id": sync_id, "from_worker": "b1", "to_worker": "b2",
-                             "attempt": 2}]
-    if not stopped:
-        assert out["r"].gate_run.ok and out["r"].gate_run.worker == "b2"
-        return
-    assert out["r"].gate_run.interrupted
-    monkeypatch.undo()
-    G.reset()
-    _clear_cooldowns(aw)
-    res = _gate_step(aw)                        # the chain ended: a fresh attempt 1
-    assert res.gate_run.ok and res.gate_run.seq != 1
-    assert RJ.read(aw.cfg, A2) is None and len(_retried(aw)) == 1
+    assert ev["campaign"] == CID and ev["data"] == LOCAL_EVENT
 
 
 def test_a_loss_file_that_cannot_be_written_is_a_note(aw, boxes, monkeypatch):
     """`record_loss` itself fails (the loss file's directory cannot be made): the give-up
-    appends a campaign `note` and the retry still runs; the gate step does not fail."""
+    appends a campaign `note` and the local run still happens; the gate step does not fail."""
     b1, b2 = boxes
     blocker = aw.tmp / "not-a-dir"
     blocker.write_text("x")
@@ -395,52 +154,23 @@ def test_a_loss_file_that_cannot_be_written_is_a_note(aw, boxes, monkeypatch):
     aw.release()
     join(t)
     assert "e" not in out, out.get("e")
-    assert out["r"].gate_run.ok and out["r"].gate_run.worker == "b2"
+    assert out["r"].gate_run.ok and out["r"].gate_run.worker is None
     notes = [e["text"] for e in S.read_ledger(aw.cfg, CID, types=["note"])]
     assert any("worker b1: loss not recorded" in n for n in notes), notes
     assert not blocker.with_name("worker-losses.json").exists()
 
 
-# ---- max_remote_attempts ---------------------------------------------------------------------
-
-def test_max_remote_attempts_setting():
-    assert RJ.settings({})["max_remote_attempts"] == 2
-    assert RJ.settings({"agentic": {"workers": {"max_remote_attempts": 1}}})[
-        "max_remote_attempts"] == 1
-    for bad in (0, -1, "2", True, 1.5, None):
-        with pytest.raises(ValueError, match="agentic.workers.max_remote_attempts"):
-            RJ.settings({"agentic": {"workers": {"max_remote_attempts": bad}}})
-
-
-def test_max_remote_attempts_one_runs_locally_without_a_retry(aw, boxes):
+def test_leftover_config_values_are_ignored(aw, boxes):
+    """SPEC-0520: an invalid `max_remote_attempts` and `local_overflow: true` raise nothing and
+    change no placement."""
     b1, b2 = boxes
-    aw.cfg["agentic"]["workers"] = {"max_remote_attempts": 1}
-    t, out = _thread(lambda: _gate_step(aw))
-    assert until(lambda: b1.running(A1))
-    b1.kill(A1)
-    aw.release()
-    join(t)
-    assert out["r"].gate_run.worker is None and out["r"].gate_run.ok
-    assert _retried(aw) == [{"job_id": A2, "from_worker": "b1", "to_worker": None,
-                             "attempt": 2}]
-    assert not (b2.wdata / "agentic" / "worker" / "jobs").exists()
-
-
-@pytest.mark.parametrize("bad", [0, -1, "2", True])
-def test_bad_max_remote_attempts_is_a_gate_step_config_error(aw, boxes, bad):
-    aw.cfg["agentic"]["workers"] = {"max_remote_attempts": bad}
-    aw.release()
-    res = _gate_step(aw)
-    assert res.gate_run is None and "agentic.workers.max_remote_attempts" in res.error
-    assert "config error" in res.error
-    assert not RJ.jobs_dir(aw.cfg).exists() or not list(RJ.jobs_dir(aw.cfg).glob("*.json"))
-
-
-def test_bad_max_remote_attempts_without_workers_changes_nothing(aw):
     aw.cfg["agentic"]["workers"] = {"max_remote_attempts": 0}
+    aw.cfg["agentic"].setdefault("gates", {})["local_overflow"] = True
+    assert WK.gate_pools(aw.cfg) == [("b1", 1), ("b2", 1)]
+    assert set(RJ.settings(aw.cfg)) == {"worker_ttl_s", "job_lease_s"}
     aw.release()
     res = _gate_step(aw)
-    assert res.error is None and res.gate_run.ok and res.gate_run.worker is None
+    assert res.error is None and res.gate_run.ok and res.gate_run.worker == "b1"
 
 
 # ---- several workers -------------------------------------------------------------------------
@@ -467,30 +197,6 @@ def test_two_campaigns_use_both_workers(aw, boxes):
 
 # ---- adoption and the crash between records -------------------------------------------------
 
-def test_adoption_of_an_attempt_2_record_keeps_its_exclusions(aw, boxes):
-    b1, b2 = boxes
-    aw.cfg["agentic"]["workers"] = {"max_remote_attempts": 3}
-    t, out = _thread(lambda: _gate_step(aw))
-    assert until(lambda: b1.running(A1))
-    b1.kill(A1)
-    assert until(lambda: b2.running(A2) and RG.attached(CID))
-    assert RG.detach_attached(CID)              # a code-change exit: the record stays live
-    join(t)
-    assert out["r"].gate_run.interrupted and RJ.read(aw.cfg, A2)["state"] == "detached"
-    G.reset()
-    _clear_cooldowns(aw)                        # b1 would be eligible but for the exclusion
-    t, out = _thread(lambda: _gate_step(aw))    # the next runner adopts attempt 2
-    assert until(lambda: RJ.read(aw.cfg, A2)["state"] == "attached" and RG.attached(CID))
-    assert RJ.read(aw.cfg, A2)["excluded_workers"] == ["b1"]
-    b2.kill(A2)
-    aw.release()
-    join(t)
-    assert out["r"].gate_run.worker is None and out["r"].gate_run.ok
-    assert _retried(aw)[-1] == {"job_id": A3, "from_worker": "b2", "to_worker": None,
-                                "attempt": 3}
-    assert RJ.read(aw.cfg, A3) is None
-
-
 def _lost_record(w, worker="b1"):
     head, tree = RG.tree_under_test(w.repo)
     rec = RJ.create(w.cfg, job_id=A1, campaign=CID, worker=worker, attempt=1, seq=1,
@@ -501,8 +207,8 @@ def _lost_record(w, worker="b1"):
 
 
 def test_crash_between_records_continues_the_chain(aw, boxes, monkeypatch):
-    """A crash after attempt 1's record went `lost`, before attempt 2's was written: here the
-    step dies in `_retry`, then the next tick finds no live record and starts attempt 2."""
+    """A crash after attempt 1's record went `lost`, before `_retry` ran: here the step dies
+    on entering `_retry`, then the next tick finds no live record and runs it locally."""
     b1, b2 = boxes
 
     class Crash(BaseException):
@@ -518,15 +224,9 @@ def test_crash_between_records_continues_the_chain(aw, boxes, monkeypatch):
     assert isinstance(out.get("e"), Crash)
     assert RJ.read(aw.cfg, A1)["state"] == "lost" and RJ.live_gate(aw.cfg, CID) is None
     monkeypatch.undo()
-    _clear_cooldowns(aw)
     aw.release()
     res = _gate_step(aw)
-    assert res.gate_run.ok and res.gate_run.worker == "b2" and res.gate_run.seq == 1
-    rec = RJ.read(aw.cfg, A2)
-    assert rec["excluded_workers"] == ["b1"] and rec["seq_or_run"] == 1
-    assert _retried(aw) == [{"job_id": A2, "from_worker": "b1", "to_worker": "b2",
-                             "attempt": 2}]
-    assert not (b1.job_dir(A2)).exists()
+    _assert_ran_locally_once(aw, b2, res.gate_run)
 
 
 def test_crash_between_records_with_another_commit_starts_over(aw, boxes):
@@ -540,12 +240,11 @@ def test_crash_between_records_with_another_commit_starts_over(aw, boxes):
 
 
 def test_crash_between_records_from_the_lost_record_alone(aw, boxes):
-    _lost_record(aw, worker="b2")
+    b1, b2 = boxes
+    _lost_record(aw)
     aw.release()
     res = _gate_step(aw)
-    assert res.gate_run.ok and res.gate_run.seq == 1 and res.gate_run.worker == "b1"
-    assert RJ.read(aw.cfg, A2)["excluded_workers"] == ["b2"]
-
+    _assert_ran_locally_once(aw, b2, res.gate_run)
 
 
 def test_adopting_a_record_of_a_removed_worker_records_no_loss(two):

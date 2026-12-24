@@ -10,7 +10,6 @@ NW_GATE_CPUS from the allocation, SIGTERM -> interrupted, a requeue is attempt 2
 import io
 import json
 import os
-import signal
 import subprocess
 import threading
 import time
@@ -368,110 +367,16 @@ def test_a_requeued_job_reruns_as_attempt_two(src, tmp_path, wenv, fake):
     assert "attempt" in [f["type"] for f in _frames(job)]
 
 
-# ---- sync gate-job -----------------------------------------------------------------------------
+# ---- `gate-job` is refused (SPEC-0520) ----------------------------------------------------------
 
-class _Stdin:
-    """A pipe for `gate_job`'s stdin: the payload written at once, EOF only on `close`."""
-
-    def __init__(self, payload: bytes):
-        self.r, self.w = os.pipe()
-        threading.Thread(target=os.write, args=(self.w, payload), daemon=True).start()
-        self.stream = os.fdopen(self.r, "rb")
-
-    def close(self):
-        try:
-            os.close(self.w)
-        except OSError:
-            pass
-
-
-def _gate_job(cfg, payload):
-    stdin = _Stdin(payload)
+def test_gate_job_is_refused_and_claims_nothing(wenv, fake):
+    cfg = _cfg(wenv)
     out = io.BytesIO()
-    res = {}
-    t = threading.Thread(target=lambda: res.setdefault("rc", W.gate_job(cfg, stdin.stream, out)),
-                         daemon=True)
-    t.start()
-    return t, stdin, out, res
-
-
-def test_sync_gate_job_submits_and_follows(src, tmp_path, wenv, fake):
-    h, data = _bundle_job(src, tmp_path, [_gate("hello", "echo hi")])
-    cfg = _cfg(wenv)
-    t, stdin, out, res = _gate_job(cfg, (json.dumps(h) + "\n").encode() + data)
-    try:
-        assert until(lambda: fake.ids())
-        assert fake.run(fake.ids()[0]) == 0
-        join(t)
-    finally:
-        stdin.close()
-        stdin.stream.close()
-    assert res["rc"] == 0
-    types = [json.loads(ln)["type"] for ln in out.getvalue().splitlines()]
-    assert types == ["accepted", "started", "gate", "done"]     # as under `local`
-
-
-@pytest.mark.parametrize("how", ["eof", "signal", "cancel"])
-def test_sync_gate_job_marks_only_a_requested_cancel(src, tmp_path, wenv, fake, monkeypatch, how):
-    """SPEC-0642: the job's own stream or a signal cancels unmarked; `nw worker cancel` of the
-    same sync job is a requested one."""
-    handlers = []
-    monkeypatch.setattr(W, "_install_stop_handler", lambda fn: handlers.append(fn) or {})
-    h, data = _bundle_job(src, tmp_path, [_gate("hello", "echo hi")])
-    cfg = _cfg(wenv)
-    t, stdin, out, res = _gate_job(cfg, (json.dumps(h) + "\n").encode() + data)
-    try:
-        assert until(lambda: fake.ids())
-        fake.pending(fake.ids()[0], "Resources")
-        assert until(lambda: b"slot_wait" in out.getvalue())
-        if how == "eof":
-            stdin.close()
-        elif how == "signal":
-            handlers[-1](signal.SIGTERM, None)
-        else:
-            assert WJ.cancel(cfg, h["job_id"], io.BytesIO()) == 0
-        join(t)
-    finally:
-        stdin.close()
-        stdin.stream.close()
-    done = json.loads(out.getvalue().splitlines()[-1])
-    assert done["type"] == "done" and done["interrupted"] is True
-    assert done.get("cancel_requested", False) is (how == "cancel")
-
-
-def test_sync_gate_job_stdin_eof_scancels_the_pending_job(src, tmp_path, wenv, fake):
-    h, data = _bundle_job(src, tmp_path, [_gate("hello", "echo hi")])
-    cfg = _cfg(wenv)
-    t, stdin, out, res = _gate_job(cfg, (json.dumps(h) + "\n").encode() + data)
-    try:
-        assert until(lambda: fake.ids())
-        jid = fake.ids()[0]
-        fake.pending(jid, "Resources")
-        assert until(lambda: b"slot_wait" in out.getvalue())
-        stdin.close()                                   # the coordinator went away
-        join(t)
-    finally:
-        stdin.close()
-        stdin.stream.close()
-    assert fake.calls("scancel") == [[str(jid)]] and fake.job(jid)["state"] == "CANCELLED"
-    frames = [json.loads(ln) for ln in out.getvalue().splitlines()]
-    assert frames[0]["type"] == "slot_wait" and frames[0]["reason"] == "Resources"
-    assert frames[-1]["type"] == "done" and frames[-1]["interrupted"] is True
-    assert res["rc"] == 0
-
-
-def test_sync_gate_job_refuses_a_persona_and_an_existing_job(wenv, fake):
-    cfg = _cfg(wenv)
-    h = _plain("j-exists")
-    assert _submit(cfg, h)[0] == 0
-    out = io.BytesIO()
-    assert W.gate_job(cfg, _line(h), out) == W.EXIT_ERROR
-    assert json.loads(out.getvalue())["stage"] == "claim"
-    p = dict(_plain("j-persona"), kind="persona")
-    out = io.BytesIO()
-    assert W.gate_job(cfg, _line(p), out) == W.EXIT_ERROR
-    assert json.loads(out.getvalue())["stage"] == "validate"
-    assert len(fake.calls("sbatch")) == 1
+    assert W.gate_job(cfg, _line(_plain("j-sync")), out) == W.EXIT_ERROR
+    frame = json.loads(out.getvalue())
+    assert (frame["type"], frame["stage"], frame["job_id"]) == ("error", "executor", "j-sync")
+    assert "use submit" in frame["error"]
+    assert not (W.jobs_dir(cfg) / "j-sync").exists() and not fake.calls("sbatch")
 
 
 # ---- coordinator side --------------------------------------------------------------------------

@@ -28,7 +28,6 @@ FINAL = ("done", "lost", "cancelled", "local")
 STATES = LIVE + FINAL
 DEFAULT_WORKER_TTL_S = 300.0        # `agentic.workers.worker_ttl_s`
 DEFAULT_JOB_LEASE_S = 900.0         # `agentic.workers.job_lease_s` (SPEC-0340's default)
-DEFAULT_MAX_REMOTE_ATTEMPTS = 2     # `agentic.workers.max_remote_attempts` (SPEC-0342)
 # `{seq:03d}`: at least three digits, four from seq 1000 on
 _GATE_ID = re.compile(r"^(?P<cid>.+)-gate-(?P<seq>[0-9]{3,})-a(?P<attempt>[0-9]+)\Z")
 # SPEC-0344: `<campaign>-persona-<run_id>-a<attempt>`
@@ -48,10 +47,8 @@ def gate_job_id(campaign_id: str, seq: int, attempt: int = 1) -> str:
 
 
 def settings(cfg) -> dict:
-    """`{worker_ttl_s, job_lease_s, max_remote_attempts}` from `agentic.workers`. For the first
-    two, anything but a positive finite number falls back to the default. SPEC-0342:
-    `max_remote_attempts` (absent: 2) must be an integer of at least 1 (`bool` excluded);
-    any other value raises `ValueError` naming the key, a config error the gate step reports."""
+    """`{worker_ttl_s, job_lease_s}` from `agentic.workers`. Anything but a positive finite
+    number falls back to the default."""
     raw = (cfg.get("agentic") or {}).get("workers")
     raw = raw if isinstance(raw, dict) else {}
     out = {}
@@ -61,11 +58,6 @@ def settings(cfg) -> dict:
         ok = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) \
             and v > 0
         out[key] = float(v) if ok else default
-    v = raw.get("max_remote_attempts", DEFAULT_MAX_REMOTE_ATTEMPTS)
-    if not isinstance(v, int) or isinstance(v, bool) or v < 1:
-        raise ValueError(f"config error: agentic.workers.max_remote_attempts must be an "
-                         f"integer of at least 1 (got {v!r})")
-    out["max_remote_attempts"] = v
     return out
 
 
@@ -149,17 +141,15 @@ def _write(cfg, rec: dict) -> None:
 def create(cfg, *, job_id: str, campaign: str, worker: str, attempt: int, seq: int,
            submitted_at: float, deadline_at: float, kind: str = "gate",
            tier: str | None = None, commit: str | None = None, head: str | None = None,
-           tree: str | None = None, excluded_workers=()) -> dict:
+           tree: str | None = None) -> dict:
     """`tier` is the gate run's tier (`loop`, `close`, ...): only a `loop` run's record is ever
     adopted (`live_gate`). `commit` is the header's commit under test, `head` the worktree's
-    HEAD and `tree` the commit's tree at submit: adoption needs the worktree to match.
-    SPEC-0342: `excluded_workers` are the workers earlier attempts of the job were lost on."""
+    HEAD and `tree` the commit's tree at submit: adoption needs the worktree to match."""
     rec = {"schema": SCHEMA, "job_id": job_id, "kind": kind, "campaign": campaign,
            "worker": worker, "attempt": attempt, "seq_or_run": seq, "cursor": 0,
            "state": "submitted", "submitted_at": iso(submitted_at),
            "deadline_at": iso(deadline_at), "last_seen_at": iso(submitted_at),
-           "excluded_workers": list(excluded_workers), "tier": tier, "commit": commit,
-           "head": head, "tree": tree}
+           "tier": tier, "commit": commit, "head": head, "tree": tree}
     with _lock(cfg):
         _write(cfg, rec)
     return rec

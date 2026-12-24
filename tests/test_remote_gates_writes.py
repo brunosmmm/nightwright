@@ -1,6 +1,6 @@
 """SPEC-0506: files a remote gate declares in `writes` (the regenerated ledger) come back to the
 coordinator's worktree and the run stands; anything else keeps the local re-run (`tree`).
-Offline, on SPEC-0338's loopback worker (`remote_support.Remote`) or a scripted `gate-job`."""
+Offline, on SPEC-0338's loopback worker (`remote_support.Remote`) or a scripted `attach`."""
 import base64
 import gzip
 import hashlib

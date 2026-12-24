@@ -18,18 +18,15 @@ its Slurm jobs through this module.
 - Job classes (SPEC-0511): the header's `payload.job_class` (campaign, gatejob, persona, bulk; absent:
   gatejob) picks `{partition, qos}` from `agentic.slurm.classes`; a mapping Slurm rejects at
   submit is retried once on `agentic.slurm.partition` (null: Slurm's default) without a QOS.
-- `run_inline` (sync `gate-job`): claim + spool + submit through `worker_job.submit`, then follow
-  `frames.jsonl` to stdout; stdin EOF or a signal cancels."""
+- `run_inline` (`gate-job`): refused with an `error` frame; jobs arrive by `submit`."""
 from __future__ import annotations
 
 import fcntl
-import io
 import json
 import math
 import os
 import re
 import shlex
-import signal
 import socket
 import subprocess
 import sys
@@ -48,8 +45,6 @@ DEFAULTS = {"conf": None, "partition": None, "bin_dir": None, "time_margin_s": 3
 PENDING = frozenset({"PENDING", "REQUEUED", "REQUEUE_HOLD", "REQUEUE_FED", "RESV_DEL_HOLD"})
 RUNNING = frozenset({"CONFIGURING", "RUNNING", "COMPLETING", "SUSPENDED", "STAGE_OUT",
                      "RESIZING", "SIGNALING", "POWER_UP_NODE", "STOPPED"})
-# how long a sync `gate-job` keeps following after it cancelled (the job's `done` interrupted)
-FOLLOW_AFTER_CANCEL_S = 150.0
 # how long `run-job` waits for `job.lock` (submit or a reader may hold it for a moment)
 LOCK_WAIT_S = 60.0
 WAIT_FILE = "slurm_wait.json"           # the last `slot_wait` frame a reader appended
@@ -643,7 +638,9 @@ class SlurmExecutor:
         yield _Hold(cancel.is_set(), queued_s(cfg, h["job_id"]) if h.get("job_id") else 0.0)
 
     def run_inline(self, cfg, argv: list, stdin, stdout) -> int:
-        return gate_job(self, cfg, stdin, stdout)
+        from . import executors as EX
+        return EX.refuse_gate_job(stdin, stdout, W.WorkerError(
+            "executor", "gate-job is not available under Slurm; use submit"))
 
 
 def _job_frames(job: Path):
@@ -749,121 +746,6 @@ def _finish(job: Path, jid: int, info: dict) -> str:
     finally:
         fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
-
-
-# ---- the sync `gate-job` -----------------------------------------------------------------------
-
-class _Prefixed:
-    """`stdin` with its first line already read: `submit` reads the header line again."""
-
-    def __init__(self, line: bytes, stream):
-        self.line, self.stream = line, stream
-
-    def readline(self, limit: int = -1) -> bytes:
-        line, self.line = self.line, b""
-        return line if line else self.stream.readline(limit)
-
-    def read(self, n: int = -1) -> bytes:
-        return self.stream.read(n)
-
-    def fileno(self):
-        return self.stream.fileno()
-
-
-def _watch_eof(fd: int | None, cancel: threading.Event) -> None:
-    try:
-        if fd is not None:
-            while os.read(fd, 65536):
-                pass
-    except (OSError, ValueError):
-        pass
-    cancel.set()
-
-
-def gate_job(ex: SlurmExecutor, cfg, stdin, stdout) -> int:
-    """SPEC-0510's sync `gate-job`: the header and bundle are claimed and spooled exactly as
-    `submit` does (same validation), the job is submitted, and its `frames.jsonl` is followed to
-    stdout until `done`/`error`. stdin EOF or SIGTERM/SIGINT/SIGHUP cancels (the job reports
-    `done` interrupted). Exit 0 after `done`, 3 after `error` (as the local `gate-job`)."""
-    from . import worker_job as WJ
-    line = stdin.readline(W.MAX_HEADER_BYTES)
-    try:
-        h = json.loads(line.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        h = None
-    frames = W._Frames(None, stdout)
-    if isinstance(h, dict) and isinstance(h.get("job_id"), str) and W.KEY_RE.match(h["job_id"]):
-        frames.job_id = h["job_id"]
-        if h.get("kind") not in (None, "gate"):     # SPEC-0344: persona jobs are submit-only
-            frames.emit("error", stage="validate",
-                        error=f"kind {h['kind']!r} needs `nw worker submit`")
-            return W.EXIT_ERROR
-        if (W.jobs_dir(cfg) / h["job_id"]).exists():
-            frames.emit("error", stage="claim",
-                        error=f"job {h['job_id']} already exists on this worker")
-            return W.EXIT_ERROR
-    sink = io.BytesIO()
-    rc = WJ.submit(cfg, _Prefixed(line, stdin), sink)
-    got = [json.loads(ln) for ln in sink.getvalue().splitlines() if ln.strip()]
-    if rc != 0 or not got or got[0].get("type") != "status":
-        stdout.write(sink.getvalue())
-        stdout.flush()
-        return rc or W.EXIT_ERROR
-    return follow(cfg, W.jobs_dir(cfg) / h["job_id"], stdin, stdout)
-
-
-def follow(cfg, job: Path, stdin, stdout) -> int:
-    """Copy `job`'s frames to `stdout` until its final frame; stdin EOF, a closed stdout or a
-    signal cancels it (`worker_job.cancel`), then follows its interrupted ending for at most
-    `FOLLOW_AFTER_CANCEL_S`."""
-    from . import worker_job as WJ
-    cancel = threading.Event()
-    fd = W._detach_stdin(stdin)
-    threading.Thread(target=_watch_eof, args=(fd, cancel), daemon=True,
-                     name="slurm_watch_eof").start()
-    old = W._install_stop_handler(lambda signum, _f: cancel.set())
-    sett = WJ.settings(cfg)
-    reader = WJ._Reader(job / "frames.jsonl", 0)
-    closed, cancelled_at = False, None
-    try:
-        while True:
-            st = WJ.job_state(cfg, job, sett)
-            for ln in reader.read():
-                if not closed:
-                    try:
-                        stdout.write(ln)
-                    except (OSError, ValueError):
-                        closed = True
-            if not closed:
-                try:
-                    stdout.flush()
-                except (OSError, ValueError):
-                    closed = True
-            if reader.final:
-                return 0 if reader.final == "done" else W.EXIT_ERROR
-            if closed:
-                cancel.set()
-            if not job.is_dir() or st["state"] == "lost":
-                out = W._Frames(job.name, None if closed else stdout)
-                out.emit("error", stage="lost", error=f"job {job.name} was lost on the worker")
-                return W.EXIT_ERROR
-            if st["state"] in ("done", "error"):
-                return 0 if st["state"] == "done" else W.EXIT_ERROR
-            now = time.monotonic()
-            if cancel.is_set():
-                if cancelled_at is None:
-                    cancelled_at = now
-                    try:                        # SPEC-0642: not a deliberate cancel
-                        (job / "stream_cancel").touch()
-                    except OSError:
-                        pass                    # the cancel matters more than the mark
-                    WJ.cancel(cfg, job.name, io.BytesIO())
-                elif now - cancelled_at > FOLLOW_AFTER_CANCEL_S:
-                    return W.EXIT_ERROR
-            time.sleep(WJ.FOLLOW_TICK_S)
-    finally:
-        for sig, handler in old.items():
-            signal.signal(sig, handler)
 
 
 # ---- `nw worker slurm-check` -----------------------------------------------------------------

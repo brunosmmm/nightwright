@@ -1,6 +1,6 @@
 """SPEC-0505: a gate run that ran on the coordinator records why (`GateRun.placement`, the
 `gate` event's `placement`, `nw campaign show`). One test per reason code, on SPEC-0338's
-loopback worker (`remote_support.Remote`) or scripted `gate-job` frames."""
+loopback worker (`remote_support.Remote`) or scripted worker frames."""
 import pytest
 
 from nightwright.agentic import gates as G
@@ -10,7 +10,7 @@ from nightwright.agentic import timeline as TL
 
 from remote_support import CID, Remote, World, _gate
 from remote_support import _short_runtime_dir  # noqa: F401  (autouse fixture)
-from test_remote_gates import _error_frame, _fake_gate_job
+from test_remote_gates import _error_frame, _gate_job_variant
 
 pytestmark = pytest.mark.remote
 
@@ -105,7 +105,9 @@ def test_tree(world, remote):
 
 
 def test_rejected(world, remote):
-    _fake_gate_job(remote, "rej", [_error_frame("validate")])
+    remote.register(ssh=_gate_job_variant(
+        remote, "rej", f"cat >/dev/null; echo '{_error_frame('validate')}'; exit 3",
+        verb="submit"))
     pl = _check(world, G.run_all(world.project, world.state, world.cfg, seq=1), "rejected",
                 worker="box")
     assert pl["stage"] == "validate"
@@ -116,14 +118,7 @@ def _lost(world):
             "excluded_workers": []}
 
 
-def test_retries_exhausted(world, remote):
-    world.cfg["agentic"]["workers"] = {"max_remote_attempts": 1}
-    run = G.run_all(world.project, world.state, world.cfg, seq=1, lost=_lost(world))
-    _check(world, run, "retries_exhausted", worker="box")
-
-
-def test_no_retry_pool(world, remote, monkeypatch):
-    monkeypatch.setattr(RG, "retry_pools", lambda *a, **k: None)
+def test_no_retry_pool(world, remote):
     run = G.run_all(world.project, world.state, world.cfg, seq=1, lost=_lost(world))
     _check(world, run, "no_retry_pool", worker="box")
 

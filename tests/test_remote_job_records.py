@@ -675,16 +675,19 @@ def test_watcher_poll_refreshes_last_seen(aw, remote):
 # ---- old workers -----------------------------------------------------------------------------
 
 @pytest.mark.parametrize("info", [None, {"protocol": "nw.job.v1", "git": "git"}])
-def test_old_worker_gates_through_gate_job(aw, info):
+def test_a_worker_without_async_is_sent_nothing_and_the_gate_runs_locally(aw, info):
+    """SPEC-0520: no cooldown, and the run records why."""
     r = Remote(aw)
-    if info is None:
-        r.register()
-    else:
-        r.register(info=info)
+    r.register(info=info)
     aw.release()
     res, _row = _gate_and_apply(aw)
-    assert res.gate_run.worker == "box" and res.gate_run.ok and res.gate_run.job_id is None
-    assert (_job_dir(r, f"{CID}-gate-001-a0") / "frames.jsonl").is_file()   # gate-job's id
+    run = res.gate_run
+    assert run.worker is None and run.ok and run.job_id is None
+    assert "nw workers check box" in run.placement["detail"]
+    (ev,) = S.read_ledger(aw.cfg, CID, types=["worker_failed"])
+    assert ev["stage"] == "registry" and ev["cooldown"] is False
+    assert r.record()["cooldown_until"] is None
+    assert not (r.wdata / "agentic" / "worker" / "jobs").exists()
     assert not RJ.jobs_dir(aw.cfg).is_dir() or not list(RJ.jobs_dir(aw.cfg).glob("*.json"))
 
 
@@ -912,16 +915,18 @@ def test_adoption_does_not_rewrite_files_at_or_below_the_cursor(aw, remote):
     assert list(aw.gates_dir.glob("001-g3*"))                   # past the cursor: written
 
 
-def test_explicit_seq_with_a_record_uses_gate_job(aw, remote):
+def test_explicit_seq_with_a_record_takes_the_next_attempt_number(aw, remote):
     aw.release()
     _gate_and_apply(aw)
     rec = _rec(aw)
     assert rec["state"] == "done"
     st = S.read_state(aw.cfg, CID)
     run = G.run_all(aw.project, st, aw.cfg, seq=1, tier="loop")
-    assert run.seq == 1 and run.worker == "box" and run.ok and run.job_id is None
-    assert (_job_dir(remote, f"{CID}-gate-001-a0") / "frames.jsonl").is_file()
-    assert _rec(aw) == rec                                      # the record is left in place
+    assert run.seq == 1 and run.worker == "box" and run.ok
+    assert run.job_id == f"{CID}-gate-001-a2"
+    assert (_job_dir(remote, run.job_id) / "frames.jsonl").is_file()
+    assert RJ.read(aw.cfg, rec["job_id"]) == rec                # the record is left in place
+    assert RJ.read(aw.cfg, run.job_id)["attempt"] == 2
 
 
 def test_stale_last_seen_survives_one_failed_attach_at_adoption(aw, remote, monkeypatch):

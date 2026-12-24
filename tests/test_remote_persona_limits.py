@@ -83,13 +83,13 @@ def test_first_persona_run_sets_affinity(two):
     assert st["remote_affinity"] == "box" and st["remote_affinity_at"]
 
 
-def test_three_persona_runs_and_a_gate_run_land_on_the_affine_worker(two):
+def test_three_persona_runs_land_on_the_affine_worker_and_a_gate_keeps_registry_order(two):
     _affine(two, "box2")
     for _ in range(3):
         assert _place(two)[0] == "box2"
     st = S.read_state(two.cfg, CID)
     pools = RG.pools_for(two.cfg, two.project, st, seq=1)
-    assert [p[0] for p in pools][:2] == ["box2", "box"]
+    assert [p[0] for p in pools] == ["box", "box2"]        # SPEC-0520: no affinity for gates
     assert S.read_state(two.cfg, CID)["remote_affinity"] == "box2"
 
 
@@ -120,25 +120,6 @@ def test_failing_affine_worker_is_skipped(two, why):
     if why != "disabled":                                    # a gate run does not prefer it
         pools = RG.pools_for(two.cfg, two.project, S.read_state(two.cfg, CID), seq=1)
         assert pools[0][0] == "box"
-
-
-def test_failing_affine_worker_first_in_the_registry_is_demoted_for_gates(two):
-    _affine(two, "box")                                      # registry order: box first
-    _set_registry(two, "box", check_ok=False)
-    pools = RG.pools_for(two.cfg, two.project, S.read_state(two.cfg, CID), seq=1)
-    assert [p[0] for p in pools][:2] == ["box2", "box"]
-
-
-def test_affine_worker_that_lost_a_job_of_the_campaign_is_demoted_for_gates(two):
-    # the loss voids the affinity; the worker that lost the job still goes last for gate runs,
-    # as persona dispatch skips it
-    st = _affine(two, "box")                                 # registry order: box first
-    S.append_event(two.cfg, CID, "worker_job_lost", {"worker": "box", "job_id": "j",
-                                                    "attempt": 1, "reason": "unreachable"})
-    assert PG.affinity(two.cfg, st) is None
-    pools = RG.pools_for(two.cfg, two.project, S.read_state(two.cfg, CID), seq=1)
-    assert [p[0] for p in pools][:2] == ["box2", "box"]
-    assert _place(two)[0] == "box2"
 
 
 def _ago(seconds):

@@ -279,10 +279,7 @@ def note_run(cfg, result, started: float | None, *, campaign=None, now=None) -> 
 
 def _ttl_s(cfg) -> float:
     from . import remote_jobs as RJ
-    try:
-        return RJ.settings(cfg)["worker_ttl_s"]
-    except ValueError:                  # a bad `max_remote_attempts`: the gate step reports it
-        return RJ.DEFAULT_WORKER_TTL_S
+    return RJ.settings(cfg)["worker_ttl_s"]
 
 
 def live_persona_runs(cfg, campaign_ids, now=None) -> int:
