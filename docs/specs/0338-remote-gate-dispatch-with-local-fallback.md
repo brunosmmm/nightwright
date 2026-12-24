@@ -12,6 +12,8 @@ depends_on: [SPEC-0336, SPEC-0337]
 supersedes: [SPEC-0331]
 ---
 
+> **Partly replaced** (2026-12-23): [SPEC-0520](./0520-retire-placement-cooldown-retry-drain-lost-paths.md) removes the fallback to synchronous `gate-job`.
+
 ## Context
 
 Gates take about half of active campaign time (SPEC-0310 Context). Since

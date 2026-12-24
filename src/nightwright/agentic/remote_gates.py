@@ -1644,8 +1644,8 @@ def _give_up(cfg, cid, worker: dict | None, rec: dict, seq: int, reason: str, *,
              count: bool = True) -> Outcome:
     """The record goes `lost` first, then `worker_job_lost`, a best-effort cancel, this run's
     `gates/<seq>-*` files deleted and the loss recorded (SPEC-0342's window). The record stays
-    `lost` and is returned as `Outcome.lost`: the caller retries the job on another worker, or
-    sets it `local` and runs the gates locally. A record a cancel already ended is left alone
+    `lost` and is returned as `Outcome.lost`: the caller sets it `local` and runs the gates
+    locally (SPEC-0520). A record a cancel already ended is left alone
     (an interrupted run). `count=False` records no loss: the worker is no longer registered,
     so a loss window (and an escalation) about it would only be noise."""
     if (out := _cancelled(cfg, worker, rec, seq)) is not None:

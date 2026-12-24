@@ -678,7 +678,9 @@ def test_watcher_poll_refreshes_last_seen(aw, remote):
 def test_a_worker_without_async_is_sent_nothing_and_the_gate_runs_locally(aw, info):
     """SPEC-0520: no cooldown, and the run records why."""
     r = Remote(aw)
-    r.register(info=info)
+    calls = aw.tmp / "calls"
+    r.register(ssh=_script(aw.tmp / "ssh-log", f'echo "$*" >> {calls}\nexec {r.ssh} "$@"'),
+               info=info)
     aw.release()
     res, _row = _gate_and_apply(aw)
     run = res.gate_run
@@ -687,6 +689,7 @@ def test_a_worker_without_async_is_sent_nothing_and_the_gate_runs_locally(aw, in
     (ev,) = S.read_ledger(aw.cfg, CID, types=["worker_failed"])
     assert ev["stage"] == "registry" and ev["cooldown"] is False
     assert r.record()["cooldown_until"] is None
+    assert not calls.exists()                                   # not one SSH call
     assert not (r.wdata / "agentic" / "worker" / "jobs").exists()
     assert not RJ.jobs_dir(aw.cfg).is_dir() or not list(RJ.jobs_dir(aw.cfg).glob("*.json"))
 

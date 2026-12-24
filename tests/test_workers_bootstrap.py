@@ -20,6 +20,7 @@ import pytest
 from click.testing import CliRunner
 
 from nightwright import __version__, buildid
+from nightwright.agentic import remote_jobs as RJ
 from nightwright.agentic import workers as WK
 from nightwright.agentic import workers_bootstrap as WB
 from nightwright.cli import cli
@@ -106,7 +107,7 @@ def info():
     nogit = os.path.exists(os.path.join(os.environ.get("FAKE_STATE", "/nonexistent"), "nogit"))
     doc = {{"schema": "nw.worker.info.v1", "protocol": "nw.job.v1",
            "version": {version!r}, "git": None if nogit else "git version 2.0",
-           "git_sha": None}}
+           "git_sha": None, "features": ["async"]}}
     if build != "none":                       # SPEC-0367: an older worker has no build id
         doc["build_id"] = build
     print(json.dumps(doc))
@@ -314,6 +315,7 @@ def test_fresh_run(world):
     (rec,) = WK.read_strict(world.cfg)
     assert rec["nw"] == f"{world.bin}/nw" and rec["identity"] == str(world.priv)
     assert rec["slots"] == 2 and rec["ssh"] == "nw@box"
+    assert RJ.has_async(rec)        # SPEC-0520: without cached `info` it would get no gates
     check = [c for c in world.calls("ssh") if "IdentitiesOnly=yes" in c["argv"]]
     assert check and "-i" in check[0]["argv"] and str(world.priv) in check[0]["argv"]
     ok, plan = plan_run(world, slots=2)                   # second run: everything skipped

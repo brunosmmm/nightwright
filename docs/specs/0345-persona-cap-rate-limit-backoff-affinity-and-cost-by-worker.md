@@ -11,6 +11,8 @@ tags: [agentic, remote, workers, personas, cost]
 depends_on: [SPEC-0344]
 ---
 
+> **Partly replaced** (2026-12-23): [SPEC-0520](./0520-retire-placement-cooldown-retry-drain-lost-paths.md) removes affinity in gate placement; persona affinity stays.
+
 ## Context
 
 With persona jobs on workers ([SPEC-0344](./0344-remote-persona-jobs-with-bundle-write-back.md)),

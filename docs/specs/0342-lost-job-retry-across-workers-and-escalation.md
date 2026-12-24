@@ -11,6 +11,8 @@ tags: [agentic, remote, workers, reliability, conductor]
 depends_on: [SPEC-0341]
 ---
 
+> **Partly replaced** (2026-12-23): [SPEC-0520](./0520-retire-placement-cooldown-retry-drain-lost-paths.md) removes the retry on another worker and `max_remote_attempts`; the loss counter and escalation stay.
+
 ## Context
 
 [SPEC-0341](./0341-coordinator-re-attach-job-records-and-adoption.md) detects a lost job or

@@ -2,7 +2,7 @@
 id: SPEC-0520
 title: "Retire the cross-worker gate retry and the synchronous gate-job path"
 short_title: Retire gate retry and sync path
-status: accepted
+status: done
 owner: user
 created: 2026-11-09
 updated: 2026-12-23
@@ -129,26 +129,26 @@ About 450 source lines go.
 
 ## Acceptance criteria
 
-- [ ] `remote_gates.py` no longer defines `_dispatch`, `_start_io`, `_writer`, `_write_all`, `retry_pools`
+- [x] `remote_gates.py` no longer defines `_dispatch`, `_start_io`, `_writer`, `_write_all`, `retry_pools`
       or `_affine_first`. The words `local_overflow`, `max_remote_attempts` and `on_attempt` do not appear
       in `src/`.
-- [ ] A lost campaign gate job runs locally once, with placement reason `no_retry_pool` and one
+- [x] A lost campaign gate job runs locally once, with placement reason `no_retry_pool` and one
       `worker_job_retried` event whose `to_worker` is null. The same holds when a crash leaves the
       record `lost`, before `_retry` has run.
-- [ ] Campaign gates, `nw gate run`, sentinel and cadence jobs reach the worker only through `submit` and
+- [x] Campaign gates, `nw gate run`, sentinel and cadence jobs reach the worker only through `submit` and
       `attach`.
-- [ ] A worker without `async` is sent nothing and gets no cooldown. A campaign gate runs locally and
+- [x] A worker without `async` is sent nothing and gets no cooldown. A campaign gate runs locally and
       records why; a standalone job ends as a transport failure that names `nw workers check`.
-- [ ] A gate run whose seq already has a job record runs remotely under a new attempt number.
-- [ ] A config that still sets `max_remote_attempts` (even to an invalid value) or `local_overflow: true`
+- [x] A gate run whose seq already has a job record runs remotely under a new attempt number.
+- [x] A config that still sets `max_remote_attempts` (even to an invalid value) or `local_overflow: true`
       raises nothing and changes no placement.
-- [ ] `nw worker ssh-command` refuses `gate-job`, and under the Slurm executor `nw worker gate-job` returns
+- [x] `nw worker ssh-command` refuses `gate-job`, and under the Slurm executor `nw worker gate-job` returns
       the `executor` error frame and claims nothing.
-- [ ] The drain and `update --when-idle` tests pass unmodified. A transport failure still sets the
+- [x] The drain and `update --when-idle` tests pass unmodified. A transport failure still sets the
       cooldown, and three losses in an hour still raise the escalation.
-- [ ] Outside the specs and the ledger, nothing under `docs/` says that `gate-job` is reachable over SSH or
+- [x] Outside the specs and the ledger, nothing under `docs/` says that `gate-job` is reachable over SSH or
       offers `local_overflow` or `max_remote_attempts`.
-- [ ] The specs in the Decision table have their pointer; the ledger is regenerated.
+- [x] The specs in the Decision table have their pointer; the ledger is regenerated.
 
 ## Test plan
 
@@ -179,6 +179,40 @@ About 450 source lines go.
 - **Manual check on the server (after merge):** `nw workers update morais-server --when-idle`, then one
   `nw gate run` and one campaign gate. Both pass, and `nw queue jobs` shows them while they run.
 
+### Test record (2026-12-23)
+
+- `uv run pytest -q -n 8` on `test_executor_slurm.py`, `test_gate_infra_outcomes.py`,
+  `test_remote_gates_detached.py`, `test_worker_job_retry.py`, `test_remote_persona_limits.py`,
+  `test_no_local_gate_overflow.py`, `test_gate_jobs.py`, `test_remote_gates.py`,
+  `test_remote_gates_writes.py`, `test_gates_placement_reason.py`, `test_remote_workers_integration.py`,
+  `test_worker_ssh_command.py`, `test_workers_drain.py`, `test_worker.py` and `test_gate_resources.py`:
+  737 passed.
+- `test_workers_bootstrap.py` and `test_remote_job_records.py`: 110 passed.
+- `test_workers_update_schedule.py` and `test_agentic_watch_idle_cost.py` (`update --when-idle`):
+  16 passed.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: clean.
+- `test_workers_drain.py`, `test_worker.py` and `test_gate_resources.py` are unmodified.
+- The affected-test selection was left to the campaign gates.
+
+### As shipped (2026-12-23)
+
+**Post-merge server check: pending.** Not run yet: `nw workers update morais-server --when-idle`,
+then one `nw gate run` and one campaign gate, both visible in `nw queue jobs` while they run.
+
+**Beyond the Design.** `nw workers bootstrap` now stores the check's `info` on a new worker's
+record. Before, it was registered without `info`, which the removed `gate-job` fallback hid; it
+would now have received no gates.
+
+**Single-connection tests removed from `test_remote_gates.py`**, with what covers them:
+
+| Removed | Covered by |
+|---|---|
+| `test_drop_ssh_survives_a_slow_worker_side` | `test_drop_reattaches_without_duplicates` (`test_remote_job_records.py`) |
+| `test_coordinator_timeout_falls_back_with_cooldown` | `test_deadline_gives_up` (`test_remote_job_records.py`); a lost job sets no cooldown |
+| `test_stop_mid_run_ends_the_workers_gate`, `test_an_error_after_a_stop_is_an_interruption` | `test_a_stop_mid_gate_cancels_the_job` (`test_remote_gates_detached.py`) |
+| `test_an_io_setup_failure_falls_back_and_ends_ssh` | none: the code it tested (`_start_io`) is gone |
+| `test_worker_slot_wait_past_the_limit_falls_back_without_cooldown` | none: only the single connection gave up on a worker slot wait. A submitted job keeps waiting (`test_slot_wait_renews_the_lease_and_ends_on_done_or_lost`) |
+
 ## Rollout / migration
 
 After SPEC-0521, which removes the pull-worker branches from the same code. Implement as two commits,
@@ -188,12 +222,12 @@ already uses `submit` with this server.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed: the automated tests pass. The post-merge server check is recorded under
+- [x] Acceptance criteria all met.
+- [x] Test plan executed: the automated tests pass. The post-merge server check is recorded under
       As shipped as pending until it has been run.
-- [ ] No regressions: affected tests pass.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated; `python3 tools/spec_lint.py` exits 0.
+- [x] No regressions: affected tests pass.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated; `python3 tools/spec_lint.py` exits 0.
 
 ## Risks
 

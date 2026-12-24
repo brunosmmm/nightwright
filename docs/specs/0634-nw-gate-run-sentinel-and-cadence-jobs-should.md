@@ -12,6 +12,8 @@ depends_on: [SPEC-0633, SPEC-0341]
 source_idea: IDEA-1573
 ---
 
+> **Partly replaced** (2026-12-23): [SPEC-0520](./0520-retire-placement-cooldown-retry-drain-lost-paths.md) removes the fallback to synchronous `gate-job`.
+
 ## Context
 
 [SPEC-0513](./0513-slurm-jobs-survive-laptop-sleep.md) lets campaign gates survive a laptop

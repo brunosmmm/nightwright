@@ -11,6 +11,8 @@ tags: [agentic, remote, workers, lease, reliability]
 depends_on: [SPEC-0338, SPEC-0340]
 ---
 
+> **Partly replaced** (2026-12-23): [SPEC-0520](./0520-retire-placement-cooldown-retry-drain-lost-paths.md) removes the fallback to synchronous `gate-job`.
+
 ## Context
 
 [SPEC-0340](./0340-worker-async-job-protocol.md) makes remote jobs outlive the SSH

@@ -463,6 +463,8 @@ def _register_check(cfg, plan: Plan, rec: dict) -> None:
     if not res["ok"]:
         raise StepFailed(f"{plan.name} failed its check: " + "; ".join(res["errors"]))
     plan.notes.extend(f"warning: {w}" for w in res["warnings"])
+    if isinstance(res.get("info"), dict):   # `check` caches it on registered records only, and
+        rec["info"] = res["info"]           # a new one is appended after this (as in `add`)
 
 
 def run(cfg, plan: Plan) -> bool:

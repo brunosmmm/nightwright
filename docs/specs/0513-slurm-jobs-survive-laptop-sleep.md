@@ -12,6 +12,8 @@ tags: [agentic, workers, slurm, reliability]
 depends_on: [SPEC-0510, SPEC-0341]
 ---
 
+> **Partly replaced** (2026-12-23): [SPEC-0520](./0520-retire-placement-cooldown-retry-drain-lost-paths.md) removes the pending handling of the synchronous `gate-job`; the lease stays.
+
 ## Context
 
 A worker job cancels itself when its lease expires: `worker_job._watch`

@@ -10,6 +10,8 @@ parent: SPEC-0310
 tags: [agentic, remote, workers, gates, security]
 ---
 
+> **Partly replaced** (2026-12-23): [SPEC-0520](./0520-retire-placement-cooldown-retry-drain-lost-paths.md) removes `nw worker gate-job` over SSH; the local command stays.
+
 ## Context
 
 [SPEC-0310](./0310-remote-workers-run-gates-persona-runs-and.md) runs gates on a second

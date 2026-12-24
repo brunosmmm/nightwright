@@ -298,7 +298,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0491](./specs/0491-cadence-config-state-and-merge-counter.md) Cadence config, merge accounting and due state — done
   - [ ] [SPEC-0492](./specs/0492-tighter-affected-selection.md) Tighter affected selection for specs, hot modules and fixtures — in-progress
   - [x] [SPEC-0493](./specs/0493-cadence-runner-trigger-red-main-and-nightwright-jobs.md) Cadence runner trigger, red-main source and nightwright's jobs — done
-- **[SPEC-0501](./specs/0501-worker-execution-on-slurm.md) — Worker execution on Slurm: Slurm owns admission, placement, priorities and queues for gate and persona jobs** · accepted · (14/19 done · 4 rejected)
+- **[SPEC-0501](./specs/0501-worker-execution-on-slurm.md) — Worker execution on Slurm: Slurm owns admission, placement, priorities and queues for gate and persona jobs** · accepted · (15/19 done · 4 rejected)
   - [x] [SPEC-0503](./specs/0503-worker-executor-seam.md) Executor seam on the worker: job start, cancel and slot admission go through a pluggable executor (local = today) — done
   - [x] [SPEC-0504](./specs/0504-gate-resource-requests-and-measured-usage.md) Per-gate resource requests in project config, and measured CPU time and peak memory in every gate record — done
   - [x] [SPEC-0505](./specs/0505-local-gate-fallback-records-its-reason.md) A gate run that ran locally instead of on a worker records why, in the gate event and in nw campaign show — done
@@ -316,7 +316,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [-] [SPEC-0517](./specs/0517-multi-node-job-spool.md) Multi-node job spool: job dirs and repo caches on a shared /srv/nw, checkouts on node-local scratch — rejected
   - [-] [SPEC-0518](./specs/0518-shared-box-slurm-policy.md) Shared-box policy: a compute partition and human QOS for other heavy work; nw never preempts humans and is capped — rejected
   - [-] [SPEC-0519](./specs/0519-retire-count-slots-and-gate-job-tokens.md) Retire nw's gate-job tokens and line: Slurm orders waiting jobs; nw keeps one in-flight limit per worker — rejected
-  - [ ] [SPEC-0520](./specs/0520-retire-placement-cooldown-retry-drain-lost-paths.md) Retire the cross-worker gate retry and the synchronous gate-job path — accepted
+  - [x] [SPEC-0520](./specs/0520-retire-placement-cooldown-retry-drain-lost-paths.md) Retire the cross-worker gate retry and the synchronous gate-job path — done
   - [x] [SPEC-0521](./specs/0521-retire-pull-workers.md) Retire pull workers: remove the coordinator job API, pull_jobs, pull_worker and nw serve --jobs — done
 - **[SPEC-0552](./specs/0552-leaner-agentic-campaign-loop.md) — Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions)** · accepted · (7/9 done)
   - [x] [SPEC-0553](./specs/0553-role-tiers-backend-mapping-and-size-tone-cap.md) Role tiers (marshal/judge/deep), per-backend tier mapping and the hand-only size/tone cap — done
@@ -359,7 +359,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0492](./specs/0492-tighter-affected-selection.md) | Tighter affected selection for specs, hot modules and fixtures | feature | in-progress | M9: agentic workflow | 2026-11-10 |
 | [SPEC-0496](./specs/0496-subagent-worktree-commit-allowlist.md) | Sub-agents in a worktree can commit; allowed command forms are documented | feature | accepted | — | 2026-11-09 |
 | [SPEC-0501](./specs/0501-worker-execution-on-slurm.md) | Worker execution on Slurm: Slurm owns admission, placement, priorities and queues for gate and persona jobs | epic | accepted | M9: agentic workflow | 2026-12-23 |
-| [SPEC-0520](./specs/0520-retire-placement-cooldown-retry-drain-lost-paths.md) | Retire the cross-worker gate retry and the synchronous gate-job path | feature | accepted | M9: agentic workflow | 2026-12-23 |
 | [SPEC-0552](./specs/0552-leaner-agentic-campaign-loop.md) | Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions) | epic | accepted | — | 2026-11-11 |
 | [SPEC-0556](./specs/0556-resumable-implementer-and-reviewer-sessions.md) | Resumable implementer and reviewer sessions per backend, with a fresh-session fallback | feature | in-progress | — | 2026-11-11 |
 | [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) | Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) | feature | accepted | — | 2026-11-12 |
@@ -828,6 +827,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0513](./specs/0513-slurm-jobs-survive-laptop-sleep.md) | Slurm jobs survive a sleeping coordinator: no lease self-cancel, pending time does not count against the deadline, re-attach on wake | feature | done | M9: agentic workflow | 2026-12-23 |
 | [SPEC-0514](./specs/0514-slurm-accounting-and-request-sizing.md) | Slurm job accounting into gate records, and nw gate stats suggests per-gate requests from measured peak memory and CPU | feature | done | M9: agentic workflow | 2026-12-23 |
 | [SPEC-0515](./specs/0515-slurm-infra-outcomes-oom-timeout-preemption.md) | OOM kills, Slurm time limits, preemption and node failures are infra outcomes: retried by policy, never triaged as test failures | feature | done | M9: agentic workflow | 2026-12-23 |
+| [SPEC-0520](./specs/0520-retire-placement-cooldown-retry-drain-lost-paths.md) | Retire the cross-worker gate retry and the synchronous gate-job path | feature | done | M9: agentic workflow | 2026-12-23 |
 | [SPEC-0521](./specs/0521-retire-pull-workers.md) | Retire pull workers: remove the coordinator job API, pull_jobs, pull_worker and nw serve --jobs | feature | done | M9: agentic workflow | 2026-12-23 |
 | [SPEC-0522](./specs/0522-remote-gate-attach-ends-and-exclusive-hold-is-bounded.md) | A finished remote gate job always ends its attach, and an exclusive gate step cannot hold other gates forever | feature | done | M9: agentic workflow | 2026-11-09 |
 | [SPEC-0523](./specs/0523-exclusive-regate-is-advisory-and-short.md) | An exclusive re-gate is advisory: it holds other campaigns' gates for at most 300 s | feature | done | M9: agentic workflow | 2026-11-10 |

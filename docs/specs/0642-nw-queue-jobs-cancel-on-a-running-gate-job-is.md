@@ -11,6 +11,8 @@ source_idea: IDEA-1591
 tags: [gates, remote, slurm, queue]
 ---
 
+> **Partly replaced** (2026-12-23): [SPEC-0520](./0520-retire-placement-cooldown-retry-drain-lost-paths.md) removes the synchronous path and the `stream_cancel` marker.
+
 ## Context
 
 Live Slurm checks on 2026-12-23 showed that `nw queue jobs cancel`

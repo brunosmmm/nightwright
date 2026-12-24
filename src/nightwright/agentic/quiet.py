@@ -38,7 +38,7 @@ RULES = {
     "worker_failed": "hold",
     # SPEC-0341: a remote gate job was given up on (the gate then ran locally)
     "worker_job_lost": "hold",
-    # SPEC-0342: a lost job's next attempt (another worker, or local); a queue-wide note
+    # SPEC-0342: a lost job's next step (a local run); a queue-wide note
     "worker_job_retried": "hold", "note": "hold",
     # SPEC-0343: a drained worker was disabled by the queue (informational)
     "worker_drained": "hold",

@@ -12,6 +12,8 @@ tags: [agentic, workers, slurm, gates, personas]
 depends_on: [SPEC-0503, SPEC-0504, SPEC-0509]
 ---
 
+> **Partly replaced** (2026-12-23): [SPEC-0520](./0520-retire-placement-cooldown-retry-drain-lost-paths.md) removes the Slurm executor's synchronous submit-and-follow.
+
 ## Context
 
 SPEC-0501 Phase 1 runs Slurm as the worker executor on the current box before the new box
