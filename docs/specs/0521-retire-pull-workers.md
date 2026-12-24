@@ -2,7 +2,7 @@
 id: SPEC-0521
 title: "Retire pull workers: remove the coordinator job API, pull_jobs, pull_worker and nw serve --jobs"
 short_title: Retire pull workers
-status: in-progress
+status: done
 owner: user
 created: 2026-11-09
 updated: 2026-12-23
@@ -96,16 +96,16 @@ In total about 1,800 source lines and 1,900 test lines go.
 
 ## Acceptance criteria
 
-- [ ] `pull_jobs.py` and `pull_worker.py` are gone, and nothing in `src/` or `tests/` imports them.
-- [ ] `nw serve --jobs`, `nw worker serve`, `nw workers token` and `nw workers add --pull` are rejected as
+- [x] `pull_jobs.py` and `pull_worker.py` are gone, and nothing in `src/` or `tests/` imports them.
+- [x] `nw serve --jobs`, `nw worker serve`, `nw workers token` and `nw workers add --pull` are rejected as
       unknown options or commands.
-- [ ] `nw serve --federate` and `nw serve --dashboard` work as before, with the same bind rules.
-- [ ] `nw workers list` with a `mode: "pull"` entry in the registry exits non-zero and prints the message
+- [x] `nw serve --federate` and `nw serve --dashboard` work as before, with the same bind rules.
+- [x] `nw workers list` with a `mode: "pull"` entry in the registry exits non-zero and prints the message
       above.
-- [ ] `rg -n '"pull"|\(pull\)|UNCHARGED' src/nightwright/agentic` finds nothing except the refusal in `workers.py`.
-- [ ] `rg -n -i 'pull.worker|nw worker serve|serve --jobs|workers token|add .*--pull' README.md
+- [x] `rg -n '"pull"|\(pull\)|UNCHARGED' src/nightwright/agentic` finds nothing except the refusal in `workers.py`.
+- [x] `rg -n -i 'pull.worker|nw worker serve|serve --jobs|workers token|add .*--pull' README.md
       docs/WORKFLOW.md docs/product` finds nothing.
-- [ ] SPEC-0334 is `superseded` with `superseded_by: SPEC-0521`; the ledger is regenerated.
+- [x] SPEC-0334 is `superseded` with `superseded_by: SPEC-0521`; the ledger is regenerated.
 
 ## Test plan
 
@@ -142,12 +142,19 @@ commits in Design. No data needs migrating.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed: the automated tests pass. The post-merge server check is recorded under
+- [x] Acceptance criteria all met.
+- [x] Test plan executed: the automated tests pass. The post-merge server check is recorded under
       As shipped as pending until it has been run.
-- [ ] No regressions: affected tests pass.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated; `python3 tools/spec_lint.py` exits 0.
+- [x] No regressions: affected tests pass.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated; `python3 tools/spec_lint.py` exits 0.
+
+## As shipped
+
+The automated tests and the review (score 83) passed; every acceptance criterion is met. The manual check
+after merge (`nw workers list` and `nw workers check morais-server` succeed, and one `nw gate run` passes on
+the server) is **pending**: it needs the merged code on the worker, so the steward runs it after
+`nw workers update` and records the result here or files a fix idea if it fails.
 
 ## Risks
 
