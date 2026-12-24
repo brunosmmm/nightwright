@@ -1,82 +1,141 @@
 ---
 id: SPEC-0521
 title: "Retire pull workers: remove the coordinator job API, pull_jobs, pull_worker and nw serve --jobs"
-status: draft
+short_title: Retire pull workers
+status: accepted
 owner: user
 created: 2026-11-09
 updated: 2026-12-23
 milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, workers, cleanup]
-depends_on: [SPEC-0510]
+depends_on: [SPEC-0529, SPEC-0530, SPEC-0532, SPEC-0533]
+supersedes: [SPEC-0334]
 ---
-
-## Note (2026-12-23)
-
-SPEC-0516 is rejected, so this no longer waits for it. Before this is accepted: the finished
-federation specs (SPEC-0529..0533) import helpers from `pull_jobs.py`; move those out first, or the
-deletion breaks federation.
 
 ## Context
 
-SPEC-0334 added pull workers for boxes behind NAT: a coordinator-hosted job API (`nw serve
---jobs`, `pull_jobs.py`, 1176 lines) that workers poll (`pull_worker.py`, 501 lines), with
-`test_pull_workers*.py` (~1,900 lines). Both Slurm nodes are on the LAN, the coordinator is a
-laptop that sleeps (it cannot serve a job API), and `workers.json` registers no pull worker
-(only `box`, checked 2026-11-09). Research verdict: retire.
+SPEC-0334 added pull workers for machines the coordinator cannot reach over SSH. The coordinator serves a
+job API (`nw serve --jobs`, `pull_jobs.py`, 1,176 lines) and the worker polls it (`nw worker serve`,
+`pull_worker.py`, 501 lines). Two test files cover them (1,906 lines).
+
+Nobody uses it. The only server is reached over SSH, the coordinator is a laptop that sleeps and so
+cannot serve jobs reliably, and the registry holds no pull worker (checked 2026-12-23).
+
+The federation code does use a few helpers from `pull_jobs.py`:
+
+| Module | Uses |
+|---|---|
+| `federation.py` | `MAX_FRAMES_BYTES` |
+| `federation_host.py` | `HANDLER_TIMEOUT_S`, `MAX_FRAMES_BYTES`, `split_bind`, `check_bind` |
+| `cli_hosts.py` | `token_hash` |
 
 ## Goals / Non-goals
 
 **Goals**
-- Remove the pull worker code, CLI and docs; a registry entry with `pull: true` is refused with
-  a clear message.
+- Remove pull workers: code, commands, configuration, tests and docs.
+- Federation behaves exactly as before.
 
 **Non-goals**
-- Any NAT support (none is needed).
+- Any other support for workers behind NAT.
+- `nw serve --dashboard` and `nw serve --federate`.
 
 ## Decision
 
-At ship this spec supersedes SPEC-0334 (`superseded_by: SPEC-0521`). Draft until the two-node
-cluster runs (SPEC-0516), so no pull fallback is needed during the migration.
+Move the shared helpers to a small neutral module, then delete everything specific to pull workers. This
+supersedes SPEC-0334 as a whole.
 
 ## Design
 
-- Delete `pull_jobs.py`, `pull_worker.py`, `nw serve --jobs`, `nw workers token`, the `pull`
-  and `url` registry fields, the `rotated` loss handling in `gates._retry`, and their tests.
-- `workers.normalize` rejects `pull: true` with "pull workers were retired (SPEC-0521)".
+**First commit: move the helpers.** A new module `src/nightwright/agentic/serve_common.py` holds
+`HANDLER_TIMEOUT_S`, `MAX_BODY_BYTES` (today's `MAX_FRAMES_BYTES`), `TAILSCALE_NETS`, `token_hash`,
+`split_bind` and `check_bind`, with unchanged code and values. The three federation modules and
+`tests/test_federation_channel.py` import from it. The module imports nothing from nightwright.
+
+**Second commit: delete.**
+
+- `pull_jobs.py` and `pull_worker.py`.
+- `cli_worker.py`: `nw worker serve`, `nw serve --jobs` and `--client-ca`, which only `--jobs` accepted.
+  `nw serve` then requires exactly one of `--dashboard` and `--federate`. The entry `worker serve:kinds`
+  in `completion.py` goes too.
+- `cli_workers.py`: `nw workers add --pull` and `--url`, `_add_pull`, `nw workers token`, and the pull
+  branches of `rm`, `update` and `config`. `--ssh` becomes required for `add`.
+- `workers.py`: `MODES` becomes `("ssh",)`, and the pull branches of `_check_record`, `check` and
+  `reconcile_draining` go.
+- `remote_gates.py`: the pull branches of `cut`, `run`, `run_detached`, `_call`, `_submit`, `_follow`,
+  `_cancel_job` and `_give_up`. `_cancel_job` then only calls `_cancel`, so its callers use `_cancel`
+  directly. `UNCHARGED` and the `rotated` loss reason go, here and in `remote_personas._lost`.
+- `remote_personas._follow`, `remote_jobs.has_async`, `remote_jobs.prune`, `queue_jobs.py`,
+  `workers_update.py` (`PULL_MSG`) and the text in `data_usage.py`: their pull branches.
+- The config key `agentic.workers.coordinator_url`.
+
+**A leftover registry entry.** The registry marks a pull worker with `mode: "pull"`. `_check_record` raises
+"worker NAME: pull workers were retired (SPEC-0521); delete its entry from workers.json". Like any
+other invalid entry, this makes the whole registry unreadable until it is fixed.
+
+**Docs:** the "Pull workers" section of `docs/WORKFLOW.md`, the `serve`, `worker` and `workers` rows of
+`docs/product/reference/index.md`, and `docs/product/loop/closing-and-queue.md`.
+
+In total about 1,800 source lines and 1,900 test lines go.
 
 ## Alternatives considered
 
-- **Keep it dormant.** ~1,700 source + ~1,900 test lines maintained for a case nobody uses.
+- **Keep it, unused.** Every change to the remote-gate code has to carry its branches, and it is a network
+  service that accepts jobs.
+- **Copy the helpers into the federation modules.** Three modules need them, and `check_bind` decides which
+  addresses may be served without TLS. It should exist once.
+- **Skip a pull entry silently.** A configured worker would then be missing without explanation.
 
 ## Acceptance criteria
 
-- [ ] No module imports `pull_jobs`/`pull_worker`; `nw serve --jobs` and `nw workers token` are gone.
-- [ ] A `pull: true` registry entry is refused with the message.
-- [ ] SPEC-0334 marked superseded; ledger regenerated.
+- [ ] `pull_jobs.py` and `pull_worker.py` are gone, and nothing in `src/` or `tests/` imports them.
+- [ ] `nw serve --jobs`, `nw worker serve`, `nw workers token` and `nw workers add --pull` are rejected as
+      unknown options or commands.
+- [ ] `nw serve --federate` and `nw serve --dashboard` work as before, with the same bind rules.
+- [ ] A registry entry with `mode: "pull"` is refused with the message above.
+- [ ] `rg -n '"pull"|UNCHARGED' src/nightwright/agentic` finds nothing except the refusal in `workers.py`.
+- [ ] SPEC-0334 is `superseded` with `superseded_by: SPEC-0521`; the ledger is regenerated.
 
 ## Test plan
 
-- **Automated tests:** removed tests deleted; a registry test for the refusal; the CLI help
-  tests updated.
-- **Manual verification:** `nw workers list` and a campaign gate on the cluster still work.
-- **Regression guard:** affected tests of `workers.py`, `gates.py`, the CLI.
+- **Delete** `tests/test_pull_workers.py` and `tests/test_pull_workers_security.py`. First move any test of
+  `check_bind`, `split_bind` or `token_hash` to a new `tests/test_serve_common.py`, which must cover a
+  loopback, a Tailscale, a wildcard and a public address, each with and without TLS.
+- **Adapt:**
+  - `tests/test_federation_channel.py`: the import, and the two assertions that no pull server is running,
+    which go.
+  - `tests/test_dashboard_serve_cli.py`: the `--jobs` and `--client-ca` tests go; the "exactly one mode"
+    test uses the remaining two.
+  - `tests/test_dashboard_imports.py`: `serve_common` replaces `pull_jobs` in `SERVE_SIDE`.
+  - `tests/test_rich_output_guard.py`: the `pull_worker.py` entry goes.
+  - `tests/test_remote_gates_detached.py`: the pull case goes.
+- **New test:** the refusal of a `mode: "pull"` entry.
+- **Leave alone:** the `test_pull_worker*` file-name rule in `tools/test_tiers.py`. The persona prompts quote
+  it, and it is harmless.
+- **Regression guard:** all `tests/test_federation_*.py`, plus the affected tests of `workers.py`,
+  `remote_gates.py`, `remote_personas.py` and the CLI.
+- **Manual check (after merge):** `nw workers list` and `nw workers check morais-server` succeed, and one
+  `nw gate run` passes on the server.
 
 ## Rollout / migration
 
-After SPEC-0516. Supersedes SPEC-0334 at ship.
+Independent of SPEC-0519 and SPEC-0520. All three edit `remote_gates.py`, so whichever merges later has to
+rebase. If SPEC-0520 has merged first, some branches listed here are already gone. No data needs
+migrating.
 
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
-- [ ] No regressions.
+- [ ] Test plan executed: the automated tests pass. The post-merge server check is recorded under
+      As shipped as pending until it has been run.
+- [ ] No regressions: affected tests pass.
 - [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [ ] `docs/LEDGER.md` regenerated; `python3 tools/spec_lint.py` exits 0.
 
 ## Risks
 
-- None beyond deletion scope; nothing registered uses it.
+- **Federation regressions**, since it shares the moved helpers. The first commit moves them without any change
+  in behaviour, and the federation tests run against it before anything is deleted.
 
 ## Open questions
 
