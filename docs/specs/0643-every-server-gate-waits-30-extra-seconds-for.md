@@ -50,8 +50,10 @@ counts as on, and how long the coordinator waits for it. The rest of SPEC-0514 s
 
 1. Accounting is **on** only when `AccountingStorageType` is not none **and** the cluster named by
    `ClusterName` is registered in the accounting database, as `sacctmgr show cluster` reports it.
-   Anything that cannot be confirmed means off. Off means no `--wckey`, no `sacct` call and no
-   `slurm_pending`.
+   Anything that cannot be confirmed means off. Off means no `--wckey`, no `sacct` call for the
+   accounting block and no `slurm_pending`. The job-state fallback in `_lookup` (`sacct --json -j`,
+   used once squeue and scontrol have forgotten a job) is not accounting: it is unchanged, ungated
+   and keeps `call_timeout_s`.
 2. The coordinator asks for the accounting block **once** after `done` and never sleeps or retries.
    A block that is not there is left out of the records.
 3. A `sacct` row of a job that has not finished is not a block: it is neither returned nor kept.
@@ -112,8 +114,9 @@ function.
 ## Acceptance criteria
 
 - [ ] With slurmdbd storage and no row for `ClusterName` in `sacctmgr show cluster` (empty, or only
-      other clusters), `accounting_on` is False: submits carry no `--wckey`, `sacct` is never
-      called, and `poll` carries neither `slurm` nor `slurm_pending`.
+      other clusters), `accounting_on` is False: submits carry no `--wckey`, `acct_block` never
+      calls `sacct`, and `poll` carries neither `slurm` nor `slurm_pending`. The `_lookup`
+      job-state fallback still calls `sacct`, unchanged.
 - [ ] With the cluster registered (names compared ignoring case), `accounting_on` is True: submits
       carry `--wckey=<project>` and a finished row is returned as the `slurm` block.
 - [ ] With accounting storage none, `accounting_on` is False and `sacctmgr` is not called.
