@@ -168,8 +168,7 @@ function.
 - Mutation check: with `PENDING |` removed from the state filter in `acct_block`, the `PENDING`
   and `REQUEUED` cases fail; the source was restored.
 - The affected tests were left to gating.
-- Pending until after merge: the manual verification steps and the live criterion (under 15 s on
-  morais-server). The spec stays `in-progress` until they are recorded.
+- The live criterion was checked after the merge: see As shipped.
 
 ## Rollout / migration
 
@@ -188,13 +187,12 @@ later, accounting turns on by itself.
 
 ### As shipped
 
-AC1-AC8 and the automated Test plan are met: the four campaign gates passed on morais-server and
-the three reviewers scored 95/93/93 on the last round. The review score stayed at 64 only because
-of AC9, which cannot be observed before merge. The last criterion (AC9) and the manual
-verification steps are therefore **pending after merge**: they need the merged code on the worker
-(`nw workers update morais-server`), then one trivial `nw gate run` on morais-server that ends in
-under 15 s. The steward runs it and records the job id and time here, or files a fix idea if it
-fails.
+AC1-AC8 and the automated Test plan are met: the campaign gates passed on morais-server and the three
+reviewers scored 95/93/93 on the last round.
+
+**Live check after the merge (2026-12-23): passed**, with the worker updated to `b1:8f237807e`. A trivial
+`nw gate run` ended in 14.1 s (GATEJOB-5055) and 11.5 s (GATEJOB-5056). It took 38.5 s before the fix
+(GATEJOB-5054).
 
 ## Open questions
 

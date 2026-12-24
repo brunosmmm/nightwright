@@ -1,10 +1,10 @@
 ---
 id: SPEC-0501
 title: "Worker execution on Slurm: Slurm owns admission, placement, priorities and queues for gate and persona jobs"
-status: accepted
+status: done
 owner: user
 created: 2026-11-09
-updated: 2026-12-23
+updated: 2026-12-24
 milestone: "M9: agentic workflow"
 kind: epic
 tags: [agentic, workers, gates, slurm, scheduling, infra]
@@ -193,36 +193,36 @@ class, which is SPEC-0500's first-come-first-served).
 
 Phase 0, prep (accepted):
 
-- [ ] SPEC-0503 — Executor seam on the worker (`local` = today), restart-safe `run-job`.
-- [ ] SPEC-0504 — Per-gate resource requests in project config; measured CPU/peak memory in gate records.
-- [ ] SPEC-0505 — A local gate fallback records why (IDEA-1080).
-- [ ] SPEC-0506 — A ledger regenerated on the worker is applied, not re-run locally (IDEA-1082).
-- [ ] SPEC-0507 — An exclusive timeout re-gate cannot starve (IDEA-1083).
-- [ ] SPEC-0508 — Worker capacity and load in `nw worker info` / `nw workers list` (IDEA-1112).
-- [ ] SPEC-0509 — Gate commands size from their allocation (`NW_GATE_CPUS`/`NW_GATE_MEM_MB`); lint `-n auto`/`nproc`.
-- [ ] jerome `tools/gate/cargo.sh` Slurm-aware: size `-j` from `NW_GATE_CPUS`/`SLURM_CPUS_PER_TASK`, skip `systemd-run --user` and `ulimit -v` inside a Slurm job, move the 3 target-dir flocks to a Slurm license (project: jerome) — outbound work for the jerome repo, exported with `nw spec export` once SPEC-0509 is accepted; SPEC-0509 lists the exact requirements.
+- [x] SPEC-0503 — Executor seam on the worker (`local` = today), restart-safe `run-job`.
+- [x] SPEC-0504 — Per-gate resource requests in project config; measured CPU/peak memory in gate records.
+- [x] SPEC-0505 — A local gate fallback records why (IDEA-1080).
+- [x] SPEC-0506 — A ledger regenerated on the worker is applied, not re-run locally (IDEA-1082).
+- [x] SPEC-0507 — An exclusive timeout re-gate cannot starve (IDEA-1083).
+- [x] SPEC-0508 — Worker capacity and load in `nw worker info` / `nw workers list` (IDEA-1112).
+- [x] SPEC-0509 — Gate commands size from their allocation (`NW_GATE_CPUS`/`NW_GATE_MEM_MB`); lint `-n auto`/`nproc`.
+- [x] jerome `tools/gate/cargo.sh` Slurm-aware: size `-j` from `NW_GATE_CPUS`/`SLURM_CPUS_PER_TASK`, skip `systemd-run --user` and `ulimit -v` inside a Slurm job, move the 3 target-dir flocks to a Slurm license (project: jerome) — outbound work for the jerome repo, exported with `nw spec export` once SPEC-0509 is accepted; SPEC-0509 lists the exact requirements.
 
 Phase 1, single-node Slurm on the current box (accepted):
 
-- [ ] SPEC-0510 — Slurm executor: install verification, `sbatch` submit (sync gate-job submits and follows), state, cancel.
-- [ ] SPEC-0511 — QOS ladder and job-class mapping (with a no-accounting fallback).
-- [ ] SPEC-0512 — `nw queue jobs` governance over `squeue`/`scontrol`/`scancel`.
-- [ ] SPEC-0513 — Slurm jobs survive laptop sleep (no lease self-cancel).
-- [ ] SPEC-0514 — Slurm accounting into gate records; request sizing from MaxRSS/TotalCPU.
-- [ ] SPEC-0515 — OOM, Slurm timeout, preemption and node failure are infra outcomes.
+- [x] SPEC-0510 — Slurm executor: install verification, `sbatch` submit (sync gate-job submits and follows), state, cancel.
+- [x] SPEC-0511 — QOS ladder and job-class mapping (with a no-accounting fallback).
+- [x] SPEC-0512 — `nw queue jobs` governance over `squeue`/`scontrol`/`scancel`.
+- [x] SPEC-0513 — Slurm jobs survive laptop sleep (no lease self-cancel).
+- [x] SPEC-0514 — Slurm accounting into gate records; request sizing from MaxRSS/TotalCPU.
+- [x] SPEC-0515 — OOM, Slurm timeout, preemption and node failure are infra outcomes.
 
 Phase 2, the new box (draft):
 
 - SPEC-0516 (rejected) — New box as controller and second node; configless `box`; `nw workers bootstrap --slurm`.
 - SPEC-0517 (rejected) — Multi-node job spool (shared `/srv/nw`, node-local scratch).
 - SPEC-0518 (rejected) — Shared-server policy; the memory is already set aside.
-- [ ] TUI pool strip with Slurm state and pending reasons — not yet specced; scaffold after SPEC-0512 ships.
+- Dropped 2026-12-23: a TUI pool strip with Slurm state. `nw queue jobs` shows the same.
 
 Phase 3, retire (draft):
 
 - SPEC-0519 (rejected) — Retire gate-job tokens; not worth it on one server.
-- [ ] SPEC-0520 — Retire the cross-worker retry and the synchronous gate-job path.
-- [ ] SPEC-0521 — Retire pull workers.
+- [x] SPEC-0520 — Retire the cross-worker retry and the synchronous gate-job path.
+- [x] SPEC-0521 — Retire pull workers.
 
 Sequencing: SPEC-0503 first (every Phase 1 child plugs into it); SPEC-0504 and SPEC-0509 before
 SPEC-0510 (the executor needs requests and the gates need sizing env). SPEC-0505..0508 are
@@ -233,17 +233,17 @@ exit criterion.
 
 ## Acceptance criteria
 
-- [ ] Every remote gate, gate job, sentinel/cadence job and persona run on a Slurm worker is a
+- [x] Every remote gate, gate job, sentinel/cadence job and persona run on a Slurm worker is a
       Slurm job named by its nw id, with explicit cpus and memory, inside a cgroup that enforces
       both.
-- [ ] No two jobs together exceed a node's schedulable cores or memory (Slurm admission).
+- [x] No two jobs together exceed a node's schedulable cores or memory (Slurm admission).
       *(Amended 2026-12-23: nw's own limit on jobs in flight stays, SPEC-0519.)*
-- [ ] `nw queue jobs` lists, holds, releases, re-classes, requeues and cancels nw jobs
+- [x] `nw queue jobs` lists, holds, releases, re-classes, requeues and cancels nw jobs
       by nw id against the real Slurm.
-- [ ] Gate records carry requested and measured cpu/memory for every remote gate.
-- [ ] A coordinator asleep for longer than the old 900 s lease does not lose a Slurm job's result.
+- [x] Gate records carry requested and measured cpu/memory for every remote gate.
+- [x] A coordinator asleep for longer than the old 900 s lease does not lose a Slurm job's result.
 - Dropped 2026-12-23: both boxes take jobs from one Slurm cluster (there is one server).
-- [ ] `nw workers update` stays sudo-free on every node.
+- [x] `nw workers update` stays sudo-free on every node.
 
 ## Test plan
 
@@ -269,11 +269,31 @@ key. Phase 2 adds the new box. Phase 3 deletes the replaced code after the exit 
 
 ## Definition of done
 
-- [ ] All child specs `done` or `superseded` (the linter gates this).
-- [ ] Integration test plan executed; affected tests green.
-- [ ] Acceptance criteria met; epic body reflects what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] All child specs `done`, `superseded` or `rejected` (the linter gates this).
+- [x] Integration test plan executed; affected tests green.
+- [x] Acceptance criteria met; epic body reflects what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 
 - None.
+
+## As shipped (2026-12-23)
+
+`morais-server` runs Slurm on one node, and every remote gate, gate job, sentinel job and cadence job is a
+Slurm job there with its own cpus and memory. Evidence for each acceptance criterion:
+
+| Criterion | Evidence |
+|---|---|
+| Every remote job is a Slurm job with enforced limits | SPEC-0510's Deployed run; a gate over its memory limit is killed (SPEC-0515). Persona runs stay on the coordinator, by the human's decision, so that part is not exercised. |
+| No overcommit | Slurm held a 60-cpu job back while others filled the server's 112 cpus (SPEC-0511). |
+| Governance by nw id | SPEC-0512's Deployed run. |
+| Requested and measured use in every record | SPEC-0514's Deployed run and table. |
+| A coordinator away for over 900 s loses nothing | SPEC-0513's Deployed run: 960 s, result applied, nothing re-run. |
+| Updates without sudo | `nw workers update morais-server`, used for each release that day. |
+
+**Test plan.** `tests/test_slurm_e2e.py` was not written. The children's own tests over
+`tests/slurm_fake.py` cover the same path, and the real runs above replace the end-to-end check.
+
+**What nw keeps**, against the original aim: its limit of jobs in flight and gate-job tokens (SPEC-0519
+rejected), and drain, cooldown and the local fallback (SPEC-0520).

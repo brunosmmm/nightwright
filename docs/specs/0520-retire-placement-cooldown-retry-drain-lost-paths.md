@@ -5,7 +5,7 @@ short_title: Retire gate retry and sync path
 status: done
 owner: user
 created: 2026-11-09
-updated: 2026-12-23
+updated: 2026-12-24
 milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, workers, slurm, cleanup]
@@ -196,8 +196,10 @@ About 450 source lines go.
 
 ### As shipped (2026-12-23)
 
-**Post-merge server check: pending.** Not run yet: `nw workers update morais-server --when-idle`,
-then one `nw gate run` and one campaign gate, both visible in `nw queue jobs` while they run.
+**Server check after the merge (2026-12-24): passed.** `nw workers update morais-server --when-idle` waited for
+a running sentinel job, updated the worker and put it back in service. Then a `nw gate run`
+(GATEJOB-5057) and the gate of an isolated test campaign (`SPEC-0001-20261224-2d14-gate-001-a1`) both
+passed there, and `nw queue jobs` showed both `RUNNING` at once.
 
 **Beyond the Design.** `nw workers bootstrap` now stores the check's `info` on a new worker's
 record. Before, it was registered without `info`, which the removed `gate-job` fallback hid; it

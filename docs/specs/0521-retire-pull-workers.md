@@ -151,10 +151,9 @@ commits in Design. No data needs migrating.
 
 ### As shipped
 
-The automated tests and the review (score 83) passed; every acceptance criterion is met. The manual check
-after merge (`nw workers list` and `nw workers check morais-server` succeed, and one `nw gate run` passes on
-the server) is **pending**: it needs the merged code on the worker, so the steward runs it after
-`nw workers update` and records the result here or files a fix idea if it fails.
+The automated tests and the review (score 83) passed; every acceptance criterion is met.
+**Server check after the merge (2026-12-23): passed**, with the worker updated to `b1:69a62c901`.
+`nw workers list` and `nw workers check morais-server` succeed, and GATEJOB-5054 passed there.
 
 ## Risks
 
