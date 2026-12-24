@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .specmeta import sections, split_frontmatter
+from .specmeta import epic_tally, sections, split_frontmatter
 from .specs import _find_spec, _specs_dir, outbox_dir
 
 # Idea states that mean "still capturing / incubating" (no promote yet).
@@ -20,7 +20,6 @@ _CAPTURE = frozenset({"IDEA", "INCUBATE"})
 _AUthxx = frozenset({"draft", "proposed"})
 _READY = frozenset({"accepted", "in-progress"})
 _DONE = frozenset({"done"})
-_CHILD_COMPLETE = frozenset({"done", "superseded"})
 
 _UNCHECKED_RE = re.compile(r"^- \[[ ]\]", re.M)
 _CHECKED_RE = re.compile(r"^- \[[xX]\]", re.M)
@@ -114,10 +113,8 @@ def _epic_needs_extend(cfg, spec_id: str, fm: dict, body: str, path: Path) -> bo
         return True
     if total > 0 and not children:
         return True
-    for child in children:
-        if str(child.get("status") or "").lower() not in _CHILD_COMPLETE:
-            return True
-    return False
+    tally = epic_tally(child.get("status") for child in children)
+    return bool(tally["undecided"]) or tally["all_rejected"]
 
 
 def next_step_for_idea(cfg, idea) -> str:

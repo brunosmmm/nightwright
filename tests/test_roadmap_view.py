@@ -126,9 +126,10 @@ def test_every_section_in_table_order(cfg):
         "open_projects": [S(10), S(11)]}
     rows = by_id(doc)
     assert ids(rows[S(4)]["children"]) == [S(12)]
-    assert rows[S(9)]["parts"] == {"finished": 2, "total": 2}
-    assert rows[S(10)]["parts"] == {"finished": 1, "total": 2}
-    assert rows[S(12)]["parts"] == {"finished": 0, "total": 0} and rows[S(4)]["parts"] is None
+    assert rows[S(9)]["parts"] == {"finished": 1, "rejected": 1, "total": 2, "closable": True}
+    assert rows[S(10)]["parts"] == {"finished": 1, "rejected": 0, "total": 2, "closable": False}
+    assert rows[S(12)]["parts"] == {"finished": 0, "rejected": 0, "total": 0, "closable": False}
+    assert rows[S(4)]["parts"] is None
     assert rows[S(2)]["park_reason"] == "budget_cap"
     spec(cfg, 4, "done")                                        # empty sections are absent
     assert "can_start" in sections(RV.build(cfg))
@@ -398,7 +399,7 @@ def test_an_unreadable_spec_stays_listed_and_keeps_its_epic_open(cfg):
     doc = RV.build(cfg)
     rows = by_id(doc)
     assert sections(doc) == {"blocked": [S(3), S(4)], "open_projects": [S(1)]}
-    assert rows[S(1)]["parts"] == {"finished": 1, "total": 2}
+    assert rows[S(1)]["parts"] == {"finished": 1, "rejected": 0, "total": 2, "closable": False}
     assert rows[S(3)]["note"] == "unreadable front matter" and rows[S(3)]["title"] == "Fix: thing"
     assert ids(rows[S(3)]["children"]) == [S(5)]
 
@@ -655,6 +656,27 @@ def test_section_started_progress_and_an_explicit_short_title(cfg):
     assert rows[S(8)]["section"] == "blocked" and S(8) not in sections(doc).get("blocked", [])  # nested
     for key, top in sections(doc).items():
         assert all(rows[i]["section"] == key for i in top)
-    assert rows[S(1)]["progress"] == {"finished": 1, "started": 2, "not_started": 2, "total": 5}
-    assert rows[S(1)]["parts"] == {"finished": 3, "total": 7}
+    assert rows[S(1)]["progress"] == {"finished": 1, "started": 2, "not_started": 2, "total": 5,
+                                      "rejected": 1}
+    assert rows[S(1)]["parts"] == {"finished": 2, "rejected": 1, "total": 7, "closable": False}
     assert all(rows[S(n)]["progress"] is None for n in (3, 4, 7, 8))
+
+
+def test_an_epic_with_every_part_rejected_cannot_be_closed(cfg):
+    spec(cfg, 1, kind="epic")
+    spec(cfg, 2, "rejected", parent=S(1)), spec(cfg, 3, "rejected", parent=S(1))
+    spec(cfg, 4, kind="epic")
+    spec(cfg, 5, "superseded", parent=S(4)), spec(cfg, 6, "rejected", parent=S(4))
+    doc = RV.build(cfg)
+    rows = by_id(doc)
+    assert sections(doc) == {"to_close": [S(4)], "open_projects": [S(1)]}
+    assert rows[S(1)]["parts"] == {"finished": 0, "rejected": 2, "total": 2, "closable": False}
+    assert rows[S(1)]["progress"] == {"finished": 0, "started": 0, "not_started": 0, "total": 0,
+                                      "rejected": 2}
+    assert RV.action_blocker(cfg, rows[S(1)], "close") == f"every part of {S(1)} was rejected"
+    assert rows[S(1)]["action"] is None
+    assert RV.action_blocker(cfg, rows[S(4)], "close") is None
+    assert rows[S(4)]["action"]["kind"] == "close"
+    lines = RV.text_lines(doc)
+    assert f"  {S(1)}  Spec 1  accepted  0/2 parts finished, 2 rejected" in lines
+    assert f"  {S(4)}  Spec 4  accepted  1/2 parts finished, 1 rejected" in lines

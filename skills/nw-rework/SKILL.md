@@ -44,7 +44,9 @@ Do **not** use this to silently rewrite a past-`draft` spec. Do **not** use for 
 5. Outbound: when children are accepted, export each child with the project's scheme
    (default `nw-native`). There is no `REMOVED` epic-compose scheme (SPEC-0047 is withdrawn).
    Include outcome AC / `outcome:` (SPEC-0048).
-6. Do **not** mark the epic `done` until children are `done`/`superseded` (existing lint).
+6. Do **not** mark the epic `done` until children are `done`, `superseded` or `rejected`, and
+   not all rejected (existing lint). Tick a rejected child's Breakdown line and write
+   "rejected" on it.
 
 Exact flags: `nw spec --help`, `nw idea --help`, `nw idea log --help`.
 
@@ -58,5 +60,6 @@ Exact flags: `nw spec --help`, `nw idea --help`, `nw idea log --help`.
 ## Verify
 
 `nw next` / `nw ideas` for the idea no longer shows bare `nw tasks` while the epic is
-incomplete. After a complete epic (no open Breakdown, children done/superseded), next may
+incomplete. After a complete epic (no open Breakdown, children done/superseded/rejected, not
+all rejected), next may
 show `nw tasks` (or export when still pending). Internal: `python3 tools/spec_lint.py` exits 0.

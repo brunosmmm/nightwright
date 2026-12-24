@@ -79,7 +79,8 @@ Use `[[SPEC-NNNN]]`-style references in prose by linking to the file:
 
 - **feature** (default) — a behavior/code change. Requires a real Test plan.
 - **epic** — an umbrella over many child specs (see below). Requires an integration-level
-  Test plan; a `done` epic requires all its children `done`/`superseded`.
+  Test plan; a `done` epic requires all its children `done`, `superseded` or `rejected`, and
+  not all `rejected` (SPEC-0644).
 - **policy** — a process/doc decision (like [SPEC-0000](./0000-how-we-write-specs.md)). May
   use `N/A — <reason>` for the Test plan.
 - **spike** — throwaway research/exploration. May use `N/A`.
@@ -95,7 +96,12 @@ A large feature is modeled as an **epic** plus **child** specs:
   hand-maintained `children` list.
 - Ids stay flat and sequential (no `SPEC-0003.1`, no per-epic subdirectories).
 - The linter enforces: `parent` resolves to a spec whose `kind` is `epic`, and an epic
-  can't be `done` while any child is unfinished.
+  can't be `done` while any child is unfinished. A child is finished when it is `done`,
+  `superseded` or `rejected`, but an epic whose children were all `rejected` can't be `done`
+  either. The ledger counts rejected children apart from delivered ones (SPEC-0644).
+- The *Breakdown / sub-specs* boxes are author-ticked: no code reads a child's status into
+  them, so an unticked box still blocks. When closing, tick the line of a rejected child and
+  write "rejected" on it.
 
 ## Outbound specs
 

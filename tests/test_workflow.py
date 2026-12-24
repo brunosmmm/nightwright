@@ -264,6 +264,30 @@ def test_next_complete_internal_epic(tmp_path):
     assert next_step_for_idea(cfg, idea) == "nw tasks"
 
 
+@pytest.mark.parametrize("epic_status", ["accepted", "done"])
+@pytest.mark.parametrize("children, want", [
+    (("done", "superseded", "rejected"), "nw tasks"),
+    (("rejected", "rejected"), "/nw-rework IDEA-003"),
+])
+def test_next_internal_epic_with_rejected_children(tmp_path, epic_status, children, want):
+    cfg = _cfg(tmp_path)
+    (Path(cfg["specs_dir"]) / "0096-epic.md").write_text(
+        f"---\nid: SPEC-0096\ntitle: Epic\nstatus: {epic_status}\nowner: t\n"
+        "created: 2026-07-22\nkind: epic\n---\n\n## Context\n\nx\n\n"
+        "## Breakdown / sub-specs\n\n- [x] all decided\n",
+        encoding="utf-8",
+    )
+    for i, status in enumerate(children):
+        (Path(cfg["specs_dir"]) / f"009{i}-child.md").write_text(
+            f"---\nid: SPEC-009{i}\ntitle: Child\nstatus: {status}\nowner: t\n"
+            "created: 2026-07-22\nparent: SPEC-0096\n---\n\n## Context\n\nx\n",
+            encoding="utf-8",
+        )
+    idea = _idea(state="PROMOTED", is_done=True,
+                 properties={"ID": "IDEA-003", "SPEC": "SPEC-0096"})
+    assert next_step_for_idea(cfg, idea) == want
+
+
 # ---- CLI ------------------------------------------------------------------------------
 
 def test_cli_idea_help_mentions_capture_and_log():

@@ -6,6 +6,10 @@ import re
 
 import yaml
 
+# an epic child is delivered, and it is decided when delivered or rejected (SPEC-0644)
+DELIVERED_CHILD = frozenset({"done", "superseded"})
+DECIDED_CHILD = DELIVERED_CHILD | {"rejected"}
+
 _FENCE_LINE_RE = re.compile(r"^\s*(```|~~~)")
 _INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 _PLACEHOLDER_RES = (
@@ -38,6 +42,17 @@ def sections(body):
     if cur is not None:
         out[cur] = "\n".join(buf).strip()
     return out
+
+
+def epic_tally(statuses) -> dict:
+    """Counts over an epic's child statuses (SPEC-0644): `total`, `delivered`, `rejected`,
+    `undecided`, and `all_rejected`."""
+    statuses = [str(s or "").lower() for s in statuses]
+    delivered = sum(s in DELIVERED_CHILD for s in statuses)
+    rejected = statuses.count("rejected")
+    return {"total": len(statuses), "delivered": delivered, "rejected": rejected,
+            "undecided": sum(s not in DECIDED_CHILD for s in statuses),
+            "all_rejected": bool(statuses) and rejected == len(statuses)}
 
 
 def first_placeholder(text):

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from .specmeta import sections, split_frontmatter
+from .specmeta import DECIDED_CHILD, epic_tally, sections, split_frontmatter
 from .specs import _find_spec, _is_outbound_spec_id, _specs_dir
 
 _CHECKED = re.compile(r"^- \[[xX]\]", re.M)
@@ -170,24 +170,26 @@ def verify_spec_file(path, *, specs_dir=None, spec_id: str | None = None) -> dic
         incomplete = [
             f"{c.get('id')}={c.get('status')}"
             for c in children
-            if str(c.get("status") or "").lower() not in ("done", "superseded")
+            if str(c.get("status") or "").lower() not in DECIDED_CHILD
         ]
+        tally = epic_tally(c.get("status") for c in children)
         if not children:
             checks.append(_check(
                 "epic_children", "warn",
                 "epic has no parent: children on disk"))
-        elif incomplete and status == "done":
-            checks.append(_check(
-                "epic_children", "fail",
-                f"unfinished children: {', '.join(incomplete)}"))
         elif incomplete:
             checks.append(_check(
-                "epic_children", "warn",
+                "epic_children", "fail" if status == "done" else "warn",
                 f"unfinished children: {', '.join(incomplete)}"))
+        elif tally["all_rejected"]:
+            checks.append(_check(
+                "epic_children", "fail" if status == "done" else "warn",
+                "every child was rejected"))
         else:
             checks.append(_check(
                 "epic_children", "pass",
-                f"{len(children)} children done/superseded"))
+                f"{tally['total']} children decided ({tally['delivered']} delivered, "
+                f"{tally['rejected']} rejected)"))
 
         bd = secs.get("Breakdown / sub-specs", "") or ""
         bd_unchecked, bd_total = _checkbox_counts(bd)
@@ -220,7 +222,9 @@ def verify_spec_file(path, *, specs_dir=None, spec_id: str | None = None) -> dic
         "docs/LEDGER.md regenerated; python3 tools/spec_lint.py exits 0.",
     ]
     if kind == "epic":
-        judgment.append("All child specs are done or superseded (linter also gates epic done).")
+        judgment.append(
+            "All child specs are done, superseded or rejected, and not all rejected "
+            "(linter also gates epic done).")
 
     return {
         "schema": "nw.spec.verify.v1",

@@ -15,7 +15,7 @@ Checks:
   5. done specs have no unchecked boxes under Acceptance criteria / Definition of done
   6. supersedes / depends_on / superseded_by / parent reference existing specs
   7. parent resolves to a spec whose kind is 'epic'
-  8. an epic marked done has every child done or superseded
+  8. an epic marked done has every child done, superseded or rejected, and not all rejected
   9. LEDGER's generated block is up to date (regenerate with --write-ledger)
  10. accepted / in-progress / done specs have no leftover template placeholders (SPEC-0188)
  11. no two spec files share an id or a 4-digit filename prefix (SPEC-0274)
@@ -58,6 +58,9 @@ _PLACEHOLDER_RES = (
 
 ACTIVE = ("draft", "proposed", "accepted", "in-progress")
 CLOSED = ("superseded", "rejected")
+# own copy of `specmeta`'s sets and `epic_tally`, so this stays standalone (a test keeps them equal)
+DELIVERED_CHILD = frozenset({"done", "superseded"})
+DECIDED_CHILD = DELIVERED_CHILD | {"rejected"}
 
 
 def _normalize(o):
@@ -114,6 +117,17 @@ def first_placeholder(text):
             if rx.search(line):
                 return n, what
     return None
+
+
+def epic_tally(statuses) -> dict:
+    """Counts over an epic's child statuses (SPEC-0644): `total`, `delivered`, `rejected`,
+    `undecided`, and `all_rejected`."""
+    statuses = [str(s or "").lower() for s in statuses]
+    delivered = sum(s in DELIVERED_CHILD for s in statuses)
+    rejected = statuses.count("rejected")
+    return {"total": len(statuses), "delivered": delivered, "rejected": rejected,
+            "undecided": sum(s not in DECIDED_CHILD for s in statuses),
+            "all_rejected": bool(statuses) and rejected == len(statuses)}
 
 
 def load_specs():
@@ -190,10 +204,13 @@ def validate(specs):
         if parent and parent in by_id and by_id[parent]["kind"] != "epic":
             err(s, f"parent {parent} is not kind 'epic'")
         if s["kind"] == "epic" and s["status"] == "done":  # 8
-            open_kids = [c["id"] for c in children.get(s["id"], [])
-                         if c["status"] not in ("done", "superseded")]
+            kids = children.get(s["id"], [])
+            open_kids = [c["id"] for c in kids
+                         if str(c["status"] or "").lower() not in DECIDED_CHILD]
             if open_kids:
                 err(s, f"epic 'done' but children not finished: {', '.join(open_kids)}")
+            if epic_tally(c["status"] for c in kids)["all_rejected"]:
+                err(s, "epic 'done' but every child was rejected")
 
     # 11 duplicate ids / number prefixes
     for key, label in (("id", "id"), ("num", "number prefix")):
@@ -292,11 +309,15 @@ def render_block(specs, children=None):
     else:
         for e in epics:
             kids = sorted(children.get(e["id"], []), key=lambda s: s["num"] or "")
-            done = sum(1 for c in kids if c["status"] in ("done", "superseded"))
+            tally = epic_tally(c["status"] for c in kids)
+            count = f"{tally['delivered']}/{tally['total']} done"
+            if tally["rejected"]:
+                count += f" · {tally['rejected']} rejected"
             lines.append(f"- **{_link(e)} — {e['fm'].get('title','')}** · "
-                         f"{e['status']} · ({done}/{len(kids)} done)")
+                         f"{e['status']} · ({count})")
             for c in kids:
-                box = "x" if c["status"] in ("done", "superseded") else " "
+                status = str(c["status"] or "").lower()
+                box = "x" if status in DELIVERED_CHILD else "-" if status == "rejected" else " "
                 lines.append(f"  - [{box}] {_link(c)} {c['fm'].get('title','')} — {c['status']}")
             if not kids:
                 lines.append("  - _(no child specs yet)_")

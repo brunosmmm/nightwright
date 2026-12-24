@@ -2,7 +2,7 @@
 id: SPEC-0644
 title: "Rejected epic children count as decided, not as delivered"
 short_title: "Rejected epic children are decided"
-status: accepted
+status: done
 owner: user
 created: 2026-12-23
 updated: 2026-12-23
@@ -142,26 +142,26 @@ repo, ship together.
 
 ## Acceptance criteria
 
-- [ ] The linter passes a `done` epic whose children are a mix of `done`, `superseded` and
+- [x] The linter passes a `done` epic whose children are a mix of `done`, `superseded` and
       `rejected` with at least one not rejected.
-- [ ] The linter fails a `done` epic with an undecided child, naming only undecided ids, and one
+- [x] The linter fails a `done` epic with an undecided child, naming only undecided ids, and one
       whose children are all `rejected`.
-- [ ] The ledger's epic line counts delivered children over all children, adds `· R rejected`
+- [x] The ledger's epic line counts delivered children over all children, adds `· R rejected`
       when there are any, and marks a rejected child `[-]`.
-- [ ] `tools/spec_lint.py`'s sets and `epic_tally` give the same results as `specmeta`'s.
-- [ ] `epic_children` in `nw spec verify` passes the mixed case with the delivered and rejected
+- [x] `tools/spec_lint.py`'s sets and `epic_tally` give the same results as `specmeta`'s.
+- [x] `epic_children` in `nw spec verify` passes the mixed case with the delivered and rejected
       numbers, and fails a `done` epic that is all rejected or has an undecided child.
-- [ ] The next hint for a ready or done epic with no open Breakdown box is not `/nw-rework` in
+- [x] The next hint for a ready or done epic with no open Breakdown box is not `/nw-rework` in
       the mixed case, and is `/nw-rework` when all children are rejected.
-- [ ] Roadmap `parts` reports delivered and rejected separately; an all-rejected epic is in
+- [x] Roadmap `parts` reports delivered and rejected separately; an all-rejected epic is in
       `open_projects`, is not `closable`, and its close action is refused with the message above.
-- [ ] Roadmap `progress` reports `rejected` and leaves those children out of `finished` and
+- [x] Roadmap `progress` reports `rejected` and leaves those children out of `finished` and
       `total`.
-- [ ] CLI text and page show the rejected number, the page offers closing by `parts.closable`,
+- [x] CLI text and page show the rejected number, the page offers closing by `parts.closable`,
       and an all-rejected card reads `All parts rejected`.
-- [ ] `SCHEMA.md`, `TEMPLATE-epic.md` and the nw-rework skill state the new rule, and `SCHEMA.md`
+- [x] `SCHEMA.md`, `TEMPLATE-epic.md` and the nw-rework skill state the new rule, and `SCHEMA.md`
       states the Breakdown box convention.
-- [ ] `docs/LEDGER.md` is regenerated and `python3 tools/spec_lint.py` exits 0.
+- [x] `docs/LEDGER.md` is regenerated and `python3 tools/spec_lint.py` exits 0.
 
 ## Test plan
 
@@ -184,6 +184,17 @@ repo, ship together.
   `2 rejected`, and SPEC-0516 and SPEC-0517 are marked `[-]`.
 - **Regression guard:** `python3 tools/affected_tests.py --run uv run pytest -q`.
 
+### Test record (2026-12-23)
+
+- `uv run pytest -q -n 4` on `test_spec_lint*.py`, `test_verify.py`, `test_workflow.py`,
+  `test_roadmap_view.py`, `test_dashboard_roadmap.py`, `test_dashboard_page*.py` (which runs
+  `tests/js/page_logic.test.js` under node), `test_specs.py` and `test_docs_*.py`: passed.
+- `python3 tools/affected_tests.py --guards --exclude-marks integration,tui,remote,perf --run
+  uv run pytest -q -n 4`: 4655 passed, 3 skipped. The full suite was left to gating.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Manual: `python3 tools/spec_lint.py --write-ledger`, then `python3 tools/spec_lint.py` exits 0.
+  SPEC-0501's ledger line reads `(10/19 done · 2 rejected)`; SPEC-0516 and SPEC-0517 are `[-]`.
+
 ## Rollout / migration
 
 No data moves. Code, docs and the regenerated ledger land in one change. No spec's status
@@ -191,11 +202,11 @@ changes.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated (status and date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated (status and date).
 
 ## Open questions
 

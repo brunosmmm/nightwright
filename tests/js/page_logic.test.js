@@ -1445,16 +1445,16 @@ test("roadmap: every row of the document is shown once, with campaign links in t
 test("roadmap: lanes, cards, counts and the first and last lines", ROAD_SKIP, async () => {
   const t = await openRoad();
   const epic = (id, over = {}) => mkRow(t, id, { kind: "epic", short_title: `name ${id}`,
-    section: "open_projects", parts: { finished: 0, total: 1 },
+    section: "open_projects", parts: { finished: 0, rejected: 0, total: 1, closable: false },
     progress: { finished: 0, started: 0, not_started: 1, total: 1 }, ...over });
   const of = (id) => ({ parent: { id, title: id } });
   await redraw(t, mkDoc(t, ["can_start", [
-    epic("E1", { parts: { finished: 2, total: 5 },
+    epic("E1", { parts: { finished: 2, rejected: 0, total: 5, closable: false },
       progress: { finished: 1, started: 2, not_started: 1, total: 4 } }),
     epic("E2", of("E1")), epic("E3"),
-    epic("E4", { ...of("E3"), section: "to_close", parts: { finished: 2, total: 2 },
+    epic("E4", { ...of("E3"), section: "to_close", parts: { finished: 2, rejected: 0, total: 2, closable: true },
       progress: { finished: 1, started: 0, not_started: 0, total: 1 } }),
-    epic("E5", { parts: { finished: 0, total: 0 }, progress: { finished: 0, started: 0, not_started: 0, total: 0 } }),
+    epic("E5", { parts: { finished: 0, rejected: 0, total: 0, closable: false }, progress: { finished: 0, started: 0, not_started: 0, total: 0 } }),
     mkRow(t, "A", of("E1")), mkRow(t, "B", { ...of("E1"), needs: ["A"], section: "blocked" }),
     mkRow(t, "C", of("E2")), mkRow(t, "L"), mkRow(t, "O", { project: "other" }),
     mkRow(t, "P", of("E9"))]]));
@@ -1486,12 +1486,35 @@ test("roadmap: lanes, cards, counts and the first and last lines", ROAD_SKIP, as
 
   /* SPEC-0639: zero groups are left out, the project count never */
   const closingCount = () => byClass(lanesOf(t).at(-1), "road-counts")[0].textContent;
-  const done = { parts: { finished: 1, total: 1 } };
+  const done = { parts: { finished: 1, rejected: 0, total: 1, closable: true } };
   await redraw(t, mkDoc(t, ["to_close", [epic("E1", done), epic("E2", done)]]));
   assert.equal(closingCount(), "2 projects");
   await redraw(t, mkDoc(t, ["open_projects", [epic("E1", { parts: null })]]));
   assert.equal(closingCount(), "0 projects, 1 not ready");
   assert.equal(roadCards(t).length, 1);
+});
+
+test("roadmap: rejected parts are counted apart, and closing follows parts.closable", ROAD_SKIP, async () => {
+  const t = await openRoad();
+  const epic = (id, parts, progress) => mkRow(t, id, { kind: "epic", short_title: `name ${id}`,
+    section: parts.closable ? "to_close" : "open_projects",
+    parts: { finished: 0, rejected: 0, total: 0, closable: false, ...parts },
+    progress: { finished: 0, started: 0, not_started: 0, total: 0, rejected: 0, ...progress } });
+  await redraw(t, mkDoc(t, ["open_projects", [
+    epic("E1", { finished: 1, rejected: 1, total: 3 }, { finished: 1, not_started: 1, total: 2, rejected: 1 }),
+    mkRow(t, "A", { parent: { id: "E1", title: "E1" } }),
+    epic("E2", { finished: 1, rejected: 2, total: 3, closable: true }, { finished: 1, total: 1, rejected: 2 }),
+    epic("E3", { rejected: 2, total: 2 }, { rejected: 2 }),
+    /* equal numbers are not enough: only the document says an epic may be closed */
+    epic("E4", { finished: 1, total: 1 }, { finished: 1, total: 1 })]]));
+  const [project, closing] = lanesOf(t);
+  assert.deepEqual(words(project, "road-count"), ["1 of 2 finished", "1 not started", "1 rejected"]);
+  const card = (id) => roadCards(t).find((c) => words(c, "road-title")[0] === `name ${id}`);
+  assert.deepEqual(["E2", "E3", "E4"].map((id) => words(card(id), "road-words-card")[0]),
+    ["1 of 1 finished, 2 rejected", "All parts rejected", "1 of 1 finished"]);
+  assert.deepEqual(["E2", "E3", "E4"].map((id) => card(id).classList.contains("is-go")),
+    [true, false, false]);
+  assert.equal(byClass(closing, "road-counts")[0].textContent, "1 project, 2 not ready");
 });
 
 test("roadmap: state words, marks, Holds up, heights and colours", ROAD_SKIP, async () => {
@@ -1527,7 +1550,7 @@ test("roadmap: state words, marks, Holds up, heights and colours", ROAD_SKIP, as
   await redraw(t, mkDoc(t, ["queued", [
     mkRow(t, "A", { state: "QUEUED", section: "queued", needs: ["SPEC-0001"], project: "other",
       cycle: ["SPEC-0003"], park_reason: "budget_cap", hold: "held by human: wait",
-      blocked_by: ["a", "b"], ticked_not_closed: true, parts: { finished: 1, total: 3 },
+      blocked_by: ["a", "b"], ticked_not_closed: true, parts: { finished: 1, rejected: 0, total: 3, closable: false },
       note: "campaign merged", action: { kind: "close", requested_at: "2026-12-23T10:00:00+00:00" },
       frees_ids: ids }),
     mkRow(t, "K", { project: "other", frees_ids: ["B"] }),
@@ -1554,10 +1577,10 @@ test("roadmap: the epic table", ROAD_SKIP, async () => {
     [{ section: "blocked", spec_status: "draft" }, ["Not started, needs acceptance"]],
     [{ section: "open_projects", spec_status: "proposed" }, ["Needs acceptance"]],
     [{ section: "open_projects", spec_status: "accepted" }, []],
-    [{ section: "to_close", parts: { finished: 1, total: 1 } }, []],
+    [{ section: "to_close", parts: { finished: 1, rejected: 0, total: 1, closable: true } }, []],
   ];
   await redraw(t, mkDoc(t, ["open_projects", table.map(([over], i) => mkRow(t, `E${i}`, {
-    kind: "epic", short_title: `E${i}`, parts: { finished: 0, total: 1 },
+    kind: "epic", short_title: `E${i}`, parts: { finished: 0, rejected: 0, total: 1, closable: false },
     progress: { finished: 0, started: 0, not_started: 1, total: 1 }, ...over }))]));
   const card = (i) => roadCards(t).find((c) => words(c, "road-title")[0] === `E${i}`);
   table.forEach(([, want], i) => assert.deepEqual(words(card(i), "road-state"), want, `E${i}`));
@@ -1576,7 +1599,7 @@ test("roadmap: selecting lights the chain, dims the rest and fills the panel", R
     mkRow(t, "D", { also_needs: ["A"], note: "a note" }),
     mkRow(t, "F"), mkRow(t, "G", { needs: ["F"], section: "blocked" }),
     mkRow(t, "E", { kind: "epic", short_title: "Epic", section: "open_projects",
-      parts: { finished: 0, total: 1 }, progress: { finished: 0, started: 0, not_started: 1, total: 1 } })]]));
+      parts: { finished: 0, rejected: 0, total: 1, closable: false }, progress: { finished: 0, started: 0, not_started: 1, total: 1 } })]]));
   const b = roadRow(t, "B");
   b.focus();
   b.click();
@@ -1857,7 +1880,7 @@ test("roadmap: no request while closed or hidden; a late response is dropped", R
 });
 
 const epicRow = (t, id, over = {}) => mkRow(t, id, { kind: "epic", short_title: `name ${id}`,
-  section: "open_projects", parts: { finished: 0, total: 1 },
+  section: "open_projects", parts: { finished: 0, rejected: 0, total: 1, closable: false },
   progress: { finished: 0, started: 0, not_started: 1, total: 1 }, ...over });
 const partOf = (id) => ({ parent: { id, title: id } });
 
@@ -3311,7 +3334,7 @@ test("roadmap actions: a close request, its mail error, a refusal and a timeout"
 
 test("roadmap actions: an epic card acts from the panel", ROAD_SKIP, async () => {
   const t = await actRoad((t) => [mkRow(t, "E", { ...CLOSE(), kind: "epic", short_title: "Epic",
-    section: "to_close", parts: { finished: 1, total: 1 },
+    section: "to_close", parts: { finished: 1, rejected: 0, total: 1, closable: true },
     progress: { finished: 1, started: 0, not_started: 0, total: 1 } })]);
   t.reply = (url) => resp(200, url.endsWith("/plan") ? PLAN : { summary: "ok" });
   roadCards(t)[0].click();

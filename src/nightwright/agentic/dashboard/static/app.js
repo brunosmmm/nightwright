@@ -1730,7 +1730,8 @@ function createApp(env) {
   function specNo(id) { return String(id).replace(/^SPEC-/, ""); }
   function shortName(r) { return r.short_title || r.id; }
   function byId(a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; }
-  function closable(r) { return !!(r.parts && r.parts.total && r.parts.finished === r.parts.total); }
+  function closable(r) { return !!(r.parts && r.parts.closable); }
+  function allRejected(r) { return !!(r.parts && r.parts.total && r.parts.rejected === r.parts.total); }
   function liveState(r) { return !!r.state && ["MERGED", "HANDED_OFF", "ABANDONED"].indexOf(r.state) < 0; }
   function inTheWay(r) { return r.needs.length > 0 || r.cycle.length > 0 || r.section === "blocked"; }
 
@@ -1778,12 +1779,14 @@ function createApp(env) {
       .sort(function (a, b) { return closable(b) - closable(a) || byId(a, b); })
       .map(function (e) {
         var p = e.progress, open = openEpics(e), words;
-        if (closable(e)) words = p.total + " of " + p.total + " finished";
+        var count = p.finished + " of " + p.total + " finished" +
+                    (p.rejected > 0 ? ", " + p.rejected + " rejected" : "");
+        if (allRejected(e)) words = "All parts rejected";
+        else if (closable(e)) words = count;
         else if (open.length) {
-          words = p.finished + " of " + p.total + " finished. Waits for " +
-                  open.map(shortName).join(", ") + " to close";
+          words = count + ". Waits for " + open.map(shortName).join(", ") + " to close";
         } else if (!e.parts || !e.parts.total) words = "No parts yet";
-        else words = p.finished + " of " + p.total + " finished";
+        else words = count;
         return { epic: e, words: words };
       });
     if (cards.length) lanes.push({ key: "closing", type: "closing", cards: cards });
@@ -1840,7 +1843,8 @@ function createApp(env) {
             r.hold,
             r.blocked_by.length ? "blocked: " + r.blocked_by.join("; ") : null,
             r.ticked_not_closed && words.indexOf("Built") !== 0 ? "ticked, not closed" : null,
-            parts && r.parts ? r.parts.finished + "/" + r.parts.total + " parts finished" : null,
+            parts && r.parts ? r.parts.finished + "/" + r.parts.total + " parts finished" +
+              (r.parts.rejected > 0 ? ", " + r.parts.rejected + " rejected" : "") : null,
             r.action && r.action.requested_at ? "close requested" : null,
             r.note].filter(Boolean);
   }
@@ -1993,6 +1997,7 @@ function createApp(env) {
     var rest = [p.started ? p.started + " started" : null,
                 p.not_started ? p.not_started + " not started" : null].filter(Boolean);
     if (rest.length) counts.push(rest.join(", "));
+    if (p.rejected > 0) counts.push(p.rejected + " rejected");
     setAttr(lane.bar, "aria-label", p.finished + " finished, " + p.started + " started, " +
             p.not_started + " not started");
     var sig = [p.finished, p.started, p.not_started].join();

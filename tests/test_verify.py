@@ -100,6 +100,23 @@ t
     assert any(c["name"] == "epic_children" and c["status"] == "fail" for c in report["checks"])
 
 
+@pytest.mark.parametrize("epic_status, children, want, message", [
+    ("done", ("done", "superseded", "rejected"), "pass",
+     "3 children decided (2 delivered, 1 rejected)"),
+    ("done", ("rejected", "rejected"), "fail", "every child was rejected"),
+    ("accepted", ("rejected",), "warn", "every child was rejected"),
+    ("done", ("done", "rejected", "accepted"), "fail", "unfinished children: SPEC-9102=accepted"),
+])
+def test_verify_epic_children_with_rejected(cfg_specs, epic_status, children, want, message):
+    cfg, specs = cfg_specs
+    _write_spec(specs, "9004", "## Test plan\nintegration\n", status=epic_status, kind="epic")
+    for i, status in enumerate(children):
+        _write_spec(specs, f"910{i}", "## Test plan\nt\n", status=status, parent="SPEC-9004")
+    check = next(c for c in verify_spec(cfg, "SPEC-9004")["checks"] if c["name"] == "epic_children")
+    assert check["status"] == want
+    assert message in check.values()
+
+
 def test_verify_outbound_refused(cfg_specs):
     cfg, _ = cfg_specs
     with pytest.raises(ValueError, match="outbound|/nw-verify"):

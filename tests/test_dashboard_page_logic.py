@@ -41,7 +41,7 @@ def roadmap_fixture(cfg):
         "SPEC-0999", key="other/SPEC-0999", spec_status="in-progress", campaign="SPEC-0999-x", state="MERGED",
         project="other", frees=2, also_needs=["SPEC-0001", "SPEC-0002"], cycle=["SPEC-0003"],
         park_reason="budget_cap", hold="held by human: wait", blocked_by=["a", "b"],
-        ticked_not_closed=True, parts={"finished": 1, "total": 3}, note="campaign merged",
+        ticked_not_closed=True, parts={"finished": 1, "rejected": 1, "total": 3, "closable": False}, note="campaign merged",
         children=[nested]))
     full["summary"].update(queued=0, ideas=None)
     return {"doc": doc, "lines": RV.text_lines(doc), "full": full, "full_lines": RV.text_lines(full)}

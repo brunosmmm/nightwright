@@ -15,14 +15,14 @@ from .. import org as ORG
 from .. import specs as SP
 from ..rules import INTERNAL_PROJECT
 from ..spec_scope import is_internal_idea
-from ..specmeta import split_frontmatter
+from ..specmeta import DECIDED_CHILD, epic_tally, split_frontmatter
 from . import mailbox as MB
 from . import queue as Q
 from . import store
 
 SCHEMA = "nw.dashboard.roadmap.v1"
 UNFINISHED = ("draft", "proposed", "accepted", "in-progress")
-CLOSED = ("done", "superseded", "rejected")                # an epic child in one of these is finished
+CLOSED = tuple(sorted(DECIDED_CHILD))                      # a spec in one of these is not listed
 SECTIONS = (("running", "Running"), ("parked", "Parked"), ("queued", "Queued"),
             ("can_start", "Can start"), ("unattended", "Started but nobody working on it"),
             ("stopped", "Stopped earlier"), ("needs_acceptance", "Needs acceptance"),
@@ -189,12 +189,14 @@ def _started(row: dict) -> bool:
 
 def _progress(kids: list) -> dict:
     """An epic's bar over `[(status, started)]` of its direct children; superseded and rejected
-    ones are left out."""
+    ones are left out of it, the rejected ones counted apart."""
+    rejected = sum(s == "rejected" for s, _ in kids)
     kids = [(s, b) for s, b in kids if s not in ("superseded", "rejected")]
     finished = sum(s == "done" for s, _ in kids)
     started = sum(s != "done" and b for s, b in kids)
     return {"finished": finished, "started": started,
-            "not_started": len(kids) - finished - started, "total": len(kids)}
+            "not_started": len(kids) - finished - started, "total": len(kids),
+            "rejected": rejected}
 
 
 def _row(rid: str, **fields) -> dict:
@@ -389,8 +391,7 @@ def _section(row: dict, st: dict | None, newest: str | None, blocked: bool,
     if blocked:
         return "blocked"
     if row["kind"] == "epic":
-        closed = parts and parts["total"] and parts["finished"] == parts["total"]
-        return "to_close" if closed else "open_projects"
+        return "to_close" if parts and parts["closable"] else "open_projects"
     if newest == "ABANDONED":
         return "stopped"
     if row["spec_status"] == "in-progress":
@@ -412,13 +413,16 @@ def action_blocker(cfg, row: dict, kind: str) -> str | None:
     if row["state"] and row["state"] not in store.TERMINAL_STATES:
         return f"{sid} has a live campaign {row['campaign']} ({row['state']})"
     epic, parts = row["kind"] == "epic", row["parts"]
-    closable = (bool(parts and parts["total"] and parts["finished"] == parts["total"]) if epic
-                else row["ticked_not_closed"])
+    closable = bool(parts and parts["closable"]) if epic else row["ticked_not_closed"]
     if kind == "close":
         if closable:
             return None
-        return (f"{sid} has unfinished parts or none" if epic else
-                f"{sid} is not fully ticked and open")
+        if not epic:
+            return f"{sid} is not fully ticked and open"
+        # every part rejected: parts exist and none of them is delivered or still undecided
+        if parts and parts["total"] and parts["rejected"] == parts["total"]:
+            return f"every part of {sid} was rejected"
+        return f"{sid} has unfinished parts or none"
     if epic:
         return f"{sid} is an epic: its parts are queued, not the epic"
     if row["spec_status"] != "accepted":
@@ -529,8 +533,12 @@ def _build(cfg) -> dict:
         if rows[sid]["kind"] == "epic":
             kids = [(k, str(fm.get("status") or "")) for k, (fm, _) in specs.items()
                     if str(fm.get("parent") or "") == sid]
+            tally = epic_tally(s for _, s in kids)
             parts[sid] = rows[sid]["parts"] = {
-                "finished": sum(s in CLOSED for _, s in kids), "total": len(kids)}
+                "finished": tally["delivered"], "rejected": tally["rejected"],
+                "total": tally["total"],
+                "closable": bool(tally["total"]) and not tally["undecided"]
+                and not tally["all_rejected"]}
             rows[sid]["progress"] = _progress(
                 [(s, k in spec_keys and rows[k]["started"]) for k, s in kids])
 
@@ -585,7 +593,10 @@ def _text_row(row: dict, nested: bool) -> str:
     if row["ticked_not_closed"]:
         bits.append("ticked, not closed")
     if row["parts"]:
-        bits.append(f"{row['parts']['finished']}/{row['parts']['total']} parts finished")
+        words = f"{row['parts']['finished']}/{row['parts']['total']} parts finished"
+        if row["parts"]["rejected"]:
+            words += f", {row['parts']['rejected']} rejected"
+        bits.append(words)
     if row["note"]:
         bits.append(row["note"])
     return "  ".join(" ".join(str(b).split()) for b in bits)     # one row, one line

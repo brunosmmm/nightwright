@@ -68,7 +68,7 @@ Unit-level testing belongs in each child spec.>
 
 ## Definition of done
 
-- [ ] All child specs `done` or `superseded` (the linter gates this).
+- [ ] All child specs `done`, `superseded` or `rejected`, not all rejected (the linter gates this).
 - [ ] Integration test plan executed; `uv run pytest` green.
 - [ ] Acceptance criteria met; epic body reflects what shipped.
 - [ ] `docs/LEDGER.md` regenerated.
