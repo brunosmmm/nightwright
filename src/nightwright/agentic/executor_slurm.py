@@ -387,13 +387,22 @@ def sbatch_argv(cfg, sett: dict, job: Path, h: dict, nw: list[str],
 
 WCKEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 ACCT_CACHE_S = 300.0
+ACCT_PROBE_S = 5.0                  # SPEC-0643: the bound of every accounting call
 _ACCT_ON: dict = {}
 ACCT_FIELDS = "JobID,State,Elapsed,TotalCPU,MaxRSS,NodeList,ExitCode"
 
 
+def _acct_run(sett: dict, name: str, *args) -> subprocess.CompletedProcess:
+    """`_run` for an accounting call: never longer than `ACCT_PROBE_S` (SPEC-0643)."""
+    return _run(sett, name, *args,
+                timeout=min(ACCT_PROBE_S, sett["call_timeout_s"] or ACCT_PROBE_S))
+
+
 def accounting_on(sett: dict) -> bool:
-    """SPEC-0514: `scontrol show config` reports an `AccountingStorageType` other than none
-    (cached `ACCT_CACHE_S`). False when Slurm cannot say: nothing then calls `sacct`."""
+    """SPEC-0514, amended by SPEC-0643: `scontrol show config` reports an
+    `AccountingStorageType` other than none and `sacctmgr show cluster` lists this
+    `ClusterName` (cached `ACCT_CACHE_S`). False when either cannot be confirmed: no `--wckey`
+    then, and no `sacct` call for the accounting block."""
     key = (sett.get("conf"), sett.get("bin_dir"))
     now = time.monotonic()
     hit = _ACCT_ON.get(key)
@@ -401,10 +410,16 @@ def accounting_on(sett: dict) -> bool:
         return hit[1]
     on = False
     try:
-        p = _run(sett, "scontrol", "show", "config")
+        p = _acct_run(sett, "scontrol", "show", "config")
         if p.returncode == 0:
-            m = re.search(r"^AccountingStorageType\s*=\s*(\S+)", p.stdout or "", re.M)
-            on = bool(m) and m.group(1).split("/")[-1].lower() not in ("none", "(null)", "null")
+            kind = re.search(r"^AccountingStorageType\s*=\s*(\S+)", p.stdout or "", re.M)
+            name = re.search(r"^ClusterName\s*=\s*(\S+)", p.stdout or "", re.M)
+            if name and kind and kind.group(1).split("/")[-1].lower() not in ("none", "(null)",
+                                                                             "null"):
+                # storage alone is not enough: an unregistered cluster never gets a row
+                p = _acct_run(sett, "sacctmgr", "-n", "-P", "show", "cluster", "format=cluster")
+                on = p.returncode == 0 and name.group(1).lower() in {
+                    ln.strip().lower() for ln in (p.stdout or "").splitlines()}
     except SlurmUnavailable:
         pass
     _ACCT_ON[key] = (now, on)
@@ -423,9 +438,10 @@ def _mem_mb(text: str):
 def acct_block(sett: dict, jid: int) -> dict | None:
     """SPEC-0514: the job-level `slurm` block from `sacct -P -j JID` (MaxRSS is per step, so
     the rows are folded: the max over steps; State, Elapsed, TotalCPU, ExitCode, NodeList
-    from the job's own row), or None when `sacct` has no such job yet or cannot answer."""
+    from the job's own row), or None when `sacct` has no finished row of the job yet or cannot
+    answer."""
     try:
-        p = _run(sett, "sacct", "-P", "-n", "-o", ACCT_FIELDS, "-j", jid)
+        p = _acct_run(sett, "sacct", "-P", "-n", "-o", ACCT_FIELDS, "-j", jid)
     except SlurmUnavailable:
         return None
     if p.returncode != 0:
@@ -440,9 +456,10 @@ def acct_block(sett: dict, jid: int) -> dict | None:
         mb = _mem_mb(f[4])
         if mb is not None:
             rss.append(mb)
-    if head is None:
+    state = head[1].split(" ")[0] if head else None
+    if head is None or state in PENDING | RUNNING:      # SPEC-0643: not finished, not a block
         return None
-    return {"JobID": jid, "State": head[1].split(" ")[0], "Elapsed": head[2],
+    return {"JobID": jid, "State": state, "Elapsed": head[2],
             "TotalCPU": head[3], "MaxRSS": f"{max(rss):g}M" if rss else None,
             "MaxRSS_mb": max(rss) if rss else None, "NodeList": head[5],
             "ExitCode": head[6]}

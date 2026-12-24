@@ -2,7 +2,7 @@
 id: SPEC-0643
 title: "Slurm accounting counts as on only when sacct can answer for this cluster, and a gate result never waits for a sacct row"
 short_title: No 30 s wait for Slurm accounting
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-23
 updated: 2026-12-23

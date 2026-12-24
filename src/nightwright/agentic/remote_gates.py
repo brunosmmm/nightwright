@@ -1394,9 +1394,6 @@ def poll(worker: dict, job_id: str, after: int = 0) -> str | None:
     return _status_of(got[1])
 
 
-SACCT_RETRY_S = 30.0                # SPEC-0514: `sacct` lags the end of a job
-
-
 def _poll_status(worker: dict, job_id: str) -> dict:
     """The last `status` line of `poll JOB` (no renew), `{}` when the worker cannot answer."""
     got = _call(worker, "poll", job_id, "--from", 1 << 30)
@@ -1426,21 +1423,16 @@ def accounting(cfg, worker: dict, job_id: str, frame: dict, gates_dir: Path, seq
                results) -> dict | None:
     """SPEC-0514: after a Slurm job's `done` (its frame carries `slurm_job_id`), the worker's
     `slurm` accounting block merged into the gate records and the job record. Best effort: one
-    retry after `SACCT_RETRY_S` while the worker says accounting is on but has no row yet;
-    never raises. A local job (no `slurm_job_id`) or accounting off costs no call."""
+    poll, never a wait or a retry (SPEC-0643), so a block that is not there yet is left out;
+    never raises. A local job (no `slurm_job_id`) costs no call."""
     if not isinstance(frame.get("slurm_job_id"), int):
         return None
     try:
-        for attempt in (0, 1):
-            st = _poll_status(worker, job_id)
-            blk = st.get("slurm")
-            if isinstance(blk, dict):
-                merge_slurm(gates_dir, seq, results, blk)
-                RJ.update(cfg, job_id, slurm=blk)
-                return blk
-            if not st.get("slurm_pending") or attempt:
-                return None
-            time.sleep(SACCT_RETRY_S)
+        blk = _poll_status(worker, job_id).get("slurm")
+        if isinstance(blk, dict):
+            merge_slurm(gates_dir, seq, results, blk)
+            RJ.update(cfg, job_id, slurm=blk)
+            return blk
     except Exception as e:                      # noqa: BLE001 -- accounting never fails a gate
         print(f"nw: slurm accounting for {job_id}: {e}", file=sys.stderr)
     return None

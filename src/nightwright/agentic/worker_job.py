@@ -835,8 +835,8 @@ def poll(cfg, job_id, after: int, renew: bool, stdout) -> int:
 
 def _acct_extra(cfg, job: Path) -> dict:
     """SPEC-0514: a finished Slurm job's accounting for `poll`: `slurm: {...}` once `sacct` has
-    it, `slurm_pending: true` while accounting is on but the job is not in it yet. Nothing for a
-    local job or when accounting is off (no `sacct` call)."""
+    its finished row, `slurm_pending: true` while accounting is on (SPEC-0643) and it has none
+    yet. Nothing for a local job or when accounting is off (no `sacct` call)."""
     rec = runproc.read_json(job / "job.json") or {}
     if not isinstance(rec.get("slurm_job_id"), int):
         return {}

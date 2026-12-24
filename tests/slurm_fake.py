@@ -1,7 +1,7 @@
 """A fake Slurm CLI for tests (SPEC-0510; used by SPEC-0508 and SPEC-0511..0515 too).
 
 `SlurmFake(tmp_path)` writes executable fakes `sbatch`, `squeue`, `scontrol`, `scancel`, `sacct`,
-`sinfo` and `sstat` into a dir the test puts first on `PATH` (`fake.install(monkeypatch)` or
+`sacctmgr`, `sinfo` and `sstat` into a dir the test puts first on `PATH` (`fake.install(monkeypatch)` or
 `fake.env(base)`), backed by one JSON state file (flocked). Every call's argv is recorded
 (`fake.calls("sbatch")`). The test drives job transitions:
 
@@ -17,7 +17,9 @@ The JSON records have the shape of real Slurm 26.05 output (`tests/fixtures/slur
 a list, numbers as `{set, infinite, number}`. `squeue` lists only jobs not yet ended (an unknown
 id exits 1 "Invalid job id specified"); `scontrol show job` knows ended jobs until forgotten
 (then an empty list, exit 0); `sacct` says accounting is disabled (no slurmdbd), as on the box,
-until `fake.accounting()` (SPEC-0514: `show config` reports slurmdbd, `fake.acct(jid, rows)`).
+until `fake.accounting()` (SPEC-0514: `show config` reports slurmdbd, `fake.acct(jid, rows)`);
+`sacctmgr show cluster` lists the cluster (`CLUSTER`) unless `accounting(registered=False)`
+(SPEC-0643).
 
 `scancel N` cancels (CANCELLED; a running job's process group gets SIGTERM); `scancel --batch
 --signal=TERM N` sends TERM to the job's batch process only and leaves the state to the process.
@@ -36,7 +38,8 @@ from pathlib import Path
 
 from waits import WAIT_S
 
-COMMANDS = ("sbatch", "squeue", "scontrol", "scancel", "sacct", "sinfo", "sstat")
+COMMANDS = ("sbatch", "squeue", "scontrol", "scancel", "sacct", "sacctmgr", "sinfo", "sstat")
+CLUSTER = "fake-cluster"
 FIXTURES = Path(__file__).parent / "fixtures" / "slurm"
 ENDED = ("COMPLETED", "FAILED", "CANCELLED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL",
          "PREEMPTED", "BOOT_FAIL", "DEADLINE")
@@ -213,7 +216,9 @@ def run(st, name, args):
             return 0, "".join(f"LicenseName={k}\n    Total={v} Used=0 Free={v} Reserved=0 "
                               f"Remote=no\n" for k, v in st["licenses"].items()), ""
         if pos[:2] == ["show", "config"]:
-            return 0, ("SelectType              = select/cons_tres\n"
+            cluster = st.get("cluster_name", %(cluster)r)
+            return 0, (("ClusterName             = " + cluster + "\n" if cluster else "") +
+                       "SelectType              = select/cons_tres\n"
                        "ProctrackType           = proctrack/cgroup\n"
                        "TaskPlugin              = task/cgroup,task/affinity\n"
                        "AccountingStorageType   = " + ("accounting_storage/slurmdbd"
@@ -257,6 +262,12 @@ def run(st, name, args):
             return 1, "", "Slurm accounting storage is disabled"
         jid = str(o.get("j") or o.get("jobs") or "")
         return 0, "\n".join((jobs.get(jid) or {}).get("acct") or []), ""
+    if name == "sacctmgr":
+        if pos[-3:] != ["show", "cluster", "format=cluster"]:
+            return 1, "", f"sacctmgr: unsupported {args}"
+        if not st.get("accounting"):
+            return 1, "", "You are not running a supported accounting_storage plugin"
+        return 0, "\n".join(st.get("clusters") or []), ""
     if name == "sinfo":
         if "version" in o:
             return 0, "slurm 26.05.5", ""
@@ -283,7 +294,7 @@ class SlurmFake:
                          "node": str(FIXTURES / "scontrol_show_node.json")},
             "licenses": {"jerome_target": 3} if licenses is None else licenses}))
         prog = self.root / "fake.py"
-        prog.write_text(_PROGRAM % {"ended": ENDED})
+        prog.write_text(_PROGRAM % {"ended": ENDED, "cluster": CLUSTER})
         for name in COMMANDS:
             p = self.bin / name
             p.write_text(f"#!/bin/sh\nexec {sys.executable} {prog} {name} \"$@\"\n")
@@ -341,9 +352,16 @@ class SlurmFake:
     def end(self, jid, state: str, exit_code: int = 0) -> None:
         self._set(jid, state=state, reason="None", exit_code=exit_code, pid=None)
 
-    def accounting(self, on: bool = True) -> None:
-        """`AccountingStorageType` is slurmdbd (`sacct` answers from `acct()`), or none."""
-        self._edit(lambda st: st.__setitem__("accounting", bool(on)))
+    def accounting(self, on: bool = True, registered: bool = True) -> None:
+        """`AccountingStorageType` is slurmdbd (`sacct` answers from `acct()`), or none;
+        `registered`: the accounting database knows this cluster."""
+        self._edit(lambda st: st.update(accounting=bool(on),
+                                        clusters=[CLUSTER] if registered else []))
+
+    def clusters(self, *names: str, own: str | None = CLUSTER) -> None:
+        """`sacctmgr show cluster` lists `names`; `scontrol show config` says `ClusterName`
+        is `own` (None: no such line)."""
+        self._edit(lambda st: st.update(clusters=list(names), cluster_name=own))
 
     def acct(self, jid, *rows: str) -> None:
         """The `sacct -P -n -o JobID,State,Elapsed,TotalCPU,MaxRSS,NodeList,ExitCode` rows."""
