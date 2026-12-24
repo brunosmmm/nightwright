@@ -2,9 +2,10 @@
 id: SPEC-0645
 title: "Campaign implementers leave the affected tests to the gate and run only the test files they touched"
 short_title: "Leave affected tests to the gate"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-23
+updated: 2026-12-23
 kind: feature
 source_idea: IDEA-1593
 depends_on: [SPEC-0378]
