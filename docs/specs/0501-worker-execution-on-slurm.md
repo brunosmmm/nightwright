@@ -25,6 +25,9 @@ Decided by the human; where the text below disagrees, this section wins.
 - Phase 3 no longer waits for Phase 2. Phase 1's exit criterion is met: the measured table is in
   SPEC-0514's Deployed run.
 - `nw queue jobs top` is not required (SPEC-0512).
+- **Phase 3 is smaller.** nw keeps its limit of jobs in flight per worker and its gate-job tokens (SPEC-0519
+  is rejected), and its drain, cooldown and local fallback (SPEC-0520). What goes: the retry on another
+  worker, the synchronous gate path and pull workers.
 
 ## Context
 
@@ -217,8 +220,8 @@ Phase 2, the new box (draft):
 
 Phase 3, retire (draft):
 
-- [ ] SPEC-0519 — Retire count slots and gate-job tokens.
-- [ ] SPEC-0520 — Retire placement, cooldown, cross-worker retry, drain internals and lost-job kill paths.
+- SPEC-0519 (rejected) — Retire gate-job tokens; not worth it on one server.
+- [ ] SPEC-0520 — Retire the cross-worker retry and the synchronous gate-job path.
 - [ ] SPEC-0521 — Retire pull workers.
 
 Sequencing: SPEC-0503 first (every Phase 1 child plugs into it); SPEC-0504 and SPEC-0509 before
@@ -233,8 +236,8 @@ exit criterion.
 - [ ] Every remote gate, gate job, sentinel/cadence job and persona run on a Slurm worker is a
       Slurm job named by its nw id, with explicit cpus and memory, inside a cgroup that enforces
       both.
-- [ ] No two jobs together exceed a node's schedulable cores or memory (Slurm admission); nw's
-      own slot/token admission is gone (Phase 3).
+- [ ] No two jobs together exceed a node's schedulable cores or memory (Slurm admission).
+      *(Amended 2026-12-23: nw's own limit on jobs in flight stays, SPEC-0519.)*
 - [ ] `nw queue jobs` lists, holds, releases, re-classes, requeues and cancels nw jobs
       by nw id against the real Slurm.
 - [ ] Gate records carry requested and measured cpu/memory for every remote gate.

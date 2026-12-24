@@ -9,7 +9,7 @@ updated: 2026-12-23
 milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, workers, slurm, cleanup]
-depends_on: [SPEC-0519, SPEC-0515, SPEC-0634]
+depends_on: [SPEC-0515, SPEC-0521, SPEC-0634]
 ---
 
 ## Context
@@ -168,7 +168,7 @@ About 450 source lines go.
 
 ## Rollout / migration
 
-After SPEC-0519. Implement as two commits, each with its tests: first the retry and worker ordering, then
+After SPEC-0521, which removes the pull-worker callers of the same code. Implement as two commits, each with its tests: first the retry and worker ordering, then
 the synchronous path. Coordinator and worker can be updated in either order. A new coordinator never
 sends `gate-job`, and the current one already uses `submit` with this server.
 

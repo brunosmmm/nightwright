@@ -2,7 +2,7 @@
 id: SPEC-0519
 title: "Retire nw's gate-job tokens and line: Slurm orders waiting jobs; nw keeps one in-flight limit per worker"
 short_title: Retire gate-job tokens
-status: accepted
+status: rejected
 owner: user
 created: 2026-11-09
 updated: 2026-12-23
@@ -10,8 +10,20 @@ milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, workers, slurm, cleanup]
 depends_on: [SPEC-0510, SPEC-0511, SPEC-0634]
-supersedes: [SPEC-0500]
 ---
+
+## Why this was rejected (2026-12-23)
+
+The change costs more than it returns on one server:
+
+- nw allows 16 jobs in flight there. The server's 62 GB fits about 20 of the usual 3 GB jobs, so nw's
+  limit and Slurm's are nearly the same, and few jobs would wait in Slurm instead of in nw.
+- Only about 135 lines can go. The slot files must stay, because safe worker updates depend on them.
+  A new per-requester limit and a reserved share would replace what goes.
+- The rollout is delicate: code from before the change reads a limit above 16 as 1.
+
+SPEC-0500 stays in force. Reopen this if jobs often wait for an nw slot while the server has room. The
+design that was considered follows.
 
 ## Context
 

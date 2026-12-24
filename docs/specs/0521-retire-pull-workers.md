@@ -119,7 +119,7 @@ In total about 1,800 source lines and 1,900 test lines go.
 
 ## Rollout / migration
 
-Independent of SPEC-0519 and SPEC-0520. All three edit `remote_gates.py`, so whichever merges later has to
+Goes before SPEC-0520. Both edit `remote_gates.py`, so whichever merges later has to
 rebase. If SPEC-0520 has merged first, some branches listed here are already gone. No data needs
 migrating.
 

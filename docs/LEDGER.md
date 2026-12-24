@@ -315,9 +315,9 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [ ] [SPEC-0516](./specs/0516-new-box-slurm-controller-and-second-node.md) New box as Slurm controller and big node; the current box joins as a configless slurmd; nw workers bootstrap --slurm — rejected
   - [ ] [SPEC-0517](./specs/0517-multi-node-job-spool.md) Multi-node job spool: job dirs and repo caches on a shared /srv/nw, checkouts on node-local scratch — rejected
   - [ ] [SPEC-0518](./specs/0518-shared-box-slurm-policy.md) Shared-box policy: a compute partition and human QOS for other heavy work; nw never preempts humans and is capped — rejected
-  - [ ] [SPEC-0519](./specs/0519-retire-count-slots-and-gate-job-tokens.md) Retire nw's own admission: count-based gate slots, persona slots and SPEC-0500 gate-job tokens give way to Slurm — draft
-  - [ ] [SPEC-0520](./specs/0520-retire-placement-cooldown-retry-drain-lost-paths.md) Retire nw's placement, worker cooldown, cross-worker retry, drain internals, lease and lost-job kill paths, and the sync gate-job path — draft
-  - [ ] [SPEC-0521](./specs/0521-retire-pull-workers.md) Retire pull workers: remove the coordinator job API, pull_jobs, pull_worker and nw serve --jobs — draft
+  - [ ] [SPEC-0519](./specs/0519-retire-count-slots-and-gate-job-tokens.md) Retire nw's gate-job tokens and line: Slurm orders waiting jobs; nw keeps one in-flight limit per worker — rejected
+  - [ ] [SPEC-0520](./specs/0520-retire-placement-cooldown-retry-drain-lost-paths.md) Retire the cross-worker gate retry and the synchronous gate-job path — accepted
+  - [ ] [SPEC-0521](./specs/0521-retire-pull-workers.md) Retire pull workers: remove the coordinator job API, pull_jobs, pull_worker and nw serve --jobs — accepted
 - **[SPEC-0552](./specs/0552-leaner-agentic-campaign-loop.md) — Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions)** · accepted · (7/9 done)
   - [x] [SPEC-0553](./specs/0553-role-tiers-backend-mapping-and-size-tone-cap.md) Role tiers (marshal/judge/deep), per-backend tier mapping and the hand-only size/tone cap — done
   - [x] [SPEC-0554](./specs/0554-marshal-review-packet-and-delta-reviews.md) Marshal review packet (packet-loop-N.json) and delta reviews from loop 2 — done
@@ -360,9 +360,8 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0496](./specs/0496-subagent-worktree-commit-allowlist.md) | Sub-agents in a worktree can commit; allowed command forms are documented | feature | accepted | — | 2026-11-09 |
 | [SPEC-0501](./specs/0501-worker-execution-on-slurm.md) | Worker execution on Slurm: Slurm owns admission, placement, priorities and queues for gate and persona jobs | epic | accepted | M9: agentic workflow | 2026-12-23 |
 | [SPEC-0513](./specs/0513-slurm-jobs-survive-laptop-sleep.md) | Slurm jobs survive a sleeping coordinator: no lease self-cancel, pending time does not count against the deadline, re-attach on wake | feature | in-progress | M9: agentic workflow | 2026-11-10 |
-| [SPEC-0519](./specs/0519-retire-count-slots-and-gate-job-tokens.md) | Retire nw's own admission: count-based gate slots, persona slots and SPEC-0500 gate-job tokens give way to Slurm | feature | draft | M9: agentic workflow | 2026-11-09 |
-| [SPEC-0520](./specs/0520-retire-placement-cooldown-retry-drain-lost-paths.md) | Retire nw's placement, worker cooldown, cross-worker retry, drain internals, lease and lost-job kill paths, and the sync gate-job path | feature | draft | M9: agentic workflow | 2026-12-23 |
-| [SPEC-0521](./specs/0521-retire-pull-workers.md) | Retire pull workers: remove the coordinator job API, pull_jobs, pull_worker and nw serve --jobs | feature | draft | M9: agentic workflow | 2026-12-23 |
+| [SPEC-0520](./specs/0520-retire-placement-cooldown-retry-drain-lost-paths.md) | Retire the cross-worker gate retry and the synchronous gate-job path | feature | accepted | M9: agentic workflow | 2026-12-23 |
+| [SPEC-0521](./specs/0521-retire-pull-workers.md) | Retire pull workers: remove the coordinator job API, pull_jobs, pull_worker and nw serve --jobs | feature | accepted | M9: agentic workflow | 2026-12-23 |
 | [SPEC-0552](./specs/0552-leaner-agentic-campaign-loop.md) | Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions) | epic | accepted | — | 2026-11-11 |
 | [SPEC-0556](./specs/0556-resumable-implementer-and-reviewer-sessions.md) | Resumable implementer and reviewer sessions per backend, with a fresh-session fallback | feature | in-progress | — | 2026-11-11 |
 | [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) | Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) | feature | accepted | — | 2026-11-12 |
@@ -969,6 +968,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0516](./specs/0516-new-box-slurm-controller-and-second-node.md) | New box as Slurm controller and big node; the current box joins as a configless slurmd; nw workers bootstrap --slurm | feature | rejected | M9: agentic workflow | 2026-12-23 |
 | [SPEC-0517](./specs/0517-multi-node-job-spool.md) | Multi-node job spool: job dirs and repo caches on a shared /srv/nw, checkouts on node-local scratch | feature | rejected | M9: agentic workflow | 2026-12-23 |
 | [SPEC-0518](./specs/0518-shared-box-slurm-policy.md) | Shared-box policy: a compute partition and human QOS for other heavy work; nw never preempts humans and is capped | feature | rejected | M9: agentic workflow | 2026-12-23 |
+| [SPEC-0519](./specs/0519-retire-count-slots-and-gate-job-tokens.md) | Retire nw's gate-job tokens and line: Slurm orders waiting jobs; nw keeps one in-flight limit per worker | feature | rejected | M9: agentic workflow | 2026-12-23 |
 | [SPEC-0527](./specs/0527-federation-bounded-relay-mail-and-two-remote-verbs.md) | Federation, bounded: relay, mail and two remote verbs | feature | superseded | — | 2026-11-10 |
 | [SPEC-0537](./specs/0537-conductor-must-clear-main-dirty-itself-a-stray.md) | Conductor clears main_dirty itself | feature | superseded | — | 2026-11-11 |
 | [SPEC-0542](./specs/0542-main-dirty-plan-and-escalate.md) | main_dirty is conductor-owned; plan the clear and escalate it | feature | superseded | — | 2026-11-11 |
