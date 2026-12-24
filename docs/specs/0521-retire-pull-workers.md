@@ -149,7 +149,7 @@ commits in Design. No data needs migrating.
 - [x] Spec body updated to match what shipped.
 - [x] `docs/LEDGER.md` regenerated; `python3 tools/spec_lint.py` exits 0.
 
-## As shipped
+### As shipped
 
 The automated tests and the review (score 83) passed; every acceptance criterion is met. The manual check
 after merge (`nw workers list` and `nw workers check morais-server` succeed, and one `nw gate run` passes on
