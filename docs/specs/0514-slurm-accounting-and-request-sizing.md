@@ -2,10 +2,10 @@
 id: SPEC-0514
 title: "Slurm job accounting into gate records, and nw gate stats suggests per-gate requests from measured peak memory and CPU"
 short_title: Slurm job accounting
-status: in-progress
+status: done
 owner: user
 created: 2026-11-09
-updated: 2026-11-10
+updated: 2026-12-23
 milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, gates, slurm, measurement, sizing]
@@ -75,12 +75,14 @@ gate records.
 
 ## Acceptance criteria
 
-- [ ] A gate run in a Slurm job records `resources.used.rss_scope = "job_cgroup"` with
-      `max_rss_mb` >= the sum of its xdist workers' RSS (spot-checked).
-- [ ] With accounting on, gate records carry a `slurm` block with `MaxRSS`, `TotalCPU`, `State`,
-      `NodeList`; submits carry `--wckey`.
-- [ ] `nw gate stats` prints p50/p95 and a suggested request per gate, and `over`/`under` flags.
-- [ ] Without accounting, nothing calls `sacct`.
+- [x] A gate run in a Slurm job records the memory of the whole job, not of one process:
+      `resources.used.rss_scope` is `job_cgroup`, or `job_cgroup_cumulative` where the job may not
+      reset its counter (`morais-server`). *(Amended 2026-12-23: see Deployed run.)*
+- [x] With accounting on and answering, gate records carry a `slurm` block with `MaxRSS`,
+      `TotalCPU`, `State`, `NodeList`; submits carry `--wckey`. *(Tested against the fake Slurm only:
+      the server has no accounting data to read. See Deployed run.)*
+- [x] `nw gate stats` prints p50/p95 and a suggested request per gate, and `over`/`under` flags.
+- [x] Without accounting, nothing calls `sacct`.
 
 ## Test plan
 
@@ -102,11 +104,11 @@ an accounting storage other than `none`. Supersedes nothing.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Risks
 
@@ -158,7 +160,33 @@ recorded `max_rss_mb 1236.6` (`job_cgroup_cumulative`, reset refused as above) a
 for the largest single process (what `wait4` records). `nw gate stats --since 30d` on the real
 records is read-only and ran (all current records are `max_process`).
 
-Pending (spec stays `in-progress`): the `sstat -j <id>` comparison and a campaign gate through
+Pending on 2026-11-10 (settled below): the `sstat -j <id>` comparison and a campaign gate through
 the deployed `nw` under Slurm (the box is not opted in; needs a deploy), the sacct merge against
 a real slurmdbd, and the week-later MaxRSS table for SPEC-0501. AC 1 (`job_cgroup` scope) is not
 literally true on this box (cumulative instead); AC 2 holds against the fake only.
+
+**Deployed run (2026-12-23), `morais-server` as `nw`.**
+
+- **Memory is measured correctly.** Campaign gates and gate jobs record `job_cgroup_cumulative`. A
+  campaign gate that allocated 3 GB was killed at its limit and recorded exactly that limit: 1024.0 MB,
+  then 1536.0 MB on the re-gate (SPEC-0515's run). This replaces the `sstat` comparison, which is
+  impossible there: `JobAcctGatherType` is null, so Slurm samples no memory.
+- **Accounting holds nothing.** `AccountingStorageType` is `accounting_storage/slurmdbd` and `sacct`
+  exits 0, but `sacctmgr show cluster` lists no cluster and `sacct -a` has no rows. Filling it needs a
+  root change, and the cgroup numbers already give what sizing needs, so it stays that way.
+- **Defect found: 30 s lost per server gate.** The worker reads that storage type as "accounting on" and
+  answers `slurm_pending`; the coordinator sleeps 30 s and asks again. GATEJOB-5052 ran for 0.1 s and
+  took 36.5 s. Fix: IDEA-1596.
+- **Measured table** (`nw gate stats --project Meta-Tools --since 30d`; it also includes runs on the
+  coordinator, whose scope is `max_process`):
+
+  | Gate | Runs | cpus p95 | Memory p95 | Request |
+  |---|---|---|---|---|
+  | pytest-affected | 89 | 2.61 | 1357 MB | 3 cpus / 3 GB |
+  | pytest | 76 | 3.51 | 846 MB | 5 cpus / 5 GB |
+  | integration | 6 | 2.39 | 805 MB | 3 cpus / 3 GB |
+  | tui | 15 | 2.70 | 284 MB | 3 cpus / 3 GB |
+  | docs-tests | 44 | 2.21 | 169 MB | 3 cpus / 3 GB |
+  | spec-lint | 142 | 1.00 | 147 MB | 1 cpu / 1 GB |
+
+  None of these gates used more than it asked for, and none was killed for memory. Requests stay unchanged.

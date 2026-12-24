@@ -1,7 +1,7 @@
 ---
 id: SPEC-0518
 title: "Shared-box policy: a compute partition and human QOS for other heavy work; nw never preempts humans and is capped"
-status: draft
+status: rejected
 owner: user
 created: 2026-11-09
 updated: 2026-12-23
@@ -11,19 +11,20 @@ tags: [agentic, slurm, policy, multi-tenant]
 depends_on: [SPEC-0510, SPEC-0511, SPEC-0512]
 ---
 
-## Decision by the human (2026-12-23)
+## Why this was rejected (2026-12-23)
 
-The server **is shared**: it also does other work, outside nightwright. This spec is therefore wanted,
-and no longer waits for SPEC-0516 (rejected: there is one server, `morais-server`, and the old box does
-not come back). It stays `draft` because the design below must first be rewritten:
+The server already has what this spec was for, so there is nothing to build:
 
-- It names `big` and a two-node cluster; the only node is `morais-server`.
-- It relies on QOS and account limits, which need `slurmdbd`. The audit of 2026-12-22 found no sign
-  of one. Prefer partition limits or a node-level reservation, which work without it.
-- Find out first how the other work runs: through Slurm, or beside it. Beside it, only a
-  reservation (`CoreSpecCount` / `MemSpecLimit`) protects it. Slurm's recorded memory (about 62 GB on
-  2026-11-16) is below the server's 92 GB, so such a reservation may already exist: check before
-  changing it, and do not raise it by mistake.
+- **Memory is set aside.** The server has 95,211 MB and Slurm may hand out 61,915 MB. The other 33 GB
+  is out of nightwright's reach. Work outside Slurm used about 17 GB when measured, nearly all of it one
+  language-model server.
+- **The other work is light on processors.** The whole server's load was about 4 on 112 threads.
+- **It does not run through Slurm**, so the partitions, QOS and account limits below would never see
+  it. The heavy work goes elsewhere (the human, 2026-12-23).
+- QOS and account limits also need Slurm's accounting database, which has no cluster registered.
+
+If heavy work does come to the server, lower Slurm's `RealMemory` or set `CoreSpecCount`: a config
+change by its administrator, not nightwright code. The original draft follows, unchanged.
 
 ## Context
 

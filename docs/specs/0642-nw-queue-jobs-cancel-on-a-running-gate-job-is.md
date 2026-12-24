@@ -207,18 +207,12 @@ runner to get the fix. No data migration.
 
 ### As shipped
 
-The automated tests and the review (score 82) passed. The manual live Slurm check (slow
-`nw gate run`, then `nw queue jobs cancel <GATEJOB>`: expect `cancelled`, exit 130, no worker
-cooldown) is **pending post-merge**: the steward ran it on `main` before this spec merged and
-saw the old behaviour (`transport_error`, exit 4, cooldown), which reproduces the bug and does
-not test the fix. After merge and `nw workers update`, the steward reruns the exact check; a
-failure there is filed as a fix idea.
+The automated tests and the review (score 82) passed.
 
-**The Definition of done tick does not mean the manual check was run.** In the line
-"Test plan executed; automated tests pass; manual steps performed", only the automated tests ran
-against the fix; the manual steps are **not performed**. The box is ticked because `status: done`
-requires every box (spec-lint) and the line's text may not be reworded. The steward agreed to
-`done` with the live check pending (mail `conductor:543`).
+**Live check, run after the merge (2026-12-23, `morais-server` on the updated worker): passed.** A
+`sleep 180` run, GATEJOB-5051, was cancelled with `nw queue jobs cancel` while running (Slurm 1390). It
+ended `cancelled`, exit 130, and the worker got no cooldown. The same check before the fix
+(GATEJOB-5050) ended `transport_error`, exit 4.
 
 ## Open questions
 

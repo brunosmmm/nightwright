@@ -1,7 +1,7 @@
 ---
 id: SPEC-0512
 title: "nw queue jobs: list, hold, release, top, bump, class, requeue and cancel nw's Slurm jobs by nw id"
-status: in-progress
+status: done
 owner: user
 created: 2026-11-09
 updated: 2026-12-23
@@ -92,11 +92,11 @@ existing SSH. Every verb is filtered to jobs whose user is `nw` and whose name i
 
 ## Acceptance criteria
 
-- [x] `nw queue jobs` lists the box's nw Slurm jobs with pending reasons. *(Real box, through
-      the forced-command grammar, as bruno; through the `nw` user: pending the deploy.)*
-- [x] hold/release/top/bump/class/requeue/cancel act on the right Slurm job when given an nw id,
-      a campaign id, a GATEJOB id or a Slurm id, and refuse a non-nw job. *(`top` is accepted
-      on the right job, but on the box it reorders nothing yet: see As shipped.)*
+- [x] `nw queue jobs` lists the box's nw Slurm jobs with pending reasons. *(Real box, through the
+      forced-command grammar, as bruno; and on `morais-server` as `nw`, 2026-12-23.)*
+- [x] hold/release/bump/class/requeue/cancel act on the right Slurm job when given an nw id,
+      a campaign id, a GATEJOB id or a Slurm id, and refuse a non-nw job. *(`top` was dropped from
+      this criterion on 2026-12-23: see As shipped.)*
 - [x] Each verb appends `queue_job_governed`.
 - [x] The forced-command grammar refuses any verb or argument outside the table.
 
@@ -155,29 +155,31 @@ grammar"). Jobs were real nw jobs (`nw worker submit`, bundles, `sleep` gates):
   release, top x2, requeue, cancel x3, class), `by=bruno`. All jobs ended; the temp dir was
   removed.
 
-**Pending:** the same through the `nw` user (deployed worker + box opted into `executor:
-slurm`, the human's call); a visible `top` (needs a priority weight on the box). Until then
-`in-progress`.
+
 
 **Deployed run (2026-12-23).** On `morais-server` as `nw`: requeue, hold, bump, release, class and cancel
 worked on GATEJOB-5045 (Slurm 1363; the first requeue came before the job had reached Slurm and
 failed, a repeat worked). `nw queue jobs` listed two pending jobs at once, 1372 (Resources) and 1373
 (Priority). **`top` is refused there:** "scontrol top: Access/permission denied for job 1373". The server's
 `SchedulerParameters` is empty, so it lacks `enable_user_top`, and all priority weights are 0. This
-spec stays `in-progress` for `top` alone; it needs a root change to the server's Slurm config.
+needs a root change to the server's Slurm config.
+
+**Decision (2026-12-23): `top` is not required.** The server's Slurm config stays as it is, so `top`
+is outside this spec's acceptance. The command stays and reports Slurm's refusal. Even on the old box,
+where Slurm accepted it, it reordered nothing. To put one job ahead of the others, move it to a
+higher class (`nw queue jobs class JOB campaign`) or hold the others.
 
 ## Rollout / migration
 
-Human adds `SchedulerParameters=enable_user_top` (root, `scontrol reconfigure`). Deploy worker
-then coordinator. Supersedes nothing.
+Deploy worker then coordinator. No server config change is needed. Supersedes nothing.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Risks
 

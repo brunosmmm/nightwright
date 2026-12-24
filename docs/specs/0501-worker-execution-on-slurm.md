@@ -18,10 +18,13 @@ Decided by the human; where the text below disagrees, this section wins.
 
 - **One node.** `morais-server` runs Slurm alone. The old box does not come back, so SPEC-0516 and
   SPEC-0517 are rejected, and so is the acceptance criterion that both boxes take jobs.
-- **The server is shared** with other work, so SPEC-0518 is wanted and must be rewritten for one node.
+- **The server is shared** with light work outside Slurm. SPEC-0518 is rejected: Slurm hands out 62 of the
+  server's 95 GB, which already leaves that work its memory.
 - **AI agents stay on the coordinator for now.** Persona runs on the server are possible later, and
   block neither SPEC-0510 nor this epic.
-- Phase 3 no longer waits for Phase 2.
+- Phase 3 no longer waits for Phase 2. Phase 1's exit criterion is met: the measured table is in
+  SPEC-0514's Deployed run.
+- `nw queue jobs top` is not required (SPEC-0512).
 
 ## Context
 
@@ -209,7 +212,7 @@ Phase 2, the new box (draft):
 
 - SPEC-0516 (rejected) — New box as controller and second node; configless `box`; `nw workers bootstrap --slurm`.
 - SPEC-0517 (rejected) — Multi-node job spool (shared `/srv/nw`, node-local scratch).
-- [ ] SPEC-0518 — Shared-server policy (the server is shared; rewrite for one node).
+- SPEC-0518 (rejected) — Shared-server policy; the memory is already set aside.
 - [ ] TUI pool strip with Slurm state and pending reasons — not yet specced; scaffold after SPEC-0512 ships.
 
 Phase 3, retire (draft):
@@ -232,7 +235,7 @@ exit criterion.
       both.
 - [ ] No two jobs together exceed a node's schedulable cores or memory (Slurm admission); nw's
       own slot/token admission is gone (Phase 3).
-- [ ] `nw queue jobs` lists, holds, releases, moves up, re-classes, requeues and cancels nw jobs
+- [ ] `nw queue jobs` lists, holds, releases, re-classes, requeues and cancels nw jobs
       by nw id against the real Slurm.
 - [ ] Gate records carry requested and measured cpu/memory for every remote gate.
 - [ ] A coordinator asleep for longer than the old 900 s lease does not lose a Slurm job's result.
@@ -270,4 +273,4 @@ key. Phase 2 adds the new box. Phase 3 deletes the replaced code after the exit 
 
 ## Open questions
 
-- None. The server is shared (decided 2026-12-23; SPEC-0518).
+- None.
