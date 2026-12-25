@@ -366,7 +366,7 @@ def stepped_campaign(base):
     let-through), a review that Triage passes on with no waiver, and a newest one that merged
     after gate triage."""
     people = ["correctness", "adversarial_reviewer", "spec_fit"]
-    visits, runs, nodes, reviews, gates = [], [], {}, [], []
+    visits, runs, nodes, reviews, gates, loops = [], [], {}, [], [], []
     clock = [0]
 
     def stamp(minute):
@@ -394,6 +394,12 @@ def stepped_campaign(base):
         visit("review", n, ids)
         reviews.append({"loop": n, "passed": n != 1, "score": 72, "pass_score": 80, "reviewers": [
             {"persona": p, "run_id": f"{p}{n}", "verdict": "pass", "score": 93} for p in people]})
+        # two-digit counts, so the Packet and Collator texts are at their longest
+        loops.append({"loop": n, "reviewers": [{"persona": p, "run_id": f"{p}{n}", "findings": 10}
+                                               for p in people],
+                      "packet": {"acs": [{"id": f"AC{i}"} for i in range(12)], "covered": 10},
+                      "collation": {"raised": 32, "in_scope": 22, "merged": 10,
+                                    "out_of_scope": 10}})
         if n != 2:
             visit("close", n, [], ok=n == 3)
             visit("gate", n, [run(f"gt{n}", "gate_triager", "gate_triage",
@@ -402,7 +408,7 @@ def stepped_campaign(base):
             "flow": {**base["flow"], "run_nodes": nodes, "findings": [], "other": [],
                      "current_leaf": None, "finished": True},
             "state": {**base["state"], "state": "MERGED"},
-            "runs": runs, "older_runs": [], "artifacts": {"loops": [], "gaps": []}}
+            "runs": runs, "older_runs": [], "artifacts": {"loops": loops, "gaps": []}}
 
 
 def overlap(a, b):
@@ -436,11 +442,13 @@ def test_the_drawing_keeps_its_texts_in_their_boxes_and_the_thin_label_clear(
                 assert (at["left"] >= box["left"] and at["right"] <= box["right"]
                         and at["top"] >= box["top"] and at["bottom"] <= box["bottom"]), (
                     node["id"], text, box)
-    assert {"not run here", "not needed", "asked for a fix", "no waivers"} <= seen
+    assert {"not run here", "not needed", "asked for a fix", "no waivers",
+            "10 of 12", "criteria met", "32 in, 22 kept", "10 merged", "10 out"} <= seen
     first, _, newest = got["rounds"]
     assert first["regate"]["text"] == "final checks failed"
     assert newest["regate"]["text"] == "final checks failed, then merged"
     assert any(label["text"].endswith("let through") for label in first["labels"])
+    assert any(label["text"].startswith("↩") for label in first["labels"])      # the send-back's
     for shown in (first, newest):
         chip, text = shown["regate"]["chip"], shown["regate"]["at"]
         assert chip["left"] <= text["left"] and text["right"] <= chip["right"]

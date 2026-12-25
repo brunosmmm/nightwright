@@ -254,9 +254,9 @@
 
     if (!reached) boxes.push(notYet("collator", "collator", "Collator"));
     else if (coll) {
-      boxes.push(box("collator", "collator", "Collator",
-        [coll.raised + " in, " + coll.in_scope + " kept",
-         coll.merged + " merged" + (coll.out_of_scope ? ", " + coll.out_of_scope + " out" : "")]));
+      boxes.push(box("collator", "collator", "Collator",        /* one count a line: two do not fit */
+        [coll.raised + " in, " + coll.in_scope + " kept", coll.merged + " merged"]
+          .concat(coll.out_of_scope ? [coll.out_of_scope + " out"] : [])));
     } else boxes.push(box("collator", "collator", "Collator", [art.why]));
 
     if (closing.length) {
@@ -294,12 +294,14 @@
     var dg = last(runsAt(visits, "divergence"));
     step("divergence", "Divergence", dg ? [words(said(dg) || "ran")] : null, closing.length > 0, ahead);
 
-    /* gate triage straight after closing, told by the order of visits: a Definition-of-Done
-       failure leaves no failed gate event */
-    var worked = list(facts.visits).filter(function (v) { return BUILD.indexOf(v.phase) >= 0; });
-    if (worked.some(function (v, i) {
-      return v.round === n && i > 0 && worked[i - 1].phase === "close" && runsAt([v], "gate_triage").length > 0;
-    })) {
+    /* gate triage after closing, told by the order of visits: a Definition-of-Done failure leaves
+       no failed gate event. Earlier gate visits are looked past: a wait or a park splits a triage */
+    var after = null, regated = false;
+    list(facts.visits).forEach(function (v) {
+      if (v.round === n && after === "close" && runsAt([v], "gate_triage").length) regated = true;
+      if (v.phase !== "gate" && BUILD.indexOf(v.phase) >= 0) after = v.phase;
+    });
+    if (regated) {
       out.regate = { text: "final checks failed" + (state === "MERGED" && n === newest ? ", then merged" : "") };
     }
 
@@ -322,6 +324,7 @@
       boxes.forEach(function (b) {
         b.now = leaf === "reviewers" ? !!b.running : !!leaf && LEAF_BOX[leaf] === b.id;
         if (b.now) b.off = false;
+        if (b.now && b.about) b.lines = ["not yet"];  /* current, its run not recorded so far */
       });
     }
     if (n === null && live) boxes[0].now = true;
@@ -464,6 +467,7 @@
       text(g, "run-title", left + 8, y + (sub ? 16 : 21), b.title);
       text(g, sub ? "run-muted" : "run-text", left + 8, y + (sub ? 31 : 42), b.lines[0] || "");
       if (!sub && b.lines[1]) text(g, "run-muted", left + 8, y + 60, b.lines[1]);
+      if (!sub && b.lines[2]) text(g, "run-muted", left + 8, y + 76, b.lines[2]);
       if (!sub && b.time !== null && most > 0) {
         g.appendChild(el("rect", "run-time-track", { x: left + 8, y: y + nh - 15, width: nw - 16, height: 6, rx: 1 }));
         g.appendChild(el("rect", "run-time", { x: left + 8, y: y + nh - 15, width: Math.max(2, (nw - 16) * b.time / most), height: 6, rx: 1 }));

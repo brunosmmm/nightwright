@@ -226,6 +226,22 @@ status word of section 2, `asked for a fix` and `no waivers` are shown in full.
   leaves the Closing box 24 px right of its middle, so the two do not run on top of each other.
 - The Review frame is 4 px shorter, which leaves the thin line's lane below it.
 - `tests/test_dashboard_tokens.py` lists `.run-regate` among the users of `--c-fail`.
+- Closing → Gate triage (section 4) also looks past earlier `gate` visits: the thin line is drawn
+  when the nearest earlier `implement`, `review` or `close` visit is `close`. A wait or a park
+  splits one triage into two `gate` visits, and a re-gate adds one before it.
+- The current step box without a recorded run reads `not yet`, ahead of the table in section 2:
+  Gate triage read `not needed` while it was triaging a failed final check.
+- The Collator box puts `N out` on a third line; `10 merged, 10 out` was wider than the box.
+
+### Test record (2026-12-25, after review)
+
+- `node --test tests/js/runpage.test.js`: 30 passed. New cases: a triage after closing split or
+  re-gated, a later round's own triage, the current step without a run, an artifacts count of 0,
+  a finished flow in a non-terminal state.
+- `uv run pytest -q tests/test_dashboard_layout.py tests/test_dashboard_page_logic.py
+  tests/test_dashboard_tokens.py`: 52 passed, none skipped. The layout fixture now has two-digit
+  Packet and Collator counts, which found the Collator overflow, and requires the send-back label.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
 
 ## Rollout / migration
 

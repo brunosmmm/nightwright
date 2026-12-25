@@ -171,6 +171,14 @@ test("line widths without an artifacts count follow the marks, hidden ones inclu
   }
 });
 
+test("an artifacts count of 0 wins over the marks", () => {
+  const d = document_([{ review: "fail", found: [0, 0, 0] }]);
+  d.flow.findings = [finding("a", "minor", [1])];
+  const m = RUN.runModel(d, null);
+  assert.equal(get(m, "rev:tests").marks.length, 1);
+  assert.deepEqual(found(m), [0, 0, 0]);
+});
+
 test("marks: kind by severity, review findings only; more than fit read +N", () => {
   const many = [finding("a", "must_fix", [1]), finding("b", "nit", [1]), finding("c", "minor", [1], ["tests"], "collator"),
     finding("d", "major", [2]), finding("e", "major", [1], ["tests"], "close")];
@@ -230,6 +238,14 @@ test("every step is a box in every round, and in a spec-only campaign", () => {
   assert.deepEqual(stepLines(RUN.runModel(document_([{ review: "fail", extra: [ran[1]] }]), 1))[2], "no waivers");
 });
 
+test("the Collator puts the out-of-scope count on its own line", () => {
+  const d = document_([{ review: "fail" }]);
+  Object.assign(d.artifacts.loops[0].collation, { merged: 10, out_of_scope: 10 });
+  assert.deepEqual(get(RUN.runModel(d, null), "collator").lines, ["3 in, 2 kept", "10 merged", "10 out"]);
+  const texts = cls(boxIn(draw(d), "collator"), "run-muted").map((e) => e.textContent);
+  assert.deepEqual(texts, ["10 merged", "10 out"]);
+});
+
 test("a step that did not run says why", () => {
   const unrun = (rounds, round, over = {}) => {
     const d = document_(rounds);
@@ -251,6 +267,24 @@ test("a step that did not run says why", () => {
   }
   assert.deepEqual(unrun([], null), [NY, NY, NY, NY]);                     // before the first round
   assert.deepEqual(unrun([], null, { state: "ABANDONED" }), [NH, NH, NH, NH]);
+  const done = document_(two);                       // finished, whatever the state says
+  done.flow.finished = true;
+  assert.deepEqual(stepLines(RUN.runModel(done, 2)).slice(1), [NH, NH, NH]);
+});
+
+test("the current step without a recorded run is marked, not faint, and reads not yet", () => {
+  for (const leaf of STEPS) {
+    const d = document_([{ review: null }]);
+    delete d.flow.run_nodes.sr;
+    d.flow.current_leaf = leaf;
+    const box = get(RUN.runModel(d, null), leaf);
+    assert.deepEqual([box.now, box.off], [true, false], leaf);
+  }
+  const d = document_([{ review: "pass", close: "failed" }]);    // triaging a failed final check
+  assert.deepEqual(get(RUN.runModel(d, null), "gate_triage").lines, ["not needed"]);
+  d.flow.current_leaf = "gate_triage";
+  const box = get(RUN.runModel(d, null), "gate_triage");
+  assert.deepEqual([box.lines, box.now, box.off], [["not yet"], true, false]);
 });
 
 test("closing then gate triage, by the order of visits", () => {
@@ -269,6 +303,23 @@ test("closing then gate triage, by the order of visits", () => {
   assert.equal(m.back.from, "close");
   assert.equal(regate("MERGED").regate.text, "final checks failed, then merged");
   assert.equal(regate("MERGED", 1, [{ review: "fail", close: true }, { review: null }]).regate.text, "final checks failed");
+  // sent back from closing: the next round's triage comes after its own implement
+  const later = document_([{ review: "pass", close: "failed" },
+    { review: null, gateOk: false, extra: [["gate_triager", "gate_triage"]] }]);
+  assert.equal(RUN.runModel(later, 2).regate, null);
+  // a triage split by a wait or a park, or a re-gate first, still counts from the closing
+  const split = (first, between) => {
+    const d = document_([{ review: "pass", close: true }]);
+    if (first !== "close") d.facts.visits.pop();
+    between.concat("gate").forEach((phase, k, all) => d.facts.visits.push(
+      { phase, round: 1, start: ts(500 + k), end: ts(501 + k), runs: k === all.length - 1 ? ["g"] : [] }));
+    d.flow.run_nodes.g = "gate_triage";
+    return RUN.runModel(d, 1).regate;
+  };
+  for (const between of [["gate", "parked"], ["gate", "waiting"], ["gate"]]) {
+    assert.ok(split("close", between), between.join());
+    assert.equal(split("review", between), null, between.join());
+  }
   const normal = [{ review: "pass", close: true, gateOk: false, extra: [["gate_triager", "gate_triage"]] }];
   assert.equal(RUN.runModel(document_(normal), 1).regate, null);
   assert.equal(RUN.runModel(document_([]), null).regate, null);
