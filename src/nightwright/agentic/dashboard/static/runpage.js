@@ -96,6 +96,8 @@
     return HIGH.indexOf(severity) >= 0 ? "hi" : severity === "nit" ? "nit" : "minor";
   }
 
+  function isWaived(f) { return f.status === "waived" || !!f.waived_by; }
+
   function reviewOf(facts, n) {
     var mine = list(facts.rounds).filter(function (r) { return r.loop === n; });
     return mine.length ? mine[mine.length - 1] : null;
@@ -142,7 +144,7 @@
     if (closed || (review && review.passed === true)) return { from: "close", text: "final checks failed" };
     if (!review) return { from: "gates", text: gates.some(gateFailed) ? "gates failed" : "sent back" };
     var back = findings.filter(function (f) {
-      return REVIEW_NODES.indexOf(f.node) >= 0 && list(f.loops).indexOf(n) >= 0 && f.status !== "waived";
+      return REVIEW_NODES.indexOf(f.node) >= 0 && list(f.loops).indexOf(n) >= 0 && !isWaived(f);
     }).length;
     var text = count(back, "finding") + " back";
     if (scored(review)) text += " · " + scored(review);
@@ -277,8 +279,9 @@
       if (!lines) { b.off = true; b.about = STEPS[id]; }
       boxes.push(b);
     }
+    var specRuns = runsAt(spec, "spec_review");     /* SPEC-0649: a campaign step, any round */
     var raised = findings.filter(function (f) { return f.node === "spec_review"; }).length;
-    step("spec_review", "Spec review", runsAt(spec, "spec_review").length ? [count(raised, "finding")] : null,
+    step("spec_review", "Spec review", specRuns.length ? [count(raised, "finding")] : null,
          false, unfinished && newest === null);
     var higher = numbers.indexOf(n) < numbers.length - 1;
     var gt = last(runsAt(visits, "gate_triage"));
@@ -286,7 +289,7 @@
          gt ? [said(gt) === "fix" ? "asked for a fix" : words(said(gt) || "ran")] : null,
          reached || closing.length > 0, ahead);
     var waived = findings.filter(function (f) {
-      return f.status === "waived" && Math.max.apply(null, list(f.loops)) === n;
+      return isWaived(f) && Math.max.apply(null, list(f.loops)) === n;
     }).length;
     step("review_triage", "Triage",
          runsAt(visits, "review_triage").length ? [waived ? waived + " waived" : "no waivers"] : null,
@@ -304,6 +307,18 @@
     if (regated) {
       out.regate = { text: "final checks failed" + (state === "MERGED" && n === newest ? ", then merged" : "") };
     }
+
+    /* SPEC-0650: the runs behind each box, for the pane */
+    var mine = { spec: runsAt(spec, "spec_write"), spec_review: specRuns, implement: runsAt(implement, "implement"),
+                 gates: runsAt(gating, "gate_run"), close: runsAt(closing, "close"),
+                 packet: runsAt(visits, "review_packet"), collator: runsAt(visits, "collator"),
+                 gate_triage: runsAt(visits, "gate_triage"), review_triage: runsAt(visits, "review_triage"),
+                 divergence: runsAt(visits, "divergence") };
+    boxes.forEach(function (b) {
+      var id = b.persona && reviewers.filter(function (r) { return r.persona === b.persona; })[0].run_id;
+      b.runs = b.persona ? (runs[id] ? [runs[id]] : []) : mine[b.id] || [];
+    });
+    out.checks = gates;
 
     var closed = closing.length > 0;
     if (n !== null && higher) out.back = sentBack(review, closed, gates.concat(gatesIn(facts, closing)), findings, n);
@@ -339,7 +354,8 @@
 
   function lineWidth(found) { return Math.max(1.5, Math.min(26, 3.2 * found)); }
 
-  /* `opts`: width, height, selected (a box id), onBox(box), onMore(box), onMark(box, key) */
+  /* `opts`: width, height, selected (a box id), onBox(box), onMore(box), onMark(box, key),
+     watch(node, key) */
   function drawFlow(doc, model, opts) {
     function el(tag, cls, attrs, text) {
       var e = doc.createElementNS(SVG_NS, tag);
@@ -348,12 +364,12 @@
       if (text !== undefined) e.textContent = String(text);
       return e;
     }
-    function control(g, key, label, fn) {
+    function control(g, key, label, fn, previewed) {
       g.nwKey = key;
       [["data-k", key], ["tabindex", "0"], ["role", "button"], ["aria-label", label]].forEach(function (a) {
         g.setAttribute(a[0], a[1]);
       });
-      g.appendChild(el("title", "", {}, label));
+      if (!previewed) g.appendChild(el("title", "", {}, label));
       g.addEventListener("click", function () { fn(); });
       g.addEventListener("keydown", function (ev) {
         if (ev.key !== "Enter" && ev.key !== " ") return;
@@ -484,7 +500,9 @@
       var cy = y + rh - Math.min(14, rh * 0.27);
       b.marks.slice(0, shown).forEach(function (m, j) {
         var cx = left + 18 + j * MARK_STEP, s = el("g", "run-mark is-" + m.kind, {});
-        control(s, "mark:" + b.persona + ":" + m.key, m.label, function () { opts.onMark(b, m.key); });
+        control(s, "mark:" + b.persona + ":" + m.key, m.label, function () { opts.onMark(b, m.key); }, true);
+        s.setAttribute("data-mark", m.key);
+        if (opts.watch) opts.watch(s, "f:" + m.key);
         s.appendChild(el("rect", "run-hit", { x: cx - 10, y: cy - 10, width: 20, height: 20, rx: 4 }));
         s.appendChild(m.kind === "hi" ? el("rect", "run-sev", { x: cx - 6, y: cy - 6, width: 12, height: 12, rx: 2 })
                                       : el("circle", "run-sev", { cx: cx, cy: cy, r: m.kind === "nit" ? 3 : 5 }));
@@ -494,6 +512,7 @@
         var more = el("g", "run-more", {}), mx = left + 18 + shown * MARK_STEP;
         control(more, "more:" + b.persona, (b.marks.length - shown) + " more findings of " + b.title,
                 function () { opts.onMore(b); });         /* opens, never toggles off */
+        more.setAttribute("data-marks", b.marks.slice(shown).map(function (m) { return m.key; }).join(" "));
         more.appendChild(el("rect", "run-hit", { x: mx - 10, y: cy - 10, width: 20, height: 20, rx: 4 }));
         text(more, "run-muted", mx, cy + 4, "+" + (b.marks.length - shown), "middle");
         svg.appendChild(more);
@@ -502,7 +521,9 @@
     return svg;
   }
 
-  var api = { runModel: runModel, drawFlow: drawFlow, lineWidth: lineWidth };
+  var api = { runModel: runModel, drawFlow: drawFlow, lineWidth: lineWidth, good: good, kind: kind, words: words,
+              isWaived: isWaived, runsById: runsById, roundNumbers: roundNumbers, STAGES: STAGES,
+              BUILD: BUILD, REVIEW_NODES: REVIEW_NODES };
   if (typeof window !== "undefined") window.nwRun = api;
   else module.exports = api;
 })();

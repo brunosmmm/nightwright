@@ -1,0 +1,263 @@
+/* SPEC-0650: the campaign page's time chart and findings pane. `chartModel` and `paneModel` turn the
+   campaign document into plain data (no DOM); `drawChart` builds SVG with the document it is given.
+   As runpage.js: text goes in through textContent, styling is by class and SVG presentation
+   attributes (the CSP allows no style attribute). */
+(function () {
+  "use strict";
+
+  var lib = typeof window !== "undefined" ? window.nwFlow : require("./flow.js");
+  var run = typeof window !== "undefined" ? window.nwRun : require("./runpage.js");
+  var SVG_NS = "http://www.w3.org/2000/svg";
+
+  var ROWS = run.STAGES;
+  var BUILD = run.BUILD;
+  var GROUPS = [["open", "Still open"], ["raised", "Raised by the review"], ["waived", "Waived"],
+                ["fixed", "Fixed"], ["build", "Raised while building or closing"],
+                ["spec", "From the spec review"]];
+  var RANK = { hi: 0, minor: 1, nit: 2 };
+  var STEPS = [60, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800];
+
+  function list(v) { return Array.isArray(v) ? v : []; }
+  function at(ts) { var t = Date.parse(ts); return isNaN(t) ? null : t; }
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+  function hm(t) { var d = new Date(t); return pad(d.getHours()) + ":" + pad(d.getMinutes()); }
+  /* a time of day; with its date when the chart spans more than a day */
+  function when(t, long) {
+    var d = new Date(t);
+    return (long ? pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " : "") + hm(t);
+  }
+  function stageName(phase) {
+    var hit = ROWS.filter(function (r) { return r[0] === phase; })[0];
+    return hit ? hit[1] : phase === "queue" ? "Queued" : phase.charAt(0).toUpperCase() + phase.slice(1);
+  }
+
+  /* ---- the time chart ---- */
+
+  function chartModel(doc) {
+    var facts = run.good(doc.facts) ? doc.facts : null;
+    var out = { ok: false, rows: ROWS, bars: [], bands: [], diamonds: [], ticks: [] };
+    if (!facts) return out;
+    out.ok = true;
+    var visits = list(facts.visits).filter(function (v) { return at(v.start) !== null && at(v.end) !== null; });
+    if (!visits.length) return out;
+    var start = Math.min.apply(null, visits.map(function (v) { return at(v.start); }));
+    var end = Math.max.apply(null, visits.map(function (v) { return at(v.end); }));
+    var span = Math.max(1, end - start);
+    function x(t) { return Math.max(0, Math.min(1, (t - start) / span)); }
+    var long = span > 86400000;
+    out.start = start;
+    out.end = end;
+
+    var state = run.good(doc.state) ? doc.state.state : null;
+    var live = ["PARKED", "MERGED", "HANDED_OFF", "ABANDONED"].indexOf(state) < 0;
+    var runs = run.runsById(doc);
+    /* each gate belongs to one visit: a gate or closing one first */
+    var gates = visits.map(function () { return []; });
+    list(facts.gates).forEach(function (g) {
+      var t = at(g.ts), hit = -1;
+      visits.forEach(function (v, i) {
+        if (t === null || t < at(v.start) || t > at(v.end)) return;
+        if (hit < 0 || (["gate", "close"].indexOf(visits[hit].phase) < 0 && ["gate", "close"].indexOf(v.phase) >= 0)) hit = i;
+      });
+      if (hit >= 0) gates[hit].push(g);
+    });
+
+    var stage = "spec";
+    visits.forEach(function (v, i) {
+      var known = ROWS.some(function (r) { return r[0] === v.phase; });
+      if (known) stage = v.phase;
+      var mine = list(v.runs).map(function (id) { return runs[id] || { run: id }; });
+      var late = mine.some(function (r) { return r.timed_out === true; }) || gates[i].some(function (g) {
+        return list(g.checks).some(function (c) { return c.result === "timeout"; });
+      });
+      var park = v.phase !== "parked" ? null : list(facts.parks).filter(function (p) {
+        var t = at(p.ts);
+        return t !== null && t >= at(v.start) && t <= at(v.end);
+      })[0] || null;
+      var seconds = (at(v.end) - at(v.start)) / 1000;
+      out.bars.push({
+        key: "visit:" + v.round + ":" + v.phase + ":" + v.start, row: stage, phase: v.phase,
+        stage: stageName(v.phase), round: v.round, from: when(at(v.start), long), to: when(at(v.end), long),
+        seconds: seconds, duration: lib.duration(seconds), x0: x(at(v.start)), x1: x(at(v.end)),
+        timedOut: late, open: !!v.open && known && live, parked: v.phase === "parked",
+        faint: !known && v.phase !== "parked", runs: mine, gates: gates[i], park: park,
+        personas: mine.map(function (r) { return r.persona; }).filter(function (p, k, all) {
+          return !!p && all.indexOf(p) === k;
+        })
+      });
+    });
+
+    run.roundNumbers(facts).forEach(function (n) {
+      var mine = visits.filter(function (v) { return v.round === n && BUILD.indexOf(v.phase) >= 0; });
+      out.bands.push({ n: n, x0: x(Math.min.apply(null, mine.map(function (v) { return at(v.start); }))),
+                       x1: x(Math.max.apply(null, mine.map(function (v) { return at(v.end); }))) });
+    });
+
+    list(facts.decisions).forEach(function (d) {
+      var t = at(d.ts);
+      if (t === null) return;
+      out.diamonds.push({ key: "dec:" + d.ts + ":" + d.seq, x: x(t), time: when(t, long), by: d.by || "",
+                          kind: d.kind ? run.words(d.kind) : "decision", text: d.text || "" });
+    });
+
+    var step = STEPS.filter(function (s) { return span / 1000 / s <= 6; })[0] || STEPS[STEPS.length - 1];
+    for (var t = Math.ceil(start / (step * 1000)) * step * 1000; t <= end; t += step * 1000) {
+      out.ticks.push({ x: x(t), text: when(t, long) });
+    }
+    return out;
+  }
+
+  /* ---- the findings ---- */
+
+  function group(f) {
+    if (run.isWaived(f)) return "waived";
+    if (f.status === "fixed") return "fixed";
+    if (f.node === "spec_review") return "spec";
+    if (run.REVIEW_NODES.indexOf(f.node) < 0) return "build";
+    return f.status === "open" ? "open" : "raised";
+  }
+
+  function roundCells(f, rounds) {
+    var loops = list(f.loops), top = loops.length ? Math.max.apply(null, loops) : null;
+    return rounds.map(function (n) {
+      var mark = loops.indexOf(n) >= 0 ? "bar" :
+        top !== null && f.status === "fixed" && !run.isWaived(f) && n === top + 1 ? "check" : "";
+      return { n: n, mark: mark };
+    });
+  }
+
+  function cellsText(cells) {
+    var there = cells.filter(function (c) { return c.mark === "bar"; }).map(function (c) { return c.n; });
+    var gone = cells.filter(function (c) { return c.mark === "check"; });
+    return (there.length ? "in round" + (there.length > 1 ? "s " : " ") + there.join(", ") : "in no round shown") +
+      (gone.length ? ", fixed in round " + gone[0].n : "");
+  }
+
+  function paneModel(doc) {
+    var flow = run.good(doc.flow) ? doc.flow : null;
+    var out = { ok: false, total: 0, rounds: [], groups: [] };
+    if (!flow || !Array.isArray(flow.findings)) return out;
+    out.ok = true;
+    var rounds = run.good(doc.facts) ? run.roundNumbers(doc.facts) : [];
+    flow.findings.forEach(function (f) {
+      list(f.loops).forEach(function (n) { if (rounds.indexOf(n) < 0) rounds.push(n); });
+    });
+    rounds.sort(function (a, b) { return a - b; });
+    out.rounds = rounds.length > 1 ? rounds : [];
+    out.total = flow.findings.length;
+    var parked = run.good(doc.handover) && run.good(doc.state) && !!doc.state.park;
+    var last = parked ? list(doc.handover.last_review) : [];
+    var rows = flow.findings.map(function (f, i) {
+      var cells = roundCells(f, out.rounds);
+      return {
+        key: f.key, group: group(f), order: i, title: f.title, severity: f.severity || "unrated",
+        kind: run.kind(f.severity), status: f.status || null, personas: list(f.personas),
+        loops: list(f.loops), waivedBy: f.waived_by || null, reason: f.waive_reason || null,
+        detail: f.detail || "", files: list(f.files), cells: cells,
+        cellsText: cellsText(roundCells(f, rounds)), lastReview: last.indexOf(f.key) >= 0
+      };
+    });
+    GROUPS.forEach(function (g) {
+      var mine = rows.filter(function (r) { return r.group === g[0]; }).sort(function (a, b) {
+        return RANK[a.kind] - RANK[b.kind] || a.order - b.order;
+      });
+      if (mine.length) out.groups.push({ id: g[0], title: g[1], rows: mine });
+    });
+    return out;
+  }
+
+  /* ---- the drawing of the chart ---- */
+
+  var LEFT = 76, RIGHT = 10, TOP = 18, FOOT = 18;
+
+  /* `opts`: width, height, round (the band shown), onBand(n), onOpen(key), watch(node, key) */
+  function drawChart(doc, model, opts) {
+    function el(tag, cls, attrs, text) {
+      var e = doc.createElementNS(SVG_NS, tag);
+      if (cls) cls.split(" ").forEach(function (c) { e.classList.add(c); });
+      Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, attrs[k]); });
+      if (text !== undefined) e.textContent = String(text);
+      return e;
+    }
+    function control(g, key, label, fn) {
+      g.nwKey = key;
+      [["data-k", key], ["tabindex", "0"], ["role", "button"], ["aria-label", label]].forEach(function (a) {
+        g.setAttribute(a[0], a[1]);
+      });
+      g.addEventListener("click", function () { fn(); });
+      g.addEventListener("keydown", function (ev) {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        ev.preventDefault();
+        fn();
+      });
+    }
+    var W = Math.max(320, opts.width || 0), H = Math.max(200, opts.height || 0);
+    var inner = W - LEFT - RIGHT, rows = model.rows.length + 1;          /* and the decisions' */
+    var rh = (H - TOP - FOOT) / rows, plot = rh * rows;
+    function px(share) { return LEFT + share * inner; }
+    function rowTop(phase) {
+      return TOP + rh * model.rows.map(function (r) { return r[0]; }).indexOf(phase);
+    }
+    var svg = el("svg", "tc", { viewBox: "0 0 " + W + " " + H, width: W, height: H });
+    var pattern = el("pattern", "", { id: "run-hatch", patternUnits: "userSpaceOnUse", width: 7, height: 7,
+                                      patternTransform: "rotate(45)" });
+    pattern.appendChild(el("rect", "tc-hatch-bg", { width: 7, height: 7 }));
+    pattern.appendChild(el("rect", "tc-hatch-line", { width: 3, height: 7 }));
+    var defs = el("defs", "", {});
+    defs.appendChild(pattern);
+    svg.appendChild(defs);
+
+    model.bands.forEach(function (b) {
+      var g = el("g", "tc-band" + (b.n === opts.round ? " is-on" : ""), {});
+      control(g, "band:" + b.n, "Round " + b.n, function () { opts.onBand(b.n); });
+      g.setAttribute("aria-pressed", b.n === opts.round ? "true" : "false");
+      var width = Math.max(4, px(b.x1) - px(b.x0));
+      g.appendChild(el("rect", "tc-band-box", { x: px(b.x0), y: 2, width: width, height: TOP + plot - 2, rx: 3 }));
+      g.appendChild(el("text", "tc-muted", { x: px(b.x0) + 3, y: 13 }, width >= 56 ? "Round " + b.n : b.n));
+      svg.appendChild(g);
+    });
+    model.rows.concat([["decision", "Decisions"]]).forEach(function (r, i) {
+      var y = TOP + rh * i;
+      svg.appendChild(el("text", "tc-label", { x: 4, y: y + rh / 2 + 4 }, r[1]));
+    });
+    model.ticks.forEach(function (t) {
+      svg.appendChild(el("line", "tc-grid", { x1: px(t.x), x2: px(t.x), y1: TOP, y2: TOP + plot }));
+      svg.appendChild(el("text", "tc-muted", { x: Math.min(W - 18, px(t.x)), y: H - 3, "text-anchor": "middle" }, t.text));
+    });
+
+    var tall = Math.max(10, Math.min(rh - 6, 34));
+    model.bars.forEach(function (b) {
+      var left = px(b.x0), width = Math.max(4, px(b.x1) - left);
+      left = Math.min(left, W - RIGHT - width);
+      var y = rowTop(b.row) + (rh - tall) / 2;
+      var g = el("g", "tc-bar" + (b.timedOut ? " is-bad" : "") + (b.open ? " is-open" : "") +
+                 (b.parked ? " is-parked" : "") + (b.faint ? " is-faint" : ""), {});
+      control(g, b.key, b.stage + ", round " + b.round + ", " + b.duration + (b.timedOut ? ", timed out" : "") +
+              (b.open ? ", current" : ""), function () { opts.onOpen(b.key); });
+      opts.watch(g, b.key);
+      var rect = { x: left, y: y, width: width, height: tall, rx: 3 };
+      if (b.parked && !b.timedOut) rect.fill = "url(#run-hatch)";
+      g.appendChild(el("rect", "tc-fill", rect));
+      var words = [b.timedOut ? b.duration + ", timed out" : null, b.duration].filter(function (t) {
+        return !!t && width >= t.length * 6.6 + 8;
+      })[0];
+      if (words) g.appendChild(el("text", "tc-text", { x: left + width / 2, y: y + tall / 2 + 4, "text-anchor": "middle" }, words));
+      svg.appendChild(g);
+    });
+
+    var cy = TOP + rh * model.rows.length + rh / 2;
+    model.diamonds.forEach(function (d) {
+      var cx = px(d.x), g = el("g", "tc-mark", {});
+      control(g, d.key, "Decision, " + d.time + ", " + d.kind, function () { opts.onOpen(d.key); });
+      opts.watch(g, d.key);
+      g.appendChild(el("rect", "run-hit", { x: cx - 10, y: cy - 10, width: 20, height: 20, rx: 4 }));
+      g.appendChild(el("path", "tc-diamond", { d: "M" + cx + " " + (cy - 7) + "l7 7l-7 7l-7 -7z" }));
+      svg.appendChild(g);
+    });
+    return svg;
+  }
+
+  var api = { chartModel: chartModel, paneModel: paneModel, drawChart: drawChart };
+  if (typeof window !== "undefined") window.nwPanels = api;
+  else module.exports = api;
+})();

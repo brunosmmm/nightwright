@@ -11,6 +11,7 @@
 <script src="/flow.js" defer></script>
 <script src="/lanes.js" defer></script>
 <script src="/runpage.js" defer></script>
+<script src="/runpanels.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -63,11 +64,6 @@
       <span id="drill-updated" class="muted"></span>
     </div>
     <div id="drill-more"></div>
-    <div id="drill-state"></div>
-  </section>
-  <section id="drill-findings-card" class="card hidden">
-    <h2>What the last review found</h2>
-    <div id="drill-findings"></div>
   </section>
   <section class="card flow-full">
     <div class="run-head">
@@ -77,19 +73,33 @@
     <div id="drill-draw" class="run-scroll"></div>
     <div id="drill-detail"></div>
   </section>
+  <div class="run-panels">
+    <section id="drill-time-card" class="card time-panel">
+      <div class="run-head">
+        <h2>Time</h2>
+        <button id="drill-swap" class="tl-toggle hidden" type="button">Time chart</button>
+      </div>
+      <div id="drill-state"></div>
+      <div id="drill-chart" class="run-scroll"></div>
+    </section>
+    <section id="drill-pane-card" class="card run-pane">
+      <div id="drill-pane"></div>
+    </section>
+  </div>
   <section id="drill-run-card" class="card">
     <h2>Current run</h2>
     <div id="drill-run"></div>
     <div id="drill-tail" class="tail"></div>
   </section>
-  <section class="card">
-    <h2>Timeline</h2>
+  <button id="drill-all" class="all-events" type="button" aria-expanded="false" aria-controls="drill-events">All events</button>
+  <section id="drill-events" class="card hidden">
     <div id="drill-timeline"></div>
   </section>
   <section class="card">
     <h2>Runs</h2>
     <div id="drill-runs"></div>
   </section>
+  <div id="drill-tip" class="run-tip hidden" role="tooltip"></div>
 </section>
 <section id="road" class="hidden">
   <a class="back" href="#">&larr; all campaigns</a>

@@ -20,7 +20,7 @@ from waits import WAIT_S
 pytestmark = pytest.mark.fast
 
 STATIC = Path(__file__).resolve().parent.parent / "src/nightwright/agentic/dashboard/static"
-SCRIPTS = ("flow.js", "lanes.js", "runpage.js", "app.js")
+SCRIPTS = ("flow.js", "lanes.js", "runpage.js", "runpanels.js", "app.js")
 MEASURE = """
 setTimeout(function () {
   var box = function (e) {
@@ -454,3 +454,68 @@ def test_the_drawing_keeps_its_texts_in_their_boxes_and_the_thin_label_clear(
         assert chip["left"] <= text["left"] and text["right"] <= chip["right"]
         for other in [n["box"] for n in shown["boxes"]] + [l["at"] for l in shown["labels"]]:
             assert not overlap(chip, other), (chip, other)
+
+
+PANELS_MEASURE = """
+window.onerror = function (m) { window.parent.postMessage(JSON.stringify({ error: String(m) }), "*"); };
+setTimeout(function () {
+  var one = function (s) { return document.querySelector(s); };
+  var box = function (s) {
+    var r = one(s).getBoundingClientRect();
+    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, height: r.height };
+  };
+  var tap = function (e) { e.dispatchEvent(new MouseEvent("click", { bubbles: true })); };
+  var chart = one("#drill-chart"), list = one("#drill-pane .pane-scroll");
+  var got = { view: document.documentElement.clientWidth, inner: window.innerHeight,
+    scroll: document.documentElement.scrollWidth, time: box("#drill-time-card"),
+    pane: box("#drill-pane-card"), chart: [chart.clientWidth, chart.scrollWidth],
+    list: [list.clientHeight, list.scrollHeight],
+    rows: Array.from(document.querySelectorAll("#drill-pane .pane-row"),
+                     function (e) { return e.getBoundingClientRect().height; }) };
+  got.opened = [".run-mark", ".tc-bar"].map(function (s) {
+    window.scrollTo(0, 0);
+    one(s).scrollIntoView({ block: "center" });
+    tap(one(s));
+    var seen = { head: box("#drill-pane .pane-back"), focus: document.activeElement.textContent };
+    tap(one("#drill-pane .pane-back"));
+    return seen;
+  });
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify(got);
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+}, 500);
+"""
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_the_time_chart_and_findings_pane(header_snapshot, campaign_doc, tmp_path, width):
+    """SPEC-0650: side by side when wide; stacked on a phone, where the chart swipes, rows are tap
+    targets and an opened item is in the window. More than 20 findings scroll inside the pane."""
+    many = [{"key": f"k{n}", "title": f"finding {n} " + "long words " * 8, "severity": "major",
+             "status": "open", "loops": [1, 2, 3], "personas": ["conformance_reviewer"],
+             "node": "reviewers", "detail": "d", "files": []} for n in range(25)]
+    doc = {**campaign_doc, "flow": {**campaign_doc["flow"], "findings": many}}
+    (tmp_path / "header.html").write_text(
+        page(header_snapshot, PANELS_MEASURE, drill=doc), encoding="utf-8")
+    frame = tmp_path / "frame.html"
+    frame.write_text(
+        '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+        'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+        'p.textContent = e.data; });</script>'
+        f'<iframe src="header.html#/c/{doc["campaign"]}" '
+        f'style="border:0;width:{width}px;height:844px"></iframe></body>', encoding="utf-8")
+    got = measure(frame, max(width, 800))
+    assert "error" not in got, got
+    assert got["view"] <= width and got["scroll"] <= got["view"]
+    assert got["list"][1] > got["list"][0] and len(got["rows"]) == 25
+    if width == 1280:
+        assert got["pane"]["left"] >= got["time"]["right"] and got["pane"]["top"] == got["time"]["top"]
+        assert 280 <= got["pane"]["height"] <= 360
+    else:
+        assert got["pane"]["top"] >= got["time"]["bottom"]
+        assert got["chart"][1] > got["chart"][0] >= 1 and got["chart"][1] >= 900
+        assert min(got["rows"]) >= 44
+    for seen in got["opened"]:
+        assert 0 <= seen["head"]["top"] and seen["head"]["bottom"] <= got["inner"], seen
+        assert seen["focus"] == "← Findings"

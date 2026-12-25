@@ -215,8 +215,10 @@ def test_wait_and_fail_are_used_only_where_stated():
         "#road-list button.is-parked",                       # SPEC-0638
         ".say-wait", ".tk-box.is-held", ".tk-step.is-parked", ".tk-step.is-waiting",  # SPEC-0640
         ".tk-step.is-parked i", ".tk-step.is-waiting i",
-        ".run-mark.is-minor .run-sev"}                       # SPEC-0648: a finding's mark
-    assert users_of("--c-fail") == {".dot.red", "progress.crit", ".live.is-offline", ".msg.err",
+        ".run-mark.is-minor .run-sev",                       # SPEC-0648: a finding's mark
+        ".pane-sev.is-minor"}                                # SPEC-0650: the same mark, in the pane
+    assert users_of("--c-fail") == {".pane-sev.is-hi", ".tc-bar.is-bad .tc-fill",     # SPEC-0650
+                                    ".dot.red", "progress.crit", ".live.is-offline", ".msg.err",
                                     ".tone-bad", ".tl-kid.tone-bad",
                                     ".is-repeat-high .flow-stack", ".flow-edge.is-repeat-high",
                                     ".flow-arrow.is-repeat-high", ".flow-pill.is-repeat-high",

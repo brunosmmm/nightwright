@@ -352,7 +352,8 @@ test("boxes and marks are buttons that open by click and Enter; no style attribu
   const buttons = svg.find((e) => e.getAttribute("role") === "button");
   for (const b of buttons) {
     assert.ok(b.getAttribute("aria-label") && b.getAttribute("data-k") && b.getAttribute("tabindex") === "0");
-    assert.equal(b.children[0].tag, "title");
+    // SPEC-0650: a mark has its own preview, so no native tooltip on top of it
+    assert.equal(b.children[0].tag === "title", !b.getAttribute("data-mark"));
   }
   buttons.find((b) => b.getAttribute("data-k") === "box:packet").click();
   buttons.find((b) => b.getAttribute("data-k") === "mark:tests:a").key("Enter");
@@ -368,8 +369,14 @@ const draw = (d, round = null, calls = []) => RUN.drawFlow(new Document([]), RUN
 const cls = (svg, name) => svg.find((e) => e.classList.contains(name));
 const boxIn = (svg, id) => svg.find((e) => e.getAttribute("data-box") === id)[0];
 
-test("drawn: each reviewer's line is as wide as its findings count", () => {
-  const svg = draw(document_([{ review: "fail", found: [0, 3, 30] }]));
+// AC5: the artifacts count (SPEC-0649), never the `facts` reviewer counts (all 0 here: all repeats)
+test("drawn: each reviewer's line is as wide as its findings count, repeats and +N included", () => {
+  const d = document_([{ review: "fail" }, { review: "fail", found: [0, 3, 30] }]);
+  d.facts.rounds[1].reviewers.forEach((r) => { r.findings = 0; });
+  for (let k = 0; k < 30; k += 1) d.flow.findings.push(finding("s" + k, "minor", [1, 2], ["spec_fit"]));
+  for (let k = 0; k < 3; k += 1) d.flow.findings.push(finding("t" + k, "minor", [1, 2], ["tests"]));
+  const svg = draw(d);
+  assert.equal(get(RUN.runModel(d, null), "rev:spec_fit").marks.length, 30);
   const widths = svg.find((e) => e.tag === "path" && e.getAttribute("data-from"))
     .map((e) => [e.getAttribute("data-from"), Math.round(Number(e.getAttribute("stroke-width")) * 10) / 10]);
   assert.deepEqual(widths, [["rev:correctness", 1.5], ["rev:tests", 9.6], ["rev:spec_fit", 26]]);
@@ -501,4 +508,15 @@ test("drawn: a step that did not run is faint, its line muted, and it opens by c
   box.key("Enter");
   assert.deepEqual(calls, ["box review_triage", "box review_triage"]);
   assert.equal(cls(boxIn(svg, "gate_triage"), "run-muted")[0].textContent, "not needed");
+});
+
+// AC4: waived by either field, in the sent-back count and in Triage "N waived"
+test("waived by status or waived_by leaves the sent-back count and joins Triage", () => {
+  const d = document_([{ review: "fail", extra: [["triager", "review_triage"]] }, { review: null }]);
+  d.flow.findings = [finding("a", "major", [1], ["tests"], "reviewers", "waived"),
+    { ...finding("b", "major", [1], ["tests"], "reviewers", "open"), waived_by: "human" },
+    finding("c", "major", [1])];
+  const m = RUN.runModel(d, 1);
+  assert.equal(get(m, "review_triage").lines[0], "2 waived");
+  assert.ok(m.back.text.startsWith("1 finding back"), m.back.text);
 });

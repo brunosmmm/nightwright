@@ -37,7 +37,7 @@ def campaign_overlay(cfg, cid, state, events, *, now, gaps=(),
     return FL.overlay(state, events, runs=runs, now=now, loop_max=loop_max,
                       waiting=JY.waiting_for(state, events, now=now), gaps=gaps,
                       reviewers=reviewers, reports=_waived_reports(cfg, cid),
-                      detail_max=detail_max)
+                      detail_max=detail_max, waivers=_waivers(cfg, cid, state))
 
 
 def _waived_reports(cfg, cid) -> list:
@@ -53,6 +53,37 @@ def _waived_reports(cfg, cid) -> list:
         except (OSError, ValueError, AttributeError, TypeError):
             continue
     return out
+
+
+def _waivers(cfg, cid, state) -> dict:
+    """SPEC-0650: the waiver reasons the ledger lacks: the human's overrides, and what the
+    review packets' `waived` items say (older campaigns); the highest loop's packet wins."""
+    ov = state.get("human_overrides")
+    waive = ov.get("waive") if isinstance(ov, dict) else None
+    human = {w["id"]: w.get("reason") for w in (waive if isinstance(waive, list) else [])
+             if isinstance(w, dict) and isinstance(w.get("id"), str)}
+    packets: dict = {}
+
+    def loop(path) -> int:
+        n = path.stem.rpartition("-")[2]
+        return int(n) if n.isdigit() else 0
+
+    for path in sorted(store.campaign_dir(cfg, cid).glob("packet-loop-*.json"), key=loop):
+        try:
+            items = json.loads(path.read_text(encoding="utf-8")).get("findings") or []
+            for i in items:
+                if i.get("status") != "waived" or not isinstance(i.get("id"), str):
+                    continue
+                evidence = str(i.get("evidence") or "")
+                for origin in ("human", "triager"):
+                    prefix = f"{origin} waiver:"
+                    if evidence.startswith(prefix):
+                        packets[i["id"]] = (origin, evidence[len(prefix):].strip() or None)
+                if evidence.startswith("out of scope:"):
+                    packets[i["id"]] = ("collator", evidence)
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue
+    return {"human": human, "packet": packets}
 
 
 def _reviewer_names(root) -> tuple:

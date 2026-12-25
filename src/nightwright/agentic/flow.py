@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+import re
 import statistics
 
 from . import collator, followups, packet, store
@@ -109,6 +110,7 @@ _NODE_STATES = frozenset(_LEAF_OF) | frozenset(_PORTS)
 _HELD_STATES = frozenset({"QUEUED", "OPENING", "WAITING"})
 _HIGH_SEVERITIES = frozenset({"blocker", "critical", "major", "must_fix"})     # SPEC-0625
 DETAIL_MAX = 1000                        # a finding's text where no caller asks for more
+_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")       # as the dashboard's text cleaning
 
 
 def definition() -> dict:
@@ -514,12 +516,29 @@ def _verdict_parts(ev, verdict) -> tuple:
     return problem, fix, done
 
 
-def finding_groups(spec_id, ledger, leaf_of_persona, reports=(), detail_max=DETAIL_MAX) -> list:
+def _triage_waivers(ledger) -> dict:
+    """SPEC-0650: key -> `("triager", reason)` of the ledger's `triage` events; the last wins."""
+    out = {}
+    for ev in ledger:
+        waive = ev.get("waive") if ev.get("type") == "triage" else None
+        for w in waive if isinstance(waive, list) else []:
+            if isinstance(w, dict) and isinstance(w.get("key"), str):
+                out[w["key"]] = ("triager", w.get("reason"))
+    return out
+
+
+def finding_groups(spec_id, ledger, leaf_of_persona, reports=(), detail_max=DETAIL_MAX,
+                   waivers=None) -> list:
     """SPEC-0625: the `finding` events above `info`, one group per `followups.finding_key`.
     `reports` are `(key, persona, loop, status)` next to the `prior_status` of the ledger's
     `run.end` verdicts. A loop is 1 plus the fix transitions before it, so it never restarts
     with the loop budget. SPEC-0647: `detail` and its `problem` / `fix` / `done_when` parts are
-    cut at `detail_max`, and `detail_cut` says one was."""
+    cut at `detail_max`, and `detail_cut` says one was. SPEC-0650: `waived_by` and
+    `waive_reason` come from the first source that has the finding: `waivers["human"]` (key ->
+    reason), the ledger's `triage` events, `waivers["packet"]` (key -> (origin, reason))."""
+    human = (waivers or {}).get("human") or {}
+    triaged = _triage_waivers(ledger)
+    packets = (waivers or {}).get("packet") or {}
     groups: dict = {}
     verdicts: dict = {}                                                 # run id -> verdict
     said = [(key, -1, loop, status) for key, _, loop, status in reports]   # (key, at, loop, status)
@@ -563,6 +582,8 @@ def finding_groups(spec_id, ledger, leaf_of_persona, reports=(), detail_max=DETA
         texts = (group["detail"], *_verdict_parts(group["event"],
                                                   verdicts.get(run_id) if run_id else None))
         detail, problem, fix, done_when = (t if t is None else t[:detail_max] for t in texts)
+        waived_by, reason = (("human", human[key]) if key in human else
+                             triaged.get(key) or packets.get(key) or (None, None))
         rows.append((group["first"], {
             "key": key, "title": group["title"], "severity": (high or group["severities"])[-1],
             "personas": group["personas"],
@@ -571,17 +592,18 @@ def finding_groups(spec_id, ledger, leaf_of_persona, reports=(), detail_max=DETA
             "detail_cut": any(t is not None and len(t) > detail_max for t in texts),
             "problem": problem, "fix": fix, "done_when": done_when,
             "loops": sorted(group["loops"] | {r[2] for r in mine if r[3] == "open"}),
-            "status": status}))
+            "status": status, "waived_by": waived_by,
+            "waive_reason": _CTRL.sub("", reason) if isinstance(reason, str) else None}))
     rows.sort(key=lambda r: (r[1]["status"] in ("fixed", "waived"),
                              r[1]["severity"] not in _HIGH_SEVERITIES, -len(r[1]["loops"]), r[0]))
     return [row for _, row in rows]
 
 
 def overlay(state, ledger, *, runs, now, loop_max=None, waiting=None, gaps=(),
-            reviewers=(), reports=(), detail_max=DETAIL_MAX) -> dict:
+            reviewers=(), reports=(), detail_max=DETAIL_MAX, waivers=None) -> dict:
     """The campaign on both views. `runs` is `history.campaign_history(...)["runs"]` (or
     `history.campaign_run_rows`); `reviewers` names further reviewer personas
-    (project-declared ones); `reports` and `detail_max` go to `finding_groups`."""
+    (project-declared ones); `reports`, `detail_max` and `waivers` go to `finding_groups`."""
     out = compact_overlay(state, ledger, loop_max=loop_max, waiting=waiting)
     pairs = _transitions(ledger)
     out["edges"], other = _counts(pairs)
@@ -637,7 +659,7 @@ def overlay(state, ledger, *, runs, now, loop_max=None, waiting=None, gaps=(),
                other=other, gaps=list(gaps),
                finished=state.get("state") in store.TERMINAL_STATES,
                findings=finding_groups(state.get("spec_id"), ledger, leaf_of_persona, reports,
-                                       detail_max))
+                                       detail_max, waivers))
     return out
 
 

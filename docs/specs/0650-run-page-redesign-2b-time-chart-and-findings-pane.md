@@ -2,7 +2,7 @@
 id: SPEC-0650
 title: "Run page redesign 2b: the time chart and the findings pane"
 short_title: "Run page 2b: time chart, findings pane"
-status: accepted
+status: done
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -205,30 +205,30 @@ in the panel that needs it and leaves the rest working.
 
 ## Acceptance criteria
 
-- [ ] AC1: The chart has a row per stage with bars placed and sized in real time, round bands,
+- [x] AC1: The chart has a row per stage with bars placed and sized in real time, round bands,
       decision diamonds, hatched parked time and red timed-out bars; it shows no event text.
-- [ ] AC2: The timeline card is gone; `All events` shows its story and raw views, closed by default.
-- [ ] AC3: The pane shows for every campaign that is running, parked, merged or spec only, with the
+- [x] AC2: The timeline card is gone; `All events` shows its story and raw views, closed by default.
+- [x] AC3: The pane shows for every campaign that is running, parked, merged or spec only, with the
       six groups in order, each finding in exactly one, and a column per round (none for one round);
       with more than 20 findings it scrolls inside itself. The old findings card is gone.
-- [ ] AC4: A waived finding is under Waived and opening it shows the triager's (or human's) reason
+- [x] AC4: A waived finding is under Waived and opening it shows the triager's (or human's) reason
       in full; the endpoint sends `waived_by` and `waive_reason` from the three sources in order,
       with no other field changed.
-- [ ] AC5: Line widths, marks and round cells count every finding present in a round, including a
+- [x] AC5: Line widths, marks and round cells count every finding present in a round, including a
       round whose findings are all repeats and whose `facts` reviewer counts are 0.
-- [ ] AC6: Bars, diamonds, rows and marks give a preview on hover and focus. Bars, diamonds, rows,
+- [x] AC6: Bars, diamonds, rows and marks give a preview on hover and focus. Bars, diamonds, rows,
       marks and boxes open in the pane by click, tap and Enter, each with the content of section 5 (a
       `not yet` or `not reached` box opens nothing); the opened item is visible without the user
       scrolling and has focus on `← Findings`; Escape and `← Findings` return, with focus on what
       was opened; nothing is available only by hover.
-- [ ] AC7: Hovering or focusing a finding highlights it in the drawing and in the list.
-- [ ] AC8: A parked campaign shows the decision card and its working actions in the chart's place,
+- [x] AC7: Hovering or focusing a finding highlights it in the drawing and in the list.
+- [x] AC8: A parked campaign shows the decision card and its working actions in the chart's place,
       the chart is one click away, and typed text survives the swap and a reload.
-- [ ] AC9: A live reload keeps the opened item, scroll positions, focus and an open `All events`.
-- [ ] AC10: Colours come from existing tokens in both themes, the CSP is unchanged with no
+- [x] AC9: A live reload keeps the opened item, scroll positions, focus and an open `All events`.
+- [x] AC10: Colours come from existing tokens in both themes, the CSP is unchanged with no
       violation, and at 390 px the page does not scroll sideways.
-- [ ] AC11: A missing or errored section leaves the rest of the page working.
-- [ ] AC12: The drawing, current-run and runs cards, and the home, roadmap and "Across all
+- [x] AC11: A missing or errored section leaves the rest of the page working.
+- [x] AC12: The drawing, current-run and runs cards, and the home, roadmap and "Across all
       campaigns" views work as before.
 
 ## Test plan
@@ -267,6 +267,35 @@ in the panel that needs it and leaves the rest working.
 - **Regression guard:** the existing dashboard and flow tests pass; `python3 tools/spec_lint.py`
   exits 0.
 
+### Test record (2026-12-25)
+
+- Node: `page_logic.test.js` 106 passed; `runpanels.test.js`, `runpage.test.js`, `parked.test.js`,
+  `answer.test.js` and `live.test.js` passed.
+- pytest: `test_dashboard_campaign.py`, `test_dashboard_assets.py`, `test_dashboard_tokens.py`,
+  `test_dashboard_packaging.py`, `test_dashboard_layout.py` (headless Chromium, not skipped),
+  `test_dashboard_page_logic.py`, `test_dashboard_parked.py`, `test_dashboard_answer_page.py`,
+  `test_flow.py` and `test_flow_node_metrics.py` passed.
+  `tools/test_tiers.py --check` and `spec_lint` exit 0. The affected tests are left to gating.
+- Manual, headless Chromium against the dashboard server from this worktree on seeded data, at
+  1440x900 light, 1280x680 dark and 390x844 light: a running campaign with three rounds, two
+  one-round campaigns, and a parked one with 24 findings. Opened a row, a bar and a box, Escape
+  back; hovered a bar, Tab, Enter, Escape; opened home and "Across all campaigns". No console or
+  CSP error and no sideways page scroll. Screenshots compared with the mockup.
+- Not viewed in a browser: spec only, merged, four rounds (the node model tests cover them); the
+  other theme at each size. Not exercised by hand: a touch device (tap is a dispatched click).
+
+### As shipped (2026-12-25)
+
+- The chart is as high as the pane less the time panel's heading (at least 300 px at 820 px and
+  below, so that a row is 44 px).
+- A gate event belongs to one visit (a gate or closing one first), so a boundary second does not
+  mark two bars.
+- The pane has a column for every build round and every round a finding names.
+- Marks have no native `<title>` any more: the preview replaces it.
+- An open item is redrawn only when its words change.
+- The decision card's two columns are a wrapping flex row, so they stack in a narrow panel.
+- A waiver reason has control characters removed in `flow.py`.
+
 ## Rollout / migration
 
 No data migration. Restarting the dashboard service picks up the page and the two fields. Older
@@ -274,11 +303,11 @@ campaigns take waiver reasons from their packets or show `no reason recorded`.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated (status and date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated (status and date).
 
 ## Open questions
 

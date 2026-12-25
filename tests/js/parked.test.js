@@ -87,7 +87,7 @@ test("the card gives the cause, whose move it is, the last word and every score"
   assert.ok(s.includes("the human decides"));
   assert.ok(s.includes("Blocking findings went from 25 to 3 over 3 reviews, shown under each score."));
   assert.deepEqual(byClass(t, "drill-state", "scores-score").map((e) => e.textContent), ["0", "74", "16"]);
-  assert.ok(hiddenCard(t, "drill-run-card") && !hiddenCard(t, "drill-findings-card"));
+  assert.ok(hiddenCard(t, "drill-run-card") && hiddenCard(t, "drill-chart") && !hiddenCard(t, "drill-state"));
 });
 
 test("a held park says who asked and why; an unheld one has no such line", async () => {
@@ -102,18 +102,43 @@ test("a campaign that is not parked keeps the plain block", async () => {
   const t = await parked({ handover: null, state: { state: "GATING", label: "SPEC-1", loop: 1, cost_usd: 1, cap_usd: 5, park: null } });
   assert.equal(byClass(t, "drill-state", "handover").length, 0);
   assert.ok(text(t, "drill-ident").includes("GATING"));
-  assert.ok(!hiddenCard(t, "drill-run-card") && hiddenCard(t, "drill-findings-card"));
+  assert.ok(!hiddenCard(t, "drill-run-card") && !hiddenCard(t, "drill-chart"));
 });
 
-test("the last review's findings come first, blocking on top; the others sit in a closed list", async () => {
-  const parts = APP.splitFindings(FLOW.findings, ["b", "c"]);
-  assert.deepEqual(parts.last.map((f) => f.key), ["c", "b"]);
-  assert.deepEqual(parts.earlier.map((f) => f.key), ["d", "a"]);
+// SPEC-0650: the pane takes the findings card's place; the last review's rows are tagged
+test("parked: the pane groups the findings and tags the last review's", async () => {
   const t = await parked();
-  const box = t.doc.getElementById("drill-findings");
-  assert.deepEqual(box.children.map((c) => c.classList.contains("find")), [true, true, false]);
-  assert.ok(box.children[0].textContent.includes("Tc"));
-  assert.ok(box.children[2].textContent.startsWith("Other findings (2)") && !box.children[2].open);
+  const rows = byClass(t, "drill-pane", "pane-row");
+  assert.deepEqual(rows.map((r) => r.textContent.replace("last review", "").trim().slice(0, 2)), ["Ta", "Tc", "Tb", "Td"]);
+  assert.deepEqual(rows.filter((r) => r.textContent.includes("last review")).map((r) => r.attrs["data-k"]), ["f:c", "f:b"]);
+});
+
+test("the chart is one click away, typed text survives the swap and a reload, a new park shows the card", async () => {
+  const t = await parked();
+  await click(t, "act-ask");
+  const area = () => t.doc.getElementById("drill-state").find((e) => e.tag === "textarea")[0];
+  area().value = "half a sentence";
+  area().fire("input");
+  const old = area(), swap = t.doc.getElementById("drill-swap");
+  assert.equal(swap.textContent, "Time chart");
+  swap.click();
+  assert.ok(!hiddenCard(t, "drill-chart") && hiddenCard(t, "drill-state"));
+  assert.equal(swap.textContent, "Decision");
+  await t.clock.advance(61000, settle);
+  assert.ok(!hiddenCard(t, "drill-chart"), "the choice survives a reload");
+  swap.click();
+  assert.equal(area(), old, "not rebuilt");
+  assert.equal(area().value, "half a sentence");
+  swap.click();
+  t.body = { ...t.body, handover: { ...HAND, parked_at: "2026-11-04T10:00:30+00:00" } };
+  await t.clock.advance(61000, settle);
+  assert.ok(hiddenCard(t, "drill-chart") && !hiddenCard(t, "drill-state"));
+});
+
+test("a parked campaign with an errored handover keeps the park block in the chart's place", async () => {
+  const t = await parked({ handover: { error: "boom" } });
+  assert.equal(byClass(t, "drill-state", "park").length, 1);
+  assert.ok(hiddenCard(t, "drill-chart") && !hiddenCard(t, "drill-state"));
 });
 
 test("only consecutive all-error review rounds fold", () => {

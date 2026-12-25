@@ -936,9 +936,9 @@ test("drill flow: selecting a box narrows the runs and the timeline", DRILL_SKIP
 
   nodeOf(t, "reviewers").key("Enter");
   assert.deepEqual(runsOf(t).map((r) => r.replace(/^\d+-/, "")), ["conformance_reviewer", "conformance_reviewer"]);
-  const detail = () => t.doc.getElementById("drill-detail").textContent;
-  assert.ok(detail().includes("conformance reviewer findings, round 3") && detail().includes("artifacts not recorded"), detail());
-  assert.ok(d.flow.other.length && detail().includes("Other transitions"));   // SPEC-0649: listed only when any
+  const detail = () => t.doc.getElementById("drill-pane").textContent;
+  assert.ok(detail().includes("conformance reviewer, round 3") && detail().includes("artifacts not recorded"), detail());
+  assert.ok(d.flow.other.length && t.doc.getElementById("drill-detail").textContent.includes("Other transitions"));   // SPEC-0649: listed only when any
   nodeOf(t, "reviewers").key(" ");                          // again: cleared
   assert.equal(t.app.drill().node, null);
   nodeOf(t, "reviewers").key("x");
@@ -950,9 +950,10 @@ test("drill flow: selecting a box narrows the runs and the timeline", DRILL_SKIP
   assert.ok(tlText(t).includes("details (") && tlText(t).includes("gating"), tlText(t));
   assert.ok(lines().some((l) => l.classList.contains("quiet") && !l.textContent.includes("details (")), tlText(t));
   assert.ok(!tlText(t).includes("review open"));
-  nodeOf(t, "close").click();                               // never there
-  assert.ok(tlText(t).includes("nothing recorded for this node"));
-  assert.ok(t.doc.getElementById("drill-runs").textContent.includes("nothing recorded for this node"));
+  const kept = tlText(t);
+  nodeOf(t, "close").click();                               // never there: SPEC-0650, opens nothing
+  assert.equal(tlText(t), kept);
+  assert.equal(t.app.drill().node, "gate_run");
 
   // the raw view filters by seq
   nodeOf(t, "implement").click();
@@ -1086,8 +1087,9 @@ test("SPEC-0648 reload: round, selection, toggle, scroll, opened finding and foc
   const mark = () => flowCardOf(t).find((e) => e.attrs["data-k"] === "mark:conformance_reviewer:k1")[0];
   mark().key("Enter");
   assert.equal(t.app.drill().sel, "rev:conformance_reviewer");
-  assert.equal(t.app.drill().open["park:k1"], true);
-  assert.ok(t.doc.getElementById("drill-detail").textContent.includes("a finding"));
+  const pane = () => t.doc.getElementById("drill-pane").textContent;
+  assert.deepEqual(t.app.drill().item, { type: "finding", key: "k1" });
+  assert.ok(pane().includes("a finding") && pane().includes("why"), pane());
   identOf(t, "ident-time").click();
   flowCardOf(t).scrollLeft = 77;
   mark().focus();
@@ -1103,6 +1105,7 @@ test("SPEC-0648 reload: round, selection, toggle, scroll, opened finding and foc
   assert.equal(t.doc.activeElement, mark());
   assert.equal(t.app.drill().sel, "rev:conformance_reviewer");
   assert.equal(t.app.drill().toggle, "time");
+  assert.ok(pane().includes("again") || pane().includes("renamed"));   // the item stays open
   roundsOf(t)[0].click();
   roundsOf(t)[0].focus();
   t.current.flow.findings[0].title = "again";
@@ -1119,7 +1122,7 @@ test("SPEC-0648 artifacts: the packet, collator and reviewer show the round's da
   const d = leanDoc();
   d.facts.rounds = [{ loop: 1, passed: true, score: 90, pass_score: 80, reviewers: [{ persona: "conformance_reviewer", run_id: "001-conf", verdict: "pass", score: 90, findings: 1 }] }];
   const t = await openDrill(d);
-  const detail = () => t.doc.getElementById("drill-detail").textContent;
+  const detail = () => t.doc.getElementById("drill-pane").textContent;
   assert.ok(!detail().includes("dataflow"));
   nodeOf(t, "review_packet").click();
   assert.ok(detail().includes("Loop 1 dataflow") && detail().includes("Acceptance criteria"), detail());
@@ -1202,7 +1205,7 @@ const choose = (t, id) => {
   if (b.attrs["aria-pressed"] !== "true") b.click();
   return b;
 };
-const escape = (t) => t.doc.listeners.keydown.forEach((fn) => fn({ key: "Escape" }));
+const pressEscape = (t) => t.doc.listeners.keydown.forEach((fn) => fn({ key: "Escape" }));
 /* writes to the roadmap's own elements (the snapshot's page writes elsewhere) */
 const allWrites = (t) => [roadList(t), ...roadList(t).all()].reduce((n, e) => n + e.written, 0);
 
@@ -1443,7 +1446,7 @@ test("roadmap: selecting lights the chain, dims the rest and fills the panel", R
   const text = panelOf(t).textContent;
   for (const part of ["B Not started", "title B", "Status: accepted", "Waits for A first",
     "Holds up C", "Part of: E Epic", "Close"]) assert.ok(text.includes(part), `${part}: ${text}`);
-  escape(t);
+  pressEscape(t);
   assert.ok(!panelOf(t), "no panel");
   assert.equal(b.attrs["aria-pressed"], "false");
   assert.ok(!roadList(t).classList.contains("is-picking"));
@@ -2268,7 +2271,7 @@ test("SPEC-0648 +N keeps an already selected reviewer open", DRILL_SKIP, async (
   more().click();
   assert.equal(t.app.drill().sel, "rev:conformance_reviewer");
   assert.equal(t.app.drill().node, "reviewers");
-  const listed = byClass(t.doc.getElementById("drill-detail"), "finding").length;
+  const listed = byClass(t.doc.getElementById("drill-pane"), "pane-row").length;
   assert.equal(listed, 20);
   more().key("Enter");
   assert.equal(t.app.drill().sel, "rev:conformance_reviewer");
@@ -2599,4 +2602,165 @@ test("roadmap actions: a 200 keeps the preview and focus; a lost action drops it
   assert.equal(t.doc.activeElement, confirm);
   await redraw(t, mkDoc(t, ["can_start", [mkRow(t, "A")]]));
   assert.equal(actText(t, "A"), "");
+});
+
+// ---- SPEC-0650: the time chart, the findings pane, preview, open and highlight --------------
+
+const paneDoc = () => {
+  const d = drillDoc();
+  d.state.state = "IMPLEMENTING";
+  d.flow.findings = [
+    { key: "k1", title: "open one", severity: "major", status: "open", loops: [2, 3], personas: ["conformance_reviewer"], node: "reviewers", detail: "why" },
+    { key: "k2", title: "let go", severity: "nit", status: "waived", waived_by: "human", waive_reason: "known and fine", loops: [3], personas: ["test_reviewer"], node: "reviewers", detail: "d2" },
+    { key: "k3", title: "from the spec", severity: "minor", status: null, loops: [1], personas: ["spec_reviewer"], node: "spec_review", detail: "d3" }];
+  return d;
+};
+const byKey = (t, id, key) => t.doc.getElementById(id).find((e) => e.attrs["data-k"] === key || e.nwKey === key)[0];
+const paneOf = (t) => t.doc.getElementById("drill-pane");
+const barsOf = (t) => t.doc.getElementById("drill-chart").find((e) => e.classList.contains("tc-bar"));
+
+test("SPEC-0650 open: rows, bars, diamonds and boxes open in the pane; Escape and the button return", DRILL_SKIP, async () => {
+  const d = paneDoc();
+  d.facts.decisions = [{ seq: 9, ts: d.facts.visits[1].start, by: "human", kind: "override", text: "go on\nthen" }];
+  const t = await openDrill(d);
+  const pane = () => paneOf(t).textContent;
+  assert.ok(pane().includes("Still open 1") && pane().includes("Waived 1") && pane().includes("From the spec review 1"), pane());
+  // a row: click, then the back button
+  byKey(t, "drill-pane", "f:k2").click();
+  assert.ok(pane().includes("Waived by the human: known and fine") && pane().includes("d2"), pane());
+  assert.equal(t.doc.activeElement, byKey(t, "drill-pane", "back"));
+  byKey(t, "drill-pane", "back").click();
+  assert.ok(pane().includes("Still open 1"));
+  assert.equal(t.doc.activeElement, byKey(t, "drill-pane", "f:k2"));
+  // a bar by Enter, then Escape
+  const bar = barsOf(t).find((b) => b.attrs["data-k"].startsWith("visit:1:implement:")), key = bar.attrs["data-k"];
+  bar.key("Enter");
+  assert.equal(t.app.drill().item.type, "bar");
+  assert.ok(pane().includes("Implement, round 1") && pane().includes("Runs"), pane());
+  assert.equal(t.app.drill().round, 1, "opening a bar of another round picks it");
+  pressEscape(t);
+  assert.equal(t.app.drill().item, null);
+  assert.equal(t.doc.activeElement, byKey(t, "drill-chart", key));
+  // a diamond
+  t.doc.getElementById("drill-chart").find((e) => e.classList.contains("tc-mark"))[0].click();
+  assert.ok(pane().includes("Decision: override") && pane().includes("human") && pane().includes("go on\nthen"), pane());
+  pressEscape(t);
+  // a band picks its round
+  byKey(t, "drill-chart", "band:2").click();
+  assert.equal(t.app.drill().round, 2);
+});
+
+test("SPEC-0650 boxes: every kind states its content; a second activation returns; not yet opens nothing", DRILL_SKIP, async () => {
+  const d = paneDoc();
+  const t = await openDrill(d);
+  const pane = () => paneOf(t).textContent;
+  for (const [box, words] of [["spec", ["Spec, round 3", "Runs"]], ["implement", ["Implement, round 3", "Runs"]],
+    ["gates", ["Gates, round 3", "Gate checks"]]]) {
+    const node = byKey(t, "drill-draw", "box:" + box);
+    if (node.classList.contains("is-off")) continue;
+    node.key("Enter");
+    for (const w of words) assert.ok(pane().includes(w), box + ": " + pane());
+    assert.equal(t.app.drill().sel, box);
+    assert.equal(t.doc.activeElement, byKey(t, "drill-pane", "back"));
+    byKey(t, "drill-draw", "box:" + box).click();          // again: the list, no filter
+    assert.equal(t.app.drill().item, null);
+    assert.equal(t.app.drill().node, null);
+  }
+  const off = t.doc.getElementById("drill-draw").find((e) => e.attrs["data-box"] && e.classList.contains("is-off"))[0];
+  assert.ok(off, "a box that was not reached");
+  off.click();
+  assert.equal(t.app.drill().item, null);
+  assert.equal(t.app.drill().sel, null);
+});
+
+test("SPEC-0650 preview and highlight: on hover and focus, in the drawing and the list", DRILL_SKIP, async () => {
+  const t = await openDrill(paneDoc());
+  const tip = () => t.doc.getElementById("drill-tip");
+  const row = byKey(t, "drill-pane", "f:k1"), mark = byKey(t, "drill-draw", "mark:conformance_reviewer:k1");
+  row.fire("mouseenter");
+  assert.ok(row.classList.contains("is-hl") && mark.classList.contains("is-hl"));
+  assert.ok(!tip().classList.contains("hidden") && tip().textContent.includes("open one") && tip().textContent.includes("major"));
+  row.fire("mouseleave");
+  assert.ok(!row.classList.contains("is-hl") && !mark.classList.contains("is-hl") && tip().classList.contains("hidden"));
+  mark.fire("focus");
+  assert.ok(row.classList.contains("is-hl"));
+  mark.fire("blur");
+  // no mark for it: the box of its node
+  byKey(t, "drill-pane", "f:k3").fire("focus");
+  const box = t.doc.getElementById("drill-draw").find((e) => e.attrs["data-box"] === "spec_review")[0];
+  if (box) assert.ok(box.classList.contains("is-hl"));
+  barsOf(t).find((b) => b.attrs["data-k"].startsWith("visit:1:implement:")).fire("mouseenter");
+  assert.ok(tip().textContent.includes("Implement, round 1"), tip().textContent);
+});
+
+test("SPEC-0650 All events is closed by default and shows the story and raw views", DRILL_SKIP, async () => {
+  const t = await openDrill(paneDoc());
+  const hidden = () => t.doc.getElementById("drill-events").classList.contains("hidden");
+  assert.ok(hidden());
+  t.doc.getElementById("drill-all").click();
+  assert.ok(!hidden() && t.doc.getElementById("drill-timeline").textContent.length > 0);
+  assert.ok(!t.doc.getElementById("drill-chart").textContent.includes("Review round"), "no event text in the chart");
+});
+
+// AC9: a reload keeps the opened item (not rebuilt when it says the same), its scroll position,
+// the focus and an open `All events`
+test("SPEC-0650 reload: the opened item, its scroll, the focus and All events are kept", DRILL_SKIP, async () => {
+  const d = paneDoc();
+  d.state.state = "IMPLEMENTING";
+  const t = await openLive(d);
+  t.doc.getElementById("drill-all").click();
+  byKey(t, "drill-pane", "f:k1").click();
+  const scroll = () => paneOf(t).find((e) => e.classList.contains("pane-scroll"))[0];
+  const old = scroll();
+  old.scrollTop = 33;
+  byKey(t, "drill-pane", "back").focus();
+  await t.pass(10000);
+  assert.equal(scroll(), old, "the same words: not rebuilt");
+  t.current.flow.findings[0].detail = "more";
+  await t.pass(10000);
+  assert.notEqual(scroll(), old);
+  assert.equal(scroll().scrollTop, 33);
+  assert.equal(t.doc.activeElement, byKey(t, "drill-pane", "back"));
+  assert.ok(!t.doc.getElementById("drill-events").classList.contains("hidden"));
+  t.current.flow.findings = [];
+  await t.pass(10000);
+  assert.equal(t.app.drill().item, null, "gone: back to the list");
+  assert.ok(paneOf(t).textContent.includes("No findings recorded."));
+});
+
+test("SPEC-0650 boxes: spec review, gate triage, triage, divergence, closing and the review's boxes", DRILL_SKIP, async () => {
+  const d = paneDoc();
+  const of = (phase, round) => d.facts.visits.find((v) => v.phase === phase && (!round || v.round === round));
+  const add = (visit, run, node) => {
+    visit.runs = visit.runs.concat(run);
+    d.flow.run_nodes[run] = node;
+    d.runs.push({ run, persona: node, status: "done", verdict_status: "done", cost_usd: 0.5, duration_s: 60 });
+  };
+  const last = Math.max(...d.facts.visits.map((v) => v.round));
+  const first = d.facts.visits[0].start;
+  d.facts.visits.unshift({ phase: "spec", round: 1, start: first, end: first, runs: [] });
+  add(of("spec"), "901-sr", "spec_review");
+  add(of("review", last), "902-gt", "gate_triage");
+  add(of("review", last), "903-rt", "review_triage");
+  add(of("review", last), "904-dg", "divergence");
+  const end = d.facts.visits[d.facts.visits.length - 1].end;
+  d.facts.visits.push({ phase: "close", round: last, start: end, end, runs: [] });
+  d.flow.findings[0].loops = [1];
+  const t = await openDrill(d);
+  const open = (box) => {
+    byKey(t, "drill-draw", "box:" + box).click();
+    return paneOf(t).textContent;
+  };
+  const closing = open("close");
+  assert.ok(closing.includes("Closing, round " + last) && closing.includes("Runs"), closing);
+  for (const [box, words] of [["gate_triage", ["Gate triage, round " + last, "Runs", "$0.50"]],
+    ["divergence", ["Divergence, round " + last, "Runs"]],
+    ["review_triage", ["Review triage, round " + last, "Waived", "let go", "known and fine"]],
+    ["packet", ["artifacts"]], ["collator", ["artifacts"]]]) {
+    const got = open(box);
+    for (const w of words) assert.ok(got.includes(w), box + ": " + got);
+  }
+  byKey(t, "drill-rounds", "round:1").click();
+  const spec = open("spec_review");
+  assert.ok(spec.includes("Spec review, round 1") && spec.includes("from the spec"), spec);
 });

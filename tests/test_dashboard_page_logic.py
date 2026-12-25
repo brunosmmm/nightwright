@@ -78,6 +78,15 @@ def test_runpage_under_node():
     assert r.returncode == 0, f"node --test runpage.test.js failed:\n{r.stdout}\n{r.stderr}"
 
 
+def test_runpanels_under_node():
+    """SPEC-0650: the time chart's and findings pane's models and the chart."""
+    node = shutil.which("node")
+    assert node, "node is required to run tests/js/runpanels.test.js"
+    r = subprocess.run([node, "--test", str(ROOT / "tests" / "js" / "runpanels.test.js")], cwd=ROOT,
+                       capture_output=True, text=True, timeout=WAIT_S)
+    assert r.returncode == 0, f"node --test runpanels.test.js failed:\n{r.stdout}\n{r.stderr}"
+
+
 def test_overlay_edges_and_empty_nodes_are_styled():
     """SPEC-0615: the classes the node tests check do something: an overlay edge and its
     arrowhead are hidden until shown, and an empty node is dimmed."""
@@ -124,6 +133,7 @@ def test_the_full_flow_graph_scrolls_in_its_box_at_full_width():
                                             (FLOW_SOURCE, NODE_DRIVERS[:1]),
                                             (LANES_SOURCE, NODE_DRIVERS[:1]),
                                             (RUNPAGE_SOURCE, NODE_DRIVERS[:1]),
+                                            ("runpanels.js", NODE_DRIVERS[:1]),
                                             ("theme.js", ("tests/test_dashboard_theme.py",))])
 def test_an_app_js_edit_selects_the_node_driving_tests(source, drivers):
     r = subprocess.run([sys.executable, "tools/affected_tests.py", "--changed",

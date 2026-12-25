@@ -102,6 +102,20 @@ async function selftest(cdp, w, h) {
       const tail = await until(cdp, "document.getElementById('drill-tail').textContent.length > 0 && document.getElementById('drill-tail').textContent");
       const shown = await cdp.evaluate("!document.getElementById('drill').classList.contains('hidden') && document.getElementById('main').classList.contains('hidden')");
       say({ step: "drilldown", timeline_rows: tl, drill_shown: shown, tail: tail.slice(0, 400) });
+      // SPEC-0650: open a row, a bar and a box in the pane, Escape back, then All events
+      const panel = await cdp.evaluate(`(() => {
+        const pane = document.getElementById("drill-pane");
+        const open = (s) => { const e = document.querySelector(s); if (!e) return null;
+          e.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+          const got = { text: pane.textContent.slice(0, 120), focus: document.activeElement.textContent.slice(0, 20) };
+          document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); return got; };
+        const out = { row: open("#drill-pane .pane-row"), bar: open("#drill-chart .tc-bar"),
+                      box: open("#drill-draw .run-node:not(.is-off)") };
+        document.getElementById("drill-all").click();
+        out.all = !document.getElementById("drill-events").classList.contains("hidden");
+        return out;
+      })()`);
+      say({ step: "time chart and findings pane", panel });
       await cdp.evaluate("location.hash = ''");
       const back = await until(cdp, "!document.getElementById('main').classList.contains('hidden')");
       say({ step: "back to the main view", back });

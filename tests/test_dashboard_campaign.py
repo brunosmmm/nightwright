@@ -13,6 +13,7 @@ from click.testing import CliRunner
 
 import waits
 from fixtures.dashboard_data import ACTIVE, LEAN, seed, seed_artifacts
+from nightwright.agentic import followups
 from nightwright.agentic import store as S
 from nightwright.agentic.dashboard import campaign as CP
 from nightwright.agentic.dashboard import server as DS
@@ -252,3 +253,44 @@ def test_the_endpoint_lists_a_project_declared_reviewer_in_rounds(world, tmp_pat
         "prompt_sha256": "0" * 64})
     (r,) = CP.build(cfg, ACTIVE)["facts"]["rounds"]
     assert [x["persona"] for x in r["reviewers"]] == ["docs_reviewer"]
+
+
+def test_the_endpoint_says_who_waived_a_finding_and_why(world):
+    """SPEC-0650: `waived_by` / `waive_reason` from the human override, the ledger's review and
+    gate triage, then the packets of an older campaign; `status` is as before."""
+    cfg = world["cfg"]
+    state_path = S.campaign_dir(cfg, ACTIVE) / "state.json"
+    state = json.loads(state_path.read_text())
+    keys = {}
+    for title in ("by human", "by triage", "old human", "old triager", "scoped out", "odd", "none"):
+        keys[title] = followups.finding_key(state.get("spec_id"), title, [])
+        S.append_event(cfg, ACTIVE, "finding", {"persona": "test_reviewer", "severity": "major",
+                                                "gate": None, "title": title, "files": [], "detail": "d"})
+    read = lambda: {f["title"]: f for f in json.loads(  # noqa: E731
+        get(world["port"], f"/api/campaigns/{ACTIVE}")[1])["flow"]["findings"]}
+    status = {t: f["status"] for t, f in read().items() if t in keys}
+
+    state["human_overrides"] = {"waive": [{"id": keys["by human"], "reason": "I\x1b say so"}]}
+    state_path.write_text(json.dumps(state))
+    for persona, title, why in (("gate_triager", "by triage", "first"),
+                                ("review_triager", "by triage", "last"),
+                                ("review_triager", "by human", "outranked")):
+        S.append_event(cfg, ACTIVE, "triage", {"persona": persona, "run_id": "r",
+                                               "kind": "review", "disposition": "waive",
+                                               "waive": [{"key": keys[title], "reason": why}]})
+
+    def packet(loop, *items):
+        (S.campaign_dir(cfg, ACTIVE) / f"packet-loop-{loop}.json").write_text(json.dumps(
+            {"findings": [{"id": keys[t], "status": "waived", "evidence": e} for t, e in items]}))
+    packet(2, ("old human", "human waiver: stale"), ("by triage", "human waiver: outranked"))
+    packet(10, ("old human", "human waiver: newer"), ("old triager", "triager waiver: fine"),
+           ("scoped out", "out of scope: filed as a follow-up idea"), ("odd", "something else"))
+
+    rows = read()
+    got = {t: (rows[t]["waived_by"], rows[t]["waive_reason"]) for t in keys}
+    assert got == {"by human": ("human", "I say so"), "by triage": ("triager", "last"),
+                   "old human": ("human", "newer"), "old triager": ("triager", "fine"),
+                   "scoped out": ("collator", "out of scope: filed as a follow-up idea"),
+                   "odd": (None, None), "none": (None, None)}
+    for title in ("by human", "none"):       # the others' packets say `status` waived
+        assert rows[title]["status"] == status[title], title

@@ -517,9 +517,10 @@ function createApp(env) {
   var flowLib = env.flow || (typeof window !== "undefined" ? window.nwFlow : require("./flow.js"));
   /* SPEC-0648: the campaign page's model and drawing (runpage.js) */
   var runLib = env.run || (typeof window !== "undefined" ? window.nwRun : require("./runpage.js"));
+  var panelsLib = env.panels || (typeof window !== "undefined" ? window.nwPanels : require("./runpanels.js"));
   /* SPEC-0638: the roadmap's lane layout (lanes.js) */
   var lanesLib = env.lanes || (typeof window !== "undefined" ? window.nwLanes : require("./lanes.js"));
-  if (env.onResize) env.onResize(function () { onRoadResize(); if (dv.cid && dv.doc) renderRun(); });
+  if (env.onResize) env.onResize(function () { onRoadResize(); if (dv.cid && dv.doc) { hideTip(); renderRun(); renderChart(); } });
   doc.addEventListener("keydown", function (ev) { if (ev && ev.key === "Escape") closePanel(); });
   var st = {
     snap: null, rev: null, conn: "none", code: null, generatedMs: NaN,
@@ -2481,6 +2482,11 @@ function createApp(env) {
     dv.raw = false;
     dv.node = null;
     dv.sel = dv.round = dv.toggle = dv.identSig = dv.runSig = null;
+    dv.item = dv.opener = dv.hl = dv.chartSig = dv.paneSig = dv.shownPark = null;
+    dv.chart = dv.all = false;
+    dv.listTop = dv.itemTop = 0;
+    hideTip();
+    showAll();
     if ($("drill-draw")) $("drill-draw").scrollLeft = 0;
     clearDrillTimer();
     dv.updated = dv.tlSig = dv.runsSig = null;
@@ -2491,7 +2497,7 @@ function createApp(env) {
     dv.cardSig = null;
     if (cid) {
       put("drill-ident", [el("strong", "ident-label", cid)]);
-      ["drill-state", "drill-more", "drill-rounds", "drill-draw", "drill-detail", "drill-findings", "drill-run", "drill-tail", "drill-timeline", "drill-runs"].forEach(function (id) { if ($(id)) put(id, []); });
+      ["drill-state", "drill-more", "drill-rounds", "drill-draw", "drill-detail", "drill-chart", "drill-pane", "drill-run", "drill-tail", "drill-timeline", "drill-runs"].forEach(function (id) { if ($(id)) put(id, []); });
       loadDrill();
     }
   }
@@ -2558,7 +2564,9 @@ function createApp(env) {
       dv.park = h.parked_at;
       dv.act = newAct();
     }
-    showCard("drill-findings-card", !!h);
+    var park = !isErr(s0) && s0 && s0.park;   /* a new park shows its card again */
+    var seen = park ? (h ? h.parked_at : JSON.stringify(park)) : null;
+    if (seen !== dv.shownPark) { dv.shownPark = seen; dv.chart = false; }
     showCard("drill-run-card", !h);
     if (h) renderHandover(d, h);
     else dv.cardSig = null;
@@ -2569,7 +2577,10 @@ function createApp(env) {
       return n;
     }));
     put("drill-run", [el("p", "muted", d.current_run ? d.current_run + (d.running ? " · running" : " · ended") : "no runs yet")]);
+    renderSwap();
     renderRun();
+    renderChart();
+    renderPane();
     renderTimeline();
     renderRuns();
   }
@@ -2621,9 +2632,8 @@ function createApp(env) {
     var a = dv.act, s = d.state;
     var age = h.parked_at ? Math.max(0, (serverNow() - Date.parse(h.parked_at)) / 1000) : null;
     var ageText = age === null ? "" : age >= 172800 ? Math.floor(age / 86400) + " days" : formatAge(age);
-    var found = d.flow && !isErr(d.flow) && Array.isArray(d.flow.findings) ? d.flow.findings : null;
     /* with a form open, a ticking age is no reason to rebuild it */
-    var sig = JSON.stringify([h, s, found, a.open ? "" : ageText, d.flow_medians, a.open, a.busy, a.msg, a.confirm]);
+    var sig = JSON.stringify([h, s, a.open ? "" : ageText, d.flow_medians, a.open, a.busy, a.msg, a.confirm]);
     if (sig === dv.cardSig) return;
     dv.cardSig = sig;
     var n = [el("p", "park-title", s.title || s.label || d.campaign), el("p", "park-cause", parkCause(s.park, h))];
@@ -2642,7 +2652,6 @@ function createApp(env) {
     card.appendChild(left);
     card.appendChild(right);
     putKeepingFocus("drill-state", [card]);
-    renderFindings(found, h.last_review || []);
   }
 
   function moveText(h, ageText) {
@@ -2691,31 +2700,6 @@ function createApp(env) {
     plot.appendChild(list);
     fig.appendChild(plot);
     return fig;
-  }
-
-  /* a finding on one line that opens to its detail; an earlier one says which loop it is from */
-  function findingLine(g, dated) {
-    var item = remembered("find:" + g.key, "find", "", [el("div", "park-text", g.detail || "No detail recorded."),
-      el("div", "park-text muted", (g.files || []).join("\n"))]);
-    var sum = item.children[0], loops = g.loops || [];
-    var who = (g.personas || []).map(function (p) { return p.replace(/_/g, " "); }).join(", ");
-    [el("span", "sev " + (BLOCKING.indexOf(g.severity) >= 0 ? "sev-high" : "sev-low"), String(g.severity || "unrated").replace("_", " ")),
-     el("span", "find-title", g.title),
-     el("span", "muted", who + (dated && loops.length ? ", loop " + loops.join(", ") : "") + (g.status ? ", " + g.status : ""))
-    ].forEach(function (x) { sum.appendChild(x); });
-    return item;
-  }
-
-  function renderFindings(found, keys) {
-    if (!$("drill-findings")) return;
-    if (!found || !found.length) { put("drill-findings", [el("p", "muted", "No findings recorded.")]); return; }
-    var parts = splitFindings(found, keys);
-    var n = parts.last.map(function (g) { return findingLine(g, false); });
-    if (!n.length) n.push(el("p", "muted", keys.length ? "Its findings are no longer listed." : "No finished review left findings."));
-    if (parts.earlier.length) {
-      n.push(remembered("earlier", "park-full", "Other findings (" + parts.earlier.length + ")", parts.earlier.map(function (g) { return findingLine(g, true); })));
-    }
-    putKeepingFocus("drill-findings", n);
   }
 
   function redrawAct() { if (dv.doc && parkedNow(dv.doc)) renderHandover(dv.doc, parkedNow(dv.doc)); }
@@ -2954,34 +2938,55 @@ function createApp(env) {
   function redrawSelection() {
     dv.runSig = null;
     renderRun();
+    renderPane();
     renderTimeline();
     renderRuns();
   }
 
   function clearSelection() {
     dv.sel = dv.node = null;
+    if (dv.item && dv.item.type === "box") dv.item = null;
     redrawSelection();
   }
 
-  /* a box selects its flow node; activating it again clears the selection */
+  /* a box selects its flow node and opens in the pane; activating it again clears both. A box
+     that has not been reached does nothing, except a step (SPEC-0649). */
   function selectBox(b) {
-    var again = dv.sel === b.id;
-    dv.sel = again ? null : b.id;
-    dv.node = again ? null : b.node;
-    redrawSelection();
+    if (b.lines[0] === "not yet" || b.lines[0] === "not reached") {
+      /* SPEC-0649: a step still says what it does and filters; the pane stays as it is */
+      if (b.about) {
+        var on = dv.sel !== b.id;
+        dv.sel = on ? b.id : null;
+        dv.node = on ? b.node : null;
+        redrawSelection();
+      }
+      return;
+    }
+    if (dv.sel === b.id) {
+      dv.sel = dv.node = dv.item = null;
+      redrawSelection();
+      return;
+    }
+    openReviewer(b);
   }
 
   /* `+N` opens its reviewer, which lists every finding; it never closes it */
   function openReviewer(b) {
     dv.sel = b.id;
     dv.node = b.node;
+    var m = runLib.runModel(dv.doc, dv.round);
+    openItem({ type: "box", id: b.id, round: m.round }, "box:" + b.id);
     redrawSelection();
+    showItem();
   }
 
   /* a mark selects its reviewer and opens that finding */
   function openMark(b, key) {
-    dv.open["park:" + key] = true;
-    openReviewer(b);
+    dv.sel = b.id;
+    dv.node = b.node;
+    openItem({ type: "finding", key: key }, "mark:" + b.persona + ":" + key);
+    redrawSelection();
+    showItem();
   }
 
   /* SPEC-0617: a redraw replaces the buttons, so the focus follows the button's nwKey */
@@ -3139,6 +3144,7 @@ function createApp(env) {
   function pickRound(n, newest) {
     dv.round = n === newest ? null : n;       /* picking the newest resumes following */
     renderRun();
+    renderChart();
   }
 
   function renderRounds(m) {
@@ -3154,23 +3160,6 @@ function createApp(env) {
     putKeepingFocus("drill-rounds", nodes);
   }
 
-  function runDetail(d, m) {
-    var out = [];
-    var sel = m.boxes.filter(function (b) { return b.id === dv.sel; })[0];
-    if (sel && sel.about) out.push(el("p", "step-about", sel.about));   /* SPEC-0649: not run */
-    if (sel && sel.persona) {
-      var keys = sel.marks.map(function (x) { return x.key; });
-      out.push(el("h3", "", sel.title + " findings, round " + m.round));
-      var found = keys.length ? d.flow.findings.filter(function (g) { return keys.indexOf(g.key) >= 0; }) : [];
-      if (!found.length) out.push(el("p", "muted", "none"));
-      found.forEach(function (g) { out.push(findingRow(g)); });
-    }
-    if (sel && (sel.persona || sel.id === "packet" || sel.id === "collator")) {
-      out.push(m.entry ? loopPanel(m.entry, d.artifacts.gaps) : el("p", "muted art-none", "artifacts " + m.why));
-    }
-    return out.concat(flowNotes(d.flow));
-  }
-
   /* redrawn only when what it shows changes; the scroll position and the focus are kept */
   function renderRun() {
     var d = dv.doc;
@@ -3180,8 +3169,9 @@ function createApp(env) {
     var host = $("drill-draw");
     var tall = Math.round(Math.max(292, Math.min(400, 0.43 * (env.innerHeight ? env.innerHeight() : 0))));
     var width = host.clientWidth || 0;
-    var sig = JSON.stringify([m.ok, m.rounds, m.round, m.boxes, m.back, m.letThrough, m.regate, m.entry, m.why, width, tall, dv.sel,
-                              m.ok && [d.flow.findings, d.flow.other, d.flow.unplaced, d.flow.gaps], d.artifacts && d.artifacts.gaps]);
+    var sig = JSON.stringify([m.ok, m.rounds, m.round, m.boxes, m.back, m.letThrough, m.regate, width, tall, dv.sel,
+                              m.ok && [d.flow.other, d.flow.unplaced, d.flow.gaps]],
+                             function (k, v) { return k === "runs" ? undefined : v; });     /* not drawn */
     if (sig === dv.runSig) return;
     dv.runSig = sig;
     renderRounds(m);
@@ -3193,12 +3183,432 @@ function createApp(env) {
     var left = host.scrollLeft || 0;
     var active = doc.activeElement;
     var key = active && active.nwKey !== undefined && host.contains(active) ? active.nwKey : null;
-    put("drill-draw", [runLib.drawFlow(doc, m, { width: width, height: tall, selected: dv.sel,
+    put("drill-draw", [runLib.drawFlow(doc, m, { width: width, height: tall, selected: dv.sel, watch: watch,
                                                   onBox: selectBox, onMore: openReviewer, onMark: openMark })]);
     host.scrollLeft = left;
     var again = key === null ? null : findKey(host, key);
     if (again) again.focus({ preventScroll: true });
-    putKeepingFocus("drill-detail", runDetail(d, m));
+    var sel = m.boxes.filter(function (b) { return b.id === dv.sel; })[0];
+    var about = sel && sel.about ? [el("p", "step-about", sel.about)] : [];   /* SPEC-0649: not run */
+    putKeepingFocus("drill-detail", about.concat(flowNotes(d.flow)));
+    highlight();
+  }
+
+  /* ---- the time chart, the findings pane and the preview (SPEC-0650) ---- */
+
+  var NODE_BOX = { spec_write: "spec", spec_review: "spec_review", implement: "implement", gate_run: "gates",
+                   gate_triage: "gate_triage", review_packet: "packet", collator: "collator",
+                   review_triage: "review_triage", divergence: "divergence", close: "close" };
+
+  if ($("drill-swap")) $("drill-swap").addEventListener("click", swapChart);
+  if ($("drill-all")) $("drill-all").addEventListener("click", function () { dv.all = !dv.all; showAll(); });
+  /* Escape, from anywhere on the page: the pane goes back to its list */
+  function onKey(ev) {
+    if (ev.key !== "Escape" || !dv.cid) return;
+    hideTip();
+    if (!dv.item) return;
+    if (ev.preventDefault) ev.preventDefault();
+    closeItem();
+  }
+  doc.addEventListener("keydown", onKey);
+
+  function narrow() {
+    var w = env.innerWidth ? env.innerWidth() : 0;
+    return w > 0 && w <= 820;
+  }
+
+  function paneHeight() {
+    return Math.round(Math.max(280, Math.min(360, 0.4 * (env.innerHeight ? env.innerHeight() : 0))));
+  }
+
+  function renderSwap() {
+    var d = dv.doc, parked = !!(d.state && !isErr(d.state) && d.state.park);
+    var b = $("drill-swap");
+    if (b) {
+      b.classList[parked ? "remove" : "add"]("hidden");
+      b.textContent = dv.chart ? "Decision" : "Time chart";
+    }
+    showCard("drill-chart", !parked || dv.chart);
+    showCard("drill-state", !parked || !dv.chart);
+  }
+
+  function swapChart() {
+    dv.chart = !dv.chart;
+    renderSwap();
+    renderChart();          /* it had no width while hidden */
+  }
+
+  function showAll() {
+    showCard("drill-events", !!dv.all);
+    if ($("drill-all")) $("drill-all").setAttribute("aria-expanded", dv.all ? "true" : "false");
+  }
+
+  function renderChart() {
+    var d = dv.doc, host = $("drill-chart");
+    if (!d || !host) return;
+    var m = panelsLib.chartModel(d);
+    var round = m.ok ? runLib.runModel(d, dv.round).round : null;
+    var thin = narrow();
+    var width = Math.max(thin ? 900 : 0, host.clientWidth || 0);
+    var height = Math.max(thin ? 300 : 0, paneHeight() - 44);
+    var sig = JSON.stringify([m.ok, m.bars, m.bands, m.diamonds, round, width, height]);
+    if (sig === dv.chartSig) return;
+    dv.chartSig = sig;
+    hideTip();
+    if (!m.ok) { put("drill-chart", [el("p", "muted", "time not available")]); return; }
+    if (!m.bars.length) { put("drill-chart", [el("p", "muted", "no time recorded yet")]); return; }
+    var left = host.scrollLeft || 0;
+    putKeepingFocus("drill-chart", [panelsLib.drawChart(doc, m, { width: width, height: height, round: round,
+      watch: watch, onBand: function (n) { pickRound(n, runLib.runModel(dv.doc, null).newest); },
+      onOpen: openChart })]);
+    host.scrollLeft = left;
+  }
+
+  function openChart(key) {
+    var m = panelsLib.chartModel(dv.doc);
+    var bar = m.bars.filter(function (b) { return b.key === key; })[0];
+    openItem({ type: bar ? "bar" : "decision", key: key }, key);
+    if (bar) {
+      var rm = runLib.runModel(dv.doc, null);
+      if (rm.rounds && rm.rounds.some(function (r) { return r.n === bar.round; })) pickRound(bar.round, rm.newest);
+    }
+    renderPane();
+    showItem();
+  }
+
+  function openItem(item, opener) {
+    var scroll = paneScroll();
+    if (!dv.item && scroll) dv.listTop = scroll.scrollTop || 0;
+    dv.item = item;
+    dv.opener = opener;
+    dv.itemTop = 0;
+    dv.paneSig = null;
+    dv.hl = null;               /* a removed row gets no `mouseleave` */
+    hideTip();
+    highlight();
+  }
+
+  /* after an open: the pane in the window, the focus on the way back */
+  function showItem() {
+    var card = $("drill-pane-card"), back = $("drill-pane") && findKey($("drill-pane"), "back");
+    if (card && card.scrollIntoView) card.scrollIntoView({ block: "nearest" });
+    if (back) back.focus({ preventScroll: true });
+  }
+
+  function closeItem() {
+    if (!dv.item) return;
+    var opener = dv.opener;
+    dv.item = null;
+    dv.paneSig = null;
+    renderPane();
+    var hit = null;
+    ["drill-pane", "drill-draw", "drill-chart"].forEach(function (id) {
+      if (!hit && opener && $(id)) hit = findKey($(id), opener);
+    });
+    if (!hit) return;
+    hit.focus({ preventScroll: true });
+    if (hit.scrollIntoView) hit.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  function paneScroll() {
+    var host = $("drill-pane");
+    var kids = host ? host.children || [] : [];
+    for (var i = 0; i < kids.length; i += 1) if (kids[i].classList.contains("pane-scroll")) return kids[i];
+    return null;
+  }
+
+  function personasText(list) {
+    return (list || []).map(function (p) { return String(p).replace(/_/g, " "); }).join(", ");
+  }
+
+  function sevMark(kind) {
+    var m = el("span", "pane-sev is-" + kind);
+    m.setAttribute("aria-hidden", "true");
+    return m;
+  }
+
+  function paneRow(r, rounds) {
+    var b = keyed("f:" + r.key, button("", "pane-row", function () {
+      openItem({ type: "finding", key: r.key }, "f:" + r.key);
+      renderPane();
+      showItem();
+    }));
+    b.setAttribute("data-k", "f:" + r.key);
+    b.setAttribute("aria-label", r.title + ", " + r.severity.replace(/_/g, " ") + ", " + r.cellsText +
+                   (r.lastReview ? ", last review" : ""));
+    b.appendChild(sevMark(r.kind));
+    b.appendChild(el("span", "pane-title", r.title));
+    if (r.lastReview) b.appendChild(el("span", "pane-tag", "last review"));
+    if (rounds.length) {
+      var cells = el("span", "pane-cells");
+      cells.setAttribute("aria-hidden", "true");
+      r.cells.forEach(function (c) {
+        cells.appendChild(el("span", "pane-cell" + (c.mark ? " is-" + c.mark : ""), c.mark === "check" ? "✓" : ""));
+      });
+      b.appendChild(cells);
+    }
+    watch(b, "f:" + r.key);
+    return b;
+  }
+
+  function paneList(m) {
+    var head = el("div", "pane-head");
+    head.appendChild(el("h2", "", "Findings"));
+    if (m.ok) head.appendChild(el("span", "pane-total muted", m.total));
+    if (m.rounds.length) {
+      var cols = el("span", "pane-cells pane-cols");
+      cols.setAttribute("aria-label", "rounds " + m.rounds.join(", "));
+      m.rounds.forEach(function (n) { cols.appendChild(el("span", "pane-cell", n)); });
+      head.appendChild(cols);
+    }
+    var body = el("div", "pane-scroll");
+    if (!m.ok) body.appendChild(el("p", "muted", "not available"));
+    else if (!m.total) body.appendChild(el("p", "muted", "No findings recorded."));
+    m.groups.forEach(function (g) {
+      body.appendChild(el("h3", "pane-group", g.title + " " + g.rows.length));
+      g.rows.forEach(function (r) { body.appendChild(paneRow(r, m.rounds)); });
+    });
+    return [head, body];
+  }
+
+  function itemLine(out, text, cls) { out.push(el("p", cls || "", text)); }
+
+  function waiveLine(r) {
+    return "Waived" + (r.waivedBy ? " by the " + r.waivedBy : "") + ": " + (r.reason || "no reason recorded");
+  }
+
+  function findingItem(r, rounds) {
+    var out = [];
+    if (r.group === "waived") itemLine(out, waiveLine(r), "park-text pane-waive");
+    var head = el("p", "pane-sevline");
+    head.appendChild(sevMark(r.kind));
+    head.appendChild(el("span", "", r.severity.replace(/_/g, " ")));
+    out.push(head);
+    out.push(el("h3", "", r.title));
+    itemLine(out, "Rounds " + (r.loops.join(", ") || "not recorded") + " · status " + (r.status || "not recorded") +
+             (r.personas.length ? " · " + personasText(r.personas) : ""), "muted");
+    itemLine(out, r.detail || "No detail recorded.", "park-text");
+    if (r.files.length) itemLine(out, r.files.join("\n"), "park-text muted");
+    return out;
+  }
+
+  function itemRuns(out, runs) {
+    out.push(el("h3", "", "Runs"));
+    if (!runs.length) itemLine(out, "none", "muted");
+    runs.forEach(function (r) {
+      out.push(row(String(r.persona || r.run), [r.status,
+        typeof r.duration_s === "number" ? flowLib.duration(r.duration_s) : null,
+        typeof r.cost_usd === "number" ? formatUsd(r.cost_usd) : null].filter(Boolean).join(" · ") || "not recorded"));
+    });
+  }
+
+  function itemChecks(out, gates) {
+    out.push(el("h3", "", "Gate checks"));
+    var checks = [];
+    gates.forEach(function (g) { checks = checks.concat(g.checks || []); });
+    if (!checks.length) itemLine(out, "none", "muted");
+    checks.forEach(function (c) {
+      out.push(row(c.name, c.result + (typeof c.seconds === "number" ? " · " + flowLib.duration(c.seconds) : "")));
+    });
+  }
+
+  function barItem(b) {
+    var out = [el("h3", "", b.stage + ", round " + b.round)];
+    itemLine(out, b.from + " to " + b.to + " · " + b.duration + (b.timedOut ? " · timed out" : ""), "muted");
+    if (b.parked) {
+      itemLine(out, "Park reason: " + (b.park && b.park.reason || "not recorded"));
+      if (b.park && b.park.detail) itemLine(out, b.park.detail, "park-text");
+    }
+    itemRuns(out, b.runs);
+    if (b.gates.length) itemChecks(out, b.gates);
+    return out;
+  }
+
+  function decisionItem(x) {
+    var out = [el("h3", "", "Decision: " + x.kind)];
+    itemLine(out, x.time + " · " + (x.by || "not recorded"), "muted");
+    itemLine(out, x.text || "No text recorded.", "park-text");
+    return out;
+  }
+
+  /* what SPEC-0648 section 6 listed under the drawing, or the box as drawn and its runs */
+  function boxItem(d, m, b, pane) {
+    function rows(keys) {
+      var all = [];
+      pane.groups.forEach(function (g) { all = all.concat(g.rows); });
+      return all.filter(function (r) { return keys(r); });
+    }
+    function findings(out, found, reasons) {
+      if (!found.length) itemLine(out, "none", "muted");
+      found.forEach(function (r) {
+        var line = button(r.title, "pane-row", function () {
+          dv.item = { type: "finding", key: r.key };
+          dv.itemTop = 0;
+          dv.paneSig = null;
+          renderPane();
+          showItem();
+        });
+        line.setAttribute("data-k", "f:" + r.key);
+        watch(line, "f:" + r.key);
+        out.push(keyed("f:" + r.key, line));
+        if (reasons) itemLine(out, waiveLine(r), "park-text muted");
+      });
+    }
+    var title = b.name || b.title;
+    var out = [el("h3", "", title + ", round " + m.round)];
+    var lines = b.lines.filter(Boolean).join(" · ");
+    if (b.persona) {
+      var keys = b.marks.map(function (x) { return x.key; });
+      itemLine(out, lines, "muted");
+      findings(out, rows(function (r) { return keys.indexOf(r.key) >= 0; }));
+    }
+    if (b.persona || b.id === "packet" || b.id === "collator") {
+      if (m.entry) out.push(loopPanel(m.entry, d.artifacts.gaps));
+      else {
+        itemLine(out, "artifacts " + m.why, "muted art-none");
+        if (!b.persona) itemLine(out, lines);
+      }
+      return out;
+    }
+    itemLine(out, lines);
+    itemRuns(out, b.runs);
+    if (b.id === "gates") itemChecks(out, m.checks);
+    if (b.id === "spec_review") {
+      out.push(el("h3", "", "Findings"));
+      var spec = (d.flow.findings || []).filter(function (f) { return f.node === "spec_review"; })
+        .map(function (f) { return f.key; });
+      findings(out, rows(function (r) { return spec.indexOf(r.key) >= 0; }));
+    }
+    if (b.id === "review_triage") {
+      out.push(el("h3", "", "Waived"));
+      findings(out, rows(function (r) { return r.group === "waived" && Math.max.apply(null, r.loops) === m.round; }), true);
+    }
+    return out;
+  }
+
+  /* the open item's nodes, or null when it is no longer there */
+  function itemNodes(d, pane) {
+    var it = dv.item;
+    if (it.type === "finding") {
+      var hit = null;
+      pane.groups.forEach(function (g) { g.rows.forEach(function (r) { if (r.key === it.key) hit = r; }); });
+      return hit ? findingItem(hit, pane.rounds) : null;
+    }
+    if (it.type === "box") {
+      var m = runLib.runModel(d, it.round);
+      var b = m.ok && m.round === it.round && m.boxes.filter(function (x) { return x.id === it.id; })[0];
+      return b ? boxItem(d, m, b, pane) : null;
+    }
+    var chart = panelsLib.chartModel(d);
+    var found = (it.type === "bar" ? chart.bars : chart.diamonds).filter(function (x) { return x.key === it.key; })[0];
+    return found ? (it.type === "bar" ? barItem(found) : decisionItem(found)) : null;
+  }
+
+  function renderPane() {
+    var d = dv.doc, host = $("drill-pane");
+    if (!d || !host) return;
+    var pane = panelsLib.paneModel(d);
+    var nodes = dv.item ? itemNodes(d, pane) : null;
+    if (dv.item && !nodes) dv.item = null;          /* it is gone: back to the list */
+    /* redrawn only when what it says changes */
+    var sig = JSON.stringify([dv.item, nodes ? nodes.map(function (n) { return n.textContent; }) : pane]);
+    if (sig === dv.paneSig) return;
+    dv.paneSig = sig;
+    var old = paneScroll();
+    var shown = old && old.nwItem;
+    if (old && shown === undefined) dv.listTop = old.scrollTop || 0;
+    else if (old && shown === JSON.stringify(dv.item)) dv.itemTop = old.scrollTop || 0;
+    var scroll;
+    if (dv.item) {
+      var back = keyed("back", button("← Findings", "tl-toggle pane-back", closeItem));
+      scroll = el("div", "pane-scroll");
+      nodes.forEach(function (n) { scroll.appendChild(n); });
+      scroll.nwItem = JSON.stringify(dv.item);
+      putKeepingFocus("drill-pane", [back, scroll]);
+    } else {
+      var both = paneList(pane);
+      scroll = both[1];
+      putKeepingFocus("drill-pane", both);
+    }
+    scroll.scrollTop = dv.item ? dv.itemTop : dv.listTop;
+    highlight();
+  }
+
+  /* ---- preview and highlight ---- */
+
+  function previewLines(key) {
+    var d = dv.doc;
+    if (key.indexOf("f:") === 0) {
+      var f = (d.flow && d.flow.findings || []).filter(function (x) { return "f:" + x.key === key; })[0];
+      return f ? [f.title, String(f.severity || "unrated").replace(/_/g, " "), personasText(f.personas)] : [];
+    }
+    var chart = panelsLib.chartModel(d);
+    var b = chart.bars.filter(function (x) { return x.key === key; })[0];
+    if (b) {
+      return [b.stage + ", round " + b.round, b.from + " to " + b.to + " · " + b.duration + (b.timedOut ? " · timed out" : ""),
+              personasText(b.personas)];
+    }
+    var x = chart.diamonds.filter(function (y) { return y.key === key; })[0];
+    return x ? [x.time + " · " + x.kind, x.text.split("\n")[0]] : [];
+  }
+
+  function showTip(node, key) {
+    var tip = $("drill-tip");
+    if (!tip || !dv.doc || narrow()) return;
+    var lines = previewLines(key).filter(Boolean);
+    if (!lines.length) return;
+    put("drill-tip", lines.map(function (t) { return el("div", "", t); }));
+    tip.classList.remove("hidden");
+    if (!node.getBoundingClientRect) return;
+    var at = node.getBoundingClientRect(), own = tip.getBoundingClientRect();
+    var w = env.innerWidth ? env.innerWidth() : 0, h = env.innerHeight ? env.innerHeight() : 0;
+    var top = at.bottom + 6;
+    if (h && top + own.height > h) top = at.top - own.height - 6;
+    tip.style.left = Math.max(4, w ? Math.min(at.left, w - own.width - 4) : at.left) + "px";   /* CSSOM */
+    tip.style.top = Math.max(4, top) + "px";
+  }
+
+  function hideTip() {
+    if ($("drill-tip")) $("drill-tip").classList.add("hidden");
+  }
+
+  /* a preview on hover and focus; a finding's also marks it in the drawing and the list */
+  function watch(node, key) {
+    function on() {
+      if (key.indexOf("f:") === 0) { dv.hl = key.slice(2); highlight(); }
+      showTip(node, key);
+    }
+    function off() {
+      if (dv.hl !== null && key === "f:" + dv.hl) { dv.hl = null; highlight(); }
+      hideTip();
+    }
+    node.addEventListener("mouseenter", on);
+    node.addEventListener("focus", on);
+    node.addEventListener("mouseleave", off);
+    node.addEventListener("blur", off);
+  }
+
+  /* every mark of it, or its reviewer's `+N`; with neither, its node's box */
+  function highlight() {
+    var key = dv.hl, draw = $("drill-draw"), pane = $("drill-pane");
+    var marked = false, boxes = [];
+    function walk(node, fn) {
+      Array.prototype.forEach.call(node && node.children || [], function (c) {
+        if (c.classList) { fn(c); walk(c, fn); }
+      });
+    }
+    function attr(n, name) { return n.getAttribute ? n.getAttribute(name) : null; }
+    walk(pane, function (n) { n.classList.toggle("is-hl", key !== null && attr(n, "data-k") === "f:" + key); });
+    walk(draw, function (n) {
+      if (attr(n, "data-box")) boxes.push(n);
+      var more = attr(n, "data-marks");
+      var hit = key !== null && (attr(n, "data-mark") === key || (!!more && more.split(" ").indexOf(key) >= 0));
+      if (hit) marked = true;
+      if (attr(n, "data-mark") || more !== null && more !== undefined) n.classList.toggle("is-hl", hit);
+    });
+    var f = key !== null && dv.doc && dv.doc.flow && (dv.doc.flow.findings || []).filter(function (x) { return x.key === key; })[0];
+    var box = f && !marked ? NODE_BOX[f.node] : null;
+    boxes.forEach(function (n) { n.classList.toggle("is-hl", !!box && attr(n, "data-box") === box); });
   }
 
   function runRow(r) {
@@ -3523,6 +3933,7 @@ if (typeof window !== "undefined") {
     visibility: function () { return window.document.visibilityState; },
     innerHeight: function () { return window.innerHeight; },
     scrollBy: function (x, y) { window.scrollBy(x, y); },
+    innerWidth: function () { return window.innerWidth; },
     onResize: function (fn) { window.addEventListener("resize", fn); },
     frame: function (fn) { window.requestAnimationFrame(fn); },
     live: typeof window.AbortController === "function" && typeof window.TextDecoder === "function",
@@ -3538,6 +3949,6 @@ if (typeof window !== "undefined") {
   if (/(^\?|&)selftest=1(&|$)/.test(window.location.search)) window.setTimeout(selftest, 4000);
 } else {
   module.exports = { timeShares: timeShares, createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd, homeModel: homeModel,
-    parkCause: parkCause, splitFindings: splitFindings, foldFailed: foldFailed, roundsCaption: roundsCaption,
+    parkCause: parkCause, foldFailed: foldFailed, roundsCaption: roundsCaption,
     rowLabel: rowLabel, progressModel: progressModel };
 }
