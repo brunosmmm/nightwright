@@ -121,8 +121,8 @@ test("more than 20 findings are all listed; errored sections say not available",
 });
 
 test("the chart: bars at least 4px on the time scale, controls, hatch and no inline style", () => {
-  const d = doc([visit("implement", 1, 0, 50), visit("parked", 1, 50, 100), visit("gate", 1, 100, 100)],
-                { state: { state: "PARKED" } });
+  const d = doc([visit("implement", 1, 0, 50, { runs: ["i"] }), visit("parked", 1, 50, 100), visit("gate", 1, 100, 100)],
+                { state: { state: "PARKED" }, runs: [{ run: "i", persona: "implementer", timed_out: true }] });
   const got = [], page = new Document([]);
   const svg = P.drawChart(page, P.chartModel(d), { width: 486, height: 280, round: 1,
     onBand: (n) => got.push("band " + n), onOpen: (k) => got.push(k), watch() {} });
@@ -131,7 +131,9 @@ test("the chart: bars at least 4px on the time scale, controls, hatch and no inl
   assert.deepEqual(rects.map((r) => [Number(r.getAttribute("x")), Number(r.getAttribute("width"))]),
     [[76, 200], [276, 200], [472, 4]]);
   assert.equal(rects[1].getAttribute("fill"), "url(#run-hatch)");
-  assert.equal(bars[0].textContent, "50m");
+  assert.equal(bars[0].textContent, "50m, timed out");
+  assert.deepEqual(bars.map((g) => g.classList.contains("is-bad")), [true, false, false]);
+  assert.deepEqual(bars.map((g) => g.getAttribute("aria-label").includes("timed out")), [true, false, false]);
   assert.ok(svg.find((e) => e.classList.contains("tc-band") && e.classList.contains("is-on")).length === 1);
   bars[0].key("Enter");
   svg.find((e) => e.getAttribute("data-k") === "band:1")[0].click();

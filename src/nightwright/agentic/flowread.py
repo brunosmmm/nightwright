@@ -10,6 +10,7 @@ import statistics
 import threading
 
 from . import flow as FL
+from . import followups
 from . import history as H
 from . import journey as JY
 from . import persona_defs as PD
@@ -57,11 +58,15 @@ def _waived_reports(cfg, cid) -> list:
 
 def _waivers(cfg, cid, state) -> dict:
     """SPEC-0650: the waiver reasons the ledger lacks: the human's overrides, and what the
-    review packets' `waived` items say (older campaigns); the highest loop's packet wins."""
+    review packets' `waived` items say (older campaigns); the highest loop's packet wins. An
+    override's `id` is positional (`correctness#0`), so its title and files give the key, as
+    in `packet._waiver_hit`."""
     ov = state.get("human_overrides")
     waive = ov.get("waive") if isinstance(ov, dict) else None
-    human = {w["id"]: w.get("reason") for w in (waive if isinstance(waive, list) else [])
-             if isinstance(w, dict) and isinstance(w.get("id"), str)}
+    spec_id = state.get("spec_id")
+    human = {followups.finding_key(spec_id, str(w["title"]), w.get("files") or []): w.get("reason")
+             for w in (waive if isinstance(waive, list) else [])
+             if isinstance(w, dict) and w.get("title")}
     packets: dict = {}
 
     def loop(path) -> int:

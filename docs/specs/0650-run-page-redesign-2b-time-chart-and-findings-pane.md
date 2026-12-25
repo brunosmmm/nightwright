@@ -284,6 +284,11 @@ in the panel that needs it and leaves the rest working.
 - Not viewed in a browser: spec only, merged, four rounds (the node model tests cover them); the
   other theme at each size. Not exercised by hand: a touch device (tap is a dispatched click).
 
+After the first review: `page_logic.test.js` 109 passed, the other five node files 82 passed, and
+`test_dashboard_campaign.py`, `test_dashboard_assets.py`, `test_dashboard_tokens.py`,
+`test_dashboard_layout.py` and `test_dashboard_parked.py` passed. The browser pass above was not
+repeated.
+
 ### As shipped (2026-12-25)
 
 - The chart is as high as the pane less the time panel's heading (at least 300 px at 820 px and
@@ -295,6 +300,12 @@ in the panel that needs it and leaves the rest working.
 - An open item is redrawn only when its words change.
 - The decision card's two columns are a wrapping flex row, so they stack in a narrow panel.
 - A waiver reason has control characters removed in `flow.py`.
+- A human override's `id` is positional (`correctness#0`), so its title and files give the finding
+  key.
+- A reviewer finding with no mark highlights the boxes of its personas, or every reviewer box when
+  none of those is drawn: the node `reviewers` has one box per persona.
+- Escape from a form field is left to the field. A box whose open item is of another round opens the
+  shown round's item instead of clearing.
 
 ## Rollout / migration
 

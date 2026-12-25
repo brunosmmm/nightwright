@@ -2962,20 +2962,22 @@ function createApp(env) {
       }
       return;
     }
-    if (dv.sel === b.id) {
+    /* an open box item of another round: this is not a second click on it */
+    var other = !!dv.item && dv.item.type === "box" && dv.item.round !== runLib.runModel(dv.doc, dv.round).round;
+    if (dv.sel === b.id && !other) {
       dv.sel = dv.node = dv.item = null;
       redrawSelection();
       return;
     }
-    openReviewer(b);
+    openReviewer(b, "box:" + b.id);
   }
 
   /* `+N` opens its reviewer, which lists every finding; it never closes it */
-  function openReviewer(b) {
+  function openReviewer(b, opener) {
     dv.sel = b.id;
     dv.node = b.node;
     var m = runLib.runModel(dv.doc, dv.round);
-    openItem({ type: "box", id: b.id, round: m.round }, "box:" + b.id);
+    openItem({ type: "box", id: b.id, round: m.round }, opener);
     redrawSelection();
     showItem();
   }
@@ -3171,7 +3173,8 @@ function createApp(env) {
     var width = host.clientWidth || 0;
     var sig = JSON.stringify([m.ok, m.rounds, m.round, m.boxes, m.back, m.letThrough, m.regate, width, tall, dv.sel,
                               m.ok && [d.flow.other, d.flow.unplaced, d.flow.gaps]],
-                             function (k, v) { return k === "runs" ? undefined : v; });     /* not drawn */
+                             function (k, v) { return k === "runs" && Array.isArray(this.lines) ? undefined : v; });
+                             /* a box's runs are not drawn; `flow.unplaced.runs` is */
     if (sig === dv.runSig) return;
     dv.runSig = sig;
     renderRounds(m);
@@ -3184,7 +3187,8 @@ function createApp(env) {
     var active = doc.activeElement;
     var key = active && active.nwKey !== undefined && host.contains(active) ? active.nwKey : null;
     put("drill-draw", [runLib.drawFlow(doc, m, { width: width, height: tall, selected: dv.sel, watch: watch,
-                                                  onBox: selectBox, onMore: openReviewer, onMark: openMark })]);
+                                                  onBox: selectBox, onMark: openMark,
+                                                  onMore: function (b) { openReviewer(b, "more:" + b.persona); } })]);
     host.scrollLeft = left;
     var again = key === null ? null : findKey(host, key);
     if (again) again.focus({ preventScroll: true });
@@ -3205,6 +3209,8 @@ function createApp(env) {
   /* Escape, from anywhere on the page: the pane goes back to its list */
   function onKey(ev) {
     if (ev.key !== "Escape" || !dv.cid) return;
+    var from = ev.target && (ev.target.tagName || ev.target.tag);
+    if (from && /^(input|textarea|select)$/i.test(from)) return;       /* typing: not the pane's */
     hideTip();
     if (!dv.item) return;
     if (ev.preventDefault) ev.preventDefault();
@@ -3455,7 +3461,7 @@ function createApp(env) {
       });
     }
     var title = b.name || b.title;
-    var out = [el("h3", "", title + ", round " + m.round)];
+    var out = [el("h3", "", title + (m.round === null ? "" : ", round " + m.round))];
     var lines = b.lines.filter(Boolean).join(" · ");
     if (b.persona) {
       var keys = b.marks.map(function (x) { return x.key; });
@@ -3588,7 +3594,8 @@ function createApp(env) {
     node.addEventListener("blur", off);
   }
 
-  /* every mark of it, or its reviewer's `+N`; with neither, its node's box */
+  /* every mark of it, or its reviewer's `+N`; with neither, its node's box (for `reviewers`, those
+     of its personas, or all of them when none is drawn) */
   function highlight() {
     var key = dv.hl, draw = $("drill-draw"), pane = $("drill-pane");
     var marked = false, boxes = [];
@@ -3607,8 +3614,15 @@ function createApp(env) {
       if (attr(n, "data-mark") || more !== null && more !== undefined) n.classList.toggle("is-hl", hit);
     });
     var f = key !== null && dv.doc && dv.doc.flow && (dv.doc.flow.findings || []).filter(function (x) { return x.key === key; })[0];
-    var box = f && !marked ? NODE_BOX[f.node] : null;
-    boxes.forEach(function (n) { n.classList.toggle("is-hl", !!box && attr(n, "data-box") === box); });
+    var want = [];
+    if (f && !marked && f.node === "reviewers") {
+      var drawn = boxes.map(function (n) { return attr(n, "data-box"); })
+        .filter(function (id) { return id.indexOf("rev:") === 0; });
+      want = (f.personas || []).map(function (p) { return "rev:" + p; })
+        .filter(function (id) { return drawn.indexOf(id) >= 0; });
+      if (!want.length) want = drawn;
+    } else if (f && !marked && NODE_BOX[f.node]) want = [NODE_BOX[f.node]];
+    boxes.forEach(function (n) { n.classList.toggle("is-hl", want.indexOf(attr(n, "data-box")) >= 0); });
   }
 
   function runRow(r) {

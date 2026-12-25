@@ -270,7 +270,9 @@ def test_the_endpoint_says_who_waived_a_finding_and_why(world):
         get(world["port"], f"/api/campaigns/{ACTIVE}")[1])["flow"]["findings"]}
     status = {t: f["status"] for t, f in read().items() if t in keys}
 
-    state["human_overrides"] = {"waive": [{"id": keys["by human"], "reason": "I\x1b say so"}]}
+    # as `escalations` writes it: a positional `id`, the finding's title and files beside it
+    state["human_overrides"] = {"waive": [{"id": "correctness#0", "title": "by human", "files": [],
+                                           "reason": "I\x1b say so", "escalation": "ESC-0001"}]}
     state_path.write_text(json.dumps(state))
     for persona, title, why in (("gate_triager", "by triage", "first"),
                                 ("review_triager", "by triage", "last"),
