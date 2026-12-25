@@ -971,7 +971,9 @@ def test_outbox_batches_are_capped_by_count_and_bytes(tmp_path, monkeypatch):
     _ready(hub)
     # a 200-message signed POST can pass the 2.5 s pool bound on a loaded box; the relay then
     # drops the host unacked and the next pass re-sends from the start. Not the behaviour under test.
+    # The client's own 2 s read timeout drops it the same way.
     monkeypatch.setattr(F, "POOL_WAIT_S", 60.0)
+    monkeypatch.setattr(F.HubClient, "READ_TIMEOUT", 60)
     uids = [f"{i:032x}" for i in range(205)]
     for u in uids:
         _raw_outbox(hub, msg_uid=u)
