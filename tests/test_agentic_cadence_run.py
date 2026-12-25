@@ -5,6 +5,7 @@ import contextlib
 import datetime as dt
 import json
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +16,7 @@ import waits
 from test_agentic_close import _commit, _git_env, world  # noqa: F401
 from nightwright.agentic import cadence as CAD
 from nightwright.agentic import events as E
+from nightwright.agentic import flaky as FL
 from nightwright.agentic import gate_slots
 from nightwright.agentic import gates as G
 from nightwright.agentic import gitops as git
@@ -105,6 +107,7 @@ def test_green_local_run_events_logs_and_state(cw):
     (ev,) = _events(cfg, "cadence")
     assert ev["data"]["job"] == "tui" and ev["data"]["ok"] is True
     assert ev["data"]["reason"] == "forced" and "failing" not in ev["data"]
+    assert "flaky" not in ev["data"] and not FL.path(cfg).exists()
     assert RM.read(cfg, PROJECT) is None or not RM.read(cfg, PROJECT).get("open")
 
 
@@ -132,6 +135,124 @@ def test_red_run_opens_a_cadence_episode_with_failing_ids(cw):
     (red,) = _events(cfg, "red_main")
     assert red["data"]["source"] == "cadence:tui" and red["data"]["opened"] is True
     assert not SN.state_path(cfg, PROJECT).exists()
+
+
+# ---- SPEC-0654: flaky reds ------------------------------------------------------------------
+
+FLAKY_ID = "tests/a.py::t1"
+PY_FAIL = (f"echo 'FAILED {FLAKY_ID} - boom'; "
+           "echo '=== 1 failed, 2 passed in 0.10s ==='; exit 1")
+PY_PASS = "echo '=== 1 passed in 0.01s ==='; exit 0"
+
+
+def _scripted(tmp_path, behaviours):
+    """A two-retry pytest job whose Nth call runs `behaviours[N-1]`. Returns the job and a
+    function giving the number of calls made. The script lives outside the worktree."""
+    d = tmp_path / "scripted"
+    d.mkdir()
+    for i, snippet in enumerate(behaviours, 1):
+        (d / f"beh.{i}").write_text(snippet + "\n")
+    script, cnt = d / "run.sh", d / "cnt"
+    script.write_text(f'n=$(cat "{cnt}" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "{cnt}"\n'
+                      f'sh "{d}/beh.$n"\n')
+    job = {"name": "tui", "cmd": f"sh {script}", "retry_cmd": f"sh {script} {{failing}}",
+           "timeout_s": 30, "retries": 2, "results": {"format": "pytest"}}
+    return job, lambda: int(cnt.read_text())
+
+
+def _run_scripted(cw, job, **kw):
+    cw["pcfg"]["cadence"] = [job]
+    return CAD.run(cw["cfg"], PROJECT, "tui", project_cfg=cw["pcfg"], now=NOW, **kw)
+
+
+def _record(cfg):
+    return json.loads(FL.path(cfg).read_text())["projects"][PROJECT]
+
+
+def test_flaky_run_is_green_recorded_and_opens_no_episode(cw, tmp_path):
+    cfg = cw["cfg"]
+    job, calls = _scripted(tmp_path, [PY_FAIL, PY_PASS, PY_PASS])
+    out = _run_scripted(cw, job)
+    assert out["ok"] is True and out["failing"] == [] and calls() == 3
+    (log,) = out["logs"]
+    side = json.loads(Path(log).with_suffix(".json").read_text())
+    assert [a["kind"] for a in side["attempts"]] == ["full", "targeted", "full"]
+    assert not (RM.read(cfg, PROJECT) or {}).get("open") and _events(cfg, "red_main") == []
+    (ev,) = _events(cfg, "cadence")
+    assert ev["data"]["ok"] is True and ev["data"]["flaky"] == [FLAKY_ID]
+    entry = _record(cfg)[FLAKY_ID]
+    assert entry["count"] == 1 and entry["sources"] == {"rerun": 1}
+    assert entry["campaigns"] == [CAD.campaign_id(PROJECT, "tui")]
+
+
+def test_full_rerun_red_opens_an_episode(cw, tmp_path):
+    cfg = cw["cfg"]
+    job, calls = _scripted(tmp_path, [PY_FAIL, PY_PASS, PY_FAIL])
+    out = _run_scripted(cw, job)
+    assert out["ok"] is False and out["failing"] == [FLAKY_ID] and calls() == 3
+    assert RM.read(cfg, PROJECT)["open"]
+    (ev,) = _events(cfg, "cadence")
+    assert "flaky" not in ev["data"] and not FL.path(cfg).exists()
+
+
+def test_targeted_rerun_red_opens_an_episode_without_a_full_rerun(cw, tmp_path):
+    cfg = cw["cfg"]
+    job, calls = _scripted(tmp_path, [PY_FAIL, PY_FAIL, PY_PASS])
+    out = _run_scripted(cw, job)
+    assert out["ok"] is False and calls() == 2
+    assert RM.read(cfg, PROJECT)["open"] and not FL.path(cfg).exists()
+
+
+def test_remote_flaky_result_is_recorded(cw, monkeypatch):
+    cfg = cw["cfg"]
+    _worker(monkeypatch)
+    monkeypatch.setattr(RG, "header_refusal", lambda *a: None)
+    monkeypatch.setattr(gate_slots, "acquire", _slot("box"))
+
+    def detached(worker, pcfg, state, c, seq, logs, stop=None):
+        res = G.GateResult(name="tui", required=True, ok=True, exit_code=0, timed_out=False,
+                           duration_s=1.0, log="001-tui.log", tail="",
+                           flaky=(FLAKY_ID, FLAKY_ID))
+        return G.GateRun(seq=seq, ok=True, results=(res,), started_at="", duration_s=1.0,
+                         worker=worker)
+    monkeypatch.setattr(RG, "run_detached", detached)
+    out = CAD.run(cfg, PROJECT, "tui", project_cfg=cw["pcfg"], now=NOW)
+    assert out["ok"] is True
+    (ev,) = _events(cfg, "cadence")
+    assert ev["data"]["flaky"] == [FLAKY_ID]
+    entry = _record(cfg)[FLAKY_ID]
+    assert entry["count"] == 1 and entry["sources"] == {"rerun": 1}
+
+
+def test_flaky_record_write_failure_keeps_the_run_green(cw, tmp_path, monkeypatch):
+    cfg = cw["cfg"]
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(FL, "record", boom)
+    job, _ = _scripted(tmp_path, [PY_FAIL, PY_PASS, PY_PASS])
+    out = _run_scripted(cw, job)
+    assert out["ok"] is True
+    (ev,) = _events(cfg, "cadence")
+    assert ev["data"]["flaky"] == [FLAKY_ID]
+    assert any("disk full" in json.dumps(r) for r in Q.read_journal(cfg))
+
+
+def test_stop_between_attempts_is_interrupted(cw, tmp_path, monkeypatch):
+    cfg = cw["cfg"]
+    job, calls = _scripted(tmp_path, [PY_FAIL, PY_PASS, PY_PASS])
+    stop = threading.Event()
+    real = G.run_gate
+
+    def stop_after(*a, **k):
+        r = real(*a, **k)
+        stop.set()
+        return r
+    monkeypatch.setattr(G, "run_gate", stop_after)
+    out = _run_scripted(cw, job, stop=stop)
+    assert out["interrupted"] is True and out["ok"] is None and calls() == 1
+    assert not (RM.read(cfg, PROJECT) or {}).get("open") and not FL.path(cfg).exists()
+    assert _events(cfg, "cadence") == []
 
 
 def _slot(pool, interrupted=False):

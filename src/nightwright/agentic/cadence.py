@@ -23,6 +23,7 @@ from pathlib import Path
 
 from ..export import _atomic_write
 from . import events as E
+from . import flaky as FL
 from . import gate_slots
 from . import gates as G
 from . import project as P
@@ -349,7 +350,8 @@ def run(cfg, project, job, *, project_cfg=None, stop=None, now=None, reason=None
     """Run cadence job `job` of `project` once on the base HEAD (SPEC-0493): under the sentinel
     run lock (Busy before anything when held), in the sentinel worktree, holding one gate slot,
     on a worker when one is placeable and the header would be accepted, else locally. A red or
-    green run is settled through `redmain` with source `cadence:<job>`; `ok` None (a failure, a
+    green run is settled through `redmain` with source `cadence:<job>`, and a green run's flaky ids
+    go to the flaky-test record and the `cadence` event (SPEC-0654); `ok` None (a failure, a
     `RemoteFailure`) calls neither hook; an interrupt calls `abort`. Returns
     `{project, job, ok, sha, interrupted, error, deferred, reason, failing, logs}`. `cut`
     (SPEC-0633) kills a running local gate; `stop` must also be set by it."""
@@ -436,6 +438,14 @@ def _run_locked(cfg, project, job, *, project_cfg, stop, now, reason, cut) -> di
         if not out["ok"]:
             out["failing"] = SN._failing(results)
     finish(cfg, project, job, out["ok"], sha, out["error"], now=now)
+    flaky = []
+    if out["ok"]:                   # SPEC-0654: a flake that went green on the reruns stays visible
+        flaky = list(dict.fromkeys(i for r in results for i in r.flaky or ()))
+        if flaky:
+            try:
+                FL.record(cfg, project, flaky, campaign=owner, source="rerun")
+            except (OSError, ValueError, TypeError, AttributeError) as e:    # best effort
+                SN._journal(cfg, project, f"could not record flaky tests ({job}): {e}")
     if out["ok"] is not None and RM.enabled(cfg):
         source = f"cadence:{job}"
         try:
@@ -450,15 +460,17 @@ def _run_locked(cfg, project, job, *, project_cfg, stop, now, reason, cut) -> di
         except (OSError, ValueError) as e:      # best effort: the run result stands
             SN._journal(cfg, project, f"redmain.{'on_green' if out['ok'] else 'on_red'} "
                                       f"failed ({source}): {e}")
-    _event(cfg, out, started)
+    _event(cfg, out, started, flaky)
     return out
 
 
-def _event(cfg, out, started) -> None:
+def _event(cfg, out, started, flaky=()) -> None:
     data = {"project": out["project"], "job": out["job"], "ok": out["ok"], "sha": out["sha"],
             "reason": out["reason"], "duration_s": max(0, int(time.monotonic() - started))}
     if out["ok"] is False:
         data["failing"] = list(out["failing"])[:FAILING_EVENT_MAX]
+    if flaky:
+        data["flaky"] = list(flaky)[:FAILING_EVENT_MAX]
     if out["error"]:
         data["error"] = out["error"]
     try:

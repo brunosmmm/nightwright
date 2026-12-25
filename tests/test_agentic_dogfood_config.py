@@ -2,7 +2,10 @@
 and declares the repo's two DoD gates with merge-to-main."""
 from pathlib import Path
 
+from nightwright.agentic import gates as G
 from nightwright.agentic import project as P
+from nightwright.agentic import remote_gates as RG
+from nightwright.agentic.events import settings as events_settings
 import pytest
 
 pytestmark = pytest.mark.fast
@@ -99,6 +102,17 @@ def test_dogfood_cadence_declares_the_five_heavy_jobs():
     assert P.path_matches(jobs["remote"]["on_paths"], "src/nightwright/agentic/remote_gates.py")
     assert P.path_matches(jobs["tui"]["on_paths"], "src/nightwright/tui/app.py")
     assert "on_paths" not in jobs["perf"] and "on_paths" not in jobs["fast-full"]
+    # SPEC-0654: a targeted then a full rerun, inside the remote job timeout
+    budget = events_settings({})["gate_budget_s"]
+    summary = {"failing": ["tests/test_x.py::test_a"], "failed": 1, "errors": 0}
+    for j in jobs.values():
+        assert j["retries"] == 2, j["name"]
+        gate = P.cadence_gate(j)
+        timeout = RG.job_timeout_s({}, [gate])
+        assert budget + 3 * j["timeout_s"] <= timeout < RG.MAX_JOB_TIMEOUT_S, j["name"]
+        assert G._targeted_ids(gate, summary, j["cmd"]) == summary["failing"], j["name"]
+    retry = jobs["fast-full"]["retry_cmd"]
+    assert '-m "not (integration or tui or remote or perf)"' in retry and "{failing}" in retry
 
 
 def test_dogfood_pytest_gates_size_xdist_from_their_allocation():

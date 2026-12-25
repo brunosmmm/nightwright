@@ -2,7 +2,7 @@
 id: SPEC-0654
 title: Cadence test jobs get a full rerun, so one flaky test no longer opens a red episode and holds every merge
 short_title: "Full rerun for flaky cadence reds"
-status: accepted
+status: done
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -142,23 +142,23 @@ change it.
 
 ## Acceptance criteria
 
-- [ ] All five jobs under `cadence:` in `.nw/project.yaml` set `retries: 2`, each of them
+- [x] All five jobs under `cadence:` in `.nw/project.yaml` set `retries: 2`, each of them
       yields targeted ids for a complete pytest failing list (so a targeted rerun runs), and the
       project config validates.
-- [ ] A cadence run whose first attempt is red and whose targeted and full reruns pass is
+- [x] A cadence run whose first attempt is red and whose targeted and full reruns pass is
       green: `ok` is `True`, no red episode opens, and there are three attempts.
-- [ ] That run's `cadence` event lists the flaky ids in `flaky`, and the flaky-test record
+- [x] That run's `cadence` event lists the flaky ids in `flaky`, and the flaky-test record
       counts each of them once under the project with source `rerun`.
-- [ ] A passing targeted rerun followed by a failing full rerun opens a red episode, and
+- [x] A passing targeted rerun followed by a failing full rerun opens a red episode, and
       records no flaky id.
-- [ ] A failing targeted rerun opens a red episode with no full rerun.
-- [ ] A remote cadence result carrying `flaky` ids is recorded and reported the same way.
-- [ ] A failed write of the flaky-test record leaves the run green, with the ids still on the
+- [x] A failing targeted rerun opens a red episode with no full rerun.
+- [x] A remote cadence result carrying `flaky` ids is recorded and reported the same way.
+- [x] A failed write of the flaky-test record leaves the run green, with the ids still on the
       event and the failure journalled.
-- [ ] A green run with no flake has no `flaky` key on its event and writes nothing to the
+- [x] A green run with no flake has no `flaky` key on its event and writes nothing to the
       record.
-- [ ] A stop between attempts makes the run interrupted: no episode and no flaky record.
-- [ ] The remote job timeout of each cadence job covers three attempts of `timeout_s`.
+- [x] A stop between attempts makes the run interrupted: no episode and no flaky record.
+- [x] The remote job timeout of each cadence job covers three attempts of `timeout_s`.
 
 ## Test plan
 
@@ -196,6 +196,20 @@ change it.
   ladder tests of `tests/test_agentic_gates.py` pass unchanged apart from the extension above;
   `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-12-25)
+
+- `uv run pytest -q tests/test_agentic_cadence_run.py tests/test_agentic_dogfood_config.py
+  tests/test_agentic_gates.py`: 136 passed.
+- `python3 tools/test_tiers.py --check`: exit 0. `python3 tools/spec_lint.py`: exit 0.
+- `fast-full`'s `retry_cmd`, expanded by `gates.targeted_cmd` with one real test id, run against
+  real pytest: 1 passed.
+- The affected tests were left to gating.
+
+### As shipped
+
+As designed. The manual verification (a real flaky cadence run after the merge) is still to be
+observed; the automated cases are the proof until then.
+
 ## Rollout / migration
 
 No data migration. The config and code take effect once merged and the runner has picked them
@@ -207,11 +221,11 @@ then opens as before, and `nw queue flaky` names the candidates to fix.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the added and changed test files pass, as do the queue's gates.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the added and changed test files pass, as do the queue's gates.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
