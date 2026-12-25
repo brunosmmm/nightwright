@@ -2,9 +2,10 @@
 id: SPEC-0648
 title: "Run page redesign 2a: the campaign page's identity line, rounds and dataflow drawing"
 short_title: "Run page 2a: dataflow drawing"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-25
+updated: 2026-12-25
 kind: feature
 tags: [dashboard]
 depends_on: [SPEC-0647]
