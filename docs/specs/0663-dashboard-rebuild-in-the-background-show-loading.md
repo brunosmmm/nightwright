@@ -1,0 +1,184 @@
+---
+id: SPEC-0663
+title: "Dashboard: rebuild in the background, show loading after a restart, faster roadmap"
+short_title: "Dashboard loading and faster roadmap"
+status: proposed
+owner: user
+created: 2026-12-25
+kind: feature
+milestone: "M9: agentic workflow"
+tags: [agentic, dashboard, performance]
+depends_on: [SPEC-0656, SPEC-0659]
+source_idea: IDEA-1646
+---
+
+## Context
+
+[SPEC-0656](./0656-dashboard-stall-one-org-load-per-snapshot.md) fixed the outage of 2026-12-25.
+[SPEC-0659](./0659-dashboard-requests-never-wait-for-a-refresh.md) then moved refreshes to a
+background thread: once a snapshot or roadmap exists, a request waits at most 1 s
+(`SnapshotCache.peek`). That covers the first item of IDEA-1646. Three problems remain.
+
+1. **After a restart.** Nothing is built until the first request, and that request waits for the
+   whole build (20.8 s measured). The page's read times out after 10 s and it shows "offline". The
+   dashboard restarts after every merge.
+2. **A slow roadmap build.** Measured on the real data at load 12 (2026-12-25, `roadmap_view.build`):
+   34.3 s for the first build in a process and 5.3 s for the next. A profile of a later build
+   (10.1 s under the profiler) shows two main costs:
+   - about 5.0 s in `queue._read_frontmatter_text`: 649 spec files are read and their YAML parsed
+     again on every build, because the `read_once` memo ends with the build;
+   - about 2.5 s in `queue.after_met`, which lists every campaign again for each wait (8,778
+     state copies in one build).
+3. **CLI views.** `nw queue status`, `nw queue backlog` and the other callers of `backlog_view`
+   still load the org ideas once per queued idea.
+
+## Goals / Non-goals
+
+**Goals**
+- The server starts building both documents as soon as it starts, and until the first one exists
+  it says it is loading instead of leaving the request waiting.
+- A later roadmap build does not parse unchanged spec files again, or list the campaigns once per
+  waiting row.
+- A queue view loads the org ideas once.
+
+**Non-goals**
+- Changing the 1 s wait of `peek()`, `refresh_s` or `max_stale_s`.
+- Rebuilding on a timer while nobody asks.
+- Speeding up the first org parse (SPEC-0652 covers org loading).
+- A saved snapshot on disk that survives a restart.
+
+## Decision
+
+- Keep the background refresh of SPEC-0659 and prove it for both documents.
+- `nw serve --dashboard` warms the snapshot, then the roadmap, on one background thread. While a
+  cache is warming and has no document, its requests are answered at once with `503` and
+  `"loading": true`, and the page shows "loading".
+- Dashboard views keep parsed spec front matter between builds while the file is unchanged, and
+  list the campaigns once per view.
+- The queue views run inside `read_once()`.
+
+## Design
+
+### Warm-up (`dashboard/snapshot.py`)
+
+- New exception `Loading`.
+- `SnapshotCache.warm()` marks this cache and, when there is one, its `roadmap` cache as warming,
+  before it returns. It then starts one daemon thread that calls `get()` on the snapshot cache and
+  then on the roadmap cache, so the two first builds do not compete. Each cache stops warming when
+  its own attempt ends. A failure is logged to stderr and does not stop the next attempt.
+- `peek()` raises `Loading` at once when there is no document and the cache is warming. Otherwise
+  it behaves as today: a cache that was never warmed, or whose warm-up failed, builds in `get()`
+  and reports the builder's error.
+- The `serve --dashboard` command (`cli_worker.py`) calls `srv.cache.warm()` once, after
+  `make_server` succeeds. The tailnet listener shares that cache. `make_server` itself starts no
+  build.
+
+### Server (`dashboard/server.py`)
+
+`/api/snapshot`, `/api/roadmap` and `/api/stream` answer `Loading` with status `503`, header
+`Retry-After: 2` and body `{"loading": true, "error": "building the first document"}`. The stream's
+slot is released, as for any failed subscribe.
+
+### Page (`dashboard/static/app.js`)
+
+- A `503` snapshot answer with `loading: true` sets `st.conn = "loading"`. `assess()` returns grey
+  "loading" for it, with or without an older snapshot on screen; an older one stays on screen. It
+  is not "offline" and not "stale". The next poll comes after 2 s instead of `POLL_MS`. A `200` or
+  `304` ends the state.
+- A `503` roadmap answer with `loading: true` shows "Loading the roadmap…" instead of the error
+  message, keeps a list already on screen, and retries after 2 s.
+- A refused stream already falls back to polling and retries; it must not set "offline".
+- Any other `503`, and a server that cannot be reached, behave as today.
+
+### Roadmap build (`queue.py`)
+
+- **Front matter.** Inside `read_once(reuse_parsed=True)` only, `_read_frontmatter_text` keeps each
+  result in a process-wide map keyed by path, with the file's `(mtime_ns, size, inode)` taken
+  before the read. An unchanged signature returns a deep copy of the stored result; a changed one
+  reads the file again. A missing file is not stored.
+- **Campaigns.** A helper returns all campaigns, terminal ones included, loaded once per
+  `read_once(reuse_parsed=True)` view, and applies the `project` and `spec_id` filters of
+  `store.list_campaigns` in memory, in the same order. The per-row lookups reached from
+  `backlog_readiness`, `row_view` and the roadmap's `_unmet` use it (`after_met`, its spec lookup
+  and `_dep_campaign`). Callers only read the returned states.
+- Outside such a view, both read from disk on every call, so the runner and the writers are
+  unchanged.
+
+### CLI views (`queue.py`, `events.py`)
+
+`backlog_view`, `queue_payload` and `graph_view`, the readiness loop of `_refresh_backlog` and the
+ready count of the `runner_draining` condition in `events.py` run inside `read_once()`. A nested
+call keeps the outer memo.
+
+## Alternatives considered
+
+- **Always return at once from `peek()`** — SPEC-0659 rejected it: a page that just sent an answer
+  would read the old state even when the refresh takes milliseconds.
+- **A timer that rebuilds both documents** — uses CPU on a loaded machine while nobody looks.
+- **Answer `200` with an empty placeholder document** — every reader of the schema would have to
+  tell an empty queue from a loading one.
+- **libyaml's `CSafeLoader`** — changes parsing for every caller, is not available in the
+  development environment (`yaml.__with_libyaml__` is false there), and still reads and parses
+  every file on every build.
+
+## Acceptance criteria
+
+- [ ] While a rebuild of the snapshot is blocked, several concurrent `peek()` calls all return the
+      previous document and one build runs. The same holds for the roadmap.
+- [ ] After `warm()` with a blocked builder, `/api/snapshot`, `/api/roadmap` and `/api/stream`
+      answer `503` with `loading: true` without waiting for the build; after it ends the first two
+      answer `200`.
+- [ ] `warm()` builds the snapshot before the roadmap, without any request.
+- [ ] `nw serve --dashboard` calls `warm()` once; `make_server` alone starts no build.
+- [ ] A failed warm-up leaves the next request to report the builder's error, and does not stop
+      the roadmap warm-up.
+- [ ] Before the first snapshot the page shows "loading" for a loading answer, never "offline",
+      polls again after 2 s, and shows the snapshot once it arrives.
+- [ ] The roadmap page shows "Loading the roadmap…" for a loading answer, not an error, and
+      retries.
+- [ ] A second roadmap build with no file changed parses no dependency spec's front matter again;
+      after one dependency spec is edited, the next build parses that file and shows the change.
+- [ ] Outside a `reuse_parsed` view, every front matter read parses the file.
+- [ ] A roadmap build calls `store.list_campaigns` the same number of times with 1 and with 10
+      queued campaigns that wait `after` a spec, and its rows are unchanged.
+- [ ] `backlog_view`, `queue_payload` and `graph_view` each call `load_tasks` once with 1 and with
+      15 queued ideas.
+- [ ] On the live data, a second `roadmap_view.build` in one process takes at most half as long as
+      before the change at a similar load.
+
+## Test plan
+
+- **Automated tests** (extending existing modules, which keep their speed-tier marker):
+  - `tests/test_dashboard_cache.py`: concurrent `peek()` during a blocked rebuild, for both caches;
+    `warm()` order, `Loading`, and a failing warm-up; one `load_tasks` call for the three queue
+    views. Builders block on a `threading.Event` and waits use `tests/waits.py`.
+  - `tests/test_dashboard_server.py`: the three loading answers, then `200`; `make_server` starts no
+    build.
+  - `tests/test_dashboard_serve_cli.py`: `serve --dashboard` calls `warm()` once.
+  - `tests/test_dashboard_roadmap.py`: the front matter parse counts, the edited file, the read
+    outside a view and the `list_campaigns` count.
+  - `tests/js/page_logic.test.js` (run by `tests/test_dashboard_page_logic.py`): the snapshot and
+    roadmap loading states, the 2 s retry and the recovery.
+- **Regression guard:** the dashboard test files (`tests/test_dashboard_*.py`), the roadmap test
+  files (`tests/test_*roadmap*.py`) and `tests/test_agentic_queue.py`.
+- **Manual verification:** before the merge, time two `roadmap_view.build` calls in one process on
+  the live config, on the base and on the branch, and note both under *As shipped*. After the
+  merge, open the page during the restart: it shows "loading", then the queue. Time
+  `/api/roadmap` and `nw queue status`.
+
+## Rollout / migration
+
+No data moves. The dashboard restarts itself on the merge. A page loaded before the merge treats a
+loading answer as a failed poll until it is reloaded.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; the affected tests pass at the close gate; manual steps performed.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
