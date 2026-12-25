@@ -27,8 +27,8 @@ PAIRS: list[tuple[str, str, float]] = (
     + [("--card", "--fg", TEXT)]
 )
 
-DARK_ROOT = re.compile(r"@media\s*\(\s*prefers-color-scheme\s*:\s*dark\s*\)\s*\{\s*:root\s*\{([^{}]*)\}")
-ROOT = re.compile(r":root\s*\{([^{}]*)\}")
+ROOT = re.compile(r":root\s*\{([^{}]*)\}")                  # the bare block, never `:root[…]`
+LIGHT_DARK = re.compile(r"light-dark\(\s*([^,()]+?)\s*,\s*([^,()]+?)\s*\)")
 
 
 def _declarations(body: str) -> dict[str, str]:
@@ -36,13 +36,19 @@ def _declarations(body: str) -> dict[str, str]:
 
 
 def schemes(css: str) -> dict[str, dict[str, str]]:
-    """The declarations of the two `:root` blocks. Each is read on its own, so a token the dark
-    block leaves out is missing there, not inherited."""
+    """The declarations of the bare `:root` block per scheme. `light-dark(a, b)` gives `a` to
+    light and `b` to dark; any other value is light's only, so a token without a dark value is
+    missing there, not inherited."""
     css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
-    dark = DARK_ROOT.search(css)
-    light = ROOT.search(DARK_ROOT.sub("", css))
-    return {"light": _declarations(light.group(1)) if light else {},
-            "dark": _declarations(dark.group(1)) if dark else {}}
+    root = ROOT.search(css)
+    light, dark = {}, {}
+    for name, value in (_declarations(root.group(1)) if root else {}).items():
+        both = LIGHT_DARK.fullmatch(value)
+        if both:
+            light[name], dark[name] = both.groups()
+        else:
+            light[name] = value
+    return {"light": light, "dark": dark}
 
 
 def luminance(colour: str) -> float:

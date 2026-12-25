@@ -1,50 +1,31 @@
-/* SPEC-0413: phone-first, one column, no fixed widths; colors follow the OS setting. */
+/* SPEC-0413: phone-first, one column, no fixed widths; colors follow the OS setting
+   unless the header's Theme select overrides it (SPEC-0646). */
 :root {
-  --bg: #f4f5f7;
-  --card: #ffffff;
-  --fg: #16181d;
-  --muted: #5d6572;
-  --line: #d9dde3;
-  --grey: #8a919c;
+  color-scheme: light dark;
+  --bg: light-dark(#f4f5f7, #0f1115);
+  --card: light-dark(#ffffff, #181b21);
+  --fg: light-dark(#16181d, #e8eaee);
+  --muted: light-dark(#5d6572, #9aa2ae);
+  --line: light-dark(#d9dde3, #2b303a);
+  --grey: light-dark(#8a919c, #6d7581);
   /* SPEC-0620: one meaning per hue; tools/dashboard_contrast.py checks the pairs */
-  --c-ok: #137a3e;
-  --c-on-ok: #ffffff;
-  --c-wait: #8a6100;
-  --c-repeat: #a94a00;
-  --c-fail: #b3261e;
-  --c-on-fail: #ffffff;
-  --c-cost: #6b3fb5;
-  --c-cost-near: #a3246f;
-  --c-queue: #6b7280;
-  --c-time-1: #e8f1fd;
-  --c-time-2: #cfe1fa;
-  --c-time-3: #b0cdf6;
-  --c-time-4: #8fb8f1;
+  --c-ok: light-dark(#137a3e, #3ccf79);
+  --c-on-ok: light-dark(#ffffff, #16181d);
+  --c-wait: light-dark(#8a6100, #f0b429);
+  --c-repeat: light-dark(#a94a00, #ff9248);
+  --c-fail: light-dark(#b3261e, #ff6b64);
+  --c-on-fail: light-dark(#ffffff, #16181d);
+  --c-cost: light-dark(#6b3fb5, #b99bff);
+  --c-cost-near: light-dark(#a3246f, #ff7ac0);
+  --c-queue: light-dark(#6b7280, #8a919c);
+  --c-time-1: light-dark(#e8f1fd, #17222f);
+  --c-time-2: light-dark(#cfe1fa, #1b2f4a);
+  --c-time-3: light-dark(#b0cdf6, #1f3d64);
+  --c-time-4: light-dark(#8fb8f1, #254b7d);
 }
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0f1115;
-    --card: #181b21;
-    --fg: #e8eaee;
-    --muted: #9aa2ae;
-    --line: #2b303a;
-    --grey: #6d7581;
-    --c-ok: #3ccf79;
-    --c-on-ok: #16181d;
-    --c-wait: #f0b429;
-    --c-repeat: #ff9248;
-    --c-fail: #ff6b64;
-    --c-on-fail: #16181d;
-    --c-cost: #b99bff;
-    --c-cost-near: #ff7ac0;
-    --c-queue: #8a919c;
-    --c-time-1: #17222f;
-    --c-time-2: #1b2f4a;
-    --c-time-3: #1f3d64;
-    --c-time-4: #254b7d;
-  }
-}
+/* SPEC-0646: the header's choice; static/theme.js sets the attribute */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 * { box-sizing: border-box; }
 
@@ -61,6 +42,7 @@ body {
 .top, main { max-width: 100%; padding: 0.75rem; }
 
 .top { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--line); }
+.top { padding-top: 0.25rem; padding-bottom: 0.25rem; }
 
 .status { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; font-weight: 600; }
 
@@ -91,6 +73,13 @@ body {
 .banner::before, .confirm .summary::before, .esc .auto::before, .msg.warn::before,
 .live.is-reconnecting::before, .live.is-stalled::before { content: "⚠ "; }
 .hidden { display: none; }
+/* SPEC-0646: the second header line: the data's age, then the theme picker at the right */
+.subline { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.5rem; }
+#updated { flex: 1 1 0; min-width: 0; }
+.theme { display: flex; flex: none; align-items: center; gap: 0.5rem; margin-left: auto; }
+#theme { min-height: 44px; font: inherit; color: var(--muted); background: var(--bg);
+         border: 1px solid var(--line); border-radius: 0.5rem; padding: 0 0.5rem; }
+#theme:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 
 .card {
   max-width: 100%;
@@ -333,7 +322,7 @@ button.camp.row-head { align-items: baseline; align-content: center; }
 
 /* SPEC-0638: the queue roadmap, one lane per project. States and marks are words; long text wraps.
    Only a long chain scrolls sideways, inside its own lane. */
-.navlink { display: inline-flex; align-items: center; flex: none; margin-left: auto; color: inherit; }
+.navlink { display: inline-flex; align-items: center; flex: none; color: inherit; }
 #road { padding: 0.75rem; max-width: 100%; }
 #road-list { overflow-wrap: anywhere; max-width: 94rem; margin: 0 auto; }
 #road-list h3 { margin: 0; font-size: 1.05rem; }
@@ -365,7 +354,7 @@ button.camp.row-head { align-items: baseline; align-content: center; }
 #road-list button.road-block, #road-list button.road-card {
   display: flex; flex-direction: column; justify-content: center; width: 100%; min-width: 0;
   min-height: 56px; padding: 0.5rem 0.75rem; position: relative; z-index: 1;
-  color: var(--fg); background: var(--card); border: 1.5px solid var(--line); border-radius: 8px; }
+  color: var(--fg); background: var(--card); border: 1.5px solid var(--grey); border-radius: 8px; }
 #road-list button.road-h1 { min-height: 69px; }
 #road-list button.road-h2 { min-height: 82px; }
 #road-list button.road-h3 { min-height: 95px; }

@@ -13,7 +13,8 @@ EXPECTED_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connec
                 "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 FILES = {"index.html": "text/html; charset=utf-8", "app.js": "application/javascript; charset=utf-8",
          "app.css": "text/css; charset=utf-8", "flow.js": "application/javascript; charset=utf-8",
-         "lanes.js": "application/javascript; charset=utf-8"}
+         "lanes.js": "application/javascript; charset=utf-8",
+         "theme.js": "application/javascript; charset=utf-8"}
 SVG_NS = "http://www.w3.org/2000/svg"                        # SPEC-0610: createElementNS only
 
 
@@ -23,11 +24,12 @@ def shipped(name):
 
 def test_read_asset_allow_table():
     for path, name in (("/", "index.html"), ("/app.js", "app.js"), ("/app.css", "app.css"),
-                       ("/flow.js", "flow.js"), ("/lanes.js", "lanes.js")):
+                       ("/flow.js", "flow.js"), ("/lanes.js", "lanes.js"),
+                       ("/theme.js", "theme.js")):
         data, ctype = assets.read_asset(path)
         assert data == shipped(name).encode("utf-8") and data
         assert ctype == FILES[name]
-    assert set(assets.ROUTES) == {"/", "/app.js", "/app.css", "/flow.js", "/lanes.js"}
+    assert set(assets.ROUTES) == {"/", "/app.js", "/app.css", "/flow.js", "/lanes.js", "/theme.js"}
 
 
 @pytest.mark.parametrize("path", ["/index.html", "/../x", "/app.js?x=1", "/static/app.js", "",
@@ -45,7 +47,7 @@ FORBIDDEN_JS = ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"
                 'setAttribute("style"', "setAttribute('style'"]
 
 
-@pytest.mark.parametrize("name", ["app.js", "flow.js", "lanes.js"])
+@pytest.mark.parametrize("name", ["app.js", "flow.js", "lanes.js", "theme.js"])
 def test_app_js_forbidden_tokens(name):
     js = shipped(name)
     assert [t for t in FORBIDDEN_JS if t in js] == []
@@ -299,6 +301,10 @@ def test_index_html_has_no_inline_code():
     assert 'href="/app.css"' in html
     assert html.index('src="/flow.js" defer') < html.index('src="/lanes.js" defer') < html.index(
         'src="/app.js" defer')
+    # SPEC-0646: the theme is set before the stylesheet applies, so the script blocks
+    assert html.index('<meta name="color-scheme"') < html.index('src="/theme.js"') \
+        < html.index('href="/app.css"') < html.index("</head>")
+    assert re.findall(r'<script\b[^>]*src="/theme\.js"[^>]*>', html) == ['<script src="/theme.js">']
 
 
 def test_css_layout_rules():
@@ -307,5 +313,36 @@ def test_css_layout_rules():
         assert float(m.group(2)) <= 360, m.group(0)
     assert re.search(r"overflow-wrap\s*:\s*anywhere", css)
     assert re.search(r"min-height\s*:\s*44px", css)
-    assert re.search(r"@media\s*\(\s*prefers-color-scheme\s*:\s*dark\s*\)", css)
+    assert "prefers-color-scheme" not in css                    # SPEC-0646: light-dark() tokens
+    assert declared(":root")["color-scheme"] == "light dark"
+    for theme in ("light", "dark"):
+        assert declared(f':root[data-theme="{theme}"]') == {"color-scheme": theme}
     assert "url(" not in css
+
+
+def test_theme_picker_is_labelled_tall_muted_and_focusable():
+    """SPEC-0646: a native select at the right of the "data as of" line."""
+    html = shipped("index.html")
+    line = re.search(r'<div class="subline">(.*?)</label>\s*</div>', html, re.S).group(1)
+    assert line.index('id="updated"') < line.index('<label class="theme muted">Theme')
+    select = re.search(r'<select id="theme" autocomplete="off">(.*?)</select>', line, re.S).group(1)
+    assert re.findall(r'<option value="(\w+)">(\w+)</option>', select) == [
+        ("auto", "Auto"), ("light", "Light"), ("dark", "Dark")]
+    d = declared("#theme")
+    assert (d["min-height"], d["font"], d["color"], d["background"], d["border"]) == (
+        "44px", "inherit", "var(--muted)", "var(--bg)", "1px solid var(--line)")
+    assert declared("#theme:focus-visible") == {"outline": "2px solid var(--fg)",
+                                                "outline-offset": "2px"}
+
+
+def test_roadmap_blocks_have_a_grey_outline_and_new_ones_stay_dashed():
+    """SPEC-0646: `--line` almost vanishes on the dark card."""
+    for block in ("road-block", "road-card"):
+        assert declared(f"#road-list button.{block}")["border"] == "1.5px solid var(--grey)", block
+    assert declared("#road-list button.is-new")["border-style"] == "dashed"
+
+
+def test_the_live_pill_and_the_roadmap_link_sit_together():
+    """SPEC-0646: only the pill takes the free space."""
+    assert "margin-left" not in declared(".navlink")
+    assert declared(".live")["margin-left"] == "auto"

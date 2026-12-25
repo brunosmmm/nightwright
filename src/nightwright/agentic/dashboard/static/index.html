@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <meta name="nw-csrf" content="__NW_CSRF__">
 <title>nightwright</title>
+<script src="/theme.js"></script>
 <link rel="stylesheet" href="/app.css">
 <script src="/flow.js" defer></script>
 <script src="/lanes.js" defer></script>
@@ -19,7 +20,16 @@
     <span id="live" class="live is-polling">polling</span>
     <a class="navlink" href="#/roadmap">Roadmap</a>
   </div>
-  <div id="updated" class="muted">waiting for data</div>
+  <div class="subline">
+    <div id="updated" class="muted">waiting for data</div>
+    <label class="theme muted">Theme
+      <select id="theme" autocomplete="off">
+        <option value="auto">Auto</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
+  </div>
   <div id="banner" class="banner hidden" role="status"></div>
 </header>
 <main id="main">

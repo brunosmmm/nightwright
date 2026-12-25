@@ -2,7 +2,7 @@
 id: SPEC-0646
 title: "Dashboard: theme picker in the header (Auto, Light, Dark), remembered per browser"
 short_title: "Dashboard theme picker"
-status: accepted
+status: done
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -168,46 +168,46 @@ the right of the first header line.
 
 Control and behaviour
 
-- [ ] Every view (home, campaign drilldown, roadmap, flow) shows, at the right end of the
+- [x] Every view (home, campaign drilldown, roadmap, flow) shows, at the right end of the
       "data as of" line, a native select with the visible label "Theme" and exactly the options
       Auto, Light, Dark.
-- [ ] The select is at least 44 px high, has muted text, a `--line` border and a visible focus
+- [x] The select is at least 44 px high, has muted text, a `--line` border and a visible focus
       ring when focused from the keyboard.
-- [ ] With the OS on light, choosing Dark gives the dark page at once, without a reload, on home,
+- [x] With the OS on light, choosing Dark gives the dark page at once, without a reload, on home,
       a campaign drilldown, roadmap and flow; with the OS on dark, choosing Light does the
       reverse.
-- [ ] With Auto, the page follows the OS, including a change made while the page is open.
-- [ ] Native selects, date inputs, checkboxes and scrollbars follow the chosen theme.
+- [x] With Auto, the page follows the OS, including a change made while the page is open.
+- [x] Native selects, date inputs, checkboxes and scrollbars follow the chosen theme.
 
 Memory and first paint
 
-- [ ] Light and Dark are stored under `nw-dashboard-theme` as `light` / `dark`; Auto removes the
+- [x] Light and Dark are stored under `nw-dashboard-theme` as `light` / `dark`; Auto removes the
       key; any other stored value behaves as Auto.
-- [ ] With storage that throws or is absent, the page loads as Auto and a choice still works
+- [x] With storage that throws or is absent, the page loads as Auto and a choice still works
       until reload, with no uncaught error.
-- [ ] A change in one tab is applied to another open tab of the same browser, including its
+- [x] A change in one tab is applied to another open tab of the same browser, including its
       select.
-- [ ] A reload keeps the choice, with no flash of the other theme.
-- [ ] `/theme.js` is served by the dashboard with a JavaScript content type and ships in the
+- [x] A reload keeps the choice, with no flash of the other theme.
+- [x] `/theme.js` is served by the dashboard with a JavaScript content type and ships in the
       wheel; it is loaded in `<head>` before the stylesheet without `defer` or `async`.
-- [ ] The CSP is unchanged and `index.html` has no inline script, `style` attribute or `<style>`.
-- [ ] If `theme.js` does not load, the page renders and follows the OS.
+- [x] The CSP is unchanged and `index.html` has no inline script, `style` attribute or `<style>`.
+- [x] If `theme.js` does not load, the page renders and follows the OS.
 
 Stylesheet and contrast
 
-- [ ] `app.css` has no `prefers-color-scheme` block; every token is declared once with
+- [x] `app.css` has no `prefers-color-scheme` block; every token is declared once with
       `light-dark()` and keeps its previous light and dark value; the two `data-theme` rules set
       only `color-scheme`.
-- [ ] `tools/dashboard_contrast.py` passes the shipped stylesheet with the same pairs and
+- [x] `tools/dashboard_contrast.py` passes the shipped stylesheet with the same pairs and
       thresholds, and reports a token without a dark value as missing.
 
 Layout and the two flaws
 
-- [ ] Not-started and blocked roadmap blocks have an outline of at least 3:1 against `--card` in
+- [x] Not-started and blocked roadmap blocks have an outline of at least 3:1 against `--card` in
       both themes, not-started ones still dashed; `--line` is unchanged.
-- [ ] The "live" pill and the Roadmap link sit together at the right of the first header line.
-- [ ] With a one-line reason and no banner, the header is at most 100 px high.
-- [ ] At 390 px and 1280 px nothing scrolls the page sideways, with a long health reason in the
+- [x] The "live" pill and the Roadmap link sit together at the right of the first header line.
+- [x] With a one-line reason and no banner, the header is at most 100 px high.
+- [x] At 390 px and 1280 px nothing scrolls the page sideways, with a long health reason in the
       header, a campaign in flight, a parked one, and the roadmap's inverted panel open.
 
 ## Test plan
@@ -276,6 +276,35 @@ Record the result, with the browser and widths, under an "As shipped" heading in
 server assets, packaging) pass; only the assertions about the removed media query and the
 two-block form change.
 
+### Test record (2026-12-25)
+
+- `uv run pytest -q tests/test_dashboard_{layout,theme,assets,tokens,packaging,page_logic,page,server_assets}.py`:
+  99 passed, 1 skipped (the manual stub hold in `test_dashboard_page.py`). The layout tests ran in
+  headless Chromium.
+- `python3 tools/test_tiers.py --check` and `python3 tools/dashboard_contrast.py` exit 0.
+- The rest of the affected tests were left to gating.
+- Manual verification: see *As shipped*.
+
+### As shipped (2026-12-25)
+
+Built to the Design; no deviations.
+
+Manual verification: Chrome for Testing 145.0.7632.6, headless, driven over the DevTools protocol,
+against `dashboard/server.py` from this change on seeded data (health reason "runner down,
+conductor down", campaigns in flight and parked, a roadmap with not-started and blocked blocks).
+The OS setting was emulated. It was not tried in Firefox, Safari or on a physical phone.
+
+1. OS light, Dark chosen: home, a drilldown, roadmap and flow dark at once, the flow page's select
+   and date inputs too. Every screencast frame of a throttled, uncached reload of each was dark.
+2. OS dark, Light chosen: the same, light.
+3. Auto followed the emulated OS setting with the page open; no key was left in storage.
+4. A second tab followed Dark, Light, Auto and a `localStorage.clear()`, select included.
+5. With `/theme.js` blocked the page rendered and followed the OS.
+6. At 390 and 1280 px in both themes: no sideways scroll, also with the roadmap's inverted panel
+   open; header 98.6 px at 390 and 97 px at 1280; select 44 px; pill 8 px left of the Roadmap link;
+   a 2 px focus ring on the tabbed-to select; dashed not-started outlines at 3.18:1 light and
+   3.71:1 dark. No uncaught error and no CSP report.
+
 ## Rollout / migration
 
 One change; no data moves and no configuration. A browser with no stored key behaves as before.
@@ -284,11 +313,11 @@ picks up the new page. Reverting leaves an unused `localStorage` key behind, whi
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and noted.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated and `python3 tools/spec_lint.py` exits 0.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and noted.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated and `python3 tools/spec_lint.py` exits 0.
 
 ## Open questions
 

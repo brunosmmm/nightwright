@@ -58,15 +58,24 @@ def users_of(token):
 
 
 def root_blocks():
+    """(light, dark) of the one bare `:root` block's `light-dark()` tokens (SPEC-0646)."""
     blocks = re.findall(r":root\s*\{([^{}]*)\}", stylesheet())
-    assert len(blocks) == 2
-    return [dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", b)) for b in blocks]
+    assert len(blocks) == 1
+    pairs = re.findall(r"(--[\w-]+)\s*:\s*light-dark\(([^,()]+),\s*([^,()]+)\);", blocks[0])
+    return [{name: value[i] for name, *value in pairs} for i in (0, 1)]
 
 
 def test_tokens_have_the_stated_values_in_both_schemes():
     light, dark = root_blocks()
     for name, (l, d) in TOKENS.items():
         assert (light[name], dark[name]) == (l, d), name
+    assert (light["--line"], dark["--line"]) == ("#d9dde3", "#2b303a")
+
+
+def test_each_token_is_declared_once():
+    names = re.findall(r"(--[\w-]+)\s*:", stylesheet())
+    assert names and len(names) == len(set(names))
+    assert "--line: light-dark(#d9dde3, #2b303a);" in shipped("app.css")
 
 
 def test_removed_names_and_literals_are_absent():
@@ -88,9 +97,12 @@ def test_contrast_script_passes_the_shipped_stylesheet():
 
 
 @pytest.mark.parametrize("old,new,pair", [
-    ("--c-wait: #8a6100;", "--c-wait: #f0b429;", "light --c-wait on --bg"),
-    ("--c-on-ok: #16181d;", "--c-on-ok: #ffffff;", "dark --c-on-ok on --c-ok"),
-    ("--c-time-4: #254b7d;", "", "dark --fg on --c-time-4"),
+    ("--c-wait: light-dark(#8a6100, #f0b429);", "--c-wait: light-dark(#f0b429, #f0b429);",
+     "light --c-wait on --bg"),
+    ("--c-on-ok: light-dark(#ffffff, #16181d);", "--c-on-ok: light-dark(#ffffff, #ffffff);",
+     "dark --c-on-ok on --c-ok"),
+    ("--c-time-4: light-dark(#8fb8f1, #254b7d);", "--c-time-4: #8fb8f1;",    # no dark value
+     "dark --fg on --c-time-4: missing"),
 ])
 def test_contrast_script_names_a_failing_or_missing_token(tmp_path, old, new, pair):
     css = shipped("app.css")

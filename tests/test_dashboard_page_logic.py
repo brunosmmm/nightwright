@@ -112,7 +112,8 @@ def test_the_full_flow_graph_scrolls_in_its_box_at_full_width():
 @pytest.mark.integration
 @pytest.mark.parametrize("source,drivers", [(PAGE_SOURCE, NODE_DRIVERS),
                                             (FLOW_SOURCE, NODE_DRIVERS[:1]),
-                                            (LANES_SOURCE, NODE_DRIVERS[:1])])
+                                            (LANES_SOURCE, NODE_DRIVERS[:1]),
+                                            ("theme.js", ("tests/test_dashboard_theme.py",))])
 def test_an_app_js_edit_selects_the_node_driving_tests(source, drivers):
     r = subprocess.run([sys.executable, "tools/affected_tests.py", "--changed",
                         f"src/nightwright/agentic/dashboard/static/{source}", "--json"],
