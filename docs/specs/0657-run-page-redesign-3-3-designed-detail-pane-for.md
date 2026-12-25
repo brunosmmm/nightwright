@@ -1,0 +1,269 @@
+---
+id: SPEC-0657
+title: "Run page redesign 3/3: designed detail pane for findings and steps, with coloured diffs"
+short_title: "Run page 3/3: designed detail pane"
+status: proposed
+owner: user
+created: 2026-12-25
+kind: feature
+tags: [dashboard]
+depends_on: [SPEC-0647, SPEC-0650]
+source_idea: IDEA-1606
+---
+
+## Context
+
+This is part 3 of 3 of the run page redesign approved on 2026-12-25. The reference is
+`docs/design/run-page-mockup.html`: open it in a browser and click every kind of item.
+
+[SPEC-0650](./0650-run-page-redesign-2b-time-chart-and-findings-pane.md) made the findings pane and
+what a click opens in it, but an opened item is plain lines of text (`findingItem`, `barItem`,
+`decisionItem`, `boxItem` and `loopPanel` in `dashboard/static/app.js`). The human's words: it must
+not be "just dumped text". [SPEC-0647](./0647-run-page-redesign-1-3-one-line-dashboard-header.md)
+already gives structured fields (`problem`, `fix`, `done_when`, `facts`).
+
+## Goals / Non-goals
+
+**Goals**
+- A designed view for every item the pane opens, matching the mockup.
+- A unified diff in a finding's text is shown as a coloured diff.
+- Everything works by keyboard and touch, in both themes, and survives a live refresh.
+
+**Non-goals**
+- No layout change: the page grid, pane size, where items open and card removal belong to IDEA-1629,
+  which is built in parallel.
+- No change to the findings list rows, the time chart or the campaign drawing.
+- No parsing of sentences or event text in page code.
+- No change to what the ledger records, to verdict schemas or to prompts.
+
+## Decision
+
+A new script, `dashboard/static/runitems.js`, owns the renderers of an opened item: a pure model per
+item type and a DOM builder that only creates elements and text nodes. The server does all text
+splitting (diff blocks, first sentence) and serves the few missing facts as additive fields. The
+whole scope ships in this one spec.
+
+## Design
+
+Paths are under `src/nightwright/agentic/`.
+
+### 1. Files
+
+- `dashboard/static/runitems.js` (new): `itemModel(doc, item)` returns plain data or null (the item
+  is gone); `renderItem(document, model, ui)` builds the nodes. `ui` holds the fold state and the
+  callbacks (open item, pick round). It loads after `runpanels.js` and before `app.js`, is in the
+  asset table in `dashboard/assets.py` and is packaged.
+- `app.js`: `itemNodes` calls it. `findingItem`, `barItem`, `decisionItem`, `boxItem` and `loopPanel`
+  are removed where they have no other caller. Only these call sites change (IDEA-1629 edits the
+  same file).
+- `finding_blocks.py` (new, pure): the text splitting of section 2.
+- `dashboard/static/app.css`: the item rules in one delimited block, using existing tokens (directly
+  or through `color-mix`). No new colour literal. No `style` attribute in markup (CSP); bar widths
+  are SVG attributes or set through CSSOM.
+
+### 2. Server: text blocks
+
+Each `flow.findings[]` item gains, computed from the already cut `problem` and `fix`:
+
+- `lead`: the first sentence of the problem's prose, `rest`: the remaining prose (both strings,
+  possibly empty). All prose outside the diffs is joined in order with a blank line; the sentence
+  ends at the first `.`, `!` or `?` at least 20 characters in, followed by white space and a capital
+  letter or a backtick. With no such end, all of it is `lead`.
+- `diffs`: the diffs of the problem, a list of
+  `{"files": [{"name", "added", "removed", "hunks": [[{"op", "old", "new", "text"}]]}]}`.
+- `fix_blocks`: the fix as ordered `{"type": "prose", "text"}` and `{"type": "diff", "files": …}`.
+
+Diff rules:
+
+- A diff starts at a hunk header `@@ -a[,b] +c[,d] @@`, with any `diff --git`, `index`, `---` and
+  `+++` lines and an opening code fence directly before it; those and the closing fence are not
+  prose.
+- A hunk's body is the following lines that start with `+`, `-`, a space or `\` (or are empty and
+  followed by such a line). It ends when the header's two line counts are used up, or at the first
+  other line. `\` lines are dropped. `old`/`new` count from the header; `op` is `+`, `-` or a space.
+- The file name is the `+++` path without `b/` (the `---` path without `a/` when `+++` is
+  `/dev/null`), else the finding's only file, else null (shown as `Change`).
+- Consecutive hunks of one file are one file entry. A header that does not parse stays prose.
+
+`detail`, `problem`, `fix` and `done_when` stay as they are.
+
+### 3. Server: facts and artifacts (additive)
+
+All text has control characters and ANSI escapes removed.
+
+- `facts.gates[].checks[]` gains `error`: for a result other than `pass`, the last 4000 characters of
+  the gate result's `tail`; else null.
+- `facts.spec_reviews[]`: `seq, ts, round, verdict, run_id` from `spec_review` events.
+- `facts.triages[]`: from `triage` events: `seq, ts, round, persona, run_id, kind` (`gate`,
+  `review`, `divergence`), `disposition, routed_to, confidence, suspected_flaky`,
+  `waive: [{key, reason}]`, `fix_keys`. Absent values are null or empty. `round` is the same count
+  as a visit's.
+- `facts.divergences[]`: from `loop_divergence` events: `seq, ts, round, signals` (names).
+- `facts.closes[]`: from `close` events: `seq, ts, mode, merged_sha, pr_url`.
+- `facts.followups[]`: from `followup` events: `seq, ts, idea_id`.
+- The artifacts packet's `acs[]` gain `text` (string or null, at most 2000 characters).
+
+### 4. Common rules
+
+- A block with no content is left out, heading included. Nothing is shown as `none` or
+  `not recorded`, except the sentences and `cost not recorded` / `no reason recorded` named here.
+- All campaign text is inserted as text nodes (`textContent` / `createTextNode`), never `innerHTML`.
+  In titles, prose, fix and done-when, a pair of backticks becomes a `code` element.
+- **Head:** `← Findings`, the item's heading, and for a finding `‹`, `3 of 14`, `›`.
+- **Big numbers:** a row of tiles (value and label), coloured by outcome with a word or icon too.
+- **Bars:** name, bar scaled to the largest of its block, value as text. A **bar per round** block
+  appears with two or more rounds, highlights the shown round, and picking a bar picks that round.
+- **Agent bars:** one row per run: persona, a bar placed by its start and duration inside the
+  block, duration and cost (or `cost not recorded`); a timed-out run is red and says so.
+- **Finding rows** inside a view are the pane's rows (same title, mark, highlight); picking one opens
+  that finding.
+- Where a view needs a round's cost it is the sum of its runs' costs; with no run cost recorded it
+  says `cost not recorded`, never `$0.00`.
+
+### 5. Finding view
+
+In this order: severity mark and title; severity, reviewers and status; the **life line** (one step
+per round: `raised` in the first round of `loops`, `still there` in later ones, `fixed` in the round
+after the highest one when `status` is `fixed`; picking a step picks the round; left out with one
+round and for spec-review findings); `lead`; `rest` folded under `Why, in full`; the waiver block
+(`Waived by the <who>` and the reason, or `no reason recorded`); the diffs; **Suggested fix** (its
+prose cut to three lines, with `Show all` only when it overflows; its diffs are shown whole, outside
+the cut); **Done when**, with a ✓ when `status` is `fixed` and an empty box otherwise; the files as
+tags; and, when `detail_cut`, one line saying the text was cut.
+
+A file tag shows the base name. The full path shows on hover and focus, and tap or Enter swaps the
+tag to the full path and back (there is no tooltip at 820 px and below). The tags are left out when
+the only file is already named in a diff header.
+
+Previous and next walk the pane's list order (groups flattened), wrap around, and show `n of total`.
+
+### 6. Diff
+
+A header with the file name and `+added` `−removed`; a table with the line number from the hunk
+header (the new one, the old one for a removed line), a `+` or `−` sign column, and the code in
+monospace with `white-space: pre-wrap` and `overflow-wrap: anywhere`. Added and removed rows are
+tinted `--c-ok` and `--c-fail` at 12%. A `⋯` gap row separates hunks. A diff is never folded.
+`tools/dashboard_contrast.py` checks `--fg` and `--muted` on both tints at 4.5:1 in both themes.
+
+### 7. Step views
+
+A time bar of the Implement, Gates or Review row shows that visit; a box shows the shown round; Spec
+and Closing (or Merged) show the whole stage. Box runs and bar runs are the ones SPEC-0650 lists.
+
+| Item | Content |
+|---|---|
+| Implement | big time, cost or `cost not recorded`; when a run timed out, a note saying so and that the work went on to the next step; commits (short sha and subject) made in it; bar per round |
+| Gates | big result and time; failed checks first, each with its error text in a monospace block; then the other checks, each with its own bar; bar per round |
+| Review | score against the pass mark (a gauge with the mark); score per round; agent bars |
+| Reviewer box or mark-less reviewer | big score and verdict, time, cost; finding rows it raised in the round (or `Nothing raised`); its score per round |
+| Packet | acceptance criteria as tiles (number and covered / partly / not / unknown, by icon and colour), the criterion text on hover, focus and tap when there is one; earlier findings handed over as a stacked bar of open, fixed, waived (or `None, this is the first review.`) |
+| Collator | a bar splitting what came in into kept, merged and out of scope; the score gauge; finding rows that came in; out-of-scope titles with their follow-up idea |
+| Spec | big time, cost and drafts (`spec_writer` runs); agent bars; criteria tiles of the latest packet; finding rows of the spec review |
+| Spec review | big verdict, time, cost; `Raised` finding rows. With none recorded: `No spec review is recorded for this campaign.` |
+| Gate triage | big verdict (`disposition`), time, cost; `What it found` (rows for its `fix_keys`, `waive` keys and `gate_triage` findings of the round); `What happened` (`routed_to`, then the round's later parks, resumes and closes as steps). Not run: `Runs when a gate fails, to work out why. No gate failed in this round.` When a gate did fail, only the first sentence and `No triage is recorded for this round.` |
+| Triage | a bar of waived against left standing (collator's `in_scope`, else the round's review findings, less the waived); each waived finding row with its reason in its own block. Not run: `The triager can waive findings the spec does not ask for. It had nothing to waive in this round.` |
+| Divergence | what it decided (`disposition`) and the signals. Not run: `Steps in when fix rounds keep raising new problems instead of settling. It was not needed here.` |
+| Closing / Merged | big outcome (merged, handed off, parked, running) and time; checks; a sequence of steps with icons |
+| Parked bar | big parked time and whether it resumed; a sequence of steps: parked and why (`reason`, `detail`), who resumed it (`by`, `to`, `note`) |
+| Decision | kind as heading; who and when; the text in its own block |
+
+Steps come from `facts.parks`, `resumes`, `commits`, `closes`, `followups` and `gates` inside the
+item's time span, in `ts` order, each with an icon and words built from those fields. The park
+detail and resume note are shown as given.
+
+Ledger-gap, `overwritten`, `unreadable` and collation-failed or -skipped notes that `loopPanel`
+showed stay at the top of the Packet, Collator and reviewer views. Where a round has no artifacts
+entry, those views show one line saying the artifacts are missing and what the box says as drawn.
+
+### 8. Refresh, keyboard, touch, failures
+
+- Every control is a button or `summary` with a stable `data-k`; tiles and tags are focusable.
+  Escape and `← Findings` behave as in SPEC-0650.
+- The open folds, `Show all`, expanded file tags, focus and the item's scroll position are kept in
+  the page state, keyed by item and block, and restored after a live redraw. The item is redrawn only
+  when its words change.
+- A missing or errored `facts`, `flow` or artifacts leaves out the blocks that need it and keeps
+  the rest; a view with nothing left says `not available`.
+- At 390 px wide nothing in an item scrolls sideways.
+
+## Alternatives considered
+
+- **Parse diffs and sentences in the page** — the idea forbids parsing sentences in the page, and
+  Python tests of a pure parser are cheaper and stricter.
+- **Keep the renderers in `app.js`** — it collides with IDEA-1629, built in parallel.
+- **Copy the mockup's code** — it uses `innerHTML` and reads event text, both ruled out.
+
+## Acceptance criteria
+
+- [ ] Each item type (finding, waived finding, time bar, parked bar, decision, Spec, Spec review,
+      Implement, Gates, Gate triage, Review, reviewer, Packet, Collator, Triage, Divergence, Closing)
+      opens the view of sections 5 and 7, built by `runitems.js`.
+- [ ] A finding shows the blocks of section 5 in order; one with only a title shows head, severity
+      line and no empty block or heading.
+- [ ] Previous and next walk the list order, wrap, and show the right `n of total`.
+- [ ] Suggested fix is cut to three lines, `Show all` appears only when it overflows and shows all.
+- [ ] A diff in a problem or fix is a coloured table with file name, added and removed counts, line
+      numbers from the headers, `+`/`−` signs, gap rows between hunks and wrapped monospace lines; it
+      is not folded and its lines are not part of `lead` or `rest`.
+- [ ] Campaign text containing `<img src=x onerror=…>` appears literally and creates no element;
+      `runitems.js` has no `innerHTML`, `insertAdjacentHTML` or `style` attribute.
+- [ ] `tools/dashboard_contrast.py` checks the diff text on both tints in both themes and exits 0.
+- [ ] The additive fields of sections 2 and 3 are served; existing fields are unchanged.
+- [ ] A failed gate check comes first with its error text; each check has a bar.
+- [ ] Gate triage, Triage and Divergence show their exact sentence when they did not run.
+- [ ] A waived finding shows its reason in its own block, in its view and in the Triage view.
+- [ ] A round with no recorded cost says `cost not recorded`.
+- [ ] Criterion text and full file paths are reachable by hover, focus and tap.
+- [ ] A live refresh keeps the open item, folds, `Show all`, focus and scroll position.
+- [ ] Every control works by keyboard and touch, in both themes; no sideways scroll at 390x844.
+- [ ] `runitems.js` is served and packaged; page layout and pane size are unchanged.
+- [ ] The live views match the mockup's on SPEC-0643, SPEC-0520 and SPEC-0646.
+
+## Test plan
+
+- **Automated tests:**
+  - `tests/test_finding_blocks.py` (new, `pytestmark = pytest.mark.fast`): two hunks with removals
+    (counts, line numbers); text before and after; fenced diff; `--- /dev/null`; a `- ` prose bullet
+    after a complete hunk stays prose; bad header stays prose; truncated hunk; lead/rest split,
+    backtick case, no sentence end; several thousand characters; title only.
+  - `tests/js/runitems.test.js` (new, on `fakedom.js`), run by
+    `tests/test_dashboard_run_items.py` (new, `pytestmark = pytest.mark.fast`): each item type of
+    the table from a fixture; omitted blocks; not-run sentences; failed check first; cost not
+    recorded; previous/next; life line; markup text stays text; no `innerHTML` in the source; folds
+    and `Show all` survive a re-render; a gone item returns null.
+  - `tests/test_run_facts.py`: the new facts fields, `error` cut and cleaned.
+  - `tests/test_agentic_artifacts.py`: `acs[].text`.
+  - `tests/test_flow.py`: findings carry `lead`, `rest`, `diffs`, `fix_blocks`.
+  - `tests/test_dashboard_tokens.py`, `tests/test_dashboard_assets.py`,
+    `tests/test_dashboard_packaging.py`: new contrast pairs, the new asset served and packaged.
+  - Existing page-logic, run-panel and drill tests updated where they asserted the old plain lines
+    or `loopPanel`.
+  - `python3 tools/test_tiers.py --check` exits 0 when `tools/test_tiers.py` exists.
+- **Manual verification:**
+  - In a real browser at 1440x900, 1280x680 and 390x844, in light and dark, open every item type by
+    mouse, by keyboard and (390x844) by touch emulation. Include, from a seeded scratch data dir, a
+    diff with removals and two hunks, a finding with only a title and one of several thousand
+    characters; a hostile-markup title.
+  - Open each type in the mockup, then the same on the live page for SPEC-0643, SPEC-0520 and
+    SPEC-0646; compare screenshots of both and fix or record each difference.
+  - Trigger a live refresh with a fold open and the item scrolled.
+- **Regression guard:** `python3 tools/affected_tests.py --run uv run pytest -q` (in a campaign, the
+  files above; the queue's gates run the rest) and `python3 tools/spec_lint.py`.
+
+## Rollout / migration
+
+No data migration: all fields are additive and derived at read time, so old campaigns get the new
+views, with blocks left out where their data was never recorded. The dashboard serves the change
+after its usual restart. If IDEA-1629 lands first, rebase onto it and keep its layout.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass; manual steps performed and recorded here.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
