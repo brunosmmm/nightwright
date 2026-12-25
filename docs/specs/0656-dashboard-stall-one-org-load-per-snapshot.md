@@ -2,7 +2,7 @@
 id: SPEC-0656
 title: "Dashboard stall: one org load per snapshot and runner pass, and requests never wait for a rebuild"
 short_title: "Dashboard stall fix"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -65,7 +65,7 @@ snapshot while one caller rebuilds.
 - [x] A build slower than `max_stale_s` serves later callers without a rebuild.
 - [x] While a rebuild runs, `get()` returns the previous snapshot and `expire()` does not wait.
 - [x] A later dashboard view parses org files again only after one of them changed.
-- [ ] The live `/api/snapshot` answers with the real queue.
+- [x] The live `/api/snapshot` answers with the real queue.
 
 ## Test plan
 
@@ -76,5 +76,12 @@ snapshot while one caller rebuilds.
 ## Definition of done
 
 - [x] Automated tests pass: cache tests 15, `tests/test_agentic_queue.py` 192.
-- [ ] Live check after the merge.
-- [ ] `docs/LEDGER.md` updated.
+- [x] Live check after the merge (2026-12-25 15:52, 14 campaigns queued, load 17-21): first
+      `/api/snapshot` after the restart 20.8 s, later ones under 0.1 s; home page 0.7 s, run page
+      1.9 s in a browser.
+- [x] `docs/LEDGER.md` updated.
+
+## Known limits
+
+The request that finds `/api/roadmap` expired still builds it itself: 17 s once and over 30 s once
+at the same load. The first snapshot after a restart also waits. IDEA-1643 keeps both.
