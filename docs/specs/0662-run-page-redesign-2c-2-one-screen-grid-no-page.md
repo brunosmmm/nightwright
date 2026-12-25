@@ -2,9 +2,10 @@
 id: SPEC-0662
 title: "Run page redesign 2c-2: one-screen grid, no page scroll, plain identity line"
 short_title: "Run page: one screen, no page scroll"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-25
+updated: 2026-12-25
 kind: feature
 source_idea: IDEA-1647
 depends_on: [SPEC-0658]
