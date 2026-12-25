@@ -37,8 +37,8 @@ background thread: once a snapshot or roadmap exists, a request waits at most 1 
 **Goals**
 - The server starts building both documents as soon as it starts, and until the first one exists
   it says it is loading instead of leaving the request waiting.
-- A later roadmap build does not parse unchanged spec files again, or list the campaigns once per
-  waiting row.
+- A later roadmap build does not parse unchanged dependency spec files again through
+  `queue._read_frontmatter_text`, or list the campaigns once per waiting row.
 - A queue view loads the org ideas once.
 
 **Non-goals**
@@ -95,14 +95,16 @@ slot is released, as for any failed subscribe.
 - **Front matter.** Inside `read_once(reuse_parsed=True)` only, `_read_frontmatter_text` keeps each
   result in a process-wide map keyed by path, with the file's `(mtime_ns, size, inode)` taken
   before the read. An unchanged signature returns a deep copy of the stored result; a changed one
-  reads the file again. A missing file is not stored.
+  reads the file again. A missing file is not stored. The direct parses in
+  `roadmap_view._read_specs` and `queue.plan_add` are unchanged.
 - **Campaigns.** A helper returns all campaigns, terminal ones included, loaded once per
   `read_once(reuse_parsed=True)` view, and applies the `project` and `spec_id` filters of
   `store.list_campaigns` in memory, in the same order. The per-row lookups reached from
   `backlog_readiness`, `row_view` and the roadmap's `_unmet` use it (`after_met`, its spec lookup
   and `_dep_campaign`). Callers only read the returned states.
-- Outside such a view, both read from disk on every call, so the runner and the writers are
-  unchanged.
+- Outside a `reuse_parsed` view nothing is kept between views, and the process-wide map is
+  neither read nor written. A plain `read_once()` view still reads each file once, as in SPEC-0632.
+  The runner changes only in that `_refresh_backlog` now shares one memo across its readiness loop.
 
 ### CLI views (`queue.py`, `events.py`)
 
@@ -136,9 +138,11 @@ call keeps the outer memo.
       polls again after 2 s, and shows the snapshot once it arrives.
 - [ ] The roadmap page shows "Loading the roadmap…" for a loading answer, not an error, and
       retries.
-- [ ] A second roadmap build with no file changed parses no dependency spec's front matter again;
-      after one dependency spec is edited, the next build parses that file and shows the change.
-- [ ] Outside a `reuse_parsed` view, every front matter read parses the file.
+- [ ] On a second roadmap build with no file changed, `queue._load_frontmatter_text` is not called
+      for any spec file; after one dependency spec is edited, the next build calls it for that file
+      and shows the change.
+- [ ] No parsed front matter or campaign list outlives a view that is not `reuse_parsed`: outside
+      any view every read parses the file, and a later `read_once()` view parses it again.
 - [ ] A roadmap build calls `store.list_campaigns` the same number of times with 1 and with 10
       queued campaigns that wait `after` a spec, and its rows are unchanged.
 - [ ] `backlog_view`, `queue_payload` and `graph_view` each call `load_tasks` once with 1 and with
@@ -155,8 +159,8 @@ call keeps the outer memo.
   - `tests/test_dashboard_server.py`: the three loading answers, then `200`; `make_server` starts no
     build.
   - `tests/test_dashboard_serve_cli.py`: `serve --dashboard` calls `warm()` once.
-  - `tests/test_dashboard_roadmap.py`: the front matter parse counts, the edited file, the read
-    outside a view and the `list_campaigns` count.
+  - `tests/test_dashboard_roadmap.py`: the `_load_frontmatter_text` call counts, the edited file,
+    the reads outside a view and in a later `read_once()` view, and the `list_campaigns` count.
   - `tests/js/page_logic.test.js` (run by `tests/test_dashboard_page_logic.py`): the snapshot and
     roadmap loading states, the 2 s retry and the recovery.
 - **Regression guard:** the dashboard test files (`tests/test_dashboard_*.py`), the roadmap test
