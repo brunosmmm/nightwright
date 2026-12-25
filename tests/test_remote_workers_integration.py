@@ -293,15 +293,15 @@ def test_with_workers_same_tree_and_event_types_plus_worker_keys(tmp_path, monke
     assert types(remote) == types(local)
     assert not any("worker" in e for e in ledger(local))
     on_worker = [e for e in ledger(remote) if e.get("worker")]
-    # the close re-gate is the coordinator's: it has no worker key, so it is not in this list
-    assert [e["type"] for e in on_worker] == ["run.end", "gate", "run.end"]
+    # SPEC-0660: the close re-gate runs on a worker too, bound to the commit that merges
+    assert [e["type"] for e in on_worker] == ["run.end", "gate", "run.end", "gate"]
     assert {e["worker"] for e in on_worker} <= {"wa", "wb"}
     gates = [e for e in ledger(remote) if e["type"] == "gate"]
-    assert gates[0].get("worker") in ("wa", "wb") and "worker" not in gates[1]
-    # the loop gate and the persona jobs ran on the workers; the close re-gate did not
+    assert all(g.get("worker") in ("wa", "wb") for g in gates)
+    assert "bound" not in gates[0] and gates[1]["bound"] is True
     jobs = worker_jobs(remote)
     assert sorted(jobs) == sorted([
-        f"{remote.cid}-gate-001-a1",
+        f"{remote.cid}-gate-001-a1", f"{remote.cid}-gate-002-a1",
         RPS.job_id_for(remote.cid, "001-implementer"),
         RPS.job_id_for(remote.cid, "002-conformance_reviewer")])
 
@@ -312,8 +312,8 @@ def test_the_merge_happens_on_the_coordinator_after_the_close_regate(tmp_path, m
     close = next(e for e in evs if e["type"] == "close")
     regate = [e for e in evs if e["type"] == "gate" and e["gate_seq"] == close["gates_seq"]]
     assert regate and evs.index(regate[0]) < evs.index(close)
-    # the re-gate is the coordinator's: no worker key, and it follows the worker's gate
-    assert "worker" not in regate[0]
+    # the re-gate ran on a worker, bound to its commit (SPEC-0660), after the loop's gate
+    assert regate[0]["worker"] in ("wa", "wb") and regate[0]["bound"] is True
     earlier = [e for e in evs if e["type"] == "gate" and e.get("worker")]
     assert earlier and evs.index(earlier[0]) < evs.index(regate[0])
     st = S.read_state(c.cfg, c.cid)

@@ -1502,24 +1502,12 @@ def test_an_unbound_job_has_no_bound_fields_and_no_echo(world, remote):
     assert {"commit", "tree", "build_id"}.isdisjoint(remote.frames()[-1])
 
 
-def test_a_stale_build_refuses_a_bound_job_and_is_skipped_after(world, remote, tmp_path, capfd):
+def test_a_worker_on_another_build_runs_a_bound_job(world, remote, tmp_path):
+    """SPEC-0660: the commit and tree must match; the worker's build id is only recorded."""
     _bound_worker(world, remote, tmp_path, "stale", build=BAD_BUILD)
     run = _bound_run(world)
-    err = capfd.readouterr().err
-    assert run.worker is None and run.ok and not run.bound
-    assert run.placement["reason"] == "build_mismatch" and run.placement["stage"] == "build"
-    assert BAD_BUILD in run.placement["detail"] and "build_mismatch" in run.placement["detail"]
-    (ev,) = world.ledger(["worker_failed"])
-    assert ev["stage"] == "build" and ev["rejected"] is True and ev["cooldown"] is True
-    assert remote.record()["cooldown_until"]
-    assert _job_dirs(remote) == []              # refused before a job dir, bundle or gate
-    (f,) = _rejected_findings(world)
-    assert "nw workers bootstrap box --ssh me@box" in f["detail"]
-    assert "rejected the remote gate job (build:" in err
-    assert "nw workers bootstrap box --ssh me@box --reinstall" in err
-    run2 = _bound_run(world, seq=2)             # the cooled-down worker is skipped
-    assert run2.worker is None and run2.placement["reason"] == "no_placeable_worker"
-    assert len(world.ledger(["worker_failed"])) == 1 and len(_rejected_findings(world)) == 1
+    assert run.worker == "box" and run.ok and run.bound and run.head == world.head
+    assert run.build_id == BAD_BUILD and not world.ledger(["worker_failed"])
 
 
 def test_a_stale_worker_still_runs_an_unbound_job(world, remote, tmp_path):
@@ -1529,11 +1517,8 @@ def test_a_stale_worker_still_runs_an_unbound_job(world, remote, tmp_path):
     assert run.worker == "box" and run.ok and not world.ledger(["worker_failed"])
 
 
-@pytest.mark.parametrize("echo", [{"build_id": None}, {"build_id": BAD_BUILD}],
-                         ids=["no-echo", "other-echo"])
-def test_a_missing_or_other_echoed_build_id_is_a_build_mismatch(world, remote, tmp_path, capfd,
-                                                                echo):
-    _bound_worker(world, remote, tmp_path, "echo", echo=echo)
+def test_a_missing_echoed_build_id_is_a_build_mismatch(world, remote, tmp_path, capfd):
+    _bound_worker(world, remote, tmp_path, "echo", echo={"build_id": None})
     run = _bound_run(world)
     err = capfd.readouterr().err
     assert run.worker is None and run.ok and not run.bound

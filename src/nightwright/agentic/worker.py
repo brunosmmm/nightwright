@@ -1018,21 +1018,6 @@ def gate_job(cfg, stdin, stdout) -> int:
     return ex.run_inline(cfg, ["gate-job"], stdin, stdout)
 
 
-def bind_refusal(h: dict) -> None:
-    """SPEC-0600: a commit-bound job (`payload.bind`) runs only on the build that sent it.
-    Raises `WorkerError("build", ..., code="build_mismatch")` before any bundle is unpacked or
-    gate starts when this worker's build id differs; a job without `bind` is never refused."""
-    bind = (h.get("payload") or {}).get("bind")
-    if not bind or h.get("kind") != "gate":
-        return
-    from .. import buildid
-    mine = buildid.local()
-    if mine != bind["build_id"]:
-        raise WorkerError("build", f"build_mismatch: the coordinator's build id is "
-                                   f"{bind['build_id']}, this worker's is {mine}",
-                          code="build_mismatch")
-
-
 def bound_echo(h: dict, tree: Path) -> dict:
     """SPEC-0600: the `done` frame's `build_id`, `commit` (what the job's checkout is at) and
     `tree` for a commit-bound job; `{}` for any other. The coordinator compares all three."""
@@ -1085,7 +1070,6 @@ def _gate_job_local(cfg, stdin, stdout) -> int:
             validate_header(h)
             if h["kind"] != "gate":             # SPEC-0344: persona jobs are `submit`-only
                 raise WorkerError("validate", f"kind {h['kind']!r} needs `nw worker submit`")
-            bind_refusal(h)                     # SPEC-0600
             stop.check()
 
             state["stage"] = "claim"

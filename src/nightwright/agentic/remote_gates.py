@@ -87,21 +87,20 @@ def _error_failure(stage: str, frame: dict, *, rejected: bool = False) -> Remote
 
 def bind_of(worktree, sha: str, build_id: str) -> dict:
     """SPEC-0600: `payload.bind` of a commit-bound job: the commit, its tree and the
-    coordinator's build id. The worker refuses a different build and echoes all three back."""
+    coordinator's build id. The worker echoes the commit and tree it gated and its own build
+    id, which is recorded, not required to be equal (SPEC-0660)."""
     return {"commit": sha, "tree": _git(worktree, "rev-parse", f"{sha}^{{tree}}"),
             "build_id": build_id}
 
 
 def check_bound(bind: dict, frame: dict, worker_name: str) -> None:
-    """SPEC-0600: a bound job's `done` frame must echo the coordinator's build id and the
-    bound commit and tree. A missing or different `build_id` (a stale or pre-SPEC-0600 worker)
-    is a rejected `build` failure; a different `commit` or `tree` (the worker gated other code)
-    is a `bind` one. Both cool the worker down. This trusts a registered worker not to lie:
-    it detects stale installs and wrong commits, not a malicious worker."""
-    got = frame.get("build_id")
-    if got != bind["build_id"]:
-        raise RemoteFailure("build", f"worker {worker_name} echoed build id {got!r}, not the "
-                                     f"coordinator's {bind['build_id']}", rejected=True)
+    """SPEC-0600: a bound job's `done` frame must echo the bound commit and tree. No `build_id`
+    (a pre-SPEC-0600 worker, which echoes nothing) is a rejected `build` failure; a different
+    `commit` or `tree` (the worker gated other code) is a `bind` one. Both cool the worker down.
+    SPEC-0660: another build id is accepted. This trusts a registered worker not to lie: it
+    detects old installs and wrong commits, not a malicious worker."""
+    if not frame.get("build_id"):
+        raise RemoteFailure("build", f"worker {worker_name} echoed no build id", rejected=True)
     for key in ("commit", "tree"):
         if frame.get(key) != bind[key]:
             raise RemoteFailure("bind", f"worker {worker_name} gated {key} {frame.get(key)!r}, "
@@ -1459,7 +1458,7 @@ class _Job:
                          worker=self.worker["name"], job_id=self.job_id,
                          event_uid=f"{self.job_id}:{n}", changed=changed,
                          wait_reason=self.wait_reason,
-                         **({"build_id": self.bind["build_id"], "bound": True}
+                         **({"build_id": frame["build_id"], "bound": True}
                             if self.bind is not None else {}))
 
 

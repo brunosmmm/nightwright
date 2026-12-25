@@ -298,19 +298,40 @@ def test_push_after_merge(world):
 
 # ---- pr policy -------------------------------------------------------------------------
 
-def test_close_regate_is_local_only_for_a_merge(world, monkeypatch):
-    """`local=True` is the merge policy. pr / draft-pr do not merge on the coordinator, so
-    their close gates stay eligible for a worker."""
+def _spy_run_all(monkeypatch, change=None):
     seen = []
     real = CL.G.run_all
 
     def spy(*a, **kw):
-        seen.append(kw.get("local"))
-        return real(*a, **kw)
+        seen.append((kw.get("local"), kw.get("bind_commit")))
+        run = real(*a, **kw)
+        return change(run) if change else run
 
     monkeypatch.setattr(CL.G, "run_all", spy)
+    return seen
+
+
+def test_a_merge_close_gates_a_job_bound_to_the_merged_commit(world, monkeypatch):
+    """SPEC-0660: the close may gate on a worker, bound to the commit that merges."""
+    seen = _spy_run_all(monkeypatch)
     out = CL.close_campaign(world["cfg"], world["state"], _pcfg(world))
-    assert out.next_state == "MERGED" and seen == [True]
+    assert out.next_state == "MERGED" and seen == [(False, out.close["merged_sha"])]
+
+
+def test_close_on_worker_false_keeps_the_merge_gates_local(world, monkeypatch):
+    world["cfg"].setdefault("agentic", {})["workers"] = {"close_on_worker": False}
+    seen = _spy_run_all(monkeypatch)
+    out = CL.close_campaign(world["cfg"], world["state"], _pcfg(world))
+    assert out.next_state == "MERGED" and seen[0][0] is True
+
+
+@pytest.mark.parametrize("fields", [{"bound": False}, {"bound": True, "head": "0" * 40}],
+                         ids=["unbound", "other-head"])
+def test_a_worker_run_not_bound_to_the_merged_commit_never_merges(world, monkeypatch, fields):
+    before = G.rev_parse(world["root"])
+    _spy_run_all(monkeypatch, lambda r: CL.replace(r, worker="box", **fields))
+    out = CL.close_campaign(world["cfg"], world["state"], _pcfg(world))
+    assert out.next_state == "PARKED" and G.rev_parse(world["root"]) == before
 
 
 def test_pr_close_regate_is_not_forced_local(world, monkeypatch):

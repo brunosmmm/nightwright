@@ -317,6 +317,12 @@ def auto_update(cfg) -> bool:
     return _workers_cfg(cfg).get("auto_update") is True
 
 
+def close_on_worker(cfg) -> bool:
+    """SPEC-0660: `agentic.workers.close_on_worker` (default true): a close that merges locally
+    may run its gates on a worker, as a commit-bound job. Only a literal `false` turns it off."""
+    return _workers_cfg(cfg).get("close_on_worker") is not False
+
+
 def update_pending(rec: dict) -> dict | None:
     """The `update_pending` marker of a record that is draining for an update, else None.
     The marker counts only together with `draining: true` (`on` / `off` clear both)."""

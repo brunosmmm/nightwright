@@ -914,8 +914,7 @@ def run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
     SPEC-0342: a lost job's next attempt is a local run (`_retry`). `lost` is a `lost` record
     whose next attempt a crash never wrote (`seq` is its seq): the run continues from it.
     SPEC-0600: `bind_commit` makes a remote run a commit-bound job: it runs on exactly that
-    commit, on a worker of the coordinator's build, and is accepted only if the worker echoes
-    that commit, its tree and the build id; anything else is a coordinator run with a
+    commit, and is accepted only if the worker echoes that commit and its tree; anything else is a coordinator run with a
     placement reason (`close_unbound`, `build_mismatch`, `no_retry_pool`, ...). A local run (`local=True`) is just local."""
     cid = campaign_state["id"]
     project_cfg = {**project_cfg, "gates": P.gates_for(project_cfg, tier)}

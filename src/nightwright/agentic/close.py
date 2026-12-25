@@ -32,6 +32,7 @@ from . import gitops as git
 from . import project as P
 from . import sentinel as SN
 from . import store
+from . import workers as WK
 from .gitops import GitError
 
 MAX_CLOSE_ATTEMPTS = 2          # target captured → merged; base moved in between ⇒ retry
@@ -1085,12 +1086,13 @@ def prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None,
     gate_cfg, reused = _reuse_loop_green(cfg, state, project_cfg, gate_cfg, policy=policy,
                                          root=root, worktree=worktree, target_sha=target_sha,
                                          head=head, events=events)              # SPEC-0359
-    # SPEC-0346: a local merge follows a coordinator re-gate (its `gate` event has no
-    # `worker` key). pr / draft-pr push and open a PR instead of merging, so their close
-    # gates stay eligible for a worker. A direct `run_all(..., tier="close")` can still go
-    # to a worker (SPEC-0338/0341); only the close that is about to merge locally is local.
+    # SPEC-0660: a close that merges here may gate on a worker, but only as a job bound to the
+    # exact commit that merges (SPEC-0600); anything else falls back to a coordinator run.
+    # pr / draft-pr push and open a PR instead of merging, so their jobs need no binding.
+    merges = policy == "merge"
     gate_run = G.run_all(gate_cfg, state, cfg, seq=seq, stop=stop, tier="close",
-                         local=(policy == "merge"))
+                         local=merges and not WK.close_on_worker(cfg),
+                         bind_commit=head if merges else None)
     if reused:
         gate_run = replace(gate_run, reused=tuple(reused))
     seq = gate_run.seq                          # run_all moves on when the seq's tmp dir is taken
@@ -1185,6 +1187,9 @@ def finish_close(cfg, state: dict, project_cfg: dict, prepared: PreparedClose, *
         # the merged tree must be the gated tree
         if git.rev_parse(worktree) != prepared.head or git.rev_parse(root, branch) != prepared.head:
             return moved("branch moved after re-gate")
+        if gate_run is not None and gate_run.worker and not (
+                gate_run.bound and gate_run.head == prepared.head):     # SPEC-0660
+            return moved(f"the worker's gate run is not bound to {prepared.head[:10]}")
         try:
             merged = git.ff_merge(root, branch)
         except GitError as e:

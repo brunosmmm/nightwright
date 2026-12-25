@@ -677,7 +677,6 @@ def submit(cfg, stdin, stdout) -> int:
         W.validate_header(h)
         if h["job_id"].startswith("-"):          # it could never be named to attach/poll
             raise W.WorkerError("validate", "job_id must not start with '-'")
-        W.bind_refusal(h)                       # SPEC-0600: a bound job needs the same build
     except W.WorkerError as e:
         frames.emit("error", stage=e.stage, error=e.error,
                     **({"code": e.code} if e.code else {}))
