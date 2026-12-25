@@ -2,9 +2,10 @@
 id: SPEC-0657
 title: "Run page redesign 3/3: designed detail pane for findings and steps, with coloured diffs"
 short_title: "Run page 3/3: designed detail pane"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-25
+updated: 2026-12-25
 kind: feature
 tags: [dashboard]
 depends_on: [SPEC-0647, SPEC-0650]
