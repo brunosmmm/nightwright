@@ -12,10 +12,10 @@ const { Document, Element, Clock, checkGeometry, flatten, overlayEdges } = requi
 const STATIC = path.join(__dirname, "..", "..", "src", "nightwright", "agentic", "dashboard", "static");
 const APP = require(path.join(STATIC, "app.js"));
 const IDS = [...fs.readFileSync(path.join(STATIC, "index.html"), "utf8").matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
-const DATA_IDS = ["flow", "needs", "spend", "done", "health", "events"];
+const DATA_IDS = ["h-strip", "h-alarm", "h-body"];
 
 // every attribute the page sets; of the SVG ones (SPEC-0610) only aria-label is data-derived
-const ATTRS = ["max", "aria-valuenow", "aria-valuemax", "title", "data-esc", "type", "open",
+const ATTRS = ["data-pv", "aria-label", "role", "max", "aria-valuenow", "aria-valuemax", "title", "data-esc", "type", "open",
   "viewBox", "width", "height", "role", "data-k", "data-box", "data-from", "stroke-width", "text-anchor", "r", "cx", "cy", "aria-label", "x", "y", "rx", "height", "d",
   "tabindex", "aria-pressed", "aria-expanded", "data-node", "data-mark-x", "data-edge", "data-loop", "aria-hidden"];
 
@@ -102,28 +102,12 @@ test("formatters", () => {
 });
 
 test("real snapshot on the SPEC-0401 fixture renders the page", { skip: !process.env.NW_DASH_FIXTURE }, async () => {
-  const fx = JSON.parse(fs.readFileSync(process.env.NW_DASH_FIXTURE, "utf8"));
-  const s = fx.snapshot;
-  const g = Date.parse(s.generated_at);
-  const t = setup({ t0: g + 1000 });
-  t.script.push(ok(s, g + 1000));
-  t.app.start();
-  await t.app.idle();
-  assert.equal(t.text("spend"), `spend today $${s.totals.spend_today_usd.toFixed(2)}`);
-  assert.equal(t.text("statusline"), APP.homeModel(s).line);
-  const model = APP.homeModel(s);
-  const rows = t.doc.getElementById("flow").children;
-  assert.equal(rows.length, model.inflight.length);
-  const i = model.inflight.findIndex((e) => e.list === "active");
-  const a = model.inflight[i].row;
-  assert.ok(rows[i].textContent.includes(`$${a.cost_usd.toFixed(2)} of $${a.cap_usd.toFixed(2)}`));
-  const needs = t.text("needs");
-  assert.ok(needs.includes("ESC-0001") && needs.includes("main_not_on_base"), needs);
-  assert.ok(t.text("health").includes("runner") && t.text("health").includes("herdr watch"));
-  const evs = t.doc.getElementById("events").children;
-  assert.ok(evs.length <= 20 && evs.length === Math.min(20, s.recent_events.length));
-  const last = s.recent_events[s.recent_events.length - 1];
-  assert.ok(evs[0].textContent.includes(last.summary));
+  const s = JSON.parse(fs.readFileSync(process.env.NW_DASH_FIXTURE, "utf8")).snapshot;
+  const t = await homePage(s);
+  assert.ok(t.text("h-strip").includes("today $" + s.totals.spend_today_usd.toFixed(2)), t.text("h-strip"));
+  assert.ok(t.text("h-body").includes("$" + s.active[0].cost_usd.toFixed(2)));
+  const keys = HOME.homeView(s).needs.map((n) => n.key);
+  assert.ok(keys.includes("esc:ESC-0001") && keys.some((k) => k.startsWith("park:")), keys.join());
 });
 
 test("markup in snapshot values renders literally", async () => {
@@ -139,9 +123,7 @@ test("markup in snapshot values renders literally", async () => {
   t.script.push(ok(s, GEN));
   t.app.start();
   await t.app.idle();
-  assert.ok(t.text("needs").includes(bad));
-  assert.ok(t.text("flow").includes(bad));
-  assert.ok(t.text("events").includes(bad));
+  assert.ok(t.text("h-body").includes(bad));
   const tags = new Set(t.doc.created.map((e) => e.tag));
   assert.ok(!tags.has("img"), [...tags].join());
   // SPEC-0429/0430 add the inbox controls' attributes (all constant or an escaped id / route)
@@ -172,7 +154,7 @@ test("polling: conditional, 15 s apart, 304 keeps the tree, 200 re-renders, one 
   assert.equal(t.calls.length, 3);
   assert.equal(t.calls[2].at - t.calls[1].at, 15000);
   assert.ok(t.writes() > writes);
-  assert.equal(t.text("spend"), "spend today $9.00");
+  assert.ok(t.text("h-strip").includes("today $9.00"));
   await t.clock.advance(15000, settle);
   assert.equal(t.calls[3].opts.headers["If-None-Match"], '"r2"');
   assert.equal(t.state.max, 1);
@@ -247,59 +229,48 @@ test("visibility: no request or timer while hidden; visible polls at once and re
 });
 
 test("ages tick from the server clock", async () => {
-  const run = { ...snap().active[0], activity: { kind: "run", persona: "implementer", elapsed_s: 50 } };
-  const s = snap({ active: [run] });
+  const run = { campaign: "C1", label: "SPEC-1", spec_id: "SPEC-1", state: "IMPLEMENTING", state_since: new Date(GEN - 10000).toISOString(),
+    activity: { kind: "run", persona: "implementer", elapsed_s: 10, timeout_s: 2700 }, cost_usd: 1 };
+  const t = setup();
+  t.script.push(ok(snap({ active: [run] }), GEN + 5000));
+  t.app.start();
+  await settle();
+  assert.ok(t.text("h-body").includes("15s in this state"), t.text("h-body"));
+  assert.ok(t.text("h-body").includes("Implementer"), t.text("h-body"));
+  assert.equal(t.text("updated"), `data as of ${hms(GEN + 5000)} · checked 0s ago`);
+  const drawn = t.doc.getElementById("h-body").replaced;
+  await t.clock.advance(10000, settle);
+  assert.ok(t.text("h-body").includes("25s in this state"), t.text("h-body"));
+  assert.equal(t.doc.getElementById("h-body").replaced, drawn);
+});
+
+test("quiet queue: 304s never show a growing heartbeat age; the header tracks the last poll", async () => {
+  const s = snap();
+  s.health.runner.last_heartbeat_at = new Date(GEN - 4000).toISOString();
   const t = setup();
   t.script.push(ok(s, GEN + 5000));
   t.app.start();
-  await t.app.idle();
-  assert.ok(t.text("flow").includes("age 15s"), t.text("flow"));
-  assert.ok(t.text("flow").includes("Implementer"), t.text("flow"));
-  assert.ok(t.text("health").includes("heartbeat ok"), t.text("health"));             // healthy: no age
-  assert.equal(t.text("updated"), `data as of ${hms(GEN + 5000)} · checked 0s ago`);
-  await t.clock.advance(10000, settle);                                                // no request yet? one 304 at 15 s only
-  assert.equal(t.calls.length, 1);
-  assert.ok(t.text("flow").includes("age 25s"));
-  // across a 304 whose Date moved on: 20 s after the first response shows 35 s
-  t.script.push(() => resp(304, null, { date: httpDate(GEN + 20000) }));
-  await t.clock.advance(10000, settle);
-  assert.equal(t.calls.length, 2);
-  assert.ok(t.text("flow").includes("age 35s"), t.text("flow"));
-});
-
-test("quiet queue: 304s for 10 minutes never show a growing heartbeat age; the header tracks the last poll", async () => {
-  const t = setup();
-  t.script.push(ok(snap(), GEN + 5000));                 // heartbeat_age_s = 4, lease healthy
-  t.app.start();
-  await t.app.idle();
-  assert.ok(t.text("health").includes("heartbeat ok"), t.text("health"));
-  await t.clock.advance(600000, settle);                 // 40 polls, all 304
-  assert.ok(t.calls.length >= 40, String(t.calls.length));
-  assert.ok(t.text("health").includes("heartbeat ok"), t.text("health"));
-  assert.ok(!/heartbeat \d/.test(t.text("health")), t.text("health"));
-  assert.ok(/^data as of \d\d:\d\d:\d\d · checked ([0-9]|1[0-5])s ago$/.test(t.text("updated")), t.text("updated"));   // last poll <= 15 s ago
-  // a stale lease arrives as a 200 (stale is part of rev) and then shows the ticking age
-  const stale = snap({ rev: "r2", generated_at: new Date(GEN + 600000).toISOString() });
-  stale.health.runner.lease = { held: true, pid: 11, host: "box", stale: true, heartbeat_age_s: 120 };
-  t.script.push(ok(stale, GEN + 600000));
-  await t.clock.advance(15000, settle);
-  assert.ok(/heartbeat 2m/.test(t.text("health")) && t.text("health").includes("stale lease"), t.text("health"));
+  await settle();
+  t.app.open("runner:");
+  await t.clock.advance(600000, settle);
+  assert.ok(t.text("h-pv").includes("4s before the last change"), t.text("h-pv"));
+  assert.ok(/^data as of \d\d:\d\d:\d\d · checked ([0-9]|1[0-5])s ago$/.test(t.text("updated")), t.text("updated"));
 });
 
 test("ages: a Date earlier than generated_at is never negative; no Date falls back to the local clock", async () => {
   const early = setup();
-  early.script.push(ok(snap(), GEN - 3600000));
+  early.script.push(ok(snap({ active: [{ ...snap().active[0], state_since: new Date(GEN - 10000).toISOString() }] }), GEN - 3600000));
   early.app.start();
   await early.app.idle();
-  assert.ok(early.text("flow").includes("age 10s"), early.text("flow"));
+  assert.ok(early.text("h-body").includes("10s in this state"), early.text("h-body"));
   assert.equal(early.text("updated"), `data as of ${hms(GEN - 3600000)} · checked 0s ago`);
   const none = setup({ t0: GEN + 5000 });
-  none.script.push(ok(snap()));                          // no Date header
+  none.script.push(ok(snap({ active: [{ ...snap().active[0], state_since: new Date(GEN - 10000).toISOString() }] })));                          // no Date header
   none.app.start();
   await none.app.idle();
-  assert.ok(none.text("flow").includes("age 15s"), none.text("flow"));
+  assert.ok(none.text("h-body").includes("15s in this state"), none.text("h-body"));
   await none.clock.advance(3000, settle);
-  assert.ok(none.text("flow").includes("age 18s"));
+  assert.ok(none.text("h-body").includes("18s in this state"));
 });
 
 test("banners and the dot: 401, 403, unreachable, stale, and clearing", async () => {
@@ -327,7 +298,7 @@ test("banners and the dot: 401, 403, unreachable, stale, and clearing", async ()
   net.script.push(() => { throw new Error("offline"); });
   await net.clock.advance(15000, settle);
   assert.equal(banner(net), "Can't reach the dashboard.");
-  assert.ok(net.text("flow").includes("SPEC-1"));      // the last snapshot stays
+  assert.ok(net.text("h-body").includes("SPEC-1"));      // the last snapshot stays
   assert.ok(net.doc.getElementById("main").classList.contains("greyed"));
   assert.deepEqual(dot(net), ["grey"]);
   net.script.push(() => resp(500, {}));
@@ -372,14 +343,15 @@ test("healthLevel across the four levels", () => {
   assert.equal(H(snap({ health: { ...snap().health, stewards: err } }), "ok"), "amber");
   // red wins over amber
   assert.equal(H(withRunner({ lease: { held: false } }), "ok"), "red");
-  assert.equal(H(snap({ health: { ...snap().health, conductor: { pid: null } } }), "ok"), "red");
+  assert.equal(H(snap({ health: { ...snap().health, conductor: { pid: null, cursor_age_s: 5 } } }), "ok"), "red");
   assert.equal(H(snap({ health: { ...snap().health, runner: err } }), "ok"), "red");
   assert.equal(H(snap({ health: { ...snap().health, conductor: err } }), "ok"), "red");
-  assert.equal(H(snap({ health: { ...snap().health, conductor: { pid: null } }, inbox: { escalations: [{}], parks: [] } }), "ok"), "red");
+  assert.equal(H(snap({ health: { ...snap().health, conductor: { pid: null, cursor_age_s: 5 } }, inbox: { escalations: [{}], parks: [] } }), "ok"), "red");
   // grey
   for (const c of ["stale", "error", "denied"]) assert.equal(H(snap(), c), "grey");
   assert.equal(H(null, "ok"), "grey");
   assert.equal(H(null, "none"), "grey");
+  assert.equal(H(snap({ health: { ...snap().health, conductor: { pid: null, cursor_age_s: null } } }), "ok"), "green");  // none ever ran
 });
 
 test("SPEC-0618: the health line counts parked campaigns, whoever owns them", async () => {
@@ -402,35 +374,24 @@ test("SPEC-0618: the health line counts parked campaigns, whoever owns them", as
     t.script.push(ok(s, GEN));
     t.app.start();
     await t.app.idle();
+    /* the shared header of the other routes (the home header has its own words, SPEC-0661) */
+    t.location.hash = "#/flow";
+    t.app.route();
+    await t.clock.advance(1000, settle);
     assert.equal(t.text("reason"), reason, JSON.stringify(over));
   }
 });
 
-test("an error section renders as one muted line and the others still render", async () => {
+test("an error section renders as unavailable and the others still render", async () => {
   const s = snap({ active: { error: "RuntimeError: bad active" }, health: { ...snap().health, stewards: { error: "KeyError: x" } } });
   const t = setup();
-  t.script.push(ok(s, GEN));
+  t.script.push(ok(s, GEN + 5000));
   t.app.start();
-  await t.app.idle();
-  assert.equal(t.text("flow"), "active: RuntimeError: bad active");
-  assert.ok(t.doc.getElementById("flow").children[0].classList.contains("muted"));
-  assert.ok(t.text("health").includes("stewards: KeyError: x"));
-  assert.ok(t.text("health").includes("conductor"));
-  assert.ok(t.text("spend").includes("$3.50"));
-  assert.ok(t.text("needs").includes("Nothing needs you."));
-});
-
-test("recent events: newest first, at most 20, time in a title attribute", async () => {
-  const evs = Array.from({ length: 30 }, (_, i) => ({ id: i + 1, ts: `2026-11-04T10:${String(i).padStart(2, "0")}:00+00:00`, type: "parked", campaign: "C", spec_id: "S", summary: `ev-${i + 1}` }));
-  const t = setup();
-  t.script.push(ok(snap({ recent_events: evs }), GEN));
-  t.app.start();
-  await t.app.idle();
-  const rows = t.doc.getElementById("events").children;
-  assert.equal(rows.length, 20);
-  assert.ok(rows[0].textContent.includes("ev-30"));
-  assert.ok(rows[19].textContent.includes("ev-11"));
-  assert.equal(rows[0].children[0].attrs.title, evs[29].ts);
+  await settle();
+  assert.ok(t.text("h-body").includes("Running items are unavailable"), t.text("h-body"));
+  assert.ok(t.text("h-body").includes("Nothing is queued."));
+  assert.ok(t.text("h-strip").includes("today $3.50"));
+  assert.ok(t.text("reason").includes("2 sections in error"), t.text("reason"));
 });
 
 test("SPEC-0428: no token: an old #token= fragment is dropped and never sent; no Authorization header", async () => {
@@ -481,37 +442,16 @@ const ALL = ["spec", "build", "tests", "review", "close", "delivered"];
 const prog = (over = {}) => ({ stages: ALL, spec_rounds: 1, pass_score: 80, fix_rounds_left: 2,
   at: "build", park_reason: null, attempts: [att(1)], ...over });
 
-test("in-flight rows on real snapshot output", { skip: !process.env.NW_DASH_FIXTURE }, async () => {
+test("item cards and previews on real snapshot output", { skip: !process.env.NW_DASH_FIXTURE }, async () => {
   const s = JSON.parse(fs.readFileSync(process.env.NW_DASH_FIXTURE, "utf8")).flow_snapshot;
-  const t = await show(s);
-  const lists = ["needs_you", "active", "conductor_handling", "waiting"];
-  const want = [...new Set(lists.flatMap((k) => s[k].map((r) => r.campaign)))];
-  assert.equal(rowsOf(t).length, want.length);
-  const rowOf = (cid) => lists.flatMap((k) => s[k]).find((r) => r.campaign === cid);
-  rowsOf(t).forEach((row, i) => {
-    const r = rowOf(want[i]);
-    const head = cardsOf(t)[i];
-    assert.equal(head.tag, "button");
-    assert.ok(textOf(head, "flight-id").includes(r.label));
-    assert.equal(textOf(head, "row-title"), r.spec_title || "");     // SPEC-0627
-    const model = APP.progressModel(r);
-    assert.ok(model.available, r.campaign);
-    assert.equal(head.find((e) => e.tag === "strong")[0].textContent, model.headline);
-    assert.ok(trackOf(row).getAttribute("aria-label").includes(r.label));
-    assert.equal(head.find((e) => e.tag === "ol").length, 0);         // never inside the button
-    assert.equal(row.find((e) => e.classList.contains("flow-graph")).length, 0);
-  });
-  const loop = titled(t, "SPEC-0921");
-  assert.equal(textOf(loop, "say-back"), "Sent back once");
-  assert.ok(loop.textContent.includes("Second attempt, building"), loop.textContent);
-  assert.ok(titled(t, "SPEC-0902").textContent.includes("Parked: human decision"));
-  assert.equal(factsOf(t)[want.indexOf(rowOf(want.find((c) => c.startsWith("SPEC-0922"))).campaign)][0],
-    "Conductor");
-  assert.ok(titled(t, "SPEC-0923").textContent.includes("Waiting for a campaign slot"));
-  assert.ok(titled(t, "IDEA-0924").textContent.includes("Show what each campaign is about"));
-  assert.equal(titled(t, "SPEC-0904"), undefined);
-  const done = t.doc.getElementById("done").children.find((c) => c.textContent.includes("SPEC-0904"));
-  assert.ok(done && done.textContent.includes("delivered"), t.text("done"));
+  const view = HOME.homeView(s);
+  const want = [...new Set(["active", "waiting", "conductor_handling"].flatMap((k) => s[k].map((r) => r.campaign)))];
+  assert.deepEqual(view.cards.map((c) => c.campaign).sort(), want.sort());
+  const t = await homePage(s, 1920);
+  for (const c of view.cards) {
+    t.app.open(c.key);
+    assert.ok(t.text("h-pv").includes(c.title) && t.text("h-pv").includes("Last moves"), c.campaign);
+  }
 });
 
 const DEF = {
@@ -667,103 +607,6 @@ test("SPEC-0640 progressModel: the current box, parked and waiting", () => {
   assert.equal(specOf(fix), undefined);
 });
 
-test("SPEC-0640 rows: the track is a list beside the button, with glyphs, hidden words and a gauge", async () => {
-  const progress = prog({ at: "tests", attempts: [back(1, 44), att(2, "tests"), att(3)] });
-  const t = await show(snap({ active: [flowRow("C 1", { state: "GATING", progress,
-    activity: { kind: "gates" }, cost_usd: 15, cap_usd: 15, age_s: 60 })] }));
-  const [row] = rowsOf(t);
-  const [main] = row.children;
-  assert.deepEqual(main.children.map((c) => c.tag), ["button", "ol"]);
-  const track = trackOf(row);
-  assert.equal(track.getAttribute("aria-label"), "Progress of SPEC-1");
-  assert.deepEqual(track.children.map((li) => li.classList.toString()),
-    ["tk-spec", "tk-chip", "tk-chip", "tk-box", "tk-end"]);
-  assert.equal(track.children[1].textContent, "Attempt 1Review 442 to fix");
-  assert.equal(track.children[2].textContent, "Attempt 2Tests failedsent back");
-  const [full, empty] = byClass(track, "tk-gauge");
-  for (const g of [full, empty]) assert.equal(g.getAttribute("aria-hidden"), "true");
-  const [fill, pass] = full.children;
-  assert.deepEqual([fill.tag, fill.getAttribute("y"), fill.getAttribute("height")], ["rect", "56", "44"]);
-  assert.deepEqual([pass.tag, pass.getAttribute("y1")], ["line", "20"]);
-  assert.ok(empty.classList.contains("is-none") && empty.children.length === 0);
-  assert.equal(track.children[3].textContent, "Attempt 3\u2713Build doneTests currentReview not started");
-  assert.ok(track.find((e) => e.tag === "i").every((i) => i.getAttribute("aria-hidden") === "true"));
-  assert.ok(!t.doc.attrWrites.some(([, k]) => k === "style" || k === "href"));
-  assert.ok(t.doc.created.every((e) => Object.keys(e.style).length === 0));
-  assert.deepEqual(factsOf(t), [["Tests", "$15.00 of $15.00, at cap", "age 1m"]]);
-  track.click();
-  assert.equal(t.location.hash, "#/c/C%201");
-  assert.equal(t.app.drill().cid, "C 1");
-  cardsOf(t)[0].click();
-  assert.equal(t.location.hash, "#/c/C%201");
-});
-
-test("SPEC-0640 rows: a gauge without a pass line, and a review send-back without a score", async () => {
-  const progress = prog({ pass_score: null, attempts: [back(1, 44), att(2, "review"), att(3)] });
-  const t = await show(snap({ active: [flowRow("C 1", { progress })] }));
-  const track = trackOf(rowsOf(t)[0]);
-  const [scored, unscored] = byClass(track, "tk-gauge");
-  assert.deepEqual(scored.children.map((c) => c.tag), ["rect"]);
-  assert.ok(unscored.classList.contains("is-none") && unscored.children.length === 0);
-  assert.equal(track.children[2].textContent, "Attempt 2Reviewsent back");
-});
-
-test("SPEC-0640 rows: facts say who, what was spent and how old", async () => {
-  const run = { kind: "run", persona: "review_collator", elapsed_s: 5 };
-  const active = (c, over) => flowRow(c, { cost_usd: 2.63, cap_usd: 15, age_s: 5, activity: run, ...over });
-  const t = await show(home({
-    needs_you: [flowRow("N", { state: "PARKED", cost_usd: 1, cap_usd: 10, park_age_s: 5 })],
-    active: [active("A"), active("T", { state: "CLOSING", activity: { kind: "gates" }, cap_usd: null }),
-      active("I", { activity: { kind: "idle" } }),
-      active("S", { state: "GATING", activity: { kind: "gates" }, wait_text: "waiting for a gate slot" })],
-    conductor_handling: [flowRow("H", { state: "PARKED", cost_usd: 0, park_age_s: 5 })],
-  }));
-  assert.deepEqual(factsOf(t).map((f) => f[0]),
-    ["Needs you", "Review collator", "Closing", "Idle", "Waiting", "Conductor"]);
-  assert.equal(factsOf(t)[1][1], "$2.63 of $15.00");
-  assert.equal(factsOf(t)[2][1], "$2.63 \u00b7 no cap");
-  assert.equal(t.doc.created.filter((e) => e.tag === "progress").length, 0);
-});
-
-test("SPEC-0640 rows: one redraw per change, keeping focus otherwise", async () => {
-  const body = (rev, over) => snap({ rev, active: [flowRow("C 1", over)] });
-  const t = await show(body("r1"));
-  const first = cardsOf(t)[0];
-  first.focus();
-  t.script.push(ok(body("r2", { cost_usd: 9 }), GEN));
-  await t.app.poll();
-  assert.ok(cardsOf(t)[0] === first && t.doc.activeElement === first);
-  const steps = [{ progress: prog({ at: "tests" }) }, { wait_text: "waiting for a gate slot" },
-    { state: "GATING" }, { why: "another why" }, { label: "SPEC-2" }, { spec_title: "A title" }];
-  let shown = {};
-  for (const [i, step] of steps.entries()) {
-    const rev = `r${i + 3}`;
-    const over = shown = { ...shown, ...step };           // one field changes each time
-    const before = cardsOf(t)[0];
-    t.script.push(ok(body(rev, over), GEN));
-    await t.app.poll();
-    assert.ok(cardsOf(t)[0] !== before, rev);
-  }
-});
-
-test("SPEC-0640 rows: flow not available, no campaign, failed section and empty page", async () => {
-  const err = await show(snap({ active: [flowRow("E", { progress: { error: "boom" }, cost_usd: 1 }),
-    flowRow("G", { state: "GATING", progress: undefined, wait_text: "waiting for a gate slot" }),
-    flowRow(undefined)], waiting: { error: "nope" } }));
-  const [bad, gone, plain, line] = rowsOf(err);
-  for (const want of ["SPEC-1", "IMPLEMENTING", "flow not available"]) {
-    assert.ok(bad.textContent.includes(want), want);
-  }
-  assert.equal(trackOf(bad), undefined);
-  assert.equal(svgOf(bad), undefined);
-  assert.ok(bad.textContent.includes("$1.00"));
-  assert.ok(gone.textContent.includes("Waiting for a gate slot"));
-  assert.equal(plain.children[0].children[0].tag, "div");        // no campaign id: not a button
-  assert.equal(line.textContent, "waiting: nope");
-  const empty = await show(snap({ active: [] }));
-  assert.equal(empty.text("flow"), "Nothing in flight.");
-});
-
 // ---- SPEC-0621: the home page -----------------------------------------------------------
 
 const row = (campaign, over = {}) => ({ campaign, label: `L-${campaign}`, spec_id: `L-${campaign}`,
@@ -772,116 +615,6 @@ const totals = (over = {}, by = {}) => ({ ready: 0, blocked: 0, spend_today_usd:
   finished_by_state: { MERGED: 0, HANDED_OFF: 0, ABANDONED: 0, ...by }, ...over });
 const home = (over = {}) => snap({ active: [], waiting: [], conductor_handling: [], delivered: [],
   totals: totals(), ...over });
-
-test("SPEC-0621 homeModel: buckets, order and one row per campaign", () => {
-  const m = APP.homeModel(home({
-    needs_you: [row("N")], active: [row("A"), row("R")], conductor_handling: [row("R"), row("H")],
-    waiting: [row("W")], delivered: [row("D2", { state: "MERGED" }), row("D1", { state: "ABANDONED" })],
-  }));
-  assert.deepEqual(m.inflight.map((e) => [e.list, e.row.campaign]),
-    [["needs_you", "N"], ["active", "A"], ["active", "R"], ["conductor_handling", "H"], ["waiting", "W"]]);
-  assert.deepEqual(m.done.map((r) => r.campaign), ["D2", "D1"]);
-  assert.deepEqual(m.failed, []);
-  // a park only requested (R) stays running
-  assert.equal(m.line, "2 running \u00b7 1 waiting \u00b7 2 parked (1 needs you) \u00b7 none delivered in the last 24 h");
-});
-
-test("SPEC-0621 homeModel: the status line's parts", () => {
-  const line = (over) => APP.homeModel(home(over)).line;
-  const err = { error: "boom" };
-  const end = "none delivered in the last 24 h";
-  assert.equal(line(), `Nothing in flight \u00b7 ${end}`);
-  assert.equal(line({ needs_you: [row("1"), row("2")] }), `2 parked (2 need you) \u00b7 ${end}`);
-  assert.equal(line({ conductor_handling: [row("1")] }), `1 parked \u00b7 ${end}`);
-  assert.equal(line({ totals: totals({ ready: 2, blocked: 1 }, { MERGED: 6, HANDED_OFF: 1, ABANDONED: 3 }) }),
-    "Nothing in flight \u00b7 2 queued \u00b7 1 blocked \u00b7 7 delivered in the last 24 h");
-  assert.equal(line({ active: err }), `Running unknown \u00b7 ${end}`);
-  assert.equal(line({ waiting: err, active: [row("1")] }), `1 running \u00b7 waiting unknown \u00b7 ${end}`);
-  assert.equal(line({ needs_you: err }), `Parked unknown \u00b7 ${end}`);
-  assert.equal(line({ conductor_handling: err, needs_you: [row("1")] }), `Parked unknown \u00b7 ${end}`);
-  assert.equal(line({ totals: err }), "Nothing in flight \u00b7 delivered unknown");
-  assert.equal(line({ delivered: err }), `Nothing in flight \u00b7 ${end}`);
-});
-
-test("SPEC-0621 homeModel: the delivered strip's summary", () => {
-  const sum = (over) => APP.homeModel(home(over)).doneSummary;
-  const two = [row("1", { state: "MERGED" }), row("2", { state: "ABANDONED" })];
-  assert.equal(sum(), "Delivered in the last 24 h: 0");
-  assert.equal(sum({ delivered: two, totals: totals({}, { MERGED: 1, ABANDONED: 1 }) }),
-    "Delivered in the last 24 h: 1 \u00b7 1 abandoned");
-  assert.equal(sum({ delivered: two, totals: totals({}, { MERGED: 6, HANDED_OFF: 1 }) }),
-    "Delivered in the last 24 h: 7 \u00b7 latest 2 shown");
-  assert.equal(sum({ delivered: two, totals: { error: "x" } }), "Delivered: latest 2 shown");
-  assert.equal(sum({ delivered: { error: "x" } }), "Delivered: unavailable");
-});
-
-test("SPEC-0621 rows: facts by list, ages tick, cards and focus survive a facts-only render", async () => {
-  const body = (rev, park, run, waited) => home({ rev, flow_definition: DEF,
-    needs_you: [flowRow("N", { state: "PARKED", cost_usd: 2, cap_usd: 10, park_age_s: park })],
-    active: [flowRow("A", { state: "GATING", ...run })],
-    waiting: [flowRow("W", { state: "WAITING", cost_usd: 3, cap_usd: null, waiting_s: waited })] });
-  const t = await show(body("r1", 100, { cost_usd: 1, cap_usd: 10, age_s: 10, activity: { kind: "gates" } }, 20));
-  const facts = () => rowsOf(t).map((r) => r.children[1].textContent);
-  assert.deepEqual(facts(), ["Needs you$2.00 of $10.00parked 1m", "Tests$1.00 of $10.00age 10s",
-    "Waiting$3.00 \u00b7 no capwaiting 20s"]);
-  const nodes = rowsOf(t).slice();
-  const card = cardsOf(t)[0];
-  card.focus();
-  // every field the facts alone show changes: none of them may rebuild a row or a card
-  t.script.push(ok(body("r2", 200, { cost_usd: 4, cap_usd: 20, age_s: 30,
-    activity: { kind: "run", persona: "implementer", elapsed_s: 50 } }, 45), GEN));
-  await t.app.poll();
-  // booleans: a failing assert.equal on two nodes would spend minutes diffing the whole fake DOM
-  assert.ok(rowsOf(t).length === nodes.length && rowsOf(t).every((r, i) => r === nodes[i]), "rows rebuilt");
-  assert.ok(cardsOf(t)[0] === card, "card rebuilt");
-  assert.ok(t.doc.activeElement === card, "focus lost");
-  assert.deepEqual(facts(), ["Needs you$2.00 of $10.00parked 3m", "Implementer$4.00 of $20.00age 30s",
-    "Waiting$3.00 \u00b7 no capwaiting 45s"]);
-  await t.clock.advance(14000, settle);
-  assert.ok(facts()[1].endsWith("age 44s"), facts()[1]);
-});
-
-test("SPEC-0621 strip: entries without a graph, an open strip stays open, empty and error states", async () => {
-  const done = [row("D", { state: "MERGED", cost_usd: 1.5, flow: { current: null } })];
-  const t = await show(home({ flow_definition: DEF, delivered: done, totals: totals({}, { MERGED: 1 }) }));
-  const card = t.doc.getElementById("done-card");
-  assert.equal(card.getAttribute("open"), null);          // the page never opens it
-  card.setAttribute("open", "");                          // the reader does
-  const host = t.doc.getElementById("done");
-  assert.equal(host.textContent, "L-Ddelivered$1.50");
-  assert.equal(svgOf(host), undefined);
-  assert.equal(t.text("done-summary"), "Delivered in the last 24 h: 1");
-  assert.equal(rowsOf(t)[0].textContent, "Nothing in flight.");
-  host.find((e) => e.tag === "button")[0].click();
-  assert.equal(t.location.hash, "#/c/D");
-  const open = await show(home());
-  open.doc.getElementById("done-card").setAttribute("open", "");
-  assert.equal(open.text("done"), "Nothing finished.");
-  open.script.push(ok(home({ rev: "r2", delivered: done, totals: totals({}, { MERGED: 1 }) }), GEN));
-  await open.app.poll();
-  assert.equal(open.doc.getElementById("done-card").getAttribute("open"), "");
-  assert.equal(open.doc.getElementById("done-card").replaced, 0);
-  assert.equal(open.text("done"), "L-Ddelivered$1.50");
-  const bad = await show(home({ delivered: { error: "nope" } }));
-  assert.equal(bad.text("done"), "delivered: nope");
-  assert.equal(bad.text("done-summary"), "Delivered: unavailable");
-});
-
-test("SPEC-0621 failed totals: the error line in #spend, and the wording that does without them", async () => {
-  const t = await show(home({ totals: { error: "boom" }, delivered: [row("D", { state: "MERGED" })] }));
-  assert.equal(t.text("spend"), "totals: boom");
-  assert.ok(t.doc.getElementById("spend").children[0].classList.contains("muted"));
-  assert.equal(t.text("statusline"), "Nothing in flight \u00b7 delivered unknown");
-  assert.equal(t.text("done-summary"), "Delivered: latest 1 shown");
-});
-
-test("SPEC-0621 events: the summary once, or type and label without one", async () => {
-  const ev = { id: 1, ts: "2026-11-04T10:00:00+00:00", type: "parked", campaign: "C", spec_id: "SPEC-9" };
-  const t = await show(home({ recent_events: [{ ...ev, summary: "" }, { ...ev, id: 2, summary: "parked SPEC-9 rate_limited" }] }));
-  const [a, b] = t.doc.getElementById("events").children;
-  assert.deepEqual(a.children.slice(1).map((c) => c.textContent), ["parked SPEC-9 rate_limited"]);
-  assert.deepEqual(b.children.slice(1).map((c) => c.textContent), ["parked SPEC-9"]);
-});
 
 // ---- SPEC-0611: the drilldown's flow graph ----------------------------------------------
 
@@ -2253,23 +1986,6 @@ test("SPEC-0625 park block: headline, collapsed text, finding rows and open stat
 
 // ---- SPEC-0627: the spec title beside the id on home rows ---------------------------------
 
-test("SPEC-0627 rowLabel: the id as before, the title whole, on one line, or empty", () => {
-  const spec = { campaign: "C", label: "SPEC-1", spec_id: "SPEC-1" };
-  assert.deepEqual(APP.rowLabel({ ...spec, spec_title: "A title" }), { id: "SPEC-1", title: "A title" });
-  assert.equal(APP.rowLabel(spec).title, "");
-  for (const bad of [null, undefined, "", "  \n\t ", 7, ["x"], { a: 1 }, "SPEC-1", " SPEC-1 "]) {
-    assert.equal(APP.rowLabel({ ...spec, spec_title: bad }).title, "", JSON.stringify(bad));
-  }
-  assert.equal(APP.rowLabel({ ...spec, spec_title: "  two\n\n  words\there " }).title, "two words here");
-  const long = "word ".repeat(100).trim() + "!";
-  assert.equal(long.length, 500);
-  assert.equal(APP.rowLabel({ ...spec, spec_title: long }).title, long);
-  assert.equal(APP.rowLabel({ campaign: "I", label: "IDEA-7", spec_id: null, spec_title: "x" }).id, "IDEA-7");
-  assert.equal(APP.rowLabel({ label: "IDEA-7", spec_id: "SPEC-2" }).id, "IDEA-7 SPEC-2");
-  assert.equal(APP.rowLabel({ campaign: "C" }).id, "C");
-  assert.equal(APP.rowLabel({}).id, "-");
-});
-
 const headOf = (node) => byClass(node, "row-head")[0];
 const titleSpan = (node) => byClass(node, "row-title")[0];
 const assertTitle = (node, id, title) => {
@@ -2281,60 +1997,6 @@ const assertTitle = (node, id, title) => {
   assert.equal(headOf(node).textContent, id + title);
 };
 const doneOf = (t) => t.doc.getElementById("done").children;
-
-test("SPEC-0627 rows: every in-flight list and the delivered strip show the title", async () => {
-  const titledRow = (c, title, over = {}) => flowRow(c, { label: `L-${c}`, spec_id: `L-${c}`, spec_title: title, ...over });
-  const long = "x".repeat(600);
-  const bad = "<img src=x onerror=alert(1)>";
-  const t = await show(home({
-    flow_definition: DEF,
-    needs_you: [titledRow("N", "needs title")],
-    active: [titledRow("A", long), titledRow("B", undefined), titledRow("M", bad)],
-    conductor_handling: [titledRow("H", "handled title")],
-    waiting: [titledRow("W", "waiting title")],
-    delivered: [titledRow("D", "done title", { state: "MERGED", cost_usd: 1.5 }),
-      titledRow(undefined, "unlinked title", { label: "L-U", spec_id: "L-U", state: "HANDED_OFF", cost_usd: 2 }),
-      titledRow("P", " ", { state: "ABANDONED", cost_usd: 3 })],
-  }));
-  const card = (c) => cardsOf(t).find((x) => textOf(x, "flight-id").includes(`L-${c}`));
-  for (const [c, title] of [["N", "needs title"], ["A", long], ["H", "handled title"], ["W", "waiting title"], ["M", bad]]) {
-    assertTitle(card(c), `L-${c}`, title);
-    assert.equal(card(c).children[0], headOf(card(c)));
-  }
-  assert.equal(titleSpan(card("B")), undefined);
-  assert.equal(headOf(card("B")).textContent, "L-B");
-  assert.ok(!t.doc.created.some((e) => e.tag === "img"));
-
-  const [linked, plain, untitled] = doneOf(t);
-  assertTitle(linked, "L-D", "done title");
-  assertTitle(plain, "L-U", "unlinked title");
-  for (const item of [linked, plain, untitled]) assert.equal(item.children[0], headOf(item));
-  assert.equal(linked.children[0].tag, "button");
-  assert.equal(plain.children[0].tag, "span");
-  assert.deepEqual([linked, plain, untitled].map((i) => i.children.slice(1).map((c) => c.textContent)),
-    [["delivered", "$1.50"], ["handed off", "$2.00"], ["abandoned", "$3.00"]]);
-  assert.equal(titleSpan(untitled), undefined);
-  assert.equal(untitled.textContent, "L-Pabandoned$3.00");
-
-  linked.children[0].click();                                 // the title is inside the button
-  assert.equal(t.location.hash, "#/c/D");
-});
-
-test("SPEC-0627 rows: a snapshot that changes only spec_title redraws the row", async () => {
-  const body = (rev, title) => home({ rev, flow_definition: DEF, active: [flowRow("A", { spec_title: title })],
-    delivered: [flowRow("D", { state: "MERGED", cost_usd: 1, spec_title: title })] });
-  const t = await show(body("r1", "the idea heading"));
-  const [card] = cardsOf(t);
-  const [item] = doneOf(t);
-  t.script.push(ok(body("r2", "the idea heading"), GEN));
-  await t.app.poll();
-  assert.equal(cardsOf(t)[0], card);
-  assert.equal(doneOf(t)[0], item);
-  t.script.push(ok(body("r3", "the spec title"), GEN));
-  await t.app.poll();
-  assertTitle(cardsOf(t)[0], "SPEC-1", "the spec title");
-  assertTitle(doneOf(t)[0], "SPEC-1", "the spec title");
-});
 
 /* ---- add to queue / ask to close (SPEC-0637) ---- */
 
@@ -3077,7 +2739,7 @@ test("SPEC-0663: before the first snapshot a loading answer shows loading and po
   assert.equal(chip(t), "loading");
   await t.clock.advance(2000, settle);
   assert.equal(t.calls.length, 3);
-  assert.equal(t.text("spend"), "spend today $3.50");
+  assert.ok(t.text("h-strip").includes("today $3.50"), t.text("h-strip"));
   assert.notEqual(chip(t), "loading");
   await t.clock.advance(14999, settle);
   assert.equal(t.calls.length, 3);                          // back to 15 s
@@ -3096,7 +2758,7 @@ test("SPEC-0663: an older snapshot stays on screen as loading, also with the str
   t.app.start();
   await t.app.idle();
   await settle();
-  assert.equal(t.text("spend"), "spend today $3.50");
+  assert.ok(t.text("h-strip").includes("today $3.50"), t.text("h-strip"));
   answer = loading;
   await t.app.poll();
   await settle();
@@ -3105,7 +2767,7 @@ test("SPEC-0663: an older snapshot stays on screen as loading, also with the str
     assert.equal(chip(t), "loading", `after ${i}`);
     assert.equal(banner(t), "");
   }
-  assert.equal(t.text("spend"), "spend today $3.50");
+  assert.ok(t.text("h-strip").includes("today $3.50"), t.text("h-strip"));
   assert.ok(t.calls.some((c) => c.url.startsWith("/api/stream")), "the stream was tried");
   answer = () => resp(304, null, { date: httpDate(t.clock.now()) });
   await t.clock.advance(2000, settle);
@@ -3172,4 +2834,183 @@ test("SPEC-0663: an open stream outranks a loading poll answer", async () => {
   await settle();
   assert.equal(chip(t), before);
   assert.equal(t.text("live"), "live");
+});
+
+
+// ---- SPEC-0661: the one-screen home page (home.js) ----
+const HOME = require(path.join(STATIC, "home.js"));
+const at = (s) => new Date(GEN - s * 1000).toISOString();
+const item = (campaign, over = {}) => ({ campaign, spec_id: `S-${campaign}`, label: `S-${campaign}`, spec_title: `Title ${campaign}`,
+  project: "P", state: "IMPLEMENTING", created_at: at(900), state_since: at(60), cost_usd: 1, cap_usd: 15, runs: 2, loops: "0/3",
+  activity: { kind: "run", persona: "implementer", model: "claude-x", effort: "high", run_id: "003", elapsed_s: 30, timeout_s: 2700 },
+  progress: prog(), moves: [{ ts: at(60), from: "SPEC_REVIEW", to: "IMPLEMENTING" }], ...over });
+const hsnap = (over = {}) => snap({ active: [], waiting: [], conductor_handling: [], delivered: [], main: { red: [] },
+  slots: { busy: 0, total: 4 }, gate_pools: null, gate_slots: { total: 2, held: ["a"], waiting: [] }, spec_reviews: [],
+  backlog: { count: 0, rows: [] }, totals: { spend_today_usd: 1 }, ...over });
+const card = (over, kind = "active", ctx = {}) => HOME.cardModel(item("C", over), kind, { genMs: GEN, ...ctx });
+
+test("home gridLayout and dockLayout: everything fits at every size of AC1", () => {
+  for (const [w, h] of [[1280, 680], [1440, 900], [1920, 1080]]) {
+    for (const n of [0, 1, 4, 8, 12, 20]) for (const needs of [false, true]) for (const alarm of [false, true]) {
+      const g = HOME.gridLayout(n, w, h, needs, alarm);
+      const grid = g.rows * (g.cardHeight + 8) - 8;
+      assert.ok(grid + 10 + 145 <= g.height + 10, `${w}x${h} n=${n} ${needs} ${alarm}: ${JSON.stringify(g)}`);
+      assert.equal(g.shown + g.folded, n);
+      if (n) assert.ok(g.shown + (g.folded ? 1 : 0) <= g.cols * g.rows);
+      for (const q of [0, 15]) {
+        const d = HOME.dockLayout(g.dockHeight, w, q, 30, false);
+        assert.ok(d.rows * d.rowH <= g.dockHeight - 36, `dock ${w}x${h} n=${n}`);
+        assert.equal(d.queueShown + d.queueMore, q);
+        assert.ok(d.doneShown * d.rowH <= g.dockHeight - 36);
+      }
+    }
+  }
+  const of = (n) => HOME.gridLayout(n, 1920, 1080, false, false);
+  assert.deepEqual([of(4).cols, of(4).rows, of(12).cols, of(12).rows, of(12).folded], [2, 2, 4, 3, 0]);
+  const dens = [4, 12, 20].map((n) => HOME.gridLayout(n, 1280, 680, true, false).density);
+  assert.deepEqual(dens, ["L", "S", "S"]);
+});
+
+test("home foldCalm: those sent back least, cheapest first, leave; order stays", () => {
+  const c = [{ campaign: "a", backs: 2, cost: 1 }, { campaign: "b", backs: 0, cost: 5 }, { campaign: "c", backs: 0, cost: 2 }, { campaign: "d", backs: 1, cost: 1 }];
+  const [shown, rest] = HOME.foldCalm(c, 2);
+  assert.deepEqual([shown.map((x) => x.campaign), rest.map((x) => x.campaign)], [["a", "d"], ["c", "b"]]);
+});
+
+test("home cardModel: words, send-backs, hold, waiting, parked, held, frozen and untitled rows", () => {
+  const sent = prog({ at: "build", fix_rounds_left: 1, attempts: [back(1, 50), back(2, 40), back(3, 45), att(4)] });
+  const m = card({ progress: sent, hold: "park requested by human: x" });
+  assert.deepEqual([m.say, m.sayLong, m.backs, m.sentWords, m.rounds, m.why, !!m.hold],
+    ["Building", "Fourth attempt, building", 3, "Sent back 3 times, not getting better", "1 fix round left", "Review scored 45 of 80, 2 to fix", true]);
+  assert.equal(card({ state: "OPENING" }).say, "Opening");
+  assert.equal(card({ state: "DIVERGENCE_TRIAGE" }).say, "Triage");
+  assert.equal(card({ state: "WAITING", wait_text: "a slot" }, "waiting").why, "A slot");
+  const parked = card({ park: { overdue: true, reason: "loop_exhausted" }, hold: "h" }, "conductor");
+  assert.deepEqual([parked.say, parked.hold, parked.parkText], ["Parked, the conductor has it, overdue", null, "Loop exhausted"]);
+  const red = { red: [{ project: "P", fix_campaign: "F" }] };
+  const held = card({ state: "CLOSING", progress: prog({ at: "close" }) }, "active", red);
+  assert.deepEqual([held.say, held.why], ["Held, main is red", "Merges wait for a green main"]);
+  assert.equal(card({ campaign: "F", progress: prog({ at: "close" }) }, "active", red).held, false);
+  assert.equal(card({ state: "GATING" }, "active", { dead: true }).say, "Frozen: testing");
+  const fix = card({ kind: "fixforward", spec_id: null, label: "fixforward:P#29", spec_title: null });
+  assert.deepEqual([fix.id, fix.title], ["fixforward #29", "Repair the failing check on main"]);
+  const merge = card({ kind: "merge", spec_id: null, label: "merge:docs/x", merge_branch: "docs/x" });
+  assert.deepEqual([merge.id, merge.title], ["merge", "Merge docs/x"]);
+  assert.equal(card({ gate_hold: { pool: "box2", progress: { percent: 23 } }, activity: { kind: "gates" } }).now.who, "Checks, box2");
+  assert.equal(card({ activity: { kind: "idle" } }).now.who, "Between steps");
+  assert.equal(card({ reviews: [{ persona: "test_reviewer", status: "running" }, { persona: "adversarial_reviewer", status: "running" }] }).now.who, "tests, adversarial");
+});
+
+test("home queueWaits: each kind, several blockers, the same id in another project", () => {
+  const q = (n, blocked_by = [], over = {}) => ({ campaign: `Q${n}`, position: n, label: `SPEC-9${n}`, spec_id: `SPEC-9${n}`, project: "P", blocked_by, ready: !blocked_by.length, why: `why ${n}`, ...over });
+  const s = hsnap({ slots: { busy: 3, total: 4 }, active: [item("R", { spec_id: "SPEC-1" })],
+    needs_you: [item("Y", { spec_id: "SPEC-2", state: "PARKED" })],
+    backlog: { rows: [q(1, ["waiting on SPEC-1 (x)"]), q(2, ["SPEC-1, then SPEC-2"]), q(3, ["SPEC-91"]), q(4), q(5),
+      q(6, ["something else"]), q(7, ["SPEC-1"], { project: "Other" })] } });
+  assert.deepEqual(HOME.queueWaits(s).map((r) => r.kind), ["run", "you", "queue", "next", "slot", "why", "why"]);
+  assert.equal(HOME.queueWaits(s)[5].say, "why 6");
+  assert.equal(HOME.queueWaits(s, true)[3].say, "runner stopped");
+});
+
+test("home troubleModel: each state", () => {
+  const t = (over, conn = "ok") => HOME.troubleModel(hsnap(over), conn);
+  const h = hsnap().health;
+  assert.deepEqual([t({}).dot, t({}).msg], ["ok", "all good"]);
+  const down = t({ health: { ...h, runner: { lease: { held: false } } }, main: { red: [{ project: "P" }] } });
+  assert.deepEqual([down.dot, down.msg, down.dead], ["r", "runner down, main red", true]);
+  assert.equal(t({ health: { ...h, runner: { lease: { held: true, stale: true } } } }).staleLease, true);
+  assert.equal(t({ health: { ...h, conductor: { pid: null, cursor_age_s: 9 } } }).msg, "conductor down");
+  assert.equal(t({ health: { ...h, conductor: { pid: null, cursor_age_s: null } } }).msg, "all good");
+  assert.equal(t({ health: { ...h, stewards: [{ address: "steward:x", pid: null }] } }).stewardDown, true);
+  assert.equal(t({ health: { ...h, stewards: [{ address: "human", pid: null }] } }).stewardDown, false);
+  assert.deepEqual([t({ inbox: { escalations: [{ id: "E" }], parks: [] } }).dot, t({ health: { ...h, runner: { ...h.runner, draining: true } } }).msg], ["w", "draining"]);
+  assert.deepEqual([t({}, "stale").dot, t({}, "stale").msg, t({}, "denied").msg], ["g", "stale", "no access"]);
+  assert.equal(HOME.troubleModel(null, "none").msg, "loading");
+});
+
+async function homePage(body, width = 1280) {
+  const t = setup();
+  t.env.innerWidth = () => width;
+  t.env.innerHeight = () => 800;
+  t.script.push(ok(body, GEN + 5000));
+  t.app.start();
+  await settle();
+  const find = (id, pred) => t.doc.getElementById(id).find(pred);
+  const trigger = (key, id = "h-body") => find(id, (e) => e.attrs["data-pv"] === key)[0];
+  return { ...t, find, trigger, cls: (id, c) => find(id, (e) => e.classList.contains(c)) };
+}
+const E1 = (id) => ({ id, campaign: `C-${id}`, question: `Q ${id}?`, question_text: `Q ${id}?`, options: [{ n: 1, label: "go" }, { n: 2, label: "stop" }],
+  recommendation: 2, forms: ["choose"], answerable: true, effects: {} });
+
+test("home needs bars: one, two, and three or more", async () => {
+  for (const [n, bars] of [[1, 1], [2, 2], [3, 2]]) {
+    const t = await homePage(hsnap({ inbox: { escalations: ["a", "b", "c"].slice(0, n).map(E1), parks: [] } }));
+    assert.equal(t.cls("h-body", "need-bar").length, bars);
+    assert.equal(t.text("h-body").includes("+ 2 more need you"), n === 3);
+    assert.ok(t.text("h-body").includes("stopAnswer"), "the recommended option and Answer");
+    assert.equal(t.text("reason"), `${n} need you`);
+  }
+});
+
+test("home previews: hover, pin, close, survive a refresh, and the three item forms", async () => {
+  const body = hsnap({ active: [item("A")], waiting: [item("W", { state: "WAITING", wait_text: "a free slot", activity: null })],
+    conductor_handling: [item("K", { state: "PARKED", park: { detail: "out of loops" }, activity: null })] });
+  const t = await homePage(body);
+  const pv = () => t.text("h-pv");
+  t.trigger("item:A").fire("mouseenter");
+  await t.clock.advance(150, settle);
+  assert.ok(pv().includes("Title A") && pv().includes("Now") && pv().includes("x, high effort, run 003") && pv().includes("spec review \u2192 build"), pv());
+  t.trigger("item:A").fire("mouseleave");
+  await t.clock.advance(150, settle);
+  assert.equal(pv(), "");
+  t.trigger("item:W").click();
+  assert.ok(t.doc.getElementById("h-pv").classList.contains("pin"));
+  assert.ok(pv().includes("A free slot") && !pv().includes("effort") && pv().includes("Last moves"), pv());
+  t.trigger("item:W").fire("mouseleave");
+  await t.clock.advance(150, settle);
+  assert.ok(pv().includes("Title W"), "pinned stays");
+  (t.doc.listeners.keydown || []).forEach((f) => f({ key: "Escape" }));
+  assert.equal(pv(), "");
+  assert.equal(t.doc.activeElement, t.trigger("item:W"), "focus returns");
+  t.trigger("item:K").click();
+  assert.ok(pv().includes("out of loops") && pv().includes("Last moves") && !pv().includes("effort"), pv());
+  t.script.push(ok({ ...body, rev: "r2" }, GEN + 20000));
+  await t.clock.advance(15000, settle);
+  assert.ok(pv().includes("Title K"), "kept across a refresh");
+  t.script.push(ok({ ...body, rev: "r3", conductor_handling: [] }, GEN + 40000));
+  await t.clock.advance(15000, settle);
+  assert.equal(pv(), "", "its item is gone");
+});
+
+test("home clock: ages and the run gauge move with no new snapshot; an estimated percent stays", async () => {
+  const gating = item("G", { state: "GATING", activity: { kind: "gates" }, gate_hold: { pool: "local", progress: { percent: 40, estimated: true } } });
+  const t = await homePage(hsnap({ active: [item("A"), gating] }));
+  const fill = () => t.cls("h-body", "gauge")[0].children[0].style.width;
+  const [width, drawn] = [fill(), t.doc.getElementById("h-body").replaced];
+  await t.clock.advance(12000, settle);
+  assert.notEqual(fill(), width);
+  assert.ok(t.text("h-body").includes("40%"));
+  assert.equal(t.doc.getElementById("h-body").replaced, drawn);
+});
+
+test("home trouble on the page: dead runner, red main, dead steward, no conductor, and no style or innerHTML", async () => {
+  const h = hsnap().health;
+  const t = await homePage(hsnap({ active: [item("A")], health: { ...h, runner: { lease: { held: false }, last_heartbeat_at: at(840) }, conductor: { pid: null, cursor_age_s: null }, stewards: [{ address: "steward:s", pid: null }] },
+    main: { red: [{ project: "P", opened_at: at(2520), fix_campaign: null, failing: [] }] }, spec_reviews: [{ spec_id: "SPEC-5", status: "running", started_at: at(60) }] }));
+  const page = t.text("h-strip") + t.text("h-alarm") + t.text("h-body");
+  for (const words of ["\u25a0 main red42m", "\u25a0 runner stopped", "! steward down", "spec reviews 1", "The runner stopped 14m ago", "1 running item is frozen", "Frozen while building"]) {
+    assert.ok(page.includes(words), words + " in " + page);
+  }
+  assert.ok(!page.includes("conductor down"));
+  assert.equal(t.text("live"), "stopped");
+  assert.ok(!t.doc.attrWrites.some(([, k]) => k === "style"));
+});
+
+test("home: stale data keeps the page under a grey bar with Retry", async () => {
+  const t = await homePage(hsnap({ active: [item("A")] }));
+  t.script.push(() => { throw new Error("net"); });
+  await t.clock.advance(15000, settle);
+  assert.ok(t.text("h-alarm").includes("No new data for") && t.text("h-alarm").includes("Retry"), t.text("h-alarm"));
+  assert.ok(t.text("h-body").includes("Title A"));
+  assert.equal(t.text("live"), "offline");
 });

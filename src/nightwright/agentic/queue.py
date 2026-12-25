@@ -9503,7 +9503,8 @@ def _detached_run(cfg, state: dict) -> str | None:
 
 
 @read_once()                                # SPEC-0663
-def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=None) -> dict:
+def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=None,
+                  terminal_spec_round=True) -> dict:
     """`nw.queue.v1`: the lease, the slots and every in-flight item."""
     import datetime as dt
     from . import events as EV
@@ -9532,7 +9533,8 @@ def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=
             view = park_view(cfg, r, now, sett)
             park = {**(park or {}), **{k: view[k] for k in _PARK_VIEW_KEYS}}
         spec_evs = (store.read_ledger(cfg, r["id"], types=["spec_review"])
-                    if r.get("kind") == "idea" else [])
+                    if r.get("kind") == "idea"
+                    and (terminal_spec_round or r.get("state") not in TERMINAL_STATES) else [])
         items.append({
             "campaign": r.get("id"), "spec_id": r.get("spec_id"), "project": r.get("project"),
             "kind": r.get("kind"), "idea_id": _idea_id_of(r), "label": campaign_label(r),
@@ -10486,7 +10488,9 @@ def dashboard_payload(cfg, *, project=None, recent=5, recent_hours=24, now=None)
     now = now or dt.datetime.now().astimezone()
     states = {s.get("id"): s for s in store.list_campaigns(cfg, include_terminal=True,
                                                             project=project)}
-    base = queue_payload(cfg, include_terminal=True, project=project, now=now)
+    # SPEC-0661: no delivered row shows a spec round, so a delivered ledger is read once, below
+    base = queue_payload(cfg, include_terminal=True, project=project, now=now,
+                         terminal_spec_round=False)
     occupancy = _gate_occupancy(cfg)                  # SPEC-0326: who holds / waits for gates
     slots = {**base["slots"], "over": max(0, base["slots"]["busy"] - base["slots"]["total"])}
     active, needs_you, conductor, waiting, backlog, delivered = [], [], [], [], [], []

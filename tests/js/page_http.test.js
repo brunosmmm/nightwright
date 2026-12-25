@@ -44,9 +44,9 @@ async function main() {
   app = APP.createApp(env);
   app.start();
   await app.idle();
-  out.spend = text("spend");
-  out.needs = text("needs");
-  out.flow_before = text("flow");
+  out.spend = text("h-strip");
+  out.needs = text("h-body");
+  out.flow_before = text("h-body");
   out.dot = [...doc.getElementById("dot").classList.set];
   const created = doc.created.length;
   await clock.advance(15000, settle);
@@ -56,8 +56,8 @@ async function main() {
     await ctl("ledger");
     await clock.advance(15000, settle);
     out.after_change_status = statuses[statuses.length - 1];
-    out.flow_after = text("flow");
-    out.spend_after = text("spend");
+    out.flow_after = text("h-body");
+    out.spend_after = text("h-strip");
   }
   await ctl("deny401");
   await clock.advance(15000, settle);

@@ -35,7 +35,7 @@ def check_schema(doc):
     assert doc["schema"] == "nw.dashboard.v1"
     assert set(doc["health"]) == {"runner", "conductor", "stewards", "herdr_watch"}
     assert set(doc["inbox"]) == {"escalations", "parks", "auto_applied"}
-    assert set(doc["backlog"]) in ({"count", "top"}, {"error"})
+    assert set(doc["backlog"]) in ({"count", "top", "rows"}, {"error"})
     assert isinstance(doc["rev"], str) and len(doc["rev"]) == 16
 
 
@@ -124,9 +124,9 @@ def _payload(age):
 
 def test_rev_ignores_ages_and_generated_at(fx, monkeypatch):
     cfg = fx["cfg"]
-    monkeypatch.setattr(Q, "dashboard_payload", lambda cfg, now=None: _payload(3))
+    monkeypatch.setattr(Q, "dashboard_payload", lambda cfg, now=None, recent=5: _payload(3))
     a = SN.build(cfg, now=fx["now"])
-    monkeypatch.setattr(Q, "dashboard_payload", lambda cfg, now=None: _payload(900))
+    monkeypatch.setattr(Q, "dashboard_payload", lambda cfg, now=None, recent=5: _payload(900))
     b = SN.build(cfg, now=fx["now"] + dt.timedelta(minutes=15))
     assert a["generated_at"] != b["generated_at"]
     assert a["rev"] == b["rev"] == SN.compute_rev(b)
@@ -169,7 +169,7 @@ def test_rev_ignores_runner_heartbeat_and_tick_stamps(fx, monkeypatch):
     cfg = fx["cfg"]
 
     def rev(**lease):
-        monkeypatch.setattr(Q, "dashboard_payload", lambda cfg, now=None: _lease_payload(**lease))
+        monkeypatch.setattr(Q, "dashboard_payload", lambda cfg, now=None, recent=5: _lease_payload(**lease))
         return SN.build(cfg, now=fx["now"])["rev"]
     r0 = rev()
     assert rev(heartbeat_at="2026-11-03T10:00:09-05:00", tick_at="2026-11-03T10:00:08-05:00",
@@ -197,7 +197,7 @@ def test_health_maps_conductor_and_held_stewards(fx, monkeypatch):
     last = SN._last_id(SN._tail_events(cfg))
     E.cursor_set(cfg, "conductor", last - 3)
     E.cursor_set(cfg, "mailbox:steward:Meta-Tools", 0)
-    E.cursor_set(cfg, "mailbox:human", 0)                          # not held: left out
+    E.cursor_set(cfg, "mailbox:human", 0)                          # not held: listed with no pid
     M.send(cfg, to="steward:Meta-Tools", frm="conductor", text="hi")
 
     def no_full_read(*a, **k):
@@ -207,7 +207,8 @@ def test_health_maps_conductor_and_held_stewards(fx, monkeypatch):
         h = SN.build(cfg)["health"]
     assert h["conductor"]["pid"] == os.getpid() and h["conductor"]["lag"] == 3
     assert isinstance(h["conductor"]["cursor_age_s"], int)
-    assert h["stewards"] == [{"address": "steward:Meta-Tools", "pid": os.getpid(), "lag": 1}]
+    assert h["stewards"] == [{"address": "human", "pid": None, "lag": 0},
+                             {"address": "steward:Meta-Tools", "pid": os.getpid(), "lag": 1}]
 
 
 def test_health_rows_from_patched_followers(fx, monkeypatch):
@@ -294,7 +295,7 @@ def test_state_replace_new_campaign_escalation_and_lease_move_watermark(fx):
 
 def test_watermark_on_an_empty_data_dir(tmp_path):
     cfg = {"data_dir": str(tmp_path / "nothing")}
-    assert SN.watermark(cfg) == (None, (), None, (), ((), (), (), None, ()))
+    assert SN.watermark(cfg) == (None, (), None, (), ((), (), (), None, ()), (), None)
     assert not (tmp_path / "nothing").exists()
 
 

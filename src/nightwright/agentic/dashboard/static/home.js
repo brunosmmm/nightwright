@@ -1,0 +1,1137 @@
+/* SPEC-0661: the one-screen home page (docs/design/home-page-mockup.html). The top of the file
+   is the pure model of `nw.dashboard.v1`; `createHome` draws it with DOM APIs (no style
+   attribute, no markup strings; computed geometry goes through the CSSOM). app.js owns the
+   requests, the stream and the answer forms. */
+(function () {
+"use strict";
+
+var NAME = { spec: "Spec", build: "Build", tests: "Tests", review: "Review", close: "Close", delivered: "Done" };
+var ORD = ["", "First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth"];
+var PER = { spec_writer: "Spec writer", spec_reviewer: "Spec reviewer", implementer: "Implementer",
+  review_marshal: "Review marshal", findings_collator: "Findings collator",
+  conformance_reviewer: "Conformance", test_reviewer: "tests", adversarial_reviewer: "adversarial" };
+var VERB = { SPEC_WRITING: "writing the spec", SPEC_REVIEW: "spec in review", IMPLEMENTING: "building",
+  GATING: "testing", TRIAGING: "triage", REVIEWING: "in review", CLOSING: "closing", OPENING: "opening",
+  DIVERGENCE_TRIAGE: "triage", QUEUED: "queued" };
+var SW = { QUEUED: "queued", OPENING: "opened", SPEC_WRITING: "spec writing", SPEC_REVIEW: "spec review",
+  IMPLEMENTING: "build", GATING: "tests", TRIAGING: "triage", REVIEWING: "review", CLOSING: "close",
+  PARKED: "parked", WAITING: "waiting", DIVERGENCE_TRIAGE: "triage" };
+var SVG_NS = "http://www.w3.org/2000/svg";
+var RESTART = "systemctl --user restart nw-runner";
+
+function isErr(v) { return !!v && typeof v === "object" && !Array.isArray(v) && typeof v.error === "string"; }
+function list(v) { return Array.isArray(v) ? v : []; }
+function num(v) { return typeof v === "number" && isFinite(v) ? v : null; }
+function cap(s) { s = String(s || ""); return s.charAt(0).toUpperCase() + s.slice(1); }
+function usd(n) { return "$" + (num(n) || 0).toFixed(2); }
+function capUsd(n) { return "$" + (Number.isInteger(n) ? n : n.toFixed(2)); }
+function counted(n, word, many) { return n + " " + (n === 1 ? word : many || word + "s"); }
+
+function dur(s) {
+  if (num(s) === null) return "?";
+  s = Math.max(0, s);
+  if (s < 60) return Math.round(s) + "s";
+  if (s < 3600) return Math.floor(s / 60) + "m";
+  var m = Math.floor(s % 3600 / 60);
+  return Math.floor(s / 3600) + "h" + (m ? " " + m + "m" : "");
+}
+
+/* a timestamp as an age in seconds at `generated_at`; it advances in the browser from there */
+function since(ts, genMs) {
+  var t = Date.parse(ts);
+  return isFinite(t) && isFinite(genMs) ? Math.max(0, (genMs - t) / 1000) : null;
+}
+
+function shortId(r) {
+  var label = String(r.label || "");
+  var red = /^(fixforward|revert):.*#(\d+)$/.exec(label);
+  if (red) return red[1] + " #" + red[2];
+  if (r.kind === "merge") return "merge";
+  return r.spec_id || label || r.campaign || "-";
+}
+
+function titleOf(r) {
+  if (r.kind === "fixforward") return "Repair the failing check on main";
+  if (r.kind === "merge") return "Merge " + (r.merge_branch || String(r.label || "").replace(/^merge:/, ""));
+  return r.spec_title || r.label || r.campaign || "-";
+}
+
+/* ---- trouble ---- */
+
+function errorList(snap) {
+  var h = snap.health || {}, inbox = snap.inbox || {};
+  return [h.runner, h.conductor, h.stewards, h.herdr_watch, snap.totals, snap.slots, snap.gate_pools,
+    snap.gate_slots, snap.spec_reviews, snap.main, snap.active, snap.needs_you, snap.conductor_handling,
+    snap.waiting, snap.backlog, snap.delivered, inbox.escalations, inbox.parks].filter(isErr);
+}
+
+function needsOf(snap, gone) {
+  var inbox = snap.inbox || {};
+  return list(inbox.escalations).filter(function (e) { return !(gone && gone[e.id]); })
+    .map(function (e) { return { kind: "esc", key: "esc:" + e.id, e: e }; })
+    .concat(list(inbox.parks).map(function (p) { return { kind: "park", key: "park:" + p.campaign, p: p }; }));
+}
+
+/* `conn`: app.js's connection state; `needs`: how many need the human */
+function troubleModel(snap, conn, needs) {
+  if (!snap) {
+    return { dot: "g", msg: conn === "denied" ? "no access" : conn === "error" ? "offline" : "loading",
+             loading: conn !== "denied" && conn !== "error", lost: conn === "denied" ? "denied" :
+             conn === "error" || conn === "stale" ? "offline" : null, dead: false, red: [] };
+  }
+  var h = snap.health || {}, runner = h.runner, cond = h.conductor;
+  var lease = (runner && !isErr(runner) && runner.lease) || null;
+  var dead = !!runner && !isErr(runner) && (!lease || !lease.held || !!lease.stale);
+  var red = snap.main && !isErr(snap.main) ? list(snap.main.red) : [];
+  var conductorDown = !!cond && !isErr(cond) && !cond.pid && num(cond.cursor_age_s) !== null;
+  var stewardDown = list(h.stewards).some(function (s) { return !s.pid && String(s.address).indexOf("steward") === 0; });
+  var errors = errorList(snap).length;
+  if (needs === undefined) needs = needsOf(snap).length;
+  var bad = [], warn = [];
+  if (dead) bad.push("runner down");
+  if (conductorDown) bad.push("conductor down");
+  if (red.length) bad.push("main red");
+  if (needs) warn.push(needs + " need you");
+  if (runner && runner.draining) warn.push("draining");
+  if (runner && runner.runner_code && runner.runner_code.stale) warn.push("stale code");
+  if (errors) warn.push(counted(errors, "section") + " in error");
+  var lost = conn === "stale" ? "stale" : conn === "error" ? "offline" : conn === "denied" ? "denied" : null;
+  return { dot: lost ? "g" : bad.length ? "r" : warn.length ? "w" : "ok",
+           msg: lost ? (lost === "denied" ? "no access" : lost) : bad.concat(warn).join(", ") || "all good",
+           lost: lost, loading: false, dead: dead, staleLease: !!(lease && lease.held && lease.stale),
+           red: red, conductorDown: conductorDown, stewardDown: stewardDown, errors: errors };
+}
+
+/* ---- cards ---- */
+
+/* what one row of the grid says; `kind` is "active", "waiting" or "conductor" */
+function cardModel(row, kind, ctx) {
+  ctx = ctx || {};
+  var p = row.progress && !isErr(row.progress) ? row.progress : {};
+  var att = list(p.attempts);
+  var ended = att.filter(function (a) { return a.end; });
+  var scored = ended.filter(function (a) { return num(a.score) !== null; });
+  var flat = scored.length > 2 && scored[scored.length - 1].score <= scored[0].score;
+  var left = num(p.fix_rounds_left);
+  var at = p.at || null;
+  var verb = VERB[row.state] || String(row.state || "").toLowerCase();
+  var red = list(ctx.red).filter(function (r) { return r.project === row.project; })[0];
+  var held = kind === "active" && !!red && at === "close" && red.fix_campaign !== row.campaign;
+  var nth = att.length ? (ORD[att.length] || att.length + "th") + " attempt" : "";
+  var short, long, parkText = null, waitText = null;
+  if (kind === "waiting") {
+    short = long = "Waiting";
+    waitText = row.wait_text ? cap(row.wait_text) : "Waiting";
+  } else if (kind === "conductor") {
+    var park = row.park || {};
+    short = long = "Parked, the conductor has it" + (park.overdue ? ", overdue" : "");
+    parkText = park.detail || (park.decision && park.decision.text) ||
+      cap(String(park.reason || p.park_reason || "parked").replace(/_/g, " "));
+  } else {
+    var head = row.state === "OPENING" ? "Opening" : row.state === "DIVERGENCE_TRIAGE" ? "Triage" : cap(verb);
+    short = held ? "Held, main is red" : ctx.dead ? "Frozen: " + verb : head;
+    long = ctx.dead ? "Frozen while " + verb.replace("spec in review", "the spec was in review") :
+      held ? "Held, main is red" : nth ? nth + ", " + verb : head;
+  }
+
+  var last = ended[ended.length - 1], why;
+  if (waitText) why = waitText;
+  else if (held) why = "Merges wait for a green main";
+  else if (at === "spec") why = row.state === "SPEC_REVIEW" ? "The first draft is written" : "The idea was just picked up";
+  else if (at === "build") {
+    why = !last ? "The spec was accepted" : last.end === "review" ?
+      "Review scored " + last.score + " of " + (p.pass_score || 80) + ", " + last.to_fix + " to fix" :
+      last.end === "tests" ? "The tests failed" : "The closing check failed";
+  } else if (at === "tests") why = "The build is ready";
+  else if (at === "review") why = "The tests passed";
+  else {
+    var score = att.length ? att[att.length - 1].score : null;
+    why = score ? "Review passed with " + score : "The tests passed";
+  }
+
+  var n = ended.length;
+  var words = n ? "Sent back " + (n === 1 ? "once" : n + " times") + (flat ? ", not getting better" : "") :
+    att.length ? "Not sent back" : "";
+  var rounds = left === null || !att.length ? "" : counted(left, "fix round") + " left";
+
+  var a = row.activity || {}, hold = row.gate_hold || null;
+  var live = kind === "active";
+  var reviewers = list(row.reviews).filter(function (r) { return r.status === "running"; })
+    .map(function (r) { return PER[r.persona] || r.persona; });
+  var run = live && a.kind === "run" ? a : null;
+  var pct = live && hold && hold.progress ? num(hold.progress.percent) : null;
+  var who = live && reviewers.length > 1 ? reviewers.join(", ") : run ? PER[run.persona] || run.persona :
+    live && hold ? "Checks, " + (!hold.pool || hold.pool === "local" ? "this laptop" : hold.pool) :
+    waitText ? waitText : "Between steps";
+  var stateAge = since(row.state_since, ctx.genMs);
+  var now = { who: who, run: null, pct: null, age: stateAge };
+  if (run && num(run.timeout_s) && num(run.elapsed_s) !== null) now.run = { age: run.elapsed_s, of: run.timeout_s };
+  else if (pct !== null) now.pct = Math.round(pct);
+
+  return {
+    key: "item:" + row.campaign, campaign: row.campaign, kind: kind, id: shortId(row), title: titleOf(row),
+    project: row.project || "", size: row.size || null, state: row.state, age: num(row.age_s),
+    stateAge: stateAge, say: short, sayLong: long, why: why, held: held, frozen: !!ctx.dead && live,
+    hold: kind === "conductor" ? null : row.hold || null,
+    stages: list(p.stages), at: at, attempts: att, pass: p.pass_score || 80, backs: n,
+    sentWords: words, rounds: rounds, left: left, now: now, waitText: waitText, parkText: parkText,
+    model: run && run.model ? String(run.model).replace("claude-", "") +
+      (run.effort ? ", " + run.effort + " effort" : "") + ", run " + run.run_id : null,
+    cost: num(row.cost_usd) || 0, cap: num(row.cap_usd), runs: row.runs || 0,
+    moves: list(row.moves).map(function (m) {
+      return { age: since(m.ts, ctx.genMs), from: SW[m.from] || m.from, to: SW[m.to] || m.to };
+    })
+  };
+}
+
+/* active, then waiting, then conductor-parked, one card a campaign, oldest first in each */
+function cardsOf(snap, ctx) {
+  var seen = {}, out = [];
+  [["active", "active"], ["waiting", "waiting"], ["conductor_handling", "conductor"]].forEach(function (s) {
+    list(snap[s[0]]).slice().sort(function (a, b) { return String(a.created_at).localeCompare(String(b.created_at)); })
+      .forEach(function (r) {
+        if (seen[r.campaign]) return;
+        seen[r.campaign] = true;
+        out.push(cardModel(r, s[1], ctx));
+      });
+  });
+  return out;
+}
+
+/* one kind a queued row, from the ids its `blocked_by` strings name (the mockup's `model()`) */
+function queueWaits(snap, dead) {
+  var rows = snap.backlog && !isErr(snap.backlog) ? list(snap.backlog.rows) : [];
+  rows = rows.slice().sort(function (a, b) { return a.position - b.position; });
+  var inbox = snap.inbox || {};
+  var yours = list(inbox.escalations).concat(list(snap.needs_you));
+  var running = list(snap.active).concat(list(snap.waiting), list(snap.conductor_handling));
+  var slots = snap.slots && !isErr(snap.slots) ? snap.slots : {};
+  var free = Math.max(0, (num(slots.total) || 0) - (num(slots.busy) || 0));
+  return rows.map(function (row) {
+    var tokens = {};
+    list(row.blocked_by).forEach(function (s) {
+      String(s).split(/[\s(),;'"`]+/).forEach(function (t) { tokens[t.replace(/[.:]+$/, "")] = true; });
+    });
+    function named(it) {
+      if (!it.campaign && !it.spec_id) return false;
+      return !!(tokens[it.campaign] || tokens[it.idea_id] ||
+        ((!it.project || it.project === row.project) && (tokens[it.spec_id] || tokens[it.label])));
+    }
+    var out = { key: "q:" + row.campaign, campaign: row.campaign, pos: row.position, id: shortId(row),
+                title: titleOf(row), project: row.project, ageS: num(row.age_s), on: null, why: row.why };
+    var you = yours.filter(named)[0], run = running.filter(named)[0];
+    var other = rows.filter(function (q) { return q !== row && named(q); })[0];
+    var hit = you || run || other;
+    if (hit) {
+      out.kind = you ? "you" : run ? "run" : "queue";
+      out.on = hit.campaign || null;
+      out.onId = hit.label || hit.spec_id ? shortId(hit) : hit.id;
+      out.say = you ? "waits for you" : out.onId;
+    } else if (list(row.blocked_by).length || row.ready === false) {
+      out.kind = "why"; out.say = row.why || "blocked";
+    } else if (free > 0) {
+      free -= 1;
+      out.kind = "next"; out.say = dead ? "runner stopped" : "starts next";
+    } else {
+      out.kind = "slot"; out.say = "a free slot";
+    }
+    return out;
+  });
+}
+
+function homeView(snap, opts) {
+  opts = opts || {};
+  var genMs = Date.parse(snap.generated_at);
+  var needs = needsOf(snap, opts.gone);
+  var trouble = troubleModel(snap, opts.conn, needs.length);
+  var cards = cardsOf(snap, { genMs: genMs, dead: trouble.dead, red: trouble.red });
+  var queue = queueWaits(snap, trouble.dead);
+  cards.forEach(function (c) { c.behind = queue.filter(function (q) { return q.on === c.campaign; }); });
+  var delivered = list(snap.delivered);
+  var totals = snap.totals && !isErr(snap.totals) ? snap.totals : {};
+  var by = totals.finished_by_state || {};
+  var done = Object.keys(by).length ? Object.keys(by).reduce(function (n, k) { return n + by[k]; }, 0) : delivered.length;
+  var n = isErr(snap.active) ? 0 : list(snap.active).length;
+  var waiting = cards.filter(function (c) { return c.kind === "waiting"; }).length;
+  var parked = cards.filter(function (c) { return c.kind === "conductor"; }).length;
+  var rest = (waiting ? " \u00b7 " + waiting + " waiting" : "") + (parked ? " \u00b7 " + parked + " parked" : "") +
+    " \u00b7 " + queue.length + " queued \u00b7 " + done + " delivered today";
+  return { snap: snap, genMs: genMs, trouble: trouble, needs: needs, cards: cards, queue: queue,
+           delivered: delivered, running: n + " running", rest: rest, totals: totals };
+}
+
+/* ---- layout (the mockup's render() and dock()) ---- */
+
+/* the `k` sent back least (ties: cheapest) leave the grid; order is kept */
+function foldCalm(cards, k) {
+  var calm = cards.slice().sort(function (a, b) { return a.backs - b.backs || a.cost - b.cost; }).slice(0, k);
+  return [cards.filter(function (c) { return calm.indexOf(c) < 0; }), calm];
+}
+
+function gridLayout(n, width, height, needsShown, alarmShown) {
+  var W = width - 28, G = 8, dockMin = 145;
+  var H = height - 44 - 42 - (alarmShown ? 54 : 0) - 12 - (needsShown ? 82 : 0) - 10;
+  var cols = n < 4 ? Math.max(1, n) : n === 4 ? 2 : n <= 6 ? 3 : n <= 12 ? 4 :
+    Math.max(1, Math.min(6, Math.floor((W + G) / 238)));
+  var rows = Math.ceil(n / cols) || 1, density, ch;
+  function fit(x) { return rows * (x + G) - G + dockMin <= H; }
+  if ((cols <= 2 || W / cols > 590) && fit(162)) { density = "L"; ch = 162; }
+  else if (fit(130)) { density = "M"; ch = 130; }
+  else { density = "S"; ch = 106; }
+  var shown = n, folded = 0;
+  var most = Math.max(1, Math.floor((H - dockMin + G) / (ch + G)));
+  if (rows > most) { rows = most; shown = Math.max(0, cols * most - 1); folded = n - shown; }
+  var room = H - dockMin - rows * (ch + G);
+  if (room > 100) ch += Math.min(density === "L" ? 40 : 22, Math.floor((room - 100) / rows));
+  if (!n) { ch = 76; rows = 1; }
+  return { cols: cols, rows: rows, density: density, cardHeight: ch, shown: shown, folded: folded,
+           height: H, dockHeight: H - rows * (ch + G) + G };
+}
+
+function dockLayout(H, width, queued, delivered, phone) {
+  var inner = H - 36, W = (width - 28) * 0.75, cols = phone ? 1 : W > 1300 ? 4 : 3, two = !!phone;
+  if (!phone) {
+    for (var k = 2; k <= cols; k++) {
+      if (inner / Math.ceil((queued || 1) / k) >= 40) { cols = k; two = true; break; }
+    }
+  }
+  var need = Math.ceil(queued / cols) || 1, min = two ? 40 : 21;
+  var most = phone ? 99 : Math.max(1, Math.floor(inner / min)), rows = Math.min(need, most);
+  var rowH = phone ? 48 : Math.min(two ? 64 : 32, Math.floor(inner / Math.max(rows, Math.min(5, most))));
+  var shown = Math.min(queued, rows * cols);
+  var done = Math.min(delivered, phone ? 99 : Math.max(0, Math.floor(inner / rowH)));
+  return { cols: cols, two: two, rows: rows, rowH: rowH, queueShown: shown, queueMore: queued - shown,
+           doneShown: done, doneMore: delivered - done };
+}
+
+/* ---- previews ---- */
+
+/* what the preview `key` shows, or `{gone: true}` when its item left the page */
+function previewModel(key, view) {
+  var i = key.indexOf(":");
+  var kind = i < 0 ? key : key.slice(0, i), id = i < 0 ? "" : key.slice(i + 1);
+  var snap = view.snap;
+  function card(cid) { return view.cards.filter(function (c) { return c.campaign === cid; })[0]; }
+  function behind(cid) { return view.queue.filter(function (q) { return q.on === cid; }); }
+  if (kind === "item") {
+    var c = card(id);
+    if (!c) return { gone: true };
+    var waits = c.kind !== "active";
+    return { kind: kind, card: c, hold: c.hold, wait: waits ? c.waitText || c.parkText : null,
+             now: waits ? null : c.now, model: waits ? null : c.model, moves: c.moves, behind: c.behind };
+  }
+  if (kind === "esc" || kind === "park") {
+    var need = view.needs.filter(function (n) { return n.key === key; })[0];
+    if (!need) return { gone: true };
+    var item = need.e || need.p;
+    var row = list(snap.needs_you).concat(list(snap.active))
+      .filter(function (r) { return r.campaign === item.campaign; })[0] || null;
+    return { kind: kind, need: need, row: row, card: row ? cardModel(row, "active", { genMs: view.genMs }) : null,
+             behind: behind(item.campaign),
+             age: row ? since(row.state_since, view.genMs) : since(item.created, view.genMs) };
+  }
+  if (kind === "q") {
+    var q = view.queue.filter(function (x) { return x.key === key; })[0];
+    if (!q) return { gone: true };
+    return { kind: kind, q: q, total: view.queue.length, on: q.on ? card(q.on) || null : null,
+             ahead: view.queue.filter(function (x) { return x.campaign === q.on; })[0] || null };
+  }
+  if (kind === "done") {
+    var d = view.delivered.filter(function (x) { return x.campaign === id; })[0];
+    return d ? { kind: kind, d: d } : { gone: true };
+  }
+  return { kind: kind, arg: id };
+}
+
+/* ---- drawing ---- */
+
+/* h: {doc, env, serverNow, forms(entry, auto), flash(), navigate(hash), retry()} */
+function createHome(h) {
+  var doc = h.doc, env = h.env;
+  var view = null, last = { conn: "none", gone: {}, sinceMs: null };
+  var triggers = {}, pageTicks = [], pvTicks = [], ticks = pageTicks;
+  var pv = { key: null, pinned: false, timer: null, quiet: false };
+
+  function $(id) { return doc.getElementById(id); }
+  function width() { return env.innerWidth ? env.innerWidth() : 1280; }
+  function height() { return env.innerHeight ? env.innerHeight() : 720; }
+  function phone() { return width() <= 820; }
+
+  function el(tag, cls, kids) {
+    var e = doc.createElement(tag);
+    if (cls) cls.split(" ").forEach(function (c) { if (c) e.classList.add(c); });
+    add(e, kids);
+    return e;
+  }
+  function add(e, kids) {
+    if (kids === undefined || kids === null || kids === false) return e;
+    (Array.isArray(kids) ? kids : [kids]).forEach(function (k) {
+      if (k === null || k === undefined || k === false || k === "") return;
+      e.appendChild(typeof k === "object" ? k : doc.createTextNode(String(k)));
+    });
+    return e;
+  }
+  function css(e, prop, value) { e.style.setProperty(prop, value); return e; }
+  function walk(node, fn) {
+    Array.prototype.forEach.call(node.children || [], function (c) {
+      if (c.nodeType === 1) { fn(c); walk(c, fn); }
+    });
+  }
+
+  /* a node whose content follows the clock: `fn` runs now and at every tick */
+  function live(node, fn) { fn(node); ticks.push(function () { fn(node); }); return node; }
+  function ageNow(base) {
+    var d = h.serverNow() - (view ? view.genMs : NaN);
+    return base + (isFinite(d) ? Math.max(0, d) / 1000 : 0);
+  }
+  function aged(cls, base, before, after) {
+    return live(el("span", cls), function (n) {
+      var t = (before || "") + dur(base === null ? null : ageNow(base)) + (after || "");
+      if (n.textContent !== t) n.textContent = t;
+    });
+  }
+
+  function gauge(pct, cls) {
+    var fill = el("i");
+    if (pct !== null) css(fill, "width", Math.max(pct ? 3 : 0, Math.min(100, pct)) + "%");
+    return el("span", "gauge" + (cls ? " " + cls : ""), fill);
+  }
+  function nowGauge(now, cls) {
+    if (now.run) {
+      var g = gauge(0, cls);
+      return live(g, function () {
+        css(g.children[0], "width", Math.min(100, ageNow(now.run.age) / now.run.of * 100) + "%");
+      });
+    }
+    return now.pct !== null ? gauge(now.pct, cls) : null;
+  }
+  function nowText(now, cls) {
+    if (now.run) return aged(cls, now.run.age, "", " of " + dur(now.run.of));
+    if (now.pct !== null) return el("span", cls, now.pct + "%");
+    return aged(cls, now.age);
+  }
+  function costGauge(c, cls) { return c.cap ? gauge(c.cost / c.cap * 100, cls) : null; }
+  function capText(c) { return c.cap === null ? "no cap" : "of " + capUsd(c.cap); }
+
+  function steps(c, labelled) {
+    var i = c.stages.indexOf(c.at);
+    var out = el("span", "steps" + (labelled ? " lab" : ""));
+    out.setAttribute("role", "img");
+    out.setAttribute("aria-label", "At " + (NAME[c.at] || "the start"));
+    c.stages.forEach(function (s, j) {
+      var cls = j < i ? "d" : j === i ? "c" : "";
+      if (j) out.appendChild(el("s", j <= i ? "d" : ""));
+      out.appendChild(el("u", cls));
+      if (labelled) out.appendChild(el("span", cls, NAME[s] || s));
+    });
+    return out;
+  }
+
+  function shape(tag, attrs, text) {
+    var e = doc.createElementNS(SVG_NS, tag);
+    Object.keys(attrs).forEach(function (k) { e.setAttribute(k, attrs[k]); });
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  /* one bar an attempt: height is the review score, the line the pass score */
+  function bars(attempts, pass, o) {
+    var tall = o.h, w = o.w, lab = !!o.lab, max = o.max || 9;
+    var cut = attempts.length > max ? attempts.length - max + 1 : 0;
+    var shown = attempts.slice(cut);
+    if (!shown.length) return null;
+    var gap = lab ? Math.max(4, 46 - w) : 4, y0 = lab ? 14 : 0, x = 0, parts = [];
+    function rect(cls, rx, ry, rw, rh) {
+      parts.push(shape("rect", { "class": cls, x: rx, y: ry, width: rw, height: rh, rx: 2 }));
+    }
+    function text(cls, tx, ty, t) {
+      parts.push(shape("text", { "class": cls, x: tx, y: ty, "text-anchor": "middle" }, t));
+    }
+    if (cut) {
+      if (lab) {
+        rect("bar-cut", 0.7, y0 + 0.7, 52.6, tall - 1.4);
+        text("bar-cut-text", 27, y0 + tall / 2 + 4, cut + " earlier");
+        x = 72;
+      }
+    } else if (lab) x = 16;
+    var x1 = x;
+    shown.forEach(function (t) {
+      var score = num(t.score);
+      if (t.end && score !== null) {
+        var bh = Math.max(3, tall * score / 100);
+        rect("bar-back", x, y0, w, tall);
+        rect("bar-sent", x, y0 + tall - bh, w, bh);
+      } else if (t.end) rect("bar-failed", x + 0.5, y0 + 0.5, w - 1, tall - 1);
+      else if (score !== null) rect("bar-passed", x, y0 + tall - tall * score / 100, w, tall * score / 100);
+      else rect("bar-open", x + 1, y0 + 1, w - 2, tall - 2);
+      if (lab) {
+        text("bar-score", x + w / 2, y0 - 3, score !== null ? score : t.end ? "\u2717" : "");
+        text("bar-note", x + w / 2, y0 + tall + 13, !t.end ? "now" : num(t.to_fix) !== null ?
+             t.to_fix + " to fix" : t.end === "closing" ? "Close" : NAME[t.end] || "limit");
+      }
+      x += w + gap;
+    });
+    var end = x - gap;
+    parts.push(shape("line", { "class": "bar-pass" + (lab ? " dashed" : ""), x1: x1, x2: end,
+                               y1: y0 + tall * (1 - pass / 100), y2: y0 + tall * (1 - pass / 100) }));
+    var svg = shape("svg", { "class": "bars", width: end + (lab ? 16 : 0), height: tall + (lab ? 28 : 0),
+                             role: "img", "aria-label": attempts.filter(function (a) { return a.end; }).length + " sent back" });
+    add(svg, parts);
+    return svg;
+  }
+
+  /* ---- preview triggers and the preview ---- */
+
+  function btn(cls, kids, fn) {
+    var b = el("button", cls, kids);
+    b.setAttribute("type", "button");
+    if (fn) b.addEventListener("click", fn);
+    return b;
+  }
+
+  function stopTimer() { if (pv.timer !== null) { env.clearTimeout(pv.timer); pv.timer = null; } }
+  function later(fn) { stopTimer(); pv.timer = env.setTimeout(function () { pv.timer = null; fn(); }, 120); }
+
+  /* a button that opens the preview `key`: hover or keyboard focus shows it, a click pins it */
+  function trig(cls, key, kids) {
+    var b = btn(cls, kids, function () { open(key, true); });
+    b.setAttribute("data-pv", key);
+    b.addEventListener("mouseenter", function () { if (!pv.pinned && !phone()) later(function () { open(key, false); }); });
+    b.addEventListener("mouseleave", function () { if (!pv.pinned && !phone()) later(function () { close(false); }); });
+    b.addEventListener("focus", function () {
+      if (!pv.pinned && !pv.quiet && !phone() && (!b.matches || b.matches(":focus-visible"))) open(key, false);
+    });
+    if (!triggers[key]) triggers[key] = b;
+    return b;
+  }
+
+  function mark(on) { var a = triggers[pv.key]; if (a) a.classList.toggle("on", on); }
+
+  function open(key, pinned) {
+    stopTimer();
+    if (!view) return;
+    var inside = pv.key !== null && $("h-pv").contains(doc.activeElement);
+    mark(false);
+    var anchor = triggers[key] ? key : pv.key || key;
+    pv.shown = key;
+    pv.key = anchor;
+    pv.pinned = !!pinned;
+    fill(false);
+    if (pv.shown === null) return;
+    mark(true);
+    place();
+    if (pinned || inside) {
+      var first = null;
+      walk($("h-pv"), function (n) { if (!first && (n.tagName || n.tag).toLowerCase() === "button") first = n; });
+      if (first) first.focus({ preventScroll: true });
+    }
+  }
+
+  function close(back) {
+    stopTimer();
+    if (pv.shown === null || pv.shown === undefined) return;
+    var anchor = triggers[pv.key];
+    mark(false);
+    pv.shown = pv.key = null;
+    pv.pinned = false;
+    pvTicks = [];
+    $("h-pv").replaceChildren();
+    $("h-pv").classList.remove("show");
+    $("h-pv").classList.remove("pin");
+    $("h-veil").classList.remove("show");
+    if (back && anchor) { pv.quiet = true; anchor.focus(); pv.quiet = false; }
+  }
+
+  function place() {
+    var box = $("h-pv"), a = triggers[pv.key];
+    if (phone() || !a || !a.getBoundingClientRect) return;
+    var r = a.getBoundingClientRect(), w = box.offsetWidth || 400, hh = box.offsetHeight || 300, m = 8;
+    var x = r.left, y = r.bottom + 6, W = width(), H = height();
+    if (y + hh > H - m) {
+      if (r.top - hh - 6 >= m) y = r.top - hh - 6;
+      else {
+        y = Math.max(m, H - hh - m);
+        x = r.right + 6 + w < W ? r.right + 6 : r.left - w - 6 > 0 ? r.left - w - 6 : W - w - m;
+      }
+    }
+    css(box, "left", Math.max(m, Math.min(x, W - w - m)) + "px");
+    css(box, "top", y + "px");
+  }
+
+  function keyOf(n) { return n.nwKey || (n.tagName || n.tag).toLowerCase() + ":" + n.textContent; }
+
+  /* (re)builds the open preview; `keep`: typed text, ticks, focus and scroll stay */
+  function fill(keep) {
+    var box = $("h-pv");
+    var held = null, opened = {}, scroll = box.scrollTop;
+    var had = keep && box.textContent !== "";
+    if (keep) {
+      var a = doc.activeElement;
+      if (a && a !== box && box.contains(a)) held = { key: keyOf(a), from: a.selectionStart, to: a.selectionEnd };
+      walk(box, function (n) { if ((n.tagName || n.tag).toLowerCase() === "details") opened[n.textContent] = !!n.open || n.getAttribute("open") !== null; });
+    }
+    var model = previewModel(pv.shown, view);
+    ticks = pvTicks = [];
+    var nodes = null;
+    if (model.gone) {
+      var id = pv.shown.slice(pv.shown.indexOf(":") + 1);
+      var said = h.flash().filter(function (f) { return f.id === id; })[0];
+      if (pv.shown.indexOf("esc:") === 0 && (had || said)) {
+        nodes = [el("p", said ? "msg " + said.cls : "msg", said ? said.text : "No longer applicable"), foot()];
+      }
+    } else nodes = DRAW[model.kind] ? DRAW[model.kind](model) : null;
+    ticks = pageTicks;
+    if (!nodes) { close(false); return; }
+    box.replaceChildren.apply(box, nodes.filter(Boolean));
+    box.classList.add("show");
+    box.classList.toggle("pin", pv.pinned);
+    $("h-veil").classList.toggle("show", pv.pinned);
+    if (keep) {
+      walk(box, function (n) {
+        if ((n.tagName || n.tag).toLowerCase() === "details" && opened[n.textContent]) n.setAttribute("open", "");
+        if (held && keyOf(n) === held.key) {
+          n.focus({ preventScroll: true });
+          if (n.setSelectionRange && typeof held.from === "number") n.setSelectionRange(held.from, held.to);
+          held = null;
+        }
+      });
+      box.scrollTop = scroll;
+    }
+  }
+
+  function goto(hash) { return function () { close(false); h.navigate(hash); }; }
+  function campaignLink(cid, label) {
+    return cid ? btn("btn", label || "Open campaign page", goto("#/c/" + encodeURIComponent(cid))) : null;
+  }
+  function foot(main) {
+    return el("div", "pv-end", [el("div", "hint", "Click to keep this open"),
+      el("div", "foot", [main, btn("btn x", "Close", function () { close(true); })])]);
+  }
+  function headRow(id, meta, right) {
+    return el("div", "r sm", [el("b", "", id), el("span", "mu", meta), right ? add(el("span", "mu push"), right) : null]);
+  }
+  function h3(text, cls) { return el("h3", cls, text); }
+  function h4(text) { return el("h4", "", text); }
+  function behindNodes(rows) {
+    if (!rows.length) return [];
+    return [h4("Queued behind it")].concat(rows.map(function (q) {
+      return el("div", "r sm", [el("b", "nw1", q.id), el("span", "el", q.title)]);
+    }));
+  }
+  function costRow(c) {
+    return el("div", "r", [el("b", "", usd(c.cost)), el("span", "g", costGauge(c, "wide")),
+      el("span", "sm mu nw1", capText(c) + ", " + counted(c.runs, "run"))]);
+  }
+  function itemRow(c) {
+    return [steps(c), el("b", "sm nw1", c.id), el("span", "el sm grow", c.say),
+      c.backs ? el("span", "rp nw1", "\u21a9 " + c.backs) : null];
+  }
+  function outcome(d) {
+    return d.state === "MERGED" || d.state === "HANDED_OFF" ? el("b", "gd", "\u2713") : el("b", "bd", "\u2717");
+  }
+  function kv(rows) { return el("div", "kv", [].concat.apply([], rows)); }
+
+  function runnerInfo() {
+    var health = view.snap.health || {}, r = health.runner || {};
+    return { health: health, runner: r, lease: (r && r.lease) || {},
+             beat: since(r && r.last_heartbeat_at, view.genMs) };
+  }
+  function redSince() {
+    var ages = view.trouble.red.map(function (r) { return since(r.opened_at, view.genMs); })
+      .filter(function (a) { return a !== null; });
+    return ages.length ? Math.max.apply(null, ages) : null;
+  }
+
+  var DRAW = {
+    item: function (m) {
+      var c = m.card;
+      var out = [headRow(c.id, c.project + (c.size ? ", size " + c.size : ""),
+                         c.age === null ? null : aged("", c.age, "", " old")),
+                 h3(c.title), steps(c, true)];
+      out.push(el("div", "sm mu", [el("b", "", c.sayLong), aged("", c.stateAge, ", ", " in this state")]));
+      if (m.hold) {
+        out.push(el("div", "wt", ["\u2016 Parks after this step. ",
+          el("span", "sm plain", cap(String(m.hold).replace(/^park requested by human: /, "")))]));
+      }
+      if (c.attempts.length) {
+        out.push(h4("Attempts: review score, pass line at " + c.pass),
+                 bars(c.attempts, c.pass, { h: 42, w: 20, lab: true, max: 6 }));
+      }
+      if (m.now) {
+        out.push(h4(view.trouble.dead ? "Was running when the runner stopped" : "Now"),
+                 el("div", "r", [el("b", "el", m.now.who), el("span", "g", nowGauge(m.now, "t wide")),
+                                 nowText(m.now, "sm nw1")]));
+        if (m.model) out.push(el("div", "sm mu", m.model));
+      } else out.push(h4(c.kind === "waiting" ? "Waiting for" : "Parked"), el("div", "", m.wait));
+      out.push(h4("Cost"), costRow(c), h4("Last moves"));
+      m.moves.forEach(function (x) {
+        out.push(el("div", "r sm", [aged("mu ago", x.age, "", " ago"),
+                                    el("span", "", [x.from + " \u2192 ", el("b", "", x.to)])]));
+      });
+      return out.concat(behindNodes(m.behind), foot(campaignLink(c.campaign)));
+    },
+    esc: function (m) {
+      var e = m.need.e, c = m.card;
+      var out = [headRow(e.campaign ? shortId(m.row || e) : e.id, e.id,
+                         m.age === null ? null : aged("", m.age, m.row && !e.pending ? "parked " : "asked ", " ago")),
+                 h3(e.question || e.question_text || "")];
+      if (e.pending) out.push(el("div", "wt", "Waiting for the campaign to park"));
+      if (c && c.attempts.length) out.push(bars(c.attempts, c.pass, { h: 34, w: 16 }));
+      if (c) out.push(h4("Cost"), costRow(c));
+      out = out.concat(behindNodes(m.behind));
+      out.push(h4("Your answer"), h.forms(e, false), foot(campaignLink(e.campaign)));
+      return out;
+    },
+    park: function (m) {
+      var p = m.need.p, park = p.park || {};
+      var out = [headRow(shortId(p), "parked", m.age === null ? null : aged("", m.age, "", " ago")),
+                 h3(titleOf(p)), el("div", "", cap(String(park.reason || "parked").replace(/_/g, " "))),
+                 park.detail ? el("div", "sm pre", park.detail) : null,
+                 p.fix ? el("code", "", p.fix) : null];
+      return out.concat(behindNodes(m.behind), foot(campaignLink(p.campaign)));
+    },
+    q: function (m) {
+      var q = m.q, on = m.on, waits;
+      if (q.kind === "run" && on) {
+        waits = [el("div", "r", [el("b", "nw1", on.id), el("span", "el", on.title)]),
+                 el("div", "r", [steps(on), el("b", "", on.say), on.backs ? el("span", "rp", "\u21a9 " + on.backs) : null])];
+      } else if (q.kind === "you") {
+        waits = [el("div", "r", [el("b", "nw1", q.onId), el("span", "wt", "waits for you")])];
+      } else if (q.kind === "queue" && m.ahead) {
+        waits = [el("div", "r", [el("b", "nw1", m.ahead.id), el("span", "el", m.ahead.title)]),
+                 el("div", "sm mu", "Number " + m.ahead.pos + " in the queue, waits for " + m.ahead.say)];
+      } else {
+        waits = [el("div", "", q.kind === "next" ? (view.trouble.dead ? "The runner is stopped." :
+                 "A slot is free. It starts on the next pass.") : q.kind === "slot" ?
+                 "All slots are busy. It is ready to start." : q.say)];
+      }
+      var place_ = el("span", "pips");
+      for (var i = 1; i <= m.total; i++) place_.appendChild(el("i", i === q.pos ? "me" : ""));
+      return [headRow(q.id, q.project || "", q.ageS === null ? null : aged("", q.ageS, "queued ")), h3(q.title),
+              h4("Waits for")].concat(waits, h4("Place in the queue"),
+              el("div", "r", [place_, el("span", "sm", q.pos + " of " + m.total)]),
+              foot(btn("btn", "Open on the roadmap", goto("#/roadmap"))));
+    },
+    done: function (m) {
+      var d = m.d, loops = d.flow && !d.flow.error ? d.flow.loops : null;
+      var good = d.state === "MERGED" || d.state === "HANDED_OFF";
+      var word = d.state === "MERGED" ? "\u2713 Merged " + String(d.merged_sha || "").slice(0, 8) :
+        d.state === "HANDED_OFF" ? "\u2713 Handed off" : "\u2717 Abandoned";
+      return [headRow(shortId(d), d.project || "", aged("", num(d.finished_age_s), "", " ago")), h3(titleOf(d)),
+        kv([[el("span", "mu", "Outcome"), el("b", good ? "gd" : "bd", word), el("span")],
+            [el("span", "mu", "Took"), gauge((num(d.duration_s) || 0) / 7200 * 100, "t wide"), el("span", "", dur(d.duration_s))],
+            [el("span", "mu", "Cost"), gauge((num(d.cost_usd) || 0) / 15 * 100, "wide"), el("span", "", usd(d.cost_usd))]]),
+        h4("Send-backs"), el("b", loops ? "rp" : "", loops === null ? "unavailable" : loops ? "\u21a9 " + loops : "None"),
+        foot(campaignLink(d.campaign))];
+    },
+    cost: function () {
+      var rows = view.cards.map(function (c) { return [c.id, c.cost]; })
+        .concat(view.delivered.filter(function (d) { return d.cost_usd > 0; })
+                .map(function (d) { return [shortId(d), d.cost_usd]; }))
+        .sort(function (a, b) { return b[1] - a[1]; });
+      var top = rows.length ? rows[0][1] || 1 : 1;
+      return [h3(usd(view.totals.spend_today_usd) + " today"), kv(rows.map(function (r) {
+        return [el("span", "sm", r[0]), gauge(r[1] / top * 100, "wide"), el("b", "sm", usd(r[1]))];
+      })), foot()];
+    },
+    slots: function () {
+      var s = view.snap.slots || {};
+      return [h3((s.busy || 0) + " of " + (s.total || 0) + " campaign slots busy"),
+        kv(view.cards.filter(function (c) { return c.kind === "active"; }).slice(0, 12).map(function (c) {
+          return [steps(c), el("span", "el sm", c.id), el("span", "sm", c.say)];
+        })), foot(btn("btn", "Flow across campaigns", goto("#/flow")))];
+    },
+    gates: function () {
+      var pools = pooled(), s = view.snap;
+      var rows = [[el("span", "", "This laptop"), pips(pools.local.held, pools.local.slots),
+                   el("b", "", pools.local.held + " of " + pools.local.slots)]];
+      pools.workers.forEach(function (w) {
+        var marks = [!w.enabled && "disabled", w.cooldown && "cooldown", w.draining && "draining",
+                     w.updating && "updating"].filter(Boolean).join(", ");
+        rows.push([el("span", "", w.name + (marks ? " (" + marks + ")" : "")), pips(w.held, w.slots),
+                   el("b", "", w.held + " of " + w.slots)]);
+      });
+      var out = [h3("Where checks run"), isErr(s.gate_pools) || isErr(s.gate_slots) ?
+                 el("div", "mu", "unavailable") : kv(rows), h4("Running")];
+      var running = list(s.active).filter(function (r) { return r.gate_hold; });
+      running.forEach(function (r) {
+        var prog = r.gate_hold.progress, pct = prog ? num(prog.percent) : null;
+        out.push(el("div", "r", [el("b", "sm nw1", shortId(r)), el("span", "g", pct === null ? null : gauge(pct, "t wide")),
+                                 el("span", "sm", pct === null ? r.gate_hold.pool || "" : Math.round(pct) + "%")]));
+      });
+      var jobs = s.gate_pools && !isErr(s.gate_pools) ? list(s.gate_pools.gate_jobs) : [];
+      jobs.forEach(function (j) {
+        out.push(el("div", "r sm", [el("b", "nw1", "gate job " + j.job), el("span", "el", [j.project, j.branch].filter(Boolean).join(" ")),
+                                    el("span", "mu", j.where)]));
+      });
+      if (!running.length && !jobs.length) out.push(el("div", "mu", "Nothing is running."));
+      return out.concat(foot());
+    },
+    runner: function () {
+      var i = runnerInfo(), t = view.trouble;
+      if (t.dead) {
+        var command = el("code", "", RESTART);
+        var copy = btn("btn", "Copy the command", function () {
+          if (env.copy && env.copy(RESTART)) copy.textContent = "Copied";
+          else if (env.select) env.select(command);
+        });
+        return [h3(i.beat === null ? "The runner is stopped" : "", "bd"),
+                i.beat === null ? null : add(h3(null, "bd"), aged("", i.beat, t.staleLease ?
+                  "The runner has not answered for " : "The runner stopped ", t.staleLease ? "" : " ago")),
+                el("div", "", "Running steps are frozen where they were. The queue starts nothing."),
+                h4("Start it again"), command, foot(copy)].filter(function (n) { return n && n.textContent; });
+      }
+      var cond = i.health.conductor, sts = i.health.stewards, code = i.runner.runner_code;
+      var hw = i.health.herdr_watch;
+      /* a live runner's beat moves no `rev`, so this is measured in the data, not to now: an
+         age would grow for ever on a quiet queue */
+      var rows = [["Last heartbeat", i.beat === null ? "unknown" : dur(i.beat) + " before the last change"],
+        ["Conductor", isErr(cond) ? "unavailable" : cond && cond.pid ? "on" :
+          cond && num(cond.cursor_age_s) !== null ? "off" : "none"],
+        ["Project steward", isErr(sts) ? "unavailable" : list(sts).filter(function (s) { return s.pid; }).length + " on"],
+        ["Code", code && code.stale ? "stale" : "up to date"],
+        ["Draining", i.runner.draining ? "yes" : "no"],
+        ["herdr watch", isErr(hw) ? "unavailable" : !hw ? "n/a" : hw.running ? "running" : "not running"]];
+      return [h3(isErr(i.runner) ? "Runner: unavailable" : "Runner is alive"), kv(rows.map(function (r) {
+        return [el("span", "mu", r[0]), el("span"), typeof r[1] === "string" ? el("b", "", r[1]) : r[1]];
+      })), foot()];
+    },
+    main: function () {
+      var red = view.trouble.red, oldest = redSince();
+      if (isErr(view.snap.main)) return [h3("Main: unavailable"), foot()];
+      if (!red.length) return [h3("Main is green"), el("div", "mu", "Nothing holds the merges."), foot()];
+      var out = [add(h3(null, "bd"), aged("", oldest, "Main has been red for ")),
+                 el("div", "", "Nothing merges until it is green. Items keep building, testing and reviewing.")];
+      var link = null;
+      red.forEach(function (r) {
+        var fix = view.cards.filter(function (c) { return c.campaign === r.fix_campaign; })[0];
+        out.push(h4("The fix, " + r.project), fix ?
+                 el("div", "r", [steps(fix), el("b", "", fix.say), fix.backs ? el("span", "rp", "\u21a9 " + fix.backs) : null]) :
+                 el("b", "", r.fix_campaign || "Not running yet"));
+        if (r.fix_campaign && !link) link = campaignLink(r.fix_campaign, "Open the failing check");
+      });
+      return out.concat(foot(link));
+    },
+    reviews: function () {
+      return [h3("Spec reviews")].concat(reviewRows().map(function (r) {
+        return el("div", "r sm", [el("b", "nw1", r.spec_id || "-"), el("span", "grow", r.status),
+          r.status === "running" ? aged("mu", since(r.started_at, view.genMs)) : el("span", "mu", dur(r.duration_s))]);
+      }), foot());
+    },
+    auto: function () {
+      var rows = autoRows();
+      if (!rows.length) return null;
+      return [h3("Auto-answered")].concat(rows.map(function (e) { return h.forms(e, true); }), foot());
+    },
+    list: function (m) {
+      var title, rows;
+      if (m.arg === "q") {
+        title = "The whole queue";
+        rows = view.queue.map(function (q) {
+          return trig("", q.key, [el("span", "n", q.pos), el("span", "el grow", q.title),
+                                  el("span", "sm nw1 " + (q.kind === "you" ? "wt" : "mu"), q.say)]);
+        });
+      } else if (m.arg === "d") {
+        title = "Delivered in the last 24 hours";
+        rows = view.delivered.map(function (d) {
+          return trig("", "done:" + d.campaign, [outcome(d), el("span", "el grow", titleOf(d))]);
+        });
+      } else if (m.arg === "needs") {
+        title = view.needs.length + " need you";
+        rows = view.needs.map(function (n) {
+          var x = n.e || n.p;
+          return trig("", n.key, [el("b", "sm nw1", n.e ? n.e.id : shortId(n.p)),
+                                  el("span", "el grow", x.question || (x.park || {}).reason || "")]);
+        });
+      } else {
+        var folded = view.cards.filter(function (c) { return (view.folded || []).indexOf(c.campaign) >= 0; });
+        title = folded.length + " more running";
+        rows = folded.map(function (c) { return trig("", c.key, itemRow(c)); });
+      }
+      return [h3(title), el("div", "ls", rows), foot()];
+    }
+  };
+
+  /* ---- the page ---- */
+
+  function reviewRows() {
+    return list(view.snap.spec_reviews).filter(function (r) { return r.status === "running" || r.status === "failed"; });
+  }
+  function autoRows() {
+    var inbox = view.snap.inbox || {};
+    return list(inbox.auto_applied).filter(function (e) { return !last.gone[e.id]; });
+  }
+  function pooled() {
+    var s = view.snap, pools = s.gate_pools && !isErr(s.gate_pools) ? s.gate_pools : null;
+    var slots = s.gate_slots && !isErr(s.gate_slots) ? s.gate_slots : null;
+    var local = pools && pools.local ? pools.local :
+      { slots: slots ? slots.total : 0, held: slots ? list(slots.held).length : 0 };
+    var workers = pools ? list(pools.workers) : [];
+    return { local: local, workers: workers };
+  }
+  function pips(busy, total) {
+    var out = el("span", "pips");
+    for (var i = 0; i < total; i++) out.appendChild(el("i", i < busy ? "y" : ""));
+    return out;
+  }
+
+  function strip() {
+    var t = view.trouble, snap = view.snap, facts = [el("h1", "", [view.running + " ", el("span", "", view.rest.trim())])];
+    function fact(key, bad, kids) { facts.push(trig("fact" + (bad ? " " + bad : ""), key, kids)); }
+    if (isErr(snap.main)) fact("main:", "", "main unavailable");
+    else if (t.red.length) fact("main:", "bad", [el("b", "", "\u25a0 main red"), aged("", redSince())]);
+    else fact("main:", "", [el("span", "gd", "\u2713"), " main green"]);
+    if (isErr((snap.health || {}).runner)) fact("runner:", "", "runner unavailable");
+    else if (t.dead) fact("runner:", "bad", el("b", "", "\u25a0 runner stopped"));
+    else fact("runner:", "", [el("span", "gd", "\u2713"), " runner"]);
+    if (t.conductorDown) fact("runner:", "bad", el("b", "", "\u25a0 conductor down"));
+    if (t.stewardDown) fact("runner:", "warn", el("b", "", "! steward down"));
+    var s = snap.slots || {};
+    if (isErr(s)) fact("slots:", "", "slots unavailable");
+    else fact("slots:", "", ["slots ", pips(s.busy || 0, s.total || 0), " ", el("b", "", (s.busy || 0) + "/" + (s.total || 0))]);
+    if (isErr(snap.gate_pools) || isErr(snap.gate_slots)) fact("gates:", "", "checks unavailable");
+    else {
+      var pools = pooled();
+      var on = pools.workers.filter(function (w) { return w.enabled; });
+      var held = 0, total = 0;
+      on.forEach(function (w) { held += w.held; total += w.slots; });
+      fact("gates:", "", ["checks: laptop ", el("b", "", pools.local.held + "/" + pools.local.slots),
+                          on.length ? " server " : null, on.length ? el("b", "", held + "/" + total) : null]);
+    }
+    if (isErr(snap.totals)) fact("cost:", "", "today unavailable");
+    else fact("cost:", "", ["today ", el("b", "", usd(view.totals.spend_today_usd))]);
+    if (isErr(snap.spec_reviews)) fact("reviews:", "", "spec reviews unavailable");
+    else if (reviewRows().length) fact("reviews:", "", ["spec reviews ", el("b", "", reviewRows().length)]);
+    if (autoRows().length) fact("auto:", "", [el("b", "", autoRows().length), " auto-answered"]);
+    return facts;
+  }
+
+  function alarm() {
+    var t = view ? view.trouble : null;
+    if (last.lost) {
+      var bar = el("div", "alarm lost");
+      bar.setAttribute("role", "alert");
+      if (last.lost === "denied") add(bar, el("b", "", "This device may not see the dashboard."));
+      else {
+        var from = last.sinceMs;
+        add(bar, [live(el("b"), function (n) {
+          n.textContent = "\u2016 No new data for " + dur((env.now() - from) / 1000) + ".";
+        }), el("span", "", "What you see is old.")]);
+      }
+      add(bar, btn("", "Retry", function () { h.retry(); }));
+      return bar;
+    }
+    if (!t || !t.dead) return null;
+    var frozen = view.cards.filter(function (c) { return c.frozen; }).length;
+    var beat = runnerInfo().beat;
+    var head = beat === null ? el("b", "", "\u25a0 The runner is stopped") :
+      aged("strong", beat, "\u25a0 The runner " + (t.staleLease ? "has not answered for " : "stopped "), t.staleLease ? "" : " ago");
+    var red = el("div", "alarm", [head, el("span", "", "Nothing moves until it starts again. " + frozen +
+      " running item" + (frozen === 1 ? " is" : "s are") + " frozen."), trig("", "runner:", "How to restart")]);
+    red.setAttribute("role", "alert");
+    return red;
+  }
+
+  function needBar(n) {
+    var e = n.e, p = n.p, item = e || p;
+    var row = list(view.snap.needs_you).concat(list(view.snap.active))
+      .filter(function (r) { return r.campaign === item.campaign; })[0] || item;
+    var short = e ? e.question || "" : cap(String((p.park || {}).reason || "parked").replace(/_/g, " ")) +
+      ((p.park || {}).detail ? ": " + String(p.park.detail).split("\n")[0] : "");
+    var opts = e && !e.error ? list(e.options).slice() : [];
+    opts.sort(function (a, b) { return (String(b.n) === String(e.recommendation)) - (String(a.n) === String(e.recommendation)); });
+    var keep = width() >= 1800 ? 2 : phone() || !e || e.recommendation === null || e.recommendation === undefined ? 0 : 1;
+    return el("div", "need-bar", [
+      el("span", "el sm", [el("b", "", "! Needs you"), " \u00a0" + (item.campaign ? shortId(row) : item.id) + " " +
+                           (item.spec_title || row.spec_title || "")]),
+      el("span", "q1", cap(short)),
+      el("span", "bt", opts.slice(0, keep).map(function (o) { return trig("btn", n.key, o.label); })
+         .concat(trig("btn pri", n.key, "Answer")))]);
+  }
+
+  function needs() {
+    var all = view.needs;
+    if (!all.length) return null;
+    var bars_ = all.slice(0, all.length > 2 ? 1 : 2).map(needBar);
+    if (all.length > 2) {
+      bars_.push(el("div", "need-bar", [el("span", "q1", "+ " + (all.length - 1) + " more need you"),
+                                        el("span", "bt", trig("btn pri", "list:needs", "Show them"))]));
+    }
+    var out = el("section", "needs", bars_);
+    out.setAttribute("aria-label", "Needs you");
+    return out;
+  }
+
+  function card(c, d) {
+    var cls = "it" + (d === "L" ? " L" : "") + (c.hold ? " pk" : "") + (c.kind !== "active" ? " still" : "");
+    var sent = c.backs ? el("span", "rp nw1", "\u21a9 " + c.backs) : null;
+    var tag = c.hold ? el("span", "wt nw1", "\u2016 parks " + (d === "L" ? "after this step" : "next")) : null;
+    var third = c.why;
+    if (d === "L") {
+      var words = c.sentWords ? el("span", "el sm", [el("span", c.backs ? "rp" : "mu", c.sentWords + (c.backs ? " " : c.rounds ? ", " : "")),
+                                                     el("span", "mu", c.rounds)]) : null;
+      var ended = c.attempts.filter(function (a) { return a.end; });
+      return trig(cls, c.key, [
+        el("span", "r", [el("b", "nw1", c.id), el("span", "mu sm nw1", c.project), el("span", "el", c.title),
+                         aged("sp mu sm nw1", c.stateAge, "", " in this state")]),
+        el("span", "r", [el("span", "st", c.sayLong), words]),
+        el("span", "el sm mu", c.hold ? tag : third),
+        el("span", "trk", [c.backs ? bars(ended, c.pass, { h: 26, w: 18, lab: true, max: width() < 1400 && view.cards.length > 1 ? 3 : 4 }) : null,
+                           el("span", "box", steps(c, true))]),
+        el("span", "r sm", [el("b", "el", c.now.who), nowGauge(c.now, "t"), nowText(c.now, "mu nw1"),
+          el("span", "sp mu nw1", c.behind.length ? c.behind.length + " queued behind it" : ""),
+          el("b", "", usd(c.cost)), costGauge(c), el("span", "mu", capText(c))])]);
+    }
+    return trig(cls, c.key, [
+      el("span", "r sm", [el("b", "nw1", c.id), el("span", "mu el", c.project), aged("sp mu nw1", c.stateAge)]),
+      el("span", "el full", c.title),
+      el("span", "r", [el("span", "st el", c.say), el("span", "sp sm nw1", [sent, " ", c.hold ? tag :
+        c.left === null ? null : el("span", "mu", counted(c.left, "fix", "fixes") + " left")])]),
+      d === "M" ? el("span", "el sm mu full", third + (c.behind.length ? ", " + c.behind.length + " queued behind it" : "")) : null,
+      el("span", "r sm", [el("span", "el", c.now.who), el("span", "sp"), nowGauge(c.now, "t"), nowText(c.now, "mu nw1")]),
+      el("span", "r sm", [steps(c), el("span", "sp"), el("b", "", usd(c.cost)), el("span", "mu nw1", capText(c))])]);
+  }
+
+  function qRow(q, two) {
+    var tone = q.kind === "you" ? "wt" : q.kind === "next" ? "gd" : "mu";
+    var long = q.kind === "run" || q.kind === "queue" ? "waits for " + q.say : q.kind === "slot" ? "waits for a free slot" : q.say;
+    var short = q.kind === "you" ? "you" : q.kind === "slot" ? "free slot" : q.say;
+    return trig("q", q.key, [el("span", "n", q.pos), two ?
+      el("span", "tx", [el("span", "el", q.title), el("span", "el sm " + tone, long)]) : el("span", "el t", q.title),
+      two ? null : el("span", "sm w el " + tone, short)]);
+  }
+  function dRow(d, two) {
+    var age = num(d.finished_age_s), cost = d.cost_usd ? ", " + usd(d.cost_usd) : "";
+    return trig("q", "done:" + d.campaign, [el("span", "n", outcome(d)), two ?
+      el("span", "tx", [el("span", "el", titleOf(d)), aged("el sm mu", age, "", " ago" + cost)]) : el("span", "el t", titleOf(d)),
+      two ? null : aged("sm w mu", age)]);
+  }
+
+  function dock(H) {
+    var snap = view.snap, ph = phone();
+    var L = dockLayout(H, width(), view.queue.length, view.delivered.length, ph);
+    function panel(title, count, more, key, label, body) {
+      var head = el("h2", "", [title, el("em", "", count)]);
+      if (more) head.appendChild(trig("", key, more + " more"));
+      var s = el("section", "panel", [head, body]);
+      s.setAttribute("aria-label", label);
+      return s;
+    }
+    function muted(text) { return el("span", "mu pad", text); }
+    var queue, done;
+    if (isErr(snap.backlog)) queue = muted("unavailable");
+    else if (!view.queue.length) queue = muted("Nothing is queued.");
+    else {
+      queue = el("div", "cols", view.queue.slice(0, L.queueShown).map(function (q) { return qRow(q, L.two); }));
+      css(queue, "grid-template-rows", "repeat(" + L.rows + "," + L.rowH + "px)");
+      css(queue, "grid-auto-columns", "minmax(0,1fr)");
+    }
+    if (isErr(snap.delivered)) done = muted("unavailable");
+    else {
+      done = el("div", "cols down", view.delivered.slice(0, L.doneShown).map(function (d) { return dRow(d, L.two); }));
+      css(done, "grid-auto-rows", L.rowH + "px");
+    }
+    return el("div", "dock", [panel("Queued", view.queue.length, L.queueMore, "list:q", "Queued", queue),
+                              panel("Delivered today", view.delivered.length, L.doneMore, "list:d", "Delivered today", done)]);
+  }
+
+  function body(alarmShown) {
+    var ph = phone(), cards = view.cards, n = cards.length, out = [needs()];
+    var layout = gridLayout(n, width(), height(), view.needs.length > 0, alarmShown);
+    view.folded = [];
+    var grid;
+    if (isErr(view.snap.active)) grid = el("div", "panel none", "Running items are unavailable");
+    else if (!n) {
+      grid = el("div", "panel none", [el("b", "", "Nothing is running"), el("span", "mu", view.trouble.dead ?
+        "The runner is stopped." : view.queue.length ? "The next item starts within 20 seconds." : "The queue is empty.")]);
+      css(grid, "height", "76px");
+    } else if (ph) {
+      grid = el("div", "grid", cards.map(function (c) { return el("div", "cell", card(c, "M")); }));
+    } else if (n === 1) {
+      grid = el("div", "grid", card(cards[0], "L"));
+      css(grid, "grid-auto-rows", layout.cardHeight + "px");
+    } else {
+      var split = layout.folded ? foldCalm(cards, layout.folded) : [cards, []];
+      view.folded = split[1].map(function (c) { return c.campaign; });
+      grid = el("div", "grid", split[0].map(function (c) { return card(c, layout.density); }));
+      if (split[1].length) {
+        grid.appendChild(trig("more", "list:cards", [el("b", "", "+ " + split[1].length + " more running"),
+                                                     el("span", "sm", "those sent back least")]));
+      }
+      css(grid, "grid-template-columns", "repeat(" + layout.cols + ",minmax(0,1fr))");
+      css(grid, "grid-auto-rows", layout.cardHeight + "px");
+    }
+    out.push(grid, dock(ph ? 999 : layout.dockHeight));
+    return out.filter(Boolean);
+  }
+
+  function put(id, nodes) { var host = $(id); host.replaceChildren.apply(host, nodes.filter(Boolean)); }
+
+  function draw() {
+    var page = $("h-body");
+    if (!page) return;
+    var focused = null, a = doc.activeElement;
+    Object.keys(triggers).forEach(function (k) { if (triggers[k] === a) focused = k; });
+    triggers = {};
+    ticks = pageTicks = [];
+    if (doc.body) {
+      doc.body.classList.toggle("phone", phone());
+      doc.body.classList.toggle("dead", !!(view && view.trouble.dead));
+    }
+    var bar = alarm();
+    if (view) {
+      put("h-strip", strip());
+      put("h-alarm", [bar]);
+      put("h-body", body(!!bar));
+    } else {
+      put("h-strip", [el("h1", "", last.lost ? "" : "Loading")]);
+      put("h-alarm", [bar]);
+      put("h-body", []);
+    }
+    /* the triggers of an open list preview are registered again by fill() */
+    if (pv.shown) {
+      fill(true);
+      if (pv.shown) { mark(true); place(); }
+    }
+    if (focused && triggers[focused] && !(pv.shown && $("h-pv").contains(doc.activeElement))) {
+      pv.quiet = true;
+      triggers[focused].focus({ preventScroll: true });
+      pv.quiet = false;
+    }
+  }
+
+  var box = $("h-pv");
+  if (box) {
+    box.addEventListener("mouseenter", function () { if (!pv.pinned) stopTimer(); });
+    box.addEventListener("mouseleave", function () { if (!pv.pinned) later(function () { close(false); }); });
+    doc.addEventListener("keydown", function (e) { if (e.key === "Escape") close(true); });
+    /* in the capture phase: the clicked node is still in place */
+    doc.addEventListener("click", function (e) {
+      if (!pv.pinned || box.contains(e.target)) return;
+      for (var n = e.target; n; n = n.parentNode) if (n.getAttribute && n.getAttribute("data-pv") !== null) return;
+      close(false);
+    }, true);
+  }
+
+  return {
+    /* opts: {conn, gone: {id: true}, sinceMs} */
+    update: function (snap, opts) {
+      last = opts;
+      last.lost = opts.conn === "stale" ? "stale" : opts.conn === "error" ? "offline" : opts.conn === "denied" ? "denied" : null;
+      view = snap ? homeView(snap, opts) : null;
+      draw();
+    },
+    redraw: function () { draw(); },
+    tick: function () { pageTicks.concat(pvTicks).forEach(function (f) { f(); }); },
+    open: open,
+    close: close,
+    view: function () { return view; }
+  };
+}
+
+var api = { homeView: homeView, gridLayout: gridLayout, dockLayout: dockLayout, cardModel: cardModel,
+  queueWaits: queueWaits, foldCalm: foldCalm, troubleModel: troubleModel, previewModel: previewModel,
+  createHome: createHome, dur: dur };
+if (typeof window !== "undefined") window.nwHome = api;
+else module.exports = api;
+})();

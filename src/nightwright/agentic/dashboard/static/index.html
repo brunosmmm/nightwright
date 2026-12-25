@@ -13,6 +13,7 @@
 <script src="/runpage.js" defer></script>
 <script src="/runpanels.js" defer></script>
 <script src="/runitems.js" defer></script>
+<script src="/home.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -35,28 +36,12 @@
   <div id="banner" class="banner hidden" role="status"></div>
 </header>
 <main id="main">
-  <p id="statusline" class="statusline"></p>
-  <div id="spend"></div>
-  <section class="card">
-    <h2>Needs you</h2>
-    <div id="needs"></div>
-  </section>
-  <section class="card">
-    <h2>In flight</h2>
-    <a id="agg-link" class="back" href="#/flow">Across all campaigns &rarr;</a>
-    <div id="flow"></div>
-  </section>
-  <details id="done-card" class="card">
-    <summary id="done-summary">Delivered</summary>
-    <div id="done"></div>
-  </details>
-  <footer id="foot">
-    <h2>Health</h2>
-    <div id="health"></div>
-    <h2>Recent events</h2>
-    <div id="events"></div>
-  </footer>
+  <div id="h-strip"></div>
+  <div id="h-alarm"></div>
+  <div id="h-body"></div>
 </main>
+<div id="h-veil" class="veil"></div>
+<div id="h-pv" role="dialog" aria-label="Details"></div>
 <section id="drill" class="hidden">
   <a id="drill-back" class="back" href="#">&larr; all campaigns</a>
   <section class="card">

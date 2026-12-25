@@ -111,6 +111,13 @@ def decorate(cfg, payload: dict) -> dict:
                 new["progress"] = _progress(cfg, row.get("campaign"), seen, limits)
                 if row.get("waiting_for") is not None:
                     new["wait_text"] = _wait_text(row["waiting_for"])
+            if name in ("active", "waiting", "conductor_handling"):     # SPEC-0661
+                try:
+                    ledger = _campaign(cfg, row["campaign"], seen)[1]
+                    new["moves"] = [{"ts": e.get("ts"), "from": e.get("from"), "to": e.get("to")}
+                                    for e in ledger if e.get("type") == "transition"][-2:]
+                except Exception:           # noqa: BLE001 - one row, not the section
+                    new["moves"] = []
             out[name].append(new)
     _CACHE = seen
     return {**payload, **out}

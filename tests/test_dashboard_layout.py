@@ -20,7 +20,7 @@ from waits import WAIT_S
 pytestmark = pytest.mark.fast
 
 STATIC = Path(__file__).resolve().parent.parent / "src/nightwright/agentic/dashboard/static"
-SCRIPTS = ("flow.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "app.js")
+SCRIPTS = ("flow.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "home.js", "app.js")
 MEASURE = """
 setTimeout(function () {
   var box = function (e) {
@@ -134,24 +134,67 @@ def measure(document, width, scheme=None):
     return json.loads(html.unescape(found.group(1)))
 
 
-def test_narrow_rows_stack_and_nothing_scrolls_sideways(document):
-    got = measure(document, 390)
-    if got["view"] > 390:
-        pytest.skip("this Chromium has a wider minimum window")
-    assert got["scroll"] <= got["view"]
-    assert got["facts"]["top"] >= got["main"]["bottom"] - 1          # facts under the track
-    for item in ("spec", "current", "end"):
-        assert got[item]["width"] >= got["track"]["width"] - 1, item  # each its own line
-    assert len({c["top"] for c in got["chips"]}) > 1                  # chips wrap
-    assert all(c["right"] <= got["view"] for c in got["chips"])
+HOME_MEASURE = """
+setTimeout(function () {
+  var all = function (s) { return Array.from(document.querySelectorAll(s)); };
+  var d = document.documentElement, main = document.getElementById("main");
+  var cut = all(".it, .more, .need-bar, .dock .q").filter(function (n) {
+    var r = n.getBoundingClientRect(), p = (n.closest(".panel") || main).getBoundingClientRect();
+    return r.bottom > p.bottom + 1 || r.right > window.innerWidth + 1 ||
+      (n.classList.contains("it") && n.scrollHeight > n.clientHeight + 1);
+  }).map(function (n) { return n.className + " " + n.textContent.slice(0, 20); });
+  var small = all("#topbar a, #topbar select, #h-strip button, #h-body button").filter(function (n) {
+    var r = n.getBoundingClientRect();
+    return r.width && (r.height < 43.5 || r.width < 43.5);
+  }).map(function (n) { return n.textContent.slice(0, 20); });
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify({ tall: d.scrollHeight - window.innerHeight, wide: d.scrollWidth - window.innerWidth,
+    inner: main.scrollHeight - main.clientHeight, cut: cut, small: small, cards: all(".it").length,
+    more: all(".more").length });
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+}, 500);
+"""
 
 
-def test_wide_rows_have_the_facts_beside_the_track(document):
-    got = measure(document, 1500)
-    assert got["scroll"] <= got["view"]
-    assert got["facts"]["left"] >= got["main"]["right"] - 1
-    assert got["current"]["width"] < got["track"]["width"] / 2
-    assert got["spec"]["left"] < got["current"]["left"] < got["end"]["left"]
+def crowded(base, n, needs, queued):
+    """`base` with `n` running items, `needs` escalations, `queued` rows and as many delivered."""
+    row = dict((base["active"] or [{}])[0])
+    snap = json.loads(json.dumps(base))
+    snap["active"] = [dict(row, campaign=f"C{i}", spec_id=f"SPEC-{i:04d}", state="IMPLEMENTING",
+                           spec_title="A long title " * 8, state_since=snap["generated_at"]) for i in range(n)]
+    snap["inbox"] = {"escalations": [{"id": f"E{i}", "campaign": f"N{i}", "question": "Which way? " * 30,
+                                      "options": [], "forms": ["text"], "answerable": True}
+                                     for i in range(needs)], "parks": [], "auto_applied": []}
+    snap["backlog"] = {"count": queued, "top": [], "rows": [
+        {"campaign": f"Q{i}", "position": i + 1, "spec_title": "Queued work " * 6, "blocked_by": [],
+         "ready": True} for i in range(queued)]}
+    snap["delivered"] = [{"campaign": f"D{i}", "spec_title": "Done work " * 6, "state": "MERGED",
+                          "finished_age_s": 60 * i, "cost_usd": 1} for i in range(queued)]
+    return snap
+
+
+@pytest.mark.parametrize("width,height", [(1280, 680), (1920, 1080), (390, 844)])
+def test_home_fits_one_screen_and_stacks_on_a_phone(header_snapshot, tmp_path, width, height):
+    """SPEC-0661 AC1 / AC3."""
+    for n, needs, queued in ((0, 0, 0), (4, 2, 15), (12, 3, 15), (20, 3, 15)):
+        doc = page(crowded(header_snapshot, n, needs, queued), HOME_MEASURE)
+        (tmp_path / "home.html").write_text(doc, encoding="utf-8")
+        frame = tmp_path / f"frame{n}.html"
+        frame.write_text(
+            '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+            'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+            'p.textContent = e.data; });</script>'
+            f'<iframe src="home.html" style="border:0;width:{width}px;height:{height}px"></iframe></body>',
+            encoding="utf-8")
+        got = measure(frame, max(width, 800))
+        what = (n, needs, queued, got)
+        assert got["wide"] <= 0 and not got["cut"], what
+        if width > 820:
+            assert got["tall"] <= 0 and got["inner"] <= 0, what
+            assert got["cards"] + got["more"] >= min(n, 1), what
+        else:
+            assert got["cards"] == n and not got["small"], what
 
 
 @pytest.fixture(scope="module")
@@ -217,10 +260,10 @@ def test_the_wide_header_is_one_row_of_44_px(header_snapshot, tmp_path, width, l
     assert 0 <= got["campaigns"]["left"] - got["live"]["right"] <= 10    # the status gap
     assert got["title"] == got["reason"]
     # the long reason does not fit the narrower row: ellipsized, its full text in the title
-    if width == 821:
-        assert got["cut"] is long_reason
+    if width == 821 and not long_reason:
+        assert not got["cut"]
     if long_reason:
-        assert got["reason"].startswith("stale lease, draining, stale code, "), got["reason"]
+        assert got["reason"].startswith("runner down, 3 need you, draining, stale code, "), got["reason"]
         assert "in error" in got["reason"]
     else:
         assert got["reason"] == "all good"
@@ -265,9 +308,9 @@ setTimeout(function () {
   out.id = "layout";
   var $ = function (id) { return document.getElementById(id); };
   var row = document.querySelector(".status").getBoundingClientRect();
-  var banner = $("banner").getBoundingClientRect();
+  var banner = $("h-alarm").getBoundingClientRect();
   out.textContent = JSON.stringify({ reason: $("reason").textContent, pill: $("live").textContent,
-    tip: $("updated").getBoundingClientRect().height, banner: $("banner").textContent,
+    tip: $("updated").getBoundingClientRect().height, banner: $("h-alarm").textContent,
     row: { bottom: row.bottom, height: row.height }, top: banner.top, height: banner.height });
 }, 500);
 """

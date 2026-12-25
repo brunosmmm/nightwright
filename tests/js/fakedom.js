@@ -37,6 +37,7 @@ class Element {
     this.parentNode = null;
     this.listeners = {};
     this.style = {};                    // SPEC-0615: what the page sets through CSSOM
+    Object.defineProperty(this.style, "setProperty", { value: (k, v) => { this.style[k] = String(v); } });
   }
   // SPEC-0429: the inbox controls listen for clicks / input; `fire` stands in for the browser
   addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }

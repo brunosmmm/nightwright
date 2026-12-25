@@ -35,7 +35,6 @@ var DRILL_REFUSED = [401, 403, 404];        /* not retried: no repeated refusals
 var WRITE_MS = 20000;
 var AGG_MS = 60000;                 /* SPEC-0614: a cold read goes through every ledger */
 var GONE_MS = 60000;                /* SPEC-0434: an answered escalation stays hidden at most this long */
-var MAX_EVENTS = 20;
 var OLD_TOKEN_KEY = "nw-dashboard-token";   /* SPEC-0428: removed from storage when found */
 var TAIL_MAX_LINES = 1000;
 var WATCHDOG_MS = 45000;            /* SPEC-0402: a stream silent this long (3 heartbeats) is dropped */
@@ -127,77 +126,10 @@ function errorSections(snap) {
   var h = snap.health || {};
   var inbox = snap.inbox || {};
   var cands = [["stewards", h.stewards], ["herdr watch", h.herdr_watch]];
-  ["totals", "slots", "gate_pools", "active", "needs_you", "conductor_handling", "waiting",
+  ["totals", "slots", "gate_pools", "gate_slots", "spec_reviews", "main", "active", "needs_you", "conductor_handling", "waiting",
     "backlog", "delivered", "recent_events"].forEach(function (k) { cands.push([k, snap[k]]); });
   cands.push(["inbox.escalations", inbox.escalations], ["inbox.parks", inbox.parks]);
   return cands.filter(function (c) { return isErr(c[1]); }).map(function (c) { return c[0]; });
-}
-
-/* ---- the home model (SPEC-0621) ---- */
-
-/* in row order; a campaign in several lists belongs to the first one */
-var FLOW_LISTS = ["needs_you", "active", "conductor_handling", "waiting", "delivered"];
-
-/* built from the rows the page shows, so the two cannot disagree */
-function statusLine(totals, inflight, failed) {
-  var bad = {};
-  failed.forEach(function (f) { bad[f[0]] = true; });
-  var n = { needs_you: 0, active: 0, conductor_handling: 0, waiting: 0 };
-  inflight.forEach(function (e) { n[e.list] += 1; });
-  var parts = [];
-  if (bad.active) parts.push("running unknown");
-  else if (n.active) parts.push(n.active + " running");
-  if (bad.waiting) parts.push("waiting unknown");
-  else if (n.waiting) parts.push(n.waiting + " waiting");
-  var parked = n.needs_you + n.conductor_handling;
-  if (bad.needs_you || bad.conductor_handling) parts.push("parked unknown");
-  else if (parked) {
-    parts.push(parked + " parked" + (!n.needs_you ? "" :
-      " (" + n.needs_you + (n.needs_you === 1 ? " needs you)" : " need you)")));
-  }
-  if (!parts.length) parts.push("nothing in flight");
-  if (isErr(totals)) parts.push("delivered unknown");
-  else {
-    var t = totals || {};
-    if (num(t.ready) > 0) parts.push(t.ready + " queued");
-    if (num(t.blocked) > 0) parts.push(t.blocked + " blocked");
-    var by = t.finished_by_state || {};
-    var d = (num(by.MERGED) || 0) + (num(by.HANDED_OFF) || 0);
-    parts.push((d || "none") + " delivered in the last 24 h");
-  }
-  var line = parts.join(" \u00b7 ");
-  return line.charAt(0).toUpperCase() + line.slice(1);
-}
-
-function doneSummary(totals, shown, failed) {
-  if (failed.some(function (f) { return f[0] === "delivered"; })) return "Delivered: unavailable";
-  if (isErr(totals)) return "Delivered: latest " + shown + " shown";
-  var by = (totals || {}).finished_by_state || {};
-  var d = (num(by.MERGED) || 0) + (num(by.HANDED_OFF) || 0);
-  var a = num(by.ABANDONED) || 0;
-  return "Delivered in the last 24 h: " + d + (a > 0 ? " \u00b7 " + a + " abandoned" : "") +
-    (d + a > shown ? " \u00b7 latest " + shown + " shown" : "");
-}
-
-/* What the home page shows: `inflight` ({list, row}), `done` (delivered rows), `failed`
-   ([list, {error}]), the status line and the delivered strip's summary. */
-function homeModel(snap) {
-  var seen = {}, inflight = [], done = [], failed = [];
-  FLOW_LISTS.forEach(function (list) {
-    var rows = snap[list];
-    if (isErr(rows)) { failed.push([list, rows]); return; }
-    (Array.isArray(rows) ? rows : []).forEach(function (r) {
-      if (r.campaign) {
-        if (seen["$" + r.campaign]) return;
-        seen["$" + r.campaign] = true;
-      }
-      if (list === "delivered") done.push(r);
-      else inflight.push({ list: list, row: r });
-    });
-  });
-  return { inflight: inflight, done: done, failed: failed,
-           line: statusLine(snap.totals, inflight, failed),
-           doneSummary: doneSummary(snap.totals, done.length, failed) };
 }
 
 /* ---- an in-flight row in words (SPEC-0640) ---- */
@@ -444,7 +376,7 @@ function assess(snap, conn) {
   if (isErr(runner)) red.push("runner error");
   else if (!runner || !runner.lease || !runner.lease.held) red.push("runner down");
   if (isErr(cond)) red.push("conductor error");
-  else if (!cond || !cond.pid) red.push("conductor down");
+  else if (cond && !cond.pid && num(cond.cursor_age_s) !== null) red.push("conductor down");  /* SPEC-0661 */
   if (red.length) return { level: "red", reason: red.join(", ") };
   var amber = [];
   if (runner.lease.stale) amber.push("stale lease");
@@ -467,15 +399,6 @@ function healthLevel(snap, conn) {
 
 function labelOf(r) { return (r && (r.label || r.spec_id || r.campaign)) || "-"; }
 
-/* SPEC-0627: what a home row calls its campaign: the label (plus the spec id when it differs)
-   and the snapshot's spec title, on one line and never cut; "" when it would add nothing. */
-function rowLabel(r) {
-  var id = labelOf(r);
-  if (r.spec_id && r.spec_id !== id) id += " " + r.spec_id;
-  var title = typeof r.spec_title === "string" ? r.spec_title.replace(/\s+/g, " ").trim() : "";
-  return { id: id, title: title === id ? "" : title };
-}
-
 function createApp(env) {
   var doc = env.document;
   /* SPEC-0610: the graph renderer (flow.js) */
@@ -486,6 +409,7 @@ function createApp(env) {
   var itemsLib = env.items || (typeof window !== "undefined" ? window.nwItems : require("./runitems.js"));
   /* SPEC-0638: the roadmap's lane layout (lanes.js) */
   var lanesLib = env.lanes || (typeof window !== "undefined" ? window.nwLanes : require("./lanes.js"));
+  var homeLib = env.home || (typeof window !== "undefined" ? window.nwHome : require("./home.js"));
   if (env.onResize) env.onResize(function () { onRoadResize(); if (dv.cid && dv.doc) { hideTip(); renderRun(); renderChart(); renderPane(); } });
   doc.addEventListener("keydown", function (ev) { if (ev && ev.key === "Escape") closePanel(); });
   var st = {
@@ -497,6 +421,15 @@ function createApp(env) {
      reconnecting (a retry in flight), live. gen invalidates a superseded stream. */
   var lv = { mode: "off", gen: 0, ctrl: null, backoff: BACKOFF_MIN_MS, retryTimer: null,
              dogTimer: null, failed: false, openedAt: null };
+
+  var home = homeLib.createHome({
+    doc: doc, env: env,
+    serverNow: function () { return serverNow(); },
+    forms: function (e, auto) { return escNode(e, auto, !auto); },
+    flash: function () { return flash; },
+    navigate: function (hash) { env.location.hash = hash; route(); chrome(); },
+    retry: function () { onOnline(); }
+  });
 
   function hidden() { return env.visibility() === "hidden"; }
   function $(id) { return doc.getElementById(id); }
@@ -586,6 +519,7 @@ function createApp(env) {
   }
 
   function updateAges() {
+    home.tick();
     st.ages.forEach(function (a) {
       var t = a.fn();
       if (a.node.textContent !== t) a.node.textContent = t;
@@ -606,11 +540,9 @@ function createApp(env) {
   /* ---- the decisions inbox (SPEC-0403 payload, SPEC-0429 answers) ---- */
 
   /* Per-escalation UI state survives re-renders: typed text, ticked boxes, an open confirm
-     panel. `inboxSig` skips re-rendering the inbox while its data is unchanged, so typing is
-     never interrupted by an unrelated snapshot. */
+     panel. A redraw keeps the focus and the scroll position (home.js). */
   var ui = {};
   var flash = [];
-  var inboxSig = null;
   var gone = {};          /* SPEC-0434: answered id -> hide-until (ms), until a snapshot lacks it */
 
   function isGone(id) { return gone[id] !== undefined && gone[id] > env.now(); }
@@ -665,14 +597,14 @@ function createApp(env) {
     c.setAttribute("type", "checkbox");
     c.checked = !!on;
     c.addEventListener("change", function () { onChange(!!c.checked); });
+    c.nwKey = "check:" + label;
     wrap.appendChild(c);
     wrap.appendChild(el("span", "", label));
     return wrap;
   }
 
   function rerenderInbox() {
-    inboxSig = null;
-    if (st.snap) renderNeeds(st.snap);
+    if (st.snap) updateHome();
   }
 
   function writeHeaders() {
@@ -749,9 +681,24 @@ function createApp(env) {
     rerenderInbox();
   }
 
+  /* a plan's answer without its token and note, to compare two plans */
+  function planFacts(res) {
+    return JSON.stringify(res, function (k, v) { return k === "plan_token" || k === "note" ? undefined : v; });
+  }
+
   async function confirmAnswer(e) {
     var u = uiOf(e.id);
     if (u.busy || !u.confirm) return;
+    /* SPEC-0661: a note changed after planning is planned again; it is answered at once only
+       when the new plan differs in nothing else */
+    if ((u.confirm.body.note || "") !== (u.note.trim() ? u.note : "")) {
+      var before = u.confirm.res;
+      var again = Object.assign({}, u.confirm.body);
+      delete again.note;
+      await planAnswer(e, again);
+      if (u.confirm && u.confirm.res !== before && planFacts(u.confirm.res) === planFacts(before)) return confirmAnswer(e);
+      return;
+    }
     var planned = {};
     Object.keys(u.confirm.body).forEach(function (k) { planned[k] = u.confirm.body[k]; });
     var body = {};
@@ -763,7 +710,7 @@ function createApp(env) {
     u.busy = false;
     if (r.status === 200) {
       gone[e.id] = env.now() + GONE_MS;        /* SPEC-0434: out of the inbox now, not at the next rev */
-      flash.unshift({ cls: "ok", text: clockS(env.now()) + " " + e.id + " answered: " + (r.body.summary || "") +
+      flash.unshift({ id: e.id, cls: "ok", text: clockS(env.now()) + " " + e.id + " answered: " + (r.body.summary || "") +
         (r.body.event_error ? " (the conductor was NOT woken: " + r.body.event_error + ")" : " — the conductor applies it.") });
       flash = flash.slice(0, 3);
       delete ui[e.id];
@@ -806,24 +753,30 @@ function createApp(env) {
       (ov.implicitly_attested || []).forEach(function (a) { box.appendChild(el("p", "muted", "implicitly attested: " + a)); });
     }
     box.appendChild(el("p", "effect", res.effect || ""));
+    box.appendChild(field("textarea", "Note for the queue (optional)", u.note, function (v) { u.note = v; }));
     var row2 = el("div", "actions");
     row2.appendChild(button(u.busy ? "Answering…" : "Confirm", "primary", function () { confirmAnswer(e); }));
-    row2.appendChild(button("Cancel", "", function () { u.confirm = null; rerenderInbox(); }));
+    row2.appendChild(button("Back", "", function () { u.confirm = null; rerenderInbox(); }));
     box.appendChild(row2);
     return box;
   }
 
-  function escNode(e, auto) {
+  /* `bare`: the preview already shows the id and the one-line question */
+  function escNode(e, auto, bare) {
     var u = uiOf(e.id);
     var d = el("div", "need esc");
     d.setAttribute("data-esc", String(e.id));
-    var head = el("div", "head");
-    head.appendChild(el("span", "id", e.id));
-    if (e.campaign) head.appendChild(link(labelOf(e), e.campaign));
-    else head.appendChild(el("span", "who", labelOf(e)));
-    d.appendChild(head);
+    if (!bare) {
+      var head = el("div", "head");
+      head.appendChild(el("span", "id", e.id));
+      if (e.campaign) head.appendChild(link(labelOf(e), e.campaign));
+      else head.appendChild(el("span", "who", labelOf(e)));
+      d.appendChild(head);
+    }
     if (auto) d.appendChild(el("p", "auto", "auto-applied: " + (e.auto_answer || "") + " — you may reverse it once"));
-    d.appendChild(el("p", "question", e.question_text || e.question || ""));
+    if (!bare || (e.question_text && e.question_text !== e.question)) {
+      d.appendChild(el("p", "question", e.question_text || e.question || ""));
+    }
     if (e.error) { d.appendChild(el("p", "muted", e.error)); return d; }
     (Array.isArray(e.facts) ? e.facts : []).forEach(function (f) { d.appendChild(el("p", "fact muted", "· " + f)); });
     if (e.recommendation !== null && e.recommendation !== undefined) {
@@ -876,47 +829,6 @@ function createApp(env) {
     return d;
   }
 
-  function renderNeeds(snap) {
-    var inbox = snap.inbox || {};
-    var esc = inbox.escalations;
-    var parks = inbox.parks;
-    var auto = inbox.auto_applied;
-    var hide = Object.keys(gone).filter(isGone);
-    var sig = JSON.stringify([esc, parks, auto, flash, hide]);
-    if (sig === inboxSig) return;
-    inboxSig = sig;
-    var nodes = [];
-    var count = 0;
-    flash.forEach(function (f) { nodes.push(el("p", "msg " + f.cls, f.text)); });
-    if (isErr(esc)) nodes.push(muted("inbox.escalations", esc));
-    else (esc || []).forEach(function (e) { if (isGone(e.id)) return; nodes.push(escNode(e, false)); count++; });
-    if (isErr(parks)) nodes.push(muted("inbox.parks", parks));
-    else (parks || []).forEach(function (p) {
-      var park = p.park || {};
-      var d = el("div", "need");
-      d.appendChild(el("span", "id", "park"));
-      if (p.campaign) d.appendChild(link(labelOf(p), p.campaign));
-      else d.appendChild(el("span", "who", labelOf(p)));
-      d.appendChild(el("p", "", park.reason + (park.detail ? ": " + park.detail : "")));
-      if (p.fix) d.appendChild(el("p", "muted", p.fix));
-      nodes.push(d);
-      count++;
-    });
-    if (isErr(auto)) nodes.push(muted("inbox.auto_applied", auto));
-    else (auto || []).forEach(function (e) { if (!isGone(e.id)) nodes.push(escNode(e, true)); });
-    if (!count && !isErr(esc) && !isErr(parks)) nodes.push(el("p", "muted", "Nothing needs you."));
-    put("needs", nodes);
-  }
-
-  function renderSpend(snap) {
-    var t = snap.totals;
-    if (isErr(t)) { put("spend", [muted("totals", t)]); return; }
-    var s = el("p", "spend");
-    s.appendChild(el("span", "k", "spend today "));
-    s.appendChild(el("span", "v", formatUsd((t || {}).spend_today_usd)));
-    put("spend", [s]);
-  }
-
   /* SPEC-0624: the drilldown header's cost against the cap: the fill, its fix-loop end hatched,
      a tick at the project's typical campaign cost, and the same in words */
   function costBar(state, flow, medians) {
@@ -958,266 +870,11 @@ function createApp(env) {
     return box;
   }
 
-  /* ---- in-flight rows (SPEC-0621, SPEC-0640) and the delivered strip ---- */
-
-  var DONE_WORDS = { MERGED: "delivered", HANDED_OFF: "handed off", ABANDONED: "abandoned" };
-  var flowSig = null;
-  var flightFacts = [];   /* the facts block of each in-flight row, in row order */
-  var doneSig = null;
-
-  function addTitle(node, title) {
-    node.classList.add("row-head");
-    if (title) node.appendChild(el("span", "row-title", title)).setAttribute("title", title);
-    return node;
-  }
-
-  var GLYPHS = { done: "\u2713", current: "", todo: "", parked: "!", waiting: "\u2026" };
-  var STATUS_WORDS = { done: "done", current: "current", todo: "not started", parked: "parked",
-    waiting: "waiting" };
-
-  function glyph(status) {
-    var i = el("i", "", GLYPHS[status]);
-    i.setAttribute("aria-hidden", "true");
-    return i;
-  }
-
-  function stepNode(step) {
-    var node = el("span", "tk-step is-" + step.status);
-    node.appendChild(glyph(step.status));
-    node.appendChild(el("span", "", step.label));
-    if (step.rounds) node.appendChild(el("em", "", step.rounds));
-    node.appendChild(el("span", "sr", " " + STATUS_WORDS[step.status]));
-    return node;
-  }
-
-  /* the parked or waiting line */
-  function lineNode(line) {
-    var node = el("span", "tk-step tk-line is-" + line.status);
-    node.appendChild(glyph(line.status));
-    node.appendChild(el("span", "", line.text));
-    return node;
-  }
-
-  function attemptNumber(n) {
-    var node = el("span", "tk-n");
-    node.appendChild(el("span", "sr", "Attempt "));
-    node.appendChild(el("span", "", n));
-    return node;
-  }
-
-  /* a score's fill and the profile's pass line, by SVG attributes (no inline style); without a
-     score a hatched placeholder */
-  function gauge(score, pass) {
-    var svg = doc.createElementNS(SVG_NS, "svg");
-    svg.classList.add("tk-gauge");
-    svg.setAttribute("viewBox", "0 0 12 100");
-    svg.setAttribute("preserveAspectRatio", "none");
-    svg.setAttribute("aria-hidden", "true");
-    if (score === null) {
-      svg.classList.add("is-none");
-      return svg;
-    }
-    var part = function (tag, attrs) {
-      var e = doc.createElementNS(SVG_NS, tag);
-      Object.keys(attrs).forEach(function (k) { e.setAttribute(k, String(attrs[k])); });
-      svg.appendChild(e);
-    };
-    var within = function (v) { return Math.max(0, Math.min(100, v)); };
-    part("rect", { x: 0, width: 12, y: 100 - within(score), height: within(score) });
-    if (pass !== null) part("line", { x1: 0, x2: 12, y1: 100 - within(pass), y2: 100 - within(pass) });
-    return svg;
-  }
-
-  function trackItem(item) {
-    var li;
-    if (item.kind === "spec") {
-      li = el("li", "tk-spec");
-      li.appendChild(stepNode(item.step));
-    } else if (item.kind === "chip" || item.kind === "old") {
-      li = el("li", item.kind === "old" ? "tk-chip is-old" : "tk-chip");
-      if (item.kind === "chip") {
-        li.appendChild(attemptNumber(item.n));
-        li.appendChild(gauge(item.score, item.pass));
-      }
-      var words = li.appendChild(el("span", "tk-c"));
-      words.appendChild(el("b", "", item.title));
-      words.appendChild(el("span", "", item.sub));
-    } else if (item.kind === "box") {
-      li = el("li", "tk-box" + (item.idle ? " idle" : "") + (item.held ? " is-held" : ""));
-      if (item.n !== null) li.appendChild(attemptNumber(item.n));
-      item.steps.forEach(function (st) { li.appendChild(stepNode(st)); });
-    } else {
-      li = el("li", "tk-end");
-      item.steps.forEach(function (st) { li.appendChild(stepNode(st)); });
-    }
-    if (item.line) li.appendChild(lineNode(item.line));
-    if (item.note) li.appendChild(el("span", "muted", item.note));
-    return li;
-  }
-
-  /* one row without its facts: the drilldown control (id, title, headline) and, beside it, the
-     track, so that the list is not flattened inside a button */
-  function flightMain(r) {
-    var main = el("div", "flight-main");
-    var head = main.appendChild(r.campaign ? link("", r.campaign) : el("div", ""));
-    head.classList.remove("camp");
-    head.classList.add("flight-head");
-    var name = rowLabel(r);
-    var title = head.appendChild(el("span", ""));
-    title.appendChild(el("span", "flight-id", name.id));
-    addTitle(title, name.title);
-    var model = progressModel(r);
-    var say = head.appendChild(el("span", "say"));
-    say.appendChild(el("strong", "", model.headline));
-    if (!model.available) {
-      say.appendChild(el("span", "muted", "flow not available"));
-      if (model.line) say.appendChild(el("span", "say-wait", model.line));
-      return main;
-    }
-    if (model.phrase) say.appendChild(el("span", model.phrase.back ? "say-back" : "", model.phrase.text));
-    if (model.rounds) say.appendChild(el("span", "muted", model.rounds));
-    var track = main.appendChild(el("ol", "track"));
-    track.setAttribute("aria-label", "Progress of " + name.id);
-    model.track.forEach(function (item) { track.appendChild(trackItem(item)); });
-    if (r.campaign) {
-      track.classList.add("is-linked");
-      track.addEventListener("click", function () { head.click(); });
-    }
-    return main;
-  }
-
-  function factNodes(list, r) {
-    var a = r.activity || {};
-    var who = r.state === "PARKED" ? (list === "needs_you" ? "Needs you" : "Conductor")
-      : isWaiting(r) ? "Waiting"
-      : a.kind === "run" ? String(a.persona || "run").replace(/_/g, " ").replace(/^./, function (c) {
-        return c.toUpperCase();
-      })
-      : a.kind === "gates" ? (r.state === "CLOSING" ? "Closing" : "Tests") : "Idle";
-    var cost = num(r.cost_usd) || 0, cap = num(r.cap_usd);
-    var spent = cap === null || cap <= 0 ? formatUsd(cost) + " \u00b7 no cap"
-      : formatUsd(cost) + " of " + formatUsd(cap) + (cost >= cap ? ", at cap" : "");
-    var age = list === "active" ? ageNode("p", "muted", "age ", r.age_s)
-      : list === "waiting" ? ageNode("p", "muted", "waiting ", r.waiting_s)
-      : ageNode("p", "muted", "parked ", r.park_age_s);
-    return [el("p", "", who), el("p", "", spent), age];
-  }
-
-  /* Rows are redrawn only when what one shows changes, so keyboard focus survives ticks; the
-     facts are refilled on every render, because render() drops the ticking ages. */
-  function renderFlows(snap, model) {
-    var failed = model.failed.filter(function (f) { return f[0] !== "delivered"; });
-    var cards = model.inflight.map(function (e) {
-      var r = e.row;
-      return { campaign: r.campaign, label: r.label, spec_id: r.spec_id, spec_title: r.spec_title,
-               state: r.state, why: r.why, progress: r.progress, wait_text: r.wait_text };
-    });
-    var sig = JSON.stringify([cards, failed]);
-    if (sig !== flowSig) {
-      flowSig = sig;
-      flightFacts = [];
-      var nodes = cards.map(function (c) {
-        var line = el("div", "flight-row");
-        line.appendChild(flightMain(c));
-        flightFacts.push(line.appendChild(el("div", "flight-facts")));
-        return line;
-      });
-      failed.forEach(function (f) { nodes.push(muted(f[0], f[1])); });
-      if (!nodes.length) nodes.push(el("p", "muted", "Nothing in flight."));
-      put("flow", nodes);
-    }
-    model.inflight.forEach(function (e, i) {
-      flightFacts[i].replaceChildren.apply(flightFacts[i], factNodes(e.list, e.row));
-    });
-  }
-
-  /* the <details> itself is never touched, so a strip the reader opened stays open */
-  function renderDone(model) {
-    setText("done-summary", model.doneSummary);
-    var failed = model.failed.filter(function (f) { return f[0] === "delivered"; });
-    var rows = model.done.map(function (r) {
-      return { campaign: r.campaign, label: r.label, spec_id: r.spec_id, spec_title: r.spec_title,
-               state: r.state, cost_usd: r.cost_usd };
-    });
-    var sig = JSON.stringify([rows, failed]);
-    if (sig === doneSig) return;
-    doneSig = sig;
-    var nodes = rows.map(function (r) {
-      var item = el("div", "done-item");
-      var name = rowLabel(r);
-      var head = r.campaign ? link(name.id, r.campaign) : el("span", "", name.id);
-      item.appendChild(addTitle(head, name.title));
-      item.appendChild(el("span", "muted", DONE_WORDS[r.state] || r.state));
-      item.appendChild(el("span", "muted", formatUsd(r.cost_usd)));
-      return item;
-    });
-    failed.forEach(function (f) { nodes.push(muted(f[0], f[1])); });
-    if (!nodes.length) nodes.push(el("p", "muted", "Nothing finished."));
-    put("done", nodes);
-  }
-
-  function renderHealth(snap) {
-    var h = snap.health || {};
-    var nodes = [];
-    var runner = h.runner;
-    if (isErr(runner)) nodes.push(muted("runner", runner));
-    else {
-      var lease = (runner && runner.lease) || {};
-      var r = el("div", "row");
-      r.appendChild(el("span", "k", "runner"));
-      if (!lease.held) r.appendChild(el("span", "v", "down"));
-      else {
-        r.appendChild(el("span", "v", lease.host ? lease.pid + "@" + lease.host : String(lease.pid)));
-        /* heartbeat_age_s resets on every heartbeat and rev ignores it, so across 304s the page
-           cannot tick it as an age that only grows: show it (ticking) only for a stale lease,
-           whose flip is part of rev and so arrives as a 200. */
-        if (lease.stale) {
-          r.appendChild(ageNode("span", "v", "heartbeat ", lease.heartbeat_age_s));
-          r.appendChild(el("span", "v", "stale lease"));
-        } else r.appendChild(el("span", "v", "heartbeat ok"));
-      }
-      if (runner && runner.draining) r.appendChild(el("span", "v", "draining"));
-      if (runner && runner.runner_code && runner.runner_code.stale) r.appendChild(el("span", "v", "stale code"));
-      nodes.push(r);
-    }
-    var cond = h.conductor;
-    if (isErr(cond)) nodes.push(muted("conductor", cond));
-    else {
-      var lag = cond && num(cond.lag);
-      nodes.push(row("conductor", (cond && cond.pid ? String(cond.pid) : "down") + (lag ? " · lag " + lag : "")));
-    }
-    var sts = h.stewards;
-    if (isErr(sts)) nodes.push(muted("stewards", sts));
-    else {
-      var list = Array.isArray(sts) ? sts : [];
-      nodes.push(row("stewards", list.length ? list.length + " · " + list.map(function (s) { return s.address; }).join(", ") : "none"));
-    }
-    var hw = h.herdr_watch;
-    if (isErr(hw)) nodes.push(muted("herdr watch", hw));
-    else if (hw === null || hw === undefined) nodes.push(row("herdr watch", "n/a"));
-    else nodes.push(row("herdr watch", hw.running ? "running" + (hw.pid ? " (" + hw.pid + ")" : "") : "not running"));
-    put("health", nodes);
-  }
-
   function clock(ts) {
     var d = new Date(ts);
     if (isNaN(d.getTime())) return "--:--";
     var p = function (n) { return (n < 10 ? "0" : "") + n; };
     return p(d.getHours()) + ":" + p(d.getMinutes());
-  }
-
-  function renderEvents(snap) {
-    var evs = snap.recent_events;
-    if (isErr(evs)) { put("events", [muted("recent events", evs)]); return; }
-    if (!Array.isArray(evs) || !evs.length) { put("events", [el("p", "muted", "No recent events.")]); return; }
-    put("events", evs.slice(-MAX_EVENTS).reverse().map(function (e) {
-      var d = el("div", "event");
-      var when = el("span", "when", clock(e.ts));
-      if (typeof e.ts === "string") when.setAttribute("title", e.ts);
-      d.appendChild(when);
-      d.appendChild(el("span", "what", e.summary || e.type + " " + labelOf(e)));
-      return d;
-    }));
   }
 
   function render() {
@@ -1231,15 +888,25 @@ function createApp(env) {
       var since = Math.max(0, (env.now() - st.lastOk) / 1000);
       return "data as of " + clockS(asOfMs()) + " · checked " + formatAge(since) + " ago";
     } });
-    var model = homeModel(snap);
-    setText("statusline", model.line);
-    renderSpend(snap);
-    renderNeeds(snap);
-    renderFlows(snap, model);
-    renderDone(model);
-    renderHealth(snap);
-    renderEvents(snap);
+    updateHome();
     updateAges();
+  }
+
+  /* ---- the home page (SPEC-0661, home.js) ---- */
+
+  function onHome() { return !dv.cid && !rd.open && ag.filters === null; }
+
+  function lostConn() {
+    var cs = st.conn === "none" && isStale() ? "stale" : connState();
+    return cs === "stale" || cs === "error" || cs === "denied" ? cs : "none";
+  }
+
+  function updateHome() {
+    var hidden_ = {};
+    Object.keys(gone).filter(isGone).forEach(function (id) { hidden_[id] = true; });
+    st.shown.lost = lostConn();
+    home.update(st.snap, { conn: st.shown.lost === "none" ? "ok" : st.shown.lost, gone: hidden_,
+                           sinceMs: st.lastOk === null ? st.startedAt : st.lastOk });
   }
 
   /* ---- connection chrome: dot, reason, banner ---- */
@@ -1255,6 +922,12 @@ function createApp(env) {
   function chrome() {
     var cs = st.conn === "none" && isStale() ? "stale" : connState();
     var a = assess(st.snap, cs);
+    if (lostConn() !== (st.shown.lost || "none")) updateHome();
+    if (onHome() && cs !== "loading") {      /* SPEC-0661: the home page's own words; SPEC-0663 */
+      var view = home.view();
+      var t = homeLib.troubleModel(st.snap, cs, view ? view.needs.length : 0);
+      a = { level: { ok: "green", w: "amber", r: "red", g: "grey" }[t.dot], reason: t.msg };
+    }
     var dot = $("dot");
     if (st.shown.dot !== a.level) {
       ["green", "amber", "red", "grey"].forEach(function (c) { dot.classList.remove(c); });
@@ -1408,6 +1081,8 @@ function createApp(env) {
   /* SPEC-0434: the chip says what is true now: an open stream silent for two heartbeats is
      "stalled"; failing requests with no stream are "offline". */
   function liveLabel() {
+    if (onHome() && lostConn() !== "none") return "offline";
+    if (onHome() && home.view() && home.view().trouble.dead) return "stopped";
     if (lv.mode === "live") return st.lastOk !== null && env.now() - st.lastOk > STALL_MS ? "stalled" : "live";
     if (st.conn === "error" || st.conn === "denied") return "offline";
     return lv.mode === "reconnecting" ? "reconnecting" : "polling";
@@ -1418,7 +1093,7 @@ function createApp(env) {
     if (!n) return;
     var label = liveLabel();
     setText("live", label);
-    ["live", "stalled", "polling", "reconnecting", "offline"].forEach(function (c) { n.classList.toggle("is-" + c, c === label); });
+    ["live", "stalled", "polling", "reconnecting", "offline", "stopped"].forEach(function (c) { n.classList.toggle("is-" + c, c === label); });
   }
 
   function streamUrl() {
@@ -2437,6 +2112,9 @@ function createApp(env) {
   }
 
   function showViews(cid) {
+    var here = !cid && !rd.open && ag.filters === null;
+    if (doc.body) doc.body.classList.toggle("home", here);
+    if (!here) home.close(false);
     var main = $("main"), drill = $("drill"), road = $("road"), agg = $("agg");
     if (main) main.classList.toggle("hidden", !!cid || rd.open || ag.filters !== null);
     if (agg) agg.classList.toggle("hidden", ag.filters === null);
@@ -3861,6 +3539,7 @@ function createApp(env) {
     if (env.listen) {
       env.listen("hashchange", route);
       env.listen("online", onOnline);
+      env.listen("resize", function () { home.redraw(); });
     }
     route();
     chrome();
@@ -3871,7 +3550,7 @@ function createApp(env) {
 
   return { start: start, poll: poll, idle: function () { return st.inflight || Promise.resolve(); },
            liveMode: function () { return lv.mode; }, rev: function () { return st.rev; },
-           route: route, drill: function () { return dv; } };
+           route: route, drill: function () { return dv; }, open: function (key) { home.open(key, true); } };
 }
 
 /* `?selftest=1` (SPEC-0402 / SPEC-0400 mobile check): layout and liveness facts written into
@@ -3918,6 +3597,12 @@ if (typeof window !== "undefined") {
     live: typeof window.AbortController === "function" && typeof window.TextDecoder === "function",
     abort: function () { return new window.AbortController(); },
     listen: function (type, fn) { window.addEventListener(type, fn); },
+    copy: function (text) {
+      if (!window.navigator.clipboard) return false;
+      window.navigator.clipboard.writeText(text);
+      return true;
+    },
+    select: function (node) { window.getSelection().selectAllChildren(node); },
     csrf: function () {
       var m = window.document.querySelector('meta[name="nw-csrf"]');
       return m ? m.getAttribute("content") : null;
@@ -3927,7 +3612,7 @@ if (typeof window !== "undefined") {
   app.start();
   if (/(^\?|&)selftest=1(&|$)/.test(window.location.search)) window.setTimeout(selftest, 4000);
 } else {
-  module.exports = { createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd, homeModel: homeModel,
+  module.exports = { createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd,
     parkCause: parkCause, foldFailed: foldFailed, roundsCaption: roundsCaption,
-    rowLabel: rowLabel, progressModel: progressModel };
+    progressModel: progressModel };
 }

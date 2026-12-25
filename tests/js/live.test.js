@@ -137,7 +137,8 @@ function setup({ visible = true, stored = {}, live = true } = {}) {
   };
   const app = APP.createApp(env);
   const text = (id) => doc.getElementById(id).textContent;
-  return { app, doc, clock, calls, polls, streams, modes, text, store, poll,
+  const today = () => doc.getElementById("h-strip").find((e) => e.attrs["data-pv"] === "cost:")[0].textContent;
+  return { app, doc, clock, calls, polls, streams, modes, text, today, store, poll,
            fire: (type) => (listeners[type] || []).forEach((fn) => fn()), setPollRev: (r) => { pollRev = r; } };
 }
 
@@ -151,15 +152,15 @@ test("live: the stream opens, shows live, renders pushed snapshots and ignores a
   assert.equal(t.text("live"), "live");
   t.streams[0].push("retry: 3000\n\n" + wireOf(snap("r1", 2)));
   await settle();
-  assert.equal(t.text("spend"), "spend today $2.00");
-  const written = t.doc.getElementById("spend").replaced;
+  assert.equal(t.today(), "today $2.00");
+  const written = t.doc.getElementById("h-strip").replaced;
   t.streams[0].push(wireOf(snap("r1", 99)));             // same rev: must not repaint
   await settle();
-  assert.equal(t.doc.getElementById("spend").replaced, written);
-  assert.equal(t.text("spend"), "spend today $2.00");
+  assert.equal(t.doc.getElementById("h-strip").replaced, written);
+  assert.equal(t.today(), "today $2.00");
   t.streams[0].push(wireOf(snap("r2", 3)));
   await settle();
-  assert.equal(t.text("spend"), "spend today $3.00");
+  assert.equal(t.today(), "today $3.00");
 });
 
 test("live: polling is paused while the stream is live", async () => {
@@ -174,7 +175,7 @@ test("live: polling is paused while the stream is live", async () => {
     await settle();
   }
   assert.equal(t.polls.length, before, "no polls while the stream is live");
-  assert.equal(t.text("spend"), "spend today $2.00");
+  assert.equal(t.today(), "today $2.00");
 });
 
 test("live: no token anywhere (SPEC-0428): no Authorization header, nothing in the URL", async () => {
@@ -253,7 +254,7 @@ test("live: a 503 on the stream leaves the page polling and still rendering the 
   t.app.start();
   await settle();
   assert.equal(t.text("live"), "polling");
-  assert.equal(t.text("spend"), "spend today $7.00");
+  assert.equal(t.today(), "today $7.00");
   const n = t.polls.length;
   await t.clock.advance(15000, settle);
   assert.ok(t.polls.length > n, "15 s conditional polling continues");

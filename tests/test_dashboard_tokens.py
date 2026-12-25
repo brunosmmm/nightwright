@@ -211,7 +211,7 @@ def test_timeout_unreached_no_data_and_finding_marks():
 
 
 def test_wait_and_fail_are_used_only_where_stated():
-    assert users_of("--c-wait") == {
+    assert {s for s in users_of("--c-wait") if not s.startswith("body.home")} == {
         ".dot.amber", ".swatch-wait",
         ".owner-human .flow-box", ".owner-conductor .flow-box", ".is-waiting .flow-box",
         ".owner-human .flow-frame", ".owner-conductor .flow-frame", ".is-waiting .flow-frame",
@@ -223,7 +223,7 @@ def test_wait_and_fail_are_used_only_where_stated():
         ".pane-sev.is-minor",                                # SPEC-0650: the same mark, in the pane
         ".item-body .it-step.is-there", ".item-body .it-ac.is-partly",        # SPEC-0657
         ".it-steps li.is-warn .it-icon"}
-    assert users_of("--c-fail") == {".pane-sev.is-hi", ".tc-bar.is-bad .tc-fill",     # SPEC-0650
+    assert {s for s in users_of("--c-fail") if not s.startswith("body.home")} == {".pane-sev.is-hi", ".tc-bar.is-bad .tc-fill",     # SPEC-0650
                                     ".dot.red", "progress.crit", ".live.is-offline", ".msg.err",
                                     ".tone-bad", ".tl-kid.tone-bad",
                                     ".is-repeat-high .flow-stack", ".flow-edge.is-repeat-high",

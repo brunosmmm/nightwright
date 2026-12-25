@@ -33,7 +33,7 @@ def test_read_asset_allow_table():
         data, ctype = assets.read_asset(path)
         assert data == shipped(name).encode("utf-8") and data
         assert ctype == FILES[name]
-    assert set(assets.ROUTES) == {"/", "/app.js", "/app.css", "/flow.js", "/lanes.js", "/runpage.js", "/runpanels.js", "/runitems.js",
+    assert set(assets.ROUTES) == {"/", "/app.js", "/home.js", "/app.css", "/flow.js", "/lanes.js", "/runpage.js", "/runpanels.js", "/runitems.js",
                                   "/theme.js"}
 
 
@@ -240,18 +240,20 @@ def test_the_roadmap_diagram_is_gone():
     assert "renderRoadmap(doc, graph" not in shipped("flow.js")
 
 
-def test_home_sections_order_and_closed_strip():
-    """SPEC-0621: status line, spend, Needs you, In flight, delivered strip, footer."""
+def test_home_is_header_strip_alarm_grid_and_dock():
+    """SPEC-0661: the old sections are gone; home.js draws into the three hosts, and the preview
+    and its veil sit outside `main`."""
     html = shipped("index.html")
     main = html[html.index('<main id="main">'):html.index("</main>")]
-    ids = re.findall(r'\bid="([^"]+)"', main)
-    assert ids == ["main", "statusline", "spend", "needs", "agg-link", "flow", "done-card",
-                   "done-summary", "done", "foot", "health", "events"]
-    assert main.split("\n")[1].strip().startswith('<p id="statusline"')
-    strip = re.search(r'<details id="done-card"[^>]*>', main).group(0)
-    assert not re.search(r"\bopen\b", strip)
-    assert '<footer id="foot">' in main
-    assert "<h2>Counts</h2>" not in main and "<h2>Active</h2>" not in main
+    assert re.findall(r'\bid="([^"]+)"', main) == ["main", "h-strip", "h-alarm", "h-body"]
+    assert '<div id="h-pv" role="dialog"' in html.split("</main>")[1]
+    assert html.index('src="/home.js" defer') < html.index('src="/app.js" defer')
+
+
+def test_phone_home_targets_are_44_px():
+    assert declared("body.home.phone button")["min-height"] == "44px"
+    assert declared("body.home.phone button")["min-width"] == "44px"
+    assert declared("body.home.phone select")["min-height"] == "44px"
 
 
 def test_home_footer_is_quiet():

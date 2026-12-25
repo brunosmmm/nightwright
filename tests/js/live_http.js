@@ -39,11 +39,11 @@ async function main() {
   const app = APP.createApp(env);
   app.start();
   const text = (id) => doc.getElementById(id).textContent;
-  await until(() => text("spend") !== "", 20000, "first render");
+  await until(() => text("h-strip") !== "", 20000, "first render");
   if (SCENARIO === "busy") {
     await until(() => urls.some((u) => u.startsWith("/api/stream")), 5000, "stream attempt");
     await sleep(300);
-    say({ at: "polling", indicator: text("live"), mode: app.liveMode(), spend: text("spend") });
+    say({ at: "polling", indicator: text("live"), mode: app.liveMode(), spend: text("h-strip") });
     process.exit(0);
   }
   await until(() => app.liveMode() === "live", 20000, "live");

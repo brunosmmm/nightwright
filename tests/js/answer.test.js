@@ -66,11 +66,12 @@ test("an open escalation shows its options, text box, override controls and note
   t.routes.push([(u) => u === "/api/snapshot", () => resp(200, snap({ escalations: [ESC] }))]);
   t.app.start();
   await settle();
-  const opts = byClass(t.doc, "needs", "opt");
+  t.app.open("esc:ESC-0007");
+  const opts = byClass(t.doc, "h-pv", "opt");
   assert.deepEqual(opts.map((b) => b.textContent), ["1. resume (recommended)", "2. abandon"]);
-  assert.equal(byTag(t.doc, "needs", "textarea").length, 2);           // text answer + override reason
-  assert.equal(byTag(t.doc, "needs", "input").filter((i) => i.attrs.type === "checkbox").length, 2);
-  assert.ok(t.doc.getElementById("needs").textContent.includes("loop 3/3"));
+  assert.equal(byTag(t.doc, "h-pv", "textarea").length, 2);           // text answer + override reason
+  assert.equal(byTag(t.doc, "h-pv", "input").filter((i) => i.attrs.type === "checkbox").length, 2);
+  assert.ok(t.doc.getElementById("h-pv").textContent.includes("loop 3/3"));
   assert.equal(posts(t).length, 0);
 });
 
@@ -84,7 +85,8 @@ test("choose -> plan POST with CSRF + JSON -> confirm panel -> Confirm -> answer
   t.routes.push([(u) => u.endsWith("/answer"), () => { answered = true; return resp(200, { summary: "chose 1 (resume)", record: {} }); }]);
   t.app.start();
   await settle();
-  byClass(t.doc, "needs", "opt")[0].click();
+  t.app.open("esc:ESC-0007");
+  byClass(t.doc, "h-pv", "opt")[0].click();
   await settle();
   const p = posts(t);
   assert.equal(p.length, 1);
@@ -92,16 +94,16 @@ test("choose -> plan POST with CSRF + JSON -> confirm panel -> Confirm -> answer
   assert.equal(p[0].opts.headers["X-NW-CSRF"], "nonce.mac");
   assert.equal(p[0].opts.headers["Content-Type"], "application/json");
   assert.deepEqual(JSON.parse(p[0].opts.body), { form: "choose", choose: 1 });
-  const panel = byClass(t.doc, "needs", "confirm")[0];
+  const panel = byClass(t.doc, "h-pv", "confirm")[0];
   assert.ok(panel.textContent.includes("chose 1 (resume)") && panel.textContent.includes("The conductor resumes it."));
-  byClass(t.doc, "needs", "primary")[0].click();
+  byClass(t.doc, "h-pv", "primary")[0].click();
   await settle();
   const p2 = posts(t);
   assert.equal(p2.length, 2);
   assert.equal(p2[1].url, "/api/escalations/ESC-0007/answer");
   assert.deepEqual(JSON.parse(p2[1].opts.body), { form: "choose", choose: 1, plan_token: "123.tok" });
-  assert.ok(t.doc.getElementById("needs").textContent.includes("ESC-0007 answered: chose 1 (resume)"));
-  assert.ok(!t.doc.getElementById("needs").textContent.includes("Ship it?"), "the answered escalation left after the refresh");
+  assert.ok(t.doc.getElementById("h-pv").textContent.includes("ESC-0007 answered: chose 1 (resume)"));
+  assert.ok(!t.doc.getElementById("h-pv").textContent.includes("Ship it?"), "the answered escalation left after the refresh");
 });
 
 test("Cancel posts nothing more; a 409 shows who answered and when", async () => {
@@ -113,16 +115,17 @@ test("Cancel posts nothing more; a 409 shows who answered and when", async () =>
     : resp(409, { status: "answered", by: "human", at: "2026-11-04T10:01:00+00:00", error: "ESC-0007 is answered" }))]);
   t.app.start();
   await settle();
-  byClass(t.doc, "needs", "opt")[1].click();
+  t.app.open("esc:ESC-0007");
+  byClass(t.doc, "h-pv", "opt")[1].click();
   await settle();
-  const cancel = byTag(t.doc, "needs", "button").find((b) => b.textContent === "Cancel");
+  const cancel = byTag(t.doc, "h-pv", "button").find((b) => b.textContent === "Back");
   cancel.click();
   await settle();
   assert.equal(posts(t).length, 1);
-  assert.equal(byClass(t.doc, "needs", "confirm").length, 0);
-  byClass(t.doc, "needs", "opt")[0].click();
+  assert.equal(byClass(t.doc, "h-pv", "confirm").length, 0);
+  byClass(t.doc, "h-pv", "opt")[0].click();
   await settle();
-  const msg = byClass(t.doc, "needs", "msg")[0].textContent;
+  const msg = byClass(t.doc, "h-pv", "msg")[0].textContent;
   assert.ok(msg.startsWith("Already answered by human at 2026-11-04T10:01:00+00:00"), msg);
 });
 
@@ -132,19 +135,20 @@ test("text and override forms post their fields; a stale CSRF says reload", asyn
   t.routes.push([(u) => u.endsWith("/plan"), () => resp(403, { reason: "bad_csrf", error: "x" })]);
   t.app.start();
   await settle();
-  const [text, reason] = byTag(t.doc, "needs", "textarea");
+  t.app.open("esc:ESC-0007");
+  const [text, reason] = byTag(t.doc, "h-pv", "textarea");
   text.value = "go REST"; text.fire("input");
-  byTag(t.doc, "needs", "button").find((b) => b.textContent === "Answer with this text").click();
+  byTag(t.doc, "h-pv", "button").find((b) => b.textContent === "Answer with this text").click();
   await settle();
   assert.deepEqual(JSON.parse(posts(t)[0].opts.body), { form: "text", text: "go REST" });
-  assert.ok(byClass(t.doc, "needs", "msg")[0].textContent.includes("reload"));
-  const boxes = byTag(t.doc, "needs", "input").filter((i) => i.attrs.type === "checkbox");
+  assert.ok(byClass(t.doc, "h-pv", "msg")[0].textContent.includes("reload"));
+  const boxes = byTag(t.doc, "h-pv", "input").filter((i) => i.attrs.type === "checkbox");
   boxes.forEach((b) => { b.checked = true; b.fire("change"); });
-  const r2 = byTag(t.doc, "needs", "textarea")[1];
+  const r2 = byTag(t.doc, "h-pv", "textarea")[1];
   r2.value = "accepted"; r2.fire("input");
-  const note = byTag(t.doc, "needs", "input").find((i) => i.attrs.type !== "checkbox");
+  const note = byTag(t.doc, "h-pv", "input").find((i) => i.attrs.type !== "checkbox");
   note.value = "from the phone"; note.fire("input");
-  byTag(t.doc, "needs", "button").find((b) => b.textContent === "Plan this override").click();
+  byTag(t.doc, "h-pv", "button").find((b) => b.textContent === "Plan this override").click();
   await settle();
   assert.deepEqual(JSON.parse(posts(t)[1].opts.body),
     { form: "override", waive: ["rev#0"], attest: ["AC 4 sorted"], reason: "accepted", note: "from the phone" });
@@ -158,25 +162,32 @@ test("an auto-applied answer is offered for reversal; an unanswerable one has no
     auto_applied: [{ ...ESC, id: "ESC-0009", reversible: true, auto_answer: "chose 1 (resume)" }] }))]);
   t.app.start();
   await settle();
-  const nodes = byClass(t.doc, "needs", "esc");
-  const e8 = nodes.find((n) => n.attrs["data-esc"] === "ESC-0008");
-  const e9 = nodes.find((n) => n.attrs["data-esc"] === "ESC-0009");
+  t.app.open("esc:ESC-0008");
+  const e8 = byClass(t.doc, "h-pv", "esc")[0];
   assert.equal(e8.find((n) => n.tag === "button" && !n.classList.contains("camp")).length, 0);
   assert.ok(e8.textContent.includes("Waiting for the campaign to park"));
+  t.app.open("auto:");
+  const e9 = byClass(t.doc, "h-pv", "esc").find((n) => n.attrs["data-esc"] === "ESC-0009");
   assert.ok(e9.textContent.includes("auto-applied: chose 1 (resume)"));
   assert.ok(e9.find((n) => n.classList.contains("opt")).length === 2);
 });
 
-test("typing survives an unrelated snapshot (the inbox is not re-rendered)", async () => {
+test("typing and the focus survive a snapshot that redraws the open preview", async () => {
   const t = setup();
   let rev = "r1";
-  t.routes.push([(u) => u === "/api/snapshot", () => resp(200, { ...snap({ escalations: [ESC] }, rev), totals: { active: rev === "r1" ? 1 : 2 } })]);
+  t.routes.push([(u) => u === "/api/snapshot", () => resp(200, { ...snap({ escalations: [ESC] }, rev), totals: { spend_today_usd: rev === "r1" ? 1 : 2 } })]);
   t.app.start();
   await settle();
-  const before = t.doc.getElementById("needs").replaced;
+  t.app.open("esc:ESC-0007");
+  const box = byTag(t.doc, "h-pv", "textarea")[0];
+  box.value = "typed";
+  box.fire("input");
+  box.focus();
   rev = "r2";
   await t.clock.advance(15000, settle);
-  assert.equal(t.doc.getElementById("needs").replaced, before);
+  const now = byTag(t.doc, "h-pv", "textarea")[0];
+  assert.equal(now.value, "typed");
+  assert.equal(t.doc.activeElement, now);
 });
 
 test("drilldown: #/c/<cid> shows the campaign, its timeline and the live tail; leaving aborts it", async () => {
@@ -307,13 +318,13 @@ test("SPEC-0433: a story that failed falls back to the raw events (or the old ti
 const PLAN_OK = () => resp(200, { plan: { summary: "chose 1 (resume)" }, effect: "The conductor resumes it.", plan_token: "1.tok" });
 const page = (csrf) => ({ status: 200, headers: { get: () => null },
   text: async () => `<!doctype html><meta name="nw-csrf" content="${csrf}">`, json: async () => null });
-const escIds = (t) => byClass(t.doc, "needs", "esc").map((n) => n.attrs["data-esc"]);
-const msgs = (t) => byClass(t.doc, "needs", "msg").map((n) => n.textContent);
+const escIds = (t) => byClass(t.doc, "h-pv", "esc").map((n) => n.attrs["data-esc"]);
+const msgs = (t) => byClass(t.doc, "h-pv", "msg").map((n) => n.textContent);
 
 async function planAndConfirm(t) {
-  byClass(t.doc, "needs", "opt")[0].click();
+  byClass(t.doc, "h-pv", "opt")[0].click();
   await settle();
-  byClass(t.doc, "needs", "primary")[0].click();
+  byClass(t.doc, "h-pv", "primary")[0].click();
   await settle();
 }
 
@@ -324,10 +335,11 @@ test("SPEC-0434: a 200 answer removes the escalation at once, even while the ser
   t.routes.push([(u) => u.endsWith("/answer"), () => resp(200, { summary: "chose 1 (resume)" })]);
   t.app.start();
   await settle();
+  t.app.open("esc:ESC-0007");
   const before = t.calls.filter((c) => c.url === "/api/snapshot").length;
   await planAndConfirm(t);
   assert.deepEqual(escIds(t), [], "gone before any new snapshot");
-  assert.ok(t.doc.getElementById("needs").textContent.includes("Nothing needs you."));
+  assert.equal(byClass(t.doc, "h-body", "need-bar").length, 0);
   assert.ok(/^\d\d:\d\d:\d\d ESC-0007 answered/.test(msgs(t)[0]), msgs(t)[0]);
   assert.equal(t.calls.filter((c) => c.url === "/api/snapshot").length, before + 1, "refetched at once");
   await t.clock.advance(30000, settle);                  // 304s / the same rev: still hidden
@@ -346,6 +358,7 @@ test("SPEC-0434: a snapshot without the answered id ends the hiding (a later re-
   t.routes.push([(u) => u.endsWith("/answer"), () => { listed = false; rev = "r2"; return resp(200, { summary: "s" }); }]);
   t.app.start();
   await settle();
+  t.app.open("esc:ESC-0007");
   await planAndConfirm(t);
   assert.equal(t.app.rev(), "r2");
   listed = true; rev = "r3";                              // escalated again under the same id
@@ -361,11 +374,12 @@ test("SPEC-0434: bad_csrf on a plan refreshes the value from / and retries the p
   t.routes.push([(u) => u.endsWith("/plan"), PLAN_OK]);
   t.app.start();
   await settle();
-  byClass(t.doc, "needs", "opt")[0].click();
+  t.app.open("esc:ESC-0007");
+  byClass(t.doc, "h-pv", "opt")[0].click();
   await settle();
   const p = posts(t);
   assert.deepEqual(p.map((c) => c.opts.headers["X-NW-CSRF"]), ["nonce.mac", "fresh.value"]);
-  assert.equal(byClass(t.doc, "needs", "confirm").length, 1);
+  assert.equal(byClass(t.doc, "h-pv", "confirm").length, 1);
   assert.deepEqual(msgs(t), []);
 });
 
@@ -380,18 +394,19 @@ test("SPEC-0434: bad_csrf on an answer never re-sends it blind: re-plan, confirm
   t.routes.push([(u) => u.endsWith("/answer"), () => resp(200, { summary: "chose 1 (resume)" })]);
   t.app.start();
   await settle();
-  byClass(t.doc, "needs", "opt")[0].click();
+  t.app.open("esc:ESC-0007");
+  byClass(t.doc, "h-pv", "opt")[0].click();
   await settle();
   csrfOk = "after.restart";                               // the server restarted with a new secret
-  byClass(t.doc, "needs", "primary")[0].click();
+  byClass(t.doc, "h-pv", "primary")[0].click();
   await settle();
   const answers = () => posts(t).filter((c) => c.url.endsWith("/answer"));
   assert.equal(answers().length, 1, "the refused answer was not re-sent");
-  assert.equal(byClass(t.doc, "needs", "confirm").length, 1, "a fresh confirm panel");
+  assert.equal(byClass(t.doc, "h-pv", "confirm").length, 1, "a fresh confirm panel");
   assert.ok(msgs(t).some((m) => m.includes("restarted") && m.includes("confirm again")), msgs(t).join("|"));
   assert.equal(posts(t).at(-1).url, "/api/escalations/ESC-0007/plan");
   assert.equal(posts(t).at(-1).opts.headers["X-NW-CSRF"], "after.restart");
-  byClass(t.doc, "needs", "primary")[0].click();
+  byClass(t.doc, "h-pv", "primary")[0].click();
   await settle();
   assert.equal(answers().length, 2);
   assert.deepEqual(escIds(t), []);
@@ -407,11 +422,12 @@ test("SPEC-0434: a bad plan token and an expired confirmation re-plan once; a se
     : resp(409, { status: "plan_expired", error: "the confirmation expired: plan the answer again" }))]);
   t.app.start();
   await settle();
+  t.app.open("esc:ESC-0007");
   await planAndConfirm(t);
-  assert.equal(byClass(t.doc, "needs", "confirm").length, 1);
-  byClass(t.doc, "needs", "primary")[0].click();
+  assert.equal(byClass(t.doc, "h-pv", "confirm").length, 1);
+  byClass(t.doc, "h-pv", "primary")[0].click();
   await settle();
-  assert.equal(byClass(t.doc, "needs", "confirm").length, 0, "one automatic re-plan only");
+  assert.equal(byClass(t.doc, "h-pv", "confirm").length, 0, "one automatic re-plan only");
   assert.ok(msgs(t).some((m) => m.includes("confirmation expired")), msgs(t).join("|"));
 });
 
@@ -428,12 +444,39 @@ test("SPEC-0434: a network error, a timeout and a non-JSON 502 on an answer each
     }]);
     t.app.start();
     await settle();
+    t.app.open("esc:ESC-0007");
     await planAndConfirm(t);
     if (kind === "hang") {
-      assert.ok(byClass(t.doc, "needs", "primary")[0].textContent === "Answering…");
+      assert.ok(byClass(t.doc, "h-pv", "primary")[0].textContent === "Answering…");
       await t.clock.advance(20000, settle);
     }
     assert.ok(msgs(t).some((m) => m.includes(want)), `${kind}: ${msgs(t).join("|")}`);
     assert.deepEqual(escIds(t), ["ESC-0007"], `${kind}: still listed (the outcome is the server's)`);
+  }
+});
+
+test("SPEC-0661: a note changed after planning is planned again, then answered at once only if nothing else differs", async () => {
+  for (const [second, answers] of [["The conductor resumes it.", 1], ["Something else happens.", 0]]) {
+    const t = setup();
+    let plans = 0;
+    t.routes.push([(u) => u === "/api/snapshot", () => resp(200, snap({ escalations: [ESC] }))]);
+    t.routes.push([(u) => u.endsWith("/plan"), () => { plans += 1; return resp(200, { plan: { summary: "chose 1" },
+      effect: plans === 1 ? "The conductor resumes it." : second, plan_token: "tok" + plans }); }]);
+    t.routes.push([(u) => u.endsWith("/answer"), () => resp(200, { summary: "done" })]);
+    t.app.start();
+    await settle();
+    t.app.open("esc:ESC-0007");
+    byClass(t.doc, "h-pv", "opt")[0].click();
+    await settle();
+    const note = byTag(t.doc, "h-pv", "textarea").pop();
+    note.value = "late note";
+    note.fire("input");
+    byClass(t.doc, "h-pv", "primary")[0].click();
+    await settle();
+    const sent = posts(t).filter((c) => c.url.endsWith("/answer")).map((c) => JSON.parse(c.opts.body));
+    assert.equal(plans, 2);
+    assert.equal(sent.length, answers);
+    if (answers) assert.deepEqual([sent[0].note, sent[0].plan_token], ["late note", "tok2"]);
+    else assert.ok(byClass(t.doc, "h-pv", "confirm")[0].textContent.includes(second));
   }
 });

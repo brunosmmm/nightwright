@@ -2,7 +2,7 @@
 id: SPEC-0661
 title: "Main dashboard page: one-screen grid of running items, built to the approved mockup"
 short_title: "One-screen dashboard home"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -330,6 +330,17 @@ States the mockup does not draw, decided here in the same visual language:
   (status line, Delivered strip, footer, attempt chips) are rewritten against the new page, not
   deleted without a replacement; attempt-rule tests stay unchanged. Tests that expect only held
   stewards, or "conductor down" with no conductor cursor, change to the new rules.
+
+### Test record (2026-12-25)
+
+Dashboard tests: 811 passed, 4 failed; the 4 were then fixed. All but the last assertion fix in test_dashboard_page.py were re-run. Side-by-side manual check not done. Affected tests left to gating.
+
+### As shipped
+
+- home.js reads `progress` itself; `progressModel` is not reused.
+- A live runner heartbeat in its preview is "Ns before the last change" and does not tick (`rev` ignores it).
+- "steward down" counts only `steward...` addresses, so an unheld `human` mailbox does not raise it.
+- `queue_payload` skips the spec-round ledger read for terminal campaigns in the dashboard.
 
 ## Rollout / migration
 

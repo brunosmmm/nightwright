@@ -24,13 +24,14 @@ from . import settings
 SCHEMA = "nw.dashboard.v1"
 TOP_KEYS = ("schema", "generated_at", "rev", "health", "totals", "slots", "gate_pools",
             "active", "needs_you", "conductor_handling", "waiting", "backlog", "delivered",
-            "recent_events", "inbox", "flow_definition")
+            "recent_events", "inbox", "flow_definition", "gate_slots", "spec_reviews", "main")
 RECENT_TYPES = ("merged", "handed_off", "abandoned", "run_failed", "parked", "resumed",
                 "escalation", "escalation_answered", "escalation_withdrawn", "runner_dead",
                 "lease_stale", "cost_warning", "worker_failed")
 RECENT_N = 20
 RECENT_WINDOW = 256 * 1024
 BACKLOG_TOP = 5
+STEWARD_KEEP_S = 24 * 3600      # SPEC-0661: an unheld steward is listed while its cursor is younger
 # Keys `dashboard_payload` derives from "now" without the `_age_s` suffix: they move with the
 # clock alone, so `rev` ignores them like the `*_age_s` keys (As shipped, SPEC-0401).
 NOW_RELATIVE_KEYS = frozenset({"age_s", "elapsed_s", "held_s", "waiting_s", "waited_s"})
@@ -136,12 +137,17 @@ def watermark(cfg) -> tuple:
     (`LEASE_CLOCK_KEYS`), so it stays stable when nothing else changed."""
     from .. import herdr_autowatch as AW
     from .. import mailbox as M
+    from .. import redmain as RM
+    from .. import spec_review as SR
     lease = _stat(L.lease_path(cfg))
     return (_stat(E.events_path(cfg)), ESC.signature(cfg),
             lease[1] if lease else None, campaigns_signature(cfg),
             (_tree_signature(E.cursors_dir(cfg)), _tree_signature(GS.slots_dir(cfg)),
              _tree_signature(M.mailbox_dir(cfg)), _stat(AW.state_path(cfg)),
-             liveness_signature(cfg)))
+             liveness_signature(cfg)),
+            tuple((p.parent.name, _stat(p)) for p in
+                  sorted((store.agentic_dir(cfg) / "projects").glob(f"*/{RM.FILE}"))),
+            _stat(SR.journal_path(cfg)))
 
 
 # ---- rev ---------------------------------------------------------------------------------
@@ -170,6 +176,9 @@ def compute_rev(doc: dict) -> str:
     if isinstance(lease, dict):
         body["health"]["runner"]["lease"] = {k: v for k, v in lease.items()
                                              if k not in LEASE_CLOCK_KEYS}
+    runner = (body.get("health") or {}).get("runner")
+    if isinstance(runner, dict):                    # SPEC-0661: moves on every heartbeat
+        runner.pop("last_heartbeat_at", None)
     raw = json.dumps(body, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
@@ -264,7 +273,30 @@ def _stewards(rows) -> list[dict]:
     if _failed(rows):
         return rows
     return [{"address": r["reader"][len("mailbox:"):], "pid": r.get("pid"), "lag": r.get("lag")}
-            for r in rows if r.get("kind") == "mailbox" and r.get("held")]
+            for r in rows if r.get("kind") == "mailbox"
+            and (r.get("held") or (r.get("cursor_age_s") is not None
+                                   and r["cursor_age_s"] < STEWARD_KEEP_S))]
+
+
+def _main_red(cfg) -> dict:
+    """SPEC-0661: the open red-main episodes, one per project."""
+    from .. import redmain as RM
+    out = []
+    for p in sorted((store.agentic_dir(cfg) / "projects").glob(f"*/{RM.FILE}")):
+        rec = RM.read(cfg, p.parent.name)
+        if not rec or not rec.get("open"):
+            continue
+        fixes = [f.get("campaign") for f in rec.get("fixes") or [] if not f.get("outcome")]
+        out.append({"project": p.parent.name, "opened_at": rec.get("opened_at"),
+                    "fix_campaign": fixes[-1] if fixes else None,
+                    "failing": list(rec.get("failing") or [])})
+    return {"red": out}
+
+
+def _spec_reviews(dp) -> list[dict]:
+    """A running row carries no duration, so `rev` does not move with the clock."""
+    return [{**r, "duration_s": None} if r.get("status") == "running" else r
+            for r in dp.get("spec_reviews") or []]
 
 
 def _herdr_watch(cfg):
@@ -297,7 +329,7 @@ def build(cfg, now=None) -> dict:
     _require_data_dir(cfg)
     now = now or dt.datetime.now().astimezone()
     with Q.read_once(reuse_parsed=True):            # SPEC-0656: at most one org parse
-        dp = _safe(Q.dashboard_payload, cfg, now=now)
+        dp = _safe(Q.dashboard_payload, cfg, now=now, recent=None)
     tail = _safe(_tail_events, cfg)
     # events lag from the tail's last id (ids are contiguous), never a read of the whole log
     last_id = None if _failed(tail) else _last_id(tail)
@@ -306,11 +338,12 @@ def build(cfg, now=None) -> dict:
     def runner(dp):
         lease = dp.get("lease")
         return {"lease": lease, "runner_code": dp.get("runner_code"),
-                "draining": (lease or {}).get("draining")}
+                "draining": (lease or {}).get("draining"),
+                "last_heartbeat_at": (L.read_lease(cfg) or {}).get("heartbeat_at")}
 
     def backlog(dp):
         rows_ = dp.get("backlog") or []
-        return {"count": len(rows_), "top": with_waits(rows_[:BACKLOG_TOP])}
+        return {"count": len(rows_), "top": with_waits(rows_[:BACKLOG_TOP]), "rows": rows_}
 
     # SPEC-0610: the card sections' rows with their flow overlay; the inbox keeps `dp`'s rows
     cards = dp if _failed(dp) else _safe(FC.decorate, cfg, dp)
@@ -346,6 +379,9 @@ def build(cfg, now=None) -> dict:
         # SPEC-0403: the full inbox, from the `needs_you` rows already computed
         "inbox": IB.build_inbox(cfg, _dp_section(dp, lambda d: d["needs_you"])),
         "flow_definition": _safe(FL.compact_definition),
+        "gate_slots": _dp_section(dp, lambda d: d.get("gate_slots")),
+        "spec_reviews": _dp_section(dp, _spec_reviews),
+        "main": _safe(_main_red, cfg),
     }
     doc["rev"] = compute_rev(doc)
     return doc

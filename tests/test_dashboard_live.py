@@ -93,7 +93,7 @@ def test_page_goes_live_updates_and_reopens_over_real_http(live):
         for ev in events(p):
             seen[ev["at"]] = ev
             if ev["at"] == "live":
-                assert ev["indicator"] == "live"
+                assert ev["indicator"] == "stopped"     # no runner here (SPEC-0661)
                 assert all("token" not in u and "Bearer" not in u for u in ev["urls"])
                 ledger_run_end(s.cfg, ACTIVE, 9.0)            # a queue change; no reload
             if ev["at"] in ("reopened", "timeout", "error"):
@@ -122,5 +122,5 @@ def test_page_falls_back_to_polling_when_the_stream_answers_503(live):
         hog.close()
     assert p.returncode == 0, err
     ev = [json.loads(ln) for ln in out.splitlines()][-1]
-    assert ev["indicator"] == "polling" and ev["mode"] == "polling"
-    assert ev["spend"].startswith("spend today"), "the snapshot still rendered through polling"
+    assert ev["indicator"] == "stopped" and ev["mode"] == "polling"
+    assert "today $" in ev["spend"], "the snapshot still rendered through polling"

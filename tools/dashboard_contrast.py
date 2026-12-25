@@ -19,7 +19,8 @@ PAIRS: list[tuple[str, str, float]] = (
      for fg in ("--fg", "--muted", "--c-ok", "--c-wait", "--c-repeat", "--c-fail", "--c-cost",
                 "--c-cost-near")
      for bg in ("--bg", "--card")]
-    + [("--c-on-ok", "--c-ok", TEXT), ("--c-on-fail", "--c-fail", TEXT)]
+    + [("--c-on-ok", "--c-ok", TEXT), ("--c-on-fail", "--c-fail", TEXT),
+       ("--c-on-wait", "--c-wait", TEXT)]
     + [("--fg", f"--c-time-{n}", TEXT) for n in range(1, 5)]
     + [("--c-queue", "--card", NON_TEXT), ("--grey", "--card", NON_TEXT)]
     # SPEC-0638: text on the roadmap's tinted blocks and on its inverted panel
