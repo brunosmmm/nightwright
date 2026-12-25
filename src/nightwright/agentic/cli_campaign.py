@@ -491,7 +491,13 @@ def waits_period(since, until, now) -> dict:
 
 
 def print_waits(doc) -> None:
-    """The text form of an `nw.waits.v1` or `nw.waits.project.v1` document."""
+    """The text form of an `nw.waits.v1` or `nw.waits.project.v1` document, as plain text (no
+    markup, no control characters)."""
+    from .dashboard.campaign import clean
+
+    def say(line, to=console):
+        to.print(Text(clean(line)), soft_wrap=True)
+
     def took(s):
         s = int(round(s))
         h, m = divmod(s // 60, 60)
@@ -504,20 +510,20 @@ def print_waits(doc) -> None:
         return sorted((kv for kv in totals["causes"].items() if kv[1]), key=lambda kv: -kv[1])
 
     total = doc["totals"]
-    click.echo(f"{doc.get('campaign') or doc['project']}: working {took(total['work_s'])}, "
-               f"waiting {took(total['wait_s'])}")
+    say(f"{doc.get('campaign') or doc['project']}: working {took(total['work_s'])}, "
+        f"waiting {took(total['wait_s'])}")
     for c, s in ranked(total):
-        click.echo(f"  {cause(c)}: {took(s)}")
+        say(f"  {cause(c)}: {took(s)}")
     for seg in doc.get("segments") or []:
         if seg["kind"] == "wait":
-            click.echo(f"{seg['start']}  {seg['end']}  {cause(seg['cause'], seg['detail'])}")
+            say(f"{seg['start']}  {seg['end']}  {cause(seg['cause'], seg['detail'])}")
     for row in doc.get("campaigns") or []:
         top = ranked(row["totals"])
         largest = f", mostly {cause(top[0][0])} {took(top[0][1])}" if top else ""
-        click.echo(f"{row['campaign']}  {row['state']}  working {took(row['totals']['work_s'])}, "
-                   f"waiting {took(row['totals']['wait_s'])}{largest}")
+        say(f"{row['campaign']}  {row['state']}  working {took(row['totals']['work_s'])}, "
+            f"waiting {took(row['totals']['wait_s'])}{largest}")
     for gap in doc["gaps"]:
-        click.echo(f"gap: {gap}", err=True)
+        say(f"gap: {gap}", R.err_console)
 
 
 def attach(campaign_group):

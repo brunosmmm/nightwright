@@ -315,6 +315,9 @@ intact.
     campaign slot 30h 10m, dependency 29h 14m, other 19h 52m, runner restart 2h 31m, parked
     1h 42m, merge held 20m 48s. `gaps` lists the runs still in flight as having no run record.
 
+- After the first gate: the `waits` commands print their text through Rich (SPEC-0185 guard).
+  `tests/test_rich_output_guard.py` and `tests/test_waits.py`: 24 passed.
+
 ### As shipped
 
 Additions and choices beyond the Design:
