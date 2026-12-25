@@ -362,7 +362,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0556](./specs/0556-resumable-implementer-and-reviewer-sessions.md) | Resumable implementer and reviewer sessions per backend, with a fresh-session fallback | feature | in-progress | — | 2026-11-11 |
 | [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) | Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) | feature | accepted | — | 2026-11-12 |
 | [SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) | Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow | epic | accepted | M9: agentic workflow | 2026-12-21 |
-| [SPEC-0648](./specs/0648-run-page-redesign-2-3-one-screen-campaign-page.md) | Run page redesign 2/3: one-screen campaign page with the dataflow drawing, a time chart and a findings pane | feature | proposed | — | 2026-12-25 |
+| [SPEC-0648](./specs/0648-run-page-redesign-2-3-one-screen-campaign-page.md) | Run page redesign 2a: the campaign page's identity line, rounds and dataflow drawing | feature | proposed | — | 2026-12-25 |
 
 ## Done
 
