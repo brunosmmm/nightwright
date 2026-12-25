@@ -10,6 +10,10 @@ import yaml
 DELIVERED_CHILD = frozenset({"done", "superseded"})
 DECIDED_CHILD = DELIVERED_CHILD | {"rejected"}
 
+# `## Split remainders` lines (SPEC-0665)
+_SEP = " — "
+_SPEC_REF_RE = re.compile(r"SPEC-\d{4}")
+_IDEA_REF_RE = re.compile(r"IDEA-\d+")
 _FENCE_LINE_RE = re.compile(r"^\s*(```|~~~)")
 _INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 _PLACEHOLDER_RES = (
@@ -53,6 +57,180 @@ def epic_tally(statuses) -> dict:
     return {"total": len(statuses), "delivered": delivered, "rejected": rejected,
             "undecided": sum(s not in DECIDED_CHILD for s in statuses),
             "all_rejected": bool(statuses) and rejected == len(statuses)}
+
+
+def _remainder_blocks(text):
+    """The section's `[is bullet, line]` blocks; an indented line continues the one above."""
+    blocks = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        if line[0].isspace() and blocks:
+            blocks[-1][1] += " " + line.strip()
+        else:
+            blocks.append([line.startswith("- "), line.strip()])
+    return blocks
+
+
+def _parse_remainder(line):
+    """The entry of one bullet, or a string saying what is wrong with it."""
+    def entry(kind, ref=None, title=None, scope=None, reason=None):
+        return {"kind": kind, "ref": ref, "title": title, "scope": scope, "reason": reason,
+                "line": line}
+
+    text = line[2:].strip()
+    if text.startswith("dropped:"):
+        reason, sep, title = text[len("dropped:"):].rpartition(_SEP)
+        if not (sep and reason.strip() and title.strip()):
+            return "expected `dropped: REASON — TITLE`"
+        return entry("dropped", title=title.strip(), reason=reason.strip())
+    if text.startswith("deferred:"):
+        ref, _, reason = text[len("deferred:"):].strip().partition(_SEP)
+        if not (_IDEA_REF_RE.fullmatch(ref.strip()) and reason.strip()):
+            return "expected `deferred: IDEA-NNN — REASON`"
+        return entry("deferred", ref=ref.strip(), reason=reason.strip())
+    head, _, rest = text.partition(_SEP)
+    head, rest = head.strip(), rest.strip()
+    if _SPEC_REF_RE.fullmatch(head):
+        if not rest or _SEP in rest:
+            return "expected `SPEC-NNNN — TITLE`"
+        return entry("spec", ref=head, title=rest)
+    if _IDEA_REF_RE.fullmatch(head):
+        title, _, scope = rest.partition(_SEP)
+        if not (title.strip() and scope.strip()):
+            return "expected `IDEA-NNN — TITLE — SCOPE`"
+        return entry("idea", ref=head, title=title.strip(), scope=scope.strip())
+    if not (head and rest):
+        return "expected `TITLE — SCOPE`"
+    return entry("unfiled", title=head, scope=rest)
+
+
+def _title_key(title):
+    return " ".join(title.split()).casefold()
+
+
+def parse_remainders(body):
+    """`(entries, problems)` of a spec body's `## Split remainders` section (SPEC-0665). An entry
+    is `{kind, ref, title, scope, reason, line}`, a problem `{line, problem}`. A body without the
+    section has neither."""
+    text = sections(body).get("Split remainders")
+    if text is None:
+        return [], []
+    blocks = _remainder_blocks(text)
+    if blocks == [[False, "None."]]:
+        return [], []
+    if not blocks:
+        return [], [{"line": "(empty section)", "problem": "the section is empty; write `None.`"}]
+    entries, problems, titles = [], [], set()
+    for bullet, line in blocks:
+        got = _parse_remainder(line) if bullet else "expected `None.` or a `- ` bullet"
+        if isinstance(got, dict) and got["title"]:
+            key = _title_key(got["title"])
+            if key in titles:
+                got = "a second line with this title"
+            titles.add(key)
+        if isinstance(got, str):
+            problems.append({"line": line, "problem": got})
+        else:
+            entries.append(got)
+    return entries, problems
+
+
+def _id_list(value):
+    values = value if isinstance(value, (list, tuple)) else [value]
+    return [str(v).strip() for v in values if v]
+
+
+def open_remainders(spec_id, specs, body_of=None):
+    """The unaccounted `(spec id, line)` pairs of `spec_id` and its `parent:` children, rejected
+    ones included, and of every spec their lines lead to (SPEC-0665). `specs` maps id to
+    `(front matter, body)`; `body_of(id)` supplies a body the map does not carry."""
+    successors, by_idea, children = {}, {}, []
+    for sid, entry in specs.items():
+        fm = entry[0]
+        for old in _id_list(fm.get("supersedes")):
+            successors.setdefault(old, set()).add(sid)
+        successors.setdefault(sid, set()).update(_id_list(fm.get("superseded_by")))
+        if fm.get("source_idea"):
+            by_idea.setdefault(str(fm["source_idea"]).strip().upper(), []).append(sid)
+        if str(fm.get("parent") or "").strip() == spec_id:
+            children.append(sid)
+    parsed = {}
+
+    def parse(sid):
+        if sid not in parsed:
+            body = body_of(sid) if body_of else specs[sid][1]
+            parsed[sid] = parse_remainders(body or "")
+        return parsed[sid]
+
+    def status(sid):
+        return str(specs[sid][0].get("status") or "").lower() if sid in specs else ""
+
+    def settled(sid, above=frozenset()):
+        if sid in above or status(sid) not in DECIDED_CHILD:
+            return False
+        return status(sid) != "superseded" or all(
+            settled(n, above | {sid}) for n in successors.get(sid, ()))
+
+    def later(sid):
+        """The successors of a superseded spec, through successors superseded in turn."""
+        found, todo = set(), [sid]
+        while todo:
+            cur = todo.pop()
+            if status(cur) == "superseded":
+                new = successors.get(cur, set()) - found
+                found |= new
+                todo.extend(new)
+        return found
+
+    def carried(sid):
+        """The references, titles and malformed lines that successors of `sid` hold."""
+        refs, titles, lines = set(), set(), set()
+        for nxt in later(sid):
+            if nxt == sid or nxt not in specs or sid in later(nxt):
+                continue
+            entries, problems = parse(nxt)
+            refs.update(e["ref"] for e in entries if e["ref"])
+            titles.update(_title_key(e["title"]) for e in entries if e["title"])
+            lines.update(p["line"] for p in problems)
+        return refs, titles, lines
+
+    todo, seen, out = [spec_id] + sorted(children), set(), []
+    while todo:
+        sid = todo.pop(0)
+        if sid in seen or sid not in specs:
+            continue
+        seen.add(sid)
+        if status(sid) == "superseded":
+            todo.extend(sorted(successors.get(sid, ())))
+        refs, titles, lines = carried(sid)
+        entries, problems = parse(sid)
+        found = [p["line"] for p in problems if p["line"] not in lines]
+        for e in entries:
+            kind, ref = e["kind"], e["ref"]
+            if ref in refs or (e["title"] and _title_key(e["title"]) in titles):
+                continue
+            targets = [ref] if kind == "spec" else by_idea.get(ref, []) if kind == "idea" else []
+            todo.extend(sorted(targets))
+            if kind == "unfiled" or (kind in ("spec", "idea")
+                                     and not (targets and all(map(settled, targets)))):
+                found.append(e["line"])
+        out.extend((sid, line) for line in dict.fromkeys(found))
+    return out
+
+
+def read_spec_map(paths) -> dict:
+    """`{id: (front matter, body)}` of the spec files among `paths`, as `open_remainders` takes
+    it; a file that cannot be read or has no id is left out."""
+    out = {}
+    for path in paths:
+        try:
+            fm, body = split_frontmatter(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, yaml.YAMLError):
+            continue
+        if isinstance(fm, dict) and fm.get("id"):
+            out[str(fm["id"])] = (fm, body)
+    return out
 
 
 def first_placeholder(text):

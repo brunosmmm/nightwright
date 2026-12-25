@@ -2,7 +2,7 @@
 id: SPEC-0665
 title: "Split remainders are accounted: an epic cannot close over open scope"
 short_title: "Epics cannot close over open scope"
-status: accepted
+status: done
 source_idea: IDEA-961
 owner: user
 created: 2026-12-25
@@ -143,21 +143,21 @@ rules.
 
 ## Acceptance criteria
 
-- [ ] `parse_remainders` reads each of the five line forms and `None.`, and reports malformed
+- [x] `parse_remainders` reads each of the five line forms and `None.`, and reports malformed
       lines, with equal results in `specmeta` and the `tools/spec_lint.py` copy.
-- [ ] `open_remainders` returns the pairs of Design 2 for unfiled, malformed, dropped, deferred,
+- [x] `open_remainders` returns the pairs of Design 2 for unfiled, malformed, dropped, deferred,
       idea and spec lines, including transitive and cyclic references.
-- [ ] It counts a rejected child's lines, counts a line of a `superseded` spec exactly once when a
+- [x] It counts a rejected child's lines, counts a line of a `superseded` spec exactly once when a
       successor carries it and still once when none does, and does not treat a superseded
       reference as settled while a successor is undecided.
-- [ ] The linter fails a `done` epic with an unticked Breakdown box or an open remainder, and
+- [x] The linter fails a `done` epic with an unticked Breakdown box or an open remainder, and
       passes it once every box is ticked and every remainder accounted.
-- [ ] The ledger rollup (non-zero counts only), `nw spec verify` and the next hint report open
+- [x] The ledger rollup (non-zero counts only), `nw spec verify` and the next hint report open
       scope as in Design 3.
-- [ ] The Roadmap's `open_scope` equals the linter's count, including with a `done` follow-on spec
+- [x] The Roadmap's `open_scope` equals the linter's count, including with a `done` follow-on spec
       found by `source_idea` that is not a child; `closable` and the blocker words follow it.
-- [ ] `spec_drift` reports a remainder line changed to `dropped:` or `deferred:` in a worktree spec.
-- [ ] The templates and `SCHEMA.md` document the section as in Design 4, and `tools/spec_lint.py`
+- [x] `spec_drift` reports a remainder line changed to `dropped:` or `deferred:` in a worktree spec.
+- [x] The templates and `SCHEMA.md` document the section as in Design 4, and `tools/spec_lint.py`
       exits 0 on the repo.
 
 ## Test plan
@@ -174,6 +174,28 @@ rules.
   Breakdown count.
 - **Regression guard:** existing `tests/test_spec_lint_epic_children.py` and
   `tests/test_docs_epic_rejected.py` pass; specs without the section lint as before.
+
+### Test record (2026-12-25)
+
+- `uv run pytest -q -n 4 tests/test_spec_remainders.py tests/test_roadmap_view.py
+  tests/test_dashboard_roadmap.py tests/test_spec_lint_epic_children.py
+  tests/test_docs_epic_rejected.py tests/test_verify.py tests/test_workflow.py`: all passed.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Manual: `python3 tools/spec_lint.py --write-ledger` then `python3 tools/spec_lint.py`: exit 0;
+  SPEC-0400 rolls up as `(10/10 done · 5 breakdown open)`.
+- The affected tests were left to the queue's gates.
+
+### As shipped (2026-12-25)
+
+- `open_remainders` takes an optional `body_of(id)`, so the Roadmap reads a finished spec's body
+  only when the accounting reaches that spec.
+- Line parsing, where Design 1 is silent: unfiled and idea lines split at the first separators,
+  `dropped:` at the last; a title cannot contain ` — `; a second line with the same normalized
+  title and an empty section are grammar problems.
+- A malformed line of a `superseded` spec is skipped only when a successor has the identical line.
+- Every superseded spec reached is followed to its successors, children included, so a carried
+  line is still counted when the successor is outside the epic.
+- The dashboard page does not read `open_scope`; `closable` and the blocker words carry it.
 
 ## Rollout / migration
 
@@ -205,11 +227,11 @@ forces that step.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass at the queue's gates; manual step performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass at the queue's gates; manual step performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 

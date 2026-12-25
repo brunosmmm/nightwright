@@ -12,6 +12,7 @@ from nightwright import org as ORG
 from nightwright.agentic import mailbox as MB
 from nightwright.agentic import queue as Q
 from nightwright.agentic import roadmap_view as RV
+from nightwright.specmeta import open_remainders, read_spec_map
 from nightwright.cli import cli
 
 pytestmark = pytest.mark.fast
@@ -126,9 +127,12 @@ def test_every_section_in_table_order(cfg):
         "open_projects": [S(10), S(11)]}
     rows = by_id(doc)
     assert ids(rows[S(4)]["children"]) == [S(12)]
-    assert rows[S(9)]["parts"] == {"finished": 1, "rejected": 1, "total": 2, "closable": True}
-    assert rows[S(10)]["parts"] == {"finished": 1, "rejected": 0, "total": 2, "closable": False}
-    assert rows[S(12)]["parts"] == {"finished": 0, "rejected": 0, "total": 0, "closable": False}
+    assert rows[S(9)]["parts"] == {"finished": 1, "rejected": 1, "total": 2,
+        "open_scope": 0, "closable": True}
+    assert rows[S(10)]["parts"] == {"finished": 1, "rejected": 0, "total": 2,
+        "open_scope": 0, "closable": False}
+    assert rows[S(12)]["parts"] == {"finished": 0, "rejected": 0, "total": 0,
+        "open_scope": 0, "closable": False}
     assert rows[S(4)]["parts"] is None
     assert rows[S(2)]["park_reason"] == "budget_cap"
     spec(cfg, 4, "done")                                        # empty sections are absent
@@ -399,7 +403,8 @@ def test_an_unreadable_spec_stays_listed_and_keeps_its_epic_open(cfg):
     doc = RV.build(cfg)
     rows = by_id(doc)
     assert sections(doc) == {"blocked": [S(3), S(4)], "open_projects": [S(1)]}
-    assert rows[S(1)]["parts"] == {"finished": 1, "rejected": 0, "total": 2, "closable": False}
+    assert rows[S(1)]["parts"] == {"finished": 1, "rejected": 0, "total": 2,
+        "open_scope": 0, "closable": False}
     assert rows[S(3)]["note"] == "unreadable front matter" and rows[S(3)]["title"] == "Fix: thing"
     assert ids(rows[S(3)]["children"]) == [S(5)]
 
@@ -658,7 +663,8 @@ def test_section_started_progress_and_an_explicit_short_title(cfg):
         assert all(rows[i]["section"] == key for i in top)
     assert rows[S(1)]["progress"] == {"finished": 1, "started": 2, "not_started": 2, "total": 5,
                                       "rejected": 1}
-    assert rows[S(1)]["parts"] == {"finished": 2, "rejected": 1, "total": 7, "closable": False}
+    assert rows[S(1)]["parts"] == {"finished": 2, "rejected": 1, "total": 7,
+        "open_scope": 0, "closable": False}
     assert all(rows[S(n)]["progress"] is None for n in (3, 4, 7, 8))
 
 
@@ -670,7 +676,8 @@ def test_an_epic_with_every_part_rejected_cannot_be_closed(cfg):
     doc = RV.build(cfg)
     rows = by_id(doc)
     assert sections(doc) == {"to_close": [S(4)], "open_projects": [S(1)]}
-    assert rows[S(1)]["parts"] == {"finished": 0, "rejected": 2, "total": 2, "closable": False}
+    assert rows[S(1)]["parts"] == {"finished": 0, "rejected": 2, "total": 2,
+        "open_scope": 0, "closable": False}
     assert rows[S(1)]["progress"] == {"finished": 0, "started": 0, "not_started": 0, "total": 0,
                                       "rejected": 2}
     assert RV.action_blocker(cfg, rows[S(1)], "close") == f"every part of {S(1)} was rejected"
@@ -680,3 +687,27 @@ def test_an_epic_with_every_part_rejected_cannot_be_closed(cfg):
     lines = RV.text_lines(doc)
     assert f"  {S(1)}  Spec 1  accepted  0/2 parts finished, 2 rejected" in lines
     assert f"  {S(4)}  Spec 4  accepted  1/2 parts finished, 1 rejected" in lines
+
+
+def test_open_remainders_keep_an_epic_from_closing(cfg):
+    # SPEC-0665: the follow-on spec is finished, found by `source_idea`, and not a child
+    none = "## Split remainders\n\nNone.\n"
+    spec(cfg, 1, kind="epic", body=none)
+    spec(cfg, 2, "done", parent=S(1),
+         body="## Split remainders\n\n- IDEA-7 — Unit — the unit\n")
+    spec(cfg, 3, "done", source_idea="IDEA-7",
+         body="## Split remainders\n\n- Docs — the docs\n- SPEC-0004 — Page\n")
+    spec(cfg, 4, "superseded", superseded_by=S(5), body=none)
+    spec(cfg, 5, "done", supersedes=[S(4)], body=none)
+    rows = by_id(RV.build(cfg))
+    assert rows[S(1)]["parts"] == {"finished": 1, "rejected": 0, "total": 1, "open_scope": 1,
+                                   "closable": False}
+    specs_dir = Path(cfg["specs_dir"])
+    linted = open_remainders(S(1), read_spec_map(specs_dir.glob("[0-9]*.md")))
+    assert linted == [(S(3), "- Docs — the docs")]
+    assert RV.action_blocker(cfg, rows[S(1)], "close") == f"{S(1)} has 1 open remainders"
+    assert rows[S(1)]["action"] is None and rows[S(1)]["section"] == "open_projects"
+    spec(cfg, 3, "done", source_idea="IDEA-7", body=none)
+    rows = by_id(RV.build(cfg))
+    assert rows[S(1)]["parts"]["open_scope"] == 0 and rows[S(1)]["parts"]["closable"]
+    assert RV.action_blocker(cfg, rows[S(1)], "close") is None

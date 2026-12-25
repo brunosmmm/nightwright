@@ -59,7 +59,7 @@ def test_the_fixture_has_what_the_page_shows(s):
     doc = json.loads(get(s)[2])
     found = rows(doc)
     assert found["SPEC-0941"]["parts"] == {
-        "finished": 1, "rejected": 0, "total": 2, "closable": False}
+        "finished": 1, "rejected": 0, "total": 2, "open_scope": 0, "closable": False}
     assert [c["id"] for c in found["SPEC-0944"]["children"]] == ["SPEC-0945"]
     assert found["SPEC-0936"]["cycle"] == ["SPEC-0937"]
     assert any(r["project"] == "other" for r in all_rows(doc))

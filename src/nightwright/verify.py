@@ -10,7 +10,8 @@ from pathlib import Path
 
 import yaml
 
-from .specmeta import DECIDED_CHILD, epic_tally, sections, split_frontmatter
+from .specmeta import (DECIDED_CHILD, epic_tally, open_remainders, read_spec_map, sections,
+                       split_frontmatter)
 from .specs import _find_spec, _is_outbound_spec_id, _specs_dir
 
 _CHECKED = re.compile(r"^- \[[xX]\]", re.M)
@@ -165,6 +166,7 @@ def verify_spec_file(path, *, specs_dir=None, spec_id: str | None = None) -> dic
     if kind == "epic" and specs_dir is None:
         checks.append(_check("epic_children", "skip", "no specs_dir given for children lookup"))
         checks.append(_check("epic_breakdown", "skip", "no specs_dir given for children lookup"))
+        checks.append(_check("epic_remainders", "skip", "no specs_dir given for children lookup"))
     elif kind == "epic":
         children = _child_frontmatters(specs_dir, fm.get("id") or spec_id or "")
         incomplete = [
@@ -209,9 +211,21 @@ def verify_spec_file(path, *, specs_dir=None, spec_id: str | None = None) -> dic
             checks.append(_check(
                 "epic_breakdown", "skip",
                 "no Breakdown checkboxes"))
+
+        epic_id = str(fm.get("id") or spec_id or "")
+        specs = read_spec_map(sorted(specs_dir.glob("[0-9]*.md")))
+        specs[epic_id] = (fm, body or "")           # the file being verified wins
+        pairs = open_remainders(epic_id, specs)
+        if pairs:
+            checks.append(_check(
+                "epic_remainders", "fail" if status == "done" else "warn",
+                "open remainders: " + "; ".join(f"{sid}: {line}" for sid, line in pairs)))
+        else:
+            checks.append(_check("epic_remainders", "pass", "no open remainders"))
     else:
         checks.append(_check("epic_children", "skip", "not an epic"))
         checks.append(_check("epic_breakdown", "skip", "not an epic"))
+        checks.append(_check("epic_remainders", "skip", "not an epic"))
 
     failed = [c for c in checks if c["status"] == "fail"]
     judgment = [

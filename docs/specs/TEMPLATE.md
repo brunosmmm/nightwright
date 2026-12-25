@@ -68,6 +68,10 @@ CLOCK-OUT: [timestamp]
 
 <Ordered steps. Data moves. How to verify no regression.>
 
+## Split remainders
+
+None.
+
 ## Definition of done
 
 <Loop-closure checklist — see AGENTS.md. Do not mark the spec `done` until all are true.>

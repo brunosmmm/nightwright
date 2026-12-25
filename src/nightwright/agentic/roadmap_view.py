@@ -15,7 +15,7 @@ from .. import org as ORG
 from .. import specs as SP
 from ..rules import INTERNAL_PROJECT
 from ..spec_scope import is_internal_idea
-from ..specmeta import DECIDED_CHILD, epic_tally, split_frontmatter
+from ..specmeta import DECIDED_CHILD, epic_tally, open_remainders, split_frontmatter
 from . import mailbox as MB
 from . import queue as Q
 from . import store
@@ -38,8 +38,11 @@ ANSWER_MAX = 500
 _FENCE_RE = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$")
 _BOX_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+\[([ xX~-])\]")    # `~` / `-`: partly done
 _BLOCK_RE = re.compile(r"^---\n(.*?)\n---\n", re.S)
+_ID = r"[A-Z]+-\d+"
 _PLAIN_FIELDS = {key: re.compile(rf"[ \t]+({value})[ \t]*") for key, value in
-                 (("id", r"[A-Z]+-\d+"), ("status", r"[a-z-]+"), ("parent", r"[A-Z]+-\d+"))}
+                 (("id", _ID), ("status", r"[a-z-]+"), ("parent", _ID), ("source_idea", _ID),
+                  ("superseded_by", _ID),
+                  ("supersedes", rf'\[(?:"?{_ID}"?(?:,[ \t]*"?{_ID}"?)*)?\]'))}
 UNREADABLE = "_unreadable"                                  # marks `_salvage`d front matter
 _SALVAGE_RE = re.compile(r"^(id|title|status|kind|parent|source_idea):[ \t]*(.*?)[ \t]*$", re.M)
 # where `short_title` cuts a title: these, or a hyphen with spaces round it (SPEC-0638)
@@ -70,20 +73,23 @@ def ticked_not_closed(body: str) -> bool:
 
 
 def _closed_fields(text: str) -> dict | None:
-    """`{id, status, parent}` of a finished spec written as plain lines, the common case; None
-    otherwise. Full YAML over every finished spec would cost most of the build."""
+    """The id, status and links (`_PLAIN_FIELDS`) of a finished spec written as plain lines, the
+    common case; None otherwise. Full YAML over every finished spec would cost most of the
+    build."""
     block = _BLOCK_RE.match(text)
     if not block:
         return None
     fields = {}
     for key, pattern in _PLAIN_FIELDS.items():
         lines = re.findall(rf"^{key}:(.*)$", block.group(1), re.M)
-        if not lines and key == "parent":
+        if not lines and key not in ("id", "status"):
             continue
         value = pattern.fullmatch(lines[0]) if len(lines) == 1 else None
         if not value:
             return None
         fields[key] = value.group(1)
+        if key == "supersedes":
+            fields[key] = re.findall(_ID, fields[key])
     return fields if fields["status"] in CLOSED else None
 
 
@@ -98,9 +104,10 @@ def _salvage(path: Path, text: str) -> dict:
             UNREADABLE: True}
 
 
-def _read_specs(specs_dir) -> dict:
+def _read_specs(specs_dir, paths: dict | None = None) -> dict:
     """`{id: (front matter, body)}` of every spec file; a finished spec carries only the fields
-    `_closed_fields` reads, one that does not parse what `_salvage` finds."""
+    `_closed_fields` reads, one that does not parse what `_salvage` finds. `paths` is filled with
+    each spec's file."""
     out = {}
     for path in sorted(Path(specs_dir).glob("[0-9]*.md")):
         if path.name.endswith(".contract.md"):
@@ -116,6 +123,8 @@ def _read_specs(specs_dir) -> dict:
         if not (isinstance(fm, dict) and fm.get("id")):
             fm, body = _salvage(path, text), ""
         out[str(fm["id"])] = (fm, body)
+        if paths is not None:
+            paths[str(fm["id"])] = path
     return out
 
 
@@ -422,6 +431,8 @@ def action_blocker(cfg, row: dict, kind: str) -> str | None:
         # every part rejected: parts exist and none of them is delivered or still undecided
         if parts and parts["total"] and parts["rejected"] == parts["total"]:
             return f"every part of {sid} was rejected"
+        if parts and parts["open_scope"]:
+            return f"{sid} has {parts['open_scope']} open remainders"
         return f"{sid} has unfinished parts or none"
     if epic:
         return f"{sid} is an epic: its parts are queued, not the epic"
@@ -481,7 +492,17 @@ def build(cfg) -> dict:
 
 def _build(cfg) -> dict:
     specs_dir = SP._specs_dir(cfg)
-    specs = _read_specs(specs_dir)
+    paths: dict = {}
+    specs = _read_specs(specs_dir, paths)
+
+    def body_of(sid):
+        """A finished spec was read without its body; the whole file's `## ` sections serve."""
+        if specs[sid][1]:
+            return specs[sid][1]
+        try:
+            return paths[sid].read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            return ""
     campaigns = store.list_campaigns(cfg, include_terminal=True)
     rows, live, newest = _collect(cfg, specs_dir, specs, campaigns)
     spec_keys = {k for k in rows if k in specs}
@@ -534,11 +555,12 @@ def _build(cfg) -> dict:
             kids = [(k, str(fm.get("status") or "")) for k, (fm, _) in specs.items()
                     if str(fm.get("parent") or "") == sid]
             tally = epic_tally(s for _, s in kids)
+            open_scope = len(open_remainders(sid, specs, body_of))
             parts[sid] = rows[sid]["parts"] = {
                 "finished": tally["delivered"], "rejected": tally["rejected"],
-                "total": tally["total"],
+                "total": tally["total"], "open_scope": open_scope,
                 "closable": bool(tally["total"]) and not tally["undecided"]
-                and not tally["all_rejected"]}
+                and not tally["all_rejected"] and not open_scope}
             rows[sid]["progress"] = _progress(
                 [(s, k in spec_keys and rows[k]["started"]) for k, s in kids])
 

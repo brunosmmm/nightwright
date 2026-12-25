@@ -66,12 +66,48 @@ consistently and the ledger can link to stable anchors:
   manual steps, and the regression guard. Required for feature/behavior specs; a pure
   policy/doc spec may write "N/A — <reason>".
 - **Rollout / migration** — steps, ordering, data moves.
+- **Split remainders** — scope left out of this spec, `None.` when there is none (see below).
 - **Definition of done** — the loop-closure checklist (see `AGENTS.md`). A spec is not
   `done` until its test plan has been executed and the spec reflects what shipped.
 - **Open questions** — unresolved items (should be empty before `accepted`).
 
 Use `[[SPEC-NNNN]]`-style references in prose by linking to the file:
 `[SPEC-0001](./0001-package-refactor-and-xdg-layout.md)`.
+
+## Split remainders
+
+`## Split remainders` declares scope that was left out of a spec, in a form code can read
+([SPEC-0665](./0665-split-scope-silently-disappears-when-the-queue-s.md)). The section is either
+the single line `None.` or one bullet per remainder; indented lines continue a bullet, and no
+other text is allowed. A spec without the section has no remainders.
+
+| Line | Meaning | Written by |
+|---|---|---|
+| `- TITLE — SCOPE` | unfiled | writer or human |
+| `- IDEA-NNN — TITLE — SCOPE` | tracked by an idea | writer or human |
+| `- SPEC-NNNN — TITLE` | tracked by a spec | writer or human |
+| `- dropped: REASON — TITLE` | will not be built | human only |
+| `- deferred: IDEA-NNN — REASON` | tracked, no longer part of this epic's plan | human only |
+
+The separator is ` — ` and a TITLE cannot contain it. Unfiled and idea lines split at the first
+separators, `dropped:` at the last. A `(project: Name)` note is part of SCOPE. Two lines with the
+same title (ignoring case and spacing) are an error.
+
+A remainder is **accounted** when it is `dropped:` or `deferred:`, or when its spec (for an idea:
+every spec with that `source_idea`, at least one) is `done`, `rejected`, or `superseded` with
+settled successors. The remainders of the specs a line leads to are accounted too. A `superseded`
+spec's line is carried by a successor that repeats its reference or title; otherwise it still
+counts. Unfiled and malformed lines are always open.
+
+**Who drops or defers, and where.** Only a human writes `dropped:` or `deferred:`. A human may make
+that edit in an accepted or `done` spec on the base branch without superseding it. Inside a
+campaign's worktree it is a governing change like any other body edit and the close step refuses
+it; the same applies to a tool rewriting a remainder line of a spec with a live campaign. An idea
+finished in another repo or without a spec is closed with `deferred: IDEA-NNN — done in <where>`.
+
+**Epics.** An epic cannot be `done` while it or a `parent:` child has an open remainder, or while a
+*Breakdown / sub-specs* box is unticked. The ledger rollup, `nw spec verify` (`epic_remainders`),
+the next hint and the Roadmap report the open scope.
 
 ## Kinds
 
@@ -96,7 +132,8 @@ A large feature is modeled as an **epic** plus **child** specs:
   hand-maintained `children` list.
 - Ids stay flat and sequential (no `SPEC-0003.1`, no per-epic subdirectories).
 - The linter enforces: `parent` resolves to a spec whose `kind` is `epic`, and an epic
-  can't be `done` while any child is unfinished. A child is finished when it is `done`,
+  can't be `done` while any child is unfinished, a Breakdown box is unticked or a split
+  remainder is open (see *Split remainders*). A child is finished when it is `done`,
   `superseded` or `rejected`, but an epic whose children were all `rejected` can't be `done`
   either. The ledger counts rejected children apart from delivered ones (SPEC-0644).
 - The *Breakdown / sub-specs* boxes are author-ticked: no code reads a child's status into

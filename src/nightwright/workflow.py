@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .specmeta import epic_tally, sections, split_frontmatter
+from .specmeta import epic_tally, open_remainders, read_spec_map, sections, split_frontmatter
 from .specs import _find_spec, _specs_dir, outbox_dir
 
 # Idea states that mean "still capturing / incubating" (no promote yet).
@@ -101,7 +101,8 @@ def _breakdown_checkbox_counts(body: str) -> tuple[int, int]:
 
 
 def _epic_needs_extend(cfg, spec_id: str, fm: dict, body: str, path: Path) -> bool:
-    """True when a ready/done epic still has open Breakdown work or incomplete children."""
+    """True when a ready/done epic still has open Breakdown work, incomplete children or open
+    split remainders."""
     if str(fm.get("kind") or "").lower() != "epic":
         return False
     status = str(fm.get("status") or "").lower()
@@ -114,7 +115,13 @@ def _epic_needs_extend(cfg, spec_id: str, fm: dict, body: str, path: Path) -> bo
     if total > 0 and not children:
         return True
     tally = epic_tally(child.get("status") for child in children)
-    return bool(tally["undecided"]) or tally["all_rejected"]
+    if tally["undecided"] or tally["all_rejected"]:
+        return True
+    if _is_outbound_id(spec_id):
+        return False
+    specs = read_spec_map(sorted(_specs_dir(cfg).glob("[0-9]*.md")))
+    specs[spec_id] = (fm, body)
+    return bool(open_remainders(spec_id, specs))
 
 
 def next_step_for_idea(cfg, idea) -> str:
