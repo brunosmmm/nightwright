@@ -5,6 +5,7 @@ short_title: "Restart re-attaches sentinel jobs"
 status: proposed
 owner: user
 created: 2026-12-25
+updated: 2026-12-25
 kind: feature
 milestone: "M9: agentic workflow"
 tags: [agentic, queue, workers, gates]
@@ -36,7 +37,8 @@ gates already have durable records and are detached and adopted
 
 **Goals**
 - A code-change re-exec does not wait for a sentinel or cadence run that is attached to a
-  remote job, whether the run is routine or awaited by a red episode.
+  remote job, whether the run is routine or awaited by a red episode. Nor does it wait out a
+  remote-placed run's wait for a gate slot.
 - The new runner re-attaches to that job and finishes it as the old one would have, without
   starting it again.
 - A runner that died (crash, SIGKILL, reboot) leaves a job the next runner re-attaches to.
@@ -100,9 +102,13 @@ today's behaviour; an outcome is never applied twice.
 
 `_run_standalone` registers a detach event in `remote_gates._ATTACHED` under the run's id around
 `_attach_until_done`, and follows the job with `_Either(stop, detach_ev)`, as `_follow` does.
-When the detach claimed the run (including a `RemoteFailure` that raced the claim, `_leave`), it
-sets the record `detached` and raises a new `remote_gates.Detached`. It does not cancel: the
-`finally` that cancels a job without a result is skipped on this path only.
+**A claim is final.** Once the run is claimed (`_leave` is checked however the attach loop
+ended), `_run_standalone` sets the record `detached` and raises a new `remote_gates.Detached`,
+even if the `done` frame has already arrived, a `RemoteFailure` raced the claim or `stop` is
+set. It neither cancels the job, removes the record nor applies the outcome: the `finally` that
+cancels a job without a result is skipped on this path only, and the new runner replays the
+finished job. This differs from `_follow`, which returns a result that arrived, because here the
+exec may kill the thread after `pool.end`'s bounded join, leaving the outcome half applied.
 
 `Detached` passes through, before the broad handlers, in `run_detached` (no log unlink, no
 cooldown), `SN.run` (no `_note_run`) and `CAD.run` (no `abort`, `finish` or event; the
@@ -119,20 +125,41 @@ before the exec.
 flight is attached. A run that is preparing or submitting is held until it attaches (seconds). A
 local run, including one that placement sent to the local pool, keeps today's hold and cut.
 
+A remote-placed run still waiting for its gate slot has submitted no job. That wait has no short
+bound: the slots may be held by attached campaign gates that are detached only at the exec this
+run is blocking. `SN.run` and `CAD.run` mark the run as waiting around `gate_slots.acquire` when
+it has worker pools. On a code change `_exec_held` sets the cut of such a run at once, routine
+or red-awaited, journals `sentinel_cut` and holds only until it returns. The run ends
+interrupted: nothing is settled, a cadence job gets `abort` so it is due again, and the new
+runner starts it (a red-awaited one included). The cut is part of the run's `stop`, so a slot
+granted just as the cut is set still ends interrupted. An adoption in its slot wait is already
+detachable and is not cut.
+
 The stop path (`_drain`) does not detach: a signal cancels the job and aborts the run, as today.
 If a signal arrives after the claim and before the exec, the record stays live and the next
-runner adopts it, as for persona runs. The crash path claims an attached standalone run for a
-detach before `_crash_sweep` ends gates, so a crashing runner leaves the job running.
+runner adopts it, as for persona runs. On the crash path (`run()`'s `finally` with `crashed`)
+the runner claims an attached standalone run with `detach_all_attached` **before**
+`stop.set()`, not merely before `_crash_sweep`, because the run's follow loop watches `stop` and
+would cancel the job. A claim wins over a stop.
 
 ### Adoption
 
 `_sentinel_step`, after harvesting and when `pool.sentinel` is free and the tick is not
-stopping, first looks for a live `standalone` record (oldest `submitted_at`). If there is one it
+stopping, first looks for any `standalone` record file, **whatever its `state`** (oldest
+`submitted_at`; a new `remote_jobs.standalone(cfg, project=None)`, since `live()` omits final
+states). With `pool.sentinel` free, no run in this process owns one. If there is one it
 submits the adoption on `pool.sentinel` (a 3-tuple for a cadence job) and starts nothing else.
 This comes **before** the checks for waiting campaigns and gate-slot waiters, because the job is
 already running. It journals `sentinel_adopted` (`project`, `job`, `job_id`, `worker`, `sha`).
 
-`SN.adopt` and `CAD.adopt` take the project run lock, then `remote_gates.adopt_standalone`:
+A record that another path made final is not attached to. `workers._reconcile_worker`
+(SPEC-0534) marks a record of a draining worker `lost` when the worker reports the job gone, and
+it can do so between the exec and the adoption, when nothing is attached. Adoption settles a
+`lost` record as a failed run with no verdict and a `cancelled` one as interrupted (cadence
+`abort`), and removes the record.
+
+Otherwise `SN.adopt` and `CAD.adopt` take the project run lock (they take it to settle a final
+record too), then `remote_gates.adopt_standalone`:
 
 - takes a slot in the record's worker pool and renews the job lease while waiting, sharing the
   slot-wait and watch code of `remote_gates.adopt`; a `done` poll ends the wait with a replay;
@@ -143,8 +170,15 @@ already running. It journals `sentinel_adopted` (`project`, `job`, `job_id`, `wo
 
 It does not need the sentinel worktree to match: the job was built from its own bundle. As
 `_run_standalone` does, it deletes the record on every exit except a detach, so a failing
-adoption is not retried forever. A `Busy` run lock is the one case that keeps the record, for a
-later tick.
+adoption is not retried forever. A `Busy` run lock is the one case that keeps the record without
+a detach, for a later tick.
+
+A signal stop and a detach are told apart, both during the slot wait and while attached. Only
+the detach keeps the record. A signal stop cancels the job on the worker, removes the record and
+aborts the run (cadence `abort`), unlike `remote_gates.adopt`, which detaches on a stop; so the
+shared slot-wait code takes what to do on a stop from its caller. As in `_run_standalone`,
+every adoption exit without a result from the job's frames, other than a detach, sends a
+best-effort `cancel` before the record is removed. The claim is final here too.
 
 The outcome then goes through the same code as a fresh run, factored out of
 `sentinel._run_locked` / `run` (`settle`, `_note_run`) and `cadence.run` (`finish`,
@@ -157,18 +191,21 @@ branch has moved, as today.
 | green / red | as a fresh run |
 | lost, unreachable, deadline passed, worker no longer registered, protocol failure | failed run with no verdict (`ok: None`); never red |
 | `unaccepted` (the runner died during the submit) | interrupted: cadence `abort`, so the job is due again |
+| record already `lost` (drain reconcile) | failed run with no verdict |
+| record already `cancelled`, or a signal stop during adoption | interrupted: cadence `abort` |
 | interrupted or cancelled on the worker | as today for a standalone job |
 | project unregistered or config unloadable, or the record lacks a needed field | cancel the job, remove the record, abort the cadence row when known, journal `sentinel_adopt_failed` |
 
 ### No double start, no early reconcile
 
-- `sentinel.run_lock(cfg, project, adopting=None)` raises `Busy` while the project has a live
-  `standalone` record whose job id is not `adopting`. So `running()` is True between the exec
+- `sentinel.run_lock(cfg, project, adopting=None)` raises `Busy` while the project has a
+  `standalone` record, in any state, whose job id is not `adopting`. So `running()` is True between the exec
   and the adoption, and neither the runner nor a CLI run can reset the worktree, reuse the gate
   seq or start the job again. The `Busy` message names the job and says `nw queue run`
   re-attaches to it. It applies however old the record is: the runner settles it (a passed
   deadline ends as a failed run) and removes it.
-- `cadence._reconcile_locked` skips the `inflight` row of a job that has a live record.
+- `cadence._reconcile_locked` skips the `inflight` row of a job that has a `standalone` record,
+  in any state, until the record is removed.
 
 ## Alternatives considered
 
@@ -185,20 +222,28 @@ branch has moved, as today.
       above from before its submit; CLI-started and local runs write none.
 - [ ] A code change during an attached remote run, routine or red-awaited, execs without
       waiting for it and journals no `reexec_held` or `sentinel_cut`; no `cancel` reaches the
-      worker, the record is left `detached`, and a cadence row keeps its `inflight`.
+      worker, the record is left `detached`, and a cadence row keeps its `inflight`. A code change
+      while a remote-placed run, routine or red-awaited, still waits for its gate slot cuts it at
+      once: it submits no job, ends interrupted, and a cadence job is due again.
+- [ ] A claimed run never removes its record or applies its outcome in the old process, also when
+      the `done` frame had already arrived; the new runner replays it.
 - [ ] A code change during a local run holds and cuts as SPEC-0633 describes.
 - [ ] The new runner adopts the record and, for a green job, writes the same state rows and
       events as an uninterrupted run; for a red one it also calls `redmain.on_red` with the
       record's `sha`, also after the base branch moved.
 - [ ] A lost job or a passed deadline ends as a failed run without a verdict and opens no red
       episode; an `unaccepted` job leaves the cadence job due.
-- [ ] While a live record exists, no second run of that project starts (runner or CLI), no
+- [ ] A record marked `lost` by the drain reconcile before adoption produces exactly one failed
+      outcome with no verdict and is removed.
+- [ ] While a `standalone` record exists, in any state, no second run of that project starts (runner or CLI), no
       second sentinel or cadence job starts in the runner, and no reconcile clears `inflight`.
 - [ ] Adoption starts even while a campaign waits for a gate slot.
 - [ ] `_settle_ended_remote_jobs` leaves the record alone; `workers.draining_jobs` counts it.
 - [ ] The record is gone after a result, a give-up, a failure or a signal stop; a signal stop
-      still cancels the job.
-- [ ] A runner that crashes or is killed leaves the record, and the next runner adopts it.
+      still cancels the job, also during an adoption's slot wait. Every adoption exit without a
+      result, other than a detach, sends `cancel`.
+- [ ] A runner that crashes while the run is attached, or is killed at any time after the record
+      is written, leaves the record, and the next runner adopts it.
 - [ ] A real merge during a real cadence job drains in under 30 s and the job's result is
       recorded once.
 
@@ -209,21 +254,29 @@ branch has moved, as today.
   - the record exists with its fields before the submit, and not for `durable=False` or a local
     run;
   - detach: no `cancel` sent, record `detached`, logs kept, no `_note_run`, `abort`, `finish`
-    or event;
+    or event; the same when the `done` frame races the claim (claimed after it arrived), after
+    which the new runner records the result once;
   - adoption of a green, a red (base moved, gate definitions changed in the config) and a lost
     job: state row, event, `redmain` call, record removed; also deadline, `unaccepted`,
     unregistered worker and unloadable project;
+  - a record marked `lost` by `_reconcile_worker` on a draining worker before adoption gives one
+    failed outcome and is removed; a `cancelled` one aborts and is removed;
   - no double start: `run_lock` / `running()` busy with a live record, `_sentinel_step` adopts
     instead of starting, also with a gate-slot waiter, and `inflight` survives `CAD.pick`;
   - `_settle_ended_remote_jobs` leaves the record; `draining_jobs` counts it;
   - `try_detach_all` is all or none with a campaign flight that cannot detach, and claims the
     run when there are no flights; a second detach during the adoption's slot wait works;
-  - a signal stop cancels and removes; a crash sweep detaches;
+  - a signal stop cancels and removes, both while attached and during the adoption's slot wait;
+    a give-up and a protocol failure during adoption send `cancel`;
+  - an unhandled exception in `queue.run`'s loop, driven through `run()`'s `finally` (not
+    `_crash_sweep` alone), leaves the record `detached` and sends no `cancel`;
   - one end-to-end test that really execs a runner during a remote cadence job and checks that
     the new image adopts it, the fake worker saw one `submit` and no `cancel`, and one
     `cadence` event was written.
 - Extend `tests/test_agentic_reexec.py` (keeps its one marker): `_exec_held` is False for an
-  attached run, routine and red-awaited, and still holds and cuts a local one.
+  attached run, routine and red-awaited, and still holds and cuts a local one; a remote-placed
+  run waiting for its slot, routine and red-awaited, is cut at once, holds until it returns and
+  submits nothing.
 - `python3 tools/test_tiers.py --check` exits 0 (when `tools/test_tiers.py` exists).
 - **Manual verification:** after the release has restarted the runner once, merge a nightwright
   code change while a cadence job runs on a real worker. In `runner.jsonl`, `draining` to the
