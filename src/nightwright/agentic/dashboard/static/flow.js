@@ -233,10 +233,7 @@
     var width = 2 * PAD + (lastCol + 1) * BOX_W + lastCol * gap;
     /* SPEC-0613: the lines of `opts.edgeLabels` ({edge id: [lines]}) go under their source node */
     var labels = opts.edgeLabels || {};
-    /* SPEC-0622: `opts.time` ({tint, share, top, slow}, the drilldown's) tags the node with the
-       most work, adds its share and slow lines and tints it; without it the longest is tagged */
-    var time = opts.time || null;
-    var tagged = time ? time.top : overlay.dominant, tag = time ? "most work" : "most time";
+    var tagged = overlay.dominant, tag = "most time";
     /* SPEC-0624: `opts.cost` ({frac, top}, the drilldown's) adds a gauge of the share of a run's
        cap and tags the node with the most cost */
     var cost = opts.cost || { frac: {}, top: null };
@@ -251,21 +248,6 @@
     }
     function tags(id) {
       return (tagged === id ? [tag] : []).concat(cost.top === id ? ["most cost"] : []);
-    }
-    function timeLines(id) {
-      var out = { lines: [], words: [] };
-      if (!time) return out;
-      if (time.share[id]) {
-        out.lines.push(percent(time.share[id]) + " of work");
-        out.words.push(out.lines[0]);
-      }
-      var slow = time.slow[id];
-      if (slow) {
-        out.lines.push("\u23f1 median " + duration(slow.median_s));
-        out.words.push("slow: typical run " + durationWords(slow.own_s) +
-                       ", project median " + durationWords(slow.median_s));
-      }
-      return out;
     }
     /* SPEC-0625: a node's figures and its further mark; on a node with no visit and no run the
        unreached or no-data line takes the place of "none recorded" */
@@ -289,7 +271,7 @@
       var row = (overlay.nodes || {})[n.id] || { visits: 0, runs: 0 };
       var own = marked(n, row);
       var count = 1 + own.fig.lines.length + own.lines.length + costLines(n.id).lines.length +
-        timeLines(n.id).lines.length + tags(n.id).length;
+        tags(n.id).length;
       return Math.max(h, count * LINE_H + 4);
     }, BOX_H);
     var weights = opts.edgeWeights || {};    /* SPEC-0614: {edge id: 1..4} */
@@ -399,8 +381,7 @@
       var figRow = (overlay.nodes || {})[n.id] || { visits: 0, runs: 0 };
       var own = marked(n, figRow), fig = own.fig;
       var dominant = tagged === n.id;
-      var more = timeLines(n.id), spend = costLines(n.id), mine = tags(n.id);
-      var tint = time && time.tint[n.id], slow = !!(time && time.slow[n.id]);
+      var spend = costLines(n.id), mine = tags(n.id);
       var selected = opts.selected === n.id;
       var m = n.id === leaf ? markOf(overlay) : null;
       var empty = !opts.status && !figRow.visits && !figRow.runs && !selected && !m;
@@ -409,9 +390,8 @@
       });
       var level = repeat.nodes[n.id];
       var again = level ? [level === 2 ? "heavily repeated" : "repeated"] : [];
-      var words = [n.label].concat(fig.words, own.words, again, more.words, spend.words, mine);
+      var words = [n.label].concat(fig.words, own.words, again, spend.words, mine);
       var g = el("g", "flow-node" + (m ? " " + m.cls : "") + (dominant ? " is-dominant" : "") +
-                      (tint ? " is-t" + tint : "") + (slow ? " is-slow" : "") +
                       (selected ? " is-selected" : "") + (empty ? " is-empty" : "") +
                       (level ? " " + LEVELS[level] : "") + (spend.near ? " is-near-cap" : "") +
                       (cost.top === n.id ? " is-costliest" : "") +
@@ -425,8 +405,7 @@
       if (m && overlay.current) g.appendChild(rect("flow-ring", left(n.id), top(n.id), BOX_W, boxH, 3, 6));
       if (selected) g.appendChild(rect("flow-inner", left(n.id), top(n.id), BOX_W, boxH, -3, 6));
       if (m && m.marker) g.appendChild(el("text", "flow-marker", { x: right(n.id) - 9, y: top(n.id) + 13 }, m.marker));
-      if (slow) g.appendChild(el("text", "flow-clock", { x: left(n.id) + 9, y: top(n.id) + 13 }, "\u23f1"));
-      var lines = [n.label].concat(fig.lines, spend.lines, more.lines, own.lines, mine);
+      var lines = [n.label].concat(fig.lines, spend.lines, own.lines, mine);
       var first = cy(n.id) - (lines.length - 1) * LINE_H / 2 + 3.5;
       var tagsFrom = lines.length - mine.length - own.lines.length;
       var slot = spend.lines.length ? fig.lines.length + 2 : -1;          /* under `NN% of cap` */

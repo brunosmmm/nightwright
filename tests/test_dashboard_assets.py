@@ -92,10 +92,11 @@ def test_flow_label_size_is_pinned():
 
 
 def test_drilldown_flow_card_and_text_size():
-    """SPEC-0611: the flow card sits before the current run; its figures are 10 units."""
+    """SPEC-0611: the flow card sits before the parked card and the pane; its figures are 10
+    units."""
     html = shipped("index.html")
     assert html.index('id="drill-draw"') < html.index('id="drill-state"') \
-        < html.index('id="drill-pane"') < html.index('id="drill-run"')   # SPEC-0650
+        < html.index('id="drill-pane"') < html.index('id="drill-tip"')   # SPEC-0650, SPEC-0658
     css = shipped("app.css")
     assert re.search(r"\.flow-fig, \.flow-count, \.flow-frame-label \{[^}]*font-size: 10px", css)
     assert re.search(r"\.card\.flow-full \{ padding-left: 0\.5rem; padding-right: 0\.5rem; \}", css)
@@ -384,3 +385,16 @@ def test_the_campaign_page_drawing_replaced_the_time_bar_and_flow_block():
     for name in ("runpage.js", "runpanels.js"):          # SPEC-0650: the chart too
         js = shipped(name)
         assert not re.search(r"\.style\b|[\"']style[\"']|#[0-9a-fA-F]{3,8}\b|rgb\(|hsl\(", js), name
+
+
+def test_everything_opened_is_in_the_pane():
+    """SPEC-0658: the current-run, `All events` and runs cards and the blocks under the drawing
+    and the identity line are gone; one control opens all events, from the pane."""
+    html, app = shipped("index.html"), shipped("app.js")
+    for gone in ("drill-run-card", "drill-run", "drill-tail", "drill-events", "drill-timeline",
+                 "drill-runs", "drill-all", "drill-more", "drill-detail"):
+        assert f'id="{gone}"' not in html
+        assert not re.search(rf"""["'#]{gone}["']""", app), gone
+    assert 'id="drill-notes"' in html
+    assert app.count('button("All events"') == 1
+    assert "timeShares" not in app and ".is-t1" not in shipped("app.css")

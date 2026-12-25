@@ -519,3 +519,55 @@ def test_the_time_chart_and_findings_pane(header_snapshot, campaign_doc, tmp_pat
     for seen in got["opened"]:
         assert 0 <= seen["head"]["top"] and seen["head"]["bottom"] <= got["inner"], seen
         assert seen["focus"] == "← Findings"
+
+
+ALL_EVENTS_MEASURE = """
+window.onerror = function (m) { window.parent.postMessage(JSON.stringify({ error: String(m) }), "*"); };
+setTimeout(function () {
+  var all = function (s) {
+    return Array.from(document.querySelectorAll(s), function (e) { return e.getBoundingClientRect().height; });
+  };
+  var got = { controls: { all: all(".pane-all"), notes: all("#drill-notes button"), gaps: all(".ident-gaps") } };
+  document.querySelector(".pane-all").click();
+  var item = document.querySelector("#drill-pane .pane-scroll");
+  got.controls.runs = all("#drill-pane .pane-run");
+  got.item = [item.clientHeight, item.scrollHeight];
+  got.pane = document.querySelector("#drill-pane-card").getBoundingClientRect().height;
+  got.view = document.documentElement.clientWidth;
+  got.scroll = document.documentElement.scrollWidth;
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify(got);
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+}, 500);
+"""
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_all_events_scrolls_inside_the_pane(header_snapshot, campaign_doc, tmp_path, width):
+    """SPEC-0658: the longest item scrolls in the pane with no sideways overflow, and on a phone
+    the new controls are tap targets."""
+    runs = [{**campaign_doc["runs"][0], "run": f"{k:03d}-conformance_reviewer_" + "long" * 6}
+            for k in range(30)]
+    doc = {**campaign_doc, "runs": runs,
+           "flow": {**campaign_doc["flow"], "gaps": ["one line unreadable " * 5]}}
+    (tmp_path / "header.html").write_text(
+        page(header_snapshot, ALL_EVENTS_MEASURE, drill=doc), encoding="utf-8")
+    frame = tmp_path / "frame.html"
+    frame.write_text(
+        '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+        'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+        'p.textContent = e.data; });</script>'
+        f'<iframe src="header.html#/c/{doc["campaign"]}" '
+        f'style="border:0;width:{width}px;height:844px"></iframe></body>', encoding="utf-8")
+    got = measure(frame, max(width, 800))
+    assert "error" not in got, got
+    assert got["view"] <= width and got["scroll"] <= got["view"], got
+    assert got["item"][1] > got["item"][0] > 0, got
+    assert got["pane"] <= (360 if width == 1280 else 0.7 * 844 + 1), got
+    assert len(got["controls"]["runs"]) >= 30, got
+    for name, heights in got["controls"].items():
+        assert heights, name
+        if width == 390:
+            assert min(heights) >= 44, (name, heights)
+

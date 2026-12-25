@@ -892,8 +892,15 @@ const flowCardOf = (t) => t.doc.getElementById("drill-draw");
 const BOX_OF = { implement: "implement", reviewers: "rev:conformance_reviewer", gate_run: "gates", close: "close", review_packet: "packet", collator: "collator" };
 const runBox = (t, id) => flowCardOf(t).find((e) => e.attrs["data-box"] === id)[0];
 const nodeOf = (t, id) => runBox(t, BOX_OF[id]);
-const runsOf = (t) => byClass(t.doc.getElementById("drill-runs"), "row").map((r) => r.children[0].textContent);
-const tlText = (t) => t.doc.getElementById("drill-timeline").textContent;
+/* SPEC-0658: everything opened is in the pane */
+const paneText = (t) => t.doc.getElementById("drill-pane").textContent;
+const opened = (t) => { const e = t.app.drill().stack.at(-1); return e ? e.item : null; };
+const runsOf = (t) => byClass(t.doc.getElementById("drill-pane"), "pane-run").map((r) => r.children[0].textContent);
+const openAll = (t) => {
+  while (t.app.drill().stack.length) byKey(t, "drill-pane", "back").click();
+  byKey(t, "drill-pane", "all").click();
+};
+const tailOf = (t) => byClass(t.doc.getElementById("drill-pane"), "tail")[0];
 const buttonOf = (t, id, text) => t.doc.getElementById(id).find((e) => e.tag === "button" && e.textContent === text)[0];
 
 async function openDrill(doc) {
@@ -913,62 +920,28 @@ async function openDrill(doc) {
 // the node table, written out again from the spec
 // ---- SPEC-0648: the identity line, rounds and drawing on the campaign page ----------------
 
-test("drill flow: selecting a box narrows the runs and the timeline", DRILL_SKIP, async () => {
+test("SPEC-0658 All events: every run, older ones too, then the story with its raw toggle, unfiltered", DRILL_SKIP, async () => {
   const d = drillDoc();
   const t = await openDrill(d);
-  const allRuns = runsOf(t);
-  const whole = tlText(t);
-  assert.deepEqual(allRuns, d.runs.map((r) => r.run));
-
-  nodeOf(t, "implement").click();
-  assert.ok(nodeOf(t, "implement").classList.contains("is-on"));
-  const mine = d.runs.concat(d.older_runs).filter((r) => d.flow.run_nodes[r.run] === "implement");
-  assert.deepEqual(runsOf(t), mine.map((r) => r.run));
-  assert.ok(runsOf(t).includes("001-implementer"));          // older than the newest 20
-  for (const id of ["drill-runs", "drill-timeline"]) {
-    assert.ok(t.doc.getElementById(id).textContent.startsWith("Showing: Implementshow all"), id);
-  }
-  assert.ok(whole.includes("review open") && !tlText(t).includes("review open"), tlText(t));
-  buttonOf(t, "drill-runs", "show all").click();
-  assert.equal(t.app.drill().sel, null);
-  assert.deepEqual(runsOf(t), allRuns);
-  assert.equal(tlText(t), whole);
-
-  nodeOf(t, "reviewers").key("Enter");
-  assert.deepEqual(runsOf(t).map((r) => r.replace(/^\d+-/, "")), ["conformance_reviewer", "conformance_reviewer"]);
-  const detail = () => t.doc.getElementById("drill-pane").textContent;
-  assert.ok(detail().includes("conformance reviewer, round 3") && detail().includes("artifacts not recorded"), detail());
-  assert.ok(d.flow.other.length && t.doc.getElementById("drill-detail").textContent.includes("Other transitions"));   // SPEC-0649: listed only when any
-  nodeOf(t, "reviewers").key(" ");                          // again: cleared
-  assert.equal(t.app.drill().node, null);
-  nodeOf(t, "reviewers").key("x");
-  assert.equal(t.app.drill().node, null);
-
-  // the story: only matching lines, quiet ones behind an open details toggle
-  const lines = () => byClass(t.doc.getElementById("drill-timeline"), "tl-line");
-  nodeOf(t, "gate_run").click();
-  assert.ok(tlText(t).includes("details (") && tlText(t).includes("gating"), tlText(t));
-  assert.ok(lines().some((l) => l.classList.contains("quiet") && !l.textContent.includes("details (")), tlText(t));
-  assert.ok(!tlText(t).includes("review open"));
-  const kept = tlText(t);
-  nodeOf(t, "close").click();                               // never there: SPEC-0650, opens nothing
-  assert.equal(tlText(t), kept);
-  assert.equal(t.app.drill().node, "gate_run");
-
-  // the raw view filters by seq
-  nodeOf(t, "implement").click();
-  buttonOf(t, "drill-timeline", "raw").click();
-  const want = Object.keys(d.flow.event_nodes).filter((q) => d.flow.event_nodes[q].includes("implement"));
-  assert.equal(byClass(t.doc.getElementById("drill-timeline"), "tl").length, want.length);
-  assert.ok(want.length >= 1);
+  assert.equal(paneOf(t).find((e) => e.tag === "button" && e.textContent === "All events").length, 1);
+  nodeOf(t, "implement").click();                           // a box filters nothing
+  openAll(t);
+  assert.deepEqual(runsOf(t), d.runs.concat(d.older_runs).map((r) => r.run));
+  assert.ok(paneText(t).includes("review open") && !paneText(t).includes("Showing:"), paneText(t));
+  assert.equal(byKey(t, "drill-pane", "back").textContent, "← Findings");
+  const inPane = (cls) => byClass(paneOf(t), cls);
+  inPane("tl-group")[0].click();
+  assert.ok(inPane("tl-group")[0].textContent.startsWith("▸ "));
+  buttonOf(t, "drill-pane", "raw").click();
+  assert.equal(inPane("tl").length, Object.keys(d.raw).length);
+  buttonOf(t, "drill-pane", "story").click();
+  assert.ok(inPane("tl-group")[0].textContent.startsWith("▸ "), "the reader's fold is kept");
 });
 
-test("SPEC-0649 a step that did not run opens by click and Enter, says what it does and filters", DRILL_SKIP, async () => {
+test("SPEC-0649 a step that did not run opens by click and Enter and says what it does", DRILL_SKIP, async () => {
   const d = drillDoc();
   const t = await openDrill(d);
-  const allRuns = runsOf(t);
-  const said = () => byClass(t.doc.getElementById("drill-detail"), "step-about").map((e) => e.textContent);
-  const runsText = () => t.doc.getElementById("drill-runs").textContent;
+  const said = () => byClass(paneOf(t), "step-about").map((e) => e.textContent);
   assert.deepEqual(said(), []);
   for (const [id, label, line] of [["spec_review", "Spec review", "Reviews the spec before it is accepted."],
     ["gate_triage", "Gate triage", "Runs when a check fails, to find out why."],
@@ -977,17 +950,12 @@ test("SPEC-0649 a step that did not run opens by click and Enter, says what it d
     for (const open of [(b) => b.click(), (b) => b.key("Enter")]) {
       assert.ok(runBox(t, id).classList.contains("is-off"), id);
       open(runBox(t, id));
-      assert.equal(t.app.drill().node, id);
+      assert.equal(t.app.drill().sel, id);
       assert.deepEqual(said(), [line]);
-      for (const host of ["drill-runs", "drill-timeline"]) {
-        assert.ok(t.doc.getElementById(host).textContent.startsWith("Showing: " + label), id + " " + host);
-      }
-      const mine = d.runs.concat(d.older_runs).filter((r) => d.flow.run_nodes[r.run] === id).map((r) => r.run);
-      if (mine.length) assert.deepEqual(runsOf(t), mine);      // the node's runs, of any round
-      else assert.ok(runsText().includes("nothing recorded for this node"), runsText());
-      buttonOf(t, "drill-runs", "show all").click();
+      assert.ok(paneText(t).includes(label + ", round 3"), paneText(t));
+      runBox(t, id).click();                                // again: the list
+      assert.equal(opened(t), null);
       assert.deepEqual(said(), []);
-      assert.deepEqual(runsOf(t), allRuns);
     }
   }
 });
@@ -995,8 +963,17 @@ test("SPEC-0649 a step that did not run opens by click and Enter, says what it d
 test("SPEC-0649 other transitions: no heading and no none unless there is something to list", DRILL_SKIP, async () => {
   const detail = async (flow) => {
     const d = drillDoc();
+    d.artifacts = { error: "none" };
     Object.assign(d.flow, { other: [], unplaced: { runs: 0, cost_usd: 0 }, gaps: [] }, flow);
-    return (await openDrill(d)).doc.getElementById("drill-detail").textContent;
+    const t = await openDrill(d);
+    const button = byKey(t, "drill-notes", "ident-notes");
+    if (!button) return "";
+    button.click();
+    const said = paneText(t).replace("\u2190 FindingsNotes", "");
+    assert.equal(button.textContent, "Notes (1)");
+    byKey(t, "drill-notes", "ident-notes").click();         // again: the list
+    assert.equal(opened(t), null);
+    return said;
   };
   assert.equal(await detail({}), "");
   assert.equal(await detail({ gaps: ["one line unreadable"] }), "gap: one line unreadable");
@@ -1004,42 +981,6 @@ test("SPEC-0649 other transitions: no heading and no none unless there is someth
   assert.ok(listed.startsWith("Other transitions") && listed.includes("GATING → IMPLEMENTING ×2"), listed);
   const unplaced = await detail({ unplaced: { runs: 1, cost_usd: 0.25 } });
   assert.ok(unplaced.startsWith("Other transitionsUnplaced runs: 1"), unplaced);
-});
-
-test("drill flow: filtering hides loops and groups, and keeps its own open state", DRILL_SKIP, async () => {
-  const d = drillDoc();
-  const t = await openDrill(d);
-  const inTimeline = (cls) => byClass(t.doc.getElementById("drill-timeline"), cls);
-  const texts = (cls) => inTimeline(cls).map((e) => e.textContent.replace(/^[▾▸] /, ""));
-  const whole = tlText(t);
-  const allLoops = texts("tl-loop");
-
-  // only the loops and groups holding a matching line, newest first
-  const matches = (line) => line.seqs.some((q) => d.flow.event_nodes[String(q)].includes("gate_run"));
-  const loops = d.story.loops.slice().reverse()
-    .map((lp) => ({ lp, groups: lp.groups.slice().reverse().filter((g) => g.lines.some(matches)) }))
-    .filter((x) => x.groups.length);
-  nodeOf(t, "gate_run").click();
-  assert.ok(loops.length >= 1 && loops.length < allLoops.length, `${loops.length} of ${allLoops.length}`);
-  assert.deepEqual(texts("tl-loop"), loops.map((x) => x.lp.header || x.lp.title));
-  assert.deepEqual(texts("tl-group"), loops.flatMap((x) => x.groups.map((g) => g.header || g.title)));
-  buttonOf(t, "drill-timeline", "show all").click();
-  assert.equal(t.app.drill().node, null);
-  assert.equal(tlText(t), whole);
-  assert.deepEqual(runsOf(t), d.runs.map((r) => r.run));
-
-  // closing a matching group while filtered leaves the unfiltered one open
-  nodeOf(t, "reviewers").click();
-  assert.ok(tlText(t).includes("review open"));
-  assert.ok(inTimeline("tl-group")[0].textContent.startsWith("▾ "));
-  inTimeline("tl-group")[0].click();
-  assert.ok(inTimeline("tl-group")[0].textContent.startsWith("▸ "));
-  assert.ok(!tlText(t).includes("review open"), tlText(t));
-  buttonOf(t, "drill-timeline", "show all").click();
-  assert.equal(tlText(t), whole);
-  assert.ok(whole.includes("review open"));
-  nodeOf(t, "reviewers").click();                           // and the filtered one stays closed
-  assert.ok(inTimeline("tl-group")[0].textContent.startsWith("▸ "));
 });
 
 const roundsOf = (t) => t.doc.getElementById("drill-rounds").find((e) => e.tag === "button");
@@ -1065,9 +1006,10 @@ test("SPEC-0648 identity line: figures on hover, and by activating the time and 
   const t = await openDrill(d);
   const line = t.doc.getElementById("drill-ident").textContent;
   assert.ok(line.includes(d.state.label) && line.includes(d.state.state), line);
-  const more = () => t.doc.getElementById("drill-more").textContent;
-  assert.ok(more().startsWith("ledger incomplete: one line unreadable"), more());
-  const closed = more();
+  const more = () => (opened(t) ? paneText(t) : "");
+  const gaps = () => byKey(t, "drill-ident", "ident-gaps");
+  gaps().click();
+  assert.ok(more().includes("ledger incomplete: one line unreadable"), more());
   assert.ok(identOf(t, "ident-time").attrs.title.startsWith("Spec "));
   assert.ok(identOf(t, "ident-cost").attrs.title.startsWith("$"));
   identOf(t, "ident-time").click();
@@ -1075,8 +1017,10 @@ test("SPEC-0648 identity line: figures on hover, and by activating the time and 
   assert.equal(identOf(t, "ident-time").attrs["aria-expanded"], "true");
   identOf(t, "ident-cost").click();
   assert.ok(more().includes("$") && !more().includes("Implement"), more());
+  assert.equal(t.app.drill().stack.length, 1, "an outside opener replaces");
   identOf(t, "ident-cost").click();
-  assert.equal(more(), closed);
+  assert.equal(opened(t), null);
+  assert.equal(identOf(t, "ident-cost").attrs["aria-expanded"], "false");
 });
 
 test("SPEC-0648 reload: round, selection, toggle, scroll, opened finding and focus are kept; no redraw without a change", DRILL_SKIP, async () => {
@@ -1088,9 +1032,8 @@ test("SPEC-0648 reload: round, selection, toggle, scroll, opened finding and foc
   mark().key("Enter");
   assert.equal(t.app.drill().sel, "rev:conformance_reviewer");
   const pane = () => t.doc.getElementById("drill-pane").textContent;
-  assert.deepEqual(t.app.drill().item, { type: "finding", key: "k1" });
+  assert.deepEqual(opened(t), { type: "finding", key: "k1" });
   assert.ok(pane().includes("a finding") && pane().includes("why"), pane());
-  identOf(t, "ident-time").click();
   flowCardOf(t).scrollLeft = 77;
   mark().focus();
   const svg = svgIn(t), hosts = ["drill-draw", "drill-rounds", "drill-ident"].map((id) => t.doc.getElementById(id));
@@ -1104,7 +1047,6 @@ test("SPEC-0648 reload: round, selection, toggle, scroll, opened finding and foc
   assert.equal(flowCardOf(t).scrollLeft, 77);
   assert.equal(t.doc.activeElement, mark());
   assert.equal(t.app.drill().sel, "rev:conformance_reviewer");
-  assert.equal(t.app.drill().toggle, "time");
   assert.ok(pane().includes("again") || pane().includes("renamed"));   // the item stays open
   roundsOf(t)[0].click();
   roundsOf(t)[0].focus();
@@ -1115,7 +1057,7 @@ test("SPEC-0648 reload: round, selection, toggle, scroll, opened finding and foc
   assert.equal(roundsOf(t)[0].attrs["aria-pressed"], "true");
   t.location.hash = "#/c/OTHER";
   t.app.route();
-  assert.deepEqual([t.app.drill().sel, t.app.drill().round, t.app.drill().toggle], [null, null, null]);
+  assert.deepEqual([t.app.drill().sel, t.app.drill().round, t.app.drill().stack], [null, null, []]);
 });
 
 test("SPEC-0648 artifacts: the packet, collator and reviewer show the round's dataflow", DRILL_SKIP, async () => {
@@ -1137,46 +1079,40 @@ test("SPEC-0648 degraded documents say so and keep the rest of the page", DRILL_
     breakIt(d);
     const t = await openDrill(d);
     assert.equal(flowCardOf(t).textContent, "flow not available");
-    assert.deepEqual(runsOf(t), d.runs.map((r) => r.run));
-    assert.ok(tlText(t).includes("review open"));
+    openAll(t);
+    assert.deepEqual(runsOf(t), d.runs.concat(d.older_runs).map((r) => r.run));
+    assert.ok(paneText(t).includes("review open"));
     assert.ok(t.doc.getElementById("drill-ident").textContent.includes(d.state.label));
   }
   const older = drillDoc();
   older.older_runs = { error: "boom" };
   const o = await openDrill(older);
-  nodeOf(o, "implement").click();
-  const runs = o.doc.getElementById("drill-runs").textContent;
-  assert.ok(runs.includes("older runs not available") && runsOf(o).length > 0, runs);
+  openAll(o);
+  assert.ok(paneText(o).includes("older runs not available") && runsOf(o).length > 0, paneText(o));
 
   const bare = drillDoc();                                  // no story: the last 40 events
   bare.story = bare.raw = { error: "no story" };
   const b = await openDrill(bare);
-  nodeOf(b, "implement").click();
-  assert.ok(tlText(b).includes("last 40 events only"), tlText(b));
-  const want = bare.timeline.filter((e) => bare.flow.event_nodes[String(e.seq)].includes("implement"));
-  assert.equal(byClass(b.doc.getElementById("drill-timeline"), "tl").length, want.length);
+  openAll(b);
+  assert.equal(byClass(paneOf(b), "tl").length, bare.timeline.length);
 });
 
-test("SPEC-0648 unchanged sections are not rebuilt and a focused show-all keeps the focus", DRILL_SKIP, async () => {
+test("SPEC-0648 an unchanged item is not rebuilt and a focused run row keeps the focus", DRILL_SKIP, async () => {
   const t = await openLive(inState("IMPLEMENTING"));
-  const host = (id) => t.doc.getElementById(id);
-  nodeOf(t, "implement").click();
-  const all = (id) => buttonOf(t, id, "show all");
-  for (const id of ["drill-timeline", "drill-runs"]) {
-    all(id).focus();
-    const before = all(id), n = host(id).replaced;
-    await t.pass(10000);
-    assert.equal(host(id).replaced, n, id);
-    assert.equal(t.doc.activeElement, before);
-  }
-  for (const [id, change] of [["drill-timeline", () => { t.current.story.lines += 1; }],
-    ["drill-runs", () => { t.current.runs[0].status = "changed"; }]]) {
-    const before = all(id);
-    before.focus();
+  openAll(t);
+  const key = "run:" + t.current.runs[0].run;
+  const row = () => byKey(t, "drill-pane", key);
+  row().focus();
+  const before = row(), n = paneOf(t).replaced;
+  await t.pass(10000);
+  assert.equal(paneOf(t).replaced, n);
+  assert.ok(t.doc.activeElement === before);
+  for (const change of [() => { t.current.story.lines += 1; }, () => { t.current.runs[0].status = "changed"; }]) {
+    const old = row();
+    old.focus();
     change();
     await t.pass(10000);
-    assert.notEqual(all(id), before, id);
-    assert.equal(t.doc.activeElement, all(id), id);
+    assert.ok(row() !== old && t.doc.activeElement === row());
   }
 });
 
@@ -2007,7 +1943,8 @@ test("SPEC-0617: the stamp is the time of the last successful load; a failure ke
   await t.pass(10000);
   const at = "updated " + hms(GEN + 10000);                  // the server clock: t0 is GEN + 5 s
   assert.equal(t.stamp(), at);
-  const ids = ["drill-ident", "drill-state", "drill-draw", "drill-timeline", "drill-runs"];
+  openAll(t);
+  const ids = ["drill-ident", "drill-state", "drill-draw", "drill-pane"];
   const shown = () => ids.map((id) => t.doc.getElementById(id).dump());
   const before = shown();
   const failures = [
@@ -2066,8 +2003,9 @@ test("SPEC-0617: a focused story line, details and raw toggle keep the focus acr
     { id: "focus-line", text: "a line to focus", seqs: [] },
     { id: "focus-quiet", text: "a quiet line", quiet: true, seqs: [] });
   await t.pass(10000);
+  openAll(t);
   for (const label of ["▸ a line to focus", "▸ details (", "raw"]) {
-    const find = () => t.doc.getElementById("drill-timeline")
+    const find = () => t.doc.getElementById("drill-pane")
       .find((e) => e.tag === "button" && e.textContent.startsWith(label))[0];
     const before = find();
     assert.ok(before, label);
@@ -2090,69 +2028,22 @@ test("SPEC-0617: a refresh leaves the tail of the same run alone; a new run swit
   t.current.current_run = "001-implementer";
   await t.pass(10000);
   assert.deepEqual(tails(), ["001-implementer"]);
-  const n = t.doc.getElementById("drill-tail").replaced;
+  openAll(t);
+  byKey(t, "drill-pane", "back").click();
+  openAll(t);
+  const n = paneOf(t).replaced;
   await t.pass(30000);
   assert.deepEqual(tails(), ["001-implementer"]);
-  assert.equal(t.doc.getElementById("drill-tail").replaced, n);
+  assert.equal(paneOf(t).replaced, n);
   t.current.current_run = "002-reviewer";
   await t.pass(10000);
   assert.deepEqual(tails(), ["001-implementer", "002-reviewer"]);
 });
 
-// ---- SPEC-0622: the time bar, the node tints and the slow flag ----------------------------
+// ---- SPEC-0622: the flow graph has no time tint (SPEC-0658) ------------------------------
 
 const FLOW = require(path.join(STATIC, "flow.js"));
-const work = (ids) => Object.fromEntries(Object.entries(ids).map(([id, work_s]) => [id, { work_s }]));
-const times = (over) => ({ wall_s: 1000, work_s: 400, wait_s: 600, queue_s: 500, pending_s: 0,
-  off_node_work_s: 0, off_node_wait_s: 0, ...over });
-
-test("SPEC-0622 timeShares: segments in order, their shares of wall time", () => {
-  const got = APP.timeShares({ time: times({ wall_s: 10000, work_s: 1500, wait_s: 8400, queue_s: 8000,
-    pending_s: 100, off_node_work_s: 50 }), nodes: work({ spec: 40, implement: 800, gates: 0, review: 500, close: 110 }) });
-  assert.deepEqual(got.segments.map((s) => [s.name, s.seconds, s.percent, s.style]), [
-    ["Queue wait", 8000, "80%", "queue"], ["Other wait", 400, "4%", "idle"], ["Spec", 40, "<1%", "work"],
-    ["Implement", 800, "8%", "work"], ["Review", 500, "5%", "work"], ["Close", 110, "1%", "work"],
-    ["Other work", 50, "<1%", "other"], ["Gate running", 100, "1%", "pending"]]);
-  assert.equal(got.segments[0].share, 0.8);
-});
-
-test("SPEC-0622 timeShares: tint thresholds, the top leaf and its tie", () => {
-  const tint = (w) => APP.timeShares({ time: times({ work_s: 1000 }), nodes: work({ implement: w }) }).tint.implement;
-  assert.deepEqual([99, 100, 249, 250, 499, 500, 2000].map(tint), [1, 2, 2, 3, 3, 4, 4]);
-  const got = APP.timeShares({ time: times({ work_s: 100 }),
-    nodes: work({ close: 40, implement: 40, gate_run: 20, review: 90, collator: 0 }) });
-  assert.equal(got.top, "implement");                       // first in definition order; no groups
-  assert.deepEqual(got.share, { implement: 0.4, gate_run: 0.2, close: 0.4 });
-  assert.equal(APP.timeShares({ time: times({ work_s: 10 }), nodes: work({ close: 30 }) }).share.close, 1);
-});
-
-test("SPEC-0622 timeShares: no work, no wall time and no time", () => {
-  const idle = APP.timeShares({ time: times({ work_s: 0, wait_s: 900, queue_s: 500, pending_s: 100 }),
-    nodes: work({ implement: 0, spec: 0 }) });
-  assert.deepEqual(idle.segments.map((s) => s.name), ["Queue wait", "Other wait", "Gate running"]);
-  assert.deepEqual([idle.tint, idle.share, idle.top], [{}, {}, null]);
-  for (const flow of [{ time: times({ wall_s: 0, work_s: 0, wait_s: 0, queue_s: 0 }), nodes: {} }, { nodes: {} },
-    undefined]) {
-    assert.deepEqual(APP.timeShares(flow), { segments: [], tint: {}, share: {}, top: null });
-  }
-});
-
-test("SPEC-0622 the leaf order is the definition's", DRILL_SKIP, () => {
-  const d = drillDoc();
-  const nodes = work(Object.fromEntries(d.flow_definition.nodes.map((n) => [n.id, 1])));
-  const got = APP.timeShares({ time: times({ work_s: 1000 }), nodes });
-  assert.deepEqual(Object.keys(got.share), d.flow_definition.nodes.map((n) => n.id));
-});
-
-// the drilldown fixture with round figures: queue 3h 11m of 3h 36m, `implement` the most work
-test("SPEC-0628 timeShares: parked time is no segment and the shares add to 1", () => {
-  const got = APP.timeShares({ time: times({ wall_s: 1000, work_s: 400, wait_s: 500, queue_s: 300,
-    pending_s: 100, parked_s: 1011 * 3600 }), nodes: work({ implement: 400 }) });
-  assert.deepEqual(got.segments.map((s) => s.name), ["Queue wait", "Other wait", "Implement", "Gate running"]);
-  assert.ok(Math.abs(got.segments.reduce((sum, s) => sum + s.share, 0) - 1) < 1e-9);
-});
-
-test("SPEC-0622 renderFlow without opts.time is unchanged", DRILL_SKIP, () => {
+test("SPEC-0622 renderFlow tags the longest node and tints none", DRILL_SKIP, () => {
   const d = drillDoc();
   const t = setup();
   const svg = FLOW.renderFlow(t.doc, d.flow_definition, d.flow, d.flow.caption,
@@ -2203,7 +2094,7 @@ test("SPEC-0624 cards and the aggregate view have no gauge and no cost tag", DRI
 });
 
 const drillState = (t) => t.doc.getElementById("drill-state");
-const costOf = (t) => byClass(t.doc.getElementById("drill-more"), "cost")[0];
+const costOf = (t) => byClass(t.doc.getElementById("drill-pane"), "cost")[0];
 const gaugeIn = (t) => byClass(t.doc.getElementById("drill-ident"), "ident-gauge")[0];
 const partsOf = (bar) => bar.children.map((e) => [[...e.classList.set][0], e.style.width || e.style.left]);
 const linesIn = (t) => costOf(t).children.filter((e) => e.tag === "p").map((e) => e.textContent);
@@ -2257,7 +2148,7 @@ test("SPEC-0648 identity gauge: near the cap, no cap, no median and errored sect
   assert.ok(line.includes("state not available") && line.includes("cost not available"), line);
   assert.equal(gaugeIn(broken), undefined);
   costButton(broken).click();
-  assert.equal(broken.doc.getElementById("drill-more").children.at(-1).textContent, "boom");
+  assert.equal(byClass(paneOf(broken), "pane-scroll")[0].children.at(-1).textContent, "boom");
   assert.ok(svgOf(flowCardOf(broken)));
 });
 
@@ -2270,8 +2161,7 @@ test("SPEC-0648 +N keeps an already selected reviewer open", DRILL_SKIP, async (
   const more = () => flowCardOf(t).find((e) => e.attrs["data-k"] === "more:conformance_reviewer")[0];
   more().click();
   assert.equal(t.app.drill().sel, "rev:conformance_reviewer");
-  assert.equal(t.app.drill().node, "reviewers");
-  const listed = byClass(t.doc.getElementById("drill-pane"), "pane-row").length;
+  const listed = byClass(t.doc.getElementById("drill-pane"), "pane-row").length - runsOf(t).length;
   assert.equal(listed, 20);
   more().key("Enter");
   assert.equal(t.app.drill().sel, "rev:conformance_reviewer");
@@ -2635,11 +2525,11 @@ test("SPEC-0650 open: rows, bars, diamonds and boxes open in the pane; Escape an
   // a bar by Enter, then Escape
   const bar = barsOf(t).find((b) => b.attrs["data-k"].startsWith("visit:1:implement:")), key = bar.attrs["data-k"];
   bar.key("Enter");
-  assert.equal(t.app.drill().item.type, "bar");
+  assert.equal(opened(t).type, "bar");
   assert.ok(pane().includes("Implement, round 1") && pane().includes("Runs"), pane());
   assert.equal(t.app.drill().round, 1, "opening a bar of another round picks it");
   pressEscape(t);
-  assert.equal(t.app.drill().item, null);
+  assert.equal(opened(t), null);
   assert.equal(t.doc.activeElement, byKey(t, "drill-chart", key));
   // a diamond
   t.doc.getElementById("drill-chart").find((e) => e.classList.contains("tc-mark"))[0].click();
@@ -2662,24 +2552,23 @@ test("SPEC-0650 boxes: every kind states its content; a second activation return
     for (const w of words) assert.ok(pane().includes(w), box + ": " + pane());
     assert.equal(t.app.drill().sel, box);
     assert.equal(t.doc.activeElement, byKey(t, "drill-pane", "back"));
-    byKey(t, "drill-draw", "box:" + box).click();          // again: the list, no filter
-    assert.equal(t.app.drill().item, null);
-    assert.equal(t.app.drill().node, null);
+    byKey(t, "drill-draw", "box:" + box).click();          // again: the list
+    assert.equal(opened(t), null);
   }
   // an item of round 3 is open and round 1 is shown: activating the box opens round 1's
   byKey(t, "drill-draw", "box:implement").click();
   t.doc.listeners.keydown.forEach((fn) => fn({ key: "Escape", target: { tag: "textarea" } }));
-  assert.equal(t.app.drill().item.type, "box", "Escape in a form field is left alone");
+  assert.equal(opened(t).type, "box", "Escape in a form field is left alone");
   byKey(t, "drill-rounds", "round:1").click();
   byKey(t, "drill-draw", "box:implement").click();
-  assert.equal(t.app.drill().item.round, 1);
+  assert.equal(opened(t).round, 1);
   assert.ok(pane().includes("Implement, round 1"), pane());
   byKey(t, "drill-draw", "box:implement").click();
   byKey(t, "drill-rounds", "round:3").click();
   const off = t.doc.getElementById("drill-draw").find((e) => e.attrs["data-box"] && e.classList.contains("is-off"))[0];
   assert.ok(off, "a box that was not reached");
   off.click();
-  assert.equal(t.app.drill().item, null);
+  assert.equal(opened(t), null);
   assert.equal(t.app.drill().sel, null);
 });
 
@@ -2719,22 +2608,19 @@ test("SPEC-0650 preview and highlight: on hover and focus, in the drawing and th
   assert.ok(tip().textContent.includes("Implement, round 1"), tip().textContent);
 });
 
-test("SPEC-0650 All events is closed by default and shows the story and raw views", DRILL_SKIP, async () => {
+test("SPEC-0650 All events is not open by default; the chart has no event text", DRILL_SKIP, async () => {
   const t = await openDrill(paneDoc());
-  const hidden = () => t.doc.getElementById("drill-events").classList.contains("hidden");
-  assert.ok(hidden());
-  t.doc.getElementById("drill-all").click();
-  assert.ok(!hidden() && t.doc.getElementById("drill-timeline").textContent.length > 0);
+  assert.equal(opened(t), null);
+  assert.ok(!paneText(t).includes("review open"));
   assert.ok(!t.doc.getElementById("drill-chart").textContent.includes("Review round"), "no event text in the chart");
 });
 
 // AC9: a reload keeps the opened item (not rebuilt when it says the same), its scroll position,
 // the focus and an open `All events`
-test("SPEC-0650 reload: the opened item, its scroll, the focus and All events are kept", DRILL_SKIP, async () => {
+test("SPEC-0650 reload: the opened item, its scroll and the focus are kept", DRILL_SKIP, async () => {
   const d = paneDoc();
   d.state.state = "IMPLEMENTING";
   const t = await openLive(d);
-  t.doc.getElementById("drill-all").click();
   byKey(t, "drill-pane", "f:k1").click();
   const scroll = () => paneOf(t).find((e) => e.classList.contains("pane-scroll"))[0];
   const old = scroll();
@@ -2747,10 +2633,9 @@ test("SPEC-0650 reload: the opened item, its scroll, the focus and All events ar
   assert.notEqual(scroll(), old);
   assert.equal(scroll().scrollTop, 33);
   assert.equal(t.doc.activeElement, byKey(t, "drill-pane", "back"));
-  assert.ok(!t.doc.getElementById("drill-events").classList.contains("hidden"));
   t.current.flow.findings = [];
   await t.pass(10000);
-  assert.equal(t.app.drill().item, null, "gone: back to the list");
+  assert.equal(opened(t), null, "gone: back to the list");
   assert.ok(paneOf(t).textContent.includes("No findings recorded."));
 });
 
@@ -2804,9 +2689,9 @@ test("SPEC-0650 +N: highlighted for a folded finding; Escape and the button focu
   assert.ok(!more().classList.contains("is-hl"));
   for (const back of [() => pressEscape(t), () => byKey(t, "drill-pane", "back").click()]) {
     more().key("Enter");
-    assert.equal(t.app.drill().item.type, "box");
+    assert.equal(opened(t).type, "box");
     back();
-    assert.equal(t.app.drill().item, null);
+    assert.equal(opened(t), null);
     // the key first: a failed node comparison would try to print the whole fake page
     assert.equal(t.doc.activeElement.attrs["data-k"], "more:conformance_reviewer");
     assert.ok(t.doc.activeElement === more());
@@ -2858,4 +2743,181 @@ test("SPEC-0650 bars: a parked bar says why; a gate bar lists its checks and run
     assert.ok(checked.includes(w), w + ": " + checked);
   }
   assert.ok(!checked.includes("Park reason"));
+});
+
+// ---- SPEC-0658: the pane holds everything opened -------------------------------------------
+
+const backOf = (t) => byKey(t, "drill-pane", "back");
+const depth = (t) => t.app.drill().stack.length;
+
+test("SPEC-0658 stack: outside openers replace, inside openers push, back and Escape go one level", DRILL_SKIP, async () => {
+  const d = paneDoc();
+  d.facts.decisions = [{ seq: 9, ts: d.facts.visits[1].start, by: "human", kind: "override", text: "go on\nthen" }];
+  d.flow.gaps = ["one line unreadable"];
+  d.state.state = "IMPLEMENTING";
+  const t = await openLive(d);
+  const bar = () => barsOf(t).find((b) => b.attrs["data-k"].startsWith("visit:1:implement:"));
+  const outside = [() => byKey(t, "drill-draw", "box:implement").click(), () => bar().click(),
+    () => t.doc.getElementById("drill-chart").find((e) => e.classList.contains("tc-mark"))[0].click(),
+    () => byKey(t, "drill-ident", "ident-time").click(), () => byKey(t, "drill-ident", "ident-cost").click(),
+    () => byKey(t, "drill-ident", "ident-gaps").click(), () => byKey(t, "drill-notes", "ident-notes").click()];
+  for (const open of outside) {
+    open();
+    assert.equal(depth(t), 1);
+  }
+  // inside: a run row on a box item, then the run; All events pushes onto the list
+  byKey(t, "drill-draw", "box:implement").click();
+  const run = byClass(paneOf(t), "pane-run")[0], key = run.attrs["data-k"];
+  const scroll = () => byClass(paneOf(t), "pane-scroll")[0];
+  scroll().scrollTop = 21;
+  run.click();
+  assert.equal(depth(t), 2);
+  assert.equal(opened(t).type, "run");
+  assert.equal(backOf(t).textContent, "\u2190 Back");
+  assert.ok(paneText(t).includes("Run " + key.slice(4)) && paneText(t).includes("persona"), paneText(t));
+  await t.pass(10000);
+  assert.equal(depth(t), 2, "a reload keeps the stack");
+  pressEscape(t);
+  assert.equal(opened(t).type, "box");
+  assert.equal(scroll().scrollTop, 21);
+  assert.ok(t.doc.activeElement === byKey(t, "drill-pane", key));
+  backOf(t).click();
+  assert.equal(depth(t), 0);
+  assert.ok(t.doc.activeElement === byKey(t, "drill-draw", "box:implement"));
+  byKey(t, "drill-pane", "all").click();
+  assert.equal(depth(t), 1);
+  byClass(paneOf(t), "pane-run")[0].click();
+  assert.equal(depth(t), 2);
+  byKey(t, "drill-draw", "box:gates").click();
+  assert.equal(depth(t), 1, "from outside: replaced");
+  // the second activation of a button or box clears
+  for (const [host, k] of [["drill-ident", "ident-time"], ["drill-notes", "ident-notes"], ["drill-draw", "box:gates"]]) {
+    byKey(t, host, k).click();
+    byKey(t, host, k).click();
+    assert.equal(depth(t), 0, k);
+  }
+});
+
+test("SPEC-0658 not-run boxes: with about they open, without it the pane stays", DRILL_SKIP, async () => {
+  const d = drillDoc();
+  d.state.state = "IMPLEMENTING";
+  d.flow.finished = false;
+  d.flow.current_leaf = "implement";
+  d.facts.visits = d.facts.visits.filter((v) => v.round < 2 && ["spec", "implement"].includes(v.phase));
+  const t = await openDrill(d);
+  const box = (id) => runBox(t, id);
+  byKey(t, "drill-pane", "all").click();
+  for (const id of ["gates", "packet", "rev:none", "close"]) {       // not yet / not reached, no about
+    box(id).click();
+    assert.equal(opened(t).type, "all", id);
+  }
+  box("review_triage").click();
+  assert.ok(paneText(t).includes("Review triage, round 1") && paneText(t).includes("not yet"), paneText(t));
+  assert.ok(paneText(t).includes("Decides which review findings to waive and which go back."), paneText(t));
+});
+
+test("SPEC-0658 previews: on hover and focus, and every preview line is in the opened item", DRILL_SKIP, async () => {
+  const d = paneDoc();
+  d.facts.decisions = [{ seq: 9, ts: d.facts.visits[1].start, by: "human", kind: "override", text: "go on\nthen" }];
+  const t = await openDrill(d);
+  const tip = () => t.doc.getElementById("drill-tip");
+  const targets = [
+    () => barsOf(t).find((b) => b.attrs["data-k"].startsWith("visit:3:implement:")),
+    () => t.doc.getElementById("drill-chart").find((e) => e.classList.contains("tc-mark"))[0],
+    () => byKey(t, "drill-draw", "box:implement"), () => byKey(t, "drill-draw", "box:packet"),
+    () => byKey(t, "drill-draw", "box:spec_review"),
+    () => byKey(t, "drill-draw", "mark:conformance_reviewer:k1"), () => byKey(t, "drill-pane", "f:k1")];
+  for (const target of targets) {
+    while (depth(t)) backOf(t).click();
+    for (const [on, off] of [["mouseenter", "mouseleave"], ["focus", "blur"]]) {
+      target().fire(off);
+      assert.ok(tip().classList.contains("hidden"));
+      target().fire(on);
+      assert.ok(!tip().classList.contains("hidden"), target().attrs["data-k"]);
+    }
+    const lines = tip().children.map((e) => e.textContent);
+    assert.ok(lines.length > 1);
+    target().click();
+    for (const line of lines) {
+      for (const part of line.split(" \u00b7 ")) assert.ok(paneText(t).includes(part), `${part} in ${paneText(t)}`);
+    }
+  }
+});
+
+test("SPEC-0658 stage items: runs, total cost and the typical against project median figures", DRILL_SKIP, async () => {
+  const d = paneDoc();
+  d.flow_medians = { project: "P", window_days: 30, cost: null, nodes: {
+    implement: { own_s: 900, median_s: 300, samples: 7, slow: true },
+    reviewers: { own_s: 100, median_s: 100, samples: 7, slow: false } } };
+  const t = await openDrill(d);
+  byKey(t, "drill-draw", "box:implement").click();
+  assert.ok(paneText(t).includes("total cost") && byClass(paneOf(t), "pane-run").length, paneText(t));
+  assert.ok(paneText(t).includes("Whole campaign: typical ") && paneText(t).includes("slower than typical"), paneText(t));
+  byKey(t, "drill-draw", "box:rev:conformance_reviewer").click();
+  assert.ok(paneText(t).includes("All reviewers, whole campaign: typical "), paneText(t));
+  assert.ok(!paneText(t).includes("slower than typical"));
+  const bare = paneDoc();
+  delete bare.flow_medians;
+  bare.runs.concat(bare.older_runs).forEach((r) => { r.cost_usd = null; });
+  const b = await openDrill(bare);
+  byKey(b, "drill-draw", "box:implement").click();
+  assert.ok(paneText(b).includes("total costnot recorded") && !paneText(b).includes("project median"), paneText(b));
+});
+
+test("SPEC-0658 live output: the current step and run, kept across reloads without a rebuild", DRILL_SKIP, async () => {
+  const d = inState("IMPLEMENTING");
+  d.flow.finished = false;
+  d.flow.current_leaf = "implement";
+  d.current_run = d.runs.find((r) => r.persona === "implementer").run;
+  d.running = true;
+  const t = await openLive(d);
+  byKey(t, "drill-draw", "box:gates").click();
+  assert.equal(tailOf(t), undefined, "not the current step");
+  byKey(t, "drill-draw", "box:implement").click();
+  const tail = tailOf(t);
+  assert.ok(tail && paneText(t).includes("Live output \u00b7 " + d.current_run), paneText(t));
+  Object.assign(tail, { clientHeight: 100, scrollHeight: 500, scrollTop: 40 });
+  const host = byClass(paneOf(t), "pane-scroll")[0];
+  await t.pass(10000);
+  assert.ok(byClass(paneOf(t), "pane-scroll")[0] === host, "not rebuilt");
+  t.current.current_run = d.current_run;
+  t.current.runs.concat(t.current.older_runs).forEach((r) => { if (r.run === d.current_run) r.cost_usd = 99; });
+  await t.pass(10000);
+  assert.ok(byClass(paneOf(t), "pane-scroll")[0] !== host, "rebuilt for the new cost");
+  assert.ok(tailOf(t) === tail);
+  assert.equal(tail.scrollTop, 40, "the reader's place is kept");
+  byClass(paneOf(t), "pane-run")[0].click();
+  assert.equal(!!tailOf(t), opened(t).id === d.current_run);
+  const none = inState("MERGED");
+  none.current_run = null;
+  const n = await openDrill(none);
+  openAll(n);
+  assert.equal(tailOf(n), undefined);
+});
+
+test("SPEC-0658 a finding row in an item pushes; output stays when the run ends; none says so", DRILL_SKIP, async () => {
+  const p = await openDrill(paneDoc());
+  byKey(p, "drill-draw", "box:rev:conformance_reviewer").click();
+  byKey(p, "drill-pane", "f:k1").click();
+  assert.equal(depth(p), 2);
+  pressEscape(p);
+  assert.equal(opened(p).type, "box");
+  assert.ok(p.doc.activeElement === byKey(p, "drill-pane", "f:k1"));
+
+  const d = inState("IMPLEMENTING");
+  d.flow.finished = false;
+  d.flow.current_leaf = "implement";
+  d.current_run = null;
+  const t = await openLive(d);
+  byKey(t, "drill-draw", "box:implement").click();
+  assert.equal(tailOf(t).textContent, "no live output");
+  t.current.current_run = d.runs.find((r) => r.persona === "implementer").run;
+  await t.pass(10000);
+  assert.ok(tailOf(t));
+  t.current.flow.current_leaf = "gate_run";                 // the step is over, the run is still the last
+  await t.pass(10000);
+  assert.ok(tailOf(t), "the text stays");
+  t.current.current_run = d.runs.find((r) => r.persona !== "implementer").run;
+  await t.pass(10000);
+  assert.equal(tailOf(t), undefined, "another run's output is not this step's");
 });

@@ -98,21 +98,32 @@ async function selftest(cdp, w, h) {
     }
     if (CID) {
       await cdp.evaluate(`location.hash = '#/c/${CID}'`);
-      const tl = await until(cdp, "document.getElementById('drill-timeline').children.length");
-      const tail = await until(cdp, "document.getElementById('drill-tail').textContent.length > 0 && document.getElementById('drill-tail').textContent");
+      // SPEC-0658: the story and the live output are read from the pane
+      const tl = await until(cdp, "document.querySelector('#drill-pane .pane-all') && " +
+        "(document.querySelector('#drill-pane .pane-all').click(), document.querySelectorAll('#drill-pane .tl-groupbox').length)");
+      await cdp.evaluate("document.querySelector('#drill-pane .pane-back').click()");
+      const tail = await until(cdp, `(() => {
+        const box = document.querySelector('#drill-draw .run-node.is-now');
+        if (!box) return false;
+        if (!document.querySelector('#drill-pane .tail')) box.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        const t = document.querySelector('#drill-pane .tail');
+        return !!t && t.textContent !== "no live output" && !t.textContent.startsWith("connecting") && t.textContent;
+      })()`);
       const shown = await cdp.evaluate("!document.getElementById('drill').classList.contains('hidden') && document.getElementById('main').classList.contains('hidden')");
       say({ step: "drilldown", timeline_rows: tl, drill_shown: shown, tail: tail.slice(0, 400) });
       // SPEC-0650: open a row, a bar and a box in the pane, Escape back, then All events
       const panel = await cdp.evaluate(`(() => {
         const pane = document.getElementById("drill-pane");
+        const escape = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        while (pane.querySelector(".pane-back")) escape();
         const open = (s) => { const e = document.querySelector(s); if (!e) return null;
           e.dispatchEvent(new MouseEvent("click", { bubbles: true }));
           const got = { text: pane.textContent.slice(0, 120), focus: document.activeElement.textContent.slice(0, 20) };
-          document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); return got; };
-        const out = { row: open("#drill-pane .pane-row"), bar: open("#drill-chart .tc-bar"),
+          while (pane.querySelector(".pane-back")) escape(); return got; };
+        const out = { row: open("#drill-pane button.pane-row"), bar: open("#drill-chart .tc-bar"),
                       box: open("#drill-draw .run-node:not(.is-off)") };
-        document.getElementById("drill-all").click();
-        out.all = !document.getElementById("drill-events").classList.contains("hidden");
+        const all = open("#drill-pane .pane-all");
+        out.all = !!all && all.text.startsWith("\u2190 Findings");
         return out;
       })()`);
       say({ step: "time chart and findings pane", panel });

@@ -2,7 +2,7 @@
 id: SPEC-0658
 title: "Run page redesign 2c-1: the pane holds everything opened"
 short_title: "Run page: everything opens in the pane"
-status: accepted
+status: done
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -151,6 +151,20 @@ renderers stay, now drawing into pane items. Code and CSS that the home page, th
 "Across all campaigns" use stay. Colours come from the existing `app.css` tokens, with no new
 colour literal and no `style` attribute; the CSP is unchanged.
 
+### As shipped
+
+- Opening anything but a box, mark or `+N` from outside the pane drops the box's highlight.
+  Going back to the findings list keeps it, and activating that box then opens it again.
+- A box lists each run once, even when two visits name it, so its total cost counts it once.
+- A box or bar item that showed the live output keeps it, after its step ends, for as long as
+  `current_run` is the same run.
+- So that every preview line is in the item, a bar item also lists its personas and a decision
+  item its kind.
+- A box item opened before the first round stays open as that round starts.
+- The `+N` control keeps its native title and has no preview.
+- Removed with no caller left: `timeShares` in `app.js`, the `opts.time` tint path in `flow.js`
+  and its CSS. The legend's lines for them are unchanged.
+
 ## Alternatives considered
 
 - **One spec for all of step 2c** — too large to review and to build well: it reworks the pane and
@@ -161,24 +175,24 @@ colour literal and no `style` attribute; the CSP is unchanged.
 
 ## Acceptance criteria
 
-- [ ] Steps, reviewers, findings, bars, decisions, runs, time, cost, gaps and notes open in the
+- [x] Steps, reviewers, findings, bars, decisions, runs, time, cost, gaps and notes open in the
   pane; nothing opens below the drawing or the identity line.
-- [ ] Activating outside the pane replaces the stack, activating inside it pushes, and Escape and
+- [x] Activating outside the pane replaces the stack, activating inside it pushes, and Escape and
   the back button go back one level, as Design section 1 states.
-- [ ] A step that did not run and has an `about` text opens an item showing it, also when it reads
+- [x] A step that did not run and has an `about` text opens an item showing it, also when it reads
   `not yet`; a `not yet` or `not reached` box without one opens nothing.
-- [ ] Hover and keyboard focus preview bars, diamonds, boxes, marks and finding rows, and every
+- [x] Hover and keyboard focus preview bars, diamonds, boxes, marks and finding rows, and every
   preview line of an openable target is also in its opened item.
-- [ ] A stage item shows its runs, their cost and the typical against project median figures, with
+- [x] A stage item shows its runs, their cost and the typical against project median figures, with
   `slower than typical` where `slow` is true.
-- [ ] A running campaign marks its current step; opening it shows the live output, which keeps the
+- [x] A running campaign marks its current step; opening it shows the live output, which keeps the
   reader's scroll position as lines and reloads arrive.
-- [ ] The current-run, `All events` and runs cards are gone. Exactly one `All events` link opens
+- [x] The current-run, `All events` and runs cards are gone. Exactly one `All events` link opens
   all runs, older ones included, and the story with its raw toggle.
-- [ ] A live reload keeps selection, round, the item stack, focus, scroll positions and typed text.
-- [ ] A long open item scrolls inside the pane, the page does not overflow sideways at 390 or
+- [x] A live reload keeps selection, round, the item stack, focus, scroll positions and typed text.
+- [x] A long open item scrolls inside the pane, the page does not overflow sideways at 390 or
   1280 px, and the new controls are at least 44 px high at 390 px.
-- [ ] The elements and code listed in Design section 8 are gone, the home, roadmap and
+- [x] The elements and code listed in Design section 8 are gone, the home, roadmap and
   "Across all campaigns" tests pass unchanged, and there is no new colour literal, `style`
   attribute or CSP change.
 
@@ -223,17 +237,39 @@ errors. Note the results in this spec.
 `python3 tools/affected_tests.py --run uv run pytest -q`; the home, roadmap and aggregate tests
 pass without edits.
 
+### Test record (2026-12-25)
+
+- `node --test tests/js/page_logic.test.js` with the built fixture: 111 passed, none skipped.
+  `runpage`, `runpanels`, `flow_aggregate` and `live` node tests passed.
+- `uv run pytest tests/test_dashboard_layout.py tests/test_dashboard_assets.py
+  tests/test_dashboard_tokens.py tests/test_dashboard_page_logic.py`: 100 passed. The layout
+  tests ran in headless Chromium, none skipped. `tests/test_dashboard_theme.py` and
+  `tests/test_dashboard_page.py` passed too.
+- `python3 tools/test_tiers.py --check` exits 0. The affected-test selection is left to the gates.
+- Manual, `nw serve --dashboard` on loopback against real campaigns in headless Chromium at
+  1440x900 (light), 1280x680 (dark) and 390x844: SPEC-0643 (four rounds, merged), this campaign
+  (running) and a queued one. Box, reviewer, bar, time, cost, notes and all-events items opened
+  in the pane with no sideways overflow, and only the Flow and Time headings and the pane below
+  them. Live output of this campaign followed new lines, and a scrolled-back position held
+  through two reloads. No page or CSP errors. While the driver hopped between campaigns, some
+  tail and stream requests answered 503; the tail answered 200 on a fresh server.
+- No parked or spec-stage campaign, and none with more than 20 findings, existed. Those three
+  were checked by altering SPEC-0643's document in the browser (parked with 25 findings, and
+  spec only so far), at the three sizes. Real ones were not seen.
+- Screenshots were looked at for 1440x900 and 390x844 in light; dark was not looked at. The
+  mockup was compared by reading its pane markup, not opened in a browser.
+
 ## Rollout / migration
 
 No data migration and no API change. Restarting the dashboard service picks up the page.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

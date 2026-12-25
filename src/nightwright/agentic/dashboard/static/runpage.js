@@ -316,7 +316,9 @@
                  divergence: runsAt(visits, "divergence") };
     boxes.forEach(function (b) {
       var id = b.persona && reviewers.filter(function (r) { return r.persona === b.persona; })[0].run_id;
-      b.runs = b.persona ? (runs[id] ? [runs[id]] : []) : mine[b.id] || [];
+      b.runs = b.persona ? (runs[id] ? [runs[id]] : []) : (mine[b.id] || []).filter(function (r, k, all) {
+        return all.map(function (x) { return x.run; }).indexOf(r.run) === k;     /* two visits, one run */
+      });
     });
     out.checks = gates;
 
@@ -467,7 +469,8 @@
       var g = el("g", "run-node" + (b.off ? " is-off" : "") + (b.bad ? " is-bad" : "") + (b.now ? " is-now" : "") +
                  (opts.selected === b.id ? " is-on" : ""), { "data-box": b.id });
       control(g, "box:" + b.id, (b.name || b.title) + ": " + b.lines.filter(Boolean).join(", ") +
-              (b.now ? ", current" : ""), function () { opts.onBox(b); });
+              (b.now ? ", current" : ""), function () { opts.onBox(b); }, !!opts.watch);
+      if (opts.watch) opts.watch(g, "box:" + b.id);
       g.appendChild(el("rect", "run-box", { x: left, y: y, width: width, height: height, rx: 7 }));
       svg.appendChild(g);
       return g;

@@ -352,44 +352,6 @@ function progressModel(row) {
   return model;
 }
 
-/* ---- the drilldown's time shares (SPEC-0622) ---- */
-
-/* the flow's leaves in definition order, which breaks a tie for the most work */
-var TIME_LEAVES = ["spec_write", "spec_review", "implement", "gate_run", "gate_triage",
-  "review_packet", "reviewers", "collator", "review_triage", "divergence", "close", "delivered"];
-var TIME_PHASES = [["spec", "Spec"], ["implement", "Implement"], ["gates", "Gates"],
-  ["review", "Review"], ["close", "Close"]];
-
-/* What a campaign's flow overlay says about its time: the header bar's `segments` (their share is
-   of wall time), and per leaf its `share` of work time and `tint` level; `top` has the most work. */
-function timeShares(flow) {
-  var out = { segments: [], tint: {}, share: {}, top: null };
-  var t = (flow && flow.time) || {}, nodes = (flow && flow.nodes) || {};
-  var work = function (id) { return (nodes[id] && nodes[id].work_s) || 0; };
-  function segment(name, seconds, style) {
-    if (!(seconds > 0) || !(t.wall_s > 0)) return;
-    var f = seconds / t.wall_s;
-    out.segments.push({ name: name, seconds: seconds, share: f, style: style,
-                        percent: f < 0.01 ? "<1%" : Math.round(f * 100) + "%" });
-  }
-  segment("Queue wait", t.queue_s || 0, "queue");
-  segment("Other wait", t.wait_s - (t.queue_s || 0), "idle");
-  TIME_PHASES.forEach(function (p) { segment(p[1], work(p[0]), "work"); });
-  segment("Other work", t.off_node_work_s, "other");
-  segment("Gate running", t.pending_s, "pending");
-  if (!(t.work_s > 0)) return out;
-  var most = 0;
-  TIME_LEAVES.forEach(function (id) {
-    var w = work(id);
-    if (!(w > 0)) return;
-    var f = Math.min(w / t.work_s, 1);
-    out.share[id] = f;
-    out.tint[id] = f < 0.1 ? 1 : f < 0.25 ? 2 : f < 0.5 ? 3 : 4;
-    if (w > most) { most = w; out.top = id; }
-  });
-  return out;
-}
-
 /* SPEC-0625: a long park text's first words; the whole text when it is short */
 function parkHeadline(detail) {
   if (detail.length <= 200) return detail;
@@ -2279,7 +2241,6 @@ function createApp(env) {
   }
   /* ---- the campaign drilldown (SPEC-0430) ---- */
 
-  var NOTHING = "nothing recorded for this node";
 
   /* ---- the flow across campaigns (SPEC-0614) ---- */
 
@@ -2452,8 +2413,9 @@ function createApp(env) {
     ag.scroll.scrollLeft = left;
   }
 
-  var dv = { act: newAct(), park: null, cardSig: null, cid: null, doc: null, gen: 0, loading: null, open: {}, raw: false, node: null, sel: null, round: null, toggle: null, identSig: null, runSig: null,
-             timer: null, updated: null, tlSig: null, runsSig: null,      /* SPEC-0617 */
+  var dv = { act: newAct(), park: null, cardSig: null, cid: null, doc: null, gen: 0, loading: null, open: {}, raw: false, sel: null, round: null, identSig: null, runSig: null, notesSig: null,
+             stack: [], listTop: 0,                    /* SPEC-0658: what is open in the pane, the top last */
+             timer: null, updated: null,               /* SPEC-0617 */
              tail: { ctrl: null, run: null, lines: [], ended: false, gen: 0, retry: null, note: "" } };
 
   function routeCid() {
@@ -2480,16 +2442,16 @@ function createApp(env) {
     dv.doc = null;
     dv.open = {};
     dv.raw = false;
-    dv.node = null;
-    dv.sel = dv.round = dv.toggle = dv.identSig = dv.runSig = null;
-    dv.item = dv.opener = dv.hl = dv.chartSig = dv.paneSig = dv.shownPark = null;
-    dv.chart = dv.all = false;
-    dv.listTop = dv.itemTop = 0;
+    dv.sel = dv.round = dv.identSig = dv.runSig = dv.notesSig = null;
+    dv.stack = [];
+    dv.hl = dv.chartSig = dv.paneSig = dv.shownPark = null;
+    dv.chart = false;
+    dv.listTop = 0;
     hideTip();
-    showAll();
+    resetTail();
     if ($("drill-draw")) $("drill-draw").scrollLeft = 0;
     clearDrillTimer();
-    dv.updated = dv.tlSig = dv.runsSig = null;
+    dv.updated = null;
     if ($("drill-updated")) setText("drill-updated", "");
     dv.gen += 1;
     dv.act = newAct();
@@ -2497,7 +2459,7 @@ function createApp(env) {
     dv.cardSig = null;
     if (cid) {
       put("drill-ident", [el("strong", "ident-label", cid)]);
-      ["drill-state", "drill-more", "drill-rounds", "drill-draw", "drill-detail", "drill-chart", "drill-pane", "drill-run", "drill-tail", "drill-timeline", "drill-runs"].forEach(function (id) { if ($(id)) put(id, []); });
+      ["drill-state", "drill-rounds", "drill-notes", "drill-draw", "drill-chart", "drill-pane"].forEach(function (id) { if ($(id)) put(id, []); });
       loadDrill();
     }
   }
@@ -2567,7 +2529,6 @@ function createApp(env) {
     var park = !isErr(s0) && s0 && s0.park;   /* a new park shows its card again */
     var seen = park ? (h ? h.parked_at : JSON.stringify(park)) : null;
     if (seen !== dv.shownPark) { dv.shownPark = seen; dv.chart = false; }
-    showCard("drill-run-card", !h);
     if (h) renderHandover(d, h);
     else dv.cardSig = null;
     if (!h) putKeepingFocus("drill-state", section(s0, function (s1) {
@@ -2576,13 +2537,10 @@ function createApp(env) {
       if (s1.park) n.push(parkBlock(d, s1.park));
       return n;
     }));
-    put("drill-run", [el("p", "muted", d.current_run ? d.current_run + (d.running ? " · running" : " · ended") : "no runs yet")]);
     renderSwap();
     renderRun();
     renderChart();
     renderPane();
-    renderTimeline();
-    renderRuns();
   }
 
   /* SPEC-0625: a <details> that a redraw leaves as the reader had it (dv.open, per campaign) */
@@ -2929,66 +2887,64 @@ function createApp(env) {
     return !!(d.flow_definition && !isErr(d.flow_definition) && d.flow && !isErr(d.flow) && d.flow.nodes);
   }
 
-  /* the selected node's definition; none while the flow is not there to filter by */
-  function selectedNode(d) {
-    if (!dv.node || !flowOk(d)) return null;
-    return d.flow_definition.nodes.filter(function (n) { return n.id === dv.node; })[0] || null;
+  /* SPEC-0658: what is opened shows in the pane, as a stack. From outside the pane an item
+     replaces the stack, from inside it goes on top. */
+  function pushItem(item, opener) {
+    dv.stack.push({ item: item, opener: opener, top: 0 });
+    dv.paneSig = null;
+    dv.hl = null;               /* a removed row gets no `mouseleave` */
+    hideTip();
+    highlight();
   }
 
-  function redrawSelection() {
-    dv.runSig = null;
+  function openOutside(item, opener, sel) {
+    dv.sel = sel || null;
+    dv.stack = [];
+    pushItem(item, opener);
     renderRun();
     renderPane();
-    renderTimeline();
-    renderRuns();
+    showItem();
   }
 
-  function clearSelection() {
-    dv.sel = dv.node = null;
-    if (dv.item && dv.item.type === "box") dv.item = null;
-    redrawSelection();
+  function openInside(item, opener) {
+    pushItem(item, opener);
+    renderPane();
+    showItem();
   }
 
-  /* a box selects its flow node and opens in the pane; activating it again clears both. A box
-     that has not been reached does nothing, except a step (SPEC-0649). */
+  function clearItems() {
+    dv.sel = null;
+    dv.stack = [];
+    dv.paneSig = null;
+    renderRun();
+    renderPane();
+  }
+
+  /* the identity or notes item that is open, as its button's name */
+  function openName() {
+    var first = dv.stack[0];
+    return first && (first.item.type === "ident" || first.item.type === "notes") ? first.item.name : null;
+  }
+
+  /* a box selects and opens in the pane; activating it again clears both. A box that has not been
+     reached does nothing, unless it says what its step does (SPEC-0649). */
   function selectBox(b) {
-    if (b.lines[0] === "not yet" || b.lines[0] === "not reached") {
-      /* SPEC-0649: a step still says what it does and filters; the pane stays as it is */
-      if (b.about) {
-        var on = dv.sel !== b.id;
-        dv.sel = on ? b.id : null;
-        dv.node = on ? b.node : null;
-        redrawSelection();
-      }
-      return;
-    }
+    if ((b.lines[0] === "not yet" || b.lines[0] === "not reached") && !b.about) return;
+    var first = dv.stack[0] && dv.stack[0].item;
     /* an open box item of another round: this is not a second click on it */
-    var other = !!dv.item && dv.item.type === "box" && dv.item.round !== runLib.runModel(dv.doc, dv.round).round;
-    if (dv.sel === b.id && !other) {
-      dv.sel = dv.node = dv.item = null;
-      redrawSelection();
-      return;
-    }
+    var other = !!first && first.type === "box" && first.round !== runLib.runModel(dv.doc, dv.round).round;
+    if (dv.sel === b.id && first && !other) return clearItems();
     openReviewer(b, "box:" + b.id);
   }
 
   /* `+N` opens its reviewer, which lists every finding; it never closes it */
   function openReviewer(b, opener) {
-    dv.sel = b.id;
-    dv.node = b.node;
-    var m = runLib.runModel(dv.doc, dv.round);
-    openItem({ type: "box", id: b.id, round: m.round }, opener);
-    redrawSelection();
-    showItem();
+    openOutside({ type: "box", id: b.id, round: runLib.runModel(dv.doc, dv.round).round }, opener, b.id);
   }
 
   /* a mark selects its reviewer and opens that finding */
   function openMark(b, key) {
-    dv.sel = b.id;
-    dv.node = b.node;
-    openItem({ type: "finding", key: key }, "mark:" + b.persona + ":" + key);
-    redrawSelection();
-    showItem();
+    openOutside({ type: "finding", key: key }, "mark:" + b.persona + ":" + key, b.id);
   }
 
   /* SPEC-0617: a redraw replaces the buttons, so the focus follows the button's nwKey */
@@ -3013,13 +2969,6 @@ function createApp(env) {
     put(id, nodes);
     var again = key === null ? null : findKey(host, key);
     if (again) again.focus({ preventScroll: true });
-  }
-
-  function filterBar(node) {
-    var bar = el("div", "tl-bar");
-    bar.appendChild(el("span", "muted", "Showing: " + node.label));
-    bar.appendChild(keyed("show-all", button("show all", "tl-toggle", function () { clearSelection(); })));
-    return bar;
   }
 
   function flowNotes(o) {
@@ -3092,8 +3041,8 @@ function createApp(env) {
   /* ---- the identity line, rounds and dataflow drawing (SPEC-0648) ---- */
 
   function toggleIdent(name) {
-    dv.toggle = dv.toggle === name ? null : name;
-    renderRun();
+    if (openName() === name) return clearItems();
+    openOutside({ type: name === "notes" ? "notes" : "ident", name: name }, "ident-" + name);
   }
 
   function identButton(name, cls, tip, label, kids) {
@@ -3101,14 +3050,13 @@ function createApp(env) {
     b.setAttribute("data-k", "ident-" + name);
     b.setAttribute("title", tip);
     b.setAttribute("aria-label", label);
-    b.setAttribute("aria-expanded", dv.toggle === name ? "true" : "false");
+    b.setAttribute("aria-expanded", openName() === name ? "true" : "false");
     kids.forEach(function (k) { b.appendChild(k); });
     return b;
   }
 
   function renderIdent(i) {
-    var d = dv.doc;
-    var sig = JSON.stringify([i, dv.toggle, dv.toggle === "cost" && [d.flow && d.flow.loop_cost_usd, d.flow_medians]]);
+    var sig = JSON.stringify([i, openName()]);
     if (sig === dv.identSig) return;
     dv.identSig = sig;
     var gauge = [el("span", "", (i.near ? "▲ " : "") + i.cost)];
@@ -3128,19 +3076,24 @@ function createApp(env) {
     title.setAttribute("title", i.title);
     putKeepingFocus("drill-ident", [el("strong", "ident-label", i.label), title, el("span", "ident-state", i.state),
       identButton("time", "ident-time", i.timeText, "Total time " + i.wall + "; time per stage", [el("span", "", i.wall)]),
-      identButton("cost", "ident-cost", i.costDetail, "Cost " + i.cost + "; cost, cap and typical cost", gauge)]);
-    var more = [];
-    if (i.gaps.length) more.push(el("p", "msg err", "ledger incomplete: " + i.gaps.join("; ")));
-    if (dv.toggle === "time") {
-      if (!i.time.length) more.push(el("p", "muted", i.timeText));
-      i.time.forEach(function (r) {
-        more.push(row(r.name, flowLib.duration(r.seconds) + (r.name === "Parked" ? " · not in the total" : "")));
-      });
-    }
-    if (dv.toggle === "cost") {
-      more = more.concat(section(d.state, function (s) { return [costBar(s, d.flow, d.flow_medians)]; }));
-    }
-    put("drill-more", more);
+      identButton("cost", "ident-cost", i.costDetail, "Cost " + i.cost + "; cost, cap and typical cost", gauge)]
+      .concat(i.gaps.length ? [identButton("gaps", "ident-gaps msg err", "ledger incomplete: " + i.gaps.join("; "),
+                                           "ledger incomplete; the gaps", [el("span", "", "ledger incomplete")])] : []));
+  }
+
+  function notesCount(o) {
+    return (o.other || []).length + (o.unplaced && o.unplaced.runs ? 1 : 0) + (o.gaps || []).length;
+  }
+
+  /* other transitions, unplaced runs and flow gaps open from the flow panel's header */
+  function renderNotes(m) {
+    var n = m.ok ? notesCount(dv.doc.flow) : 0;
+    var sig = JSON.stringify([n, openName()]);
+    if (sig === dv.notesSig) return;
+    dv.notesSig = sig;
+    var label = "Notes (" + n + ")";
+    putKeepingFocus("drill-notes", n ? [identButton("notes", "tl-toggle", "Other transitions, unplaced runs and gaps", label,
+                                                    [el("span", "", label)])] : []);
   }
 
   function pickRound(n, newest) {
@@ -3168,33 +3121,30 @@ function createApp(env) {
     if (!d || !$("drill-draw")) return;
     var m = runLib.runModel(d, dv.round);
     renderIdent(m.identity);
+    renderNotes(m);
     var host = $("drill-draw");
     var tall = Math.round(Math.max(292, Math.min(400, 0.43 * (env.innerHeight ? env.innerHeight() : 0))));
     var width = host.clientWidth || 0;
-    var sig = JSON.stringify([m.ok, m.rounds, m.round, m.boxes, m.back, m.letThrough, m.regate, width, tall, dv.sel,
-                              m.ok && [d.flow.other, d.flow.unplaced, d.flow.gaps]],
+    var sig = JSON.stringify([m.ok, m.rounds, m.round, m.boxes, m.back, m.letThrough, m.regate, width, tall, dv.sel],
                              function (k, v) { return k === "runs" && Array.isArray(this.lines) ? undefined : v; });
-                             /* a box's runs are not drawn; `flow.unplaced.runs` is */
+                             /* a box's runs are not drawn */
     if (sig === dv.runSig) return;
     dv.runSig = sig;
     renderRounds(m);
     if (!m.ok) {
       put("drill-draw", [el("p", "muted", "flow not available")]);
-      put("drill-detail", []);
       return;
     }
     var left = host.scrollLeft || 0;
     var active = doc.activeElement;
     var key = active && active.nwKey !== undefined && host.contains(active) ? active.nwKey : null;
+    hideTip();                  /* a removed box gets no `mouseleave` */
     put("drill-draw", [runLib.drawFlow(doc, m, { width: width, height: tall, selected: dv.sel, watch: watch,
                                                   onBox: selectBox, onMark: openMark,
                                                   onMore: function (b) { openReviewer(b, "more:" + b.persona); } })]);
     host.scrollLeft = left;
     var again = key === null ? null : findKey(host, key);
     if (again) again.focus({ preventScroll: true });
-    var sel = m.boxes.filter(function (b) { return b.id === dv.sel; })[0];
-    var about = sel && sel.about ? [el("p", "step-about", sel.about)] : [];   /* SPEC-0649: not run */
-    putKeepingFocus("drill-detail", about.concat(flowNotes(d.flow)));
     highlight();
   }
 
@@ -3205,14 +3155,13 @@ function createApp(env) {
                    review_triage: "review_triage", divergence: "divergence", close: "close" };
 
   if ($("drill-swap")) $("drill-swap").addEventListener("click", swapChart);
-  if ($("drill-all")) $("drill-all").addEventListener("click", function () { dv.all = !dv.all; showAll(); });
-  /* Escape, from anywhere on the page: the pane goes back to its list */
+  /* Escape, from anywhere on the page: the pane goes back one level */
   function onKey(ev) {
     if (ev.key !== "Escape" || !dv.cid) return;
     var from = ev.target && (ev.target.tagName || ev.target.tag);
     if (from && /^(input|textarea|select)$/i.test(from)) return;       /* typing: not the pane's */
     hideTip();
-    if (!dv.item) return;
+    if (!dv.stack.length) return;
     if (ev.preventDefault) ev.preventDefault();
     closeItem();
   }
@@ -3244,11 +3193,6 @@ function createApp(env) {
     renderChart();          /* it had no width while hidden */
   }
 
-  function showAll() {
-    showCard("drill-events", !!dv.all);
-    if ($("drill-all")) $("drill-all").setAttribute("aria-expanded", dv.all ? "true" : "false");
-  }
-
   function renderChart() {
     var d = dv.doc, host = $("drill-chart");
     if (!d || !host) return;
@@ -3271,27 +3215,17 @@ function createApp(env) {
   }
 
   function openChart(key) {
-    var m = panelsLib.chartModel(dv.doc);
-    var bar = m.bars.filter(function (b) { return b.key === key; })[0];
-    openItem({ type: bar ? "bar" : "decision", key: key }, key);
+    var bar = panelsLib.chartModel(dv.doc).bars.filter(function (b) { return b.key === key; })[0];
+    dv.sel = null;
+    dv.stack = [];
+    pushItem({ type: bar ? "bar" : "decision", key: key }, key);
     if (bar) {
       var rm = runLib.runModel(dv.doc, null);
       if (rm.rounds && rm.rounds.some(function (r) { return r.n === bar.round; })) pickRound(bar.round, rm.newest);
     }
+    renderRun();
     renderPane();
     showItem();
-  }
-
-  function openItem(item, opener) {
-    var scroll = paneScroll();
-    if (!dv.item && scroll) dv.listTop = scroll.scrollTop || 0;
-    dv.item = item;
-    dv.opener = opener;
-    dv.itemTop = 0;
-    dv.paneSig = null;
-    dv.hl = null;               /* a removed row gets no `mouseleave` */
-    hideTip();
-    highlight();
   }
 
   /* after an open: the pane in the window, the focus on the way back */
@@ -3301,15 +3235,16 @@ function createApp(env) {
     if (back) back.focus({ preventScroll: true });
   }
 
+  /* one level back, to the control that opened what is left */
   function closeItem() {
-    if (!dv.item) return;
-    var opener = dv.opener;
-    dv.item = null;
+    var gone = dv.stack.pop();
+    if (!gone) return;
     dv.paneSig = null;
     renderPane();
+    renderRun();
     var hit = null;
-    ["drill-pane", "drill-draw", "drill-chart"].forEach(function (id) {
-      if (!hit && opener && $(id)) hit = findKey($(id), opener);
+    ["drill-pane", "drill-draw", "drill-chart", "drill-ident", "drill-notes"].forEach(function (id) {
+      if (!hit && gone.opener && $(id)) hit = findKey($(id), gone.opener);
     });
     if (!hit) return;
     hit.focus({ preventScroll: true });
@@ -3335,9 +3270,7 @@ function createApp(env) {
 
   function paneRow(r, rounds) {
     var b = keyed("f:" + r.key, button("", "pane-row", function () {
-      openItem({ type: "finding", key: r.key }, "f:" + r.key);
-      renderPane();
-      showItem();
+      openInside({ type: "finding", key: r.key }, "f:" + r.key);
     }));
     b.setAttribute("data-k", "f:" + r.key);
     b.setAttribute("aria-label", r.title + ", " + r.severity.replace(/_/g, " ") + ", " + r.cellsText +
@@ -3361,6 +3294,7 @@ function createApp(env) {
     var head = el("div", "pane-head");
     head.appendChild(el("h2", "", "Findings"));
     if (m.ok) head.appendChild(el("span", "pane-total muted", m.total));
+    head.appendChild(keyed("all", button("All events", "pane-all", function () { openInside({ type: "all" }, "all"); })));
     if (m.rounds.length) {
       var cols = el("span", "pane-cells pane-cols");
       cols.setAttribute("aria-label", "rounds " + m.rounds.join(", "));
@@ -3398,14 +3332,111 @@ function createApp(env) {
     return out;
   }
 
+  /* "\u2014" is the endpoint's word for no verdict */
+  function verdictOf(r) { return r.verdict_status === "\u2014" ? null : r.verdict_status; }
+
+  /* a run's row, a button that opens the run */
+  function runButton(r, name) {
+    var b = keyed("run:" + r.run, button("", "pane-row pane-run", function () {
+      openInside({ type: "run", id: r.run }, "run:" + r.run);
+    }));
+    b.setAttribute("data-k", "run:" + r.run);
+    b.appendChild(el("span", "k", name));
+    b.appendChild(el("span", "v", [name === String(r.run) ? r.persona : null, r.status, verdictOf(r),
+      typeof r.duration_s === "number" ? flowLib.duration(r.duration_s) : null,
+      typeof r.cost_usd === "number" ? formatUsd(r.cost_usd) : null].filter(Boolean).join(" · ") || "not recorded"));
+    return b;
+  }
+
   function itemRuns(out, runs) {
     out.push(el("h3", "", "Runs"));
     if (!runs.length) itemLine(out, "none", "muted");
-    runs.forEach(function (r) {
-      out.push(row(String(r.persona || r.run), [r.status,
-        typeof r.duration_s === "number" ? flowLib.duration(r.duration_s) : null,
-        typeof r.cost_usd === "number" ? formatUsd(r.cost_usd) : null].filter(Boolean).join(" · ") || "not recorded"));
+    runs.forEach(function (r) { out.push(runButton(r, String(r.persona || r.run))); });
+  }
+
+  /* SPEC-0658: the box's total, and this campaign's typical run against the project's median,
+     per leaf of the box's flow node; the figures are the whole campaign's, not the round's */
+  function itemCost(out, d, b) {
+    var costs = b.runs.filter(function (r) { return typeof r.cost_usd === "number"; });
+    out.push(row("total cost", costs.length ? formatUsd(costs.reduce(function (n, r) { return n + r.cost_usd; }, 0))
+                                            : "not recorded"));
+    var medians = d.flow_medians && !isErr(d.flow_medians) ? d.flow_medians.nodes || {} : {};
+    var defs = d.flow_definition && !isErr(d.flow_definition) ? d.flow_definition.nodes : [];
+    var leaves = defs.filter(function (n) { return n.parent === b.node; });
+    (leaves.length ? leaves : [{ id: b.node }]).forEach(function (n) {
+      var t = medians[n.id];
+      if (!t) return;
+      itemLine(out, (b.persona ? "All reviewers, whole campaign" : "Whole campaign") +
+               (leaves.length ? ", " + (n.label || n.id) : "") + ": typical " + flowLib.duration(t.own_s) +
+               " · project median " + flowLib.duration(t.median_s) + (t.slow ? " · slower than typical" : ""),
+               t.slow ? "item-slow" : "muted");
     });
+  }
+
+  /* the output of `current_run`, in the one element the tail writes into */
+  function liveNodes(out, d) {
+    var run = d.current_run, r = run ? runLib.runsById(d)[run] : null;
+    out.push(el("h3", "", "Live output" + (run ? " · " + run + " · " + (r && r.persona || "persona not recorded") : "")));
+    out.push(tailEl);
+  }
+
+  /* for the current box or bar; an item that showed the output keeps it after the run ends */
+  function itemLive(out, d, entry, current) {
+    if (current) entry.live = d.current_run || null;
+    if (current || (entry.live && entry.live === d.current_run)) liveNodes(out, d);
+  }
+
+  /* the run as the document has it, or only its id; null when the document no longer names it */
+  function runItem(d, id) {
+    var r = runLib.runsById(d)[id];
+    var named = d.current_run === id || !!(d.facts && !isErr(d.facts) && (d.facts.visits || []).some(function (v) {
+      return (v.runs || []).indexOf(id) >= 0;
+    }));
+    if (!r && !named) return null;
+    r = r || { run: id };
+    var out = [el("h3", "", "Run " + id)];
+    [["persona", r.persona], ["status", r.status], ["verdict status", verdictOf(r)],
+     ["duration", typeof r.duration_s === "number" ? flowLib.duration(r.duration_s) : null],
+     ["cost", typeof r.cost_usd === "number" ? formatUsd(r.cost_usd) : null]].forEach(function (x) {
+      if (x[1] !== null && x[1] !== undefined && x[1] !== "") out.push(row(x[0], x[1]));
+    });
+    if (d.current_run === id) liveNodes(out, d);
+    return out;
+  }
+
+  function identItem(d, name) {
+    var i = runLib.runModel(d, dv.round).identity;
+    if (name === "time") {
+      var out = [el("h3", "", "Time per stage")];
+      if (!i.time.length) itemLine(out, i.timeText, "muted");
+      i.time.forEach(function (r) {
+        out.push(row(r.name, flowLib.duration(r.seconds) + (r.name === "Parked" ? " · not in the total" : "")));
+      });
+      return out;
+    }
+    if (name === "cost") {
+      return [el("h3", "", "Cost")].concat(section(d.state, function (s) { return [costBar(s, d.flow, d.flow_medians)]; }));
+    }
+    return i.gaps.length ? [el("h3", "", "Gaps"), el("p", "msg err", "ledger incomplete: " + i.gaps.join("; "))] : null;
+  }
+
+  function notesItem(d) {
+    if (!d.flow || isErr(d.flow) || !notesCount(d.flow)) return null;
+    return [el("h3", "", "Notes")].concat(flowNotes(d.flow));
+  }
+
+  /* every run, then the story: nothing filtered */
+  function allItem(d) {
+    var out = [el("h3", "", "All events"), el("h3", "", "Runs")];
+    out = out.concat(section(d.runs, function (rs) {
+      var older = Array.isArray(d.older_runs) ? d.older_runs : null;
+      var all = rs.concat(older || []);
+      var rows = all.length ? all.map(function (r) { return runButton(r, String(r.run)); })
+                            : [el("p", "muted", "no runs yet")];
+      if (!older) rows.push(el("p", "muted", "older runs not available"));
+      return rows;
+    }));
+    return out.concat(timelineNodes(d));
   }
 
   function itemChecks(out, gates) {
@@ -3418,9 +3449,11 @@ function createApp(env) {
     });
   }
 
-  function barItem(b) {
+  function barItem(d, b, entry) {
     var out = [el("h3", "", b.stage + ", round " + b.round)];
     itemLine(out, b.from + " to " + b.to + " · " + b.duration + (b.timedOut ? " · timed out" : ""), "muted");
+    if (b.personas.length) itemLine(out, personasText(b.personas), "muted");
+    itemLive(out, d, entry, b.open && !b.parked);
     if (b.parked) {
       itemLine(out, "Park reason: " + (b.park && b.park.reason || "not recorded"));
       if (b.park && b.park.detail) itemLine(out, b.park.detail, "park-text");
@@ -3432,13 +3465,13 @@ function createApp(env) {
 
   function decisionItem(x) {
     var out = [el("h3", "", "Decision: " + x.kind)];
-    itemLine(out, x.time + " · " + (x.by || "not recorded"), "muted");
+    itemLine(out, x.time + " · " + x.kind + " · " + (x.by || "not recorded"), "muted");
     itemLine(out, x.text || "No text recorded.", "park-text");
     return out;
   }
 
   /* what SPEC-0648 section 6 listed under the drawing, or the box as drawn and its runs */
-  function boxItem(d, m, b, pane) {
+  function boxItem(d, m, b, pane, entry) {
     function rows(keys) {
       var all = [];
       pane.groups.forEach(function (g) { all = all.concat(g.rows); });
@@ -3447,13 +3480,7 @@ function createApp(env) {
     function findings(out, found, reasons) {
       if (!found.length) itemLine(out, "none", "muted");
       found.forEach(function (r) {
-        var line = button(r.title, "pane-row", function () {
-          dv.item = { type: "finding", key: r.key };
-          dv.itemTop = 0;
-          dv.paneSig = null;
-          renderPane();
-          showItem();
-        });
+        var line = button(r.title, "pane-row", function () { openInside({ type: "finding", key: r.key }, "f:" + r.key); });
         line.setAttribute("data-k", "f:" + r.key);
         watch(line, "f:" + r.key);
         out.push(keyed("f:" + r.key, line));
@@ -3462,22 +3489,22 @@ function createApp(env) {
     }
     var title = b.name || b.title;
     var out = [el("h3", "", title + (m.round === null ? "" : ", round " + m.round))];
-    var lines = b.lines.filter(Boolean).join(" · ");
-    if (b.persona) {
-      var keys = b.marks.map(function (x) { return x.key; });
-      itemLine(out, lines, "muted");
-      findings(out, rows(function (r) { return keys.indexOf(r.key) >= 0; }));
-    }
+    itemLine(out, b.lines.filter(Boolean).join(" · "), "muted");
+    if (b.about) itemLine(out, b.about, "step-about");
+    itemLive(out, d, entry, b.now);
     if (b.persona || b.id === "packet" || b.id === "collator") {
-      if (m.entry) out.push(loopPanel(m.entry, d.artifacts.gaps));
-      else {
-        itemLine(out, "artifacts " + m.why, "muted art-none");
-        if (!b.persona) itemLine(out, lines);
+      if (b.persona) {
+        var keys = b.marks.map(function (x) { return x.key; });
+        findings(out, rows(function (r) { return keys.indexOf(r.key) >= 0; }));
       }
+      if (m.entry) out.push(loopPanel(m.entry, d.artifacts.gaps));
+      else itemLine(out, "artifacts " + m.why, "muted art-none");
+      itemRuns(out, b.runs);
+      itemCost(out, d, b);
       return out;
     }
-    itemLine(out, lines);
     itemRuns(out, b.runs);
+    itemCost(out, d, b);
     if (b.id === "gates") itemChecks(out, m.checks);
     if (b.id === "spec_review") {
       out.push(el("h3", "", "Findings"));
@@ -3492,9 +3519,9 @@ function createApp(env) {
     return out;
   }
 
-  /* the open item's nodes, or null when it is no longer there */
-  function itemNodes(d, pane) {
-    var it = dv.item;
+  /* an open item's nodes, or null when it is no longer there */
+  function itemNodes(d, pane, entry) {
+    var it = entry.item;
     if (it.type === "finding") {
       var hit = null;
       pane.groups.forEach(function (g) { g.rows.forEach(function (r) { if (r.key === it.key) hit = r; }); });
@@ -3502,41 +3529,64 @@ function createApp(env) {
     }
     if (it.type === "box") {
       var m = runLib.runModel(d, it.round);
-      var b = m.ok && m.round === it.round && m.boxes.filter(function (x) { return x.id === it.id; })[0];
-      return b ? boxItem(d, m, b, pane) : null;
+      /* opened before the first round: that round's boxes are the same ones */
+      var same = m.ok && (it.round === null ? !m.rounds.length || m.round === m.rounds[0].n : m.round === it.round);
+      if (it.round === null && m.ok && m.rounds.length) {
+        m = runLib.runModel(d, m.rounds[0].n);
+        same = true;
+      }
+      var b = same && m.boxes.filter(function (x) { return x.id === it.id; })[0];
+      return b ? boxItem(d, m, b, pane, entry) : null;
     }
+    if (it.type === "run") return runItem(d, it.id);
+    if (it.type === "ident") return identItem(d, it.name);
+    if (it.type === "notes") return notesItem(d);
+    if (it.type === "all") return allItem(d);
     var chart = panelsLib.chartModel(d);
     var found = (it.type === "bar" ? chart.bars : chart.diamonds).filter(function (x) { return x.key === it.key; })[0];
-    return found ? (it.type === "bar" ? barItem(found) : decisionItem(found)) : null;
+    return found ? (it.type === "bar" ? barItem(d, found, entry) : decisionItem(found)) : null;
+  }
+
+  /* where the reader is, in whichever list or item is on screen */
+  function keepScroll() {
+    var s = paneScroll();
+    if (!s) return;
+    if (s.nwEntry) s.nwEntry.top = s.scrollTop || 0;
+    else dv.listTop = s.scrollTop || 0;
   }
 
   function renderPane() {
     var d = dv.doc, host = $("drill-pane");
     if (!d || !host) return;
+    keepScroll();
     var pane = panelsLib.paneModel(d);
-    var nodes = dv.item ? itemNodes(d, pane) : null;
-    if (dv.item && !nodes) dv.item = null;          /* it is gone: back to the list */
-    /* redrawn only when what it says changes */
-    var sig = JSON.stringify([dv.item, nodes ? nodes.map(function (n) { return n.textContent; }) : pane]);
+    var entry = null, nodes = null;
+    while (dv.stack.length && !nodes) {
+      entry = dv.stack[dv.stack.length - 1];
+      nodes = itemNodes(d, pane, entry);
+      if (!nodes) dv.stack.pop();          /* it is gone: back one level */
+    }
+    if (!nodes) entry = null;
+    /* redrawn only when what it says changes; the live output is no part of that */
+    var sig = JSON.stringify([dv.stack.map(function (e) { return e.item; }),
+      nodes ? nodes.map(function (n) { return n === tailEl ? "" : n.textContent; }) : pane]);
     if (sig === dv.paneSig) return;
     dv.paneSig = sig;
-    var old = paneScroll();
-    var shown = old && old.nwItem;
-    if (old && shown === undefined) dv.listTop = old.scrollTop || 0;
-    else if (old && shown === JSON.stringify(dv.item)) dv.itemTop = old.scrollTop || 0;
+    keepTail();
     var scroll;
-    if (dv.item) {
-      var back = keyed("back", button("← Findings", "tl-toggle pane-back", closeItem));
+    if (entry) {
+      var back = keyed("back", button(dv.stack.length > 1 ? "← Back" : "← Findings", "tl-toggle pane-back", closeItem));
       scroll = el("div", "pane-scroll");
       nodes.forEach(function (n) { scroll.appendChild(n); });
-      scroll.nwItem = JSON.stringify(dv.item);
+      scroll.nwEntry = entry;
       putKeepingFocus("drill-pane", [back, scroll]);
     } else {
       var both = paneList(pane);
       scroll = both[1];
       putKeepingFocus("drill-pane", both);
     }
-    scroll.scrollTop = dv.item ? dv.itemTop : dv.listTop;
+    scroll.scrollTop = entry ? entry.top : dv.listTop;
+    showTail();
     highlight();
   }
 
@@ -3544,6 +3594,11 @@ function createApp(env) {
 
   function previewLines(key) {
     var d = dv.doc;
+    if (key.indexOf("box:") === 0) {
+      var m = runLib.runModel(d, dv.round);
+      var bx = m.ok && m.boxes.filter(function (y) { return "box:" + y.id === key; })[0];
+      return bx ? [bx.name || bx.title, m.round === null ? "" : "round " + m.round].concat(bx.lines) : [];
+    }
     if (key.indexOf("f:") === 0) {
       var f = (d.flow && d.flow.findings || []).filter(function (x) { return "f:" + x.key === key; })[0];
       return f ? [f.title, String(f.severity || "unrated").replace(/_/g, " "), personasText(f.personas)] : [];
@@ -3625,28 +3680,6 @@ function createApp(env) {
     boxes.forEach(function (n) { n.classList.toggle("is-hl", want.indexOf(attr(n, "data-box")) >= 0); });
   }
 
-  function runRow(r) {
-    return row(String(r.run), [r.persona, r.status, r.verdict_status, r.cost_usd !== null && r.cost_usd !== undefined ? formatUsd(r.cost_usd) : null].filter(Boolean).join(" · "));
-  }
-
-  function renderRuns() {
-    var d = dv.doc;
-    if (!d) return;
-    var sig = JSON.stringify([d.runs, d.older_runs, d.flow && d.flow.run_nodes, flowOk(d), dv.node]);
-    if (sig === dv.runsSig) return;          /* SPEC-0617: unchanged, not rebuilt */
-    dv.runsSig = sig;
-    var node = selectedNode(d);
-    var nodes = section(d.runs, function (rs) {
-      if (!node) return rs.length ? rs.map(runRow) : [el("p", "muted", "no runs yet")];
-      var older = Array.isArray(d.older_runs) ? d.older_runs : null;
-      var of = d.flow.run_nodes || {};
-      var mine = rs.concat(older || []).filter(function (r) { return of[r.run] === node.id; });
-      var out = older ? [] : [el("p", "muted", "older runs not available")];
-      return out.concat(mine.length ? mine.map(runRow) : [el("p", "muted", NOTHING)]);
-    });
-    putKeepingFocus("drill-runs", node ? [filterBar(node)].concat(nodes) : nodes);
-  }
-
   /* SPEC-0433: the story (d.story, nw.campaign.story.v1) with a raw toggle (d.raw: seq ->
      text). Open state lives in dv.open by group/line id, so a refresh keeps it. */
   function hasStory(d) { return !!(d.story && !isErr(d.story) && Array.isArray(d.story.loops)); }
@@ -3658,33 +3691,22 @@ function createApp(env) {
       .map(function (q) { return el("div", "tl", raw[String(q)]); });
   }
 
-  /* whether any of these ledger seqs belongs to the node (SPEC-0611) */
-  function atNode(d, node, seqs) {
-    var of = d.flow.event_nodes || {};
-    return seqs.some(function (q) { return (of[String(q)] || []).indexOf(node.id) >= 0; });
-  }
-
-  function allRaw(d, node) {
-    var none = [el("p", "muted", node ? NOTHING : "no events")];
+  function allRaw(d) {
+    var none = [el("p", "muted", "no events")];
     if (d.raw && !isErr(d.raw)) {
       var seqs = Object.keys(d.raw).map(Number).sort(function (a, b) { return b - a; });
-      if (node) seqs = seqs.filter(function (q) { return atNode(d, node, [q]); });
-      if (!seqs.length) return none;
-      return rawRows(d, seqs);
+      return seqs.length ? rawRows(d, seqs) : none;
     }
-    var rows = section(d.timeline, function (t) {
-      if (node) t = t.filter(function (ev) { return atNode(d, node, [ev.seq]); });
-      if (!t.length) return none;
-      return t.slice().reverse().map(function (ev) { return el("div", "tl", ev.text); });
+    return section(d.timeline, function (t) {
+      return t.length ? t.slice().reverse().map(function (ev) { return el("div", "tl", ev.text); }) : none;
     });
-    return node ? [el("p", "muted", "last 40 events only")].concat(rows) : rows;
   }
 
   function isOpen(id, dflt) { return dv.open[id] === undefined ? !!dflt : !!dv.open[id]; }
 
   function toggle(id, dflt) {
     dv.open[id] = !isOpen(id, dflt);
-    renderTimeline();
+    renderPane();
   }
 
   function storyLine(d, line) {
@@ -3706,7 +3728,7 @@ function createApp(env) {
     return wrap;
   }
 
-  function storyNodes(d, node) {
+  function storyNodes(d) {
     var loops = d.story.loops;
     if (!loops.length) return [el("p", "muted", "no events")];
     var lastLoop = loops[loops.length - 1], gs = lastLoop.groups || [];
@@ -3715,34 +3737,26 @@ function createApp(env) {
     var said = gs.filter(function (g) { return (g.lines || []).length; });
     if (said.length) dflt[said[said.length - 1].id] = true;
     var out = [];
-    /* filtered: only matching lines, their groups and details open unless closed here */
-    var scope = node ? "n" + node.id + ":" : "";
     loops.slice().reverse().forEach(function (lp) {
       var boxes = [];
       (lp.groups || []).slice().reverse().forEach(function (g) {
         var lines = g.lines || [];
-        if (node) {
-          lines = lines.filter(function (l) { return atNode(d, node, l.seqs || []); });
-          if (!lines.length) return;
-        }
-        var gid = scope + g.id, gdflt = node ? true : dflt[g.id];
-        var open = isOpen(gid, gdflt);
+        var open = isOpen(g.id, dflt[g.id]);
         var box = el("div", "tl-groupbox");
-        box.appendChild(keyed(gid, button((open ? "▾ " : "▸ ") + (g.header || g.title), "tl-group", function () { toggle(gid, gdflt); })));
+        box.appendChild(keyed(g.id, button((open ? "▾ " : "▸ ") + (g.header || g.title), "tl-group", function () { toggle(g.id, dflt[g.id]); })));
         if (open) {
           var quiet = lines.filter(function (l) { return l.quiet; });
           foldFailed(lines.filter(function (l) { return !l.quiet; })).forEach(function (l) { box.appendChild(storyLine(d, l)); });
           if (quiet.length) {
-            var qid = scope + "q" + g.id, qopen = isOpen(qid, !!node);
-            box.appendChild(keyed(qid, button((qopen ? "▾ " : "▸ ") + "details (" + quiet.length + ")", "tl-line quiet", function () { toggle(qid, !!node); })));
+            var qid = "q" + g.id, qopen = isOpen(qid, false);
+            box.appendChild(keyed(qid, button((qopen ? "▾ " : "▸ ") + "details (" + quiet.length + ")", "tl-line quiet", function () { toggle(qid, false); })));
             if (qopen) quiet.forEach(function (l) { box.appendChild(storyLine(d, l)); });
           }
           if (!lines.length) box.appendChild(el("p", "muted", "nothing yet"));
         }
         boxes.push(box);
       });
-      if (node && !boxes.length) return;
-      if (!node && parkedNow(d) && lp !== lastLoop) {     /* SPEC-0629: older loops start closed */
+      if (parkedNow(d) && lp !== lastLoop) {     /* SPEC-0629: older loops start closed */
         var lid = "loop:" + lp.id, lopen = isOpen(lid, false);
         out.push(keyed(lid, button((lopen ? "▾ " : "▸ ") + (lp.header || lp.title), "tl-loop tl-loop-toggle", function () { toggle(lid, false); })));
         if (lopen) out = out.concat(boxes);
@@ -3751,41 +3765,55 @@ function createApp(env) {
       out.push(el("div", "tl-loop", lp.header || lp.title));
       out = out.concat(boxes);
     });
-    if (node && !out.length) {
-      /* transitions have no story line, so a node can have events and no lines */
-      var seen = Object.keys(d.flow.event_nodes || {});
-      return [el("p", "muted", atNode(d, node, seen) ? "no story lines for this node; see raw" : NOTHING)];
-    }
     return out;
   }
 
-  function renderTimeline() {
-    var d = dv.doc;
-    if (!d || !$("drill-timeline")) return;
-    var sig = JSON.stringify([d.story, d.raw, d.timeline, d.flow && d.flow.event_nodes, flowOk(d),
-                              dv.raw, dv.node, dv.open, !!parkedNow(d)]);
-    if (sig === dv.tlSig) return;            /* SPEC-0617: unchanged, not rebuilt */
-    dv.tlSig = sig;
+  function timelineNodes(d) {
     var story = hasStory(d);
     var nodes = [];
     if (story) {
       var bar = el("div", "tl-bar");
       bar.appendChild(el("span", "muted", dv.raw ? "raw ledger events, newest first" :
         (d.story.lines || 0) + " lines from " + (d.story.events || 0) + " events"));
-      bar.appendChild(keyed("raw", button(dv.raw ? "story" : "raw", "tl-toggle", function () { dv.raw = !dv.raw; renderTimeline(); })));
+      bar.appendChild(keyed("raw", button(dv.raw ? "story" : "raw", "tl-toggle", function () { dv.raw = !dv.raw; renderPane(); })));
       nodes.push(bar);
     }
-    var node = selectedNode(d);
-    nodes = nodes.concat(story && !dv.raw ? storyNodes(d, node) : allRaw(d, node));
-    if (node) nodes.unshift(filterBar(node));
-    putKeepingFocus("drill-timeline", nodes);
+    return nodes.concat(story && !dv.raw ? storyNodes(d) : allRaw(d));
+  }
+
+  /* ---- the live output (SPEC-0658): one element, kept across redraws of the pane ---- */
+
+  var tailEl = el("div", "tail");
+  tailEl.nwKey = "tail";
+  tailEl.setAttribute("tabindex", "0");
+  var tailAt = { end: true, top: 0 };
+
+  /* read only while on screen; off screen the last position stands */
+  function keepTail() {
+    if (!(tailEl.clientHeight > 0)) return;
+    tailAt.end = tailEl.scrollTop + tailEl.clientHeight >= tailEl.scrollHeight - 4;
+    tailAt.top = tailEl.scrollTop;
+  }
+
+  function showTail() {
+    tailEl.scrollTop = tailAt.end ? tailEl.scrollHeight || 0 : tailAt.top;
+  }
+
+  function resetTail() {
+    var t = dv.tail;
+    t.run = null; t.lines = []; t.ended = false; t.note = "";
+    tailAt.end = true; tailAt.top = 0;
+    renderTail();
   }
 
   function renderTail() {
     var t = dv.tail;
     var nodes = t.lines.map(function (l) { return el("div", "tl", l); });
     if (t.note) nodes.push(el("p", "muted", t.note));
-    put("drill-tail", nodes);
+    if (!nodes.length) nodes.push(el("p", "muted", "no live output"));
+    keepTail();
+    tailEl.replaceChildren.apply(tailEl, nodes);
+    showTail();
   }
 
   function closeTail() {
@@ -3804,7 +3832,7 @@ function createApp(env) {
   async function openTail(run) {
     closeTail();
     var t = dv.tail;
-    if (t.run !== run) { t.lines = []; t.ended = false; }
+    if (t.run !== run) { t.lines = []; t.ended = false; tailAt.end = true; }
     t.run = run;
     t.note = "connecting…";
     renderTail();
@@ -3962,7 +3990,7 @@ if (typeof window !== "undefined") {
   app.start();
   if (/(^\?|&)selftest=1(&|$)/.test(window.location.search)) window.setTimeout(selftest, 4000);
 } else {
-  module.exports = { timeShares: timeShares, createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd, homeModel: homeModel,
+  module.exports = { createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd, homeModel: homeModel,
     parkCause: parkCause, foldFailed: foldFailed, roundsCaption: roundsCaption,
     rowLabel: rowLabel, progressModel: progressModel };
 }
