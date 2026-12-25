@@ -366,7 +366,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) | Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow | epic | accepted | M9: agentic workflow | 2026-12-21 |
 | [SPEC-0651](./specs/0651-nw-scheduling.md) | nw scheduling: what runs when, why work waits, and a better order | epic | accepted | M9: agentic workflow | 2026-12-25 |
 | [SPEC-0660](./specs/0660-merge-gates-run-on-a-worker.md) | Merge gates run on a worker box, bound to the exact commit that merges | feature | in-progress | M9: agentic workflow | 2026-12-25 |
-| [SPEC-0664](./specs/0664-see-where-campaign-time-goes-working-against.md) | See where campaign time goes: working against waiting, split by cause, per campaign and project | feature | accepted | M9: agentic workflow | 2026-12-25 |
 
 ## Done
 
@@ -953,6 +952,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0657](./specs/0657-run-page-redesign-3-3-designed-detail-pane-for.md) | Run page redesign 3/3: designed detail pane for findings and steps, with coloured diffs | feature | done | — | 2026-12-25 |
 | [SPEC-0658](./specs/0658-run-page-redesign-2c-one-screen-layout-without.md) | Run page redesign 2c-1: the pane holds everything opened | feature | done | — | 2026-12-25 |
 | [SPEC-0659](./specs/0659-dashboard-requests-never-wait-for-a-refresh.md) | Dashboard requests never wait for a slow refresh: rebuild on a background thread | feature | done | M9: agentic workflow | 2026-12-25 |
+| [SPEC-0664](./specs/0664-see-where-campaign-time-goes-working-against.md) | See where campaign time goes: working against waiting, split by cause, per campaign and project | feature | done | M9: agentic workflow | 2026-12-25 |
 
 ## Superseded / rejected
 

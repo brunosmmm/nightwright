@@ -27,6 +27,7 @@ from . import persona_gate as PG
 from . import runs as RN
 from . import store
 from . import timeline as TL
+from . import waits as WT
 
 
 def _campaign_dir_exists(cfg, campaign) -> bool:
@@ -472,8 +473,69 @@ def _print_flow_aggregate(doc) -> None:
             say(f"  {row['campaign']}  {row['reason']}")
 
 
+def waits_options(fn):
+    """`--since`, `--until` and `--json` of the two `waits` commands (SPEC-0664)."""
+    for opt in (click.option("--json", "as_json", is_flag=True, help="emit the waits JSON"),
+                click.option("--until", help="period end: ISO date/timestamp or an age (24h, 7d)"),
+                click.option("--since", help="period start: ISO date/timestamp or an age")):
+        fn = opt(fn)
+    return fn
+
+
+def waits_period(since, until, now) -> dict:
+    try:
+        return {"since": WT.parse_when(since, now), "until": WT.parse_when(until, now),
+                "now": now}
+    except ValueError as e:
+        raise click.BadParameter(str(e))
+
+
+def print_waits(doc) -> None:
+    """The text form of an `nw.waits.v1` or `nw.waits.project.v1` document."""
+    def took(s):
+        s = int(round(s))
+        h, m = divmod(s // 60, 60)
+        return f"{h}h {m:02d}m" if h else f"{m}m {s % 60:02d}s"
+
+    def cause(c, detail=None):
+        return WT.CAUSES[c] + (f" ({detail})" if detail else "")
+
+    def ranked(totals):
+        return sorted((kv for kv in totals["causes"].items() if kv[1]), key=lambda kv: -kv[1])
+
+    total = doc["totals"]
+    click.echo(f"{doc.get('campaign') or doc['project']}: working {took(total['work_s'])}, "
+               f"waiting {took(total['wait_s'])}")
+    for c, s in ranked(total):
+        click.echo(f"  {cause(c)}: {took(s)}")
+    for seg in doc.get("segments") or []:
+        if seg["kind"] == "wait":
+            click.echo(f"{seg['start']}  {seg['end']}  {cause(seg['cause'], seg['detail'])}")
+    for row in doc.get("campaigns") or []:
+        top = ranked(row["totals"])
+        largest = f", mostly {cause(top[0][0])} {took(top[0][1])}" if top else ""
+        click.echo(f"{row['campaign']}  {row['state']}  working {took(row['totals']['work_s'])}, "
+                   f"waiting {took(row['totals']['wait_s'])}{largest}")
+    for gap in doc["gaps"]:
+        click.echo(f"gap: {gap}", err=True)
+
+
 def attach(campaign_group):
     """Register the campaign subcommands on `campaign_group` (SPEC-0171)."""
+
+    @campaign_group.command("waits")
+    @click.argument("campaign", shell_complete=C.complete_campaign_id)
+    @waits_options
+    @click.pass_obj
+    def campaign_waits(cfg, campaign, since, until, as_json):
+        """Working and waiting time of CAMPAIGN, waiting split by cause (SPEC-0664)."""
+        cid = _campaign_arg(cfg, campaign)
+        period = waits_period(since, until, dt.datetime.now().astimezone())
+        try:
+            doc = WT.campaign_report(cfg, cid, **period)
+        except (ValueError, OSError) as e:
+            raise click.ClickException(str(e))
+        _dump_json(doc) if as_json else print_waits(doc)
 
     @campaign_group.command("list")
     @click.option("--all", "include_terminal", is_flag=True,

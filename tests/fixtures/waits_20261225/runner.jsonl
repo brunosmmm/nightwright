@@ -1,0 +1,9 @@
+{"schema": "nw.runner.record.v1", "ts": "2026-12-25T10:04:36-05:00", "kind": "draining", "pid": 3931308}
+{"schema": "nw.runner.record.v1", "ts": "2026-12-25T10:09:24-05:00", "kind": "stop", "pid": 3931308, "reason": "code_changed"}
+{"schema": "nw.runner.record.v1", "ts": "2026-12-25T10:09:26-05:00", "kind": "start", "pid": 3931308}
+{"schema": "nw.runner.record.v1", "ts": "2026-12-25T11:23:21-05:00", "kind": "draining", "pid": 3931308}
+{"schema": "nw.runner.record.v1", "ts": "2026-12-25T11:28:25-05:00", "kind": "stop", "pid": 3931308, "reason": "code_changed"}
+{"schema": "nw.runner.record.v1", "ts": "2026-12-25T11:28:26-05:00", "kind": "start", "pid": 3931308}
+{"schema": "nw.runner.record.v1", "ts": "2026-12-25T12:39:38-05:00", "kind": "draining", "pid": 3931308}
+{"schema": "nw.runner.record.v1", "ts": "2026-12-25T13:00:59-05:00", "kind": "stop", "pid": 3931308, "reason": "code_changed"}
+{"schema": "nw.runner.record.v1", "ts": "2026-12-25T13:00:59-05:00", "kind": "start", "pid": 3931308}

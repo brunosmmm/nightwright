@@ -1051,7 +1051,9 @@ def watchdog_checks(cfg, now=None) -> list[tuple]:
         if PG.held_by(cfg, r, now, holds,                # SPEC-0345: the dispatch gate holds it
                       cap_mute_max_s=PG.CAP_MUTE_MAX_S):
             continue
-        tail = store.read_ledger(cfg, cid, tail=1)
+        tail = [e for e in store.read_ledger(cfg, cid, tail=50)     # SPEC-0664: a `wait` entry
+                if e.get("type") != "wait"][-1:] or [       # is not activity
+                e for e in store.read_ledger(cfg, cid) if e.get("type") != "wait"][-1:]
         silent = _age_s(tail[-1].get("ts"), now) if tail else _age_s(r.get("updated_at"), now)
         if r.get("state") == "CLOSING":              # a campaign that just became head
             head_age = _age_s((r.get("closing") or {}).get("head_since"), now)

@@ -292,6 +292,7 @@ def build(cfg, now=None) -> dict:
     from .. import flow as FL
     from .. import queue as Q
     from . import flowcards as FC
+    from .. import waits as WT
     _require_data_dir(cfg)
     now = now or dt.datetime.now().astimezone()
     with Q.read_once(reuse_parsed=True):            # SPEC-0656: at most one org parse
@@ -308,11 +309,21 @@ def build(cfg, now=None) -> dict:
 
     def backlog(dp):
         rows_ = dp.get("backlog") or []
-        return {"count": len(rows_), "top": rows_[:BACKLOG_TOP]}
+        return {"count": len(rows_), "top": with_waits(rows_[:BACKLOG_TOP])}
 
     # SPEC-0610: the card sections' rows with their flow overlay; the inbox keeps `dp`'s rows
     cards = dp if _failed(dp) else _safe(FC.decorate, cfg, dp)
     cards = dp if _failed(cards) else cards
+
+    evidence = _safe(WT.load_evidence, cfg)     # SPEC-0664: once per build
+
+    def with_waits(rows_):
+        out = []
+        for row in rows_:
+            empty = {"wait_now": None, "wait_totals": None}
+            out.append({**row, **(empty if _failed(evidence)
+                                  else WT.row_fields(cfg, row.get("campaign"), evidence, now))})
+        return out
 
     doc = {
         "schema": SCHEMA, "generated_at": now.astimezone(dt.timezone.utc).isoformat(
@@ -324,12 +335,12 @@ def build(cfg, now=None) -> dict:
         "totals": _dp_section(dp, lambda d: d["totals"]),
         "slots": _dp_section(dp, lambda d: d["slots"]),
         "gate_pools": _dp_section(dp, lambda d: d["gate_pools"]),
-        "active": _dp_section(cards, lambda d: d["active"]),
-        "needs_you": _dp_section(cards, lambda d: d["needs_you"]),
-        "conductor_handling": _dp_section(cards, lambda d: d["conductor_handling"]),
-        "waiting": _dp_section(cards, lambda d: d["waiting"]),
+        "active": _dp_section(cards, lambda d: with_waits(d["active"])),
+        "needs_you": _dp_section(cards, lambda d: with_waits(d["needs_you"])),
+        "conductor_handling": _dp_section(cards, lambda d: with_waits(d["conductor_handling"])),
+        "waiting": _dp_section(cards, lambda d: with_waits(d["waiting"])),
         "backlog": _dp_section(dp, backlog),
-        "delivered": _dp_section(cards, lambda d: d["delivered"]),
+        "delivered": _dp_section(cards, lambda d: with_waits(d["delivered"])),
         "recent_events": tail if _failed(tail) else _safe(_recent, tail),
         # SPEC-0403: the full inbox, from the `needs_you` rows already computed
         "inbox": IB.build_inbox(cfg, _dp_section(dp, lambda d: d["needs_you"])),

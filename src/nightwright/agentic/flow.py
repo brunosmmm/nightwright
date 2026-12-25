@@ -10,6 +10,7 @@ import statistics
 
 from . import collator, finding_blocks, followups, packet, store
 from . import history as H
+from . import waits as WT
 from . import journey as JY
 from . import personas as PS
 from . import queue as Q
@@ -328,39 +329,6 @@ def _length(spans) -> float:
     return sum((b - a).total_seconds() for a, b in spans)
 
 
-def _work_spans(ledger, runs, leaf_of_persona, start, end, now) -> list:
-    """`(leaf or None, start, end)` per agent run and gate, clipped to the window."""
-    moves = sorted(filter(None, (H._parse_ts(e.get("ts")) for e in ledger
-                                 if e.get("type") == "transition")))
-    spans = []
-    for run in runs:
-        began = H._parse_ts(run.get("started_at"))
-        if not began:
-            continue
-        moved = next((t for t in moves if t > began), None)
-        duration = run.get("duration_s")
-        if run.get("status") == "running":
-            ended = moved or now      # a dead runner's run must not absorb later idle time
-        elif duration is not None:
-            ended = began + dt.timedelta(seconds=duration)
-        else:
-            ended = moved
-        spans.append((leaf_of_persona.get(run.get("persona")), began, ended))
-    for event in ledger:
-        duration = event.get("duration_s")
-        if event.get("type") != "gate" or not isinstance(duration, (int, float)):
-            continue
-        took = dt.timedelta(seconds=max(0, duration))
-        began = H._parse_ts(event.get("started_at"))
-        if not began:                 # the event is appended when the gate ends
-            stamp = H._parse_ts(event.get("ts"))
-            began = stamp - took if stamp else None
-        if began:
-            spans.append(("gate_run", began, began + took))
-    return [(leaf, max(a, start), min(b, end)) for leaf, a, b in spans
-            if b and min(b, end) > max(a, start)]
-
-
 def _awaited_leaf(state, visits, index):
     """The leaf that the `_HELD_STATES` visit at `index` waits for."""
     later = next((v.state for v in visits[index + 1:] if v.state in _NODE_STATES), None)
@@ -381,7 +349,7 @@ def _timing(state, ledger, runs, leaf_of_persona, now) -> tuple:
     start, end = H.visit_bounds(state, ledger, now)
     visits = H.phase_visits(state, ledger, start, end)
     end = max(start, end or (visits[-1].end if visits else start))
-    spans = _work_spans(ledger, runs, leaf_of_persona, start, end, now)
+    spans = WT.work_spans(ledger, runs, leaf_of_persona, start, end, now)
     covered = _merge((a, b) for _, a, b in spans)
     work = {leaf: _length(_merge((a, b) for at, a, b in spans if at == leaf))
             for leaf in {at for at, _, _ in spans}}

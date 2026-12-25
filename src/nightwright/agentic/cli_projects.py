@@ -1,6 +1,7 @@
 """`nw projects config|init` (SPEC-0170). `attach` is called by `nightwright.agentic.cli.register`
 with the existing `projects` group, so the commands sit next to `add` / `rename` and share
 the project completer."""
+import datetime as dt
 import json
 import sys
 from pathlib import Path
@@ -8,10 +9,14 @@ from pathlib import Path
 import click
 import yaml
 
+from . import cli_campaign as CCA
 from . import project as P
+from . import store
+from . import waits as WT
 from .. import completion as C
 from .. import render as R
 from ..console import console
+from ..report import _dump_json
 
 
 def _project_or_cwd(cfg, project):
@@ -26,6 +31,21 @@ def _project_or_cwd(cfg, project):
 
 def attach(projects_group):
     """Register the per-project config subcommands on `projects_group` (SPEC-0170)."""
+
+    @projects_group.command("waits")
+    @click.argument("project", shell_complete=C.complete_project)
+    @CCA.waits_options
+    @click.pass_obj
+    def projects_waits_cmd(cfg, project, since, until, as_json):
+        """Working and waiting time of PROJECT's campaigns (SPEC-0664; last 7 days)."""
+        period = CCA.waits_period(since, until, dt.datetime.now().astimezone())
+        if not store.list_campaigns(cfg, include_terminal=True, project=project):
+            try:                    # a configured project with no campaigns is not unknown
+                P.project_config(cfg, project)
+            except ValueError as e:
+                raise click.ClickException(f"unknown project {project!r}: {e}")
+        doc = WT.project_report(cfg, project, **period)
+        _dump_json(doc) if as_json else CCA.print_waits(doc)
 
     @projects_group.command("config")
     @click.argument("project", required=False, shell_complete=C.complete_project)

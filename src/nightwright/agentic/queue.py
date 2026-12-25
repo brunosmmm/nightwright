@@ -72,6 +72,7 @@ from . import disk_clean
 from . import store
 from . import tiers as TR
 from . import workers
+from . import waits as WT
 from .codewatch import (_CODE_PATHS, _changed_paths, _git_out, code_changes,  # noqa: F401
                         code_checkout)
 from .gitops import GitError
@@ -6131,6 +6132,7 @@ class StepPool:
         self.forced: dict = {}                     # SPEC-0229: campaign -> run ids force-detached
         self.detach_all = False                    # SPEC-0229: set by the stop / crash sweep
         self.deferred_noted: set = set()           # SPEC-0311: exclusive re-gates already journaled
+        self.runner_since: str | None = None       # SPEC-0664: the runner's `start`; None one-shot
         self.sentinel = None                       # SPEC-0359: (project, future) in flight
         self.sentinel_cut = None                   # SPEC-0633: that run's cut Event
         self.sentinel_held = None                  # SPEC-0633: the future journaled `reexec_held`
@@ -6848,6 +6850,49 @@ def _relay_hosts(cfg) -> None:
 
 # ---- red episodes (SPEC-0420) -------------------------------------------------------------
 
+# SPEC-0664: the rows of the tick's `wait` table, in order; the first that matches a campaign wins
+_WAIT_ORDER = (("runner_restart", "draining"), ("dependency", None), ("other", "temp_pressure"),
+               ("campaign_slot", None), ("parked", None), ("merge_held", "red_base"),
+               ("merge_held", "close_train"), ("gate_slot", "exclusive"),
+               ("other", "rate_limited"), ("other", "persona_cap"),
+               ("other", "backend_unavailable"))
+_HOLD_WAITS = {"usage_pause": "rate_limited", "rate_limit": "rate_limited",
+               "persona_cap": "persona_cap", "backend_unavailable": "backend_unavailable"}
+
+
+def _wait_rank(cause, detail) -> int:
+    return next(i for i, (c, d) in enumerate(_WAIT_ORDER) if c == cause and d in (None, detail))
+
+
+def _match_wait(found: dict, st: dict, cause: str, detail=None) -> None:
+    """Note that a row of the table holds for `st` this tick (`found`: id -> match)."""
+    old = found.get(st["id"])
+    if old is None or _wait_rank(cause, detail) < _wait_rank(old[1], old[2]):
+        found[st["id"]] = (st.get("state"), cause, detail)
+
+
+def _record_waits(cfg, pool: StepPool, report: TickReport, found: dict) -> None:
+    """SPEC-0664, at the end of a tick: write the matched rows' `wait` events, and `between_steps`
+    for a campaign whose recorded cause stopped applying with nothing in flight."""
+    try:
+        flying = pool.ids()
+        held = {r.get("campaign") for r in report.steps if r.get("reason") == "close_held"}
+        for st in store.list_campaigns(cfg):
+            cid = st["id"]
+            if st.get("state") == "PARKED" or (cid in flying and cid not in held):
+                continue
+            if cid in held:       # again here for a new runner (`runner_since`); may be resubmitted
+                _match_wait(found, st, "merge_held", "red_base")
+            match = found.get(cid)
+            if match:
+                if match[0] == st.get("state"):
+                    WT.record(cfg, cid, match[1], match[2], runner_since=pool.runner_since)
+            elif WT.in_force(store.read_ledger(cfg, cid)):
+                WT.record(cfg, cid, "other", "between_steps", runner_since=pool.runner_since)
+    except Exception as e:                           # noqa: BLE001 - observing never costs the tick
+        journal(cfg, "wait_record_failed", error=f"{type(e).__name__}: {e}")
+
+
 def _apply_close_held(cfg, state: dict, held: str, events: list, finish) -> dict:
     """A close the red base holds: the campaign stays CLOSING, no attempt is counted, nothing
     parks; one `close_held` ledger event per campaign per episode."""
@@ -6859,6 +6904,8 @@ def _apply_close_held(cfg, state: dict, held: str, events: list, finish) -> dict
         events.append(("close_held", {"episode": episode, "reason": held}))
     state["closing"] = closing
     row = finish("CLOSING", "close_held")
+    if row.get("to") == "CLOSING":
+        WT.record(cfg, state["id"], "merge_held", "red_base")       # SPEC-0664
     return row
 
 
@@ -7293,6 +7340,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     _apply_worker_escalations(cfg)
     _finish_worker_drains(cfg, progress=ctx.progress)
     _run_worker_updates(cfg, progress=ctx.progress)
+    found: dict = {}                  # SPEC-0664: this tick's `wait` rows
     items = [s for s in store.list_campaigns(cfg) if s.get("state") != "PARKED"]
     slots = slots_for(cfg)
     busy = [s for s in items if s.get("state") in ACTIVE_STATES]
@@ -7368,6 +7416,10 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             ctx.progress()
             ready[st["id"]] = backlog_readiness(cfg, st)
             _record_backlog(cfg, st, *ready[st["id"]])
+            if not ready[st["id"]][0] and ready[st["id"]][1]:
+                _match_wait(found, st, "dependency", WT.blockers_detail(ready[st["id"]][1]))
+            if hold_of(st):
+                _match_wait(found, st, "parked", hold_of(st).get("reason"))
     admitted_ids = set()
     if admit and not ctx.stop.is_set() and events_temp_pressure(cfg):
         report.admission_paused = "temp_pressure"     # in-flight campaigns carry on (SPEC-0253)
@@ -7389,6 +7441,13 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
                            and s["id"] not in flying and ready[s["id"]][0]
                            and not s.get("park_requested"))
     holder_rows: dict[str, dict] = {}
+    if report.admission_paused == "temp_pressure" or (admit and n_busy() >= slots):
+        for st in queued:
+            if st["id"] in waiting_ready:
+                if report.admission_paused:
+                    _match_wait(found, st, "other", "temp_pressure")
+                else:
+                    _match_wait(found, st, "campaign_slot")
     if admit and waiting_ready and n_busy() >= slots:       # SPEC-0268: say why they wait
         state_of = {s["id"]: s.get("state") for s in store.list_campaigns(cfg)}   # flights may be parked
         holder_rows = {cid: {"campaign": cid, "state": state_of.get(cid), "deferred": False}
@@ -7454,9 +7513,11 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
                          or not getattr(ctx.runner, "detachable", False)):
             if st["id"] in holder_rows:
                 holder_rows[st["id"]]["deferred"] = True        # SPEC-0268
+            _match_wait(found, st, "runner_restart", "draining")
             continue                 # SPEC-0229: a draining tick starts no in-process work
         if step.kind == "close" and exclusive_held and _close_regates(st, pcfg):
             _note_close_deferred(ctx, pool, st, exclusive_held)      # SPEC-0507
+            _match_wait(found, st, "gate_slot", "exclusive")
             continue
         if step.kind == "close":
             head_id, position = train_pos.get(st["id"], (None, 0))
@@ -7467,6 +7528,8 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
                 position = int(head_id != st["id"])
             if position:
                 _train_wait(cfg, st, head_id, position)
+                _match_wait(found, st, "merge_held",
+                            "red_base" if CL.close_hold(cfg, st, pcfg) else "close_train")
                 continue
             _train_head(cfg, st)
             if ctx.stop.is_set():
@@ -7478,6 +7541,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             continue
         if step.kind == "gate" and st["id"] not in gate_starts:
             _note_gate_deferred(ctx, pool, st, busy)   # SPEC-0311: retried on a later tick
+            _match_wait(found, st, "gate_slot", "exclusive")
             continue
         if step.kind in ("gate", "finalize_split"):
             pending_agent.append((st, step, None, None, 0.0, None))
@@ -7518,6 +7582,12 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             continue
         pending_agent.append((st, step, run_id, req, budget, None))
 
+    submitted = {p[0]["id"] for p in pending_agent}
+    for st in busy:                 # SPEC-0664: held by the dispatch gate with no run
+        hold = pgate.holds.get(st["id"])
+        if hold and st["id"] not in submitted and hold.get("held_by") in _HOLD_WAITS:
+            _match_wait(found, st, "other", _HOLD_WAITS[hold["held_by"]])
+
     try:
         pgate.flush()
     except (OSError, ValueError) as e:
@@ -7557,6 +7627,8 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             if report.steps[-1].get("reason") != "base_moved":
                 break
             st = store.read_state(cfg, st["id"])
+    if not ctx.stop.is_set():                    # SPEC-0664; a stopping tick plans nothing
+        _record_waits(cfg, pool, report, found)
     _record_auto_waits(cfg)          # SPEC-0302: parks written this tick, outside any item lock
     # SPEC-0318: after the step results (the deferred-park branch included), so a deferred park
     # gets its record in the tick that applies it
@@ -9159,8 +9231,8 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
             lease.update_info(draining={"reason": "code_changed", "since": drain_since,
                                         "waiting_on": _waiting_on(cfg, pool)})
 
-        journal(cfg, "start", argv=list(argv or ["nw", "queue", "run"]), interval_s=interval,
-                code_sha=started_sha)
+        pool.runner_since = journal(cfg, "start", argv=list(argv or ["nw", "queue", "run"]),
+                                    interval_s=interval, code_sha=started_sha).get("ts")
         _publish_credentials(lease, CR.ensure(cfg, where="start"))  # SPEC-0483 / SPEC-0487
         BP.startup_check(cfg)                             # SPEC-0484: loud, never fatal
         entered = True

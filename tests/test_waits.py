@@ -1,0 +1,293 @@
+"""SPEC-0664: working against waiting time, waiting split by cause."""
+import datetime as dt
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+from test_agentic_e2e import make_cfg, run_cli
+
+from nightwright.agentic import flow as FL
+from nightwright.agentic import history as H
+from nightwright.agentic import journey as JY
+from nightwright.agentic import queue as Q
+from nightwright.agentic import schemas as SC
+from nightwright.agentic import store as S
+from nightwright.agentic import waits as WT
+from nightwright.agentic.dashboard import flowcards as FC
+from nightwright.agentic.dashboard import snapshot as SN
+
+pytestmark = pytest.mark.fast
+
+FIXTURE = Path(__file__).parent / "fixtures" / "waits_20261225"
+BASE = dt.datetime(2026, 12, 25, 12, 0).astimezone()
+RESTART, HELD = "IDEA-1627-20261225-1875", "IDEA-1605-20261225-74b2"
+
+
+def at(m):
+    return BASE + dt.timedelta(minutes=m)
+
+
+def ts(m):
+    return at(m).isoformat(timespec="seconds")
+
+
+def ev(m, type_, **kw):
+    return {"ts": ts(m), "type": type_, **kw}
+
+
+def move(m, frm, to, reason="x"):
+    return ev(m, "transition", **{"from": frm, "to": to, "reason": reason})
+
+
+def state(st, **kw):
+    return {"id": "c1", "state": st, "created_at": ts(0), "project": "P", **kw}
+
+
+def segs(st, ledger, now=60, runs=(), **evidence):
+    out = WT.segments(st, ledger, list(runs), WT.Evidence(**evidence), at(now))
+    assert out[0]["start"] == at(0)
+    assert all(a["end"] == b["start"] for a, b in zip(out, out[1:]))
+    return out
+
+
+def brief(out):
+    return [(round((s["start"] - BASE).total_seconds() / 60), s["kind"], s["cause"], s["detail"])
+            for s in out]
+
+
+def test_causes_and_journey_kinds():
+    assert list(WT.CAUSES) == ["dependency", "campaign_slot", "gate_slot", "runner_restart",
+                               "merge_held", "parked", "other"]
+    assert set(WT.KIND_CAUSE) == {"dependency", "campaign_slot", "gate_slot", "close_train"}
+    assert set(WT.KIND_CAUSE.values()) <= set(WT.CAUSES)
+    assert all(f'"kind": "{k}"' in Path(JY.__file__).read_text() for k in WT.KIND_CAUSE)
+    good = {"schema": SC.LEDGER_SCHEMA, "ts": ts(0), "seq": 1, "campaign": "c1", "type": "wait",
+            "by": "tick", "cause": "other", "detail": None}
+    assert SC.ledger_problems(good) == []
+    assert SC.ledger_problems({**good, "cause": "nope"}) == ["wait: unknown cause 'nope'"]
+
+
+def test_derived_parked_waiting_and_between_steps():
+    ledger = [move(10, "QUEUED", "WAITING"), move(20, "WAITING", "PARKED", "cost_cap"),
+              move(30, "PARKED", "IMPLEMENTING")]
+    assert brief(segs(state("IMPLEMENTING"), ledger, stops=[(at(40), at(50))])) == [
+        (0, "wait", "other", "not_recorded"), (10, "wait", "campaign_slot", None),
+        (20, "wait", "parked", "cost_cap"), (30, "wait", "other", "between_steps"),
+        (40, "wait", "other", "runner_not_running"), (50, "wait", "other", "between_steps")]
+
+
+def test_derived_queued():
+    st = state("QUEUED", backlog={"blocked_by": ["SPEC-2", "SPEC-1"]})
+    assert brief(segs(st, [])) == [(0, "wait", "dependency", "SPEC-1,SPEC-2")]
+    got = segs(state("QUEUED"), [], admissions=[(at(5), frozenset({"c1"})),
+                                                (at(9), frozenset({"c1"}))])
+    assert brief(got) == [(0, "wait", "other", "not_recorded"),
+                          (5, "wait", "campaign_slot", None)]
+
+
+def test_derived_merge_held_and_close_train():
+    ledger = [move(0, "QUEUED", "CLOSING"), ev(20, "close_held", episode=7)]
+    red = {"P": [(at(5), at(30), 7), (at(40), None, 8)]}
+    assert brief(segs(state("CLOSING"), ledger, red=red)) == [
+        (0, "wait", "other", "between_steps"), (5, "wait", "merge_held", "red_base"),
+        (30, "wait", "other", "between_steps")]
+    st = state("CLOSING", closing={"queued_behind": "c2"})
+    assert brief(segs(st, [move(0, "QUEUED", "CLOSING")])) == [
+        (0, "wait", "merge_held", "close_train")]
+
+
+def test_derived_gate_wait_then_live_hold_and_merge_of_pieces():
+    ledger = [move(0, "QUEUED", "GATING"), ev(11, "gate_waiting", slots=1, waited_s=600),
+              ev(20, "wait", cause="nonsense", detail=None)]
+    got = segs(state("GATING"), ledger, holding={"c1": {"since": ts(30)}})
+    assert brief(got) == [(0, "wait", "other", "between_steps"), (1, "wait", "gate_slot", None),
+                          (30, "work", None, None)]
+
+
+def test_derived_drain_in_two_parts():
+    got = segs(state("IMPLEMENTING"), [move(0, "QUEUED", "IMPLEMENTING")],
+               drains=[(at(10), at(20), "draining"), (at(20), at(25), "restarting")])
+    assert [b[2:] for b in brief(got)[1:3]] == [("runner_restart", "draining"),
+                                                ("runner_restart", "restarting")]
+
+
+def test_recorded_wins_over_derived_and_parked_over_both():
+    ledger = [move(0, "QUEUED", "IMPLEMENTING"),
+              ev(5, "wait", cause="other", detail="rate_limited"),
+              move(20, "IMPLEMENTING", "PARKED", "human"),
+              ev(25, "wait", cause="other", detail="persona_cap")]
+    got = brief(segs(state("PARKED"), ledger, drains=[(at(10), None, "draining")]))
+    assert got == [(0, "wait", "other", "between_steps"), (5, "wait", "other", "rate_limited"),
+                   (20, "wait", "parked", "human")]
+
+
+@pytest.mark.parametrize("extra,evidence,then", [
+    ([ev(20, "run.start", run_id="r")], {}, "between_steps"),
+    ([ev(30, "gate", started_at=ts(20), duration_s=60)], {}, None),
+    ([ev(25, "gate_waiting", slots=1, waited_s=300)], {}, "gate_slot"),
+    ([], {"holding": {"c1": {"since": ts(20)}}}, None),
+    ([], {"drains": [(at(20), at(25), "restarting")]}, "restarting"),
+    ([], {"stops": [(at(20), at(25))]}, "runner_not_running"),
+])
+def test_recorded_wait_ends(extra, evidence, then):
+    ledger = [move(0, "QUEUED", "IMPLEMENTING"),
+              ev(10, "wait", cause="runner_restart", detail="draining"), *extra]
+    got = segs(state("IMPLEMENTING"), ledger, **evidence)
+    held = next(s for s in got if s["detail"] == "draining")
+    assert (held["start"], held["end"]) == (at(10), at(20))
+    after = next(s for s in got if s["start"] == at(20))
+    assert then is None and after["kind"] == "work" or then in (after["detail"], after["cause"])
+
+
+def test_record_dedupes_until_something_happens(tmp_path, monkeypatch):
+    cfg = {"data_dir": str(tmp_path)}
+    S.campaign_dir(cfg, "c1").mkdir(parents=True)
+
+    def waits():
+        return len(S.read_ledger(cfg, "c1", types=["wait"]))
+
+    WT.record(cfg, "c1", "campaign_slot")
+    WT.record(cfg, "c1", "campaign_slot")
+    assert waits() == 1
+    S.append_event(cfg, "c1", "gate", {k: None for k in SC.EVENT_KEYS["gate"]})
+    WT.record(cfg, "c1", "campaign_slot")
+    assert waits() == 2
+    WT.record(cfg, "c1", "campaign_slot", runner_since="2000-01-01T00:00:00+00:00")
+    assert waits() == 2
+    WT.record(cfg, "c1", "campaign_slot", runner_since="2999-01-01T00:00:00+00:00")
+    assert waits() == 3
+
+
+def test_totals_clip_and_sum():
+    got = segs(state("WAITING"), [move(10, "QUEUED", "WAITING")],
+               runs=[{"started_at": ts(2), "duration_s": 180, "status": "ok"}])
+    all_ = WT.totals(got)
+    assert (all_["work_s"], all_["wait_s"]) == (180, 3420)
+    assert all_["wait_s"] == sum(all_["causes"].values()) and set(all_["causes"]) == set(WT.CAUSES)
+    part = WT.totals(got, at(3), at(20))
+    assert (part["work_s"], part["causes"]["campaign_slot"], part["causes"]["other"]) == (
+        120, 600, 300)
+
+
+def test_work_matches_the_flow_overlay_and_leaves_it_alone():
+    ledger = [move(0, "QUEUED", "IMPLEMENTING"), move(20, "IMPLEMENTING", "GATING"),
+              ev(30, "gate", started_at=ts(21), duration_s=300),
+              move(31, "GATING", "MERGED")]
+    runs = [{"persona": "implementer", "started_at": ts(1), "duration_s": 600, "status": "ok"}]
+    st = state("MERGED")
+    over = FL.overlay(st, ledger, runs=runs, now=at(60))["time"]
+    got = segs(st, ledger, runs=runs)
+    assert WT.totals(got)["work_s"] == over["work_s"] == 900
+    assert got[-1]["end"] == at(31)
+
+
+def fixture_cfg(tmp_path):
+    cfg = make_cfg(tmp_path, tmp_path, tmp_path / "none.json")
+    shutil.copytree(FIXTURE, S.agentic_dir(cfg), dirs_exist_ok=True)
+    return cfg
+
+
+def test_replay_of_2026_12_25(tmp_path):
+    cfg = fixture_cfg(tmp_path)
+    now = dt.datetime.fromisoformat("2026-12-25T13:10:00").astimezone()
+    restart = WT.campaign_report(cfg, RESTART, now=now)
+    assert 836 <= restart["totals"]["causes"]["runner_restart"] <= 843
+    held = WT.campaign_report(cfg, HELD, now=now)
+    red = sum((H._parse_ts(s["end"]) - H._parse_ts(s["start"])).total_seconds()
+              for s in held["segments"] if s["detail"] == "red_base")
+    assert 1247 <= red <= 1249
+    for doc in (restart, held):
+        total = doc["totals"]
+        life = (H._parse_ts(doc["segments"][-1]["end"])
+                - H._parse_ts(doc["segments"][0]["start"])).total_seconds()
+        assert abs(total["work_s"] + total["wait_s"] - life) <= 1
+        assert total["wait_s"] == pytest.approx(sum(total["causes"].values()))
+
+
+def test_missing_sources_are_gaps(tmp_path):
+    cfg = fixture_cfg(tmp_path)
+    (S.agentic_dir(cfg) / "runner.jsonl").unlink()
+    (S.agentic_dir(cfg) / "events.jsonl").write_text("not json\n")
+    doc = WT.campaign_report(cfg, HELD)
+    assert any("runner.jsonl" in g for g in doc["gaps"])
+    assert any("events.jsonl" in g for g in doc["gaps"])
+    (S.agentic_dir(cfg) / "events.jsonl").unlink()
+    assert any("events.jsonl" in g for g in WT.campaign_report(cfg, HELD)["gaps"])
+
+
+def test_cli(tmp_path, monkeypatch):
+    cfg = fixture_cfg(tmp_path)
+    period = ["--since", "2026-12-25", "--until", "2026-12-26"]
+    text = run_cli(cfg, monkeypatch, ["campaign", "waits", HELD])
+    assert text.exit_code == 0, text.output
+    assert "working" in text.output and "merge held (red_base)" in text.output
+    doc = json.loads(run_cli(cfg, monkeypatch,
+                             ["campaign", "waits", HELD, "--json"]).output)
+    assert doc["schema"] == "nw.waits.v1" and doc["since"] is None and doc["current"] is None
+    live = json.loads(run_cli(cfg, monkeypatch,
+                              ["campaign", "waits", RESTART, "--json"]).output)
+    assert set(live["current"]) == {"kind", "cause", "detail", "since"}
+    clipped = json.loads(run_cli(cfg, monkeypatch, [
+        "campaign", "waits", HELD, "--since", "2026-12-25T12:30:00",
+        "--until", "2026-12-25T12:31:00", "--json"]).output)
+    assert clipped["totals"]["work_s"] + clipped["totals"]["wait_s"] == 60
+
+    project = S.read_state(cfg, HELD)["project"]
+    r = run_cli(cfg, monkeypatch, ["projects", "waits", project, *period, "--json"])
+    assert r.exit_code == 0, r.output
+    proj = json.loads(r.output)
+    assert proj["schema"] == "nw.waits.project.v1"
+    assert {c["campaign"] for c in proj["campaigns"]} == {HELD, RESTART}
+    for key in ("work_s", "wait_s", "parked_s"):
+        assert proj["totals"][key] == pytest.approx(sum(c["totals"][key]
+                                                        for c in proj["campaigns"]))
+    text = run_cli(cfg, monkeypatch, ["projects", "waits", project, *period])
+    assert text.exit_code == 0 and "mostly" in text.output
+
+    for args in (["campaign", "waits", "nope"], ["projects", "waits", "nope"],
+                 ["campaign", "waits", HELD, "--since", "soon"]):
+        assert run_cli(cfg, monkeypatch, args).exit_code != 0
+
+
+def test_project_includes_closed_campaigns(tmp_path):
+    cfg = fixture_cfg(tmp_path)
+    st = S.read_state(cfg, HELD)
+    S.write_state(cfg, HELD, {**st, "state": "MERGED"})
+    doc = WT.project_report(cfg, st["project"],
+                            now=dt.datetime.fromisoformat("2026-12-26T00:00:00"))
+    row = next(c for c in doc["campaigns"] if c["campaign"] == HELD)
+    assert row["current"] is None
+
+
+def test_snapshot_rows(tmp_path, monkeypatch):
+    cfg = fixture_cfg(tmp_path)
+    S.campaign_dir(cfg, "parked").mkdir(parents=True)
+    S.write_state(cfg, "parked", {"id": "parked", "state": "PARKED", "created_at": ts(0),
+                                  "park": {"reason": "human"}})
+    sections = ("active", "needs_you", "conductor_handling", "waiting", "delivered")
+    ids = dict(zip(sections, (HELD, "parked", "parked", RESTART, "gone")))
+    payload = {**{n: [{"campaign": c, "keep": n}] for n, c in ids.items()},
+               "backlog": [{"campaign": HELD, "keep": "backlog"}]}
+    monkeypatch.setattr(Q, "dashboard_payload", lambda *a, **k: payload)
+    monkeypatch.setattr(FC, "decorate", lambda cfg_, p: p)
+    monkeypatch.setitem(WT.CAUSES, "parked", "on hold")
+
+    def places(doc):
+        return {**{n: doc[n] for n in sections}, "backlog": doc["backlog"]["top"]}
+
+    one = places(SN.build(cfg, now=at(120)))
+    two = places(SN.build(cfg, now=at(125)))
+    for name, rows in one.items():
+        assert rows[0]["keep"] == name and {"wait_now", "wait_totals"} <= set(rows[0])
+    for name in ("needs_you", "conductor_handling"):
+        row = one[name][0]
+        assert row["wait_now"]["label"] == "on hold" and row["wait_now"]["cause"] == "parked"
+        assert row["wait_now"]["waited_s"] == 7200
+        assert row["wait_totals"]["wait_s"] == 0
+    assert one["delivered"][0]["wait_now"] is None and one["delivered"][0]["wait_totals"] is None
+    assert SN._strip(one) == SN._strip(two) and one != two
+    assert "wait_now" not in payload["active"][0]
+
+    (S.agentic_dir(cfg) / "runner.jsonl").unlink()
+    assert places(SN.build(cfg, now=at(120)))["active"][0]["wait_totals"]

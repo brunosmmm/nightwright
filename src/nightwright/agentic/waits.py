@@ -1,0 +1,476 @@
+"""Where campaign time goes: working against waiting, waiting split by cause (SPEC-0664).
+
+`CAUSES` is the only list of causes. `segments` is pure and cuts a campaign's lifetime into
+contiguous work and wait pieces; the tick's `wait` ledger events (`record`) say why, and for time
+without one the cause is derived from the ledger, the runner journal and the queue events
+(`load_evidence`). The CLI and the dashboard snapshot both read this computation."""
+
+from __future__ import annotations
+
+import datetime as dt
+import re
+from dataclasses import dataclass, field
+
+from . import gate_slots, store
+from . import history as H
+
+CAUSES = {
+    "dependency": "dependency",
+    "campaign_slot": "no free campaign slot",
+    "gate_slot": "no free gate slot",
+    "runner_restart": "runner restart",
+    "merge_held": "merge held",
+    "parked": "parked",
+    "other": "other",
+}
+
+# `journey.waiting_for` kind -> cause
+KIND_CAUSE = {
+    "dependency": "dependency",
+    "campaign_slot": "campaign_slot",
+    "gate_slot": "gate_slot",
+    "close_train": "merge_held",
+}
+
+_DEDUPE_TYPES = ("wait", "transition", "run.start", "gate", "gate_waiting")
+
+
+def blockers_detail(blocked_by) -> str | None:
+    """The `detail` of a `dependency` wait: the blocking ids, sorted, comma-joined."""
+    return ",".join(sorted(str(b) for b in blocked_by or [])) or None
+
+
+# ---- recording ------------------------------------------------------------------------------
+
+def record(cfg, cid, cause, detail=None, runner_since=None) -> None:
+    """Append a `wait` ledger event when `(cause, detail)` differs from the one in force: the last
+    `wait` after the latest transition, `run.start`, `gate` and `gate_waiting` entry, and not
+    older than the running runner's start (`runner_since`). Never raises."""
+    try:
+        if not store.campaign_dir(cfg, cid).is_dir():
+            return
+        with store.item_lock(cfg, cid):
+            last = in_force(store.read_ledger(cfg, cid, types=_DEDUPE_TYPES))
+            if last and (last.get("cause"), last.get("detail")) == (cause, detail):
+                since, at = H._parse_ts(runner_since), H._parse_ts(last.get("ts"))
+                if not (since and at and at < since):
+                    return
+            store.append_event(cfg, cid, "wait", {"cause": cause, "detail": detail})
+    except Exception as e:                                  # noqa: BLE001 - never into the tick
+        try:
+            from .queue import journal
+            journal(cfg, "wait_record_failed", campaign=cid, error=f"{type(e).__name__}: {e}")
+        except Exception:                                   # noqa: BLE001
+            pass
+
+
+def in_force(ledger: list) -> dict | None:
+    """The `wait` entry nothing in the ledger has ended yet, else None."""
+    last = None
+    for ev in ledger:
+        if ev.get("type") in _DEDUPE_TYPES:
+            last = ev if ev["type"] == "wait" else None
+    return last
+
+
+# ---- work -----------------------------------------------------------------------------------
+
+def work_spans(ledger, runs, leaf_of_persona, start, end, now) -> list:
+    """`(leaf or None, start, end)` per agent run and gate, clipped to the window."""
+    moves = sorted(filter(None, (H._parse_ts(e.get("ts")) for e in ledger
+                                 if e.get("type") == "transition")))
+    spans = []
+    for run in runs:
+        began = H._parse_ts(run.get("started_at"))
+        if not began:
+            continue
+        moved = next((t for t in moves if t > began), None)
+        duration = run.get("duration_s")
+        if run.get("status") == "running":
+            ended = moved or now      # a dead runner's run must not absorb later idle time
+        elif duration is not None:
+            ended = began + dt.timedelta(seconds=duration)
+        else:
+            ended = moved
+        spans.append((leaf_of_persona.get(run.get("persona")), began, ended))
+    for began, took in _gates(ledger):
+        spans.append(("gate_run", began, began + took))
+    return [(leaf, max(a, start), min(b, end)) for leaf, a, b in spans
+            if b and min(b, end) > max(a, start)]
+
+
+def _gates(ledger):
+    """`(started, duration)` of each recorded gate run."""
+    for event in ledger:
+        duration = event.get("duration_s")
+        if event.get("type") != "gate" or not isinstance(duration, (int, float)):
+            continue
+        took = dt.timedelta(seconds=max(0, duration))
+        began = H._parse_ts(event.get("started_at"))
+        if not began:                 # the event is appended when the gate ends
+            stamp = H._parse_ts(event.get("ts"))
+            began = stamp - took if stamp else None
+        if began:
+            yield began, took
+
+
+# ---- evidence -------------------------------------------------------------------------------
+
+@dataclass
+class Evidence:
+    drains: list = field(default_factory=list)      # (start, end or None, "draining"|"restarting")
+    stops: list = field(default_factory=list)       # (start, end or None)
+    admissions: list = field(default_factory=list)  # (ts, ready campaign ids)
+    red: dict = field(default_factory=dict)         # project -> [(start, end or None, episode)]
+    holding: dict = field(default_factory=dict)     # campaign id -> live gate hold
+    gaps: list = field(default_factory=list)
+
+
+_PARSED: dict = {}      # path -> ((size, mtime_ns), parsed)
+
+
+def _cached(path, name, parse, empty, gaps):
+    """`parse(rows, gaps)` of the JSONL file at `path`, cached by its size and mtime."""
+    try:
+        st = path.stat()
+        key = (st.st_size, st.st_mtime_ns)
+    except OSError:
+        key = None
+    hit = _PARSED.get(str(path))
+    if key is None or not hit or hit[0] != key:
+        own: list = []
+        try:
+            rows = H._jsonl(path, name, own)
+            value = parse(rows, own)
+        except Exception as e:                              # noqa: BLE001 - a gap, not an error
+            value = empty
+            own.append(f"{name}: {type(e).__name__}: {e}")
+        if key is None:
+            own = own or [f"{name}: missing"]
+        hit = _PARSED[str(path)] = (key, (value, own))
+    value, own = hit[1]
+    gaps.extend(own)
+    return value
+
+
+def _parse_journal(rows, gaps) -> tuple:
+    drains, stops, admissions, draining = [], [], [], None
+    for _, row in rows:
+        kind, stamp = row.get("kind"), H._parse_ts(row.get("ts"))
+        if not stamp:
+            continue
+        if kind == "draining":
+            draining = draining or stamp
+        elif kind in ("start", "stop", "crash") and draining:
+            drains.append((draining, stamp, "draining"))
+            draining = None
+        elif kind == "admission_blocked":
+            admissions.append((stamp, frozenset(map(str, row.get("ready") or []))))
+    if draining:
+        drains.append((draining, None, "draining"))
+    for down, up, kind, reason in H.runner_downs(rows, gaps):
+        if kind == "stop" and reason == "code_changed":
+            drains.append((down, up, "restarting"))
+        else:
+            stops.append((down, up))
+    return drains, stops, admissions
+
+
+def _parse_events(rows, gaps) -> dict:
+    opened, out = {}, {}
+    for _, row in rows:
+        type_, data = row.get("type"), row.get("data") or {}
+        if type_ not in ("red_main", "red_main_cleared"):
+            continue
+        key, stamp = (row.get("project"), data.get("episode")), H._parse_ts(row.get("ts"))
+        if not stamp:
+            continue
+        if type_ == "red_main":
+            opened.setdefault(key, stamp)
+        elif key in opened:
+            out.setdefault(key[0], []).append((opened.pop(key), stamp, key[1]))
+    for (project, episode), stamp in opened.items():
+        out.setdefault(project, []).append((stamp, None, episode))
+    return out
+
+
+def load_evidence(cfg, campaigns=None, *, live=True) -> Evidence:
+    """What `segments` derives causes from, read once per command or snapshot build. `live` adds
+    the open campaigns' gate holds (only when computing up to now). Never raises."""
+    out = Evidence()
+    root = store.agentic_dir(cfg)
+    out.drains, out.stops, out.admissions = _cached(
+        root / "runner.jsonl", "runner.jsonl", _parse_journal, ([], [], []), out.gaps)
+    out.red = _cached(root / "events.jsonl", "events.jsonl", _parse_events, {}, out.gaps)
+    if live:
+        try:
+            for st in campaigns if campaigns is not None else store.list_campaigns(cfg):
+                if st.get("state") in store.TERMINAL_STATES:
+                    continue
+                hold = gate_slots.holding(cfg, st["id"])
+                if hold:
+                    out.holding[st["id"]] = hold
+        except Exception as e:                              # noqa: BLE001
+            out.gaps.append(f"gate slots: {type(e).__name__}: {e}")
+    return out
+
+
+# ---- segments -------------------------------------------------------------------------------
+
+def segments(state, ledger, runs, evidence, now) -> list:
+    """`[{start, end, kind, cause, detail, state}]`, contiguous from the campaign's creation to
+    its close, else to `now`. Pure; `start`/`end` are aware datetimes."""
+    from .queue import ACTIVE_STATES
+    now = H._aware(now)
+    cid, final = state.get("id"), state.get("state")
+    terminal = final in store.TERMINAL_STATES
+    start, end = H.visit_bounds(state, ledger, now)
+    visits = H.phase_visits(state, ledger, start, end or now)
+    if not end:
+        end = visits[-1].end if visits else start
+    end = max(start, end)
+
+    spans = [(a, b) for _, a, b in work_spans(ledger, runs, {}, start, end, now)]
+    gate_starts = [began for began, _ in _gates(ledger)]
+    hold = None if terminal else evidence.holding.get(cid)
+    held_since = H._parse_ts((hold or {}).get("since"))
+    if held_since:           # a running gate has no record yet
+        gate_starts.append(held_since)
+        if end > max(start, held_since):
+            spans.append((max(start, held_since), end))
+    covered = []
+    for a, b in sorted(spans):
+        if covered and a <= covered[-1][1]:
+            covered[-1] = (covered[-1][0], max(covered[-1][1], b))
+        else:
+            covered.append((a, b))
+
+    moves = [(i, e, H._parse_ts(e.get("ts"))) for i, e in enumerate(ledger)]
+    run_starts = [t for _, e, t in moves if t and e.get("type") == "run.start"]
+    ends = gate_starts + run_starts + [t for _, e, t in moves
+                                       if t and e.get("type") == "transition"]
+    covers = []                                             # gate_waiting: (start, end)
+    for _, e, t in moves:
+        waited = e.get("waited_s")
+        if t and e.get("type") == "gate_waiting" and isinstance(waited, (int, float)):
+            a = t - dt.timedelta(seconds=max(0, waited))
+            covers.append((a, min((x for x in ends if x >= t), default=end)))
+
+    def during(rows):                       # this lifetime's intervals; an open one ends here
+        return [(a, b or end, *rest) for a, b, *rest in rows if a < end and (b or end) > start]
+
+    drains, stops = during(evidence.drains), during(evidence.stops)
+    halts = [a for a, _, part in drains if part == "restarting"] + [a for a, _ in stops]
+    waits = []                                              # (start, end, cause, detail)
+    for i, e, t in moves:
+        if not t or e.get("type") != "wait" or e.get("cause") not in CAUSES:
+            continue
+        stop = end
+        for later in ledger[i + 1:]:
+            at = H._parse_ts(later.get("ts"))
+            if at and later.get("type") in ("wait", "transition", "run.start"):
+                stop = min(stop, at)
+                break
+        stop = min([stop] + [x for x in gate_starts + halts + [a for a, _ in covers] if x >= t])
+        waits.append((t, stop, e.get("cause"), e.get("detail")))
+
+    episodes = {e.get("episode") for e in ledger if e.get("type") == "close_held"}
+    red = [x for x in during(evidence.red.get(state.get("project"), [])) if x[2] in episodes]
+    blockers = (state.get("backlog") or {}).get("blocked_by") if final == "QUEUED" else None
+    queued_behind = final == "CLOSING" and (state.get("closing") or {}).get("queued_behind")
+
+    admitted = {}                    # visit index -> first admission_blocked that lists it ready
+    for n, v in enumerate(visits):
+        if v.state == "QUEUED":
+            admitted[n] = min((t for t, ready in evidence.admissions
+                               if cid in ready and v.start <= t < v.end), default=None)
+
+    cuts = {start, end}
+    for group in ([(v.start, v.end) for v in visits], covered, covers, waits, red, drains, stops):
+        for item in group:
+            cuts.update((item[0], item[1]))
+    cuts.update(t for t in admitted.values() if t)
+    cuts = sorted(t for t in cuts if start <= t <= end)
+
+    def inside(intervals, at):
+        return next((x for x in intervals if x[0] <= at < x[1]), None)
+
+    def cause_of(at, n, st):
+        if st == "PARKED":
+            entry = next((e for _, e, t in reversed(moves) if t and t <= at
+                          and e.get("type") == "transition" and e.get("to") == "PARKED"), {})
+            return "parked", entry.get("reason") or (state.get("park") or {}).get("reason")
+        w = inside(waits, at)
+        if w:
+            return w[2], w[3]
+        if st == "WAITING":
+            return "campaign_slot", None
+        if st == "CLOSING":
+            if inside(red, at):
+                return "merge_held", "red_base"
+            if queued_behind and n == len(visits) - 1:
+                return "merge_held", "close_train"
+        if inside(covers, at):
+            return "gate_slot", None
+        if st in ACTIVE_STATES and (d := inside(drains, at)):
+            return "runner_restart", d[2]
+        if st == "QUEUED":
+            if blockers:
+                return "dependency", blockers_detail(blockers)
+            if admitted.get(n) and at >= admitted[n]:
+                return "campaign_slot", None
+            return "other", "not_recorded"
+        return "other", "runner_not_running" if inside(stops, at) else "between_steps"
+
+    out: list = []
+    for a, b in zip(cuts, cuts[1:]):
+        n = next((i for i, v in enumerate(visits) if v.start <= a < v.end), len(visits) - 1)
+        st = visits[n].state if n >= 0 else final
+        if inside(covered, a):
+            kind, cause, detail = "work", None, None
+        else:
+            kind, (cause, detail) = "wait", cause_of(a, n, st)
+        last = out[-1] if out else None
+        if last and (last["kind"], last["cause"], last["detail"]) == (kind, cause, detail):
+            last["end"], last["state"] = b, st
+        else:
+            out.append({"start": a, "end": b, "kind": kind, "cause": cause, "detail": detail,
+                        "state": st})
+    return out
+
+
+# ---- totals and reports ---------------------------------------------------------------------
+
+def _clip(segs, since=None, until=None):
+    for s in segs:
+        a = max(s["start"], since) if since else s["start"]
+        b = min(s["end"], until) if until else s["end"]
+        if b > a:
+            yield {**s, "start": a, "end": b}
+
+
+def _sum(rows) -> dict:
+    causes = {c: round(sum(r["causes"][c] for r in rows), 3) for c in CAUSES}
+    return {"work_s": round(sum(r["work_s"] for r in rows), 3),
+            "wait_s": round(sum(causes.values()), 3), "parked_s": causes["parked"],
+            "causes": causes}
+
+
+def totals(segs, since=None, until=None) -> dict:
+    """`{work_s, wait_s, parked_s, causes}` of `segs` clipped to the period."""
+    causes, work = dict.fromkeys(CAUSES, 0.0), 0.0
+    for s in _clip(segs, since, until):
+        took = (s["end"] - s["start"]).total_seconds()
+        if s["kind"] == "work":
+            work += took
+        else:
+            causes[s["cause"]] += took
+    return _sum([{"work_s": work, "causes": causes}])
+
+
+def _iso(t) -> str | None:
+    return t.astimezone().isoformat(timespec="seconds") if t else None
+
+
+def parse_when(text, now) -> dt.datetime | None:
+    """An ISO date or timestamp, or an age such as `24h` or `7d`; ValueError otherwise."""
+    if not text:
+        return None
+    m = re.fullmatch(r"(\d+)([smhdw])", text.strip())
+    if m:
+        unit = {"s": "seconds", "m": "minutes", "h": "hours", "d": "days", "w": "weeks"}[m[2]]
+        try:
+            return H._aware(now) - dt.timedelta(**{unit: int(m[1])})
+        except OverflowError:
+            raise ValueError(f"age out of range: {text!r}") from None
+    try:
+        return dt.datetime.fromisoformat(text.strip()).astimezone()
+    except ValueError:
+        raise ValueError(f"not a date, timestamp or age: {text!r}") from None
+
+
+def _read(cfg, cid, now) -> tuple:
+    """`(state, ledger, runs, gaps)`."""
+    state = store.read_state(cfg, cid)
+    ledger, gaps = H.read_ledger_with_gaps(cfg, cid)
+    runs, gaps = H.campaign_run_rows(cfg, cid, state, ledger, now=now, gaps=gaps)
+    return state, ledger, runs, gaps
+
+
+def _current(state, segs) -> dict | None:
+    if state.get("state") in store.TERMINAL_STATES or not segs:
+        return None
+    last = segs[-1]
+    return {"kind": last["kind"], "cause": last["cause"], "detail": last["detail"],
+            "since": _iso(last["start"])}
+
+
+def campaign_report(cfg, cid, *, since=None, until=None, now=None, evidence=None) -> dict:
+    """The `nw.waits.v1` document of one campaign."""
+    now = H._aware(now or dt.datetime.now().astimezone())
+    state, ledger, runs, gaps = _read(cfg, cid, now)
+    if evidence is None:
+        evidence = load_evidence(cfg, [state], live=until is None)
+    segs = segments(state, ledger, runs, evidence, now)
+    return {"schema": "nw.waits.v1", "campaign": cid, "project": state.get("project"),
+            "since": _iso(since), "until": _iso(until), "totals": totals(segs, since, until),
+            "current": _current(state, segs),
+            "segments": [{**s, "start": _iso(s["start"]), "end": _iso(s["end"])}
+                         for s in _clip(segs, since, until)],
+            "gaps": list(dict.fromkeys([*gaps, *evidence.gaps]))}
+
+
+def project_report(cfg, project, *, since=None, until=None, now=None) -> dict:
+    """The `nw.waits.project.v1` document: every campaign, open or closed, with time in the
+    period (the last 7 days by default). Totals are campaign-seconds."""
+    now = H._aware(now or dt.datetime.now().astimezone())
+    since = since or (until or now) - dt.timedelta(days=7)
+    states = store.list_campaigns(cfg, include_terminal=True, project=project)
+    evidence = load_evidence(cfg, states, live=until is None)
+    rows, gaps = [], list(evidence.gaps)
+    for st in states:
+        closed = st.get("state") in store.TERMINAL_STATES and H._parse_ts(st.get("updated_at"))
+        if closed and closed < since:       # `updated_at` is never before the close
+            continue
+        try:
+            doc = campaign_report(cfg, st["id"], since=since, until=until, now=now,
+                                  evidence=evidence)
+        except Exception as e:                              # noqa: BLE001 - one campaign
+            gaps.append(f"{st['id']}: {type(e).__name__}: {e}")
+            continue
+        gaps += [f"{st['id']}: {g}" for g in doc["gaps"] if g not in evidence.gaps]
+        if not (doc["totals"]["work_s"] or doc["totals"]["wait_s"]):
+            continue
+        rows.append({"campaign": st["id"], "spec_id": st.get("spec_id"),
+                     "state": st.get("state"), "totals": doc["totals"],
+                     "current": doc["current"]})
+    return {"schema": "nw.waits.project.v1", "project": project, "since": _iso(since),
+            "until": _iso(until), "totals": _sum([r["totals"] for r in rows]),
+            "campaigns": rows, "gaps": gaps}
+
+
+# ---- dashboard rows -------------------------------------------------------------------------
+
+_ROWS: dict = {}      # campaign dir -> (signature, (state, ledger, runs))
+
+
+def row_fields(cfg, cid, evidence, now) -> dict:
+    """`{wait_now, wait_totals}` of one dashboard row; both None when it cannot be computed.
+    The totals stop where the open segment starts, so they change only when a segment ends."""
+    try:
+        key = str(store.campaign_dir(cfg, cid))
+        sig = H.campaign_signature(cfg, cid)
+        hit = _ROWS.get(key)
+        if not hit or hit[0] != sig:
+            hit = _ROWS[key] = (sig, _read(cfg, cid, now)[:3])
+        state, ledger, runs = hit[1]
+        segs = segments(state, ledger, runs, evidence, now)
+        current, wait_now = _current(state, segs), None
+        if current and current["kind"] == "wait":
+            wait_now = {"cause": current["cause"], "label": CAUSES[current["cause"]],
+                        "detail": current["detail"], "since": current["since"],
+                        "waited_s": int((segs[-1]["end"] - segs[-1]["start"]).total_seconds())}
+        return {"wait_now": wait_now,
+                "wait_totals": totals(segs[:-1] if current else segs)}
+    except Exception:                                       # noqa: BLE001 - one row
+        return {"wait_now": None, "wait_totals": None}

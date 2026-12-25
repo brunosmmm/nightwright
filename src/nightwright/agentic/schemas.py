@@ -95,6 +95,7 @@ EVENT_KEYS: dict[str, tuple[str, ...]] = {
     "cost": ("persona", "delta_usd", "total_usd", "cap_usd"),
     "commit": ("sha", "message"),
     "gate": ("gate_seq", "ok", "started_at", "duration_s", "results"),
+    "wait": ("cause", "detail"),                                    # SPEC-0664
     "gate_waiting": ("slots", "held", "waited_s"),                # SPEC-0309
     "gate.skipped": ("gate", "patterns", "changed_count"),        # SPEC-0350
     # SPEC-0359: a close gate reused the green loop result, or declined to (+ optional
@@ -224,6 +225,10 @@ def ledger_problems(rec) -> list[str]:
         out.append(f"unknown event type {etype!r}")
     else:
         out += [f"{etype}: missing {k!r}" for k in required_keys(etype, rec) if k not in rec]
+        if etype == "wait":
+            from .waits import CAUSES        # late: `waits` imports the store, which imports us
+            if "cause" in rec and rec["cause"] not in CAUSES:
+                out.append(f"wait: unknown cause {rec['cause']!r}")
     return out
 
 

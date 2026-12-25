@@ -287,12 +287,10 @@ def _gate_wait_intervals(events, visits):
     return out
 
 
-def _runner_intervals(cfg, gaps):
-    path = store.agentic_dir(cfg) / "runner.jsonl"
-    rows = _jsonl(path, "runner.jsonl", gaps)
-    if not rows:
-        return []
-    out, down, last_stamp, saw_start = [], None, None, False
+def runner_downs(rows, gaps):
+    """`(down, up or None, kind, reason)` per time the runner was not running, from the journal
+    `rows`: `kind`/`reason` are of the `stop` or `crash` record, None for a silent restart."""
+    out, down, how, last_stamp, saw_start = [], None, (None, None), None, False
     for line, (_, row) in enumerate(rows, 1):
         stamp = _parse_ts(row.get("ts"))
         if not stamp:
@@ -301,16 +299,24 @@ def _runner_intervals(cfg, gaps):
         kind = row.get("kind")
         if kind in ("stop", "crash"):
             if down is None:
-                down = stamp
+                down, how = stamp, (kind, row.get("reason"))
         elif kind == "start":
             if down is not None and stamp > down:
-                out.append((down, stamp))
+                out.append((down, stamp, *how))
             elif saw_start and last_stamp is not None and stamp > last_stamp:
-                out.append((last_stamp, stamp))
+                out.append((last_stamp, stamp, None, None))
             saw_start = True
             down = None
         last_stamp = stamp
+    if down is not None:
+        out.append((down, None, *how))
     return out
+
+
+def _runner_intervals(cfg, gaps):
+    path = store.agentic_dir(cfg) / "runner.jsonl"
+    rows = _jsonl(path, "runner.jsonl", gaps)
+    return [(down, up) for down, up, _, _ in runner_downs(rows, gaps) if up]
 
 
 def _covers(intervals, start, end):

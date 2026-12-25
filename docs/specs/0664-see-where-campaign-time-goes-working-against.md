@@ -2,7 +2,7 @@
 id: SPEC-0664
 title: "See where campaign time goes: working against waiting, split by cause, per campaign and project"
 short_title: "Where campaign time goes"
-status: accepted
+status: done
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -232,34 +232,34 @@ intact.
 
 ## Acceptance criteria
 
-- [ ] `waits.CAUSES` holds exactly the seven ids of section 1, every `journey.waiting_for` kind maps
+- [x] `waits.CAUSES` holds exactly the seven ids of section 1, every `journey.waiting_for` kind maps
       into it, and no other module defines a list of causes.
-- [ ] For any campaign, segments are contiguous and non-overlapping, and
+- [x] For any campaign, segments are contiguous and non-overlapping, and
       `work_s + wait_s` equals its lifetime (to 1 s of rounding), with `wait_s` the sum of `causes`.
-- [ ] `work_s` equals the SPEC-0609 overlay's `work_s` for the same closed campaign, and the
+- [x] `work_s` equals the SPEC-0609 overlay's `work_s` for the same closed campaign, and the
       overlay's `time` values are unchanged.
-- [ ] On the 2026-12-25 fixture, `IDEA-1627-20261225-1875` shows `runner_restart` of at least 836 s
+- [x] On the 2026-12-25 fixture, `IDEA-1627-20261225-1875` shows `runner_restart` of at least 836 s
       and at most 843 s.
-- [ ] On the same fixture, `IDEA-1605-20261225-74b2` shows `merge_held` / `red_base` of 1247 to
+- [x] On the same fixture, `IDEA-1605-20261225-74b2` shows `merge_held` / `red_base` of 1247 to
       1249 s.
-- [ ] Each row of the section 2 table writes its `wait` event with that cause and detail; unchanged
+- [x] Each row of the section 2 table writes its `wait` event with that cause and detail; unchanged
       ticks write no further event.
-- [ ] A recorded `wait` overrides derivation, except inside a `PARKED` visit, and ends at each of
+- [x] A recorded `wait` overrides derivation, except inside a `PARKED` visit, and ends at each of
       the points listed in section 2.
-- [ ] When a recorded cause stops applying and nothing starts, the next tick records the new cause.
-- [ ] The same cause recorded again after a `gate` entry, or by a new runner process, writes a
+- [x] When a recorded cause stops applying and nothing starts, the next tick records the new cause.
+- [x] The same cause recorded again after a `gate` entry, or by a new runner process, writes a
       second `wait` event.
-- [ ] For a live gate after a slot wait, the segments show `gate_slot` up to the hold's `since`,
+- [x] For a live gate after a slot wait, the segments show `gate_slot` up to the hold's `since`,
       then work.
-- [ ] A failing `wait` write does not stop the tick, and `wait` entries produce no queue event and
+- [x] A failing `wait` write does not stop the tick, and `wait` entries produce no queue event and
       do not change when `campaign_silent` or `state_stuck` fire.
-- [ ] `nw campaign waits` and `nw projects waits` print the text and JSON of section 5, honor
+- [x] `nw campaign waits` and `nw projects waits` print the text and JSON of section 5, honor
       `--since`/`--until`, and fail on an unknown id.
-- [ ] A project total equals the sum of its listed campaigns' totals and includes closed campaigns
+- [x] A project total equals the sum of its listed campaigns' totals and includes closed campaigns
       that have time in the period.
-- [ ] The snapshot carries `wait_now` and `wait_totals` as in section 6 on every campaign row of
+- [x] The snapshot carries `wait_now` and `wait_totals` as in section 6 on every campaign row of
       those six places, keeps every existing key, and two builds that differ only in `now` differ in no key outside `NOW_RELATIVE_KEYS`.
-- [ ] A missing runner journal or `events.jsonl` yields a result with `gaps`, not an error.
+- [x] A missing runner journal or `events.jsonl` yields a result with `gaps`, not an error.
 
 ## Test plan
 
@@ -297,6 +297,45 @@ intact.
   "As shipped".
 - **Regression guard:** the affected tests at the queue's close gate, and `spec_lint`.
 
+### Test record (2026-12-25)
+
+- `tests/test_waits.py` and `tests/test_waits_tick_integration.py`: pass.
+- Existing suites: `test_flow*.py`, `test_agentic_dashboard_journey.py`,
+  `test_agentic_ledger_provenance.py`, `test_dashboard_snapshot.py`,
+  `test_dashboard_flow_cards.py`; 257 passed together with the two new files. Once, under `-n 4`,
+  `test_one_failing_builder_is_one_error_section` failed on park ages that differ between its two
+  builds; it passed in 5 of 5 runs alone and in the final run.
+- `python3 tools/test_tiers.py --check` and `spec_lint`: exit 0.
+- The affected tests were left to gating.
+- Manual, on the real data directory with this branch's code:
+  - `IDEA-1627-20261225-1875`: runner restart 14m 03s (draining, 12:46:56 to 13:00:59).
+  - `IDEA-1605-20261225-74b2`: merge held (red_base) 20m 48s (12:12:15 to 12:33:03), runner
+    restart 5m 05s.
+  - `projects waits Meta-Tools` for 2026-12-25 (7.5 s): working 17h 46m, waiting 83h 52m; no free
+    campaign slot 30h 10m, dependency 29h 14m, other 19h 52m, runner restart 2h 31m, parked
+    1h 42m, merge held 20m 48s. `gaps` lists the runs still in flight as having no run record.
+
+### As shipped
+
+Additions and choices beyond the Design:
+
+- **Close train (derivation, after rule 4).** In the open `CLOSING` visit with
+  `closing.queued_behind` set, the cause is `merge_held` / `close_train`. Close-train time in a
+  closed visit without a `wait` event is `other`.
+- **Runner downtime.** A drain ends at the next `start`, `stop` or `crash`. A `stop` with reason
+  `code_changed` up to the next `start` is `restarting`; any other `stop`, a `crash` and a silent
+  restart are stop intervals. `history.runner_downs` parses the journal for both readers.
+- Adjacent segments with the same `kind`, `cause` and `detail` are merged; `state` is the last
+  piece's.
+- `campaign_slot` derived from `admission_blocked` runs from the first such record that lists the
+  campaign to the end of the `QUEUED` visit. The stored blockers classify only a campaign that is
+  `QUEUED` now.
+- A usage-limit pause of the dispatch gate is recorded as `other` / `rate_limited`.
+- A tick that is being stopped records no `wait` events, so it does not replace causes with
+  `between_steps`.
+- A project report skips a closed campaign whose `updated_at` is before the period, without
+  reading its ledger.
+
 ## Rollout / migration
 
 No data migration: history is derived from existing records, and `wait` entries start with the
@@ -304,11 +343,11 @@ first runner that runs this code. Older readers ignore the new ledger type and s
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
