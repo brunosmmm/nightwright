@@ -249,6 +249,9 @@ and single subtrees, also right after the archive changed.
   204 passed.
 - `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
 - The affected tests were left to the queue's gates.
+- After the first gate run (one failure, an unreadable ideas file): `test_idea_link.py`,
+  `test_org_task_cache.py` and `test_idea_capture_guard.py`, 117 passed; `test_org.py`,
+  `test_org_write.py` and `test_org_write_race.py` passed again.
 - Manual verification: see *As shipped*.
 
 ### As shipped (2026-12-25)
@@ -260,6 +263,9 @@ Built to Design, with these differences:
   on a file) cuts at `\n` only, so `splitlines()` would shift `Task.line` after a pasted U+2028
   or form feed. The test spy sits on `orgparse.parse_lines`, which `load`, `loads` and `loadi`
   all go through.
+- **Unreadable file.** When the fast path cannot read an org file, `resolve_selector` falls back
+  to the full load, which can answer from the in-process cache or raises as before.
+  `next_idea_number` does not fall back that way: skipping a file could hand out a used id.
 - **`:ID:` search.** Both text searches also accept `:ID:IDEA-<n>` with no space, which orgparse
   reads as the same property.
 - **Stale-write guard.** The 100 ms age is measured from just before the file is read, not from

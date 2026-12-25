@@ -809,6 +809,7 @@ def test_publish_refuses_when_summary_read_fails(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, repo=repo)
     idea = _seed_idea(monkeypatch, cfg, text="Drift")
     org_path = Path(cfg["org_ideas_file"])
+    load_tasks(cfg)     # the lookup must succeed, from the cache, so that the Summary read fails
     org_path.chmod(0)
     try:
         r = CliRunner().invoke(cli, ["idea", "publish", idea.properties["ID"]])

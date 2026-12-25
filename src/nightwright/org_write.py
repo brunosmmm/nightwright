@@ -211,10 +211,14 @@ def resolve_selector(cfg, selector):
     else a case-insensitive heading substring. Raises on no/ambiguous match.
 
     An exact `IDEA-<n>` that names one entry is answered without the full load (SPEC-0652);
-    none or several fall through to it, so results and errors are the same either way."""
+    none or several fall through to it, as does a file the fast path cannot read, so results
+    and errors are the same either way."""
     selector = _normalize_selector(selector)
     if _IDEA_ID_RE.match(selector):
-        found = find_tasks_by_id(cfg, selector)
+        try:
+            found = find_tasks_by_id(cfg, selector)
+        except OSError:          # not in `find_tasks_by_id`: `next_idea_number` must see it
+            found = []
         if len(found) == 1:
             return found[0]
     tasks = load_tasks(cfg)
