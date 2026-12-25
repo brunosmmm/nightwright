@@ -203,15 +203,18 @@ test("drilldown: #/c/<cid> shows the campaign, its timeline and the live tail; l
   await settle();
   assert.ok(t.doc.getElementById("main").classList.contains("hidden"));
   assert.ok(!t.doc.getElementById("drill").classList.contains("hidden"));
-  assert.equal(t.doc.getElementById("drill-timeline").children.length, 2);
-  assert.equal(t.doc.getElementById("drill-timeline").children[0].textContent, "2 ts parked");
+  // SPEC-0658: the story is the `All events` item, the live output the current run's item
+  byClass(t.doc, "drill-pane", "pane-all")[0].click();
+  assert.deepEqual(texts(t, "tl"), ["2 ts parked", "1 ts admitted"]);
+  t.doc.getElementById("drill-pane").find((e) => e.attrs["data-k"] === "run:001-implementer")[0].click();
+  const tail = () => byClass(t.doc, "drill-pane", "tail")[0].textContent;
   push('event: start\ndata: {"run":"001-implementer","header":"run 001-implementer"}\n\n');
   push('event: lines\ndata: {"lines":["● session","  ok"]}\n\n');
   await settle();
-  assert.equal(t.doc.getElementById("drill-tail").textContent, "run 001-implementer● session  ok");
+  assert.equal(tail(), "run 001-implementer● session  ok");
   push('event: end\ndata: {"status":"finished"}\n\n');
   await settle();
-  assert.ok(t.doc.getElementById("drill-tail").textContent.endsWith("■ run ended (finished)"));
+  assert.ok(tail().endsWith("■ run ended (finished)"));
   t.env.location.hash = "";
   t.app.route();
   assert.ok(aborted, "leaving the drilldown aborts the tail stream");
@@ -243,10 +246,12 @@ async function drill(body) {
     timeline: [{ text: "old 5" }, { text: "old 6" }], runs: [], current_run: null, running: false, ...body })]);
   t.app.start();
   await settle();
+  byClass(t.doc, "drill-pane", "pane-all")[0].click();      // SPEC-0658: the story is a pane item
   return t;
 }
-const tl = (t) => t.doc.getElementById("drill-timeline");
-const texts = (t, cls) => byClass(t.doc, "drill-timeline", cls).map((e) => e.textContent);
+const tl = (t) => t.doc.getElementById("drill-pane");
+const texts = (t, cls) => byClass(t.doc, "drill-pane", cls).map((e) => e.textContent);
+const rawToggle = (t) => tl(t).find((e) => e.attrs["data-k"] === "raw" || e.nwKey === "raw");
 
 test("SPEC-0433: the drilldown shows the story newest first, the newest talking group open", async () => {
   const t = await drill({ story: STORY, raw: RAW });
@@ -258,20 +263,20 @@ test("SPEC-0433: the drilldown shows the story newest first, the newest talking 
   const lines = texts(t, "tl-line");
   assert.deepEqual(lines, ["▸ Gate #1 on box — FAILED after 40s (pytest)  [+1]",
     "▸ Gate triager (sonnet, 9s, $0.13): retry — suspected flaky (medium)", "▸ details (1)"]);
-  assert.ok(byClass(t.doc, "drill-timeline", "tl-line")[0].classList.contains("tone-bad"));
+  assert.ok(byClass(t.doc, "drill-pane", "tl-line")[0].classList.contains("tone-bad"));
   assert.ok(tl(t).textContent.includes("3 lines from 6 events"));
 });
 
 test("SPEC-0433: a tap opens a line's details and raw events; groups toggle; open state survives a refresh", async () => {
   const t = await drill({ story: STORY, raw: RAW });
-  byClass(t.doc, "drill-timeline", "tl-line")[0].click();
+  byClass(t.doc, "drill-pane", "tl-line")[0].click();
   assert.deepEqual(texts(t, "tl-kid"), ["✗ pytest (40s, exit 1)"]);
   assert.deepEqual(texts(t, "tl-raw"), ["4 gate ok=False"]);
-  byClass(t.doc, "drill-timeline", "tl-line")[2].click();                 // quiet details
+  byClass(t.doc, "drill-pane", "tl-line")[2].click();                 // quiet details
   assert.ok(texts(t, "tl-line").includes("▸ Priority 3 → 1 (conductor)"));
-  byClass(t.doc, "drill-timeline", "tl-group")[2].click();                // open loop 1's group
+  byClass(t.doc, "drill-pane", "tl-group")[2].click();                // open loop 1's group
   assert.ok(texts(t, "tl-line").some((x) => x.startsWith("▸ Implementer (opus")));
-  byClass(t.doc, "drill-timeline", "tl-group")[1].click();                // collapse the gate group
+  byClass(t.doc, "drill-pane", "tl-group")[1].click();                // collapse the gate group
   assert.ok(!texts(t, "tl-line").some((x) => x.includes("Gate #1")));
   t.app.route();                                                           // same cid: no reset
   assert.ok(texts(t, "tl-line").some((x) => x.startsWith("▸ Implementer (opus")));
@@ -279,7 +284,7 @@ test("SPEC-0433: a tap opens a line's details and raw events; groups toggle; ope
 
 test("SPEC-0433: the raw toggle shows every raw event newest first, and back", async () => {
   const t = await drill({ story: STORY, raw: RAW });
-  const toggle = () => byClass(t.doc, "drill-timeline", "tl-toggle")[0];
+  const toggle = () => rawToggle(t)[0];
   assert.equal(toggle().textContent, "raw");
   toggle().click();
   assert.deepEqual(texts(t, "tl"), ["6 priority", "5 run.end gate_triager", "4 gate ok=False", "3 run.end", "2 run.start"]);
@@ -292,7 +297,7 @@ test("SPEC-0433: the raw toggle shows every raw event newest first, and back", a
 test("SPEC-0433: a story that failed falls back to the raw events (or the old timeline)", async () => {
   let t = await drill({ story: { error: "ValueError: bad" }, raw: RAW });
   assert.equal(texts(t, "tl")[0], "6 priority");
-  assert.equal(byClass(t.doc, "drill-timeline", "tl-toggle").length, 0);
+  assert.equal(rawToggle(t).length, 0);
   t = await drill({ story: { error: "x" }, raw: { error: "x" } });
   assert.deepEqual(texts(t, "tl"), ["old 6", "old 5"]);
 });

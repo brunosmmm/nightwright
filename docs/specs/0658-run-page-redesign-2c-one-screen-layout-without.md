@@ -259,6 +259,17 @@ pass without edits.
 - Screenshots were looked at for 1440x900 and 390x844 in light; dark was not looked at. The
   mockup was compared by reading its pane markup, not opened in a browser.
 
+### Test record (2026-12-25, after the first gate)
+
+- The gate failed on `tests/js/parked.test.js` and `tests/js/answer.test.js`, which still read the
+  removed run card, timeline and tail elements. Both now read the pane: the story from the
+  `All events` item and the live output from the run item of `current_run`. The page code did not
+  change.
+- `uv run pytest -n 4 tests/test_dashboard_{answer_page,parked,assets,csrf,flow_aggregate,live,packaging,page,page_logic,server_assets,theme,tokens,layout}.py`:
+  183 passed, 1 skipped (a manual-only test). These are the dashboard files that load the page or
+  its static files.
+- The whole affected selection was not run here: the campaign rules leave it to the gates.
+
 ## Rollout / migration
 
 No data migration and no API change. Restarting the dashboard service picks up the page.

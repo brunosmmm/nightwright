@@ -87,7 +87,7 @@ test("the card gives the cause, whose move it is, the last word and every score"
   assert.ok(s.includes("the human decides"));
   assert.ok(s.includes("Blocking findings went from 25 to 3 over 3 reviews, shown under each score."));
   assert.deepEqual(byClass(t, "drill-state", "scores-score").map((e) => e.textContent), ["0", "74", "16"]);
-  assert.ok(hiddenCard(t, "drill-run-card") && hiddenCard(t, "drill-chart") && !hiddenCard(t, "drill-state"));
+  assert.ok(hiddenCard(t, "drill-chart") && !hiddenCard(t, "drill-state"));
 });
 
 test("a held park says who asked and why; an unheld one has no such line", async () => {
@@ -102,7 +102,7 @@ test("a campaign that is not parked keeps the plain block", async () => {
   const t = await parked({ handover: null, state: { state: "GATING", label: "SPEC-1", loop: 1, cost_usd: 1, cap_usd: 5, park: null } });
   assert.equal(byClass(t, "drill-state", "handover").length, 0);
   assert.ok(text(t, "drill-ident").includes("GATING"));
-  assert.ok(!hiddenCard(t, "drill-run-card") && !hiddenCard(t, "drill-chart"));
+  assert.ok(!hiddenCard(t, "drill-chart") && !hiddenCard(t, "drill-state"));
 });
 
 // SPEC-0650: the pane takes the findings card's place; the last review's rows are tagged
@@ -194,12 +194,13 @@ test("in the timeline failed rounds are one line and older loops are closed", as
   const t = await parked({ raw: {}, story: story([
     { id: "l0", header: "Loop 1", groups: [group("g0", [okRound])] },
     { id: "l1", header: "Loop 2", groups: [group("g1", [failed("1"), failed("2"), okRound])] }]) });
-  const lines = () => byClass(t, "drill-timeline", "tl-line").map((e) => e.textContent);
+  byClass(t, "drill-pane", "pane-all")[0].click();          // SPEC-0658: the story is a pane item
+  const lines = () => byClass(t, "drill-pane", "tl-line").map((e) => e.textContent);
   assert.equal(lines().length, 2);
   assert.ok(lines()[0].includes("2 review rounds in a row failed"));
-  assert.deepEqual(byClass(t, "drill-timeline", "tl-group").map((e) => e.textContent), ["▾ g1"]);
-  byClass(t, "drill-timeline", "tl-loop-toggle")[0].click();
-  assert.equal(byClass(t, "drill-timeline", "tl-group").length, 2);
+  assert.deepEqual(byClass(t, "drill-pane", "tl-group").map((e) => e.textContent), ["▾ g1"]);
+  byClass(t, "drill-pane", "tl-loop-toggle")[0].click();
+  assert.equal(byClass(t, "drill-pane", "tl-group").length, 2);
 });
 
 test("new data rebuilds the card but keeps the typed text and the focus", async () => {
