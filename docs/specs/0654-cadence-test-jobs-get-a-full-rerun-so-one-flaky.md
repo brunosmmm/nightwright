@@ -2,9 +2,10 @@
 id: SPEC-0654
 title: Cadence test jobs get a full rerun, so one flaky test no longer opens a red episode and holds every merge
 short_title: "Full rerun for flaky cadence reds"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-25
+updated: 2026-12-25
 kind: feature
 source_idea: IDEA-1637
 tags: [cadence, gates, flaky, red-main]
