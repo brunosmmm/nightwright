@@ -2811,6 +2811,13 @@ test("SPEC-0658 not-run boxes: with about they open, without it the pane stays",
     box(id).click();
     assert.equal(opened(t).type, "all", id);
   }
+  const tip = (id) => {
+    box(id).fire("mouseenter");
+    return t.doc.getElementById("drill-tip").children.map((e) => e.textContent);
+  };
+  assert.deepEqual(tip("gates"), ["Gates", "not yet"]);
+  assert.deepEqual(tip("rev:none"), ["Reviewers", "not reached"]);
+  assert.deepEqual(tip("review_triage"), ["Review triage", "round 1", "not yet"]);
   box("review_triage").click();
   assert.ok(paneText(t).includes("Review triage, round 1") && paneText(t).includes("not yet"), paneText(t));
   assert.ok(paneText(t).includes("Decides which review findings to waive and which go back."), paneText(t));
@@ -2848,13 +2855,20 @@ test("SPEC-0658 stage items: runs, total cost and the typical against project me
   const d = paneDoc();
   d.flow_medians = { project: "P", window_days: 30, cost: null, nodes: {
     implement: { own_s: 900, median_s: 300, samples: 7, slow: true },
-    reviewers: { own_s: 100, median_s: 100, samples: 7, slow: false } } };
+    reviewers: { own_s: 120, median_s: 180, samples: 7, slow: false } } };
+  d.runs.concat(d.older_runs).forEach((r) => { r.cost_usd = 1.25; });
+  const visit = d.facts.visits.filter((v) => v.round === 3 && v.phase === "implement")[0];
+  d.facts.visits.push({ ...visit });                        // two visits name the same runs
+  const mine = [...new Set(d.facts.visits.filter((v) => v.round === 3 && v.phase === "implement")
+    .flatMap((v) => v.runs).filter((id) => d.flow.run_nodes[id] === "implement"))];
+  assert.ok(mine.length);
   const t = await openDrill(d);
   byKey(t, "drill-draw", "box:implement").click();
-  assert.ok(paneText(t).includes("total cost") && byClass(paneOf(t), "pane-run").length, paneText(t));
-  assert.ok(paneText(t).includes("Whole campaign: typical ") && paneText(t).includes("slower than typical"), paneText(t));
+  assert.equal(byClass(paneOf(t), "pane-run").length, mine.length);
+  assert.ok(paneText(t).includes(`total cost$${(1.25 * mine.length).toFixed(2)}`), paneText(t));
+  assert.ok(paneText(t).includes("Whole campaign: typical 15m \u00b7 project median 5m \u00b7 slower than typical"), paneText(t));
   byKey(t, "drill-draw", "box:rev:conformance_reviewer").click();
-  assert.ok(paneText(t).includes("All reviewers, whole campaign: typical "), paneText(t));
+  assert.ok(paneText(t).includes("All reviewers, whole campaign: typical 2m \u00b7 project median 3m"), paneText(t));
   assert.ok(!paneText(t).includes("slower than typical"));
   const bare = paneDoc();
   delete bare.flow_medians;
@@ -2878,6 +2892,7 @@ test("SPEC-0658 live output: the current step and run, kept across reloads witho
   assert.ok(tail && paneText(t).includes("Live output \u00b7 " + d.current_run), paneText(t));
   Object.assign(tail, { clientHeight: 100, scrollHeight: 500, scrollTop: 40 });
   const host = byClass(paneOf(t), "pane-scroll")[0];
+  tail.focus();
   await t.pass(10000);
   assert.ok(byClass(paneOf(t), "pane-scroll")[0] === host, "not rebuilt");
   t.current.current_run = d.current_run;
@@ -2885,6 +2900,7 @@ test("SPEC-0658 live output: the current step and run, kept across reloads witho
   await t.pass(10000);
   assert.ok(byClass(paneOf(t), "pane-scroll")[0] !== host, "rebuilt for the new cost");
   assert.ok(tailOf(t) === tail);
+  assert.ok(t.doc.activeElement === tail, "the rebuild keeps the focus on the output");
   assert.equal(tail.scrollTop, 40, "the reader's place is kept");
   byClass(paneOf(t), "pane-run")[0].click();
   assert.equal(!!tailOf(t), opened(t).id === d.current_run);
@@ -2920,4 +2936,62 @@ test("SPEC-0658 a finding row in an item pushes; output stays when the run ends;
   t.current.current_run = d.runs.find((r) => r.persona !== "implementer").run;
   await t.pass(10000);
   assert.equal(tailOf(t), undefined, "another run's output is not this step's");
+});
+
+test("SPEC-0658 live output: the open bar shows it, a parked bar does not", DRILL_SKIP, async () => {
+  const d = inState("IMPLEMENTING");
+  d.current_run = d.runs.find((r) => r.persona === "implementer").run;
+  const last = d.facts.visits.filter((v) => v.phase === "implement").at(-1);
+  last.open = true;
+  last.runs = [d.current_run];
+  d.facts.visits.push({ ...last, phase: "parked", runs: [], start: last.end });
+  const t = await openLive(d);
+  const bar = (phase, start) => barsOf(t).find((b) => b.attrs["data-k"] === `visit:${last.round}:${phase}:${start}`);
+  bar("implement", last.start).click();
+  const tail = tailOf(t);
+  assert.ok(tail && paneText(t).includes("Live output \u00b7 " + d.current_run), paneText(t));
+  tail.focus();
+  const host = byClass(paneOf(t), "pane-scroll")[0];
+  t.current.runs.concat(t.current.older_runs).forEach((r) => { r.cost_usd = 99; });
+  await t.pass(10000);
+  assert.ok(byClass(paneOf(t), "pane-scroll")[0] !== host, "the bar item was rebuilt");
+  assert.ok(t.doc.activeElement === tail, "a reload of the bar item keeps the focus");
+  bar("parked", last.end).click();
+  assert.equal(opened(t).type, "bar");
+  assert.equal(tailOf(t), undefined);
+});
+
+test("SPEC-0658 live output follows new lines at its end and holds when scrolled back", DRILL_SKIP, async () => {
+  const d = inState("IMPLEMENTING");
+  d.flow.finished = false;
+  d.flow.current_leaf = "implement";
+  d.current_run = null;
+  const t = await openLive(d);
+  const enc = new TextEncoder(), queue = [];
+  let wake = null;
+  const push = async (line) => {
+    queue.push(enc.encode(`event: lines\ndata: {"lines":["${line}"]}\n\n`));
+    if (wake) wake();
+    await settle();
+  };
+  t.env.abort = () => new AbortController();
+  t.tail = () => ({ status: 200, body: { getReader: () => ({ read: async () => {
+    while (!queue.length) await new Promise((r) => { wake = r; });
+    return { done: false, value: queue.shift() };
+  } }) } });
+  t.current.current_run = d.runs.find((r) => r.persona === "implementer").run;
+  await t.pass(10000);
+  byKey(t, "drill-draw", "box:implement").click();
+  const tail = tailOf(t);
+  Object.defineProperty(tail, "scrollHeight", { get: () => tail.children.length * 50 });
+  tail.clientHeight = 100;
+  for (const line of ["a", "b", "c", "d"]) await push(line);
+  tail.scrollTop = tail.scrollHeight - tail.clientHeight;   // at its end
+  await push("e");
+  assert.ok(tail.textContent.endsWith("e"), tail.textContent);
+  assert.equal(tail.scrollTop, tail.scrollHeight, "it follows");
+  tail.scrollTop = 40;
+  await push("f");
+  assert.ok(tail.textContent.endsWith("f"));
+  assert.equal(tail.scrollTop, 40, "it stays");
 });

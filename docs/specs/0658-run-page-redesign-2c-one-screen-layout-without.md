@@ -270,6 +270,23 @@ pass without edits.
   its static files.
 - The whole affected selection was not run here: the campaign rules leave it to the gates.
 
+### Test record (2026-12-25, after review)
+
+- Two review findings fixed in `app.js`: a reload that rebuilds an item keeps keyboard focus on
+  the live output, and a box that opens nothing no longer previews the round.
+- Tests added or tightened in `tests/js/page_logic.test.js`: that focus (box and open bar item),
+  that preview, the open and parked bars, following new lines at the end and holding when
+  scrolled back, and the cost and median figures by value with a run named by two visits. The
+  focus and preview tests failed before the fix. 113 passed. The other-round box check was
+  already covered: removing it fails the SPEC-0650 boxes test.
+- `tests/test_dashboard_{layout,assets,answer_page,parked,page_logic}.py` with `-n 4`: 123 passed,
+  1 failed. The failure was `tools/affected_tests.py` exceeding the test's 60 s timeout under
+  load; `tests/test_dashboard_page_logic.py` run alone passed 14 of 14, its selector cases taking
+  43 to 57 s on this host.
+- `python3 tools/test_tiers.py --check` exits 0.
+- The focus fix is checked against the fake DOM, which drops focus on a move; it was not tried by
+  hand in a browser.
+
 ## Rollout / migration
 
 No data migration and no API change. Restarting the dashboard service picks up the page.

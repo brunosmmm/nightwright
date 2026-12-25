@@ -2926,10 +2926,15 @@ function createApp(env) {
     return first && (first.item.type === "ident" || first.item.type === "notes") ? first.item.name : null;
   }
 
+  /* not reached and nothing to say about it */
+  function opensNothing(b) {
+    return (b.lines[0] === "not yet" || b.lines[0] === "not reached") && !b.about;
+  }
+
   /* a box selects and opens in the pane; activating it again clears both. A box that has not been
      reached does nothing, unless it says what its step does (SPEC-0649). */
   function selectBox(b) {
-    if ((b.lines[0] === "not yet" || b.lines[0] === "not reached") && !b.about) return;
+    if (opensNothing(b)) return;
     var first = dv.stack[0] && dv.stack[0].item;
     /* an open box item of another round: this is not a second click on it */
     var other = !!first && first.type === "box" && first.round !== runLib.runModel(dv.doc, dv.round).round;
@@ -3573,6 +3578,7 @@ function createApp(env) {
     if (sig === dv.paneSig) return;
     dv.paneSig = sig;
     keepTail();
+    var hadTail = doc.activeElement === tailEl;          /* moving it blurs it */
     var scroll;
     if (entry) {
       var back = keyed("back", button(dv.stack.length > 1 ? "← Back" : "← Findings", "tl-toggle pane-back", closeItem));
@@ -3586,6 +3592,7 @@ function createApp(env) {
       putKeepingFocus("drill-pane", both);
     }
     scroll.scrollTop = entry ? entry.top : dv.listTop;
+    if (hadTail && host.contains(tailEl)) tailEl.focus({ preventScroll: true });
     showTail();
     highlight();
   }
@@ -3597,7 +3604,10 @@ function createApp(env) {
     if (key.indexOf("box:") === 0) {
       var m = runLib.runModel(d, dv.round);
       var bx = m.ok && m.boxes.filter(function (y) { return "box:" + y.id === key; })[0];
-      return bx ? [bx.name || bx.title, m.round === null ? "" : "round " + m.round].concat(bx.lines) : [];
+      if (!bx) return [];
+      /* a box that opens nothing previews only what is drawn on it, which the round is not */
+      var round = m.round === null || opensNothing(bx) ? "" : "round " + m.round;
+      return [bx.name || bx.title, round].concat(bx.lines);
     }
     if (key.indexOf("f:") === 0) {
       var f = (d.flow && d.flow.findings || []).filter(function (x) { return "f:" + x.key === key; })[0];
