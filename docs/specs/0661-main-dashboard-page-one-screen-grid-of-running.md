@@ -2,9 +2,10 @@
 id: SPEC-0661
 title: "Main dashboard page: one-screen grid of running items, built to the approved mockup"
 short_title: "One-screen dashboard home"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-25
+updated: 2026-12-25
 kind: feature
 milestone: "M9: agentic workflow"
 tags: [agentic, dashboard]
