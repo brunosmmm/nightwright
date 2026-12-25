@@ -251,7 +251,7 @@
     var commits = byTime(c.facts.commits).filter(function (e) { return inside(visits, e.ts); });
     return [
       tiles([timeTile(secondsOf(visits)), tile(cost(mine), "cost"), how && tile(how[0], "outcome", how[1])]),
-      late ? note("A run timed out. The work went on to the next step.", "item-call") : null,
+      late ? note("A run timed out. The work went on to the next step.", "it-call") : null,
       { t: "commits", h: commits.length > 1 ? "Commits" : "Commit", commits: commits.map(function (e) {
         return { sha: short(e.sha), subject: e.subject || "" };
       }) },
@@ -348,8 +348,8 @@
     var drafts = c.runs(visits, function (r, node) { return node === "spec_write"; });
     var packet = list(c.art && c.art.loops).map(function (l) { return l.packet; }).filter(Boolean).pop();
     return [
-      visits.length ? tiles([timeTile(secondsOf(visits)), tile(cost(drafts), "cost"),
-                             tile(drafts.length || "given", drafts.length === 1 ? "draft" : "drafts")]) : null,
+      visits.length ? tiles([timeTile(secondsOf(visits))].concat(drafts.length ?        /* none ran: nothing to cost */
+        [tile(cost(drafts), "cost"), tile(drafts.length, drafts.length === 1 ? "draft" : "drafts")] : [])) : null,
       agents(drafts),
       criteria(packet),
       findingsBlock("From the spec review", c.rowsFor(c.keys(function (f) { return f.node === "spec_review"; })))
@@ -451,8 +451,8 @@
     var total = coll ? num(coll.in_scope) : c.found.filter(function (f) {
       return f.node === "reviewers" && list(f.loops).indexOf(n) >= 0;
     }).length;
-    return [stack("Waived against left standing", [part("waived", waived.length, "ok"),
-                  part("left standing", Math.max(0, (total || 0) - waived.length), "open")]), rows];
+    return [stack("Waived against left standing", [part("waived", shown.length, "ok"),
+                  part("left standing", Math.max(0, (total || 0) - shown.length), "open")]), rows];
   }
 
   function divergenceView(c, n, box) {
@@ -596,6 +596,17 @@
       item.type === "bar" ? barModel(c, item.key) : decisionModel(c, item.key);
   }
 
+  /* What a model says, for the page to redraw by. A bar's length and place move with the clock of
+     an open visit while its words stay, so they are left out. */
+  function wordsOf(m) {
+    return JSON.stringify(m, function (k, v) {
+      if (!v || (v.t !== "bars" && v.t !== "agents")) return v;
+      return { t: v.t, h: v.h, rows: v.rows.map(function (r) {
+        return [r.name, r.text, r.tone, r.cur, r.bad, r.error, r.round, r.target];
+      }) };
+    });
+  }
+
   /* ---- the DOM ---- */
 
   /* `ui`: id (of the item), open (fold state, kept by the page), back(), go(key), row(row),
@@ -661,8 +672,9 @@
         put(head, el("span", "it-diff-name", f.name || "Change"), el("span", "it-added", "+" + f.added),
             el("span", "it-removed", "−" + f.removed));
         list(f.hunks).forEach(function (hunk, i) {
-          if (i) {
-            var gap = el("td", "it-gap", "⋯");
+          var where = (hunk[0] || {}).context;            /* what followed the hunk header */
+          if (i || where) {
+            var gap = el("td", "it-gap", where ? "⋯ " + where : "⋯");
             gap.setAttribute("colspan", "3");
             put(body, put(el("tr"), gap));
           }
@@ -859,7 +871,7 @@
     kids.forEach(fit);
   }
 
-  var api = { itemModel: itemModel, renderItem: renderItem, fit: fit };
+  var api = { itemModel: itemModel, wordsOf: wordsOf, renderItem: renderItem, fit: fit };
   if (web) window.nwItems = api;
   else module.exports = api;
 })();

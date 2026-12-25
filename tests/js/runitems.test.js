@@ -384,3 +384,64 @@ test("what is wrong with a round's files tops the Packet, Collator and reviewer 
     }
   }
 });
+
+test("the Review bar: score per round picks its bar; agent bars, a timed-out run red", () => {
+  const doc = fixture();
+  doc.facts.visits.push(visit("review", 2, 40, 45, ["rv2"]));
+  doc.facts.rounds.push({ n: 2, loop: 2, score: 90, pass_score: 80, passed: true, reviewers: [] });
+  doc.runs.push(run("rv2", "critic", 40));
+  Object.assign(doc.runs.filter((r) => r.run === "tr")[0], { timed_out: true, cost_usd: null, started_at: T(22) });
+  const m = I.itemModel(doc, bar(doc, "review"));
+  const scores = m.blocks.filter((b) => b.h === "Score in every round")[0];
+  assert.deepEqual(scores.rows.map((r) => [r.name, r.value, r.tone, r.cur]),
+    [["Round 1", 60, "fail", true], ["Round 2", 90, "ok", false]]);
+  const v = draw(m);
+  v.k("rr:2").click();
+  assert.deepEqual(v.calls.pop(), ["pick", 2, { type: "bar", key: `visit:2:review:${T(40)}` }]);
+  const agents = m.blocks.filter((b) => b.t === "agents")[0].rows;
+  assert.deepEqual(agents.map((a) => [a.name, a.bad, a.text]),
+    [["Critic", false, "1m · $0.50"], ["Review triager", true, "1m · cost not recorded · timed out"]]);
+  assert.ok(agents[0].start === 0 && agents[1].start > 0);
+  const bad = v.by("it-bar").filter((e) => e.classList.contains("is-bad"));
+  assert.equal(bad.length, 1);
+  assert.ok(bad[0].textContent.includes("timed out"));
+  assert.equal(bad[0].find((e) => e.classList.contains("is-fail")).length, 1);
+});
+
+test("the timeout note is the red callout", () => {
+  const doc = fixture();
+  doc.runs.filter((r) => r.run === "im")[0].timed_out = true;
+  assert.ok(/went on/.test(view(box("implement", 1), doc).by("it-call")[0].textContent));
+});
+
+test("the Triage bar counts the rows listed under it", () => {
+  const doc = fixture();
+  doc.facts.triages[2].waive.push({ key: "a", reason: "also" });
+  const m = I.itemModel(doc, box("review_triage", 1));
+  assert.deepEqual(m.blocks[1].rows.map((r) => r.key), ["w", "a"]);
+  assert.deepEqual(m.blocks[0].parts.map((p) => [p.label, p.n]), [["waived", 2], ["left standing", 1]]);
+});
+
+test("Spec with no spec_writer run: time only, no cost or drafts tile", () => {
+  const doc = fixture();
+  delete doc.flow.run_nodes.sw;
+  assert.deepEqual(I.itemModel(doc, box("spec", 1)).blocks[0].tiles.map((t) => t.l), ["time"]);
+});
+
+test("the words of a model ignore how long a bar is drawn", () => {
+  const at = (ms) => {
+    const doc = fixture();
+    doc.facts.visits[4].end = new Date(Date.parse(T(30)) + ms).toISOString();
+    return I.itemModel(doc, box("implement", 1));
+  };
+  assert.notDeepEqual(at(1000), at(2000));
+  assert.equal(I.wordsOf(at(1000)), I.wordsOf(at(2000)));
+  assert.notEqual(I.wordsOf(at(1000)), I.wordsOf(at(120000)));
+});
+
+test("what followed a hunk header heads its hunk", () => {
+  const doc = fixture();
+  doc.flow.findings[0].diffs[0].files[0].hunks[0][0].context = "def build():";
+  assert.deepEqual(view({ type: "finding", key: "a" }, doc).by("it-gap").map((e) => e.textContent),
+    ["⋯ def build():", "⋯"]);
+});

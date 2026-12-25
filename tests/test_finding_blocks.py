@@ -110,3 +110,24 @@ def test_a_fence_around_two_hunks_is_not_prose():
 def test_git_mode_and_rename_lines_belong_to_the_header(header):
     text = f"diff --git a/x.py b/x.py\n{header}\nindex 0000000..1111111\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b"
     assert _prose(text) == [] and _files(text)[0]["name"] == "x.py"
+
+
+@pytest.mark.parametrize("fence", ["```", ""])
+def test_blank_lines_between_hunks_leave_one_diff_and_no_fence(fence):
+    text = f"{fence}diff\n@@ -1 +1 @@\n-a\n+b\n\n@@ -5 +5 @@\n-c\n+d\n{fence}" if fence else \
+        "@@ -1 +1 @@\n-a\n+b\n\n@@ -5 +5 @@\n-c\n+d"
+    assert [b["type"] for b in FB.split(text)] == ["diff"]
+    [f] = _files(text)
+    assert len(f["hunks"]) == 2
+
+
+def test_two_fenced_diffs_stay_apart():
+    one = "```diff\n@@ -1 +1 @@\n-a\n+b\n```"
+    assert [b["type"] for b in FB.split(f"{one}\n\n{one}")] == ["diff", "diff"]
+
+
+def test_text_after_a_hunk_header_is_kept():
+    [f] = _files("@@ -10,1 +10,1 @@ def build():\n-a\n+b")
+    assert f["hunks"][0][0]["context"] == "def build():" and "context" not in f["hunks"][0][1]
+    quoted = "@@ -1 +1 @@ is where it breaks."
+    assert _files(quoted) == [] and _prose(quoted) == [quoted]

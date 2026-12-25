@@ -2672,6 +2672,20 @@ test("SPEC-0657 reload: Why, Show all and a file tag stay open through a live re
   assert.ok(byKey(t, "drill-pane", "file:src/a/b.py").classList.contains("is-open"));
 });
 
+test("SPEC-0657 reload: an open item is not rebuilt when only a bar's length moved", DRILL_SKIP, async () => {
+  const d = paneDoc();
+  const t = await openLive(d);
+  const items = require(path.join(STATIC, "runitems.js"));
+  barsOf(t).find((b) => b.attrs["data-k"].startsWith("visit:1:implement:")).click();
+  const item = opened(t);
+  const back = byKey(t, "drill-pane", "back");
+  const before = items.itemModel(t.current, item);
+  t.current.facts.visits.forEach((v) => { v.end = new Date(Date.parse(v.end) + 1).toISOString(); });
+  assert.notDeepEqual(items.itemModel(t.current, item), before, "a length moved");
+  await t.pass(10000);
+  assert.equal(byKey(t, "drill-pane", "back"), back);
+});
+
 test("SPEC-0657 resize: Show all appears once the narrowed pane cuts the fix", DRILL_SKIP, async () => {
   const t = await openDrill(findingDoc());
   byKey(t, "drill-pane", "f:k1").click();

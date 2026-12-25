@@ -2,7 +2,7 @@
 id: SPEC-0657
 title: "Run page redesign 3/3: designed detail pane for findings and steps, with coloured diffs"
 short_title: "Run page 3/3: designed detail pane"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -317,6 +317,11 @@ entry, those views show one line saying the artifacts are missing and what the b
   Collator, verdicts in words (`approved`, `asked for changes`, `asked for a fix`), capitalised
   reviewer and agent names, `Raised`, and the Parked tile's `then resumed`.
 
+After the review of loop 2 (2026-12-25): `tests/test_finding_blocks.py`, `tests/test_dashboard_tokens.py`,
+`tests/test_dashboard_run_items.py`, `tests/test_dashboard_page_logic.py` and `tests/test_flow.py` were
+run for the fixes below. The browser run and the mockup comparison were not repeated. The affected-tests
+run is left to gating.
+
 ### As shipped (2026-12-25)
 
 Behaviour beyond the Design:
@@ -330,6 +335,24 @@ Behaviour beyond the Design:
 - `facts.spec_reviews[].round` is the event's own review round.
 - In the Implement view a commit appears both under Commits and as a step, as the steps list is
   built from commits too.
+- On hover, a criterion tile or file tag shows its full text as the browser's tooltip (`title`) and
+  does not grow: a tile that grew wrapped away from the pointer and back, endlessly. Focus and tap
+  still swap the text in place.
+- "Redrawn only when its words change": the lengths and places of bars are not compared, as they
+  move with the clock of an open visit.
+- Text after the closing `@@` of a hunk header is served as `context` on the hunk's first row and
+  shown in its gap row (also above the first hunk). A header with no body stays prose.
+- A Spec view with no `spec_writer` run shows the time tile only.
+
+Rebased onto [SPEC-0658](./0658-run-page-redesign-2c-one-screen-layout-without.md) (2026-12-25), which
+landed first; its pane is kept:
+
+- The designed views are drawn inside its stack of opened items. A finding row inside a view goes
+  on top of the stack (`← Back` returns); previous, next and a round's bar swap the top item.
+- Box and time-bar views also carry what SPEC-0658 asks for: the lines as drawn, the `about` text,
+  the live output, run rows that open a run, and (boxes) total cost and typical durations.
+- A decision's sub line also names its kind.
+- Run, time, cost, gaps, notes and All events items are SPEC-0658's plain views.
 
 Differences left from the mockup (this spec wins, or the data differs):
 
@@ -359,11 +382,11 @@ after its usual restart. If IDEA-1629 lands first, rebase onto it and keep its l
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed and recorded here.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed and recorded here.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

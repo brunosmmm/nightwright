@@ -79,6 +79,12 @@ def split(text, only=None) -> list:
             continue
         old, a, new, b = (int(m[k]) if m[k] is not None else 1 for k in (1, 2, 3, 4))
         rows, end = _body(lines, i + 1, old, new, a, b)
+        if not rows:                                     # a quoted header with no body: prose
+            prose.append(lines[i])
+            i += 1
+            continue
+        if lines[i][m.end():].strip():                   # git's function context, shown with the hunk
+            rows[0]["context"] = lines[i][m.end():].strip()
         header = []
         while prose and _HEADER.match(prose[-1]):
             header.insert(0, prose.pop())
@@ -86,6 +92,8 @@ def split(text, only=None) -> list:
         if opened:
             prose.pop()
         name = _file_name(header)
+        if not opened and not any(p.strip() for p in prose):
+            prose.clear()                                # blank lines between hunks: the same diff
         if prose:
             fenced = opened
         else:

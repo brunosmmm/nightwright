@@ -733,10 +733,6 @@ button.pane-all { flex: none; border: 0; background: none; padding: 0 0.25rem; m
 .it-tag:focus-visible .it-short, .it-ac:focus-visible .it-short { display: none; }
 .it-tag.is-open .it-long, .it-ac.is-open .it-long,
 .it-tag:focus-visible .it-long, .it-ac:focus-visible .it-long { display: inline; }
-@media (hover: hover) {
-  .it-tag:hover .it-short, .it-ac:hover .it-short { display: none; }
-  .it-tag:hover .it-long, .it-ac:hover .it-long { display: inline; }
-}
 .it-tiles { display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; margin: 0.25rem 0 0.5rem; }
 .it-tile b { display: block; font-size: 1.3rem; line-height: 1.2; }
 .it-tile span { font-size: 0.8rem; }

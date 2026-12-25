@@ -3433,7 +3433,8 @@ function createApp(env) {
       if (b) {
         var whole = b.id === "spec" || b.id === "close" || b.id === "spec_review";
         var round = whole && m.round !== null ? "round " + m.round : "";
-        itemLine(above, [round].concat(b.lines).filter(Boolean).join(" · "), "muted");
+        var drawn = b.id === "packet" ? b.name || b.title : "";     /* headed "Review packet" */
+        itemLine(above, [drawn, round].concat(b.lines).filter(Boolean).join(" · "), "muted");
         if (b.about) itemLine(above, b.about, "step-about");
         itemLive(above, d, entry, b.now);
         itemRuns(below, b.runs);
@@ -3476,7 +3477,7 @@ function createApp(env) {
     var extra = model ? itemExtras(d, entry) : null;
     if (extra) nodes = extra.above.concat(extra.below);
     /* redrawn only when what it says changes; the live output is no part of that */
-    var sig = JSON.stringify([dv.stack.map(function (e) { return e.item; }), model && JSON.stringify(model),
+    var sig = JSON.stringify([dv.stack.map(function (e) { return e.item; }), model && itemsLib.wordsOf(model),
       nodes ? nodes.map(function (n) { return n === tailEl ? "" : n.textContent; }) : pane]);
     if (sig === dv.paneSig) {
       if (model) itemsLib.fit(host);                  /* its width may have changed */

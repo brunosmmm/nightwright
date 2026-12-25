@@ -361,14 +361,12 @@ def test_the_suggested_fix_is_cut_to_three_lines_until_opened():
     assert declared(".item-body .it-fix:not(.is-open) .it-clamp ~ .it-clamp") == {"display": "none"}
 
 
-def test_full_texts_show_on_hover_and_focus():
+def test_full_texts_show_on_focus_and_hover_does_not_move_them():
     for kind in (".it-tag", ".it-ac"):
         assert declared(f"{kind}:focus-visible .it-long") == {"display": "inline"}
         assert declared(f"{kind}:focus-visible .it-short") == {"display": "none"}
-    hover = re.search(r"@media \(hover: hover\) \{(.*?)\n\}", stylesheet(), re.S).group(1)
-    for rule in (".it-tag:hover .it-short, .it-ac:hover .it-short { display: none; }",
-                 ".it-tag:hover .it-long, .it-ac:hover .it-long { display: inline; }"):
-        assert rule in hover
+    # hover is the title attribute: a tile that grows under the pointer wraps away from it and back
+    assert not re.search(r"\.it-(tag|ac):hover", stylesheet())
 
 
 def test_an_opened_item_has_touch_targets_and_no_sideways_scroll():
