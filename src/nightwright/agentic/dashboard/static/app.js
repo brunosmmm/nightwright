@@ -483,7 +483,7 @@ function createApp(env) {
   var itemsLib = env.items || (typeof window !== "undefined" ? window.nwItems : require("./runitems.js"));
   /* SPEC-0638: the roadmap's lane layout (lanes.js) */
   var lanesLib = env.lanes || (typeof window !== "undefined" ? window.nwLanes : require("./lanes.js"));
-  if (env.onResize) env.onResize(function () { onRoadResize(); if (dv.cid && dv.doc) { hideTip(); renderRun(); renderChart(); } });
+  if (env.onResize) env.onResize(function () { onRoadResize(); if (dv.cid && dv.doc) { hideTip(); renderRun(); renderChart(); renderPane(); } });
   doc.addEventListener("keydown", function (ev) { if (ev && ev.key === "Escape") closePanel(); });
   var st = {
     snap: null, rev: null, conn: "none", code: null, generatedMs: NaN,

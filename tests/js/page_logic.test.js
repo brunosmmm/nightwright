@@ -1068,7 +1068,7 @@ test("SPEC-0648 artifacts: the packet, collator and reviewer show the round's da
   const detail = () => t.doc.getElementById("drill-pane").textContent;
   assert.ok(!detail().includes("dataflow"));
   nodeOf(t, "review_packet").click();
-  assert.ok(detail().includes("Packet, round 1") && detail().includes("Acceptance criteria"), detail());
+  assert.ok(detail().includes("Review packet, round 1") && detail().includes("Acceptance criteria"), detail());
   nodeOf(t, "collator").click();
   assert.ok(detail().includes("Out of scope"), detail());
 });
@@ -2646,6 +2646,44 @@ test("SPEC-0650 reload: the opened item, its scroll and the focus are kept", DRI
   await t.pass(10000);
   assert.equal(opened(t), null, "gone: back to the list");
   assert.ok(paneOf(t).textContent.includes("No findings recorded."));
+});
+
+const findingDoc = () => {
+  const d = paneDoc();
+  Object.assign(d.flow.findings[0], { lead: "lead", rest: "the rest", files: ["src/a/b.py"],
+                                      fix_blocks: [{ type: "prose", text: "a long fix" }] });
+  return d;
+};
+const hasClass = (t, cls) => paneOf(t).find((e) => e.classList.contains(cls))[0];
+
+test("SPEC-0657 reload: Why, Show all and a file tag stay open through a live redraw", DRILL_SKIP, async () => {
+  const t = await openLive(findingDoc());
+  byKey(t, "drill-pane", "f:k1").click();
+  const why = hasClass(t, "it-why");
+  why.open = true;
+  why.fire("toggle");
+  byKey(t, "drill-pane", "showall").click();
+  byKey(t, "drill-pane", "file:src/a/b.py").click();
+  t.current.flow.findings[0].lead = "changed";
+  await t.pass(10000);
+  assert.notEqual(hasClass(t, "it-why"), why, "redrawn");
+  assert.equal(hasClass(t, "it-why").open, true);
+  assert.ok(hasClass(t, "it-fix").classList.contains("is-open"));
+  assert.ok(byKey(t, "drill-pane", "file:src/a/b.py").classList.contains("is-open"));
+});
+
+test("SPEC-0657 resize: Show all appears once the narrowed pane cuts the fix", DRILL_SKIP, async () => {
+  const t = await openDrill(findingDoc());
+  byKey(t, "drill-pane", "f:k1").click();
+  const clamp = hasClass(t, "it-clamp");
+  assert.ok(byKey(t, "drill-pane", "showall").classList.contains("hidden"));
+  clamp.clientHeight = 45;
+  clamp.scrollHeight = 90;
+  t.doc.resize();
+  assert.ok(!byKey(t, "drill-pane", "showall").classList.contains("hidden"));
+  clamp.scrollHeight = 45;
+  t.doc.resize();
+  assert.ok(byKey(t, "drill-pane", "showall").classList.contains("hidden"));
 });
 
 test("SPEC-0650 boxes: spec review, gate triage, triage, divergence, closing and the review's boxes", DRILL_SKIP, async () => {

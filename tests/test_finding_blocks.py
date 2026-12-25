@@ -93,3 +93,20 @@ def test_title_only_and_long_text():
     assert FB.blocks(None, None) == {"lead": "", "rest": "", "diffs": [], "fix_blocks": []}
     out = FB.blocks("A sentence that goes on for a while. " * 200, None)
     assert out["lead"] == "A sentence that goes on for a while." and len(out["rest"]) > 5000
+
+
+def test_an_unfenced_diff_leaves_the_next_code_block_alone():
+    text = "@@ -1 +1 @@\n-a\n+b\n```python\ncode\n```"
+    assert _prose(text) == ["```python\ncode\n```"]
+
+
+def test_a_fence_around_two_hunks_is_not_prose():
+    text = f"Before.\n```diff\n{TWO_HUNKS}\n```\nAfter."
+    assert _prose(text) == ["Before.", "After."]
+
+
+@pytest.mark.parametrize("header", ["new file mode 100644", "deleted file mode 100755", "old mode 100644\nnew mode 100755",
+                                    "similarity index 90%\nrename from a.py\nrename to b.py"])
+def test_git_mode_and_rename_lines_belong_to_the_header(header):
+    text = f"diff --git a/x.py b/x.py\n{header}\nindex 0000000..1111111\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b"
+    assert _prose(text) == [] and _files(text)[0]["name"] == "x.py"

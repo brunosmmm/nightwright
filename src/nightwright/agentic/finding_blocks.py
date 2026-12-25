@@ -5,7 +5,8 @@ from __future__ import annotations
 import re
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-_HEADER = re.compile(r"^(diff --git |index [0-9a-f]+\.\.|--- |\+\+\+ )")
+_HEADER = re.compile(r"^(diff --git |index [0-9a-f]+\.\.|--- |\+\+\+ |(new|deleted) file mode \d+|(old|new) mode \d+"
+                     r"|(dis)?similarity index \d+%|(rename|copy) (from|to) )")
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 # a sentence end at least 20 characters in, then white space and a capital or a backtick
 _END = re.compile(r"[.!?](?=\s+[A-Z`])")
@@ -62,6 +63,7 @@ def split(text, only=None) -> list:
     `only` names the file of a diff whose header names none."""
     lines = str(text or "").split("\n")
     blocks, prose, i = [], [], 0
+    fenced = False                                       # inside a diff's code fence
 
     def flush():
         joined = "\n".join(prose).strip("\n")
@@ -77,13 +79,17 @@ def split(text, only=None) -> list:
             continue
         old, a, new, b = (int(m[k]) if m[k] is not None else 1 for k in (1, 2, 3, 4))
         rows, end = _body(lines, i + 1, old, new, a, b)
-        header, fenced = [], False
+        header = []
         while prose and _HEADER.match(prose[-1]):
             header.insert(0, prose.pop())
-        if prose and _FENCE.match(prose[-1]):
+        opened = bool(prose and _FENCE.match(prose[-1]))
+        if opened:
             prose.pop()
-            fenced = True
         name = _file_name(header)
+        if prose:
+            fenced = opened
+        else:
+            fenced = fenced or opened
         if not prose and blocks and blocks[-1]["type"] == "diff":
             files = blocks[-1]["files"]                  # nothing between: the same diff goes on
             if not header:
@@ -99,10 +105,8 @@ def split(text, only=None) -> list:
         files[-1]["added"] += sum(r["op"] == "+" for r in rows)
         files[-1]["removed"] += sum(r["op"] == "-" for r in rows)
         i = end
-        if i < len(lines) and _FENCE.match(lines[i]):
-            # the closing fence: the next header or hunk may still follow it
-            if fenced or not prose:
-                i += 1
+        if fenced and i < len(lines) and _FENCE.match(lines[i]):
+            i, fenced = i + 1, False                     # the closing fence
     flush()
     return blocks
 

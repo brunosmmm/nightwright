@@ -719,6 +719,7 @@ button.pane-all { flex: none; border: 0; background: none; padding: 0 0.25rem; m
 .it-diff tr.is-del { background: color-mix(in srgb, var(--c-fail) 12%, var(--card)); }
 .it-fix { border-left: 3px solid var(--line); padding-left: 0.6rem; margin: 0.5rem 0; }
 .item-body .it-fix:not(.is-open) .it-clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.item-body .it-fix:not(.is-open) .it-clamp ~ .it-clamp { display: none; }
 .item-body .it-all { border: 0; background: none; color: var(--muted); text-decoration: underline; }
 .it-done { display: flex; gap: 0.6rem; }
 .it-check { font-size: 1.1rem; margin-top: 0.5rem; }
@@ -733,8 +734,8 @@ button.pane-all { flex: none; border: 0; background: none; padding: 0 0.25rem; m
 .it-tag.is-open .it-long, .it-ac.is-open .it-long,
 .it-tag:focus-visible .it-long, .it-ac:focus-visible .it-long { display: inline; }
 @media (hover: hover) {
-  .it-tag:hover .it-short { display: none; }
-  .it-tag:hover .it-long { display: inline; }
+  .it-tag:hover .it-short, .it-ac:hover .it-short { display: none; }
+  .it-tag:hover .it-long, .it-ac:hover .it-long { display: inline; }
 }
 .it-tiles { display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; margin: 0.25rem 0 0.5rem; }
 .it-tile b { display: block; font-size: 1.3rem; line-height: 1.2; }

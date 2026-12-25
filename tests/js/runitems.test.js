@@ -206,11 +206,12 @@ test("the Implement view: outcome tile, commits, steps, cost not recorded", () =
 
 test("two gate triages and two spec reviews: the latest is big, both are steps", () => {
   const gt = I.itemModel(fixture(), box("gate_triage", 1));
-  assert.equal(gt.blocks[0].tiles[0].v, "fix");
+  assert.equal(gt.blocks[0].tiles[0].v, "↩ asked for a fix");
   assert.deepEqual(gt.blocks.filter((b) => b.h === "What it found")[0].rows.map((r) => r.key), ["a"]);
   assert.equal(gt.blocks.filter((b) => b.h === "Every triage")[0].steps.length, 2);
   const sr = I.itemModel(fixture(), box("spec_review", 1));
-  assert.equal(sr.blocks[0].tiles[0].v, "approve");
+  assert.equal(sr.blocks[0].tiles[0].v, "✓ approved");
+  assert.deepEqual(sr.blocks.filter((b) => b.h === "Every review")[0].steps.map((s) => s.text), ["↩ asked for changes", "✓ approved"]);
   assert.equal(sr.blocks.filter((b) => b.h === "Every review")[0].steps.length, 2);
 });
 
@@ -242,6 +243,9 @@ test("reviewer, packet, collator, spec, closing views", () => {
   assert.ok(rev.text.includes("✗ fail") && rev.text.includes("$0.50"));
   const packet = view(box("packet", 1));
   assert.ok(packet.text.includes("None, this is the first review."));
+  assert.ok(packet.text.includes("Review packet, round 1") && packet.text.includes("1 covered, 1 not fully"));
+  assert.ok(rev.text.includes("Critic, round 1"));
+  assert.ok(view(box("collator", 1)).text.includes("3 findings came in"));
   assert.ok(packet.k("ac:1").textContent.includes("It works."));
   packet.k("ac:1").click();
   assert.ok(packet.k("ac:1").classList.contains("is-open"));
@@ -255,7 +259,7 @@ test("bars: review, parked, waiting, spec; and a decision", () => {
   const doc = fixture();
   assert.ok(view(bar(doc, "review")).text.includes("needs 80"));
   const parked = view(bar(doc, "parked", 2)).text;
-  assert.ok(parked.includes("over the cap") && parked.includes("Resumed by human to CLOSING") && parked.includes("▶ resumed"));
+  assert.ok(parked.includes("over the cap") && parked.includes("Resumed by human to CLOSING") && parked.includes("▶then resumed"));
   assert.match(view(bar(doc, "waiting", 2)).text, /Waiting, round 2.*1m/);
   assert.ok(view(bar(doc, "spec")).text.includes("draft"));
   assert.ok(view(bar(doc, "implement")).text.includes("Commit"));
@@ -264,4 +268,119 @@ test("bars: review, parked, waiting, spec; and a decision", () => {
   assert.ok(d.text.includes("Decision: scope") && d.text.includes("Keep it small."));
   d.k("back").click();
   assert.deepEqual(d.calls, [["back"]]);
+});
+
+/* ---- what the browser shows ---- */
+
+const P = require(path.join(STATIC, "runpanels.js"));
+const kids = (e) => e.children.filter((c) => c.nodeType === 1);
+const inside = (e, cls) => { for (let p = e.parentNode; p; p = p.parentNode) if (p.classList && p.classList.contains(cls)) return true; return false; };
+
+test("the diff: name, counts, signs, row classes; shown whole, inside Suggested fix too", () => {
+  const doc = fixture();
+  const a = doc.flow.findings[0];
+  a.fix_blocks = [{ type: "prose", text: "Before." }, { type: "diff", files: [{ name: "z.py", added: 2, removed: 0, hunks: [
+    [{ op: "+", old: null, new: 1, text: "one" }, { op: "+", old: null, new: 2, text: "two" }]] }] }, { type: "prose", text: "After." }];
+  const v = view({ type: "finding", key: "a" }, doc);
+  assert.deepEqual(v.by("it-diff-name").map((e) => e.textContent), ["y.py", "z.py"]);
+  assert.deepEqual(v.by("it-added").map((e) => e.textContent), ["+1", "+2"]);
+  assert.deepEqual(v.by("it-removed").map((e) => e.textContent), ["−1", "−0"]);
+  assert.deepEqual(v.by("it-sign").map((e) => e.textContent), ["−", "+", "", "+", "+"]);
+  const rows = v.root.find((e) => e.tag === "tr").map((r) => r.classList.toString());
+  assert.deepEqual(rows, ["is-del", "is-add", "", "", "is-add", "is-add"]);
+  v.by("it-diff").forEach((d) => assert.ok(!inside(d, "it-why") && !inside(d, "it-clamp") && !inside(d, "it-prose")));
+  assert.equal(v.by("it-diff").filter((d) => inside(d, "it-fix")).length, 1);
+  assert.equal(v.by("it-clamp").length, 2);
+  I.fit(v.root);                                    /* prose after the diff is hidden until asked for */
+  assert.ok(!v.k("showall").classList.contains("hidden"));
+});
+
+test("full paths and criterion text are titles of focusable controls", () => {
+  assert.equal(view({ type: "finding", key: "a" }).k("file:src/deep/x.py").attrs.title, "src/deep/x.py");
+  const packet = view(box("packet", 1));
+  assert.equal(packet.k("ac:1").attrs.title, "Criterion 1, covered: It works.");
+  const bare = packet.by("it-ac")[1];
+  assert.deepEqual([bare.tag, bare.attrs.tabindex, bare.attrs.title], ["span", "0", "Criterion 2, unknown"]);
+});
+
+test("every control of every view is a keyed button or summary; tiles and errors take focus", () => {
+  const doc = fixture();
+  doc.facts.gates[1].checks[0] = check("lint", "fail", "nope");
+  const items = [];
+  P.paneModel(doc).groups.forEach((g) => g.rows.forEach((r) => items.push({ type: "finding", key: r.key })));
+  P.chartModel(doc).bars.forEach((b) => items.push({ type: "bar", key: b.key }));
+  ["spec", "spec_review", "implement", "gates", "gate_triage", "rev:critic", "packet", "collator", "review_triage",
+   "divergence"].forEach((id) => items.push(box(id, 1)));
+  items.push(box("close", 2));
+  let controls = 0, tiles = 0, errors = 0;
+  for (const item of items) {
+    const v = view(item, doc);
+    for (const e of v.root.all()) {
+      if (e.listeners.click) {
+        controls += 1;
+        assert.equal(e.tag, "button", JSON.stringify(item));
+        assert.ok(e.attrs["data-k"] && e.nwKey === e.attrs["data-k"]);
+      }
+      if (e.tag === "summary") assert.ok(e.attrs["data-k"]);
+      if (e.classList.contains("it-tile")) { tiles += 1; assert.equal(e.attrs.tabindex, "0"); }
+      if (e.classList.contains("it-error")) { errors += 1; assert.equal(e.attrs.tabindex, "0"); assert.ok(e.attrs["data-k"]); }
+    }
+  }
+  assert.ok(controls > 20 && tiles > 10 && errors > 1);
+});
+
+test("previous and next follow the list's own order", () => {
+  const order = [];
+  P.paneModel(fixture()).groups.forEach((g) => g.rows.forEach((r) => order.push(r.key)));
+  assert.deepEqual(order, ["x", "w", "a", "bare"]);
+  const nav = I.itemModel(fixture(), { type: "finding", key: "w" }).nav;
+  assert.deepEqual(nav, { index: 2, total: 4, prev: "x", next: "a" });
+  assert.ok(view({ type: "finding", key: "w" }).text.includes("2 of 4"));
+  assert.equal(I.itemModel(fixture(), { type: "finding", key: "x" }).nav.prev, "bare");
+});
+
+test("a Divergence that ran: the latest decision, its signals, each decision; no event, its runs", () => {
+  const doc = fixture();
+  doc.facts.visits[3].runs.push("dv");
+  doc.flow.run_nodes.dv = "divergence";
+  doc.runs.push(run("dv", "divergence_triager", 24, { cost_usd: 0.25 }));
+  const bare = view(box("divergence", 1), doc).text;
+  assert.ok(bare.includes("$0.25") && !bare.includes("not needed"));
+  doc.facts.triages.push({ seq: 20, ts: T(22), round: 1, kind: "divergence", disposition: "rework", waive: [] },
+                         { seq: 21, ts: T(24), round: 1, kind: "divergence", disposition: "extra_round", run_id: "dv", waive: [] });
+  doc.facts.divergences = [{ seq: 19, ts: T(21), round: 1, signals: ["recurrence", "rising_findings"] }];
+  const m = I.itemModel(doc, box("divergence", 1));
+  assert.equal(m.blocks[0].tiles[0].v, "extra round");
+  assert.deepEqual(m.blocks[1].items.map((x) => x.title), ["recurrence", "rising findings"]);
+  assert.deepEqual(m.blocks[2].steps.map((s) => s.text), ["rework", "extra round"]);
+  doc.facts.triages = [];
+  assert.ok(view(box("gate_triage", 1), doc).text.includes("No triage is recorded for this round."));
+  assert.ok(view(box("gate_triage", 1), doc).text.includes("cost"));
+});
+
+test("each gate check is drawn with its own bar, scaled to the longest", () => {
+  const doc = fixture();
+  doc.facts.gates[1].checks = [check("lint", "pass"), { name: "pytest", result: "pass", seconds: 120 }];
+  const v = view(box("gates", 1), doc);
+  const bars = v.by("it-bar").filter((e) => e.tag === "div" && kids(e)[0].textContent.startsWith("✓"));
+  assert.deepEqual(bars.map((b) => kids(b)[1].classList.contains("it-track")), [true, true]);
+  assert.deepEqual(bars.map((b) => kids(kids(b)[1])[0].style.width), ["25%", "100%"]);
+});
+
+test("what is wrong with a round's files tops the Packet, Collator and reviewer views", () => {
+  const doc = fixture();
+  doc.artifacts.gaps = ["seq 4 to 6"];
+  const lp = doc.artifacts.loops[0];
+  lp.overwritten = true;
+  lp.unreadable = ["inputs-loop-1.json"];
+  for (const [status, words] of [["failed", "collation failed: every finding stayed in scope"],
+                                 ["skipped", "collation skipped: there was no finding"]]) {
+    lp.collation.status = status;
+    for (const id of ["packet", "collator", "rev:critic"]) {
+      const notes = I.itemModel(doc, box(id, 1)).blocks.slice(0, 4).map((b) => b.text);
+      assert.ok(notes[0].includes("ledger incomplete") && notes[0].includes("seq 4 to 6"), id);
+      assert.ok(notes[1].startsWith("overwritten:"), id);
+      assert.deepEqual(notes.slice(2), [words, "inputs-loop-1.json unreadable"], id);
+    }
+  }
 });

@@ -103,6 +103,10 @@ def test_contrast_script_passes_the_shipped_stylesheet():
      "dark --c-on-ok on --c-ok"),
     ("--c-time-4: light-dark(#8fb8f1, #254b7d);", "--c-time-4: #8fb8f1;",    # no dark value
      "dark --fg on --c-time-4: missing"),
+    ("--muted: light-dark(#5d6572, #9aa2ae);", "--muted: light-dark(#9aa2ae, #9aa2ae);",   # SPEC-0657
+     "light --muted on --c-fail/12"),
+    ("--fg: light-dark(#16181d, #e8eaee);", "--fg: light-dark(#16181d, #333333);",
+     "dark --fg on --c-ok/12"),
 ])
 def test_contrast_script_names_a_failing_or_missing_token(tmp_path, old, new, pair):
     css = shipped("app.css")
@@ -334,3 +338,44 @@ def test_cost_marks():
     cost = [decls for selectors, decls in rules()
             if any(re.search(r"cost|flow-gauge|swatch-typical", s) for s in selectors)]
     assert cost and not any("--c-fail" in v or "--c-ok" in v for d in cost for v in d.values())
+
+
+# ---- SPEC-0657: the opened item ----
+
+def test_the_diff_text_is_checked_on_both_tints_in_both_schemes():
+    out = contrast().stdout
+    for scheme in ("light", "dark"):
+        for fg in ("--fg", "--muted"):
+            for tint in ("--c-ok/12", "--c-fail/12"):
+                assert f"ok   {scheme} {fg} on {tint}:" in out
+    for row, token in (("is-add", "--c-ok"), ("is-del", "--c-fail")):
+        assert declared(f".it-diff tr.{row}")["background"] == f"color-mix(in srgb, var({token}) 12%, var(--card))"
+    cell = declared(".it-diff td")
+    assert (cell["white-space"], cell["overflow-wrap"]) == ("pre-wrap", "anywhere")
+
+
+def test_the_suggested_fix_is_cut_to_three_lines_until_opened():
+    cut = declared(".item-body .it-fix:not(.is-open) .it-clamp")
+    assert (cut["display"], cut["-webkit-line-clamp"], cut["overflow"]) == ("-webkit-box", "3", "hidden")
+    assert cut["-webkit-box-orient"] == "vertical"
+    assert declared(".item-body .it-fix:not(.is-open) .it-clamp ~ .it-clamp") == {"display": "none"}
+
+
+def test_full_texts_show_on_hover_and_focus():
+    for kind in (".it-tag", ".it-ac"):
+        assert declared(f"{kind}:focus-visible .it-long") == {"display": "inline"}
+        assert declared(f"{kind}:focus-visible .it-short") == {"display": "none"}
+    hover = re.search(r"@media \(hover: hover\) \{(.*?)\n\}", stylesheet(), re.S).group(1)
+    for rule in (".it-tag:hover .it-short, .it-ac:hover .it-short { display: none; }",
+                 ".it-tag:hover .it-long, .it-ac:hover .it-long { display: inline; }"):
+        assert rule in hover
+
+
+def test_an_opened_item_has_touch_targets_and_no_sideways_scroll():
+    narrow = "".join(re.findall(r"@media \(max-width: 820px\) \{(.*?)\n\}", stylesheet(), re.S))
+    assert (".item-body button, .item-body summary, .item-head button, .item-body .it-tag, .item-body .it-ac "
+            "{ min-height: 44px; }") in narrow
+    assert ".it-nav button { min-width: 44px; }" in narrow
+    body = declared(".item-body")
+    assert (body["overflow-x"], body["overflow-wrap"], body["min-width"]) == ("hidden", "anywhere", "0")
+    assert declared(".it-error")["overflow-wrap"] == "anywhere"

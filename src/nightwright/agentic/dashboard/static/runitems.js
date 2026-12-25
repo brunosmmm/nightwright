@@ -36,6 +36,9 @@
     return known.length ? "$" + sum(known).toFixed(2) : "cost not recorded";
   }
   function words(s) { return run.words(s); }
+  function capital(s) { return String(s).charAt(0).toUpperCase() + String(s).slice(1); }
+  var SAID = { approve: "✓ approved", revise: "↩ asked for changes", fix: "↩ asked for a fix" };
+  function said(v, none) { return SAID[v] || words(v || none); }
   function short(sha) { return String(sha || "").slice(0, 7); }
   function clockOf(ts) {
     var d = new Date(ts), p = function (n) { return (n < 10 ? "0" : "") + n; };
@@ -158,7 +161,7 @@
     return { t: "agents", h: "Agents", rows: runs.map(function (r) {
       var from = at(r.started_at) === null ? 0 : (at(r.started_at) - start) / span;
       var took = num(r.duration_s);
-      return { name: words(r.persona || r.run), start: from,
+      return { name: capital(words(r.persona || r.run)), start: from,
                width: Math.min(1 - from, took === null ? 0 : took * 1000 / span), bad: r.timed_out === true,
                text: [took === null ? r.status : lib.duration(took), cost([r]),
                       r.timed_out === true ? "timed out" : null].filter(Boolean).join(" · ") };
@@ -202,7 +205,12 @@
   }
 
   function criteria(packet) {
-    return { t: "acs", h: "Acceptance criteria", acs: list(packet && packet.acs).map(function (a) {
+    var all = list(packet && packet.acs);
+    var covered = all.filter(function (a) { return a.coverage === "covered"; }).length;
+    var known = all.some(function (a) { return !!COVER[a.coverage]; });
+    return { t: "acs", h: "Acceptance criteria",
+             sum: known ? covered + " covered, " + (all.length - covered) + " not fully" : "",
+             acs: all.map(function (a) {
       var how = COVER[a.coverage] || ["?", "unknown"];
       return { n: String(a.id).replace(/^AC/, ""), icon: how[0], word: how[1], text: a.text || "" };
     }) };
@@ -282,18 +290,18 @@
     }
     var mine = c.runs(list(c.facts.visits).filter(function (v) { return v.round === n; }),
                       function (r) { return r.persona === persona; });
-    var said = persona ? of(n) : null;
-    var tone = said && said.verdict ? (said.verdict === "pass" ? "ok" : "fail") : null;
+    var theirs = persona ? of(n) : null;
+    var tone = theirs && theirs.verdict ? (theirs.verdict === "pass" ? "ok" : "fail") : null;
     var out = artNotes(c, m, box);
     if (!persona) return out;
     var rows = c.rowsFor(box.marks.map(function (x) { return x.key; }));
     var took = mine.map(function (r) { return num(r.duration_s); }).filter(function (s) { return s !== null; });
     return out.concat([
-      tiles([said && num(said.score) !== null ? tile(said.score, "score", tone) : null,
-             said && said.verdict ? tile((tone === "ok" ? "✓ " : "✗ ") + words(said.verdict), "verdict", tone) :
-               tile(box.lines[0], "result"),
+      tiles([theirs && num(theirs.score) !== null ? tile(theirs.score, "score", tone) : null,
+             theirs && theirs.verdict ? tile((tone === "ok" ? "✓ " : "✗ ") + words(theirs.verdict), "verdict", tone) :
+               m.entry ? tile(box.lines[0], "result") : null,      /* else the note above says it */
              took.length ? timeTile(sum(took)) : null, tile(cost(mine), "cost")]),
-      rows.length ? findingsBlock("Raised in this round", rows) : note("Nothing raised"),
+      rows.length ? findingsBlock("Raised", rows) : note("Nothing raised"),
       perRound(c, "Score in every round", n, function (k) {
         var r = of(k);
         return r && num(r.score) !== null ?
@@ -325,10 +333,10 @@
     if (lp && !coll) out.push(note("Findings: " + missing(lp, "findings")));
     var came = c.rowsFor(c.keys(function (f) { return f.node === "reviewers" && list(f.loops).indexOf(n) >= 0; }));
     return out.concat([
-      coll ? stack("What came in", [part("kept", coll.in_scope, "open"), part("merged", coll.merged, "plain"),
+      coll ? stack(coll.raised + (coll.raised === 1 ? " finding" : " findings") + " came in", [part("kept", coll.in_scope, "open"), part("merged", coll.merged, "plain"),
                                     part("out of scope", coll.out_of_scope, "plain")]) : null,
       gauge(c, n),
-      findingsBlock("Findings that came in", came),
+      findingsBlock("What came in", came),
       { t: "outs", h: "Out of scope", items: list(coll && coll.out).map(function (o) {
         return { title: o.title, sub: [o.persona, o.idea_id || "follow-up not filed"].filter(Boolean).join(" · ") };
       }) }
@@ -375,8 +383,8 @@
     var raised = findingsBlock("Raised", c.rowsFor(c.keys(function (f) { return f.node === "spec_review"; })));
     if (!last) return [note(NOT_RUN.spec_review, ""), raised];
     var ok = last.verdict === "approve";
-    return [eventTiles(c, last, words(last.verdict || "no verdict"), "verdict", ok ? "ok" : "fail"), raised,
-            each(c, all, "Every review", function (e) { return words(e.verdict || "no verdict"); })];
+    return [eventTiles(c, last, said(last.verdict, "no verdict"), "verdict", ok ? "ok" : "fail"), raised,
+            each(c, all, "Every review", function (e) { return said(e.verdict, "no verdict"); })];
   }
 
   function triagesOf(c, n, kind) {
@@ -416,10 +424,10 @@
     add(c.facts.closes, closeStep);
     after = byTime(after);
     if (last.routed_to) after.unshift({ icon: "→", text: "Routed to " + words(last.routed_to), detail: "" });
-    return [eventTiles(c, last, words(last.disposition || "no disposition"), "disposition"),
+    return [eventTiles(c, last, said(last.disposition, "no disposition"), "disposition"),
             findingsBlock("What it found", c.rowsFor(keys)),
             { t: "steps", h: "What happened", steps: after },
-            each(c, all, "Every triage", function (e) { return words(e.disposition || "no disposition"); })];
+            each(c, all, "Every triage", function (e) { return said(e.disposition, "no disposition"); })];
   }
 
   function reviewTriageView(c, m, box) {
@@ -529,7 +537,7 @@
     if (!box) return null;
     var n = m.round, id = box.id;
     var whole = id === "spec" || id === "close" || id === "spec_review";
-    var heading = (box.name || box.title) + (n === null || whole ? "" : ", round " + n);
+    var heading = capital(id === "packet" ? "Review packet" : box.name || box.title) + (n === null || whole ? "" : ", round " + n);
     var blocks;
     if (id.indexOf("rev:") === 0) blocks = reviewerView(c, m, box);
     else if (id === "spec") blocks = specView(c);
@@ -566,7 +574,7 @@
       var resumes = byTime(c.facts.resumes).filter(function (e) { return inside(visits, e.ts); });
       var said = (park ? [parkStep(park)] : []).concat(resumes.map(function (e) { return resumeStep(e); }));
       return model("bar", heading, [
-        tiles([tile(b.duration, "parked"), tile(resumes.length ? "▶ resumed" : "⏸ not resumed", "since")]),
+        tiles([tile(b.duration, "parked"), resumes.length ? tile("▶", "then resumed") : tile("⏸", "not resumed")]),
         span, { t: "steps", h: "What happened", steps: said }]);
     }
     return model("bar", heading, [tiles([tile(b.duration, "time")]), span, steps(c, visits)]);
@@ -777,11 +785,15 @@
           var short_ = a.icon + " " + a.n, label = "Criterion " + a.n + ", " + a.word;
           var t = a.text ? swap("ac:" + a.n, "it-ac is-" + a.word, short_, short_ + " " + a.text) :
             el("span", "it-ac is-" + a.word, short_);
+          if (!a.text) {                                     /* focusable all the same */
+            t.setAttribute("tabindex", "0");
+            t.nwKey = "ac:" + a.n;
+          }
           t.setAttribute("title", label + (a.text ? ": " + a.text : ""));
           t.setAttribute("aria-label", label);
           box.appendChild(t);
         });
-        return [box];
+        return b.sum ? [box, el("p", "muted", b.sum)] : [box];
       },
       stack: function (b) {
         var box = el("div", "it-stack");
@@ -839,9 +851,9 @@
   function fit(node) {
     var kids = Array.prototype.filter.call(node.children || [], function (c) { return !!c.classList; });
     if (node.classList && node.classList.contains("it-fix") && !node.classList.contains("is-open")) {
-      var over = kids.some(function (c) {
-        return c.classList.contains("it-clamp") && c.scrollHeight > c.clientHeight + 2;
-      });
+      var clamps = kids.filter(function (c) { return c.classList.contains("it-clamp"); });
+      /* the three lines are the first prose block's; later ones are hidden until Show all */
+      var over = clamps.length > 1 || clamps.some(function (c) { return c.scrollHeight > c.clientHeight + 2; });
       kids.forEach(function (c) { if (c.classList.contains("it-all")) c.classList.toggle("hidden", !over); });
     }
     kids.forEach(fit);

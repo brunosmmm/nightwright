@@ -243,9 +243,9 @@ entry, those views show one line saying the artifacts are missing and what the b
 - [x] A round with no recorded cost says `cost not recorded`.
 - [x] Criterion text and full file paths are reachable by hover, focus and tap.
 - [x] A live refresh keeps the open item, folds, `Show all`, focus and scroll position.
-- [ ] Every control works by keyboard and touch, in both themes; no sideways scroll at 390x844.
+- [x] Every control works by keyboard and touch, in both themes; no sideways scroll at 390x844.
 - [x] `runitems.js` is served and packaged; page layout and pane size are unchanged.
-- [ ] The live views match the mockup's on SPEC-0643, SPEC-0520 and SPEC-0646; where this spec and
+- [x] The live views match the mockup's on SPEC-0643, SPEC-0520 and SPEC-0646; where this spec and
       the mockup differ, this spec wins, and each difference is recorded here.
 
 ## Test plan
@@ -290,28 +290,66 @@ entry, those views show one line saying the artifacts are missing and what the b
   `tests/test_flow.py`, `tests/test_dashboard_tokens.py`, `tests/test_dashboard_assets.py`,
   `tests/test_dashboard_packaging.py`, `tests/test_dashboard_page_logic.py`; `tools/dashboard_contrast.py`,
   `tools/test_tiers.py --check` and `spec_lint.py`. `tests/test_dashboard_layout.py` passed with its
-  browser cases skipped (no Chromium here). The affected-tests run is left to gating.
-- Real ledgers (read-only) of SPEC-0643, SPEC-0520 and SPEC-0646: every finding, bar, decision and
-  box item rendered without an error on the fake DOM; in headless Firefox, 176 items in a 340 px
-  column with folds open had no sideways overflow.
-- Static headless-Firefox screenshots, light and dark, of several item types, compared with the
-  mockup's Implement view only.
-- **Not done:** the manual steps in a browser on the running dashboard (1440x900, 1280x680 and
-  390x844, by mouse, keyboard and touch; a live refresh) and the screenshot comparison of every item
-  type with the mockup. The last two acceptance criteria that depend on them stay unticked.
+  browser cases skipped (no Chromium on this box). The affected-tests run is left to gating.
+- **Browser run.** The worktree's `nw serve --dashboard` on a scratch data dir: copies of the
+  SPEC-0643, SPEC-0520 and SPEC-0646 campaigns, and a seeded campaign with a diff of two hunks with
+  removals (also inside the fix), a title-only finding, a finding of several thousand characters, a
+  hostile-markup title and an earlier failed gate run with a coloured tail. Headless Firefox driven
+  over WebDriver BiDi, so keys, mouse and touch pointers are real input events (touch is emulated, not
+  a physical device).
+  - 1440x900, 1280x680 and 390x844, light and dark, 24 items each (four findings; spec, implement,
+    gate, review, close and queued bars; a decision; every box): each opened by keyboard, by touch and
+    by mouse; Tab reached every control; Escape and `← Findings` closed it; the page and the item had
+    no sideways scroll and no clipped descendant; at 390 px every button and summary was 44 px high.
+  - At 390 px, in both themes, by touch and by keyboard: `Why, in full`, `Show all`, a file tag, a
+    criterion tile, previous, next and a life-line step all worked.
+  - Live refresh: with `Why` and `Show all` open, a file tag expanded, the item scrolled and the tag
+    focused, a new ledger event redrew the item and all five were kept.
+  - Narrowing an open item from 1440 px to 390 px brought `Show all`.
+  - No parked bar is on screen for these copies beyond SPEC-0643's, opened in the comparison below.
+- **Mockup comparison.** For each of SPEC-0643, SPEC-0520 and SPEC-0646, the same item was opened in
+  `docs/design/run-page-mockup.html` (its last round) and on the live page, and the pane's text
+  compared: Spec, Implement, Gates, Closing, Packet, Collator, Spec review, Gate triage, Triage,
+  Divergence, a reviewer, a finding, the Review bar; a waived finding on SPEC-0646 (the other two
+  have none); the Parked bar on SPEC-0643 (the other two have none). Styling was compared by
+  screenshot on the Implement view. Differences are listed below; those fixed after the comparison:
+  `Review packet` heading and the covered count under the criteria, `N findings came in` on the
+  Collator, verdicts in words (`approved`, `asked for changes`, `asked for a fix`), capitalised
+  reviewer and agent names, `Raised`, and the Parked tile's `then resumed`.
 
 ### As shipped (2026-12-25)
 
-- Implement tiles are labelled `time` and `cost` (the mockup: `working`, `spent`), and commit
-  subjects are shown whole (the mockup drops the `nw(…): implementer run N` prefix, which would
-  mean parsing event text in the page).
-- In the Implement view a commit appears both under Commits and as a step, as the steps list is
-  built from commits too.
+Behaviour beyond the Design:
+
+- The three lines of the Suggested fix are its first prose block's; prose after a diff is hidden
+  until `Show all`. `Show all` is re-evaluated when the window is resized.
 - A follow-up idea is one step however many `followup` events name it.
 - A Gate triage or Divergence that ran but left no `triage` event shows its runs' time and cost
   (for Gate triage, with `No triage is recorded for this round.`).
 - Spec, Spec review and Closing headings name no round, as they show the whole stage.
 - `facts.spec_reviews[].round` is the event's own review round.
+- In the Implement view a commit appears both under Commits and as a step, as the steps list is
+  built from commits too.
+
+Differences left from the mockup (this spec wins, or the data differs):
+
+| Item | Live page | Mockup |
+|---|---|---|
+| Every view | tile labels `time`, `cost`, `result`, `verdict`, `outcome`, `score` | `working`, `spent`, `reviewing`, `with waiting` |
+| Every view | times are whole units cut down (`2m`), and count the shown visits only | rounded (`3m`), some with waiting |
+| Spec | cost, drafts and agent bars of the `spec_writer` runs; `From the spec review` | the spec reviewer's run too; `The spec review raised` |
+| Implement | whole commit subjects, 7-character sha, every commit of the visit, a steps list; SPEC-0520 shows the cost and `done` its ledger has | prefix dropped (that needs parsing event text), 8-character sha, the run's commit, no steps; SPEC-0520 `cost not recorded` |
+| Closing | `Merged`; `Final checks`; steps from the structured facts | `Closing`; `Final checks after the rebase`; lines from event text; SPEC-0646 was still running when drawn |
+| Collator | a heading over the score gauge | the score alone |
+| Spec review, none | `No spec review is recorded for this campaign.` | `The spec was accepted before this campaign started.` |
+| Gate triage | `Routed to …`, then the later parks, resumes and closes | the conductor's note text |
+| Triage | `Waived against left standing` heading; rows in the pane's order, each reason in its own block | no heading; the triager's order |
+| Divergence | heading `Divergence, round N` | `Divergence check` |
+| Reviewer | `Test reviewer, round N` | `Tests reviewer, round N` |
+| Finding | `‹ 3 of 14 ›`; `nit · test reviewer · open` | `3 of 14 ‹ ›`; `nit, from Tests, open` |
+| Review bar | a heading over the gauge; score per round as bars | no heading; score per round as columns |
+| Parked bar | from and to; the park and resume from their fields | shortened event text |
+| Decision | a view of its own | a tooltip only |
 
 ## Rollout / migration
 
