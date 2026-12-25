@@ -134,6 +134,7 @@ def test_the_full_flow_graph_scrolls_in_its_box_at_full_width():
                                             (LANES_SOURCE, NODE_DRIVERS[:1]),
                                             (RUNPAGE_SOURCE, NODE_DRIVERS[:1]),
                                             ("runpanels.js", NODE_DRIVERS[:1]),
+                                            ("runitems.js", ("tests/test_dashboard_run_items.py",)),
                                             ("theme.js", ("tests/test_dashboard_theme.py",))])
 def test_an_app_js_edit_selects_the_node_driving_tests(source, drivers):
     r = subprocess.run([sys.executable, "tools/affected_tests.py", "--changed",

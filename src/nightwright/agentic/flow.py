@@ -8,7 +8,7 @@ import datetime as dt
 import re
 import statistics
 
-from . import collator, followups, packet, store
+from . import collator, finding_blocks, followups, packet, store
 from . import history as H
 from . import journey as JY
 from . import personas as PS
@@ -591,6 +591,7 @@ def finding_groups(spec_id, ledger, leaf_of_persona, reports=(), detail_max=DETA
             "files": group["files"], "detail": detail,
             "detail_cut": any(t is not None and len(t) > detail_max for t in texts),
             "problem": problem, "fix": fix, "done_when": done_when,
+            **finding_blocks.blocks(problem, fix, files),
             "loops": sorted(group["loops"] | {r[2] for r in mine if r[3] == "open"}),
             "status": status, "waived_by": waived_by,
             "waive_reason": _CTRL.sub("", reason) if isinstance(reason, str) else None}))

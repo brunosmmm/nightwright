@@ -1,0 +1,267 @@
+"use strict";
+// SPEC-0657: the opened item's models and DOM (static/runitems.js) on the fake DOM.
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { Document } = require("./fakedom.js");
+
+const STATIC = path.join(__dirname, "..", "..", "src", "nightwright", "agentic", "dashboard", "static");
+const I = require(path.join(STATIC, "runitems.js"));
+
+const T = (m) => `2026-12-25T10:${String(m).padStart(2, "0")}:00+00:00`;
+const visit = (phase, round, a, b, runs) => ({ phase, state: phase, round, start: T(a), end: T(b), open: false, runs: runs || [] });
+const check = (name, result, error) => ({ name, result, seconds: 30, required: true, error: error || null });
+const gate = (m, ok, checks) => ({ seq: m, ts: T(m), ok, checks });
+const run = (id, persona, m, more) => ({ run: id, persona, started_at: T(m), duration_s: 60, cost_usd: 0.5,
+  status: "ok", timed_out: false, verdict_status: "done", ...more });
+const finding = (key, more) => ({ key, title: "Title " + key, severity: "major", personas: ["critic"], node: "reviewers",
+  files: [], detail: "", loops: [1], status: "open", lead: "", rest: "", diffs: [], fix_blocks: [], done_when: null,
+  waived_by: null, waive_reason: null, detail_cut: false, ...more });
+
+function fixture() {
+  return {
+    campaign: "c1",
+    state: { state: "MERGED", cost_usd: 1, cap_usd: 5 },
+    facts: {
+      visits: [visit("spec", 1, 0, 2, ["sw", "sr"]), visit("implement", 1, 2, 10, ["im"]),
+               visit("gate", 1, 10, 20, ["gt"]), visit("review", 1, 20, 25, ["rv", "tr"]),
+               visit("implement", 2, 25, 30, ["im2"]), visit("gate", 2, 30, 32),
+               visit("close", 2, 32, 35), visit("waiting", 2, 35, 36), visit("parked", 2, 36, 40)],
+      rounds: [{ n: 1, loop: 1, score: 60, pass_score: 80, passed: false,
+                 reviewers: [{ persona: "critic", run_id: "rv", verdict: "fail", score: 60 }] }],
+      gates: [gate(12, false, [check("lint", "pass"), check("pytest", "fail", "boom failed")]),
+              gate(18, true, [check("lint", "pass"), check("pytest", "pass")])],
+      decisions: [{ seq: 1, ts: T(3), by: "me", kind: "scope", text: "Keep it small." }],
+      parks: [{ seq: 2, ts: T(36), reason: "cap", detail: "over the cap", by: "tick" }],
+      resumes: [{ seq: 3, ts: T(39), by: "human", to: "CLOSING", note: "go on" }],
+      commits: [{ seq: 4, ts: T(9), sha: "abcdef123456", subject: "the work" }],
+      spec_reviews: [{ seq: 1, ts: T(1), round: 1, verdict: "revise", run_id: "sr" },
+                     { seq: 2, ts: T(2), round: 2, verdict: "approve", run_id: "sr" }],
+      triages: [{ seq: 5, ts: T(14), round: 1, kind: "gate", disposition: "retry", waive: [], fix_keys: [] },
+                { seq: 6, ts: T(16), round: 1, kind: "gate", disposition: "fix", routed_to: "implement", waive: [], fix_keys: ["a"] },
+                { seq: 7, ts: T(24), round: 1, kind: "review", disposition: "waive", waive: [{ key: "w", reason: "not asked" }] }],
+      divergences: [], closes: [{ seq: 8, ts: T(34), mode: "merged", merged_sha: "1234567890" }], followups: [],
+    },
+    flow: {
+      run_nodes: { sw: "spec_write", sr: "spec_review", im: "implement", im2: "implement", gt: "gate_triage",
+                   rv: "reviewers", tr: "review_triage" },
+      findings: [finding("a", { loops: [1], status: "fixed", lead: "A lead with `code` in it.", rest: "The rest.",
+                                done_when: "It passes.", files: ["src/deep/x.py"], fix_blocks: [{ type: "prose", text: "Do it." }],
+                                diffs: [{ files: [{ name: "y.py", added: 1, removed: 1, hunks: [
+                                  [{ op: "-", old: 3, new: null, text: "was" }, { op: "+", old: null, new: 3, text: "is" }],
+                                  [{ op: " ", old: 9, new: 9, text: "same" }]] }] }] }),
+                 finding("w", { status: "waived", waived_by: "triager", waive_reason: "not asked" }),
+                 finding("bare", { severity: "nit", node: "spec_review", status: null, personas: [] }),
+                 finding("x", { title: "<img src=x onerror=alert(1)>" })],
+      gaps: [], current_leaf: null, finished: true,
+    },
+    artifacts: { gaps: [], loops: [{ loop: 1, reviewers: [{ run_id: "rv", persona: "critic" }], unreadable: [],
+      packet: { acs: [{ id: "AC1", coverage: "covered", text: "It works." }, { id: "AC2", coverage: null, text: null }],
+                covered: 1, prior: { open: 0, fixed: 0, waived: 0 } },
+      collation: { status: "ok", raised: 3, merged: 1, in_scope: 3, out_of_scope: 1,
+                   out: [{ title: "Elsewhere", persona: "critic", idea_id: "IDEA-9" }] } }] },
+    runs: [run("sw", "spec_writer", 0), run("sr", "spec_reviewer", 1), run("im", "implementer", 2, { cost_usd: null }),
+           run("gt", "gate_triager", 13), run("rv", "critic", 20), run("tr", "review_triager", 23), run("im2", "implementer", 26)],
+    older_runs: [],
+  };
+}
+
+const box = (id, round) => ({ type: "box", id, round });
+const bar = (doc, phase, round) => {
+  const v = doc.facts.visits.filter((x) => x.phase === phase && x.round === (round || 1))[0];
+  return { type: "bar", key: `visit:${v.round}:${v.phase}:${v.start}` };
+};
+
+function draw(model, ui) {
+  const doc = new Document([]);
+  const calls = [];
+  const u = ui || {
+    id: "item", open: {}, back: () => calls.push(["back"]), go: (k) => calls.push(["go", k]),
+    row: (r) => { const b = doc.createElement("button"); b.textContent = r.title; return b; },
+    pick: (n, target) => calls.push(["pick", n, target]),
+  };
+  const root = doc.createElement("div");
+  I.renderItem(doc, model, u).forEach((n) => root.appendChild(n));
+  const by = (cls) => root.find((e) => e.classList.contains(cls));
+  return { doc, root, calls, ui: u, by, text: root.textContent, k: (k) => root.find((e) => e.attrs["data-k"] === k)[0] };
+}
+const view = (item, doc) => draw(I.itemModel(doc || fixture(), item));
+
+test("a finding shows its blocks in order, the life line and previous/next", () => {
+  const m = I.itemModel(fixture(), { type: "finding", key: "a" });
+  assert.deepEqual(m.blocks.map((b) => b.t), ["title", "sub", "life", "lead", "why", "diff", "fix", "done", "files"]);
+  const v = draw(m);
+  assert.ok(v.text.includes("A lead with code in it."));
+  assert.equal(v.root.find((e) => e.tag === "code")[0].textContent, "code");
+  assert.deepEqual(m.blocks[2].steps.map((s) => s.word), ["raised", "fixed"]);
+  v.k("life:2").click();
+  assert.deepEqual(v.calls.pop(), ["pick", 2, null]);
+  assert.equal(v.by("it-check")[0].textContent, "✓");
+  assert.equal(v.by("it-gap").length, 1);
+  assert.deepEqual(v.by("it-no").map((e) => e.textContent), ["3", "3", "9"]);
+  assert.ok(v.text.includes(`${m.nav.index} of 4`));
+  v.k("nav-next").click();
+  assert.deepEqual(v.calls.pop(), ["go", m.nav.next]);
+});
+
+test("previous and next wrap around the list order", () => {
+  const doc = fixture();
+  const first = I.itemModel(doc, { type: "finding", key: "w" });
+  const all = [];
+  let key = "w";
+  for (let i = 0; i < 4; i += 1) { all.push(key); key = I.itemModel(doc, { type: "finding", key }).nav.next; }
+  assert.equal(key, "w");
+  assert.equal(new Set(all).size, 4);
+  assert.equal(I.itemModel(doc, { type: "finding", key: first.nav.prev }).nav.next, "w");
+});
+
+test("a finding with only a title has no empty block; markup stays text", () => {
+  const bare = I.itemModel(fixture(), { type: "finding", key: "bare" });
+  assert.deepEqual(bare.blocks.map((b) => b.t), ["title", "sub"]);
+  assert.equal(draw(bare).root.find((e) => e.tag === "h3").length, 1);
+  const v = view({ type: "finding", key: "x" });
+  assert.ok(v.text.includes("<img src=x onerror=alert(1)>"));
+  assert.equal(v.root.find((e) => e.tag === "img").length, 0);
+  const source = fs.readFileSync(path.join(STATIC, "runitems.js"), "utf8");
+  assert.doesNotMatch(source, /innerHTML|insertAdjacentHTML|setAttribute\(["']style|style=/);
+});
+
+test("folds, Show all and file tags survive a re-render", () => {
+  const item = { type: "finding", key: "a" };
+  const v = view(item);
+  const why = v.by("it-why")[0];
+  why.open = true;
+  why.fire("toggle");
+  const clamp = v.by("it-clamp")[0];
+  clamp.scrollHeight = 90;
+  clamp.clientHeight = 45;
+  I.fit(v.root);
+  assert.ok(!v.k("showall").classList.contains("hidden"));
+  v.k("showall").click();
+  v.k("file:src/deep/x.py").click();
+  const again = draw(I.itemModel(fixture(), item), v.ui);
+  assert.equal(again.by("it-why")[0].open, true);
+  assert.ok(again.by("it-fix")[0].classList.contains("is-open"));
+  assert.ok(again.k("file:src/deep/x.py").classList.contains("is-open"));
+});
+
+test("Show all stays hidden when nothing is cut", () => {
+  const v = view({ type: "finding", key: "a" });
+  I.fit(v.root);
+  assert.ok(v.k("showall").classList.contains("hidden"));
+});
+
+test("a gone item is null; missing data says not available", () => {
+  assert.equal(I.itemModel(fixture(), { type: "finding", key: "gone" }), null);
+  assert.equal(I.itemModel(fixture(), { type: "bar", key: "visit:9:x:y" }), null);
+  assert.equal(I.itemModel(fixture(), { type: "decision", key: "dec:no" }), null);
+  assert.equal(I.itemModel(fixture(), box("rev:nobody", 1)), null);
+  const doc = fixture();
+  doc.flow = { error: "bad" };
+  assert.ok(view({ type: "finding", key: "a" }, doc).text.includes("not available"));
+});
+
+test("Gates with two runs: the last result, earlier failures apart", () => {
+  const v = view(box("gates", 1));
+  const [tiles, checks, earlier, rounds] = I.itemModel(fixture(), box("gates", 1)).blocks;
+  assert.equal(tiles.tiles[0].v, "✓ passed");
+  assert.deepEqual(checks.rows.map((r) => r.name), ["✓ lint", "✓ pytest"]);
+  assert.equal(earlier.h, "Earlier runs");
+  assert.deepEqual(earlier.rows.map((r) => r.error), ["boom failed"]);
+  assert.equal(rounds.rows.length, 2);
+  assert.ok(v.text.includes("boom failed"));
+  v.k("rr:2").click();
+  assert.deepEqual(v.calls.pop(), ["pick", 2, { type: "box", id: "gates", round: 2 }]);
+});
+
+test("a failed check comes first with its error", () => {
+  const doc = fixture();
+  doc.facts.gates.pop();
+  const checks = I.itemModel(doc, box("gates", 1)).blocks[1];
+  assert.deepEqual(checks.rows.map((r) => r.name), ["✗ pytest", "✓ lint"]);
+  assert.equal(checks.rows[0].error, "boom failed");
+});
+
+test("the Implement view: outcome tile, commits, steps, cost not recorded", () => {
+  const tiles = (more) => {
+    const doc = fixture();
+    Object.assign(doc.runs.filter((r) => r.run === "im")[0], more);
+    return I.itemModel(doc, box("implement", 1));
+  };
+  for (const [status, words] of [["done", "✓ done"], ["partial", "◐ partly done"], ["blocked", "✗ blocked"]]) {
+    assert.equal(tiles({ verdict_status: status }).blocks[0].tiles[2].v, words);
+  }
+  assert.equal(tiles({ verdict_status: "—" }).blocks[0].tiles.length, 2);
+  const late = tiles({ timed_out: true });
+  assert.equal(late.blocks[0].tiles.length, 2);
+  assert.ok(late.blocks.some((b) => b.t === "note" && /went on to the next step/.test(b.text)));
+  const m = tiles({});
+  assert.equal(m.blocks[0].tiles[1].v, "cost not recorded");
+  assert.equal(m.blocks.filter((b) => b.t === "commits")[0].commits[0].sha, "abcdef1");
+  assert.ok(m.blocks.filter((b) => b.t === "steps")[0].steps.some((s) => /Commit abcdef1/.test(s.text)));
+  assert.ok(!draw(m).text.includes("$0.00"));
+});
+
+test("two gate triages and two spec reviews: the latest is big, both are steps", () => {
+  const gt = I.itemModel(fixture(), box("gate_triage", 1));
+  assert.equal(gt.blocks[0].tiles[0].v, "fix");
+  assert.deepEqual(gt.blocks.filter((b) => b.h === "What it found")[0].rows.map((r) => r.key), ["a"]);
+  assert.equal(gt.blocks.filter((b) => b.h === "Every triage")[0].steps.length, 2);
+  const sr = I.itemModel(fixture(), box("spec_review", 1));
+  assert.equal(sr.blocks[0].tiles[0].v, "approve");
+  assert.equal(sr.blocks.filter((b) => b.h === "Every review")[0].steps.length, 2);
+});
+
+test("steps that did not run say their sentence", () => {
+  const doc = fixture();
+  doc.facts.triages = [];
+  doc.facts.spec_reviews = [];
+  doc.facts.visits.forEach((v) => { v.runs = v.runs.filter((r) => r !== "tr" && r !== "gt"); });
+  doc.flow.findings = [];
+  const text = (id, round) => view(box(id, round), doc).text;
+  assert.ok(text("gate_triage", 1).includes("Runs when a gate fails, to work out why. No triage is recorded for this round."));
+  assert.ok(text("gate_triage", 2).includes("Runs when a gate fails, to work out why. No gate failed in this round."));
+  assert.ok(text("review_triage", 1).includes("The triager can waive findings the spec does not ask for. It had nothing to waive in this round."));
+  assert.ok(text("divergence", 1).includes("Steps in when fix rounds keep raising new problems instead of settling. It was not needed here."));
+  assert.ok(text("spec_review", 1).includes("No spec review is recorded for this campaign."));
+});
+
+test("Triage shows each waived finding with its reason; a waived finding its own block", () => {
+  const m = I.itemModel(fixture(), box("review_triage", 1));
+  assert.deepEqual(m.blocks[0].parts.map((p) => [p.label, p.n]), [["waived", 1], ["left standing", 2]]);
+  const v = draw(m);
+  assert.equal(v.by("it-waive").length, 1);
+  assert.ok(v.text.includes("Waived by the triager") && v.text.includes("not asked"));
+  assert.equal(view({ type: "finding", key: "w" }).by("it-waive").length, 1);
+});
+
+test("reviewer, packet, collator, spec, closing views", () => {
+  const rev = view(box("rev:critic", 1));
+  assert.ok(rev.text.includes("✗ fail") && rev.text.includes("$0.50"));
+  const packet = view(box("packet", 1));
+  assert.ok(packet.text.includes("None, this is the first review."));
+  assert.ok(packet.k("ac:1").textContent.includes("It works."));
+  packet.k("ac:1").click();
+  assert.ok(packet.k("ac:1").classList.contains("is-open"));
+  assert.ok(view(box("collator", 1)).text.includes("IDEA-9"));
+  assert.ok(view(box("spec", 1)).text.includes("draft"));
+  const close = view(box("close", 2)).text;
+  assert.ok(close.includes("✓ merged") && close.includes("Closed, merged"));
+});
+
+test("bars: review, parked, waiting, spec; and a decision", () => {
+  const doc = fixture();
+  assert.ok(view(bar(doc, "review")).text.includes("needs 80"));
+  const parked = view(bar(doc, "parked", 2)).text;
+  assert.ok(parked.includes("over the cap") && parked.includes("Resumed by human to CLOSING") && parked.includes("▶ resumed"));
+  assert.match(view(bar(doc, "waiting", 2)).text, /Waiting, round 2.*1m/);
+  assert.ok(view(bar(doc, "spec")).text.includes("draft"));
+  assert.ok(view(bar(doc, "implement")).text.includes("Commit"));
+  const key = require(path.join(STATIC, "runpanels.js")).chartModel(doc).diamonds[0].key;
+  const d = view({ type: "decision", key });
+  assert.ok(d.text.includes("Decision: scope") && d.text.includes("Keep it small."));
+  d.k("back").click();
+  assert.deepEqual(d.calls, [["back"]]);
+});

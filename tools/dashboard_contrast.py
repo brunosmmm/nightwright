@@ -24,6 +24,8 @@ PAIRS: list[tuple[str, str, float]] = (
     + [("--c-queue", "--card", NON_TEXT), ("--grey", "--card", NON_TEXT)]
     # SPEC-0638: text on the roadmap's tinted blocks and on its inverted panel
     + [(fg, tint, TEXT) for fg in ("--fg", "--muted") for tint in ("--c-ok/12", "--c-wait/12")]
+    # SPEC-0657: the code of a diff on its removed rows (added rows are the --c-ok tint above)
+    + [(fg, "--c-fail/12", TEXT) for fg in ("--fg", "--muted")]
     + [("--card", "--fg", TEXT)]
 )
 

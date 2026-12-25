@@ -392,3 +392,13 @@ def test_the_cli_without_artifacts_and_for_an_unknown_campaign(tmp_path, monkeyp
     assert result.output.startswith("gap: ledger: line")         # `seed_drill` has a torn line
     result = CliRunner().invoke(cli, ["campaign", "artifacts", "nope-123"])
     assert result.exit_code != 0 and "nope-123" in result.output
+
+
+def test_a_criterion_carries_its_text_cut_and_clean(world):     # SPEC-0657
+    doc = {"schema": PK.SCHEMA_ID, "loop": 1, "mode": "full", "ac_map": None, "findings": [],
+           "acs": [{"id": "AC1", "text": "\x1b[31mred\x1b[0m\x07 " + "x" * 3000},
+                   {"id": "AC2", "text": 5}, {"id": "AC3"}]}
+    (world.dir / PK.name(1)).write_text(json.dumps(doc))
+    one, two, three = world.loop(1)["packet"]["acs"]
+    assert one["text"].startswith("red x") and len(one["text"]) == 2000
+    assert two["text"] is None and three["text"] is None

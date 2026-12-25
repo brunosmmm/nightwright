@@ -4,12 +4,17 @@ commits. Nothing is parsed out of story or note text; a value the ledger lacks i
 list is in ledger order. Pure: no filesystem, config or clock access."""
 from __future__ import annotations
 
+import re
+
 from . import history as H
 from . import personas as PS
 from . import store
 
 SCHEMA = "nw.campaign.facts.v1"
 TEXT_MAX = 20_000
+ERROR_MAX = 4_000            # SPEC-0657: the end of a failed check's output
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 # an unscored round stays open here: a park, and the slot wait a resume may pass through
 _ROUND_HELD = frozenset({"REVIEWING", "PARKED", "WAITING"})
 
@@ -20,6 +25,11 @@ def _text(value):
 
 def _number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _clean(value):
+    """Text with whole ANSI escape sequences and control characters removed, cut; else None."""
+    return _CTRL.sub("", _ANSI.sub("", value))[:TEXT_MAX] if isinstance(value, str) else None
 
 
 def _head(ev) -> dict:
@@ -97,8 +107,11 @@ def _check(result) -> dict | None:
         outcome = "timeout"
     else:
         outcome = "pass" if result.get("ok") else "fail"
+    error, tail = None, result.get("tail")
+    if outcome != "pass" and isinstance(tail, str):
+        error = _CTRL.sub("", _ANSI.sub("", tail))[-ERROR_MAX:] or None    # stripped, then cut
     return {"name": result["name"], "required": result.get("required"), "result": outcome,
-            "seconds": result.get("duration_s")}
+            "seconds": result.get("duration_s"), "error": error}
 
 
 def _gate(ev) -> dict:
@@ -148,6 +161,38 @@ def _commit(ev) -> dict:
     return {**_head(ev), "sha": ev.get("sha"), "subject": lines[0] if lines else None}
 
 
+def _rounded(events):
+    """`(event, round)`: 1 plus the fix transitions before it, as a visit's round."""
+    loop = 1
+    for ev in events:
+        if ev.get("type") == "transition":
+            loop += H.is_fix_loop(ev)
+        yield ev, loop
+
+
+def _spec_review(ev, n) -> dict:
+    return {**_head(ev), "round": ev.get("round"), "verdict": _clean(ev.get("verdict")),
+            "run_id": ev.get("run_id")}
+
+
+def _triage(ev, n) -> dict:
+    waive = [{"key": _clean(w.get("key")), "reason": _clean(w.get("reason"))}
+             for w in ev.get("waive") or [] if isinstance(w, dict)]
+    fix = [k for k in ev.get("fix_keys") or [] if isinstance(k, str)]
+    return {**_head(ev), "round": n,
+            **{k: _clean(ev.get(k)) for k in ("persona", "kind", "disposition", "routed_to")},
+            "run_id": ev.get("run_id"), "confidence": ev.get("confidence"),
+            "suspected_flaky": ev.get("suspected_flaky"), "waive": waive, "fix_keys": fix}
+
+
+def _divergence(ev, n) -> dict:
+    found = ev.get("signals")
+    names = [s if isinstance(s, str) else s.get("name") or s.get("signal") or s.get("kind")
+             for s in (found if isinstance(found, (list, dict)) else [])
+             if isinstance(s, (str, dict))]
+    return {**_head(ev), "round": n, "signals": [_clean(s) for s in names if isinstance(s, str)]}
+
+
 def facts(state, events, *, now, reviewers=()) -> dict:
     """The facts of the campaign with `state` and ledger `events`; an open visit ends at `now`.
     `reviewers` names further reviewer personas (project-declared ones)."""
@@ -155,6 +200,11 @@ def facts(state, events, *, now, reviewers=()) -> dict:
 
     def of(*types):
         return [e for e in events if e.get("type") in types]
+
+    numbered = list(_rounded(events))
+
+    def in_round(kind, build):
+        return [build(e, n) for e, n in numbered if e.get("type") == kind]
 
     return {
         "schema": SCHEMA,
@@ -169,4 +219,10 @@ def facts(state, events, *, now, reviewers=()) -> dict:
                      "note": _text(e.get("note")), "cap_usd": e.get("cap_usd"),
                      "loops_reset": e.get("loops_reset")} for e in of("resume")],
         "commits": [_commit(e) for e in of("commit")],
+        "spec_reviews": in_round("spec_review", _spec_review),
+        "triages": in_round("triage", _triage),
+        "divergences": in_round("loop_divergence", _divergence),
+        "closes": [{**_head(e), **{k: _clean(e.get(k)) for k in ("mode", "merged_sha", "pr_url")}}
+                   for e in of("close")],
+        "followups": [{**_head(e), "idea_id": _clean(e.get("idea_id"))} for e in of("followup")],
     }

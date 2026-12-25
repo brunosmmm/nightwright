@@ -154,7 +154,7 @@ def test_gate_checks_name_result_and_seconds():
     assert (gate["gate_seq"], gate["ok"], gate["duration_s"], gate["worker"]) == (3, False, 60.0,
                                                                                   None)
     assert gate["checks"][0] == {"name": "tests", "required": True, "result": "fail",
-                                 "seconds": 2.5}
+                                 "seconds": 2.5, "error": None}
     assert [(c["name"], c["result"]) for c in gate["checks"]] == [
         ("tests", "fail"), ("slow", "timeout"), ("lint", "pass"), ("cut", "interrupted"),
         ("disk", "infra"), ("host", "infra")]
@@ -220,3 +220,37 @@ def test_malformed_events_do_not_raise():
     assert got["rounds"][0]["failed_on_score"] is False
     assert got["gates"][0]["checks"] == [] and got["decisions"] == []
     assert got["commits"][0]["subject"] is None and got["parks"][0]["detail"] is None
+
+
+# ---- SPEC-0657 ----
+
+def test_a_failed_check_keeps_the_end_of_its_output_without_ansi():
+    tail = "head " + "\x1b[31mred\x1b[0m\x07 " * 1000 + "the end"
+    led = Ledger().add("gate", 1, ok=False, results=[
+        {"name": "pytest", "ok": False, "tail": tail}, {"name": "lint", "ok": True, "tail": "fine"},
+        {"name": "slow", "timed_out": True}])
+    failed, passed, slow = facts(led)["gates"][0]["checks"]
+    assert len(failed["error"]) == 4000 and failed["error"].endswith("the end")
+    assert "[31m" not in failed["error"] and "[0m" not in failed["error"] and "\x07" not in failed["error"]
+    assert passed["error"] is None and slow["error"] is None
+
+
+def test_review_triage_divergence_close_and_followup_events():
+    led = reviewing()
+    led.add("spec_review", 9, verdict="approve", round=2, run_id="r0")
+    led.add("triage", 10, persona="review_triager", kind="review", run_id="r1", disposition="waive",
+            waive=[{"key": "k", "reason": "\x1b[1mwhy\x1b[0m"}])
+    led.move(11, "REVIEWING", "IMPLEMENTING", reason="review_fix")
+    led.add("triage", 12, persona="gate_triager", kind="gate", run_id="r2", disposition="fix",
+            routed_to="implement", confidence="high", suspected_flaky=False, fix_keys=["k2"])
+    led.add("loop_divergence", 13, loop=1, signals=[{"name": "recurrence", "evidence": []}])
+    led.add("close", 14, mode="merged", merged_sha="abc", pr_url=None)
+    led.add("followup", 15, idea_id="IDEA-9", key="k3")
+    out = facts(led)
+    assert [(r["round"], r["verdict"], r["run_id"]) for r in out["spec_reviews"]] == [(2, "approve", "r0")]
+    review, gate = out["triages"]
+    assert review["waive"] == [{"key": "k", "reason": "why"}] and review["fix_keys"] == []
+    assert review["routed_to"] is None
+    assert (gate["round"] - review["round"], gate["routed_to"], gate["fix_keys"]) == (1, "implement", ["k2"])
+    assert out["divergences"][0]["signals"] == ["recurrence"]
+    assert (out["closes"][0]["merged_sha"], out["followups"][0]["idea_id"]) == ("abc", "IDEA-9")

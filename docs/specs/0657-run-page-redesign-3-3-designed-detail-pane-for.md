@@ -2,7 +2,7 @@
 id: SPEC-0657
 title: "Run page redesign 3/3: designed detail pane for findings and steps, with coloured diffs"
 short_title: "Run page 3/3: designed detail pane"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -218,33 +218,33 @@ entry, those views show one line saying the artifacts are missing and what the b
 
 ## Acceptance criteria
 
-- [ ] Each item type (finding, waived finding, time bar, parked bar, decision, Spec, Spec review,
+- [x] Each item type (finding, waived finding, time bar, parked bar, decision, Spec, Spec review,
       Implement, Gates, Gate triage, Review, reviewer, Packet, Collator, Triage, Divergence, Closing)
       opens the view of sections 5 and 7, built by `runitems.js`.
-- [ ] A finding shows the blocks of section 5 in order; one with only a title shows head, severity
+- [x] A finding shows the blocks of section 5 in order; one with only a title shows head, severity
       line and no empty block or heading.
-- [ ] Previous and next walk the list order, wrap, and show the right `n of total`.
-- [ ] Suggested fix is cut to three lines, `Show all` appears only when it overflows and shows all.
-- [ ] A diff in a problem or fix is a coloured table with file name, added and removed counts, line
+- [x] Previous and next walk the list order, wrap, and show the right `n of total`.
+- [x] Suggested fix is cut to three lines, `Show all` appears only when it overflows and shows all.
+- [x] A diff in a problem or fix is a coloured table with file name, added and removed counts, line
       numbers from the headers, `+`/`−` signs, gap rows between hunks and wrapped monospace lines; it
       is not folded and its lines are not part of `lead` or `rest`.
-- [ ] Campaign text containing `<img src=x onerror=…>` appears literally and creates no element;
+- [x] Campaign text containing `<img src=x onerror=…>` appears literally and creates no element;
       `runitems.js` has no `innerHTML`, `insertAdjacentHTML` or `style` attribute.
-- [ ] `tools/dashboard_contrast.py` checks the diff text on both tints in both themes and exits 0.
-- [ ] The additive fields of sections 2 and 3 are served; existing fields are unchanged.
-- [ ] A failed gate check comes first with its error text; each check has a bar.
-- [ ] With several gate runs in the shown visits, the big result and check list come from the last
+- [x] `tools/dashboard_contrast.py` checks the diff text on both tints in both themes and exits 0.
+- [x] The additive fields of sections 2 and 3 are served; existing fields are unchanged.
+- [x] A failed gate check comes first with its error text; each check has a bar.
+- [x] With several gate runs in the shown visits, the big result and check list come from the last
       one, no check is listed twice there, and earlier failures are under `Earlier runs`; Gate triage
       and Spec review take their big numbers from the latest event and list each as a step.
-- [ ] The Implement view shows the outcome tile (only for a run that did not time out and reported a
+- [x] The Implement view shows the outcome tile (only for a run that did not time out and reported a
       status) and the steps inside the visit.
-- [ ] Gate triage, Triage and Divergence show their exact sentence when they did not run.
-- [ ] A waived finding shows its reason in its own block, in its view and in the Triage view.
-- [ ] A round with no recorded cost says `cost not recorded`.
-- [ ] Criterion text and full file paths are reachable by hover, focus and tap.
-- [ ] A live refresh keeps the open item, folds, `Show all`, focus and scroll position.
+- [x] Gate triage, Triage and Divergence show their exact sentence when they did not run.
+- [x] A waived finding shows its reason in its own block, in its view and in the Triage view.
+- [x] A round with no recorded cost says `cost not recorded`.
+- [x] Criterion text and full file paths are reachable by hover, focus and tap.
+- [x] A live refresh keeps the open item, folds, `Show all`, focus and scroll position.
 - [ ] Every control works by keyboard and touch, in both themes; no sideways scroll at 390x844.
-- [ ] `runitems.js` is served and packaged; page layout and pane size are unchanged.
+- [x] `runitems.js` is served and packaged; page layout and pane size are unchanged.
 - [ ] The live views match the mockup's on SPEC-0643, SPEC-0520 and SPEC-0646; where this spec and
       the mockup differ, this spec wins, and each difference is recorded here.
 
@@ -282,6 +282,36 @@ entry, those views show one line saying the artifacts are missing and what the b
   - Trigger a live refresh with a fold open and the item scrolled.
 - **Regression guard:** `python3 tools/affected_tests.py --run uv run pytest -q` (in a campaign, the
   files above; the queue's gates run the rest) and `python3 tools/spec_lint.py`.
+
+### Test record (2026-12-25)
+
+- Run and passing: `tests/test_finding_blocks.py`, `tests/test_dashboard_run_items.py` (the node file
+  `tests/js/runitems.test.js`), `tests/test_run_facts.py`, `tests/test_agentic_artifacts.py`,
+  `tests/test_flow.py`, `tests/test_dashboard_tokens.py`, `tests/test_dashboard_assets.py`,
+  `tests/test_dashboard_packaging.py`, `tests/test_dashboard_page_logic.py`; `tools/dashboard_contrast.py`,
+  `tools/test_tiers.py --check` and `spec_lint.py`. `tests/test_dashboard_layout.py` passed with its
+  browser cases skipped (no Chromium here). The affected-tests run is left to gating.
+- Real ledgers (read-only) of SPEC-0643, SPEC-0520 and SPEC-0646: every finding, bar, decision and
+  box item rendered without an error on the fake DOM; in headless Firefox, 176 items in a 340 px
+  column with folds open had no sideways overflow.
+- Static headless-Firefox screenshots, light and dark, of several item types, compared with the
+  mockup's Implement view only.
+- **Not done:** the manual steps in a browser on the running dashboard (1440x900, 1280x680 and
+  390x844, by mouse, keyboard and touch; a live refresh) and the screenshot comparison of every item
+  type with the mockup. The last two acceptance criteria that depend on them stay unticked.
+
+### As shipped (2026-12-25)
+
+- Implement tiles are labelled `time` and `cost` (the mockup: `working`, `spent`), and commit
+  subjects are shown whole (the mockup drops the `nw(…): implementer run N` prefix, which would
+  mean parsing event text in the page).
+- In the Implement view a commit appears both under Commits and as a step, as the steps list is
+  built from commits too.
+- A follow-up idea is one step however many `followup` events name it.
+- A Gate triage or Divergence that ran but left no `triage` event shows its runs' time and cost
+  (for Gate triage, with `No triage is recorded for this round.`).
+- Spec, Spec review and Closing headings name no round, as they show the whole stage.
+- `facts.spec_reviews[].round` is the event's own review round.
 
 ## Rollout / migration
 

@@ -794,3 +794,13 @@ def test_split_finding_text_inverts_finding_text(item):
     if "suggested_fix" in item:
         assert (problem, fix, done_when) == (item.get("detail"), item["suggested_fix"],
                                              item.get("acceptance"))
+
+
+def test_findings_carry_lead_rest_diffs_and_fix_blocks():       # SPEC-0657
+    item = {"title": "t", "detail": "A first sentence that is long. More.\n@@ -1 +1 @@\n-a\n+b",
+            "files": ["a.py"], "suggested_fix": "Do this."}
+    row = _finding(_finding_ledger(item))
+    assert (row["lead"], row["rest"]) == ("A first sentence that is long.", "More.")
+    assert row["diffs"][0]["files"][0]["name"] == "a.py"
+    assert row["fix_blocks"] == [{"type": "prose", "text": "Do this."}]
+    assert row["problem"].endswith("+b") and row["fix"] == "Do this."

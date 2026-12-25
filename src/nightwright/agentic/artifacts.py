@@ -58,6 +58,11 @@ def _load(path: Path, schema: str) -> dict:
     return doc
 
 
+AC_TEXT_MAX = 2_000                  # SPEC-0657
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
 def _text(value) -> str | None:
     """A value shown as it is in the file: a string, else nothing (`NaN` would break the JSON)."""
     return value if isinstance(value, str) else None
@@ -69,7 +74,9 @@ def _packet(doc: dict) -> dict:
     acs = []
     for a in doc["acs"]:
         c = (coverage or {}).get(a["id"])
-        acs.append({"id": str(a["id"]), "coverage": c if c in PK.COVERAGE else None})
+        text = _text(a.get("text"))
+        acs.append({"id": str(a["id"]), "coverage": c if c in PK.COVERAGE else None,
+                    "text": None if text is None else _CTRL.sub("", _ANSI.sub("", text))[:AC_TEXT_MAX]})
     counts = {k: None if coverage is None else sum(1 for a in acs if a["coverage"] == k)
               for k in PK.COVERAGE}
     prior = [f.get("status") for f in doc.get("findings") or []]

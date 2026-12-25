@@ -480,6 +480,7 @@ function createApp(env) {
   /* SPEC-0648: the campaign page's model and drawing (runpage.js) */
   var runLib = env.run || (typeof window !== "undefined" ? window.nwRun : require("./runpage.js"));
   var panelsLib = env.panels || (typeof window !== "undefined" ? window.nwPanels : require("./runpanels.js"));
+  var itemsLib = env.items || (typeof window !== "undefined" ? window.nwItems : require("./runitems.js"));
   /* SPEC-0638: the roadmap's lane layout (lanes.js) */
   var lanesLib = env.lanes || (typeof window !== "undefined" ? window.nwLanes : require("./lanes.js"));
   if (env.onResize) env.onResize(function () { onRoadResize(); if (dv.cid && dv.doc) { hideTip(); renderRun(); renderChart(); } });
@@ -2413,7 +2414,7 @@ function createApp(env) {
     ag.scroll.scrollLeft = left;
   }
 
-  var dv = { act: newAct(), park: null, cardSig: null, cid: null, doc: null, gen: 0, loading: null, open: {}, raw: false, sel: null, round: null, identSig: null, runSig: null, notesSig: null,
+  var dv = { folds: {}, act: newAct(), park: null, cardSig: null, cid: null, doc: null, gen: 0, loading: null, open: {}, raw: false, sel: null, round: null, identSig: null, runSig: null, notesSig: null,
              stack: [], listTop: 0,                    /* SPEC-0658: what is open in the pane, the top last */
              timer: null, updated: null,               /* SPEC-0617 */
              tail: { ctrl: null, run: null, lines: [], ended: false, gen: 0, retry: null, note: "" } };
@@ -2447,6 +2448,7 @@ function createApp(env) {
     dv.hl = dv.chartSig = dv.paneSig = dv.shownPark = null;
     dv.chart = false;
     dv.listTop = 0;
+    dv.folds = {};                  /* SPEC-0657: the opened items' folds */
     hideTip();
     resetTail();
     if ($("drill-draw")) $("drill-draw").scrollLeft = 0;
@@ -2991,57 +2993,8 @@ function createApp(env) {
   /* ---- the review loop's artifact dataflow (SPEC-0613): display only, all counting is the
      server's ---- */
 
-  function artifactsOk(a) { return !!(a && !isErr(a) && Array.isArray(a.loops)); }
-
-  /* why a null part is null */
-  function missing(lp, kind) {
-    var bad = (lp.unreadable || []).some(function (n) { return n.indexOf(kind + "-") === 0; });
-    return bad ? "unreadable" : "not recorded";
-  }
 
   function known(v) { return v === null || v === undefined ? "not recorded" : String(v); }
-
-  function loopPanel(lp, gaps) {
-    var p = lp.packet, c = lp.collation;
-    var out = [el("h3", "", "Loop " + lp.loop + " dataflow")];
-    function line(text, cls) { out.push(el("p", cls || "", text)); }
-    (gaps || []).forEach(function (g) {
-      line("ledger incomplete, a follow-up, verdict or reuse may be missing: " + g, "msg err");
-    });
-    if (lp.overwritten) line("overwritten: this loop number was reused, only the latest files are shown", "msg err");
-    if (c && c.status === "failed") line("collation failed: every finding stayed in scope", "msg err");
-    if (c && c.status === "skipped") line("collation skipped: there was no finding", "muted");
-    (lp.unreadable || []).forEach(function (n) { line(n + " unreadable", "msg err"); });
-    if (p) {
-      line("Packet: mode " + known(p.mode) + " · prior findings open " + p.prior.open + " · fixed " +
-           p.prior.fixed + " · waived " + p.prior.waived);
-      line(p.covered === null ? "Coverage: not recorded" : "Coverage: covered " + p.covered +
-           " · partial " + p.partial + " · none " + p.none + " · total " + p.acs.length);
-    } else line("Packet: " + missing(lp, "packet"));
-    line(c ? "Findings: raised " + c.raised + " · merged " + c.merged + " · in " + c.in_scope +
-             " · out " + c.out_of_scope : "Findings: " + missing(lp, "findings"));
-    line("counts cover the findings given to the collator; findings demoted to advisory are not included", "muted");
-    out.push(el("h3", "", "Reviewers"));
-    if (!lp.reviewers.length) line("none recorded", "muted");
-    lp.reviewers.forEach(function (r) {
-      out.push(row(r.persona, "verdict " + known(r.verdict) + " · score " + known(r.score) +
-                   " · findings " + known(r.findings) + " · in " + known(r.in_scope) +
-                   " · out " + known(r.out_of_scope)));
-    });
-    out.push(el("h3", "", "Out of scope"));
-    if (!c) line(missing(lp, "findings"), "muted");
-    else if (!c.out.length) line("none", "muted");
-    else c.out.forEach(function (o) {
-      line(o.title + " (" + o.persona + ") · " + (o.idea_id || "follow-up not filed"), "art-out");
-    });
-    out.push(el("h3", "", "Acceptance criteria"));
-    if (!p) line(missing(lp, "packet"), "muted");
-    else if (!p.acs.length) line("none", "muted");
-    else p.acs.forEach(function (ac) { line(ac.id + ": " + known(ac.coverage), "art-ac"); });
-    var panel = el("div", "loop-panel");
-    out.forEach(function (n) { panel.appendChild(n); });
-    return panel;
-  }
 
   /* ---- the identity line, rounds and dataflow drawing (SPEC-0648) ---- */
 
@@ -3273,8 +3226,8 @@ function createApp(env) {
     return m;
   }
 
-  function paneRow(r, rounds) {
-    var b = keyed("f:" + r.key, button("", "pane-row", function () {
+  function paneRow(r, rounds, pick) {
+    var b = keyed("f:" + r.key, button("", "pane-row", pick || function () {
       openInside({ type: "finding", key: r.key }, "f:" + r.key);
     }));
     b.setAttribute("data-k", "f:" + r.key);
@@ -3317,25 +3270,6 @@ function createApp(env) {
   }
 
   function itemLine(out, text, cls) { out.push(el("p", cls || "", text)); }
-
-  function waiveLine(r) {
-    return "Waived" + (r.waivedBy ? " by the " + r.waivedBy : "") + ": " + (r.reason || "no reason recorded");
-  }
-
-  function findingItem(r, rounds) {
-    var out = [];
-    if (r.group === "waived") itemLine(out, waiveLine(r), "park-text pane-waive");
-    var head = el("p", "pane-sevline");
-    head.appendChild(sevMark(r.kind));
-    head.appendChild(el("span", "", r.severity.replace(/_/g, " ")));
-    out.push(head);
-    out.push(el("h3", "", r.title));
-    itemLine(out, "Rounds " + (r.loops.join(", ") || "not recorded") + " · status " + (r.status || "not recorded") +
-             (r.personas.length ? " · " + personasText(r.personas) : ""), "muted");
-    itemLine(out, r.detail || "No detail recorded.", "park-text");
-    if (r.files.length) itemLine(out, r.files.join("\n"), "park-text muted");
-    return out;
-  }
 
   /* "\u2014" is the endpoint's word for no verdict */
   function verdictOf(r) { return r.verdict_status === "\u2014" ? null : r.verdict_status; }
@@ -3444,112 +3378,78 @@ function createApp(env) {
     return out.concat(timelineNodes(d));
   }
 
-  function itemChecks(out, gates) {
-    out.push(el("h3", "", "Gate checks"));
-    var checks = [];
-    gates.forEach(function (g) { checks = checks.concat(g.checks || []); });
-    if (!checks.length) itemLine(out, "none", "muted");
-    checks.forEach(function (c) {
-      out.push(row(c.name, c.result + (typeof c.seconds === "number" ? " · " + flowLib.duration(c.seconds) : "")));
-    });
-  }
-
-  function barItem(d, b, entry) {
-    var out = [el("h3", "", b.stage + ", round " + b.round)];
-    itemLine(out, b.from + " to " + b.to + " · " + b.duration + (b.timedOut ? " · timed out" : ""), "muted");
-    if (b.personas.length) itemLine(out, personasText(b.personas), "muted");
-    itemLive(out, d, entry, b.open && !b.parked);
-    if (b.parked) {
-      itemLine(out, "Park reason: " + (b.park && b.park.reason || "not recorded"));
-      if (b.park && b.park.detail) itemLine(out, b.park.detail, "park-text");
+  /* SPEC-0657: what a designed item's controls do, on SPEC-0658's stack; `dv.folds` outlives a
+     redraw. Previous, next and a round's bar swap the item on top, keeping its way back. */
+  function itemUi(entry, rounds) {
+    function swap(item) {
+      dv.stack[dv.stack.length - 1] = { item: item, opener: entry.opener, top: 0 };
+      dv.paneSig = null;
     }
-    itemRuns(out, b.runs);
-    if (b.gates.length) itemChecks(out, b.gates);
-    return out;
-  }
-
-  function decisionItem(x) {
-    var out = [el("h3", "", "Decision: " + x.kind)];
-    itemLine(out, x.time + " · " + x.kind + " · " + (x.by || "not recorded"), "muted");
-    itemLine(out, x.text || "No text recorded.", "park-text");
-    return out;
-  }
-
-  /* what SPEC-0648 section 6 listed under the drawing, or the box as drawn and its runs */
-  function boxItem(d, m, b, pane, entry) {
-    function rows(keys) {
-      var all = [];
-      pane.groups.forEach(function (g) { all = all.concat(g.rows); });
-      return all.filter(function (r) { return keys(r); });
-    }
-    function findings(out, found, reasons) {
-      if (!found.length) itemLine(out, "none", "muted");
-      found.forEach(function (r) {
-        var line = button(r.title, "pane-row", function () { openInside({ type: "finding", key: r.key }, "f:" + r.key); });
-        line.setAttribute("data-k", "f:" + r.key);
-        watch(line, "f:" + r.key);
-        out.push(keyed("f:" + r.key, line));
-        if (reasons) itemLine(out, waiveLine(r), "park-text muted");
-      });
-    }
-    var title = b.name || b.title;
-    var out = [el("h3", "", title + (m.round === null ? "" : ", round " + m.round))];
-    itemLine(out, b.lines.filter(Boolean).join(" · "), "muted");
-    if (b.about) itemLine(out, b.about, "step-about");
-    itemLive(out, d, entry, b.now);
-    if (b.persona || b.id === "packet" || b.id === "collator") {
-      if (b.persona) {
-        var keys = b.marks.map(function (x) { return x.key; });
-        findings(out, rows(function (r) { return keys.indexOf(r.key) >= 0; }));
+    return {
+      id: JSON.stringify(entry.item), open: dv.folds, back: closeItem,
+      backLabel: dv.stack.length > 1 ? "← Back" : "← Findings",
+      go: function (key) {                      /* the focus stays on the arrow just used */
+        swap({ type: "finding", key: key });
+        renderPane();
+      },
+      row: function (r) {
+        return paneRow(r, rounds, function () { openInside({ type: "finding", key: r.key }, "f:" + r.key); });
+      },
+      pick: function (n, target) {
+        if (target) {
+          swap(target);
+          dv.sel = target.type === "box" ? target.id : null;
+        }
+        pickRound(n, runLib.runModel(dv.doc, null).newest);
+        renderPane();
       }
-      if (m.entry) out.push(loopPanel(m.entry, d.artifacts.gaps));
-      else itemLine(out, "artifacts " + m.why, "muted art-none");
-      itemRuns(out, b.runs);
-      itemCost(out, d, b);
-      return out;
-    }
-    itemRuns(out, b.runs);
-    itemCost(out, d, b);
-    if (b.id === "gates") itemChecks(out, m.checks);
-    if (b.id === "spec_review") {
-      out.push(el("h3", "", "Findings"));
-      var spec = (d.flow.findings || []).filter(function (f) { return f.node === "spec_review"; })
-        .map(function (f) { return f.key; });
-      findings(out, rows(function (r) { return spec.indexOf(r.key) >= 0; }));
-    }
-    if (b.id === "review_triage") {
-      out.push(el("h3", "", "Waived"));
-      findings(out, rows(function (r) { return r.group === "waived" && Math.max.apply(null, r.loops) === m.round; }), true);
-    }
-    return out;
+    };
   }
 
   /* an open item's nodes, or null when it is no longer there */
   function itemNodes(d, pane, entry) {
     var it = entry.item;
-    if (it.type === "finding") {
-      var hit = null;
-      pane.groups.forEach(function (g) { g.rows.forEach(function (r) { if (r.key === it.key) hit = r; }); });
-      return hit ? findingItem(hit, pane.rounds) : null;
-    }
-    if (it.type === "box") {
-      var m = runLib.runModel(d, it.round);
-      /* opened before the first round: that round's boxes are the same ones */
-      var same = m.ok && (it.round === null ? !m.rounds.length || m.round === m.rounds[0].n : m.round === it.round);
-      if (it.round === null && m.ok && m.rounds.length) {
-        m = runLib.runModel(d, m.rounds[0].n);
-        same = true;
-      }
-      var b = same && m.boxes.filter(function (x) { return x.id === it.id; })[0];
-      return b ? boxItem(d, m, b, pane, entry) : null;
-    }
     if (it.type === "run") return runItem(d, it.id);
     if (it.type === "ident") return identItem(d, it.name);
     if (it.type === "notes") return notesItem(d);
     if (it.type === "all") return allItem(d);
-    var chart = panelsLib.chartModel(d);
-    var found = (it.type === "bar" ? chart.bars : chart.diamonds).filter(function (x) { return x.key === it.key; })[0];
-    return found ? (it.type === "bar" ? barItem(d, found, entry) : decisionItem(found)) : null;
+    return null;
+  }
+
+  /* a box opened before the first round is that round's box once it starts */
+  function inRound(d, it) {
+    if (it.type !== "box" || it.round !== null) return it;
+    var m = runLib.runModel(d, null);
+    return m.ok && m.rounds.length ? { type: "box", id: it.id, round: m.rounds[0].n } : it;
+  }
+
+  /* SPEC-0658's part of a designed item: the lines as drawn and the live output above it, the
+     runs and costs below */
+  function itemExtras(d, entry) {
+    var it = inRound(d, entry.item), above = [], below = [];
+    if (it.type === "box") {
+      var m = runLib.runModel(d, it.round);
+      var b = m.ok && m.boxes.filter(function (x) { return x.id === it.id; })[0];
+      if (b) {
+        var whole = b.id === "spec" || b.id === "close" || b.id === "spec_review";
+        var round = whole && m.round !== null ? "round " + m.round : "";
+        itemLine(above, [round].concat(b.lines).filter(Boolean).join(" · "), "muted");
+        if (b.about) itemLine(above, b.about, "step-about");
+        itemLive(above, d, entry, b.now);
+        itemRuns(below, b.runs);
+        itemCost(below, d, b);
+      }
+    } else if (it.type === "bar") {
+      var bar = panelsLib.chartModel(d).bars.filter(function (x) { return x.key === it.key; })[0];
+      if (bar) {
+        if (bar.phase === "spec" || bar.phase === "close") itemLine(above, bar.stage + ", round " + bar.round, "muted");
+        itemLine(above, bar.from + " to " + bar.to + " · " + bar.duration + (bar.timedOut ? " · timed out" : ""), "muted");
+        if (bar.personas.length) itemLine(above, personasText(bar.personas), "muted");
+        itemLive(above, d, entry, bar.open && !bar.parked);
+        itemRuns(below, bar.runs);
+      }
+    }
+    return { above: above, below: below };
   }
 
   /* where the reader is, in whichever list or item is on screen */
@@ -3565,22 +3465,37 @@ function createApp(env) {
     if (!d || !host) return;
     keepScroll();
     var pane = panelsLib.paneModel(d);
-    var entry = null, nodes = null;
-    while (dv.stack.length && !nodes) {
+    var entry = null, nodes = null, model = null;
+    while (dv.stack.length && !nodes && !model) {
       entry = dv.stack[dv.stack.length - 1];
-      nodes = itemNodes(d, pane, entry);
-      if (!nodes) dv.stack.pop();          /* it is gone: back one level */
+      if (/^(finding|box|bar|decision)$/.test(entry.item.type)) model = itemsLib.itemModel(d, inRound(d, entry.item));
+      else nodes = itemNodes(d, pane, entry);
+      if (!nodes && !model) dv.stack.pop();          /* it is gone: back one level */
     }
-    if (!nodes) entry = null;
+    if (!nodes && !model) entry = null;
+    var extra = model ? itemExtras(d, entry) : null;
+    if (extra) nodes = extra.above.concat(extra.below);
     /* redrawn only when what it says changes; the live output is no part of that */
-    var sig = JSON.stringify([dv.stack.map(function (e) { return e.item; }),
+    var sig = JSON.stringify([dv.stack.map(function (e) { return e.item; }), model && JSON.stringify(model),
       nodes ? nodes.map(function (n) { return n === tailEl ? "" : n.textContent; }) : pane]);
-    if (sig === dv.paneSig) return;
+    if (sig === dv.paneSig) {
+      if (model) itemsLib.fit(host);                  /* its width may have changed */
+      return;
+    }
     dv.paneSig = sig;
     keepTail();
     var hadTail = doc.activeElement === tailEl;          /* moving it blurs it */
     var scroll;
-    if (entry) {
+    if (model) {
+      var both = itemsLib.renderItem(doc, model, itemUi(entry, pane.rounds));
+      scroll = both[1];
+      var own = Array.prototype.slice.call(scroll.children), said = scroll.textContent;
+      var above = extra.above.filter(function (n) { return n === tailEl || said.indexOf(n.textContent) < 0; });
+      scroll.replaceChildren.apply(scroll, above.concat(own, extra.below));
+      scroll.nwEntry = entry;
+      putKeepingFocus("drill-pane", both);
+      itemsLib.fit(host);
+    } else if (entry) {
       var back = keyed("back", button(dv.stack.length > 1 ? "← Back" : "← Findings", "tl-toggle pane-back", closeItem));
       scroll = el("div", "pane-scroll");
       nodes.forEach(function (n) { scroll.appendChild(n); });

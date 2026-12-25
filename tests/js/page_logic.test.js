@@ -952,7 +952,8 @@ test("SPEC-0649 a step that did not run opens by click and Enter and says what i
       open(runBox(t, id));
       assert.equal(t.app.drill().sel, id);
       assert.deepEqual(said(), [line]);
-      assert.ok(paneText(t).includes(label + ", round 3"), paneText(t));
+      // SPEC-0657: a whole stage's heading names no round; the drawn line does
+      assert.ok(paneText(t).includes(label) && paneText(t).includes("round 3"), paneText(t));
       runBox(t, id).click();                                // again: the list
       assert.equal(opened(t), null);
       assert.deepEqual(said(), []);
@@ -1026,7 +1027,7 @@ test("SPEC-0648 identity line: figures on hover, and by activating the time and 
 test("SPEC-0648 reload: round, selection, toggle, scroll, opened finding and focus are kept; no redraw without a change", DRILL_SKIP, async () => {
   const d = drillDoc();
   d.state.state = "IMPLEMENTING";
-  d.flow.findings = [{ key: "k1", title: "a finding", severity: "major", loops: [3], personas: ["conformance_reviewer"], node: "reviewers", detail: "why" }];
+  d.flow.findings = [{ key: "k1", title: "a finding", severity: "major", loops: [3], personas: ["conformance_reviewer"], node: "reviewers", detail: "why", lead: "why" }];
   const t = await openLive(d);
   const mark = () => flowCardOf(t).find((e) => e.attrs["data-k"] === "mark:conformance_reviewer:k1")[0];
   mark().key("Enter");
@@ -1067,7 +1068,7 @@ test("SPEC-0648 artifacts: the packet, collator and reviewer show the round's da
   const detail = () => t.doc.getElementById("drill-pane").textContent;
   assert.ok(!detail().includes("dataflow"));
   nodeOf(t, "review_packet").click();
-  assert.ok(detail().includes("Loop 1 dataflow") && detail().includes("Acceptance criteria"), detail());
+  assert.ok(detail().includes("Packet, round 1") && detail().includes("Acceptance criteria"), detail());
   nodeOf(t, "collator").click();
   assert.ok(detail().includes("Out of scope"), detail());
 });
@@ -2501,7 +2502,7 @@ const paneDoc = () => {
   d.state.state = "IMPLEMENTING";
   d.flow.findings = [
     { key: "k1", title: "open one", severity: "major", status: "open", loops: [2, 3], personas: ["conformance_reviewer"], node: "reviewers", detail: "why" },
-    { key: "k2", title: "let go", severity: "nit", status: "waived", waived_by: "human", waive_reason: "known and fine", loops: [3], personas: ["test_reviewer"], node: "reviewers", detail: "d2" },
+    { key: "k2", title: "let go", severity: "nit", status: "waived", waived_by: "human", waive_reason: "known and fine", loops: [3], personas: ["test_reviewer"], node: "reviewers", detail: "d2", lead: "d2" },
     { key: "k3", title: "from the spec", severity: "minor", status: null, loops: [1], personas: ["spec_reviewer"], node: "spec_review", detail: "d3" }];
   return d;
 };
@@ -2517,16 +2518,24 @@ test("SPEC-0650 open: rows, bars, diamonds and boxes open in the pane; Escape an
   assert.ok(pane().includes("Still open 1") && pane().includes("Waived 1") && pane().includes("From the spec review 1"), pane());
   // a row: click, then the back button
   byKey(t, "drill-pane", "f:k2").click();
-  assert.ok(pane().includes("Waived by the human: known and fine") && pane().includes("d2"), pane());
+  assert.ok(pane().includes("Waived by the human") && pane().includes("known and fine") && pane().includes("d2"), pane());
   assert.equal(t.doc.activeElement, byKey(t, "drill-pane", "back"));
   byKey(t, "drill-pane", "back").click();
   assert.ok(pane().includes("Still open 1"));
+  assert.equal(t.doc.activeElement, byKey(t, "drill-pane", "f:k2"));
+  // previous and next keep the focus; the way back still leads to the first row
+  byKey(t, "drill-pane", "f:k2").click();
+  byKey(t, "drill-pane", "nav-next").focus();
+  byKey(t, "drill-pane", "nav-next").click();
+  assert.notEqual(opened(t).key, "k2");
+  assert.equal(t.doc.activeElement, byKey(t, "drill-pane", "nav-next"));
+  pressEscape(t);
   assert.equal(t.doc.activeElement, byKey(t, "drill-pane", "f:k2"));
   // a bar by Enter, then Escape
   const bar = barsOf(t).find((b) => b.attrs["data-k"].startsWith("visit:1:implement:")), key = bar.attrs["data-k"];
   bar.key("Enter");
   assert.equal(opened(t).type, "bar");
-  assert.ok(pane().includes("Implement, round 1") && pane().includes("Runs"), pane());
+  assert.ok(pane().includes("Implement, round 1") && pane().includes("cost"), pane());
   assert.equal(t.app.drill().round, 1, "opening a bar of another round picks it");
   pressEscape(t);
   assert.equal(opened(t), null);
@@ -2544,8 +2553,8 @@ test("SPEC-0650 boxes: every kind states its content; a second activation return
   const d = paneDoc();
   const t = await openDrill(d);
   const pane = () => paneOf(t).textContent;
-  for (const [box, words] of [["spec", ["Spec, round 3", "Runs"]], ["implement", ["Implement, round 3", "Runs"]],
-    ["gates", ["Gates, round 3", "Gate checks"]]]) {
+  for (const [box, words] of [["spec", ["Spec", "From the spec review"]], ["implement", ["Implement, round 3", "cost"]],
+    ["gates", ["Gates, round 3", "time"]]]) {
     const node = byKey(t, "drill-draw", "box:" + box);
     assert.ok(!node.classList.contains("is-off"), box);
     node.key("Enter");
@@ -2628,7 +2637,7 @@ test("SPEC-0650 reload: the opened item, its scroll and the focus are kept", DRI
   byKey(t, "drill-pane", "back").focus();
   await t.pass(10000);
   assert.equal(scroll(), old, "the same words: not rebuilt");
-  t.current.flow.findings[0].detail = "more";
+  t.current.flow.findings[0].lead = "more";
   await t.pass(10000);
   assert.notEqual(scroll(), old);
   assert.equal(scroll().scrollTop, 33);
@@ -2663,9 +2672,9 @@ test("SPEC-0650 boxes: spec review, gate triage, triage, divergence, closing and
     return paneOf(t).textContent;
   };
   const closing = open("close");
-  assert.ok(closing.includes("Closing, round " + last) && closing.includes("Runs"), closing);
-  for (const [box, words] of [["gate_triage", ["Gate triage, round " + last, "Runs", "$0.50"]],
-    ["divergence", ["Divergence, round " + last, "Runs"]],
+  assert.ok(closing.includes("Closing") && closing.includes("outcome"), closing);
+  for (const [box, words] of [["gate_triage", ["Gate triage, round " + last, "No triage is recorded", "$0.50"]],
+    ["divergence", ["Divergence, round " + last, "$0.50"]],
     ["review_triage", ["Review triage, round " + last, "Waived", "let go", "known and fine"]],
     ["packet", ["artifacts"]], ["collator", ["artifacts"]]]) {
     const got = open(box);
@@ -2673,7 +2682,7 @@ test("SPEC-0650 boxes: spec review, gate triage, triage, divergence, closing and
   }
   byKey(t, "drill-rounds", "round:1").click();
   const spec = open("spec_review");
-  assert.ok(spec.includes("Spec review, round 1") && spec.includes("from the spec"), spec);
+  assert.ok(spec.includes("Spec review") && spec.includes("from the spec"), spec);
 });
 
 // AC6, AC7: a finding folded into `+N` marks that control, and what `+N` opened returns to it
@@ -2733,16 +2742,15 @@ test("SPEC-0650 bars: a parked bar says why; a gate bar lists its checks and run
     barsOf(t).find((b) => b.attrs["data-k"] === "visit:" + v.round + ":" + v.phase + ":" + v.start).click();
     return paneOf(t).textContent;
   };
-  const times = /\d\d:\d\d to \d\d:\d\d · \d+[smh]/;
+  const times = /\d\d:\d\d to \d\d:\d\d/;
   const stopped = open(parked);
   assert.match(stopped, times);
-  assert.ok(stopped.includes("Park reason: budget_cap") && stopped.includes("out of money"), stopped);
+  assert.ok(stopped.includes("Parked: budget cap") && stopped.includes("out of money"), stopped);
   const checked = open(gate);
-  assert.match(checked, times);
-  for (const w of ["Gates, round 3", "gate_triager", "done · 1m · $0.50", "Gate checks", "unit", "fail · 1m", "lint", "pass · 5s"]) {
+  for (const w of ["Gates, round 3", "✗ failed", "Checks", "✗ unit", "1m · fail", "✓ lint", "5s"]) {
     assert.ok(checked.includes(w), w + ": " + checked);
   }
-  assert.ok(!checked.includes("Park reason"));
+  assert.ok(!checked.includes("Parked"));
 });
 
 // ---- SPEC-0658: the pane holds everything opened -------------------------------------------

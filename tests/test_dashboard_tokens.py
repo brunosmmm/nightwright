@@ -216,7 +216,9 @@ def test_wait_and_fail_are_used_only_where_stated():
         ".say-wait", ".tk-box.is-held", ".tk-step.is-parked", ".tk-step.is-waiting",  # SPEC-0640
         ".tk-step.is-parked i", ".tk-step.is-waiting i",
         ".run-mark.is-minor .run-sev",                       # SPEC-0648: a finding's mark
-        ".pane-sev.is-minor"}                                # SPEC-0650: the same mark, in the pane
+        ".pane-sev.is-minor",                                # SPEC-0650: the same mark, in the pane
+        ".item-body .it-step.is-there", ".item-body .it-ac.is-partly",        # SPEC-0657
+        ".it-steps li.is-warn .it-icon"}
     assert users_of("--c-fail") == {".pane-sev.is-hi", ".tc-bar.is-bad .tc-fill",     # SPEC-0650
                                     ".dot.red", "progress.crit", ".live.is-offline", ".msg.err",
                                     ".tone-bad", ".tl-kid.tone-bad",
@@ -226,6 +228,9 @@ def test_wait_and_fail_are_used_only_where_stated():
                                     ".run-back", ".run-arrow", ".run-node.is-bad .run-box",   # SPEC-0648
                                     ".run-graph .run-score.is-fail", ".run-mark.is-hi .run-sev",
                                     ".run-regate",            # SPEC-0649: closing to gate triage
+                                    ".it-removed", ".it-diff tr.is-del", ".item-body .it-ac.is-not",   # SPEC-0657
+                                    ".it-tile.is-fail b", ".it-fail",
+                                    ".it-call", ".it-fill.is-fail", ".it-steps li.is-bad .it-icon",
                                     TIMEOUT_BOX}
     assert not (users_of("--c-wait") | users_of("--c-fail")) & set(NOTICES)
 

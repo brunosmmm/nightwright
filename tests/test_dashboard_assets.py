@@ -16,6 +16,7 @@ FILES = {"index.html": "text/html; charset=utf-8", "app.js": "application/javasc
          "lanes.js": "application/javascript; charset=utf-8",
          "runpage.js": "application/javascript; charset=utf-8",
          "runpanels.js": "application/javascript; charset=utf-8",
+         "runitems.js": "application/javascript; charset=utf-8",
          "theme.js": "application/javascript; charset=utf-8"}
 SVG_NS = "http://www.w3.org/2000/svg"                        # SPEC-0610: createElementNS only
 
@@ -27,11 +28,12 @@ def shipped(name):
 def test_read_asset_allow_table():
     for path, name in (("/", "index.html"), ("/app.js", "app.js"), ("/app.css", "app.css"),
                        ("/flow.js", "flow.js"), ("/lanes.js", "lanes.js"), ("/runpage.js", "runpage.js"), ("/runpanels.js", "runpanels.js"),
+                       ("/runitems.js", "runitems.js"),
                        ("/theme.js", "theme.js")):
         data, ctype = assets.read_asset(path)
         assert data == shipped(name).encode("utf-8") and data
         assert ctype == FILES[name]
-    assert set(assets.ROUTES) == {"/", "/app.js", "/app.css", "/flow.js", "/lanes.js", "/runpage.js", "/runpanels.js",
+    assert set(assets.ROUTES) == {"/", "/app.js", "/app.css", "/flow.js", "/lanes.js", "/runpage.js", "/runpanels.js", "/runitems.js",
                                   "/theme.js"}
 
 
@@ -50,7 +52,7 @@ FORBIDDEN_JS = ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"
                 'setAttribute("style"', "setAttribute('style'"]
 
 
-@pytest.mark.parametrize("name", ["app.js", "flow.js", "lanes.js", "runpage.js", "runpanels.js", "theme.js"])
+@pytest.mark.parametrize("name", ["app.js", "flow.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "theme.js"])
 def test_app_js_forbidden_tokens(name):
     js = shipped(name)
     assert [t for t in FORBIDDEN_JS if t in js] == []
@@ -381,7 +383,8 @@ def test_the_campaign_page_drawing_replaced_the_time_bar_and_flow_block():
     for gone in ("drill-title", "drill-time", "drill-flow"):
         assert f'id="{gone}"' not in html
     assert html.index('src="/flow.js" defer') < html.index('src="/runpage.js" defer') < html.index(
-        'src="/runpanels.js" defer') < html.index('src="/app.js" defer')
+        'src="/runpanels.js" defer') < html.index(
+        'src="/runitems.js" defer') < html.index('src="/app.js" defer')
     for name in ("runpage.js", "runpanels.js"):          # SPEC-0650: the chart too
         js = shipped(name)
         assert not re.search(r"\.style\b|[\"']style[\"']|#[0-9a-fA-F]{3,8}\b|rgb\(|hsl\(", js), name
