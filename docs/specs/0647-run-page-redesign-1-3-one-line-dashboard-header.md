@@ -226,6 +226,15 @@ text. A value the ledger lacks is null. Every list is in ledger order and may be
   stopped the pill and reason say `offline` and the banner shows. Screenshots checked against the
   mockup.
 
+### Test record (2026-12-25, after review)
+
+- Added: verdict fields that the joined text cannot give back, the matching rules (two or no
+  items, other files, title or run, `must_fix[]`, the title before the blocker rewrite), the
+  20,000 cut and a project-declared reviewer through the endpoint, and the ellipsized reason at
+  821 px. `tests/test_flow.py`, `test_dashboard_campaign.py` and `test_dashboard_layout.py`
+  pass (81). With the verdict path forced off, three of the new tests fail. No product code
+  changed.
+
 ### As shipped
 
 - An unscored round closes at a transition to any state other than `REVIEWING`, `PARKED` or

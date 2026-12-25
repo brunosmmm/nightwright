@@ -706,6 +706,62 @@ def test_parts_come_from_the_verdict_fields():
     assert row["detail_cut"] is False
 
 
+# a verdict item whose values the joined text cannot give back: the splitter reads other parts
+AMBIGUOUS = {"title": "t", "detail": "it breaks", "files": ["a.py"],
+             "suggested_fix": "mend it\nDone when: not this",
+             "acceptance": "it works\nFix: nor this\nDone when: the log says so"}
+EXACT = ("it breaks", AMBIGUOUS["suggested_fix"], AMBIGUOUS["acceptance"])
+
+
+def _parts(row):
+    return row["problem"], row["fix"], row["done_when"]
+
+
+def _split_of(item):
+    split = PS.split_finding_text(Q.finding_detail(item))
+    assert split != EXACT                  # else a fallback could not be told from a match
+    return split
+
+
+def test_the_verdict_fields_win_over_the_joined_text():
+    assert _parts(_finding(_finding_ledger(AMBIGUOUS))) == EXACT
+    assert _split_of(AMBIGUOUS)
+
+
+@pytest.mark.parametrize("other", [
+    [dict(AMBIGUOUS)],                                   # two items match
+    None])                                               # no item at all
+def test_no_single_matching_item_falls_back_to_the_joined_text(other):
+    end, event = _finding_ledger(AMBIGUOUS)
+    end["verdict"] = {"findings": [AMBIGUOUS], "must_fix": other} if other else {"findings": []}
+    assert _parts(_finding([end, event])) == _split_of(AMBIGUOUS)
+
+
+@pytest.mark.parametrize("change", [{"files": ["b.py"]}, {"title": "another"}])
+def test_a_differing_item_is_not_matched(change):
+    end, event = _finding_ledger(AMBIGUOUS)
+    end["verdict"] = {"findings": [{**AMBIGUOUS, **change}]}
+    assert _parts(_finding([end, event])) == _split_of(AMBIGUOUS)
+
+
+def test_another_runs_verdict_is_not_matched():
+    end, event = _finding_ledger(AMBIGUOUS)
+    assert _parts(_finding([{**end, "run_id": "r2"}, event])) == _split_of(AMBIGUOUS)
+
+
+def test_a_must_fix_item_is_matched():
+    item = {"title": "t", "detail": "broken", "files": ["a.py"], "acceptance": "works"}
+    end, event = _finding_ledger(item, detail="broken")    # the queue records `detail` alone
+    end["verdict"] = {"must_fix": [item]}
+    assert _parts(_finding([end, event])) == ("broken", None, "works")
+
+
+def test_an_item_is_matched_on_the_events_title_before_the_blocker_rewrite():
+    item = {**AMBIGUOUS, "title": "implementer blocker"}
+    row = _finding(_finding_ledger(item))
+    assert row["title"] == "it breaks" and _parts(row) == EXACT
+
+
 @pytest.mark.parametrize("kw", [{"verdict": False}, {"verdict_ok": False}])
 def test_parts_come_from_the_joined_text_without_a_usable_verdict(kw):
     item = {"title": "t", "detail": "broken\nbadly", "suggested_fix": "mend\nit",

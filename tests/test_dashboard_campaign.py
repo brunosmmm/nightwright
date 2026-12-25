@@ -222,3 +222,33 @@ def test_a_facts_failure_fails_alone(world, monkeypatch):
     d = CP.build(world["cfg"], ACTIVE)
     assert d["facts"] == {"error": "ValueError: no facts"}
     assert d["flow"]["nodes"] and d["runs"] and d["story"]["loops"] is not None
+
+
+def test_the_endpoint_cuts_a_finding_at_20000(world):
+    S.append_event(world["cfg"], ACTIVE, "finding", {
+        "persona": "test_reviewer", "severity": "major", "gate": None, "title": "huge one",
+        "files": [], "detail": "y" * 25_000})
+    d = json.loads(get(world["port"], f"/api/campaigns/{ACTIVE}")[1])
+    (row,) = [f for f in d["flow"]["findings"] if f["title"] == "huge one"]
+    assert len(row["detail"]) == len(row["problem"]) == 20_000 and row["detail_cut"] is True
+
+
+def test_the_endpoint_lists_a_project_declared_reviewer_in_rounds(world, tmp_path):
+    cfg = world["cfg"]
+    personas = tmp_path / "repo" / ".nw" / "personas"
+    personas.mkdir(parents=True)
+    (personas / "docs_reviewer.yaml").write_text(
+        "schema: nw.persona.v1\nname: docs_reviewer\nrole: reviewer\n"
+        "template: docs_reviewer.md\n")
+    (personas / "docs_reviewer.md").write_text("Review the docs.\n")
+    state = S.read_state(cfg, ACTIVE)
+    state["repo"] = {**(state.get("repo") or {}), "root": str(tmp_path / "repo")}
+    S.write_state(cfg, ACTIVE, state)
+    S.append_event(cfg, ACTIVE, "transition",
+                   {"from": "GATING", "to": "REVIEWING", "reason": "gates_green"})
+    S.append_event(cfg, ACTIVE, "run.start", {
+        "persona": "docs_reviewer", "run_id": "003-docs_reviewer", "model": "opus",
+        "effort": "high", "max_budget_usd": 1, "timeout_s": 60, "permission_mode": "default",
+        "prompt_sha256": "0" * 64})
+    (r,) = CP.build(cfg, ACTIVE)["facts"]["rounds"]
+    assert [x["persona"] for x in r["reviewers"]] == ["docs_reviewer"]

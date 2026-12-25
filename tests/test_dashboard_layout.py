@@ -216,6 +216,9 @@ def test_the_wide_header_is_one_row_of_44_px(header_snapshot, tmp_path, width, l
     assert got["select"]["right"] >= got["status"]["right"] - 1          # at the right end
     assert 0 <= got["campaigns"]["left"] - got["live"]["right"] <= 10    # the status gap
     assert got["title"] == got["reason"]
+    # the long reason does not fit the narrower row: ellipsized, its full text in the title
+    if width == 821:
+        assert got["cut"] is long_reason
     if long_reason:
         assert got["reason"].startswith("stale lease, draining, stale code, "), got["reason"]
         assert "in error" in got["reason"]
