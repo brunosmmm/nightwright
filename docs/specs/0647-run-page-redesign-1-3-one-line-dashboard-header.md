@@ -2,9 +2,10 @@
 id: SPEC-0647
 title: "Run page redesign 1/3: one-line dashboard header, and full findings, scores and checks as data"
 short_title: "Run page 1/3: header and data"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-25
+updated: 2026-12-25
 kind: feature
 tags: [dashboard]
 source_idea: IDEA-1604
