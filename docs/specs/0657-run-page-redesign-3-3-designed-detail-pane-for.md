@@ -150,9 +150,27 @@ tinted `--c-ok` and `--c-fail` at 12%. A `⋯` gap row separates hunks. A diff i
 A time bar of the Implement, Gates or Review row shows that visit; a box shows the shown round; Spec
 and Closing (or Merged) show the whole stage. Box runs and bar runs are the ones SPEC-0650 lists.
 
+**Several runs in one view.** The shown visits are the ones this view covers; "latest" is by `ts`
+for events and by `started_at` for runs.
+
+- **Gates** (and the checks of Closing): when the shown visits hold more than one gate run (a
+  `facts.gates[]` item), the big result and the check list come from the last one (as the Gates box
+  does). Each earlier run with a failed check follows under `Earlier runs`, with its failed checks
+  and their error text. The big time is the shown visits' total.
+- **Spec review** and **Gate triage:** the big numbers (verdict, and the time and cost of that run)
+  and `What it found` come from the latest review or triage of the view (the campaign for Spec
+  review, the round for Gate triage). With more than one, each is also listed as a step with its
+  verdict and time.
+- **Divergence** takes `disposition` and signals the same way. **Triage** shows every waived finding
+  of the round's review triages; the last reason for a key wins.
+- **Implement:** time and cost are totals, the timeout note appears when any run timed out, and the
+  outcome tile comes from the latest implementer run.
+- **Reviewer:** score and verdict come from `facts.rounds[]` (the persona's latest run); time and
+  cost are the sums of its runs in the round.
+
 | Item | Content |
 |---|---|
-| Implement | big time, cost or `cost not recorded`; when a run timed out, a note saying so and that the work went on to the next step; commits (short sha and subject) made in it; bar per round |
+| Implement | big time, cost or `cost not recorded`, and, when that run did not time out and reported a status, `✓ done`, `◐ partly done` or `✗ blocked` (the run's `verdict_status` `done`, `partial`, `blocked`; any other value gives no tile); when a run timed out, a note saying so and that the work went on to the next step; commits (short sha and subject) made in it; bar per round; the steps inside the visit |
 | Gates | big result and time; failed checks first, each with its error text in a monospace block; then the other checks, each with its own bar; bar per round |
 | Review | score against the pass mark (a gauge with the mark); score per round; agent bars |
 | Reviewer box or mark-less reviewer | big score and verdict, time, cost; finding rows it raised in the round (or `Nothing raised`); its score per round |
@@ -170,6 +188,10 @@ and Closing (or Merged) show the whole stage. Box runs and bar runs are the ones
 Steps come from `facts.parks`, `resumes`, `commits`, `closes`, `followups` and `gates` inside the
 item's time span, in `ts` order, each with an icon and words built from those fields. The park
 detail and resume note are shown as given.
+
+Where this spec and the mockup differ, this spec wins. Known differences: it says
+`cost not recorded` (the mockup: `cost unknown`), the timeout note names no time limit, and earlier
+gate runs, triages and reviews are listed as above.
 
 Ledger-gap, `overwritten`, `unreadable` and collation-failed or -skipped notes that `loopPanel`
 showed stay at the top of the Packet, Collator and reviewer views. Where a round has no artifacts
@@ -210,6 +232,11 @@ entry, those views show one line saying the artifacts are missing and what the b
 - [ ] `tools/dashboard_contrast.py` checks the diff text on both tints in both themes and exits 0.
 - [ ] The additive fields of sections 2 and 3 are served; existing fields are unchanged.
 - [ ] A failed gate check comes first with its error text; each check has a bar.
+- [ ] With several gate runs in the shown visits, the big result and check list come from the last
+      one, no check is listed twice there, and earlier failures are under `Earlier runs`; Gate triage
+      and Spec review take their big numbers from the latest event and list each as a step.
+- [ ] The Implement view shows the outcome tile (only for a run that did not time out and reported a
+      status) and the steps inside the visit.
 - [ ] Gate triage, Triage and Divergence show their exact sentence when they did not run.
 - [ ] A waived finding shows its reason in its own block, in its view and in the Triage view.
 - [ ] A round with no recorded cost says `cost not recorded`.
@@ -217,7 +244,8 @@ entry, those views show one line saying the artifacts are missing and what the b
 - [ ] A live refresh keeps the open item, folds, `Show all`, focus and scroll position.
 - [ ] Every control works by keyboard and touch, in both themes; no sideways scroll at 390x844.
 - [ ] `runitems.js` is served and packaged; page layout and pane size are unchanged.
-- [ ] The live views match the mockup's on SPEC-0643, SPEC-0520 and SPEC-0646.
+- [ ] The live views match the mockup's on SPEC-0643, SPEC-0520 and SPEC-0646; where this spec and
+      the mockup differ, this spec wins, and each difference is recorded here.
 
 ## Test plan
 
@@ -230,7 +258,11 @@ entry, those views show one line saying the artifacts are missing and what the b
     `tests/test_dashboard_run_items.py` (new, `pytestmark = pytest.mark.fast`): each item type of
     the table from a fixture; omitted blocks; not-run sentences; failed check first; cost not
     recorded; previous/next; life line; markup text stays text; no `innerHTML` in the source; folds
-    and `Show all` survive a re-render; a gone item returns null.
+    and `Show all` survive a re-render; a gone item returns null; one Gates visit with two gate runs
+    (fail, then pass: the big result is passed, each check is listed once, the failure and its error
+    text are under `Earlier runs`); two gate triages in a round and two spec reviews (latest in the
+    big numbers, both as steps); the Implement outcome tile for `done`, `partial`, `blocked`, a
+    timed-out run and no status, and its steps.
   - `tests/test_run_facts.py`: the new facts fields, `error` cut and cleaned.
   - `tests/test_agentic_artifacts.py`: `acs[].text`.
   - `tests/test_flow.py`: findings carry `lead`, `rest`, `diffs`, `fix_blocks`.
