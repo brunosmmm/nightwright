@@ -74,6 +74,11 @@ Paths are under `src/nightwright/agentic/dashboard/static/`.
   overlapping, the side steps and the send-back and re-gate lines included. Each further reviewer
   adds 48 px to the smallest height; a drawing taller than its host scrolls inside the panel. Below
   its 1200 px minimum width the drawing swipes inside its panel.
+- From 821 px the flow panel has no vertical padding around its header row and drawing, and its
+  header row is at most 40 px high, so at 1280x680 the drawing host is at least 250 px. The drawing
+  is never laid out below the smallest height (250 px, plus 48 px per reviewer beyond 3): in a
+  shorter host, for example one that loses height to the horizontal scrollbar below 1200 px or to a
+  wrapped header row, it keeps that height and scrolls vertically inside the panel.
 - The time panel's chart takes the panel's remaining height. Below 170 px it keeps 170 px and
   scrolls inside the panel.
 - The pane loses its `clamp(280px,40vh,360px)` height and fills its grid cell; its list or item
@@ -121,8 +126,10 @@ cause. Everything else in the card stays, including the estimated-cost sentence 
   reviewers, 48 px more for each further one). The chart is as high as its stage rows at 44 px each
   plus the decision row (44 px) and the axis, and keeps its 900 px minimum width. The decision card
   is as high as its content.
-- Every control on the campaign page is at least 44 px high and wide, and flow boxes (side steps
-  included) are at least 44 px high.
+- Every control in `#drill` is at least 44 px high and wide, and flow boxes (side steps included)
+  are at least 44 px high. The 44 px rule and its test cover `#drill` (identity line, panels, pane
+  and decision card, including the `summary` elements; a radio's target is its label). The shared
+  header `#topbar` is not part of it and is not changed.
 - Marks, `+N`, bars, diamonds and round bands are closer together than that, so they are not
   targets of their own (no `tabindex`, no pointer events):
   - a reviewer box opens the reviewer item, whose finding rows are targets;
@@ -144,9 +151,11 @@ cause. Everything else in the card stays, including the estimated-cost sentence 
   Data keys and run ids do not change.
 - The flow header has the muted hint `line width is the number of findings passed on`, ellipsized
   when short of room and hidden on phones.
-- A line of the drawing is blue (`--c-time-4`) when work was carried along it, that is, the step it
-  leads to (for a side-step stem, the side step) ran in the shown round. A line to a faint dashed
-  step is grey (`--grey`). The send-back and re-gate lines stay red.
+- A line is blue (`--c-time-4`) when the step it leads to (for a side-step stem, the side step) is
+  not drawn faint dashed in the shown round, and grey (`--grey`) otherwise. The Collator to Triage
+  line is the exception: it is blue whenever the Collator kept at least one finding, whether or not
+  Triage ran (with none kept it follows the general rule). The send-back and re-gate lines stay
+  red.
 - The line from Collator to Triage is as thick as the number of findings the Collator kept, by the
   same `lineWidth` as the reviewers' lines (1.5 px when none or no collation).
 - The panel titles `Flow`, `Time` and `Findings` are in sentence case, not upper-cased by CSS.
@@ -174,6 +183,7 @@ campaigns" use stay as they are.
   the page is 620 px high, scrolls, and nothing is clipped.
 - [ ] At 1280x680 with 3 reviewers every label of the drawing is inside its box or chip and no
   boxes overlap; the drawing and the chart are sized to their panels, also after a window resize.
+  At 821x680 the drawing keeps at least its smallest height and nothing of it is clipped.
 - [ ] The identity line is one line of about 40 px at 1280 px, with the "all campaigns" link in it,
   no card, a large title, and state, time and cost as plain text with the gauge; a merged campaign
   reads `Merged` with no loop number.
@@ -182,15 +192,17 @@ campaigns" use stay as they are.
 - [ ] A parked campaign shows the decision card in the chart's place, with its actions, and the
   card has neither the campaign title nor a cost gauge.
 - [ ] At 390x844: one column, the drawing swipes inside its panel, no sideways page overflow, every
-  target on the campaign page is at least 44 px high and wide, and marks, `+N`, bars and diamonds
-  are not targets.
+  target in `#drill` (identity line, panels, pane and decision card, including the `summary`
+  elements; a radio's target is its label) is at least 44 px high and wide, and marks, `+N`, bars
+  and diamonds are not targets. The shared header `#topbar` is not covered and is not changed.
 - [ ] At 390x844 every finding, bar visit and decision is still reachable: through its reviewer
   item, or through its chart row's item.
 - [ ] On a computer the round buttons are about 28 px high with the sign first, the three reviewers
   read `Conformance`, `Tests` and `Adversarial`, the line-width hint is shown, and the panel titles
   are in sentence case.
-- [ ] Lines where work was carried are blue and others grey, and the Collator to Triage line's
-  width follows the findings kept.
+- [ ] Lines to steps not drawn faint dashed are blue and the others grey; the Collator to Triage
+  line is blue whenever findings were kept, also when Triage was not needed, and its width follows
+  the findings kept.
 
 ## Test plan
 
@@ -205,14 +217,18 @@ No new test module: the existing ones are extended and keep their speed-tier mar
     25 findings): `scrollHeight` equals the frame height, `scrollWidth` does not exceed its width,
     the panels are placed as above with 10 px gaps, the flow panel at 1440x900 is 375 to 395 px
     high, the identity line is 36 to 44 px high, round buttons are 26 to 30 px high, the titles'
-    computed `text-transform` is `none`, and the 25-finding list scrolls inside the pane;
+    computed `text-transform` is `none`, and the 25-finding list scrolls inside the pane; at
+    1280x680 the drawing host is at least 250 px high;
   - the same four with `All events` open: still no page scroll;
-  - 821x680: the same no-scroll assertions, and the drawing swipes inside its panel;
+  - 821x680: the same no-scroll assertions, the drawing swipes inside its panel and is at least
+    250 px high, and the send-back line's label is reachable by scrolling the drawing host, with
+    nothing clipped;
   - 1280x500: `scrollHeight` is 620, both bottom panels end within it, and none is clipped by an
     `overflow: hidden` ancestor;
   - 390x844: one column, no sideways overflow, the drawing 340 px high and swiping in its panel,
-    every target on the page at least 44x44, no mark, `+N`, bar or diamond focusable or taking
-    pointer events;
+    every target in `#drill` (identity line, panels, pane and decision card, including the
+    `summary` elements; a radio's target is its label) at least 44x44, with `#topbar` not covered,
+    and no mark, `+N`, bar or diamond focusable or taking pointer events;
   - a resize of the frame from 1280x680 to 1440x900 and across 820 px redraws the drawing and the
     chart to their hosts' sizes;
   - the drawing label and overlap checks at the 1280x680 drawing height with 3 reviewers, and with
@@ -226,7 +242,8 @@ No new test module: the existing ones are extended and keep their speed-tier mar
   and surviving a reload; the parked card without title and gauge, with its actions and typed text
   kept; on a narrow window the stage-row and decision-row items and their pushed entries; round
   button text with the sign first; reviewer names; line classes for carried and not carried; the
-  Collator to Triage width for several findings kept and for none.
+  Collator to Triage width for several findings kept and for none; findings kept with Triage not
+  needed gives a blue Collator to Triage line of the kept width.
 - `tests/test_dashboard_assets.py`: the existing CSP and colour checks pass; the back link is inside
   the identity line.
 
