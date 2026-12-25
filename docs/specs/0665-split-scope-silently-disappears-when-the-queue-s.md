@@ -2,10 +2,11 @@
 id: SPEC-0665
 title: "Split remainders are accounted: an epic cannot close over open scope"
 short_title: "Epics cannot close over open scope"
-status: proposed
+status: accepted
 source_idea: IDEA-961
 owner: user
 created: 2026-12-25
+updated: 2026-12-25
 kind: feature
 tags: [process, specs, epic]
 ---
