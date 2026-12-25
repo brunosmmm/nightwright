@@ -475,7 +475,7 @@ def _actions(cfg, rows) -> None:
 
 def build(cfg) -> dict:
     """The roadmap document. Raises ValueError without an internal specs directory."""
-    with Q.read_once():
+    with Q.read_once(reuse_parsed=True):
         return _build(cfg)
 
 

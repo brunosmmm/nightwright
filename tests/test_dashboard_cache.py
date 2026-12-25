@@ -8,6 +8,7 @@ import pytest
 from fixtures.dashboard_data import ACTIVE, seed
 from nightwright import org as ORG
 from nightwright.agentic import events as E
+from nightwright.agentic import queue as Q
 from nightwright.agentic import schemas as SC
 from nightwright.agentic import store as S
 from nightwright.agentic.dashboard import snapshot as SN
@@ -288,3 +289,28 @@ def test_one_snapshot_loads_the_org_ideas_once(fx, monkeypatch, queued):
     assert doc["backlog"]["count"] == queued
     assert "not found" in doc["backlog"]["top"][0]["blocked_by"][0]
     assert len(loads) == 1
+
+
+def test_views_parse_the_org_files_again_only_after_a_change(tmp_path, monkeypatch):
+    """SPEC-0656: a later view reuses the parse; an org write is still seen by the next one,
+    and any reader outside the dashboard views parses afresh."""
+    org = tmp_path / "ideas.org"
+    org.write_text("#+TODO: IDEA | PROMOTED\n* IDEA One\n:PROPERTIES:\n:ID: IDEA-0801\n:END:\n")
+    cfg = {"org_files": [str(org)], "org_todo_keywords": ["TODO", "|", "DONE"],
+           "org_idea_keywords": ["IDEA", "|", "PROMOTED"]}
+    parses, real = [], ORG.orgparse.load
+    monkeypatch.setattr(ORG.orgparse, "load",
+                        lambda f, *a, **k: (parses.append(1) if isinstance(f, str) else None)
+                        or real(f, *a, **k))
+    ORG.invalidate_tasks_cache()
+
+    def view():
+        with Q.read_once(reuse_parsed=True):
+            return [t.properties.get("ID") for t in Q._ideas(cfg)]
+    assert view() == view() == ["IDEA-0801"] and len(parses) == 1
+    with open(org, "a") as f:
+        f.write("* IDEA Two\n:PROPERTIES:\n:ID: IDEA-0802\n:END:\n")
+    assert view() == ["IDEA-0801", "IDEA-0802"] and len(parses) == 2
+    with Q.read_once():
+        Q._ideas(cfg)
+    assert len(parses) == 3

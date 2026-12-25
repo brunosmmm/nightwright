@@ -42,6 +42,10 @@ snapshot while one caller rebuilds.
 ## Design
 
 - `dashboard/snapshot.py` `build`: `dashboard_payload` runs inside `Q.read_once()`.
+- `read_once(reuse_parsed=True)`, used by the snapshot and the roadmap, keeps the last parse
+  while no org file moved (`org_files_mtime_signature`), and drops it when a file was written
+  during the parse. Without it, a rebuild every few seconds kept the interpreter busy and the
+  campaign and roadmap pages timed out. Every other reader still parses afresh.
 - `queue.py` `_tick`: the readiness loop over queued campaigns runs inside `read_once()`. The
   memo ends with the loop. Admission still checks each campaign again under its item lock.
 - `SnapshotCache._build` stamps the age after the builder returns. `get()` takes the lock without
@@ -60,6 +64,7 @@ snapshot while one caller rebuilds.
 - [x] One snapshot build calls `load_tasks` once with 1 and with 15 queued ideas.
 - [x] A build slower than `max_stale_s` serves later callers without a rebuild.
 - [x] While a rebuild runs, `get()` returns the previous snapshot and `expire()` does not wait.
+- [x] A later dashboard view parses org files again only after one of them changed.
 - [ ] The live `/api/snapshot` answers with the real queue.
 
 ## Test plan
@@ -70,6 +75,6 @@ snapshot while one caller rebuilds.
 
 ## Definition of done
 
-- [x] Automated tests pass: cache tests 14, `tests/test_agentic_queue.py` 192.
+- [x] Automated tests pass: cache tests 15, `tests/test_agentic_queue.py` 192.
 - [ ] Live check after the merge.
 - [ ] `docs/LEDGER.md` updated.

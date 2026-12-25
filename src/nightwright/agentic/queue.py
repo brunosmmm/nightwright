@@ -1343,11 +1343,12 @@ _READ_ONCE = threading.local()
 
 
 @contextmanager
-def read_once():
+def read_once(*, reuse_parsed=False):
     """SPEC-0632: for one read-only view on this thread, load the org ideas and read each
-    dependency spec file once. The rules are unchanged, and nothing outside sees the memo."""
+    dependency spec file once. The rules are unchanged, and nothing outside sees the memo.
+    `reuse_parsed` (SPEC-0656, dashboard views) keeps the last parse while no org file moved."""
     outer = getattr(_READ_ONCE, "memo", None)
-    _READ_ONCE.memo = {} if outer is None else outer
+    _READ_ONCE.memo = {"reuse parsed": reuse_parsed} if outer is None else outer
     try:
         yield
     finally:
@@ -5012,8 +5013,13 @@ def _ideas(cfg):
     if memo is not None and "ideas" in memo:
         return list(memo["ideas"])
     from .. import org as ORG
-    ORG.invalidate_tasks_cache()
+    reuse = memo is not None and memo.get("reuse parsed")
+    if not reuse:
+        ORG.invalidate_tasks_cache()
+    before = ORG.org_files_mtime_signature(cfg) if reuse else None
     ideas = ORG.filter_tasks(ORG.load_tasks(cfg), is_idea=True)
+    if reuse and ORG.org_files_mtime_signature(cfg) != before:
+        ORG.invalidate_tasks_cache()            # written during the parse: do not keep it
     if memo is not None:
         memo["ideas"] = list(ideas)
     return ideas

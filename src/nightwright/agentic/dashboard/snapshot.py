@@ -294,7 +294,7 @@ def build(cfg, now=None) -> dict:
     from . import flowcards as FC
     _require_data_dir(cfg)
     now = now or dt.datetime.now().astimezone()
-    with Q.read_once():                             # one org load, however many ideas are queued
+    with Q.read_once(reuse_parsed=True):            # SPEC-0656: at most one org parse
         dp = _safe(Q.dashboard_payload, cfg, now=now)
     tail = _safe(_tail_events, cfg)
     # events lag from the tail's last id (ids are contiguous), never a read of the whole log
