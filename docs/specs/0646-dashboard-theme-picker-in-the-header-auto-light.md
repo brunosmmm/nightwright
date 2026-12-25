@@ -2,9 +2,10 @@
 id: SPEC-0646
 title: "Dashboard: theme picker in the header (Auto, Light, Dark), remembered per browser"
 short_title: "Dashboard theme picker"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-25
+updated: 2026-12-25
 kind: feature
 source_idea: IDEA-1602
 tags: [dashboard]
