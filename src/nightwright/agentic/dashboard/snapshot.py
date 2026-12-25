@@ -9,10 +9,10 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
-import sys
 import threading
 import time
 
+from ...render import warn
 from .. import escalations as ESC
 from .. import events as E
 from .. import gate_slots as GS
@@ -455,8 +455,7 @@ class SnapshotCache:
                 try:
                     cache.get()
                 except (Exception, SystemExit) as e:    # noqa: BLE001 - the next still builds
-                    print(f"nw serve: dashboard warm-up failed: {type(e).__name__}: {e}",
-                          file=sys.stderr, flush=True)
+                    warn(f"nw serve: dashboard warm-up failed: {type(e).__name__}: {e}")
                 finally:
                     cache._warming = False
 

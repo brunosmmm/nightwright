@@ -185,6 +185,14 @@ call keeps the outer memo.
 - Manual, before the merge: see *As shipped*. The after-merge check (the page during the restart,
   timing `/api/roadmap` and `nw queue status`) has not been done.
 
+### Test record (2026-12-25, after the first gate)
+
+- The gate failed `test_rich_output_guard.py::test_no_unlisted_raw_writes`: the warm-up printed
+  to stderr itself. It now uses `render.warn`, with the same message.
+  `tests/test_rich_output_guard.py`, `tests/test_dashboard_cache.py` and
+  `tests/test_dashboard_imports.py`: 42 passed. The gate stopped at its first failure, so the
+  rest of the affected selection is left to the next gate run.
+
 ### As shipped (2026-12-25)
 
 - Built to the Design. The page retries a loading answer after `LOADING_MS` (2 s). An older
