@@ -6,6 +6,7 @@ import threading
 import pytest
 
 from fixtures.dashboard_data import ACTIVE, seed
+from nightwright import org as ORG
 from nightwright.agentic import events as E
 from nightwright.agentic import schemas as SC
 from nightwright.agentic import store as S
@@ -64,15 +65,17 @@ class GateLock:
     def __init__(self):
         self.inner, self.meta, self.waiting = threading.Lock(), threading.Lock(), 0
 
-    def __enter__(self):
+    def acquire(self, blocking=True):
+        if not blocking:
+            return self.inner.acquire(blocking=False)
         with self.meta:
             self.waiting += 1
         self.inner.acquire()
         with self.meta:
             self.waiting -= 1
-        return self
+        return True
 
-    def __exit__(self, *a):
+    def release(self):
         self.inner.release()
 
 
@@ -189,6 +192,45 @@ def test_a_failing_watermark_never_fails_get():
     assert c.get() is not second and builder.calls == 3
 
 
+def test_a_build_slower_than_max_stale_is_not_expired_on_arrival():
+    """SPEC-0656: age counts from the end of the build, or a slow build serves nobody."""
+    c, clock, builder, _mark = make()
+
+    def slow(cfg):
+        clock.t += c.max_stale_s * 4
+        return builder(cfg)
+    c.builder = slow
+    first = c.get()
+    assert c.get() is first and c.builds == 1
+
+
+def test_callers_get_the_previous_snapshot_while_a_rebuild_runs():
+    """SPEC-0656: one builder; everyone else is served at once, and `expire()` never waits."""
+    c, clock, builder, mark = make()
+    first = c.get()
+    entered, release = threading.Event(), threading.Event()
+
+    def blocked(cfg):
+        entered.set()
+        assert release.wait(30)
+        return builder(cfg)
+    c.builder = blocked
+    clock.t += c.max_stale_s
+    t = threading.Thread(target=c.get)
+    t.start()
+    try:
+        assert entered.wait(30)
+        assert [c.get() is first for _ in range(20)] == [True] * 20
+        mark.value = 1
+        c.expire()                                       # a dashboard write during the build
+    finally:
+        release.set()
+        join(t)
+    assert c.builds == 2
+    second = c.get()                                     # the write is seen without refresh_s
+    assert c.builds == 3 and second["n"] == 3
+
+
 def test_settings_feed_the_cache():
     cfg = {"data_dir": "/x", "agentic": {"dashboard": {"refresh_s": 2, "max_stale_s": 9}}}
     c = SN.SnapshotCache(cfg)
@@ -228,3 +270,21 @@ def test_ledger_only_change_yields_new_rev(fx):
     clock.t += c.refresh_s
     r1 = c.get()["rev"]
     assert r1 != r0 and c.builds == 2
+
+
+@pytest.mark.parametrize("queued", [1, 15])
+def test_one_snapshot_loads_the_org_ideas_once(fx, monkeypatch, queued):
+    """SPEC-0656: the cost of a build does not grow with the number of queued ideas."""
+    cfg, loads = fx["cfg"], []
+    monkeypatch.setattr(ORG, "load_tasks", lambda *a, **k: loads.append(1) or [])
+    for n in range(queued):
+        S.create_campaign(cfg, {
+            "id": f"IDEA-{800 + n}-20261103-abcd", "kind": "idea", "spec_id": None,
+            "project": "Meta-Tools", "state": "QUEUED", "idea": {"id": f"IDEA-{800 + n}"},
+            "repo": {"base": "main"}, "park": None, "created_at": fx["now"].isoformat(),
+            "counters": {"loops": 0, "runs": 0, "parks": 0},
+            "cost": {"total_usd": 0, "cap_usd": 10.0}})
+    doc = SN.build(cfg)
+    assert doc["backlog"]["count"] == queued
+    assert "not found" in doc["backlog"]["top"][0]["blocked_by"][0]
+    assert len(loads) == 1

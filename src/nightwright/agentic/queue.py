@@ -7357,10 +7357,11 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
 
     # 1. admission + opening (serial); an item admitted now waits for the next tick
     ready = {}
-    for st in queued:
-        ctx.progress()
-        ready[st["id"]] = backlog_readiness(cfg, st)
-        _record_backlog(cfg, st, *ready[st["id"]])
+    with read_once():                       # SPEC-0656: one org load, not one per queued idea
+        for st in queued:
+            ctx.progress()
+            ready[st["id"]] = backlog_readiness(cfg, st)
+            _record_backlog(cfg, st, *ready[st["id"]])
     admitted_ids = set()
     if admit and not ctx.stop.is_set() and events_temp_pressure(cfg):
         report.admission_paused = "temp_pressure"     # in-flight campaigns carry on (SPEC-0253)

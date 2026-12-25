@@ -294,7 +294,8 @@ def build(cfg, now=None) -> dict:
     from . import flowcards as FC
     _require_data_dir(cfg)
     now = now or dt.datetime.now().astimezone()
-    dp = _safe(Q.dashboard_payload, cfg, now=now)
+    with Q.read_once():                             # one org load, however many ideas are queued
+        dp = _safe(Q.dashboard_payload, cfg, now=now)
     tail = _safe(_tail_events, cfg)
     # events lag from the tail's last id (ids are contiguous), never a read of the whole log
     last_id = None if _failed(tail) else _last_id(tail)
@@ -343,8 +344,10 @@ def build(cfg, now=None) -> dict:
 class SnapshotCache:
     """Lazy and shared (Decision 4): no thread, no work without `get()`. A `get()` checks the
     watermark at most once per `refresh_s` and rebuilds only when it moved or the snapshot is
-    older than `max_stale_s`. One lock: concurrent callers wait for a single build. Callers
-    share the returned dict and must not mutate it."""
+    older than `max_stale_s`. One lock, one builder: until a first snapshot exists, concurrent
+    callers wait for that single build; later, callers that find a build running get the
+    previous snapshot at once (SPEC-0656). Callers share the returned dict and must not mutate
+    it."""
 
     def __init__(self, cfg, clock=time.monotonic, builder=build, *, refresh_s=None,
                  max_stale_s=None, watermark_fn=watermark):
@@ -362,6 +365,7 @@ class SnapshotCache:
         self._wm = None
         self._built_at = None
         self._last_check = None
+        self._expired = False
         self.roadmap = None                 # SPEC-0635: expired with this cache
 
     def _watermark(self):
@@ -380,28 +384,39 @@ class SnapshotCache:
         doc = self.builder(self.cfg)
         self._wm, self._cached = wm, doc
         self.builds += 1
-        self._built_at = self._last_check = t
+        # age counts from the end of the build: a build slower than `max_stale_s` must not be
+        # expired on arrival, or every waiting request rebuilds in turn and none is served
+        self._built_at = self._last_check = self.clock()
 
     def expire(self) -> None:
-        """SPEC-0434: the next `get()` checks the watermark now (after a dashboard write)."""
-        with self._lock:
-            if self._last_check is not None:
-                self._last_check = float("-inf")
+        """SPEC-0434: the next `get()` checks the watermark now (after a dashboard write).
+        Never waits for a running build; the first `get()` after that build checks."""
+        self._expired = True
         if self.roadmap is not None:
             self.roadmap.expire()
 
     def get(self) -> dict:
-        with self._lock:
+        cached = self._cached
+        if cached is None:
+            self._lock.acquire()
+        elif not self._lock.acquire(blocking=False):
+            return cached                               # someone else is rebuilding
+        try:
             t = self.clock()
             if self._cached is None:
+                self._expired = False
                 self.watermark_checks += 1
                 self._build(t)
             elif t - self._built_at >= self.max_stale_s:
+                self._expired = False
                 self._build(t)
-            elif t - self._last_check >= self.refresh_s:
+            elif self._expired or t - self._last_check >= self.refresh_s:
+                self._expired = False
                 self._last_check = t
                 self.watermark_checks += 1
                 wm = self._watermark()
                 if wm != self._wm:
                     self._build(t, wm)
             return self._cached
+        finally:
+            self._lock.release()
