@@ -45,7 +45,7 @@ from . import dashboard_dir, settings
 from . import lifecycle as LC
 from . import roadmap as ROAD
 from . import stream as ST
-from .snapshot import SnapshotCache
+from .snapshot import Loading, SnapshotCache
 
 DEFAULT_BIND = f"127.0.0.1:{A.DEFAULT_PORT}"
 HANDLER_TIMEOUT_S = 30.0            # a connection silent this long is closed (tests patch it)
@@ -338,9 +338,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     # ---- reads -------------------------------------------------------------------------------
 
+    def _loading(self, e: Loading):
+        """SPEC-0663: the first document is still being built."""
+        self._send(503, {"loading": True, "error": str(e)}, headers=[("Retry-After", "2")])
+
     def _snapshot(self):
         try:
             rev, data = self.server.snapshot_body()
+        except Loading as e:
+            return self._loading(e)
         except Exception as e:                  # noqa: BLE001 - keep serving
             return self._send(503, {"error": f"{type(e).__name__}: {e}"})
         etag = ("ETag", f'"{rev}"')
@@ -351,6 +357,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def _roadmap(self):
         try:
             doc = self.server.roadmap.peek()
+        except Loading as e:
+            return self._loading(e)
         except Exception as e:                  # noqa: BLE001 - keep serving
             return self._send(503, {"error": f"{type(e).__name__}: {e}"})
         etag = ("ETag", f'"{doc.rev}"')
@@ -458,6 +466,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         srv = self.server
         try:
             sub = srv.hub.subscribe(known_rev)
+        except Loading as e:
+            return self._loading(e)
         except Exception as e:                  # noqa: BLE001 - keep serving
             return self._send(503, {"error": f"{type(e).__name__}: {e}"})
         if sub is None:

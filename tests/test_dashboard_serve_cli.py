@@ -11,8 +11,11 @@ import time
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 
 from fixtures.dashboard_data import seed
+from nightwright.agentic.cli_worker import serve_cmd
+from nightwright.agentic.dashboard.snapshot import SnapshotCache
 from test_dashboard_cli import nw_argv, nw_env
 from waits import until
 
@@ -58,6 +61,11 @@ def wait_server(fx, proc):
     assert until(lambda: p.exists() or proc.poll() is not None)
     assert proc.poll() is None, proc.stderr.read()
     return json.loads(p.read_text())
+
+
+def wait_loaded(port):
+    """SPEC-0663: a fresh server answers "loading" until its first snapshot is built."""
+    assert until(lambda: get(port)[0] != 503)
 
 
 def stop(proc):
@@ -161,6 +169,7 @@ def test_serve_snapshot_no_login_sigterm_and_no_tailscale(fx, tmp_path):
         assert not [k for k in rec if "token" in k or "secret" in k]
         d = dash(fx)
         assert stat.S_IMODE(d.stat().st_mode) == 0o700
+        wait_loaded(rec["port"])
         for tok in (None, "junk"):
             st, body = get(rec["port"], tok)
             doc = json.loads(body)
@@ -237,3 +246,21 @@ def test_signal_handlers_are_installed_before_server_json_is_written(fx, monkeyp
     assert seen["term"] is not old[0] and callable(seen["term"])
     assert seen["int"] is not old[1] and callable(seen["int"])
     assert not (dash(fx) / "server.json").exists()
+
+
+def test_serve_dashboard_warms_the_cache_once(tmp_path, monkeypatch):
+    """SPEC-0663: after the bind and before serving. In process: the fake `warm` ends the
+    command, so no signal handler is installed here."""
+    calls = []
+
+    class Warmed(Exception):
+        pass
+
+    def warm(cache):
+        calls.append(cache)
+        raise Warmed
+    monkeypatch.setattr(SnapshotCache, "warm", warm)
+    r = CliRunner().invoke(serve_cmd, ["--dashboard", "--bind", "127.0.0.1:0"],
+                           obj=seed(tmp_path)["cfg"])
+    assert isinstance(r.exception, Warmed), r.output
+    assert len(calls) == 1 and calls[0].roadmap is not None and calls[0].builds == 0

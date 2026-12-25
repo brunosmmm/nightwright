@@ -358,3 +358,107 @@ def test_a_quick_refresh_is_fresh_and_its_failure_reaches_the_request():
     with pytest.raises(MemoryError):
         c.peek(wait_s=30)
     assert c.peek() is second                                # within refresh_s of that check
+
+
+def _with_roadmap():
+    """A cache, its roadmap cache and the order their builds run in; both block on `release`."""
+    c, clock, _builder, mark = make()
+    road = c.roadmap = SN.SnapshotCache(CFG, clock=clock, builder=Counting(), watermark_fn=mark)
+    order, release = [], threading.Event()
+
+    def blocked(name):
+        def build(cfg):
+            order.append(name)
+            assert release.wait(30)
+            return {"rev": name, "n": order.count(name)}
+        return build
+    return c, road, clock, order, release, blocked
+
+
+@pytest.mark.parametrize("which", [0, 1], ids=["snapshot", "roadmap"])
+def test_concurrent_peeks_during_a_blocked_rebuild_share_one_build(which):
+    """SPEC-0663: every one of them gets the previous document."""
+    c, road, clock, order, release, blocked = _with_roadmap()
+    cache = (c, road)[which]
+    first = cache.peek()
+    cache.builder = blocked("again")
+    clock.t += cache.max_stale_s
+    got = []
+    callers = [threading.Thread(target=lambda: got.append(cache.peek(wait_s=0.05)), daemon=True)
+               for _ in range(8)]
+    try:
+        for t in callers:
+            t.start()
+        for t in callers:
+            join(t)
+        assert len(got) == 8 and all(doc is first for doc in got)
+        assert until(lambda: order == ["again"])
+    finally:
+        release.set()
+        join(cache._refresh.thread)
+    assert order == ["again"] and cache.builds == 2
+
+
+def test_warm_builds_the_snapshot_then_the_roadmap_without_a_request():
+    """SPEC-0663: while it runs, `peek()` raises `Loading` at once."""
+    c, road, _clock, order, release, blocked = _with_roadmap()
+    c.builder, road.builder = blocked("snapshot"), blocked("roadmap")
+    c.warm()
+    try:
+        for cache in (c, road):
+            with pytest.raises(SN.Loading):
+                cache.peek()
+        assert until(lambda: order == ["snapshot"])
+    finally:
+        release.set()
+    assert until(lambda: road.builds == 1 and not road._warming)
+    assert order == ["snapshot", "roadmap"] and c.builds == 1
+    assert c.peek()["rev"] == "snapshot" and road.peek()["rev"] == "roadmap"
+
+
+@pytest.mark.parametrize("error", [ValueError, SystemExit])
+def test_a_failed_warm_up_reaches_the_next_request_and_the_roadmap_still_builds(capsys, error):
+    c, road, _clock, order, release, blocked = _with_roadmap()
+
+    def boom(cfg):
+        raise error("no snapshot")
+    c.builder, road.builder = boom, blocked("roadmap")
+    release.set()
+    c.warm()
+    assert until(lambda: road.builds == 1 and not road._warming)
+    assert order == ["roadmap"]
+    assert f"warm-up failed: {error.__name__}: no snapshot" in capsys.readouterr().err
+    with pytest.raises(error, match="no snapshot"):
+        c.peek()
+
+
+def _queue_ideas(fx, queued):
+    for n in range(queued):
+        S.create_campaign(fx["cfg"], {
+            "id": f"IDEA-{800 + n}-20261103-abcd", "kind": "idea", "spec_id": None,
+            "project": "Meta-Tools", "state": "QUEUED", "idea": {"id": f"IDEA-{800 + n}"},
+            "repo": {"base": "main"}, "park": None, "created_at": fx["now"].isoformat(),
+            "counters": {"loops": 0, "runs": 0, "parks": 0},
+            "cost": {"total_usd": 0, "cap_usd": 10.0}})
+
+
+def _draining_count(cfg, monkeypatch):
+    monkeypatch.setattr(E.L, "lease_status", lambda *a, **k: {
+        "held": True, "pid": 1, "stale": False,
+        "draining": {"since": "2020-01-01T00:00:00+00:00", "reason": "code"}})
+    assert [c for c in E.watchdog_checks(cfg) if c[1] == "runner_draining"]
+
+
+@pytest.mark.parametrize("queued", [1, 15])
+@pytest.mark.parametrize("view", ["backlog_view", "queue_payload", "graph_view",
+                                  "_refresh_backlog", "runner_draining"])
+def test_a_queue_view_loads_the_org_ideas_once(fx, monkeypatch, view, queued):
+    """SPEC-0663: the CLI views and the two readiness loops."""
+    _queue_ideas(fx, queued)
+    loads = []
+    monkeypatch.setattr(ORG, "load_tasks", lambda *a, **k: loads.append(1) or [])
+    if view == "runner_draining":
+        _draining_count(fx["cfg"], monkeypatch)
+    else:
+        getattr(Q, view)(fx["cfg"])
+    assert len(loads) == 1

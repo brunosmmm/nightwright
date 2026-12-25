@@ -24,7 +24,7 @@ from nightwright.agentic.dashboard import server as DS
 from nightwright.agentic.dashboard import stream as ST
 from nightwright.agentic.dashboard.snapshot import SnapshotCache
 from test_dashboard_cli import nw_env
-from test_dashboard_serve_cli import dash, nw_argv, start, stop, wait_server
+from test_dashboard_serve_cli import dash, nw_argv, start, stop, wait_loaded, wait_server
 
 pytestmark = pytest.mark.fast
 
@@ -348,6 +348,7 @@ def test_real_serve_with_a_logged_out_tailscale_serves_loopback_and_waits(tmp_pa
         rec = wait_server(fx, p)
         port = rec["port"]
         assert rec["host"] == "127.0.0.1" and rec["auth"] == "local"
+        wait_loaded(port)
         c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
         c.request("GET", "/api/snapshot")
         assert c.getresponse().status == 200

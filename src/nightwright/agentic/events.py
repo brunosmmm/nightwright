@@ -1021,8 +1021,9 @@ def watchdog_checks(cfg, now=None) -> list[tuple]:
     if isinstance(draining, dict) and draining.get("since"):
         drained = _age_s(draining["since"], now) or 0
         if drained > float(sett["drain_grace_s"]):
-            from .queue import backlog_readiness
-            ready = sum(1 for q in queued if backlog_readiness(cfg, q)[0])
+            from .queue import backlog_readiness, read_once
+            with read_once():                               # SPEC-0663
+                ready = sum(1 for q in queued if backlog_readiness(cfg, q)[0])
             out.append((f"runner_draining:{lease.get('pid')}:{draining['since']}",
                         "runner_draining", None,
                         {"reason": draining.get("reason"), "draining_s": round(drained),

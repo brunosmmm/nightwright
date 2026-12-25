@@ -480,6 +480,7 @@ def _serve_dashboard(cfg, bind, tls_cert, tls_key, *, code_root=None,
         raise _TailnetMissingExit(str(e))
     except OSError as e:
         raise click.ClickException(str(e))
+    srv.cache.warm()                                # SPEC-0663: before the first request
     stop = threading.Event()
     signalled = []
     # The handler must not touch `stop`: `Event.set` takes the Condition's lock, which the main

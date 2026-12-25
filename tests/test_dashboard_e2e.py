@@ -3,7 +3,7 @@ import json
 import urllib.request
 
 from fixtures.dashboard_data import ACTIVE, seed
-from test_dashboard_serve_cli import start, stop, wait_server
+from test_dashboard_serve_cli import start, stop, wait_loaded, wait_server
 from test_dashboard_snapshot import ledger_run_end
 import pytest
 
@@ -29,6 +29,7 @@ def test_stream_delivers_a_snapshot_and_then_a_change(tmp_path):
     proc = start(fx, "--bind", "127.0.0.1:0")
     try:
         rec = wait_server(fx, proc)
+        wait_loaded(rec["port"])
         req = urllib.request.Request(f"{rec['url']}/api/stream")      # no credential (SPEC-0428)
         with urllib.request.urlopen(req, timeout=60) as resp:
             assert resp.headers["Content-Type"].startswith("text/event-stream")

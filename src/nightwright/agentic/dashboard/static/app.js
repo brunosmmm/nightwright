@@ -23,6 +23,7 @@
    object it touches, so the logic runs under node with a fake DOM (tests/js). */
 
 var POLL_MS = 15000;
+var LOADING_MS = 2000;              /* SPEC-0663: the retry while the server is still loading */
 var TICK_MS = 1000;
 var STALE_S = 60;                   /* SPEC-0434: the stale banner after this long unconfirmed */
 var STALL_MS = 30000;               /* SPEC-0434: an open stream silent this long reads "stalled" */
@@ -426,8 +427,10 @@ function foldFailed(lines) {
   return out;
 }
 
-/* conn: "ok" | "stale" | "error" | "denied" | "none" (nothing received yet) */
+/* conn: "ok" | "stale" | "error" | "denied" | "none" (nothing received yet) |
+   "loading" (SPEC-0663: the server is still building its first document) */
 function assess(snap, conn) {
+  if (conn === "loading") return { level: "grey", reason: "loading" };
   if (!snap) {
     return { level: "grey", reason: conn === "denied" ? "no access" : conn === "error" ? "offline" : "loading" };
   }
@@ -1288,7 +1291,8 @@ function createApp(env) {
   function armPoll() {
     clearPoll();
     if (hidden() || lv.mode === "live") return;
-    st.pollTimer = env.setTimeout(function () { st.pollTimer = null; poll(); }, POLL_MS);
+    st.pollTimer = env.setTimeout(function () { st.pollTimer = null; poll(); },
+                                  st.conn === "loading" ? LOADING_MS : POLL_MS);
   }
 
   function armTick() {
@@ -1352,7 +1356,11 @@ function createApp(env) {
     var r;
     try {
       r = await bounded("/api/snapshot", { cache: "no-store", credentials: "same-origin", headers: headers() },
-                        READ_MS, function (res) { return res.status === 200 ? readJson(res) : null; });
+                        READ_MS, function (res) {
+                          if (res.status === 200) return readJson(res);
+                          /* SPEC-0663: a 503 may say "loading"; any other body changes nothing */
+                          return res.status === 503 ? Promise.resolve(readJson(res)).catch(function () { return null; }) : null;
+                        });
     } catch (e) {
       failed();
       return;
@@ -1370,6 +1378,8 @@ function createApp(env) {
     } else if (res.status === 401 || res.status === 403) {
       st.conn = "denied";
       st.code = res.status;
+    } else if (res.status === 503 && r.val && r.val.loading === true) {
+      if (lv.mode !== "live") st.conn = "loading";   /* SPEC-0663 */
     } else {
       failed();
     }
@@ -1570,6 +1580,9 @@ function createApp(env) {
       if (ok) {
         showRoad(doc200, []);
         if (why === "rev") wait = ROAD_RETRY_MS;  /* the server may not have looked again yet */
+      } else if (res.status === 503 && body && body.loading === true) {
+        wait = LOADING_MS;                        /* SPEC-0663: a list on screen stays */
+        showRoad(null, [el("p", "muted", "Loading the roadmap\u2026")]);
       } else {
         showRoad(null, [el("p", "msg err", "Can't load the roadmap (" + (res.status || "unreachable") +
                                            (body && body.error ? ": " + body.error : "") + ").")]);

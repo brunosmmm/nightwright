@@ -3055,3 +3055,90 @@ test("SPEC-0658 live output follows new lines at its end and holds when scrolled
   assert.ok(tail.textContent.endsWith("f"));
   assert.equal(tail.scrollTop, 40, "it stays");
 });
+
+/* ---- SPEC-0663: the server is still building its first document ---- */
+
+const LOADING = { loading: true, error: "building the first document" };
+const loading = () => resp(503, LOADING);
+const chip = (t) => t.doc.getElementById("reason").textContent;
+const banner = (t) => t.doc.getElementById("banner").textContent;
+
+test("SPEC-0663: before the first snapshot a loading answer shows loading and polls after 2 s", async () => {
+  const t = setup();
+  t.script.push(loading, loading, ok(snap(), GEN + 9000));
+  t.app.start();
+  await t.app.idle();
+  assert.equal(chip(t), "loading");
+  assert.equal(banner(t), "");                              // never "offline"
+  await t.clock.advance(1999, settle);
+  assert.equal(t.calls.length, 1);
+  await t.clock.advance(1, settle);
+  assert.equal(t.calls.length, 2);
+  assert.equal(chip(t), "loading");
+  await t.clock.advance(2000, settle);
+  assert.equal(t.calls.length, 3);
+  assert.equal(t.text("spend"), "spend today $3.50");
+  assert.notEqual(chip(t), "loading");
+  await t.clock.advance(14999, settle);
+  assert.equal(t.calls.length, 3);                          // back to 15 s
+  await t.clock.advance(1, settle);
+  assert.equal(t.calls.length, 4);
+});
+
+test("SPEC-0663: an older snapshot stays on screen as loading, also with the stream refused", async () => {
+  const t = setup();
+  t.env.live = true;
+  t.env.abort = () => new AbortController();
+  let answer = () => resp(200, snap(), { date: httpDate(t.clock.now()), etag: '"r1"' });
+  /* the stream is refused throughout */
+  const route = () => (t.calls[t.calls.length - 1].url.startsWith("/api/stream") ? loading() : answer());
+  for (let i = 0; i < 200; i += 1) t.script.push(route);
+  t.app.start();
+  await t.app.idle();
+  await settle();
+  assert.equal(t.text("spend"), "spend today $3.50");
+  answer = loading;
+  await t.app.poll();
+  await settle();
+  for (let i = 0; i < 40; i += 1) {                          // past the stale bound
+    await t.clock.advance(2000, settle);
+    assert.equal(chip(t), "loading", `after ${i}`);
+    assert.equal(banner(t), "");
+  }
+  assert.equal(t.text("spend"), "spend today $3.50");
+  assert.ok(t.calls.some((c) => c.url.startsWith("/api/stream")), "the stream was tried");
+  answer = () => resp(304, null, { date: httpDate(t.clock.now()) });
+  await t.clock.advance(2000, settle);
+  assert.notEqual(chip(t), "loading");
+});
+
+test("SPEC-0663: any other 503 is offline, as before", async () => {
+  const t = setup();
+  t.script.push(() => resp(503, { error: "ValueError: boom" }));
+  t.app.start();
+  await t.app.idle();
+  assert.equal(chip(t), "offline");
+  await t.clock.advance(2000, settle);
+  assert.equal(t.calls.length, 1);
+});
+
+test("SPEC-0663: the roadmap says it is loading, retries after 2 s and recovers", ROAD_SKIP, async () => {
+  const t = await openRoad("#/roadmap", loading);
+  assert.equal(roadMsg(t), "Loading the roadmap\u2026");
+  const n = roadCalls(t).length;
+  await t.wait(1999);
+  assert.equal(roadCalls(t).length, n);
+  t.road = t.serve;
+  await t.wait(1);
+  assert.equal(roadCalls(t).length, n + 1);
+  assert.equal(roadMsg(t), "");
+  assert.ok(roadBlocks(t).length > 0);
+  const before = shown(t);
+  t.road = loading;                                         // a restart under an open page
+  await t.bump("r2");
+  assert.equal(roadMsg(t), "Loading the roadmap\u2026");
+  assert.equal(shown(t), before);                           // the list stays
+  t.road = t.serve;
+  await t.wait(2000);
+  assert.equal(roadMsg(t), "");
+});

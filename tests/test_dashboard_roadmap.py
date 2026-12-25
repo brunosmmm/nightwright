@@ -1,5 +1,6 @@
 """SPEC-0635: `GET /api/roadmap` on the real server, against `nw queue roadmap --json` and the
 seeded roadmap fixture."""
+import datetime as dt
 import hashlib
 import json
 from pathlib import Path
@@ -7,7 +8,8 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from fixtures.dashboard_data import roadmap_cid, seed_roadmap
+from fixtures.dashboard_data import _campaign, roadmap_cid, seed_roadmap
+from nightwright.agentic import queue as Q
 from nightwright.agentic import roadmap_view as RV
 from nightwright.agentic import store as S
 from nightwright.agentic.dashboard import roadmap as ROAD
@@ -124,3 +126,81 @@ def test_serving_writes_nothing(s):
     for query in ("", "?project=other"):
         assert get(s, query)[0] == 200
     assert tree() == before
+
+
+def counted_loads(monkeypatch):
+    """The spec files `queue._load_frontmatter_text` parses, by name."""
+    seen, real = [], Q._load_frontmatter_text
+    monkeypatch.setattr(Q, "_load_frontmatter_text",
+                        lambda path: seen.append(Path(path).name) or real(path))
+    return seen
+
+
+def test_a_second_build_parses_only_the_edited_spec(tmp_path, monkeypatch):
+    """SPEC-0663: the dependency specs keep their parse while their file is unchanged."""
+    fx = seed_roadmap(tmp_path)
+    seen = counted_loads(monkeypatch)
+    first = rows(RV.build(fx["cfg"]))
+    assert "0930-s930.md" in seen and "SPEC-0930" in first["SPEC-0934"]["needs"]
+    seen.clear()
+    assert rows(RV.build(fx["cfg"])) == first and seen == []
+    spec = Path(fx["cfg"]["specs_dir"]) / "0930-s930.md"
+    spec.write_text(spec.read_text().replace("status: accepted", "status: done"))
+    changed = rows(RV.build(fx["cfg"]))
+    assert seen == ["0930-s930.md"] and "SPEC-0930" not in changed["SPEC-0934"]["needs"]
+
+
+def test_nothing_parsed_outlives_a_view_that_does_not_reuse(tmp_path, monkeypatch):
+    fx = seed_roadmap(tmp_path)
+    spec = Path(fx["cfg"]["specs_dir"]) / "0930-s930.md"
+    with Q.read_once(reuse_parsed=True):
+        kept = Q._read_frontmatter_text(spec)
+        listed = len(Q._campaigns(fx["cfg"]))
+    kept["status"] = "mutated"                          # a caller's copy, not the stored one
+    seen = counted_loads(monkeypatch)
+    with Q.read_once(reuse_parsed=True):
+        assert Q._read_frontmatter_text(spec)["status"] == "accepted" and seen == []
+    assert Q._read_frontmatter_text(spec) == Q._read_frontmatter_text(spec)
+    assert len(seen) == 2
+    for total in (3, 4):
+        with Q.read_once():
+            Q._read_frontmatter_text(spec)
+            Q._read_frontmatter_text(spec)
+        assert len(seen) == total
+    _campaign(fx["cfg"], "SPEC-0970-20261103-aaaa", "QUEUED", dt.datetime.now().astimezone())
+    with Q.read_once(reuse_parsed=True):
+        assert len(Q._campaigns(fx["cfg"])) == listed + 1
+
+
+@pytest.mark.parametrize("project,spec_id", [(None, None), ("other", None), (None, "SPEC-0932"),
+                                             ("Meta-Tools", "SPEC-0935")])
+def test_the_view_campaign_list_filters_as_the_store_does(tmp_path, project, spec_id):
+    cfg = seed_roadmap(tmp_path)["cfg"]
+    with Q.read_once(reuse_parsed=True):
+        assert Q._campaigns(cfg, project=project, spec_id=spec_id) == S.list_campaigns(
+            cfg, include_terminal=True, project=project, spec_id=spec_id)
+
+
+def test_campaign_listings_do_not_grow_with_the_waiting_rows(tmp_path, monkeypatch):
+    """SPEC-0663: one listing per view for the rows that wait `after` a spec."""
+    listings, real = [], S.list_campaigns
+    monkeypatch.setattr(S, "list_campaigns",
+                        lambda *a, **k: listings.append(1) or real(*a, **k))
+    counts = []
+    for waiting in (1, 10):
+        fx = seed_roadmap(tmp_path / str(waiting))
+        cfg = fx["cfg"]
+        for n in range(960, 960 + waiting):
+            rel = f"docs/specs/{n:04d}-s{n}.md"
+            (fx["repo"] / rel).write_text(
+                f"---\nid: SPEC-{n:04d}\ntitle: Waits {n}\nstatus: accepted\n---\n")
+            _campaign(cfg, roadmap_cid(n), "QUEUED", dt.datetime.now().astimezone(),
+                      repo={"root": str(fx["repo"]), "base": "main", "branch": f"nw/SPEC-{n}"},
+                      spec={"rel_path": rel, "internal": True},
+                      after=[{"ref": "SPEC-0931", "kind": "spec"}])
+        listings.clear()
+        doc = RV.build(cfg)
+        counts.append(len(listings))
+        assert rows(doc)[f"SPEC-{959 + waiting:04d}"]["needs"] == ["SPEC-0931"]
+        assert doc == RV._build(cfg)                    # outside a view: every lookup lists
+    assert counts[0] == counts[1], counts

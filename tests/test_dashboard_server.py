@@ -10,6 +10,7 @@ import waits
 from fixtures.dashboard_data import ACTIVE, seed
 from test_dashboard_snapshot import check_schema, ledger_run_end
 from nightwright.agentic.dashboard import auth as A
+from nightwright.agentic.dashboard import roadmap as ROAD
 from nightwright.agentic.dashboard import server as DS
 from nightwright.agentic.dashboard import snapshot as SN
 
@@ -369,3 +370,33 @@ def test_snapshot_serves_full_inbox(tmp_path):
         assert parks[I_DEC]["inbox_state"] == "awaiting_conductor"
     finally:
         srv.close()
+
+
+def test_make_server_starts_no_build(s):
+    assert s.cache.builds == 0 and s.srv.roadmap.builds == 0
+    assert not s.cache._warming and not s.srv.roadmap._warming
+
+
+def test_a_warming_server_answers_loading_at_once(s):
+    """SPEC-0663: `503` with `loading` for the snapshot, the roadmap and the stream."""
+    release = threading.Event()
+
+    def blocked(doc):
+        def build(cfg):
+            assert release.wait(30)
+            return doc
+        return build
+    s.cache.builder = blocked({"rev": "warm"})
+    s.srv.roadmap.builder = blocked(ROAD.Roadmap({}, b"{}", "road"))
+    s.cache.warm()
+    try:
+        for path in ("/api/snapshot", "/api/roadmap", "/api/stream"):
+            st, h, body = s.req(path=path)
+            assert (st, h["retry-after"]) == (503, "2"), path
+            assert json.loads(body) == {"loading": True, "error": "building the first document"}
+        assert s.srv.client_count() == 0            # the stream's slot is free again
+        assert s.cache.builds == 0
+    finally:
+        release.set()
+    assert waits.until(lambda: s.srv.roadmap.builds == 1 and not s.srv.roadmap._warming)
+    assert s.req()[0] == 200 and s.req(path="/api/roadmap")[0] == 200

@@ -11,7 +11,7 @@ import pytest
 from fixtures.dashboard_data import seed
 from test_dashboard_page import Stub, get as stub_get
 from test_dashboard_readonly import tree
-from test_dashboard_serve_cli import get as cli_get, start, stop, wait_server
+from test_dashboard_serve_cli import get as cli_get, start, stop, wait_loaded, wait_server
 from test_dashboard_server import Srv
 from nightwright.agentic.dashboard import assets
 from nightwright.agentic.dashboard import auth as A
@@ -191,6 +191,7 @@ def test_serve_cli_serves_page(tmp_path):
         st, body = cli_get(rec["port"], path="/")
         index = (ROOT / "src/nightwright/agentic/dashboard/static/index.html").read_bytes()
         assert st == 200 and unrender(body) == index and csrf_of(body) != "__NW_CSRF__"
+        wait_loaded(rec["port"])
         assert cli_get(rec["port"])[0] == 200          # no credential on loopback (SPEC-0428)
     finally:
         stop(proc)

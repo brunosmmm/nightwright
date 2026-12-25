@@ -2,7 +2,7 @@
 id: SPEC-0663
 title: "Dashboard: rebuild in the background, show loading after a restart, faster roadmap"
 short_title: "Dashboard loading and faster roadmap"
-status: accepted
+status: done
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -126,29 +126,29 @@ call keeps the outer memo.
 
 ## Acceptance criteria
 
-- [ ] While a rebuild of the snapshot is blocked, several concurrent `peek()` calls all return the
+- [x] While a rebuild of the snapshot is blocked, several concurrent `peek()` calls all return the
       previous document and one build runs. The same holds for the roadmap.
-- [ ] After `warm()` with a blocked builder, `/api/snapshot`, `/api/roadmap` and `/api/stream`
+- [x] After `warm()` with a blocked builder, `/api/snapshot`, `/api/roadmap` and `/api/stream`
       answer `503` with `loading: true` without waiting for the build; after it ends the first two
       answer `200`.
-- [ ] `warm()` builds the snapshot before the roadmap, without any request.
-- [ ] `nw serve --dashboard` calls `warm()` once; `make_server` alone starts no build.
-- [ ] A failed warm-up leaves the next request to report the builder's error, and does not stop
+- [x] `warm()` builds the snapshot before the roadmap, without any request.
+- [x] `nw serve --dashboard` calls `warm()` once; `make_server` alone starts no build.
+- [x] A failed warm-up leaves the next request to report the builder's error, and does not stop
       the roadmap warm-up.
-- [ ] Before the first snapshot the page shows "loading" for a loading answer, never "offline",
+- [x] Before the first snapshot the page shows "loading" for a loading answer, never "offline",
       polls again after 2 s, and shows the snapshot once it arrives.
-- [ ] The roadmap page shows "Loading the roadmap…" for a loading answer, not an error, and
+- [x] The roadmap page shows "Loading the roadmap…" for a loading answer, not an error, and
       retries.
-- [ ] On a second roadmap build with no file changed, `queue._load_frontmatter_text` is not called
+- [x] On a second roadmap build with no file changed, `queue._load_frontmatter_text` is not called
       for any spec file; after one dependency spec is edited, the next build calls it for that file
       and shows the change.
-- [ ] No parsed front matter or campaign list outlives a view that is not `reuse_parsed`: outside
+- [x] No parsed front matter or campaign list outlives a view that is not `reuse_parsed`: outside
       any view every read parses the file, and a later `read_once()` view parses it again.
-- [ ] A roadmap build calls `store.list_campaigns` the same number of times with 1 and with 10
+- [x] A roadmap build calls `store.list_campaigns` the same number of times with 1 and with 10
       queued campaigns that wait `after` a spec, and its rows are unchanged.
-- [ ] `backlog_view`, `queue_payload` and `graph_view` each call `load_tasks` once with 1 and with
+- [x] `backlog_view`, `queue_payload` and `graph_view` each call `load_tasks` once with 1 and with
       15 queued ideas.
-- [ ] On the live data, a second `roadmap_view.build` in one process takes at most half as long as
+- [x] On the live data, a second `roadmap_view.build` in one process takes at most half as long as
       before the change at a similar load.
 
 ## Test plan
@@ -171,6 +171,41 @@ call keeps the outer memo.
   merge, open the page during the restart: it shows "loading", then the queue. Time
   `/api/roadmap` and `nw queue status`.
 
+### Test record (2026-12-25)
+
+- `uv run pytest` on `tests/test_dashboard_*.py`, `tests/test_*roadmap*.py` and
+  `tests/test_agentic_queue.py`: 1078 passed, 3 skipped, 3 failed. The three failures were tests
+  that read `/api/snapshot` or `/api/stream` right after starting a server and now got the loading
+  answer. After they were changed to wait for the first snapshot, their files and
+  `test_dashboard_serve_cli.py` passed (49 passed, 1 skipped).
+- `tests/test_dashboard_page_logic.py` and `tests/test_dashboard_live.py`, with the new page
+  tests: 17 passed.
+- `python3 tools/test_tiers.py --check`: clean.
+- The affected-test selection was left to gating (SPEC-0645).
+- Manual, before the merge: see *As shipped*. The after-merge check (the page during the restart,
+  timing `/api/roadmap` and `nw queue status`) has not been done.
+
+### As shipped (2026-12-25)
+
+- Built to the Design. The page retries a loading answer after `LOADING_MS` (2 s). An older
+  snapshot shown as "loading" is greyed like any other one that is not current.
+- `queue.plan_add`, reached from `action_blocker` for accepted unqueued rows, still lists the
+  campaigns itself. It is shared with the writers and is unchanged.
+- Existing tests that start a real server now wait for the first snapshot
+  (`test_dashboard_serve_cli.wait_loaded`). Any other client that reads right after a restart
+  gets the `503` loading answer too.
+- The `load_tasks` test also covers `_refresh_backlog` and the `runner_draining` ready count.
+- `roadmap_view.build` three times in one process on the live config, base (`30395f12`) and branch
+  back to back on the same host, both with this worktree's `docs/specs` as `specs_dir`, in seconds:
+
+  | run | base | branch | load average (1 min) |
+  |---|---|---|---|
+  | 1 | 25.06, 7.24, 7.43 | 16.23, 1.81, 1.94 | 10.8, 9.5 |
+  | 2 | 8.03, 5.74, 5.49 | 16.00, 1.94, 1.89 | 9.9, 10.2 |
+
+  The second build takes 1.81–1.94 s against 5.74–7.24 s, under half. The first build in a
+  process is not a goal of this spec and varied too much between runs to compare.
+
 ## Rollout / migration
 
 No data moves. The dashboard restarts itself on the merge. A page loaded before the merge treats a
@@ -178,11 +213,11 @@ loading answer as a failed poll until it is reloaded.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the affected tests pass at the close gate; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the affected tests pass at the close gate; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import sys
 import threading
 import time
 
@@ -355,8 +356,12 @@ def build(cfg, now=None) -> dict:
 PEEK_WAIT_S = 1.0                           # what a request waits for a refresh (SPEC-0659)
 
 
+class Loading(Exception):
+    """There is no document yet and `warm()` is building it (SPEC-0663)."""
+
+
 class SnapshotCache:
-    """Lazy and shared (Decision 4): no thread, no work without `get()`. A `get()` checks the
+    """Lazy and shared (Decision 4): no thread, no work without `get()` or `warm()`. A `get()` checks the
     watermark at most once per `refresh_s` and rebuilds only when it moved or the snapshot is
     older than `max_stale_s`. One lock, one builder: until a first snapshot exists, concurrent
     callers wait for that single build; later, callers that find a build running get the
@@ -383,6 +388,7 @@ class SnapshotCache:
         self._refresh_lock = threading.Lock()
         self._refresh = None                # the running `peek()` refresh, if any
         self.roadmap = None                 # SPEC-0635: expired with this cache
+        self._warming = False               # SPEC-0663: `warm()` still owes this cache a build
 
     def _watermark(self):
         """The watermark, or a fresh sentinel when it raises: an unreadable state counts as a
@@ -437,6 +443,25 @@ class SnapshotCache:
         finally:
             self._lock.release()
 
+    def warm(self) -> None:
+        """Build this cache, then its `roadmap` cache, on one thread (SPEC-0663). Both are marked
+        warming before it returns; each stops when its own attempt ends."""
+        caches = [c for c in (self, self.roadmap) if c is not None]
+        for cache in caches:
+            cache._warming = True
+
+        def run():
+            for cache in caches:
+                try:
+                    cache.get()
+                except (Exception, SystemExit) as e:    # noqa: BLE001 - the next still builds
+                    print(f"nw serve: dashboard warm-up failed: {type(e).__name__}: {e}",
+                          file=sys.stderr, flush=True)
+                finally:
+                    cache._warming = False
+
+        threading.Thread(target=run, daemon=True, name="nw-dashboard-warm").start()
+
     def _due(self) -> bool:
         t = self.clock()
         return (self._expired or t - self._built_at >= self.max_stale_s
@@ -446,8 +471,11 @@ class SnapshotCache:
         """`get()` for a request (SPEC-0659): a refresh that is due runs on its own thread, and
         the caller waits at most `wait_s` for it before taking the previous snapshot. A quick
         refresh is therefore as fresh as `get()`, and one that fails within the wait raises.
-        Only the first snapshot is waited for in full."""
+        Only the first snapshot is waited for in full, and not while `warm()` is building it:
+        that raises `Loading` at once (SPEC-0663)."""
         if self._cached is None:
+            if self._warming:
+                raise Loading("building the first document")
             return self.get()
         with self._refresh_lock:
             job = self._refresh

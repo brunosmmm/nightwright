@@ -1341,13 +1341,16 @@ def _parse_frontmatter_text(text: str) -> dict | None:
 
 
 _READ_ONCE = threading.local()
+# SPEC-0663: path -> (file signature, front matter), kept between `reuse_parsed` views
+_PARSED_FRONTMATTER: dict = {}
 
 
 @contextmanager
 def read_once(*, reuse_parsed=False):
     """SPEC-0632: for one read-only view on this thread, load the org ideas and read each
     dependency spec file once. The rules are unchanged, and nothing outside sees the memo.
-    `reuse_parsed` (SPEC-0656, dashboard views) keeps the last parse while no org file moved."""
+    `reuse_parsed` (SPEC-0656, dashboard views) keeps the last parse while no org file moved, and
+    likewise the front matter of each unchanged spec file (SPEC-0663)."""
     outer = getattr(_READ_ONCE, "memo", None)
     _READ_ONCE.memo = {"reuse parsed": reuse_parsed} if outer is None else outer
     try:
@@ -1363,8 +1366,37 @@ def _read_frontmatter_text(path) -> dict | None:
         return _load_frontmatter_text(path)
     key = ("front matter", str(path))
     if key not in memo:
-        memo[key] = _load_frontmatter_text(path)
+        load = _reused_frontmatter if memo.get("reuse parsed") else _load_frontmatter_text
+        memo[key] = load(path)
     return memo[key]
+
+
+def _reused_frontmatter(path) -> dict | None:
+    """SPEC-0663: `_load_frontmatter_text`, kept until the file's `(mtime_ns, size, inode)`
+    moves. The signature is taken before the read; a missing file is not stored."""
+    try:
+        info = os.stat(path)
+    except (OSError, ValueError):
+        return _load_frontmatter_text(path)
+    sig = (info.st_mtime_ns, info.st_size, info.st_ino)
+    kept = _PARSED_FRONTMATTER.get(str(path))
+    if kept is None or kept[0] != sig:
+        kept = _PARSED_FRONTMATTER[str(path)] = (sig, _load_frontmatter_text(path))
+    return copy.deepcopy(kept[1])
+
+
+def _campaigns(cfg, *, project=None, spec_id=None) -> list[dict]:
+    """`store.list_campaigns`, terminal campaigns included. Inside a `reuse_parsed` view they are
+    listed once and filtered in memory (SPEC-0663). Callers only read the states."""
+    memo = getattr(_READ_ONCE, "memo", None)
+    if memo is None or not memo.get("reuse parsed"):
+        return store.list_campaigns(cfg, include_terminal=True, project=project, spec_id=spec_id)
+    key = ("campaigns", str(store.campaigns_dir(cfg)))
+    if key not in memo:
+        memo[key] = store.list_campaigns(cfg, include_terminal=True)
+    return [st for st in memo[key]
+            if (not project or (st.get("project") or INTERNAL_PROJECT) == project)
+            and (not spec_id or st.get("spec_id") == spec_id)]
 
 
 def _load_frontmatter_text(path) -> dict | None:
@@ -1564,7 +1596,7 @@ def _spec_after_met(cfg, state: dict, spec_id: str) -> tuple[bool, str, bool]:
     """`(met, why, live)` for a prerequisite spec id: the spec file through `dependency_met`,
     else a MERGED campaign of it (an outbound PR or a lagging base checkout)."""
     project = state.get("project")
-    hits = store.list_campaigns(cfg, include_terminal=True, project=project, spec_id=spec_id)
+    hits = _campaigns(cfg, project=project, spec_id=spec_id)
     camp = hits[0] if hits else None
     live = bool(camp and camp.get("state") not in TERMINAL_STATES)
     try:
@@ -1607,8 +1639,7 @@ def after_met(cfg, state: dict, ref) -> tuple[bool, str]:
         # A live or merged campaign answers the wait by itself. Reading the idea file
         # here reparsed the whole corpus once per queued item on every watch refresh
         # (SPEC-0454). The file is only needed when no campaign can answer.
-        hits = [st for st in store.list_campaigns(cfg, include_terminal=True,
-                                                  project=state.get("project"))
+        hits = [st for st in _campaigns(cfg, project=state.get("project"))
                 if st.get("kind") == "idea" and _canon_id(_idea_id_of(st) or "") == _canon_id(rid)]
         newest = hits[0] if hits else None
         if (newest or {}).get("state") == "MERGED":
@@ -1645,8 +1676,7 @@ def after_met(cfg, state: dict, ref) -> tuple[bool, str]:
     met, why, _live = _spec_after_met(cfg, state, rid)
     if met:
         return True, ""
-    hits = store.list_campaigns(cfg, include_terminal=True, project=state.get("project"),
-                                spec_id=rid)
+    hits = _campaigns(cfg, project=state.get("project"), spec_id=rid)
     if hits and hits[0].get("state") == "ABANDONED" and why != f"{rid} not found":
         return False, f"after {rid}: campaign {hits[0]['id']} abandoned"
     if why.endswith("not found"):
@@ -1726,7 +1756,7 @@ def _dep_campaign(cfg, dep, project) -> dict | None:
     campaign counts as done; `HANDED_OFF` (PR open) does not."""
     if not SP._is_outbound_spec_id(dep) or not (cfg or {}).get("data_dir"):
         return None
-    hits = store.list_campaigns(cfg, include_terminal=True, project=project, spec_id=dep)
+    hits = _campaigns(cfg, project=project, spec_id=dep)
     return hits[0] if hits else None
 
 
@@ -1757,6 +1787,7 @@ def dependency_met(specs_dir, dep_id, dep_fm, seen) -> tuple[bool, str]:
     return True, status
 
 
+@read_once()                                # SPEC-0663: one org load, not one per queued idea
 def backlog_view(cfg, *, readiness=None) -> list[dict]:
     """Every QUEUED campaign in admission order with its live readiness (`nw queue backlog`,
     the `backlog` object of `nw.queue.v1`)."""
@@ -8750,8 +8781,9 @@ def _waiting_on(cfg, pool: StepPool) -> list:
 def _refresh_backlog(cfg) -> None:
     """Store the readiness of every QUEUED item (what step 1 of `_tick` does, without
     admitting), so a merge that just made one ready is visible to the watchdog."""
-    for st in store.list_campaigns(cfg, state="QUEUED"):
-        _record_backlog(cfg, st, *backlog_readiness(cfg, st))
+    with read_once():                                   # SPEC-0663: one memo for the loop
+        for st in store.list_campaigns(cfg, state="QUEUED"):
+            _record_backlog(cfg, st, *backlog_readiness(cfg, st))
 
 
 class _SlotWatch:
@@ -9465,6 +9497,7 @@ def _detached_run(cfg, state: dict) -> str | None:
     return None
 
 
+@read_once()                                # SPEC-0663
 def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=None) -> dict:
     """`nw.queue.v1`: the lease, the slots and every in-flight item."""
     import datetime as dt
@@ -9873,6 +9906,7 @@ def _graph_deps(st: dict) -> list[str] | None:
     return None if deps is None else [str(d) for d in deps if d]
 
 
+@read_once()                                # SPEC-0663
 def graph_view(cfg, project=None, include_terminal=False) -> dict:
     """SPEC-0356 `nw.queue.graph.v1`: campaigns as a dependency DAG keyed by spec id. Every
     `depends_on` id with no node becomes a stub (its spec status read from the specs dir), so an
