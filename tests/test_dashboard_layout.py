@@ -174,11 +174,16 @@ def crowded(base, n, needs, queued):
     return snap
 
 
-@pytest.mark.parametrize("width,height", [(1280, 680), (1920, 1080), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1280, 680), (1440, 900), (1920, 1080), (390, 844)])
 def test_home_fits_one_screen_and_stacks_on_a_phone(header_snapshot, tmp_path, width, height):
     """SPEC-0661 AC1 / AC3."""
-    for n, needs, queued in ((0, 0, 0), (4, 2, 15), (12, 3, 15), (20, 3, 15)):
-        doc = page(crowded(header_snapshot, n, needs, queued), HOME_MEASURE)
+    for n, needs, queued, trouble in ((0, 0, 0, False), (1, 0, 0, False), (4, 2, 15, False),
+                                      (8, 1, 0, True), (12, 3, 15, True), (20, 3, 15, False)):
+        snap = crowded(header_snapshot, n, needs, queued)
+        if trouble:                                             # a dead runner and a red main
+            snap["health"]["runner"] = {"lease": {"held": False}, "last_heartbeat_at": None}
+            snap["main"] = {"red": [{"project": "P", "opened_at": snap["generated_at"]}]}
+        doc = page(snap, HOME_MEASURE)
         (tmp_path / "home.html").write_text(doc, encoding="utf-8")
         frame = tmp_path / f"frame{n}.html"
         frame.write_text(
@@ -195,6 +200,39 @@ def test_home_fits_one_screen_and_stacks_on_a_phone(header_snapshot, tmp_path, w
             assert got["cards"] + got["more"] >= min(n, 1), what
         else:
             assert got["cards"] == n and not got["small"], what
+
+
+SHEET_MEASURE = """
+setTimeout(function () {
+  document.querySelector(".need-bar button").click();
+  var pv = document.getElementById("h-pv"), r = pv.getBoundingClientRect();
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify({ left: r.left, width: r.width, below: window.innerHeight - r.bottom,
+    veil: getComputedStyle(document.getElementById("h-veil")).display,
+    sizes: Array.from(pv.querySelectorAll("button, a, select"), function (n) {
+      var b = n.getBoundingClientRect(); return [n.textContent.slice(0, 20), b.width, b.height]; }) });
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+}, 500);
+"""
+
+
+def test_a_phone_preview_is_a_bottom_sheet_with_44_px_targets(header_snapshot, tmp_path):
+    """SPEC-0661 AC3."""
+    snap = crowded(header_snapshot, 4, 1, 3)
+    snap["inbox"]["escalations"][0].update(forms=["choose", "text"], options=[{"n": 1, "label": "go"}])
+    (tmp_path / "home.html").write_text(page(snap, SHEET_MEASURE), encoding="utf-8")
+    frame = tmp_path / "sheet.html"
+    frame.write_text(
+        '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+        'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+        'p.textContent = e.data; });</script>'
+        '<iframe src="home.html" style="border:0;width:390px;height:844px"></iframe></body>',
+        encoding="utf-8")
+    got = measure(frame, 800)
+    assert got["left"] == 0 and got["width"] == 390 and abs(got["below"]) <= 1, got
+    assert got["veil"] != "none" and len(got["sizes"]) >= 3, got
+    assert all(w >= 43.5 and h >= 43.5 for _, w, h in got["sizes"]), got
 
 
 @pytest.fixture(scope="module")

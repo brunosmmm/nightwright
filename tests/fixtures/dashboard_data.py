@@ -491,3 +491,83 @@ def seed_aggregate(tmp_path: Path, now=None) -> dict:
     ledger.unlink(missing_ok=True)
     ledger.mkdir()                              # opening it raises OSError, even for root
     return fx
+
+
+# ---- SPEC-0661: the one-screen home page, by the mockup's query parameters -----------------
+
+HOME_TITLES = [
+    "Run page redesign 2b: the time chart and the findings pane",
+    "Specs cite the public request they come from",
+    "Federation enrolment and the signed host channel",
+    "Resumable implementer and reviewer sessions per backend, with a fresh-session fallback",
+    "Campaign flow graph in the drilldown",
+    "Queue roadmap by dependency depth",
+]
+HOME_STATES = ("IMPLEMENTING", "REVIEWING", "GATING", "SPEC_REVIEW")
+
+
+def seed_home(cfg, n=4, p=2, q=15, main="ok", run="ok", now=None) -> dict:
+    """The mockup's `?n=&p=&q=&main=&run=` on a real data dir: `n` running items, `p` parked for
+    the human, `q` queued ideas, a red main unless `main="ok"`, and a stopped runner unless
+    `run="ok"`. A live runner's lease is returned as `lease`: keep it while serving."""
+    from nightwright.agentic import redmain as RM
+
+    now = now or dt.datetime.now().astimezone()
+    data = Path(cfg["data_dir"])
+    data.mkdir(parents=True, exist_ok=True)
+    cfg["org_files"] = [str(data / "ideas.org")]
+    cfg["org_todo_keywords"] = ["IDEA", "INCUBATE", "SPECCED", "|", "DROPPED"]
+    cfg["org_idea_keywords"] = ["IDEA", "INCUBATE", "SPECCED", "|", "DROPPED"]
+    cfg["agentic"] = dict(cfg["agentic"], profiles={"balanced": {"slots": 4}})
+    heading = lambda i: HOME_TITLES[i % len(HOME_TITLES)]
+    idea = lambda num, title: {"kind": "idea", "spec_id": None,
+                               "idea": {"id": f"IDEA-{num}", "heading": title}}
+    running = []
+    for i in range(n):
+        state = HOME_STATES[i % len(HOME_STATES)]
+        cid = f"IDEA-{1600 + i}-20261225-{i:04x}"
+        _campaign(cfg, cid, state, now, created_min=200 - i, **idea(1600 + i, heading(i)),
+                  counters={"loops": i % 3, "runs": i + 1, "parks": 0},
+                  cost={"total_usd": round(1.4 + i * 0.7, 2), "cap_usd": 15.0})
+        _ledger(cfg, cid, now, *(["SPEC_WRITING", "SPEC_REVIEW"] + (
+            [] if state == "SPEC_REVIEW" else ["IMPLEMENTING", "GATING", "TRIAGING"] * (i % 3) +
+            ["IMPLEMENTING"] + ({"GATING": ["GATING"], "REVIEWING": ["GATING", "REVIEWING"]}.get(state, [])))))
+        running.append(cid)
+    for i in range(p):
+        cid = f"IDEA-{1500 + i}-20261225-{i:04x}"
+        esc = f"ESC-{i + 1:04d}"
+        _campaign(cfg, cid, "PARKED", now, **idea(1500 + i, heading(i + 1)),
+                  park=_hd_park(now, esc, 14 + i), last_review=review(),
+                  cost={"total_usd": 13.2, "cap_usd": 15.0})
+        _ledger(cfg, cid, now, "SPEC_REVIEW", "IMPLEMENTING", "GATING", "TRIAGING", "IMPLEMENTING",
+                "GATING", "PARKED")
+        _esc(cfg, now, 14 + i, cid, "Ship past the open review major, run one more scoped loop, "
+             "or leave it parked?", recommendation=1,
+             options=[{"n": 1, "label": "Waive the major and ship"},
+                      {"n": 2, "label": "Leave parked"}], facts=["One major finding open."])
+    ideas = []
+    for i in range(q):
+        num = 1700 + i
+        after = [running[0]] if running and i < 2 else []
+        cid = f"IDEA-{num}-20261225-{i:04x}"
+        _campaign(cfg, cid, "QUEUED", now, created_min=100 - i, **idea(num, heading(i + 2)),
+                  **({"after": [{"ref": "IDEA-1600", "kind": "idea"}]} if after else {}))
+        ideas.append(f"* IDEA {heading(i + 2)}\n:PROPERTIES:\n:ID: IDEA-{num}\n:END:\n")
+    (data / "ideas.org").write_text("".join(ideas))
+    for i in range(3):
+        _campaign(cfg, f"IDEA-{1400 + i}-20261225-{i:04x}", "MERGED", now, updated_min=10 + i * 30,
+                  created_min=300, **idea(1400 + i, heading(i + 3)),
+                  close={"mode": "merge", "merged_sha": "abcdef1234567", "pr_url": None})
+    if main != "ok":
+        path = RM.path(cfg, "Meta-Tools")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"episode": 1, "open": True, "opened_at": _iso(now, 42),
+                                    "failing": ["tests/test_x.py::t"], "fixes": []}))
+    lease = None
+    if run == "ok":
+        lease = L.acquire(cfg, ["nw", "queue", "run"])
+    else:
+        L.lease_path(cfg).parent.mkdir(parents=True, exist_ok=True)
+        L.lease_path(cfg).write_text(json.dumps({"pid": 999999, "host": "nowhere",
+                                                 "heartbeat_at": _iso(now, 14)}))
+    return {"cfg": cfg, "lease": lease, "running": running}

@@ -905,6 +905,7 @@ body.home #h-pv .kv { display: grid; grid-template-columns: auto 1fr auto; gap: 
 body.home #h-pv .options { display: grid; gap: 4px; }
 body.home #h-pv button.opt, body.home #h-pv button.primary, body.home #h-pv .need button, body.home #h-pv .confirm button { border: 1px solid var(--line); border-radius: 6px; padding: 7px 11px; font-weight: 600; white-space: normal; }
 body.home #h-pv button.opt { width: 100%; }
+body.home #h-pv button.opt.rec { background: var(--fg); color: var(--card); border-color: var(--fg); }
 body.home #h-pv button.primary { background: var(--fg); color: var(--card); border-color: var(--fg); }
 body.home #h-pv .field { display: block; margin: 6px 0; }
 body.home #h-pv .field textarea, body.home #h-pv .field input { display: block; width: 100%; }
@@ -917,6 +918,7 @@ body.home.phone button.fact.bad { background: var(--c-fail); }
 body.home.phone button.fact.warn { background: var(--c-wait); }
 body.home.phone button { min-height: 44px; min-width: 44px; }
 body.home.phone a, body.home.phone select { min-height: 44px; min-width: 44px; }
+body.home #topbar a { font-weight: 400; }
 body.home.phone .alarm { height: auto; flex-wrap: wrap; white-space: normal; padding: 10px 14px; gap: 6px 14px; }
 body.home.phone .alarm button { margin: 0; }
 body.home.phone .needs { grid-auto-flow: row; }

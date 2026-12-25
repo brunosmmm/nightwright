@@ -131,7 +131,7 @@ def test_a_running_spec_review_has_no_duration_and_moves_the_watermark(cfg):
 @pytest.mark.parametrize("queued", [1, 15])
 def test_one_org_load_and_no_subprocess(cfg, monkeypatch, queued):
     for n in range(queued):
-        _campaign(cfg, _cid(n, "q"), "QUEUED", NOW, idea={"id": f"IDEA-{n + 1}"})
+        _campaign(cfg, _cid(n, "q"), "QUEUED", NOW, kind="idea", spec_id=None, idea={"id": f"IDEA-{n + 1}"})
     calls = []
     monkeypatch.setattr(ORG, "load_tasks", _counted(calls, ORG.load_tasks))
     real = subprocess.Popen
@@ -142,7 +142,7 @@ def test_one_org_load_and_no_subprocess(cfg, monkeypatch, queued):
     SN._main_red(cfg)
     doc = SN.build(cfg, now=NOW)
     monkeypatch.setattr(subprocess, "Popen", real)
-    assert len(calls) <= 1 and doc["main"] == {"red": []}
+    assert len(calls) == 1 and doc["main"] == {"red": []}
 
 
 def _counted(calls, fn):
@@ -163,3 +163,18 @@ def test_delivered_ledgers_are_read_once_each(cfg, monkeypatch):
     reads.clear()
     SN.build(cfg, now=NOW)
     assert all(reads.count(cid) == 1 for cid in ids), reads     # dashboard_payload alone
+
+
+def test_moves_add_no_ledger_read_to_an_in_flight_row(cfg, monkeypatch):
+    from nightwright.agentic.dashboard import flowcards as FC
+
+    cid = _campaign(cfg, _cid(1), "IMPLEMENTING", NOW)
+    _ledger(cfg, cid, NOW, "SPEC_REVIEW", "IMPLEMENTING")
+    reads, real = [], S.read_ledger
+    monkeypatch.setattr(S, "read_ledger", lambda c, i, **kw: reads.append(i) or real(c, i, **kw))
+    payload = Q.dashboard_payload(cfg)
+    FC._CACHE = {}
+    reads.clear()
+    doc = FC.decorate(cfg, payload)
+    assert doc["active"][0]["moves"] and doc["active"][0]["progress"]
+    assert reads.count(cid) == 1, reads                # flow, progress and moves share one read

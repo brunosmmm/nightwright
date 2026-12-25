@@ -480,3 +480,43 @@ test("SPEC-0661: a note changed after planning is planned again, then answered a
     else assert.ok(byClass(t.doc, "h-pv", "confirm")[0].textContent.includes(second));
   }
 });
+
+// ---- SPEC-0661: reversing an auto answer from the "auto-answered" preview ----
+
+const AUTO = (id) => ({ ...ESC, id, reversible: true, auto_answer: "chose 1 (resume)" });
+
+for (const [n, reply] of [[1, {}], [1, { event_error: "no conductor" }], [2, {}], [2, { event_error: "no conductor" }]]) {
+  test(`SPEC-0661: a reversal's result stays in the preview (${n} entries${reply.event_error ? ", not woken" : ""})`, async () => {
+    const t = setup();
+    const entries = ["ESC-0009", "ESC-0010"].slice(0, n).map(AUTO);
+    let rev = "r1";
+    t.routes.push([(u) => u === "/api/snapshot", () => resp(200, snap({ auto_applied: rev === "r1" ? entries : entries.slice(1) }, rev))]);
+    t.routes.push([(u) => u.endsWith("/plan"), PLAN_OK]);
+    t.routes.push([(u) => u.endsWith("/answer"), () => { rev = "r2"; return resp(200, { summary: "chose 2 (abandon)", ...reply }); }]);
+    t.app.start();
+    await settle();
+    t.app.open("auto:");
+    await planAndConfirm(t);
+    assert.ok(msgs(t)[0].includes("ESC-0009 answered"), msgs(t).join("|"));
+    assert.equal(msgs(t)[0].includes("the conductor was NOT woken: no conductor"), !!reply.event_error);
+    assert.deepEqual(escIds(t), n === 2 ? ["ESC-0010"] : []);
+  });
+}
+
+test("SPEC-0661: a redraw keeps the focus in the same entry's field, not the first one's", async () => {
+  const t = setup();
+  let spend = 1;
+  t.routes.push([(u) => u === "/api/snapshot", () => resp(200, { ...snap({ auto_applied: [AUTO("ESC-0009"), AUTO("ESC-0010")] }, "r" + spend),
+    totals: { spend_today_usd: spend } })]);
+  t.app.start();
+  await settle();
+  t.app.open("auto:");
+  const areas = () => t.doc.getElementById("h-pv").find((e) => e.tag === "textarea");
+  const second = areas()[1];
+  second.value = "for the second"; second.fire("input"); second.focus();
+  spend = 2;
+  await t.clock.advance(15000, settle);
+  assert.notEqual(areas()[1], second, "rebuilt");
+  assert.equal(t.doc.activeElement, areas()[1]);
+  assert.equal(areas()[1].value, "for the second");
+});

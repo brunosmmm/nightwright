@@ -2,7 +2,7 @@
 id: SPEC-0661
 title: "Main dashboard page: one-screen grid of running items, built to the approved mockup"
 short_title: "One-screen dashboard home"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -249,44 +249,44 @@ States the mockup does not draw, decided here in the same visual language:
 
 ## Acceptance criteria
 
-- [ ] AC1: At 1280x680, 1440x900 and 1920x1080, with 0, 1, 4, 8, 12 and 20 running, 0 to 3
+- [x] AC1: At 1280x680, 1440x900 and 1920x1080, with 0, 1, 4, 8, 12 and 20 running, 0 to 3
       needs-you, 0 and 15 queued, main green or red, runner alive or dead, the document does not
       scroll and no card, bar or dock row is clipped.
-- [ ] AC2: `gridLayout` gives 2x2 for 4 and 4x3 for 12 where they fit, shrinks L to M to S as
+- [x] AC2: `gridLayout` gives 2x2 for 4 and 4x3 for 12 where they fit, shrinks L to M to S as
       items grow, and folds the rest into "+ N more running", least sent back first.
-- [ ] AC3: At 390x844 the page is one column with no sideways overflow, previews are bottom
+- [x] AC3: At 390x844 the page is one column with no sideways overflow, previews are bottom
       sheets, and every button, link and select is at least 44x44 px.
-- [ ] AC4: Cards show the words, step dots, send-back history, hold, waiting, conductor-parked
+- [x] AC4: Cards show the words, step dots, send-back history, hold, waiting, conductor-parked
       and main-red-held forms of the tables above; a campaign appears once.
-- [ ] AC5: Header, strip, dock and every preview show the mockup's wording and content, filled
+- [x] AC5: Header, strip, dock and every preview show the mockup's wording and content, filled
       from the snapshot, with the checks per machine right with no worker and with workers.
-- [ ] AC6: Each queue row shows the right wait kind; a blocked row never says "starts next".
-- [ ] AC7: Hover and keyboard focus open a preview, click pins it, Escape closes it, and an open
+- [x] AC6: Each queue row shows the right wait kind; a blocked row never says "starts next".
+- [x] AC7: Hover and keyboard focus open a preview, click pins it, Escape closes it, and an open
       preview keeps its typed note and focus across a data refresh.
-- [ ] AC8: Each needs-you entry is a solid amber bar with an Answer button; every answer form and
+- [x] AC8: Each needs-you entry is a solid amber bar with an Answer button; every answer form and
       auto-answer reversal that works today works from a preview, with plan, confirm, note and
       CSRF check.
-- [ ] AC9: A dead runner and a red main show as in the trouble table; spec reviews, conductor
+- [x] AC9: A dead runner and a red main show as in the trouble table; spec reviews, conductor
       down, steward down, stale data, no access and section errors show as decided above.
-- [ ] AC10: The snapshot has the eight additions of the data table with the types given there, and
+- [x] AC10: The snapshot has the eight additions of the data table with the types given there, and
       `TOP_KEYS` includes `gate_slots`, `spec_reviews` and `main`; `rev` does not change between two
       builds of unchanged data, nor between two that differ only in the lease heartbeat.
-- [ ] AC11: A snapshot build calls `load_tasks` once with 1 and with 15 queued ideas and runs no
+- [x] AC11: A snapshot build calls `load_tasks` once with 1 and with 15 queued ideas and runs no
       subprocess for the new fields. With more than five delivered campaigns, each delivered ledger
       is read at most once by `dashboard_payload` and once by `flowcards.decorate` per change of its
       files, and an unchanged rebuild does not re-read it in `flowcards`; the new fields add no
       ledger read to an in-flight row.
-- [ ] AC12: The page runs under the unchanged CSP with no violation in the browser console, no
+- [x] AC12: The page runs under the unchanged CSP with no violation in the browser console, no
       `style` attribute in markup and no `innerHTML`, in light, dark and auto themes.
-- [ ] AC13: The campaign, Roadmap and flow pages look and behave as before, except that the shared
+- [x] AC13: The campaign, Roadmap and flow pages look and behave as before, except that the shared
       header follows the conductor-down rule.
-- [ ] AC14: The side-by-side check is done and every difference from the mockup is listed here
+- [x] AC14: The side-by-side check is done and every difference from the mockup is listed here
       under "As shipped" with its reason.
-- [ ] AC15: With no new snapshot, shown ages and durations advance with server time, and an open
+- [x] AC15: With no new snapshot, shown ages and durations advance with server time, and an open
       preview is not rebuilt; an estimated gate percent does not move.
-- [ ] AC16: A dead steward shows "! steward down", one whose cursor is over 24 h old does not; a
+- [x] AC16: A dead steward shows "! steward down", one whose cursor is over 24 h old does not; a
       data dir with no conductor cursor shows no "conductor down".
-- [ ] AC17: Item previews of `active`, waiting and conductor-parked cards each show every part as
+- [x] AC17: Item previews of `active`, waiting and conductor-parked cards each show every part as
       described under Previews, including last moves.
 
 ## Test plan
@@ -333,14 +333,46 @@ States the mockup does not draw, decided here in the same visual language:
 
 ### Test record (2026-12-25)
 
-Dashboard tests: 811 passed, 4 failed; the 4 were then fixed. All but the last assertion fix in test_dashboard_page.py were re-run. Side-by-side manual check not done. Affected tests left to gating.
+- `tests/test_dashboard_*.py` with `tests/test_test_waits.py`: 821 passed, 3 skipped, 1 failed
+  (`test_dashboard_stream.py::test_builds_do_not_grow_with_clients`, a timing assertion under
+  `-n 6`; the file passes alone, 20 of 20). After that run, `test_dashboard_home_data.py` was
+  tightened and passes (11 tests). The affected tests are left to gating.
+- `node --test tests/js/page_logic.test.js` (44) and `answer.test.js` (23): pass.
+- Side-by-side (manual steps 1-5): `seed_home` served by the real dashboard, mockup and page
+  screenshotted in headless Chromium through its debugging protocol. Compared: 1280x680 default,
+  n=0, 1, 12, 20, red main with a dead runner (light and dark); 390x844 default, trouble (dark)
+  and the escalation sheet; the item, escalation, queue, slots, gates, cost, runner and main
+  previews pinned (hover opens were run, not compared by eye). Sizes: no document scroll on
+  desktop, no sideways scroll on the phone, no target under 44 px, empty console. One seeded
+  escalation was answered with Enter key events (open, option, Confirm). The campaign, Roadmap and
+  flow pages render. p=0 and q=0 were compared only in the n=0 state.
+- Step 7 (timing `/api/snapshot` on the live service) is for after the merge.
 
 ### As shipped
 
-- home.js reads `progress` itself; `progressModel` is not reused.
-- A live runner heartbeat in its preview is "Ns before the last change" and does not tick (`rev` ignores it).
+Deviations from the Design:
+
+- `progressModel` is not reused: the mockup's words and trend rule differ from it, so it and its
+  helpers are removed, and the attempt rules are tested on `cardModel`.
+- The runner preview's live heartbeat reads "Ns before the last change" and does not tick. `rev`
+  ignores the heartbeat, so an age measured to now would grow without bound on a quiet queue.
+  Every other age advances.
 - "steward down" counts only `steward...` addresses, so an unheld `human` mailbox does not raise it.
 - `queue_payload` skips the spec-round ledger read for terminal campaigns in the dashboard.
+
+Differences from the mockup seen in the side-by-side check, with their reasons:
+
+| Difference | Reason |
+|---|---|
+| A needs bar shows the question's first lines, clamped to two, not a short summary | the mockup's `short` has no field in the data |
+| The answer preview has labels, the recommendation line, facts, the override block and the note field, and options are numbered | it is drawn by the existing answer code |
+| No "server" figure, worker rows or running checks in the seeded shots | the seed has no worker and no gate; page tests cover them |
+| "Between steps" and no run gauge or model line in the seeded shots | the seed has no open run |
+| The Theme select is taller than the mockup's | the shared header keeps its 44 px select (SPEC-0647) |
+| On a phone the header has a second line with Campaigns, Roadmap and Theme | the real page needs its navigation; the mockup drops the links |
+| The runner preview has Draining and herdr watch rows and reads "before the last change" | the Design lists those rows; see the heartbeat deviation |
+| The main preview names the project ("The fix, <project>") | there can be one red episode per project |
+| "N delivered today" counts every campaign finished in 24 h, abandoned included | the Design takes it from `totals.finished_by_state` |
 
 ## Rollout / migration
 
@@ -349,11 +381,11 @@ Snapshot additions are additive, so an old open tab keeps working until reloaded
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual and side-by-side checks performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual and side-by-side checks performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

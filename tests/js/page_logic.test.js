@@ -442,6 +442,11 @@ const ALL = ["spec", "build", "tests", "review", "close", "delivered"];
 const prog = (over = {}) => ({ stages: ALL, spec_rounds: 1, pass_score: 80, fix_rounds_left: 2,
   at: "build", park_reason: null, attempts: [att(1)], ...over });
 
+function flowRow(campaign, over = {}) {
+  return { campaign, spec_id: "SPEC-1", label: "SPEC-1", state: "IMPLEMENTING", why: "why " + campaign,
+    progress: prog(), ...over };
+}
+
 test("item cards and previews on real snapshot output", { skip: !process.env.NW_DASH_FIXTURE }, async () => {
   const s = JSON.parse(fs.readFileSync(process.env.NW_DASH_FIXTURE, "utf8")).flow_snapshot;
   const view = HOME.homeView(s);
@@ -460,152 +465,6 @@ const DEF = {
   edges: [{ id: "a>b", from: "a", to: "b", kind: "forward" }, { id: "b>a", from: "b", to: "a", kind: "loop" }],
   layout: { compact: { a: [0, 0], b: [1, 0] } },
 };
-
-function flowRow(campaign, over = {}) {
-  return { campaign, spec_id: "SPEC-1", label: "SPEC-1", state: "IMPLEMENTING", why: "why " + campaign,
-    progress: prog(), ...over };
-}
-
-const model = (state, progress = {}, over = {}) =>
-  APP.progressModel(flowRow("C", { state, progress: prog(progress), ...over }));
-const drawnBox = (m) => m.track.find((i) => i.kind === "box");
-const specOf = (m) => m.track.find((i) => i.kind === "spec");
-const endOf = (m) => m.track.find((i) => i.kind === "end");
-const statuses = (item) => (item.steps || []).map((s) => s.status);
-
-test("SPEC-0640 progressModel: the headline table", () => {
-  const two = [back(1), att(2)];
-  const cases = [
-    ["SPEC_WRITING", {}, "Spec, being written"], ["SPEC_REVIEW", {}, "Spec, in review"],
-    ["QUEUED", {}, "Queued"], ["OPENING", {}, "Opening"],
-    ["IMPLEMENTING", { attempts: two }, "Second attempt, building"],
-    ["GATING", { attempts: two }, "Second attempt, running tests"],
-    ["TRIAGING", { attempts: two }, "Second attempt, in triage"],
-    ["REVIEWING", { attempts: two }, "Second attempt, in review"],
-    ["CLOSING", { attempts: two }, "Second attempt, closing"],
-    ["DIVERGENCE_TRIAGE", { attempts: [back(1)] }, "After 1 attempt, in triage"],
-    ["WAITING", { attempts: [back(1)] }, "Second attempt, waiting"],
-    ["WAITING", { at: "spec", attempts: [] }, "Spec, waiting"],
-    ["PARKED", { attempts: [back(1), back(2)] }, "Parked after 2 attempts"],
-    ["PARKED", { attempts: [] }, "Parked before the first attempt"],
-    ["ABANDONED", { attempts: two }, "Abandoned after 2 attempts"],
-    ["CLOSING", { attempts: [] }, "Closing"],
-    ["CLOSING", { stages: ["close", "delivered"], attempts: [] }, "Closing"],
-    ["PARKED", { stages: ["close", "delivered"], attempts: [] }, "Parked"],
-    ["WAITING", { stages: ["close", "delivered"], attempts: [], at: "close" }, "Waiting"],
-    ["IMPLEMENTING", { attempts: Array.from({ length: 11 }, (_, i) => (i < 10 ? back(i + 1) : att(11))) },
-      "Attempt 11, building"],
-    ["IMPLEMENTING", { attempts: Array.from({ length: 10 }, (_, i) => (i < 9 ? back(i + 1) : att(10))) },
-      "Tenth attempt, building"],
-  ];
-  for (const [state, progress, want] of cases) assert.equal(model(state, progress).headline, want, state);
-  for (const state of ["GATING", "CLOSING"]) {
-    assert.equal(model(state, { attempts: two }, { wait_text: "waiting" }).headline, "Second attempt, waiting");
-  }
-});
-
-test("SPEC-0640 progressModel: send-back phrase, trend and fix rounds", () => {
-  const say = (attempts, over = {}) => {
-    const m = model("IMPLEMENTING", { attempts, ...over });
-    return [m.phrase && m.phrase.text, m.phrase && m.phrase.back, m.rounds];
-  };
-  assert.deepEqual(say([]), [null, null, null]);
-  assert.deepEqual(say([att(1)]), ["Not sent back", false, null]);
-  assert.deepEqual(say([back(1), att(2)]), ["Sent back once", true, "2 fix rounds left"]);
-  assert.deepEqual(say([back(1, 29), back(2, 72), att(3)], { fix_rounds_left: 1 }),
-    ["Sent back twice, getting better", true, "1 fix round left"]);
-  assert.deepEqual(say([back(1, 29), back(2, 72), back(3, 85), att(4)], { fix_rounds_left: 0 }),
-    ["Sent back 3 times, getting better", true, "no fix rounds left"]);
-  assert.deepEqual(say([back(1, 29), back(2, 72), back(3, 85), back(4, 70)], { fix_rounds_left: null }),
-    ["Sent back 4 times, not getting better", true, null]);
-  assert.equal(say([back(1, 0), back(2, 0), att(3)])[0], "Sent back twice, not getting better");
-  // the open attempt has a score: it passed review, so no trend
-  assert.equal(say([back(1, 29), att(2, null, 90, 0)])[0], "Sent back once");
-});
-
-test("SPEC-0640 progressModel: chips and their folding", () => {
-  const chips = (attempts, over = {}) => model("IMPLEMENTING", { attempts, ...over }).track
-    .filter((i) => i.kind === "chip" || i.kind === "old").map((c) => [c.title, c.sub, c.score ?? null]);
-  assert.deepEqual(chips([back(1, 44), back(2, 72, 0), att(3, "tests"), att(4, "closing", 81, 0), att(5)]), [
-    ["Review 44", "2 to fix", 44], ["Review 72", "below 80", 72], ["Tests failed", "sent back", null],
-    ["Closing check failed", "sent back", null]]);
-  assert.equal(chips([back(1, 72, 0), att(2)], { pass_score: null })[0][1], "sent back");
-  assert.equal(chips([back(1, 60, 0), att(2)], { pass_score: 70 })[0][1], "below 70");
-  assert.deepEqual(chips([att(1, "limit"), att(2)]), [["Sent back", "limit reached", null]]);
-  assert.deepEqual(chips([att(1, "review"), att(2)]), [["Review", "sent back", null]]);
-  const seven = [1, 2, 3, 4, 5, 6, 7].map((n) => back(n, n * 10));
-  assert.deepEqual(chips([...seven, att(8)]).map((c) => c[0]),
-    ["4 earlier", "Review 50", "Review 60", "Review 70"]);
-});
-
-test("SPEC-0640 progressModel: the current box, parked and waiting", () => {
-  const open = model("GATING", { at: "tests" });
-  assert.deepEqual([drawnBox(open).n, statuses(drawnBox(open))], [1, ["done", "current", "todo"]]);
-  assert.deepEqual(statuses(endOf(open)), ["todo", "todo"]);
-  assert.equal(specOf(open).step.status, "done");
-  assert.equal(specOf(open).step.rounds, undefined);
-  assert.equal(specOf(model("GATING", { spec_rounds: 2 })).step.rounds, "2 rounds");
-  assert.deepEqual(statuses(endOf(model("CLOSING", { at: "close" }))), ["current", "todo"]);
-
-  // a spec rework after the chips: an idle box, Spec current
-  const rework = model("SPEC_WRITING", { at: "spec", attempts: [back(1)] });
-  assert.ok(drawnBox(rework).idle && drawnBox(rework).n === null);
-  assert.deepEqual(statuses(drawnBox(rework)), ["todo", "todo", "todo"]);
-  assert.equal(specOf(rework).step.status, "current");
-  assert.ok(drawnBox(model("QUEUED", { at: null, attempts: [] })).idle);
-
-  // parked with every attempt sent back: the line alone
-  const spent = model("PARKED", { attempts: [back(1)], at: "build", park_reason: "loop_exhausted" });
-  assert.deepEqual(drawnBox(spent).steps, []);
-  assert.deepEqual(drawnBox(spent).line, { text: "Parked: no fix rounds left", status: "parked" });
-
-  // held in the queue after a send-back: still the idle box, with the line
-  const queued = model("QUEUED", { attempts: [back(1)], at: null }, { wait_text: "waiting on X" });
-  assert.ok(drawnBox(queued).idle);
-  assert.deepEqual(statuses(drawnBox(queued)), ["todo", "todo", "todo"]);
-  assert.equal(drawnBox(queued).line.text, "Waiting on X");
-  for (const state of ["GATING", "CLOSING"]) {
-    const spentWait = model(state, { attempts: [back(1)] }, { wait_text: "waiting" });
-    assert.deepEqual(drawnBox(spentWait).steps, [], state);
-  }
-
-  const merge = model("PARKED", { stages: ["close", "delivered"], attempts: [], at: "close",
-    park_reason: "rebase_conflict" });
-  assert.equal(drawnBox(merge), undefined);
-  assert.equal(statuses(endOf(merge))[0], "parked");
-  assert.equal(endOf(merge).line.text, "Parked: rebase conflict");
-
-  const atClose = model("PARKED", { at: "close", park_reason: "spec_status" });
-  assert.equal(statuses(endOf(atClose))[0], "parked");
-  assert.equal(drawnBox(atClose).line.text, "Parked: spec status");
-  assert.equal(endOf(atClose).line, null);
-
-  const train = model("CLOSING", { at: "close" }, { wait_text: "waiting to close behind SPEC-9" });
-  assert.equal(train.headline, "First attempt, waiting");
-  assert.equal(statuses(endOf(train))[0], "waiting");
-  assert.equal(drawnBox(train).line.text, "Waiting to close behind SPEC-9");
-
-  const slot = model("GATING", { at: "tests" }, { wait_text: "waiting for a gate slot (1/1 held)" });
-  assert.deepEqual(statuses(drawnBox(slot)), ["done", "waiting", "todo"]);
-  assert.equal(drawnBox(slot).line.text, "Waiting for a gate slot (1/1 held)");
-  assert.equal(model("WAITING", { attempts: [back(1)] }).track.find((i) => i.line).line.text, "Waiting");
-
-  const split = model("PARKED", { stages: ["spec", "close", "delivered"], attempts: [], at: "spec",
-    park_reason: "cost_cap" });
-  assert.equal(specOf(split).line.text, "Parked: cost cap");
-  assert.equal(specOf(split).step.status, "parked");
-
-  assert.equal(drawnBox(model("DIVERGENCE_TRIAGE", { attempts: [back(1)] })).note,
-    "Triage: fix rounds not converging");
-  const gone = model("ABANDONED", { at: "tests" });
-  assert.deepEqual(statuses(drawnBox(gone)), ["done", "todo", "todo"]);
-  assert.equal(drawnBox(gone).note, "Abandoned");
-  assert.equal(drawnBox(model("ABANDONED", { attempts: [back(1)] })).note, "Abandoned");
-
-  const fix = model("GATING", { stages: ["build", "tests", "close", "delivered"], at: "tests" });
-  assert.deepEqual(drawnBox(fix).steps.map((s) => s.label), ["Build", "Tests"]);
-  assert.equal(specOf(fix), undefined);
-});
 
 // ---- SPEC-0621: the home page -----------------------------------------------------------
 
@@ -2869,6 +2728,7 @@ test("home gridLayout and dockLayout: everything fits at every size of AC1", () 
   assert.deepEqual([of(4).cols, of(4).rows, of(12).cols, of(12).rows, of(12).folded], [2, 2, 4, 3, 0]);
   const dens = [4, 12, 20].map((n) => HOME.gridLayout(n, 1280, 680, true, false).density);
   assert.deepEqual(dens, ["L", "S", "S"]);
+  assert.equal(HOME.gridLayout(8, 1440, 900, true, true).density, "M");
 });
 
 test("home foldCalm: those sent back least, cheapest first, leave; order stays", () => {
@@ -3013,4 +2873,236 @@ test("home: stale data keeps the page under a grey bar with Retry", async () => 
   assert.ok(t.text("h-alarm").includes("No new data for") && t.text("h-alarm").includes("Retry"), t.text("h-alarm"));
   assert.ok(t.text("h-body").includes("Title A"));
   assert.equal(t.text("live"), "offline");
+});
+
+test("SPEC-0640 attempt rules on cardModel: words, trend, fix rounds and state verbs", () => {
+  const say = (attempts, over = {}) => {
+    const m = card({ progress: prog({ attempts, ...over }) });
+    return [m.backs, m.sentWords, m.rounds];
+  };
+  assert.deepEqual(say([], {}), [0, "", ""]);
+  assert.deepEqual(say([att(1)]), [0, "Not sent back", "2 fix rounds left"]);
+  assert.deepEqual(say([back(1), att(2)], { fix_rounds_left: 1 }), [1, "Sent back once", "1 fix round left"]);
+  assert.deepEqual(say([back(1, 29), back(2, 20), att(3)], { fix_rounds_left: null }), [2, "Sent back 2 times", ""]);
+  assert.equal(say([back(1, 29), back(2, 72), back(3, 85)])[1], "Sent back 3 times");
+  assert.equal(say([back(1, 50), back(2, 72), back(3, 50)])[1], "Sent back 3 times, not getting better");
+  assert.equal(say([att(1, "tests"), att(2, "closing"), att(3, "limit")])[1], "Sent back 3 times");
+  const why = (end) => card({ progress: prog({ attempts: [att(1, end), att(2)] }) }).why;
+  assert.deepEqual([why("tests"), why("closing")], ["The tests failed", "The closing check failed"]);
+  const verbs = ["SPEC_WRITING", "SPEC_REVIEW", "IMPLEMENTING", "GATING", "TRIAGING", "REVIEWING", "CLOSING"];
+  assert.deepEqual(verbs.map((state) => card({ state }).say),
+    ["Writing the spec", "Spec in review", "Building", "Testing", "Triage", "In review", "Closing"]);
+  assert.equal(card({ state: "CLOSING", progress: prog({ at: "close" }) }, "active",
+    { dead: true, red: [{ project: "P" }] }).say, "Frozen: closing", "a dead runner wins over a held merge");
+});
+
+const fireDoc = (t, key, target) => (t.doc.listeners[key] || []).forEach((f) => f({ key: "Escape", target }));
+const buttons = (t, text) => t.find("h-pv", (e) => e.tag === "button" && e.textContent === text);
+
+test("home cards: step dots, send-back bars, hold, no cap, and one card a campaign", async () => {
+  const sent = prog({ attempts: [back(1, 50), back(2, 60), att(3)] });
+  const t = await homePage(hsnap({ active: [item("A", { progress: sent, hold: "park requested by human: x" }),
+    item("B", { cap_usd: null })], conductor_handling: [item("A", { state: "PARKED" })] }), 1920);
+  const [a, b] = ["item:A", "item:B"].map((k) => t.trigger(k));
+  const all = (node, cls) => node.find((e) => e.classList.contains(cls));
+  assert.equal(t.cls("h-body", "it").length, 2, "A appears once");
+  assert.ok(a.classList.contains("pk") && !b.classList.contains("pk"));
+  assert.ok(a.textContent.includes("\u2016 parks after this step") && a.textContent.includes("Sent back 2 times"), a.textContent);
+  const steps = all(a, "steps")[0];
+  assert.deepEqual(steps.find((e) => e.tag === "u").map((e) => e.classList.toString()), ["d", "c", "", "", "", ""]);
+  const rects = a.find((e) => e.tag === "rect").map((e) => e.attrs.class);
+  assert.equal(rects.filter((c) => c === "bar-sent").length, 2);
+  assert.equal(all(a, "gauge").length, 2, "run and cost");
+  assert.ok(b.textContent.includes("no cap"));
+  assert.equal(all(b, "gauge").length, 1, "no cost gauge without a cap");
+
+  const small = await homePage(hsnap({ active: Array.from({ length: 40 }, (_, i) => item("N" + i, { hold: "h" })) }));
+  assert.ok(small.text("h-body").includes("\u2016 parks next"));
+  assert.ok(/\+ \d+ more runningthose sent back least/.test(small.text("h-body")), small.text("h-body"));
+  small.trigger("list:cards").click();
+  const entry = small.find("h-pv", (e) => e.attrs["data-pv"] !== undefined)[0];
+  entry.click();
+  assert.ok(small.text("h-pv").includes("Last moves"), "an entry of the list opens its item");
+  fireDoc(small, "keydown");
+  assert.equal(small.doc.activeElement, small.trigger("list:cards"), "anchored to the page, not the removed entry");
+});
+
+const qrow = (n, over = {}) => ({ campaign: `Q${n}`, position: n, label: `SPEC-9${n}`, spec_id: `SPEC-9${n}`,
+  spec_title: `Queued ${n}`, project: "P", blocked_by: [], ready: true, why: `why ${n}`, age_s: 120, ...over });
+const drow = (n, over = {}) => ({ campaign: `D${n}`, label: `SPEC-8${n}`, spec_id: `SPEC-8${n}`, spec_title: `Done ${n}`,
+  project: "P", state: "MERGED", merged_sha: "abcdef0123", finished_age_s: 600, duration_s: 3600, cost_usd: 3,
+  flow: { loops: 2 }, ...over });
+const worker = (name, over = {}) => ({ name, enabled: true, slots: 3, held: 1, ...over });
+
+test("home strip and dock: heading, facts, checks per machine, rows and more links", async () => {
+  const body = hsnap({ active: [item("A")], waiting: [item("W", { state: "WAITING" })], slots: { busy: 1, total: 4 },
+    backlog: { rows: Array.from({ length: 90 }, (_, i) => qrow(i + 1)) },
+    delivered: Array.from({ length: 30 }, (_, i) => drow(i + 1)),  // more than fit
+    totals: { spend_today_usd: 12.5, finished_by_state: { MERGED: 29, HANDED_OFF: 1 } } });
+  const t = await homePage(body);
+  const strip = t.text("h-strip");
+  for (const words of ["1 running", "1 waiting", "90 queued", "30 delivered today", "main green", "runner",
+    "slots  1/4", "checks: laptop 1/2", "today $12.50"]) assert.ok(strip.includes(words), words + " in " + strip);
+  assert.ok(!strip.includes("server"), "no worker, no server figure");
+  const dock = t.text("h-body");
+  assert.ok(dock.includes("Queued 1") && dock.includes("Done 1") && /\d+ more/.test(dock), dock);
+  t.trigger("list:q").click();
+  assert.ok(t.text("h-pv").includes("The whole queue") && t.text("h-pv").includes("Queued 90"));
+  t.trigger("list:d").click();
+  assert.ok(t.text("h-pv").includes("Delivered in the last 24 hours") && t.text("h-pv").includes("Done 30"));
+
+  const pools = { local: { slots: 2, held: 2 }, workers: [worker("w1"), worker("w2", { slots: 4, held: 4 }),
+    worker("off", { enabled: false }), worker("hot", { cooldown: true, enabled: false })],
+    gate_jobs: [{ job: "7", project: "P", branch: "b", where: "w1" }] };
+  const w = await homePage({ ...body, gate_pools: pools,
+    active: [item("A", { gate_hold: { pool: "w1", progress: { percent: 55 } } })] });
+  assert.ok(w.text("h-strip").includes("checks: laptop 2/2 server 5/7"), w.text("h-strip"));
+  w.trigger("gates:", "h-strip").click();
+  for (const words of ["Where checks run", "This laptop2 of 2", "w11 of 3", "off (disabled)", "hot (disabled, cooldown)",
+    "55%", "gate job 7"]) assert.ok(w.text("h-pv").includes(words), words + " in " + w.text("h-pv"));
+});
+
+test("home previews: slots, today, main, queue rows, delivered, park and needs list", async () => {
+  const fix = item("F", { kind: "fixforward", progress: prog() });
+  const t = await homePage(hsnap({ active: [item("A", { spec_id: "SPEC-1" }), fix], slots: { busy: 2, total: 4 },
+    main: { red: [{ project: "P", opened_at: at(2520), fix_campaign: "F" }, { project: "Z", opened_at: at(60), fix_campaign: null }] },
+    backlog: { rows: [qrow(1, { blocked_by: ["SPEC-1"], ready: false }), qrow(2, { blocked_by: ["SPEC-91"], ready: false }), qrow(3)] },
+    delivered: [drow(1), drow(2, { state: "ABANDONED", flow: { loops: 0 } })],
+    inbox: { escalations: ["a", "b"].map(E1), parks: [{ campaign: "PK", spec_id: "SPEC-7", spec_title: "Parked one",
+      park: { reason: "rebase_conflict", detail: "conflict in x" }, fix: "nw campaign retry PK" }] },
+    totals: { spend_today_usd: 9 } }));
+  const see = (key, id, ...words) => {
+    t.trigger(key, id).click();
+    for (const word of words) assert.ok(t.text("h-pv").includes(word), key + ": " + word + " in " + t.text("h-pv"));
+  };
+  see("slots:", "h-strip", "2 of 4 campaign slots busy", "SPEC-1Building", "Flow across campaigns");
+  see("cost:", "h-strip", "$9.00 today", "$3.00", "$1.00");
+  see("main:", "h-strip", "Main has been red for 42 minutes", "Nothing merges until it is green", "The fix, P", "The fix, Z",
+    "Not running yet", "Open the failing check");
+  see("q:Q1", "h-body", "Waits for", "Title A", "Place in the queue", "1 of 3", "queued 2m", "Open on the roadmap");
+  see("q:Q2", "h-body", "Number 1 in the queue");
+  see("q:Q3", "h-body", "A slot is free. It starts on the next pass.");
+  see("done:D1", "h-body", "\u2713 Merged abcdef01", "1h", "$3.00", "\u21a9 2", "Open campaign page");
+  see("done:D2", "h-body", "\u2717 Abandoned", "None");
+  see("list:needs", "h-body", "3 need you", "Q a?", "rebase_conflict");
+  t.find("h-pv", (e) => e.attrs["data-pv"] === "park:PK")[0].click();
+  for (const word of ["Rebase conflict", "conflict in x", "nw campaign retry PK"]) assert.ok(t.text("h-pv").includes(word), word);
+});
+
+test("home item previews: every part for an active, a waiting and a conductor-parked card", async () => {
+  const over = { progress: prog({ attempts: [back(1, 50), att(2)] }), size: "M" };
+  const t = await homePage(hsnap({ active: [item("A", over)],
+    waiting: [item("W", { ...over, state: "WAITING", wait_text: "a free slot", activity: null })],
+    conductor_handling: [item("K", { ...over, state: "PARKED", park: { detail: "out of loops" }, activity: null })],
+    backlog: { rows: ["A", "W", "K"].map((c, i) => qrow(i + 1, { spec_title: `After ${c}`, blocked_by: [`S-${c}`] })) } }));
+  for (const [c, words] of [["A", ["Now", "Implementer", "35s of 45m", "x, high effort, run 003"]],
+    ["W", ["Waiting for", "A free slot"]], ["K", ["Parked", "out of loops"]]]) {
+    t.trigger("item:" + c).click();
+    const pv = t.text("h-pv");
+    for (const word of words.concat("Title " + c, "size M", "1m in this state", "Attempts: review score, pass line at 80",
+      "Cost", "$1.00", "of $15, 2 runs", "Last moves", "1m ago", "spec review \u2192 build", "Queued behind it", "After " + c)) {
+      assert.ok(pv.includes(word), c + ": " + word + " in " + pv);
+    }
+    assert.ok(t.find("h-pv", (e) => e.tag === "rect").length, "score bars");
+  }
+});
+
+test("home preview: keyboard focus opens, Close and an outside click close and focus returns", async () => {
+  const t = await homePage(hsnap({ active: [item("A")] }));
+  t.trigger("item:A").fire("focus");
+  await t.clock.advance(150, settle);
+  assert.ok(t.text("h-pv").includes("Title A"));
+  buttons(t, "Close")[0].click();
+  assert.equal(t.text("h-pv"), "");
+  assert.equal(t.doc.activeElement, t.trigger("item:A"));
+  t.trigger("item:A").fire("mouseenter");
+  await t.clock.advance(150, settle);
+  t.doc.getElementById("h-pv").fire("click");
+  t.doc.getElementById("h-pv").fire("mouseleave");
+  await t.clock.advance(150, settle);
+  assert.ok(t.text("h-pv").includes("Title A"), "a preview that is used stays");
+  fireDoc(t, "click", t.doc.getElementById("h-strip"));
+  assert.equal(t.text("h-pv"), "");
+});
+
+test("home trouble forms: runner preview alive and dead, stale lease, no heartbeat, reviews", async () => {
+  const h = hsnap().health;
+  const alive = await homePage(hsnap({ health: { ...h, runner: { ...h.runner, last_heartbeat_at: at(4) }, stewards: [{ address: "steward:x", pid: 3 }] },
+    spec_reviews: [{ spec_id: "SPEC-6", status: "failed", duration_s: 90 }] }));
+  alive.trigger("runner:", "h-strip").click();
+  for (const word of ["Runner is alive", "4s before the last change", "Conductoron", "Project steward1 on", "up to date", "Draining", "herdr watch"]) {
+    assert.ok(alive.text("h-pv").includes(word), word + " in " + alive.text("h-pv"));
+  }
+  assert.ok(alive.text("h-strip").includes("spec reviews 1"));
+  alive.trigger("reviews:", "h-strip").click();
+  assert.ok(alive.text("h-pv").includes("SPEC-6failed1m"), alive.text("h-pv"));
+
+  const dead = (runner) => homePage(hsnap({ active: [item("A")], health: { ...h, runner } }));
+  const t = await dead({ lease: { held: false }, last_heartbeat_at: at(840) });
+  const copied = [], selected = [];
+  t.env.copy = (text) => { copied.push(text); return true; };
+  t.env.select = (node) => selected.push(node.textContent);
+  t.trigger("runner:", "h-alarm").click();
+  assert.ok(t.text("h-pv").includes("systemctl --user restart nw-runner") && t.text("h-pv").includes("The runner stopped 14 minutes ago"));
+  buttons(t, "Copy the command")[0].click();
+  assert.deepEqual([copied.length, buttons(t, "Copied").length], [1, 1]);
+  t.env.copy = () => false;
+  t.trigger("runner:", "h-strip").click();
+  buttons(t, "Copy the command")[0].click();
+  assert.deepEqual(selected, ["systemctl --user restart nw-runner"]);
+
+  const stale = await dead({ lease: { held: true, stale: true }, last_heartbeat_at: at(600) });
+  assert.ok(stale.text("h-alarm").includes("has not answered for 10m"), stale.text("h-alarm"));
+  const silent = await dead({ lease: { held: false }, last_heartbeat_at: null });
+  assert.ok(silent.text("h-alarm").includes("The runner is stopped") && !/\d[smh] ago/.test(silent.text("h-alarm")));
+});
+
+test("home: no access says so, and Retry polls again", async () => {
+  const t = await homePage(hsnap({ active: [item("A")] }));
+  t.script.push(() => resp(403, {}));
+  await t.clock.advance(15000, settle);
+  assert.ok(t.text("h-alarm").includes("This device may not see the dashboard."), t.text("h-alarm"));
+  const calls = t.calls.length;
+  t.find("h-alarm", (e) => e.tag === "button" && e.textContent === "Retry")[0].click();
+  await settle();
+  assert.ok(t.calls.length > calls);
+});
+
+test("home: a failed section says unavailable in its place", async () => {
+  const bad = { error: "x" };
+  const need = await homePage(hsnap({ inbox: { escalations: bad, parks: bad } }));
+  assert.ok(need.text("h-body").includes("Escalations unavailable") && need.text("h-body").includes("Parked campaigns unavailable"));
+  const t = await homePage(hsnap({ active: [item("A")], waiting: bad, conductor_handling: bad, backlog: bad, totals: bad }));
+  assert.ok(t.text("h-body").includes("Waiting items are unavailable") && t.text("h-body").includes("Items the conductor has are unavailable"), t.text("h-body"));
+  assert.ok(t.text("h-strip").includes("? queued") && t.text("h-strip").includes("? delivered today"), t.text("h-strip"));
+  const none = await homePage(hsnap({ active: bad }));
+  assert.ok(none.text("h-strip").includes("? running") && none.text("h-body").includes("Running items are unavailable"));
+});
+
+test("home clock: text ages advance under an open preview, which is not rebuilt", async () => {
+  const h = hsnap().health;
+  const t = await homePage(hsnap({ active: [item("A")], health: { ...h, runner: { lease: { held: false }, last_heartbeat_at: at(50) } },
+    main: { red: [{ project: "P", opened_at: at(50) }] }, spec_reviews: [{ spec_id: "SPEC-5", status: "running", started_at: at(50) }],
+    backlog: { rows: [qrow(1, { age_s: 50 })] }, delivered: [drow(1, { finished_age_s: 50 })] }));
+  t.trigger("reviews:", "h-strip").click();
+  const [pv, drawn] = [t.doc.getElementById("h-pv"), t.doc.getElementById("h-pv").replaced];
+  await t.clock.advance(12000, settle);
+  assert.ok(pv.textContent.includes("SPEC-5running1m"), pv.textContent);
+  assert.equal(pv.replaced, drawn);
+  assert.ok(t.text("h-strip").includes("main red1m") && t.text("h-alarm").includes("stopped 1m ago"), t.text("h-strip"));
+  assert.ok(t.text("h-body").includes("1m in this state") || t.text("h-body").includes("2m"), t.text("h-body"));
+  for (const key of ["q:Q1", "done:D1"]) {
+    t.trigger(key).click();
+    assert.ok(/(queued )?1m/.test(t.text("h-pv")), key + " " + t.text("h-pv"));
+  }
+});
+
+test("home: keyboard focus stays on the same button of a needs bar across a refresh", async () => {
+  const body = hsnap({ inbox: { escalations: [E1("a")], parks: [] } });
+  const t = await homePage(body);
+  const answer = () => t.find("h-body", (e) => e.tag === "button" && e.textContent === "Answer")[0];
+  answer().focus();
+  t.script.push(ok({ ...body, rev: "r2" }, GEN + 20000));
+  await t.clock.advance(15000, settle);
+  assert.equal(t.doc.activeElement, answer());
 });

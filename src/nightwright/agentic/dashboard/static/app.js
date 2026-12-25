@@ -134,157 +134,6 @@ function errorSections(snap) {
 
 /* ---- an in-flight row in words (SPEC-0640) ---- */
 
-var ORDINALS = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth", "Ninth", "Tenth"];
-var PHASE_WORDS = { IMPLEMENTING: "building", GATING: "running tests", TRIAGING: "in triage",
-  REVIEWING: "in review", CLOSING: "closing" };
-var STAGE_ORDER = ["spec", "build", "tests", "review", "close", "delivered"];
-var STAGE_LABELS = { spec: "Spec", build: "Build", tests: "Tests", review: "Review", close: "Close",
-  delivered: "Delivered" };
-var BOX_STAGES = ["build", "tests", "review"];
-
-function waitsOn(row) { return typeof row.wait_text === "string" && row.wait_text !== ""; }
-
-function isWaiting(row) { return row.state !== "PARKED" && (waitsOn(row) || row.state === "WAITING"); }
-
-function waitLine(row) {
-  return waitsOn(row) ? row.wait_text.charAt(0).toUpperCase() + row.wait_text.slice(1) : "Waiting";
-}
-
-function counted(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
-
-function headline(row, p, n, open, build) {
-  var state = row.state;
-  var plain = !build || (!n && state === "CLOSING");     /* no attempt to speak of */
-  var k = open ? n : n + 1;
-  var which = k <= ORDINALS.length ? ORDINALS[k - 1] + " attempt" : "Attempt " + k;
-  if (state === "SPEC_WRITING") return "Spec, being written";
-  if (state === "SPEC_REVIEW") return "Spec, in review";
-  if (state === "QUEUED") return "Queued";
-  if (state === "OPENING") return "Opening";
-  if (state === "DIVERGENCE_TRIAGE") return "After " + counted(n, "attempt") + ", in triage";
-  if (state === "ABANDONED") return plain ? "Abandoned" : "Abandoned after " + counted(n, "attempt");
-  if (state === "PARKED") {
-    if (plain) return "Parked";
-    return n ? "Parked after " + counted(n, "attempt") : "Parked before the first attempt";
-  }
-  if (state === "WAITING" || ((state === "GATING" || state === "CLOSING") && waitsOn(row))) {
-    if (p.at === "spec") return "Spec, waiting";
-    return plain ? "Waiting" : which + ", waiting";
-  }
-  if (!PHASE_WORDS[state]) return String(state || "");
-  return plain ? "Closing" : which + ", " + PHASE_WORDS[state];
-}
-
-/* one sent-back attempt: how it ended, and the gauge's score when a review ended it */
-function attemptChip(a, passScore) {
-  var score = a.end === "review" ? num(a.score) : null;
-  var chip = { kind: "chip", n: a.n, title: "Review", sub: "sent back", score: score, pass: num(passScore) };
-  if (a.end === "tests") chip.title = "Tests failed";
-  else if (a.end === "closing") chip.title = "Closing check failed";
-  else if (a.end === "limit") { chip.title = "Sent back"; chip.sub = "limit reached"; }
-  else if (score !== null) {
-    chip.title = "Review " + score;
-    if (num(a.to_fix) > 0) chip.sub = a.to_fix + " to fix";
-    else if (chip.pass !== null) chip.sub = "below " + chip.pass;
-  }
-  return chip;
-}
-
-/* What an in-flight row says: `headline`, the send-back `phrase` and fix `rounds`, and the
-   `track`'s items. Without a usable `progress` it is `available: false`. */
-function progressModel(row) {
-  var p = row.progress;
-  if (!p || isErr(p)) {
-    return { available: false, headline: String(row.state || ""), line: waitsOn(row) ? waitLine(row) : null };
-  }
-  var attempts = p.attempts || [], n = attempts.length;
-  var last = n ? attempts[n - 1] : null;
-  var open = last && !last.end ? last : null;
-  var back = attempts.filter(function (a) { return a.end; });
-  var stages = p.stages || [], at = p.at || null;
-  var build = stages.indexOf("build") >= 0;
-  var model = { available: true, headline: headline(row, p, n, open, build), phrase: null, rounds: null,
-                track: [] };
-
-  if (n) {
-    var sent = back.length;
-    var text = !sent ? "Not sent back" : sent === 1 ? "Sent back once" :
-      sent === 2 ? "Sent back twice" : "Sent back " + sent + " times";
-    var scored = attempts.filter(function (a) { return num(a.score) !== null; });
-    if (sent && scored.length >= 2 && !(open && num(open.score) !== null)) {
-      var latest = num(scored[scored.length - 1].score);
-      var better = scored.slice(0, -1).every(function (a) { return latest > num(a.score); });
-      text += better ? ", getting better" : ", not getting better";
-    }
-    model.phrase = { text: text, back: sent > 0 };
-  }
-  var left = num(p.fix_rounds_left);
-  if (back.length && left !== null) {
-    model.rounds = left === 0 ? "no fix rounds left" : counted(left, "fix round") + " left";
-  }
-
-  var abandoned = row.state === "ABANDONED";
-  var held = row.state === "PARKED" ? "parked" : isWaiting(row) ? "waiting" : null;
-  /* states that draw no attempt once all were sent back; QUEUED and the rest keep the idle box */
-  var stopped = abandoned || ["PARKED", "WAITING", "DIVERGENCE_TRIAGE"].indexOf(row.state) >= 0 ||
-    (held === "waiting" && (row.state === "GATING" || row.state === "CLOSING"));
-  var line = null;
-  if (held === "parked") {
-    var reason = p.park_reason === "loop_exhausted" ? "no fix rounds left" :
-      String(p.park_reason || "").replace(/_/g, " ");
-    line = reason ? "Parked: " + reason : "Parked";
-  } else if (held) line = waitLine(row);
-
-  function status(stage) {
-    if (held && stage === at) return held;
-    if (stage === at) return abandoned ? "todo" : "current";
-    return at && STAGE_ORDER.indexOf(stage) < STAGE_ORDER.indexOf(at) ? "done" : "todo";
-  }
-  function step(stage, state) { return { label: STAGE_LABELS[stage], status: state || status(stage) }; }
-  function has(stage) { return stages.indexOf(stage) >= 0; }
-
-  var spec = null;
-  if (has("spec")) {
-    spec = { kind: "spec", line: null, step: step("spec",
-      !at && p.spec_rounds > 0 ? "done" : null) };
-    if (p.spec_rounds >= 2) spec.step.rounds = p.spec_rounds + " rounds";
-    model.track.push(spec);
-  }
-  var chips = back.map(function (a) { return attemptChip(a, p.pass_score); });
-  if (chips.length > 4) {
-    chips = [{ kind: "old", title: (chips.length - 3) + " earlier", sub: "all sent back" }]
-      .concat(chips.slice(-3));
-  }
-  model.track = model.track.concat(chips);
-
-  var box = null;
-  if (build) {
-    box = { kind: "box", n: null, idle: false, held: held, line: null, note: null, steps: [] };
-    var inBox = BOX_STAGES.filter(has);
-    if (open) {
-      box.n = open.n;
-      box.steps = inBox.map(function (s) { return step(s); });
-      if (abandoned) box.note = "Abandoned";
-    } else if (n && stopped) {
-      if (row.state === "DIVERGENCE_TRIAGE") box.note = "Triage: fix rounds not converging";
-      if (abandoned) box.note = "Abandoned";
-    } else {
-      box.idle = true;
-      box.steps = inBox.map(function (s) { return step(s, held && s === at ? held : "todo"); });
-    }
-    model.track.push(box);
-  }
-  var end = { kind: "end", line: null, steps: ["close", "delivered"].filter(has).map(function (s) {
-    return step(s);
-  }) };
-  model.track.push(end);
-  if (line) {
-    var host = box || (at === "spec" && spec) || end;
-    host.line = { text: line, status: held };
-  }
-  return model;
-}
-
 /* SPEC-0625: a long park text's first words; the whole text when it is short */
 function parkHeadline(detail) {
   if (detail.length <= 200) return detail;
@@ -710,7 +559,7 @@ function createApp(env) {
     u.busy = false;
     if (r.status === 200) {
       gone[e.id] = env.now() + GONE_MS;        /* SPEC-0434: out of the inbox now, not at the next rev */
-      flash.unshift({ id: e.id, cls: "ok", text: clockS(env.now()) + " " + e.id + " answered: " + (r.body.summary || "") +
+      flash.unshift({ id: e.id, auto: !!e.auto_answer, cls: "ok", text: clockS(env.now()) + " " + e.id + " answered: " + (r.body.summary || "") +
         (r.body.event_error ? " (the conductor was NOT woken: " + r.body.event_error + ")" : " — the conductor applies it.") });
       flash = flash.slice(0, 3);
       delete ui[e.id];
@@ -795,7 +644,8 @@ function createApp(env) {
       var opts = el("div", "options");
       (e.options || []).forEach(function (o) {
         var label = o.n + ". " + o.label + (String(o.n) === String(e.recommendation) ? " (recommended)" : "");
-        opts.appendChild(button(label, "opt", function () { planAnswer(e, { form: "choose", choose: o.n }); }));
+        var rec = String(o.n) === String(e.recommendation);
+        opts.appendChild(button(label, rec ? "opt rec" : "opt", function () { planAnswer(e, { form: "choose", choose: o.n }); }));
       });
       d.appendChild(opts);
     }
@@ -3599,8 +3449,7 @@ if (typeof window !== "undefined") {
     listen: function (type, fn) { window.addEventListener(type, fn); },
     copy: function (text) {
       if (!window.navigator.clipboard) return false;
-      window.navigator.clipboard.writeText(text);
-      return true;
+      return window.navigator.clipboard.writeText(text);
     },
     select: function (node) { window.getSelection().selectAllChildren(node); },
     csrf: function () {
@@ -3613,6 +3462,5 @@ if (typeof window !== "undefined") {
   if (/(^\?|&)selftest=1(&|$)/.test(window.location.search)) window.setTimeout(selftest, 4000);
 } else {
   module.exports = { createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd,
-    parkCause: parkCause, foldFailed: foldFailed, roundsCaption: roundsCaption,
-    progressModel: progressModel };
+    parkCause: parkCause, foldFailed: foldFailed, roundsCaption: roundsCaption };
 }

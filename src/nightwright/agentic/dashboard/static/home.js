@@ -36,6 +36,13 @@ function dur(s) {
   return Math.floor(s / 3600) + "h" + (m ? " " + m + "m" : "");
 }
 
+/* the previews' headings spell the units out, as the mockup does */
+function spelled(s) {
+  if (num(s) === null || s < 60) return dur(s);
+  var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  return [h ? counted(h, "hour") : "", m ? counted(m, "minute") : ""].filter(Boolean).join(" ");
+}
+
 /* a timestamp as an age in seconds at `generated_at`; it advances in the browser from there */
 function since(ts, genMs) {
   var t = Date.parse(ts);
@@ -129,7 +136,7 @@ function cardModel(row, kind, ctx) {
       cap(String(park.reason || p.park_reason || "parked").replace(/_/g, " "));
   } else {
     var head = row.state === "OPENING" ? "Opening" : row.state === "DIVERGENCE_TRIAGE" ? "Triage" : cap(verb);
-    short = held ? "Held, main is red" : ctx.dead ? "Frozen: " + verb : head;
+    short = ctx.dead ? "Frozen: " + verb : held ? "Held, main is red" : head;
     long = ctx.dead ? "Frozen while " + verb.replace("spec in review", "the spec was in review") :
       held ? "Held, main is red" : nth ? nth + ", " + verb : head;
   }
@@ -251,11 +258,12 @@ function homeView(snap, opts) {
   var totals = snap.totals && !isErr(snap.totals) ? snap.totals : {};
   var by = totals.finished_by_state || {};
   var done = Object.keys(by).length ? Object.keys(by).reduce(function (n, k) { return n + by[k]; }, 0) : delivered.length;
-  var n = isErr(snap.active) ? 0 : list(snap.active).length;
+  var n = isErr(snap.active) ? "?" : list(snap.active).length;
   var waiting = cards.filter(function (c) { return c.kind === "waiting"; }).length;
   var parked = cards.filter(function (c) { return c.kind === "conductor"; }).length;
   var rest = (waiting ? " \u00b7 " + waiting + " waiting" : "") + (parked ? " \u00b7 " + parked + " parked" : "") +
-    " \u00b7 " + queue.length + " queued \u00b7 " + done + " delivered today";
+    " \u00b7 " + (isErr(snap.backlog) ? "?" : queue.length) + " queued \u00b7 " +
+    (isErr(snap.totals) ? "?" : done) + " delivered today";
   return { snap: snap, genMs: genMs, trouble: trouble, needs: needs, cards: cards, queue: queue,
            delivered: delivered, running: n + " running", rest: rest, totals: totals };
 }
@@ -349,7 +357,8 @@ function previewModel(key, view) {
 function createHome(h) {
   var doc = h.doc, env = h.env;
   var view = null, last = { conn: "none", gone: {}, sinceMs: null };
-  var triggers = {}, pageTicks = [], pvTicks = [], ticks = pageTicks;
+  /* `triggers`: the first page button of each preview key, `twins`: all of them, in page order */
+  var triggers = {}, twins = {}, filling = false, pageTicks = [], pvTicks = [], ticks = pageTicks;
   var pv = { key: null, pinned: false, timer: null, quiet: false };
 
   function $(id) { return doc.getElementById(id); }
@@ -384,9 +393,9 @@ function createHome(h) {
     var d = h.serverNow() - (view ? view.genMs : NaN);
     return base + (isFinite(d) ? Math.max(0, d) / 1000 : 0);
   }
-  function aged(cls, base, before, after) {
+  function aged(cls, base, before, after, say) {
     return live(el("span", cls), function (n) {
-      var t = (before || "") + dur(base === null ? null : ageNow(base)) + (after || "");
+      var t = (before || "") + (say || dur)(base === null ? null : ageNow(base)) + (after || "");
       if (n.textContent !== t) n.textContent = t;
     });
   }
@@ -501,7 +510,10 @@ function createHome(h) {
     b.addEventListener("focus", function () {
       if (!pv.pinned && !pv.quiet && !phone() && (!b.matches || b.matches(":focus-visible"))) open(key, false);
     });
-    if (!triggers[key]) triggers[key] = b;
+    if (!filling) {     /* a list preview's buttons go with it: never an anchor */
+      if (!triggers[key]) triggers[key] = b;
+      (twins[key] = twins[key] || []).push(b);
+    }
     return b;
   }
 
@@ -512,7 +524,7 @@ function createHome(h) {
     if (!view) return;
     var inside = pv.key !== null && $("h-pv").contains(doc.activeElement);
     mark(false);
-    var anchor = triggers[key] ? key : pv.key || key;
+    var anchor = triggers[key] ? key : pv.key || key;     /* a list entry keeps the list's anchor */
     pv.shown = key;
     pv.key = anchor;
     pv.pinned = !!pinned;
@@ -558,20 +570,33 @@ function createHome(h) {
     css(box, "top", y + "px");
   }
 
-  function keyOf(n) { return n.nwKey || (n.tagName || n.tag).toLowerCase() + ":" + n.textContent; }
+  function tagOf(n) { return (n.tagName || n.tag).toLowerCase(); }
+  /* the answer form a node is in: the auto preview draws several with the same labels */
+  function escOf(n) {
+    for (; n; n = n.parentNode) {
+      var id = n.getAttribute ? n.getAttribute("data-esc") : null;
+      if (id !== null) return id + " ";
+    }
+    return "";
+  }
+  function keyOf(n) { return escOf(n) + (n.nwKey || tagOf(n) + ":" + n.textContent); }
 
   /* (re)builds the open preview; `keep`: typed text, ticks, focus and scroll stay */
   function fill(keep) {
     var box = $("h-pv");
-    var held = null, opened = {}, scroll = box.scrollTop;
+    var held = null, opened = {}, scroll = box.scrollTop, listScroll = 0;
     var had = keep && box.textContent !== "";
     if (keep) {
       var a = doc.activeElement;
       if (a && a !== box && box.contains(a)) held = { key: keyOf(a), from: a.selectionStart, to: a.selectionEnd };
-      walk(box, function (n) { if ((n.tagName || n.tag).toLowerCase() === "details") opened[n.textContent] = !!n.open || n.getAttribute("open") !== null; });
+      walk(box, function (n) {
+        if (tagOf(n) === "details") opened[escOf(n) + n.textContent] = !!n.open || n.getAttribute("open") !== null;
+        if (n.classList.contains("ls")) listScroll = n.scrollTop;
+      });
     }
     var model = previewModel(pv.shown, view);
     ticks = pvTicks = [];
+    filling = true;
     var nodes = null;
     if (model.gone) {
       var id = pv.shown.slice(pv.shown.indexOf(":") + 1);
@@ -580,6 +605,8 @@ function createHome(h) {
         nodes = [el("p", said ? "msg " + said.cls : "msg", said ? said.text : "No longer applicable"), foot()];
       }
     } else nodes = DRAW[model.kind] ? DRAW[model.kind](model) : null;
+    if (!nodes && had && pv.shown === "auto:") nodes = [el("p", "msg", "No longer applicable"), foot()];
+    filling = false;
     ticks = pageTicks;
     if (!nodes) { close(false); return; }
     box.replaceChildren.apply(box, nodes.filter(Boolean));
@@ -588,7 +615,8 @@ function createHome(h) {
     $("h-veil").classList.toggle("show", pv.pinned);
     if (keep) {
       walk(box, function (n) {
-        if ((n.tagName || n.tag).toLowerCase() === "details" && opened[n.textContent]) n.setAttribute("open", "");
+        if (tagOf(n) === "details" && opened[escOf(n) + n.textContent]) n.setAttribute("open", "");
+        if (n.classList.contains("ls")) n.scrollTop = listScroll;
         if (held && keyOf(n) === held.key) {
           n.focus({ preventScroll: true });
           if (n.setSelectionRange && typeof held.from === "number") n.setSelectionRange(held.from, held.to);
@@ -772,12 +800,16 @@ function createHome(h) {
       if (t.dead) {
         var command = el("code", "", RESTART);
         var copy = btn("btn", "Copy the command", function () {
-          if (env.copy && env.copy(RESTART)) copy.textContent = "Copied";
-          else if (env.select) env.select(command);
+          function copied() { copy.textContent = "Copied"; }
+          function select() { if (env.select) env.select(command); }
+          var done = env.copy && env.copy(RESTART);
+          if (done && done.then) done.then(copied, select);
+          else if (done) copied();
+          else select();
         });
         return [h3(i.beat === null ? "The runner is stopped" : "", "bd"),
                 i.beat === null ? null : add(h3(null, "bd"), aged("", i.beat, t.staleLease ?
-                  "The runner has not answered for " : "The runner stopped ", t.staleLease ? "" : " ago")),
+                  "The runner has not answered for " : "The runner stopped ", t.staleLease ? "" : " ago", spelled)),
                 el("div", "", "Running steps are frozen where they were. The queue starts nothing."),
                 h4("Start it again"), command, foot(copy)].filter(function (n) { return n && n.textContent; });
       }
@@ -800,7 +832,7 @@ function createHome(h) {
       var red = view.trouble.red, oldest = redSince();
       if (isErr(view.snap.main)) return [h3("Main: unavailable"), foot()];
       if (!red.length) return [h3("Main is green"), el("div", "mu", "Nothing holds the merges."), foot()];
-      var out = [add(h3(null, "bd"), aged("", oldest, "Main has been red for ")),
+      var out = [add(h3(null, "bd"), aged("", oldest, "Main has been red for ", "", spelled)),
                  el("div", "", "Nothing merges until it is green. Items keep building, testing and reviewing.")];
       var link = null;
       red.forEach(function (r) {
@@ -820,8 +852,11 @@ function createHome(h) {
     },
     auto: function () {
       var rows = autoRows();
-      if (!rows.length) return null;
-      return [h3("Auto-answered")].concat(rows.map(function (e) { return h.forms(e, true); }), foot());
+      /* a reversed entry leaves the list at once: its result stays here */
+      var said = h.flash().filter(function (f) { return f.auto; })
+        .map(function (f) { return el("p", "msg " + f.cls, f.text); });
+      if (!rows.length && !said.length) return null;
+      return [h3("Auto-answered")].concat(said, rows.map(function (e) { return h.forms(e, true); }), foot());
     },
     list: function (m) {
       var title, rows;
@@ -925,7 +960,7 @@ function createHome(h) {
     var frozen = view.cards.filter(function (c) { return c.frozen; }).length;
     var beat = runnerInfo().beat;
     var head = beat === null ? el("b", "", "\u25a0 The runner is stopped") :
-      aged("strong", beat, "\u25a0 The runner " + (t.staleLease ? "has not answered for " : "stopped "), t.staleLease ? "" : " ago");
+      el("b", "", aged("", beat, "\u25a0 The runner " + (t.staleLease ? "has not answered for " : "stopped "), t.staleLease ? "" : " ago"));
     var red = el("div", "alarm", [head, el("span", "", "Nothing moves until it starts again. " + frozen +
       " running item" + (frozen === 1 ? " is" : "s are") + " frozen."), trig("", "runner:", "How to restart")]);
     red.setAttribute("role", "alert");
@@ -949,14 +984,23 @@ function createHome(h) {
          .concat(trig("btn pri", n.key, "Answer")))]);
   }
 
+  function needsFailed() {
+    var inbox = view.snap.inbox || {};
+    return [["Escalations", inbox.escalations], ["Parked campaigns", inbox.parks]]
+      .filter(function (x) { return isErr(inbox) || isErr(x[1]); }).map(function (x) { return x[0]; });
+  }
+
   function needs() {
-    var all = view.needs;
-    if (!all.length) return null;
+    var all = view.needs, failed = needsFailed();
+    if (!all.length && !failed.length) return null;
     var bars_ = all.slice(0, all.length > 2 ? 1 : 2).map(needBar);
     if (all.length > 2) {
       bars_.push(el("div", "need-bar", [el("span", "q1", "+ " + (all.length - 1) + " more need you"),
                                         el("span", "bt", trig("btn pri", "list:needs", "Show them"))]));
     }
+    failed.forEach(function (name) {
+      bars_.push(el("div", "need-bar", el("span", "q1", "! " + name + " unavailable")));
+    });
     var out = el("section", "needs", bars_);
     out.setAttribute("aria-label", "Needs you");
     return out;
@@ -1037,10 +1081,15 @@ function createHome(h) {
 
   function body(alarmShown) {
     var ph = phone(), cards = view.cards, n = cards.length, out = [needs()];
-    var layout = gridLayout(n, width(), height(), view.needs.length > 0, alarmShown);
+    var lost = [["active", "Running items"], ["waiting", "Waiting items"], ["conductor_handling", "Items the conductor has"]]
+      .filter(function (s) { return isErr(view.snap[s[0]]); })
+      .map(function (s) { return s[1] + " are unavailable"; });
+    /* a note takes no more than the alarm bar does */
+    var layout = gridLayout(n, width(), height(), view.needs.length > 0 || needsFailed().length > 0,
+                            alarmShown || (n > 0 && lost.length > 0));
     view.folded = [];
     var grid;
-    if (isErr(view.snap.active)) grid = el("div", "panel none", "Running items are unavailable");
+    if (lost.length && !n) grid = el("div", "panel none", lost.join(". "));
     else if (!n) {
       grid = el("div", "panel none", [el("b", "", "Nothing is running"), el("span", "mu", view.trouble.dead ?
         "The runner is stopped." : view.queue.length ? "The next item starts within 20 seconds." : "The queue is empty.")]);
@@ -1061,6 +1110,7 @@ function createHome(h) {
       css(grid, "grid-template-columns", "repeat(" + layout.cols + ",minmax(0,1fr))");
       css(grid, "grid-auto-rows", layout.cardHeight + "px");
     }
+    if (lost.length && n) out.push(el("div", "mu", lost.join(". ")));
     out.push(grid, dock(ph ? 999 : layout.dockHeight));
     return out.filter(Boolean);
   }
@@ -1070,9 +1120,10 @@ function createHome(h) {
   function draw() {
     var page = $("h-body");
     if (!page) return;
-    var focused = null, a = doc.activeElement;
-    Object.keys(triggers).forEach(function (k) { if (triggers[k] === a) focused = k; });
+    var focused = null, nth = 0, a = doc.activeElement;
+    Object.keys(twins).forEach(function (k) { if (twins[k].indexOf(a) >= 0) { focused = k; nth = twins[k].indexOf(a); } });
     triggers = {};
+    twins = {};
     ticks = pageTicks = [];
     if (doc.body) {
       doc.body.classList.toggle("phone", phone());
@@ -1095,13 +1146,24 @@ function createHome(h) {
     }
     if (focused && triggers[focused] && !(pv.shown && $("h-pv").contains(doc.activeElement))) {
       pv.quiet = true;
-      triggers[focused].focus({ preventScroll: true });
+      (twins[focused][nth] || triggers[focused]).focus({ preventScroll: true });
       pv.quiet = false;
     }
   }
 
+  /* a preview that is being used stays */
+  function pin() {
+    if (!pv.shown || pv.pinned) return;
+    stopTimer();
+    pv.pinned = true;
+    $("h-pv").classList.add("pin");
+    $("h-veil").classList.add("show");
+  }
+
   var box = $("h-pv");
   if (box) {
+    box.addEventListener("click", pin);
+    box.addEventListener("focusin", pin);
     box.addEventListener("mouseenter", function () { if (!pv.pinned) stopTimer(); });
     box.addEventListener("mouseleave", function () { if (!pv.pinned) later(function () { close(false); }); });
     doc.addEventListener("keydown", function (e) { if (e.key === "Escape") close(true); });
