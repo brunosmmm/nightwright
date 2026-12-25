@@ -499,7 +499,7 @@ def test_a_signal_to_the_runner_cancels_its_sentinel_job(tmp_path, monkeypatch, 
     cfg = {"data_dir": str(tmp_path / "runner"), "config_dir": str(tmp_path / "runner-cfg")}
     got = []
 
-    def sentinel(cfg_, project, *, project_cfg, stop, cut):
+    def sentinel(cfg_, project, *, project_cfg, stop, cut, durable):
         run = box.run(stop=stop)
         got.append(run)
         return {"project": project, "sha": box.w.base, "ok": False, "results": [],

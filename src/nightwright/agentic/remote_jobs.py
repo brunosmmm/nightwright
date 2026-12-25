@@ -141,15 +141,16 @@ def _write(cfg, rec: dict) -> None:
 def create(cfg, *, job_id: str, campaign: str, worker: str, attempt: int, seq: int,
            submitted_at: float, deadline_at: float, kind: str = "gate",
            tier: str | None = None, commit: str | None = None, head: str | None = None,
-           tree: str | None = None) -> dict:
+           tree: str | None = None, **extra) -> dict:
     """`tier` is the gate run's tier (`loop`, `close`, ...): only a `loop` run's record is ever
     adopted (`live_gate`). `commit` is the header's commit under test, `head` the worktree's
-    HEAD and `tree` the commit's tree at submit: adoption needs the worktree to match."""
+    HEAD and `tree` the commit's tree at submit: adoption needs the worktree to match. `extra`
+    are a `standalone` record's fields (SPEC-0655)."""
     rec = {"schema": SCHEMA, "job_id": job_id, "kind": kind, "campaign": campaign,
            "worker": worker, "attempt": attempt, "seq_or_run": seq, "cursor": 0,
            "state": "submitted", "submitted_at": iso(submitted_at),
            "deadline_at": iso(deadline_at), "last_seen_at": iso(submitted_at),
-           "tier": tier, "commit": commit, "head": head, "tree": tree}
+           "tier": tier, "commit": commit, "head": head, "tree": tree, **extra}
     with _lock(cfg):
         _write(cfg, rec)
     return rec
@@ -170,6 +171,25 @@ def update(cfg, job_id: str, **fields) -> dict | None:
         rec.update(fields)
         _write(cfg, rec)
         return rec
+
+
+def remove(cfg, job_id: str) -> None:
+    with _lock(cfg):
+        path(cfg, job_id).unlink(missing_ok=True)
+
+
+def standalone(cfg, project: str | None = None) -> list[dict]:
+    """SPEC-0655: the records of sentinel and cadence jobs (of `project`, when given) in any
+    state, oldest submit first; `live` omits final ones. Read by file name: no other record is
+    parsed."""
+    d = jobs_dir(cfg)
+    if not d.is_dir():
+        return []
+    out = [rec for p in d.glob("sentinel-*-gate-*-t*.json")
+           if (rec := read(cfg, p.stem)) is not None and rec.get("kind") == "standalone"
+           and rec.get("job_id") == p.stem
+           and (project is None or rec.get("project") == project)]
+    return sorted(out, key=lambda r: (epoch(r.get("submitted_at")) or 0.0, r["job_id"]))
 
 
 def _all(cfg, campaign: str | None = None) -> list[dict]:

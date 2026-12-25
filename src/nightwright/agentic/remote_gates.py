@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import collections
+from contextlib import contextmanager
 import datetime as dt
 import hashlib
 import json
@@ -143,6 +144,11 @@ def infra_run(seq: int, received, gates: list, code: str, frame: dict, *, starte
             r = replace(r, infra=r.infra or code, interrupted=False)
         results.append(r)
     return G.GateRun(seq, False, tuple(results), started_at, duration_s, **run_kw)
+
+
+class Detached(Exception):
+    """SPEC-0655: a code-change exec claimed a sentinel or cadence job's follow loop. The job
+    runs on, its record stays live for the next runner, and nothing is applied here."""
 
 
 class _Stopped(Exception):
@@ -892,9 +898,11 @@ def run(worker: str, project_cfg: dict, campaign_state: dict, cfg, seq: int, own
 
 
 def run_detached(worker: str, project_cfg: dict, state: dict, cfg, seq: int, gates_dir: Path,
-                 stop: threading.Event | None = None, *, keep_changed: bool = False) -> G.GateRun:
+                 stop: threading.Event | None = None, *, keep_changed: bool = False,
+                 durable: dict | None = None) -> G.GateRun:
     """SPEC-0379: one gate run on `worker` for a caller that is not a campaign (the base-branch
-    sentinel): no `remote_jobs` record (so nothing for a runner restart to adopt), logs written
+    sentinel): no `remote_jobs` record unless `durable` (SPEC-0655: the fields of a `standalone`
+    record the next runner adopts; `Detached` when a restart claims the run), logs written
     to `gates_dir`, and no campaign ledger. SPEC-0634: the job goes by `submit` + `attach`
     (`_run_standalone`); a worker without `async` is sent nothing. `state` is
     the campaign-shaped `{id, project, spec_id, repo: {worktree, base}}` `prepare` reads; its
@@ -917,7 +925,9 @@ def run_detached(worker: str, project_cfg: dict, state: dict, cfg, seq: int, gat
         header = prepare(rec, project_cfg, state, cfg, seq, job_id, bundle, stop=stop)
         _check_stop(stop)
         return _run_standalone(rec, state, cfg, seq, job_id, header, bundle, stop,
-                               gates_dir, keep_changed)
+                               gates_dir, keep_changed, durable)
+    except Detached:                            # SPEC-0655: the logs so far are the next one's
+        raise
     except _Stopped:
         return G.GateRun(seq, False, (), started_at, round(time.monotonic() - t0, 3),
                          interrupted=True)
@@ -932,10 +942,13 @@ def run_detached(worker: str, project_cfg: dict, state: dict, cfg, seq: int, gat
 
 
 def _run_standalone(worker: dict, state: dict, cfg, seq: int, job_id: str, header: dict,
-                    bundle: Path, stop, gates_dir: Path, keep_changed: bool) -> G.GateRun:
+                    bundle: Path, stop, gates_dir: Path, keep_changed: bool,
+                    durable: dict | None = None) -> G.GateRun:
     """SPEC-0634: `submit`, then follow the job from this process, so a dropped connection (a
-    sleeping laptop) does not end it. The job record lives in memory only. A disconnect no
-    longer cancels, so every exit without a result from the job's frames cancels it here."""
+    sleeping laptop) does not end it. A disconnect no longer cancels, so every exit without a
+    result from the job's frames cancels it here. The job record lives in memory only, unless
+    `durable` (SPEC-0655): then it is written before the submit, removed on every exit but a
+    detach, and the follow loop can be claimed by a restart (`Detached`: no cancel)."""
     started_at, t0 = store.now_iso(), time.monotonic()
     header["attempt"] = 1
     free = WK.lease_free(cfg, worker["name"])
@@ -945,14 +958,31 @@ def _run_standalone(worker: dict, state: dict, cfg, seq: int, job_id: str, heade
            "cursor": 0, "gates": [g["name"] for g in header["payload"]["gates"]],
            "timeout_s": header["timeout_s"], "deadline_at": RJ.iso(_now() + span),
            **({"lease": "none"} if free else {})}
+    if durable is not None:
+        rec = RJ.create(cfg, job_id=job_id, campaign=state["id"], worker=worker["name"],
+                        attempt=1, seq=seq, submitted_at=_now(), deadline_at=_now() + span,
+                        kind="standalone", gates=rec["gates"], timeout_s=rec["timeout_s"],
+                        gate_defs=header["payload"]["gates"], logs_dir=str(gates_dir),
+                        **({"lease": "none"} if free else {}), **durable)
     job = run = None
+    detached = False
     try:
         _submit(worker, header, bundle, cfg, stop=stop)
         rec["accepted_at"] = RJ.iso(_now())     # from here an `unknown` job is a lost one
+        if durable is not None:
+            RJ.update(cfg, job_id, accepted_at=rec["accepted_at"])
         job = _Job(cfg, worker, rec, {"gates": header["payload"]["gates"]}, seq,
                    gates_dir=gates_dir, keep_changed=keep_changed)
-        if not G._stop_requested(stop):         # a stop during the upload: cancel below
+        if G._stop_requested(stop):             # a stop during the upload: cancel below
+            pass
+        elif durable is None:
             run = _attach_until_done(job, stop)
+        else:
+            with _claimable(cfg, state["id"], job_id) as detach_ev:
+                run = _attach_until_done(job, _Either(stop, detach_ev))
+    except Detached:
+        detached = True
+        raise
     except RemoteFailure as f:
         if not G._stop_requested(stop):         # a stop asked for this end
             if (isinstance(f, _GiveUp) and f.stage == "deadline" and not job.started
@@ -963,16 +993,31 @@ def _run_standalone(worker: dict, state: dict, cfg, seq: int, job_id: str, heade
                                     cooldown=False) from f
             raise
     finally:
-        if run is None:                         # best effort: unreachable, it runs on
-            _cancel(worker, job_id)
-            _call(worker, "attach", job_id, "--from", job.seen if job else 0,
-                  timeout=CANCEL_GRACE_S)
+        if not detached:
+            if run is None:
+                _abandon(worker, job_id, job.seen if job else 0)
+            if durable is not None:             # before the outcome: never applied twice
+                RJ.remove(cfg, job_id)
     if run is not None:
         return run
     if job is not None:
         return job.interrupted()
     return G.GateRun(seq, False, (), started_at, round(time.monotonic() - t0, 3),
                      interrupted=True, worker=worker["name"])
+
+
+def _abandon(worker: dict, job_id: str, seen: int) -> None:
+    """Best effort (unreachable, the job runs on): `cancel`, then attach for its `done`."""
+    _cancel(worker, job_id)
+    _call(worker, "attach", job_id, "--from", seen, timeout=CANCEL_GRACE_S)
+
+
+def discard(cfg, rec: dict) -> None:
+    """SPEC-0655: a `standalone` record that will never be adopted: cancelled, removed."""
+    worker = next((w for w in WK.load(cfg) if w["name"] == rec.get("worker")), None)
+    if worker is not None:
+        _abandon(worker, rec["job_id"], int(rec.get("cursor") or 0))
+    RJ.remove(cfg, rec["job_id"])
 
 
 # ---- async jobs: submit, attach, re-attach, adoption, cancel (SPEC-0341) --------------------
@@ -1047,6 +1092,23 @@ def _leave(cid, ev: threading.Event) -> bool:
         if _ATTACHED.get(cid) is ev:
             del _ATTACHED[cid]
         return ev.is_set()
+
+
+@contextmanager
+def _claimable(cfg, cid, job_id: str):
+    """SPEC-0655: a standalone job's run is in `_ATTACHED` for the body; yields the detach
+    Event. A claim is final: the record is set `detached` and `Detached` raised however the
+    body ended, a `done` that had already arrived included (the exec may kill this thread, so
+    its outcome would be half applied)."""
+    ev = threading.Event()
+    with _ATTACHED_LOCK:
+        _ATTACHED[cid] = ev
+    try:
+        yield ev
+    finally:
+        if _leave(cid, ev):
+            RJ.update(cfg, job_id, state="detached")
+            raise Detached(f"remote job {job_id} detached for a restart")
 
 
 # the give-up reasons that blame the worker (its cooldown): not `deadline`, and not
@@ -1704,17 +1766,11 @@ def _failed(cfg, cid, worker: dict, rec: dict, seq: int, f: RemoteFailure) -> Ou
     return Outcome(None, f.worker_wait_s, f)
 
 
-def adopt(rec: dict, project_cfg: dict, campaign_state: dict, cfg, seq: int, stop,
-          on_wait=None) -> tuple[Outcome, float]:
-    """Re-enter a live record's job after a restart: re-acquire a slot in its worker's pool
-    (renewing the job lease with `poll --renew` every `job_lease_s / 3` while waiting), then
-    attach from frame 0, rebuilding every `GateResult` and writing only the files past the
-    record's cursor. A `done` poll ends the wait with a replay (no slot: nothing new runs); a
-    `lost` one gives up. Returns the outcome and the slot wait."""
-    cid = campaign_state["id"]
-    worker = next((w for w in WK.load(cfg) if w["name"] == rec.get("worker")), None)
-    if worker is None:                          # unregistered since: nobody to attach to
-        return _give_up(cfg, cid, None, rec, seq, "unreachable", count=False), 0.0
+@contextmanager
+def _slot_wait(cfg, cid, worker: dict, rec: dict, stop, on_wait=None):
+    """A slot in the record's worker pool for an adoption, the job lease renewed (`poll
+    --renew` every `job_lease_s / 3`) while waiting. A `done` or `lost` poll, or `stop`, ends
+    the wait. Yields `(hold, state)`; what a hold without a slot means is the caller's."""
     quit_, wait_stop = threading.Event(), threading.Event()
     verdict: dict = {}
     every = RJ.settings(cfg)["job_lease_s"] / 3
@@ -1743,7 +1799,23 @@ def adopt(rec: dict, project_cfg: dict, campaign_state: dict, cfg, seq: int, sto
                                 pools=[(worker["name"], worker["slots"])]) as hold:
             quit_.set()
             watcher.join()
-            state = verdict.get("state")
+            yield hold, verdict.get("state")
+    finally:
+        quit_.set()
+
+
+def adopt(rec: dict, project_cfg: dict, campaign_state: dict, cfg, seq: int, stop,
+          on_wait=None) -> tuple[Outcome, float]:
+    """Re-enter a live record's job after a restart: re-acquire a slot in its worker's pool
+    (`_slot_wait`), then attach from frame 0, rebuilding every `GateResult` and writing only
+    the files past the record's cursor. A `done` poll ends the wait with a replay (no slot:
+    nothing new runs); a `lost` one gives up. Returns the outcome and the slot wait."""
+    cid = campaign_state["id"]
+    worker = next((w for w in WK.load(cfg) if w["name"] == rec.get("worker")), None)
+    if worker is None:                          # unregistered since: nobody to attach to
+        return _give_up(cfg, cid, None, rec, seq, "unreachable", count=False), 0.0
+    try:
+        with _slot_wait(cfg, cid, worker, rec, stop, on_wait) as (hold, state):
             if hold.interrupted and state is None:      # a stop: stay live for the next runner
                 RJ.update(cfg, rec["job_id"], state="detached")
                 run = G.GateRun(seq, False, (), store.now_iso(), 0.0, interrupted=True,
@@ -1756,8 +1828,57 @@ def adopt(rec: dict, project_cfg: dict, campaign_state: dict, cfg, seq: int, sto
         return _give_up(cfg, cid, worker, rec, seq, g.stage), 0.0
     except RemoteFailure as f:
         return _failed(cfg, cid, worker, rec, seq, f), 0.0
+
+
+def adopt_standalone(rec: dict, cfg, stop=None) -> G.GateRun:
+    """SPEC-0655: re-attach to the job of a sentinel or cadence run's `standalone` record, from
+    frame 0, judged by the `gate_defs` it was submitted with. It is claimable from its start,
+    the slot wait included (`Detached`). Returns the run, interrupted for a signal stop, a
+    `cancelled` record or a job the worker never accepted; a RemoteFailure (a `lost` record
+    included) is a failed run. Every exit but a detach removes the record, after a cancel when
+    the job's frames gave no result."""
+    cid, job_id, seq = rec["campaign"], rec["job_id"], int(rec["seq_or_run"])
+    worker = next((w for w in WK.load(cfg) if w["name"] == rec.get("worker")), None)
+    job = run = None
+    detached = False
+
+    def interrupted() -> G.GateRun:
+        return G.GateRun(seq, False, tuple(job.results) if job else (), store.now_iso(), 0.0,
+                         interrupted=True, worker=rec.get("worker"), job_id=job_id)
+    try:
+        with _claimable(cfg, cid, job_id) as detach_ev:
+            if rec.get("state") == "cancelled":
+                return interrupted()
+            if rec.get("state") in RJ.FINAL:    # a drain reconcile (SPEC-0534) found it gone
+                raise RemoteFailure("lost", f"remote job {job_id}: lost", cooldown=False)
+            if worker is None:
+                raise RemoteFailure("registry", f"worker {rec.get('worker')!r} is no longer "
+                                                "registered", cooldown=False)
+            job = _Job(cfg, worker, rec, {"gates": rec["gate_defs"]}, seq,
+                       gates_dir=Path(rec["logs_dir"]))
+            both = _Either(stop, detach_ev)
+            with _slot_wait(cfg, cid, worker, rec, both) as (hold, state):
+                if hold.interrupted and state in ("lost", "unknown"):
+                    raise _GiveUp(_gone(cfg, rec, state), worker, rec)
+                if not G._stop_requested(both):     # a `done` poll: replay without a slot
+                    run = _attach_until_done(job, both)
+    except Detached:
+        detached = True
+        raise
+    except RemoteFailure as f:
+        unaccepted = isinstance(f, _GiveUp) and f.stage == "unaccepted"
+        if not (unaccepted or G._stop_requested(stop)):
+            for q in Path(rec["logs_dir"]).glob(f"{seq:03d}-*"):
+                q.unlink(missing_ok=True)
+            if f.cooldown:
+                set_cooldown(cfg, rec["worker"])
+            raise
     finally:
-        quit_.set()
+        if not detached:
+            if run is None and worker is not None:
+                _abandon(worker, job_id, job.seen if job else 0)
+            RJ.remove(cfg, job_id)
+    return run if run is not None else interrupted()
 
 
 def cancel_campaign(cfg, cid, job_id: str | None = None) -> list[str]:

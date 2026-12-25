@@ -2,7 +2,7 @@
 id: SPEC-0655
 title: "A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them"
 short_title: "Restart re-attaches sentinel jobs"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -218,31 +218,31 @@ branch has moved, as today.
 
 ## Acceptance criteria
 
-- [ ] A runner-started remote sentinel or cadence run has a `standalone` record with the fields
+- [x] A runner-started remote sentinel or cadence run has a `standalone` record with the fields
       above from before its submit; CLI-started and local runs write none.
-- [ ] A code change during an attached remote run, routine or red-awaited, execs without
+- [x] A code change during an attached remote run, routine or red-awaited, execs without
       waiting for it and journals no `reexec_held` or `sentinel_cut`; no `cancel` reaches the
       worker, the record is left `detached`, and a cadence row keeps its `inflight`. A code change
       while a remote-placed run, routine or red-awaited, still waits for its gate slot cuts it at
       once: it submits no job, ends interrupted, and a cadence job is due again.
-- [ ] A claimed run never removes its record or applies its outcome in the old process, also when
+- [x] A claimed run never removes its record or applies its outcome in the old process, also when
       the `done` frame had already arrived; the new runner replays it.
-- [ ] A code change during a local run holds and cuts as SPEC-0633 describes.
-- [ ] The new runner adopts the record and, for a green job, writes the same state rows and
+- [x] A code change during a local run holds and cuts as SPEC-0633 describes.
+- [x] The new runner adopts the record and, for a green job, writes the same state rows and
       events as an uninterrupted run; for a red one it also calls `redmain.on_red` with the
       record's `sha`, also after the base branch moved.
-- [ ] A lost job or a passed deadline ends as a failed run without a verdict and opens no red
+- [x] A lost job or a passed deadline ends as a failed run without a verdict and opens no red
       episode; an `unaccepted` job leaves the cadence job due.
-- [ ] A record marked `lost` by the drain reconcile before adoption produces exactly one failed
+- [x] A record marked `lost` by the drain reconcile before adoption produces exactly one failed
       outcome with no verdict and is removed.
-- [ ] While a `standalone` record exists, in any state, no second run of that project starts (runner or CLI), no
+- [x] While a `standalone` record exists, in any state, no second run of that project starts (runner or CLI), no
       second sentinel or cadence job starts in the runner, and no reconcile clears `inflight`.
-- [ ] Adoption starts even while a campaign waits for a gate slot.
-- [ ] `_settle_ended_remote_jobs` leaves the record alone; `workers.draining_jobs` counts it.
-- [ ] The record is gone after a result, a give-up, a failure or a signal stop; a signal stop
+- [x] Adoption starts even while a campaign waits for a gate slot.
+- [x] `_settle_ended_remote_jobs` leaves the record alone; `workers.draining_jobs` counts it.
+- [x] The record is gone after a result, a give-up, a failure or a signal stop; a signal stop
       still cancels the job, also during an adoption's slot wait. Every adoption exit without a
       result, other than a detach, sends `cancel`.
-- [ ] A runner that crashes while the run is attached, or is killed at any time after the record
+- [x] A runner that crashes while the run is attached, or is killed at any time after the record
       is written, leaves the record, and the next runner adopts it.
 - [ ] A real merge during a real cadence job drains in under 30 s and the job's result is
       recorded once.
@@ -285,6 +285,31 @@ branch has moved, as today.
 - **Regression guard:** the existing `tests/test_agentic_cadence_run.py`,
   `tests/test_agentic_sentinel.py`, `tests/test_agentic_adopt.py`,
   `tests/test_remote_gates_detached.py` and `tests/test_gate_jobs.py` pass.
+
+### Test record (2026-12-25)
+
+- `tests/test_remote_standalone_adopt.py` (new, `remote` tier) and `tests/test_agentic_reexec.py`
+  (extended), with the regression guard files `test_agentic_cadence_run.py`,
+  `test_agentic_sentinel.py`, `test_agentic_adopt.py`, `test_remote_gates_detached.py` and
+  `test_gate_jobs.py`: one `pytest -n 4` run of all seven gave 298 passed and 15 failed, the
+  15 on test stand-ins without the new `durable` argument. After updating those stand-ins, the
+  three files holding them passed (124 passed). The new module's last edit (a stricter
+  one-at-a-time assertion) was rerun on its own.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- The affected tests were left to gating.
+- Manual verification: **not performed**. It needs the released code in the live runner and a
+  real worker, so its acceptance criterion stays unticked.
+
+### As shipped (2026-12-25)
+
+- `run_detached` takes `durable` as the dict of the run's record fields (`None`: no record);
+  `SN.run` / `CAD.run` take the boolean.
+- The run id helper is `sentinel.run_id`; the sentinel form keeps the job ids of before
+  (characters outside `A-Za-z0-9._-` become `-`).
+- The slot wait is marked on the run's `cut` Event (`sentinel.slot_waiting`).
+- `sentinel_done` carries `error` for an adopted run that failed without a verdict.
+- An adopted job that passes its deadline while pending in Slurm reports `deadline`, not
+  `slurm_pending`.
 
 ## Rollout / migration
 

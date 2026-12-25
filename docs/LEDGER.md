@@ -366,7 +366,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) | Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) | feature | accepted | — | 2026-11-12 |
 | [SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) | Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow | epic | accepted | M9: agentic workflow | 2026-12-21 |
 | [SPEC-0651](./specs/0651-nw-scheduling.md) | nw scheduling: what runs when, why work waits, and a better order | epic | accepted | M9: agentic workflow | 2026-12-25 |
-| [SPEC-0655](./specs/0655-a-runner-restart-after-a-merge-does-not-wait-for.md) | A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them | feature | accepted | M9: agentic workflow | 2026-12-25 |
+| [SPEC-0655](./specs/0655-a-runner-restart-after-a-merge-does-not-wait-for.md) | A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them | feature | in-progress | M9: agentic workflow | 2026-12-25 |
 | [SPEC-0676](./specs/0676-work-identity.md) | Every item shows its project, epic, idea and spec, from one checked record | epic | accepted | M9: agentic workflow | 2026-12-26 |
 
 ## Done

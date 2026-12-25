@@ -699,7 +699,7 @@ def test_run_on_a_worker_slot_runs_the_close_gates_there(sw, monkeypatch):
     monkeypatch.setattr(gate_slots, "acquire", acq)
     calls = []
 
-    def detached(worker, pcfg, state, cfg, seq, gates_dir, stop=None):
+    def detached(worker, pcfg, state, cfg, seq, gates_dir, stop=None, durable=None):
         calls.append((worker, [g["name"] for g in pcfg["gates"]], state["id"]))
         res = G.GateResult(name="full", required=True, ok=True, exit_code=0, timed_out=False,
                            duration_s=1.0, log="001-full.log", tail="")
@@ -778,7 +778,7 @@ def test_remote_header_class_follows_the_open_episode(sw, monkeypatch, episode, 
     monkeypatch.setattr(gate_slots, "acquire", _fake_slot("box"))
     classes = []
 
-    def detached(worker, pcfg, state, cfg, seq, gates_dir, stop=None):
+    def detached(worker, pcfg, state, cfg, seq, gates_dir, stop=None, durable=None):
         head = RG._header(pcfg, state, cfg, seq, "j", "repo-000000000000", "0" * 40, "0" * 40,
                           [], 0)
         classes.append(head["payload"]["job_class"])

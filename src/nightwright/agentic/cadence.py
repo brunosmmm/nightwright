@@ -27,6 +27,7 @@ from . import flaky as FL
 from . import gate_slots
 from . import gates as G
 from . import project as P
+from . import remote_jobs as RJ
 from . import sentinel as SN
 from . import store
 
@@ -236,11 +237,16 @@ def _consume(row, error, ok, sha, now) -> None:
         row["last_error"] = error
 
 
-def _reconcile_locked(doc, now) -> bool:
+def _adoptable_jobs(cfg, project) -> set:
+    """SPEC-0655: the jobs with a `standalone` record: their run is not over."""
+    return {r.get("job") for r in RJ.standalone(cfg, project)}
+
+
+def _reconcile_locked(doc, now, running=()) -> bool:
     changed = False
-    for row in doc["jobs"].values():
+    for name, row in doc["jobs"].items():
         inf = row.get("inflight")
-        if inf is not None:
+        if inf is not None and name not in running:
             _consume(row, "crashed", None, (inf or {}).get("sha"), now)
             changed = True
     return changed
@@ -252,7 +258,7 @@ def reconcile(cfg, project, *, now=None) -> None:
         with locked(cfg, project):
             if state_path(cfg, project).exists():
                 doc = _load_locked(cfg, project)
-                if _reconcile_locked(doc, now):
+                if _reconcile_locked(doc, now, _adoptable_jobs(cfg, project)):
                     _write(cfg, project, doc)
     _guarded(cfg, project, run)
 
@@ -261,7 +267,7 @@ def begin(cfg, project, job, sha, *, now=None) -> None:
     """A run of the job named `job` starts at `sha`: snapshot the counters, clear `forced`."""
     with locked(cfg, project):
         doc = _load_locked(cfg, project)
-        _reconcile_locked(doc, now)
+        _reconcile_locked(doc, now, _adoptable_jobs(cfg, project))
         row = _row(doc, job, now)
         row["inflight"] = {"merges": row.get("merges_since", 0),
                            "paths": list(row.get("paths_hit") or []), "sha": sha,
@@ -334,7 +340,7 @@ def pick(cfg, project, *, project_cfg=None, base_sha=None, now=None):
 
 def campaign_id(project, job) -> str:
     """The run's campaign-shaped id (a `sentinel-` prefix: SPEC-0490 reads it as a sentinel run)."""
-    return f"sentinel-{E._safe(str(project))}-{job}"
+    return SN.run_id(project, job)
 
 
 def _find_job(pcfg, job) -> dict:
@@ -346,7 +352,7 @@ def _find_job(pcfg, job) -> dict:
 
 
 def run(cfg, project, job, *, project_cfg=None, stop=None, now=None, reason=None,
-        cut=None) -> dict:
+        cut=None, durable=False) -> dict:
     """Run cadence job `job` of `project` once on the base HEAD (SPEC-0493): under the sentinel
     run lock (Busy before anything when held), in the sentinel worktree, holding one gate slot,
     on a worker when one is placeable and the header would be accepted, else locally. A red or
@@ -354,13 +360,55 @@ def run(cfg, project, job, *, project_cfg=None, stop=None, now=None, reason=None
     go to the flaky-test record and the `cadence` event (SPEC-0654); `ok` None (a failure, a
     `RemoteFailure`) calls neither hook; an interrupt calls `abort`. Returns
     `{project, job, ok, sha, interrupted, error, deferred, reason, failing, logs}`. `cut`
-    (SPEC-0633) kills a running local gate; `stop` must also be set by it."""
+    (SPEC-0633) kills a running local gate; `stop` must also be set by it. `durable`
+    (SPEC-0655, the runner's runs) records a remote job for the next runner to adopt."""
     with SN.run_lock(cfg, project):
         return _run_locked(cfg, project, job, project_cfg=project_cfg, stop=stop, now=now,
-                           reason=reason, cut=cut)
+                           reason=reason, cut=cut, durable=durable)
 
 
-def _run_locked(cfg, project, job, *, project_cfg, stop, now, reason, cut) -> dict:
+def adopt(cfg, rec: dict, *, stop=None, now=None) -> dict:
+    """SPEC-0655: finish the cadence run of a `standalone` record as `run` would have; its
+    `inflight` row is the one `run` wrote."""
+    from . import remote_gates as RG
+    project = rec.get("project")
+    with SN.run_lock(cfg, project, adopting=rec["job_id"]):
+        pcfg, root = SN.adoptee(cfg, rec)
+        job, sha, logs = rec["job"], rec["sha"], Path(rec["logs_dir"])
+        age = time.time() - (RJ.epoch(rec["started_at"]) or time.time())
+        started = time.monotonic() - max(0.0, age)
+        out = {"project": project, "job": job, "ok": None, "sha": sha, "interrupted": False,
+               "error": None, "deferred": False, "reason": rec.get("reason"), "failing": [],
+               "logs": []}
+        results, interrupted, failure = [], False, None
+        try:
+            r = RG.adopt_standalone(rec, cfg, stop=stop)
+        except RG.Detached:
+            raise
+        except RG.RemoteFailure as f:
+            failure = f"remote cadence run on {rec['worker']} failed ({f.stage}): {f.error}"
+        except BaseException as e:
+            return _raised(cfg, out, e, started, now)
+        else:
+            results, interrupted = list(r.results), r.interrupted
+            interrupted = interrupted or any(x.interrupted for x in results)
+        return _finished(cfg, out, results, interrupted, failure, logs, root, SN._base(pcfg),
+                         started, now)
+
+
+def _raised(cfg, out, e, started, now) -> dict:
+    """A run that raised: an Exception is a failed finish, anything else aborts and goes on."""
+    project, job = out["project"], out["job"]
+    if isinstance(e, Exception):
+        out["error"] = f"{type(e).__name__}: {e}"[:500]
+        finish(cfg, project, job, None, out["sha"], out["error"], now=now)
+        _event(cfg, out, started)
+        return out
+    abort(cfg, project, job, now=now)
+    raise e
+
+
+def _run_locked(cfg, project, job, *, project_cfg, stop, now, reason, cut, durable) -> dict:
     from . import redmain as RM
     from . import remote_gates as RG
     pcfg = project_cfg or P.project_config(cfg, project)
@@ -370,7 +418,7 @@ def _run_locked(cfg, project, job, *, project_cfg, stop, now, reason, cut) -> di
     wt = SN.worktree_path(cfg, project)
     sha = SN._prepare_worktree(root, wt, base, pcfg)
     begin(cfg, project, job, sha, now=now)
-    started = time.monotonic()
+    started, started_at = time.monotonic(), store.now_iso()
     out = {"project": project, "job": job, "ok": None, "sha": sha, "interrupted": False,
            "error": None, "deferred": False, "reason": reason, "failing": [], "logs": []}
     owner = campaign_id(project, job)
@@ -394,14 +442,19 @@ def _run_locked(cfg, project, job, *, project_cfg, stop, now, reason, cut) -> di
                "NW_SENTINEL": str(project), **G.all_tiers_env(cfg, sent_state, header=True)}
         ph = {"spec_id": None, "campaign": owner, "worktree": str(wt), "base": base}
         results, interrupted, failure = [], False, None
+        SN.slot_waiting(cut, pools is not None)
         with gate_slots.acquire(cfg, owner, stop=stop, pools=pools, repool=repool) as hold:
+            SN.slot_waiting(cut, False)
             if hold.interrupted:
                 interrupted = True
             elif hold.pool is not None:
                 if RM.waits_on(cfg, project, f"{RM.CADENCE_PREFIX}{job}"):     # SPEC-0633
                     state["job_class"] = "campaign"
                 try:
-                    r = RG.run_detached(hold.pool, one, state, cfg, seq, logs, stop=stop)
+                    rec = {"project": project, "job": job, "sha": sha, "reason": reason,
+                           "started_at": started_at} if durable else None
+                    r = RG.run_detached(hold.pool, one, state, cfg, seq, logs, stop=stop,
+                                        durable=rec)
                 except RG.RemoteFailure as f:
                     failure = f"remote cadence run on {hold.pool} failed ({f.stage}): {f.error}"
                 else:
@@ -415,15 +468,19 @@ def _run_locked(cfg, project, job, *, project_cfg, stop, now, reason, cut) -> di
                                                        log_rel=rel, stop=stop, cut=cut))
         shutil.rmtree(tmp, ignore_errors=True)
         interrupted = interrupted or any(r.interrupted for r in results)
+    except RG.Detached:                         # SPEC-0655: `inflight` stays for the adoption
+        raise
     except BaseException as e:
         shutil.rmtree(tmp, ignore_errors=True)
-        if isinstance(e, Exception):
-            out["error"] = f"{type(e).__name__}: {e}"[:500]
-            finish(cfg, project, job, None, sha, out["error"], now=now)
-            _event(cfg, out, started)
-            return out
-        abort(cfg, project, job, now=now)
-        raise
+        return _raised(cfg, out, e, started, now)
+    return _finished(cfg, out, results, interrupted, failure, logs, root, base, started, now)
+
+
+def _finished(cfg, out, results, interrupted, failure, logs, root, base, started, now) -> dict:
+    """Settle a run that returned: `abort` when interrupted, else `finish`, `redmain` and the
+    `cadence` event."""
+    from . import redmain as RM
+    project, job, sha = out["project"], out["job"], out["sha"]
     if interrupted:
         abort(cfg, project, job, now=now)
         out["interrupted"] = True

@@ -280,7 +280,7 @@ def test_remote_run_uses_the_one_gate_config_and_the_job_id(cw, monkeypatch):
     monkeypatch.setattr(gate_slots, "acquire", acq)
     calls = []
 
-    def detached(worker, pcfg, state, c, seq, logs, stop=None):
+    def detached(worker, pcfg, state, c, seq, logs, stop=None, durable=None):
         calls.append((worker, [g["name"] for g in pcfg["gates"]], state["id"], str(logs), stop))
         res = G.GateResult(name="tui", required=True, ok=True, exit_code=0, timed_out=False,
                            duration_s=1.0, log="001-tui.log", tail="")
@@ -632,7 +632,7 @@ def test_remote_header_class_per_cadence_source(cw, monkeypatch, source, enabled
     monkeypatch.setattr(gate_slots, "acquire", _slot("box"))
     classes = []
 
-    def detached(worker, pcfg, state, c, seq, logs, stop=None):
+    def detached(worker, pcfg, state, c, seq, logs, stop=None, durable=None):
         head = RG._header(pcfg, state, c, seq, "j", "repo-000000000000", "0" * 40, "0" * 40,
                           [], 0)
         classes.append(head["payload"]["job_class"])
@@ -701,7 +701,8 @@ def test_cut_reaches_a_remote_cadence_run_started_by_the_scan(cw, monkeypatch):
     monkeypatch.setattr(SN, "projects", lambda cfg: [])
     entered = threading.Event()
 
-    def detached(worker, pc, state, c, seq, logs, stop=None):      # a job pending in Slurm
+    def detached(worker, pc, state, c, seq, logs,
+                 stop=None, durable=None):      # a job pending in Slurm
         entered.set()
         stopped = waits.until(stop.is_set, timeout=10)
         return G.GateRun(seq=seq, ok=False, results=(), started_at="", duration_s=1.0,

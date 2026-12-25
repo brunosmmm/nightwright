@@ -57,6 +57,10 @@ class Busy(ValueError):
     """Another sentinel run of the project holds its run lock."""
 
 
+class AdoptFailed(ValueError):
+    """SPEC-0655: a `standalone` record that cannot be adopted; it was cancelled and removed."""
+
+
 def empty_state() -> dict:
     return {"reuses_since_green": 0, "last_green_sha": None, "last_green_at": None,
             "due_since": None, "force_full_close": False, "suspects": []}
@@ -429,10 +433,21 @@ def _holder(path: Path) -> str:
         return ""
 
 
+def run_id(project, job=None) -> str:
+    """The id of a sentinel (`job` None) or cadence run: its `state["id"]`, its job record's
+    `campaign` and its key in `remote_gates._ATTACHED` (SPEC-0655)."""
+    if job is not None:
+        return f"sentinel-{E._safe(str(project))}-{job}"
+    safe = "".join(c if c.isalnum() or c in "._-" else "-" for c in str(project)) or "project"
+    return f"sentinel-{safe}"
+
+
 @contextmanager
-def run_lock(cfg, project):
+def run_lock(cfg, project, adopting=None):
     """The per-project run lock (non-blocking flock on `<agentic>/sentinel/<project>.lock`,
-    the holder's pid written into it). Raises Busy when another run holds it."""
+    the holder's pid written into it). Raises Busy when another run holds it, and (SPEC-0655)
+    while the project has a `standalone` job record other than `adopting`'s: that job is
+    still a run of the project."""
     path = _side(cfg, project, ".lock")
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
@@ -444,6 +459,12 @@ def run_lock(cfg, project):
             raise Busy(f"a sentinel run of {project} is already in progress"
                        + (f" (pid {pid})" if pid else "") + f"; {path} is locked")
         try:
+            from . import remote_jobs as RJ
+            held = next((r["job_id"] for r in RJ.standalone(cfg, project)
+                         if r["job_id"] != adopting), None)
+            if held is not None:
+                raise Busy(f"a sentinel run of {project} has the remote job {held} still "
+                           "recorded; `nw queue run` re-attaches to it")
             os.ftruncate(fd, 0)
             os.write(fd, f"{os.getpid()}\n".encode())
             yield
@@ -550,32 +571,94 @@ def _failing(results) -> list[str]:
     return ids or [r.name for r in results if r.required and not r.ok]
 
 
-def run(cfg, project, *, project_cfg=None, stop=None, now=None, cut=None, _hooks=None) -> dict:
+def run(cfg, project, *, project_cfg=None, stop=None, now=None, cut=None, durable=False,
+        _hooks=None) -> dict:
     """Run the project's close gates (no `paths` skip, no reuse) on the base HEAD in the
     sentinel worktree under a normal gate slot, then settle the state, all under the project's
     run lock (Busy when another run holds it). Returns
     `{project, ok, sha, suspects, failing, interrupted, results}`; an interrupted run settles
     nothing. A finished run (or one that raised) is noted for `backoff`. `cut` (SPEC-0633) kills
-    a running local gate; `stop` must also be set by it, so no further gate starts."""
+    a running local gate; `stop` must also be set by it, so no further gate starts. `durable`
+    (SPEC-0655, the runner's runs) records a remote job for the next runner to adopt."""
     with run_lock(cfg, project):
         tested = {}
-        try:
-            out = _run_locked(cfg, project, project_cfg=project_cfg, stop=stop, now=now,
-                              cut=cut, hooks=_hooks or {}, tested=tested)
-        except Exception as e:
-            # SPEC-0634: a stop's signal also fails this process's children (a terminal's
-            # SIGINT reaches them): an interruption, not a failed run to back off from
-            if stop is None or not stop.is_set():
-                _note_run(cfg, project, sha=tested.get("sha"), ok=None,
-                          error=f"{type(e).__name__}: {e}"[:500], now=now)
-            raise
-        if not out["interrupted"]:
-            _note_run(cfg, project, sha=out["sha"], ok=out["ok"], now=now)
-        return out
+        return _noted(cfg, project, tested, stop, now, lambda: _run_locked(
+            cfg, project, project_cfg=project_cfg, stop=stop, now=now, cut=cut,
+            hooks=_hooks or {}, tested=tested, durable=durable))
 
 
-def _run_locked(cfg, project, *, project_cfg, stop, now, cut, hooks, tested) -> dict:
+def _noted(cfg, project, tested, stop, now, fn) -> dict:
+    """`fn()`'s run, noted for `backoff`."""
+    from . import remote_gates as RG
+    try:
+        out = fn()
+    except RG.Detached:                         # SPEC-0655: the run goes on
+        raise
+    except Exception as e:
+        # SPEC-0634: a stop's signal also fails this process's children (a terminal's
+        # SIGINT reaches them): an interruption, not a failed run to back off from
+        if stop is None or not stop.is_set():
+            _note_run(cfg, project, sha=tested.get("sha"), ok=None,
+                      error=f"{type(e).__name__}: {e}"[:500], now=now)
+        raise
+    if not out["interrupted"]:
+        _note_run(cfg, project, sha=out["sha"], ok=out["ok"], error=out.get("error"), now=now)
+    return out
+
+
+_ADOPT_FIELDS = ("campaign", "worker", "project", "sha", "seq_or_run", "logs_dir", "gate_defs",
+                 "started_at")
+
+
+def adoptee(cfg, rec: dict) -> tuple[dict, str]:
+    """`(project_cfg, root)` of a `standalone` record (SPEC-0655). An unregistered project, an
+    unloadable config or a missing field cancels the job, removes the record, aborts its
+    cadence row when known, and raises AdoptFailed."""
+    try:
+        missing = [k for k in _ADOPT_FIELDS if rec.get(k) in (None, "")]
+        if missing:
+            raise ValueError(f"the record lacks {', '.join(missing)}")
+        int(rec["seq_or_run"])
+        pcfg = P.project_config(cfg, rec["project"])
+        return pcfg, pcfg.get("_root") or str(P.project_root(cfg, rec["project"]))
+    except Exception as e:
+        from . import cadence as CAD
+        from . import remote_gates as RG
+        RG.discard(cfg, rec)
+        if rec.get("project") and rec.get("job"):
+            try:
+                CAD.abort(cfg, rec["project"], rec["job"])
+            except (OSError, ValueError):
+                pass
+        raise AdoptFailed(f"{type(e).__name__}: {e}"[:500]) from e
+
+
+def adopt(cfg, rec: dict, *, stop=None, now=None) -> dict:
+    """SPEC-0655: finish the sentinel run of a `standalone` record as `run` would have. A job
+    that is lost (or unreachable, late, ...) is a failed run: `ok` None with `error`."""
+    from . import remote_gates as RG
+    project = rec.get("project")
+    with run_lock(cfg, project, adopting=rec["job_id"]):
+        pcfg, root = adoptee(cfg, rec)
+        sha, logs = rec["sha"], Path(rec["logs_dir"])
+
+        def finish() -> dict:
+            try:
+                got = RG.adopt_standalone(rec, cfg, stop=stop)
+            except RG.RemoteFailure as f:
+                return {"project": project, "sha": sha, "interrupted": False, "ok": None,
+                        "results": [], "suspects": [], "failing": [],
+                        "error": f"remote sentinel on {rec['worker']} failed "
+                                 f"({f.stage}): {f.error}"[:500]}
+            return _outcome(cfg, project, pcfg, root, sha, list(got.results), got.interrupted,
+                            logs, now, {})
+        return _noted(cfg, project, {"sha": sha}, stop, now, finish)
+
+
+def _run_locked(cfg, project, *, project_cfg, stop, now, cut, hooks, tested,
+                durable) -> dict:
     from . import redmain as RM
+    started_at = store.now_iso()
     pcfg = project_cfg or P.project_config(cfg, project)
     root = pcfg.get("_root")
     if not root:
@@ -599,7 +682,9 @@ def _run_locked(cfg, project, *, project_cfg, stop, now, cut, hooks, tested) -> 
     ph = {"spec_id": None, "campaign": owner, "worktree": str(wt), "base": _base(pcfg)}
     results, interrupted = [], False
     pools, repool, state = _placement(cfg, project, pcfg, wt, seq)
+    slot_waiting(cut, pools is not None)
     with gate_slots.acquire(cfg, owner, stop=stop, pools=pools, repool=repool) as hold:
+        slot_waiting(cut, False)
         if hold.interrupted:
             interrupted = True
         elif hold.pool is not None:             # SPEC-0379: a worker-box slot, run there
@@ -607,8 +692,10 @@ def _run_locked(cfg, project, *, project_cfg, stop, now, cut, hooks, tested) -> 
             if RM.waits_on(cfg, project, RM.SENTINEL):      # SPEC-0633: merges wait for it
                 state["job_class"] = "campaign"
             try:
+                rec = {"project": project, "job": None, "sha": sha, "reason": None,
+                       "started_at": started_at} if durable else None
                 run = RG.run_detached(hold.pool, {**pcfg, "gates": P.gates_for(pcfg, "close")},
-                                      state, cfg, seq, logs, stop=stop)
+                                      state, cfg, seq, logs, stop=stop, durable=rec)
             except RG.RemoteFailure as f:
                 raise RuntimeError(f"remote sentinel on {hold.pool} failed "
                                    f"({f.stage}): {f.error}"[:500])
@@ -623,6 +710,18 @@ def _run_locked(cfg, project, *, project_cfg, stop, now, cut, hooks, tested) -> 
                 results.append(G.run_gate_with_retries(gate, wt, env, logs / rel, ph,
                                                        log_rel=rel, stop=stop, cut=cut))
     shutil.rmtree(tmp, ignore_errors=True)
+    return _outcome(cfg, project, pcfg, root, sha, results, interrupted, logs, now, hooks)
+
+
+def slot_waiting(cut, waiting: bool) -> None:
+    """SPEC-0655: mark a remote-placed run that waits for its gate slot (it has no job yet) on
+    its `cut` Event, where `queue._exec_held` reads it."""
+    if cut is not None:
+        cut.slot_wait = waiting
+
+
+def _outcome(cfg, project, pcfg, root, sha, results, interrupted, logs, now, hooks) -> dict:
+    """A finished run's result dict, settled unless interrupted."""
     interrupted = interrupted or any(r.interrupted for r in results)
     out = {"project": project, "sha": sha, "interrupted": interrupted,
            "ok": bool(results) and not interrupted
@@ -651,8 +750,7 @@ def _placement(cfg, project, pcfg, wt, seq):
     a header the worker would refuse)."""
     from . import remote_gates as RG
     from . import workers as WK
-    safe = "".join(c if c.isalnum() or c in "._-" else "-" for c in str(project)) or "project"
-    state = {"id": f"sentinel-{safe}", "project": project, "spec_id": None,
+    state = {"id": run_id(project), "project": project, "spec_id": None,
              "repo": {"worktree": str(wt), "base": _base(pcfg)}}
     pools = WK.gate_pools(cfg)
     if all(name is WK.LOCAL for name, _n in pools):

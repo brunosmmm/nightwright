@@ -6282,7 +6282,9 @@ class StepPool:
         `collect`; otherwise `pool.flights` is empty afterwards and the result lists
         `{campaign, run_ids}` of the runs left running. SPEC-0341: a gate step attached to an
         async remote job counts as detachable too; it is told to detach and its job record
-        stays live for the next runner to adopt."""
+        stays live for the next runner to adopt. SPEC-0655: so does an attached sentinel or
+        cadence run (listed with no `run_ids`, `sentinel` freed: never harvested); a busy one
+        that is not attached returns None."""
         from . import remote_gates as RG
 
         def remote(cid, step) -> bool:
@@ -6299,6 +6301,12 @@ class StepPool:
                         claim.add(cid)
                         continue
                     return None
+            sid = None
+            if _sentinel_busy(self):            # SPEC-0655
+                sid = _sentinel_id(self.sentinel)
+                if not RG.attached(sid):
+                    return None
+                claim.add(sid)
             # the claim is what counts, and it is all or none: a step that left its attach loop
             # since (to give up and fall back locally) is not claimed, nor is any other, and the
             # exec waits. Claimed steps return detached runs, never applied.
@@ -6311,7 +6319,19 @@ class StepPool:
                     if not fut.done() and hk is not None:
                         hk.detach.set()
                 out.append({"campaign": cid, "run_ids": [r for r, _ in fl.runs]})
+            if sid is not None:
+                self.sentinel = None
+                out.append({"campaign": sid, "run_ids": []})
             return out
+
+    def claim_sentinel(self) -> None:
+        """SPEC-0655, the crash path: claim an attached sentinel or cadence run for a detach,
+        so its job is not cancelled by the `stop` set next."""
+        from . import remote_gates as RG
+        with self.lock:
+            if self.sentinel is not None \
+                    and RG.detach_all_attached([_sentinel_id(self.sentinel)]):
+                self.sentinel = None
 
     def force_detach_waiting(self) -> list:
         """Stop / crash sweep (SPEC-0229): under the lock set `detach_all` and the detach flag of
@@ -6893,32 +6913,47 @@ def _sentinel_harvest(cfg, pool: StepPool) -> None:
     try:
         out = fut.result()
         journal(cfg, "sentinel_done", project=project, ok=out.get("ok"),
-                sha=out.get("sha"), interrupted=out.get("interrupted"))
+                sha=out.get("sha"), interrupted=out.get("interrupted"),
+                **({"error": out["error"]} if out.get("error") else {}))
+    except SN.AdoptFailed as e:                             # SPEC-0655
+        journal(cfg, "sentinel_adopt_failed", project=project, job=None, error=str(e))
     except SN.Busy as e:
         journal(cfg, "sentinel_skipped", project=project, reason=str(e))
     except Exception as e:
         journal(cfg, "sentinel_failed", project=project, error=f"{type(e).__name__}: {e}")
 
 
+def _sentinel_id(fl) -> str:
+    """The run id of a `pool.sentinel` entry (SPEC-0655)."""
+    return SN.run_id(fl[0], fl[2] if len(fl) > 2 else None)
+
+
 def _exec_held(cfg, pool: StepPool, drain_started: float) -> bool:
     """SPEC-0633: a code-change re-exec waits for the sentinel or cadence run in flight. A run
     a red episode waits on holds it until it finishes; a routine one for
     `REEXEC_ROUTINE_WAIT_S` of drain (`drain_started`, monotonic), after which it is cut and
-    held until it returns. A finished run is harvested here, before the exec."""
+    held until it returns. A finished run is harvested here, before the exec. SPEC-0655: a run
+    attached to a remote job holds nothing (`try_detach_all` claims it), and one still waiting
+    for its gate slot on a worker is cut at once: it has no job, and the slot may be held by
+    gates that are only detached at this exec."""
+    from . import remote_gates as RG
     if not _sentinel_busy(pool):
         _sentinel_harvest(cfg, pool)
         return False
     fl = pool.sentinel
     project, fut = fl[0], fl[1]
     job = fl[2] if len(fl) > 2 else None
+    if RG.attached(_sentinel_id(fl)):
+        return False
     red = RM.waits_on(cfg, project,
                       f"{RM.CADENCE_PREFIX}{job}" if job is not None else RM.SENTINEL)
     if pool.sentinel_held is not fut:
         pool.sentinel_held = fut
         journal(cfg, "reexec_held", project=project, job=job, red_waits=red)
     cut = pool.sentinel_cut
-    if (not red and cut is not None and not cut.is_set()
-            and time.monotonic() - drain_started >= REEXEC_ROUTINE_WAIT_S):
+    if cut is not None and not cut.is_set() and (
+            getattr(cut, "slot_wait", False)
+            or (not red and time.monotonic() - drain_started >= REEXEC_ROUTINE_WAIT_S)):
         cut.set()
         journal(cfg, "sentinel_cut", project=project, job=job)
     return True
@@ -6944,6 +6979,9 @@ def _sentinel_step(ctx: _Ctx, pool: StepPool, busy: list) -> str | None:
         return None
     if ctx.stop.is_set():
         return None
+    from . import remote_jobs as RJ
+    if recs := RJ.standalone(cfg):      # SPEC-0655: its job runs already, so before any wait
+        return _sentinel_adopt(ctx, pool, recs[0])
     candidates = SN.projects(cfg)
     flying = pool.ids()
     if any(s.get("state") == "GATING" and s["id"] not in flying for s in busy):
@@ -6982,10 +7020,24 @@ def _sentinel_step(ctx: _Ctx, pool: StepPool, busy: list) -> str | None:
         cut = pool.sentinel_cut = threading.Event()
         stop = _RunStop(ctx.stop, cut)
         pool.sentinel = (project, pool.submit(
-            lambda: SN.run(cfg, project, project_cfg=pcfg, stop=stop, cut=cut)))
+            lambda: SN.run(cfg, project, project_cfg=pcfg, stop=stop, cut=cut, durable=True)))
         journal(cfg, "sentinel_started", project=project)
         return project
     return _cadence_scan(ctx, pool)
+
+
+def _sentinel_adopt(ctx: _Ctx, pool: StepPool, rec: dict) -> str:
+    """SPEC-0655: take `pool.sentinel` for the job of a `standalone` record."""
+    cfg, stop = ctx.cfg, ctx.stop
+    project, job = str(rec.get("project")), rec.get("job")
+    pool.sentinel_cut = None            # an adoption is detached, never cut
+    if job is None:
+        pool.sentinel = (project, pool.submit(lambda: SN.adopt(cfg, rec, stop=stop)))
+    else:
+        pool.sentinel = (project, pool.submit(lambda: CAD.adopt(cfg, rec, stop=stop)), job)
+    journal(cfg, "sentinel_adopted", project=project, job=job, job_id=rec["job_id"],
+            worker=rec.get("worker"), sha=rec.get("sha"))
+    return project
 
 
 def _cadence_harvest(cfg, project, job, fut) -> None:
@@ -6996,6 +7048,8 @@ def _cadence_harvest(cfg, project, job, fut) -> None:
         journal(cfg, "cadence_done", project=project, job=job, ok=out.get("ok"),
                 sha=out.get("sha"), interrupted=out.get("interrupted"), error=out.get("error"),
                 deferred=out.get("deferred"))
+    except SN.AdoptFailed as e:                             # SPEC-0655
+        journal(cfg, "sentinel_adopt_failed", project=project, job=job, error=str(e))
     except Exception as e:
         journal(cfg, "cadence_failed", project=project, job=job,
                 error=f"{type(e).__name__}: {e}"[:500])
@@ -7047,7 +7101,7 @@ def _cadence_scan(ctx: _Ctx, pool: StepPool) -> str | None:
         stop = _RunStop(ctx.stop, cut)
         pool.sentinel = (project, pool.submit(
             lambda: CAD.run(cfg, project, job, project_cfg=pcfg, stop=stop, reason=why,
-                            cut=cut)), job)
+                            cut=cut, durable=True)), job)
         journal(cfg, "cadence_started", project=project, job=job, reason=why)
         return project
     return None
@@ -9609,6 +9663,7 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
                         got = (None if exec_blocked or _exec_held(cfg, pool, drain_t0)
                                else pool.try_detach_all())
                         if got is not None:
+                            _sentinel_harvest(cfg, pool)    # done since `_exec_held`
                             detached, reason, exec_now = got, "code_changed", True
                             break
                     RNJ.service(cfg, stop=stop)    # SPEC-0487: CLI jobs wait < 0.2 s, not a tick
@@ -9645,6 +9700,7 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
     finally:
         try:
             if crashed:
+                pool.claim_sentinel()                 # SPEC-0655: before `stop` cancels it
                 stop.set()                            # workers see it: runs end as interrupted
                 detached, abandoned = _crash_sweep(cfg, pool, _STOP_BOUND_S)
                 pool.end(timeout=0.5)

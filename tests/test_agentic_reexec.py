@@ -9,10 +9,14 @@ import textwrap
 import threading
 import time
 
+import waits
 from test_agentic_e2e import (_git, _write, added, impl_done, make_cfg, make_repo, review,
                               run_cli, script)
+from nightwright.agentic import gate_slots
 from nightwright.agentic import lease as L
 from nightwright.agentic import queue as Q
+from nightwright.agentic import remote_gates as RG
+from nightwright.agentic import sentinel as SN
 from nightwright.agentic import store as S
 import pytest
 
@@ -353,3 +357,52 @@ def test_signal_during_a_held_reexec_stops_without_exec(tmp_path, monkeypatch):
     stop = seen["journal"][-1]
     assert stop["kind"] == "stop" and stop["reason"] == "signal"
     assert not L.is_held(seen["cfg"])
+
+
+# ---- SPEC-0655: an attached run holds nothing; one waiting for its slot is cut at once ------
+
+@pytest.mark.parametrize("red", [False, True])
+@pytest.mark.parametrize("job", [None, "tui"])
+def test_an_attached_remote_run_does_not_hold_the_exec(tmp_path, monkeypatch, job, red):
+    cfg = {"data_dir": str(tmp_path / "data"), "config_dir": str(tmp_path / "cfg")}
+    monkeypatch.setattr(Q.RM, "waits_on", lambda *a: red)
+    monkeypatch.setitem(RG._ATTACHED, SN.run_id("demo", job), threading.Event())
+    pool, release = Q.StepPool(), threading.Event()
+    fut = pool.submit(release.wait)
+    pool.sentinel = ("demo", fut) if job is None else ("demo", fut, job)
+    cut = pool.sentinel_cut = threading.Event()
+    try:
+        assert Q._exec_held(cfg, pool, time.monotonic() - Q.REEXEC_ROUTINE_WAIT_S - 1) is False
+        assert not cut.is_set() and not Q.read_journal(cfg)
+    finally:
+        release.set()
+        pool.end(timeout=5.0)
+
+
+@pytest.mark.parametrize("red", [False, True])
+def test_a_remote_run_waiting_for_its_slot_is_cut_at_once(tmp_path, monkeypatch, red):
+    cfg = {"data_dir": str(tmp_path / "data"), "config_dir": str(tmp_path / "cfg")}
+    monkeypatch.setattr(Q.RM, "waits_on", lambda *a: red)
+    pool, cut, submitted = Q.StepPool(), threading.Event(), []
+    stop = Q._RunStop(threading.Event(), cut)
+
+    def run():                                  # the slot part of `SN.run` / `CAD.run`
+        SN.slot_waiting(cut, True)
+        with gate_slots.acquire(cfg, "sentinel-demo", stop=stop, pools=[("box", 1)]) as hold:
+            SN.slot_waiting(cut, False)
+            if not hold.interrupted:
+                submitted.append(True)
+
+    with gate_slots.acquire(cfg, "other", pools=[("box", 1)]):
+        fut = pool.submit(run)
+        pool.sentinel, pool.sentinel_cut = ("demo", fut), cut
+        assert waits.until(lambda: getattr(cut, "slot_wait", False))
+        try:
+            assert Q._exec_held(cfg, pool, time.monotonic()) is True
+            assert cut.is_set()
+            fut.result(timeout=waits.WAIT_S)
+            assert not submitted
+        finally:
+            cut.set()
+            pool.end(timeout=5.0)
+    assert [r["kind"] for r in Q.read_journal(cfg)] == ["reexec_held", "sentinel_cut"]
