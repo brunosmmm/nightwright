@@ -2,9 +2,10 @@
 id: SPEC-0663
 title: "Dashboard: rebuild in the background, show loading after a restart, faster roadmap"
 short_title: "Dashboard loading and faster roadmap"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-25
+updated: 2026-12-25
 kind: feature
 milestone: "M9: agentic workflow"
 tags: [agentic, dashboard, performance]

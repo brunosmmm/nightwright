@@ -366,7 +366,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) | Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow | epic | accepted | M9: agentic workflow | 2026-12-21 |
 | [SPEC-0651](./specs/0651-nw-scheduling.md) | nw scheduling: what runs when, why work waits, and a better order | epic | accepted | M9: agentic workflow | 2026-12-25 |
 | [SPEC-0660](./specs/0660-merge-gates-run-on-a-worker.md) | Merge gates run on a worker box, bound to the exact commit that merges | feature | in-progress | M9: agentic workflow | 2026-12-25 |
-| [SPEC-0663](./specs/0663-dashboard-rebuild-in-the-background-show-loading.md) | Dashboard: rebuild in the background, show loading after a restart, faster roadmap | feature | proposed | M9: agentic workflow | 2026-12-25 |
+| [SPEC-0663](./specs/0663-dashboard-rebuild-in-the-background-show-loading.md) | Dashboard: rebuild in the background, show loading after a restart, faster roadmap | feature | accepted | M9: agentic workflow | 2026-12-25 |
 
 ## Done
 
