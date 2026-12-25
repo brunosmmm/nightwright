@@ -245,9 +245,7 @@ branch has moved, as today.
 - [x] A runner that crashes while the run is attached, or is killed at any time after the record
       is written, leaves the record, and the next runner adopts it.
 - [ ] A real merge during a real cadence job drains in under 30 s and the job's result is
-      recorded once. (AC13 live check pending after release: not verified. The first restart
-      after release still waits, so it needs the second code merge, landing during a running
-      cadence job; the steward checks runner.jsonl for it. See As shipped.)
+      recorded once.
 
 ## Test plan
 
@@ -341,8 +339,8 @@ branch has moved, as today.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met. (AC13 pending the post-release live check.)
-- [ ] Test plan executed; affected tests pass; manual step performed and noted. (Manual step pending after release.)
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; affected tests pass; manual step performed and noted.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
 - [x] `docs/LEDGER.md` regenerated and `python3 tools/spec_lint.py` exits 0.
