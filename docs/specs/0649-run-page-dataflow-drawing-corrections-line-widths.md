@@ -2,9 +2,10 @@
 id: SPEC-0649
 title: "Run page: dataflow drawing corrections (line widths, triage steps always drawn)"
 short_title: "Run page: dataflow drawing corrections"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-25
+updated: 2026-12-25
 kind: feature
 tags: [dashboard]
 depends_on: [SPEC-0648]
