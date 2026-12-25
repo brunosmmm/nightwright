@@ -1,4 +1,5 @@
 """SPEC-0272: verb-like one-word captures refused; persona runs cannot write the org."""
+import importlib
 import json
 import os
 from zoneinfo import ZoneInfo
@@ -250,6 +251,53 @@ def test_one_call_capture(env, argv):
     shown = json.loads(_run("idea", "show", task.id, "--json").output)
     assert shown["summary"].strip() == "what and why"
     assert shown["log"].count("*** [") == 1 and "first finding" in shown["log"]
+
+
+@pytest.mark.parametrize("option,state", [("--summary", "IDEA"), ("--note", "INCUBATE")])
+def test_one_call_capture_with_one_option(env, option, state):
+    r = _run("idea", "a thought", option, "only this")
+    assert r.exit_code == 0, r.output
+    (task,) = [t for t in load_tasks(env) if t.is_idea]
+    assert task.state == state
+    shown = json.loads(_run("idea", "show", task.id, "--json").output)
+    assert ("only this" in shown["summary"]) == (option == "--summary")
+    assert ("only this" in shown["log"]) == (option == "--note")
+
+
+def test_one_call_capture_holds_one_lock_across_its_writes(env, monkeypatch):
+    events = []
+    enter, leave = OW.org_write_lock.__enter__, OW.org_write_lock.__exit__
+
+    def held():
+        return getattr(OW._ORG_LOCK_STATE, "depth", 0)
+
+    def spy_enter(lock):
+        if not held():
+            events.append("lock")
+        return enter(lock)
+
+    def spy_leave(lock, *exc):
+        leave(lock, *exc)
+        if not held():
+            events.append("unlock")
+
+    def recording(name, write):
+        def call(*args, **kwargs):
+            events.append(name)
+            return write(*args, **kwargs)
+        return call
+
+    monkeypatch.setattr(OW.org_write_lock, "__enter__", spy_enter)
+    monkeypatch.setattr(OW.org_write_lock, "__exit__", spy_leave)
+    for target in ("cli.add_idea", "explore.set_summary", "explore.append_log"):
+        module, name = target.split(".")
+        real = getattr(importlib.import_module(f"nightwright.{module}"), name)
+        monkeypatch.setattr(f"nightwright.{target}", recording(name, real))
+
+    r = _run("idea", "a thought", "--summary", "s", "--note", "n")
+
+    assert r.exit_code == 0, r.output
+    assert events == ["lock", "add_idea", "set_summary", "append_log", "unlock"]
 
 
 @pytest.mark.parametrize("option", ["--summary", "--note"])

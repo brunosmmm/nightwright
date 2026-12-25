@@ -5,6 +5,7 @@ import json
 import os
 from dataclasses import fields
 from pathlib import Path
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import orgparse
@@ -222,6 +223,36 @@ def test_next_number_never_runs_the_full_load(tmp_path, monkeypatch):
     assert OW.next_idea_number(cfg) == 8
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a mode 0 file")
+def test_unreadable_file_never_hands_out_a_used_id(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    ideas = _write(cfg["org_ideas_file"], HEADER)     # the only id is in the unreadable file
+    archive = _write(cfg["org_ideas_archive_file"], HEADER + _idea(9, "SHIPPED"))
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    before = ideas.read_bytes()
+    archive.chmod(0)
+    try:
+        with pytest.raises(PermissionError):
+            OW.next_idea_number(cfg)
+        with pytest.raises(PermissionError):
+            ORG.find_tasks_by_id(cfg, "IDEA-009")
+        result = CliRunner().invoke(cli, ["idea", "capture", "a new thought"])
+    finally:
+        archive.chmod(0o600)
+    assert result.exit_code != 0 and isinstance(result.exception, PermissionError)
+    assert ideas.read_bytes() == before
+
+
+def test_idea_quoting_its_own_id_is_one_fast_path_task(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    _write(cfg["org_ideas_file"], HEADER + _idea(60) + "  :ID: IDEA-060\n")
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    _no_full_load(monkeypatch)
+
+    assert [t.id for t in ORG.find_tasks_by_id(cfg, "IDEA-060")] == ["IDEA-060"]
+    assert "idea number 60" in _run("idea", "show", "IDEA-060").output
+
+
 # ---- fast path versus full load ---------------------------------------------------------------
 
 _RICH = """\
@@ -405,14 +436,37 @@ def test_disk_cache_parses_only_what_changed(tmp_path, parses):
     assert _parsed_names(parses) == ["b.org"]
 
 
-def test_file_rewritten_right_after_first_read_is_parsed_again(tmp_path, parses):
+def test_file_rewritten_right_after_first_read_is_parsed_again(tmp_path, parses, monkeypatch):
     cfg, org = _small_corpus(tmp_path)
     (org / "a.org").write_text("* TODO first\n")                    # fresh mtime
+    read_at = (org / "a.org").stat().st_mtime_ns + 99_000_000       # 99 ms later, however slow
+    monkeypatch.setattr(ORG, "time", SimpleNamespace(time_ns=lambda: read_at))
     _load_fresh(cfg)
     assert not _entry(cfg, org / "a.org").exists()                  # too young to store
     (org / "a.org").write_text("* TODO again\n")
     parses.clear()
     assert _load_fresh(cfg)[0].heading == "again"
+    assert _parsed_names(parses) == ["a.org"]
+
+
+def test_file_rewritten_during_its_parse_is_not_stored(tmp_path, parses, monkeypatch):
+    cfg, org = _small_corpus(tmp_path)
+    path = org / "a.org"
+    real = ORG._parse_file
+
+    def rewrite_meanwhile(parsed, *args):
+        tasks = real(parsed, *args)
+        if parsed == str(path):
+            monkeypatch.setattr(ORG, "_parse_file", real)          # only the first time
+            _write(path, "* TODO written during the parse\n", age_s=5)
+        return tasks
+
+    monkeypatch.setattr(ORG, "_parse_file", rewrite_meanwhile)
+    assert _load_fresh(cfg)[0].heading == "a one"
+    assert not _entry(cfg, path).exists()
+    assert _entry(cfg, org / "b.org").exists()
+    parses.clear()
+    assert _load_fresh(cfg)[0].heading == "written during the parse"
     assert _parsed_names(parses) == ["a.org"]
 
 
@@ -499,6 +553,16 @@ def test_cached_tasks_equal_parsed_ones_in_every_type(tmp_path, parses):
                           (dt.datetime(2026, 1, 3, 9), None))
     assert rich.properties["Effort"] == 70
     assert next(t for t in cached if t.id == "IDEA-011").closed == dt.date(2026, 2, 2)
+
+
+def test_default_location_is_under_the_cache_dir(tmp_path, parses, monkeypatch):
+    monkeypatch.delenv(ORG.CACHE_DIR_ENV)
+    cfg, _ = _small_corpus(tmp_path)                                # cache_dir under tmp_path
+    first = _load_fresh(cfg)
+    assert len(list((Path(cfg["cache_dir"]) / "org-tasks").glob("*.json"))) == 3
+    parses.clear()
+    assert _load_fresh(cfg) == first
+    assert parses == []
 
 
 def test_no_cache_dir_means_no_disk_cache(tmp_path, parses):

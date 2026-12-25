@@ -252,6 +252,10 @@ and single subtrees, also right after the archive changed.
 - After the first gate run (one failure, an unreadable ideas file): `test_idea_link.py`,
   `test_org_task_cache.py` and `test_idea_capture_guard.py`, 117 passed; `test_org.py`,
   `test_org_write.py` and `test_org_write_race.py` passed again.
+- After review, tests were added for the default cache location, an unreadable file when taking
+  the next number, an idea quoting its own `:ID:`, a rewrite during a parse, the single capture
+  lock and one-option capture: `test_org_task_cache.py` and `test_idea_capture_guard.py`, 89
+  passed. Each of the first five new checks failed with its behavior deliberately broken.
 - Manual verification: see *As shipped*.
 
 ### As shipped (2026-12-25)
