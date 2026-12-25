@@ -1,0 +1,470 @@
+/* SPEC-0648: the campaign page's identity line, rounds and dataflow drawing. `runModel` turns the
+   campaign document into plain data (no DOM); `drawFlow` draws it as SVG with the document it is
+   given. Elements come from createElementNS, text goes in through textContent, styling is by class
+   and SVG presentation attributes (the CSP allows no style attribute). */
+(function () {
+  "use strict";
+
+  var lib = typeof window !== "undefined" ? window.nwFlow : require("./flow.js");
+  var SVG_NS = "http://www.w3.org/2000/svg";
+
+  var BUILD = ["implement", "gate", "review", "close"];
+  var REVIEW_NODES = ["reviewers", "collator", "review_triage"];
+  var HIGH = ["must_fix", "major", "blocker", "critical"];
+  var STAGES = [["spec", "Spec"], ["implement", "Implement"], ["gate", "Gates"], ["review", "Review"],
+                ["close", "Closing"]];
+  var APART = [["waiting", "Waiting"], ["queue", "Queued"], ["parked", "Parked"]];
+  /* current leaf -> box */
+  var LEAF_BOX = { spec_write: "spec", spec_review: "spec_review", implement: "implement",
+                   gate_run: "gates", gate_triage: "gate_triage", review_packet: "packet",
+                   collator: "collator", review_triage: "review_triage", divergence: "divergence",
+                   close: "close" };
+
+  function isErr(v) {
+    return v !== null && typeof v === "object" && !Array.isArray(v) &&
+      Object.keys(v).length === 1 && typeof v.error === "string";
+  }
+  function good(v) { return !!v && typeof v === "object" && !isErr(v); }
+  function num(v) { return typeof v === "number" && isFinite(v) ? v : null; }
+  function list(v) { return Array.isArray(v) ? v : []; }
+  function words(s) { return String(s).replace(/_/g, " "); }
+  /* a run's verdict, or how it ended; "—" is a run row with no verdict */
+  function said(run) {
+    return run.verdict_status && run.verdict_status !== "—" ? run.verdict_status : run.status || "";
+  }
+  function count(n, one, many) { return n + " " + (n === 1 ? one : many || one + "s"); }
+  function usd(v) { return "$" + (num(v) || 0).toFixed(2); }
+  function at(ts) { var t = Date.parse(ts); return isNaN(t) ? null : t; }
+  function seconds(visits) {
+    return visits.reduce(function (sum, v) {
+      var a = at(v.start), b = at(v.end);
+      return sum + (a === null || b === null ? 0 : Math.max(0, (b - a) / 1000));
+    }, 0);
+  }
+
+  function identity(doc) {
+    var s = good(doc.state) ? doc.state : null;
+    var flow = good(doc.flow) ? doc.flow : null;
+    var facts = good(doc.facts) ? doc.facts : null;
+    var medians = good(doc.flow_medians) ? doc.flow_medians : null;
+    var visits = facts ? list(facts.visits) : [];
+    function rows(table) {
+      return table.map(function (p) {
+        var mine = visits.filter(function (v) { return v.phase === p[0]; });
+        return { name: p[1], seconds: seconds(mine) };
+      });
+    }
+    var cost = s ? num(s.cost_usd) || 0 : null, cap = s ? num(s.cap_usd) : null;
+    if (cap !== null && cap <= 0) cap = null;
+    var typical = medians && medians.cost ? num(medians.cost.median_usd) : null;
+    var wall = flow && flow.time ? num(flow.time.wall_s) : null;
+    var gaps = [];
+    [doc.flow, doc.artifacts].forEach(function (part) {
+      if (good(part)) list(part.gaps).forEach(function (g) { if (gaps.indexOf(g) < 0) gaps.push(g); });
+    });
+    var time = !facts ? [] : rows(STAGES).concat(rows(APART).filter(function (r) { return r.seconds > 0; }));
+    var timeText = !facts ? "time per stage not available" :
+      time.map(function (r) { return r.name + " " + lib.duration(r.seconds); }).join(" · ");
+    var costText = cost === null ? "cost not available" : usd(cost) + (cap === null ? " · no cap" : " of " + usd(cap));
+    return {
+      label: s ? s.label || doc.campaign : doc.campaign, title: s ? s.title || "" : "",
+      state: s ? String(s.state) + (s.loop ? " · loop " + s.loop : "") : "state not available",
+      wall: wall === null ? "time not available" : lib.duration(wall),
+      time: time, timeText: timeText, cost: costText,
+      costDetail: costText + (typical === null ? "" : " · typical campaign " + usd(typical)),
+      fill: cap === null || cost === null ? null : Math.min(cost / cap, 1),
+      tick: cap === null || typical === null ? null : Math.min(typical / cap, 1),
+      near: cap !== null && cost / cap >= 0.8,
+      gaps: gaps
+    };
+  }
+
+  function runsById(doc) {
+    var out = {};
+    list(doc.runs).concat(list(doc.older_runs)).forEach(function (r) { out[r.run] = r; });
+    return out;
+  }
+
+  function kind(severity) {
+    return HIGH.indexOf(severity) >= 0 ? "hi" : severity === "nit" ? "nit" : "minor";
+  }
+
+  function reviewOf(facts, n) {
+    var mine = list(facts.rounds).filter(function (r) { return r.loop === n; });
+    return mine.length ? mine[mine.length - 1] : null;
+  }
+
+  /* the artifacts entry whose reviewer runs are the review's: the loop numbers are not ours */
+  function artifactsOf(doc, review) {
+    if (!good(doc.artifacts)) return { entry: null, why: "not available" };
+    var ids = review ? list(review.reviewers).map(function (r) { return r.run_id; }).filter(Boolean) : [];
+    var hit = list(doc.artifacts.loops).filter(function (l) {
+      return list(l.reviewers).some(function (r) { return ids.indexOf(r.run_id) >= 0; });
+    });
+    return { entry: hit.length ? hit[hit.length - 1] : null, why: "not recorded" };
+  }
+
+  function roundNumbers(facts) {
+    var out = [];
+    list(facts.visits).forEach(function (v) {
+      if (BUILD.indexOf(v.phase) >= 0 && out.indexOf(v.round) < 0) out.push(v.round);
+    });
+    return out.sort(function (a, b) { return a - b; });
+  }
+
+  /* the gate events whose `ts` falls in one of these visits */
+  function gatesIn(facts, visits) {
+    return list(facts.gates).filter(function (g) {
+      var t = at(g.ts);
+      return t !== null && visits.some(function (v) { return t >= at(v.start) && t <= at(v.end); });
+    });
+  }
+
+  function gateFailed(g) {
+    var checks = list(g.checks);
+    if (!checks.length) return g.ok === false;
+    return checks.some(function (c) { return c.result === "fail" || c.result === "timeout"; });
+  }
+
+  function scored(review) {
+    return num(review.score) === null || num(review.pass_score) === null ? null :
+      "scored " + review.score + ", needs " + review.pass_score;
+  }
+
+  function sentBack(review, closed, gates, findings, n) {
+    if (closed || (review && review.passed === true)) return { from: "close", text: "final checks failed" };
+    if (!review) return { from: "gates", text: gates.some(gateFailed) ? "gates failed" : "sent back" };
+    var back = findings.filter(function (f) {
+      return REVIEW_NODES.indexOf(f.node) >= 0 && list(f.loops).indexOf(n) >= 0 && f.status !== "waived";
+    }).length;
+    var text = count(back, "finding") + " back";
+    if (scored(review)) text += " · " + scored(review);
+    if (review.failed_on_score) text += " · all reviewers passed";
+    return { from: "review", text: text };
+  }
+
+  function box(id, node, title, lines, more) {
+    var out = { id: id, node: node, title: title, lines: lines, off: false, bad: false, now: false,
+                time: null, marks: [] };
+    Object.keys(more || {}).forEach(function (k) { out[k] = more[k]; });
+    return out;
+  }
+
+  function runModel(doc, picked) {
+    var out = { ok: false, identity: identity(doc), rounds: [], round: null, newest: null,
+                boxes: [], back: null, letThrough: null };
+    if (!good(doc.facts) || !good(doc.flow)) return out;
+    out.ok = true;
+    var facts = doc.facts, flow = doc.flow, state = good(doc.state) ? doc.state.state : flow.state;
+    var findings = list(flow.findings), runs = runsById(doc), nodeOf = flow.run_nodes || {};
+    var numbers = roundNumbers(facts);
+    var newest = numbers.length ? numbers[numbers.length - 1] : null;
+    var n = numbers.indexOf(picked) >= 0 ? picked : newest;
+    out.round = n;
+    out.newest = newest;
+    out.rounds = numbers.map(function (k) {
+      var later = k !== newest, review = reviewOf(facts, k);
+      var past = (review && review.passed === true) ||
+        list(facts.visits).some(function (v) { return v.round === k && v.phase === "close"; }) ||
+        (!later && (state === "MERGED" || state === "HANDED_OFF"));
+      return { n: k, mark: later ? "↩" : past ? "✓" : "" };
+    });
+
+    var round = n === null ? 1 : n;
+    var visits = list(facts.visits).filter(function (v) { return v.round === round; });
+    var spec = list(facts.visits).filter(function (v) { return v.phase === "spec"; });
+    function phase(p) { return visits.filter(function (v) { return v.phase === p; }); }
+    function runsAt(vs, node) {
+      var found = [];
+      vs.forEach(function (v) {
+        list(v.runs).forEach(function (id) { if (nodeOf[id] === node) found.push(runs[id] || { run: id }); });
+      });
+      return found;
+    }
+    function last(a) { return a.length ? a[a.length - 1] : null; }
+    function notYet(id, node, title) { return box(id, node, title, ["not yet"], { off: true }); }
+
+    var review = n === null ? null : reviewOf(facts, n);
+    var art = artifactsOf(doc, review);
+    out.entry = art.entry;
+    out.why = art.why;
+    var packet = art.entry ? art.entry.packet : null, coll = art.entry ? art.entry.collation : null;
+    var anyPacket = packet || (good(doc.artifacts) ?
+      list(doc.artifacts.loops).map(function (l) { return l.packet; }).filter(Boolean).pop() : null);
+    var implement = phase("implement"), gating = phase("gate"), closing = phase("close");
+    var boxes = out.boxes;
+
+    var drafts = runsAt(spec, "spec_write").length;
+    boxes.push(box("spec", "spec_write", "Spec",
+      [drafts ? count(drafts, "draft") : "given",
+       anyPacket ? count(list(anyPacket.acs).length, "criterion", "criteria") : ""],
+      { time: round === 1 && spec.length ? seconds(spec) : null }));
+
+    var impl = last(runsAt(implement, "implement"));
+    if (implement.length) {
+      var late = !!impl && impl.status === "timeout";
+      boxes.push(box("implement", "implement", "Implement",
+        [lib.duration(seconds(implement)), late ? "timed out" : impl ? said(impl) : ""],
+        { time: seconds(implement), bad: late }));
+    } else boxes.push(notYet("implement", "implement", "Implement"));
+
+    var gates = gatesIn(facts, gating);
+    if (gating.length) {
+      var gate = last(gates);
+      boxes.push(box("gates", "gate_run", "Gates",
+        [!gate ? "no result" : gate.ok ? "✓ passed" : "✗ failed", lib.duration(seconds(gating))],
+        { time: seconds(gating), bad: !!gate && gate.ok === false }));
+    } else boxes.push(notYet("gates", "gate_run", "Gates"));
+
+    var reached = n !== null && (!!review || phase("review").length > 0);
+    if (!reached) boxes.push(notYet("packet", "review_packet", "Packet"));
+    else if (packet && num(packet.covered) !== null) {
+      boxes.push(box("packet", "review_packet", "Packet",
+        [packet.covered + " of " + list(packet.acs).length, "criteria met"]));
+    } else boxes.push(box("packet", "review_packet", "Packet", [art.why]));
+
+    var reviewers = review ? list(review.reviewers) : [];
+    reviewers.forEach(function (r) {
+      var run = runs[r.run_id], running = !!run && run.status === "running";
+      var marks = findings.filter(function (f) {
+        return REVIEW_NODES.indexOf(f.node) >= 0 && list(f.loops).indexOf(n) >= 0 &&
+          list(f.personas).indexOf(r.persona) >= 0;
+      }).map(function (f) {
+        return { key: f.key, kind: kind(f.severity), title: f.title,
+                 label: f.title + ", " + words(f.severity || "unrated") + (f.status ? ", " + f.status : "") };
+      });
+      var passed = r.verdict === "pass";
+      var score = running ? "running" : r.verdict === null && r.score === null ? "no result" :
+        (passed ? "✓" : "✗") + (num(r.score) === null ? "" : " " + r.score);
+      boxes.push(box("rev:" + r.persona, "reviewers", words(r.persona), [score],
+        { persona: r.persona, running: running, marks: marks, bad: !running && !!r.verdict && !passed,
+          good: !running && passed, found: num(r.findings) || 0 }));
+    });
+    if (!reviewers.length) boxes.push(box("rev:none", "reviewers", "Reviewers", ["not reached"], { off: true }));
+
+    if (!reached) boxes.push(notYet("collator", "collator", "Collator"));
+    else if (coll) {
+      boxes.push(box("collator", "collator", "Collator",
+        [coll.raised + " in, " + coll.in_scope + " kept",
+         coll.merged + " merged" + (coll.out_of_scope ? ", " + coll.out_of_scope + " out" : "")]));
+    } else boxes.push(box("collator", "collator", "Collator", [art.why]));
+
+    if (closing.length) {
+      var check = last(gatesIn(facts, closing));
+      var title = state === "MERGED" && n === newest ? "Merged" : "Closing";
+      boxes.push(box("close", "close", title,
+        [lib.duration(seconds(closing)), !check ? "final checks" : check.ok ? "checks ok" : "checks failed"],
+        { time: seconds(closing), bad: !!check && check.ok === false }));
+    } else {
+      boxes.push(notYet("close", "close", state === "MERGED" && n === newest ? "Merged" : "Closing"));
+    }
+
+    /* the steps drawn only where a run of them exists */
+    var specRuns = round === 1 ? runsAt(spec, "spec_review") : [];
+    if (specRuns.length) {
+      var raised = findings.filter(function (f) { return f.node === "spec_review"; }).length;
+      boxes.push(box("spec_review", "spec_review", "Spec review", [count(raised, "finding")]));
+    }
+    var higher = numbers.indexOf(n) < numbers.length - 1;
+    var gt = last(runsAt(visits, "gate_triage"));
+    if (gt) {
+      boxes.push(box("gate_triage", "gate_triage", "Gate triage",
+        [higher ? "asked for a fix" : said(gt) || "ran"]));
+    }
+    var rt = last(runsAt(visits, "review_triage"));
+    if (rt) {
+      var waived = findings.filter(function (f) {
+        return f.status === "waived" && Math.max.apply(null, list(f.loops)) === n;
+      }).length;
+      boxes.push(box("review_triage", "review_triage", "Triage",
+        [waived ? waived + " waived" : "no waivers"], { name: "Review triage" }));
+    }
+    var dg = last(runsAt(visits, "divergence"));
+    if (dg) {
+      boxes.push(box("divergence", "divergence", "Divergence", [words(said(dg) || "ran")]));
+    }
+
+    var closed = closing.length > 0;
+    if (n !== null && higher) out.back = sentBack(review, closed, gates.concat(gatesIn(facts, closing)), findings, n);
+    if (review && review.passed === false && closed) {
+      out.letThrough = (scored(review) ? scored(review) + " · " : "") + "let through";
+    }
+
+    var live = !flow.finished && ["PARKED", "MERGED", "HANDED_OFF", "ABANDONED"].indexOf(state) < 0;
+    if (n === null) {
+      boxes.forEach(function (b) {
+        if (b.id === "spec" || b.id === "spec_review") return;
+        b.off = true;
+        b.lines = [b.id === "rev:none" ? "not reached" : "not yet"];
+      });
+    }
+    if (live && n === newest) {
+      var leaf = flow.current_leaf;
+      boxes.forEach(function (b) {
+        b.now = leaf === "reviewers" ? !!b.running : !!leaf && LEAF_BOX[leaf] === b.id;
+        if (b.now) b.off = false;
+      });
+    }
+    if (n === null && live) boxes[0].now = true;
+    return out;
+  }
+
+  /* ---- the drawing ---- */
+
+  var COLUMN = { spec: 0, implement: 1, gates: 2, packet: 3, collator: 5, close: 7,
+                 spec_review: 0, gate_triage: 2, review_triage: 6, divergence: 6 };
+  var MARK_STEP = 21;
+
+  function lineWidth(found) { return Math.max(1.5, Math.min(26, 3.2 * found)); }
+
+  /* `opts`: width, height, selected (a box id), onBox(box), onMark(box, key) */
+  function drawFlow(doc, model, opts) {
+    function el(tag, cls, attrs, text) {
+      var e = doc.createElementNS(SVG_NS, tag);
+      if (cls) cls.split(" ").forEach(function (c) { e.classList.add(c); });
+      Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, attrs[k]); });
+      if (text !== undefined) e.textContent = String(text);
+      return e;
+    }
+    function control(g, key, label, fn) {
+      g.nwKey = key;
+      [["data-k", key], ["tabindex", "0"], ["role", "button"], ["aria-label", label]].forEach(function (a) {
+        g.setAttribute(a[0], a[1]);
+      });
+      g.appendChild(el("title", "", {}, label));
+      g.addEventListener("click", function () { fn(); });
+      g.addEventListener("keydown", function (ev) {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        ev.preventDefault();
+        fn();
+      });
+    }
+    var W = Math.max(1200, opts.width || 0), H = opts.height;
+    var nw = Math.min(116, W * 0.085), rw = Math.min(222, W * 0.168);
+    var gap = (W - 28 - nw * 7 - rw) / 7;
+    var X = [], x = 14, i;
+    for (i = 0; i < 8; i += 1) { X.push(x); x += (i === 4 ? rw : nw) + gap; }
+    var top = 26, bottom = H - 46, mid = (top + bottom) / 2, nh = 92;
+    var low = mid + nh / 2 + 10, small = 40;
+    var svg = el("svg", "run-graph", { viewBox: "0 0 " + W + " " + H, width: W, height: H });
+    svg.appendChild(el("rect", "run-frame", { x: X[3] - 12, y: 4, width: X[6] + nw - X[3] + 24, height: bottom, rx: 8 }));
+    svg.appendChild(el("text", "run-title", { x: X[3], y: 20 }, "Review"));
+
+    var by = {}, reviewers = [], most = 0;
+    model.boxes.forEach(function (b) {
+      by[b.id] = b;
+      if (b.id.indexOf("rev:") === 0) reviewers.push(b);
+      if (b.time !== null) most = Math.max(most, b.time);
+    });
+    var free = bottom - top - 16, rows = reviewers.length;
+    var rh = Math.min(66, (bottom - top - 32) / Math.max(3, rows));
+    var space = rows > 1 ? Math.min((free - rows * rh) / (rows - 1), 24) : 0;
+    var first = top + 8 + (free - rows * rh - space * (rows - 1)) / 2;
+
+    function path(cls, d, width) {
+      var p = el("path", cls, { d: d, "stroke-width": width });
+      svg.appendChild(p);
+      return p;
+    }
+    function curve(x1, y1, x2, y2, width, cls) {
+      var m = (x1 + x2) / 2;
+      return path(cls || "run-line", "M" + x1 + " " + y1 + "C" + m + " " + y1 + " " + m + " " + y2 + " " + x2 + " " + y2, width);
+    }
+    curve(X[0] + nw, mid, X[1], mid, 1.5);
+    curve(X[1] + nw, mid, X[2], mid, 1.5);
+    curve(X[2] + nw, mid, X[3], mid, 1.5);
+    reviewers.forEach(function (b, k) {
+      var y = first + k * (rh + space) + rh / 2;
+      curve(X[3] + nw, mid, X[4], y, 1.5);
+      var into = mid + (k - (rows - 1) / 2) * 13;
+      curve(X[4] + rw, y, X[5], into, b.found === undefined ? 1.5 : lineWidth(b.found), "run-line run-found")
+        .setAttribute("data-from", b.id);
+    });
+    if (by.review_triage) {
+      curve(X[5] + nw, mid, X[6], mid, 1.5);
+      curve(X[6] + nw, mid, X[7], mid, 1.5);
+    } else curve(X[5] + nw, mid, X[7], mid, 1.5);
+    function stem(column, y1, y2) {
+      var cx = X[column] + nw / 2;
+      path("run-line", "M" + cx + " " + y1 + "V" + y2, 1.5);
+    }
+    if (by.spec_review) stem(0, mid + nh / 2, low);
+    if (by.gate_triage) stem(2, mid + nh / 2, low);
+    var above = mid - nh / 2 - 8 - small;
+    if (by.divergence) stem(6, above + small, mid - (by.review_triage ? nh / 2 : 0));
+
+    function chip(cx, cy, text, cls) {
+      var w = text.length * 6.6 + 14;
+      cx = Math.max(w / 2 + 2, Math.min(W - w / 2 - 2, cx));
+      svg.appendChild(el("rect", "run-chip", { x: cx - w / 2, y: cy - 10, width: w, height: 20, rx: 10 }));
+      svg.appendChild(el("text", cls, { x: cx, y: cy + 4, "text-anchor": "middle" }, text));
+    }
+    if (model.back) {
+      var column = model.back.from === "close" ? 7 : model.back.from === "gates" ? 2 : 6;
+      var from = X[column] + nw / 2, to = X[1] + nw / 2, y = H - 20;
+      var start = mid + (model.back.from === "review" && !by.review_triage ? 0 : nh / 2);
+      if (column === 2 && by.gate_triage) { from = X[2] + nw - 8; }
+      path("run-back", "M" + from + " " + start + "V" + (y - 10) + "Q" + from + " " + y + " " + (from - 10) + " " + y +
+           "H" + (to + 10) + "Q" + to + " " + y + " " + to + " " + (y - 10) + "V" + (mid + nh / 2 + 8), 3);
+      svg.appendChild(el("path", "run-arrow", { d: "M" + (to - 7) + " " + (mid + nh / 2 + 10) + "h14l-7 -10z" }));
+      chip((from + to) / 2, y, "↩ " + model.back.text, "run-back-text");
+    }
+    if (model.letThrough) chip(W, 15, model.letThrough, "run-through-text");
+
+    function node(b, left, y, width, height) {
+      var g = el("g", "run-node" + (b.off ? " is-off" : "") + (b.bad ? " is-bad" : "") + (b.now ? " is-now" : "") +
+                 (opts.selected === b.id ? " is-on" : ""), { "data-box": b.id });
+      control(g, "box:" + b.id, (b.name || b.title) + ": " + b.lines.filter(Boolean).join(", ") +
+              (b.now ? ", current" : ""), function () { opts.onBox(b); });
+      g.appendChild(el("rect", "run-box", { x: left, y: y, width: width, height: height, rx: 7 }));
+      svg.appendChild(g);
+      return g;
+    }
+    function text(g, cls, x, y, value, anchor) {
+      g.appendChild(el("text", cls, anchor ? { x: x, y: y, "text-anchor": anchor } : { x: x, y: y }, value));
+    }
+    model.boxes.forEach(function (b) {
+      if (b.id.indexOf("rev:") === 0) return;
+      var left = X[COLUMN[b.id]], sub = b.id === "spec_review" || b.id === "gate_triage" || b.id === "divergence";
+      var y = b.id === "divergence" ? above : sub ? low : mid - nh / 2;
+      var g = node(b, left, y, nw, sub ? small : nh);
+      text(g, "run-title", left + 8, y + (sub ? 16 : 21), b.title);
+      text(g, "run-text", left + 8, y + (sub ? 31 : 42), b.lines[0] || "");
+      if (!sub && b.lines[1]) text(g, "run-muted", left + 8, y + 60, b.lines[1]);
+      if (!sub && b.time !== null && most > 0) {
+        g.appendChild(el("rect", "run-time-track", { x: left + 8, y: y + nh - 15, width: nw - 16, height: 6, rx: 1 }));
+        g.appendChild(el("rect", "run-time", { x: left + 8, y: y + nh - 15, width: Math.max(2, (nw - 16) * b.time / most), height: 6, rx: 1 }));
+      }
+    });
+    reviewers.forEach(function (b, k) {
+      var y = first + k * (rh + space), left = X[4];
+      var g = node(b, left, y, rw, rh);
+      text(g, "run-title", left + 10, y + 18, b.title);
+      text(g, "run-score" + (b.good ? " is-ok" : b.bad ? " is-fail" : ""), left + rw - 10, y + 18, b.lines[0], "end");
+      if (b.persona && !b.marks.length) text(g, "run-muted", left + 10, y + rh - 9, "nothing raised");
+      var slots = Math.max(1, Math.floor((rw - 18) / MARK_STEP));
+      var shown = b.marks.length > slots ? slots - 1 : b.marks.length;
+      var cy = y + rh - Math.min(14, rh * 0.27);
+      b.marks.slice(0, shown).forEach(function (m, j) {
+        var cx = left + 18 + j * MARK_STEP, s = el("g", "run-mark is-" + m.kind, {});
+        control(s, "mark:" + b.persona + ":" + m.key, m.label, function () { opts.onMark(b, m.key); });
+        s.appendChild(el("rect", "run-hit", { x: cx - 10, y: cy - 10, width: 20, height: 20, rx: 4 }));
+        s.appendChild(m.kind === "hi" ? el("rect", "run-sev", { x: cx - 6, y: cy - 6, width: 12, height: 12, rx: 2 })
+                                      : el("circle", "run-sev", { cx: cx, cy: cy, r: m.kind === "nit" ? 3 : 5 }));
+        svg.appendChild(s);
+      });
+      if (shown < b.marks.length) {
+        var more = el("g", "run-more", {}), mx = left + 18 + shown * MARK_STEP;
+        control(more, "more:" + b.persona, (b.marks.length - shown) + " more findings of " + b.title,
+                function () { opts.onBox(b); });
+        text(more, "run-muted", mx, cy + 4, "+" + (b.marks.length - shown), "middle");
+        svg.appendChild(more);
+      }
+    });
+    return svg;
+  }
+
+  var api = { runModel: runModel, drawFlow: drawFlow, lineWidth: lineWidth };
+  if (typeof window !== "undefined") window.nwRun = api;
+  else module.exports = api;
+})();

@@ -390,88 +390,6 @@ function timeShares(flow) {
   return out;
 }
 
-/* SPEC-0623: how often the drilldown's steps were repeated. `nodes[id]` is the level (1 or 2)
-   of a revisited node, `edges[id]` the {level, text} of a taken loop-back edge. */
-function repeatMarks(definition, flow) {
-  var out = { nodes: {}, edges: {} };
-  var nodes = (flow && flow.nodes) || {}, counts = (flow && flow.edges) || {};
-  var max = num(flow && flow.loop_max);
-  var atLimit = max !== null && flow.loops > 0 && flow.loops >= max;
-  var fixed = {};                                       /* the ends of the taken fix edges */
-  definition.edges.forEach(function (e) {
-    var n = counts[e.id];
-    if (e.kind !== "loop" || !(n > 0)) return;
-    var fix = e.label === "fix";
-    if (fix) fixed[e.from] = fixed[e.to] = true;
-    out.edges[e.id] = { level: n >= 2 || (fix && atLimit) ? 2 : 1,
-                        text: fix && max !== null ? n + "/" + max : String(n) };
-  });
-  definition.nodes.forEach(function (n) {
-    var v = (nodes[n.id] && nodes[n.id].visits) || 0;
-    if (n.kind === "terminal" || v < 2) return;
-    out.nodes[n.id] = v >= 3 || (atLimit && fixed[n.id]) ? 2 : 1;
-  });
-  return out;
-}
-
-/* SPEC-0624: what the drilldown's nodes say about cost. `frac[id]` is the share of its own cap
-   that the node's closest run used; `top` is the node with the highest cost. */
-function costMarks(definition, flow) {
-  var out = { frac: {}, top: null };
-  var nodes = (flow && flow.nodes) || {}, most = 0;
-  definition.nodes.forEach(function (n) {
-    if (n.kind === "terminal" || !nodes[n.id]) return;
-    if (typeof nodes[n.id].budget_frac === "number") out.frac[n.id] = nodes[n.id].budget_frac;
-    var cost = num(nodes[n.id].cost_usd);
-    if (cost > most) { most = cost; out.top = n.id; }
-  });
-  return out;
-}
-
-/* SPEC-0625: the drilldown's further node marks. `nodes[id]` is the {cls, lines, words} of a node
-   with gate counts, timeouts, a finding seen in several loops, no visit, or no figures. */
-function statusMarks(definition, flow) {
-  var out = { nodes: {} };
-  var nodes = (flow && flow.nodes) || {}, counts = (flow && flow.edges) || {};
-  var gaps = !!(flow && flow.gaps && flow.gaps.length);
-  var findings = flow && Array.isArray(flow.findings) ? flow.findings : [];
-  var entered = {};                                     /* the ends of the counted edges */
-  definition.edges.forEach(function (e) {
-    if (counts[e.id] > 0) entered[e.from] = entered[e.to] = true;
-  });
-  definition.nodes.forEach(function (n) {
-    var row = nodes[n.id];
-    if (!row) return;
-    var cls = [], lines = [], words = [];
-    function say(line, word) { lines.push(line); words.push(word === undefined ? line : word); }
-    var gates = n.id === "gate_run" ? (row.gate_ok || 0) + (row.gate_fail || 0) : 0;
-    var empty = !row.visits && !row.runs;
-    if (empty && !row.timeouts && !entered[n.id] && !gates) {
-      cls.push(gaps ? "is-nodata" : "is-unreached");
-      say(gaps ? "no data" : flow.finished ? "never reached" : "not reached yet");
-    } else if (!empty && n.kind !== "terminal" && num(row.time_s) === null && num(row.cost_usd) === null) {
-      cls.push("is-nodata");
-    }
-    if (gates > 0) {
-      say("\u2713 " + row.gate_ok + " \u2717 " + row.gate_fail,
-          row.gate_ok + " gate runs passed, " + row.gate_fail + " failed");
-    }
-    if (row.timeouts > 0) {
-      cls.push("is-timeout");
-      say("\u25f7 " + row.timeouts + " timed out", row.timeouts + " timed out");
-    }
-    var most = findings.reduce(function (m, f) {
-      return f.node === n.id ? Math.max(m, (f.loops || []).length) : m;
-    }, 0);
-    if (most >= 2) {
-      cls.push("has-repeat-finding");
-      say("R\u00d7" + most, "a finding seen in " + most + " loops");
-    }
-    if (cls.length || lines.length) out.nodes[n.id] = { cls: cls.join(" "), lines: lines, words: words };
-  });
-  return out;
-}
-
 /* SPEC-0625: a long park text's first words; the whole text when it is short */
 function parkHeadline(detail) {
   if (detail.length <= 200) return detail;
@@ -597,9 +515,11 @@ function createApp(env) {
   var doc = env.document;
   /* SPEC-0610: the graph renderer (flow.js) */
   var flowLib = env.flow || (typeof window !== "undefined" ? window.nwFlow : require("./flow.js"));
+  /* SPEC-0648: the campaign page's model and drawing (runpage.js) */
+  var runLib = env.run || (typeof window !== "undefined" ? window.nwRun : require("./runpage.js"));
   /* SPEC-0638: the roadmap's lane layout (lanes.js) */
   var lanesLib = env.lanes || (typeof window !== "undefined" ? window.nwLanes : require("./lanes.js"));
-  if (env.onResize) env.onResize(function () { onRoadResize(); });
+  if (env.onResize) env.onResize(function () { onRoadResize(); if (dv.cid && dv.doc) renderRun(); });
   doc.addEventListener("keydown", function (ev) { if (ev && ev.key === "Escape") closePanel(); });
   var st = {
     snap: null, rev: null, conn: "none", code: null, generatedMs: NaN,
@@ -1078,12 +998,6 @@ function createApp(env) {
   var flightFacts = [];   /* the facts block of each in-flight row, in row order */
   var doneSig = null;
 
-  function loopText(o) {
-    if (num(o.loop_max) === null) return "loop " + o.loops + " (limit not recorded)";
-    return "loop " + o.loops + "/" + o.loop_max + (o.loops >= o.loop_max ? " (at limit)" : "");
-  }
-
-  /* SPEC-0627: `node` shows the id; the title goes beside it. CSS clamps it, the DOM keeps it all */
   function addTitle(node, title) {
     node.classList.add("row-head");
     if (title) node.appendChild(el("span", "row-title", title)).setAttribute("title", title);
@@ -2537,7 +2451,7 @@ function createApp(env) {
     ag.scroll.scrollLeft = left;
   }
 
-  var dv = { act: newAct(), park: null, cardSig: null, cid: null, doc: null, gen: 0, loading: null, open: {}, raw: false, node: null, loop: null, flowSig: null,
+  var dv = { act: newAct(), park: null, cardSig: null, cid: null, doc: null, gen: 0, loading: null, open: {}, raw: false, node: null, sel: null, round: null, toggle: null, identSig: null, runSig: null,
              timer: null, updated: null, tlSig: null, runsSig: null,      /* SPEC-0617 */
              tail: { ctrl: null, run: null, lines: [], ended: false, gen: 0, retry: null, note: "" } };
 
@@ -2566,9 +2480,8 @@ function createApp(env) {
     dv.open = {};
     dv.raw = false;
     dv.node = null;
-    dv.loop = null;
-    dv.flowSig = null;
-    dv.scroll = null;
+    dv.sel = dv.round = dv.toggle = dv.identSig = dv.runSig = null;
+    if ($("drill-draw")) $("drill-draw").scrollLeft = 0;
     clearDrillTimer();
     dv.updated = dv.tlSig = dv.runsSig = null;
     if ($("drill-updated")) setText("drill-updated", "");
@@ -2577,8 +2490,8 @@ function createApp(env) {
     dv.park = null;
     dv.cardSig = null;
     if (cid) {
-      put("drill-title", [el("span", "", cid)]);
-      ["drill-state", "drill-time", "drill-flow", "drill-findings", "drill-run", "drill-tail", "drill-timeline", "drill-runs"].forEach(function (id) { if ($(id)) put(id, []); });
+      put("drill-ident", [el("strong", "ident-label", cid)]);
+      ["drill-state", "drill-more", "drill-rounds", "drill-draw", "drill-detail", "drill-findings", "drill-run", "drill-tail", "drill-timeline", "drill-runs"].forEach(function (id) { if ($(id)) put(id, []); });
       loadDrill();
     }
   }
@@ -2640,7 +2553,6 @@ function createApp(env) {
   function renderDrill() {
     var d = dv.doc;
     var s0 = d.state;
-    put("drill-title", [el("span", "", (isErr(s0) || !s0 ? d.campaign : (s0.label || d.campaign)) + " · " + d.campaign)]);
     var h = parkedNow(d);
     if (h && dv.park !== h.parked_at) {       /* another park: what was typed or said is about the last one */
       dv.park = h.parked_at;
@@ -2651,16 +2563,13 @@ function createApp(env) {
     if (h) renderHandover(d, h);
     else dv.cardSig = null;
     if (!h) putKeepingFocus("drill-state", section(s0, function (s1) {
-      var n = [row("state", String(s1.state) + (s1.loop ? " · loop " + s1.loop : "")),
-               costBar(s1, d.flow, d.flow_medians)];
-      if (s1.title) n.unshift(el("p", "", s1.title));
+      var n = [];
       if (dv.act.done) n.unshift(keyed("act-msg", el("p", "msg ok", dv.act.done)));
       if (s1.park) n.push(parkBlock(d, s1.park));
       return n;
     }));
-    renderDrillTime();
     put("drill-run", [el("p", "muted", d.current_run ? d.current_run + (d.running ? " · running" : " · ended") : "no runs yet")]);
-    renderDrillFlow();
+    renderRun();
     renderTimeline();
     renderRuns();
   }
@@ -3019,43 +2928,7 @@ function createApp(env) {
     return box;
   }
 
-  /* SPEC-0628: parked time, outside the bar: it is not a share of wall time */
-  function parkedNote(t) {
-    if (!t || !(t.parked_s > 0)) return [];
-    var p = el("p", "time-parked"), swatch = el("span", "swatch swatch-parked"), s = t.parked_s;
-    swatch.setAttribute("aria-hidden", "true");
-    p.appendChild(swatch);
-    p.appendChild(el("span", "",
-      "Parked " + (s >= 86400 ? Math.floor(s / 86400) + "d" : flowLib.duration(s))));
-    return [p];
-  }
-
-  /* SPEC-0622: the header's time bar, and under it every segment in words */
-  function renderDrillTime() {
-    if (!$("drill-time")) return;
-    var f = dv.doc.flow, t = f && !isErr(f) ? f.time : null;
-    if (!t || !(t.wall_s > 0)) {
-      put("drill-time", [el("p", "muted", "No time recorded.")].concat(parkedNote(t)));
-      return;
-    }
-    var bar = el("div", "time-bar"), list = el("ul", "time-list");
-    bar.setAttribute("aria-hidden", "true");
-    timeShares(f).segments.forEach(function (s) {
-      var seg = el("div", "time-seg seg-" + s.style);
-      seg.style.flexGrow = String(s.seconds);        /* CSSOM: the CSP allows no style attribute */
-      if (s.share >= 0.12) seg.appendChild(el("span", "time-name", s.name));
-      bar.appendChild(seg);
-      var item = el("li", "time-item"), swatch = el("span", "swatch seg-" + s.style);
-      swatch.setAttribute("aria-hidden", "true");
-      [swatch, el("span", "", s.name), el("span", "", flowLib.duration(s.seconds)),
-       el("span", "muted", s.percent)].forEach(function (n) { item.appendChild(n); });
-      list.appendChild(item);
-    });
-    put("drill-time", [bar, list].concat(t.work_s > 0 ? [] : [el("p", "muted", "No work time recorded.")],
-                                         parkedNote(t)));
-  }
-
-  /* ---- the drilldown's flow graph and node selection (SPEC-0611) ---- */
+  /* ---- the campaign's drawing and node selection (SPEC-0611, SPEC-0648) ---- */
 
   function viewWidth(svg) { return Number(svg.getAttribute("viewBox").split(" ")[2]); }
 
@@ -3068,13 +2941,6 @@ function createApp(env) {
     return box;
   }
 
-  function scrollToMark(box, svg) {
-    var x = svg.getAttribute("data-mark-x");
-    if (x === null) return;
-    var scale = (box.scrollWidth || viewWidth(svg)) / viewWidth(svg);
-    box.scrollLeft = Math.max(0, Number(x) * scale - (box.clientWidth || 0) / 2);
-  }
-
   function flowOk(d) {
     return !!(d.flow_definition && !isErr(d.flow_definition) && d.flow && !isErr(d.flow) && d.flow.nodes);
   }
@@ -3085,11 +2951,32 @@ function createApp(env) {
     return d.flow_definition.nodes.filter(function (n) { return n.id === dv.node; })[0] || null;
   }
 
-  function selectNode(id) {
-    dv.node = dv.node === id ? null : id;
-    renderDrillFlow();
+  function redrawSelection() {
+    dv.runSig = null;
+    renderRun();
     renderTimeline();
     renderRuns();
+  }
+
+  function clearSelection() {
+    dv.sel = dv.node = null;
+    redrawSelection();
+  }
+
+  /* a box selects its flow node; activating it again clears the selection */
+  function selectBox(b) {
+    var again = dv.sel === b.id;
+    dv.sel = again ? null : b.id;
+    dv.node = again ? null : b.node;
+    redrawSelection();
+  }
+
+  /* a mark selects its reviewer and opens that finding */
+  function openMark(b, key) {
+    dv.sel = b.id;
+    dv.node = b.node;
+    dv.open["park:" + key] = true;
+    redrawSelection();
   }
 
   /* SPEC-0617: a redraw replaces the buttons, so the focus follows the button's nwKey */
@@ -3119,7 +3006,7 @@ function createApp(env) {
   function filterBar(node) {
     var bar = el("div", "tl-bar");
     bar.appendChild(el("span", "muted", "Showing: " + node.label));
-    bar.appendChild(keyed("show-all", button("show all", "tl-toggle", function () { selectNode(dv.node); })));
+    bar.appendChild(keyed("show-all", button("show all", "tl-toggle", function () { clearSelection(); })));
     return bar;
   }
 
@@ -3142,14 +3029,6 @@ function createApp(env) {
 
   function artifactsOk(a) { return !!(a && !isErr(a) && Array.isArray(a.loops)); }
 
-  /* the picked loop's entry, the newest by default; a choice that disappeared is dropped */
-  function pickedLoop(a) {
-    if (!artifactsOk(a) || !a.recorded || !a.loops.length) return null;
-    var hit = a.loops.filter(function (l) { return l.loop === dv.loop; })[0];
-    if (!hit) dv.loop = null;
-    return hit || a.loops[a.loops.length - 1];
-  }
-
   /* why a null part is null */
   function missing(lp, kind) {
     var bad = (lp.unreadable || []).some(function (n) { return n.indexOf(kind + "-") === 0; });
@@ -3157,36 +3036,6 @@ function createApp(env) {
   }
 
   function known(v) { return v === null || v === undefined ? "not recorded" : String(v); }
-
-  /* the three review edges; short lines, they sit between the node boxes */
-  function edgeLabels(lp) {
-    var p = lp.packet, c = lp.collation;
-    var none = missing(lp, "findings") === "unreadable" ? ["unreadable"] : ["not", "recorded"];
-    var ac = ["AC not", "recorded"];
-    if (p && p.covered !== null) ac = ["AC " + p.covered + "/" + p.acs.length];
-    else if (!p && missing(lp, "packet") === "unreadable") ac = ["AC", "unreadable"];
-    return {
-      "review_packet>reviewers": ac,
-      "reviewers>collator": c ? ["raised " + c.raised] : none,
-      "collator>review_triage": c ? ["in " + c.in_scope, "merged " + c.merged, "out " + c.out_of_scope] : none
-    };
-  }
-
-  function loopBar(a, lp) {
-    var bar = el("div", "loop-bar");
-    bar.appendChild(el("span", "muted", "Review loop"));
-    a.loops.forEach(function (l) {
-      var b = button(l.loop, "tl-toggle", function () {
-        dv.loop = l.loop;
-        renderDrillFlow();
-      });
-      b.setAttribute("aria-label", "loop " + l.loop);
-      b.setAttribute("aria-pressed", l === lp ? "true" : "false");
-      b.setAttribute("data-loop", l.loop);
-      bar.appendChild(b);
-    });
-    return bar;
-  }
 
   function loopPanel(lp, gaps) {
     var p = lp.packet, c = lp.collation;
@@ -3230,50 +3079,122 @@ function createApp(env) {
     return panel;
   }
 
-  /* redrawn only when what it shows changes; a focused node or loop button keeps the focus */
-  function renderDrillFlow() {
+  /* ---- the identity line, rounds and dataflow drawing (SPEC-0648) ---- */
+
+  function toggleIdent(name) {
+    dv.toggle = dv.toggle === name ? null : name;
+    renderRun();
+  }
+
+  function identButton(name, cls, tip, label, kids) {
+    var b = keyed("ident-" + name, button("", "ident-btn " + cls, function () { toggleIdent(name); }));
+    b.setAttribute("data-k", "ident-" + name);
+    b.setAttribute("title", tip);
+    b.setAttribute("aria-label", label);
+    b.setAttribute("aria-expanded", dv.toggle === name ? "true" : "false");
+    kids.forEach(function (k) { b.appendChild(k); });
+    return b;
+  }
+
+  function renderIdent(i) {
     var d = dv.doc;
-    if (!d || !$("drill-flow")) return;
-    var o = d.flow;
-    var ok = flowOk(d);
-    var drawn = ok && Object.assign({}, o, { run_nodes: null, event_nodes: null });
-    var a = d.artifacts;
-    var lp = pickedLoop(a);
-    var med = d.flow_medians;                                  /* SPEC-0622 */
-    var sig = JSON.stringify([ok, ok && d.flow_definition, drawn, dv.node, a, lp && lp.loop, med]);
-    if (sig === dv.flowSig) return;
-    dv.flowSig = sig;
-    if (!ok) { dv.scroll = null; put("drill-flow", [el("p", "muted", "flow not available")]); return; }
-    var left = dv.scroll ? dv.scroll.scrollLeft || 0 : null;      /* null: the first draw */
-    var active = doc.activeElement;
-    var focused = active && active.getAttribute ? active.getAttribute("data-node") : null;
-    var onLoop = active && active.getAttribute ? active.getAttribute("data-loop") : null;
-    var caption = String(o.caption || "");
-    var nodes = {};
-    var time = timeShares(o), slow = {};
-    var medians = med && !isErr(med) ? med.nodes || {} : {};
-    Object.keys(medians).forEach(function (id) { if (medians[id].slow) slow[id] = medians[id]; });
-    var svg = flowLib.renderFlow(doc, d.flow_definition, o, caption,
-                                 { view: "full", selected: dv.node, onSelect: selectNode, nodes: nodes,
-                                   time: { tint: time.tint, share: time.share, top: time.top, slow: slow },
-                                   repeat: repeatMarks(d.flow_definition, o),
-                                   cost: costMarks(d.flow_definition, o),
-                                   status: statusMarks(d.flow_definition, o),
-                                   edgeLabels: lp ? edgeLabels(lp) : null });
-    var head = [el("p", "", caption), el("p", "muted flow-loop", loopText(o))];
-    var bar = lp ? loopBar(a, lp) : null;
-    var panel = lp ? loopPanel(lp, a.gaps) : el("p", "muted art-none", artifactsOk(a) ? "artifacts not recorded" : "artifacts not available");
-    var box = dv.scroll = flowScroll(svg);
-    var unread = med && isErr(med) ? [el("p", "muted", "medians not available")] : [];
-    put("drill-flow", head.concat(bar ? [bar] : [], [box], unread, [panel], flowNotes(o)));
-    if (focused && nodes[focused]) nodes[focused].focus({ preventScroll: true });
-    if (left === null) scrollToMark(box, svg);
-    else box.scrollLeft = left;
-    if (bar && onLoop) {
-      Array.prototype.forEach.call(bar.children, function (b) {
-        if (b.getAttribute && b.getAttribute("data-loop") === onLoop) b.focus({ preventScroll: true });
+    var sig = JSON.stringify([i, dv.toggle, dv.toggle === "cost" && [d.flow && d.flow.loop_cost_usd, d.flow_medians]]);
+    if (sig === dv.identSig) return;
+    dv.identSig = sig;
+    var gauge = [el("span", "", (i.near ? "▲ " : "") + i.cost)];
+    if (i.fill !== null) {
+      var bar = el("span", "cost-bar ident-gauge" + (i.near ? " is-near" : ""));
+      bar.setAttribute("aria-hidden", "true");
+      var part = function (cls, style, share) {
+        var e = el("span", cls);
+        e.style[style] = Math.round(share * 1e6) / 1e4 + "%";  /* CSSOM: no style attribute */
+        bar.appendChild(e);
+      };
+      part("cost-first", "width", i.fill);
+      if (i.tick !== null) part("cost-tick", "left", i.tick);
+      gauge.push(bar);
+    }
+    var title = el("span", "ident-title", i.title);
+    title.setAttribute("title", i.title);
+    putKeepingFocus("drill-ident", [el("strong", "ident-label", i.label), title, el("span", "ident-state", i.state),
+      identButton("time", "ident-time", i.timeText, "Total time " + i.wall + "; time per stage", [el("span", "", i.wall)]),
+      identButton("cost", "ident-cost", i.costDetail, "Cost " + i.cost + "; cost, cap and typical cost", gauge)]);
+    var more = [];
+    if (i.gaps.length) more.push(el("p", "msg err", "ledger incomplete: " + i.gaps.join("; ")));
+    if (dv.toggle === "time") {
+      if (!i.time.length) more.push(el("p", "muted", i.timeText));
+      i.time.forEach(function (r) {
+        more.push(row(r.name, flowLib.duration(r.seconds) + (r.name === "Parked" ? " · not in the total" : "")));
       });
     }
+    if (dv.toggle === "cost") {
+      more = more.concat(section(d.state, function (s) { return [costBar(s, d.flow, d.flow_medians)]; }));
+    }
+    put("drill-more", more);
+  }
+
+  function pickRound(n, newest) {
+    dv.round = n === newest ? null : n;       /* picking the newest resumes following */
+    renderRun();
+  }
+
+  function renderRounds(m) {
+    var nodes = m.rounds.map(function (r) {
+      var b = keyed("round:" + r.n, button(r.mark ? r.n + " " + r.mark : r.n, "tl-toggle run-round",
+                                           function () { pickRound(r.n, m.newest); }));
+      b.setAttribute("data-k", "round:" + r.n);
+      b.setAttribute("aria-label", "round " + r.n + (r.mark === "↩" ? ", sent back" : r.mark ? ", passed review" : ""));
+      b.setAttribute("aria-pressed", r.n === m.round ? "true" : "false");
+      return b;
+    });
+    if (nodes.length) nodes.unshift(el("span", "muted", "Round"));
+    putKeepingFocus("drill-rounds", nodes);
+  }
+
+  function runDetail(d, m) {
+    var out = [];
+    var sel = m.boxes.filter(function (b) { return b.id === dv.sel; })[0];
+    if (sel && sel.persona) {
+      var keys = sel.marks.map(function (x) { return x.key; });
+      out.push(el("h3", "", sel.title + " findings, round " + m.round));
+      var found = keys.length ? d.flow.findings.filter(function (g) { return keys.indexOf(g.key) >= 0; }) : [];
+      if (!found.length) out.push(el("p", "muted", "none"));
+      found.forEach(function (g) { out.push(findingRow(g)); });
+    }
+    if (sel && (sel.persona || sel.id === "packet" || sel.id === "collator")) {
+      out.push(m.entry ? loopPanel(m.entry, d.artifacts.gaps) : el("p", "muted art-none", "artifacts " + m.why));
+    }
+    return out.concat(flowNotes(d.flow));
+  }
+
+  /* redrawn only when what it shows changes; the scroll position and the focus are kept */
+  function renderRun() {
+    var d = dv.doc;
+    if (!d || !$("drill-draw")) return;
+    var m = runLib.runModel(d, dv.round);
+    renderIdent(m.identity);
+    var host = $("drill-draw");
+    var tall = Math.round(Math.max(292, Math.min(400, 0.43 * (env.innerHeight ? env.innerHeight() : 0))));
+    var width = host.clientWidth || 0;
+    var sig = JSON.stringify([m.ok, m.rounds, m.round, m.boxes, m.back, m.letThrough, m.entry, m.why, width, tall, dv.sel,
+                              m.ok && [d.flow.findings, d.flow.other, d.flow.unplaced, d.flow.gaps], d.artifacts && d.artifacts.gaps]);
+    if (sig === dv.runSig) return;
+    dv.runSig = sig;
+    renderRounds(m);
+    if (!m.ok) {
+      put("drill-draw", [el("p", "muted", "flow not available")]);
+      put("drill-detail", []);
+      return;
+    }
+    var left = host.scrollLeft || 0;
+    var active = doc.activeElement;
+    var key = active && active.nwKey !== undefined && host.contains(active) ? active.nwKey : null;
+    put("drill-draw", [runLib.drawFlow(doc, m, { width: width, height: tall, selected: dv.sel,
+                                                  onBox: selectBox, onMark: openMark })]);
+    host.scrollLeft = left;
+    var again = key === null ? null : findKey(host, key);
+    if (again) again.focus({ preventScroll: true });
+    putKeepingFocus("drill-detail", runDetail(d, m));
   }
 
   function runRow(r) {
@@ -3576,6 +3497,7 @@ function selftest() {
     live: window.nwApp ? window.nwApp.liveMode() : null,
     rev: window.nwApp ? window.nwApp.rev() : null,
     inbox_buttons: d.querySelectorAll(".esc button").length,
+    run_boxes: d.querySelectorAll("#drill-draw [data-box]").length,
     width: window.innerWidth
   };
   out.ok = !out.overflow && !bad.length && out.live === "live";
@@ -3611,7 +3533,7 @@ if (typeof window !== "undefined") {
   app.start();
   if (/(^\?|&)selftest=1(&|$)/.test(window.location.search)) window.setTimeout(selftest, 4000);
 } else {
-  module.exports = { statusMarks: statusMarks, costMarks: costMarks, repeatMarks: repeatMarks, timeShares: timeShares, createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd, homeModel: homeModel,
+  module.exports = { timeShares: timeShares, createApp: createApp, createSseParser: createSseParser, healthLevel: healthLevel, displayAge: displayAge, formatAge: formatAge, formatUsd: formatUsd, homeModel: homeModel,
     parkCause: parkCause, splitFindings: splitFindings, foldFailed: foldFailed, roundsCaption: roundsCaption,
     rowLabel: rowLabel, progressModel: progressModel };
 }

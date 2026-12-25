@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from fixtures.dashboard_data import seed_flow
+from fixtures.dashboard_data import DRILL, seed_drill, seed_flow
 from nightwright.agentic.dashboard import campaign as CP
 from nightwright.agentic.dashboard import snapshot as SN
 from waits import WAIT_S
@@ -20,7 +20,7 @@ from waits import WAIT_S
 pytestmark = pytest.mark.fast
 
 STATIC = Path(__file__).resolve().parent.parent / "src/nightwright/agentic/dashboard/static"
-SCRIPTS = ("flow.js", "lanes.js", "app.js")
+SCRIPTS = ("flow.js", "lanes.js", "runpage.js", "app.js")
 MEASURE = """
 setTimeout(function () {
   var box = function (e) {
@@ -284,3 +284,46 @@ def test_an_offline_page_says_so_in_words_and_the_banner_has_its_own_line(header
     assert (got["reason"], got["pill"], got["tip"]) == ("offline", "offline", 0)
     assert got["banner"] and got["height"] > 0
     assert got["row"]["height"] == 44 and got["top"] >= got["row"]["bottom"]
+
+
+CAMPAIGN_MEASURE = """
+setTimeout(function () {
+  var host = document.getElementById("drill-draw"), svg = host.querySelector("svg");
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  var tall = function (e) { return e.getBoundingClientRect().height; };
+  out.textContent = JSON.stringify({ view: document.documentElement.clientWidth,
+    scroll: document.documentElement.scrollWidth, host: host.clientWidth, inner: host.scrollWidth,
+    drawn: svg ? svg.getBoundingClientRect().width : 0,
+    rounds: Array.from(document.querySelectorAll("#drill-rounds button")).map(tall),
+    ident: Array.from(document.querySelectorAll("#drill-ident button")).map(tall) });
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+}, 500);
+"""
+
+
+@pytest.fixture(scope="module")
+def campaign_doc(tmp_path_factory):
+    seeded = seed_drill(tmp_path_factory.mktemp("campaign") / "data")
+    return CP.build(seeded["cfg"], DRILL)
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_the_campaign_page_swipes_its_drawing_and_never_the_page(header_snapshot, campaign_doc,
+                                                                 tmp_path, width):
+    """SPEC-0648: the drawing scrolls inside its panel; round buttons are tap targets."""
+    (tmp_path / "header.html").write_text(
+        page(header_snapshot, CAMPAIGN_MEASURE, drill=campaign_doc), encoding="utf-8")
+    frame = tmp_path / "frame.html"
+    frame.write_text(
+        '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+        'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+        'p.textContent = e.data; });</script>'
+        f'<iframe src="header.html#/c/{campaign_doc["campaign"]}" '
+        f'style="border:0;width:{width}px;height:900px"></iframe></body>', encoding="utf-8")
+    got = measure(frame, max(width, 800))
+    assert got["view"] <= width and got["scroll"] <= got["view"]
+    assert got["drawn"] >= 1200
+    if width == 390:
+        assert got["inner"] > got["host"]
+    assert len(got["rounds"]) == 3 and min(got["rounds"] + got["ident"]) >= 44

@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/app.css">
 <script src="/flow.js" defer></script>
 <script src="/lanes.js" defer></script>
+<script src="/runpage.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -57,18 +58,24 @@
 <section id="drill" class="hidden">
   <a id="drill-back" class="back" href="#">&larr; all campaigns</a>
   <section class="card">
-    <h2 id="drill-title">Campaign</h2>
-    <p id="drill-updated" class="muted"></p>
+    <div class="ident-line">
+      <div id="drill-ident" class="ident"></div>
+      <span id="drill-updated" class="muted"></span>
+    </div>
+    <div id="drill-more"></div>
     <div id="drill-state"></div>
-    <div id="drill-time"></div>
   </section>
   <section id="drill-findings-card" class="card hidden">
     <h2>What the last review found</h2>
     <div id="drill-findings"></div>
   </section>
   <section class="card flow-full">
-    <h2>Flow</h2>
-    <div id="drill-flow"></div>
+    <div class="run-head">
+      <h2>Flow</h2>
+      <div id="drill-rounds" class="loop-bar"></div>
+    </div>
+    <div id="drill-draw" class="run-scroll"></div>
+    <div id="drill-detail"></div>
   </section>
   <section id="drill-run-card" class="card">
     <h2>Current run</h2>

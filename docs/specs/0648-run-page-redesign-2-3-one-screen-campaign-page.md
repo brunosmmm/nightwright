@@ -2,7 +2,7 @@
 id: SPEC-0648
 title: "Run page redesign 2a: the campaign page's identity line, rounds and dataflow drawing"
 short_title: "Run page 2a: dataflow drawing"
-status: accepted
+status: done
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -163,6 +163,23 @@ and below the line wraps and the title takes a full row.
   home, roadmap or "Across all campaigns" views is removed (`flow.js`, `costBar`, `timeShares`,
   `flowScroll`, their CSS and the legend). Update `selftest()` to the new elements.
 
+### As shipped (2026-12-25)
+
+Points the Design left open or that differ from it:
+
+- **Review findings** are those with `node` `reviewers`, `collator` or `review_triage`, for the marks
+  as for the sent-back count, because a finding's node follows its last event.
+- **A round exists** once a visit with its number has phase `implement`, `gate`, `review` or `close`.
+- **Time per stage** sums `facts.visits[]` for Spec, Implement, Gates, Review and Closing, then
+  Waiting, Queued and Parked when non-zero; parked time is marked as not in the total.
+- Ledger gaps (`flow.gaps`, `artifacts.gaps`) are stated under the identity line.
+- A reviewer is running when the run with its `run_id` (in `runs` or `older_runs`) is `running`;
+  with the current leaf `reviewers`, every running reviewer is marked.
+- The review triage box is titled **Triage**, as in the mockup; its accessible name is
+  "Review triage". The drawing's lines have no hover text.
+- The time bar's `.seg-*` and `.time-*` styles were removed; the legend swatches stay. The options
+  of `flow.js` for repeat, cost, status and edge labels now have no caller and were left in place.
+
 ## Alternatives considered
 
 - **A version without the dataflow drawing** — rejected by the human.
@@ -176,32 +193,32 @@ and below the line wraps and the title takes a full row.
 
 ## Acceptance criteria
 
-- [ ] AC1: One identity line shows label, title, state, total time and the cost gauge with the
+- [x] AC1: One identity line shows label, title, state, total time and the cost gauge with the
       typical-cost tick; time per stage and the cost figures are available by hover and by
       activating them.
-- [ ] AC2: The flow shows Spec, Implement, Gates, the Review frame (Packet, reviewers, Collator)
+- [x] AC2: The flow shows Spec, Implement, Gates, the Review frame (Packet, reviewers, Collator)
       and Closing or Merged; line width grows with each reviewer's findings count; a running
       campaign marks its current box; at 390 px the drawing swipes inside its panel and the page
       does not scroll sideways.
-- [ ] AC3: Each review finding of the shown round is a mark of the right kind in its reviewer's
+- [x] AC3: Each review finding of the shown round is a mark of the right kind in its reviewer's
       box, or counted in `+N`.
-- [ ] AC4: Round buttons redraw the flow; the newest is the default; a new round is followed
+- [x] AC4: Round buttons redraw the flow; the newest is the default; a new round is followed
       unless an older one was picked; a spec-only campaign has no buttons.
-- [ ] AC5: A round sent back after a review that did not pass shows the red line with the count,
+- [x] AC5: A round sent back after a review that did not pass shows the red line with the count,
       score and pass mark, including "all reviewers passed" when `failed_on_score`; a round that
       passed review (or was let through) and was sent back from closing reads
       `final checks failed`; one sent back by gates says so; a let-through review says so.
-- [ ] AC6: Spec review, Gate triage, Review triage and Divergence are drawn only in rounds where
+- [x] AC6: Spec review, Gate triage, Review triage and Divergence are drawn only in rounds where
       they ran.
-- [ ] AC7: Boxes and marks open by click, tap and Enter, showing the content of section 6 and
+- [x] AC7: Boxes and marks open by click, tap and Enter, showing the content of section 6 and
       filtering the timeline and runs; nothing is available only by hover; a reload keeps the
       round, selection, scroll position and focus.
-- [ ] AC8: The old flow block and time bar are gone; the parked card and its actions, findings
+- [x] AC8: The old flow block and time bar are gone; the parked card and its actions, findings
       card, current run, timeline and runs, and the home, roadmap and "Across all campaigns"
       views work as before.
-- [ ] AC9: Colours come from existing tokens in both themes, the CSP is unchanged and the page
+- [x] AC9: Colours come from existing tokens in both themes, the CSP is unchanged and the page
       raises no CSP violation.
-- [ ] AC10: A failing or missing section of the campaign document leaves the rest of the page
+- [x] AC10: A failing or missing section of the campaign document leaves the rest of the page
       working.
 
 ## Test plan
@@ -233,6 +250,22 @@ and below the line wraps and the title takes a full row.
 - **Regression guard:** the existing dashboard tests (aggregate, campaign endpoint, roadmap,
   parked actions, theme) pass; `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-12-25)
+
+- `uv run pytest -q -n 4` on the dashboard modules (`test_dashboard_{page_logic,assets,tokens,
+  packaging,layout,parked,answer_page,page,campaign,flow_aggregate,roadmap,roadmap_actions,theme}.py`):
+  203 passed, 1 skipped (the manual stub hold). The layout tests ran in headless Chromium; the page
+  logic run includes `tests/js/runpage.test.js`. `python3 tools/test_tiers.py --check` exits 0.
+- The affected tests were left to gating.
+- Manual, headless Chromium with the shipped `CSP` header, seeded and hand-made campaign documents:
+  screenshots of four rounds (1440x900 light; round 1 at 1280x680 dark; round 2), spec only, more
+  than 20 findings (1280x680), running (390x844), parked (1440x900, 1280x680, 390x844); one round
+  and merged were loaded too. Tab reaches the identity line, round buttons and boxes; Enter opens a
+  box; the total time carries its hover text; tap opens a box and the cost. Home and "Across all
+  campaigns" rendered. No CSP violation or page exception; the only console errors were 404s of
+  endpoints the stand-in server does not serve. Not every scenario was viewed at every size and
+  theme.
+
 ## Rollout / migration
 
 No data migration and no API change. Restarting the dashboard service picks up the new page.
@@ -240,11 +273,11 @@ Older campaigns lacking artifacts or events show `not recorded` in the affected 
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated (status and date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated (status and date).
 
 ## Open questions
 

@@ -14,6 +14,7 @@ EXPECTED_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connec
 FILES = {"index.html": "text/html; charset=utf-8", "app.js": "application/javascript; charset=utf-8",
          "app.css": "text/css; charset=utf-8", "flow.js": "application/javascript; charset=utf-8",
          "lanes.js": "application/javascript; charset=utf-8",
+         "runpage.js": "application/javascript; charset=utf-8",
          "theme.js": "application/javascript; charset=utf-8"}
 SVG_NS = "http://www.w3.org/2000/svg"                        # SPEC-0610: createElementNS only
 
@@ -24,12 +25,13 @@ def shipped(name):
 
 def test_read_asset_allow_table():
     for path, name in (("/", "index.html"), ("/app.js", "app.js"), ("/app.css", "app.css"),
-                       ("/flow.js", "flow.js"), ("/lanes.js", "lanes.js"),
+                       ("/flow.js", "flow.js"), ("/lanes.js", "lanes.js"), ("/runpage.js", "runpage.js"),
                        ("/theme.js", "theme.js")):
         data, ctype = assets.read_asset(path)
         assert data == shipped(name).encode("utf-8") and data
         assert ctype == FILES[name]
-    assert set(assets.ROUTES) == {"/", "/app.js", "/app.css", "/flow.js", "/lanes.js", "/theme.js"}
+    assert set(assets.ROUTES) == {"/", "/app.js", "/app.css", "/flow.js", "/lanes.js", "/runpage.js",
+                                  "/theme.js"}
 
 
 @pytest.mark.parametrize("path", ["/index.html", "/../x", "/app.js?x=1", "/static/app.js", "",
@@ -47,7 +49,7 @@ FORBIDDEN_JS = ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"
                 'setAttribute("style"', "setAttribute('style'"]
 
 
-@pytest.mark.parametrize("name", ["app.js", "flow.js", "lanes.js", "theme.js"])
+@pytest.mark.parametrize("name", ["app.js", "flow.js", "lanes.js", "runpage.js", "theme.js"])
 def test_app_js_forbidden_tokens(name):
     js = shipped(name)
     assert [t for t in FORBIDDEN_JS if t in js] == []
@@ -57,7 +59,7 @@ def test_app_js_forbidden_tokens(name):
 def test_no_external_urls_in_any_file():
     for name in FILES:
         text = shipped(name)
-        if name in ("flow.js", "app.js"):                   # the SVG namespace, no request
+        if name in ("flow.js", "app.js", "runpage.js"):                   # the SVG namespace, no request
             text = text.replace(f'"{SVG_NS}"', '""')
         assert "http://" not in text and "https://" not in text, name
         assert not re.search(r"""(?:["'(=]\s*)//[A-Za-z0-9]""", text), name       # protocol-relative
@@ -91,7 +93,7 @@ def test_flow_label_size_is_pinned():
 def test_drilldown_flow_card_and_text_size():
     """SPEC-0611: the flow card sits before the current run; its figures are 10 units."""
     html = shipped("index.html")
-    assert html.index('id="drill-state"') < html.index('id="drill-flow"') \
+    assert html.index('id="drill-state"') < html.index('id="drill-draw"') \
         < html.index('id="drill-run"')
     css = shipped("app.css")
     assert re.search(r"\.flow-fig, \.flow-count, \.flow-frame-label \{[^}]*font-size: 10px", css)
@@ -369,3 +371,14 @@ def test_the_data_age_is_a_tooltip_of_the_live_pill():
     assert declared(".tip")["display"] == "none" and declared(".tip")["position"] == "absolute"
     for state in ("hover", "focus-visible"):
         assert declared(f".live:{state} + .tip") == {"display": "block"}
+
+
+def test_the_campaign_page_drawing_replaced_the_time_bar_and_flow_block():
+    """SPEC-0648: the old drilldown ids are gone, the drawing sets no style and names no colour."""
+    html = shipped("index.html")
+    for gone in ("drill-title", "drill-time", "drill-flow"):
+        assert f'id="{gone}"' not in html
+    assert html.index('src="/flow.js" defer') < html.index('src="/runpage.js" defer') < html.index(
+        'src="/app.js" defer')
+    js = shipped("runpage.js")
+    assert not re.search(r"\.style\b|[\"']style[\"']|#[0-9a-fA-F]{3,8}\b|rgb\(|hsl\(", js)

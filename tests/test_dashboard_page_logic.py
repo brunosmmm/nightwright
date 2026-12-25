@@ -25,6 +25,7 @@ pytestmark = pytest.mark.fast
 
 ROOT = Path(__file__).resolve().parent.parent
 NODE_TESTS = ("page_logic.test.js", "fakedom.js")          # tests/js/
+RUNPAGE_SOURCE = "runpage.js"                               # SPEC-0648
 PAGE_SOURCE = "app.js"                                      # .../dashboard/static/
 FLOW_SOURCE = "flow.js"                                     # SPEC-0610, beside it
 LANES_SOURCE = "lanes.js"                                   # SPEC-0638
@@ -66,6 +67,15 @@ def test_page_logic_under_node(tmp_path):
                        env=env, capture_output=True, text=True, timeout=WAIT_S)
     assert r.returncode == 0, f"node --test {NODE_TESTS[0]} failed:\n{r.stdout}\n{r.stderr}"
     assert re.search(r"skipped\s+0\b", r.stdout), "the real-snapshot test must run, not skip"
+
+
+def test_runpage_under_node():
+    """SPEC-0648: the campaign page's model and drawing."""
+    node = shutil.which("node")
+    assert node, "node is required to run tests/js/runpage.test.js"
+    r = subprocess.run([node, "--test", str(ROOT / "tests" / "js" / "runpage.test.js")], cwd=ROOT,
+                       capture_output=True, text=True, timeout=WAIT_S)
+    assert r.returncode == 0, f"node --test runpage.test.js failed:\n{r.stdout}\n{r.stderr}"
 
 
 def test_overlay_edges_and_empty_nodes_are_styled():
@@ -113,6 +123,7 @@ def test_the_full_flow_graph_scrolls_in_its_box_at_full_width():
 @pytest.mark.parametrize("source,drivers", [(PAGE_SOURCE, NODE_DRIVERS),
                                             (FLOW_SOURCE, NODE_DRIVERS[:1]),
                                             (LANES_SOURCE, NODE_DRIVERS[:1]),
+                                            (RUNPAGE_SOURCE, NODE_DRIVERS[:1]),
                                             ("theme.js", ("tests/test_dashboard_theme.py",))])
 def test_an_app_js_edit_selects_the_node_driving_tests(source, drivers):
     r = subprocess.run([sys.executable, "tools/affected_tests.py", "--changed",

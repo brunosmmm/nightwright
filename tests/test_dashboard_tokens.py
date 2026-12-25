@@ -214,12 +214,15 @@ def test_wait_and_fail_are_used_only_where_stated():
         ".handover .park-move.is-you",                       # SPEC-0629: it waits for the human
         "#road-list button.is-parked",                       # SPEC-0638
         ".say-wait", ".tk-box.is-held", ".tk-step.is-parked", ".tk-step.is-waiting",  # SPEC-0640
-        ".tk-step.is-parked i", ".tk-step.is-waiting i"}
+        ".tk-step.is-parked i", ".tk-step.is-waiting i",
+        ".run-mark.is-minor .run-sev"}                       # SPEC-0648: a finding's mark
     assert users_of("--c-fail") == {".dot.red", "progress.crit", ".live.is-offline", ".msg.err",
                                     ".tone-bad", ".tl-kid.tone-bad",
                                     ".is-repeat-high .flow-stack", ".flow-edge.is-repeat-high",
                                     ".flow-arrow.is-repeat-high", ".flow-pill.is-repeat-high",
                                     ".swatch-repeat-high", ".sev-high", ".swatch-timeout",
+                                    ".run-back", ".run-arrow", ".run-node.is-bad .run-box",   # SPEC-0648
+                                    ".run-graph .run-score.is-fail", ".run-mark.is-hi .run-sev",
                                     TIMEOUT_BOX}
     assert not (users_of("--c-wait") | users_of("--c-fail")) & set(NOTICES)
 
@@ -266,29 +269,12 @@ def test_legend_is_outside_the_views_with_its_entries():
     assert "<style" not in html and not re.search(r"\sstyle\s*=", html)
 
 
-def test_in_bar_names_sit_on_a_card_box_and_clip():
-    """SPEC-0622: never directly on the grey or the hatching; the name sets no segment's width."""
-    name = declared(".time-name")
-    assert (name["color"], name["background"]) == ("var(--fg)", "var(--card)")
-    assert (name["overflow"], name["text-overflow"], name["white-space"]) == (
-        "hidden", "ellipsis", "nowrap")
-    seg = declared(".time-seg")
-    assert (seg["flex-basis"], seg["min-width"]) == ("0", "2px")
-
-
-def test_time_segment_backgrounds():
-    assert declared(".seg-idle")["background"] == "var(--c-queue)"
-    assert declared(".seg-work")["background"] == "var(--c-time-4)"
-    assert declared(".seg-other")["background"] == "var(--c-time-2)"
-    for sel, token in ((".seg-queue", "--c-queue"), (".seg-pending", "--c-time-2")):
-        background = declared(sel)["background"]
-        assert background.startswith("repeating-linear-gradient(") and f"var({token})" in background, sel
-
-
-@pytest.mark.parametrize("level", [1, 2, 3, 4])
-def test_node_tints_fill_the_box_and_the_label_halo(level):
-    assert declared(f".is-t{level} .flow-box")["fill"] == f"var(--c-time-{level})"
-    assert declared(f".is-t{level} .flow-label")["stroke"] == f"var(--c-time-{level})"
+def test_time_swatch_backgrounds():
+    """SPEC-0648 removed the time bar; its legend swatches stay."""
+    assert declared(".swatch-idle")["background"] == "var(--c-queue)"
+    assert declared(".swatch-work")["background"] == "var(--c-time-4)"
+    background = declared(".swatch-queue")["background"]
+    assert background.startswith("repeating-linear-gradient(") and "var(--c-queue)" in background
 
 
 def test_repetition_marks():
