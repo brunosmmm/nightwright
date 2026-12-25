@@ -2,9 +2,10 @@
 id: SPEC-0658
 title: "Run page redesign 2c-1: the pane holds everything opened"
 short_title: "Run page: everything opens in the pane"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-25
+updated: 2026-12-25
 kind: feature
 source_idea: IDEA-1629
 depends_on: [SPEC-0650]
