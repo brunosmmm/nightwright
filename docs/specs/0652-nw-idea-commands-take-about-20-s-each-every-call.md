@@ -36,7 +36,7 @@ when measured alone on 2026-12-25 (load about 18). Its largest top-level subtree
 **Goals**
 
 - A command that names an idea by its exact `IDEA-<n>` id answers in under 2 s on this corpus,
-  startup included, for reads and writes.
+  startup included, for reads and writes, and so does capturing an idea.
 - Commands that need every task parse only the files that changed since they were last parsed.
 - Building tasks from a parsed file is linear in the number of headings.
 - One call captures an idea with its summary and first log note.
@@ -58,6 +58,7 @@ when measured alone on 2026-12-25 (load about 18). Its largest top-level subtree
 1. **Exact-id fast path.** For a selector that normalizes to `IDEA-<n>`, `resolve_selector`
    searches the text of every org file for that `:ID:` and parses only the top-level subtree that
    holds it, plus the file's header lines. Anything it cannot settle falls back to the full load.
+   The next idea number comes from the same search, so capture never needs the full load.
 2. **Per-file disk cache.** `load_tasks` keeps each file's parsed tasks under the nightwright
    cache dir and parses a file again only when its identity, the keyword settings or the parser
    changed.
@@ -113,7 +114,8 @@ fallback.
 ### Per-file disk cache
 
 - Location: `<cfg["cache_dir"]>/org-tasks/<sha256 of real path>.json`. The environment variable
-  `NW_ORG_CACHE_DIR` overrides the directory. With neither set, there is no disk cache.
+  `NW_ORG_CACHE_DIR` overrides that directory. A config without `cache_dir` has no disk cache,
+  whatever the variable says, so the SPEC-0134 tests on such configs hold unchanged.
 - Format: JSON (no pickle), mode 0600. Tags are stored as a list, dates and datetimes as ISO
   strings with their type preserved, clock pairs as two-item lists.
 - Key, all of which must match: real path and configured path, size, `mtime_ns`, `ctime_ns`,
@@ -125,8 +127,11 @@ fallback.
 - Write to a temp file in the same directory, then `os.replace`. Any error reading, decoding or
   validating an entry means parse the file and overwrite it. Any error writing is ignored. Neither
   prints a warning or fails the command.
-- The SPEC-0134 in-process cache stays in front of it. `invalidate_tasks_cache()` also makes the
-  next `load_tasks` in this process skip disk reads, so it still forces a full re-parse.
+- The SPEC-0134 in-process cache stays in front of it. `invalidate_tasks_cache()` drops only the
+  in-process cache. The next `load_tasks` still validates each disk entry against the file's
+  current stat, and the 100 ms rule keeps a write within one timestamp tick from being hidden.
+  For a config with a disk cache this narrows SPEC-0134's "forces the next call to re-parse" to
+  the changed files. Its many production callers thus do not re-parse unchanged files.
 
 `tests/conftest.py` gains an autouse fixture that points `NW_ORG_CACHE_DIR` at a temporary
 directory, so tests (and their subprocesses) never touch the user's cache.
@@ -144,8 +149,16 @@ separate calls, so a `--note` moves a new `IDEA` to `INCUBATE`. If a later step 
 names the captured id and the part that was not written. `skills/nw-capture/SKILL.md` documents
 the one-call form.
 
-`add_idea` still takes the next number from all ideas through `load_tasks`, served by the disk
-cache. The summary and note steps use the fast path.
+The summary and note steps use the fast path.
+
+### Next idea number (`org_write.py`)
+
+`next_idea_number` collects the ids of all `^\s*:ID:\s+IDEA-(\d+)\s*$` lines in the files of
+`_iter_org_paths`, then checks them from highest to lowest number with `find_tasks_by_id`
+(passing the id as written) and returns 1 + the number of the first for which a returned task is
+an idea (1 if none). It never runs the full load. A quoted id or a non-idea entry with a bigger
+number is passed over, so the result equals today's. Capture therefore parses only header lines
+and single subtrees, also right after the archive changed.
 
 ## Alternatives considered
 
@@ -155,14 +168,16 @@ cache. The summary and note steps use the fast path.
   the next call misses the 2 s target.
 - **Pickle cache**: loading it can execute code, and JSON is fast enough for this size.
 - **A persistent id index**: one more thing to keep fresh. A text search of 3 MB takes about 10 ms.
-- **`next_idea_number` by text search**: would count ids quoted in notes. The cache makes the
-  exact method cheap.
 
 ## Acceptance criteria
 
 - [ ] For an exact id that occurs once, `nw idea show` (plain and `--json`), `summary --set`,
       `log --note`, `questions --add`, `tags` and `state` never run the full load and hand
-      orgparse only header lines and the named idea's subtree.
+      orgparse only header lines and the named idea's subtree. `capture`, with and without
+      `--summary` and `--note`, also never runs the full load and hands orgparse only header
+      lines and single subtrees, including right after the archive changed.
+- [ ] The next idea number equals the full load's answer; a quoted or non-idea
+      `:ID: IDEA-<bigger>` does not change it.
 - [ ] The fast path returns a `Task` equal in every field (including `line`) to the one the full
       load returns, for an idea in the current file and in the archive, with `FILETAGS`, a
       file-own `#+TODO` placed after a heading, and hyphenated tags.
@@ -178,13 +193,15 @@ cache. The summary and note steps use the fast path.
 - [ ] A truncated, garbage, wrong-shape or unwritable cache entry gives correct tasks with no
       error, and a readable directory gets the entry rebuilt.
 - [ ] Cached tasks equal freshly parsed ones in every field, including value types.
-- [ ] `invalidate_tasks_cache()` still forces a re-parse with the disk cache enabled.
+- [ ] After `invalidate_tasks_cache()`, `load_tasks` parses exactly the changed files, including
+      one rewritten immediately after it was first read.
 - [ ] `nw idea "T" --summary S --note N` and `nw idea capture` with the same options create one
       idea with that Summary, one Log entry and state `INCUBATE`; a blank value writes nothing.
 - [ ] Existing drift, lock and freshness tests pass unchanged.
 - [ ] On the real corpus, at a load average below the core count and with a warm cache,
       `show`, `summary` and `log` on an exact id each finish in under 2 s, including an archived
-      idea, and capture with `--summary` and `--note` does too.
+      idea, and capture with `--summary` and `--note` does too, also right after an archived
+      idea was written.
 
 ## Test plan
 
@@ -195,11 +212,16 @@ cache. The summary and note steps use the fast path.
     Each command in the first criterion runs through `CliRunner` with the full load patched to
     raise: only the target file is parsed, and only header plus subtree. No timing assertions,
     and no full load of the large corpus.
+  - On the same corpus, after rewriting the archive: `nw idea capture`, plain and with
+    `--summary` and `--note`, under the same spy and patched full load.
+  - Next idea number: a quoted `:ID: IDEA-<bigger>` line in a note and a non-idea entry with a
+    bigger id leave the number unchanged; reused ids, an archived highest id and an empty corpus.
   - On small fixtures: fast path versus full load equality; fallback cases; `file_keywords`
     equivalence; orgparse's `OrgNode._find_parent` patched to raise during `load_tasks`, with
     expected tags, projects and excluded enrichment.
-  - Disk cache: parse counts after `invalidate` of the in-process globals (a fresh process), one
-    changed file, keywords, parser stamp, same-size same-mtime rewrite, damaged and unwritable
+  - Disk cache: parse counts after `invalidate_tasks_cache()`, on a config with `cache_dir`:
+    none on an unchanged corpus, exactly the changed file, including one rewritten immediately
+    after it was first read; keywords, parser stamp, same-size same-mtime rewrite, damaged and unwritable
     entries, round-trip equality with `SCHEDULED`, `DEADLINE`, `CLOSED`, open and closed clocks,
     and a just-written file not being stored. Fixtures backdate mtimes with `os.utime` so
     entries are stored.
@@ -211,7 +233,7 @@ cache. The summary and note steps use the fast path.
 - **Manual verification:** record the load average and the numbers under *As shipped*.
   - `time uv run nw idea show <current id> --json` and the same for an archived id.
   - On a copy of the org corpus with a temporary config (never the real files), time `summary`,
-    `log` and one-call capture.
+    `log` and one-call capture, and capture again right after `summary` on an archived idea.
   - On that copy, `nw ideas --json` from `main` and from the branch are identical, cold and warm.
 - **Regression guard:** the existing org and TUI tests pass unchanged at the queue's gates.
 
