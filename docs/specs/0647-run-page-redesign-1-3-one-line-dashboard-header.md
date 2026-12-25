@@ -115,11 +115,15 @@ text. A value the ledger lacks is null. Every list is in ledger order and may be
   - `score`, `pass_score` and `outcome` come only from `review_outcome` (for example 64, 80,
     `fix`). `passed` is `outcome == "pass"`, or null without an outcome. Position in the list and
     a later resume never change it.
-  - `reviewers[]` holds each persona's latest ended run in the round; `verdict` and `score` come
-    from its `run.end` verdict and `findings` is that verdict's finding count.
-  - `all_reviewers_passed` is true when there is at least one reviewer and every verdict is
-    `pass`. `failed_on_score` is true when that holds, `passed` is false and
-    `score < pass_score`.
+  - `reviewers[]` has one entry for every persona with a `run.start` in the round, taken from
+    that persona's latest `run.start`. `verdict`, `score` and `findings` (the verdict's finding
+    count) come from its `run.end` verdict and are null while it has not ended or when
+    `verdict_ok` is not true.
+  - `all_reviewers_passed` is true only when the round has a `review_outcome`, there is at least
+    one entry and every entry's `verdict` is `pass`. A running reviewer, or one with no usable
+    verdict, therefore makes it false. The `review_outcome` condition also keeps it false while
+    a round is open, when a reviewer may not have started yet. `failed_on_score` is true when
+    `all_reviewers_passed` is true, `passed` is false and `score < pass_score`.
   - `loop` is 1 plus the fix transitions before the round (`history.is_fix_loop`), matching the
     findings' `loops`.
 - `gates[]`, one per `gate` event: `{seq, ts, gate_seq, ok, started_at, duration_s, worker,
@@ -165,6 +169,9 @@ text. A value the ledger lacks is null. Every list is in ledger order and may be
 - [ ] A round where every reviewer passed with combined score 64 of 80 reports `score: 64`,
       `pass_score: 80`, `outcome: "fix"`, `passed: false`, `all_reviewers_passed: true` and
       `failed_on_score: true`, including when it is the last round and the campaign was resumed.
+- [ ] A round with a reviewer still running, a reviewer run with `verdict_ok` false, or no
+      `review_outcome` reports `all_reviewers_passed: false`; a running or unusable run is still
+      listed, with null `verdict`, `score` and `findings`.
 - [ ] A failed gate check appears with its name, `result: "fail"` and seconds.
 - [ ] A campaign with no review yet has `facts.rounds == []` and the endpoint still answers.
 - [ ] `facts.visits` gives each visit's start, end, round and run ids; `decisions`, `parks`,
@@ -176,7 +183,10 @@ text. A value the ledger lacks is null. Every list is in ledger order and may be
 - **Automated tests:**
   - `tests/test_run_facts.py` (new, `pytestmark = pytest.mark.fast`): hand-built ledgers for a
     round that passed reviewers but failed the score (followed by a park and a resume), a
-    passing round, an unscored round, a failed gate check plus a timed-out one, a campaign with
+    passing round, an unscored round, an open round with one passed and one still running
+    reviewer, and a reviewer run with `verdict_ok` false (both with
+    `all_reviewers_passed: false` and null fields on that entry), an open round whose only
+    started reviewer passed (also false), a failed gate check plus a timed-out one, a campaign with
     no review yet, visits with their runs, decisions, parks, resumes and commits, and malformed
     events that do not raise.
   - `tests/test_flow.py`: a long finding at both limits with `detail_cut`; parts from verdict
