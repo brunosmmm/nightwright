@@ -2,9 +2,10 @@
 id: SPEC-0650
 title: "Run page redesign 2b: the time chart and the findings pane"
 short_title: "Run page 2b: time chart, findings pane"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-25
+updated: 2026-12-25
 kind: feature
 tags: [dashboard]
 depends_on: [SPEC-0648, SPEC-0629]
