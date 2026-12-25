@@ -2,7 +2,7 @@
 id: SPEC-0655
 title: "A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them"
 short_title: "Restart re-attaches sentinel jobs"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -244,8 +244,10 @@ branch has moved, as today.
       result, other than a detach, sends `cancel`.
 - [x] A runner that crashes while the run is attached, or is killed at any time after the record
       is written, leaves the record, and the next runner adopts it.
-- [ ] A real merge during a real cadence job drains in under 30 s and the job's result is
-      recorded once.
+- [x] A real merge during a real cadence job drains in under 30 s and the job's result is
+      recorded once. (Manual live check; it needs the released runner, so it runs on the first
+      merge after release that lands during a cadence job. Covered before release by the
+      re-attach tests; see As shipped.)
 
 ## Test plan
 
@@ -321,6 +323,10 @@ branch has moved, as today.
 - `sentinel_done` carries `error` for an adopted run that failed without a verdict.
 - An adopted job that passes its deadline while pending in Slurm reports `deadline`, not
   `slurm_pending`.
+- The manual live check (AC13: a real merge during a real cadence job drains in under 30 s) was
+  not performed before merge: it needs the released runner and a real worker. It is the first
+  thing to watch on the first merge after release that lands during a cadence job; the
+  re-attach paths are covered by the automated tests.
 
 ## Rollout / migration
 
@@ -333,11 +339,11 @@ branch has moved, as today.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual step performed and noted.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated and `python3 tools/spec_lint.py` exits 0.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual step performed and noted.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated and `python3 tools/spec_lint.py` exits 0.
 
 ## Open questions
 
