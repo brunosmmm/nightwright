@@ -300,6 +300,17 @@ branch has moved, as today.
 - Manual verification: **not performed**. It needs the released code in the live runner and a
   real worker, so its acceptance criterion stays unticked.
 
+### Test record (2026-12-25, review loop 1)
+
+- Added to `tests/test_remote_standalone_adopt.py`: the runner's sentinel step starts a durable
+  run; a run granted a local slot (workers configured) clears its slot-wait mark and is held,
+  not cut; a fresh durable run that fails at submit or gives up while attached removes its
+  record, sends `cancel` and records one failed outcome; a record left `submitted` or
+  `attached` is adopted through `_sentinel_step` once.
+- Each of the four was checked by removing the production line it guards: it failed.
+- The whole module: 45 passed. `python3 tools/test_tiers.py --check`: exit 0.
+- Manual verification: still not performed (needs the released runner and a real worker).
+
 ### As shipped (2026-12-25)
 
 - `run_detached` takes `durable` as the dict of the run's record fields (`None`: no record);

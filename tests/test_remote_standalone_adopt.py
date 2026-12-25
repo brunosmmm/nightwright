@@ -479,3 +479,91 @@ def test_a_run_waiting_for_its_slot_is_cut_and_submits_nothing(runs, kind):
     assert SN.last_run(runs.cfg, "demo") is None and not runs.state_events()
     if kind == "cadence":
         assert "inflight" not in runs.row()
+
+
+def test_the_sentinel_step_starts_a_durable_run(runs, monkeypatch):
+    monkeypatch.setattr(SN, "projects", lambda cfg: ["demo"])
+    monkeypatch.setattr(SN, "check_due", lambda *a, **k: True)
+    pool = Q.StepPool()
+    try:
+        ctx = Q._Ctx(runs.cfg, stop=threading.Event(), runner=None, lease=None)
+        assert Q._sentinel_step(ctx, pool, []) == "demo"
+        assert waits.until(runs.running_gate)
+        rec, = runs.records()
+        assert rec["campaign"] == runs.cid and rec["job"] is None
+        runs.release.touch()
+        assert pool.sentinel[1].result(timeout=waits.WAIT_S)["ok"] is True
+    finally:
+        runs.release.touch()
+        pool.end(timeout=5.0)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_run_granted_a_local_slot_is_held_not_cut(runs, monkeypatch, kind):
+    runs.kind = kind                            # workers configured, the box's slot taken
+    monkeypatch.setattr(WK, "gate_pools", lambda cfg, now=None: [("box", 1), (WK.LOCAL, 1)])
+    cut, pool = threading.Event(), Q.StepPool()
+    with gate_slots.acquire(runs.cfg, "other", pools=[("box", 1)]):
+        try:
+            fut = pool.submit(lambda: runs.run(stop=Q._RunStop(threading.Event(), cut), cut=cut))
+            pool.sentinel = ("demo", fut) if kind == "sentinel" else ("demo", fut, "tui")
+            pool.sentinel_cut = cut
+            assert waits.until(runs.started.exists)             # the local gate runs
+            assert cut.slot_wait is False
+            assert Q._exec_held(runs.cfg, pool, time.monotonic()) is True
+            assert not cut.is_set()
+            runs.release.touch()
+            out = fut.result(timeout=waits.WAIT_S)
+        finally:
+            runs.release.touch()
+            pool.end(timeout=5.0)
+    assert out["ok"] is True and not out["interrupted"]
+    assert not runs.records() and "submit" not in runs.box.verbs()
+
+
+# what the fake `ssh` does instead of reaching the worker, and the failure's stage
+FAILURES = {
+    "ssh": 'case "$*" in *" submit") exit 255;; esac\n',                    # refused submit
+    "lost": ('case "$*" in *" attach "*) exit 255;; *" poll "*) '          # given up attached
+             'echo \'{"type": "status", "state": "lost"}\'; exit 0;; esac\n'),
+}
+
+
+@pytest.mark.parametrize("stage", sorted(FAILURES))
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_failed_fresh_run_removes_its_record(runs, kind, stage):
+    runs.kind = kind
+    runs.box.register(prelude=FAILURES[stage])
+    if kind == "sentinel":
+        with pytest.raises(RuntimeError, match=rf"\({stage}\)"):
+            runs.run()
+        last = SN.last_run(runs.cfg, "demo")
+        assert last["ok"] is None and f"({stage})" in last["error"]
+    else:
+        out = runs.run()
+        assert out["ok"] is None and f"({stage})" in out["error"]
+        event, = runs.state_events()
+        assert event["data"]["ok"] is None and "inflight" not in runs.row()
+    assert not runs.records() and not runs.red_calls
+    assert runs.box.verbs().count("submit") == 1 and "cancel" in runs.box.verbs()
+
+
+@pytest.mark.parametrize("state", ["submitted", "attached"])
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_record_of_a_killed_runner_is_adopted_once(runs, kind, state):
+    runs.kind = kind
+    rec = runs.detach()
+    RJ.update(runs.cfg, rec["job_id"], state=state)     # a SIGKILL never says `detached`
+    runs.release.touch()
+    cfg, pool = runs.cfg, Q.StepPool()
+    try:
+        ctx = Q._Ctx(cfg, stop=threading.Event(), runner=None, lease=None)
+        assert Q._sentinel_step(ctx, pool, []) == "demo"
+        assert waits.until(pool.sentinel[1].done)
+        Q._sentinel_harvest(cfg, pool)
+    finally:
+        pool.end(timeout=5.0)
+    done, = [r for r in Q.read_journal(cfg) if r["kind"] == f"{kind}_done"]
+    assert done["ok"] is True and not runs.records()
+    assert len(runs.state_events()) == 1 and [c[0] for c in runs.red_calls] == ["green"]
+    assert runs.box.verbs().count("submit") == 1 and "cancel" not in runs.box.verbs()
