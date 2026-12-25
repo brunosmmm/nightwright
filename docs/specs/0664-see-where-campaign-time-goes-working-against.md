@@ -1,0 +1,279 @@
+---
+id: SPEC-0664
+title: "See where campaign time goes: working against waiting, split by cause, per campaign and project"
+short_title: "Where campaign time goes"
+status: proposed
+owner: user
+created: 2026-12-25
+kind: feature
+milestone: "M9: agentic workflow"
+tags: [agentic, queue, scheduling]
+source_idea: IDEA-1635
+---
+
+## Context
+
+The scheduling epic [SPEC-0651](./0651-nw-scheduling.md) decides to measure first, and this spec is
+that measurement. The epic's rules apply here: one set of wait causes, and times taken from recorded
+events.
+
+On 2026-12-25 campaigns stalled and nothing in nw reported it. The records of that day show:
+
+- `IDEA-1627-20261225-1875` entered `SPEC_WRITING` at 12:47:03 and its first `run.start` is at
+  13:01:18. The runner journal has `draining` at 12:39:38 and the `stop`/`start` of the restart at
+  13:00:59. No record on the campaign says why it did not start.
+- `IDEA-1605-20261225-74b2` entered `CLOSING` at 12:12:15. A note at 12:12:18 queues it behind a
+  red-base fix, its `close_held` entry is only at 12:27:13, and the episode (29, open since
+  11:28:11) cleared at 12:33:03. It was held by the red base for 20 minutes 48 seconds, of which
+  `close_held` alone would show 6.
+
+What exists today:
+
+- `flow._timing` (`agentic/flow.py`, SPEC-0609) splits one campaign into `work_s` and `wait_s` per
+  flow node, with no cause.
+- `journey.waiting_for` (`agentic/journey.py`) names what a campaign waits on now
+  (`dependency`, `campaign_slot`, `gate_slot`, `close_train`), with no history and nothing for a
+  drain or a red base.
+- The ledger records state transitions, agent runs, gates, `gate_waiting` and `close_held`. The
+  runner journal records `draining`, `stop`, `start` and `admission_blocked`. `events.jsonl`
+  records `red_main` and `red_main_cleared`. Why a backlog item or an idle open campaign was not
+  started is mostly not recorded per campaign.
+
+## Goals / Non-goals
+
+**Goals**
+- For every campaign and project: working time against waiting time, with waiting split by cause.
+- One list of causes, in code, used by the CLI, the dashboard and the other scheduling work of
+  SPEC-0651.
+- A CLI command per campaign and per project over a period, with JSON.
+- Additive Web API fields: the current cause and its duration, and the totals per campaign.
+- A new record where a cause is not recorded today.
+- Correct numbers for the two stalls of 2026-12-25, from the records that already exist.
+
+**Non-goals**
+- Drawing any of this on the home page or elsewhere in the dashboard (separate idea).
+- Changing what the runner starts, holds or orders. This spec only observes.
+- Forecasts and reordering (later work under SPEC-0651).
+- Changing the `time` numbers of the SPEC-0609 flow overlay or what `journey.waiting_for` returns.
+- Money or token figures.
+
+## Decision
+
+A new pure module `agentic/waits.py` defines the causes and cuts a campaign's lifetime into
+non-overlapping **work** and **wait** segments, each wait with one cause. The tick records a new
+ledger event `wait` when the reason a campaign is not running changes. For time that has no `wait`
+event (all history before this ships, and causes already recorded elsewhere), the cause is derived
+from the existing ledger, runner journal and queue events. The CLI and the dashboard snapshot both
+read this one computation.
+
+## Design
+
+### 1. The causes
+
+`waits.CAUSES` is an ordered mapping of id to label. It is the only list.
+
+| id | label | meaning | `detail` values |
+|---|---|---|---|
+| `dependency` | dependency | `depends_on` / `after` is not satisfied | the blocking ids, sorted, comma-joined |
+| `campaign_slot` | no free campaign slot | ready, but every campaign slot is taken | null |
+| `gate_slot` | no free gate slot | waiting to run gates | null, `exclusive` |
+| `runner_restart` | runner restart | a step is held by a drain, or the runner is between the old and new process | `draining`, `restarting` |
+| `merge_held` | merge held | the finished change may not merge yet | `red_base`, `close_train` |
+| `parked` | parked | `PARKED`, or a backlog item held by a person or the conductor | the park reason id |
+| `other` | other | none of the above | a short stable id, e.g. `rate_limited`, `persona_cap`, `between_steps`, `runner_not_running`, `not_recorded` |
+
+`waits.KIND_CAUSE` maps each `journey.waiting_for` kind to a cause (`dependency`, `campaign_slot`,
+`gate_slot` to the same id; `close_train` to `merge_held`). `detail` never holds a count, age or
+other value that changes while the reason stays the same.
+
+### 2. The `wait` ledger event
+
+`schemas.EVENT_KEYS["wait"] = ("cause", "detail")`. `ledger_problems` rejects a `cause` that is not
+in `waits.CAUSES`.
+
+`waits.record(cfg, cid, cause, detail)` appends the event only when `(cause, detail)` differs from
+the last `wait` entry written after the campaign's latest `transition` and `run.start`. It never
+raises into the tick: a failure is journaled as `wait_record_failed`.
+
+A recorded `wait` holds until the next `wait`, the next `transition`, or the next start of work.
+When a recorded cause stops applying and still nothing starts, the tick records the new one
+(`other` when it has no specific reason).
+
+The tick (`agentic/queue.py`) records at these points:
+
+| where | cause / detail |
+|---|---|
+| a draining tick skips a step (SPEC-0229 branch) | `runner_restart` / `draining` |
+| a `QUEUED` item with unmet dependencies | `dependency` / ids |
+| a ready `QUEUED` item not admitted for lack of a slot | `campaign_slot` |
+| a `QUEUED` item under a hold (SPEC-0631) or with a park requested | `parked` |
+| `_apply_close_held` | `merge_held` / `red_base` |
+| a close-train member queued behind another close | `merge_held` / `red_base` while the hold applies to it, else `close_train` |
+| a re-gate deferred for an exclusive re-gate | `gate_slot` / `exclusive` |
+| a rate-limit back-off or persona cap that leaves the campaign with no run | `other` / `rate_limited`, `persona_cap` |
+
+`PARKED`, `WAITING` and a plain gate-slot wait are already recorded (`transition`, `gate_waiting`)
+and get no `wait` event. A `wait` entry is not activity: it produces no queue event, and the
+`campaign_silent` and `state_stuck` watchdogs ignore it.
+
+### 3. Segments
+
+`waits.segments(state, ledger, runs, evidence, now)` is pure and returns
+`[{start, end, kind: "work"|"wait", cause, detail, state}]`, contiguous from the campaign's
+creation to its close (`history.visit_bounds`), else to `now`.
+
+- **Work** is the union of agent runs and gate runs. `flow._work_spans`'s span rule moves to
+  `waits.work_spans` and `flow` calls it, so `work_s` has one definition. A gate that is running now
+  has no ledger entry: when the campaign holds a gate slot (`evidence.holding`), its open tail is
+  work.
+- **Wait** is everything else. It is cut at state visits, `wait` entries and evidence intervals, and
+  each piece takes the first rule that matches:
+  1. the state visit is `PARKED`: `parked` (detail from the park's reason);
+  2. a `wait` entry is in force;
+  3. the state is `WAITING`: `campaign_slot`;
+  4. the state is `CLOSING`, a red-base episode of the project is open, and the ledger has a
+     `close_held` for that episode: `merge_held` / `red_base`. This covers the whole overlap of the
+     visit and the episode, including time before the `close_held` entry;
+  5. a `gate_waiting` entry covers it (from `ts - waited_s` to the next gate start, `run.start` or
+     `transition`): `gate_slot`;
+  6. the state is in `ACTIVE_STATES` and it overlaps a drain interval: `runner_restart`;
+  7. the state is `QUEUED`: `dependency` when the stored backlog still lists blockers, else
+     `campaign_slot` for the time after an `admission_blocked` record that lists it as ready, else
+     `other` / `not_recorded`;
+  8. `other`, with detail `runner_not_running` inside a stop interval, else `between_steps`.
+
+`waits.load_evidence(cfg)` reads, once per command or snapshot build:
+
+- drain intervals from the runner journal: `draining` to the next `start`; a `stop` with reason
+  `code_changed` or a restart to the next `start` (`restarting`). Any other `stop` to the next
+  `start` is a stop interval. An unclosed drain ends at `now`;
+- red-base episodes per project from `events.jsonl`: `red_main` to `red_main_cleared` with the same
+  `episode`;
+- the live gate-slot occupancy, only when computing up to now.
+
+Missing or unreadable sources, and unparseable lines, never raise. The affected time falls through
+to later rules, and the result lists the source in `gaps`.
+
+### 4. Totals
+
+`waits.totals(segments, since=None, until=None)` clips to the period and returns
+`{work_s, wait_s, parked_s, causes: {<every cause id>: s}}`. `wait_s` is the sum of `causes`,
+`parked_s` equals `causes.parked`, and `work_s + wait_s` is the clipped lifetime. Unlike the
+SPEC-0609 overlay, whose `wait_s` leaves parked time out, parked is one of the causes here.
+
+A project total is the sum over its campaigns, open and closed, that have time in the period. It is
+campaign-seconds: two campaigns waiting at once count twice.
+
+### 5. CLI
+
+- `nw campaign waits <CAMPAIGN> [--since T] [--until T] [--json]`
+- `nw projects waits <PROJECT> [--since T] [--until T] [--json]`
+
+`T` is an ISO date or timestamp, or an age such as `24h` or `7d`. The campaign command covers the
+whole lifetime by default; the project command covers the last 7 days.
+
+Text output: a line with working and waiting time, one line per cause with time (largest first),
+then for a campaign the wait segments with start, end, cause and detail, and for a project one row
+per campaign with its largest cause.
+
+JSON: `{"schema": "nw.waits.v1", "campaign", "project", "since", "until", "totals", "current",
+"segments", "gaps"}` and `{"schema": "nw.waits.project.v1", "project", "since", "until", "totals",
+"campaigns": [{"campaign", "spec_id", "state", "totals", "current"}], "gaps"}`. `current` is the
+open last segment `{kind, cause, detail, since}`, or null for a closed campaign. An unknown campaign
+or project exits non-zero with a message.
+
+### 6. Web API
+
+The `nw.dashboard.v1` snapshot (`agentic/dashboard/snapshot.py`) gains two keys on each campaign row
+of `active`, `attention`, `waiting`, `backlog` and `delivered`. No existing key changes.
+
+- `wait_now`: `{cause, label, detail, since, waited_s}` while the campaign waits, else null.
+- `wait_totals`: the shape of section 4, covering time **up to the start of the open segment**, so
+  it changes only when a segment ends. A client adds `waited_s` to the current cause. For a
+  delivered campaign it covers the whole lifetime.
+
+`waited_s` is already in `NOW_RELATIVE_KEYS`, so the passing of time alone does not push a new
+snapshot on `/api/stream`. Evidence is loaded once per build. The runner journal and `events.jsonl`
+parses are cached by file size and mtime. A failure leaves both keys null and the rest of the row
+intact.
+
+## Alternatives considered
+
+- **Only new events, no derivation** — cannot report 2026-12-25 or any earlier day, and duplicates
+  what `transition`, `gate_waiting` and the journal already say.
+- **Only derivation** — per-campaign reasons for a skipped step or an unadmitted item are not
+  recorded, so they would be guesses.
+- **Add causes to the flow overlay's `time`** — it is per flow node and excludes parked time by
+  SPEC-0628; changing it would break its consumers.
+- **Keep the current cause in `state.json`** — moves `updated_at` on open campaigns and gives no
+  history.
+
+## Acceptance criteria
+
+- [ ] `waits.CAUSES` holds exactly the seven ids of section 1, every `journey.waiting_for` kind maps
+      into it, and no other module defines a list of causes.
+- [ ] For any campaign, segments are contiguous and non-overlapping, and
+      `work_s + wait_s` equals its lifetime (to 1 s of rounding), with `wait_s` the sum of `causes`.
+- [ ] `work_s` equals the SPEC-0609 overlay's `work_s` for the same closed campaign, and the
+      overlay's `time` values are unchanged.
+- [ ] On the 2026-12-25 fixture, `IDEA-1627-20261225-1875` shows `runner_restart` of at least 836 s
+      and at most 843 s.
+- [ ] On the same fixture, `IDEA-1605-20261225-74b2` shows `merge_held` / `red_base` of 1247 to
+      1249 s.
+- [ ] Each row of the section 2 table writes its `wait` event with that cause and detail; unchanged
+      ticks write no further event.
+- [ ] A recorded `wait` overrides derivation, except inside a `PARKED` visit.
+- [ ] A failing `wait` write does not stop the tick, and `wait` entries produce no queue event and
+      do not change when `campaign_silent` or `state_stuck` fire.
+- [ ] `nw campaign waits` and `nw projects waits` print the text and JSON of section 5, honor
+      `--since`/`--until`, and fail on an unknown id.
+- [ ] A project total equals the sum of its listed campaigns' totals and includes closed campaigns
+      that have time in the period.
+- [ ] The snapshot carries `wait_now` and `wait_totals` as in section 6, keeps every existing key,
+      and two builds that differ only in `now` differ in no key outside `NOW_RELATIVE_KEYS`.
+- [ ] A missing runner journal or `events.jsonl` yields a result with `gaps`, not an error.
+
+## Test plan
+
+- **Automated tests:**
+  - `tests/test_waits.py`, with the one module-level marker `pytestmark = pytest.mark.fast`:
+    - the cause list and the `KIND_CAUSE` mapping;
+    - one case per derivation rule, plus precedence (recorded over derived, parked over both);
+    - contiguity and sum invariants, period clipping, project sums;
+    - `work_s` parity with `flow.overlay` on a closed campaign;
+    - the replay of 2026-12-25 from `tests/fixtures/waits_20261225/` (trimmed ledgers, state files,
+      runs, runner journal and events of the two campaigns, with the recorded timestamps), asserting
+      the two numbers above;
+    - both CLI commands through click's `CliRunner`, text and JSON, including the errors;
+    - the snapshot keys, the unchanged existing keys, the stable-over-time rule and the missing
+      sources.
+  - `tests/test_waits_tick_integration.py`, with the one module-level marker
+    `pytestmark = pytest.mark.integration`: drive real ticks with a fake runner through a drain that
+    holds a spec write, a blocked dependency, a full queue, a held backlog item, a red base with a
+    close train, an exclusive re-gate and a rate limit; assert the `wait` entries, no duplicates on
+    repeated ticks, a surviving tick when the write fails, and unchanged watchdog and queue events.
+  - Existing flow, journey, ledger-schema and dashboard snapshot tests stay green.
+  - `python3 tools/test_tiers.py --check` exits 0 when `tools/test_tiers.py` exists.
+- **Manual verification:** on the real data directory, run
+  `uv run nw campaign waits IDEA-1627-20261225-1875` (about 14 minutes of runner restart),
+  `uv run nw campaign waits IDEA-1605-20261225-74b2` (about 20 minutes of merge held) and
+  `uv run nw projects waits Meta-Tools --since 2026-12-25 --until 2026-12-26`. Note the output under
+  "As shipped".
+- **Regression guard:** the affected tests at the queue's close gate, and `spec_lint`.
+
+## Rollout / migration
+
+No data migration: history is derived from existing records, and `wait` entries start with the
+first runner that runs this code. Older readers ignore the new ledger type and snapshot keys.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass; manual steps performed.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
