@@ -26,9 +26,11 @@ restart by 21 minutes.
 The cause: all five jobs under `cadence:` in `.nw/project.yaml` set `retries: 1`. In the
 [SPEC-0289](./0289-gate-ladder-v2.md) ladder (`gates._run_ladder`,
 `src/nightwright/agentic/gates.py:749`) the first retry reruns only the failing tests, and a
-pass there cannot turn the gate green; only a full rerun can. With `retries: 1` such a run can
-never change its verdict. The `pytest` campaign gate uses `retries: 2`. SPEC-0493 set 1
-without discussing this; this spec amends that one value.
+pass there cannot turn the gate green; only a full rerun can. With `retries: 1` a run that gets
+a targeted rerun can never change its verdict (`fast-full`, which has none today because of the
+parentheses in its `cmd`, gets one full rerun instead). The `pytest` campaign gate uses
+`retries: 2`. SPEC-0493 set 1 without discussing this; this spec amends that value and gives
+`fast-full` a `retry_cmd`.
 
 Separately, `cadence.py` never writes to the cross-campaign flaky-test record
 ([SPEC-0293](./0293-gate-ladder-v2-cross-campaign-flaky-test-record.md)): only the queue's
@@ -53,8 +55,9 @@ campaign gate path (`queue._flaky_events`) does.
 
 ## Decision
 
-Set `retries: 2` on the five cadence jobs: first the targeted rerun, then, only if it passed,
-one full rerun whose result is the verdict. When a cadence run ends green with flaky test ids,
+Set `retries: 2` on the five cadence jobs and give `fast-full` a `retry_cmd`, so that every job
+runs first the targeted rerun, then, only if it passed, one full rerun whose result is the
+verdict. When a cadence run ends green with flaky test ids,
 `cadence.py` records them in the flaky-test record with source `rerun` and lists them on the
 `cadence` event.
 
@@ -63,8 +66,14 @@ one full rerun whose result is the verdict. When a cadence run ends green with f
 ### Config (`.nw/project.yaml`)
 
 `retries: 1` becomes `retries: 2` on `fast-full`, `integration`, `tui`, `remote` and `perf`.
-`project.cadence_gate` (`src/nightwright/agentic/project.py:351`) already copies `retries`
-into the gate dict, so local runs, remote worker runs and a red-main fix campaign's close
+`fast-full` also gets
+`retry_cmd: uv run pytest -q -n 0 -m "not (integration or tui or remote or perf)" {failing}`.
+Without it, the parentheses in its `cmd` match `gates._SHELL_OPS_RE`, `_targeted_ids` returns no
+ids, and the job would get two full reruns, no targeted rerun and no flaky record. The other
+four commands have no shell operators, so the ids are appended to `cmd`.
+
+`project.cadence_gate` (`src/nightwright/agentic/project.py:351`) already copies `retries` and
+`retry_cmd` into the gate dict, so local runs, remote worker runs and a red-main fix campaign's close
 re-run of its job (`gates.cadence_job_of`) all pick it up.
 
 The ladder then behaves as follows (unchanged code):
@@ -132,8 +141,9 @@ change it.
 
 ## Acceptance criteria
 
-- [ ] All five jobs under `cadence:` in `.nw/project.yaml` set `retries: 2`, and the project
-      config validates.
+- [ ] All five jobs under `cadence:` in `.nw/project.yaml` set `retries: 2`, each of them
+      yields targeted ids for a complete pytest failing list (so a targeted rerun runs), and the
+      project config validates.
 - [ ] A cadence run whose first attempt is red and whose targeted and full reruns pass is
       green: `ok` is `True`, no red episode opens, and there are three attempts.
 - [ ] That run's `cadence` event lists the flaky ids in `flaky`, and the flaky-test record
@@ -155,7 +165,10 @@ change it.
   - `tests/test_agentic_dogfood_config.py`, extend
     `test_dogfood_cadence_declares_the_five_heavy_jobs`: every job has `retries == 2`, and
     `remote_gates.job_timeout_s` of its `cadence_gate` is at least `3 * timeout_s` plus
-    `gate_budget_s` and below `MAX_JOB_TIMEOUT_S` (default settings).
+    `gate_budget_s` and below `MAX_JOB_TIMEOUT_S` (default settings). Also, for every job,
+    `gates._targeted_ids(P.cadence_gate(job), {'failing': ['tests/test_x.py::test_a'],
+    'failed': 1, 'errors': 0}, job['cmd'])` returns that id, and for `fast-full` the
+    `retry_cmd` keeps the marker expression and holds `{failing}`.
   - `tests/test_agentic_cadence_run.py` (keeps its one `fast` marker). New cases use a job
     with `results: {format: pytest}`, `retries: 2` and a shell script, kept outside the
     worktree, that prints a pytest-style short summary (like `PY_FAIL` in
