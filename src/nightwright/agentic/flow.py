@@ -108,6 +108,7 @@ _NODE_STATES = frozenset(_LEAF_OF) | frozenset(_PORTS)
 # waiting in one of these is waiting for the step ahead
 _HELD_STATES = frozenset({"QUEUED", "OPENING", "WAITING"})
 _HIGH_SEVERITIES = frozenset({"blocker", "critical", "major", "must_fix"})     # SPEC-0625
+DETAIL_MAX = 1000                        # a finding's text where no caller asks for more
 
 
 def definition() -> dict:
@@ -492,18 +493,42 @@ def _gate_marks(ledger) -> tuple:
     return passed, failed, timed
 
 
-def finding_groups(spec_id, ledger, leaf_of_persona, reports=()) -> list:
+def _verdict_parts(ev, verdict) -> tuple:
+    """SPEC-0647: `(problem, fix, done_when)` of a `finding` event, not cut. The fields of the one
+    matching item of its run's `verdict` when it has any, else split from the joined text."""
+    detail = str(ev.get("detail") or "")
+    split = PS.split_finding_text(detail)
+    if not isinstance(verdict, dict):
+        return split
+    hits = [item for key in ("findings", "must_fix") for item in verdict.get(key) or []
+            if isinstance(item, dict) and item.get("title") == ev.get("title")
+            and (item.get("files") or []) == (ev.get("files") or [])]
+    if len(hits) != 1:
+        return split
+    fix, done = (v.strip() if isinstance(v := hits[0].get(k), str) and v.strip() else None
+                 for k in ("suggested_fix", "acceptance"))
+    if fix is None and done is None:
+        return split
+    suffix = PS.finding_text(hits[0], "") or ""
+    problem = detail[:-len(suffix)].strip() or None if detail.endswith(suffix) else split[0]
+    return problem, fix, done
+
+
+def finding_groups(spec_id, ledger, leaf_of_persona, reports=(), detail_max=DETAIL_MAX) -> list:
     """SPEC-0625: the `finding` events above `info`, one group per `followups.finding_key`.
     `reports` are `(key, persona, loop, status)` next to the `prior_status` of the ledger's
     `run.end` verdicts. A loop is 1 plus the fix transitions before it, so it never restarts
-    with the loop budget."""
+    with the loop budget. SPEC-0647: `detail` and its `problem` / `fix` / `done_when` parts are
+    cut at `detail_max`, and `detail_cut` says one was."""
     groups: dict = {}
+    verdicts: dict = {}                                                 # run id -> verdict
     said = [(key, -1, loop, status) for key, _, loop, status in reports]   # (key, at, loop, status)
     loop = 1
     for at, ev in enumerate(ledger):
         loop += H.is_fix_loop(ev)
         verdict = ev.get("verdict")
         if ev.get("type") == "run.end" and ev.get("verdict_ok") is True and isinstance(verdict, dict):
+            verdicts[ev.get("run_id")] = verdict
             said += [(p["id"], at, loop, p["status"]) for p in verdict.get("prior_status") or []
                      if isinstance(p, dict) and isinstance(p.get("id"), str)
                      and p.get("status") in ("open", "fixed")]
@@ -522,7 +547,7 @@ def finding_groups(spec_id, ledger, leaf_of_persona, reports=()) -> list:
         group["severities"].append(ev.get("severity"))
         if persona and persona not in group["personas"]:
             group["personas"].append(persona)
-        group.update(title=title, files=files, detail=detail[:1000], last=at, persona=persona)
+        group.update(title=title, files=files, detail=detail, event=ev, last=at, persona=persona)
     rows = []
     for key, group in groups.items():
         mine = [r for r in said if r[0] == key]
@@ -534,11 +559,17 @@ def finding_groups(spec_id, ledger, leaf_of_persona, reports=()) -> list:
             status = None
         else:
             status = "open" if group["last"] > mine[-1][1] else mine[-1][3]
+        run_id = group["event"].get("run_id")
+        texts = (group["detail"], *_verdict_parts(group["event"],
+                                                  verdicts.get(run_id) if run_id else None))
+        detail, problem, fix, done_when = (t if t is None else t[:detail_max] for t in texts)
         rows.append((group["first"], {
             "key": key, "title": group["title"], "severity": (high or group["severities"])[-1],
             "personas": group["personas"],
             "node": "close" if persona == "close" else leaf_of_persona.get(persona),
-            "files": group["files"], "detail": group["detail"],
+            "files": group["files"], "detail": detail,
+            "detail_cut": any(t is not None and len(t) > detail_max for t in texts),
+            "problem": problem, "fix": fix, "done_when": done_when,
             "loops": sorted(group["loops"] | {r[2] for r in mine if r[3] == "open"}),
             "status": status}))
     rows.sort(key=lambda r: (r[1]["status"] in ("fixed", "waived"),
@@ -547,10 +578,10 @@ def finding_groups(spec_id, ledger, leaf_of_persona, reports=()) -> list:
 
 
 def overlay(state, ledger, *, runs, now, loop_max=None, waiting=None, gaps=(),
-            reviewers=(), reports=()) -> dict:
+            reviewers=(), reports=(), detail_max=DETAIL_MAX) -> dict:
     """The campaign on both views. `runs` is `history.campaign_history(...)["runs"]` (or
     `history.campaign_run_rows`); `reviewers` names further reviewer personas
-    (project-declared ones); `reports` goes to `finding_groups`."""
+    (project-declared ones); `reports` and `detail_max` go to `finding_groups`."""
     out = compact_overlay(state, ledger, loop_max=loop_max, waiting=waiting)
     pairs = _transitions(ledger)
     out["edges"], other = _counts(pairs)
@@ -605,7 +636,8 @@ def overlay(state, ledger, *, runs, now, loop_max=None, waiting=None, gaps=(),
                loop_cost_usd=_cost([r for r in runs if (r.get("loop") or 0) >= 1])[0] or 0,
                other=other, gaps=list(gaps),
                finished=state.get("state") in store.TERMINAL_STATES,
-               findings=finding_groups(state.get("spec_id"), ledger, leaf_of_persona, reports))
+               findings=finding_groups(state.get("spec_id"), ledger, leaf_of_persona, reports,
+                                       detail_max))
     return out
 
 

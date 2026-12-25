@@ -17,8 +17,8 @@
    (SPEC-0434) Every request is bounded by a timeout; an answered escalation leaves the inbox at
    once; a `bad_csrf` refreshes the page's CSRF value from `/` (a plan is retried once, an answer
    is re-planned and confirmed again); a poll that succeeds while the stream is down reopens it;
-   the header shows "data as of HH:MM:SS" and the chip reads live / stalled / polling /
-   reconnecting / offline.
+   the chip reads live / stalled / polling / reconnecting / offline and its tooltip shows
+   "data as of HH:MM:SS" (SPEC-0647).
    Every server value is rendered with textContent only. createApp(env) takes every browser
    object it touches, so the logic runs under node with a fake DOM (tests/js). */
 
@@ -1381,6 +1381,7 @@ function createApp(env) {
       st.shown.dot = a.level;
     }
     setText("reason", a.reason);
+    $("reason").title = a.reason;      /* SPEC-0647: a long reason is ellipsized */
     var msg = "";
     if (cs === "denied") msg = st.code === 403 ? MSG_403 : MSG_401;
     else if (cs === "error") msg = MSG_ERR;

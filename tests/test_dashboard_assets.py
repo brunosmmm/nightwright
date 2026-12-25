@@ -320,11 +320,17 @@ def test_css_layout_rules():
     assert "url(" not in css
 
 
+def header_markup():
+    return re.search(r'<div class="status">(.*?)</div>\s*<div id="banner"', shipped("index.html"),
+                     re.S).group(1)
+
+
 def test_theme_picker_is_labelled_tall_muted_and_focusable():
-    """SPEC-0646: a native select at the right of the "data as of" line."""
-    html = shipped("index.html")
-    line = re.search(r'<div class="subline">(.*?)</label>\s*</div>', html, re.S).group(1)
-    assert line.index('id="updated"') < line.index('<label class="theme muted">Theme')
+    """SPEC-0646: a native select; SPEC-0647: at the right end of the one row, its label visually
+    hidden."""
+    line = header_markup()
+    assert line.rindex("</a>") < line.index('<label class="theme muted"><span class="vh">Theme</span>')
+    assert declared(".vh")["position"] == "absolute" and declared(".vh")["width"] == "1px"
     select = re.search(r'<select id="theme" autocomplete="off">(.*?)</select>', line, re.S).group(1)
     assert re.findall(r'<option value="(\w+)">(\w+)</option>', select) == [
         ("auto", "Auto"), ("light", "Light"), ("dark", "Dark")]
@@ -342,7 +348,24 @@ def test_roadmap_blocks_have_a_grey_outline_and_new_ones_stay_dashed():
     assert declared("#road-list button.is-new")["border-style"] == "dashed"
 
 
-def test_the_live_pill_and_the_roadmap_link_sit_together():
-    """SPEC-0646: only the pill takes the free space."""
+def test_the_live_pill_and_the_links_sit_together():
+    """SPEC-0646: only the pill takes the free space. SPEC-0647: Campaigns, then Roadmap."""
     assert "margin-left" not in declared(".navlink")
     assert declared(".live")["margin-left"] == "auto"
+    line = header_markup()
+    order = [line.index(f'id="{i}"') for i in ("dot", "reason", "live")]
+    order += [line.index('<a class="navlink" href="#/">Campaigns</a>'),
+              line.index('<a class="navlink" href="#/roadmap">Roadmap</a>'),
+              line.index('id="theme"')]
+    assert order == sorted(order)
+    assert "subline" not in shipped("index.html") + shipped("app.css")
+
+
+def test_the_data_age_is_a_tooltip_of_the_live_pill():
+    """SPEC-0647: shown on hover and keyboard focus only."""
+    line = header_markup()
+    assert re.search(r'<span id="live"[^>]*tabindex="0" aria-describedby="updated">', line)
+    assert re.search(r'<span id="updated" class="tip muted" role="tooltip">', line)
+    assert declared(".tip")["display"] == "none" and declared(".tip")["position"] == "absolute"
+    for state in ("hover", "focus-visible"):
+        assert declared(f".live:{state} + .tip") == {"display": "block"}

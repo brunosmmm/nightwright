@@ -3,7 +3,7 @@ state, the ledger timeline as `nw campaign log` renders it, the runs as `nw camp
 them, the current run; SPEC-0433: the whole ledger as the `timeline.story` and its raw text per
 seq; SPEC-0611: the full flow definition, the campaign's `nw.flow.overlay.v1` and the runs
 older than the listed ones; SPEC-0622: `flow_medians`, when a reader is given; SPEC-0629: a parked
-campaign's `handover`) and the live run tail behind `GET /api/campaigns/<cid>/tail` (`Tailer`,
+campaign's `handover`; SPEC-0647: the ledger's structured `facts`) and the live run tail behind `GET /api/campaigns/<cid>/tail` (`Tailer`,
 the `nw campaign tail` renderer over `runs/<run>/stream.jsonl`).
 
 Built per request, read-only (no lock, no write), every section failing alone. Not imported by
@@ -19,6 +19,7 @@ from .. import artifacts as ART
 from .. import flow as FL
 from .. import flowread as FLR
 from .. import history as H
+from .. import runfacts as RF
 from .. import runs as RN
 from .. import store
 from .. import tail as TL
@@ -28,6 +29,7 @@ SCHEMA = "nw.dashboard.campaign.v1"
 TIMELINE_N = 40
 RUNS_N = 20
 BACKLOG_LINES = 400
+TEXT_MAX = RF.TEXT_MAX                  # SPEC-0647: a finding's or a fact's free text
 CID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 RUN_KEYS = ("persona", "model", "status", "started_at", "duration_s", "cost_usd", "exit_code",
@@ -37,6 +39,15 @@ RUN_KEYS = ("persona", "model", "status", "started_at", "duration_s", "cost_usd"
 def clean(text) -> str:
     """Plain text safe to show: control characters other than tab removed (ANSI escapes too)."""
     return _CTRL.sub("", str(text if text is not None else ""))
+
+
+def _cleaned(value):
+    """`value` with every string in it cleaned."""
+    if isinstance(value, dict):
+        return {k: _cleaned(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_cleaned(v) for v in value]
+    return clean(value) if isinstance(value, str) else value
 
 
 def valid_cid(cid) -> bool:
@@ -123,7 +134,7 @@ def build(cfg, cid, reader=None) -> dict | None:
     def overlay():
         events, gaps = ledger()
         return FLR.campaign_overlay(cfg, cid, st, events, now=dt.datetime.now().astimezone(),
-                                    gaps=gaps)
+                                    gaps=gaps, detail_max=TEXT_MAX)
 
     def artifacts():
         events, gaps = ledger()
@@ -134,13 +145,18 @@ def build(cfg, cid, reader=None) -> dict | None:
         return FLR.campaign_medians(cfg, cid, st, events, reader,
                                     now=dt.datetime.now().astimezone(), gaps=gaps)
 
+    def facts():
+        root = (st.get("repo") or {}).get("root")
+        return _cleaned(RF.facts(st, ledger()[0], now=dt.datetime.now().astimezone(),
+                                 reviewers=FLR._reviewer_names(root)))
+
     def handover():
         from . import parked as PK                  # SPEC-0629: it reads this module
         return PK.handover(cfg, cid, st, ledger()[0])
     for key, fn in (("state", lambda: _state(cfg, st)), ("handover", handover), ("timeline", lambda: _timeline(cfg, cid)),
                     ("runs", lambda: runs()[:RUNS_N]), ("older_runs", lambda: runs()[RUNS_N:]),
                     ("flow_definition", FL.full_definition), ("flow", overlay),
-                    ("artifacts", artifacts),
+                    ("artifacts", artifacts), ("facts", facts),
                     *([("flow_medians", medians)] if reader is not None else [])):
         try:
             doc[key] = fn()

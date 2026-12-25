@@ -1,6 +1,7 @@
 """SPEC-0640: the home page's In flight rows as a browser lays them out, narrow and wide. The
 page's own files are inlined into one document with `fetch` answering a snapshot, and measured in
-a headless Chromium; skipped where none is installed. SPEC-0646: the header and its theme picker."""
+a headless Chromium; skipped where none is installed. SPEC-0646: the header and its theme picker; SPEC-0647:
+the one-row header."""
 import html
 import json
 import os
@@ -12,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from fixtures.dashboard_data import seed_flow
+from nightwright.agentic.dashboard import campaign as CP
 from nightwright.agentic.dashboard import snapshot as SN
 from waits import WAIT_S
 
@@ -52,24 +54,33 @@ HEADER_MEASURE = """
 setTimeout(function () {
   var box = function (s) {
     var r = document.querySelector(s).getBoundingClientRect();
-    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, height: r.height };
+    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width,
+             height: r.height };
   };
-  var out = document.body.appendChild(document.createElement("pre"));
-  out.id = "layout";
-  out.textContent = JSON.stringify({
+  var $ = function (id) { return document.getElementById(id); };
+  var got = {
     view: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth,
     background: getComputedStyle(document.body).backgroundColor,
-    theme: document.getElementById("theme").value,
-    reason: document.getElementById("reason").textContent,
-    top: box("#topbar"), status: box(".status"), select: box("#theme"), updated: box("#updated"),
-    live: box("#live"), link: box(".navlink") });
+    theme: $("theme").value, reason: $("reason").textContent, title: $("reason").title,
+    cut: $("reason").scrollWidth > $("reason").clientWidth,
+    drill: !$("drill").classList.contains("hidden"),
+    top: box("#topbar"), status: box(".status"), select: box("#theme"), dot: box("#dot"),
+    text: box("#reason"), live: box("#live"), campaigns: box('.status a[href="#/"]'),
+    roadmap: box('.status a[href="#/roadmap"]'), updated: box("#updated") };
+  $("live").focus();
+  got.focused = { updated: box("#updated"), top: box("#topbar"),
+                  scroll: document.documentElement.scrollWidth };
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify(got);
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
 }, 500);
 """
 
 
-def page(snapshot, measure_js=MEASURE, stored=None):
+def page(snapshot, measure_js=MEASURE, stored=None, drill=None):
     """index.html with its stylesheet and scripts inlined, and `snapshot` behind `fetch`.
-    `stored` is the theme in `localStorage` before theme.js runs."""
+    `stored` is the theme in `localStorage` before theme.js runs; `drill` answers a campaign."""
     doc = (STATIC / "index.html").read_text(encoding="utf-8")
     doc = re.sub(r'<script src="[^"]*" defer></script>\n', "", doc)
     theme = (STATIC / "theme.js").read_text(encoding="utf-8")
@@ -80,8 +91,10 @@ def page(snapshot, measure_js=MEASURE, stored=None):
     css = (STATIC / "app.css").read_text(encoding="utf-8")
     doc = doc.replace('<link rel="stylesheet" href="/app.css">', f"<style>{css}</style>")
     data = json.dumps(json.dumps(snapshot)).replace("</", "<\\/")
+    campaign = json.dumps(json.dumps(drill)).replace("</", "<\\/")
     stub = ("window.TextDecoder = undefined;"          # no live stream, polling only
-            f"window.fetch = async function () {{ return new Response({data}, "
+            "window.fetch = async function (url) { return new Response("
+            f"String(url).indexOf('/api/campaigns/') < 0 ? {data} : {campaign}, "
             "{ status: 200, headers: { etag: 'r1' } }); };")
     sources = [stub, *((STATIC / n).read_text(encoding="utf-8") for n in SCRIPTS), measure_js]
     scripts = "".join(f"<script>{s}</script>\n" for s in sources)
@@ -148,9 +161,10 @@ def header_snapshot(tmp_path_factory):
     return snapshot
 
 
-def header(snapshot, tmp_path, width, stored=None, long_reason=False):
+def header(snapshot, tmp_path, width, stored=None, long_reason=False, drill=None):
     """The header's measures, with the runner and conductor up (the one-line "all good") or a
-    health reason with everything amber in it."""
+    health reason with everything amber in it. Under 500 px the page is measured in a frame that
+    wide, as a headless window may not get so narrow; `drill` opens that campaign."""
     runner = {"lease": {"held": True, "stale": long_reason}, "draining": long_reason,
               "runner_code": {"stale": long_reason}}
     doc = {**snapshot, "inbox": {}, "health": {"runner": runner, "conductor": {"pid": 1}}}
@@ -158,8 +172,19 @@ def header(snapshot, tmp_path, width, stored=None, long_reason=False):
         doc["inbox"] = {"escalations": {"error": "unreadable"}, "parks": [{}, {}, {}]}
         doc["health"]["stewards"] = {"error": "unreadable"}
     out = tmp_path / "header.html"
-    out.write_text(page(doc, HEADER_MEASURE, stored), encoding="utf-8")
-    return measure(out, width)
+    out.write_text(page(doc, HEADER_MEASURE, stored, drill), encoding="utf-8")
+    fragment = f"#/c/{drill['campaign']}" if drill else ""
+    if width >= 500:
+        assert not drill
+        return measure(out, width)
+    frame = tmp_path / "frame.html"
+    frame.write_text(
+        '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+        'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+        'p.textContent = e.data; });</script>'
+        f'<iframe src="header.html{fragment}" style="border:0;width:{width}px;height:800px">'
+        '</iframe></body>', encoding="utf-8")
+    return measure(frame, 800)
 
 
 @pytest.mark.parametrize("stored,background", [("dark", "rgb(15, 17, 21)"),
@@ -169,25 +194,90 @@ def test_a_stored_theme_colours_the_page(header_snapshot, tmp_path, stored, back
     assert (got["background"], got["theme"]) == (background, stored)
 
 
-@pytest.mark.parametrize("width", [390, 1280])
+def one_line(a, b):
+    return a["top"] < b["bottom"] and a["bottom"] > b["top"]
+
+
+@pytest.mark.parametrize("width", [821, 1280])
 @pytest.mark.parametrize("long_reason", [False, True])
-def test_the_header_holds_the_picker_and_groups_the_pill_with_the_link(
-        header_snapshot, tmp_path, width, long_reason):
+def test_the_wide_header_is_one_row_of_44_px(header_snapshot, tmp_path, width, long_reason):
     got = header(header_snapshot, tmp_path, width, long_reason=long_reason)
     if got["view"] > width:
         pytest.skip("this Chromium has a wider minimum window")
     assert got["theme"] == "auto"
     assert got["scroll"] <= got["view"]
+    assert got["status"]["height"] == 44
+    assert got["top"]["height"] <= 45                                    # and its border
     assert got["select"]["height"] >= 44
+    order = ["dot", "text", "live", "campaigns", "roadmap", "select"]
+    for left, right in zip(order, order[1:]):
+        assert got[left]["right"] <= got[right]["left"], (left, right)
+        assert one_line(got[left], got[right]), (left, right)
     assert got["select"]["right"] >= got["status"]["right"] - 1          # at the right end
-    assert got["updated"]["right"] <= got["select"]["left"]              # the same line
-    assert got["updated"]["top"] < got["select"]["bottom"]
-    assert got["updated"]["bottom"] > got["select"]["top"]
-    assert got["link"]["right"] >= got["status"]["right"] - 1
-    assert 0 <= got["link"]["left"] - got["live"]["right"] <= 10         # the status gap
+    assert 0 <= got["campaigns"]["left"] - got["live"]["right"] <= 10    # the status gap
+    assert got["title"] == got["reason"]
     if long_reason:
         assert got["reason"].startswith("stale lease, draining, stale code, "), got["reason"]
         assert "in error" in got["reason"]
     else:
         assert got["reason"] == "all good"
-        assert got["top"]["height"] <= 100
+    # the data's age is a tooltip of the pill: hidden, shown on focus, over the page
+    assert got["updated"]["height"] == 0
+    assert got["focused"]["updated"]["height"] > 0
+    assert got["focused"]["updated"]["top"] >= got["status"]["bottom"] - 1
+    assert got["focused"]["updated"]["right"] <= got["view"]
+    assert got["focused"]["top"]["height"] == got["top"]["height"]
+
+
+@pytest.fixture(scope="module")
+def drill_doc(tmp_path_factory):
+    seeded = seed_flow(tmp_path_factory.mktemp("drill") / "data")
+    cid = SN.build(seeded["cfg"])["active"][0]["campaign"]
+    return CP.build(seeded["cfg"], cid)
+
+
+@pytest.mark.parametrize("view", ["home", "drilldown"])
+@pytest.mark.parametrize("long_reason", [False, True])
+def test_a_phone_header_takes_two_lines_and_nothing_scrolls_sideways(
+        header_snapshot, drill_doc, tmp_path, view, long_reason):
+    got = header(header_snapshot, tmp_path, 360, long_reason=long_reason,
+                 drill=drill_doc if view == "drilldown" else None)
+    assert got["view"] == 360
+    assert got["drill"] is (view == "drilldown")
+    assert got["scroll"] <= got["view"]
+    assert got["focused"]["scroll"] <= got["view"]
+    assert got["top"]["height"] <= 89
+    assert got["select"]["height"] >= 44
+    assert one_line(got["dot"], got["live"]) and one_line(got["campaigns"], got["select"])
+    assert got["campaigns"]["right"] <= got["roadmap"]["left"]
+    assert got["select"]["right"] >= got["status"]["right"] - 1
+    assert got["updated"]["height"] == 0
+    assert got["focused"]["updated"]["height"] > 0
+    assert got["focused"]["updated"]["left"] >= 0
+
+
+OFFLINE_MEASURE = """
+setTimeout(function () {
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  var $ = function (id) { return document.getElementById(id); };
+  var row = document.querySelector(".status").getBoundingClientRect();
+  var banner = $("banner").getBoundingClientRect();
+  out.textContent = JSON.stringify({ reason: $("reason").textContent, pill: $("live").textContent,
+    tip: $("updated").getBoundingClientRect().height, banner: $("banner").textContent,
+    row: { bottom: row.bottom, height: row.height }, top: banner.top, height: banner.height });
+}, 500);
+"""
+
+
+def test_an_offline_page_says_so_in_words_and_the_banner_has_its_own_line(header_snapshot,
+                                                                          tmp_path):
+    doc = page(header_snapshot, OFFLINE_MEASURE)
+    doc = doc.replace("window.fetch = async function (url) { return",
+                      "window.fetch = async function (url) { throw new Error('down'); return")
+    out = tmp_path / "offline.html"
+    out.write_text(doc, encoding="utf-8")
+    got = measure(out, 821)
+    assert (got["reason"], got["pill"], got["tip"]) == ("offline", "offline", 0)
+    assert got["banner"] and got["height"] > 0
+    assert got["row"]["height"] == 44 and got["top"] >= got["row"]["bottom"]

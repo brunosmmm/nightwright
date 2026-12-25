@@ -189,3 +189,36 @@ def test_serving_drilldowns_and_tails_writes_nothing(world):
         assert get(world["port"], f"/api/campaigns/{ACTIVE}")[0] == 200
         assert get(world["port"], f"/api/campaigns/{ACTIVE}/tail?run=001")[0] == 200
     assert tree() == before
+
+
+def test_the_endpoint_carries_facts_and_long_findings(world, monkeypatch):
+    """SPEC-0647: the drilldown sends a finding whole where `nw campaign flow` cuts it."""
+    cfg = world["cfg"]
+    S.append_event(cfg, ACTIVE, "finding", {
+        "persona": "test_reviewer", "severity": "major", "gate": None, "title": "long one", "files": [],
+        "detail": "x" * 5000 + "\nFix: shorten"})
+    S.append_event(cfg, ACTIVE, "park", {"reason": "human", "detail": "why\x1b[31m",
+                                         "resume_to": "GATING"})
+    st, body = get(world["port"], f"/api/campaigns/{ACTIVE}")
+    assert st == 200
+    d = json.loads(body)
+    (row,) = [f for f in d["flow"]["findings"] if f["title"] == "long one"]
+    assert (len(row["problem"]), row["fix"], row["done_when"]) == (5000, "shorten", None)
+    assert len(row["detail"]) > 5000 and row["detail_cut"] is False
+    assert d["facts"]["schema"] == "nw.campaign.facts.v1" and d["facts"]["rounds"] == []
+    assert d["facts"]["parks"][-1]["detail"] == "why[31m"
+    assert d["facts"]["visits"]
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    result = CliRunner().invoke(cli, ["campaign", "flow", ACTIVE, "--json"])
+    assert result.exit_code == 0, result.output
+    (short,) = [f for f in json.loads(result.output)["findings"] if f["title"] == "long one"]
+    assert len(short["detail"]) == 1000 and short["detail_cut"] is True
+
+
+def test_a_facts_failure_fails_alone(world, monkeypatch):
+    def boom(*a, **k):
+        raise ValueError("no facts")
+    monkeypatch.setattr(CP.RF, "facts", boom)
+    d = CP.build(world["cfg"], ACTIVE)
+    assert d["facts"] == {"error": "ValueError: no facts"}
+    assert d["flow"]["nodes"] and d["runs"] and d["story"]["loops"] is not None

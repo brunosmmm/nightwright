@@ -17,12 +17,11 @@
   <div class="status">
     <span id="dot" class="dot grey" role="img" aria-label="health"></span>
     <span id="reason" class="reason">loading</span>
-    <span id="live" class="live is-polling">polling</span>
+    <span id="live" class="live is-polling" tabindex="0" aria-describedby="updated">polling</span>
+    <span id="updated" class="tip muted" role="tooltip">waiting for data</span>
+    <a class="navlink" href="#/">Campaigns</a>
     <a class="navlink" href="#/roadmap">Roadmap</a>
-  </div>
-  <div class="subline">
-    <div id="updated" class="muted">waiting for data</div>
-    <label class="theme muted">Theme
+    <label class="theme muted"><span class="vh">Theme</span>
       <select id="theme" autocomplete="off">
         <option value="auto">Auto</option>
         <option value="light">Light</option>

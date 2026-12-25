@@ -2,7 +2,7 @@
 id: SPEC-0647
 title: "Run page redesign 1/3: one-line dashboard header, and full findings, scores and checks as data"
 short_title: "Run page 1/3: header and data"
-status: accepted
+status: done
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -153,31 +153,31 @@ text. A value the ledger lacks is null. Every list is in ledger order and may be
 
 ## Acceptance criteria
 
-- [ ] At 821 px and 1280 px the header row is one line, 44 px high, holding in order the dot and
+- [x] At 821 px and 1280 px the header row is one line, 44 px high, holding in order the dot and
       reason, then at the right the live pill, Campaigns, Roadmap and the Theme picker.
-- [ ] At 360 px no view scrolls sideways and the header takes at most two lines.
-- [ ] The Campaigns link opens the home view and the Roadmap link opens `#/roadmap`.
-- [ ] The Theme picker behaves as in SPEC-0646.
-- [ ] "data as of … checked … ago" shows on hover and on keyboard focus of the live pill, and
+- [x] At 360 px no view scrolls sideways and the header takes at most two lines.
+- [x] The Campaigns link opens the home view and the Roadmap link opens `#/roadmap`.
+- [x] The Theme picker behaves as in SPEC-0646.
+- [x] "data as of … checked … ago" shows on hover and on keyboard focus of the live pill, and
       not otherwise.
-- [ ] Stale, reconnecting, stalled and offline are readable as words without hover, and a
+- [x] Stale, reconnecting, stalled and offline are readable as words without hover, and a
       banner takes its own line.
-- [ ] The campaign endpoint sends a 5,000-character finding detail whole with
+- [x] The campaign endpoint sends a 5,000-character finding detail whole with
       `detail_cut: false`, and cuts a 25,000-character one to 20,000 with `detail_cut: true`.
-- [ ] `nw campaign flow` still cuts `detail` at 1,000 characters.
-- [ ] `problem`, `fix` and `done_when` come from the verdict's fields when the ledger has them,
+- [x] `nw campaign flow` still cuts `detail` at 1,000 characters.
+- [x] `problem`, `fix` and `done_when` come from the verdict's fields when the ledger has them,
       from the joined text otherwise, and are null when absent.
-- [ ] A round where every reviewer passed with combined score 64 of 80 reports `score: 64`,
+- [x] A round where every reviewer passed with combined score 64 of 80 reports `score: 64`,
       `pass_score: 80`, `outcome: "fix"`, `passed: false`, `all_reviewers_passed: true` and
       `failed_on_score: true`, including when it is the last round and the campaign was resumed.
-- [ ] A round with a reviewer still running, a reviewer run with `verdict_ok` false, or no
+- [x] A round with a reviewer still running, a reviewer run with `verdict_ok` false, or no
       `review_outcome` reports `all_reviewers_passed: false`; a running or unusable run is still
       listed, with null `verdict`, `score` and `findings`.
-- [ ] A failed gate check appears with its name, `result: "fail"` and seconds.
-- [ ] A campaign with no review yet has `facts.rounds == []` and the endpoint still answers.
-- [ ] `facts.visits` gives each visit's start, end, round and run ids; `decisions`, `parks`,
+- [x] A failed gate check appears with its name, `result: "fail"` and seconds.
+- [x] A campaign with no review yet has `facts.rounds == []` and the endpoint still answers.
+- [x] `facts.visits` gives each visit's start, end, round and run ids; `decisions`, `parks`,
       `resumes` and `commits` carry their time and text (hash and subject for commits).
-- [ ] No existing key of the campaign endpoint or the overlay is removed or changes type.
+- [x] No existing key of the campaign endpoint or the overlay is removed or changes type.
 
 ## Test plan
 
@@ -208,6 +208,37 @@ text. A value the ledger lacks is null. Every list is in ledger order and may be
 - **Regression guard:** the existing flow, dashboard campaign, page-logic and theme tests pass;
   `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-12-25)
+
+- `uv run pytest` on `tests/test_run_facts.py` (new), `test_flow.py`, `test_flow_node_metrics.py`,
+  `test_dashboard_campaign.py`, `test_dashboard_assets.py`, `test_dashboard_layout.py` (13
+  passed, none skipped), `test_dashboard_page.py`, `test_dashboard_page_logic.py`,
+  `test_dashboard_theme.py`, `test_dashboard_tokens.py`, `test_dashboard_imports.py`,
+  `test_dashboard_flow_drill.py`, `test_dashboard_packaging.py`, `test_dashboard_readonly.py`,
+  `test_dashboard_answer_page.py`, `test_dashboard_parked.py`, `test_dashboard_live.py` and
+  `test_test_waits.py`: all pass (one manual-only test skipped by design). The affected tests
+  were left to gating.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
+- Manual, against a dashboard server started from the worktree on seeded data, in headless
+  Chromium driven over its debugging pipe, at 1280, 821 and 360 px in light and dark: header
+  44 px (88 px at 360 px), no sideways scroll, the tooltip hidden at rest and shown on hover; Tab
+  focuses the live pill and shows it; Roadmap and Campaigns open their views; with the server
+  stopped the pill and reason say `offline` and the banner shows. Screenshots checked against the
+  mockup.
+
+### As shipped
+
+- An unscored round closes at a transition to any state other than `REVIEWING`, `PARKED` or
+  `WAITING` (the spec review asked for this; `WAITING` is kept open too, as a resume without a
+  free slot passes through it on the way back to `REVIEWING`).
+- A `note` decision's `text` is the note's `text` verbatim: nothing is parsed out of story or
+  note text. A `human_decision` falls back `label`, `text`, `reason`, `choice`.
+- A visit holds the runs with `start <= run.start < end` (the open last visit includes `end`).
+- The header takes its second line at 640 px (40rem) and below, where the reason's line is 44 px
+  high; from 641 px up it is one row.
+- The layout tests measure 360 px inside a frame of that width, for the home and drilldown views,
+  and also check the offline words and the banner's own line.
+
 ## Rollout / migration
 
 No data migration: everything is derived from existing ledgers, and older ledgers yield null
@@ -215,11 +246,11 @@ where an event or field is missing. Restarting the dashboard service picks up th
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated (status and date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated (status and date).
 
 ## Open questions
 

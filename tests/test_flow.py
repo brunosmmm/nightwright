@@ -668,3 +668,73 @@ def test_cli_text_labels_agent_time(invoke):
     assert _cells(result.output, "reviewers")[2] == "90000s agent (most time)"
     assert _cells(result.output, "implement")[2] == "60s"
     assert _cells(result.output, "review")[2].endswith("s")          # wall time, unlabelled
+
+
+# ---- SPEC-0647: a finding in full and in parts ------------------------------------------
+
+def _finding_ledger(item, *, detail=None, verdict=True, verdict_ok=True, run_id="r1"):
+    """A reviewer's `run.end` and the `finding` event the queue records for `item`."""
+    end = {"type": "run.end", "run_id": run_id, "verdict_ok": verdict_ok, "ts": _ts(1),
+           "verdict": {"findings": [item]} if verdict else None}
+    event = {"type": "finding", "persona": "test_reviewer", "severity": "major", "ts": _ts(1),
+             "title": item["title"], "files": list(item.get("files") or []), "run_id": run_id,
+             "detail": Q.finding_detail(item) if detail is None else detail}
+    return [end, event]
+
+
+def _finding(ledger, **kw):
+    (row,) = _overlay(_state("REVIEWING"), ledger, **kw)["findings"]
+    return row
+
+
+def test_a_long_finding_is_cut_at_the_callers_limit():
+    item = {"title": "t", "detail": "x" * 5000, "files": ["a.py"]}
+    short = _finding(_finding_ledger(item))
+    assert (len(short["detail"]), len(short["problem"]), short["detail_cut"]) == (1000, 1000, True)
+    full = _finding(_finding_ledger(item), detail_max=20_000)
+    assert full["detail"] == full["problem"] == "x" * 5000 and full["detail_cut"] is False
+    huge = _finding(_finding_ledger({**item, "detail": "y" * 25_000}), detail_max=20_000)
+    assert len(huge["detail"]) == 20_000 and huge["detail_cut"] is True
+
+
+def test_parts_come_from_the_verdict_fields():
+    item = {"title": "t", "detail": "it breaks\nDone when: quoted", "files": ["a.py"],
+            "suggested_fix": "do\nthis", "acceptance": "it works", "trigger": "on tuesdays"}
+    row = _finding(_finding_ledger(item))
+    assert row["problem"] == "it breaks\nDone when: quoted\ntrigger: on tuesdays"
+    assert (row["fix"], row["done_when"]) == ("do\nthis", "it works")
+    assert row["detail_cut"] is False
+
+
+@pytest.mark.parametrize("kw", [{"verdict": False}, {"verdict_ok": False}])
+def test_parts_come_from_the_joined_text_without_a_usable_verdict(kw):
+    item = {"title": "t", "detail": "broken\nbadly", "suggested_fix": "mend\nit",
+            "acceptance": "mended\nfully"}
+    row = _finding(_finding_ledger(item, **kw))
+    assert (row["problem"], row["fix"], row["done_when"]) == ("broken\nbadly", "mend\nit",
+                                                              "mended\nfully")
+
+
+def test_parts_that_are_absent_are_null():
+    def parts(detail):
+        row = _finding(_finding_ledger({"title": "t", "detail": "d"}, detail=detail))
+        return row["problem"], row["fix"], row["done_when"]
+
+    assert parts("only the problem") == ("only the problem", None, None)
+    assert parts("p\nFix: f") == ("p", "f", None)
+    assert parts("p\nDone when: w") == ("p", None, "w")
+    assert parts("") == (None, None, None)
+
+
+@pytest.mark.parametrize("item", [
+    {"detail": "p\nsecond", "suggested_fix": "f\nmore", "acceptance": "w\nmore"},
+    {"detail": "p"}, {"suggested_fix": "f"}, {"acceptance": "w"},
+    {"detail": "Fix: in prose\np", "acceptance": "w"}, {}])
+def test_split_finding_text_inverts_finding_text(item):
+    text = PS.finding_text(item)
+    problem, fix, done_when = PS.split_finding_text(text)
+    again = {"detail": problem, "suggested_fix": fix, "acceptance": done_when}
+    assert PS.finding_text(again) == text
+    if "suggested_fix" in item:
+        assert (problem, fix, done_when) == (item.get("detail"), item["suggested_fix"],
+                                             item.get("acceptance"))

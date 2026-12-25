@@ -583,6 +583,19 @@ def finding_text(f: dict, detail=None) -> str | None:
     return "\n".join(lines) or None
 
 
+def split_finding_text(text) -> tuple:
+    """SPEC-0647: the inverse of `finding_text`, `(problem, fix, done_when)`. `done_when` follows
+    the last line that starts `Done when: `, `fix` the last `Fix: ` line before it; a missing or
+    blank part is None."""
+    rest = "\n" + (text if isinstance(text, str) else "")
+    parts = {}
+    for label in ("Done when", "Fix"):
+        head, mark, tail = rest.rpartition(f"\n{label}: ")
+        if mark:
+            rest, parts[label] = head, tail.strip() or None
+    return rest.strip() or None, parts.get("Fix"), parts.get("Done when")
+
+
 def render_pending_brief(brief) -> str:
     if not brief:
         return "(none)"

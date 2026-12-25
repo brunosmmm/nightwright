@@ -20,9 +20,10 @@ MEDIAN_DAYS = 30                                        # SPEC-0622: the project
 COST_SAMPLES_MIN = 5                                    # SPEC-0624: fewer give no typical cost
 
 
-def campaign_overlay(cfg, cid, state, events, *, now, gaps=()) -> dict:
+def campaign_overlay(cfg, cid, state, events, *, now, gaps=(),
+                     detail_max=FL.DETAIL_MAX) -> dict:
     """The overlay of `cid` from its already-read `state` and ledger `events` (with the `gaps`
-    of that read, `history.read_ledger_with_gaps`)."""
+    of that read, `history.read_ledger_with_gaps`); `detail_max` cuts a finding's texts."""
     runs, gaps = H.campaign_run_rows(cfg, cid, state, events, now=now, gaps=gaps)
     root = (state.get("repo") or {}).get("root")
     try:
@@ -35,7 +36,8 @@ def campaign_overlay(cfg, cid, state, events, *, now, gaps=()) -> dict:
         reviewers = []
     return FL.overlay(state, events, runs=runs, now=now, loop_max=loop_max,
                       waiting=JY.waiting_for(state, events, now=now), gaps=gaps,
-                      reviewers=reviewers, reports=_waived_reports(cfg, cid))
+                      reviewers=reviewers, reports=_waived_reports(cfg, cid),
+                      detail_max=detail_max)
 
 
 def _waived_reports(cfg, cid) -> list:
