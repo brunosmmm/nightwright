@@ -2,7 +2,7 @@
 id: SPEC-0649
 title: "Run page: dataflow drawing corrections (line widths, triage steps always drawn)"
 short_title: "Run page: dataflow drawing corrections"
-status: accepted
+status: done
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -149,24 +149,24 @@ status word of section 2, `asked for a fix` and `no waivers` are shown in full.
 
 ## Acceptance criteria
 
-- [ ] AC1: A reviewer's line width follows the artifacts `findings` count, so a round whose findings
+- [x] AC1: A reviewer's line width follows the artifacts `findings` count, so a round whose findings
       are all repeats draws lines wider than the minimum; without that count it follows the number
       of marks, hidden ones included.
-- [ ] AC2: Every round, and a spec-only campaign, draws Spec review, Gate triage, Triage and
+- [x] AC2: Every round, and a spec-only campaign, draws Spec review, Gate triage, Triage and
       Divergence in the same places, with no empty column in the Review frame.
-- [ ] AC3: A step that did not run is faint and dashed and reads `not needed`, `not run here` or
+- [x] AC3: A step that did not run is faint and dashed and reads `not needed`, `not run here` or
       `not yet` by the table of section 2; Spec review shows its figures in every round when it ran.
-- [ ] AC4: A step that did not run opens by click, tap and Enter, shows its explanation line and
+- [x] AC4: A step that did not run opens by click, tap and Enter, shows its explanation line and
       filters the timeline and runs.
-- [ ] AC5: Triage shows the number of findings it waived, or `no waivers`, when it ran.
-- [ ] AC6: A review send-back line starts at the Triage box; a gates send-back line crosses no box.
-- [ ] AC7: A round where gate triage ran after closing shows the thin red line from Closing to Gate
+- [x] AC5: Triage shows the number of findings it waived, or `no waivers`, when it ran.
+- [x] AC6: A review send-back line starts at the Triage box; a gates send-back line crosses no box.
+- [x] AC7: A round where gate triage ran after closing shows the thin red line from Closing to Gate
       triage with its label, also without a failed gate event; other rounds do not.
-- [ ] AC8: With no other transition and no unplaced run, the page shows neither "Other transitions"
+- [x] AC8: With no other transition and no unplaced run, the page shows neither "Other transitions"
       nor "none"; with either, the list is shown as before, and gap lines still show.
-- [ ] AC9: At 1280x680 every box text lies inside its box, and the thin line's label overlaps no
+- [x] AC9: At 1280x680 every box text lies inside its box, and the thin line's label overlaps no
       box or other label.
-- [ ] AC10: The drawing works in light and dark at 1440x900, 1280x680 and 390x844 with no CSP
+- [x] AC10: The drawing works in light and dark at 1440x900, 1280x680 and 390x844 with no CSP
       violation, and no page-wide sideways scroll.
 
 ## Test plan
@@ -201,17 +201,43 @@ status word of section 2, `asked for a fix` and `no waivers` are shown in full.
 - **Regression guard:** the existing dashboard tests (assets, tokens, packaging, parked actions,
   aggregate view) pass; `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-12-25)
+
+- `uv run pytest -q tests/test_dashboard*.py` without the page-logic and layout modules: 760 passed,
+  3 skipped, 1 failed (the colour guard below); `tests/test_dashboard_tokens.py` passed (23) after
+  `.run-regate` was added to its list.
+- `uv run pytest -q tests/test_dashboard_page_logic.py` (both JS test files run from it): 12 passed.
+- `uv run pytest -q tests/test_dashboard_layout.py`: 17 passed, none skipped.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
+- The affected-test selection and the full suite were left to gating (SPEC-0645).
+- Manual verification, scripted in headless Chromium against the dashboard served from the worktree
+  on loopback, at 1440x900, 1280x680 and 390x844, light and dark: every round of
+  `IDEA-1596-20261223-1caa` (SPEC-0643), the SPEC-0646 campaign and the spec-only campaign
+  `IDEA-1628-20261225-30df`. No box text outside its box, nothing over the thin line's label, no
+  page-wide sideways scroll, no CSP violation; a not-run box opened and showed its line. SPEC-0643
+  rounds 2 to 4 draw widths for 1, 4 and 1 findings, and round 4 has the thin line. The only console
+  errors were 503 answers from the tail and stream endpoints while the script reloaded pages.
+  Screenshots were compared with the mockup; the gates send-back line, which none of those campaigns
+  has, was checked on a fixture.
+
+### As shipped
+
+- When the thin line and a send-back line from Closing are in the same round, the send-back line
+  leaves the Closing box 24 px right of its middle, so the two do not run on top of each other.
+- The Review frame is 4 px shorter, which leaves the thin line's lane below it.
+- `tests/test_dashboard_tokens.py` lists `.run-regate` among the users of `--c-fail`.
+
 ## Rollout / migration
 
 No data migration and no API change. Restarting the dashboard service picks up the new page.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated (status and date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated (status and date).
 
 ## Open questions
 

@@ -19,6 +19,13 @@
                    gate_run: "gates", gate_triage: "gate_triage", review_packet: "packet",
                    collator: "collator", review_triage: "review_triage", divergence: "divergence",
                    close: "close" };
+  /* SPEC-0649: the steps drawn in every round, run or not, and what each one does */
+  var STEPS = {
+    spec_review: "Reviews the spec before it is accepted.",
+    gate_triage: "Runs when a check fails, to find out why.",
+    review_triage: "Decides which review findings to waive and which go back.",
+    divergence: "Steps in when fix rounds keep raising new findings."
+  };
 
   function isErr(v) {
     return v !== null && typeof v === "object" && !Array.isArray(v) &&
@@ -152,7 +159,7 @@
 
   function runModel(doc, picked) {
     var out = { ok: false, identity: identity(doc), rounds: [], round: null, newest: null,
-                boxes: [], back: null, letThrough: null };
+                boxes: [], back: null, letThrough: null, regate: null };
     if (!good(doc.facts) || !good(doc.flow)) return out;
     out.ok = true;
     var facts = doc.facts, flow = doc.flow, state = good(doc.state) ? doc.state.state : flow.state;
@@ -234,11 +241,14 @@
                  label: f.title + ", " + words(f.severity || "unrated") + (f.status ? ", " + f.status : "") };
       });
       var passed = r.verdict === "pass";
+      /* the artifacts count repeats too; `facts` counts only new findings */
+      var theirs = list(art.entry && art.entry.reviewers).filter(function (a) { return a.persona === r.persona; })[0];
       var score = running ? "running" : r.verdict === null && r.score === null ? "no result" :
         (passed ? "✓" : "✗") + (num(r.score) === null ? "" : " " + r.score);
       boxes.push(box("rev:" + r.persona, "reviewers", words(r.persona), [score],
         { persona: r.persona, running: running, marks: marks, bad: !running && !!r.verdict && !passed,
-          good: !running && passed, found: num(r.findings) || 0 }));
+          good: !running && passed,
+          found: theirs && Number.isInteger(theirs.findings) ? theirs.findings : marks.length }));
     });
     if (!reviewers.length) boxes.push(box("rev:none", "reviewers", "Reviewers", ["not reached"], { off: true }));
 
@@ -259,29 +269,38 @@
       boxes.push(notYet("close", "close", state === "MERGED" && n === newest ? "Merged" : "Closing"));
     }
 
-    /* the steps drawn only where a run of them exists */
-    var specRuns = round === 1 ? runsAt(spec, "spec_review") : [];
-    if (specRuns.length) {
-      var raised = findings.filter(function (f) { return f.node === "spec_review"; }).length;
-      boxes.push(box("spec_review", "spec_review", "Spec review", [count(raised, "finding")]));
+    var unfinished = !flow.finished && ["MERGED", "HANDED_OFF", "ABANDONED"].indexOf(state) < 0;
+    var ahead = unfinished && n === newest;          /* both null before the first round */
+    /* `lines` is null when the step did not run; then it says the first word that applies */
+    function step(id, title, lines, needless, coming, more) {
+      var b = box(id, id, title, lines || [needless ? "not needed" : coming ? "not yet" : "not run here"], more);
+      if (!lines) { b.off = true; b.about = STEPS[id]; }
+      boxes.push(b);
     }
+    var raised = findings.filter(function (f) { return f.node === "spec_review"; }).length;
+    step("spec_review", "Spec review", runsAt(spec, "spec_review").length ? [count(raised, "finding")] : null,
+         false, unfinished && newest === null);
     var higher = numbers.indexOf(n) < numbers.length - 1;
     var gt = last(runsAt(visits, "gate_triage"));
-    if (gt) {
-      boxes.push(box("gate_triage", "gate_triage", "Gate triage",
-        [said(gt) === "fix" ? "asked for a fix" : words(said(gt) || "ran")]));
-    }
-    var rt = last(runsAt(visits, "review_triage"));
-    if (rt) {
-      var waived = findings.filter(function (f) {
-        return f.status === "waived" && Math.max.apply(null, list(f.loops)) === n;
-      }).length;
-      boxes.push(box("review_triage", "review_triage", "Triage",
-        [waived ? waived + " waived" : "no waivers"], { name: "Review triage" }));
-    }
+    step("gate_triage", "Gate triage",
+         gt ? [said(gt) === "fix" ? "asked for a fix" : words(said(gt) || "ran")] : null,
+         reached || closing.length > 0, ahead);
+    var waived = findings.filter(function (f) {
+      return f.status === "waived" && Math.max.apply(null, list(f.loops)) === n;
+    }).length;
+    step("review_triage", "Triage",
+         runsAt(visits, "review_triage").length ? [waived ? waived + " waived" : "no waivers"] : null,
+         closing.length > 0, ahead, { name: "Review triage" });
     var dg = last(runsAt(visits, "divergence"));
-    if (dg) {
-      boxes.push(box("divergence", "divergence", "Divergence", [words(said(dg) || "ran")]));
+    step("divergence", "Divergence", dg ? [words(said(dg) || "ran")] : null, closing.length > 0, ahead);
+
+    /* gate triage straight after closing, told by the order of visits: a Definition-of-Done
+       failure leaves no failed gate event */
+    var worked = list(facts.visits).filter(function (v) { return BUILD.indexOf(v.phase) >= 0; });
+    if (worked.some(function (v, i) {
+      return v.round === n && i > 0 && worked[i - 1].phase === "close" && runsAt([v], "gate_triage").length > 0;
+    })) {
+      out.regate = { text: "final checks failed" + (state === "MERGED" && n === newest ? ", then merged" : "") };
     }
 
     var closed = closing.length > 0;
@@ -290,10 +309,10 @@
       out.letThrough = (scored(review) ? scored(review) + " · " : "") + "let through";
     }
 
-    var live = !flow.finished && ["PARKED", "MERGED", "HANDED_OFF", "ABANDONED"].indexOf(state) < 0;
+    var live = unfinished && state !== "PARKED";
     if (n === null) {
       boxes.forEach(function (b) {
-        if (b.id === "spec" || b.id === "spec_review") return;
+        if (b.id === "spec" || STEPS[b.id]) return;
         b.off = true;
         b.lines = [b.id === "rev:none" ? "not reached" : "not yet"];
       });
@@ -347,12 +366,11 @@
     var top = 26, bottom = H - 46, mid = (top + bottom) / 2, nh = 92;
     var low = mid + nh / 2 + 10, small = 40;
     var svg = el("svg", "run-graph", { viewBox: "0 0 " + W + " " + H, width: W, height: H });
-    svg.appendChild(el("rect", "run-frame", { x: X[3] - 12, y: 4, width: X[6] + nw - X[3] + 24, height: bottom, rx: 8 }));
+    svg.appendChild(el("rect", "run-frame", { x: X[3] - 12, y: 4, width: X[6] + nw - X[3] + 24, height: bottom - 4, rx: 8 }));
     svg.appendChild(el("text", "run-title", { x: X[3], y: 20 }, "Review"));
 
-    var by = {}, reviewers = [], most = 0;
+    var reviewers = [], most = 0;
     model.boxes.forEach(function (b) {
-      by[b.id] = b;
       if (b.id.indexOf("rev:") === 0) reviewers.push(b);
       if (b.time !== null) most = Math.max(most, b.time);
     });
@@ -380,18 +398,16 @@
       curve(X[4] + rw, y, X[5], into, b.found === undefined ? 1.5 : lineWidth(b.found), "run-line run-found")
         .setAttribute("data-from", b.id);
     });
-    if (by.review_triage) {
-      curve(X[5] + nw, mid, X[6], mid, 1.5);
-      curve(X[6] + nw, mid, X[7], mid, 1.5);
-    } else curve(X[5] + nw, mid, X[7], mid, 1.5);
+    curve(X[5] + nw, mid, X[6], mid, 1.5);
+    curve(X[6] + nw, mid, X[7], mid, 1.5);
     function stem(column, y1, y2) {
       var cx = X[column] + nw / 2;
       path("run-line", "M" + cx + " " + y1 + "V" + y2, 1.5);
     }
-    if (by.spec_review) stem(0, mid + nh / 2, low);
-    if (by.gate_triage) stem(2, mid + nh / 2, low);
+    stem(0, mid + nh / 2, low);
+    stem(2, mid + nh / 2, low);
     var above = mid - nh / 2 - 8 - small;
-    if (by.divergence) stem(6, above + small, mid - (by.review_triage ? nh / 2 : 0));
+    stem(6, above + small, mid - nh / 2);
 
     function chip(cx, cy, text, cls) {
       var w = text.length * 6.6 + 14;
@@ -400,14 +416,27 @@
       svg.appendChild(el("text", cls, { x: cx, y: cy + 4, "text-anchor": "middle" }, text));
     }
     if (model.back) {
-      var column = model.back.from === "close" ? 7 : model.back.from === "gates" ? 2 : 6;
-      var from = X[column] + nw / 2, to = X[1] + nw / 2, y = H - 20;
-      var start = mid + (model.back.from === "review" && !by.review_triage ? 0 : nh / 2);
-      if (column === 2 && by.gate_triage) { from = X[2] + nw - 8; }
-      path("run-back", "M" + from + " " + start + "V" + (y - 10) + "Q" + from + " " + y + " " + (from - 10) + " " + y +
+      var by = model.back.from, to = X[1] + nw / 2, y = H - 20, from, head;
+      if (by === "gates") {      /* out of the box's side and down the gap: Gate triage is below */
+        var side = X[2] + nw, start = mid + 30;
+        from = side + (gap - 12) / 2;
+        head = "M" + side + " " + start + "H" + (from - 8) + "Q" + from + " " + start + " " + from + " " + (start + 8);
+      } else {
+        /* from Closing, the thin line below has the middle of the box */
+        from = (by === "close" ? X[7] + (model.regate ? 24 : 0) : X[6]) + nw / 2;
+        head = "M" + from + " " + (mid + nh / 2);
+      }
+      path("run-back", head + "V" + (y - 10) + "Q" + from + " " + y + " " + (from - 10) + " " + y +
            "H" + (to + 10) + "Q" + to + " " + y + " " + to + " " + (y - 10) + "V" + (mid + nh / 2 + 8), 3);
       svg.appendChild(el("path", "run-arrow", { d: "M" + (to - 7) + " " + (mid + nh / 2 + 10) + "h14l-7 -10z" }));
       chip((from + to) / 2, y, "↩ " + model.back.text, "run-back-text");
+    }
+    if (model.regate) {          /* Closing to Gate triage, in a lane above the send-back line's */
+      var out = X[7] + nw / 2, back = X[2] + nw / 2, lane = H - 41, foot = low + small;
+      path("run-regate", "M" + out + " " + (mid + nh / 2) + "V" + (lane - 6) + "Q" + out + " " + lane + " " + (out - 6) + " " + lane +
+           "H" + (back + 6) + "Q" + back + " " + lane + " " + back + " " + (lane - 6) + "V" + (foot + 8), 1.5);
+      svg.appendChild(el("path", "run-arrow", { d: "M" + (back - 7) + " " + (foot + 10) + "h14l-7 -10z" }));
+      chip((X[3] + X[6] + nw / 2) / 2, lane, model.regate.text, "run-regate-text");
     }
     if (model.letThrough) {      /* below the line into Closing, short of its own red line */
       var into = X[7] - gap / 2, below = mid + nh / 2 + 16;
@@ -433,7 +462,7 @@
       var y = b.id === "divergence" ? above : sub ? low : mid - nh / 2;
       var g = node(b, left, y, nw, sub ? small : nh);
       text(g, "run-title", left + 8, y + (sub ? 16 : 21), b.title);
-      text(g, "run-text", left + 8, y + (sub ? 31 : 42), b.lines[0] || "");
+      text(g, sub ? "run-muted" : "run-text", left + 8, y + (sub ? 31 : 42), b.lines[0] || "");
       if (!sub && b.lines[1]) text(g, "run-muted", left + 8, y + 60, b.lines[1]);
       if (!sub && b.time !== null && most > 0) {
         g.appendChild(el("rect", "run-time-track", { x: left + 8, y: y + nh - 15, width: nw - 16, height: 6, rx: 1 }));

@@ -938,7 +938,7 @@ test("drill flow: selecting a box narrows the runs and the timeline", DRILL_SKIP
   assert.deepEqual(runsOf(t).map((r) => r.replace(/^\d+-/, "")), ["conformance_reviewer", "conformance_reviewer"]);
   const detail = () => t.doc.getElementById("drill-detail").textContent;
   assert.ok(detail().includes("conformance reviewer findings, round 3") && detail().includes("artifacts not recorded"), detail());
-  assert.ok(detail().includes("Other transitions"));
+  assert.ok(d.flow.other.length && detail().includes("Other transitions"));   // SPEC-0649: listed only when any
   nodeOf(t, "reviewers").key(" ");                          // again: cleared
   assert.equal(t.app.drill().node, null);
   nodeOf(t, "reviewers").key("x");
@@ -960,6 +960,49 @@ test("drill flow: selecting a box narrows the runs and the timeline", DRILL_SKIP
   const want = Object.keys(d.flow.event_nodes).filter((q) => d.flow.event_nodes[q].includes("implement"));
   assert.equal(byClass(t.doc.getElementById("drill-timeline"), "tl").length, want.length);
   assert.ok(want.length >= 1);
+});
+
+test("SPEC-0649 a step that did not run opens by click and Enter, says what it does and filters", DRILL_SKIP, async () => {
+  const d = drillDoc();
+  const t = await openDrill(d);
+  const allRuns = runsOf(t);
+  const said = () => byClass(t.doc.getElementById("drill-detail"), "step-about").map((e) => e.textContent);
+  const runsText = () => t.doc.getElementById("drill-runs").textContent;
+  assert.deepEqual(said(), []);
+  for (const [id, label, line] of [["spec_review", "Spec review", "Reviews the spec before it is accepted."],
+    ["gate_triage", "Gate triage", "Runs when a check fails, to find out why."],
+    ["review_triage", "Review triage", "Decides which review findings to waive and which go back."],
+    ["divergence", "Divergence", "Steps in when fix rounds keep raising new findings."]]) {
+    for (const open of [(b) => b.click(), (b) => b.key("Enter")]) {
+      assert.ok(runBox(t, id).classList.contains("is-off"), id);
+      open(runBox(t, id));
+      assert.equal(t.app.drill().node, id);
+      assert.deepEqual(said(), [line]);
+      for (const host of ["drill-runs", "drill-timeline"]) {
+        assert.ok(t.doc.getElementById(host).textContent.startsWith("Showing: " + label), id + " " + host);
+      }
+      const mine = d.runs.concat(d.older_runs).filter((r) => d.flow.run_nodes[r.run] === id).map((r) => r.run);
+      if (mine.length) assert.deepEqual(runsOf(t), mine);      // the node's runs, of any round
+      else assert.ok(runsText().includes("nothing recorded for this node"), runsText());
+      buttonOf(t, "drill-runs", "show all").click();
+      assert.deepEqual(said(), []);
+      assert.deepEqual(runsOf(t), allRuns);
+    }
+  }
+});
+
+test("SPEC-0649 other transitions: no heading and no none unless there is something to list", DRILL_SKIP, async () => {
+  const detail = async (flow) => {
+    const d = drillDoc();
+    Object.assign(d.flow, { other: [], unplaced: { runs: 0, cost_usd: 0 }, gaps: [] }, flow);
+    return (await openDrill(d)).doc.getElementById("drill-detail").textContent;
+  };
+  assert.equal(await detail({}), "");
+  assert.equal(await detail({ gaps: ["one line unreadable"] }), "gap: one line unreadable");
+  const listed = await detail({ other: [{ from: "GATING", to: "IMPLEMENTING", count: 2 }] });
+  assert.ok(listed.startsWith("Other transitions") && listed.includes("GATING → IMPLEMENTING ×2"), listed);
+  const unplaced = await detail({ unplaced: { runs: 1, cost_usd: 0.25 } });
+  assert.ok(unplaced.startsWith("Other transitionsUnplaced runs: 1"), unplaced);
 });
 
 test("drill flow: filtering hides loops and groups, and keeps its own open state", DRILL_SKIP, async () => {

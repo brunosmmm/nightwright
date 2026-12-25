@@ -607,10 +607,10 @@ button.tl-loop-toggle { display: block; width: 100%; border: 0; padding-left: 0;
 .run-frame { fill: var(--bg); stroke: var(--line); }
 .run-line { fill: none; stroke: var(--grey); }
 .run-found { stroke: var(--c-time-4); }
-.run-back { fill: none; stroke: var(--c-fail); }
+.run-back, .run-regate { fill: none; stroke: var(--c-fail); }
 .run-arrow { fill: var(--c-fail); }
 .run-chip { fill: var(--card); stroke: var(--line); }
-.run-graph .run-back-text, .run-graph .run-through-text { font-size: 12px; }
+.run-graph .run-back-text, .run-graph .run-through-text, .run-graph .run-regate-text { font-size: 12px; }
 .run-node, .run-mark, .run-more { cursor: pointer; }
 .run-box { fill: var(--card); stroke: var(--grey); stroke-width: 1.2; }
 .run-node:hover .run-box, .run-node.is-on .run-box { stroke: var(--fg); stroke-width: 2.2; }

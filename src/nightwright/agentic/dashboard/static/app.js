@@ -3016,11 +3016,9 @@ function createApp(env) {
   }
 
   function flowNotes(o) {
-    var out = [el("h3", "", "Other transitions")];
-    var other = o.other || [];
-    if (!other.length) out.push(el("p", "muted", "none"));
+    var other = o.other || [], u = o.unplaced;
+    var out = other.length || (u && u.runs) ? [el("h3", "", "Other transitions")] : [];
     other.forEach(function (t) { out.push(el("p", "flow-other", t.from + " → " + t.to + " ×" + t.count)); });
-    var u = o.unplaced;
     if (u && u.runs) {
       out.push(el("p", "", "Unplaced runs: " + u.runs + " · cost " +
                   (num(u.cost_usd) === null ? "not recorded" : formatUsd(u.cost_usd))));
@@ -3159,6 +3157,7 @@ function createApp(env) {
   function runDetail(d, m) {
     var out = [];
     var sel = m.boxes.filter(function (b) { return b.id === dv.sel; })[0];
+    if (sel && sel.about) out.push(el("p", "step-about", sel.about));   /* SPEC-0649: not run */
     if (sel && sel.persona) {
       var keys = sel.marks.map(function (x) { return x.key; });
       out.push(el("h3", "", sel.title + " findings, round " + m.round));
@@ -3181,7 +3180,7 @@ function createApp(env) {
     var host = $("drill-draw");
     var tall = Math.round(Math.max(292, Math.min(400, 0.43 * (env.innerHeight ? env.innerHeight() : 0))));
     var width = host.clientWidth || 0;
-    var sig = JSON.stringify([m.ok, m.rounds, m.round, m.boxes, m.back, m.letThrough, m.entry, m.why, width, tall, dv.sel,
+    var sig = JSON.stringify([m.ok, m.rounds, m.round, m.boxes, m.back, m.letThrough, m.regate, m.entry, m.why, width, tall, dv.sel,
                               m.ok && [d.flow.findings, d.flow.other, d.flow.unplaced, d.flow.gaps], d.artifacts && d.artifacts.gaps]);
     if (sig === dv.runSig) return;
     dv.runSig = sig;

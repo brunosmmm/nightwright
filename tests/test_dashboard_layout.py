@@ -327,3 +327,122 @@ def test_the_campaign_page_swipes_its_drawing_and_never_the_page(header_snapshot
     if width == 390:
         assert got["inner"] > got["host"]
     assert len(got["rounds"]) == 3 and min(got["rounds"] + got["ident"]) >= 44
+
+
+# SPEC-0649: every round in turn, the box texts and the thin line's label as laid out
+STEPS_MEASURE = """
+setTimeout(function () {
+  var box = function (e) {
+    var r = e.getBoundingClientRect();
+    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+  };
+  var all = function (s) { return Array.from(document.querySelectorAll("#drill-draw " + s)); };
+  var n = document.querySelectorAll("#drill-rounds button").length, rounds = [];
+  for (var i = 0; i < n; i += 1) {
+    document.querySelectorAll("#drill-rounds button")[i].click();
+    var label = document.querySelector("#drill-draw .run-regate-text");
+    rounds.push({
+      boxes: all(".run-node").map(function (g) {
+        return { id: g.getAttribute("data-box"), box: box(g.querySelector(".run-box")),
+                 texts: Array.from(g.querySelectorAll("text"), function (t) {
+                   return { text: t.textContent, at: box(t) }; }) };
+      }),
+      regate: label && { text: label.textContent, at: box(label),
+                         chip: box(label.previousElementSibling) },
+      labels: all(".run-back-text, .run-through-text").map(function (t) {
+        return { text: t.textContent, at: box(t.previousElementSibling) }; }) });
+  }
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify({ view: document.documentElement.clientWidth,
+    scroll: document.documentElement.scrollWidth, rounds: rounds });
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+}, 500);
+"""
+
+
+def stepped_campaign(base):
+    """`base` with three rounds: closing fails and gate triage asks for a fix (thin line,
+    let-through), a review that Triage passes on with no waiver, and a newest one that merged
+    after gate triage."""
+    people = ["correctness", "adversarial_reviewer", "spec_fit"]
+    visits, runs, nodes, reviews, gates = [], [], {}, [], []
+    clock = [0]
+
+    def stamp(minute):
+        return f"2026-12-25T{10 + minute // 60:02}:{minute % 60:02}:00Z"
+
+    def run(rid, persona, node, verdict="done"):
+        nodes[rid] = node
+        runs.append({"run": rid, "persona": persona, "status": "done", "verdict_status": verdict})
+        return rid
+
+    def visit(phase, n, ids, ok=None):
+        visits.append({"phase": phase, "round": n, "start": stamp(clock[0]),
+                       "end": stamp(clock[0] + 4), "runs": ids})
+        if ok is not None:
+            gates.append({"ts": stamp(clock[0] + 2), "ok": ok, "checks": []})
+        clock[0] += 5
+
+    visit("spec", 1, [run("w", "spec_writer", "spec_write")])
+    for n in (1, 2, 3):
+        visit("implement", n, [run(f"i{n}", "implementer", "implement")])
+        visit("gate", n, [], ok=True)
+        ids = [run(f"{p}{n}", p, "reviewers") for p in people]
+        if n == 2:
+            ids.append(run("rt", "review_triager", "review_triage"))
+        visit("review", n, ids)
+        reviews.append({"loop": n, "passed": n != 1, "score": 72, "pass_score": 80, "reviewers": [
+            {"persona": p, "run_id": f"{p}{n}", "verdict": "pass", "score": 93} for p in people]})
+        if n != 2:
+            visit("close", n, [], ok=n == 3)
+            visit("gate", n, [run(f"gt{n}", "gate_triager", "gate_triage",
+                                  "fix" if n == 1 else "retry_gate")])
+    return {**base, "facts": {"visits": visits, "rounds": reviews, "gates": gates},
+            "flow": {**base["flow"], "run_nodes": nodes, "findings": [], "other": [],
+                     "current_leaf": None, "finished": True},
+            "state": {**base["state"], "state": "MERGED"},
+            "runs": runs, "older_runs": [], "artifacts": {"loops": [], "gaps": []}}
+
+
+def overlap(a, b):
+    return (a["left"] < b["right"] and b["left"] < a["right"]
+            and a["top"] < b["bottom"] and b["top"] < a["bottom"])
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+def test_the_drawing_keeps_its_texts_in_their_boxes_and_the_thin_label_clear(
+        header_snapshot, campaign_doc, tmp_path, width):
+    """SPEC-0649: at the drawing's least height."""
+    doc = stepped_campaign(campaign_doc)
+    (tmp_path / "header.html").write_text(
+        page(header_snapshot, STEPS_MEASURE, drill=doc), encoding="utf-8")
+    frame = tmp_path / "frame.html"
+    frame.write_text(
+        '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+        'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+        'p.textContent = e.data; });</script>'
+        f'<iframe src="header.html#/c/{doc["campaign"]}" '
+        f'style="border:0;width:{width}px;height:680px"></iframe></body>', encoding="utf-8")
+    got = measure(frame, max(width, 800))
+    assert got["view"] <= width and got["scroll"] <= got["view"]
+    assert len(got["rounds"]) == 3
+    seen = set()
+    for shown in got["rounds"]:
+        for node in shown["boxes"]:
+            for text in node["texts"]:
+                seen.add(text["text"])
+                at, box = text["at"], node["box"]
+                assert (at["left"] >= box["left"] and at["right"] <= box["right"]
+                        and at["top"] >= box["top"] and at["bottom"] <= box["bottom"]), (
+                    node["id"], text, box)
+    assert {"not run here", "not needed", "asked for a fix", "no waivers"} <= seen
+    first, _, newest = got["rounds"]
+    assert first["regate"]["text"] == "final checks failed"
+    assert newest["regate"]["text"] == "final checks failed, then merged"
+    assert any(label["text"].endswith("let through") for label in first["labels"])
+    for shown in (first, newest):
+        chip, text = shown["regate"]["chip"], shown["regate"]["at"]
+        assert chip["left"] <= text["left"] and text["right"] <= chip["right"]
+        for other in [n["box"] for n in shown["boxes"]] + [l["at"] for l in shown["labels"]]:
+            assert not overlap(chip, other), (chip, other)

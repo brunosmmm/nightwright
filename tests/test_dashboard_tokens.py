@@ -223,6 +223,7 @@ def test_wait_and_fail_are_used_only_where_stated():
                                     ".swatch-repeat-high", ".sev-high", ".swatch-timeout",
                                     ".run-back", ".run-arrow", ".run-node.is-bad .run-box",   # SPEC-0648
                                     ".run-graph .run-score.is-fail", ".run-mark.is-hi .run-sev",
+                                    ".run-regate",            # SPEC-0649: closing to gate triage
                                     TIMEOUT_BOX}
     assert not (users_of("--c-wait") | users_of("--c-fail")) & set(NOTICES)
 
