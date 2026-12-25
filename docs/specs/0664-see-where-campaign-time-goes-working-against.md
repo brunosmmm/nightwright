@@ -317,6 +317,10 @@ intact.
 
 - After the first gate: the `waits` commands print their text through Rich (SPEC-0185 guard).
   `tests/test_rich_output_guard.py` and `tests/test_waits.py`: 24 passed.
+- After review: a restart's downtime (`nw queue restart`, silent restart) now counts as
+  `restarting`, with tests for each journal shape, and tests were added for the behaviors the
+  review found unguarded. No other product change. The two new test files, the Test plan's
+  existing suites and the raw-output guard pass; the replay numbers are unchanged.
 
 ### As shipped
 
@@ -325,9 +329,11 @@ Additions and choices beyond the Design:
 - **Close train (derivation, after rule 4).** In the open `CLOSING` visit with
   `closing.queued_behind` set, the cause is `merge_held` / `close_train`. Close-train time in a
   closed visit without a `wait` event is `other`.
-- **Runner downtime.** A drain ends at the next `start`, `stop` or `crash`. A `stop` with reason
-  `code_changed` up to the next `start` is `restarting`; any other `stop`, a `crash` and a silent
-  restart are stop intervals. `history.runner_downs` parses the journal for both readers.
+- **Runner downtime.** A drain ends at the next `start`, `stop` or `crash`. The time to the next
+  `start` is `restarting` after a `stop` with reason `code_changed`, after the stop of an
+  `nw queue restart` (its `restart` record with `phase=done` names that runner's pid as
+  `old_pid`), and for a silent restart (`start` with no `stop` before it). Any other `stop` and a
+  `crash` are stop intervals. `history.runner_downs` parses the journal for both readers.
 - Adjacent segments with the same `kind`, `cause` and `detail` are merged; `state` is the last
   piece's.
 - `campaign_slot` derived from `admission_blocked` runs from the first such record that lists the

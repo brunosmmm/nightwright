@@ -112,6 +112,39 @@ def test_derived_drain_in_two_parts():
                                                 ("runner_restart", "restarting")]
 
 
+def row(m, kind, pid=1, **kw):
+    return {"ts": ts(m), "kind": kind, "pid": pid, **kw}
+
+
+RESTARTING = ("runner_restart", "restarting")
+NOT_RUNNING = ("other", "runner_not_running")
+
+
+@pytest.mark.parametrize("rows,gap", [
+    ([row(10, "stop", reason="code_changed"), row(20, "start", 2)], RESTARTING),
+    # `nw queue restart`: its `done` record lands before or after the new runner's `start`
+    ([row(10, "stop", reason="signal"), row(20, "start", 2),
+      row(20, "restart", 3, phase="done", old_pid=1)], RESTARTING),
+    ([row(10, "stop", reason="signal"), row(19, "restart", 3, phase="done", old_pid=1),
+      row(20, "start", 2)], RESTARTING),
+    ([row(10, "tick"), row(20, "start", 2)], RESTARTING),                 # silent restart
+    ([row(10, "stop", reason="signal"), row(20, "start", 2)], NOT_RUNNING),
+    ([row(10, "crash"), row(20, "start", 2)], NOT_RUNNING),
+    ([row(10, "stop", reason="signal"), row(20, "start", 2),             # another runner's
+      row(21, "restart", 3, phase="done", old_pid=9)], NOT_RUNNING),
+])
+def test_journal_downtime_shapes(tmp_path, rows, gap):
+    cfg = {"data_dir": str(tmp_path)}
+    S.agentic_dir(cfg).mkdir(parents=True)
+    (S.agentic_dir(cfg) / "runner.jsonl").write_text(
+        "".join(json.dumps(r) + "\n" for r in [row(0, "start"), *rows]))
+    evidence = WT.load_evidence(cfg, [])
+    got = WT.segments(state("IMPLEMENTING"), [move(0, "QUEUED", "IMPLEMENTING")], [], evidence,
+                      at(30))
+    assert brief(got) == [(0, "wait", "other", "between_steps"), (10, "wait", *gap),
+                          (20, "wait", "other", "between_steps")]
+
+
 def test_recorded_wins_over_derived_and_parked_over_both():
     ledger = [move(0, "QUEUED", "IMPLEMENTING"),
               ev(5, "wait", cause="other", detail="rate_limited"),
@@ -129,15 +162,24 @@ def test_recorded_wins_over_derived_and_parked_over_both():
     ([], {"holding": {"c1": {"since": ts(20)}}}, None),
     ([], {"drains": [(at(20), at(25), "restarting")]}, "restarting"),
     ([], {"stops": [(at(20), at(25))]}, "runner_not_running"),
+    ([ev(20, "wait", cause="other", detail="persona_cap")], {}, "persona_cap"),
+    ([move(20, "IMPLEMENTING", "GATING")], {}, "between_steps"),
 ])
 def test_recorded_wait_ends(extra, evidence, then):
     ledger = [move(0, "QUEUED", "IMPLEMENTING"),
               ev(10, "wait", cause="runner_restart", detail="draining"), *extra]
     got = segs(state("IMPLEMENTING"), ledger, **evidence)
-    held = next(s for s in got if s["detail"] == "draining")
+    held, = [s for s in got if s["detail"] == "draining"]        # it never resumes
     assert (held["start"], held["end"]) == (at(10), at(20))
     after = next(s for s in got if s["start"] == at(20))
     assert then is None and after["kind"] == "work" or then in (after["detail"], after["cause"])
+
+
+def test_ages():
+    now = at(0)
+    assert WT.parse_when("24h", now) == now - dt.timedelta(hours=24)
+    assert WT.parse_when("7d", now) == now - dt.timedelta(days=7)
+    assert WT.parse_when(None, now) is None
 
 
 def test_record_dedupes_until_something_happens(tmp_path, monkeypatch):
@@ -242,6 +284,18 @@ def test_cli(tmp_path, monkeypatch):
     for key in ("work_s", "wait_s", "parked_s"):
         assert proj["totals"][key] == pytest.approx(sum(c["totals"][key]
                                                         for c in proj["campaigns"]))
+    for cid, hour in ((HELD, "12:30"), (RESTART, "12:50")):      # one of them per minute
+        minute = json.loads(run_cli(cfg, monkeypatch, [
+            "projects", "waits", project, "--since", f"2026-12-25T{hour}:00",
+            "--until", f"2026-12-25T{hour[:4]}1:00", "--json"]).output)
+        assert [c["campaign"] for c in minute["campaigns"]] == [cid]
+        assert minute["totals"]["work_s"] + minute["totals"]["wait_s"] == 60
+    for command, ref in (("campaign", HELD), ("projects", project)):
+        for age, delta in (("24h", dt.timedelta(hours=24)), ("7d", dt.timedelta(days=7))):
+            r = run_cli(cfg, monkeypatch, [command, "waits", ref, "--since", age, "--json"])
+            assert r.exit_code == 0, r.output
+            back = dt.datetime.now().astimezone() - H._parse_ts(json.loads(r.output)["since"])
+            assert abs(back - delta) < dt.timedelta(minutes=1)
     text = run_cli(cfg, monkeypatch, ["projects", "waits", project, *period])
     assert text.exit_code == 0 and "mostly" in text.output
 
@@ -260,13 +314,23 @@ def test_project_includes_closed_campaigns(tmp_path):
     assert row["current"] is None
 
 
+def test_project_defaults_to_the_last_7_days(tmp_path):
+    cfg = fixture_cfg(tmp_path)
+    project = S.read_state(cfg, HELD)["project"]
+    assert S.read_state(cfg, HELD)["state"] in S.TERMINAL_STATES
+    now = dt.datetime.fromisoformat("2027-01-05T12:00:00").astimezone()
+    doc = WT.project_report(cfg, project, now=now)
+    assert [c["campaign"] for c in doc["campaigns"]] == [RESTART]        # HELD closed before
+    assert doc["totals"]["work_s"] + doc["totals"]["wait_s"] == 7 * 86400
+
+
 def test_snapshot_rows(tmp_path, monkeypatch):
     cfg = fixture_cfg(tmp_path)
     S.campaign_dir(cfg, "parked").mkdir(parents=True)
     S.write_state(cfg, "parked", {"id": "parked", "state": "PARKED", "created_at": ts(0),
                                   "park": {"reason": "human"}})
     sections = ("active", "needs_you", "conductor_handling", "waiting", "delivered")
-    ids = dict(zip(sections, (HELD, "parked", "parked", RESTART, "gone")))
+    ids = dict(zip(sections, (RESTART, "parked", "parked", RESTART, HELD)))
     payload = {**{n: [{"campaign": c, "keep": n}] for n, c in ids.items()},
                "backlog": [{"campaign": HELD, "keep": "backlog"}]}
     monkeypatch.setattr(Q, "dashboard_payload", lambda *a, **k: payload)
@@ -285,7 +349,10 @@ def test_snapshot_rows(tmp_path, monkeypatch):
         assert row["wait_now"]["label"] == "on hold" and row["wait_now"]["cause"] == "parked"
         assert row["wait_now"]["waited_s"] == 7200
         assert row["wait_totals"]["wait_s"] == 0
-    assert one["delivered"][0]["wait_now"] is None and one["delivered"][0]["wait_totals"] is None
+    whole = WT.campaign_report(cfg, HELD, now=at(120))["totals"]     # its whole lifetime
+    assert one["delivered"][0] == {"campaign": HELD, "keep": "delivered", "wait_now": None,
+                                   "wait_totals": whole}
+    assert whole["work_s"] + whole["wait_s"] > 0
     assert SN._strip(one) == SN._strip(two) and one != two
     assert "wait_now" not in payload["active"][0]
 

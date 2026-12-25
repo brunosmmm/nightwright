@@ -155,6 +155,7 @@ def _cached(path, name, parse, empty, gaps):
 
 def _parse_journal(rows, gaps) -> tuple:
     drains, stops, admissions, draining = [], [], [], None
+    stopped, restarted = {}, set()          # runner pid -> its last stop; `nw queue restart` stops
     for _, row in rows:
         kind, stamp = row.get("kind"), H._parse_ts(row.get("ts"))
         if not stamp:
@@ -164,12 +165,17 @@ def _parse_journal(rows, gaps) -> tuple:
         elif kind in ("start", "stop", "crash") and draining:
             drains.append((draining, stamp, "draining"))
             draining = None
+        if kind == "stop":
+            stopped[row.get("pid")] = stamp
+        elif kind == "restart" and row.get("phase") == "done" and row.get("old_pid") in stopped:
+            restarted.add(stopped.pop(row["old_pid"]))
         elif kind == "admission_blocked":
             admissions.append((stamp, frozenset(map(str, row.get("ready") or []))))
     if draining:
         drains.append((draining, None, "draining"))
     for down, up, kind, reason in H.runner_downs(rows, gaps):
-        if kind == "stop" and reason == "code_changed":
+        # between the old and the new process: a code change, `nw queue restart`, or a silent one
+        if kind is None or (kind == "stop" and reason == "code_changed") or down in restarted:
             drains.append((down, up, "restarting"))
         else:
             stops.append((down, up))

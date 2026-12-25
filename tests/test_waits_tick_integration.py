@@ -1,5 +1,6 @@
 """SPEC-0664: the tick records why a campaign is not running."""
 import datetime as dt
+import threading
 
 import pytest
 from test_agentic_e2e import added, impl_done, make_cfg, make_repo, run_cli, script
@@ -8,6 +9,7 @@ from nightwright.agentic import events as E
 from nightwright.agentic import persona_gate as PG
 from nightwright.agentic import queue as Q
 from nightwright.agentic import store as S
+from nightwright.agentic import waits as WT
 
 pytestmark = pytest.mark.integration
 
@@ -91,7 +93,59 @@ def test_dispatch_holds(opened, monkeypatch, row):
     twice(cfg, cid, ("other", row))
 
 
-def test_red_base_and_close_train(opened, monkeypatch):
+def test_table_order_wins_when_rows_match_together(opened, monkeypatch):
+    cfg, cid, queued = opened
+    S.write_state(cfg, cid, queued)
+    put(cfg, cid, "QUEUED", park_requested={"reason": "human", "by": "human", "detail": "x"})
+    monkeypatch.setattr(Q, "backlog_readiness", lambda *a: (False, ["SPEC-0002"]))
+    twice(cfg, cid, ("dependency", "SPEC-0002"))
+    assert waits(cfg, cid) == [("dependency", "SPEC-0002")]
+    for first, second in zip(Q._WAIT_ORDER, Q._WAIT_ORDER[1:]):
+        for order in ((first, second), (second, first)):
+            found = {}
+            for row in order:
+                Q._match_wait(found, {"id": "c", "state": "s"}, *row)
+            assert found["c"][1:] == first
+
+
+@pytest.mark.parametrize("why", ["in_flight", "stopping"])
+def test_no_between_steps_while_busy_or_stopping(opened, monkeypatch, why):
+    cfg, cid, _ = opened
+    WT.record(cfg, cid, "other", "rate_limited")
+    monkeypatch.setattr(Q, "plan_step", lambda *a, **k: Q.Step("none"))
+    pool, stop = Q.StepPool(), threading.Event()
+    if why == "in_flight":
+        monkeypatch.setattr(pool, "ids", lambda: {cid})
+    else:
+        stop.set()
+    Q.tick(cfg, pool=pool, stop=stop)
+    assert waits(cfg, cid) == [("other", "rate_limited")]
+    tick(cfg)                                            # idle again: replaced
+    assert waits(cfg, cid)[-1] == ("other", "between_steps")
+
+
+def test_a_new_runner_process_records_again(opened, monkeypatch):
+    cfg, cid, queued = opened
+    S.write_state(cfg, cid, queued)
+    monkeypatch.setattr(Q, "backlog_readiness", lambda *a: (False, ["SPEC-0002"]))
+    Q.run(cfg, once=True)
+    later = (dt.datetime.now().astimezone() + dt.timedelta(minutes=1)).isoformat(
+        timespec="seconds")
+    monkeypatch.setattr(S, "now_iso", lambda: later)
+    Q.run(cfg, once=True)
+    assert waits(cfg, cid) == [("dependency", "SPEC-0002")] * 2
+
+
+def test_exclusive_regate_on_the_close_path(opened, monkeypatch):
+    cfg, cid, _ = opened
+    put(cfg, cid, "CLOSING")
+    monkeypatch.setattr(Q, "_exclusive_held", lambda *a: ["other"])
+    monkeypatch.setattr(Q, "_close_regates", lambda *a: True)
+    twice(cfg, cid, ("gate_slot", "exclusive"))
+
+
+@pytest.mark.parametrize("member_held", [False, True])
+def test_red_base_and_close_train(opened, monkeypatch, member_held):
     cfg, cid, _ = opened
     put(cfg, cid, "CLOSING")
     other = cid + "-b"
@@ -100,11 +154,12 @@ def test_red_base_and_close_train(opened, monkeypatch):
     head, member = sorted((S.read_state(cfg, c) for c in (cid, other)), key=Q._train_key)
     head, member = head["id"], member["id"]
     monkeypatch.setattr(Q.CL, "close_hold",
-                        lambda cfg_, st, pcfg: "red" if st["id"] == head else None)
+                        lambda cfg_, st, pcfg: "red" if member_held or st["id"] == head
+                        else None)
     Q.tick(cfg)                  # single shot: the head's held close is applied in the tick
     Q.tick(cfg)
     assert waits(cfg, head) == [("merge_held", "red_base")]
-    assert waits(cfg, member) == [("merge_held", "close_train")]
+    assert waits(cfg, member) == [("merge_held", "red_base" if member_held else "close_train")]
 
 
 def test_exclusive_regate(opened, monkeypatch):
@@ -133,7 +188,7 @@ def test_failing_write_and_no_activity(opened, monkeypatch):
     later = dt.datetime.now().astimezone() + dt.timedelta(days=2)
     E.sync(cfg)
     before = E.watchdog_checks(cfg, later)
-    assert {c[1] for c in before} & {"campaign_silent", "state_stuck"}
+    assert {"campaign_silent", "state_stuck"} <= {c[1] for c in before}
     monkeypatch.setattr(S, "now_iso", lambda: later.isoformat(timespec="seconds"))
     real(cfg, cid, "wait", {"cause": "other", "detail": "between_steps"})
     assert E.sync(cfg) == []
