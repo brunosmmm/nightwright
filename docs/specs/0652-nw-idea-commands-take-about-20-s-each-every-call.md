@@ -2,10 +2,11 @@
 id: SPEC-0652
 title: "Fast idea commands: parse only the named idea, cache parsed tasks per file, one-call capture"
 short_title: "Fast nw idea commands"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-25
+updated: 2026-12-25
 source_idea: IDEA-1633
 tags: [cli, performance, org]
 depends_on: [SPEC-0128, SPEC-0134, SPEC-0190]
