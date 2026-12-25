@@ -2,9 +2,10 @@
 id: SPEC-0664
 title: "See where campaign time goes: working against waiting, split by cause, per campaign and project"
 short_title: "Where campaign time goes"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-25
+updated: 2026-12-25
 kind: feature
 milestone: "M9: agentic workflow"
 tags: [agentic, queue, scheduling]
