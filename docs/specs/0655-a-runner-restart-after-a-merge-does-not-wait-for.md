@@ -244,10 +244,10 @@ branch has moved, as today.
       result, other than a detach, sends `cancel`.
 - [x] A runner that crashes while the run is attached, or is killed at any time after the record
       is written, leaves the record, and the next runner adopts it.
-- [x] A real merge during a real cadence job drains in under 30 s and the job's result is
-      recorded once. (Manual live check; it needs the released runner, so it runs on the first
-      merge after release that lands during a cadence job. Covered before release by the
-      re-attach tests; see As shipped.)
+- [ ] A real merge during a real cadence job drains in under 30 s and the job's result is
+      recorded once. (AC13 live check pending after release: not verified. The first restart
+      after release still waits, so it needs the second code merge, landing during a running
+      cadence job; the steward checks runner.jsonl for it. See As shipped.)
 
 ## Test plan
 
@@ -323,10 +323,12 @@ branch has moved, as today.
 - `sentinel_done` carries `error` for an adopted run that failed without a verdict.
 - An adopted job that passes its deadline while pending in Slurm reports `deadline`, not
   `slurm_pending`.
-- The manual live check (AC13: a real merge during a real cadence job drains in under 30 s) was
-  not performed before merge: it needs the released runner and a real worker. It is the first
-  thing to watch on the first merge after release that lands during a cadence job; the
-  re-attach paths are covered by the automated tests.
+- AC13 live check pending after release (not verified; a steward deferral, not a waiver): a
+  real merge during a real cadence job must drain in under 30 s, show `sentinel_adopted`, then
+  one `cadence_done` for that sha. Per Rollout the first restart after release still waits, so
+  it needs the second code merge during a running cadence job. The steward checks
+  `runner.jsonl`, mails the result to record, and files a fix idea if it fails. The re-attach
+  paths are covered by the automated tests.
 
 ## Rollout / migration
 
@@ -339,8 +341,8 @@ branch has moved, as today.
 
 ## Definition of done
 
-- [x] Acceptance criteria all met.
-- [x] Test plan executed; affected tests pass; manual step performed and noted.
+- [ ] Acceptance criteria all met. (AC13 pending the post-release live check.)
+- [ ] Test plan executed; affected tests pass; manual step performed and noted. (Manual step pending after release.)
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
 - [x] `docs/LEDGER.md` regenerated and `python3 tools/spec_lint.py` exits 0.
