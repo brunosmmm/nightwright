@@ -3,18 +3,27 @@
 `#+TODO` keyword sets (with `org_todo_keywords` as the fallback for files that declare none),
 grouped tags, priorities, `:PROPERTIES:`, and SCHEDULED/DEADLINE/CLOSED. The JIRA `topic_key`
 links a task to `nw`'s tracked time; it comes from the headline (via topics.KEY_RE) unless a
-`:TOPIC:`/`:JIRA:`/`:REPO:` property overrides it. Nothing here writes org files."""
+`:TOPIC:`/`:JIRA:`/`:REPO:` property overrides it. Nothing here writes org files; the only thing
+written is the per-file task cache under `cfg["cache_dir"]` (SPEC-0652)."""
 import datetime as dt
+import functools
+import hashlib
+import json
 import os
 import re
+import tempfile
+import time
+from bisect import bisect_right
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, replace
 from glob import glob
+from importlib import metadata
 from pathlib import Path
 
 import orgparse
-from orgparse.node import OrgEnv
+from orgparse.node import OrgEnv, parse_comment
 
+from . import topics
 from .topics import KEY_RE
 
 # Property names that override the headline-derived topic key, in precedence order.
@@ -25,6 +34,37 @@ _EMACSD = os.path.expanduser("~/.emacs.d")
 # historically `[\w@:]+` only — hyphenated tags like :session-triage: stay stuck in the
 # heading (SPEC-0038). Re-parse with a hyphen-aware cookie at the end of the headline.
 _RE_HEADING_TAGS = re.compile(r"(.*?)\s*:([\w@:-]+):\s*$")
+
+_HEADING_RE = re.compile(r"^\*+ ")
+_TODO_COMMENTS = frozenset({"TODO", "SEQ_TODO", "TYP_TODO"})
+
+# The disk cache stores a file's tasks only when it was this old when read, so two writes within
+# one timestamp tick cannot leave a stale entry (SPEC-0652).
+_CACHE_MIN_AGE_NS = 100_000_000
+CACHE_DIR_ENV = "NW_ORG_CACHE_DIR"
+
+
+def _source_hash():
+    """Hash of the sources that shape a `Task`, or None when they cannot be read. Taken at import
+    so a long-running process never stamps old-parser results with newer sources."""
+    try:
+        return hashlib.sha256(Path(__file__).read_bytes()
+                              + Path(topics.__file__).read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+_SOURCE_HASH = _source_hash()
+
+
+@functools.lru_cache(maxsize=None)
+def _parser_stamp():
+    if _SOURCE_HASH is None:
+        return None
+    try:
+        return f"{_SOURCE_HASH} orgparse {metadata.version('orgparse')}"
+    except metadata.PackageNotFoundError:
+        return None
 
 
 @dataclass(frozen=True)
@@ -127,16 +167,13 @@ def _coerce_date(orgdate):
     return start
 
 
-def _project(node, props=None):
-    """The task's project: a `:PROJECT:` property if present (SPEC-0018), else the nearest
-    ancestor level-1 (category) heading text, else the file stem."""
+def _project(node, props, category):
+    """The task's project: a `:PROJECT:` property if present (SPEC-0018), else the ancestor
+    level-1 (`category`) heading text, else the file stem."""
     if props and props.get("PROJECT"):
         return props["PROJECT"]
-    p = node.parent
-    while p is not None and getattr(p, "level", 0) > 0:
-        if p.level == 1:
-            return p.heading
-        p = p.parent
+    if category is not None:
+        return category
     return Path(node.env.filename).stem
 
 
@@ -163,22 +200,6 @@ def _heading_and_tags(heading, parsed_tags=()) -> tuple[str, frozenset]:
     return heading, frozenset(tags)
 
 
-def _is_enrichment(node, idea_keywords):
-    """True if `node` is nested under an idea-state headline — i.e. it lives inside an idea's
-    Summary / Open questions / Log body (SPEC-0054). Such nodes (stateful question headlines
-    like `*** OPEN …`, Log timestamp stamps) are enrichment, never tasks, so they must not
-    leak into `nw tasks`/`nw agenda`. The idea headline itself has no idea ancestor and is
-    therefore not enrichment."""
-    if not idea_keywords:
-        return False
-    p = node.parent
-    while p is not None and getattr(p, "level", 0) > 0:
-        if getattr(p, "todo", None) in idea_keywords:
-            return True
-        p = p.parent
-    return False
-
-
 def _node_clock(node):
     """(start, end) pairs from `node.clock` (SPEC-0061); end is None for an open clock. Never
     reads orgparse's `.duration` — it raises on an open (end=None) entry."""
@@ -192,9 +213,9 @@ def _node_clock(node):
     return tuple(out)
 
 
-def _node_to_task(node, file, idea_keywords=frozenset()):
+def _node_to_task(node, file, idea_keywords, inherited_tags, category):
     props = dict(node.properties)
-    heading, tags = _heading_and_tags(node.heading, node.tags)
+    heading, tags = _heading_and_tags(node.heading, inherited_tags)
     state = node.todo
     is_done = bool(state) and state in node.env.done_keys
     task_id = props.get("ID") or f"{file}:{node.linenumber}"
@@ -210,7 +231,7 @@ def _node_to_task(node, file, idea_keywords=frozenset()):
         deadline=_coerce_date(node.deadline),
         closed=_coerce_date(node.closed),
         level=node.level,
-        project=_project(node, props),
+        project=_project(node, props, category),
         file=file,
         line=node.linenumber,
         topic_key=_topic_key(heading, props),
@@ -218,6 +239,215 @@ def _node_to_task(node, file, idea_keywords=frozenset()):
         epic=props.get("EPIC"),
         clock=_node_clock(node),
     )
+
+
+def _tasks_from_root(root, path, idea_keywords):
+    """The `Task`s of a parsed file or subtree, in one pass: a stack of ancestors carries the
+    category and the inherited tags, so orgparse is never asked for a parent (its lookup walks
+    back through earlier headings, SPEC-0652).
+
+    A node nested under an idea-state headline lives inside an idea's Summary / Open questions /
+    Log body (SPEC-0054). Such nodes (stateful question headlines like `*** OPEN …`, Log
+    timestamp stamps) are enrichment, never tasks, so they must not leak into
+    `nw tasks`/`nw agenda`. The idea headline itself has no idea ancestor and is therefore not
+    enrichment."""
+    tasks = []
+    # (level, level-1 category heading, inherited tags, this node or an ancestor is an idea)
+    stack = [(0, None, frozenset(root.shallow_tags), False)]
+    for node in root[1:]:                               # root[0] is the file-level node
+        level = node.level
+        while stack[-1][0] >= level:
+            stack.pop()
+        _, category, inherited, in_idea = stack[-1]
+        tags = inherited.union(node.shallow_tags)
+        if not in_idea:
+            tasks.append(_node_to_task(node, path, idea_keywords, tags, category))
+        stack.append((level, node.heading if level == 1 else category, tags,
+                      in_idea or node.todo in idea_keywords))
+    return tasks
+
+
+def _org_lines(text):
+    """`text` (read with universal newlines) cut into lines the way `orgparse.load` cuts a file:
+    at `\\n` only. `str.splitlines()` would also cut at form feeds, U+2028 and the like, and shift
+    `Task.line` against the full load."""
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def _header_lines(lines):
+    """The lines that configure a whole file: everything before the first heading, then every
+    later `#+TODO`/`#+SEQ_TODO`/`#+TYP_TODO` line (orgparse honors those anywhere)."""
+    first = next((i for i, line in enumerate(lines) if _HEADING_RE.match(line)), len(lines))
+    header = lines[:first]
+    for line in lines[first:]:
+        if "#+" in line:
+            parsed = parse_comment(line)
+            if parsed and parsed[0].upper() in _TODO_COMMENTS:
+                header.append(line)
+    return header
+
+
+def _keyword_sets(cfg):
+    """(todos, dones, idea keywords) from config."""
+    todos, dones = _split_keywords(cfg.get("org_todo_keywords") or ["TODO", "|", "DONE"])
+    # Idea vocabulary (SPEC-0012) is global (not per-file, unlike is_done): a task's state
+    # being in this set (either side of `|`) marks it as an idea regardless of source file.
+    idea_todos, idea_dones = _split_keywords(cfg.get("org_idea_keywords") or [])
+    return todos, dones, frozenset(idea_todos) | frozenset(idea_dones)
+
+
+def find_tasks_by_id(cfg, task_id) -> list[Task]:
+    """The tasks whose `:ID:` is `task_id`, without parsing the corpus (SPEC-0652): a text search
+    of every org file, then orgparse over only the file's header lines plus each top-level subtree
+    that holds a matching `:ID:` line. Reads the disk every time and uses neither cache."""
+    todos, dones, idea_keywords = _keyword_sets(cfg)
+    id_line = re.compile(rf"^\s*:ID:\s*{re.escape(task_id)}\s*$")
+    found = []
+    for path in _iter_org_paths(cfg):
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        if task_id not in text:
+            continue
+        lines = _org_lines(text)
+        hits = [i for i, line in enumerate(lines) if task_id in line and id_line.match(line)]
+        if not hits:
+            continue
+        header = _header_lines(lines)
+        headings = [i for i, line in enumerate(lines) if _HEADING_RE.match(line)]
+        tops = [i for i in headings if lines[i].startswith("* ")]
+        parsed = set()
+        for hit in hits:
+            if not headings or hit < headings[0]:       # a file-level :ID: is not a task
+                continue
+            at = bisect_right(tops, hit)
+            start = tops[at - 1] if at else headings[0]
+            if start in parsed:
+                continue
+            parsed.add(start)
+            end = tops[at] if at < len(tops) else len(lines)
+            env = OrgEnv(todos=todos, dones=dones, filename=path)
+            root = orgparse.loadi(header + lines[start:end], filename=path, env=env)
+            offset = start - len(header)
+            found.extend(replace(t, line=t.line + offset)
+                         for t in _tasks_from_root(root, path, idea_keywords) if t.id == task_id)
+    return found
+
+
+# ---- per-file disk cache (SPEC-0652) --------------------------------------------------------
+
+_OPT_STR = (str, type(None))                             # dates are ISO strings on disk
+_TASK_TYPES = {
+    "id": str, "heading": str, "state": _OPT_STR, "is_done": bool, "tags": list,
+    "priority": _OPT_STR, "properties": dict, "scheduled": _OPT_STR, "deadline": _OPT_STR,
+    "closed": _OPT_STR, "level": int, "project": str, "file": str, "line": int,
+    "topic_key": _OPT_STR, "is_idea": bool, "epic": _OPT_STR, "clock": list,
+}
+
+
+def _disk_cache_dir(cfg):
+    """Where `load_tasks` keeps per-file entries, or None (no disk cache)."""
+    if not cfg.get("cache_dir") or _parser_stamp() is None:
+        return None
+    return os.environ.get(CACHE_DIR_ENV) or os.path.join(cfg["cache_dir"], "org-tasks")
+
+
+def _iso(value):
+    return None if value is None else value.isoformat()
+
+
+def _from_iso(value):
+    """Inverse of `_iso`, keeping the type: a datetime's ISO form has a `T`, a date's has not."""
+    if value is None:
+        return None
+    return (dt.datetime if "T" in value else dt.date).fromisoformat(value)
+
+
+def _encode_task(task):
+    record = {f.name: getattr(task, f.name) for f in fields(Task)}
+    record["tags"] = sorted(task.tags)
+    for name in ("scheduled", "deadline", "closed"):
+        record[name] = _iso(record[name])
+    record["clock"] = [[_iso(start), _iso(end)] for start, end in task.clock]
+    return record
+
+
+def _decode_task(record):
+    """A `Task` from its cache record; raises on any shape or type that is not ours."""
+    if record.keys() != _TASK_TYPES.keys() or not all(
+            isinstance(record[name], kind) for name, kind in _TASK_TYPES.items()):
+        raise ValueError("not a task record")
+    record["tags"] = frozenset(record["tags"])
+    for name in ("scheduled", "deadline", "closed"):
+        record[name] = _from_iso(record[name])
+    record["clock"] = tuple((_from_iso(start), _from_iso(end))
+                            for start, end in record["clock"])
+    return Task(**record)
+
+
+def _read_cache(entry, key):
+    """The entry's tasks when it holds `key`, else None (absent, stale or damaged)."""
+    try:
+        with open(entry, encoding="utf-8") as f:
+            data = json.load(f)
+        if data["key"] != key:
+            return None
+        return [_decode_task(record) for record in data["tasks"]]
+    except Exception:           # whatever is wrong with an entry, the file gets parsed again
+        return None
+
+
+def _write_cache(entry, key, tasks):
+    """Replace `entry` atomically (mode 0600). Failing to write is not an error."""
+    tmp = None
+    try:
+        os.makedirs(os.path.dirname(entry), exist_ok=True)
+        data = json.dumps({"key": key, "tasks": [_encode_task(t) for t in tasks]})
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(entry), suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(data)
+        os.replace(tmp, entry)
+        tmp = None
+    except Exception:
+        pass
+    finally:
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def _parse_file(path, todos, dones, idea_keywords):
+    # A file's own #+TODO wins; the seeded env is the fallback for files without one.
+    env = OrgEnv(todos=todos, dones=dones, filename=path)
+    return _tasks_from_root(orgparse.load(path, env=env), path, idea_keywords)
+
+
+def _file_tasks(cfg, path, cache_dir):
+    """One file's tasks, from its disk cache entry when nothing that shapes them changed."""
+    todos, dones, idea_keywords = _keyword_sets(cfg)
+    if cache_dir is None:
+        return _parse_file(path, todos, dones, idea_keywords)
+    started = time.time_ns()
+    before = os.stat(path)
+    real = os.path.realpath(path)
+    identity = [before.st_size, before.st_mtime_ns, before.st_ctime_ns, before.st_ino]
+    key = {"path": real, "configured": path, "stat": identity,
+           "todos": list(cfg.get("org_todo_keywords") or ["TODO", "|", "DONE"]),
+           "ideas": list(cfg.get("org_idea_keywords") or []), "parser": _parser_stamp()}
+    entry = os.path.join(cache_dir, hashlib.sha256(os.fsencode(real)).hexdigest() + ".json")
+    cached = _read_cache(entry, key)
+    if cached is not None:
+        return cached
+    tasks = _parse_file(path, todos, dones, idea_keywords)
+    after = os.stat(path)
+    if ([after.st_size, after.st_mtime_ns, after.st_ctime_ns, after.st_ino] == identity
+            and started - before.st_mtime_ns >= _CACHE_MIN_AGE_NS):
+        _write_cache(entry, key, tasks)
+    return tasks
 
 
 # Process-local cache keyed by (mtime signature, keyword config) (SPEC-0134). A hit means
@@ -229,7 +459,8 @@ _tasks_cache: list | None = None
 
 
 def invalidate_tasks_cache() -> None:
-    """Drop the load_tasks cache (tests / explicit bust). Mtime changes also miss naturally."""
+    """Drop the in-process load_tasks cache (tests / explicit bust). Mtime changes also miss
+    naturally. Disk entries stay: each is validated against its file's current stat."""
     global _tasks_cache_key, _tasks_cache
     _tasks_cache_key = None
     _tasks_cache = None
@@ -249,26 +480,19 @@ def load_tasks(cfg):
     TODO/idea keywords). Unchanged corpus and vocabulary → no reparse (TUI j/k +
     resolve_selector stay cheap). Any path add/remove, mtime bump, or keyword change → miss
     and reparse, so SPEC-0128 freshness still holds.
+
+    SPEC-0652: behind that in-process cache, a config with a `cache_dir` keeps each file's tasks
+    on disk, so a miss (every new process) parses only the files that changed.
     """
     global _tasks_cache_key, _tasks_cache
     key = _load_tasks_cache_key(cfg)
     if _tasks_cache is not None and key == _tasks_cache_key:
         return list(_tasks_cache)
 
-    todos, dones = _split_keywords(cfg.get("org_todo_keywords") or ["TODO", "|", "DONE"])
-    # Idea vocabulary (SPEC-0012) is global (not per-file, unlike is_done): a task's state
-    # being in this set (either side of `|`) marks it as an idea regardless of source file.
-    idea_todos, idea_dones = _split_keywords(cfg.get("org_idea_keywords") or [])
-    idea_keywords = frozenset(idea_todos) | frozenset(idea_dones)
+    cache_dir = _disk_cache_dir(cfg)
     tasks = []
     for path in _iter_org_paths(cfg):
-        # A file's own #+TODO wins; the seeded env is the fallback for files without one.
-        env = OrgEnv(todos=todos, dones=dones, filename=path)
-        root = orgparse.load(path, env=env)
-        for node in root[1:]:                       # root[0] is the file-level node
-            if _is_enrichment(node, idea_keywords):  # idea Summary/questions/Log body
-                continue
-            tasks.append(_node_to_task(node, path, idea_keywords))
+        tasks.extend(_file_tasks(cfg, path, cache_dir))
     _tasks_cache_key = _load_tasks_cache_key(cfg)
     _tasks_cache = tasks
     return list(tasks)

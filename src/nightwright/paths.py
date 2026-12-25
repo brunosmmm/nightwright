@@ -9,7 +9,7 @@ A NW_*_DIR override is the full directory; an XDG_*_HOME base gets '/nightwright
 
   config dir -> config.yaml, mappings.yaml, overrides.yaml
   data dir   -> meetings.jsonl, history.jsonl, reports/, exports/
-  cache dir  -> transient raw calendar dumps
+  cache dir  -> transient raw calendar dumps, org-tasks/ (parsed tasks per org file)
 """
 import os
 

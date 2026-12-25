@@ -1,4 +1,5 @@
 """SPEC-0272: verb-like one-word captures refused; persona runs cannot write the org."""
+import json
 import os
 from zoneinfo import ZoneInfo
 
@@ -232,3 +233,44 @@ def test_idea_search_bare_and_blank_exit_2_no_capture(env):
     assert _run("idea", "search").exit_code == 2
     assert _run("idea", "search", "   ").exit_code == 2
     assert _ideas_bytes(env) == before
+
+
+# ---- one-call capture (SPEC-0652) ------------------------------------------------------------
+
+@pytest.mark.parametrize("argv", [
+    ["idea", "a thought", "--summary", "what and why", "--note", "first finding"],
+    ["idea", "a thought", "--note=first finding", "--summary=what and why"],
+    ["idea", "capture", "a thought", "--summary", "what and why", "--note", "first finding"],
+])
+def test_one_call_capture(env, argv):
+    r = _run(*argv)
+    assert r.exit_code == 0, r.output
+    (task,) = [t for t in load_tasks(env) if t.is_idea]
+    assert (task.heading, task.state) == ("a thought", "INCUBATE")
+    shown = json.loads(_run("idea", "show", task.id, "--json").output)
+    assert shown["summary"].strip() == "what and why"
+    assert shown["log"].count("*** [") == 1 and "first finding" in shown["log"]
+
+
+@pytest.mark.parametrize("option", ["--summary", "--note"])
+def test_one_call_capture_blank_value_writes_nothing(env, option):
+    OW.add_idea(env, "seed idea")
+    before = _snapshot(env)
+    for argv in (["idea", "a thought", option, "  "], ["idea", "capture", "a thought",
+                                                       f"{option}="]):
+        r = _run(*argv)
+        assert r.exit_code == 1 and f"{option} is blank" in r.output, r.output
+    assert _snapshot(env) == before
+
+
+@pytest.mark.parametrize("broken,missing", [
+    ("set_summary", "Summary and the Log note"), ("append_log", "Log note")])
+def test_one_call_capture_partial_failure_names_the_id(env, monkeypatch, broken, missing):
+    def fail(*a, **kw):
+        raise ValueError("disk says no")
+
+    monkeypatch.setattr(f"nightwright.explore.{broken}", fail)
+    r = _run("idea", "a thought", "--summary", "s", "--note", "n")
+    assert r.exit_code == 1
+    assert f"captured IDEA-001, but the {missing} was not written: disk says no" in r.output
+    assert [t.id for t in load_tasks(env)] == ["IDEA-001"]

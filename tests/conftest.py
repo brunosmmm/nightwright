@@ -53,6 +53,13 @@ def code_repo(tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _org_task_cache_dir(monkeypatch, tmp_path_factory):
+    """SPEC-0652: `load_tasks` caches parsed files under the cache dir. No test (or subprocess of
+    one) may read or write the user's cache."""
+    monkeypatch.setenv("NW_ORG_CACHE_DIR", str(tmp_path_factory.mktemp("org-tasks")))
+
+
+@pytest.fixture(autouse=True)
 def _git_guard_installed(monkeypatch, tmp_path_factory):
     """SPEC-0550: `conductor-launch` refuses a claude conductor without the git-guard hook entry
     in `~/.claude/settings.json` and the `nw-conductor-git-guard` script on PATH. No test may read

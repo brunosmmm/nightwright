@@ -18,7 +18,8 @@ from orgparse.node import OrgEnv
 
 from .render import warn
 from .dates import parse_date
-from .org import _split_keywords, filter_tasks, load_tasks
+from .org import (_header_lines, _iter_org_paths, _org_lines, _split_keywords, filter_tasks,
+                  find_tasks_by_id, load_tasks)
 
 _HEADLINE_RE = re.compile(r"^(\*+)(\s+)(.*)$")
 
@@ -171,9 +172,13 @@ def _locate_headline(task, lines) -> int:
 
 def file_keywords(cfg, path):
     """(active, done) TODO keyword lists for a file: its own #+TODO if present, else the
-    seeded org_todo_keywords fallback."""
+    seeded org_todo_keywords fallback. Parses only the lines that can declare them, never the
+    headings (SPEC-0652)."""
     todos, dones = _split_keywords(cfg.get("org_todo_keywords") or ["TODO", "|", "DONE"])
-    root = orgparse.load(path, env=OrgEnv(todos=todos, dones=dones, filename=path))
+    with open(path, encoding="utf-8") as f:
+        lines = _header_lines(_org_lines(f.read()))
+    root = orgparse.loadi(lines, filename=path,
+                          env=OrgEnv(todos=todos, dones=dones, filename=path))
     return list(root.env.todo_keys), list(root.env.done_keys)
 
 
@@ -203,8 +208,15 @@ def _normalize_selector(selector):
 
 def resolve_selector(cfg, selector):
     """Resolve a selector to exactly one Task: an :ID:/file:line id, else an exact topic_key,
-    else a case-insensitive heading substring. Raises on no/ambiguous match."""
+    else a case-insensitive heading substring. Raises on no/ambiguous match.
+
+    An exact `IDEA-<n>` that names one entry is answered without the full load (SPEC-0652);
+    none or several fall through to it, so results and errors are the same either way."""
     selector = _normalize_selector(selector)
+    if _IDEA_ID_RE.match(selector):
+        found = find_tasks_by_id(cfg, selector)
+        if len(found) == 1:
+            return found[0]
     tasks = load_tasks(cfg)
     for pred in (lambda t: t.id == selector,
                  lambda t: t.topic_key == selector,
@@ -1055,18 +1067,24 @@ def generate_tasks(cfg, spec, items, *, file=None, key=None):
 
 
 _IDEA_ID_RE = re.compile(r"^IDEA-(\d+)$")
+_IDEA_ID_LINE_RE = re.compile(r"^[^\S\n]*:ID:[^\S\n]*(IDEA-(\d+))[^\S\n]*$", re.MULTILINE)
 
 
 def next_idea_number(cfg):
     """The next free IDEA-NNN number (SPEC-0019): 1 + the max existing `:ID:` matching
     `IDEA-(\\d+)` across all ideas (or 1 if none have one yet). Never collides with an
-    existing id, even across gaps."""
-    n = 0
-    for t in filter_tasks(load_tasks(cfg), is_idea=True):
-        m = _IDEA_ID_RE.match(t.properties.get("ID") or "")
-        if m:
-            n = max(n, int(m.group(1)))
-    return n + 1
+    existing id, even across gaps.
+
+    Searches the files' text for `:ID:` lines and verifies them from the highest number down, so
+    it never needs the full load (SPEC-0652): a quoted id or a non-idea entry is passed over."""
+    ids = {}
+    for path in _iter_org_paths(cfg):
+        with open(path, encoding="utf-8") as f:
+            ids.update(_IDEA_ID_LINE_RE.findall(f.read()))
+    for idea_id, number in sorted(ids.items(), key=lambda kv: int(kv[1]), reverse=True):
+        if any(t.is_idea for t in find_tasks_by_id(cfg, idea_id)):
+            return int(number) + 1
+    return 1
 
 
 def ideas_archive_path(cfg):

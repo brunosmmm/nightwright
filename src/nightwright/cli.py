@@ -393,7 +393,7 @@ class IdeaGroup(click.Group):
             if a.startswith("--"):
                 name = a.split("=", 1)[0]
                 if name in ("--state", "--tag", "--priority", "--project", "--epic",
-                            "--key", "--kind", "--workstream"):
+                            "--key", "--kind", "--workstream", "--summary", "--note"):
                     if "=" not in a and i + 1 < len(args):
                         i += 2
                         continue
@@ -463,20 +463,36 @@ def idea_search_cmd(cfg, text, limit, as_json, plain):
               help="capture a lone command-like word (e.g. `list`) or text starting with a "
                    "list/search/delete verb anyway (SPEC-0272/0560); "
                    "independent of --force-idea")
+@click.option("--summary", help="also set the new idea's Summary")
+@click.option("--note", help="also append a first Log entry (moves IDEA to INCUBATE)")
 @click.pass_obj
 def idea_capture_cmd(cfg, text, state, tags, priority, project, epic, key, kind, workstream,
-                     force_idea, force):
+                     force_idea, force, summary, note):
     """Capture an idea (default when you pass bare text after `nw idea`)."""
     joined = " ".join(text)
+    for option, value in (("--summary", summary), ("--note", note)):
+        if value is not None and not value.strip():
+            raise click.ClickException(f"{option} is blank; nothing was captured")
     if not force:
         _refuse_verb_capture(joined)
     if kind is not None and str(kind).strip().lower() == "bug" and not force_idea:
         _warn_bug_as_idea(joined, tags=tags, priority=priority, project=project,
                           epic=epic, key=key, workstream=workstream)
+    later = [(label, write, value) for label, write, value in
+             (("Summary", EX.set_summary, summary), ("Log note", EX.append_log, note))
+             if value is not None]
     try:
-        path, headline, idea_id = add_idea(cfg, joined, state=state, tags=tags,
-                                           priority=priority, project=project, epic=epic,
-                                           key=key, kind=kind, workstream=workstream)
+        with OW.org_write_lock(cfg):                 # one capture, however many writes
+            path, headline, idea_id = add_idea(cfg, joined, state=state, tags=tags,
+                                               priority=priority, project=project, epic=epic,
+                                               key=key, kind=kind, workstream=workstream)
+            for i, (label, write, value) in enumerate(later):
+                try:
+                    write(cfg, idea_id, value)
+                except (ValueError, OSError) as e:
+                    missing = " and the ".join(name for name, _, _ in later[i:])
+                    raise click.ClickException(
+                        f"captured {idea_id}, but the {missing} was not written: {e}") from e
     except ValueError as e:
         raise click.ClickException(str(e))
     console.print(f"[green]✓[/] {idea_id}  [white]{headline}[/]  [dim]{path}[/]")

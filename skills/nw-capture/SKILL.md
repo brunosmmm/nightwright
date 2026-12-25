@@ -30,6 +30,11 @@ a durable idea (title + optional Summary/Log), use `/nw-seed` instead.
    (default `idea`). **`--kind bug`:** prefer `nw add` for actionable defects; if the bug
    needs explore→spec (design/systemic), pass `--force-idea` (or accept the soft warn and
    keep the idea). Kind remains a triage label — same pipeline as ideas (SPEC-0044/0091).
+   Already have a summary or a first finding? File all of it in **one call** instead of three:
+   `nw idea "<title>" --summary "<what and why>" --note "<first finding>"` (either option alone
+   works too). It behaves like capture, then `nw idea summary --set`, then `nw idea log --note`,
+   so `--note` moves a new `IDEA` to `INCUBATE`. If a later step fails, the error names the
+   captured id and the part not written: add that part to the id, do not capture again.
 4. Tag conventions: use `--tag` to group related ideas so `nw ideas` triage later is easy.
 5. Leave it — **do not** promote yet.
 
