@@ -306,6 +306,10 @@ repeated.
   none of those is drawn: the node `reviewers` has one box per persona.
 - Escape from a form field is left to the field. A box whose open item is of another round opens the
   shown round's item instead of clearing.
+- Rebased onto SPEC-0649, which wins where the two differ. A reviewer's line width follows the
+  artifacts `findings` count and uses the number of marks only without one (not section 7's marks
+  alone). A step that did not run still shows its explanation line under the drawing; one reading
+  `not yet` also filters the runs and `All events`, and leaves the pane as it is.
 
 ## Rollout / migration
 
