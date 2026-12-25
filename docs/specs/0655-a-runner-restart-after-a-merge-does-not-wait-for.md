@@ -2,7 +2,7 @@
 id: SPEC-0655
 title: "A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them"
 short_title: "Restart re-attaches sentinel jobs"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
