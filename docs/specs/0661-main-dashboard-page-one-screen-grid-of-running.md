@@ -74,6 +74,12 @@ This amends SPEC-0621 and SPEC-0640 for the home route. Their status stays `done
   and no `setAttribute("style", …)`. Fixed variants are classes; computed values (grid rows and
   columns, preview position, gauge width) use `element.style.setProperty`, which the CSP
   (`style-src 'self'`, unchanged) allows.
+- Every age and duration (time in state, run elapsed and its gauge, spec-review elapsed, queued,
+  delivered, parked, main-red, heartbeat and stale ages) advances in the browser from
+  `generated_at` or the field's timestamp plus server time, as `displayAge` does today, at least
+  once a second for seconds and without rebuilding an open preview. An estimated gate percent is
+  the value of the last received snapshot. (`rev` ignores ages, so unchanged data brings no new
+  snapshot.)
 - Colours use the existing tokens: `--c-ok`, `--c-wait`, `--c-repeat`, `--c-fail`, `--c-on-fail`,
   `--c-cost`. A mockup colour with no token (for example on-wait and the gauge tint) gets one with
   light and dark values, checked by `tools/dashboard_contrast.py`. The Theme select (SPEC-0646)
@@ -81,26 +87,33 @@ This amends SPEC-0621 and SPEC-0640 for the home route. Their status stays `done
 
 ### Snapshot data
 
-All additions are additive to `nw.dashboard.v1`; its schema is updated to match.
+All additions are additive to `nw.dashboard.v1`. It has no JSON schema file and this spec adds
+none: the keys and types below are checked by tests, and `TOP_KEYS` in `dashboard/snapshot.py`
+gains `gate_slots`, `spec_reviews` and `main`. A section that fails is `{"error": str}` instead of
+its type.
 
-| Addition | Source |
-|---|---|
-| `gate_slots` `{total, held, waiting}` | `dashboard_payload`'s existing key; used when `gate_pools` is null |
-| `spec_reviews` | `dashboard_payload`'s existing key. A running row carries `started_at` and `duration_s: null`, so `rev` does not move with the clock |
-| `backlog.rows` | every backlog row (`count` and `top` stay) |
-| `delivered` | every campaign finished in the last 24 h (`dashboard_payload(recent=None)`), not only 5 |
-| `active[].moves` | last two `transition` entries `{ts, from, to}` of the ledger already read for that row |
-| `health.runner.last_heartbeat_at` | the lease file's `heartbeat_at`, also when the lock is not held; null when there is no file |
-| `main.red` | one `{project, opened_at, fix_campaign, failing}` per open red-main episode (`redmain`); `fix_campaign` is the last entry of `fixes` with no outcome, else null |
+| Addition | Type | Source |
+|---|---|---|
+| `gate_slots` | `{total: int, held: [campaign], waiting: [campaign]}` or null | `dashboard_payload`'s existing key; used when `gate_pools` is null |
+| `spec_reviews` | list of objects | `dashboard_payload`'s existing key. A running row carries `started_at` and `duration_s: null`, so `rev` does not move with the clock |
+| `backlog.rows` | list of objects | every backlog row (`count` and `top` stay) |
+| `delivered` | list of objects | every campaign finished in the last 24 h (`dashboard_payload(recent=None)`), not only 5 |
+| `moves` on `active[]`, `waiting[]` and `conductor_handling[]` rows | list of up to two `{ts, from, to}` | the last two `transition` entries, added by `flowcards.decorate` from the ledger it already reads for the row (as `progress` is) |
+| `health.runner.last_heartbeat_at` | str or null | the lease file's `heartbeat_at`, also when the lock is not held; null when there is no file. `compute_rev` ignores this key, as it ignores `lease.heartbeat_at`. A change of `held` or `stale` still moves `rev` |
+| `main.red` | list of `{project: str, opened_at: str, fix_campaign: str or null, failing: list}` | one per open red-main episode (`redmain`); `fix_campaign` is the last entry of `fixes` with no outcome, else null |
+| `health.stewards` | list of `{address: str, pid: int or null, lag: int or null}` | every mailbox reader with a cursor file, with `pid` null when its lock is not held (today only held ones are listed). An unheld reader is listed only while its cursor is younger than 24 h (`cursor_age_s` < 86400), so a retired steward's leftover cursor drops out. Readers of this list that count stewards (SPEC-0621's health text, the runner preview) count only entries with a pid |
 
 `hold`, `park_requested`, `activity`, `reviews`, `gate_hold`, `progress`, `size`, `runs`,
 `cost_usd`, `cap_usd` and `blocked_by` are already sent. `watermark` also covers the red-main
 record files and the spec-review journal, so a change there rebuilds the snapshot.
 
 Cost limits: a build still runs inside `read_once(reuse_parsed=True)` and parses the org files at
-most once; it reads no campaign ledger a second time for the new fields; it starts no subprocess,
-probes no worker and makes no network call. A section that fails yields `{"error": …}` for that
-section alone, and the page shows "unavailable" in its place.
+most once; the new fields add no ledger read to an in-flight row; it starts no subprocess, probes
+no worker and makes no network call. A delivered campaign's ledger is read at most once by
+`dashboard_payload` and once by `flowcards.decorate` per change of its files; an unchanged rebuild
+does not re-read it in `flowcards`. This now applies to every delivered row, not only five. A
+section that fails yields `{"error": …}` for that section alone, and the page shows "unavailable"
+in its place.
 
 ### Which items are in the grid
 
@@ -185,7 +198,10 @@ Hover (after 120 ms) or keyboard focus opens; click pins; Escape, "Close" or an 
 closes and returns focus. Content, order and wording follow the mockup's `PV`: an item shows
 attempts and scores (pass line at `progress.pass_score`), now, model and effort, run, cost, last
 moves (`moves`) and what is queued behind it. A preview is keyed by campaign, escalation or queue
-id. After a data refresh an open preview stays open with the same pinned state and new data, and
+id. A waiting or parked card's preview shows `wait_text` (waiting) or the park detail, else its
+reason (parked), in place of the "Now" block, and has no model or run line; its attempts, cost,
+last moves and queue behind are as for any item, and its time in state is from `state_since`.
+After a data refresh an open preview stays open with the same pinned state and new data, and
 typed note, selected fields, focus and scroll position are kept. If its item is gone it closes,
 except an answer form, which says "No longer applicable".
 
@@ -205,10 +221,13 @@ States the mockup does not draw, decided here in the same visual language:
 - **Running spec reviews** (`nw spec review`, no campaign): a fact "spec reviews N", shown when
   any is running or failed in the last 24 h. Its preview lists spec id, state and elapsed time.
   They are not cards and take no slot.
-- **Conductor down** (no live pid): red dot, "conductor down", red fact "■ conductor down" that
-  opens the runner preview. Cards are not frozen.
-- **Steward down** (a steward reader with no live pid): amber fact "! steward down"; no header
-  change.
+- **Conductor down**: `health.conductor.pid` is null and `health.conductor.cursor_age_s` is not
+  null (a conductor has run here). Red dot, "conductor down", red fact "■ conductor down" that
+  opens the runner preview. Cards are not frozen. With no conductor cursor nothing is shown and the
+  runner preview says "none". `assess()` in `app.js` takes this rule, so the shared header follows
+  it on every route.
+- **Steward down** (a `health.stewards` entry with `pid` null): amber fact "! steward down"; no
+  header change. A steward stopped on purpose shows this until its cursor is 24 h old.
 - **Draining or stale runner code**: amber dot, "draining" or "stale code", as today.
 - **Stale or lost data** (no confirmed data for `STALE_S`, or the stream and poll both fail): the
   alarm slot shows a card-coloured bar with a grey dashed border, "‖ No new data for Xm. What you
@@ -248,30 +267,48 @@ States the mockup does not draw, decided here in the same visual language:
       CSRF check.
 - [ ] AC9: A dead runner and a red main show as in the trouble table; spec reviews, conductor
       down, steward down, stale data, no access and section errors show as decided above.
-- [ ] AC10: The snapshot has the seven additions of the data table and validates against its
-      schema; `rev` does not change between two builds of unchanged data.
-- [ ] AC11: A snapshot build calls `load_tasks` once with 1 and with 15 queued ideas, reads each
-      ledger no more often than before, and runs no subprocess for the new fields.
+- [ ] AC10: The snapshot has the eight additions of the data table with the types given there, and
+      `TOP_KEYS` includes `gate_slots`, `spec_reviews` and `main`; `rev` does not change between two
+      builds of unchanged data, nor between two that differ only in the lease heartbeat.
+- [ ] AC11: A snapshot build calls `load_tasks` once with 1 and with 15 queued ideas and runs no
+      subprocess for the new fields. With more than five delivered campaigns, each delivered ledger
+      is read at most once by `dashboard_payload` and once by `flowcards.decorate` per change of its
+      files, and an unchanged rebuild does not re-read it in `flowcards`; the new fields add no
+      ledger read to an in-flight row.
 - [ ] AC12: The page runs under the unchanged CSP with no violation in the browser console, no
       `style` attribute in markup and no `innerHTML`, in light, dark and auto themes.
-- [ ] AC13: The campaign, Roadmap and flow pages look and behave as before.
+- [ ] AC13: The campaign, Roadmap and flow pages look and behave as before, except that the shared
+      header follows the conductor-down rule.
 - [ ] AC14: The side-by-side check is done and every difference from the mockup is listed here
       under "As shipped" with its reason.
+- [ ] AC15: With no new snapshot, shown ages and durations advance with server time, and an open
+      preview is not rebuilt; an estimated gate percent does not move.
+- [ ] AC16: A dead steward shows "! steward down", one whose cursor is over 24 h old does not; a
+      data dir with no conductor cursor shows no "conductor down".
+- [ ] AC17: Item previews of `active`, waiting and conductor-parked cards each show every part as
+      described under Previews, including last moves.
 
 ## Test plan
 
 - **Automated tests:**
   - New `tests/test_dashboard_home_data.py`, with `pytestmark = pytest.mark.fast`: each snapshot
     addition (including no lease file, unheld lease, open and closed red episodes, no worker, more
-    than 5 queued and delivered), the schema, stable `rev`, the watermark moving on a red-main or
-    spec-review change, one `load_tasks` call with 1 and 15 queued ideas, unchanged ledger read
-    counts, and no subprocess (AC10, AC11).
+    than 5 queued and delivered), the keys, types and `TOP_KEYS`, stable `rev`, two builds that
+    differ only in the lease heartbeat have the same `rev` (and a change of `held` or `stale` moves
+    it), `moves` on active, waiting and conductor-parked rows, a seeded dead steward listed with
+    `pid` null and one with a cursor over 24 h old left out, `cursor_age_s` null with no conductor
+    cursor, the watermark moving on a red-main or spec-review change, one `load_tasks` call with 1
+    and 15 queued ideas, ledger read counts with more than five delivered campaigns seeded (first
+    and unchanged rebuild), and no subprocess (AC10, AC11, AC16).
   - `tests/js/page_logic.test.js` (run by `tests/test_dashboard_page_logic.py`), over `home.js`
     with `fakedom.js`: `gridLayout` and `dockLayout` for every n and size of AC1 (computed heights
     fit), `foldCalm`, `cardModel` for each table row, `queueWaits` for each kind, `troubleModel`
     for each state, needs bars with 1, 2 and 3 or more, each answer form, the changed-note replan,
-    preview open, pin, close and survival across a refresh, and no `style` attribute or
-    `innerHTML` (AC1, AC2, AC4-AC9, AC12).
+    preview open, pin, close and survival across a refresh, the three item-preview forms, a dead
+    steward showing "! steward down", no "conductor down" without a conductor cursor, a fake clock
+    advanced with no new snapshot (ages and run gauge move, an open preview and its note are not
+    rebuilt, an estimated gate percent stays), and no `style` attribute or `innerHTML` (AC1, AC2,
+    AC4-AC9, AC12, AC15-AC17).
   - `tests/test_dashboard_assets.py` and `tests/test_dashboard_theme.py`: `/home.js` is served,
     CSP unchanged, new tokens pass contrast, 44 px rules exist for `body.phone`.
   - `tools/test_tiers.py --check` exits 0 (`python3 tools/test_tiers.py --check`), when the tool
@@ -290,7 +327,8 @@ States the mockup does not draw, decided here in the same visual language:
   7. After the merge, time `/api/snapshot` on the live service against the value before it.
 - **Regression guard:** the `tests/test_dashboard_*.py` files. Tests of the removed home sections
   (status line, Delivered strip, footer, attempt chips) are rewritten against the new page, not
-  deleted without a replacement; attempt-rule tests stay unchanged.
+  deleted without a replacement; attempt-rule tests stay unchanged. Tests that expect only held
+  stewards, or "conductor down" with no conductor cursor, change to the new rules.
 
 ## Rollout / migration
 
