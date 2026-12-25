@@ -74,7 +74,7 @@ Paths are under `src/nightwright/agentic/`.
 Identity line; flow panel; a row with the **time panel** (left, wider) and the **findings pane**
 (right); current-run card; the `All events` link; runs card. From 821 px wide the two panels are
 side by side and the pane's height is `clamp(280px, 40vh, 360px)`; at 820 px and below they stack,
-chart first.
+chart first, and the pane is at most `70vh` high.
 
 ### 3. Time chart
 
@@ -122,17 +122,28 @@ chart first.
   text; for a finding, title, severity and personas. Nothing is available only in the preview. At
   820 px and below there is no tooltip.
 - Click, tap or Enter/Space **opens** the item in the pane, replacing the list, under a
-  `← Findings` button. Escape or that button returns to the list, at its earlier scroll position,
-  with focus on what was opened.
+  `← Findings` button. If the pane is not fully in the window, opening scrolls it into view
+  (`scrollIntoView({block: "nearest"})`); focus moves to `← Findings`. Escape or that button returns
+  to the list, at its earlier scroll position, returns focus to what was opened and scrolls it back
+  into view. A live reload scrolls nothing into view.
   - Finding: severity, title, rounds, status, personas, full `detail` and files. A waived one
     starts with who waived it and `waive_reason` in full, or `no reason recorded`.
   - Bar: stage, round, times, duration; the visit's runs (persona, status, duration, cost); gate
     checks in it; for a parked bar, the park reason and detail. Opening a bar of another round also
     picks that round.
   - Decision: time, who, kind, full text.
-  - Flow box or mark: what SPEC-0648 section 6 lists under the drawing (`loopPanel`, a reviewer's
-    findings, a mark's finding). A box still filters the runs card and `All events`, with
-    `show all`. `flowNotes` stays under the drawing.
+  - Flow box or mark: a Packet, Collator or reviewer box, or a mark, opens what SPEC-0648 section 6
+    lists under the drawing (`loopPanel`, a reviewer's findings, a mark's finding); where there is
+    no artifacts entry, the box title, round and the box's lines as drawn.
+  - A Spec, Implement, Gates, Closing (or Merged), Spec review, Gate triage, Triage or Divergence
+    box opens a plain item: the box title, the round, the box's lines as drawn, and the runs of that
+    box in the round (persona, status, duration, cost). Gates also lists the round's gate checks,
+    Spec review the findings with `node` `spec_review`, and Triage the waived findings of the round
+    (highest of `loops`) with their reasons.
+  - A box marked `not yet` or `not reached` opens nothing: the pane and the filter stay as they are.
+    Activating any other box still filters the runs card and `All events`, with `show all`;
+    activating the selected box again returns to the list and clears the filter. `flowNotes` stays
+    under the drawing.
 - Hover or focus on a finding's row or mark highlights it in both the drawing (every mark of it, or
   its reviewer's `+N`; with no mark, the box of its `node`) and the list.
 - A live reload keeps the opened item, list and item scroll position, focus and an open
@@ -204,8 +215,11 @@ in the panel that needs it and leaves the rest working.
       with no other field changed.
 - [ ] AC5: Line widths, marks and round cells count every finding present in a round, including a
       round whose findings are all repeats and whose `facts` reviewer counts are 0.
-- [ ] AC6: Bars, diamonds, rows and marks give a preview on hover and focus, and open in the pane by
-      click, tap and Enter; Escape and `← Findings` return; nothing is available only by hover.
+- [ ] AC6: Bars, diamonds, rows and marks give a preview on hover and focus. Bars, diamonds, rows,
+      marks and boxes open in the pane by click, tap and Enter, each with the content of section 5 (a
+      `not yet` or `not reached` box opens nothing); the opened item is visible without the user
+      scrolling and has focus on `← Findings`; Escape and `← Findings` return, with focus on what
+      was opened; nothing is available only by hover.
 - [ ] AC7: Hovering or focusing a finding highlights it in the drawing and in the list.
 - [ ] AC8: A parked campaign shows the decision card and its working actions in the chart's place,
       the chart is one click away, and typed text survives the swap and a reload.
@@ -229,14 +243,17 @@ in the panel that needs it and leaves the rest working.
     widths from `flow.findings`; waived count and sent-back count use both fields (AC4, AC5).
   - `tests/js/page_logic.test.js`, `parked.test.js`, `answer.test.js`, `browser_drive.js`: move
     assertions from the findings card, timeline card and the block under the drawing; add preview,
-    open by click and Enter, Escape, highlighting, `All events`, the parked swap with typed text,
+    open by click and Enter, opening each kind of box and its content (including a `not yet` box that
+    opens nothing and a second activation that returns to the list), focus on open and on return,
+    Escape, highlighting, `All events`, the parked swap with typed text,
     and reload preservation (AC2, AC6–AC9, AC12).
   - `tests/test_dashboard_campaign.py` (and the module that covers `flow.finding_groups`): each
     waiver source, their priority, gate and review triage, an old campaign with packets only, no
     reason, and unchanged `status` (AC4).
   - `tests/test_dashboard_layout.py`: panels side by side at 1280 px; at 390 px stacked, no page
-    overflow, a scrollable chart and 44 px pane rows; the pane scrolls with more than 20 findings
-    (AC3, AC10).
+    overflow, a scrollable chart and 44 px pane rows; the pane scrolls with more than 20 findings; at
+    390x844, tapping a bar and tapping a mark each leave the pane's header inside the window
+    (AC3, AC6, AC10).
   - `tests/test_dashboard_assets.py`, `test_dashboard_tokens.py`, `test_dashboard_packaging.py`:
     `runpanels.js` served and packaged, no `style=` or new colour literal, CSP unchanged (AC10).
   - `python3 tools/test_tiers.py --check` exits 0 when `tools/test_tiers.py` exists.
