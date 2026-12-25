@@ -946,6 +946,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0649](./specs/0649-run-page-dataflow-drawing-corrections-line-widths.md) | Run page: dataflow drawing corrections (line widths, triage steps always drawn) | feature | done | — | 2026-12-25 |
 | [SPEC-0650](./specs/0650-run-page-redesign-2b-time-chart-and-findings-pane.md) | Run page redesign 2b: the time chart and the findings pane | feature | done | — | 2026-12-25 |
 | [SPEC-0656](./specs/0656-dashboard-stall-one-org-load-per-snapshot.md) | Dashboard stall: one org load per snapshot and runner pass, and requests never wait for a rebuild | feature | done | M9: agentic workflow | 2026-12-25 |
+| [SPEC-0659](./specs/0659-dashboard-requests-never-wait-for-a-refresh.md) | Dashboard requests never wait for a slow refresh: rebuild on a background thread | feature | done | M9: agentic workflow | 2026-12-25 |
 
 ## Superseded / rejected
 

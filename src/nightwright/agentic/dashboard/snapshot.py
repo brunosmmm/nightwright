@@ -341,6 +341,9 @@ def build(cfg, now=None) -> dict:
 
 # ---- cache -------------------------------------------------------------------------------
 
+PEEK_WAIT_S = 1.0                           # what a request waits for a refresh (SPEC-0659)
+
+
 class SnapshotCache:
     """Lazy and shared (Decision 4): no thread, no work without `get()`. A `get()` checks the
     watermark at most once per `refresh_s` and rebuilds only when it moved or the snapshot is
@@ -366,6 +369,8 @@ class SnapshotCache:
         self._built_at = None
         self._last_check = None
         self._expired = False
+        self._refresh_lock = threading.Lock()
+        self._refresh = None                # the running `peek()` refresh, if any
         self.roadmap = None                 # SPEC-0635: expired with this cache
 
     def _watermark(self):
@@ -420,3 +425,42 @@ class SnapshotCache:
             return self._cached
         finally:
             self._lock.release()
+
+    def _due(self) -> bool:
+        t = self.clock()
+        return (self._expired or t - self._built_at >= self.max_stale_s
+                or t - self._last_check >= self.refresh_s)
+
+    def peek(self, wait_s: float = PEEK_WAIT_S):
+        """`get()` for a request (SPEC-0659): a refresh that is due runs on its own thread, and
+        the caller waits at most `wait_s` for it before taking the previous snapshot. A quick
+        refresh is therefore as fresh as `get()`, and one that fails within the wait raises.
+        Only the first snapshot is waited for in full."""
+        if self._cached is None:
+            return self.get()
+        with self._refresh_lock:
+            job = self._refresh
+            if job is None or not job.thread.is_alive():
+                if not self._due():
+                    return self._cached
+                job = self._refresh = _Refresh(self)
+        job.thread.join(wait_s)
+        if job.error is not None and not job.thread.is_alive():
+            raise job.error
+        return self._cached
+
+
+class _Refresh:
+    """One `get()` on a daemon thread; `error` is what it raised."""
+
+    def __init__(self, cache):
+        self.error = None
+        self.thread = threading.Thread(target=self._run, args=(cache,), daemon=True,
+                                       name="nw-dashboard-refresh")
+        self.thread.start()
+
+    def _run(self, cache):
+        try:
+            cache.get()
+        except Exception as e:                      # noqa: BLE001 - the waiting request raises it
+            self.error = e

@@ -314,3 +314,47 @@ def test_views_parse_the_org_files_again_only_after_a_change(tmp_path, monkeypat
     with Q.read_once():
         Q._ideas(cfg)
     assert len(parses) == 3
+
+
+def test_a_request_never_waits_for_a_slow_refresh():
+    """SPEC-0659: `peek()` hands out the previous snapshot while the refresh it started runs,
+    starts no second one, and serves the new one afterwards."""
+    c, clock, builder, _mark = make()
+    first = c.peek()
+    entered, release = threading.Event(), threading.Event()
+
+    def blocked(cfg):
+        entered.set()
+        assert release.wait(30)
+        return builder(cfg)
+    c.builder = blocked
+    clock.t += c.max_stale_s
+    try:
+        assert c.peek(wait_s=0) is first
+        assert entered.wait(30)
+        job = c._refresh
+        assert [c.peek(wait_s=0) is first for _ in range(20)] == [True] * 20
+        assert c._refresh is job
+    finally:
+        release.set()
+        join(job.thread)
+    assert c.peek() is not first and c.builds == 2
+
+
+def test_a_quick_refresh_is_fresh_and_its_failure_reaches_the_request():
+    c, clock, _builder, mark = make()
+    first = c.peek()
+    assert c.peek() is first and c._refresh is None          # nothing due: no thread
+    mark.value = 1
+    c.expire()
+    second = c.peek(wait_s=30)
+    assert second is not first and c.builds == 2
+
+    def boom(cfg):
+        raise MemoryError("once")
+    c.builder = boom
+    mark.value = 2
+    clock.t += c.refresh_s
+    with pytest.raises(MemoryError):
+        c.peek(wait_s=30)
+    assert c.peek() is second                                # within refresh_s of that check

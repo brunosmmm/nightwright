@@ -181,7 +181,7 @@ class Hub:
                 self._last_rev = None
                 self._thread.start()
         try:
-            sub.offer(self.cache.get(), initial=True)     # not a forced rebuild: the cache decides
+            sub.offer(self.cache.peek(), initial=True)     # not a forced rebuild: the cache decides
         except BaseException:
             self.unsubscribe(sub)
             raise

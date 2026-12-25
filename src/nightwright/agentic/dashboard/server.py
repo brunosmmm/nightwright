@@ -146,7 +146,7 @@ class DashboardServer(http.server.ThreadingHTTPServer):
 
     def snapshot_body(self) -> tuple[str, bytes]:
         """`(rev, JSON bytes)` of the current snapshot; encoded once per `rev`."""
-        return self.encode(self.cache.get())
+        return self.encode(self.cache.peek())
 
     def encode(self, doc: dict) -> tuple[str, bytes]:
         rev = doc["rev"]
@@ -350,7 +350,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def _roadmap(self):
         try:
-            doc = self.server.roadmap.get()
+            doc = self.server.roadmap.peek()
         except Exception as e:                  # noqa: BLE001 - keep serving
             return self._send(503, {"error": f"{type(e).__name__}: {e}"})
         etag = ("ETag", f'"{doc.rev}"')
