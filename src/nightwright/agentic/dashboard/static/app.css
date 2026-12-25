@@ -624,7 +624,9 @@ button.tl-loop-toggle { display: block; width: 100%; border: 0; padding-left: 0;
 .run-time-track { fill: var(--c-time-2); }
 .run-time { fill: var(--c-time-4); }
 .run-hit { fill: transparent; }
-.run-mark:hover .run-hit, .run-mark:focus-visible .run-hit, .run-more:focus-visible text { fill: var(--line); }
+.run-mark:hover .run-hit, .run-mark:focus-visible .run-hit,
+.run-more:hover .run-hit, .run-more:focus-visible .run-hit { fill: var(--line); }
+.run-leader { fill: none; stroke: var(--muted); }
 .run-mark.is-hi .run-sev { fill: var(--c-fail); }
 .run-mark.is-minor .run-sev { fill: var(--card); stroke: var(--c-wait); stroke-width: 2.2; }
 .run-mark.is-nit .run-sev { fill: var(--grey); }

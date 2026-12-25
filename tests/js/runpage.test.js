@@ -131,10 +131,11 @@ test("running: the current box is marked; during a review, each running reviewer
 test("a run past the newest 20 is still found", () => {
   const d = document_([{ review: "fail" }]);
   const run = d.runs.find((r) => r.run === "i1");
-  run.status = "timeout";
+  Object.assign(run, { timed_out: true, verdict_status: "—" });   // status stays "done"
   d.runs = d.runs.filter((r) => r !== run);
   d.older_runs = [run];
-  assert.deepEqual(get(RUN.runModel(d, null), "implement").lines, ["4m", "timed out"]);
+  const box = get(RUN.runModel(d, null), "implement");
+  assert.deepEqual([box.lines, box.bad], [["4m", "timed out"], true]);
 });
 
 test("merged: the last box is titled Merged", () => {
@@ -162,7 +163,7 @@ test("marks: kind by severity, review findings only; more than fit read +N", () 
   assert.equal(marks.length, 23);
   assert.deepEqual(marks.slice(0, 3).map((x) => x.kind), ["hi", "nit", "minor"]);
   const doc = new Document([]);
-  const svg = RUN.drawFlow(doc, m, { width: 1200, height: 360, selected: null, onBox() {}, onMark() {} });
+  const svg = RUN.drawFlow(doc, m, { width: 1200, height: 360, selected: null, onBox() {}, onMore() {}, onMark() {} });
   const drawn = svg.find((e) => e.classList.contains("run-mark"));
   const more = svg.find((e) => e.classList.contains("run-more"))[0];
   assert.equal(drawn.length + Number(more.textContent.split("+")[1]), 23);
@@ -221,7 +222,7 @@ test("boxes and marks are buttons that open by click and Enter; no style attribu
   const doc = new Document([]);
   const got = [];
   const svg = RUN.drawFlow(doc, RUN.runModel(d, null), { width: 0, height: 292, selected: "packet",
-    onBox: (b) => got.push(b.id), onMark: (b, key) => got.push(b.id + "/" + key) });
+    onBox: (b) => got.push(b.id), onMore() {}, onMark: (b, key) => got.push(b.id + "/" + key) });
   assert.equal(svg.getAttribute("width"), "1200");
   const buttons = svg.find((e) => e.getAttribute("role") === "button");
   for (const b of buttons) {
@@ -232,4 +233,81 @@ test("boxes and marks are buttons that open by click and Enter; no style attribu
   buttons.find((b) => b.getAttribute("data-k") === "mark:tests:a").key("Enter");
   assert.deepEqual(got, ["packet", "rev:tests/a"]);
   assert.equal(doc.attrWrites.filter((w) => w[1] === "style").length, 0);
+});
+
+/* ---- what drawFlow emits ---- */
+
+const draw = (d, round = null, calls = []) => RUN.drawFlow(new Document([]), RUN.runModel(d, round), {
+  width: 1200, height: 360, selected: null, onBox: (b) => calls.push("box " + b.id),
+  onMore: (b) => calls.push("more " + b.id), onMark: (b, key) => calls.push("mark " + key) });
+const cls = (svg, name) => svg.find((e) => e.classList.contains(name));
+const boxIn = (svg, id) => svg.find((e) => e.getAttribute("data-box") === id)[0];
+
+test("drawn: each reviewer's line is as wide as its findings count", () => {
+  const svg = draw(document_([{ review: "fail", found: [0, 3, 30] }]));
+  const widths = svg.find((e) => e.tag === "path" && e.getAttribute("data-from"))
+    .map((e) => [e.getAttribute("data-from"), Math.round(Number(e.getAttribute("stroke-width")) * 10) / 10]);
+  assert.deepEqual(widths, [["rev:correctness", 1.5], ["rev:tests", 9.6], ["rev:spec_fit", 26]]);
+});
+
+test("drawn: the current box, the steps not reached and the three mark kinds", () => {
+  const d = document_([{ review: "fail" }]);
+  d.flow.current_leaf = "implement";
+  d.flow.findings = ["must_fix", "major", "blocker", "critical", "minor", "nit"]
+    .map((severity) => finding(severity, severity, [1]));
+  const svg = draw(d);
+  assert.ok(boxIn(svg, "implement").classList.contains("is-now"));
+  assert.ok(!boxIn(svg, "gates").classList.contains("is-now"));
+  assert.ok(boxIn(svg, "close").classList.contains("is-off"));
+  assert.ok(!boxIn(svg, "implement").classList.contains("is-off"));
+  const marks = cls(svg, "run-mark").map((g) => [["is-hi", "is-minor", "is-nit"].find((c) => g.classList.contains(c)),
+    cls(g, "run-sev")[0].tag]);
+  assert.deepEqual(marks, [["is-hi", "rect"], ["is-hi", "rect"], ["is-hi", "rect"], ["is-hi", "rect"],
+    ["is-minor", "circle"], ["is-nit", "circle"]]);
+});
+
+test("drawn: the red line back, and the let-through label on the line into Closing", () => {
+  const d = document_([{ review: "fail", close: "failed" }, { review: null }]);
+  const svg = draw(d, 1);
+  assert.equal(cls(svg, "run-back").length, 1);
+  assert.equal(cls(svg, "run-back-text")[0].textContent, "↩ final checks failed");
+  const label = cls(svg, "run-through-text")[0];
+  assert.equal(label.textContent, "scored 72, needs 80 · let through");
+  const closing = Number(cls(boxIn(svg, "close"), "run-box")[0].getAttribute("x"));
+  const leader = cls(svg, "run-leader")[0].getAttribute("d").match(/^M([\d.]+) /);
+  assert.ok(Number(leader[1]) < closing && Number(leader[1]) > closing - 60, leader[1]);
+  assert.ok(Number(label.getAttribute("y")) > 180 && Number(label.getAttribute("x")) < closing + 60);
+  const last = draw(d, 2);
+  assert.equal(cls(last, "run-back").length + cls(last, "run-through-text").length, 0);
+});
+
+test("sent back: a passed review without a closing visit; no score part without the scores", () => {
+  assert.deepEqual(sent([{ review: "pass" }, { review: null }]).back, { from: "close", text: "final checks failed" });
+  for (const key of ["score", "pass_score"]) {
+    const d = document_([{ review: "fail" }, { review: null }]);
+    d.facts.rounds[0][key] = null;
+    assert.equal(RUN.runModel(d, 1).back.text, "0 findings back");
+  }
+});
+
+test("gate triage shows its own disposition; it asked for a fix only when it says fix", () => {
+  const rounds = [{ review: "fail", extra: [["gate_triager", "gate_triage"]] }, { review: null }];
+  for (const [said, shown] of [["retry_gate", "retry gate"], ["waive", "waive"], ["escalate", "escalate"],
+    ["fix", "asked for a fix"]]) {
+    const d = document_(rounds);
+    d.runs.find((r) => r.run === "gate_triager1").verdict_status = said;
+    const m = RUN.runModel(d, 1);
+    assert.equal(m.back.from, "review", said);
+    assert.deepEqual(get(m, "gate_triage").lines, [shown], said);
+  }
+});
+
+test("+N opens its reviewer by click and Enter", () => {
+  const d = document_([{ review: "fail" }]);
+  for (let k = 0; k < 20; k += 1) d.flow.findings.push(finding("x" + k, "minor", [1]));
+  const calls = [];
+  const more = draw(d, null, calls).find((e) => e.getAttribute("data-k") === "more:tests")[0];
+  more.click();
+  more.key("Enter");
+  assert.deepEqual(calls, ["more rev:tests", "more rev:tests"]);
 });

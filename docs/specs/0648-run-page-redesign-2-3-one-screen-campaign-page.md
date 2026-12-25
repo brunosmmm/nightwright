@@ -179,6 +179,10 @@ Points the Design left open or that differ from it:
   "Review triage". The drawing's lines have no hover text.
 - The time bar's `.seg-*` and `.time-*` styles were removed; the legend swatches stay. The options
   of `flow.js` for repeat, cost, status and edge labels now have no caller and were left in place.
+- The let-through label sits just below the line into Closing, joined to it by a short leader.
+- A timed-out implementer is read from the run's `timed_out` flag; a run's `status` does not say it.
+- The Gate triage box shows the triager's own disposition, and `asked for a fix` only for `fix`.
+- `+N` opens its reviewer and never closes it.
 
 ## Alternatives considered
 
@@ -265,6 +269,12 @@ Points the Design left open or that differ from it:
   campaigns" rendered. No CSP violation or page exception; the only console errors were 404s of
   endpoints the stand-in server does not serve. Not every scenario was viewed at every size and
   theme.
+
+After the review (loop 1): `node --test tests/js/runpage.test.js` (20 passed) and `uv run pytest -q
+-n 4` on `test_dashboard_{page_logic,assets,layout,tokens,parked}.py` (136 passed). Added: what
+`drawFlow` emits (line widths, current, not-reached and mark classes, the red line, the let-through
+label), `+N`, resize, the identity gauge and errored sections. The moved let-through label was
+checked in a headless Chromium screenshot at drawing heights 360 and 292.
 
 ## Rollout / migration
 

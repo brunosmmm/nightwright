@@ -910,34 +910,7 @@ async function openDrill(doc) {
   return t;
 }
 
-function shareLines(flow, id) {
-  const w = flow.nodes[id].work_s, all = flow.time.work_s;
-  if (!(all > 0 && w > 0)) return [];
-  const f = Math.min(w / all, 1);
-  return [`${f < 0.01 ? "<1" : Math.round(f * 100)}% of work`];
-}
-const mostWork = (d) => d.flow_definition.nodes.map((n) => n.id)
-  .reduce((best, id) => ((d.flow.nodes[id].work_s || 0) > (best ? d.flow.nodes[best].work_s : 0) ? id : best), null);
-
-const mostCost = (d) => d.flow_definition.nodes.filter((n) => n.kind !== "terminal").map((n) => n.id)
-  .reduce((best, id) => ((d.flow.nodes[id].cost_usd || 0) > (best ? d.flow.nodes[best].cost_usd : 0) ? id : best), null);
-
 // the node table, written out again from the spec
-function expectedFigs(node, row, dominant, share) {
-  if (!row.visits && !row.runs) return ["no data"].concat(share, dominant ? ["most work"] : []);
-  if (node.kind === "terminal") return [`×${row.visits}`].concat(share, dominant ? ["most work"] : []);
-  const s = row.time_s;
-  const dur = s === null ? "time not recorded" : (s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m`
-    : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`) + (row.time_basis === "agent" ? " agent" : "");
-  const line = `×${row.visits} · ${dur}`;            // split when too long for its box
-  const out = line.length > (s === null ? 19 : 17) ? [`×${row.visits}`, dur] : [line];
-  if (row.runs) {
-    out.push(row.cost_usd === null ? "cost not recorded"
-      : `$${row.cost_usd.toFixed(2)}${row.cost_unrecorded_runs ? "+" : ""}`);
-  }
-  return out.concat(share, dominant ? ["most work"] : []);
-}
-
 // ---- SPEC-0648: the identity line, rounds and drawing on the campaign page ----------------
 
 test("drill flow: selecting a box narrows the runs and the timeline", DRILL_SKIP, async () => {
@@ -1818,25 +1791,7 @@ test("lanes: a cycle shares a column; a row depending on its members gets one li
 });
 
 const leanDoc = () => JSON.parse(fs.readFileSync(process.env.NW_DASH_FIXTURE, "utf8")).lean;
-const edgeText = (t, id) => byClass(flowCardOf(t), "flow-edge-label")
-  .filter((e) => e.attrs["data-edge"] === id).map((e) => e.textContent);
-const reviewEdges = (t) => ["review_packet>reviewers", "reviewers>collator", "collator>review_triage"]
-  .map((id) => edgeText(t, id));
-const panelText = (t) => byClass(flowCardOf(t), "loop-panel")[0].textContent;
-
 // the artifact labels sit centred under their source node, clear of everything (SPEC-0615)
-function checkLabels(svg) {
-  const definition = leanDoc().flow_definition;
-  checkGeometry(svg, definition);
-  byClass(svg, "flow-edge-label").forEach((l) => {
-    const e = definition.edges.find((x) => x.id === l.attrs["data-edge"]);
-    const node = byClass(svg, "flow-node").find((g) => g.attrs["data-node"] === e.from);
-    const box = byClass(node, "flow-box")[0].attrs;
-    assert.equal(Number(l.attrs.x), Number(box.x) + Number(box.width) / 2, e.id);
-    assert.ok(Number(l.attrs.y) - 8 >= Number(box.y) + Number(box.height), e.id);
-  });
-}
-
 // ---- SPEC-0617: the drilldown refreshes itself -----------------------------------------
 
 const copy = (v) => JSON.parse(JSON.stringify(v));
@@ -2144,27 +2099,12 @@ test("SPEC-0622 the leaf order is the definition's", DRILL_SKIP, () => {
 });
 
 // the drilldown fixture with round figures: queue 3h 11m of 3h 36m, `implement` the most work
-function timedDoc() {
-  const d = drillDoc();
-  d.flow.time = times({ wall_s: 12972, work_s: 1000, wait_s: 11972, queue_s: 11460 });
-  Object.values(d.flow.nodes).forEach((n) => { n.work_s = null; });
-  Object.entries({ spec: 0, implement: 780, gates: 150, gate_run: 150, review: 70, reviewers: 61,
-    collator: 9, close: 0 }).forEach(([id, w]) => { d.flow.nodes[id].work_s = w; });
-  delete d.flow_medians;
-  return d;
-}
-const timeOf = (t) => t.doc.getElementById("drill-time");
-
 test("SPEC-0628 timeShares: parked time is no segment and the shares add to 1", () => {
   const got = APP.timeShares({ time: times({ wall_s: 1000, work_s: 400, wait_s: 500, queue_s: 300,
     pending_s: 100, parked_s: 1011 * 3600 }), nodes: work({ implement: 400 }) });
   assert.deepEqual(got.segments.map((s) => s.name), ["Queue wait", "Other wait", "Implement", "Gate running"]);
   assert.ok(Math.abs(got.segments.reduce((sum, s) => sum + s.share, 0) - 1) < 1e-9);
 });
-
-const SLOW = { project: "P", window_days: 30, nodes: {
-  implement: { own_s: 720, median_s: 200, samples: 6, slow: true },
-  gate_run: { own_s: 100, median_s: 90, samples: 6, slow: false } } };
 
 test("SPEC-0622 renderFlow without opts.time is unchanged", DRILL_SKIP, () => {
   const d = drillDoc();
@@ -2179,16 +2119,6 @@ test("SPEC-0622 renderFlow without opts.time is unchanged", DRILL_SKIP, () => {
 
 // ---- SPEC-0623: repetition on nodes and loop-back edges ------------------------------------
 
-const REP_DEF = {
-  nodes: [{ id: "a", kind: "step" }, { id: "b", kind: "decision" }, { id: "c", kind: "step" }, { id: "z", kind: "terminal" }],
-  edges: [{ id: "a>b", from: "a", to: "b", kind: "forward", label: null },
-    { id: "b>a", from: "b", to: "a", kind: "loop", label: "fix" },
-    { id: "c>b", from: "c", to: "b", kind: "loop", label: "retry" }],
-};
-const repFlow = (visits, edges = {}, over = {}) => ({ loops: 0, loop_max: 3, edges,
-  nodes: Object.fromEntries(Object.entries(visits).map(([id, v]) => [id, { visits: v }])), ...over });
-const marksOf = (...args) => APP.repeatMarks(REP_DEF, repFlow(...args));
-
 function loopedDoc() {
   const d = drillDoc();
   const visits = { spec_write: 2, spec_review: 3, implement: 3, gate_run: 2, gate_triage: 2, reviewers: 1,
@@ -2200,31 +2130,6 @@ function loopedDoc() {
   Object.assign(d.flow, { loops: 2, loop_max: 3 });
   return d;
 }
-const rectAt = (e) => ({ x0: Number(e.attrs.x), y0: Number(e.attrs.y),
-  x1: Number(e.attrs.x) + Number(e.attrs.width), y1: Number(e.attrs.y) + Number(e.attrs.height) });
-const clear = (a, b) => a.x1 <= b.x0 || b.x1 <= a.x0 || a.y1 <= b.y0 || b.y1 <= a.y0;
-const groupOf = (svg, id) => byClass(svg, "flow-node").find((g) => g.attrs["data-node"] === id);
-
-function checkRepeats(svg, def) {
-  checkGeometry(svg, def);
-  const stacks = byClass(svg, "flow-stack").map(rectAt);
-  const marked = byClass(svg, "flow-node").filter((g) => byClass(g, "flow-stack").length)
-    .map((g) => rectAt(byClass(g, "flow-box")[0]));
-  const words = byClass(svg, "flow-pill").map(rectAt).concat(byClass(svg, "flow-edge-label").map((e) => {
-    const w = 5.5 * e.textContent.length, x = Number(e.attrs.x), y = Number(e.attrs.y);
-    return { x0: x - w / 2, x1: x + w / 2, y0: y - 8, y1: y + 2 };
-  }));
-  words.forEach((w) => stacks.concat(marked).forEach((r) => assert.ok(clear(w, r), JSON.stringify([w, r]))));
-  const frames = byClass(svg, "flow-group").map((g) => rectAt(byClass(g, "flow-frame")[0]));
-  let held = 0;
-  def.groups.forEach((g, i) => g.members.forEach((id) => byClass(groupOf(svg, id), "flow-stack").forEach((s) => {
-    const r = rectAt(s), f = frames[i];
-    assert.ok(r.x0 >= f.x0 && r.y0 >= f.y0 && r.x1 < f.x1 && r.y1 < f.y1, `${id} outside ${g.id}`);
-    held += 1;
-  })));
-  return held;
-}
-
 // ---- SPEC-0624: the node cost gauge, the most-cost tag and the header's cost bar ------------
 
 function costDoc() {
@@ -2236,8 +2141,6 @@ function costDoc() {
   set("review_triage", 1.04, 2); set("divergence", null, 1);
   return d;
 }
-const gaugeOf = (g) => byClass(g, "flow-gauge").map((e) => Number(e.attrs.width));
-
 test("SPEC-0624 cards and the aggregate view have no gauge and no cost tag", DRILL_SKIP, () => {
   const d = costDoc();
   const t = setup();
@@ -2254,9 +2157,9 @@ test("SPEC-0624 cards and the aggregate view have no gauge and no cost tag", DRI
 });
 
 const drillState = (t) => t.doc.getElementById("drill-state");
-const costOf = (t) => byClass(drillState(t), "cost")[0];
-const partsOf = (t) => byClass(drillState(t), "cost-bar")[0].children
-  .map((e) => [[...e.classList.set][0], e.style.width || e.style.left]);
+const costOf = (t) => byClass(t.doc.getElementById("drill-more"), "cost")[0];
+const gaugeIn = (t) => byClass(t.doc.getElementById("drill-ident"), "ident-gauge")[0];
+const partsOf = (bar) => bar.children.map((e) => [[...e.classList.set][0], e.style.width || e.style.left]);
 const linesIn = (t) => costOf(t).children.filter((e) => e.tag === "p").map((e) => e.textContent);
 async function header({ cost = 4, cap = 10, loop = 1, median = 5, medians, flow } = {}) {
   const d = drillDoc();
@@ -2269,20 +2172,75 @@ async function header({ cost = 4, cap = 10, loop = 1, median = 5, medians, flow 
 }
 const TYPICAL = "typical campaign $5.00 (median of 7 delivered in 30 days)";
 
-/* ---- SPEC-0625: gate counts, timeouts, unreached and no-data marks, the park's findings ---- */
+const costButton = (t) => byClass(t.doc.getElementById("drill-ident"), "ident-cost")[0];
 
-const MARK_DEF = {
-  nodes: [["gate_run", "decision"], ["review_packet", "step"], ["collator", "step"],
-    ["review_triage", "decision"], ["close", "step"], ["delivered", "terminal"]]
-    .map(([id, kind]) => ({ id, kind })),
-  edges: [{ id: "gate_run>review_packet", from: "gate_run", to: "review_packet" },
-    { id: "review_triage>close", from: "review_triage", to: "close" }],
-};
-const nodeRow = (over = {}) => ({ visits: 0, runs: 0, time_s: null, cost_usd: null, timeouts: 0, ...over });
-const markFlow = (nodes = {}, over = {}) => ({
-  nodes: Object.fromEntries(MARK_DEF.nodes.map((n) => [n.id, nodeRow(nodes[n.id])])),
-  edges: {}, gaps: [], findings: [], finished: false, ...over,
+test("SPEC-0648 identity gauge: the fill, the typical tick, and the cost, cap and typical cost in words", DRILL_SKIP, async () => {
+  const t = await header();
+  assert.equal(costButton(t).textContent, "$4.00 of $10.00");
+  assert.ok(gaugeIn(t).classList.contains("cost-bar") && !gaugeIn(t).classList.contains("is-near"));
+  assert.deepEqual(partsOf(gaugeIn(t)), [["cost-first", "40%"], ["cost-tick", "50%"]]);
+  assert.equal(costButton(t).attrs.title, "$4.00 of $10.00 \u00b7 typical campaign $5.00");
+  costButton(t).click();
+  assert.deepEqual(linesIn(t), ["$4.00 of $10.00 cap \u00b7 40%", "fix loops $1.00 \u00b7 " + TYPICAL]);
 });
+
+test("SPEC-0648 identity gauge: near the cap, no cap, no median and errored sections", DRILL_SKIP, async () => {
+  const near = await header({ cost: 8 });
+  assert.ok(gaugeIn(near).classList.contains("is-near"));
+  assert.equal(costButton(near).textContent, "\u25b2 $8.00 of $10.00");
+
+  const uncapped = await header({ cap: null });
+  assert.equal(gaugeIn(uncapped), undefined);
+  assert.equal(costButton(uncapped).textContent, "$4.00 \u00b7 no cap");
+  costButton(uncapped).click();
+  assert.equal(linesIn(uncapped)[0], "$4.00 \u00b7 no cap");
+
+  const none = await header({ median: null });
+  assert.deepEqual(partsOf(gaugeIn(none)), [["cost-first", "40%"]]);
+
+  const medians = await header({ medians: { error: "boom" } });
+  assert.deepEqual(partsOf(gaugeIn(medians)), [["cost-first", "40%"]]);
+  costButton(medians).click();
+  assert.equal(linesIn(medians)[0], "$4.00 of $10.00 cap \u00b7 40%");
+  assert.ok(svgOf(flowCardOf(medians)));
+
+  const d = drillDoc();
+  d.state = { error: "boom" };
+  const broken = await openDrill(d);
+  const line = broken.doc.getElementById("drill-ident").textContent;
+  assert.ok(line.includes("state not available") && line.includes("cost not available"), line);
+  assert.equal(gaugeIn(broken), undefined);
+  costButton(broken).click();
+  assert.equal(broken.doc.getElementById("drill-more").children.at(-1).textContent, "boom");
+  assert.ok(svgOf(flowCardOf(broken)));
+});
+
+test("SPEC-0648 +N keeps an already selected reviewer open", DRILL_SKIP, async () => {
+  const d = drillDoc();
+  d.flow.findings = Array.from({ length: 20 }, (_, k) => ({ key: "k" + k, title: "finding " + k, severity: "minor",
+    loops: [3], personas: ["conformance_reviewer"], node: "reviewers", detail: "why" }));
+  const t = await openDrill(d);
+  nodeOf(t, "reviewers").click();
+  const more = () => flowCardOf(t).find((e) => e.attrs["data-k"] === "more:conformance_reviewer")[0];
+  more().click();
+  assert.equal(t.app.drill().sel, "rev:conformance_reviewer");
+  assert.equal(t.app.drill().node, "reviewers");
+  const listed = byClass(t.doc.getElementById("drill-detail"), "finding").length;
+  assert.equal(listed, 20);
+  more().key("Enter");
+  assert.equal(t.app.drill().sel, "rev:conformance_reviewer");
+});
+
+test("SPEC-0648 a resize redraws the campaign drawing", DRILL_SKIP, async () => {
+  const t = await openDrill(drillDoc());
+  const svg = svgOf(flowCardOf(t));
+  flowCardOf(t).clientWidth = 1600;
+  t.doc.resize();
+  assert.notEqual(svgOf(flowCardOf(t)), svg);
+  assert.equal(svgOf(flowCardOf(t)).attrs.width, "1600");
+});
+
+/* ---- SPEC-0625: gate counts, timeouts, unreached and no-data marks, the park's findings ---- */
 
 const parkDoc = (detail, findings) => {
   const d = drillDoc();

@@ -202,7 +202,7 @@
 
     var impl = last(runsAt(implement, "implement"));
     if (implement.length) {
-      var late = !!impl && impl.status === "timeout";
+      var late = !!impl && impl.timed_out === true;
       boxes.push(box("implement", "implement", "Implement",
         [lib.duration(seconds(implement)), late ? "timed out" : impl ? said(impl) : ""],
         { time: seconds(implement), bad: late }));
@@ -269,7 +269,7 @@
     var gt = last(runsAt(visits, "gate_triage"));
     if (gt) {
       boxes.push(box("gate_triage", "gate_triage", "Gate triage",
-        [higher ? "asked for a fix" : said(gt) || "ran"]));
+        [said(gt) === "fix" ? "asked for a fix" : words(said(gt) || "ran")]));
     }
     var rt = last(runsAt(visits, "review_triage"));
     if (rt) {
@@ -317,7 +317,7 @@
 
   function lineWidth(found) { return Math.max(1.5, Math.min(26, 3.2 * found)); }
 
-  /* `opts`: width, height, selected (a box id), onBox(box), onMark(box, key) */
+  /* `opts`: width, height, selected (a box id), onBox(box), onMore(box), onMark(box, key) */
   function drawFlow(doc, model, opts) {
     function el(tag, cls, attrs, text) {
       var e = doc.createElementNS(SVG_NS, tag);
@@ -409,7 +409,11 @@
       svg.appendChild(el("path", "run-arrow", { d: "M" + (to - 7) + " " + (mid + nh / 2 + 10) + "h14l-7 -10z" }));
       chip((from + to) / 2, y, "↩ " + model.back.text, "run-back-text");
     }
-    if (model.letThrough) chip(W, 15, model.letThrough, "run-through-text");
+    if (model.letThrough) {      /* below the line into Closing, short of its own red line */
+      var into = X[7] - gap / 2, below = mid + nh / 2 + 16;
+      path("run-leader", "M" + into + " " + mid + "V" + (below - 10), 1);
+      chip(X[7] + nw / 2 - 8 - (model.letThrough.length * 6.6 + 14) / 2, below, model.letThrough, "run-through-text");
+    }
 
     function node(b, left, y, width, height) {
       var g = el("g", "run-node" + (b.off ? " is-off" : "") + (b.bad ? " is-bad" : "") + (b.now ? " is-now" : "") +
@@ -456,7 +460,8 @@
       if (shown < b.marks.length) {
         var more = el("g", "run-more", {}), mx = left + 18 + shown * MARK_STEP;
         control(more, "more:" + b.persona, (b.marks.length - shown) + " more findings of " + b.title,
-                function () { opts.onBox(b); });
+                function () { opts.onMore(b); });         /* opens, never toggles off */
+        more.appendChild(el("rect", "run-hit", { x: mx - 10, y: cy - 10, width: 20, height: 20, rx: 4 }));
         text(more, "run-muted", mx, cy + 4, "+" + (b.marks.length - shown), "middle");
         svg.appendChild(more);
       }

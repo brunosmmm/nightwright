@@ -2971,12 +2971,17 @@ function createApp(env) {
     redrawSelection();
   }
 
-  /* a mark selects its reviewer and opens that finding */
-  function openMark(b, key) {
+  /* `+N` opens its reviewer, which lists every finding; it never closes it */
+  function openReviewer(b) {
     dv.sel = b.id;
     dv.node = b.node;
-    dv.open["park:" + key] = true;
     redrawSelection();
+  }
+
+  /* a mark selects its reviewer and opens that finding */
+  function openMark(b, key) {
+    dv.open["park:" + key] = true;
+    openReviewer(b);
   }
 
   /* SPEC-0617: a redraw replaces the buttons, so the focus follows the button's nwKey */
@@ -3190,7 +3195,7 @@ function createApp(env) {
     var active = doc.activeElement;
     var key = active && active.nwKey !== undefined && host.contains(active) ? active.nwKey : null;
     put("drill-draw", [runLib.drawFlow(doc, m, { width: width, height: tall, selected: dv.sel,
-                                                  onBox: selectBox, onMark: openMark })]);
+                                                  onBox: selectBox, onMore: openReviewer, onMark: openMark })]);
     host.scrollLeft = left;
     var again = key === null ? null : findKey(host, key);
     if (again) again.focus({ preventScroll: true });
