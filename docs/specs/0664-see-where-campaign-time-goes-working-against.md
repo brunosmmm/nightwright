@@ -80,7 +80,7 @@ read this one computation.
 | `runner_restart` | runner restart | a step is held by a drain, or the runner is between the old and new process | `draining`, `restarting` |
 | `merge_held` | merge held | the finished change may not merge yet | `red_base`, `close_train` |
 | `parked` | parked | `PARKED`, or a backlog item held by a person or the conductor | the park reason id |
-| `other` | other | none of the above | a short stable id, e.g. `rate_limited`, `persona_cap`, `between_steps`, `runner_not_running`, `not_recorded` |
+| `other` | other | none of the above | a short stable id: `rate_limited`, `persona_cap`, `temp_pressure`, `backend_unavailable`, `between_steps`, `runner_not_running`, `not_recorded` |
 
 `waits.KIND_CAUSE` maps each `journey.waiting_for` kind to a cause (`dependency`, `campaign_slot`,
 `gate_slot` to the same id; `close_train` to `merge_held`). `detail` never holds a count, age or
@@ -91,13 +91,28 @@ other value that changes while the reason stays the same.
 `schemas.EVENT_KEYS["wait"] = ("cause", "detail")`. `ledger_problems` rejects a `cause` that is not
 in `waits.CAUSES`.
 
-`waits.record(cfg, cid, cause, detail)` appends the event only when `(cause, detail)` differs from
-the last `wait` entry written after the campaign's latest `transition` and `run.start`. It never
-raises into the tick: a failure is journaled as `wait_record_failed`.
+`waits.record(cfg, cid, cause, detail, runner_since=None)` appends the event only when
+`(cause, detail)` differs from the last `wait` entry written after the campaign's latest
+`transition`, `run.start`, `gate` and `gate_waiting` entry. The tick passes as `runner_since` the
+time of the running runner's `start` journal record, and a `wait` entry older than that does not
+count either (a one-shot tick passes none). `record` never raises into the tick: a failure is
+journaled as `wait_record_failed`.
 
-A recorded `wait` holds until the next `wait`, the next `transition`, or the next start of work.
-When a recorded cause stops applying and still nothing starts, the tick records the new one
-(`other` when it has no specific reason).
+A recorded `wait` holds until the first of:
+
+- the next `wait` or `transition`;
+- the next start of work: a `run.start`, a gate's `started_at`, or the `since` of a live gate hold;
+- the start of a `gate_waiting` cover (section 3, rule 5);
+- the start of a drain's `restarting` part or of a stop interval.
+
+At the end of each tick, every open campaign that is not `PARKED`, has no run, gate or other step
+in flight, has a `wait` in force and matched no row of the table this tick records `other` /
+`between_steps`. So a cause that stopped applying is replaced on the next tick, by the row that now
+matches or else by `other`.
+
+A row matches on every tick its condition holds, including a tick where the existing code at that
+point writes nothing (an unchanged `queued_behind`, a repeated close hold). When several rows match
+one campaign in a tick, only the first in table order is recorded.
 
 The tick (`agentic/queue.py`) records at these points:
 
@@ -105,12 +120,14 @@ The tick (`agentic/queue.py`) records at these points:
 |---|---|
 | a draining tick skips a step (SPEC-0229 branch) | `runner_restart` / `draining` |
 | a `QUEUED` item with unmet dependencies | `dependency` / ids |
+| a ready `QUEUED` item not admitted because admission is paused for temp pressure (SPEC-0253) | `other` / `temp_pressure` |
 | a ready `QUEUED` item not admitted for lack of a slot | `campaign_slot` |
 | a `QUEUED` item under a hold (SPEC-0631) or with a park requested | `parked` |
 | `_apply_close_held` | `merge_held` / `red_base` |
 | a close-train member queued behind another close | `merge_held` / `red_base` while the hold applies to it, else `close_train` |
 | a re-gate deferred for an exclusive re-gate | `gate_slot` / `exclusive` |
 | a rate-limit back-off or persona cap that leaves the campaign with no run | `other` / `rate_limited`, `persona_cap` |
+| a step held because its backend is unavailable (the `backend_unavailable` dispatch hold) | `other` / `backend_unavailable` |
 
 `PARKED`, `WAITING` and a plain gate-slot wait are already recorded (`transition`, `gate_waiting`)
 and get no `wait` event. A `wait` entry is not activity: it produces no queue event, and the
@@ -124,8 +141,9 @@ creation to its close (`history.visit_bounds`), else to `now`.
 
 - **Work** is the union of agent runs and gate runs. `flow._work_spans`'s span rule moves to
   `waits.work_spans` and `flow` calls it, so `work_s` has one definition. A gate that is running now
-  has no ledger entry: when the campaign holds a gate slot (`evidence.holding`), its open tail is
-  work.
+  has no ledger entry: when `gate_slots.holding` returns a hold for the campaign
+  (`evidence.holding`), the span from its `since` to `now` is work, and that `since` is the gate
+  start for rule 5 and for ending a recorded `wait`.
 - **Wait** is everything else. It is cut at state visits, `wait` entries and evidence intervals, and
   each piece takes the first rule that matches:
   1. the state visit is `PARKED`: `parked` (detail from the park's reason);
@@ -135,7 +153,8 @@ creation to its close (`history.visit_bounds`), else to `now`.
      `close_held` for that episode: `merge_held` / `red_base`. This covers the whole overlap of the
      visit and the episode, including time before the `close_held` entry;
   5. a `gate_waiting` entry covers it (from `ts - waited_s` to the next gate start, `run.start` or
-     `transition`): `gate_slot`;
+     `transition`, else `now`; a gate start is a `gate` entry's `started_at` or a live hold's
+     `since`): `gate_slot`;
   6. the state is in `ACTIVE_STATES` and it overlaps a drain interval: `runner_restart`;
   7. the state is `QUEUED`: `dependency` when the stored backlog still lists blockers, else
      `campaign_slot` for the time after an `admission_blocked` record that lists it as ready, else
@@ -144,12 +163,13 @@ creation to its close (`history.visit_bounds`), else to `now`.
 
 `waits.load_evidence(cfg)` reads, once per command or snapshot build:
 
-- drain intervals from the runner journal: `draining` to the next `start`; a `stop` with reason
-  `code_changed` or a restart to the next `start` (`restarting`). Any other `stop` to the next
-  `start` is a stop interval. An unclosed drain ends at `now`;
+- drain intervals from the runner journal, in two parts: `draining` to the next `stop` or `start`
+  (`draining`), and a `stop` with reason `code_changed` or a restart to the next `start`
+  (`restarting`). Any other `stop` to the next `start` is a stop interval. An unclosed drain or stop
+  ends at `now`;
 - red-base episodes per project from `events.jsonl`: `red_main` to `red_main_cleared` with the same
   `episode`;
-- the live gate-slot occupancy, only when computing up to now.
+- each open campaign's live gate hold (`gate_slots.holding`), only when computing up to now.
 
 Missing or unreadable sources, and unparseable lines, never raise. The affected time falls through
 to later rules, and the result lists the source in `gaps`.
@@ -185,7 +205,8 @@ or project exits non-zero with a message.
 ### 6. Web API
 
 The `nw.dashboard.v1` snapshot (`agentic/dashboard/snapshot.py`) gains two keys on each campaign row
-of `active`, `attention`, `waiting`, `backlog` and `delivered`. No existing key changes.
+of `active`, `needs_you`, `conductor_handling`, `waiting`, `backlog.top` and `delivered`. Parked
+campaigns are rows of `needs_you` or `conductor_handling`. No existing key changes.
 
 - `wait_now`: `{cause, label, detail, since, waited_s}` while the campaign waits, else null.
 - `wait_totals`: the shape of section 4, covering time **up to the start of the open segment**, so
@@ -222,15 +243,21 @@ intact.
       1249 s.
 - [ ] Each row of the section 2 table writes its `wait` event with that cause and detail; unchanged
       ticks write no further event.
-- [ ] A recorded `wait` overrides derivation, except inside a `PARKED` visit.
+- [ ] A recorded `wait` overrides derivation, except inside a `PARKED` visit, and ends at each of
+      the points listed in section 2.
+- [ ] When a recorded cause stops applying and nothing starts, the next tick records the new cause.
+- [ ] The same cause recorded again after a `gate` entry, or by a new runner process, writes a
+      second `wait` event.
+- [ ] For a live gate after a slot wait, the segments show `gate_slot` up to the hold's `since`,
+      then work.
 - [ ] A failing `wait` write does not stop the tick, and `wait` entries produce no queue event and
       do not change when `campaign_silent` or `state_stuck` fire.
 - [ ] `nw campaign waits` and `nw projects waits` print the text and JSON of section 5, honor
       `--since`/`--until`, and fail on an unknown id.
 - [ ] A project total equals the sum of its listed campaigns' totals and includes closed campaigns
       that have time in the period.
-- [ ] The snapshot carries `wait_now` and `wait_totals` as in section 6, keeps every existing key,
-      and two builds that differ only in `now` differ in no key outside `NOW_RELATIVE_KEYS`.
+- [ ] The snapshot carries `wait_now` and `wait_totals` as in section 6 on every campaign row of
+      those six places, keeps every existing key, and two builds that differ only in `now` differ in no key outside `NOW_RELATIVE_KEYS`.
 - [ ] A missing runner journal or `events.jsonl` yields a result with `gaps`, not an error.
 
 ## Test plan
@@ -239,19 +266,27 @@ intact.
   - `tests/test_waits.py`, with the one module-level marker `pytestmark = pytest.mark.fast`:
     - the cause list and the `KIND_CAUSE` mapping;
     - one case per derivation rule, plus precedence (recorded over derived, parked over both);
+    - `gate_waiting` followed by a live hold: `gate_slot` up to the hold's `since`, then work;
+    - `record` with a wait, a gate, then the same wait again (two events), and the same with a
+      newer `runner_since`;
+    - a recorded wait followed by a restart and by a stop interval ends where they start;
     - contiguity and sum invariants, period clipping, project sums;
     - `work_s` parity with `flow.overlay` on a closed campaign;
     - the replay of 2026-12-25 from `tests/fixtures/waits_20261225/` (trimmed ledgers, state files,
       runs, runner journal and events of the two campaigns, with the recorded timestamps), asserting
       the two numbers above;
     - both CLI commands through click's `CliRunner`, text and JSON, including the errors;
-    - the snapshot keys, the unchanged existing keys, the stable-over-time rule and the missing
-      sources.
+    - the snapshot keys on a row of each of the six places (parked rows in `needs_you` and
+      `conductor_handling` included), the unchanged existing keys, the stable-over-time rule and the
+      missing sources.
   - `tests/test_waits_tick_integration.py`, with the one module-level marker
     `pytestmark = pytest.mark.integration`: drive real ticks with a fake runner through a drain that
     holds a spec write, a blocked dependency, a full queue, a held backlog item, a red base with a
-    close train, an exclusive re-gate and a rate limit; assert the `wait` entries, no duplicates on
-    repeated ticks, a surviving tick when the write fails, and unchanged watchdog and queue events.
+    close train, an exclusive re-gate, a rate limit, temp pressure and an unavailable backend;
+    assert the `wait` entries, no duplicates on repeated ticks, a surviving tick when the write
+    fails, and unchanged watchdog and queue events. Also: a drain, a restart, and the step still
+    held (the new runner records the held cause again); and a cause that clears with nothing
+    starting (the next tick records `other` / `between_steps`).
   - Existing flow, journey, ledger-schema and dashboard snapshot tests stay green.
   - `python3 tools/test_tiers.py --check` exits 0 when `tools/test_tiers.py` exists.
 - **Manual verification:** on the real data directory, run
