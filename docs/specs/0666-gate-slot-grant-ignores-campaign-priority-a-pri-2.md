@@ -33,9 +33,12 @@ backlog, so a started priority-2 campaign takes a slot ahead of a ready priority
 - A free gate slot goes to the eligible waiter with the best priority; among equals, to the one
   that has waited longest. A newcomer does not overtake a better-ranked waiter.
 - A free campaign slot handed out by the tick goes by priority across `WAITING` and ready
-  `QUEUED` campaigns.
+  `QUEUED` campaigns; among equal priority, `WAITING` campaigns go first, longest waiting first;
+  `QUEUED` campaigns go oldest first.
 - `nw queue gate-slots` shows each waiter's priority, in grant order.
-- No slot stays idle because of a dead or hung waiter, or one that cannot use that pool.
+- No slot stays idle because of a dead or hung waiter, or one that cannot use that pool. This
+  does not apply to standalone gate jobs, which keep deferring to live campaign and sentinel
+  waiters (see Grant).
 
 **Non-goals**
 - Preemption: a running gate or an active campaign keeps its slot.
@@ -53,7 +56,7 @@ backlog, so a started priority-2 campaign takes a slot ahead of a ready priority
    including the first, runs under one host-wide grant lock and leaves for each better-ranked
    live waiter the slot that waiter would take.
 2. The tick fills free campaign slots from one list of `WAITING` and ready `QUEUED` campaigns,
-   ordered by priority; at equal priority `WAITING` goes first. This amends SPEC-0200's
+   ordered by priority; at equal priority `WAITING` goes first, longest waiting first. This amends SPEC-0200's
    "all `WAITING` before any backlog item" to apply within one priority.
 
 ## Design
@@ -105,7 +108,9 @@ nothing there. The first attempt of `acquire` goes through the same steps with
 rewriting the marker before each attempt. `_try_take` keeps its hold-file format and
 `SlotHold` is unchanged.
 
-`skip` for standalone jobs (`gate_jobs.campaign_waiting`) stays.
+`skip` for standalone jobs (`gate_jobs.campaign_waiting`) stays unchanged: a job defers to any
+live campaign or sentinel waiter, whatever its pools or `seen`, until its own wait deadline. The
+idle-slot Goal and the pool criterion do not apply to standalone jobs.
 
 ### Display
 
@@ -116,7 +121,9 @@ for waiters and `—` for holders. The `nw.queue.gate_slots.v1` change is additi
 ### Campaign slots (`queue.py`)
 
 A pure helper `slot_order(waiting, queued) -> list` sorts both sets by
-`(priority, 0 if WAITING else 1, created_at, id)`. In the tick, steps "0b" and "1" become one:
+`(priority, 0 if WAITING else 1, waiting.since if WAITING else created_at, id)`. `waiting.since` is
+the time `_enter_slot_or_wait` records; a `WAITING` item without it falls back to `created_at`.
+In the tick, steps "0b" and "1" become one:
 
 - `resolve_dependency_conflicts`, readiness and `_record_backlog` run before the hand-out.
 - `free = slots - n_busy()`; walk `slot_order`, and stop when `free` reaches 0, the tick is
@@ -148,12 +155,15 @@ A pure helper `slot_order(waiting, queued) -> list` sorts both sets by
       better-priority newcomer does take it ahead of a worse-ranked waiter.
 - [ ] With two free slots, the two best-ranked waiters each get one.
 - [ ] A better-ranked waiter that cannot use a pool (not listed, or passed over by `skip`) does
-      not stop another from taking that pool's slot.
+      not stop another from taking that pool's slot. Standalone gate jobs are excepted: they
+      still defer to any live campaign or sentinel waiter.
 - [ ] A marker with a dead pid, a stale `seen` or no `seen` reserves no slot.
 - [ ] `gate_priority` returns the values of the Design table, and a failing state read gives 3.
 - [ ] `nw queue gate-slots` lists waiters in rank order with their priority, in text and JSON.
 - [ ] With one free campaign slot, a ready `QUEUED` priority-1 campaign is admitted ahead of a
       `WAITING` priority-2 one; at equal priority the `WAITING` one continues first.
+- [ ] Of two `WAITING` campaigns of equal priority, the one whose `waiting.since` is earlier
+      continues first, even if it was created later.
 - [ ] A ready campaign that is blocked, park-requested or paused by temp pressure does not keep
       a `WAITING` campaign from a free slot.
 - [ ] One tick grants no more campaign slots than were free, also when an open fails.
@@ -167,7 +177,9 @@ A pure helper `slot_order(waiting, queued) -> list` sorts both sets by
     failing read. Order tests publish markers directly or wait with `tests/waits.py`, never with
     a fixed sleep before a positive assertion.
   - `tests/test_cli_gate_slots.py`: `pri` column and JSON `priority`, sorted by rank.
-  - `tests/test_backlog.py`: `slot_order`, and tick cases for priority across `WAITING` and
+  - `tests/test_backlog.py`: `slot_order` (including two equal-priority `WAITING` items where
+    the later-created one has the earlier `waiting.since`, and the `created_at` fallback), and
+    tick cases for priority across `WAITING` and
     `QUEUED`, the equal-priority tie, blocked / parked / temp-pressure items, and a failed open.
 - **Manual verification:** with `agentic.gates.slots: 1` in a scratch data dir, hold the slot,
   start a priority-2 then a priority-1 waiter, run `nw queue gate-slots` (priority 1 listed
