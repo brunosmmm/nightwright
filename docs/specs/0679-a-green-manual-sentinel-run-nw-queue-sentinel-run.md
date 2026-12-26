@@ -2,9 +2,10 @@
 id: SPEC-0679
 title: "A manual sentinel run also runs the cadence job that opened the red episode, so a green base ends it"
 short_title: "Manual sentinel run ends a cadence red"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 kind: feature
 source_idea: IDEA-1217
 depends_on: [SPEC-0493, SPEC-0655]
