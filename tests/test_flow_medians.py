@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from identity_fixtures import without_names_files
 
 from fixtures.dashboard_data import _campaign, agg_events, make_cfg
 from nightwright.agentic import flow as FL
@@ -179,7 +180,7 @@ def test_the_server_route_returns_the_section_and_writes_nothing(cfg):
         srv.shutdown()
         srv.server_close()
     assert body["flow_medians"]["nodes"]["implement"]["slow"] is True
-    assert tree() == before
+    assert without_names_files(tree()) == without_names_files(before)
 
 
 def _costs(cfg, **usd):

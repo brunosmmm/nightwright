@@ -274,6 +274,9 @@ wrap at ` / `. Ids inside unchanged prose (`why`, card sentences, titles) may be
   cases at 1440×900 and 390×844 and the campaign header.
 - `python3 tools/test_tiers.py --check`, `tools/dashboard_contrast.py` and `spec_lint` exit 0.
 - The affected-test selection and the full suite are left to gating.
+- After the first gate run: `tests/test_flow_node_metrics.py` and `tests/test_flow_medians.py` still
+  asserted that a build writes nothing. They now allow only the link cache, the colors file and its
+  lock, and both files pass (68 tests).
 - Manual: this worktree's snapshot and one campaign document were built over the live data and
   drawn from the shipped scripts in headless Chromium (not through a running server): home at
   1440 in light and dark, the campaign page at 1440 and 390. Tags and names are whole and match
