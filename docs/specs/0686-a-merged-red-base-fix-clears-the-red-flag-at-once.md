@@ -105,16 +105,20 @@ as today.
 ### 4. "Fix merged, re-checking"
 
 `redmain.recheck(rec)` is a pure function. It returns `{job, sha, started_at}` when the episode is
-open, a fix has `outcome: merged` and no fix is still without an outcome; else None. `job` is the
+open, a fix has `outcome: merged` and a `merged_sha` (a handed-off PR fix has none and does not
+count) and no fix is still without an outcome; else None. `job` is the
 cadence job name, or `sentinel`. A later red run that contains the fix marks it `failed` (existing
 code), so the episode reads plain red again.
 
 Start time: `redmain.recheck_started(cfg, project, source, sha, started_at, *, root)` writes
 `recheck: {sha, started_at}` on the open episode when `source` is its source and `sha` contains a
 merged fix. `cadence.run_held` calls it after `begin`, `sentinel._run_locked` after preparing the
-worktree (sentinel episodes). `redmain.recheck_ended(cfg, project, source)` removes it when that
-run ends by any route (verdict, interrupt, failure, exception), in `run`/`adopt` of both runners,
-except on `RG.Detached`, whose run is still going. Both calls are best effort. A run that started
+worktree (sentinel episodes). `redmain.recheck_ended(cfg, project, source)` removes it when that run
+ends by any route (verdict, interrupt, failure, exception): the cadence call sits in
+`cadence.run_held` (so the SPEC-0679 confirm run of `sentinel._episode_job` is covered) and in
+`cadence.adopt`; the sentinel call sits in `sentinel.run` and `sentinel.adopt`; none of them on
+`RG.Detached`, whose run is still going. Each call is made under the run lock, so a run refused
+as `Busy` removes nothing. Both calls are best effort. A run that started
 before the merge does not contain the fix, so the state reads "not started yet" until the next run.
 
 Surfaces:
@@ -159,6 +163,7 @@ Merge holds do not change while re-checking: the base still counts as red.
       a red at that commit or a later one opens one.
 - [ ] While a merged fix waits, `nw queue sentinel status` (text and `--json`) and the dashboard
       show "fix merged, re-checking" with the job and the run's start time, or "not started yet".
+- [ ] A handed-off PR fix (no `merged_sha`) never shows "fix merged, re-checking".
 - [ ] `recheck` is null again after the re-check ends red (containing the fix) or green, and its
       start time is removed after an interrupted or failed run, but kept on a detached one.
 
@@ -168,12 +173,14 @@ Merge holds do not change while re-checking: the base still counts as red.
   - `tests/test_redmain.py`: a parametrized evidence test with one case per decline reason and the
     passing case; close with escalation and pending source; `on_green` with a stale `episode`;
     failure of `record_green` / `on_green` forces the job; stale-red rule (ancestor, same, later,
-    unknown); `recheck`, `recheck_started`, `recheck_ended` and `status`.
+    unknown); `recheck`, `recheck_started`, `recheck_ended` and `status`; `recheck` is None for a
+    HANDED_OFF fix (`outcome: merged`, no `merged_sha`).
   - `tests/test_agentic_cadence.py`: `record_green` row fields, `due` is None at the sha, an
     existing `inflight` is untouched.
   - `tests/test_agentic_cadence_run.py`: a re-check run records the start time and removes it on
     green, red, interrupt and failure, and keeps it on `Detached`.
-  - `tests/test_agentic_sentinel.py`: the same start-time cases for a sentinel run.
+  - `tests/test_agentic_sentinel.py`: the same start-time cases for a sentinel run; an interrupted
+    and a failed `confirm_episode` job run remove the start time.
   - `tests/test_redmain_e2e.py`: a cadence fix campaign closed through the queue closes the
     episode with no second job run; with the base moved it forces the job.
   - `tests/test_dashboard_home_data.py`: `_main_red` carries `recheck`.
