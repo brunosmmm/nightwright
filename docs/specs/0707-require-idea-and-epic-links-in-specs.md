@@ -75,7 +75,7 @@ A key is missing when `spec_links.raw_value` is empty: the line is absent or its
 | `scaffold_outbound` without an idea | `none` | `none` |
 | spec write and revise | the idea id; no line for a request-only campaign | the idea's `:EPIC:`, else `none` |
 | split | the original's id, else `none`; see below | the original's value, else `none` |
-| amend | adds it if missing | adds it if missing |
+| amend | if missing: the idea id, else `none`; never added to a spec with `source_request` and no local idea | if missing: the idea's `:EPIC:`, else `none` |
 
 - The scaffolders replace the template's line, or insert it when the configured template has none;
   there is never a second line for a key. "Known" is the existing `known_epics` test, now also
@@ -98,6 +98,9 @@ A key is missing when `spec_links.raw_value` is empty: the line is absent or its
 - `close.spec_drift` ignores `source_idea` and `parent` when the accepted copy's value of that key
   is missing. A change or removal of an existing value, `none` included, is still drift.
 - `spec_write._amend_problems` allows the same addition and nothing more.
+- Neither `spec_drift` nor `_amend_problems` allows adding `source_idea: none` to a spec that has
+  `source_request`; `_amend_problems` also rejects an added value that differs from the amend row.
+  It gets the campaign's `idea` from `_content_problems` for this.
 
 ### Spec review hashes
 
@@ -105,12 +108,14 @@ Adding a line changes `spec_review.review_hash`, which would void the approval o
 accepted and not yet built. `review_hash` itself does not change. A new
 `spec_review.matching_shas(path)` returns the current hash first, then the hashes of the file
 without its front matter `source_idea` line, without its `parent` line, and without both.
-`check_admissible`, `show_review` (the review it picks and `matches_current`) and the split review
-comparison in `queue.py` treat any of them as the current text. In `check_admissible` this covers
-every verdict: the stored review and legacy sidecar for `approve`, and the test for a stale `split`
-or an unapplied `revise`, so adding a key never counts as the revision. A review of a text that already had the line never matches a different value,
-because removing the line does not give back the reviewed text. Comparisons made between two states
-of one campaign keep the exact hash.
+`check_admissible`, `show_payload` (the review it picks and `matches_current`),
+`all_latest_reviews` (`matches_current`, so `nw spec reviews` and the revise-pending `stale` flag)
+and the split review comparison in `queue.py` treat any of them as the current text. In
+`check_admissible` this covers every verdict: the stored review and legacy sidecar for `approve`,
+and the test for a stale `split` or an unapplied `revise`, so adding a key never counts as the
+revision. A review of a text that already had the line never matches a different value, because
+removing the line does not give back the reviewed text. Comparisons made between two states of one
+campaign keep the exact hash.
 
 ### Exports
 
@@ -169,15 +174,21 @@ open whose spec lacks a key gets the lint error at its next gate and may add the
 - [ ] Spec write, revise and split are rejected when a key is missing or differs from the table,
       and their rules text states the expected values.
 - [ ] The close step and amend mode accept the addition of an absent `source_idea` or `parent`,
-      and still reject a change or removal of an existing value.
+      and still reject a change or removal of an existing value. Both reject adding
+      `source_idea: none` to a spec with `source_request`, and amend mode rejects an added value
+      that differs from the amend row.
 - [ ] A spec approved without a link key stays admissible after the key is added; a changed
       existing value or any other edit makes the review stale. Adding a key does not turn an
       unapplied `revise` into an applied one.
+- [ ] After a key is added, `nw spec review --show`, `nw spec reviews`, the revise-pending `stale`
+      flag and the split review comparison in `queue.py` still treat the review as current.
 - [ ] The `nw-native` export of an outbox spec is byte-identical before and after the keys are
       added.
 - [ ] `python3 tools/spec_lint.py` exits 0 on this repository; the diff to other specs holds only
       link lines (and any reopened epic's `status`); hand-filled values are recorded with reasons.
-- [ ] The repair wrote nothing outside the worktree.
+- [ ] Every file in the repair's `changes[].path` is under the campaign worktree, and
+      `git -C <main checkout> status --porcelain` shows nothing new; the only write outside the
+      worktree is the repair's backup under `<data_dir>/link-repair/`.
 - [ ] (post-merge) The real outbox specs have no `link-keys` error. Check: run
       `nw links repair --only outbox --yes`, then `nw spec lint` reports no `link-keys` finding.
 
@@ -188,9 +199,12 @@ open whose spec lacks a key gets the lint error at its next gate and may add the
   - `spec_lint` and `outbox_lint` over each key absent, empty, `none` and set, several statuses,
     both exemptions;
   - every scaffold variant, a template without the lines, an unknown `:EPIC:`;
-  - `spec_drift` and `_amend_problems`: addition accepted, change and removal rejected;
-  - `check_admissible` and `show_review` after adding one and both keys, and after changing an
-    existing value;
+  - `spec_drift` and `_amend_problems`: addition accepted, change and removal rejected; adding
+    `source_idea: none` to a `source_request` spec rejected by each; `_amend_problems` rejects an
+    added value that differs from the amend row;
+  - `check_admissible`, `show_payload`, `all_latest_reviews` and the split review comparison
+    (`queue.backlog_readiness`) after adding one and both keys, and after changing an existing
+    value;
   - `nw-native` export bytes before and after adding the keys.
 - Extend the existing spec-writer and split tests (`tests/test_agentic_spec_writer.py`,
   `tests/test_agentic_split.py`) for write, revise and split, including a request-only campaign and
@@ -207,8 +221,8 @@ open whose spec lacks a key gets the lint error at its next gate and may add the
 ## Rollout / migration
 
 The rule, writers, exceptions and repaired specs land in one merge. After it, run the post-merge
-outbox check. Undo by reverting the merge; the `--yes` run also leaves a backup for
-`nw links restore`.
+outbox check. Undo by reverting the merge (the repair backup holds worktree paths and is only
+useful before merge).
 
 ## Split remainders
 
