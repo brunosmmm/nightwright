@@ -320,12 +320,19 @@
     var p = r.parts || { finished: 0, rejected: 0, total: 0 };
     return { key: r.key, project: r.project, id: r.id, title: r.title || r.id,
              short_title: r.short_title || r.id, finished: p.finished, dropped: p.rejected,
+             started: Math.min((r.progress && r.progress.started) || 0, p.total - p.rejected - p.finished),
              total: p.total - p.rejected, row: r.key };
   }
 
   function countWords(e) {
     if (!e.total) return "No parts yet";
     return e.finished + " of " + e.total + " finished" + (e.dropped ? ", " + e.dropped + " dropped" : "");
+  }
+
+  /* `n started, m not started`, "" when nothing is left */
+  function restWords(e) {
+    var rest = e.total - e.finished, on = e.started || 0;
+    return [on ? on + " started" : "", rest > on ? (rest - on) + " not started" : ""].filter(Boolean).join(", ");
   }
 
   function blocksOf(map, rows, rowAt) {
@@ -376,15 +383,6 @@
       b.holds = seen.size;
     });
     return { blocks: blocks, byId: byId };
-  }
-
-  /* SPEC-0706: an idea-only chain that waits for nothing outside itself */
-  function isIdeaChain(group, linked, byId) {
-    return group.every(function (b) {
-      return b.kind === "idea" && b.section === "idea" && linked.has(b.key) &&
-             !b.remote_waits.length && !b.other_waits.length &&
-             b.needs.every(function (id) { return group.indexOf(byId.get(at(b.project, id))) >= 0; });
-    });
   }
 
   function projectsOf(d, blocks, epics, ideas) {
@@ -444,7 +442,7 @@
       var ids = group.map(function (b) { return b.key; });
       lanes.push({ key: info.name + "|" + key, epics: epics, ids: ids,
                    graph: graph ? layout(all, ids) : null, solo: graph ? [] : ids,
-                   ideaChain: graph && isIdeaChain(group, linked, m.byId),
+                   ideas: group.every(function (b) { return b.kind === "idea" && b.section === "idea"; }),
                    heat: Math.min.apply(null, group.map(heat)), first: ids.slice().sort(cmp)[0] });
     }
     groups.forEach(function (group) {
@@ -461,7 +459,7 @@
            keys.map(function (k) { return m.epics.get(k); }), true);
     });
     if (loose.length) lane(loose.sort(byHeat), "loose", [], false);
-    lanes.sort(function (a, b) { return a.heat - b.heat || b.ids.length - a.ids.length || cmp(a.first, b.first); });
+    lanes.sort(function (a, b) { return a.heat - b.heat || a.ideas - b.ideas || b.ids.length - a.ids.length || cmp(a.first, b.first); });
 
     var cards = Array.from(m.epics.values())
       .filter(function (e) { return e.project === info.name && !headed.has(e.key); })
@@ -533,7 +531,7 @@
   }
 
   var api = { layout: layout, crossings: crossings, chain: chain, holds: holds, WRAP: WRAP, model: model,
-              countWords: countWords, openChildren: openChildren };
+              countWords: countWords, restWords: restWords, openChildren: openChildren };
   if (typeof window !== "undefined") window.nwLanes = api;
   else module.exports = api;
 })();

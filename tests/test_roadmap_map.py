@@ -225,6 +225,7 @@ def test_spec_0651_and_an_outbox_epic(store):
     epics, got = by_key(doc["map"]["epics"]), items(doc)
     epic = epics[f"{MT}/SPEC-0651"]
     assert (epic["finished"], epic["dropped"], epic["total"]) == (6, 1, 10)
+    assert epic["started"] == sum(i["started"] for i in got.values() if i["epic"] == epic["key"])
     assert epic["row"] == f"{MT}/SPEC-0651" and epic["row"] in rows(doc)
     # the map counts the Breakdown members that are ideas; the row's parts do not
     assert rows(doc)[epic["row"]]["parts"]["total"] == 3

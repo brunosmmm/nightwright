@@ -338,7 +338,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
 - **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (1/1 done · 9 breakdown open · 3 remainders open)
   - [x] [SPEC-0701](./specs/0701-someone-owns-a-person-s-order-until-it-is-live.md) Someone owns a person's order until it is live: the order register and live status — done
-- **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (9/9 done · 10 breakdown open · 6 remainders open)
+- **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (9/10 done · 10 breakdown open · 6 remainders open)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
   - [x] [SPEC-0682](./specs/0682-show-an-idea-and-its-spec-together-everywhere.md) Project tag and both numbers on the queue, campaign and ideas terminal surfaces — done
@@ -348,6 +348,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0692](./specs/0692-dashboard-project-tag-and-both-numbers-on-every.md) Dashboard: project tag and both numbers on every item — done
   - [x] [SPEC-0693](./specs/0693-messages-and-remaining-terminal-views-name.md) Messages and remaining terminal views name project, idea and spec — done
   - [x] [SPEC-0706](./specs/0706-roadmap-ideas-bounded-group-folded-idea-chains.md) Roadmap ideas: bounded group, folded idea chains, hover card — done
+  - [ ] [SPEC-0709](./specs/0709-roadmap-selector-headings-epic-labels-as.md) Roadmap: project buttons, headings and epic labels as approved — in-progress
 
 ## Active & planned
 
@@ -379,6 +380,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0685](./specs/0685-fix-round-tests-the-delta.md) | A fix round tests only what changed since the last green round | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0687](./specs/0687-fast-cli-and-watchers.md) | Fast nw commands and watchers: parse once, read what changed, load on demand | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0705](./specs/0705-dashboard-content-at-once-and-cheap-builds.md) | Dashboard: content at once after a restart, and a cheap snapshot build | feature | in-progress | — | 2026-12-26 |
+| [SPEC-0709](./specs/0709-roadmap-selector-headings-epic-labels-as.md) | Roadmap: project buttons, headings and epic labels as approved | feature | in-progress | M9: agentic workflow | 2026-12-26 |
 
 ## Done
 

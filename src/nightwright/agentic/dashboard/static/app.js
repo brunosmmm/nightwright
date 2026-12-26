@@ -1210,7 +1210,7 @@ function createApp(env) {
                   panel: null,
                   /* SPEC-0706: the idea groups (their search, filter and page), the choices of
                      their folds and of the idea chains, the hover card and the key */
-                  groups: new Map(), ideasShown: new Set(), ideasHidden: new Set(), chains: new Set(),
+                  groups: new Map(), ideasShown: new Set(), ideasHidden: new Set(),
                   bare: null, hover: null, tip: null, patching: false, key: roadKey() };
     }
     return rd.view;
@@ -1227,7 +1227,8 @@ function createApp(env) {
     nav.box.appendChild(nav.pick);
     return nav;
   }
-  function tag(p) { return ["pj pj-" + (p.slot === "none" ? "none" : "s" + (p.slot + 1)), p.name]; }   /* slots are 0-7, .pj-sN 1-8 */
+  function projectName(name) { return name === "not recorded" ? "No project" : name; }
+  function tag(p) { return ["pj pj-" + (p.slot === "none" ? "none" : "s" + (p.slot + 1)), projectName(p.name)]; }   /* slots are 0-7, .pj-sN 1-8 */
   function tagFor(model, name) {
     return tag(model.projects.find(function (p) { return p.name === name; }) || { name: name, slot: "none" });
   }
@@ -1239,8 +1240,10 @@ function createApp(env) {
         a = button("", "road-tab", function () { env.location.hash = roadHash(p.name); });
         nav.links.set(p.name, a);
       }
-      setParts(a, p.name ? [tag(p)].concat(p.parked > 0 ? [["road-tab-count", p.parked + " parked"]] : [])
-        : [["", "All projects"]]);
+      setCls(a, "road-tab" + (!p.name ? "" : p.slot === "none" || !p.items ? " is-plain" : " is-s" + (p.slot + 1)) +
+                (p.name && !p.items ? " is-quiet" : ""));
+      setParts(a, p.name ? [["road-tab-name", projectName(p.name)]]
+        .concat(p.parked > 0 ? [["road-tab-count", p.parked + " parked"]] : []) : [["", "All projects"]]);
       if (p.name === (model.project || "")) setAttr(a, "aria-current", "page");
       else a.removeAttribute("aria-current");
       return a;
@@ -1253,7 +1256,7 @@ function createApp(env) {
         o.value = p.name;
         nav.options.set(p.name, o);
       }
-      setLine(o, p.name ? [p.name, p.parked > 0 ? p.parked + " parked" : "",
+      setLine(o, p.name ? [projectName(p.name), p.parked > 0 ? p.parked + " parked" : "",
         p.running > 0 ? p.running + " running" : ""].filter(Boolean).join(", ") : "All projects");
       return o;
     });
@@ -1514,7 +1517,7 @@ function createApp(env) {
     var open = rd.view.open.has(key);
     setLine(lane.fold, open ? "Hide" : "Show");
     setAttr(lane.fold, "aria-expanded", String(open));
-    setCls(lane.box, "road-lane" + (open ? " is-open" : ""));
+    setCls(lane.box, "road-lane" + (/\|closing$/.test(key) ? " is-closing" : "") + (open ? " is-open" : ""));
   }
   /* the block's button, in a cell with a link per wait on another project */
   function paintBlock(e, plan, extra, wide, narrow) {
@@ -1571,7 +1574,7 @@ function createApp(env) {
       lane.epics.set(ep.key, x);
     }
     setParts(name, (ep.project !== v.name ? [tagFor(plan.model, ep.project)] : [])
-      .concat([["road-title", ep.short_title]]));
+      .concat([["road-id", "Epic " + ep.id], ["road-title", ep.short_title]]));
     setCls(name, "road-name" + (r ? " " + tone(r, false) : ""));
     var words = [];
     if (r) {
@@ -1581,15 +1584,16 @@ function createApp(env) {
     }
     setParts(x.words, words);
     setKids(x.title, [name]);
-    var sig = ep.finished + "," + ep.total;
+    var on = ep.started || 0, sig = ep.finished + "," + on + "," + ep.total;
     if (x.bar.nwSig !== sig) {           /* one segment a part: widths without inline styles */
       x.bar.nwSig = sig;
       var segs = [];
-      for (var i = 0; i < ep.total; i += 1) segs.push(el("i", i < ep.finished ? "is-finished" : "is-rest"));
+      for (var i = 0; i < ep.total; i += 1) segs.push(el("i", i < ep.finished ? "is-finished" : i < ep.finished + on ? "is-started" : "is-rest"));
       x.bar.replaceChildren.apply(x.bar, segs);
     }
-    setAttr(x.bar, "aria-label", ep.finished + " finished, " + (ep.total - ep.finished) + " unfinished");
-    setParts(x.counts, [["road-count", lanesLib.countWords(ep)]]);
+    var rest = lanesLib.restWords(ep);
+    setAttr(x.bar, "aria-label", [ep.finished + " finished", rest].filter(Boolean).join(", "));
+    setParts(x.counts, [["road-count", lanesLib.countWords(ep)]].concat(rest ? [["road-rest", rest]] : []));
     var open = r ? lanesLib.openChildren(plan.model.epicRows, r) : [];
     var also = open.length ? "Also waits for " + open.map(shortName).join(", ") : "";
     setLine(x.also, also);
@@ -1657,11 +1661,14 @@ function createApp(env) {
     return cols.length ? [lane.scroll] : [];
   }
   /* blocks with no lines between them; `quiet` ones name their epic */
+  function epicNote(ep) {
+    return "Epic " + ep.short_title + (ep.total ? ", " + ep.finished + " of " + ep.total : "");
+  }
   function paintSolo(lane, keys, plan, quiet) {
     lane.edges = [];
     setKids(lane.solo, keys.map(function (key) {
       var e = plan.entries.get(key), b = e.block;
-      var extra = quiet && b.own && b.own !== b.key ? "Epic " + plan.model.epics.get(b.own).short_title : "";
+      var extra = quiet && b.own && b.own !== b.key ? epicNote(plan.model.epics.get(b.own)) : "";
       return paintBlock(e, plan, extra, [], b.needs);
     }));
     return [lane.solo];
@@ -1706,30 +1713,18 @@ function createApp(env) {
     }
     var boxes = v.lanes.map(function (spec) {
       return laneFor(spec.key, function (lane) {
-        /* SPEC-0706: in All projects an idea-only chain is one line, at every width; the line
-           is its fold, so the phone's fold is not on it */
-        var chain = plan.model.project === null && spec.ideaChain;
-        var open = !chain || view.chains.has(spec.key);
-        if (chain) {
-          setCls(lane.box, "road-lane is-open is-chain");
-          if (!open) lane.edges = [];
-        }
         var head = [];
         if (spec.epics.length) {
           spec.epics.forEach(function (ep) { head = head.concat(paintEpic(lane, v, ep, plan)); });
-          if (!chain) head.splice(1, 0, lane.fold);
-        } else if (open) {
-          head = paintPlain(lane, "No epic", plural(spec.ids.length, "item", "items"));
-          if (chain) head.splice(1, 1);
-        }
-        var body = !open ? []
-          : spec.graph ? paintGraph(lane, spec, v, plan) : paintSolo(lane, spec.solo, plan, false);
-        return [head, (chain ? [paintChain(lane, spec, open)] : []).concat(body)];
+          head.splice(1, 0, lane.fold);
+        } else head = paintPlain(lane, "No epic", "Not part of an epic");
+        var body = spec.graph ? paintGraph(lane, spec, v, plan) : paintSolo(lane, spec.solo, plan, false);
+        return [head, body];
       });
     });
     if (v.quiet.length) {
       boxes.push(laneFor(v.name + "|quiet", function (lane) {
-        return [paintPlain(lane, "No dependencies", plural(v.quiet.length, "item", "items")),
+        return [paintPlain(lane, "No dependencies", plural(v.quiet.length, "item", "items") + ", in no order"),
                 paintSolo(lane, v.quiet, plan, true)];
       }));
     }
@@ -1738,7 +1733,7 @@ function createApp(env) {
         var ready = v.cards.filter(function (c) { return c.ready; }).length;
         var waiting = v.cards.filter(function (c) { return c.waiting; }).length;
         var unready = v.cards.length - ready - waiting;
-        return [paintPlain(lane, "Epics to close", [plural(ready, "epic", "epics"),
+        return [paintPlain(lane, "Epics to close", [plural(ready, "epic", "epics") + " ready",
           waiting ? waiting + " waiting" : "", unready ? unready + " not ready" : ""]
           .filter(Boolean).join(", ")), paintCards(lane, v.cards, plan)];
       }));
@@ -1754,29 +1749,6 @@ function createApp(env) {
     patchRoad(planRoad(rd.doc));
     drawLines();
   }
-  /* SPEC-0706: `N ideas in order`, the fold of an idea-only chain */
-  function paintChain(lane, spec, open) {
-    var c = lane.chain;
-    if (!c) {
-      c = lane.chain = { line: el("p", "road-chain"), words: el("span"), fold: null };
-      c.fold = button("Show", "road-chain-fold", function () {
-        var chains = rd.view.chains;
-        if (chains.has(spec.key)) chains.delete(spec.key);
-        else chains.add(spec.key);
-        var was = rd.view.selected;
-        if (was && c.ids.indexOf(was.key) >= 0) select(null);
-        repaintRoad();
-      });
-      c.line.appendChild(c.words);
-      c.line.appendChild(c.fold);
-    }
-    c.ids = spec.ids;                             /* a refresh may change them */
-    setLine(c.words, plural(spec.ids.length, "idea", "ideas") + " in order");
-    setLine(c.fold, open ? "Hide" : "Show");
-    setAttr(c.fold, "aria-expanded", String(open));
-    return c.line;
-  }
-
   /* ---- SPEC-0706: ideas without a spec ---- */
   var IDEA_PAGE = 15, IDEA_PAGE_PHONE = 6;
   var IDEA_FILTERS = [
@@ -2041,7 +2013,7 @@ function createApp(env) {
       paintAct(e);
     });
     paintNav(m);
-    var lanes = new Map(), nodes = [view.first, view.nav.box, view.key];
+    var lanes = new Map(), nodes = [view.nav.box, view.first, view.key];
     if (!m.views.length && !m.bare.length) {
       if (m.project !== null) setLine(view.empty, "Nothing running or queued.");
       else setLine(view.empty, "No unfinished work.");

@@ -374,7 +374,7 @@ button.camp.row-head { align-items: baseline; align-content: center; }
 .road-gap { display: block; height: 6px; }
 .road-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .road-lines path { fill: none; stroke: var(--grey); stroke-width: 1.5; }
-.road-solo { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 52px; padding: 4px; }
+.road-solo { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(235px, 100%), 1fr)); gap: 8px; padding: 4px; }
 .road-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr));
               gap: 10px; }
 #road-list button.road-block, #road-list button.road-card {
@@ -404,11 +404,10 @@ button.camp.row-head { align-items: baseline; align-content: center; }
 .road-holds { font-size: 1.5rem; font-weight: 700; line-height: 1.1; margin-top: 0.35rem; }
 .road-epic { font-size: 0.85rem; }
 .road-wait.is-narrow { display: none; }
-/* SPEC-0706: a folded idea chain, the ideas without a spec, the line of the projects with nothing
+/* SPEC-0706: the ideas without a spec, the line of the projects with nothing
    else, the key and the hover card */
 .road-lane > .road-body:only-child { grid-column: 1 / -1; }
-.road-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; margin: 0; }
-#road-list button.road-chain-fold, #road-list button.road-ideas-fold, #road-list button.road-idea-tab,
+#road-list button.road-ideas-fold, #road-list button.road-idea-tab,
 #road-list button.road-idea-step { font: inherit; font-size: 0.85rem; min-height: 44px; min-width: 44px;
   padding: 0 0.7rem; text-align: center; color: var(--fg); background: var(--card);
   border: 1px solid var(--grey); border-radius: 6px; }
@@ -438,7 +437,7 @@ button.camp.row-head { align-items: baseline; align-content: center; }
                   gap: 0.5rem 1rem; margin-top: 0.5rem; }
 .road-idea-grid.hidden, .road-idea-foot.hidden { display: none; }
 .road-bare { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1.25rem;
-             border-top: 1px solid var(--line); margin-top: 1rem; padding-top: 0.5rem; }
+             border-top: 3px solid var(--fg); margin-top: 1rem; padding-top: 0.5rem; }
 .road-bare-project { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; max-width: 100%; }
 .road-key { display: flex; flex-wrap: wrap; gap: 0.25rem 1.1rem; margin: 0.5rem 0; font-size: 0.85rem; }
 .road-key-item { display: inline-flex; align-items: center; gap: 0.35rem; }
@@ -468,16 +467,48 @@ button.camp.row-head { align-items: baseline; align-content: center; }
 /* the tag is SPEC-0692's .pj; here a long name wraps, and a tag without a slot is --card on --fg */
 #road .pj { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 #road .pj-none { background: var(--fg); }
-.road-tabs { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
-#road-list button.road-tab, #road-list button.road-cross, #road-list button.road-bare-tag { border: 0; background: none; color: var(--fg); padding: 0;
+.road-nav { margin: 0.25rem 0 0.6rem; }
+.road-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+/* SPEC-0709: a bordered button per project in its color, filled when chosen */
+#road-list button.road-tab { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px;
+  font: inherit; font-weight: 600; color: var(--fg); background: var(--card); border: 1.5px solid var(--grey);
+  border-radius: 6px; overflow-wrap: anywhere; }
+#road-list button.road-tab.is-s1 { border-color: var(--pj-1); } #road-list button.road-tab.is-s2 { border-color: var(--pj-2); }
+#road-list button.road-tab.is-s3 { border-color: var(--pj-3); } #road-list button.road-tab.is-s4 { border-color: var(--pj-4); }
+#road-list button.road-tab.is-s5 { border-color: var(--pj-5); } #road-list button.road-tab.is-s6 { border-color: var(--pj-6); }
+#road-list button.road-tab.is-s7 { border-color: var(--pj-7); } #road-list button.road-tab.is-s8 { border-color: var(--pj-8); }
+#road-list button.road-tab.is-quiet { font-weight: 400; color: var(--muted); border-color: var(--line); }
+#road-list button.road-tab[aria-current="page"] { font-weight: 600; color: var(--card); background: var(--fg);
+                                                  border-color: var(--fg); }
+#road-list button.road-tab.is-s1[aria-current="page"] { background: var(--pj-1); border-color: var(--pj-1); }
+#road-list button.road-tab.is-s2[aria-current="page"] { background: var(--pj-2); border-color: var(--pj-2); }
+#road-list button.road-tab.is-s3[aria-current="page"] { background: var(--pj-3); border-color: var(--pj-3); }
+#road-list button.road-tab.is-s4[aria-current="page"] { background: var(--pj-4); border-color: var(--pj-4); }
+#road-list button.road-tab.is-s5[aria-current="page"] { background: var(--pj-5); border-color: var(--pj-5); }
+#road-list button.road-tab.is-s6[aria-current="page"] { background: var(--pj-6); border-color: var(--pj-6); }
+#road-list button.road-tab.is-s7[aria-current="page"] { background: var(--pj-7); border-color: var(--pj-7); }
+#road-list button.road-tab.is-s8[aria-current="page"] { background: var(--pj-8); border-color: var(--pj-8); }
+.road-tab-count { font-size: 0.8rem; font-weight: 600; }
+#road-list button.road-cross, #road-list button.road-bare-tag { border: 0; background: none; color: var(--fg); padding: 0;
                                                          text-decoration: underline; }
-#road-list button.road-tab[aria-current="page"] { font-weight: 700; text-decoration-thickness: 3px; }
 .road-pick { display: none; min-height: 44px; max-width: 100%; width: 100%; font: inherit; color: var(--fg);
              background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
 .road-group { min-width: 0; }
-#road-list .road-group-head { position: sticky; top: 45px; z-index: 3; margin: 1rem 0 0; padding: 0.35rem 0;
+#road-list .road-group-head { position: sticky; top: 45px; z-index: 3; margin: 0.5rem 0 0; padding: 0.6rem 0;
+                     border-top: 3px solid var(--fg);
                      font-size: 1rem; text-transform: none; letter-spacing: normal; background: var(--card); }
-.road-group-counts { font-size: 0.85rem; font-weight: 400; }
+.road-group-head .pj { font-size: 1.05rem; line-height: 1.6; padding: 1px 12px; margin-right: 0.6rem; }
+.road-group-head + .road-lane { border-top: 0; padding-top: 0.5rem; }
+.road-head > .road-counts + h3 { margin-top: 0.75rem; }
+.road-name > .road-id { display: block; font-weight: 400; }
+/* "Epics to close" is folded to one line at every width */
+.road-lane.is-closing { grid-template-columns: minmax(0, 1fr); padding: 0.5rem 0; }
+.road-lane.is-closing > .road-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; }
+.road-lane.is-closing > .road-head > p { margin: 0; }
+#road-list .is-closing button.road-fold { display: inline-block; order: 3; min-width: 44px; margin: 0; padding: 0 0.7rem;
+  font: inherit; font-size: 0.85rem; color: var(--fg); background: var(--card); border: 1px solid var(--grey); border-radius: 6px; }
+.road-lane.is-closing:not(.is-open) .road-body { display: none; }
+.road-group-counts { font-size: 0.95rem; font-weight: 400; }
 .road-cell { display: flex; flex-direction: column; min-width: 0; }
 .road-panel { position: sticky; bottom: 10px; z-index: 5; max-height: 70vh; overflow-y: auto;
               margin-top: 1rem; padding: 0.875rem 1rem; border-radius: 12px; min-width: 0;
