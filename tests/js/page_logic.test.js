@@ -3223,3 +3223,103 @@ test("SPEC-0662 lines: blue into a step that is not faint; Collator to Triage bl
   assert.ok(skipped.into.classList.contains("is-carried"));
   assert.equal(skipped.into.attrs["stroke-width"], String(RUNPAGE.lineWidth(3)));
 });
+
+const THREE = ["conformance_reviewer", "test_reviewer", "adversarial_reviewer"];
+const NAMED = ["Conformance", "Tests", "Adversarial"];
+/* a merged campaign with the three reviewers, one round for each { kept, triage } */
+function reviewDoc(rounds) {
+  const d = drillDoc();
+  const visits = [], runs = [], reviews = [], loops = [], nodes = {};
+  let minute = 0;
+  const at = () => new Date(GEN + 60000 * (minute += 1)).toISOString();
+  const visit = (phase, round, ids) => visits.push({ phase, round, start: at(), end: at(), runs: ids });
+  const run = (id, persona, node) => {
+    nodes[id] = node;
+    runs.push({ run: id, persona, status: "done", verdict_status: "done" });
+    return id;
+  };
+  rounds.forEach(({ kept, triage }, k) => {
+    const n = k + 1;
+    visit("implement", n, [run("i" + n, "implementer", "implement")]);
+    const ids = THREE.map((p) => run(p + n, p, "reviewers"));
+    if (triage) ids.push(run("rt" + n, "review_triager", "review_triage"));
+    visit("review", n, ids);
+    visit("close", n, []);
+    const theirs = THREE.map((p) => ({ persona: p, run_id: p + n, verdict: "pass", score: 90, findings: 1,
+                                       in_scope: 1, out_of_scope: 0 }));
+    reviews.push({ loop: n, passed: true, score: 90, pass_score: 80, reviewers: theirs });
+    loops.push({ loop: n, reviewers: theirs,
+      packet: { acs: [], covered: 0, partial: 0, none: 0, prior: { open: 0, fixed: 0, waived: 0 } },
+      collation: { raised: kept, in_scope: kept, merged: 0, out_of_scope: 0, out: [] } });
+  });
+  d.state = { ...d.state, state: "MERGED", park: null };
+  d.handover = null;
+  d.facts = { visits, rounds: reviews, gates: [] };
+  d.flow = { ...d.flow, run_nodes: nodes, current_leaf: null, finished: true, findings: [
+    { key: "k1", title: "one finding", severity: "major", status: "open", loops: [1], personas: THREE,
+      node: "reviewers", detail: "d", files: [] }] };
+  d.runs = runs;
+  d.older_runs = [];
+  d.artifacts = { loops, gaps: [] };
+  return d;
+}
+
+test("SPEC-0662 the three reviewers read by their short names in the drawing, the pane and previews", DRILL_SKIP, async () => {
+  const t = await openDrill(reviewDoc([{ kept: 3 }]));
+  const box = (p) => runBox(t, "rev:" + p);
+  assert.deepEqual(THREE.map((p) => byClass(box(p), "run-title")[0].textContent), NAMED);
+  const tip = (node) => {
+    node.fire("mouseenter");
+    const said = t.doc.getElementById("drill-tip").children.map((e) => e.textContent);
+    node.fire("mouseleave");
+    return said;
+  };
+  const all = NAMED.join(", ");
+  assert.equal(tip(box(THREE[0]))[0], "Conformance");
+  const mark = flowCardOf(t).find((e) => e.attrs["data-k"] === "mark:test_reviewer:k1")[0];
+  assert.ok(tip(mark).includes(all), tip(mark).join("|"));
+  const bar = t.doc.getElementById("drill-chart")
+    .find((e) => (e.attrs["data-k"] || "").startsWith("visit:1:review:"))[0];
+  assert.ok(tip(bar).includes(all), tip(bar).join("|"));
+  THREE.forEach((p, k) => {
+    box(p).click();
+    assert.deepEqual(runsOf(t), [NAMED[k]]);                // the reviewer item's run row
+    for (const n of NAMED) assert.ok(paneText(t).includes(n + "verdict pass"), paneText(t));   // the loop's rows
+    assert.ok(!/_reviewer|conformance reviewer|test reviewer|adversarial reviewer/.test(paneText(t)), paneText(t));
+  });
+  byKey(t, "drill-pane", "f:k1").click();                   // the finding's row, then its item
+  assert.ok(paneText(t).includes(all), paneText(t));
+});
+
+test("SPEC-0662 the Collator to Triage line takes its width and colour from the campaign's collation", DRILL_SKIP, async () => {
+  const t = await openDrill(reviewDoc([{ kept: 6, triage: true }, { kept: 4 }, { kept: 0 }]));
+  const line = () => svgIn(t).find((e) => e.classList.contains("run-kept"))[0];
+  const seen = () => [line().attrs["stroke-width"], line().classList.contains("is-carried")];
+  assert.deepEqual(seen(), ["1.5", false]);                 // none kept, Triage not needed
+  roundsOf(t)[1].click();
+  assert.ok(runBox(t, "review_triage").textContent.includes("not needed"));
+  assert.deepEqual(seen(), [String(RUNPAGE.lineWidth(4)), true]);
+  roundsOf(t)[0].click();
+  assert.deepEqual(seen(), [String(RUNPAGE.lineWidth(6)), true]);
+});
+
+test("SPEC-0662 a redraw on resize keeps the scroll positions and focus of the drawing and the chart", DRILL_SKIP, async () => {
+  const t = await openDrill(reviewDoc([{ kept: 3 }]));
+  const chart = () => t.doc.getElementById("drill-chart");
+  for (const [host, key] of [[flowCardOf(t), "box:implement"], [chart(), "visit:1:implement:"]]) {
+    /* a browser that lays the host out empty forgets where it was */
+    const real = host.replaceChildren.bind(host);
+    host.replaceChildren = (...nodes) => { real(...nodes); host.scrollLeft = 0; host.scrollTop = 0; };
+    const find = () => host.find((e) => (e.attrs["data-k"] || "").startsWith(key))[0];
+    const before = find();
+    before.focus();
+    host.scrollLeft = 77;
+    host.scrollTop = 33;
+    host.clientWidth = 1600;
+    host.clientHeight = 400;
+    t.doc.resize();
+    assert.notEqual(find(), before, key);                   // it was redrawn
+    assert.deepEqual([host.scrollLeft, host.scrollTop], [77, 33], key);
+    assert.equal(t.doc.activeElement, find(), key);
+  }
+});

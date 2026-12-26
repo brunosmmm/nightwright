@@ -723,6 +723,13 @@ function seen() {
   got.titles = all("#drill h2").map(function (e) { return getComputedStyle(e).textTransform; });
   got.legend = getComputedStyle(one("#legend")).display;
   got.card = shown(one("#drill-state")) && !!one("#drill .handover");
+  var hint = one(".run-hint");
+  got.hint = { text: hint.textContent, display: getComputedStyle(hint).display, width: box(hint).width };
+  got.style = { title: getComputedStyle(one(".ident-title")).fontSize, card: !!one(".ident-line").closest(".card"),
+    plain: [".ident-line", ".ident-time", ".ident-cost"].map(function (s) {
+      var c = getComputedStyle(one(s));
+      return [c.borderTopWidth, c.borderRightWidth, c.borderBottomWidth, c.borderLeftWidth, c.backgroundColor];
+    }) };
   got.parts = {};
   [".ident-title", ".ident-state", ".ident-time", ".ident-cost", "#drill-updated"].forEach(function (s) {
     var e = one(s);
@@ -810,6 +817,11 @@ def one_screen(got, height):
     laid_out(got)
     assert all(26 <= h <= 30 for h in got["rounds"]), got["rounds"]
     assert set(got["titles"]) == {"none"} and got["legend"] == "none"
+    assert got["hint"]["text"] == "line width is the number of findings passed on"
+    assert got["hint"]["display"] != "none" and got["hint"]["width"] > 0, got["hint"]
+    # no card round the line, a large title, and time and cost that look like text
+    assert got["style"] == {"title": "17px", "card": False,
+                            "plain": [["0px"] * 4 + ["rgba(0, 0, 0, 0)"]] * 3}
     assert got["draw"]["svg"] >= 250
 
 
@@ -920,6 +932,7 @@ def test_a_phone_is_one_column_of_44_px_targets(header_snapshot, campaign_doc, t
     assert got["ident"]["bottom"] <= got["flow"]["top"] and got["flow"]["bottom"] <= got["time"]["top"]
     assert got["time"]["bottom"] <= got["pane"]["top"]
     assert got["draw"]["svg"] == 340 and got["draw"]["inner"] > got["draw"]["width"]
+    assert got["hint"]["display"] == "none"
     small = [t for t in got["targets"] if t["width"] < 43.5 or t["height"] < 43.5]
     assert got["targets"] and not small, small
     assert min(got["boxes"]) >= 44
