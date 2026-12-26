@@ -940,7 +940,8 @@ def _work_values(cfg, rec: dict) -> dict:
             "spec": value("spec_id", "no spec yet"), "work": work}
 
 
-def _notify_argv(cfg, rec: dict, title: str) -> tuple[str, list | None, str | None]:
+def _notify_argv(cfg, rec: dict, title: str,
+                 urgency: str = "critical") -> tuple[str, list | None, str | None]:
     """`(via, argv, error)`; `argv` None when nothing is to run."""
     mode = settings(cfg)["notify"]
     if mode == "none":
@@ -949,7 +950,7 @@ def _notify_argv(cfg, rec: dict, title: str) -> tuple[str, list | None, str | No
         body = rec["question"]
         if _has_work(rec):
             body = f"{WN.plain_name(_names(cfg, rec))}: {body}"
-        return _notify_mod.auto_argv(title, body, urgency="critical")
+        return _notify_mod.auto_argv(title, body, urgency=urgency)
     if isinstance(mode, list) and mode and all(isinstance(a, str) for a in mode):
         vals = {"id": rec["id"], "campaign": rec.get("campaign") or "",
                 "question": rec["question"],
@@ -960,11 +961,11 @@ def _notify_argv(cfg, rec: dict, title: str) -> tuple[str, list | None, str | No
     return "none", None, f"bad agentic.escalations.notify: {mode!r}"
 
 
-def notify(cfg, rec: dict, *, title: str | None = None) -> dict:
+def notify(cfg, rec: dict, *, title: str | None = None, urgency: str = "critical") -> dict:
     """Run the configured notifier; never raises. The outcome is `notified`."""
     title = title or f"nw: {rec['id']} needs you"
     try:
-        via, argv, error = _notify_argv(cfg, rec, title)
+        via, argv, error = _notify_argv(cfg, rec, title, urgency)
     except Exception as e:                             # a malformed setting
         via, argv, error = "none", None, f"{type(e).__name__}: {e}"[:300]
     return _notify_mod.run_argv(argv, via, error, runner=lambda a: _run_notify(a))

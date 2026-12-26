@@ -266,31 +266,39 @@ def _lock_note(fd) -> str:
     return "an unknown process"
 
 
-def _flock_deadline(fd, path: Path, limit: float) -> None:
+def _flock_deadline(fd, path: Path, limit: float, give_up: bool) -> None:
+    """Take the flock. Past `limit` seconds raise `EventsLocked`, or without `give_up` name the
+    holder on stderr once and go on waiting."""
     end, pause = time.monotonic() + limit, 0.005
+    warned = False
     while True:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return
         except BlockingIOError:
-            if time.monotonic() >= end:
-                raise EventsLocked(f"{path} is still held by {_lock_note(fd)} after "
-                                   f"{limit:g}s") from None
+            if time.monotonic() >= end and not warned:
+                held = f"{path} is still held by {_lock_note(fd)} after {limit:g}s"
+                if give_up:
+                    raise EventsLocked(held) from None
+                from ..render import warn
+                warn(f"nw: {held}; waiting")
+                warned = True
         time.sleep(pause)
         pause = min(pause * 1.5, 0.1)
 
 
 @contextmanager
-def _locked(path: Path):
-    """Hold the flock on `path`. The wait for `events.lock` is bounded (SPEC-0695) and its holder
-    is recorded in the file; other lock files are waited for as before."""
+def _locked(path: Path, give_up: bool = True):
+    """Hold the flock on `path`. The wait for `events.lock` is bounded (SPEC-0695) unless
+    `give_up` is false, and its holder is recorded in the file; other lock files are waited for
+    as before."""
     path.parent.mkdir(parents=True, exist_ok=True)
     events = path.name == "events.lock"
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
     held = False
     try:
         if events:
-            _flock_deadline(fd, path, LOCK_DEADLINE_S)
+            _flock_deadline(fd, path, LOCK_DEADLINE_S, give_up)
         else:
             fcntl.flock(fd, fcntl.LOCK_EX)
         held = True
@@ -507,8 +515,9 @@ def _append_locked(cfg, type_, *, campaign=None, spec_id=None, project=None, by,
 
 def append(cfg, type_, *, campaign=None, spec_id=None, project=None, by="nw", data=None,
            source=None, host=None, origin=None, ts=None) -> dict:
-    """Validate and append one event (flock + O_APPEND + single write; monotonic `id`)."""
-    with _locked(_lock_path(cfg)):
+    """Validate and append one event (flock + O_APPEND + single write; monotonic `id`). Waits for
+    the lock without a limit: nothing would retry the event, so giving up would lose it."""
+    with _locked(_lock_path(cfg), give_up=False):
         return _append_locked(cfg, type_, campaign=campaign, spec_id=spec_id, project=project,
                               by=by, data=data or {}, source=source, host=host, origin=origin,
                               ts=ts)

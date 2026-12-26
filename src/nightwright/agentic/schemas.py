@@ -144,6 +144,7 @@ EVENT_KEYS: dict[str, tuple[str, ...]] = {
     "split_finalized": ("original", "parts"),                    # SPEC-0290
     "admitted_split_child": ("origin",),                         # SPEC-0294
     "split_queued": ("queued", "refused"),                       # SPEC-0294
+    "remainders_queued": ("when", "queued", "failed"),           # SPEC-0702
     "rebase_resolved": ("run_id", "target_sha", "conflicts", "resolutions", "summary", "head",
                         "extra_commits", "absorbed_commits", "resolver_commit"),
     "spec_written": ("spec_id", "rel_path", "title", "mode"),

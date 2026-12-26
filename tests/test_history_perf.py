@@ -25,13 +25,15 @@ LIMIT_FILTER = 0.6                    # SPEC-0412: 200 ms x3 slack
 
 
 @pytest.fixture(scope="module")
-def scaled_data(tmp_path_factory):
-    base = tmp_path_factory.mktemp("history-perf")
-    data = base / "data"
-    cache = base / "cache"
+def scaled_data(tmp_path_factory, request):
+    # SPEC-0703: one build per run, shared by its xdist workers and read-only for the tests.
+    root = HS.shared_root(tmp_path_factory, request.config)
+    data = HS.shared_clone(root, campaigns=500, records=50_000, seed=0)
+    cache = tmp_path_factory.mktemp("history-perf") / "cache"
     cache.mkdir()
-    HS.clone_fixture(data, campaigns=500, records=50_000, seed=0)
-    return data, cache
+    before = HS.tree_state(data)
+    yield data, cache
+    assert HS.tree_state(data) == before, "a perf test wrote under the shared data dir"
 
 
 def _cfg(data_dir: Path, cache_dir: Path) -> dict:

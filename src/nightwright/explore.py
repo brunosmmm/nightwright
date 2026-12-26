@@ -301,7 +301,7 @@ def read_idea_enrichment(cfg, task, *, lines=None) -> dict:
             if fileindex.signature(os.stat(task.file)) != sig:
                 return out
             texts[key] = [out["summary"], out["questions"], out["log"]]
-            if task.file in _ENRICHED:
+            if _ENRICHED.get(task.file, (None,))[0] == sig:
                 fileindex.put("enrichment", task.file, "", sig, texts)
         return dict(zip(("summary", "questions", "log"), texts[key]))
     if lines is None:

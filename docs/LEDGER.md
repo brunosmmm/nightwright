@@ -335,12 +335,13 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0612](./specs/0612-flow-v4-queue-roadmap-by-dependency-depth.md) Flow V4: queue roadmap by dependency depth — superseded
   - [x] [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) Flow V5a: per-loop artifact dataflow summary on the review edges — done
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
-- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (0/0 done · 9 breakdown open)
-  - _(no child specs yet)_
-- **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (7/7 done · 10 breakdown open · 6 remainders open)
+- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (1/1 done · 9 breakdown open · 3 remainders open)
+  - [x] [SPEC-0701](./specs/0701-someone-owns-a-person-s-order-until-it-is-live.md) Someone owns a person's order until it is live: the order register and live status — done
+- **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (8/8 done · 10 breakdown open · 7 remainders open)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
   - [x] [SPEC-0682](./specs/0682-show-an-idea-and-its-spec-together-everywhere.md) Project tag and both numbers on the queue, campaign and ideas terminal surfaces — done
+  - [x] [SPEC-0683](./specs/0683-repair-old-records-that-lack-an-idea-epic-or.md) Repair old records that lack an idea, epic or project link — done (pending post-merge: AC9)
   - [x] [SPEC-0690](./specs/0690-roadmap-page-by-project-selector-sections-true.md) Roadmap page by project: selector, sections, true waits — done
   - [x] [SPEC-0691](./specs/0691-roadmap-lane-layout-fewer-crossings-long-chains.md) Roadmap lane layout: fewer crossings, long chains wrapped — done
   - [x] [SPEC-0692](./specs/0692-dashboard-project-tag-and-both-numbers-on-every.md) Dashboard: project tag and both numbers on every item — done
@@ -998,6 +999,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0680](./specs/0680-sentinel-runs-are-starved-and-restarted-by-merge.md) | A sentinel or cadence run that a red episode waits on is not starved: it starts despite waiting campaigns, ranks first for a gate slot and is retried soon after a failure | feature | done | — | 2026-12-26 |
 | [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) | Roadmap map document: every project's items, waits, epics, ideas and color slots | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0682](./specs/0682-show-an-idea-and-its-spec-together-everywhere.md) | Project tag and both numbers on the queue, campaign and ideas terminal surfaces | feature | done | M9: agentic workflow | 2026-12-26 |
+| [SPEC-0683](./specs/0683-repair-old-records-that-lack-an-idea-epic-or.md) | Repair old records that lack an idea, epic or project link | feature | done (pending post-merge: AC9) | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0684](./specs/0684-gate-runs-use-24-cpus.md) | Gate test runs use 24 cpus | feature | done | — | 2026-12-26 |
 | [SPEC-0686](./specs/0686-a-merged-red-base-fix-clears-the-red-flag-at-once.md) | A merged red-base fix clears the red flag at once when its close gate already passed the same job on the same commit; otherwise the dashboard says it is re-checking | feature | done | — | 2026-12-26 |
 | [SPEC-0689](./specs/0689-two-unreliable-tests-fail-campaigns-status-all.md) | Two unreliable tests fail campaigns: status all hosts, stale server.json | feature | done | — | 2026-12-26 |
@@ -1005,6 +1007,9 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0691](./specs/0691-roadmap-lane-layout-fewer-crossings-long-chains.md) | Roadmap lane layout: fewer crossings, long chains wrapped | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0692](./specs/0692-dashboard-project-tag-and-both-numbers-on-every.md) | Dashboard: project tag and both numbers on every item | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0693](./specs/0693-messages-and-remaining-terminal-views-name.md) | Messages and remaining terminal views name project, idea and spec | feature | done | M9: agentic workflow | 2026-12-26 |
+| [SPEC-0701](./specs/0701-someone-owns-a-person-s-order-until-it-is-live.md) | Someone owns a person's order until it is live: the order register and live status | feature | done | M9: agentic workflow | 2026-12-26 |
+| [SPEC-0702](./specs/0702-split-off-parts-of-a-merged-spec-are-never-queued.md) | Split-off parts of a merged spec are filed and queued | feature | done | — | 2026-12-26 |
+| [SPEC-0703](./specs/0703-one-test-file-makes-the-integration-job-take-8.md) | History perf clone: parse each fixture source once and build the 500-campaign data dir once per test run | feature | done (pending post-merge: AC9) | — | 2026-12-26 |
 
 ## Superseded / rejected
 

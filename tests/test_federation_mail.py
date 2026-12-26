@@ -142,6 +142,9 @@ def _send_many(cfg, n):
 def test_concurrent_sends_have_distinct_uids(tmp_path, monkeypatch):
     hub, host, srv, _ = _pair(tmp_path, monkeypatch)
     _ready(hub)
+    # as in the batch cap test: a loaded box can pass both bounds, and one pass must deliver all
+    monkeypatch.setattr(F, "POOL_WAIT_S", 60.0)
+    monkeypatch.setattr(F.HubClient, "READ_TIMEOUT", 60)
     ctx = multiprocessing.get_context("fork")
     procs = [ctx.Process(target=_send_many, args=(hub, 20)) for _ in range(2)]
     for p in procs:

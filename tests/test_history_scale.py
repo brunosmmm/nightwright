@@ -7,18 +7,28 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 
 import history_scale as HS
+import waits
 
 pytestmark = pytest.mark.fast
 
 FIXTURE_AGENTIC = HS.FIXTURE_DIR / "agentic"
 SOURCES = sorted(p.name for p in (FIXTURE_AGENTIC / "campaigns").iterdir() if p.is_dir())
 MINTED_RE = re.compile(r"-\d{8}-[0-9a-f]{4}$")
+# SPEC-0703: `_tree_digest` of clone_fixture(campaigns=20, records=600) per seed, recorded from the
+# code before the templates. Regenerate only when the committed fixture changes.
+REFERENCE_DIGESTS = {
+    0: "6cc4d1df8b60be9f966d146f4cf57d24d1f2a31870faced80f8552370a526f9b",
+    7: "aae3d239b2e97b90ebe02f4d47bcb22a31d6e34710f757888bb8f4c1c3dce8af",
+}
 
 
 def _sha_tree(root: Path) -> dict[str, str]:
@@ -236,3 +246,167 @@ def test_history_scale_does_not_import_nightwright():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     assert "nightwright" not in getattr(mod, "__dict__", {})
+
+
+def _tree_digest(root: Path) -> str:
+    """One digest over every relative path under `root` and each file's bytes."""
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*"), key=lambda p: p.relative_to(root).as_posix()):
+        rel = path.relative_to(root).as_posix()
+        if path.is_file():
+            data = path.read_bytes()
+            digest.update(f"f {rel} {len(data)}\n".encode())
+            digest.update(data)
+        else:
+            digest.update(f"d {rel}\n".encode())
+    return digest.hexdigest()
+
+
+@pytest.mark.parametrize("seed", sorted(REFERENCE_DIGESTS))
+def test_clone_fixture_matches_reference_digest(tmp_path, seed):
+    HS.clone_fixture(tmp_path / "clone", campaigns=20, records=600, seed=seed)
+    assert _tree_digest(tmp_path / "clone") == REFERENCE_DIGESTS[seed]
+
+
+def test_clone_fixture_reads_each_source_once(tmp_path, monkeypatch):
+    real_loads, real_text, real_bytes = json.loads, Path.read_text, Path.read_bytes
+    loads: list[int] = []
+    reads: list[Path] = []
+
+    def counted_loads(*args, **kwargs):
+        loads.append(1)
+        return real_loads(*args, **kwargs)
+
+    def counted(real):
+        def read(self, *args, **kwargs):
+            if self.is_relative_to(HS.FIXTURE_DIR):
+                reads.append(self)
+            return real(self, *args, **kwargs)
+        return read
+
+    monkeypatch.setattr(json, "loads", counted_loads)
+    monkeypatch.setattr(Path, "read_text", counted(real_text))
+    monkeypatch.setattr(Path, "read_bytes", counted(real_bytes))
+
+    def measure(name: str, campaigns: int, records: int) -> tuple[int, int]:
+        loads.clear()
+        reads.clear()
+        HS.clone_fixture(tmp_path / name, campaigns=campaigns, records=records)
+        assert reads and len(set(reads)) == len(reads)
+        return len(loads), len(reads)
+
+    assert measure("small", 16, 0) == measure("large", 32, 3000)
+
+
+_SHARED_CHILD = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import history_scale as HS
+import waits
+root, work, me, total = Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], int(sys.argv[5])
+real = HS.clone_fixture
+
+def counted(dst, **kwargs):
+    with (work / "builds").open("a") as stream:
+        stream.write(me + "\\n")
+    # hold the build until every process is on its way into shared_clone
+    assert waits.until(lambda: len(list(work.glob("calling-*"))) == total)
+    return real(dst, **kwargs)
+
+HS.clone_fixture = counted
+(work / ("calling-" + me)).touch()
+print(HS.shared_clone(root, campaigns=9, records=0))
+"""
+
+
+def test_shared_clone_builds_once_across_processes(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    total = 3
+    args = [sys.executable, "-c", _SHARED_CHILD, str(Path(__file__).resolve().parent),
+            str(tmp_path / "root"), str(work)]
+    procs = [subprocess.Popen([*args, str(i), str(total)], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True) for i in range(total)]
+    try:
+        results = [(proc.communicate(timeout=waits.WAIT_S), proc.returncode) for proc in procs]
+    finally:
+        for proc in procs:
+            proc.kill()
+    assert [code for _, code in results] == [0] * total, [err for (_, err), _ in results]
+    assert len((work / "builds").read_text().splitlines()) == 1
+    (data,) = {out.strip() for (out, _), _ in results}
+    assert (Path(data) / "agentic" / "campaigns").is_dir()
+
+
+def test_shared_clone_rebuilds_after_failed_build(tmp_path):
+    root = tmp_path / "root"
+
+    def partial(dst, **kwargs):
+        (Path(dst) / "agentic").mkdir(parents=True)
+        (Path(dst) / "agentic" / "partial").write_text("x")
+        raise RuntimeError("build died")
+
+    with mock.patch.object(HS, "clone_fixture", partial), pytest.raises(RuntimeError):
+        HS.shared_clone(root, campaigns=9, records=0)
+    assert not list(root.glob("*.done"))
+
+    data = HS.shared_clone(root, campaigns=9, records=0)
+    HS.clone_fixture(tmp_path / "expected", campaigns=9, records=0)
+    assert _tree_digest(data) == _tree_digest(tmp_path / "expected")
+    assert len(list(root.glob("*.done"))) == 1
+
+
+def test_shared_root_is_the_runs_base_temp(tmp_path, monkeypatch):
+    base = tmp_path / "run" / "popen-gw0"
+    factory = SimpleNamespace(getbasetemp=lambda: base)
+    # inherited by a child pytest that is not an xdist worker: must not matter
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw0")
+    assert HS.shared_root(factory, SimpleNamespace()) == base
+    assert HS.shared_root(factory, SimpleNamespace(workerinput={})) == base.parent
+
+
+def test_shared_clone_keys_by_campaigns_records_and_seed(tmp_path):
+    built = []
+
+    def fake(dst, **kwargs):
+        built.append(kwargs)
+        Path(dst).mkdir()
+
+    variants = [dict(campaigns=c, records=r, seed=s)
+                for c, r, s in ((9, 0, 0), (10, 0, 0), (9, 1, 0), (9, 0, 7))]
+    with mock.patch.object(HS, "clone_fixture", fake):
+        dirs = [HS.shared_clone(tmp_path, **kwargs) for kwargs in variants * 2]
+    assert len(set(dirs)) == len(variants) and dirs[:4] == dirs[4:]
+    assert built == variants
+
+
+def test_tree_state_sees_writes(tmp_path):
+    (tmp_path / "a").write_text("x")
+    before = HS.tree_state(tmp_path)
+    assert HS.tree_state(tmp_path) == before
+    (tmp_path / "a").write_text("xy")
+    assert HS.tree_state(tmp_path) != before
+
+
+@pytest.mark.parametrize("name, content", [
+    ("ledger.jsonl", '{"text": "\\ue000"}\n'),   # JSON escape: a marker only once decoded
+    ("ledger.jsonl", "not json \ue001\n"),
+    ("state.json", '{"text": "\\ue003"}'),
+    ("stderr.log", "log \ue004\n"),
+])
+def test_template_refuses_a_marker_in_a_source(tmp_path, name, content):
+    path = tmp_path / name
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError, match="marker"):
+        HS._Sources(tmp_path).template(path, SOURCES[0])
+
+
+@pytest.mark.parametrize("kind, text", [
+    ("finding", "\ue000"),
+    ("escalation", "\ue002"),
+    ("escalation", "\\ue000"),   # the six literal characters, as the escaped marker reads
+])
+def test_unit_template_refuses_a_marker(kind, text):
+    with pytest.raises(ValueError, match="marker"):
+        HS._unit_template(kind, SOURCES[0], {"campaign": SOURCES[0], "text": text}, None)

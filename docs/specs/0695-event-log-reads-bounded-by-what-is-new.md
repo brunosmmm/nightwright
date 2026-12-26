@@ -96,10 +96,9 @@ file name; Python 3.12 keeps working.
 - **Lock:** `_locked` bounds the wait for `events.lock` only (`LOCK_DEADLINE_S` = 120 s, retries
   of 5 to 100 ms); the other lock files that use the helper wait as before. The holder writes
   `pid command` into the file and clears it on release. `EventsLocked` is a `TimeoutError`, thus
-  an `OSError`. A follower prints one line on stderr and tries again at the next poll. The
-  runner's producers already catch `OSError`: the runner goes on. Projected events lose nothing
-  (the next sync catches up), but a directly appended informational event (`gate_job`, `cadence`,
-  `sentinel`, ...) is dropped after the 120 s rather than retried.
+  an `OSError`. A follower prints one line on stderr and tries again at the next poll. Projected
+  events lose nothing: the next sync catches up. `append` does not give up, because nothing would
+  retry its event: past the deadline it names the holder on stderr once and goes on waiting.
 
 ## Alternatives considered
 
@@ -116,9 +115,8 @@ file name; Python 3.12 keeps working.
       lost, including a crash between append and state save.
 - [x] A new `conductor_ping` has no full `revise_pending` / `parked` rows and a bounded id list;
       consumers give the same result for old and new shapes.
-- [ ] A held lock past the deadline raises an error naming the holder; a follower and the runner
-      retry and survive. (Open: the runner survives but does not
-      retry a directly appended event, see Lock.)
+- [x] A held lock past the deadline makes `sync` raise an error naming the holder and a follower
+      retry; a directly appended event warns with the holder, waits and is not lost.
 - [x] No expensive watchdog read happens under the lock, or those reads are incremental, and each
       watchdog condition still fires once.
 

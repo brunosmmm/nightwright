@@ -89,12 +89,14 @@ def test_add_records_waits_and_given_priority(env):
     assert who(e) == ("conductor", "shared file", True) and e["source"] == "option" and e["at"]
     assert who(st["priority_set"]) == ("conductor", "shared file", True)
     assert st["priority_set"]["at"]
+    assert (st["ordered"]["by"], st["ordered"]["why"]) == ("conductor", "shared file")  # SPEC-0701
 
 
 def test_add_without_priority_stores_null_and_is_unlocked(env):
     cfg, (a, _, _, _) = env
     st = queue(cfg, a)
     assert "priority_set" in st and st["priority_set"] is None
+    assert "ordered" not in st
     assert not PV.priority_locked(st) and "after" not in st
 
 
@@ -260,6 +262,7 @@ def test_prioritize_and_repeat(env):
     assert who(st["priority_set"]) == ("conductor", None, False) and not PV.priority_locked(st)
     nw("prioritize", cid, "2", "--by", "conductor", "--for-human", "--yes")
     assert PV.priority_locked(S.read_state(cfg, cid))
+    assert S.read_state(cfg, cid)["ordered"]["by"] == "conductor"                 # SPEC-0701
 
 
 @pytest.mark.parametrize("parent", [

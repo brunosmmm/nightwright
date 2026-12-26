@@ -384,10 +384,21 @@ def holder(cfg, tmp_path):
 def test_a_held_lock_raises_and_names_the_holder(cfg, holder, monkeypatch):
     monkeypatch.setattr(E, "LOCK_DEADLINE_S", 0.1)
     with pytest.raises(E.EventsLocked, match=rf"events\.lock is still held by pid {holder.pid} \("):
-        E.append(cfg, "note", data={"text": "x", "author": "t"})
-    assert issubclass(E.EventsLocked, OSError)       # what the runner's producers catch
-    from nightwright.agentic import redmain
-    assert redmain._event(cfg, "note", None, {"text": "x", "author": "t"}) is None
+        E.sync(cfg)
+
+
+def test_an_append_outwaits_a_held_lock_and_is_not_lost(cfg, holder, monkeypatch, capsys):
+    monkeypatch.setattr(E, "LOCK_DEADLINE_S", 0.1)
+    err, done = [], []
+    t = threading.Thread(target=lambda: done.append(
+        E.append(cfg, "note", data={"text": "x", "author": "t"})), daemon=True)
+    t.start()
+    assert waits.until(lambda: err.append(capsys.readouterr().err) or "waiting" in "".join(err))
+    assert t.is_alive() and not done
+    holder.stdin.close()
+    t.join(waits.WAIT_S)
+    assert [e["id"] for e in E.read_since(cfg, 0, types=["note"])] == [done[0]["id"]]
+    assert "".join(err).count(f"held by pid {holder.pid} (") == 1
 
 
 def test_a_follower_survives_a_held_lock(cfg, holder, monkeypatch, capsys):

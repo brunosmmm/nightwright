@@ -251,9 +251,32 @@ def _is_rename_destination(worktree, rel: str) -> bool:
     )
 
 
-def spec_drift(old: str, new: str, *, drop: tuple[str, ...] = ()) -> list[str]:
+def _unstamp(text: str, stamped) -> str:
+    """SPEC-0702: `text` with the ids the close step itself wrote on `## Split remainders` lines
+    removed. `stamped` holds `(idea id, title)`; only exactly `ID — title` is undone."""
+    lines, inside = text.split("\n"), False
+    for i, line in enumerate(lines):
+        if line.startswith("## "):
+            inside = line.strip() == "## Split remainders"
+        if not inside:
+            continue
+        for idea_id, title in stamped:
+            prefix = f"- {idea_id} — "
+            if not line.startswith(prefix):
+                continue
+            rest = line[len(prefix):].strip()
+            head = rest.split(" — ")[0].removesuffix(" —").strip()
+            whole = " — " in rest or rest.endswith(" —")
+            if head == title or (not whole and head and title.startswith(head)):
+                lines[i] = "- " + line[len(prefix):]
+    return "\n".join(lines)
+
+
+def spec_drift(old: str, new: str, *, drop: tuple[str, ...] = (), stamped=()) -> list[str]:
     """Unified-diff hunks of governing changes between the accepted spec (`old`) and the
     worktree spec (`new`); empty ⇔ only allowed edits."""
+    if stamped:             # SPEC-0702: the accepted copy may be a re-snapshot of a stamped spec
+        old, new = _unstamp(old, stamped), _unstamp(new, stamped)
     a = _normalize_spec(old, drop=drop).splitlines()
     b = _normalize_spec(new, drop=drop).splitlines()
     if a == b:
@@ -363,7 +386,8 @@ def spec_guard(cfg, state: dict) -> tuple[bool, dict | None, list]:
             return _spec_snapshot_read_gate(
                 rel, f"{label} front matter is not a mapping")
     drop = ("id",) if _is_rename_destination(worktree, rel) else ()
-    hunks = spec_drift(old, new, drop=drop)
+    from . import remainders as RMD
+    hunks = spec_drift(old, new, drop=drop, stamped=RMD.stamped_lines(cfg, state))
     if not hunks:
         return True, None, []
     diff = "\n".join(hunks).splitlines()
@@ -1036,6 +1060,8 @@ def prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None,
         # 1. post-merge checks (SPEC-0675), then spec DoD in the worktree
         ok, synthetic, base_open = _postmerge_step(cfg, state, c, rel, events)
         if ok:
+            from . import remainders as RMD
+            RMD.close_step(cfg, state, worktree, rel)          # SPEC-0702: never blocks
             ok, synthetic = spec_dod(worktree, rel, state, base_open)
         if not ok:
             events.append(("finding", {"persona": "close", "severity": "must_fix",
