@@ -119,8 +119,10 @@ def _run(*argv):
                                              (("next", "--json"), 0), (("ideas",), 0),
                                              (("ideas", "--query", "words"), 0)])
 def test_one_read_one_parse_one_listing(world, counts, argv, reconciles):
+    specs = list(world["specs"].glob("*.md"))
+    counts.clear()                          # on Python 3.12 that glob is a counted listing
     _run(*argv)
-    for path in world["specs"].glob("*.md"):
+    for path in specs:
         assert counts[str(path)] <= 1, path
     assert counts["parse"] <= 2 * EPICS
     assert counts["listdir"] <= 1
