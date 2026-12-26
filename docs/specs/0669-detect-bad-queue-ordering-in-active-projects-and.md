@@ -2,9 +2,10 @@
 id: SPEC-0669
 title: "Record who set each wait and priority, and why"
 short_title: "Who set each wait and priority"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-25
+updated: 2026-12-25
 kind: feature
 milestone: "M9: agentic workflow"
 tags: [agentic, queue, scheduling]
