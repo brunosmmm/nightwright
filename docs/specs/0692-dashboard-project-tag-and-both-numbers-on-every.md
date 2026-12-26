@@ -80,12 +80,15 @@ the same tag, or in a view of one project.
 - `identity`: `{"project", "kind", "idea_id", "spec_id"}` with the values of
   `identity.names_of_campaign` / `_spec` / `_idea`, so `"none"` and `"not recorded"` appear as the
   resolver gives them.
-- `identity.refs`, only on rows with `waiting_on` or `blocked_by` entries:
-  `{ref: {"project", "kind", "idea_id", "spec_id"}}` for each entry that names an idea, a spec or a
-  campaign (`worknames.Namer.ref`).
-- `project_slots`, top level: `{project: 1..8}` for every project named anywhere in the document,
-  from the store of SPEC-0682 and [SPEC-0681](./0681-roadmap-by-project-true-dependency-map-project.md)
-  (`project-colors.json`).
+- `identity.refs`, only on rows that have such an id:
+  `{ref: {"project", "kind", "idea_id", "spec_id"}}` (`worknames.Namer.ref`). Ref keys are the ids
+  in `waiting_on` and those `queue.waiting_on_ids(blocked_by)` returns, in that order, each once.
+  `blocked_by` entries are sentences (`waiting on SPEC-0337 (accepted)`); a sentence is never a key.
+- `project_slots`, top level: `{project: 1..8}` for every real project named in the document, from
+  the store of SPEC-0682 and [SPEC-0681](./0681-roadmap-by-project-true-dependency-map-project.md)
+  (`project-colors.json`). That store keeps a slot for good, so empty values, `none`,
+  `not recorded` and `?` are never passed to it and get no slot; their tag reads `no project` on
+  grey.
 
 It annotates:
 
@@ -94,6 +97,10 @@ It annotates:
   `inbox` entries, and any `recent_events` entry that carries a campaign;
 - in the campaign document (`campaign.build`): the `state` block, and the `handover` block when it
   names another piece of work.
+
+A `spec_reviews` row records no project or campaign. Its identity uses the one project whose link
+map holds that spec id. If none or several do, `project` and `idea_id` are `not recorded` and
+`spec_id` is the row's.
 
 `main` (red main) and gate jobs stand for a project, not a piece of work: they get a slot only.
 
@@ -133,15 +140,16 @@ inverted: background `--c-on-wait`, text in the slot color.
 | Surface | Code | After |
 |---|---|---|
 | running and waiting cards | `home.js` `cardModel` and card drawing | tag, name, age on the head line |
-| queue rows | `home.js` `queueWaits` and queue drawing | two-line rows: title, then tag, name, wait; one-line rows: tag and name before the title |
-| waits (`waits for …`) | `home.js` `queueWaits` | the target's name from `identity.refs`, with its tag when its project differs from the row's |
+| queue rows | `home.js` `queueWaits` and queue drawing | two-line rows: title, then tag, name, wait; one-line rows: tag and name before the title; see *Widths* |
+| waits (`waits for …`) | `home.js` `queueWaits` | see *Waits* |
 | delivered rows | `home.js` | tag, name, duration and cost under the title; the age drops the word `ago`, as captured |
 | needs-you bars | `home.js` `need-bar` | `! Needs you`, inverted tag, name; on desktop the text spans the bar |
 | compact and dock rows, "more" lists, menus, runner and gate rows | `home.js` | tag and name for work; tag only for a gate job |
 | hover cards (previews) | `home.js` `headRow` callers, including the red-main fix | tag and name in the head, replacing the plain project text; red main shows the tag |
 | campaign page header | `runpage.js`, `app.js` `drill-ident` | tag, name, title; only the title is shortened |
 | campaign page park panel, resume and abandon forms | `app.js`, `resumeForm` and the abandon form | an identity line (tag, name) in the form, above its submit button |
-| inbox and escalation cards, answer forms, spec reviews | `app.js` | tag and name in the card head; the link still opens the same campaign |
+| inbox and escalation cards, answer forms | `app.js` | tag and name in the card head; the link still opens the same campaign |
+| spec reviews | `home.js` `DRAW.reviews` | tag and name on each review |
 | browser tab | `app.js` `route` | see below |
 
 The implementer searches `static/*.js` for other places that print `spec_id`, `label`, `campaign`
@@ -149,16 +157,41 @@ or `project` as an item's name (`shortId(`, `labelOf(`, `.id`), applies the rule
 this table. The aggregate view names no single item and stays as it is. `labelOf` and `shortId`
 may still be used to match rows; only what is displayed changes.
 
+**Waits.** The page takes the ids from the row's `identity.refs` keys, not by splitting the
+`blocked_by` sentences. A ref matches a current row by campaign id, idea id, or spec id or label in
+the same project, and the present order holds: yours, running, queued.
+
+| Queue wait kind | Reads |
+|---|---|
+| `you` | `waits for you`, as today |
+| `run`, `queue` (the target is a current row) | `waits for <name>` of the matched ref |
+| `why`, with a ref (the target is not a current row) | `waits for <name>` of the first ref |
+| `why`, with no id (status, branch, idea, not ready) | the `why` text, as today |
+| `next`, `slot` | as today |
+
+A target's name carries its tag when its project differs from the row's. A row without `identity`
+keeps today's matching and text.
+
 **Tab title.** On a campaign page: `IDEA-n / SPEC-n · <project> · nightwright` (for a repair or
 merge, its short name first). Until the document loads: `<campaign id> · nightwright`. Every other
 route: `nightwright`, restored on leaving a campaign.
 
 ### Widths
 
-Layouts stay as approved. At 1440×900 and 390×844 the tag and both numbers are whole, and the title
-is shortened first. At 390 px the identity line of a queue or delivered row may wrap, queue rows
-grow to fit (at least 48px high) in one column, and the home page's row fitting (`dockLayout`,
-`gridLayout`) uses the real row heights so no row is clipped.
+Layouts stay as approved. At 1440×900 and 390×844 every tag and name the page draws is whole, wait
+targets included, and the title is shortened first. In any narrow place what gives way, in order,
+is: the title, then height (the line wraps), then the number of rows or cards shown. A name may
+wrap at ` / `. Ids inside unchanged prose (`why`, card sentences, titles) may be cut as today.
+
+- **Cards.** When a card head is too narrow, the name wraps at ` / ` (then the age moves to the next
+  line) and `gridLayout` counts the taller head in the card height, so no card line is clipped.
+  Cards that then do not fit fold into the existing `+ N more running`.
+- **Queue and delivered rows.** A row whose tag, name and wait target do not fit on their line uses
+  two-line rows, and the wait text moves to its own line. `dockLayout` chooses columns and row
+  height from those real heights so that no tag or number is ellipsized, showing fewer rows and
+  counting the rest in `more` (`queueMore`, `doneMore`). The `.w` column's 45% limit and ellipsis
+  do not apply to a tag or name.
+- **390 px.** One column; queue and delivered rows grow to fit, at least 48px high.
 
 ## Alternatives considered
 
@@ -171,20 +204,27 @@ grow to fit (at least 48px high) in one column, and the home page's row fitting 
 ## Acceptance criteria
 
 - [ ] Every row and state block listed under *Documents* that stands for work has `identity` with
-      the values of the `names_of_*` functions, and every resolvable wait ref is in `identity.refs`.
+      the values of the `names_of_*` functions, and the keys of `identity.refs` are exactly the ids
+      in `waiting_on` and in `queue.waiting_on_ids(blocked_by)`.
+- [ ] A spec-review row whose spec id one project holds gets that project and its idea; one held by
+      none or several reads `not recorded` for both and keeps its `spec_id`.
+- [ ] No empty value, `none`, `not recorded` or `?` is stored in `project-colors.json` or appears in
+      `project_slots`, and such a row shows a grey `no project` tag.
 - [ ] With `identity` and `project_slots` removed, each document equals the one built without
       annotation.
 - [ ] `workName` returns the same string as `worknames.work_name` for every Decision row, including
       `"none"`, `"not recorded"`, fix-forward, revert and merge.
-- [ ] Every surface in the table shows the project tag and, for work, the full name; a waits text
-      names its target by both parts, with a tag when the project differs.
+- [ ] Every surface in the table shows the project tag and, for work, the full name.
+- [ ] Each queue wait kind reads as the *Waits* table says, including a target that is not a current
+      row and a blocker with no id, with a tag when the target's project differs.
 - [ ] The tab title follows the Design for a campaign with both numbers, one without a spec and a
       repair, and returns to `nightwright` on leaving.
 - [ ] Tag colors come from `project_slots`; no script or style selects a color by project name, and
       adding a project changes no other project's color.
 - [ ] `tools/dashboard_contrast.py` exits 0 with the new pairs, light and dark.
-- [ ] At 1440×900 and 390×844 the tag and both numbers are not clipped or ellipsized, no id breaks
-      across lines, no home row is clipped and the page does not scroll sideways.
+- [ ] At 1440×900 and 390×844, sparse or dense, no drawn tag or name (wait targets included) is
+      clipped or ellipsized, no id in a name breaks across lines, no home card or row is clipped,
+      hidden rows and cards are counted in `more`, and the page does not scroll sideways.
 - [ ] A link-map or color-file failure fails no document section and no page.
 - [ ] `worknames.js` is served and packaged with the dashboard.
 
@@ -196,6 +236,10 @@ grow to fit (at least 48px high) in one column, and the home page's row fitting 
     link):
     - `identity`, `refs` and `project_slots` in both documents, including a repair, a merge, a row
       from another host and a `main` red row;
+    - ref keys from `waiting_on` and from `blocked_by` sentences, and none for an id-less blocker;
+    - a spec-review row with a unique spec id, one held by two projects and one held by none;
+    - building a document with an unknown-project row leaves no `none`, `not recorded`, `?` or empty
+      key in `project-colors.json`;
     - additive-only: the stripped documents equal the unannotated ones;
     - a failing link map and a damaged colors file;
     - for each fixture item the dashboard's names equal `names_of_*`;
@@ -207,6 +251,10 @@ grow to fit (at least 48px high) in one column, and the home page's row fitting 
     `BOARDWRIGHT-0002` item: home with a needs-you bar, queue and delivered rows and an open hover
     card, and the campaign header; assert no clipped or ellipsized tag or number, no id broken across
     lines, no clipped home row and no sideways scrolling.
+  - In the same file, a dense case at both sizes: at least 8 running cards, a queue long enough to
+    get one-line rows today, delivered rows, and a queued item waiting on a `BOARDWRIGHT-0002` item
+    of another project (`comfort-assistant` waiting on `boardwright`). The same assertions hold, the
+    wait target is whole, and the `more` counts add up to the items not shown.
   - The contrast and packaging tests cover the new pairs and the new script.
   - `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** serve this worktree's dashboard read-only over the live data, open the
