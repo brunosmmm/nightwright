@@ -275,8 +275,10 @@ def _unstamp(text: str, stamped) -> str:
 def spec_drift(old: str, new: str, *, drop: tuple[str, ...] = (), stamped=()) -> list[str]:
     """Unified-diff hunks of governing changes between the accepted spec (`old`) and the
     worktree spec (`new`); empty ⇔ only allowed edits."""
+    if stamped:             # SPEC-0702: the accepted copy may be a re-snapshot of a stamped spec
+        old, new = _unstamp(old, stamped), _unstamp(new, stamped)
     a = _normalize_spec(old, drop=drop).splitlines()
-    b = _normalize_spec(_unstamp(new, stamped) if stamped else new, drop=drop).splitlines()
+    b = _normalize_spec(new, drop=drop).splitlines()
     if a == b:
         return []
     hunks, cur = [], []

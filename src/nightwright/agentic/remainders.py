@@ -382,7 +382,12 @@ def _report(cfg, state: dict, when: str, queued: list, failed: list, rec: dict,
     if unstamped:
         text.append("Write the id on the line: " + "; ".join(
             f"{i} — {t}" for i, t in unstamped) + ".")
-    ESC.notify(cfg, {"id": sid, "campaign": state["id"], "question": " ".join(text),
+    _notify(cfg, state, " ".join(text))
+
+
+def _notify(cfg, state: dict, text: str) -> None:
+    sid = _spec_id(state)
+    ESC.notify(cfg, {"id": sid, "campaign": state["id"], "question": text,
                      "recommendation": None},
                title=f"nw: {sid} split remainders", urgency="normal")
 
@@ -492,19 +497,14 @@ def _merged_text(cfg, state: dict) -> str | None:
     if not sha or not root:
         return None
 
-    def show():
-        r = git.git(root, "show", f"{sha}:{rel}", check=False, binary=True)
-        return r.stdout.decode("utf-8").replace("\r\n", "\n") if r.returncode == 0 else None
-
-    text = show()
-    if text is None:
+    if git.git(root, "cat-file", "-e", f"{sha}^{{commit}}", check=False).returncode != 0:
         try:
             c = CL._close_cfg(state, P.project_config(cfg, _project(state)))
             git.fetch(root, c["remote"], c["base"])
         except Exception:                   # noqa: BLE001 — reported as unreadable below
             return None
-        text = show()
-    return text
+    r = git.git(root, "show", f"{sha}:{rel}", check=False, binary=True)
+    return r.stdout.decode("utf-8").replace("\r\n", "\n") if r.returncode == 0 else None
 
 
 def on_merged(cfg, state: dict, events: list, *, when: str = "merge") -> None:
@@ -514,12 +514,32 @@ def on_merged(cfg, state: dict, events: list, *, when: str = "merge") -> None:
         return
     try:
         with store.remainders_lock(cfg, state["id"]):
-            _on_merged(cfg, state, events, when)
-    except Exception as e:                  # noqa: BLE001 — never block a finished merge
-        events.append(("finding", {
-            "persona": "close", "severity": "major", "gate": "bookkeeping",
-            "title": "split remainders not queued", "detail": str(e) or type(e).__name__,
-            "files": []}))
+            try:
+                _on_merged(cfg, state, events, when)
+            except Exception as e:          # noqa: BLE001 — never block a finished merge
+                _merge_failed(cfg, state, events, when, str(e) or type(e).__name__)
+    except Exception as e:                  # noqa: BLE001 — the record itself cannot be used
+        events.append(("finding", _not_queued(str(e) or type(e).__name__)))
+
+
+def _not_queued(detail: str) -> dict:
+    return {"persona": "close", "severity": "major", "gate": "bookkeeping",
+            "title": "split remainders not queued", "detail": detail, "files": []}
+
+
+def _merge_failed(cfg, state: dict, events: list, when: str, error: str) -> None:
+    """The merge step could not run at all. Told once per error text (`read_error`), so the
+    ticks that retry it stay quiet."""
+    rec = load(cfg, state["id"])
+    if rec.get("read_error") == error:
+        return
+    rec["read_error"] = error
+    _save(cfg, state["id"], rec)
+    events.append(("finding", _not_queued(error)))
+    sid = _spec_id(state)
+    events.append(("remainders_queued", {"when": when, "queued": [], "failed": [
+        {"title": sid, "idea_id": None, "error": error}]}))
+    _notify(cfg, state, f"Split remainders of {sid}. Failed: {error}.")
 
 
 def _on_merged(cfg, state: dict, events: list, when: str) -> None:
@@ -529,16 +549,8 @@ def _on_merged(cfg, state: dict, events: list, when: str) -> None:
     _save(cfg, cid, rec)
     text = _merged_text(cfg, state)
     if text is None:
-        if not rec.get("read_error"):
-            rec["read_error"] = (f"cannot read {state['spec']['rel_path']} at "
-                                 f"{(state.get('close') or {}).get('merged_sha')}")
-            _save(cfg, cid, rec)
-            events.append(("finding", {
-                "persona": "close", "severity": "major", "gate": "bookkeeping",
-                "title": "split remainders not queued: merged spec unreadable",
-                "detail": rec["read_error"], "files": []}))
-        return
-    rec.pop("read_error", None)
+        raise ValueError(f"cannot read {state['spec']['rel_path']} at "
+                         f"{(state.get('close') or {}).get('merged_sha')}")
     front = _front(text)
     parts = analyze(state, SM.parse_remainders(SM.split_frontmatter(text)[1])[0])
     owned = _owned(cfg, state, front, parts)
@@ -548,6 +560,7 @@ def _on_merged(cfg, state: dict, events: list, when: str) -> None:
     prior = _errors(rec)
     queued, failed = _file_and_queue(cfg, state, front, parts, list(owned), rec)
     rec["merge_pending"] = False
+    rec.pop("read_error", None)
     _save(cfg, cid, rec)
     unstamped = [(rec["parts"][k]["idea_id"], p["title"]) for k, p in owned.items()
                  if p["entry"]["kind"] == "unfiled" and (rec["parts"].get(k) or {}).get("idea_id")]

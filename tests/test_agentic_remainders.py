@@ -130,7 +130,7 @@ class World:
         (cdir / "spec_at_open.md").write_text(accepted)
         store.write_state(self.cfg, CID, {
             "id": CID, "spec_id": "SPEC-0681", "project": "demo", "state": state,
-            "priority": 4, "priority_set": {"by": "human"}, "cohort": "c1",
+            "priority": 4, "priority_set": {"by": "human"}, "cohort": "c1", "lean_request": ["packet"],
             "repo": {"root": str(self.root), "base": "main", "branch": "nw/c1",
                      "worktree": str(self.wt)},
             "spec": {"rel_path": REL, "sha256_at_open":
@@ -255,6 +255,10 @@ def test_replay(world):
     assert not ready and page_id in why[0]
     for part in parts.values():
         assert (part["priority"], part["priority_set"], part["cohort"]) == (4, {"by": "human"}, "c1")
+        assert part["lean_request"] == ["packet"]
+    told = w.events("remainders_queued")[-1]
+    assert told["when"] == "merge" and told["failed"] == []
+    assert [q["campaign"] for q in told["queued"]] == [parts[PAGE]["id"], parts[GROUP]["id"]]
     idea = w.ideas()[GROUP]
     assert idea.state == "IDEA" and idea.properties["PROJECT"] == "demo"
     assert idea.properties["EPIC"] == "SPEC-0600"
@@ -385,10 +389,14 @@ def test_an_unreadable_blob_is_one_finding_and_retried(world):
     w.set_state("MERGED", close={"merged_sha": "0" * 40})
     events = []
     Q._queue_remainders(w.cfg, w.state(), events)
-    assert [e[0] for e in events] == ["finding"]
+    assert [e[0] for e in events] == ["finding", "remainders_queued"]
+    for etype, payload in events:
+        store.append_event(w.cfg, CID, etype, payload)
     for _ in range(3):
         w.start()
     assert RM.load(w.cfg, CID)["merge_pending"] and w.parts() == {}
+    (finding,) = w.events("finding")
+    assert finding["severity"] == "major" and len(w.sent) == 1
     w.set_state("MERGED", close={"merged_sha": _commit(w.root, REL, w.text)})
     w.start()
     assert set(w.parts()) == {PAGE, LANES, GROUP}
@@ -465,3 +473,173 @@ def test_other_campaigns_do_nothing(world, change):
 def test_the_writer_is_told_about_the_note():
     text = (ROOT / "src/nightwright/agentic/personas/spec_writer.md").read_text()
     assert "(needs: REF; REF)" in text and "(needs: none)" in text
+
+
+# ---- the queue's own wiring ---------------------------------------------------------------------
+
+def test_a_queue_merge_in_a_tick_queues_the_parts(world, monkeypatch):
+    w = world(state="CLOSING")
+    monkeypatch.setattr(RM, "settle_remainders", lambda _cfg: [])    # only the merge path
+    Q.tick(w.cfg, admit=False)
+    assert w.state()["state"] == "MERGED"
+    assert set(w.parts()) == {PAGE, LANES, GROUP}
+
+
+def test_a_tick_retries_a_part_that_failed_at_the_merge(world, monkeypatch):
+    w = world(state="CLOSING")
+    assert w.prepare().outcome is None
+    real = Q.plan_add_idea
+    page = w.ideas()[PAGE].properties["ID"]
+
+    def plan(cfg, idea_id, **kw):
+        if idea_id == page:
+            raise ValueError("busy")
+        return real(cfg, idea_id, **kw)
+
+    monkeypatch.setattr(Q, "plan_add_idea", plan)
+    w.merge()
+    assert PAGE not in w.parts() and not RM.load(w.cfg, CID)["merge_pending"]
+    monkeypatch.setattr(Q, "plan_add_idea", real)
+    Q.tick(w.cfg, admit=False)
+    assert _after(w.parts()[PAGE]) == [CID]
+    assert w.events("remainders_queued")[-1]["when"] == "retry"
+
+
+def test_the_notification_is_normal_urgency(world, monkeypatch):
+    w = world()
+    w.cfg["agentic"]["escalations"]["notify"] = "auto"
+    seen = []
+
+    def auto_argv(_title, body, *, urgency="normal", **_kw):
+        seen.append(urgency)
+        return "fake", ["fake", body], None
+
+    monkeypatch.setattr(ES._notify_mod, "auto_argv", auto_argv)
+    w.start()
+    assert seen == ["normal"] and len(w.sent) == 1
+
+
+def test_a_bad_note_and_its_dependent_are_filed_but_not_queued(world):
+    w = world(lines="- Bad — b (needs: Nope)\n- Dep — d (needs: Bad)", state="CLOSING")
+    w.start()
+    assert w.prepare().outcome is None
+    w.merge()
+    for _ in range(3):
+        w.start()
+    assert set(w.ideas()) == {"Bad", "Dep"} and w.parts() == {}
+    (told,) = w.events("remainders_queued")
+    assert {f["title"] for f in told["failed"]} == {"Bad", "Dep"}
+    assert "Nope" in w.sent[0] and "needs Bad" in w.sent[0]
+
+
+def test_a_skipped_part_stays_unqueued_after_its_cause_is_gone(world):
+    w = world(lines="- Solo — s (needs: none)")
+    RM.OW.add_idea(w.cfg, "Solo", extra_props=[("REMAINDER", "SPEC-0681 solo"),
+                                               ("SPEC", "SPEC-0009")])
+    w.start()
+    assert RM.load(w.cfg, CID)["parts"]["solo"]["skipped"]
+    RM.OW.clear_property(w.cfg, w.ideas()["Solo"], "SPEC")
+    w.start()
+    assert w.parts() == {}
+
+
+def test_one_campaigns_broken_record_does_not_stop_the_others(world):
+    w = world()
+    other = "SPEC-0001-20261226-zzzz"
+    store.campaign_dir(w.cfg, other).mkdir(parents=True)
+    store.write_state(w.cfg, other, {**w.state(), "id": other})
+    (store.campaign_dir(w.cfg, other) / RM.RECORD).write_text("{")
+    assert [cid for cid, _error in RM.settle_remainders(w.cfg)] == [other]
+    assert list(w.parts()) == [LANES]
+
+
+# ---- a merged spec that cannot be used ------------------------------------------------------------
+
+@pytest.mark.parametrize("blob", [b"---\nid: [\n---\n\n## Split remainders\n\n- T - s\n", b"\xff\xfe"])
+def test_a_broken_merged_spec_is_told_once(world, blob):
+    w = world(state="MERGED")
+    (w.root / REL).parent.mkdir(parents=True, exist_ok=True)
+    (w.root / REL).write_bytes(blob)
+    _git(w.root, "add", "-A")
+    _git(w.root, "commit", "-q", "-m", "broken")
+    w.set_state("MERGED", close={"merged_sha": _git(w.root, "rev-parse", "HEAD")})
+    events = []
+    Q._queue_remainders(w.cfg, w.state(), events)
+    for etype, payload in events:
+        store.append_event(w.cfg, CID, etype, payload)
+    for _ in range(4):
+        w.start()
+    (finding,) = w.events("finding")
+    assert finding["severity"] == "major" and len(w.sent) == 1
+    assert RM.load(w.cfg, CID)["merge_pending"]
+    w.set_state("MERGED", close={"merged_sha": _commit(w.root, REL, w.text)})
+    w.start()
+    record = RM.load(w.cfg, CID)
+    assert set(w.parts()) == {PAGE, LANES, GROUP} and "read_error" not in record
+
+
+def test_a_merged_commit_that_is_not_here_is_fetched(world):
+    w = world(state="MERGED")
+    up = w.tmp / "up"
+    _git(w.tmp, "clone", "-q", str(w.root), str(up))
+    _git(up, "config", "user.email", "t@example.test")
+    _git(up, "config", "user.name", "t")
+    _git(w.root, "remote", "add", "origin", str(up))
+    w.set_state("MERGED", close={"merged_sha": _commit(up, REL, w.text)})
+    events = []
+    Q._queue_remainders(w.cfg, w.state(), events)
+    assert set(w.parts()) == {PAGE, LANES, GROUP}
+
+
+# ---- the close step's own edit ------------------------------------------------------------------
+
+def test_a_stamped_accepted_copy_is_not_drift(world):
+    w = world(state="CLOSING")
+    assert w.prepare().outcome is None
+    stamped = (w.wt / REL).read_text()
+    lines = RM.stamped_lines(w.cfg, w.state())
+    assert CL.spec_drift(stamped, stamped, stamped=lines) == []
+    assert CL.spec_drift(stamped, w.text, stamped=lines) == []
+    assert CL.spec_drift(stamped, stamped.replace("- IDEA-", "- IDEA-9"), stamped=lines)
+    (store.campaign_dir(w.cfg, CID) / CL.SPEC_AT_OPEN).write_text(stamped)     # re-snapshot
+    state = w.state()
+    state["spec"]["sha256_at_open"] = hashlib.sha256(stamped.encode()).hexdigest()
+    assert CL.spec_guard(w.cfg, state)[0]
+
+
+@pytest.mark.parametrize("written", [True, False])
+def test_an_interrupted_or_failed_spec_write(world, monkeypatch, written):
+    w = world(state="CLOSING")
+    real = Path.write_bytes
+
+    def write_bytes(path, data):
+        if path != w.wt / REL:
+            return real(path, data)
+        if written:
+            real(path, data)
+            raise RuntimeError("interrupted")
+        raise OSError("read-only")
+
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+    assert w.prepare().outcome is None
+    assert ((w.wt / REL).read_text() != w.text) is written
+    assert CL.spec_guard(w.cfg, w.state())[0]
+    if not written:
+        assert "line not written" in RM.load(w.cfg, CID)["parts"][LANES.lower()]["error"]
+
+
+@pytest.mark.parametrize("hand_edited", [False, True])
+def test_after_follows_the_merged_needs_unless_a_person_changed_it(world, hand_edited):
+    w = world(lines="- Part — p (needs: IDEA-001; IDEA-002)", state="CLOSING")
+    for title in ("first", "second", "third"):
+        RM.OW.add_idea(w.cfg, title)
+    assert w.prepare().outcome is None
+    part = w.ideas()["Part"]
+    assert part.properties["AFTER"] == "IDEA-001 IDEA-002"
+    if hand_edited:
+        RM.OW.set_property(w.cfg, part, "AFTER", "IDEA-003")
+    w.merge((w.wt / REL).read_text().replace("IDEA-001; IDEA-002", "IDEA-001"))
+    want = "IDEA-003" if hand_edited else "IDEA-001"
+    assert w.ideas()["Part"].properties["AFTER"] == want
+    assert _after(w.parts()["Part"]) == (["IDEA-001", "IDEA-003"] if hand_edited
+                                         else ["IDEA-001"])

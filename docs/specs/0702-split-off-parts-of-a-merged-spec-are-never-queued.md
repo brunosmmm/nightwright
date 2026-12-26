@@ -256,8 +256,9 @@ parts from `remainders.json`.
 
 ### Test record (2026-12-26)
 
-- New `tests/test_agentic_remainders.py`: 33 passed.
-- Run with it, 394 passed in all: `test_agentic_close.py`, `test_agentic_spec_drift.py`,
+- New `tests/test_agentic_remainders.py`: 47 passed.
+- After the review fixes, the new file with `test_agentic_close.py` and `test_agentic_spec_drift.py`:
+  140 passed. Before them, with 33 new tests, 394 passed in all: `test_agentic_close.py`, `test_agentic_spec_drift.py`,
   `test_agentic_split_queue.py`, `test_agentic_escalations.py`, `test_spec_remainders.py` and
   `test_postmerge_checks.py`, all unchanged.
 - `python3 tools/test_tiers.py --check` exits 0. `python3 tools/spec_lint.py` exits 0.
@@ -277,6 +278,12 @@ parts from `remainders.json`.
 - The close step also writes the id on an unfiled line whose reused idea is skipped.
 - The merge step also sends its notification when the only thing to say is that a line was not
   stamped.
+- A merge step that cannot run at all (unreadable or unparsable merged spec, or any other error)
+  is one `major` finding, one `remainders_queued` event and one notification per error text, kept
+  in `read_error` until the step succeeds. The base is fetched only when the merged commit is
+  absent.
+- `spec_drift` removes the recorded stamps from both texts, since the accepted copy can be
+  re-snapshotted from a stamped spec.
 
 ## Rollout / migration
 
