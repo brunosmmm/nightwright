@@ -335,8 +335,8 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0612](./specs/0612-flow-v4-queue-roadmap-by-dependency-depth.md) Flow V4: queue roadmap by dependency depth — superseded
   - [x] [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) Flow V5a: per-loop artifact dataflow summary on the review edges — done
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
-- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (0/1 done · 9 breakdown open · 3 remainders open)
-  - [ ] [SPEC-0701](./specs/0701-someone-owns-a-person-s-order-until-it-is-live.md) Someone owns a person's order until it is live: the order register and live status — accepted
+- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (1/1 done · 9 breakdown open · 3 remainders open)
+  - [x] [SPEC-0701](./specs/0701-someone-owns-a-person-s-order-until-it-is-live.md) Someone owns a person's order until it is live: the order register and live status — done
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (8/8 done · 10 breakdown open · 7 remainders open)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
@@ -376,7 +376,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0676](./specs/0676-work-identity.md) | Every item shows its project, epic, idea and spec, from one checked record | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0685](./specs/0685-fix-round-tests-the-delta.md) | A fix round tests only what changed since the last green round | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0687](./specs/0687-fast-cli-and-watchers.md) | Fast nw commands and watchers: parse once, read what changed, load on demand | feature | in-progress | — | 2026-12-26 |
-| [SPEC-0701](./specs/0701-someone-owns-a-person-s-order-until-it-is-live.md) | Someone owns a person's order until it is live: the order register and live status | feature | accepted | M9: agentic workflow | 2026-12-26 |
 
 ## Done
 
@@ -994,6 +993,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0691](./specs/0691-roadmap-lane-layout-fewer-crossings-long-chains.md) | Roadmap lane layout: fewer crossings, long chains wrapped | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0692](./specs/0692-dashboard-project-tag-and-both-numbers-on-every.md) | Dashboard: project tag and both numbers on every item | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0693](./specs/0693-messages-and-remaining-terminal-views-name.md) | Messages and remaining terminal views name project, idea and spec | feature | done | M9: agentic workflow | 2026-12-26 |
+| [SPEC-0701](./specs/0701-someone-owns-a-person-s-order-until-it-is-live.md) | Someone owns a person's order until it is live: the order register and live status | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0702](./specs/0702-split-off-parts-of-a-merged-spec-are-never-queued.md) | Split-off parts of a merged spec are filed and queued | feature | done | — | 2026-12-26 |
 
 ## Superseded / rejected

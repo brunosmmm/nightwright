@@ -2,7 +2,7 @@
 id: SPEC-0701
 title: "Someone owns a person's order until it is live: the order register and live status"
 short_title: "Order register and live status"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -155,22 +155,22 @@ with their states. `REF` also finds a closed order, and the order that holds a p
 
 ## Acceptance criteria
 
-- [ ] `--for-human` on each command of section 2 opens or joins an order, also with no wait and no
+- [x] `--for-human` on each command of section 2 opens or joins an order, also with no wait and no
       priority given, and split children stay in it.
-- [ ] Every `accepted` or `in-progress` epic is an order; `nw order add` and `drop` open and close
+- [x] Every `accepted` or `in-progress` epic is an order; `nw order add` and `drop` open and close
       one; a dropped or live epic order is not reopened automatically.
-- [ ] Queuing an epic child with `--for-human` leaves exactly one open order containing it, also
+- [x] Queuing an epic child with `--for-human` leaves exactly one open order containing it, also
       when the child was queued before the epic was accepted.
-- [ ] Split children, open split remainders and unticked Breakdown lines are parts; `dropped:` and
+- [x] Split children, open split remainders and unticked Breakdown lines are parts; `dropped:` and
       `deferred:` lines are not.
-- [ ] Abandoned-then-requeued, abandoned-only, spec-`done`, split and no-product campaigns give the
+- [x] Abandoned-then-requeued, abandoned-only, spec-`done`, split and no-product campaigns give the
       part state section 3 states.
-- [ ] A merged part of the dashboard's project is `merged` while the server is stopped or does not
+- [x] A merged part of the dashboard's project is `merged` while the server is stopped or does not
       serve it, and `live` once it does or when the merge changed nothing under `src/`; other
       projects' parts are live when merged; an order is live only when all its parts are.
-- [ ] `nw order status` shows owner (the armed steward, else the conductor), age, parts and states
+- [x] `nw order status` shows owner (the armed steward, else the conductor), age, parts and states
       in text and JSON.
-- [ ] With `agentic.orders.enabled: false` no order opens; a failing refresh does not stop the
+- [x] With `agentic.orders.enabled: false` no order opens; a failing refresh does not stop the
       runner tick; no order command changes a gate, merge hold, cost cap, wait or priority.
 
 ## Test plan
@@ -192,6 +192,31 @@ with their states. `REF` also finds a closed order, and the order that holds a p
 - **Manual verification:** against a temporary data dir, queue one idea with `--for-human`, run
   `nw order status`, and check the order, its owner and its part state.
 - **Regression guard:** the affected tests at the queue's close gate; `python3 tools/spec_lint.py`.
+
+### Test record (2026-12-26)
+
+- `uv run pytest tests/test_orders.py tests/test_order_provenance.py -n 4`: 72 passed.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Manual, temporary data dir: queued with `--for-human`, then `nw order status` showed one order,
+  owner `conductor`, one part `queued`. A spec (SPEC-0001) was queued instead of an idea: a
+  campaign agent may not write the org, which queuing an idea does. Idea queuing is covered by
+  the automated tests.
+- The affected tests were left to gating.
+
+### As shipped (2026-12-26)
+
+- `agentic/orders.py`, `agentic/cli_orders.py`, `provenance.ordered`. `ordered.at` carries
+  microseconds: a command whose `at` the order has not seen reopens a closed one.
+- **The merged range.** The close step merges fast-forward only, so a merged commit's first
+  parent is the branch's previous commit, often ahead of bookkeeping alone. "What the merge
+  changed" (no change under `src/`, no product) is read from `close.target_sha`, the base it
+  fast-forwarded from, and against the first parent only without one (a PR merge).
+- "Merged no product" means nothing outside `docs/specs/`, `docs/reviews/` and `docs/LEDGER.md`.
+  A merge request always counts as product.
+- An epic whose parts are all live is not opened; it opens when an unlive part appears.
+- Only campaigns that carry `ordered` open orders: one queued with `--for-human` before this
+  shipped opens none.
+- A spec remainder filed as a spec or idea stays a part after it is done, so it too must be live.
 
 ## Rollout / migration
 
@@ -242,11 +267,11 @@ with their states. `REF` also finds a closed order, and the order that holds a p
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

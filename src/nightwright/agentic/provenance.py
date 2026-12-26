@@ -2,11 +2,22 @@
 automatic writer may not change. Pure: campaign states in, records and booleans out."""
 from __future__ import annotations
 
+import datetime as dt
+
 PRIORITY_DEFAULT = 3
 #: the keys a record adds to an `after` entry (`source` only on entries)
 ENTRY_KEYS = ("by", "at", "why", "for_human", "source")
 SOURCE_OPTION = "option"            # `--after` or `nw queue after`
 SOURCE_IDEA_AFTER = "idea_after"    # an idea's `:AFTER:` property
+
+
+def ordered(rec: dict) -> dict | None:
+    """SPEC-0701: the campaign's `ordered` record for a command relaying a person's order, else
+    None. `at` is taken to the microsecond: it tells one command from the next."""
+    if not rec.get("for_human"):
+        return None
+    return {"by": rec.get("by"), "at": dt.datetime.now().astimezone().isoformat(),
+            "why": rec.get("why")}
 
 
 def record(by, *, at, why=None, for_human=False) -> dict:

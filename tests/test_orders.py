@@ -1,0 +1,387 @@
+"""SPEC-0701: the order register and live status. Uses the SPEC-0176 harness (temp repo + temp
+org); campaigns not queued through the CLI are written directly."""
+import itertools
+import json
+
+import pytest
+from click.testing import CliRunner
+
+from nightwright import org_write as OW
+from nightwright.agentic import orders as O
+from nightwright.agentic import queue as Q
+from nightwright.agentic import store as S
+from nightwright.cli import cli
+
+from test_agentic_e2e import (SPEC_ACCEPTED, _git, _write, make_cfg, make_repo, script)
+
+pytestmark = pytest.mark.fast
+
+P = "Meta-Tools"
+_seq = itertools.count()
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    for extra in (repo / "docs/specs").glob("[0-9]*.md"):
+        extra.unlink()
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    monkeypatch.delenv("NW_MAILBOX_ADDR", raising=False)
+    ideas = [OW.add_idea(cfg, f"idea {n}")[2] for n in "abcd"]
+    return cfg, repo, ideas
+
+
+def spec(repo, sid, status="accepted", body="", **fm):
+    front = "".join(f"{k}: {v}\n" for k, v in fm.items())
+    _write(repo, f"docs/specs/{sid[-4:]}-s.md",
+           f"---\nid: {sid}\ntitle: {sid} title\nstatus: {status}\n{front}---\n\n{body}\n")
+
+
+def commit(repo, rel="src/x.py", text=None):
+    _write(repo, rel, text or f"{next(_seq)}\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "change")
+    return _git(repo, "rev-parse", "HEAD").strip()
+
+
+def camp(cfg, state="QUEUED", *, spec_id=None, idea=None, sha=None, ordered=False, cid=None,
+         project=P, **extra):
+    n = next(_seq)
+    cid = cid or f"C-{n:04d}"
+    st = {"id": cid, "state": state, "project": project, "spec_id": spec_id,
+          "created_at": f"2026-01-01T00:{n // 60:02d}:{n % 60:02d}+00:00", **extra}
+    if idea:
+        st["idea"] = {"id": idea}
+    if sha:
+        st["close"] = {"merged_sha": sha}
+    if ordered:
+        st["ordered"] = {"by": "conductor", "at": f"t{n}", "why": "asked"}
+    S.create_campaign(cfg, st, by="human")
+    return cid
+
+
+def orders(cfg):
+    return {o["ref"]: o for o in O.refresh(cfg)["orders"]}
+
+
+def states(order):
+    return {p["id"]: p["state"] for p in order["parts"]}
+
+
+def nw(*args, ok=True):
+    r = CliRunner().invoke(cli, list(args))
+    assert (r.exit_code == 0) is ok, r.output
+    return r.output
+
+
+# ---- opening ---------------------------------------------------------------------------------
+
+def test_each_for_human_command_opens_an_order(env):
+    cfg, _, (a, b, c, d) = env
+    nw("queue", "add", a, "--for-human", "--yes")            # no wait, no priority
+    nw("queue", "add", b, "--yes")
+    nw("queue", "add", c, "--yes")
+    by_idea = {Q._idea_id_of(s): s for s in S.list_campaigns(cfg)}
+    assert by_idea[a]["ordered"]["by"] == "human" and "ordered" not in by_idea[b]
+    assert set(orders(cfg)) == {a}
+    nw("queue", "prioritize", by_idea[b]["id"], "2", "--for-human", "--yes")
+    nw("queue", "after", by_idea[c]["id"], "--add", a, "--for-human", "--yes")
+    nw("queue", "add", d, "--after", a, "--for-human", "--yes")
+    got = orders(cfg)
+    assert set(got) == {a, b, c, d}
+    assert got[a]["source"] == "for_human" and states(got[a]) == {a: "queued"}
+
+
+def test_batch_add_and_merge_request_open_orders(env):
+    cfg, repo, (a, b, _, _) = env
+    nw("queue", "add", a, b, "--for-human", "--yes")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    commit(repo)
+    _git(repo, "checkout", "-q", "main")
+    nw("queue", "merge", "feature", "--for-human", "--yes")
+    got = orders(cfg)
+    assert {a, b} < set(got) and len(got) == 3
+
+
+def test_epics_add_and_drop(env):
+    cfg, repo, _ = env
+    spec(repo, "SPEC-0100", kind="epic")
+    spec(repo, "SPEC-0101", parent="SPEC-0100")
+    spec(repo, "SPEC-0200", status="in-progress", kind="epic")
+    spec(repo, "SPEC-0300", status="proposed", kind="epic")
+    got = orders(cfg)
+    assert set(got) == {"SPEC-0100", "SPEC-0200"} and got["SPEC-0100"]["source"] == "epic"
+    nw("order", "drop", "SPEC-0100", "--why", "not wanted")
+    assert set(orders(cfg)) == {"SPEC-0100", "SPEC-0200"}      # kept, closed, not reopened
+    assert orders(cfg)["SPEC-0100"]["dropped"]["why"] == "not wanted"
+    assert "reopened order SPEC-0100" in nw("order", "add", "SPEC-0100", "--why", "again")
+    assert orders(cfg)["SPEC-0100"]["dropped"] is None
+    spec(repo, "SPEC-0200", status="rejected", kind="epic")
+    assert orders(cfg)["SPEC-0200"]["dropped"]["why"] == "epic rejected"
+    assert "opened order SPEC-0300" in nw("order", "add", "SPEC-0300", "--why", "asked")
+    nw("order", "add", "SPEC-9999", "--why", "x", ok=False)
+
+
+def test_live_epic_order_is_not_reopened(env):
+    cfg, repo, _ = env
+    spec(repo, "SPEC-0100", kind="epic")
+    spec(repo, "SPEC-0101", parent="SPEC-0100")
+    assert orders(cfg)["SPEC-0100"]["live_at"] is None
+    spec(repo, "SPEC-0101", status="done", parent="SPEC-0100")
+    assert orders(cfg)["SPEC-0100"]["live_at"]
+    spec(repo, "SPEC-0102", parent="SPEC-0100")
+    assert orders(cfg)["SPEC-0100"]["live_at"]
+
+
+def test_no_order_for_work_already_live_at_the_first_refresh(env):
+    cfg, repo, (a, _, _, _) = env
+    spec(repo, "SPEC-0100", kind="epic")
+    spec(repo, "SPEC-0101", status="done", parent="SPEC-0100")
+    camp(cfg, "MERGED", idea=a, sha=commit(repo), ordered=True)
+    assert orders(cfg) == {} and orders(cfg) == {}
+
+
+def test_a_new_command_reopens_a_dropped_order(env):
+    cfg, _, (a, _, _, _) = env
+    nw("queue", "add", a, "--for-human", "--yes")
+    cid = S.list_campaigns(cfg)[0]["id"]
+    O.drop(cfg, a, "no")
+    assert orders(cfg)[a]["dropped"]                           # the old command does not reopen
+    nw("queue", "prioritize", cid, "1", "--for-human", "--yes")
+    assert orders(cfg)[a]["dropped"] is None and len(orders(cfg)) == 1
+
+
+# ---- joining and parts -----------------------------------------------------------------------
+
+@pytest.mark.parametrize("epic_first", [True, False])
+def test_an_epic_child_is_in_one_order(env, epic_first):
+    cfg, repo, (a, b, _, _) = env
+    spec(repo, "SPEC-0101", parent="SPEC-0100", source_idea=a)
+    spec(repo, "SPEC-0100", status="accepted" if epic_first else "proposed", kind="epic",
+         source_idea=b)
+    camp(cfg, spec_id="SPEC-0101", idea=a, ordered=True)
+    if not epic_first:
+        assert set(orders(cfg)) == {a}
+        spec(repo, "SPEC-0100", kind="epic", source_idea=b)
+    got = orders(cfg)
+    assert set(got) == {"SPEC-0100"} and states(got["SPEC-0100"]) == {"SPEC-0101": "queued"}
+    camp(cfg, idea=b, ordered=True)                            # the epic's own idea
+    assert set(orders(cfg)) == {"SPEC-0100"}
+
+
+def test_parts_from_remainders_and_breakdown(env):
+    cfg, repo, (a, b, c, _) = env
+    spec(repo, "SPEC-0100", kind="epic", body=(
+        "## Breakdown / sub-specs\n\n"
+        f"- [ ] existing {a} — an idea\n"
+        "- [ ] SPEC-0102 — a spec\n"
+        "- [ ] Unnamed child — scope\n"
+        "- [x] Ticked child — done\n"
+        "- [ ] dropped: no — gone child\n"
+        "- [ ] deferred: IDEA-9 — later\n\n"
+        "## Split remainders\n\n"
+        "- Left out — the rest\n"
+        f"- {b} — Tracked — by an idea\n"
+        "- dropped: no — Not built\n"
+        f"- deferred: {c} — later\n"))
+    spec(repo, "SPEC-0102")
+    got = orders(cfg)["SPEC-0100"]
+    by_state = sorted((p["title"] if p["state"] == "unfiled" else p["id"], p["state"])
+                      for p in got["parts"])
+    assert by_state == sorted([
+        (a, "not_queued"), (b, "not_queued"), ("SPEC-0102", "not_queued"),
+        ("Left out", "unfiled"), ("Unnamed child — scope", "unfiled")])
+
+
+def test_split_children_are_parts_and_inherit_ordered(env):
+    cfg, repo, _ = env
+    spec(repo, "SPEC-0001", status="superseded", superseded_by="SPEC-0002")
+    spec(repo, "SPEC-0002")
+    spec(repo, "SPEC-0003")
+    parent = camp(cfg, "MERGED", spec_id="SPEC-0001", ordered=True, kind="split",
+                  sha=commit(repo, "docs/specs/note.md"),
+                  split={"parts": [{"spec_id": "SPEC-0002"}, {"spec_id": "SPEC-0003"}]})
+    camp(cfg, spec_id="SPEC-0002", split_origin=parent)
+    got = orders(cfg)
+    assert set(got) == {"SPEC-0001"}
+    assert states(got["SPEC-0001"]) == {"SPEC-0002": "queued", "SPEC-0003": "not_queued"}
+
+
+def test_queued_split_child_inherits_ordered(env):
+    cfg, repo, _ = env
+    text = SPEC_ACCEPTED.format(id="SPEC-0007", extra="")
+    _write(repo, "docs/specs/0007-child.md", text)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "child spec")
+    origin = camp(cfg, "MERGED", spec_id="SPEC-0009", ordered=True, kind="split",
+                  split={"parts": [{"spec_id": "SPEC-0007"}]})
+    plan = Q.plan_add(cfg, "SPEC-0007", split_origin=S.read_state(cfg, origin))
+    child = Q.apply_add(cfg, plan, by="queue")
+    assert child["ordered"] == S.read_state(cfg, origin)["ordered"]
+
+
+# ---- which campaign counts -------------------------------------------------------------------
+
+@pytest.mark.parametrize("history, expected, abandoned_by", [
+    (["ABANDONED", "QUEUED"], "queued", False),
+    (["QUEUED", "ABANDONED"], "queued", False),
+    (["ABANDONED"], "not_queued", True),
+    (["PARKED"], "parked", False),
+    (["IMPLEMENTING"], "active", False),
+    (["HANDED_OFF"], "active", False),
+])
+def test_which_campaign_counts(env, history, expected, abandoned_by):
+    cfg, repo, _ = env
+    spec(repo, "SPEC-0001")
+    ids = [camp(cfg, s, spec_id="SPEC-0001", ordered=True) for s in history]
+    if abandoned_by:
+        S.append_event(cfg, ids[0], "close", {"mode": "abandoned"}, by="pat")
+    (part,) = orders(cfg)["SPEC-0001"]["parts"]
+    assert part["state"] == expected
+    assert part["abandoned_by"] == ("pat" if abandoned_by else None)
+
+
+def test_spec_done_and_no_product_campaigns(env):
+    cfg, repo, (a, _, _, _) = env
+    spec(repo, "SPEC-0001", source_idea=a)
+    camp(cfg, "MERGED", spec_id="SPEC-0001", idea=a, ordered=True,
+         sha=commit(repo, "docs/specs/note.md"))              # a spec written only
+    assert states(orders(cfg)[a]) == {"SPEC-0001": "not_queued"}
+    camp(cfg, "PARKED", spec_id="SPEC-0001")
+    spec(repo, "SPEC-0001", status="done", source_idea=a)      # done, whatever campaigns say
+    assert states(orders(cfg)[a]) == {"SPEC-0001": "live"}
+
+
+def test_a_fast_forwarded_branch_is_judged_by_its_whole_range(env, monkeypatch):
+    cfg, repo, (a, _, _, _) = env
+    commit(repo, "src/nightwright/agentic/dashboard/page.py")
+    target = _git(repo, "rev-parse", "HEAD").strip()
+    commit(repo)                                              # the product ...
+    sha = commit(repo, "docs/specs/note.md")                  # ... then the close bookkeeping
+    server(monkeypatch, None)
+    camp(cfg, idea=a, ordered=True)
+    orders(cfg)
+    camp(cfg, "MERGED", idea=a, close={"merged_sha": sha, "target_sha": target})
+    assert states(orders(cfg)[a]) == {a: "merged"}            # product, and not served
+
+
+def test_a_breakdown_idea_keeps_its_other_specs(env):
+    cfg, repo, (a, _, _, _) = env
+    spec(repo, "SPEC-0100", kind="epic", body=f"## Breakdown / sub-specs\n\n- [ ] existing {a} — x")
+    spec(repo, "SPEC-0101", parent="SPEC-0100", source_idea=a)
+    spec(repo, "SPEC-0102", source_idea=a)
+    assert set(states(orders(cfg)["SPEC-0100"])) == {"SPEC-0101", "SPEC-0102"}
+
+
+# ---- live ------------------------------------------------------------------------------------
+
+def server(monkeypatch, rec):
+    monkeypatch.setattr(O.LC, "read_server_record", lambda cfg: rec)
+    monkeypatch.setattr(O.LC, "record_live", lambda r: bool(r) and not r.get("stopped"))
+
+
+def test_dashboard_project_is_live_only_when_served(env, monkeypatch):
+    cfg, repo, (a, _, _, _) = env
+    old = commit(repo, "src/nightwright/agentic/dashboard/page.py")
+    sha = commit(repo)
+    camp(cfg, "MERGED", idea=a, sha=sha, ordered=True)
+    O.add(cfg, a, "w")
+    for rec in (None, {"code_sha": sha, "stopped": True}, {"code_sha": old},
+                {"started_at": "2000-01-01T00:00:00+00:00"}):
+        server(monkeypatch, rec)
+        assert states(orders(cfg)[a]) == {a: "merged"}, rec
+        assert orders(cfg)[a]["live_at"] is None
+    server(monkeypatch, {"started_at": "2999-01-01T00:00:00+00:00"})     # no code_sha
+    assert states(orders(cfg)[a]) == {a: "live"} and orders(cfg)[a]["live_at"]
+
+
+def test_current_server_and_no_src_change(env, monkeypatch):
+    cfg, repo, (a, b, _, _) = env
+    commit(repo, "src/nightwright/agentic/dashboard/page.py")
+    code = commit(repo)
+    camp(cfg, idea=a, ordered=True)
+    camp(cfg, idea=b, ordered=True)
+    orders(cfg)
+    server(monkeypatch, None)
+    camp(cfg, "MERGED", idea=a, sha=commit(repo, "skills/x.md"))
+    camp(cfg, "MERGED", idea=b, sha=code)
+    assert states(orders(cfg)[a]) == {a: "live"} and states(orders(cfg)[b]) == {b: "merged"}
+    server(monkeypatch, {"code_sha": _git(repo, "rev-parse", "HEAD").strip()})
+    assert states(orders(cfg)[b]) == {b: "live"}
+
+
+def test_spec_done_without_a_merged_commit(env, monkeypatch):
+    cfg, repo, _ = env
+    spec(repo, "SPEC-0001", status="done")
+    commit(repo, "src/nightwright/agentic/dashboard/page.py")
+    camp(cfg, spec_id="SPEC-0001", ordered=True, state="ABANDONED")
+    server(monkeypatch, {"started_at": "2000-01-01T00:00:00+00:00"})
+    O.add(cfg, "SPEC-0001", "w")
+    assert states(orders(cfg)["SPEC-0001"]) == {"SPEC-0001": "merged"}
+    server(monkeypatch, {"started_at": "2999-01-01T00:00:00+00:00"})
+    assert states(orders(cfg)["SPEC-0001"]) == {"SPEC-0001": "live"}
+
+
+def test_another_project_is_live_when_merged_and_order_needs_all_parts(env, monkeypatch):
+    cfg, repo, (a, b, _, _) = env
+    commit(repo, "src/nightwright/agentic/dashboard/page.py")
+    server(monkeypatch, None)
+    camp(cfg, idea=a, project="Other", ordered=True)
+    camp(cfg, idea=b, ordered=True)
+    orders(cfg)
+    camp(cfg, "MERGED", idea=a, project="Other", sha="0" * 40)
+    got = orders(cfg)
+    assert states(got[a]) == {a: "live"} and got[a]["live_at"]
+    assert got[b]["live_at"] is None
+
+
+# ---- owner, CLI, settings, runner ------------------------------------------------------------
+
+def test_status_text_json_and_owner(env):
+    cfg, _, (a, _, _, _) = env
+    nw("queue", "add", a, "--for-human", "--yes")
+    out = nw("order", "status")
+    assert a in out and "owner conductor" in out and "queued" in out and "age 0h" in out
+    with O.E.reader_lock(cfg, f"mailbox:steward:{P}"):
+        doc = json.loads(nw("order", "status", "--json"))
+    assert doc["schema"] == "nw.order.status.v1" and doc["tracking"]
+    (row,) = doc["orders"]
+    assert row["owner"] == f"steward:{P}" and row["age_s"] >= 0
+    assert [(p["id"], p["state"]) for p in row["parts"]] == [(a, "queued")]
+    O.drop(cfg, a, "no")
+    assert "no open orders" in nw("order", "status")
+    assert "dropped: no" in nw("order", "status", a)
+
+
+def test_disabled_records_ordered_and_opens_nothing(env):
+    cfg, _, (a, _, _, _) = env
+    cfg["agentic"]["orders"] = {"enabled": False}
+    nw("queue", "add", a, "--for-human", "--yes")
+    assert S.list_campaigns(cfg)[0]["ordered"]
+    assert O.refresh(cfg) is None and not O.path(cfg).exists()
+    assert "order tracking is off" in nw("order", "status")
+    nw("order", "add", a, "--why", "w", ok=False)
+
+
+def test_order_commands_change_no_campaign(env):
+    cfg, _, (a, _, _, _) = env
+    nw("queue", "add", a, "--priority", "2", "--for-human", "--yes")
+    before = S.list_campaigns(cfg)
+    nw("order", "add", a, "--why", "w")
+    nw("order", "status")
+    nw("order", "drop", a, "--why", "w")
+    assert S.list_campaigns(cfg) == before
+
+
+def test_a_failing_refresh_does_not_stop_the_tick(env, monkeypatch):
+    cfg, _, _ = env
+    called = []
+
+    def boom(cfg, now=None):
+        called.append(1)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(O, "refresh", boom)
+    Q.tick(cfg)
+    assert called

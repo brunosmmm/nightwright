@@ -7366,6 +7366,8 @@ def tick(cfg, *, stop: threading.Event | None = None, runner=None, admit=True,
         except Exception:                                        # noqa: BLE001
             logging.getLogger("federation_actions").exception("drain_actions failed")
         _relay_hosts(cfg)
+        from . import orders as ORD                # SPEC-0701: it imports this module
+        ORD.tick(cfg)
     finally:
         if own:
             pool.shutdown()
@@ -11316,6 +11318,8 @@ def _stamp_provenance(state: dict, plan: dict, by: str) -> None:
     (`priority_from`) takes its parent's `priority_set`, or lacks the key like its parent."""
     rec = PV.record(by, at=store.now_iso(), why=plan.get("why"),
                     for_human=plan.get("for_human"))
+    if ordered := PV.ordered(rec):                                     # SPEC-0701
+        state["ordered"] = ordered
     if "priority_from" in plan:
         state.update(plan["priority_from"])
     else:
@@ -11545,6 +11549,10 @@ def apply_add(cfg, plan: dict, *, by="human") -> dict:
         state["revision"] = {"review_sha": revision["review_sha"],
                              "findings": revision["findings"]}
         state["pending_brief"]["source"] = "spec_review_revise"
+    if plan.get("split_origin") and "ordered" not in state:            # SPEC-0701: inherited
+        origin = store.campaign_state(cfg, plan["split_origin"]) or {}
+        if origin.get("ordered"):
+            state["ordered"] = dict(origin["ordered"])
     with store.add_lock(cfg):                                          # SPEC-0209
         active = store.active_campaign_for_spec(cfg, plan["spec_id"], plan.get("project"))
         if active:
@@ -12314,6 +12322,9 @@ def apply_after(cfg, plan: dict) -> dict:
                 st.pop(key, None)
         st["backlog"] = None            # re-record readiness against the new list
         by = plan.get("by") or "human"
+        if ordered := PV.ordered(PV.record(by, at=store.now_iso(), why=plan.get("why"),
+                                           for_human=plan["edit"]["for_human"])):  # SPEC-0701
+            st["ordered"] = ordered
         text = ("after: " + (", ".join(f"{e['ref']} ({e['kind']})" for e in plan["to"])
                              or "(none)") + _actor_why(by, plan.get("why")))
         return _transition(cfg, st, st["state"], "after edited", by=by,
@@ -12452,6 +12463,8 @@ def apply_prioritize(cfg, plan: dict) -> dict:
                         for_human=plan.get("for_human"))
         if old != plan["to"] or PV.locked(rec):    # SPEC-0669: an unlocked repeat changes nothing
             st["priority_set"] = rec
+        if ordered := PV.ordered(rec):             # SPEC-0701
+            st["ordered"] = ordered
         st["priority"] = plan["to"]
         note = f"priority: {old} → {plan['to']}" + _actor_why(by, plan.get("why"))
         return _transition(cfg, st, st["state"], "prioritized", by=by,
