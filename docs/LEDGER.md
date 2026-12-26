@@ -365,7 +365,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) | Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) | feature | accepted | — | 2026-11-12 |
 | [SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) | Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow | epic | accepted | M9: agentic workflow | 2026-12-21 |
 | [SPEC-0651](./specs/0651-nw-scheduling.md) | nw scheduling: what runs when, why work waits, and a better order | epic | accepted | M9: agentic workflow | 2026-12-25 |
-| [SPEC-0671](./specs/0671-forecast-when-each-queued-and-running-campaign.md) | Forecast when each queued and running campaign will land, and check it against what happened | feature | proposed | M9: agentic workflow | 2026-12-25 |
+| [SPEC-0671](./specs/0671-forecast-when-each-queued-and-running-campaign.md) | Forecast when each queued and running campaign will land, in the CLI | feature | proposed | M9: agentic workflow | 2026-12-25 |
 
 ## Done
 
