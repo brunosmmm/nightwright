@@ -128,6 +128,26 @@ def _changed_since(repo, mb):
     return sorted(out)
 
 
+GREEN_ENV = "NW_GREEN_BASE"
+
+
+def green_base(repo, base_arg):
+    """SPEC-0685: `(sha, why)`: the head of the last green loop round (`$NW_GREEN_BASE`), to
+    diff against instead of the merge-base, or (None, why not); (None, None) when it is unset."""
+    raw = os.environ.get(GREEN_ENV, "").strip()
+    if not raw:
+        return None, None
+    if base_arg is not None:
+        return None, f"{GREEN_ENV} ignored: --base was given"
+    try:
+        sha = _git(repo, "rev-parse", "--verify", "--quiet", f"{raw}^{{commit}}").strip()
+        if _merge_base(repo, sha) == sha:
+            return sha, None
+    except RuntimeError:
+        pass
+    return None, f"{GREEN_ENV} ignored: {raw[:40]} is not an ancestor of HEAD"
+
+
 def changed_files(repo, base):
     """Repo-relative paths the branch changes against merge-base(base, HEAD), plus the
     working tree's uncommitted and untracked files."""
@@ -1005,8 +1025,9 @@ def _exclude_mark_expr(marks: list[str]) -> str | None:
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--base", default=os.environ.get("NW_BASE") or "main",
-                    help="base ref (default: $NW_BASE, else main)")
+    ap.add_argument("--base", default=None,
+                    help="base ref (default: $NW_GREEN_BASE when it is an ancestor of HEAD "
+                         "(SPEC-0685), else $NW_BASE, else main)")
     ap.add_argument("--repo", default=".")
     ap.add_argument("--max-fraction", type=float, default=None,
                     help=f"full suite above this fraction of test files (default: no cap; "
@@ -1036,6 +1057,8 @@ def main(argv=None):
     repo = Path(args.repo).resolve()
     strict = args.strict or _strict_env()
     base_sha = None
+    base_arg, args.base = args.base, args.base or os.environ.get("NW_BASE") or "main"
+    green = green_why = None
     try:
         if (forced := forced_full()) is not None:
             changed, sel = [], Selection(True, [], forced)
@@ -1048,7 +1071,8 @@ def main(argv=None):
             sel = select(repo, changed, args.max_fraction, args.depth, strict, hot_base=hot_base,
                          hot_threshold=args.hot_threshold)
         else:
-            mb = _merge_base(repo, args.base)
+            green, green_why = green_base(repo, base_arg)
+            mb = green or _merge_base(repo, args.base)
             changed = _changed_since(repo, mb)
             base_sha = mb
             sel = select(repo, changed, args.max_fraction, args.depth, strict, base=mb, hot_base=mb,
@@ -1068,6 +1092,11 @@ def main(argv=None):
     all_tiers = _all_tiers()
     if exclude and all_tiers:
         print("affected_tests: all tiers", file=sys.stderr, flush=True)
+    if green_why:
+        print(f"affected_tests: whole branch: {green_why}", file=sys.stderr, flush=True)
+    elif green:
+        print(f"affected_tests: delta since the green round at {green[:10]}", file=sys.stderr,
+              flush=True)
     label = "full suite" if sel.full else "affected"
     print(f"affected_tests: {label}: {sel.reason}", file=sys.stderr, flush=True)
     report_path = os.environ.get("NW_GATE_REPORT")
@@ -1077,6 +1106,9 @@ def main(argv=None):
                   "head_sha": _git_out(repo, "rev-parse", "HEAD"),
                   "head_tree": _git_out(repo, "rev-parse", "HEAD^{tree}"),
                   "exclude_marks": exclude, "all_tiers": all_tiers, "hot": sel.hot}
+        report["selection"] = "delta" if green else "branch"          # SPEC-0685
+        if green_why:
+            report["selection_why"] = green_why
         if args.guards:
             report["guards"] = guards
         if report_path:

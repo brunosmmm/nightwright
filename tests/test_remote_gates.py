@@ -1632,3 +1632,37 @@ def test_failure_placement_checks_the_stage_before_rejected():
     assert {"close_unbound", "build_mismatch"} <= set(G.LOCAL_REASONS)
     assert RG._error_failure("build", {"error": "x"}).rejected is True
     assert RG._error_failure("build", {"error": "x"}).cooldown is True
+
+
+# ---- SPEC-0685: the green round's head on the worker -----------------------------------------
+
+@pytest.mark.parametrize("knows", [True, False])
+def test_a_delta_round_on_the_worker_and_the_fallback_of_an_older_one(world, remote, spy, knows):
+    """A worker that lists `green_base` gets the key and has the commit; an older build, which
+    would refuse the header, gets none and its gates select from the whole branch."""
+    from nightwright.agentic import gate_selection as SEL
+    from nightwright.agentic import remote_jobs as RJ
+    feats = INFO["features"] + ([SEL.FEATURE] if knows else [])
+    remote.register(info={**INFO, "features": feats})
+    report = ('b=${NW_GREEN_BASE:-$(git merge-base "$NW_BASE" HEAD)}; '
+              'git merge-base --is-ancestor "$b" HEAD || exit 9; '
+              's=branch; [ -n "$NW_GREEN_BASE" ] && s=delta; '
+              'printf \'{"base_sha":"%s","head_sha":"%s","selection":"%s","tests":[]}\' '
+              '"$b" "$(git rev-parse HEAD)" $s > "$NW_GATE_REPORT"')
+    world.project["gates"] = [_gate("aff", report)]
+    first = G.as_payload(G.run_all(world.project, world.state, world.cfg, seq=1, tier="loop"))
+    assert first["ok"] and first["worker"] == "box" and first["selection"] == "branch"
+    world.state.update(last_gate=first, last_green_loop=first)
+    _commit(world.repo, "c.txt", "c\n")
+    run = G.run_all(world.project, world.state, world.cfg, seq=2, tier="loop")
+    p = G.as_payload(run)
+    assert p["ok"] and p["worker"] == "box" and not world.ledger(["worker_failed"])
+    env = spy[1]["header"]["env"]
+    assert p["selection_detail"]["base"] == world.head
+    assert RJ.read(world.cfg, run.job_id)["selection"]["base"] == world.head   # for an adoption
+    if knows:
+        assert env["NW_GREEN_BASE"] == world.head
+        assert (p["selection"], p["selection_base"]) == ("delta", world.head)
+    else:
+        assert "NW_GREEN_BASE" not in env
+        assert (p["selection"], p["selection_base"]) == ("branch", world.base)

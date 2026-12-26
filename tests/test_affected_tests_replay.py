@@ -94,7 +94,8 @@ def _g(repo, *args):
 def test_a_guard_that_landed_on_main_after_the_branch_was_cut_still_runs(tmp_path, monkeypatch):
     import os
     import sys
-    for k in ("NW_SENTINEL", "NW_CAMPAIGN", "NW_AFFECTED_FULL", "NW_AFFECTED_STRICT", "NW_BASE"):
+    for k in ("NW_SENTINEL", "NW_CAMPAIGN", "NW_AFFECTED_FULL", "NW_AFFECTED_STRICT", "NW_BASE",
+              "NW_GREEN_BASE"):
         monkeypatch.delenv(k, raising=False)
     r = tmp_path / "repo"
     (r / "tests").mkdir(parents=True)

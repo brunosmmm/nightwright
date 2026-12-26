@@ -28,6 +28,7 @@ import zlib
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
 
+from . import gate_selection as SEL
 from . import gate_slots
 from . import gates as G
 from . import project as P
@@ -372,7 +373,8 @@ def prepare(worker: dict, project_cfg: dict, campaign_state: dict, cfg, seq: int
                                          bundle, stop=stop, bind_commit=bind_commit)
     bind = bind_of(campaign_state["repo"]["worktree"], sha, build_id) if bind_commit else None
     return _header(project_cfg, campaign_state, cfg, seq, job_id, key, sha, base_sha, have, size,
-                   host_slots=worker.get("slots"), bind=bind)
+                   host_slots=worker.get("slots"), bind=bind,
+                   green=SEL.worker_env(campaign_state, worker))
 
 
 def cut(worker: dict, project_cfg: dict, campaign_state: dict, cfg, job_id: str, bundle: Path,
@@ -426,14 +428,16 @@ def cut(worker: dict, project_cfg: dict, campaign_state: dict, cfg, job_id: str,
 
 def _header(project_cfg: dict, campaign_state: dict, cfg, seq: int, job_id: str, key: str,
             sha: str, base_sha: str, have: list, size: int, host_slots=None,
-            bind: dict | None = None) -> dict:
+            bind: dict | None = None, green: dict | None = None) -> dict:
     """The `nw.job.v1` header (SPEC-0336). The gate list drops the coordinator-only keys
     (`_COORDINATOR_ONLY`): `remote`, and `reuse_from` (SPEC-0376), whose reuse decision the
     close made before dispatch and whose loop gate a close-tier list never carries.
     SPEC-0391: `host_slots` (the worker's registry `slots`) goes in as `payload.host_slots`,
     the worker host's slot limit for this job. SPEC-0600: `bind` (a commit-bound job) is
     `payload.bind`, and the header then omits `writes_ok`: files the gates write would make the
-    merged tree differ from the gated one, so that run takes the `tree` failure."""
+    merged tree differ from the gated one, so that run takes the `tree` failure.
+    SPEC-0685: `green` is `gate_selection.worker_env`; its commit needs nothing more in the
+    bundle, being an ancestor of the commit under test."""
     from .events import settings as events_settings
     cid = campaign_state["id"]
     base_name = (campaign_state.get("repo") or {}).get("base") or "main"
@@ -461,7 +465,7 @@ def _header(project_cfg: dict, campaign_state: dict, cfg, seq: int, job_id: str,
             "campaign": cid, "spec_id": spec_id if spec_id else "-", "commit": sha,
             "base": {"name": base_name, "sha": base_sha}, "have": have, "bundle_bytes": size,
             "env": {"NW_CAMPAIGN": str(cid), "NW_SPEC_ID": str(spec_id or ""),
-                    "NW_BASE": base_name, **G.full_suite_env(campaign_state),
+                    "NW_BASE": base_name, **(green or {}), **G.full_suite_env(campaign_state),
                     **G.all_tiers_env(cfg, campaign_state, header=True)},   # SPEC-0420/0490
             "timeout_s": job_timeout_s(cfg, gl), "attempt": 0, "payload": payload}
 
@@ -1325,7 +1329,8 @@ def _run_async(worker: dict, project_cfg: dict, campaign_state: dict, cfg, seq: 
     # crash right after it) still has a record, so the job is cancelled (`_failed`) or adopted
     rec = RJ.create(cfg, job_id=job_id, campaign=cid, worker=worker["name"], attempt=attempt,
                     seq=seq, submitted_at=submitted, deadline_at=submitted + span,
-                    tier=tier, commit=header["commit"], head=head, tree=tree)
+                    tier=tier, commit=header["commit"], head=head, tree=tree,
+                    **({"selection": sel} if (sel := campaign_state.get(SEL.KEY)) else {}))
     rec = RJ.update(cfg, job_id, gates=[g["name"] for g in header["payload"]["gates"]],
                     timeout_s=header["timeout_s"],
                     **({"lease": "none"} if free else {})) or rec

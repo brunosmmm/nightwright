@@ -2,7 +2,7 @@
 id: SPEC-0685
 title: "A fix round tests only what changed since the last green round"
 short_title: "Fix rounds test the delta"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-26
 kind: feature
@@ -41,12 +41,47 @@ the rebased tree.
   the selector covers this because it follows importers of every changed file, not only changed tests.
 - The gate event records `selection: branch|delta` and the base sha.
 
+### As built
+
+- `src/nightwright/agentic/gate_selection.py` holds the decision. `gates.run_all` calls `offer` only for
+  the loop tier, puts the base on its own copy of the campaign state (never saved), and records the
+  result. `gates.run_gate` drops an inherited `NW_GREEN_BASE`, so a close, sentinel or cadence gate
+  cannot be narrowed by a variable in the runner's environment.
+- **When a base is offered.** `last_green_loop` is set (a red round clears it) and is still the
+  `last_gate` (a close gate, or the synthetic result of a failed spec check, replaces that); the gate
+  definitions hash the same; that round ran with no uncommitted or untracked file, since otherwise its
+  head is not what it tested; its head is an ancestor of HEAD with no merge commit since and the same
+  merge-base with the base branch; and neither `tools/affected_tests.py` nor another `tools/*.py` a
+  loop gate runs changed since. A git error, or anything else unexpected, offers none.
+- The variable reaches every gate of the loop run, `when: always` ones too. Those run again at the close
+  without it.
+- **On the event:** `selection`, `selection_base`, and `selection_detail` with `base` (what was
+  offered), `why` (why the whole branch was used), `gates_sha` and `clean`. `selection` comes from the
+  selector's own report, not from the offer. With an offer and no report it is left out, because
+  nobody can say what ran.
+- **Older builds.** A worker refuses a header with an env key it does not know, so `nw worker info`
+  now lists the feature `green_base` and the key is sent only to a worker whose cached info has it;
+  after a worker update, `nw workers check` refreshes that. An older `tools/affected_tests.py` in a
+  worktree ignores the variable. Both cases select from the whole branch and the event says so. The
+  bundle needs no change: the base is an ancestor of the commit under test.
+- An adopted remote job keeps the offer stored in its job record.
+- **Proving a chain (rule R2).** When the last green round's report says `delta`, the close walks the
+  ledger's `gate` events back from that round. Each round must be green, clean, have the same
+  `gates_sha`, and hold a green source result whose report names the round's head. A delta round's base
+  must be the head of the gate event directly before it, so a red round, a close run or a missing event
+  in between breaks the chain. The walk must end at a `branch` round, and the last head must descend
+  from the first without merges. Otherwise reuse declines with R2 and the close gate runs.
+- **R5 and R7 over a chain.** R5 compares the branch's selection with the union of the tests the chain
+  ran: a test that later deltas did not select was not affected since, and a test no round ran declines.
+  R7 takes the age of the oldest round, so a delta round does not make old results look new.
+  `gate.reused` lists the rounds as `chain`.
+
 ## Acceptance criteria
 
 - [ ] A round after a green round selects from that round's head, locally and on a worker.
-- [ ] Each case listed above selects from the whole branch.
-- [ ] A delta round never stands for the close gate without a proven chain to a whole-branch round.
-- [ ] The gate event says which selection ran and from which base.
+- [x] Each case listed above selects from the whole branch.
+- [x] A delta round never stands for the close gate without a proven chain to a whole-branch round.
+- [x] The gate event says which selection ran and from which base.
 
 ## Test plan
 
@@ -55,6 +90,15 @@ the rebased tree.
 - Queue tests, one per case in the list, plus reuse with a proven and with a broken chain.
 - **Manual verification:** a real gate on the worker with the variable set to `ef21d26f~1` at
   `ef21d26f`; record the file count and time.
+
+### Test record
+
+- `tests/test_gate_selection.py` (the listed cases, the other tiers, the chain, the worker key),
+  `tests/test_affected_tests.py` (the base), `tests/test_agentic_close_reuse.py` (reuse with a proven
+  and with a broken chain) and `tests/test_remote_gates.py` (a loopback worker that knows the key, and
+  an older one).
+- Open: the manual check on the real worker, once it runs a build with this change. The first
+  acceptance criterion waits for it.
 
 ## Definition of done
 

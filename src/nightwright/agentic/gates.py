@@ -23,6 +23,7 @@ from pathlib import Path
 
 from .. import render
 from . import gate_results
+from . import gate_selection as SEL
 from . import gate_slots
 from . import schemas as SC
 from . import store
@@ -104,6 +105,7 @@ class GateRun:
     build_id: str | None = None     # SPEC-0600: the build a commit-bound run ran on (verified)
     bound: bool = False             # SPEC-0600: the run was a commit-bound job, verified on `done`
     yielded: dict | None = None     # SPEC-0667: no gate ran; the local `placement` it would have had
+    selection: dict | None = None   # SPEC-0685: a loop run's `gate_selection.record`
 
 
 LOCAL_REASONS = ("requested_local", "ineligible", "no_placeable_worker", "transport", "tree",
@@ -196,6 +198,7 @@ def gate_env(cfg, state: dict, seq: int | None = None) -> dict[str, str]:
         "NW_BASE": str(repo.get("base") or ""),
         **full_suite_env(state),
         **all_tiers_env(cfg, state),
+        **SEL.env(state),                       # SPEC-0685: only on a loop run's own copy
     }
 
 
@@ -529,7 +532,9 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
     # The env dict is already the allowset (PATH, HOME, the header keys, the worker's own).
     # Inheriting the process env would hand the gate sshd's and the job lock's keys.
     base = os.environ if inherit_env and _GATE_INHERIT_ENV.get() else {}
-    child_env = {**base, **env, "NW_GATE_REPORT": str(report_path)}
+    # SPEC-0685: an inherited NW_GREEN_BASE is another run's: only `env` may narrow this gate
+    child_env = {**{k: v for k, v in base.items() if k != SEL.ENV}, **env,
+                 "NW_GATE_REPORT": str(report_path)}
     from . import gate_cgroup as GC             # SPEC-0514
     meter = GC.Meter.for_job()
     meter.begin()
@@ -893,13 +898,32 @@ def cadence_job_of(project_cfg: dict, campaign_state: dict) -> dict | None:
                  if isinstance(j, dict) and j.get("name") == name), None)
 
 
-def run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
-            stop: threading.Event | None = None, tier: str | None = None,
-            worker: str | None = None, local: bool = False,
-            adopt: dict | None = None, lost: dict | None = None,
-            local_reason: str | None = None, local_detail: str | None = None,
-            bind_commit: str | None = None,
-            may_run_local: Callable[[], bool] | None = None) -> GateRun:
+def run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int, tier: str | None = None,
+            adopt: dict | None = None, **kw) -> GateRun:
+    """`_run_all` (its arguments), and for the loop tier the test selection (SPEC-0685): a round
+    that may build on the last green one gets `NW_GREEN_BASE`, and the run says what it selected
+    from. No other tier is ever offered a base. An adopted job keeps the offer it was submitted
+    with, from its record."""
+    if tier != "loop":
+        return _run_all(project_cfg, campaign_state, cfg, seq=seq, tier=tier, adopt=adopt, **kw)
+    offered = SEL.offer(project_cfg, campaign_state,
+                        (campaign_state.get("repo") or {}).get("worktree"))
+    run = _run_all(project_cfg, {**campaign_state, SEL.KEY: offered}, cfg, seq=seq, tier=tier,
+                   adopt=adopt, **kw)
+    if run.yielded or not run.results:
+        return run
+    if adopt is not None and run.job_id == adopt.get("job_id"):
+        offered = adopt.get("selection")
+    return replace(run, selection=SEL.record(run.results, offered))
+
+
+def _run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
+             stop: threading.Event | None = None, tier: str | None = None,
+             worker: str | None = None, local: bool = False,
+             adopt: dict | None = None, lost: dict | None = None,
+             local_reason: str | None = None, local_detail: str | None = None,
+             bind_commit: str | None = None,
+             may_run_local: Callable[[], bool] | None = None) -> GateRun:
     """Run every gate of `project_cfg` in the campaign's worktree; logs land at
     `gates/<seq:03>-<name>.log` under the campaign dir. `ok` = every *required* gate ok.
     The returned `GateRun.seq` is the seq actually used (higher than `seq` if it was taken).
@@ -1136,6 +1160,8 @@ def as_payload(run: GateRun) -> dict:
         out["changed"] = list(run.changed)
     if run.reused:                          # SPEC-0359: close gates a loop result stood in for
         out["reused"] = list(run.reused)
+    if run.selection:                       # SPEC-0685: a loop run's only
+        out.update(run.selection)
     if run.wait_reason:                     # SPEC-0510: only a Slurm job that waited has one
         out["wait_reason"] = run.wait_reason
     out["results"] = results

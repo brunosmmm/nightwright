@@ -32,6 +32,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from . import gate_slots
+from . import gate_selection as SEL
 from . import gates as G
 from .project import SCHEMA as PROJECT_SCHEMA
 from .project import validate as validate_project
@@ -47,7 +48,9 @@ FRAME_TYPES = frozenset({
     "attempt",                      # SPEC-0503/0515: a rerun of the job dir (a Slurm requeue)
 })
 # SPEC-0420: NW_AFFECTED_FULL makes a red-base fix's gates run the full suite on the worker too
-ENV_ALLOWLIST = frozenset({"NW_CAMPAIGN", "NW_SPEC_ID", "NW_BASE", "NW_AFFECTED_FULL", "NW_ALL_TIERS"})
+# SPEC-0685: NW_GREEN_BASE is the head of the green loop round a delta round selects from
+ENV_ALLOWLIST = frozenset({"NW_CAMPAIGN", "NW_SPEC_ID", "NW_BASE", "NW_AFFECTED_FULL", "NW_ALL_TIERS",
+                           SEL.ENV})
 MAX_LOG_BYTES = 16 * 1024 * 1024
 MAX_HEADER_BYTES = 4 * 1024 * 1024
 DEFAULT_KEEP_DAYS = 2
@@ -570,6 +573,8 @@ def validate_header(h) -> None:
         bad("env values must be strings without NUL bytes")
     if "NW_BASE" in env and env["NW_BASE"] != base["name"]:
         bad(f"env NW_BASE {env['NW_BASE']!r} differs from base.name {base['name']!r}")
+    if SEL.ENV in env and not SHA_RE.match(env[SEL.ENV]):
+        bad(f"env {SEL.ENV} must be a hex sha")
     payload = h.get("payload")
     if not isinstance(payload, dict):
         bad("payload must be an object")
@@ -1464,7 +1469,7 @@ def info(cfg) -> dict:
     sha = _version_out("git", "-C", str(pkg), "rev-parse", "HEAD")
     # SPEC-0503: the executor this host's config names (`executor:<name>` only when known)
     executor = EX.configured(cfg)
-    features = ["async", "persona", "update"]
+    features = ["async", "persona", "update", SEL.FEATURE]
     extra = {}
     if executor in EX.known():
         features.append(f"executor:{executor}")

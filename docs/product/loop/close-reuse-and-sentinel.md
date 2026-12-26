@@ -31,6 +31,15 @@ evaluated. A reuse appends `gate.reused` (with its evidence), a decline `gate.re
 (the first failing rule) and the gate runs. `close.force_full: true` in `.nw/project.yaml`, or
 `NW_CLOSE_FULL=1`, turns reuse off.
 
+**Delta rounds (SPEC-0685).** A loop round after a green one gets `NW_GREEN_BASE`, the head that round
+passed, and `tools/affected_tests.py` selects from the changes since it. A round selects from the whole
+branch when no round has passed yet, the last one was red, a close gate or spec check ran since, the
+branch was rebased or took in base commits, a gate definition or the selector changed, or the campaign
+runs the full suite. The `gate` event says which: `selection` (`branch` or `delta`), `selection_base`,
+and `selection_detail.why`. Close gates never get the variable. A delta round stands for a close gate
+only when the ledger proves an unbroken chain of green rounds back to a whole-branch one; otherwise R2
+declines. R5 then compares with every test the chain ran, and R7 uses the age of its oldest round.
+
 A reused close that **merges** is counted in `<agentic>/projects/<project>/gate_reuse.json`
 (`reuses_since_green`, `suspects`); nothing else moves the counter. The **sentinel** is due after
 `sentinel.after_reuses` (3) such merges, or one and no green sentinel within

@@ -52,7 +52,8 @@ def _git_env(monkeypatch):
     for k, v in ENV.items():
         monkeypatch.setenv(k, v)
     # SPEC-0378: the sentinel (which runs this file too) forces the full suite through these
-    for k in ("NW_SENTINEL", "NW_CAMPAIGN", "NW_AFFECTED_FULL", "NW_AFFECTED_STRICT", "NW_BASE"):
+    for k in ("NW_SENTINEL", "NW_CAMPAIGN", "NW_AFFECTED_FULL", "NW_AFFECTED_STRICT", "NW_BASE",
+              "NW_GREEN_BASE"):
         monkeypatch.delenv(k, raising=False)
 
 
@@ -405,7 +406,7 @@ def test_report_file_has_the_keys_and_does_not_change_output(repo2, tmp_path, mo
     assert r.returncode == 0 and r.stdout.split() == ["tests/test_base.py", "tests/test_cfg.py"]
     rep = json.loads(out.read_text())
     assert set(rep) == {"full", "reason", "tests", "include", "changed", "base_sha", "head_sha",
-                        "head_tree", "exclude_marks", "all_tiers", "hot"}
+                        "head_tree", "exclude_marks", "all_tiers", "hot", "selection"}
     assert rep["full"] is False and rep["tests"] == ["tests/test_base.py", "tests/test_cfg.py"]
     assert rep["include"] == ["tests/test_base.py"] and rep["changed"] == [".nw/project.yaml"]
     assert rep["head_sha"] == _git(repo2, "rev-parse", "HEAD").strip()
@@ -608,7 +609,7 @@ def test_report_is_written_on_the_run_path(repo2, tmp_path, monkeypatch, change,
     assert r.returncode == 0 and r.stdout.strip() == stdout
     rep = json.loads(out.read_text())
     assert set(rep) == {"full", "reason", "tests", "include", "changed", "base_sha", "head_sha",
-                        "head_tree", "exclude_marks", "all_tiers", "hot"}
+                        "head_tree", "exclude_marks", "all_tiers", "hot", "selection"}
     assert rep["full"] is full and rep["tests"] == tests and rep["include"] == include
     assert rep["changed"] == [change]
 
@@ -1294,3 +1295,65 @@ def test_fixture_rule_leaves_other_data_and_strict_alone(repo2):
                                                            "tests/test_golden.py"]
     _git(repo2, "reset", "-q", "--hard", "main")
     assert _sel2(repo2, "tests/fixtures/deep/sub/nested.json", strict=True).full
+
+
+# --- SPEC-0685: the head of the last green loop round as the diff base ------------------------------
+
+def _two_rounds(repo):
+    """A first round's change (base.py) and a later fix (test_mid.py); the first round's head."""
+    _change(repo, "src/nightwright/base.py")
+    green = _git(repo, "rev-parse", "HEAD").strip()
+    _change(repo, "tests/test_mid.py")
+    return green
+
+
+def _sel_report(repo, *args):
+    r = _cli(repo, *args, "--json")
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout), r.stderr
+
+
+def test_a_green_base_selects_only_what_changed_since_it(repo, monkeypatch):
+    green = _two_rounds(repo)
+    monkeypatch.setenv("NW_GREEN_BASE", green)
+    rep, err = _sel_report(repo, "--include", "tests/test_top.py")
+    assert rep["changed"] == ["tests/test_mid.py"] and rep["base_sha"] == green
+    assert rep["tests"] == ["tests/test_mid.py", "tests/test_top.py"]     # the smoke set stays
+    assert rep["selection"] == "delta" and "selection_why" not in rep
+    assert "delta since the green round" in err
+
+
+def test_a_delta_follows_the_importers_of_the_changed_file(repo, monkeypatch):
+    _change(repo, "tests/test_mid.py")
+    monkeypatch.setenv("NW_GREEN_BASE", _git(repo, "rev-parse", "HEAD").strip())
+    _change(repo, "src/nightwright/base.py", commit=False)                 # uncommitted counts too
+    assert _sel_report(repo)[0]["tests"] == ["tests/test_base.py"]
+
+
+def test_no_green_base_selects_from_the_whole_branch_silently(repo):
+    _two_rounds(repo)
+    rep, err = _sel_report(repo)
+    assert rep["tests"] == ["tests/test_base.py", "tests/test_mid.py"]
+    assert rep["selection"] == "branch" and "selection_why" not in rep
+    assert "NW_GREEN_BASE" not in err
+
+
+@pytest.mark.parametrize("case", ["not_ancestor", "unknown", "--base"])
+def test_an_unusable_green_base_selects_from_the_whole_branch_and_says_why(repo, monkeypatch, case):
+    green, args = _two_rounds(repo), ()
+    if case == "not_ancestor":
+        _git(repo, "commit", "-q", "--amend", "-m", "x")
+        _git(repo, "checkout", "-qb", "side", green)
+        _change(repo, "docs/note.md")
+        green = _git(repo, "rev-parse", "HEAD").strip()
+        _git(repo, "checkout", "-q", "feat")
+    elif case == "unknown":
+        green = "f" * 40
+    else:
+        args = ("--base", "main")
+    monkeypatch.setenv("NW_GREEN_BASE", green)
+    rep, err = _sel_report(repo, *args)
+    assert rep["tests"] == ["tests/test_base.py", "tests/test_mid.py"]
+    assert rep["selection"] == "branch" and rep["base_sha"] != green
+    want = "--base was given" if case == "--base" else "not an ancestor"
+    assert want in rep["selection_why"] and want in err

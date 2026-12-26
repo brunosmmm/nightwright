@@ -440,3 +440,61 @@ def test_concurrent_increments_under_the_lock_all_land(rw):
     st = json.loads(_state_file(rw).read_text())
     assert st["reuses_since_green"] == 8
     assert sorted(s["merge_sha"] for s in st["suspects"]) == shas
+
+
+# ---- SPEC-0685: a delta round stands only at the end of a proven chain ------------------------
+
+def _delta_rounds(rw, *, branch_tests=("tests/test_feature.py",), started_at=None):
+    """Two green rounds in the ledger: a whole-branch one at g0 and a delta one at a later docs
+    commit, whose own selection is only the smoke file. Returns (events, last_green_loop)."""
+    from nightwright.agentic import store
+    detail = {"base": None, "why": None, "gates_sha": "g", "clean": True}
+    one = _green_loop(rw["g0"], tests=branch_tests, started_at=started_at)
+    one.update(gate_seq=2, selection="branch", selection_detail=detail)
+    one["results"][0]["report"].update(selection="branch", base_sha="m" * 40)
+    _commit(rw["nw"], "notes.txt", "n\n", "a fix")
+    two = _green_loop(git.rev_parse(rw["nw"]), tests=["tests/test_agentic_project.py"])
+    two.update(selection="delta", selection_detail={**detail, "base": rw["g0"]})
+    two["results"][0]["report"].update(selection="delta", base_sha=rw["g0"])
+    rw["state"]["last_green_loop"] = two
+    return [one, two], lambda evs: [store.append_event(rw["cfg"], rw["state"]["id"], "gate", e)
+                                    for e in evs]
+
+
+def test_a_delta_round_with_a_proven_chain_reuses(rw):
+    evs, write = _delta_rounds(rw)
+    write(evs)
+    out = CL.prepare_close(rw["cfg"], rw["state"], rw["pcfg"])
+    assert _events(out, "gate.reuse_declined") == [], out.events
+    assert out.gate_run.reused == ("pytest",) and not rw["marker"].exists()
+    (ev,) = _events(out, "gate.reused")
+    assert ev["chain"] == [2, 3] and ev["from_gate_seq"] == 3
+
+
+@pytest.mark.parametrize("case,rule,needle", [
+    ("no_ledger", "R2", "not in the ledger"),
+    ("start_missing", "R2", "does not follow"),
+    ("red_between", "R2", "not a green"),
+    ("rebased_chain", "R2", "not an ancestor"),
+    ("test_no_round_ran", "R5", "grew"),
+    ("old_start", "R7", "old"),
+])
+def test_a_delta_round_without_a_proven_chain_runs_the_close_gate(rw, case, rule, needle):
+    kw = {"test_no_round_ran": {"branch_tests": ["tests/test_x.py"]},
+          "old_start": {"started_at": _ago(2 * 86400)}}.get(case, {})
+    evs, write = _delta_rounds(rw, **kw)
+    if case == "no_ledger":
+        evs = []
+    elif case == "start_missing":
+        evs = evs[1:]
+    elif case == "red_between":
+        evs.insert(1, {**evs[0], "gate_seq": 9, "ok": False})
+    elif case == "rebased_chain":           # the ledger names a base the head does not hold
+        other = _commit(rw["root"], "side.txt", "s\n", "side") or git.rev_parse(rw["root"])
+        evs[0]["head"] = evs[0]["results"][0]["report"]["head_sha"] = other
+        evs[1]["results"][0]["report"]["base_sha"] = other
+    write(evs)
+    out = CL.prepare_close(rw["cfg"], rw["state"], rw["pcfg"])
+    got, detail = _declined(out)
+    assert got == rule and needle in detail, (got, detail)
+    assert rw["marker"].exists() and out.gate_run.reused == ()

@@ -132,7 +132,8 @@ Every gate writes one log under the campaign directory, `gates/NNN-<name>.log`, 
 with a header line that names the command and its working directory; the last 60 lines
 travel with the result into the ledger (`gate` event) and into `nw campaign show`. Gate
 commands see `NW_CAMPAIGN`, `NW_SPEC_ID`, `NW_WORKTREE`, `NW_BASE`, `NW_DATA_DIR` and
-`NW_CONFIG_DIR`, and may use `{spec_id}`, `{campaign}`, `{worktree}`, `{base}` placeholders.
+`NW_CONFIG_DIR` (loop gates also `NW_GREEN_BASE` after a green round, see
+[Close-tier reuse](close-reuse-and-sentinel.md)), and may use `{spec_id}`, `{campaign}`, `{worktree}`, `{base}` placeholders.
 
 `nw queue gates CAMPAIGN` runs the gates on a campaign's worktree right now — for example
 on a parked item — and logs a `gate` event. It never changes the campaign's state or its

@@ -30,12 +30,14 @@ from ..specmeta import sections, split_frontmatter
 from ..verify import verify_spec_file
 from . import auto_decisions as AD
 from . import cadence as CAD
+from . import gate_selection as SEL
 from . import gates as G
 from . import gitops as git
 from . import project as P
 from . import sentinel as SN
 from . import store
 from . import workers as WK
+from .gate_selection import AFFECTED_TOOL, reuse_machinery as _reuse_machinery
 from .gitops import GitError
 
 MAX_CLOSE_ATTEMPTS = 2          # target captured → merged; base moved in between ⇒ retry
@@ -712,7 +714,6 @@ def _skip_unaffected_gates(gate_cfg, worktree, target_sha, events):
 
 # ---- close-tier reuse of a green loop gate (SPEC-0359) ----------------------------------------
 
-AFFECTED_TOOL = "tools/affected_tests.py"     # SPEC-0357: `--json [--closure] --changed`
 AFFECTED_TIMEOUT_S = 60
 REUSE_RULES = ("R1", "R2", "R3", "R4", "R5", "R6", "R7")
 
@@ -721,18 +722,6 @@ class _Decline(Exception):
     def __init__(self, rule: str, detail: str):
         super().__init__(f"{rule}: {detail}")
         self.rule, self.detail = rule, detail
-
-
-_TOOL_PATH = re.compile(r"(?<![\w./-])(tools/[\w./-]+\.py)\b")
-
-
-def _reuse_machinery(*gates) -> set[str]:
-    """The paths whose change would let a branch judge its own reuse: the selector
-    (`AFFECTED_TOOL`) and every `tools/*.py` a gate's command runs."""
-    out = {AFFECTED_TOOL}
-    for g in gates:
-        out |= set(_TOOL_PATH.findall(str((g or {}).get("cmd") or "")))
-    return out
 
 
 def _close_full_env() -> bool:
@@ -829,6 +818,22 @@ def _reuse_evidence(cfg, state, project_cfg, gate, *, policy, root, worktree, ta
                              f"gated head {str(g)[:10]}")
     if git.git(worktree, "cat-file", "-e", f"{g}^{{commit}}", check=False).returncode != 0:
         raise _Decline("R2", f"gated head {g[:10]} is not a valid commit")
+    # SPEC-0685: a delta round stands only at the end of a proven chain of green rounds; the
+    # chain's union of tests is then what R5 compares, and its oldest round's age counts (R7)
+    rounds, oldest = [], lg.get("started_at")
+    if report.get("selection") not in (None, "branch"):
+        try:
+            rounds = SEL.chain(store.read_ledger(cfg, state["id"], types=["gate"]), lg, src_name)
+            why = SEL.not_linear(worktree, target_sha, rounds[0]["head"], g)
+        except SEL.Broken as e:
+            why = str(e)
+        except GitError as e:
+            why = f"git failed: {e.tail}"
+        if why:
+            raise _Decline("R2", f"the green loop run tested a delta and its chain to a "
+                                 f"whole-branch round is not proven: {why}")
+        report = {**report, **SEL.merged_report(rounds, src_name)}
+        oldest = rounds[0].get("started_at")
     # R3 branch unchanged
     try:
         delta = sorted(p for p in git.git(worktree, "diff", "--name-only", "-z", "--no-renames",
@@ -881,7 +886,7 @@ def _reuse_evidence(cfg, state, project_cfg, gate, *, policy, root, worktree, ta
             if hit:
                 raise _Decline("R6", f"{what}: {_names(hit)}")
     # R7 bounded age
-    age = _gated_seconds_ago(lg.get("started_at"), now)
+    age = _gated_seconds_ago(oldest, now)
     if age is None or age >= float(close_cfg["reuse_max_age_s"]):
         raise _Decline("R7", f"the green loop run is {'of unknown age' if age is None else f'{int(age)}s old'}"
                              f" (max {close_cfg['reuse_max_age_s']}s)")
@@ -892,6 +897,8 @@ def _reuse_evidence(cfg, state, project_cfg, gate, *, policy, root, worktree, ta
           "delta_count": len(delta), "selection_count": len(sel_b.get("tests") or []),
           "rules": {r: True for r in REUSE_RULES},
           "full_source": bool(report.get("full"))}
+    if rounds:                                  # SPEC-0685
+        ev["chain"] = [r.get("gate_seq") for r in rounds]
     if sel_b.get("reason"):
         ev["selection_reason"] = sel_b["reason"]
     return ev
