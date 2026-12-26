@@ -1483,9 +1483,17 @@ def _reused_frontmatter(path) -> dict | None:
 
 
 def _campaigns(cfg, *, project=None, spec_id=None) -> list[dict]:
-    """`store.list_campaigns`, terminal campaigns included. Callers only read the states: a
-    `reuse_parsed` view lists them once (SPEC-0663)."""
-    return store.list_campaigns(cfg, include_terminal=True, project=project, spec_id=spec_id)
+    """`store.list_campaigns`, terminal campaigns included. Inside a `reuse_parsed` view they are
+    listed once and filtered in memory (SPEC-0663). Callers only read the states."""
+    memo = getattr(_READ_ONCE, "memo", None)
+    if memo is None or not memo.get("reuse parsed"):
+        return store.list_campaigns(cfg, include_terminal=True, project=project, spec_id=spec_id)
+    key = ("campaigns", str(store.campaigns_dir(cfg)))
+    if key not in memo:
+        memo[key] = store.list_campaigns(cfg, include_terminal=True)
+    return [st for st in memo[key]
+            if (not project or (st.get("project") or INTERNAL_PROJECT) == project)
+            and (not spec_id or st.get("spec_id") == spec_id)]
 
 
 def _load_frontmatter_text(path) -> dict | None:
@@ -11280,7 +11288,8 @@ def dashboard_payload(cfg, *, project=None, recent=5, recent_hours=24, now=None)
                                  if e.get("type") == "transition" and e.get("to") == state), None)
                 delivered.append({
                     "campaign": it["campaign"], "spec_id": it["spec_id"],
-                    "spec_title": _spec_title(st), "kind": it["kind"], "merge_branch": it["merge_branch"], "label": it["label"],
+                    "spec_title": _spec_title(st), "kind": it["kind"],
+                    "merge_branch": it["merge_branch"], "label": it["label"],
                     "project": it["project"], "state": state,
                     "merged_sha": close.get("merged_sha"), "pr_url": close.get("pr_url"),
                     "cost_usd": it["cost_usd"],

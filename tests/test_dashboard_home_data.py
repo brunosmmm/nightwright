@@ -168,10 +168,10 @@ def test_delivered_ledgers_are_read_once_each(cfg, monkeypatch):
     reads, real = [], S.read_ledger
     monkeypatch.setattr(S, "read_ledger", lambda c, cid, **kw: reads.append(cid) or real(c, cid, **kw))
     SN.build(cfg, now=NOW)
-    assert all(reads.count(cid) == 2 for cid in ids), reads     # dashboard_payload, flowcards
+    assert all(reads.count(cid) == 1 for cid in ids), reads     # shared by every view (SPEC-0705)
     reads.clear()
     SN.build(cfg, now=NOW)
-    assert all(reads.count(cid) == 1 for cid in ids), reads     # dashboard_payload alone
+    assert all(reads.count(cid) == 0 for cid in ids), reads     # unchanged files
 
 
 def test_moves_add_no_ledger_read_to_an_in_flight_row(cfg, monkeypatch):

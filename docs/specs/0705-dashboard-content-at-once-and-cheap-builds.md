@@ -98,7 +98,9 @@ that is not shown, and reads only the new lines of the two logs.
 - **Automated tests:** `tests/test_dashboard_warm_start.py` (file rules, a second server, the
   stream, a failed build, a real restarted process), `tests/test_dashboard_build_cost.py` (counted
   reads, invalidation, logs read as they grow against read whole), `tests/js/page_logic.test.js`
-  (the page's words), `tests/test_dashboard_http_readonly.py` (allowed files).
+  (the page's words), `tests/test_dashboard_http_readonly.py` and
+  `tests/test_dashboard_server_assets.py` (allowed files), `tests/test_dashboard_home_data.py`
+  (a delivered ledger is read once, then not again).
 - **Manual verification:** old and new code on a copy of the live data: `time.process_time` per
   build and the documents compared; a server on another port, stopped and started again.
 - **Regression guard:** the affected tests with guards, and the dashboard integration tests, on the
