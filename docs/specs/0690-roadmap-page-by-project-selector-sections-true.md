@@ -1,0 +1,265 @@
+---
+id: SPEC-0690
+title: "Roadmap page by project: selector, sections, true waits"
+short_title: "Roadmap page by project"
+status: proposed
+owner: user
+created: 2026-12-26
+milestone: "M9: agentic workflow"
+tags: [dashboard]
+kind: feature
+parent: SPEC-0676
+source_idea: IDEA-1692
+depends_on: [SPEC-0681]
+---
+
+## Context
+
+The roadmap page (`#/roadmap`, `static/app.js`, `static/lanes.js`) draws
+[SPEC-0638](./0638-roadmap-page-replace-the-list-with-project-lanes.md)'s lanes from `sections`. It
+calls epics "projects", does not group by project, and misses waits recorded across projects, between
+epics and on ideas. [SPEC-0681](./0681-roadmap-by-project-true-dependency-map-project.md) added the
+keys `projects`, `map` and `ideas` to the same document, which the page ignores. This spec is the
+page that reads them: the first remainder of SPEC-0681. The approved look is in
+[docs/design/project-identity](../design/project-identity/README.md).
+
+## Goals / Non-goals
+
+**Goals**
+- The page is grouped by project, can show one project, and shows every unmet wait.
+- Projects are tagged in their stored colors, epics are called "epic", and every block has a panel.
+
+**Non-goals**
+- Lane layout changes (fewer crossings, wrapped long chains, `In a cycle with` on blocks that have no
+  row): the second remainder of SPEC-0681.
+- The ideas group, the shared "Nothing running or queued" line, the idea-chain fold, the hover card
+  and the key: the third remainder of SPEC-0681. The `ideas` key is not read here.
+- Changes to `roadmap_view.py`, `roadmap_map.py`, the CLI text, the queue actions, the main page or
+  the campaign page.
+- Shipping the mockup's code.
+
+## Decision
+
+The page draws its blocks from `map.items` and its epics from `map.epics`, grouped under one heading
+per project, with a project selector in the route. Each block is joined to its `sections` row by
+`item.row`, so row words, marks and actions stay as they are. The change is to the static page and
+`tools/dashboard_contrast.py` only.
+
+These rules replace SPEC-0638's lanes ("Which lane"), block height steps, `Holds up` threshold and
+project mark, and SPEC-0639's count line words. Fetching, timers, messages, patching, reading
+position, the action area, phone folding, lines, gaps and the CSP rules stay.
+
+## Design
+
+### Model (pure function in `static/lanes.js`)
+
+`model(doc, project)` returns the projects, and for each shown project its lanes, "No dependencies"
+items and epic cards. It does no DOM work, so node tests call it directly.
+
+- **Blocks** are `map.items`. A non-epic row that no item's `row` names, and, in a document without
+  `map`, every non-epic row, becomes a block made from the row: `needs` matched to rows of its project
+  (others become `other_waits` with `why` `not on the map`), `holds` from the `frees_ids` that are
+  spec rows, `epic` from `parent`. So no row is lost.
+- **Epics** are `map.epics`; without `map`, the epic rows with counts from `parts`.
+- `lanes.holds` returns `item.holds`. `layout` and `chain` take blocks.
+- A block that is itself an epic (its key is in `map.epics`) belongs to that epic.
+- An item **has a known epic** when `epic` is a key of `map.epics`, or it is an epic itself.
+
+A document without `map` (SPEC-0681 *Failure*) also shows `Some projects, waits and counts are
+missing: the project map could not be built.` in the message line. Its projects come from the rows,
+each with slot `none`, and the unknown numbers read `not recorded`.
+
+### Lanes, per project
+
+1. Join items connected by `needs`, then merge every group holding items of the same epic (union of
+   both relations).
+2. Every group of two or more joined by a `needs` link is a lane, with every other item of its epics.
+3. A remaining item is **quiet** when it has no `needs` link either way, empty `remote_waits` and
+   `other_waits`, and `holds` 0. A remaining item that is not quiet and has a known epic goes to that
+   epic's lane (made if missing).
+4. A lane takes every other item of its epics, quiet ones included: lane membership wins over
+   "quiet".
+5. Of what is left, quiet items go to **No dependencies**. The others have no known epic: they share
+   one `No epic` lane.
+
+A lane holding any item with a known epic is an **epic lane**: its head lists those epics, and its
+blocks without one read `no epic` (`epic not recorded` or `epic conflict` when the item says so). Any
+other lane is titled `No epic`. A quiet item with a known epic reads `Epic <short title>`.
+
+Each epic of `map.epics` is shown exactly once: in one lane head, else as a card under **Epics to
+close** in its own project.
+
+**Order.** Projects in `projects` order. Under a project heading: lanes, then No dependencies, then
+Epics to close. Lanes are ordered by their hottest item (`parked`, then `running`, then `queued`,
+then the rest), then by size (larger first), then by first key. No dependencies uses the same heat
+order, then key.
+
+**Headings** are the project tag and `R running, P parked, Q queued` (zero parts omitted), else
+`nothing running`. Above 760 px they are sticky under the top bar. In All projects, a project with no
+block and no card has no heading. A selected project with neither reads `Nothing running or queued.`
+
+### Selector and route
+
+- `All projects` and one entry per `projects[]`, in that order. Above 760 px they are links, with
+  `aria-current="page"` on the shown one and `N parked` when N is above 0. At most 760 px wide they
+  are one native `<select>` whose option text is the name plus the non-zero parked and running counts.
+- The route is `#/roadmap` or `#/roadmap/<encodeURIComponent(name)>`, so reload and Back keep the
+  project. An unknown or undecodable name shows All projects.
+- A change between these routes repaints from the held document, without a fetch, and clears the
+  selection.
+
+### Words
+
+Epics are called "epic" everywhere on the page: `Epics to close` (was `Ready to close`), `No epic`
+(was `Not in a project`), and the first line `N items have nothing in their way, M are waiting, K
+epics are ready to close.` followed by running, queued and free slots as today. N, M and K count the
+shown projects; idea blocks are counted in neither N nor M. In a one-project view running and queued
+are that project's; free slots stay global. The `Epics to close` count line keeps SPEC-0639's three
+groups, with `epic` for `project`; a card without a row counts as not ready.
+
+### Tags and numbers
+
+- A tag is a real element whose text is the full project name, with class `ptag p<slot>` (`p-none`
+  for slot `none`): 11.5px/17px, weight 600, padding `0 6px`, radius 4px, first in its identity line,
+  never cut. It is on headings, selector links, cross-project links and the panel. It is left out under
+  a heading with the same tag and in a one-project view (except selector entries and cross-project
+  links). The text `project` mark on blocks and panel is removed.
+- `app.css` `:root` gets `--proj-0` to `--proj-7` as `light-dark()` pairs, in the order of the
+  mockup README's eight colors, with `--card` as tag text. `tools/dashboard_contrast.py` checks all
+  eight and the neutral tag, both schemes, at 4.5:1, plus the text of the idea block. If SPEC-0682
+  has already added a tag class or tokens, the page uses them and adds none.
+- Every block and panel shows `idea / spec` from `idea_id` and `spec_id`, in full
+  (`IDEA-1630 / SPEC-0655`). `none` reads `no idea` or `no spec yet`; `not recorded` and `conflict`
+  read `idea not recorded`, `spec conflict` and so on. A campaign with neither an idea nor a spec
+  shows its id alone. Each half is a `white-space: nowrap` span, so a line breaks only at ` / `.
+
+### Block
+
+A native button: numbers, `short_title` clamped to two lines, state words, marks, `Holds up N`, the
+epic words above and the written waits.
+
+- **State words and marks:** SPEC-0638's tables on the row, for a block with a row. A block without
+  one has no marks and reads from `section`: `Parked`, `Queued`, `Running: <state>`, `Stopped earlier`,
+  `Can start`, `Needs acceptance`, `Idea`; `blocked` reads `Not started`, or `Started, nobody on it`
+  when `started`; `unattended` reads `Started, nobody on it`; `open_projects` and `to_close` have none.
+- **Waits:** a `needs` link is an arrow between blocks, also between two epic blocks. A `needs` entry
+  that no drawn line shows or implies (cycle members) is written `Waits for <numbers>`; at most 760 px
+  every one is written. Each `other_waits` entry is written `Waits for <ref> (<why>)`.
+- **Cross-project waits:** each `remote_waits` entry is a link, `Waits for`, the target project's tag
+  and the target's numbers. It sits beside the button in the same cell, never inside it. Activating it
+  opens the target's project view with that block selected and focused.
+- **Blockers:** a block with `holds` of 1 or more and no unmet wait of its own has a thicker border,
+  reads `Holds up N` (N is `holds`), and its outgoing lines are heavy `--fg` lines with arrows. Other
+  lines are `--grey`. Other blocks do not read `Holds up`, and the `road-hN` height steps go.
+- **Look:** SPEC-0638's, except that a block in section `stopped` (abandoned) or `idea` is never green,
+  and an idea block is quiet: `--bg`, dotted grey border.
+
+### Lane heads and cards
+
+- A lane head shows, per epic, its short title, `n of m finished` (plus `, r dropped`, or `No parts
+  yet` when m is 0) and the two-part bar, all from `map.epics`. An epic with a row is also a button
+  that opens its panel, with SPEC-0638's epic state words and marks. An epic with an open child epic
+  still says `Also waits for`.
+- A card for an epic with a row uses SPEC-0639's words, counts and action of that row. Any other
+  card reads `n of m finished` (plus `, r dropped`), or `No parts yet` when m is 0, with no action.
+
+### Panel
+
+Every block, lane-head epic and card opens the one panel.
+
+- **With a row:** the panel as today. When the item's waits (`needs`, `remote_waits`, `other_waits`)
+  differ from the row's `needs`, its `Waits for` line lists the item's; `Holds up` likewise lists the
+  items that wait on it when they differ from `frees_ids`.
+- **Without a row:** numbers, full `title`, state words from `section`, `Waits for` (all three
+  buckets, else `Nothing in its way`), `Holds up` (the items whose `needs` or `remote_waits` point at
+  it) and `Part of: <epic>`. No marks, campaign link or action. An epic without a row shows numbers,
+  title, its count words and no action.
+
+Selection state is keyed by block or epic key, with the existing campaign fallback through the row
+when a key changes. Lane keys for folding are the project plus the lane's sorted epic keys, or the
+first item key, or the group name.
+
+### No sideways scroll
+
+At 1440 and 390 px the page never scrolls sideways: the selector wraps, grid tracks are
+`minmax(0, …)`, long titles wrap with `overflow-wrap: anywhere`, and only a lane box with a long chain
+scrolls inside itself. Text enters through `textContent`; no `innerHTML`, `style` use or CSP change.
+
+## Alternatives considered
+
+- **Add the new waits to `sections` on the server:** it changes the CLI text and the SPEC-0637 rows,
+  which SPEC-0681 kept apart on purpose.
+- **Keep the old lanes as a fallback when the map is missing:** two renderings to keep. Blocks made
+  from rows give the fallback through the same code.
+- **Follow the mockup and drop epic lanes without lines:** it hides an epic's head and action. Cards
+  keep every epic reachable.
+
+## Acceptance criteria
+
+- [ ] Every entry of `map.items` and every non-epic row is exactly one block, under its project.
+- [ ] Every unmet wait is visible: `needs` as a drawn or implied line or written text, `remote_waits`
+      as a tagged link that opens the target, `other_waits` as text; a wait between two epics of one
+      project is an arrow.
+- [ ] Lanes follow the five rules, including a no-epic item waiting on an epic item (same epic lane,
+      reads `no epic`), an item held only by another project (not in No dependencies) and a quiet item.
+- [ ] Projects, lanes, No dependencies and Epics to close are in the stated order, headings are
+      sticky above 760 px, and the page's words call epics "epic".
+- [ ] The selector offers All projects and each project with parked counts; `#/roadmap/<name>`
+      survives reload and Back; at 390 px it is a native select.
+- [ ] Tags are real text in the stored slot's color and `tools/dashboard_contrast.py` passes for all
+      of them in light and dark.
+- [ ] Numbers read `idea / spec` with the stated words, and `no spec yet` is never broken inside.
+- [ ] Blockers have heavy arrows and `Holds up N`; idea blocks are quiet; an abandoned or idea block
+      is not green; titles take at most two lines.
+- [ ] Every block, lane-head epic and card opens the panel, with and without a row, as described.
+- [ ] Each epic of `map.epics` is shown once, with row words and action or `map.epics` counts,
+      including an outbox epic and an internal epic with a Breakdown-only idea member.
+- [ ] A document without `map` still shows every row and says what is missing.
+- [ ] No sideways page scroll at 1440 and 390 px, light and dark, with 2 and with 8 projects.
+
+## Test plan
+
+- **`tests/js/page_logic.test.js`** (run by `tests/test_dashboard_page_logic.py`, which keeps its
+  tier). The fixture it builds from the real builder gains two projects, a cross-project wait, a wait
+  between two epics, an outbox epic and an internal epic with a Breakdown-only idea member.
+  - model: every item and row once; the five lane rules with the no-epic item, the remotely held item
+    and a quiet item; order; each epic once; a document without `map`; a row no item names;
+  - page: headings, tags and their omission, numbers and their words, written waits and the
+    cross-project link, blockers, classes for idea and stopped blocks;
+  - panel with a row (waits differing and equal) and without one; cards with and without a row;
+  - route: All, a project, an unknown name, a project switch without a fetch, the select's change,
+    a hash set before the first load;
+  - the existing roadmap and lanes tests are updated for the new words and block shape; the
+    refresh, focus, fold and action tests still pass.
+- **`tests/test_dashboard_page_logic.py`:** CSS assertions for the two-line clamp, the nowrap number
+  spans, sticky headings above 760 px and the select shown only below.
+- **Contrast:** `python3 tools/dashboard_contrast.py` exits 0.
+- **Regression:** `tests/test_dashboard_roadmap.py`, `tests/test_dashboard_roadmap_actions.py`,
+  `tests/test_roadmap_view.py` and `tests/test_roadmap_map.py` pass. `python3 tools/test_tiers.py
+  --check` exits 0.
+- **Manual verification:** serve the dashboard from this tree in a browser, on a fixture with 2 and
+  with 8 projects and on the live data. At 1440 and 390 px, light and dark: check
+  `document.documentElement.scrollWidth <= window.innerWidth`, sticky headings, the native select,
+  reload and Back on a project route, a cross-project link and a panel with and without a row.
+  Compare with the `roadmap-*.png` captures and record the result under *As shipped*.
+
+## Rollout / migration
+
+One change to the static page and the contrast tool; the server document is unchanged, so reverting
+restores the old page. SPEC-0638 and SPEC-0639 get a dated note pointing here.
+
+## Split remainders
+
+None.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; affected automated tests pass; manual steps performed.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
