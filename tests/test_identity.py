@@ -285,6 +285,15 @@ def test_spec_lint_accepts_none(store, monkeypatch):
     assert [p for p in problems if not p.startswith("LEDGER.md")] == []
 
 
+def test_spec_schema_accepts_parent_none():
+    fm = {"id": "SPEC-0001", "title": "t", "status": "proposed", "owner": "user",
+          "created": "2026-12-20", "parent": "none", "source_idea": "none"}
+    assert SW._schema_problems(ROOT, fm) == []
+    # the schema was really applied: without jsonschema or the file the check returns nothing
+    [problem] = SW._schema_problems(ROOT, {**fm, "parent": "nope"})
+    assert "parent" in problem
+
+
 def test_roadmap_reads_none_as_no_link(store):
     path = store.spec("SPEC-0001", status="done", parent="none", source_idea="none")
     assert RV._closed_fields(path.read_text())["parent"] == "none"     # the fast path still holds
