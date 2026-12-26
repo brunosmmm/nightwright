@@ -81,7 +81,18 @@ def test_names_match_the_resolver_except_the_two_display_rules(store):
         want = {k: rec[k] for k in got}
         return got, want
 
-    for state in (_state("SPEC-0001"), _state("SPEC-0002", "IDEA-002"),
+    # an idea old enough for SPEC-0005, so only `mismatch` keeps it out; and one newer than
+    # SPEC-0004, so only the date rule does
+    store.idea("IDEA-009", created="2026-10-01", project="Meta-Tools")
+    store.idea("IDEA-010", created="2026-12-25", project="Meta-Tools")
+    links, index = ID.link_map(store.cfg), ID.Index(store.cfg)
+    assert links["specs"]["Meta-Tools\tSPEC-0005"]["why"] == "mismatch"
+    assert links["specs"]["Meta-Tools\tSPEC-0004"]["why"] == "missing"
+    own = ID.names_of_campaign(links, _state("SPEC-0003", "IDEA-002"))      # not the first spec
+    assert (own["idea_id"], own["spec_id"]) == ("IDEA-002", "SPEC-0003")
+
+    for state in (_state("SPEC-0001"), _state("SPEC-0003", "IDEA-002"),
+                  _state("SPEC-0005", "IDEA-009"),
                   _state("SPEC-0005", "IDEA-005"), _state("SPEC-0006", "IDEA-001"),
                   _state(None, "IDEA-004"), _state(None, "IDEA-404"), _state(),
                   _state(None, kind="merge")):
@@ -93,7 +104,9 @@ def test_names_match_the_resolver_except_the_two_display_rules(store):
     assert (want["spec_id"], got["spec_id"]) == (NR, "SPEC-0900")
     got, want = both(_state("SPEC-0004", "IDEA-004"))           # state idea on `missing`
     assert (want["idea_id"], got["idea_id"]) == (NR, "IDEA-004")
-    got, _ = both(_state("SPEC-0004", "IDEA-404"))              # no such idea: date rule fails
+    got, _ = both(_state("SPEC-0004", "IDEA-404"))              # no such idea
+    assert got["idea_id"] == NR
+    got, _ = both(_state("SPEC-0004", "IDEA-010"))              # a newer idea: a reused id
     assert got["idea_id"] == NR
 
 
@@ -130,6 +143,26 @@ def test_link_map_is_cached_until_a_source_changes(store, monkeypatch):
     assert json.load(open(cache))["signature"]
 
 
+def test_link_map_follows_project_outbox_and_live_campaign_specs(store, monkeypatch, tmp_path):
+    worktree = tmp_path / "wt"
+    paths = [store.spec("BOAR-0001", where=store.board / "docs" / "specs"),
+             store.spec("BOAR-0002", where=store.outbox / "boardwright"),
+             store.spec("SPEC-0700", where=worktree / "docs" / "specs")]
+    store.campaign("SPEC-0700-20261220-dddd", spec_id="SPEC-0700", project="Meta-Tools",
+                   state="IMPLEMENTING", spec={"rel_path": "docs/specs/0700-s.md"},
+                   repo={"worktree": str(worktree), "root": str(store.repo)})
+    specs = ID.link_map(store.cfg)["specs"]
+    assert {"boardwright\tBOAR-0001", "boardwright\tBOAR-0002", "Meta-Tools\tSPEC-0700"} <= \
+        set(specs)
+    built = []
+    real = ID._build_links
+    monkeypatch.setattr(ID, "_build_links", lambda cfg: built.append(1) or real(cfg))
+    for count, path in enumerate(paths, 1):
+        path.write_text(path.read_text() + "touched\n")
+        ID.link_map(store.cfg)
+        assert len(built) == count, path
+
+
 def test_unreadable_spec_and_failed_read_never_raise(store, monkeypatch):
     (store.specs / "0009-bad.md").write_bytes(b"\xff\xfe\x00")
     assert ID.link_map(store.cfg)["unreadable"]
@@ -157,6 +190,24 @@ def test_project_slots(store, monkeypatch):
     assert R.project_text(None).plain == "no project"
     monkeypatch.setenv("NO_COLOR", "1")
     assert not WN.project_tag("Meta-Tools", cfg=cfg).style
+
+
+def test_damaged_or_unwritable_colors_file_is_left_alone(store, tmp_path, monkeypatch):
+    path = tmp_path / "data" / "project-colors.json"
+    damaged = b'{"slots": {"Meta-Tools": 8},}\n'            # a hand edit with a typo
+    path.write_bytes(damaged)
+    assert WN.project_slot(store.cfg, "boardwright") == 2
+    assert WN.project_slot(store.cfg, "unlisted") == 5
+    assert path.read_bytes() == damaged
+    path.unlink()
+
+    def refuse(*_args):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(WN.os, "replace", refuse)               # the write itself fails
+    assert WN.project_slot(store.cfg, "Meta-Tools") == 1
+    assert WN.project_slot(store.cfg, "unlisted") == 5
+    assert not path.exists()
 
 
 # ---- surfaces at 80 columns ---------------------------------------------------------------------
@@ -252,15 +303,59 @@ def test_section_tables_keep_identity_whole():
     merged = {**row, "state": "MERGED"}
     for table in (CQ._needs_you_table([row], width=80), CQ._conductor_table([row], width=80),
                   CQ._dash_waiting([row], width=80), CQ._dash_backlog([row], width=80),
-                  CQ._dash_delivered([merged], 24, 80),
-                  CQ._dash_spec_reviews([{"spec_id": "SPEC-0655", "status": "running"}],
-                                        width=80)):
+                  CQ._dash_delivered([merged], 24, 80)):
         buf = io.StringIO()
         Console(file=buf, width=80).print(table)
-        out = buf.getvalue()
-        _has(out, "SPEC-0655")
-        if "status" not in out:                         # the spec reviews rows have no project
-            _has(out, "comfort-assistant", "IDEA-1630", CID)
+        _has(buf.getvalue(), "comfort-assistant", "IDEA-1630", "SPEC-0655", CID)
+
+
+@pytest.mark.parametrize("args", [("queue", "list"), ("campaign", "list")])
+def test_merge_revert_and_fixforward_rows_keep_their_labels(store, args):
+    store.campaign("MERGE-Meta-Tools-20261220-aaaa", kind="merge", project="Meta-Tools",
+                   merge={"branch": "topic/x"})
+    store.campaign("FIX-Meta-Tools-20261220-bbbb", kind="fixforward", project="Meta-Tools",
+                   red_episode=32)
+    store.campaign("REVERT-Meta-Tools-20261220-cccc", kind="revert", project="Meta-Tools",
+                   red_episode=33)
+    out = _run(*args)
+    _has(out, "merge:topic/x", "fixforward:Meta-Tools#32", "revert:Meta-Tools#33")
+    assert "no idea" not in out and "no spec yet" not in out
+
+
+def test_watch_spec_review_rows_name_their_work(store):
+    from nightwright.agentic import spec_review as SR
+    from nightwright.agentic import store as S
+    store.spec("SPEC-0655", source_idea="IDEA-1630")
+    store.spec("BOAR-0001", where=store.board / "docs" / "specs", source_idea="IDEA-2000")
+    store.idea("IDEA-1630", project="Meta-Tools", spec="SPEC-0655", state="SPECCED")
+    store.idea("IDEA-2000", project="boardwright", spec="BOAR-0001", state="SPECCED")
+    for n, sid in enumerate(("SPEC-0655", "BOAR-0001")):
+        SR._journal_append(store.cfg, {"run_id": f"r{n}", "kind": "start", "spec_id": sid,
+                                       "ts": S.now_iso(), "timeout_s": 3600})
+    section = _run("queue", "watch", "--once").split("Spec reviews (2)")[1].split("Backlog")[0]
+    _has(section, "Meta-Tools", "IDEA-1630", "SPEC-0655", "boardwright", "IDEA-2000", "BOAR-0001")
+
+
+def test_graph_tags_a_dependency_from_another_project(store, monkeypatch):
+    from nightwright.agentic import queue as Q
+    store.spec("BOAR-0001", where=store.board / "docs" / "specs", source_idea="IDEA-2000")
+    store.idea("IDEA-2000", project="boardwright", spec="BOAR-0001", state="SPECCED")
+    _queue(store)
+
+    def node(nid, project, campaign=None, waiting_on=()):
+        return {"id": nid, "campaign": campaign, "project": project, "kind": "spec",
+                "state": "QUEUED" if campaign else None, "spec_status": None, "title": "t",
+                "stub": not campaign, "external": False, "cost_usd": None, "cap_usd": None,
+                "priority": None, "park_reason": None, "waiting_on": list(waiting_on)}
+
+    graph = {"nodes": [node("BOAR-0001", "boardwright"), node("SPEC-0492", "Meta-Tools", ORPHAN),
+                       node("SPEC-0655", "Meta-Tools", CID, ["BOAR-0001", "SPEC-0492"])],
+             "edges": [{"from": "BOAR-0001", "to": "SPEC-0655"}],
+             "roots": ["BOAR-0001", "SPEC-0492"], "cycles": []}
+    monkeypatch.setattr(Q, "graph_view", lambda cfg, **kw: graph)
+    monkeypatch.setattr("nightwright.console.console._width", 200)      # one line per node
+    _has(_run("queue", "graph"),
+         "waiting on boardwright IDEA-2000 / BOAR-0001, no idea / SPEC-0492")
 
 
 def test_waiting_on_names_another_project_with_its_tag():
@@ -279,16 +374,58 @@ def test_waiting_on_names_another_project_with_its_tag():
              "SPEC-0655", CID)
 
 
-@pytest.mark.parametrize("args", [
-    ("queue", "list", "--json"), ("queue", "backlog", "--json"), ("queue", "graph", "--json"),
-    ("campaign", "list", "--json"), ("queue", "unqueued", "--json"), ("queue", "forecast", "--json"),
-    ("queue", "watch", "--json"), ("ideas", "--json"), ("next", "--json"),
+def _record(monkeypatch, module, name) -> list:
+    """Wrap a payload builder; a copy of each return is taken before the command can touch it."""
+    made, real = [], getattr(module, name)
+
+    def wrapper(*args, **kwargs):
+        result = real(*args, **kwargs)
+        made.append(json.loads(json.dumps(result, default=str)))
+        return result
+
+    monkeypatch.setattr(module, name, wrapper)
+    return made
+
+
+@pytest.mark.parametrize("args,builder,wrap", [
+    (("queue", "list"), "queue.queue_payload", lambda made: made[-1]),
+    (("queue", "backlog"), "queue.backlog_view",
+     lambda made: {"schema": "nw.queue.backlog.v1", "items": made[-1]}),
+    (("queue", "graph"), "queue.graph_view", lambda made: made[-1]),
+    (("queue", "unqueued"), "queue.unqueued_view", lambda made: made[-1]),
+    (("queue", "forecast"), "forecast.report", lambda made: made[-1]),
+    (("queue", "watch"), "queue.dashboard_payload", lambda made: made[-1]),
+    (("campaign", "list"), "cli_campaign._summary",
+     lambda made: {"schema": "nw.campaigns.v1", "campaigns": made}),
+    (("ideas",), "report.idea_row", lambda made: {"schema": "nw.ideas.v1", "ideas": made}),
+    (("next",), "report.idea_row", lambda made: {"schema": "nw.next.v1", "ideas": made}),
 ])
-def test_json_carries_no_names(store, args):
+def test_json_is_what_the_builder_returned(store, monkeypatch, args, builder, wrap):
+    import importlib
     _queue(store)
-    out = _run(*args)
-    assert "_names" not in out and "_refs" not in out
-    json.loads(out)
+    module, name = builder.split(".")
+    prefix = "nightwright." if module == "report" else "nightwright.agentic."
+    made = _record(monkeypatch, importlib.import_module(prefix + module), name)
+    doc = json.loads(_run(*args, "--json"))
+    assert made and doc == wrap(made)
+
+
+def test_idea_search_and_campaign_show_json_keys(store, monkeypatch):
+    from nightwright import report
+    from nightwright.agentic import store as S
+    _queue(store)
+    made = _record(monkeypatch, report, "idea_row")
+    doc = json.loads(_run("idea", "search", "IDEA-1630", "--json"))
+    assert set(doc) == {"schema", "query", "ideas"} and doc["ideas"]
+    for row, built in zip(doc["ideas"], made, strict=True):
+        assert set(row) == {*built, "score", "snippet"}
+        assert {k: row[k] for k in built} == built
+    state = json.loads(json.dumps(S.read_state(store.cfg, CID)))
+    doc = json.loads(_run("campaign", "show", CID, "--json"))
+    assert set(doc) == {*state, "schema", "last_events", "worktree_present", "remote_gate",
+                        "cost_by_worker", "auto_decisions", "story"}
+    assert {k: doc[k] for k in state if k != "schema"} == \
+        {k: v for k, v in state.items() if k != "schema"}
 
 
 def test_persona_run_writes_no_cache_or_colors(store, monkeypatch):

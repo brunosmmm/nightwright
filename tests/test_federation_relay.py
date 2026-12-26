@@ -550,6 +550,12 @@ def test_status_all_hosts_filters(tmp_path, monkeypatch):
     assert "box" not in loc
     assert sum("box stale" in ln for ln in narrow) == 4
     assert "box stale" in _render(out, 40)
+    # SPEC-0682: a cached row is grouped under its project and named from what it carries
+    table = _render(out, 80).splitlines()
+    assert {"P", "Q"} <= {ln.strip() for ln in table}
+    at = next(i for i, ln in enumerate(table) if ln.startswith("C4"))
+    assert table[at - 1].strip() == "Q"
+    assert "no idea" in table[at + 1] and "SPEC-9" in table[at + 2]
 
 
 def test_view_boundaries_and_lines(tmp_path):

@@ -241,6 +241,16 @@ The implementer searches these commands' render paths for other either-or picks 
   It now freezes `queue._age`; its assertions are unchanged.
 - Manual: `ideas` and `next` at 120 and 200 columns showed no cut id.
 
+### Test record (2026-12-26, after the test review)
+
+- Added tests only, no source change: display rule 2's date rule and `mismatch` case, a non-first
+  spec of several, merge, revert and fix-forward rows, spec review rows including an outbound id,
+  the cross-project graph dependency, damaged or unwritable colors file, project, outbox and live
+  campaign specs rebuilding the link map, `--json` output equal to the payload builders, and
+  federated rows' heading and name. The section table test no longer skips the backlog.
+- `tests/test_work_names.py` and `test_status_all_hosts_filters`: 48 passed. Seven deliberate
+  breaks of the covered source lines each failed a test.
+
 ### As shipped (2026-12-26)
 
 - Names are put on payload rows (`worknames.Namer.annotate`) after any `--json` output, so the
