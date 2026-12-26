@@ -2,9 +2,10 @@
 id: SPEC-0703
 title: "History perf clone: parse each fixture source once and build the 500-campaign data dir once per test run"
 short_title: "Faster history perf clone"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 kind: feature
 source_idea: IDEA-1711
 tags: [testing, perf]
