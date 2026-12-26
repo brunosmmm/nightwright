@@ -1,6 +1,6 @@
 ---
 id: SPEC-0683
-title: "Repair old records that lack an idea, epic or project link, then require the links"
+title: "Repair old records that lack an idea, epic or project link"
 short_title: "Repair old links"
 status: proposed
 owner: user
@@ -28,29 +28,29 @@ A later reading of the same store, the same day, found 475 campaigns, 167 of the
 neither. It also found 337 internal non-epic specs with no `parent` key, and none of the 114 specs
 without `source_idea` claimed by any idea's `:SPEC:`.
 
-`tools/spec_lint.py` does not require either link, and several writers of new specs omit them.
-
 ## Goals / Non-goals
 
 **Goals**
 - Fill every missing link that the existing records settle.
-- Record a decided absence in specs where no record names a link.
-- Make a missing link in a spec a lint error, without breaking spec creation or running campaigns.
+- Record a decided absence in a spec where no record names a link.
+- Make each repair reviewable before it is written and reversible after.
 
 **Non-goals**
+- Requiring the links: the lint error, the writers of new specs, the close-step exception, and
+  committing the repaired front matter of this repository's specs (see *Split remainders*).
 - Changing a link that already has a value, including the `reused_id_mismatch`,
   `conflicting_epic` and `unresolved_*` findings of `nw links check`.
 - Editing any spec's body, including epic Breakdown lines.
 - Deciding the epic of an item that no record places in one.
-- The rest of SPEC-0677's "Links set at creation" remainder (`nw queue add` options, the warning
-  rules for new or changed specs, `nw spec reserve`), and its other remainders.
+- SPEC-0677's own split remainders.
 
 ## Decision
 
 Add `nw links repair`, which prints a plan and writes only with `--yes`, backing up every file it
 changes, and `nw links restore`, which puts a backup back. It fills a link only when all sources
-that name a value agree. After the repository's specs are repaired, a spec with no idea link or no
-epic link is a lint error, and everything that creates a spec writes both keys.
+that name a value agree, writes `none` in a spec only when no source names anything, and never
+writes a record that a live campaign is working on. After merge it repairs the real outbox, idea
+and campaign records.
 
 ## Design
 
@@ -69,39 +69,85 @@ project's checkout are planned and reported as `foreign_checkout`, and written o
 
 The plan (JSON schema `nw.links.repair.v1`) has:
 
-- `changes`: `{kind, project, id, path, field, value, sources}`;
+- `changes`: `{kind, project, id, path, field, value, sources}`, `path` absolute;
 - `skipped`: `{kind, project, id, field, reason, candidates}`, with reason `conflict`, `no_source`,
   `reused_id`, `live_campaign`, `foreign_checkout` or `unexpressible`;
 - `summary`: counts per record kind and field, and for campaign idea links the counts `both`,
   `spec`, `idea`, `none` and `conflict`.
 
-### Sources
+### Live campaigns
 
-A candidate from an idea id counts only if it passes the date rule (`specs._pick_idea` against the
-spec's `created`, or, for a campaign record used as a source, the campaign's creation time no
-earlier than the idea's `:CREATED:`). Two different candidates are a `conflict`: nothing is written.
+A record that a campaign in a non-terminal state is working on is never written. It is skipped as
+`live_campaign`:
+
+- that campaign's state;
+- every copy of the spec it names (base, outbox or checkout);
+- any spec that is `branch_only`, or whose file is inside a campaign worktree other than the
+  current checkout;
+- the idea it names, and the idea of its spec.
+
+### The date rule
+
+An idea id counts only if the idea passes the date rule: `specs._pick_idea` against the spec's
+`created`, or against the epic's `created` for a Breakdown `existing IDEA-NNN` line, or, for a
+campaign used as a source, the campaign's creation time no earlier than the idea's `:CREATED:`.
+
+A value that a source gives only through an idea failing the rule is not a candidate, and it blocks
+`none`: if no other source gives a value, the field is skipped as `reused_id` and nothing is
+written. `none` is written only when no source names anything at all.
+
+### Idea and project links
+
+Two different candidates are a `conflict`: nothing is written. The recorded value `none` counts as
+a candidate when it disagrees with an id.
 
 | Target | Condition | Sources | No candidate |
 |---|---|---|---|
-| campaign `idea` | work campaign with `spec_id` and no `idea.id`, in a terminal state | the spec's `source_idea` (or `source_request` match); ideas whose `:SPEC:` names the spec | left as is, reads `"not recorded"` |
 | spec `source_idea` | no `source_idea` and no `source_request` | ideas whose `:SPEC:` names the spec; `idea.id` of the spec's campaigns | write `none` |
-| spec `parent` | non-epic spec with no `parent` | epic Breakdown lines naming its idea; its idea's `:EPIC:` | write `none` |
+| campaign `idea` | work campaign with `spec_id` and no `idea.id`, in a terminal state | the spec's `source_idea` (or `source_request` match); ideas whose `:SPEC:` names the spec | left as is, reads `"not recorded"` |
 | idea `:PROJECT:` | idea with no `:PROJECT:` | projects of its specs; `project` of its campaigns | left as is |
-| idea `:EPIC:` | idea with no `:EPIC:` | `parent` of its specs; epic Breakdown lines naming it | left as is |
 
-- A campaign in a non-terminal state is skipped as `live_campaign`.
 - A campaign whose spec names a `source_idea` that fails the date rule is skipped as `reused_id`,
   even if another idea claims the spec.
 - Merge and repair campaigns are not targets; they already read `"none"`.
-- Members recorded on one side get the other side through the last two epic rows: `parent` and
-  `:EPIC:` are filled from each other and from Breakdown lines. Breakdown text is never written.
-- A `parent` or `:EPIC:` value is written only if SPEC-0677's resolution rule, applied from the
-  target's project, reads it as the intended (project, epic); else `unexpressible`.
-- The plan is computed to a fixed point before anything is written: `source_idea` first, then
-  `:PROJECT:` and campaign ideas, then `parent` and `:EPIC:`, each step seeing the earlier planned
-  values. A second run therefore has no changes.
-- `none` is written only when every source was read: if `Index.unreadable` is set or no idea was
-  loaded at all, `--yes` refuses with exit 1 and writes nothing.
+- The repair never writes `source_idea: none` in a spec that has `source_request`.
+
+### Epic links
+
+Epic links are decided per group: one idea with all its non-epic specs, or a single spec that has
+no idea. The group's candidates are every value from:
+
+- the recorded `parent` of each of its specs, `none` included;
+- the idea's recorded `:EPIC:`, `none` included;
+- epic Breakdown lines naming the idea (`existing IDEA-NNN`);
+- epic Breakdown lines whose item starts with the id of one of its specs (the older form
+  `- [x] SPEC-0005 — …`). The resolver does not read these; the repair does.
+
+Each value is a (project, epic) pair under SPEC-0677's resolution rule. All candidates are collected
+before anything is decided, so `none` is never planned ahead of a value that another member has.
+
+| Group's candidates | Missing spec `parent` | Missing idea `:EPIC:` |
+|---|---|---|
+| one epic | filled with it | filled with it |
+| only a recorded `none` | write `none` | left as is |
+| two or more different values | `conflict` | `conflict` |
+| none, and nothing blocked by the date rule | write `none` | left as is |
+| none, something blocked by the date rule | `reused_id` | left as is |
+
+So members recorded on one side get the other side. A value is written only if the resolution rule,
+applied from the target's project, reads it as the intended (project, epic), and it names a known
+epic; else the field is skipped as `unexpressible`. Epic specs are not group members and get no
+`parent`.
+
+### Order and safety
+
+- The plan is computed before anything is written, in three steps that each see the earlier planned
+  values: spec `source_idea`; then campaign ideas and `:PROJECT:`; then the epic groups. A second
+  run therefore has no changes.
+- `--yes` refuses with exit 1 and writes nothing if any source could not be read or no idea was
+  loaded at all, and names each unreadable source. `Index.unreadable` is extended to a registered
+  project whose configured root does not exist or whose context cannot be resolved, and the index
+  records which source failed.
 
 ### Writing
 
@@ -128,109 +174,86 @@ only if its current hash equals the recorded "after" hash (under the same locks 
 edited since is left alone, listed, and makes the exit code 1. A file that already equals "before"
 is counted as restored.
 
-### The lint rule
-
-`spec_links.missing_links(fm)` returns the missing keys:
-
-- `source_idea`, when neither it nor `source_request` has a value;
-- `parent`, when it has no value and `kind` is not `epic`.
-
-`none` is a value. `tools/spec_lint.py` and `outbox_lint.py` report each missing key as an error,
-for every status, and name the fix (`<key>: none` or an id). `SCHEMA.md` documents the rule.
-
-### Writers of new specs
-
-So that the rule does not fail new work, each writes both keys, `none` when there is no value:
-
-- `nw spec new` and `--from-idea`, internal and outbound, plain and epic (`specs.py`);
-- `docs/specs/TEMPLATE.md` and `TEMPLATE-epic.md`, which gain `source_idea: none` and
-  `parent: none` (epics need only `source_idea`), replaced by the real values;
-- spec writing (`agentic/spec_write.py`): the brief asks for `parent: none` when the idea has no
-  epic, the check requires the key, and each split part carries `parent` (the original's, else
-  `none`) and `source_idea` (the original's, else `none` when it has no `source_request`).
-
-The close step's `_normalize_spec` comparison, and spec writing in amend mode, accept the addition
-of an absent `parent` or `source_idea` key, so a campaign that started before this shipped can add
-it. Changing or removing an existing value is still refused.
-
 ### Applying it
 
-1. In the implementing campaign's worktree, run `nw links repair --only internal --yes` and commit
-   the front matter changes with the lint rule. An internal spec the command skips is filled by
-   hand, with the value and reason recorded under *As shipped*. The campaign writes no idea,
-   campaign or outbox record, and no other checkout.
-2. After merge, run the plan on the real store, then
-   `nw links repair --only outbox,ideas,campaigns --yes`.
+The implementing campaign writes no real record: it only runs the plan. After merge, run the plan
+on the real store, then `nw links repair --only outbox,ideas,campaigns --yes`. This repository's
+specs are left for the remainder, which commits them together with the lint rule.
 
 ## Alternatives considered
 
-- **Leave specs without a source unfilled:** the lint error could then never be turned on. `none`
-  records that no source names a link.
+- **Leave specs without a source unfilled:** the links could then never be required. `none` records
+  that no source names one.
 - **Let the spec's `source_idea` win over a different `:SPEC:` claim:** the resolver reads it that
   way, but a repair that copies the value elsewhere would be guessing between two candidates.
-- **Error only for new or changed specs:** the idea asks for any spec, and the repair removes the
-  old gaps.
+- **One spec with the lint requirement:** two separable deliverables, and a mistake in either is
+  costly. The repair ships and is checked on the data records first.
 - **Back up through git:** the outbox, ideas files and campaign states are not all in a repository.
 
 ## Acceptance criteria
 
 - [ ] Without `--yes`, `repair` and `restore` change no file, and `repair` prints every change and
       every skip with its reason, as text and as `nw.links.repair.v1` JSON.
-- [ ] Each row of the source table fills from each of its sources, writes `none` or nothing as
-      stated when there is no candidate, and writes nothing on a conflict, a date-rule failure or an
-      unexpressible epic.
-- [ ] Members recorded only as `parent`, only as `:EPIC:` or only in a Breakdown get `parent` and
-      `:EPIC:`, and no spec body changes.
+- [ ] Each link fills from each of its sources, including a Breakdown line naming the spec id.
+      `none` is written only when no source names anything. A conflict, a date-rule failure with no
+      other value (including a spec whose only claimant fails the rule) and an unexpressible epic
+      write nothing.
+- [ ] Members recorded only as `parent`, only as `:EPIC:` or only in a Breakdown (by idea or by
+      spec id) get `parent` and `:EPIC:`; of two specs of one idea where one has `parent`, the other
+      gets the same epic, never `none`; no spec body changes.
 - [ ] A spec edit changes only the two link lines; an idea write keeps `:UPDATED:`; a campaign
       write keeps `updated_at` and every other field.
-- [ ] Non-terminal campaigns are not written, and other projects' checkouts only with
-      `--include-checkouts`; `--only` limits writes to the named kinds.
+- [ ] No record of a live campaign is written, including a branch-only spec and the base or outbox
+      copy of its spec. Other projects' checkouts are written only with `--include-checkouts`, and
+      `--only` limits writes to the named kinds.
 - [ ] A second `--yes` run changes nothing and creates no backup.
-- [ ] With an unreadable source or no ideas, `--yes` exits 1 and writes nothing.
+- [ ] With an unreadable source, a registered project with a missing root, or no ideas, `--yes`
+      exits 1 and writes nothing.
 - [ ] `restore --yes` returns every unchanged file to its exact earlier bytes, also after an
       interrupted run, and leaves and reports a file edited since, with exit 1.
-- [ ] `spec_lint` and `nw spec lint` fail a spec of any status that lacks a required link key, and
-      pass `none`, a `source_request` spec without `source_idea`, and an epic without `parent`.
-- [ ] Specs from `nw spec new` (all variants) and from spec writing (write, amend, split) pass that
-      rule, and the close step accepts the addition of an absent link key but no other change to it.
-- [ ] Every spec in this repository passes `python3 tools/spec_lint.py`, and the only changes to
-      specs other than this one, the templates and `SCHEMA.md` are added link lines.
 - [ ] (post-merge) The real outbox, idea and campaign records are repaired. Check: run
-      `nw links repair --only outbox,ideas,campaigns --yes`, then the same plan shows no changes,
-      and `nw links check` reports no `missing_project` for an idea the plan could fill.
+      `nw links repair --only outbox,ideas,campaigns --yes`, then the same plan shows no changes.
 
 ## Test plan
 
-- **Automated tests**
-  - New `tests/test_links_repair.py`, with the module-level marker
-    `pytestmark = pytest.mark.fast`, on a temporary store: one fixture per source in the table and
-    per skip reason; a conflict between spec and `:SPEC:`; a reused id; one-sided epic members of
-    all three kinds; a chain that needs the fixed point; the plan writes nothing; byte, `:UPDATED:`
-    and `updated_at` preservation; `--only` and `--include-checkouts`; a second run changes nothing;
-    the refusal on unreadable sources; restore from the backup, after a simulated failed write, and
-    with a later edit.
-  - Extend the existing lint, outbox lint, `nw spec new`, spec writing and close step test modules
-    for the rule, the writers and the addition exception. Existing fixtures that lack a link key
-    gain it.
+- **Automated tests:** new `tests/test_links_repair.py`, with the module-level marker
+  `pytestmark = pytest.mark.fast`, on a temporary store:
+  - one fixture per source and per skip reason, and a conflict between spec and `:SPEC:`;
+  - a spec whose only claimant fails the date rule gets nothing, not `none`;
+  - a `source_request` spec never gets `source_idea: none`;
+  - one-sided epic members of each form, a Breakdown line naming a spec id, and two epics for one
+    member;
+  - two specs of one idea, one with `parent` and one without, and an idea with no `:EPIC:`;
+  - a live campaign with a branch-only spec, and one with a base and an outbox spec: none written;
+  - the plan writes nothing; byte, `:UPDATED:` and `updated_at` preservation; `--only` and
+    `--include-checkouts`; a second run changes nothing;
+  - the refusals on unreadable sources, a missing project root and no ideas;
+  - restore from the backup, after a simulated failed write, and with a later edit.
 - `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
-- **Manual verification:** run `nw links repair --json` (plan only) on the real data before writing
-  anything. Compare its campaign counts with 134 / 116 / 62 / 50 / 4 / 18 and with the later
+- **Manual verification:** run `uv run nw links repair --json` (plan only, never `--yes`) on the
+  real data. Compare its campaign counts with 134 / 116 / 62 / 50 / 4 / 18 and with the later
   reading in Context, its spec count with 114 and its idea count with 56. Explain each difference
-  under *As shipped*. Then run step 1 of *Applying it* and check with `git diff --numstat` and a
-  diff filter that only `source_idea:` and `parent:` lines were added.
-- **Regression guard:** the existing `tests/test_identity.py`, `tests/test_links_check.py`, spec,
-  queue and close tests pass at the queue's gates.
+  under *As shipped*.
+- **Regression guard:** the existing `tests/test_identity.py`, `tests/test_links_check.py`, spec
+  and queue tests pass at the queue's gates.
 
 ## Rollout / migration
 
-Land the command, the writers, the close-step exception, the internal spec front matter and the lint
-rule together, so the base is never failing its own lint. Then run step 2 of *Applying it*. A live
-campaign whose new spec lacks a key adds it when its lint reports it. Undo with `nw links restore`
-for the data records, and by reverting the merge for the repository.
+Land the command, then run it on the real store as in *Applying it*. Undo with `nw links restore`.
 
 ## Split remainders
 
-None.
+- Require idea and epic links in specs — after this spec. `spec_lint` and `outbox_lint` report a
+  missing `source_idea` (unless `source_request` has a value) or `parent` (unless the spec is an
+  epic) as an error for every status, `none` being a value; `SCHEMA.md` says so. Every writer of
+  new specs writes both keys (`nw spec new` in all variants, both templates, spec writing including
+  amend and split). A spec with `source_request` and no local idea omits `source_idea`: no writer or
+  template substitution writes `source_idea: none` beside `source_request`. The close step and
+  amend mode accept the addition of an absent link key. This repository's specs are repaired with
+  `uv run nw links repair --only internal` and land with the rule, with `specs_dir` set to the
+  campaign worktree's docs/specs, every planned path checked to be under the worktree before
+  `--yes`, and the main checkout not read as a second project. Specs the repair skips are filled by
+  hand with the reason recorded. Effects on spec review hashes and on exports are checked.
 
 ## Definition of done
 
