@@ -426,6 +426,7 @@ def build(cfg, now=None) -> dict:
     states = store.list_campaigns(cfg, include_terminal=True)
     live = [s for s in states if s.get("state") not in store.TERMINAL_STATES]
     closed = [s for s in states if s.get("state") in store.TERMINAL_STATES]
+    WT.prune(cfg, [s["id"] for s in states if s.get("id")])
     evidence = WT.load_evidence(cfg, live)
     samples = load_samples(cfg, closed, evidence, now)
     with Q.read_once():

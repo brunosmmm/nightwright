@@ -11,7 +11,6 @@ box's cgroup files are root-owned: no per-gate reset) is the job's peak so far, 
 approximate (`mem_exact: false`) and never flags `over`."""
 from __future__ import annotations
 
-import glob
 import json
 import math
 import os
@@ -20,7 +19,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import store
+from . import readcache, store
 from . import gate_jobs as J
 
 SCHEMA = "nw.gate.stats.v1"
@@ -61,7 +60,8 @@ def _tests(summary) -> int | None:
     return sum(int(summary.get(k) or 0) for k in ("passed", "failed", "errors", "skipped"))
 
 
-def _row(rec: dict, path: str, project, source: str, worker) -> dict | None:
+def _row(rec: dict, path: str) -> dict | None:
+    """The row of one gate record; `collect` fills `project`, `source` and `worker`."""
     res = rec.get("resources")
     if not isinstance(res, dict) or not isinstance(res.get("used"), dict):
         return None
@@ -69,7 +69,7 @@ def _row(rec: dict, path: str, project, source: str, worker) -> dict | None:
     start = _epoch(rec, path)
     wall = rec.get("duration_s")
     slurm = res.get("slurm") if isinstance(res.get("slurm"), dict) else None
-    return {"project": project, "gate": rec.get("name"), "source": source, "worker": worker,
+    return {"project": None, "gate": rec.get("name"), "source": None, "worker": None,
             "start": datetime.fromtimestamp(start).astimezone().isoformat(timespec="seconds"),
             "end": datetime.fromtimestamp(start + wall).astimezone().isoformat(timespec="seconds")
             if isinstance(wall, (int, float)) else None,
@@ -80,34 +80,55 @@ def _row(rec: dict, path: str, project, source: str, worker) -> dict | None:
             "slurm_state": (slurm or {}).get("State")}
 
 
+_CACHE_VERSION = 1      # SPEC-0697: bump when `_row` or `_doc_project` changes
+
+
+def _gate_files(root) -> list[tuple[Path, list[str]]]:
+    """`(owner dir, its gate record paths)` under `root/*/gates/`, hidden names left out."""
+    out = []
+    for owner in _scan(root):
+        files = [f.path for f in _scan(os.path.join(owner.path, "gates"))
+                 if f.name.endswith(".json") and not f.name.endswith(".report.json")]
+        if files:
+            out.append((Path(owner.path), files))
+    return out
+
+
+def _scan(path) -> list:
+    try:
+        with os.scandir(path) as entries:
+            return [e for e in entries if not e.name.startswith(".")]
+    except OSError:
+        return []
+
+
+def _doc_fields(path: str) -> dict:
+    """`{project, worker}` of a `state.json` or `job.json`; {} when it cannot be read."""
+    try:
+        doc = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return {}
+    return {"project": doc.get("project"), "worker": doc.get("worker")}
+
+
 def collect(cfg, since_s: float | None = None, project: str | None = None,
             now: float | None = None) -> list[dict]:
     """Every gate record with `resources` in the window, oldest first."""
     now = time.time() if now is None else now
     rows = []
-    camp_proj: dict[str, str | None] = {}
-    for path in glob.glob(str(store.campaigns_dir(cfg) / "*" / "gates" / "*.json")):
-        if path.endswith(".report.json"):
-            continue
-        cdir = Path(path).parent.parent
-        if cdir.name not in camp_proj:
-            try:
-                camp_proj[cdir.name] = json.loads((cdir / "state.json").read_text()).get("project")
-            except (OSError, ValueError):
-                camp_proj[cdir.name] = None
-        row = _read(path, camp_proj[cdir.name], "campaign", None)
-        if row:
-            rows.append(row)
-    for path in glob.glob(str(J.root(cfg) / "*" / "gates" / "*.json")):
-        if path.endswith(".report.json"):
-            continue
-        try:
-            job = json.loads((Path(path).parent.parent / "job.json").read_text())
-        except (OSError, ValueError):
-            job = {}
-        row = _read(path, job.get("project"), "gatejob", job.get("worker"))
-        if row:
-            rows.append(row)
+    root = store.campaigns_dir(cfg)
+    files = readcache.Files(cfg, "gate-stats", _CACHE_VERSION, root)
+    for base, owner_file, source in ((root, "state.json", "campaign"),
+                                     (J.root(cfg), "job.json", "gatejob")):
+        for owner, paths in _gate_files(base):
+            doc = files.get(str(owner / owner_file), _doc_fields)
+            worker = doc.get("worker") if source == "gatejob" else None
+            for path in paths:
+                row = files.get(path, _read)
+                if row:
+                    rows.append({**row, "project": doc.get("project"), "source": source,
+                                 "worker": worker})
+    files.save()
     if since_s is not None:
         rows = [r for r in rows if r["_t"] >= now - since_s]
     if project:
@@ -115,14 +136,14 @@ def collect(cfg, since_s: float | None = None, project: str | None = None,
     return sorted(rows, key=lambda r: r["_t"])
 
 
-def _read(path, project, source, worker):
+def _read(path):
     try:
         rec = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(rec, dict) or not isinstance(rec.get("name"), str):
         return None
-    return _row(rec, path, project, source, worker)
+    return _row(rec, path)
 
 
 def suggest(p95_cpus, p95_rss_mb) -> dict:

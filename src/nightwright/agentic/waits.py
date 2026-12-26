@@ -8,10 +8,11 @@ without one the cause is derived from the ledger, the runner journal and the que
 from __future__ import annotations
 
 import datetime as dt
+import os
 import re
 from dataclasses import dataclass, field
 
-from . import gate_slots, store
+from . import gate_slots, readcache, store
 from . import history as H
 
 CAUSES = {
@@ -127,10 +128,68 @@ class Evidence:
 
 
 _PARSED: dict = {}      # path -> ((size, mtime_ns), parsed)
+_EVIDENCE_VERSION = 1   # SPEC-0697: bump when an extract below changes
+_JOURNAL_KINDS = ("draining", "start", "stop", "crash", "restart", "admission_blocked")
+_JOURNAL_FIELDS = ("ts", "kind", "pid", "reason", "phase", "old_pid", "ready")
+_EVENT_KEYS = ("ts", "type", "from", "to", "reason", "waited_s", "cause", "detail", "episode",
+               "duration_s", "started_at", "run_id", "persona", "model", "effort", "cost_usd",
+               "max_budget_usd", "verdict", "exit_code", "timed_out", "interrupted", "is_error")
+_RUN_KEYS = ("persona", "started_at", "duration_s", "status")     # what `work_spans` reads
+_RUN_EVENTS = ("run.start", "run.end", "transition")             # what run rows are made from
 
 
-def _cached(path, name, parse, empty, gaps):
-    """`parse(rows, gaps)` of the JSONL file at `path`, cached by its size and mtime."""
+def _new_journal() -> dict:
+    return {"rows": [], "n": 0, "held": None, "bad": []}
+
+
+def _journal_row(data: dict, row: dict) -> None:
+    """Keep what `_parse_journal` needs: the lifecycle rows, and before each `start` the time of
+    the row ahead of it (`runner_downs` dates a silent restart by it)."""
+    data["n"] += 1
+    if not H._parse_ts(row.get("ts")):              # worded as `runner_downs` words it
+        data["bad"].append(f"runner.jsonl: line {data['n']} timestamp malformed")
+        return
+    kind = row.get("kind")
+    if kind not in _JOURNAL_KINDS:
+        data["held"] = row["ts"]
+        return
+    if kind == "start" and data["held"] is not None:
+        data["rows"].append({"ts": data["held"]})
+    data["held"] = None
+    data["rows"].append({k: row[k] for k in _JOURNAL_FIELDS if k in row})
+
+
+def _new_events() -> list:
+    return []
+
+
+def _event_row(data: list, row: dict) -> None:
+    if row.get("type") in ("red_main", "red_main_cleared"):
+        kept = {k: row[k] for k in ("type", "project", "data", "ts") if k in row}
+        if isinstance(kept.get("data"), dict):
+            kept["data"] = {"episode": kept["data"].get("episode")}
+        data.append(kept)
+
+
+def _journal_extract(cfg, path, name, new_data, fold) -> tuple[list, list]:
+    """`(rows, gaps)` of a journal: the kept extract of the lines already seen plus the new ones.
+    `gaps` are the unparsable lines, then the malformed timestamps."""
+    cache = readcache.cache_file(cfg, name.partition(".")[0], _EVIDENCE_VERSION, path)
+    try:
+        entry, changed, _ = readcache.fold_jsonl(
+            path, name, readcache.load(cache).get("journal"), new_data, fold)
+    except OSError:
+        return [], [f"{name}: missing"]
+    if changed:
+        readcache.save(cache, {"journal": entry})
+    data = entry["data"]
+    rows, bad = (data["rows"], data["bad"]) if isinstance(data, dict) else (data, [])
+    return [(0, row) for row in rows], [*entry["gaps"], *bad]
+
+
+def _cached(cfg, path, name, new_data, fold, parse, empty, gaps):
+    """`parse(rows, gaps)` of the JSONL file at `path`, cached by its size and mtime; only the
+    lines appended since any earlier run are read."""
     try:
         st = path.stat()
         key = (st.st_size, st.st_mtime_ns)
@@ -140,7 +199,7 @@ def _cached(path, name, parse, empty, gaps):
     if key is None or not hit or hit[0] != key:
         own: list = []
         try:
-            rows = H._jsonl(path, name, own)
+            rows, own = _journal_extract(cfg, path, name, new_data, fold)
             value = parse(rows, own)
         except Exception as e:                              # noqa: BLE001 - a gap, not an error
             value = empty
@@ -206,8 +265,10 @@ def load_evidence(cfg, campaigns=None, *, live=True) -> Evidence:
     out = Evidence()
     root = store.agentic_dir(cfg)
     out.drains, out.stops, out.admissions = _cached(
-        root / "runner.jsonl", "runner.jsonl", _parse_journal, ([], [], []), out.gaps)
-    out.red = _cached(root / "events.jsonl", "events.jsonl", _parse_events, {}, out.gaps)
+        cfg, root / "runner.jsonl", "runner.jsonl", _new_journal, _journal_row,
+        _parse_journal, ([], [], []), out.gaps)
+    out.red = _cached(cfg, root / "events.jsonl", "events.jsonl", _new_events, _event_row,
+                      _parse_events, {}, out.gaps)
     if live:
         try:
             for st in campaigns if campaigns is not None else store.list_campaigns(cfg):
@@ -395,12 +456,79 @@ def parse_when(text, now) -> dt.datetime | None:
         raise ValueError(f"not a date, timestamp or age: {text!r}") from None
 
 
+def _ledger_row(data: dict, row: dict) -> None:
+    kept = {k: row[k] for k in _EVENT_KEYS if k in row}
+    if isinstance(kept.get("verdict"), dict):
+        kept["verdict"] = {}                        # only its type matters to the run rows
+    data["events"].append(kept)
+
+
+def _new_ledger() -> dict:
+    return {"events": []}
+
+
+def _runs_signature(cfg, cid) -> list | None:
+    """The identity of every run record file, or None when `runs/` cannot be listed."""
+    try:
+        with os.scandir(store.runs_dir(cfg, cid)) as entries:
+            found = sorted((e.name, e.path) for e in entries if e.is_dir())
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return None
+    return [[name, readcache.signature(os.path.join(path, "run.json")),
+             readcache.signature(os.path.join(path, "result.json"))] for name, path in found]
+
+
+def _evidence_file(cfg, cid):
+    return readcache.cache_file(cfg, "campaign", _EVIDENCE_VERSION, store.campaign_dir(cfg, cid))
+
+
 def _read(cfg, cid, now) -> tuple:
-    """`(state, ledger, runs, gaps)`."""
+    """`(state, ledger, runs, gaps)`. SPEC-0697: ledger events and run rows are cut down to what
+    `segments` reads and kept per campaign; only appended ledger lines and changed run records
+    are read again."""
     state = store.read_state(cfg, cid)
-    ledger, gaps = H.read_ledger_with_gaps(cfg, cid)
-    runs, gaps = H.campaign_run_rows(cfg, cid, state, ledger, now=now, gaps=gaps)
-    return state, ledger, runs, gaps
+    path = store.campaign_dir(cfg, cid) / "ledger.jsonl"
+    cache = _evidence_file(cfg, cid)
+    doc = readcache.load(cache)
+    try:
+        entry, changed, rebuilt = readcache.fold_jsonl(
+            path, "ledger", doc.get("ledger"), _new_ledger, _ledger_row)
+    except FileNotFoundError:
+        ledger, gaps = [], ["ledger: missing"]
+        runs, gaps = H.campaign_run_rows(cfg, cid, state, ledger, now=now, gaps=gaps)
+        return state, ledger, runs, gaps
+    ledger = entry["data"]["events"]
+    sig = _runs_signature(cfg, cid)
+    key = [state.get("state"), sum(e.get("type") in _RUN_EVENTS for e in ledger), sig]
+    kept = None if rebuilt else doc.get("runs")
+    if not (sig is not None and isinstance(kept, dict) and kept.get("key") == key):
+        rows, run_gaps = H.campaign_run_rows(cfg, cid, state, ledger, now=now)
+        kept = {"key": key, "rows": [{k: r[k] for k in _RUN_KEYS} for r in rows],
+                "gaps": run_gaps}
+        changed = True
+    if changed:
+        readcache.save(cache, {"ledger": entry, "runs": kept})
+    return state, ledger, kept["rows"], sorted(set(entry["gaps"]) | set(kept["gaps"]))
+
+
+def prune(cfg, campaign_ids) -> None:
+    """Drop the kept evidence of campaigns that are gone."""
+    wanted = {p.name for p in (_evidence_file(cfg, cid) for cid in campaign_ids) if p}
+    if not cfg.get("cache_dir"):
+        return
+    source = str(store.campaigns_dir(cfg))
+    marker = readcache.cache_file(cfg, "campaign-list", _EVIDENCE_VERSION, source)
+    before = readcache.load(marker).get("files")
+    if isinstance(before, list):
+        for name in set(before) - wanted:
+            try:
+                (marker.parent / str(name)).unlink()
+            except OSError:
+                pass
+    if sorted(wanted) != before:
+        readcache.save(marker, {"files": sorted(wanted)})
 
 
 def _current(state, segs) -> dict | None:
