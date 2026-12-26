@@ -2,7 +2,7 @@
 id: SPEC-0703
 title: "History perf clone: parse each fixture source once and build the 500-campaign data dir once per test run"
 short_title: "Faster history perf clone"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -130,20 +130,20 @@ The shared data dir is read-only for the perf tests. The history layer writes on
 
 ## Acceptance criteria
 
-- [ ] For `campaigns=20, records=600`, with `seed=0` and with `seed=7`, `clone_fixture` produces a
+- [x] For `campaigns=20, records=600`, with `seed=0` and with `seed=7`, `clone_fixture` produces a
   tree whose digest (every relative path and its bytes) equals the digest recorded from the code
   before this change.
-- [ ] At full scale (`campaigns=500, records=50_000, seed=0`) the tree digest before and after the
+- [x] At full scale (`campaigns=500, records=50_000, seed=0`) the tree digest before and after the
   change is equal.
-- [ ] The number of `json.loads` calls and of reads of files under `FIXTURE_DIR` made by
+- [x] The number of `json.loads` calls and of reads of files under `FIXTURE_DIR` made by
   `clone_fixture` is the same for `(campaigns=16, records=0)` and `(campaigns=32, records=3000)`.
-- [ ] The full-scale `clone_fixture` call takes under 30 s on the worker box.
-- [ ] Concurrent `shared_clone` calls on one `root` from separate processes call `clone_fixture`
+- [x] The full-scale `clone_fixture` call takes under 30 s on the worker box.
+- [x] Concurrent `shared_clone` calls on one `root` from separate processes call `clone_fixture`
   exactly once, and all return the same data dir.
-- [ ] After a build that raised, the next `shared_clone` call rebuilds a complete data dir.
-- [ ] `pytest -n 3 tests/test_history_perf.py` builds the clone once, leaves the shared data dir
+- [x] After a build that raised, the next `shared_clone` call rebuilds a complete data dir.
+- [x] `pytest -n 3 tests/test_history_perf.py` builds the clone once, leaves the shared data dir
   unchanged, and ends with no failure.
-- [ ] The tests, budget constants and xfail marker of `tests/test_history_perf.py` are unchanged;
+- [x] The tests, budget constants and xfail marker of `tests/test_history_perf.py` are unchanged;
   only the `scaled_data` fixture differs.
 - [ ] (post-merge) The `integration` job takes under 120 s on 24 cpus. Check: read the duration of
   the first `integration` sentinel job on main that includes this change.
@@ -174,6 +174,35 @@ The shared data dir is read-only for the perf tests. The history layer writes on
 - **Regression guard:** the existing tests in `tests/test_history_scale.py` and
   `tests/test_history_perf.py` pass without edits to their assertions.
 
+### Test record (2026-12-26)
+
+- Reference digests taken from the unchanged code (commit `159d6e7b`) before the edit:
+  `campaigns=20, records=600` seeds 0 and 7, now constants in `tests/test_history_scale.py`.
+- `uv run pytest -q tests/test_history_scale.py`: 20 passed. On the worker box (GATEJOB-5105,
+  `-n 0`): 20 passed in 4.77 s.
+- `python3 tools/test_tiers.py --check`: exit 0. `python3 tools/spec_lint.py`: OK.
+- Manual verification on `morais-server`, 8 cpus (GATEJOB-5104):
+  - Full-scale digest, old code and new code:
+    `bf3ac3fcf854c639a60e1cdd5eed72ffd10cc080301e6123a062f4847e2b8786` for both.
+    `clone_fixture` took 312.9 s with the old code and 3.1 s with the new.
+  - `-n 3 tests/test_history_perf.py`: 3 passed, 1 xpassed in 52.69 s. The base temp held one
+    `clone-500-50000-0` data dir (plus its `.lock` and `.done`), the three setups took 3.8 s
+    each, and the data dir digest afterwards equalled the full-scale digest.
+  - `-n 0 tests/test_history_perf.py`: 3 passed, 1 xpassed in 46.01 s.
+- The affected tests were left to gating.
+
+### As shipped (2026-12-26)
+
+Built to the Design, with these details:
+
+- The three `assert` prefix checks of `clone_fixture` (decisions, events, mailbox) are removed.
+  They read those sources a second time right after copying them. The reference digests cover the
+  bytes.
+- Appended ledger, decision, event and mail lines are buffered and written once per file at the
+  end of the call.
+- Escalation files are ASCII-only JSON, so their markers are unescaped before the split. Compile
+  also raises `ValueError` for an escalation unit holding a literal `\ue00`.
+
 ## Rollout / migration
 
 Test support only, no data migration. Record the digests, change `history_scale.py`, then change
@@ -186,10 +215,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
