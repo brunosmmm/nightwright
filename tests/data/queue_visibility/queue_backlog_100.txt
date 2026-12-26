@@ -1,4 +1,7 @@
 Backlog (1)                                                                                         
-#   campaign                  state    title               waiting on               pri   project   
+#   campaign                  state    title                         waiting on     pri   size   age
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-1   SPEC-0343-20261031-e1e1   QUEUED   Lost-job retry a…   ⧗ SPEC-0337, SPEC-0399     2   Meta-Tools
+    Meta-Tools                                                                                      
+1   SPEC-0343-20261031-e1e1   QUEUED   Lost-job retry across work…   ⧗ SPEC-0337,     2   -      4m 
+    no idea                                                          SPEC-0399                      
+    no spec yet                                                                                     

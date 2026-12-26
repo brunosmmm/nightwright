@@ -631,8 +631,8 @@ def test_cli_forecast(cfg, runner, monkeypatch):
     text = run_cli(cfg, monkeypatch, ["queue", "forecast"])
     assert text.exit_code == 0, text.output
     first, second = text.output.splitlines()
-    assert first.startswith("run  ID-run  IMPLEMENTING  lands ")
-    assert second.startswith("park  ID-park  PARKED  no estimate (parked)")
+    assert first.startswith("P  run  no idea / ID-run  IMPLEMENTING  lands ")
+    assert second.startswith("O  park  no idea / ID-park  PARKED  no estimate (parked)")
     assert "waiting: parked" in second
     doc = json.loads(run_cli(cfg, monkeypatch, ["queue", "forecast", "--json"]).output)
     assert doc["schema"] == "nw.forecast.v1" and doc["project"] is None and doc["generated_at"]
@@ -659,7 +659,7 @@ def test_cli_forecast_orders_by_low_and_says_main_is_red(cfg, runner, monkeypatc
         return text.output.splitlines()
 
     green = lines()
-    assert [line.split()[0] for line in green] == ["zz", "aa"]
+    assert [line.split()[1] for line in green] == ["zz", "aa"]
     assert not any("main branch red" in line for line in green)
     red(cfg, ("P", -3000, -2700), ("P", -2000, -1700), ("P", -1000, -700),
         ("P", clock() - 200, None))

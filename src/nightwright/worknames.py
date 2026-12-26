@@ -1,0 +1,207 @@
+"""SPEC-0682: how a piece of work is named on screen — project tag, then `IDEA-n / SPEC-n`.
+
+The ids come from `identity.py` only. Renderers stay free of `cfg`: a command puts the names on
+its payload rows (`Namer.annotate`) after any `--json` output, and `row_names` reads them back."""
+from __future__ import annotations
+
+import json
+import os
+from collections import Counter
+from pathlib import Path
+
+from rich.text import Text
+
+from . import identity as I
+
+STACK_BELOW = 120
+SLOT_COLORS = ("#96dee5", "#8296dc", "#efc0a6", "#e7f7aa", "#71c0fb", "#d5a1c8", "#99999a",
+               "#e4f0fe")            # docs/design/project-identity, dark values, slots 1..8
+_SEED = {"Meta-Tools": 1, "boardwright": 2, "comfort-assistant": 3, "RatosBar": 4}
+_COLORS_SCHEMA = "nw.projectcolors.v1"
+_NO_VALUE = (None, "", "—", "?", I.NONE, I.UNKNOWN, I.CONFLICT)
+
+
+def work_name(names: dict, *, stacked: bool = False, fallback: str = "") -> str:
+    """`IDEA-n / SPEC-n`, idea first, saying which number is missing; a merge or a repair keeps
+    `fallback`, its present name."""
+    if names.get("kind") in ("merge", "repair"):
+        return fallback
+    idea, spec = names.get("idea_id"), names.get("spec_id")
+    return ("\n" if stacked else " / ").join((
+        "no idea" if idea in _NO_VALUE else str(idea),
+        "no spec yet" if spec in _NO_VALUE else str(spec)))
+
+
+# ---- project colors ----------------------------------------------------------------------------
+
+def _stored_slots(path: Path):
+    """The file's slots, the seed for a new file, None for one that cannot be read."""
+    try:
+        slots = json.loads(path.read_text(encoding="utf-8"))["slots"]
+        return dict(slots)
+    except FileNotFoundError:
+        return dict(_SEED)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _free_slot(slots: dict) -> int:
+    used = Counter(v for v in slots.values() if v in range(1, 9))
+    return min(range(1, 9), key=lambda n: (used[n], n))
+
+
+def project_slot(cfg, project: str) -> int:
+    """The project's stored color slot (1..8), assigned on first sight. A damaged or unwritable
+    file is left alone."""
+    from .agentic import store
+    path = Path(cfg["data_dir"]) / "project-colors.json"
+    slots = _stored_slots(path)
+    if slots and path.exists() and slots.get(project) in range(1, 9):
+        return slots[project]
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with store._flocked(path.with_name(path.name + ".lock")):
+            slots = _stored_slots(path)
+            if slots is None:
+                return _SEED.get(project) or _free_slot(_SEED)
+            if slots.get(project) not in range(1, 9):
+                slots[project] = _free_slot(slots)
+            tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps({"schema": _COLORS_SCHEMA, "slots": slots}, indent=1),
+                           encoding="utf-8")
+            os.replace(tmp, path)
+            return slots[project]
+    except OSError:
+        return (slots or {}).get(project) or _free_slot(slots or _SEED)
+
+
+def _data_dir():
+    from . import paths
+    return paths.data_dir()                         # where the config's `data_dir` comes from
+
+
+def project_tag(project, *, cfg=None) -> Text:
+    """The full project name, filled with its stored color; `no project` uncolored."""
+    if project in _NO_VALUE:
+        return Text("no project")
+    if os.environ.get("NO_COLOR"):
+        return Text(str(project))
+    if cfg is None:
+        cfg = {"data_dir": _data_dir()}
+    return Text(str(project), style=f"black on {SLOT_COLORS[project_slot(cfg, str(project)) - 1]}")
+
+
+# ---- rows ----------------------------------------------------------------------------------------
+
+def _row_state(row: dict) -> dict:
+    return {"project": row.get("project"), "kind": row.get("kind"), "spec_id": row.get("spec_id"),
+            "idea": {"id": row.get("idea_id") or (row.get("idea") or {}).get("id")}}
+
+
+def row_names(row: dict) -> dict:
+    """The names `Namer` put on the row, else what the row itself carries (a row from another
+    host)."""
+    if "_names" in row:
+        return row["_names"]
+    state = _row_state(row)
+    return {"project": row.get("project"), "kind": I._campaign_kind(state),
+            "idea_id": state["idea"]["id"], "spec_id": row.get("spec_id"),
+            "label": row.get("label")}
+
+
+def name_of(row: dict, *, stacked: bool = False) -> str:
+    names = row_names(row)
+    return work_name(names, stacked=stacked, fallback=str(names.get("label") or ""))
+
+
+def row_tag(row: dict) -> Text:
+    return project_tag(row_names(row).get("project") or row.get("project"))
+
+
+def identity_cell(row: dict, *, stacked: bool, tag: bool = False) -> Text:
+    """Campaign id and work name; with `tag` (no heading carries the project) the tag leads."""
+    out = Text()
+    if tag:
+        out.append_text(row_tag(row))
+        out.append("\n")
+    out.append(str(row.get("campaign") or row.get("id") or ""))
+    name = name_of(row, stacked=stacked)
+    if name:
+        out.append("\n" + name, style="dim")
+    if row.get("kind") == "split":                                      # SPEC-0290
+        out.append("\nsplit", style="dim")
+    return out
+
+
+def grouped(pairs: list, column: str = "campaign") -> list[dict]:
+    """`(source row, table row)` pairs as table rows under one heading row per project, groups in
+    the order of their first row."""
+    groups: dict = {}
+    for src, row in pairs:
+        project = row_names(src).get("project") or src.get("project")
+        groups.setdefault(None if project in _NO_VALUE else project, []).append(row)
+    out = []
+    for project, rows in groups.items():
+        out.append({column: project_tag(project), "_heading": True})
+        out.extend(rows)
+    return out
+
+
+class Namer:
+    """Names for one command's rows, over one link map."""
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.links = I.link_map(cfg)
+        self._done: dict = {}
+
+    def campaign(self, cid: str, row: dict | None = None) -> dict:
+        if cid not in self._done:
+            from .agentic import queue as Q, store
+            try:
+                state = store.read_state(self.cfg, cid)
+            except (OSError, ValueError, KeyError):
+                state = _row_state(row or {})
+            label = Q.campaign_label(state) if state.get("kind") else (row or {}).get("label")
+            self._done[cid] = {**I.names_of_campaign(self.links, state), "label": label}
+        return self._done[cid]
+
+    def spec(self, project, spec_id) -> dict:
+        """A spec id seen from `project`: a bare `SPEC-NNNN` without one is internal, a
+        `PROJ-NNNN` is found across projects."""
+        sid = I._canon(spec_id)
+        if f"{project}\t{sid}" not in self.links["specs"]:
+            owners = [k.split("\t")[0] for k in self.links["specs"] if k.split("\t")[1] == sid]
+            if sid.startswith("SPEC-"):
+                project = project or I.INTERNAL_PROJECT
+            elif owners:
+                project = owners[0]
+        return I.names_of_spec(self.links, project, sid)
+
+    def idea(self, idea_id, project=None) -> list[dict]:
+        """One entry per spec of the idea; an unreadable idea keeps its id."""
+        found = I.names_of_idea(self.links, idea_id)
+        return found or [{"project": project, "kind": "work", "idea_id": idea_id,
+                          "spec_id": I.UNKNOWN}]
+
+    def ref(self, ref: str, project=None) -> dict:
+        """What a `waiting on` entry names: an idea, a spec or a campaign."""
+        if I._IDEA_RE.match(ref):
+            return self.idea(ref)[0]
+        if I._ID_RE.match(ref):
+            return self.spec(project, ref)
+        return self.campaign(ref, {"label": ref})
+
+    def annotate(self, rows: list) -> list:
+        """Put `_names` on each local row, and `_refs` for what it waits on."""
+        from .agentic import queue as Q
+        for row in rows:
+            cid = row.get("campaign") or row.get("id")
+            if row.get("host") or not cid:
+                continue
+            row["_names"] = self.campaign(cid, row)
+            blocked = list(row.get("blocked_by") or [])
+            blocked += list((row.get("backlog") or {}).get("blocked_by") or [])
+            project = row["_names"].get("project")
+            row["_refs"] = {i: self.ref(i, project) for i in Q.waiting_on_ids(blocked)}
+        return rows

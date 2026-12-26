@@ -1,4 +1,6 @@
-Backlog (1)                                                                                                                                 
-#   campaign                  state    title                                          waiting on               pri   project      size   age
-────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-1   SPEC-0343-20261031-e1e1   QUEUED   Lost-job retry across workers and escalation   ⧗ SPEC-0337, SPEC-0399     2   Meta-Tools   -      4m 
+Backlog (1)                                                                                                                    
+#   campaign                  state    title                                          waiting on               pri   size   age
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    Meta-Tools                                                                                                                 
+1   SPEC-0343-20261031-e1e1   QUEUED   Lost-job retry across workers and escalation   ⧗ SPEC-0337, SPEC-0399     2   -      4m 
+    no idea / no spec yet                                                                                                      

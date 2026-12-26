@@ -1,8 +1,19 @@
 Campaigns                                                   
 id                        state          title              
 ────────────────────────────────────────────────────────────
+Meta-Tools                                                  
 SPEC-0343-20261031-e1e1   QUEUED         ⧗ SPEC-0337, SPEC-…
+no idea                                                     
+SPEC-0342                                                   
 SPEC-0342-20261031-d00d   WAITING        ⧗ waiting for a sl…
+no idea                                                     
+SPEC-0341                                                   
 SPEC-0341-20261031-c0de   PARKED         [budget_cap] Coord…
+no idea                                                     
+SPEC-0340                                                   
 SPEC-0340-20261031-9b1c   GATING         Failed-first loop …
+no idea                                                     
+SPEC-0339                                                   
 SPEC-0338-20261031-23a7   IMPLEMENTING   Remote gate dispat…
+no idea                                                     
+SPEC-0338                                                   

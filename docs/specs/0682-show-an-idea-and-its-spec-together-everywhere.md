@@ -2,7 +2,7 @@
 id: SPEC-0682
 title: "Project tag and both numbers on the queue, campaign and ideas terminal surfaces"
 short_title: "Names in queue, campaign and ideas"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -172,22 +172,22 @@ The implementer searches these commands' render paths for other either-or picks 
 
 ## Acceptance criteria
 
-- [ ] `work_name` returns the Decision table's string for every row, including `"none"` and
+- [x] `work_name` returns the Decision table's string for every row, including `"none"` and
       `"not recorded"`, idea first, on one line and stacked.
-- [ ] A campaign queued from a spec with a usable `source_idea` shows both numbers; an idea with
+- [x] A campaign queued from a spec with a usable `source_idea` shows both numbers; an idea with
       several specs shows the campaign's own; a recorded spec with no file yet is still shown; a
       reused idea id is not.
-- [ ] `names_of_campaign` differs from `Index.of_campaign` only by the two display rules in Design.
-- [ ] Fix-forward, revert and merge campaigns keep their present names.
-- [ ] Every row of the surface table shows its project and, where it stands for a piece of work, its
+- [x] `names_of_campaign` differs from `Index.of_campaign` only by the two display rules in Design.
+- [x] Fix-forward, revert and merge campaigns keep their present names.
+- [x] Every row of the surface table shows its project and, where it stands for a piece of work, its
       name, except where the Decision allows the tag to be left out.
-- [ ] At 80 columns both numbers and the full project name appear whole on each surface; titles are
+- [x] At 80 columns both numbers and the full project name appear whole on each surface; titles are
       shortened instead.
-- [ ] Project colors come from `project-colors.json`, a stored slot does not change when projects
+- [x] Project colors come from `project-colors.json`, a stored slot does not change when projects
       are added, and no surface derives a project color from its name.
-- [ ] The link map is rebuilt only when a source file changes, and a damaged cache or unreadable
+- [x] The link map is rebuilt only when a source file changes, and a damaged cache or unreadable
       spec fails no surface.
-- [ ] The `--json` output of these commands is unchanged.
+- [x] The `--json` output of these commands is unchanged.
 
 ## Test plan
 
@@ -216,6 +216,37 @@ The implementer searches these commands' render paths for other either-or picks 
 - **Regression guard:** update existing assertions that expect a lone id, a project column or an
   ungrouped table; the queue's gates run the affected tests.
 
+### Test record (2026-12-26)
+
+- `uv run pytest -q` on `tests/test_work_names.py` (new) and the test files whose assertions
+  changed or that render these surfaces (queue, campaign, dashboard, forecast, ideas, idea table,
+  kind glyph, identity and render tests): passing on the last run of each. The queue visibility
+  width snapshots were regenerated.
+- `python3 tools/test_tiers.py --check` exits 0.
+- Manual, `COLUMNS=80` on the real store: `queue status`, `queue watch --once`, `queue backlog`
+  (empty then), `queue graph`, `queue forecast`, `queue unqueued`, `campaign list`,
+  `campaign show`, `ideas`, `ideas --tree`, `idea search` and `next` ran; campaign rows showed tag
+  and both parts, and no id was cut. `queue watch` was run as `--once`, not as the live view. A
+  second `queue status` left `identity-links.json` untouched (same mtime), so it was not rebuilt.
+- The affected tests were left to gating.
+
+### As shipped (2026-12-26)
+
+- Names are put on payload rows (`worknames.Namer.annotate`) after any `--json` output, so the
+  renderers take no config.
+- Below 120 columns an idea with several specs shows the idea once, then one spec per line.
+- "Idea-only and spec-only" cases apply to `queue list` and `campaign list`; an ideas row always
+  has an idea, so it has no spec-only case.
+- `campaign show` prints tag and name on their own first line, above the campaign id and state.
+  `queue forecast` keeps the campaign id between the tag and the name.
+- The waiting-on column is never folded or dropped once it holds names, so below 80 columns the
+  title moves under the id sooner.
+- In `queue watch`, identity cells take several lines. When the frame does not fit the given
+  height, the bottom sections show fewer rows (`+N more`). The row view below 120 columns uses two
+  lines per campaign.
+- Project tags rendered without a config read the data dir through `worknames._data_dir`;
+  `tests/conftest.py` points it at a temporary directory so no test writes the user's colors.
+
 ## Rollout / migration
 
 No data migration. `project-colors.json` and the link cache are created on first use. A running
@@ -229,11 +260,11 @@ links read `no idea` or `no spec yet`.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

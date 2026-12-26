@@ -14,6 +14,7 @@ from rich.text import Text
 
 from .. import completion as C
 from .. import render as R
+from .. import worknames as WN
 from ..console import console
 from ..report import _dump_json
 from . import auto_decisions as AD
@@ -91,28 +92,30 @@ def _list_table(title: str, items: list[dict], width: int, backlog=None) -> "Tab
     """SPEC-0356: `nw campaign list` fitted to `width` (ids and states never cut, a title on
     every row; the `spec` column is gone: the title and the id carry it). `backlog` (keyed by
     campaign) gives a ready QUEUED row its `✓ ready`, as in `nw queue list`."""
-    from .cli_queue import _blocked_cell, _campaign_cell, _col
+    from .cli_queue import _blocked_cell, _blocked_col, _campaign_cell, _col
     from . import listview as LV
+    stacked = width < WN.STACK_BELOW
     rows = []
     for r in items:
         cost = f"${r['cost_usd']:.2f}" + (f"/{r['cap_usd']:.0f}" if r["cap_usd"] else "")
-        rows.append({"campaign": _campaign_cell({"campaign": str(r["id"]), "kind": r["kind"],
-                                                 "label": r["label"]}),
+        src = {**r, "campaign": str(r["id"])}
+        rows.append({"campaign": _campaign_cell(src, stacked=stacked),
                      "state": Text(str(r["state"]), style=R.state_style(r["state"])),
                      "title": Text(str(r.get("title") or "—")),
-                     "blocked_by": _blocked_cell({**r, "backlog": (backlog or {}).get(r["id"])}),
+                     "blocked_by": _blocked_cell({**r, "backlog": (backlog or {}).get(r["id"])},
+                                                 stacked),
                      "park": Text(" · ".join(filter(None, (str(r.get("park_reason") or ""),
                                                           r.get("hold")))), style="yellow"),
                      "pri": str(r.get("priority")), "cost": cost,
-                     "project": R.project_text(r["project"]), "loops": str(r["loops"]),
+                     "loops": str(r["loops"]),
                      "age": str(r["updated_at"] or "")})
     cols = [_col("campaign", "id", fixed=True), _col("state", "state", fixed=True),
             _col("title", "title", flex=True),
-            _col("blocked_by", "blocked by", fold="{} ", hide_empty=True),
+            _blocked_col(items, "blocked by"),
             _col("park", "park", fold="[{}] ", hide_empty=True),
             _col("pri", "pri", justify="right"), _col("cost", "cost"),
-            _col("project", "project"), _col("loops", "loops"), _col("age", "updated")]
-    return LV.render(title, cols, rows, width)
+            _col("loops", "loops"), _col("age", "updated")]
+    return LV.render(title, cols, WN.grouped(list(zip(items, rows))), width)
 
 
 _VERDICT_STYLES = {"done": "green", "pass": "green", "approve": "green", "blocked": "red",
@@ -564,6 +567,7 @@ def attach(campaign_group):
             _dump_json({"schema": "nw.campaigns.v1", "campaigns": items})
             return
         scope = "all" if include_terminal else "open"
+        WN.Namer(cfg).annotate(items)
         console.print(_list_table(f"Campaigns  ({scope}; {len(rows)} shown)", items,
                                   console.width, backlog))
 
@@ -603,8 +607,13 @@ def attach(campaign_group):
             _dump_json(st)
             return
         r = _summary(st)
-        console.print(f"[bold]{r['id']}[/]  {r['state']}  spec {r['label']}  "
-                      f"project {r['project'] or '-'}  profile {r['profile'] or '-'}"
+        namer = WN.Namer(cfg)
+        names = namer.campaign(r["id"], r)
+        # SPEC-0682: tag and name lead, on a line of their own
+        console.print(Text.assemble(WN.project_tag(names.get("project")), "  ",
+                                    (WN.work_name(names, fallback=r["label"]), "bold")),
+                      highlight=False)
+        console.print(f"[bold]{r['id']}[/]  {r['state']}  profile {r['profile'] or '-'}"
                       + _sources_suffix(cfg, st), highlight=False)
         cap = f" / ${r['cap_usd']:.2f}" if r["cap_usd"] else ""
         est = f" (~${r['estimated_usd']:.2f} est.)" if r["estimated_usd"] > 0 else ""
@@ -639,8 +648,9 @@ def attach(campaign_group):
             console.print(f"  split of {split.get('original')} into "
                           f"{len(split.get('parts') or [])} parts", highlight=False)
             for i, part in enumerate(split.get("parts") or [], 1):
-                console.print(Text(f"  part {i}: {part.get('spec_id') or '(pending)'} "
-                                   f"{part.get('title')}"), highlight=False)
+                sid = part.get("spec_id")
+                name = (WN.work_name(namer.spec(r["project"], sid)) if sid else "(pending)")
+                console.print(Text(f"  part {i}: {name}  {part.get('title')}"), highlight=False)
         lr = st.get("last_review") or {}
         if lr.get("verdict") is not None:
             adv = lr.get("advisory") or []
@@ -817,16 +827,20 @@ def attach(campaign_group):
                 if as_json:
                     _dump_json({"schema": SC.HISTORY_INDEX_SCHEMA, "rows": rows})
                     return
-                table = Table("campaign", "state", "project", "spec", "cost", "dominant",
-                              title=f"Campaign history ({len(rows)})")
-                for row in rows:
-                    table.add_row(
-                        Text(str(row["campaign"])), Text(str(row.get("state") or "")),
-                        Text(str(row.get("project") or "")), Text(str(row.get("spec_id") or "")),
-                        Text(f"${float(row.get('cost_usd') or 0):.2f}"),
-                        Text(str((row.get("dominant") or {}).get("wall") or "")),
-                    )
-                console.print(table)
+                from . import listview as LV
+                views = [dict(row) for row in rows]
+                WN.Namer(cfg).annotate(views)
+                stacked = console.width < WN.STACK_BELOW
+                cells = [{"campaign": WN.identity_cell(row, stacked=stacked),
+                          "state": str(row.get("state") or ""),
+                          "cost": f"${float(row.get('cost_usd') or 0):.2f}",
+                          "dominant": str((row.get("dominant") or {}).get("wall") or "")}
+                         for row in views]
+                console.print(LV.render(
+                    f"Campaign history ({len(rows)})",
+                    [_col("campaign", "campaign", fixed=True), _col("state", "state", fixed=True),
+                     _col("cost", "cost"), _col("dominant", "dominant", rank=7)],
+                    WN.grouped(list(zip(views, cells))), console.width))
                 return
             doc = H.campaign_history(cfg, campaign)
             _history_cache_unwritable_warn(cfg)

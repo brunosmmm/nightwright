@@ -48,11 +48,11 @@ def _render(p, width, height, fill=True):
 def test_render_heights(tmp_path):
     p = _payload(tmp_path)
     small = _render(p, 100, 30)
-    tall = _render(p, 100, 120)
+    tall = _render(p, 100, 200)
     fixed = _render(p, 100, 120, fill=False)
     assert "more" in small
     assert "more" not in tall
     assert "+7 more" in fixed                       # conductor 4 of 11, as before
-    assert len(tall.splitlines()) <= 120
+    assert len(tall.splitlines()) <= 200
     # too short for the minimums: filling adds nothing over the fixed frame
     assert small == _render(p, 100, 30, fill=False)

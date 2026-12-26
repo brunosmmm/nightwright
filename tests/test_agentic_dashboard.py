@@ -208,14 +208,15 @@ def test_multiple_projects_in_flight_are_labelled(tmp_path, monkeypatch):
     assert all(b["project"] == "Meta-Tools" for b in p["backlog"])
     out = _render(p, 120)
     assert "comfort-assistant ▸ 1 active" in out and "Meta-Tools ▸ 2 active" in out
-    panel_title = next(line for line in out.splitlines() if other in line)
-    assert "comfort-assistant" in panel_title
+    lines = out.splitlines()                        # SPEC-0682: one tag per card, in its body
+    at = next(i for i, line in enumerate(lines) if other in line)
+    assert "comfort-assistant" in "\n".join(lines[at:at + 2])
     only = Q.dashboard_payload(cfg, project="comfort-assistant")
     assert [it["campaign"] for it in only["active"]] == [other] and only["backlog"] == []
     monkeypatch.setattr("nightwright.console.console._width", 160)   # SPEC-0356: project drops when narrow
     for cmd in (["queue", "list"], ["queue", "backlog"]):
         r = run_cli(cfg, monkeypatch, cmd)
-        assert r.exit_code == 0 and "project" in r.output and "Meta-Tools" in r.output, r.output
+        assert r.exit_code == 0 and "Meta-Tools" in r.output, r.output
     r = run_cli(cfg, monkeypatch, ["queue", "list"])
     assert "comfort-assistant" in r.output
     r = run_cli(cfg, monkeypatch, ["queue", "backlog", "--json"])

@@ -1,14 +1,27 @@
 Active (1/2) · no loop running                              
 campaign                  state          title              
 ────────────────────────────────────────────────────────────
+Meta-Tools                                                  
 SPEC-0341-20261031-c0de   PARKED         [budget_cap] Coord…
+no idea                                                     
+SPEC-0340                                                   
 SPEC-0340-20261031-9b1c   GATING         Failed-first loop …
+no idea                                                     
+SPEC-0339                                                   
 SPEC-0338-20261031-23a7   IMPLEMENTING   Remote gate dispat…
+no idea                                                     
+SPEC-0338                                                   
 Waiting for a slot (1)                                      
 campaign                  continues at   title           pri
 ────────────────────────────────────────────────────────────
+Meta-Tools                                                  
 SPEC-0342-20261031-d00d   IMPLEMENTING   nw workers b…     1
+no idea                                                     
+SPEC-0341                                                   
 Backlog (1)                                                 
 #   campaign                  state    title                
 ────────────────────────────────────────────────────────────
+    Meta-Tools                                              
 1   SPEC-0343-20261031-e1e1   QUEUED   ⧗ SPEC-0337, SPEC-03…
+    no idea                                                 
+    SPEC-0342                                               

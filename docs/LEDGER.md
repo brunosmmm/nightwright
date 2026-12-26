@@ -337,10 +337,10 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
 - **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (0/0 done · 9 breakdown open)
   - _(no child specs yet)_
-- **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (2/3 done · 10 breakdown open · 8 remainders open)
+- **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (3/3 done · 10 breakdown open · 8 remainders open)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
-  - [ ] [SPEC-0682](./specs/0682-show-an-idea-and-its-spec-together-everywhere.md) Project tag and both numbers on the queue, campaign and ideas terminal surfaces — accepted
+  - [x] [SPEC-0682](./specs/0682-show-an-idea-and-its-spec-together-everywhere.md) Project tag and both numbers on the queue, campaign and ideas terminal surfaces — done
 
 ## Active & planned
 
@@ -369,7 +369,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) | Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow | epic | accepted | M9: agentic workflow | 2026-12-21 |
 | [SPEC-0651](./specs/0651-nw-scheduling.md) | nw scheduling: what runs when, why work waits, and a better order | epic | accepted | M9: agentic workflow | 2026-12-25 |
 | [SPEC-0676](./specs/0676-work-identity.md) | Every item shows its project, epic, idea and spec, from one checked record | epic | accepted | M9: agentic workflow | 2026-12-26 |
-| [SPEC-0682](./specs/0682-show-an-idea-and-its-spec-together-everywhere.md) | Project tag and both numbers on the queue, campaign and ideas terminal surfaces | feature | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0685](./specs/0685-fix-round-tests-the-delta.md) | A fix round tests only what changed since the last green round | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0687](./specs/0687-fast-cli-and-watchers.md) | Fast nw commands and watchers: parse once, read what changed, load on demand | feature | in-progress | — | 2026-12-26 |
 
@@ -980,6 +979,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0679](./specs/0679-a-green-manual-sentinel-run-nw-queue-sentinel-run.md) | A manual sentinel run also runs the cadence job that opened the red episode, so a green base ends it | feature | done | — | 2026-12-26 |
 | [SPEC-0680](./specs/0680-sentinel-runs-are-starved-and-restarted-by-merge.md) | A sentinel or cadence run that a red episode waits on is not starved: it starts despite waiting campaigns, ranks first for a gate slot and is retried soon after a failure | feature | done | — | 2026-12-26 |
 | [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) | Roadmap map document: every project's items, waits, epics, ideas and color slots | feature | done | M9: agentic workflow | 2026-12-26 |
+| [SPEC-0682](./specs/0682-show-an-idea-and-its-spec-together-everywhere.md) | Project tag and both numbers on the queue, campaign and ideas terminal surfaces | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0684](./specs/0684-gate-runs-use-24-cpus.md) | Gate test runs use 24 cpus | feature | done | — | 2026-12-26 |
 | [SPEC-0686](./specs/0686-a-merged-red-base-fix-clears-the-red-flag-at-once.md) | A merged red-base fix clears the red flag at once when its close gate already passed the same job on the same commit; otherwise the dashboard says it is re-checking | feature | done | — | 2026-12-26 |
 

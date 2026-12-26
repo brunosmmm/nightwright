@@ -172,7 +172,7 @@ def render(title: str | None, columns: list[Column], rows: list[dict], width: in
                 if txt:
                     t.append(c.fold.format(txt), style="dim")
             r[title_key] = t + _as_text(r.get(title_key))
-        if narrow_title and id_key:
+        if narrow_title and id_key and not r.get("_heading"):
             cell = _as_text(r.get(id_key))
             title = _as_text(r.get(title_key))
             for chunk in _cell_chunks(title, widths[id_key]):

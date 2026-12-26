@@ -11,6 +11,7 @@ import json
 import os
 import socket
 import sys
+import textwrap
 import time
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from rich.text import Text
 
 from .. import completion as C
 from .. import render as R
+from .. import worknames as WN
 from ..config import load_config
 from ..console import console, stdout_is_tty
 from ..report import _dump_json
@@ -113,11 +115,26 @@ def _list_title(it: dict) -> Text:
     return Text(str(it.get("title") or "—"))
 
 
-def _blocked_cell(it: dict) -> Text:
-    """`✓ ready`, or `⧗` + what the item waits on: the dependency ids parsed from `blocked_by`
-    (SPEC-0356 `waiting_on`), other blockers (status, branch, idea) verbatim."""
+def _ref_text(it: dict, ref: str, stacked: bool) -> Text:
+    """One thing a row waits on, by name; with its tag when it is another project's (SPEC-0682)."""
+    names = (it.get("_refs") or {}).get(ref)
+    if names is None:                                   # not an id: verbatim, wrapped when narrow
+        return Text(textwrap.fill(ref, 24, break_long_words=False,
+                                  break_on_hyphens=False) if stacked else ref)
+    out = Text()
+    if names.get("project") != WN.row_names(it).get("project"):
+        out.append_text(WN.project_tag(names.get("project")))
+        out.append("\n" if stacked else " ")
+    out.append(WN.work_name(names, stacked=stacked, fallback=str(names.get("label") or ref)))
+    return out
+
+
+def _blocked_cell(it: dict, stacked: bool = False) -> Text:
+    """`✓ ready`, or `⧗` + what the item waits on: the dependencies parsed from `blocked_by`
+    (SPEC-0356 `waiting_on`) by name, other blockers (status, branch) verbatim."""
     if it.get("restart_wait"):                          # SPEC-0678
-        return Text("⧗ " + it["restart_wait"], style="red")
+        wait = it["restart_wait"]
+        return Text("⧗ " + wait, style="red")
     blocked = it.get("blocked_by") or []
     if not blocked:
         return Text("✓ ready", style="green") if (it.get("backlog") or {}).get("ready") else Text()
@@ -125,7 +142,19 @@ def _blocked_cell(it: dict) -> Text:
     for b in blocked:
         ids = Q.waiting_on_ids([b])
         parts.extend(i for i in (ids or [b]) if i not in parts)
-    return Text("⧗ " + ", ".join(parts), style="red")
+    out = Text("⧗ ", style="red")
+    for i, ref in enumerate(parts):
+        if i:
+            out.append(",\n" if stacked else ", ")
+        out.append_text(_ref_text(it, ref, stacked))
+    return out
+
+
+def _blocked_col(items: list, header: str) -> LV.Column:
+    """The waiting-on column: never cut or folded once it holds names (SPEC-0682)."""
+    if any(it.get("_refs") for it in items):
+        return _col("blocked_by", header, fixed=True, hide_empty=True)
+    return _col("blocked_by", header, fold="{} ", hide_empty=True)
 
 
 def _cost_cell(it: dict) -> str:
@@ -144,6 +173,7 @@ def _queue_table(payload: dict, width: int | None = None) -> Group:
     cut, a title on every row, low-value columns dropped first; the park reason has its own
     column (folded into the title when there is no room)."""
     width = _width(width)
+    stacked = width < WN.STACK_BELOW
     lease = payload["lease"]
     slots = payload["slots"]
     if lease.get("held"):
@@ -180,32 +210,32 @@ def _queue_table(payload: dict, width: int | None = None) -> Group:
         cell = Text().append(state, style=color or "")
         if conductors and park.get("overdue"):
             cell.append(" ").append("!", style="red")
-        rows.append({"campaign": _campaign_cell(it), "state": cell, "title": _list_title(it),
-                     "blocked_by": _blocked_cell(it),
+        rows.append({"campaign": _campaign_cell(it, stacked=stacked), "state": cell,
+                     "title": _list_title(it), "blocked_by": _blocked_cell(it, stacked),
                      "park": Text(" · ".join(filter(None, (str(it.get("park_reason") or ""),
                                                           it.get("hold")))), style="yellow"),
                      "pri": str(it.get("priority")), "cost": _cost_cell(it),
-                     "project": R.project_text(it.get("project")), "loops": str(it["loops"]),
+                     "loops": str(it["loops"]),
                      "size": it.get("size") or "-", "tone": it.get("tone") or "-",
                      "profile": _profile_text(it), "age": _age_txt(it.get("updated_age_s")),
                      "host": Text()})
     for it in remote:
-        rows.append({"campaign": Text(str(it.get("campaign"))),
+        rows.append({"campaign": _campaign_cell(it, stacked=stacked),
                      "state": Text(str(it.get("state") or "?")),
-                     "title": Text(str(it.get("spec_id") or "—")), "blocked_by": Text(),
-                     "park": Text(), "pri": "", "cost": "",
-                     "project": R.project_text(it.get("project")), "loops": "", "size": "-",
+                     "title": Text("—"), "blocked_by": Text(),
+                     "park": Text(), "pri": "", "cost": "", "loops": "", "size": "-",
                      "tone": "-", "profile": Text(), "age": "",
                      "host": Text(str(it["host"]) + (" stale" if it.get("stale") else ""))})
     cols = [_col("campaign", "campaign", fixed=True), _col("state", "state", fixed=True),
             *([_col("host", "host", fixed=True)] if host_col else []),
             _col("title", "title", flex=True),
-            _col("blocked_by", "blocked by", fold="{} ", hide_empty=True),
+            _blocked_col(local, "blocked by"),
             _col("park", "park", fold="[{}] ", hide_empty=True),
             _col("pri", "pri", justify="right"), _col("cost", "cost"),
-            _col("project", "project"), _col("loops", "loops"),
+            _col("loops", "loops"),
             _col("size", "size", rank=7), _col("tone", "tone", rank=7),
             _col("profile", "profile", rank=7), _col("age", "age")]
+    rows = WN.grouped(list(zip(active + remote, rows)))
     parts = [LV.render(f"Active ({slots['busy']}/{slots['total']}) · {lease_txt}", cols, rows,
                        width)]
     needs_you = [it for it in active if it["state"] == "PARKED"
@@ -225,10 +255,11 @@ def _detail_cell(it: dict) -> Text:
 
 def _list_needs_you(items: list, width: int | None = None) -> Table:
     """SPEC-0222: parks only the human can resolve."""
+    stacked = _width(width) < WN.STACK_BELOW
     rows = []
     for it in items:
         park = it.get("park") or {}
-        rows.append({"campaign": _campaign_cell(it), "title": _list_title(it),
+        rows.append({"campaign": _campaign_cell(it, stacked=stacked), "title": _list_title(it),
                      "reason": str(park.get("reason") or "?"),
                      "detail": _detail_cell(it),
                      "resume": Text(str(park.get("resume_to") or ""),
@@ -236,44 +267,56 @@ def _list_needs_you(items: list, width: int | None = None) -> Table:
     cols = [_col("campaign", "campaign", fixed=True), _col("title", "title", flex=True),
             _col("reason", "reason", fixed=True, style="yellow"),
             _col("detail", "detail", flex=True), _col("resume", "resume to", rank=3)]
-    return LV.render(f"Needs you ({len(items)})", cols, rows, _width(width),
-                     title_style="yellow")
+    return LV.render(f"Needs you ({len(items)})", cols, WN.grouped(list(zip(items, rows))),
+                     _width(width), title_style="yellow")
 
 
 def _waiting_table(items: list, width: int | None = None) -> Table:
     """Started campaigns that need a slot (SPEC-0200): next in line, ahead of the backlog."""
+    stacked = _width(width) < WN.STACK_BELOW
     rows = []
     for it in items:
         w = it.get("waiting") or {}
-        rows.append({"campaign": _campaign_cell(it),
+        rows.append({"campaign": _campaign_cell(it, stacked=stacked),
                      "state": Text(str(w.get("resume_to") or "?"),
                                    style=R.state_style(w.get("resume_to"))),
                      "title": _list_title(it), "pri": str(it.get("priority")),
-                     "project": R.project_text(it.get("project")), "loops": str(it["loops"]),
+                     "loops": str(it["loops"]),
                      "size": _size_tone(it), "age": _age_txt(it.get("updated_age_s"))})
     cols = [_col("campaign", "campaign", fixed=True), _col("state", "continues at", fixed=True),
             _col("title", "title", flex=True), _col("pri", "pri", justify="right"),
-            _col("project", "project"), _col("loops", "loops"), _col("size", "size"),
+            _col("loops", "loops"), _col("size", "size"),
             _col("age", "waiting", justify="right")]
-    return LV.render(f"Waiting for a slot ({len(items)})", cols, rows, _width(width))
+    return LV.render(f"Waiting for a slot ({len(items)})", cols,
+                     WN.grouped(list(zip(items, rows))), _width(width))
 
 
 def _backlog_table(items: list, width: int | None = None) -> Table:
     """The backlog section: `items` are `nw.queue.v1` queued items (each has `backlog`)."""
+    stacked = _width(width) < WN.STACK_BELOW
     rows = []
     for it in items:
         b = it["backlog"]
-        rows.append({"#": str(b["position"]), "campaign": _campaign_cell(it),
+        rows.append({"#": str(b["position"]), "campaign": _campaign_cell(it, stacked=stacked),
                      "state": "QUEUED", "title": _list_title(it),
-                     "blocked_by": _blocked_cell({**it, "blocked_by": b["blocked_by"]}),
-                     "pri": str(b["priority"]), "project": R.project_text(it.get("project")),
+                     "blocked_by": _blocked_cell({**it, "blocked_by": b["blocked_by"]}, stacked),
+                     "pri": str(b["priority"]),
                      "size": _size_tone(it), "age": _age_txt(it.get("age_s"))})
     cols = [_col("#", "#", fixed=True, justify="right"), _col("campaign", "campaign", fixed=True),
             _col("state", "state", fixed=True), _col("title", "title", flex=True),
-            _col("blocked_by", "waiting on", fold="{} ", hide_empty=True),
-            _col("pri", "pri", justify="right"), _col("project", "project"),
+            _blocked_col(items, "waiting on"),
+            _col("pri", "pri", justify="right"),
             _col("size", "size"), _col("age", "age")]
-    return LV.render(f"Backlog ({len(items)})", cols, rows, _width(width))
+    return LV.render(f"Backlog ({len(items)})", cols, WN.grouped(list(zip(items, rows))),
+                     _width(width))
+
+
+def _node_label(n: dict) -> str:
+    """A graph node by name; its id when nothing put names on it (SPEC-0682)."""
+    names = n.get("_names")
+    if names is None:
+        return n["id"]
+    return WN.work_name(names, fallback=str(names.get("label") or n["id"]))
 
 
 def _graph_line(n: dict, nodes: dict, room: int = 10_000) -> Text:
@@ -288,7 +331,9 @@ def _graph_line(n: dict, nodes: dict, room: int = 10_000) -> Text:
     n = {**n, "title": title}
     dim = n["stub"] and n.get("spec_status") in ("done", "superseded") or \
         n.get("state") in ("MERGED", "HANDED_OFF", "ABANDONED")
-    t = Text(n["id"], style="dim" if dim else "bold")
+    t = Text(_node_label(n), style="dim" if dim else "bold")
+    if "_names" in n:
+        t = Text.assemble(WN.row_tag(n), " ", t)
     status = n.get("state") or n.get("spec_status") or "?"
     t.append(f"  {status}", style="dim" if dim else R.state_style(n.get("state")) or
              ("red" if n["stub"] and n.get("spec_status") not in ("done", "superseded") else ""))
@@ -301,7 +346,16 @@ def _graph_line(n: dict, nodes: dict, room: int = 10_000) -> Text:
     if n.get("waiting_on"):
         red = any(nodes.get(w, {}).get("stub") and not nodes.get(w, {}).get("campaign")
                   for w in n["waiting_on"])
-        t.append("  ⧗ waiting on " + ", ".join(n["waiting_on"]), style="red" if red else "yellow")
+        style = "red" if red else "yellow"
+        t.append("  ⧗ waiting on ", style=style)
+        for i, w in enumerate(n["waiting_on"]):
+            dep = nodes.get(w) or {}
+            if i:
+                t.append(", ", style=style)
+            if "_names" in dep and dep["_names"].get("project") != n["_names"].get("project"):
+                t.append_text(WN.row_tag(dep))
+                t.append(" ")
+            t.append(_node_label(dep) if dep else w, style=style)
     if n.get("park_reason"):
         t.append(f"  [parked: {n['park_reason']}]", style="yellow")
     if n.get("external"):
@@ -328,7 +382,7 @@ def _graph_render(g: dict, width: int) -> Group:
     while stack:
         parent, nid = stack.pop()
         if nid in printed:
-            parent.add(Text(f"↑ {nid} (above)", style="dim"))
+            parent.add(Text(f"↑ {_node_label(nodes[nid])} (above)", style="dim"))
             continue
         printed.add(nid)
         branch = parent.add(_graph_line(nodes[nid], nodes, width - 4 * depth[id(parent)] - 4))
@@ -340,7 +394,7 @@ def _graph_render(g: dict, width: int) -> Group:
     if g["cycles"]:
         cyc = Tree(Text("Cycles", style="bold red"), guide_style="dim")
         for c in g["cycles"]:
-            sub = cyc.add(Text(" ⇄ ".join(c), style="red"))
+            sub = cyc.add(Text(" ⇄ ".join(_node_label(nodes[m]) for m in c), style="red"))
             for nid in c:
                 sub.add(_graph_line(nodes[nid], nodes, width - 8))
         parts.append(cyc)
@@ -348,20 +402,28 @@ def _graph_render(g: dict, width: int) -> Group:
 
 
 def _unqueued_table(items: list, width: int) -> Table:
-    """SPEC-0356: id / status / title never dropped; `ready` rows green."""
+    """SPEC-0356: id / status / title never dropped; `ready` rows green. The id column is the
+    project tag and the work name (SPEC-0682)."""
+    stacked = width < WN.STACK_BELOW
     rows = []
     for it in items:
         codes = [r["code"] for r in it["reasons"]]
         style = "green" if codes == ["ready"] else ""
-        rows.append({"id": Text(it["id"], style=style),
+        idea = it.get("kind") == "idea"
+        names = it.get("_names") or {"project": it.get("project"),
+                                     "idea_id": it["id"] if idea else it.get("idea_id"),
+                                     "spec_id": None if idea else it["id"]}
+        ident = WN.project_tag(names.get("project") or it.get("project")).copy()
+        ident.append("\n")
+        ident.append(WN.work_name(names, stacked=stacked), style=style)
+        rows.append({"id": ident,
                      "status": str(it.get("status") or it.get("state") or ""),
                      "title": Text(str(it.get("title") or "—")),
                      "reason": Text("; ".join(r["text"] for r in it["reasons"]), style=style),
-                     "project": R.project_text(it.get("project")),
                      "next": Text(it["next"], style="dim")})
     cols = [_col("id", "id", fixed=True), _col("status", "status", fixed=True),
             _col("title", "title", flex=True), _col("reason", "reason", rank=1, fold="{} — "),
-            _col("project", "project", rank=5), _col("next", "next", rank=8)]
+            _col("next", "next", rank=8)]
     return LV.render(f"Not queued ({len(items)})", cols, rows, width)
 
 
@@ -392,18 +454,15 @@ def _bar(frac: float, width: int = 12, style: str = "green") -> Text:
 
 
 def _human_title(it: dict) -> Text:
-    """The words that say what the campaign is (SPEC-0453): the spec title, or the idea
-    heading while no spec exists. A spec id leads the row when one exists. Layout cuts
-    this at the card width; nothing here pre-cuts it."""
+    """The words that say what the campaign is (SPEC-0453), after its project tag and name
+    (SPEC-0682). Layout cuts this at the card width, so the title goes first; nothing here
+    pre-cuts it."""
     title = (it.get("spec_title") or "").strip()
-    spec_id = it.get("spec_id")
-    if spec_id and title:
-        return Text.assemble((str(spec_id), "bold"), "  ", title)
-    if spec_id:
-        return Text(str(spec_id), style="bold")
+    name = WN.name_of(it)
+    out = Text.assemble(WN.row_tag(it), " ", (name, "bold"))
     if title:
-        return Text(title, style="bold")
-    return Text("—", style="dim")
+        out.append("  " + title, style="" if name else "bold")
+    return out
 
 
 def _spec_review_text(it: dict):
@@ -423,14 +482,10 @@ def _spec_review_text(it: dict):
     return Text(text, style=R.state_style("SPEC_REVIEW"))
 
 
-def _campaign_cell(it: dict) -> Text:
-    """The campaign id; a merge request (SPEC-0233) also shows its `merge:<branch>` label."""
-    t = Text(it["campaign"])
-    if it.get("kind") == "merge" and it.get("label"):
-        t.append("\n" + it["label"], style="dim")
-    if it.get("kind") == "split":                                      # SPEC-0290
-        t.append("\nsplit", style="dim")
-    return t
+def _campaign_cell(it: dict, *, stacked: bool = True, tag: bool = False) -> Text:
+    """The campaign id and the work name (SPEC-0682); a merge request (SPEC-0233) is named by its
+    `merge:<branch>` label. `tag` where no heading carries the project."""
+    return WN.identity_cell(it, stacked=stacked, tag=tag)
 
 
 def _title_cell(title) -> Text:
@@ -640,7 +695,6 @@ def _dash_header(p: dict, width=None) -> Panel:
                                          "delivered")
                     if c.get(k)]
             line.append(" ▸ " + (" · ".join(bits) or "idle"), style="dim")
-        line.no_wrap, line.overflow = True, "ellipsis"
         rows.append(line)
     body = Group(*rows)
     when = (p.get("generated_at") or "")[11:19]
@@ -810,8 +864,8 @@ def _now_text(it: dict) -> Text:
 
 
 def _card_title(it: dict, width=None) -> Text:
-    """`campaign · STATE 12m · loop N/M · project` (SPEC-0453). The human title is a row
-    inside the card, not a fragment of this line. With `width`, the line is cut at the end."""
+    """`campaign · STATE 12m · loop N/M` (SPEC-0453). The project tag, name and human title are a
+    row inside the card (SPEC-0682), not a fragment of this line. With `width`, the line is cut at the end."""
     state = it["state"]
     head = Text(it["campaign"], style="bold")
     if it.get("kind") == "split":                                      # SPEC-0290
@@ -823,8 +877,6 @@ def _card_title(it: dict, width=None) -> Text:
     if it.get("park_requested"):
         tail.append(" · park requested", style="yellow")
     tail.append(f" · loop {it.get('loops')}", style="bold")
-    tail.append(" · ", style="grey50")
-    tail.append_text(R.project_text(it.get("project")))
     title = Text.assemble(head, tail)
     if width is not None and len(title) > width:
         title.truncate(max(1, width - 1))
@@ -905,6 +957,26 @@ def _run_glyph(it: dict) -> Text:
     return Text("·", style="dim")
 
 
+def _cards_narrow(items: list, limit=None) -> Group:
+    """The row style below 120 columns: tag and name take a line of their own (SPEC-0682)."""
+    fit = len(items) if limit is None else max(1, limit // 2)
+    shown = items if len(items) <= fit else items[:max(0, (limit - 1) // 2)]
+    lines = []
+    for it in shown:
+        head = Text.assemble((it["campaign"], "bold"), "  ",
+                             (it["state"], R.state_style(it["state"])), " ", _run_glyph(it),
+                             (f" loop {it.get('loops')}", "dim"), f"  ${it['cost_usd']:.2f}")
+        body = Text("  ").append_text(_human_title(it))
+        if it.get("why"):
+            body.append("  " + str(it["why"]), style="dim")
+        for ln in (head, body):
+            ln.no_wrap, ln.overflow = True, "ellipsis"
+            lines.append(ln)
+    if len(shown) < len(items):
+        lines.append(Text(f"+{len(items) - len(shown)} more", style="dim"))
+    return Group(*lines)
+
+
 def _cards_rows(items: list, limit=None) -> Table:
     """SPEC-0326 row style, title from SPEC-0453: `campaign  STATE ⏳/▶  loop N/M  $cost
     title  why`, one line each. The title leads the flexible column."""
@@ -978,10 +1050,9 @@ def _cap(items: list, limit):
     return items[:limit], len(items) - limit
 
 
-def _needs_you_table(items: list, limit=None) -> Table:
+def _needs_you_table(items: list, limit=None, width: int = 120) -> Table:
     t = R.section_table(f"Needs you ({len(items)})", border_style="yellow", show_edge=False)
     t.add_column("campaign", no_wrap=True, style="bold")
-    t.add_column("project", no_wrap=True, overflow="ellipsis", max_width=18)
     t.add_column("title", no_wrap=True, overflow="ellipsis", ratio=1, min_width=8)
     t.add_column("reason", style="yellow", no_wrap=True)
     t.add_column("detail", no_wrap=True, overflow="ellipsis", ratio=3)
@@ -991,7 +1062,7 @@ def _needs_you_table(items: list, limit=None) -> Table:
     for it in items:
         park = it.get("park") or {}
         reason = park.get("reason") or "?"
-        t.add_row(_campaign_cell(it), R.project_text(it.get("project")),
+        t.add_row(_campaign_cell(it, stacked=width < WN.STACK_BELOW, tag=True),
                   _title_cell(it.get("spec_title")), reason,
                   _detail_cell(it),
                   Text(str(park.get("resume_to") or ""), style=R.state_style(park.get("resume_to"))),
@@ -1041,10 +1112,9 @@ def _note_age(ts):
     return max(0, int((dt.datetime.now().astimezone() - t).total_seconds()))
 
 
-def _conductor_table(items: list, limit=None) -> Table:
+def _conductor_table(items: list, limit=None, width: int = 120) -> Table:
     t = R.section_table(f"Conductor handling ({len(items)})", border_style="grey50", show_edge=False)
     t.add_column("campaign", no_wrap=True, style="dim")
-    t.add_column("project", no_wrap=True, overflow="ellipsis", max_width=18)
     t.add_column("title", no_wrap=True, overflow="ellipsis", ratio=1, min_width=8, style="dim")
     t.add_column("reason", no_wrap=True, style="dim")
     t.add_column("decision", no_wrap=True, overflow="ellipsis", ratio=3)
@@ -1053,17 +1123,16 @@ def _conductor_table(items: list, limit=None) -> Table:
     for it in items:
         park = it.get("park") or {}
         reason = park.get("reason") or "park requested"
-        t.add_row(_campaign_cell(it), R.project_text(it.get("project")),
+        t.add_row(_campaign_cell(it, stacked=width < WN.STACK_BELOW, tag=True),
                   _title_cell(it.get("spec_title")), reason, _decision_cell(it),
                   _ago(it.get("park_age_s")))
     _more_row(t, more)
     return t
 
 
-def _dash_waiting(items: list, limit=None) -> Table:
+def _dash_waiting(items: list, limit=None, width: int = 120) -> Table:
     t = R.section_table(f"Waiting for a slot ({len(items)})", border_style="bright_blue", show_edge=False)
     t.add_column("campaign", no_wrap=True)
-    t.add_column("project", no_wrap=True, overflow="ellipsis", max_width=18)
     t.add_column("title", no_wrap=True, overflow="ellipsis", ratio=1, min_width=8)
     t.add_column("size", no_wrap=True)
     t.add_column("continues at", no_wrap=True)
@@ -1072,14 +1141,16 @@ def _dash_waiting(items: list, limit=None) -> Table:
     t.add_column("for", justify="right", no_wrap=True)
     items, more = _cap(items, limit)
     for it in items:
-        t.add_row(_campaign_cell(it), R.project_text(it.get("project")), _title_cell(it.get("spec_title")),
+        t.add_row(_campaign_cell(it, stacked=width < WN.STACK_BELOW, tag=True),
+                  _title_cell(it.get("spec_title")),
                   _size_tone(it), Text(str(it.get("resume_to") or "?"), style=R.state_style(it.get("resume_to"))),
                   str(it.get("priority")), f"${it['cost_usd']:.2f}", _ago(it.get("waiting_s")))
     _more_row(t, more)
     return t
 
 
-def _dash_spec_reviews(items: list, generated_at=None, limit=None) -> Table:
+def _dash_spec_reviews(items: list, generated_at=None, limit=None,
+                       width: int = 120) -> Table:
     """SPEC-0217: standalone `nw spec review` runs (SPEC-0210 journal)."""
     import datetime as dt
     try:
@@ -1106,32 +1177,39 @@ def _dash_spec_reviews(items: list, generated_at=None, limit=None) -> Table:
             when = f"▶ {_dur(r.get('duration_s'))}"
         else:
             when = _ago(Q._age(r.get("ended_at"), now))
-        t.add_row(str(r.get("spec_id") or "—"), Text(status, style=style.get(status, "")), findings,
+        stacked = width < WN.STACK_BELOW
+        ident = WN.row_tag(r).copy()
+        ident.append(("\n" if stacked else " ") + WN.name_of(r, stacked=stacked))
+        t.add_row(ident, Text(status, style=style.get(status, "")), findings,
                   "—" if cost is None else f"${float(cost):.2f}", when)
     _more_row(t, more)
     return t
 
 
-def _dash_backlog(items: list, limit=None):
+def _dash_backlog(items: list, limit=None, width: int = 120):
     if not items:
         return Group(Text("Backlog (0)", style="bold"),
                      Text("  empty — nw queue add SPEC-NNNN --yes", style="dim"))
     t = R.section_table(f"Backlog ({len(items)})", show_edge=False)
     t.add_column("#", justify="right", style="dim")
     t.add_column("campaign", no_wrap=True)
-    t.add_column("project", no_wrap=True, overflow="ellipsis", max_width=18)
     t.add_column("title", no_wrap=True, overflow="ellipsis", ratio=1, min_width=8)
     t.add_column("size", no_wrap=True)
     t.add_column("pri", justify="right")
-    t.add_column("status", no_wrap=True, overflow="ellipsis", ratio=2, min_width=14)
+    named = any(b.get("_refs") for b in items)     # SPEC-0682: names are never cut
+    t.add_column("status", no_wrap=True, overflow="ellipsis", ratio=None if named else 2,
+                 min_width=14)
     t.add_column("waiting", justify="right", no_wrap=True)
     items, more = _cap(items, limit)
     for b in items:
         status = (Text("● ready", style="green") if b.get("ready")
                   else Text.assemble(("◌ waiting on ", "yellow"),
                                      ("; ".join(b.get("blocked_by") or []), "bold yellow")))
+        if not b.get("ready") and "_refs" in b and b.get("blocked_by"):    # SPEC-0682: by name
+            status = _blocked_cell(b, width < WN.STACK_BELOW)
         pri = b.get("priority")
-        t.add_row(str(b.get("position")), _campaign_cell(b), R.project_text(b.get("project")),
+        t.add_row(str(b.get("position")),
+                  _campaign_cell(b, stacked=width < WN.STACK_BELOW, tag=True),
                   _title_cell(b.get("spec_title")), _size_tone(b),
                   Text(str(pri), style="bold" if pri is not None and pri <= 2 else "dim"),
                   status, _ago(b.get("age_s")))
@@ -1141,12 +1219,10 @@ def _dash_backlog(items: list, limit=None):
 
 def _dash_delivered(items: list, hours: int, width: int = 120, limit=None):
     wide = width >= 110
-    narrow = width < 90                   # SPEC-0326: beside the backlog, no project column
+    narrow = width < 90                   # SPEC-0326: beside the backlog
     t = R.section_table(f"Recently delivered ({len(items)}, last {hours}h)", show_edge=False)
     t.add_column("ago", justify="right", no_wrap=True, style="dim", min_width=3)
     t.add_column("campaign", no_wrap=True)
-    if not narrow:
-        t.add_column("project", no_wrap=True, overflow="ellipsis", max_width=18)
     t.add_column("title", no_wrap=True, overflow="ellipsis", ratio=1, min_width=8)
     t.add_column("outcome", no_wrap=True)
     if wide:
@@ -1160,10 +1236,9 @@ def _dash_delivered(items: list, hours: int, width: int = 120, limit=None):
     for d in items:
         ref = d.get("pr_url") or ((d.get("merged_sha") or "")[:7])
         outcome = Text(glyph.get(d["state"], d["state"]), style=R.state_style(d["state"]))
-        cells = [_ago(d.get("finished_age_s")), d["campaign"]] + (
-            [] if narrow else [R.project_text(d.get("project"))]) + [
-                 _title_cell(d.get("spec_title")),
-                 outcome] + ([ref] if wide else []) + [f"${d['cost_usd']:.2f}"]
+        cells = [_ago(d.get("finished_age_s")),
+                 _campaign_cell(d, stacked=narrow or width < WN.STACK_BELOW, tag=True),
+                 _title_cell(d.get("spec_title")), outcome] + ([ref] if wide else []) + [f"${d['cost_usd']:.2f}"]
         t.add_row(*cells + ([_dur(d.get("duration_s"))] if wide else []))
     _more_row(t, more)
     if not total:
@@ -1215,10 +1290,12 @@ def active_region(items: list, width: int, budget=None) -> tuple:
         r = _card_grid(items, width, density)
         if budget is None or _lines(r, width) <= budget:
             return density, r
-    return "row", _cards_rows(items, None if budget is None else max(1, budget))
+    rows = _cards_narrow if width < WN.STACK_BELOW else _cards_rows
+    return "row", rows(items, None if budget is None else max(1, budget))
 
 
-def _bottom_sections(p: dict, width: int, recent_hours: int, extra: int = 0) -> list:
+def _bottom_sections(p: dict, width: int, recent_hours: int, extra: int = 0,
+                     tight: bool = False) -> list:
     """SPEC-0326: the bottom sections, each with a minimum row budget (SECTION_ROWS) plus a
     share of `extra` spare lines (SPEC-0351); Backlog and Recently delivered side by side when
     width >= 150."""
@@ -1230,27 +1307,36 @@ def _bottom_sections(p: dict, width: int, recent_hours: int, extra: int = 0) -> 
     lanes = [[k] for k in counts if not (side and k in ("backlog", "delivered"))]
     if side:
         lanes.append(["backlog", "delivered"])
-    lim = allocate_rows(counts, SECTION_ROWS, extra, lanes)
+    half = (width - 2) * 2 // 5             # side by side, the backlog has more columns: 3:2
+    widths = {**dict.fromkeys(keys, width),
+              **({"backlog": width - 2 - half, "delivered": half} if side else {})}
+    # SPEC-0682: an identity cell takes several lines, so row limits are counted in lines
+    tall = {k: 4 if widths[k] < WN.STACK_BELOW else 3 for k in counts}
+    if "spec_reviews" in tall:
+        tall["spec_reviews"] = 3 if width < WN.STACK_BELOW else 1
+    floor = ({k: max(2 if k == "needs_you" else 1, SECTION_ROWS[k] // tall[k]) for k in counts}
+             if tight else SECTION_ROWS)
+    lim = allocate_rows(counts, floor,
+                        extra // max(tall.values()), lanes)
     parts = []
     if p.get("needs_you"):
-        parts.append(_needs_you_table(p["needs_you"], lim["needs_you"]))
+        parts.append(_needs_you_table(p["needs_you"], lim["needs_you"], width))
     if p.get("conductor_handling"):
-        parts.append(_conductor_table(p["conductor_handling"], lim["conductor"]))
+        parts.append(_conductor_table(p["conductor_handling"], lim["conductor"], width))
     if p.get("spec_reviews"):
         parts.append(_dash_spec_reviews(p["spec_reviews"], p.get("generated_at"),
-                                        lim["spec_reviews"]))
+                                        lim["spec_reviews"], width))
     if p.get("waiting"):
-        parts.append(_dash_waiting(p["waiting"], lim["waiting"]))
+        parts.append(_dash_waiting(p["waiting"], lim["waiting"], width))
     if side:
-        half = (width - 2) * 2 // 5             # the backlog has more columns: 3:2
         grid = Table.grid(expand=True, padding=(0, 2))
         grid.add_column(ratio=3)
         grid.add_column(ratio=2)
-        grid.add_row(_dash_backlog(p["backlog"], lim["backlog"]),
+        grid.add_row(_dash_backlog(p["backlog"], lim["backlog"], width - 2 - half),
                      _dash_delivered(p["delivered"], recent_hours, half, lim["delivered"]))
         parts.append(grid)
     else:
-        parts.append(_dash_backlog(p["backlog"], lim["backlog"]))
+        parts.append(_dash_backlog(p["backlog"], lim["backlog"], width))
         parts.append(_dash_delivered(p["delivered"], recent_hours, width, lim["delivered"]))
     return parts
 
@@ -1262,6 +1348,10 @@ def _dashboard(p: dict, width: int = 120, recent_hours: int = 24, height=None,
     (SPEC-0326), so nothing is pushed off the screen."""
     head = _dash_header(p, width)
     bottom = _bottom_sections(p, width, recent_hours)
+    tight = height is not None and (_lines(head, width) + _lines(Group(*bottom), width)
+                                    + 2 * len(p["active"]) + 1 > int(height))
+    if tight:                       # SPEC-0682: tall rows must not push the frame off screen
+        bottom = _bottom_sections(p, width, recent_hours, tight=True)
     budget = None
     if height is not None:
         budget = int(height) - _lines(head, width) - _lines(Group(*bottom), width) - 1
@@ -1271,7 +1361,7 @@ def _dashboard(p: dict, width: int = 120, recent_hours: int = 24, height=None,
         # SPEC-0351: lines the active region leaves unused go to the truncated sections
         spare = budget - _lines(region, width)
         while spare > 0:
-            alt = _bottom_sections(p, width, recent_hours, spare)
+            alt = _bottom_sections(p, width, recent_hours, spare, tight)
             over = _lines(Group(*alt), width) - _lines(Group(*bottom), width) - spare
             if over <= 0:
                 bottom = alt
@@ -1904,6 +1994,7 @@ def attach(queue_group):
         if as_json:
             _dump_json(payload)
             return
+        WN.Namer(cfg).annotate(payload["items"])
         console.print(_queue_table(payload))
 
     # SPEC-0345: `nw queue status` is `nw queue list` (the items carry `held_by`)
@@ -1922,11 +2013,10 @@ def attach(queue_group):
         if as_json:
             _dump_json({"schema": "nw.queue.backlog.v1", "items": items})
             return
-        table = _backlog_table([{"campaign": b["campaign"], "spec_id": b["spec_id"] or b.get("idea_id"),
-                                 "kind": b.get("kind"), "label": b.get("label"),
-                                 "project": b.get("project"), "title": b.get("title"),
-                                 "age_s": b["age_s"], "backlog": b} for b in items])
-        console.print(table)
+        rows = [{"campaign": b["campaign"], "spec_id": b["spec_id"], "idea_id": b.get("idea_id"),
+                 "kind": b.get("kind"), "label": b.get("label"), "project": b.get("project"),
+                 "title": b.get("title"), "age_s": b["age_s"], "backlog": b} for b in items]
+        console.print(_backlog_table(WN.Namer(cfg).annotate(rows)))
 
     @queue_group.command("graph")
     @click.option("--project", shell_complete=C.complete_project, help="filter by project "
@@ -1941,6 +2031,10 @@ def attach(queue_group):
         if as_json:
             _dump_json(g)
             return
+        namer = WN.Namer(cfg)
+        for n in g["nodes"]:
+            n["_names"] = (namer.campaign(n["campaign"], n) if n.get("campaign")
+                           else namer.spec(n.get("project"), n["id"]))
         console.print(_graph_render(g, console.width))
 
     @queue_group.command("roadmap")
@@ -1983,8 +2077,13 @@ def attach(queue_group):
         if as_json:
             _dump_json(doc)
             return
-        for line in FC.text_lines(doc):
-            console.print(Text(line), soft_wrap=True)
+        if doc["campaigns"]:
+            WN.Namer(cfg).annotate(doc["campaigns"])
+        for row, line in zip(doc["campaigns"] or [None], FC.text_lines(doc)):
+            text = Text(line)
+            if row:                                     # SPEC-0682: the tag leads the line
+                text = Text.assemble(WN.row_tag(row), "  ", text)
+            console.print(text, soft_wrap=True)
 
     @queue_group.command("unqueued")
     @click.option("--project", shell_complete=C.complete_project, help="filter by project")
@@ -2001,6 +2100,10 @@ def attach(queue_group):
         if as_json:
             _dump_json(u)
             return
+        namer = WN.Namer(cfg)
+        for it in u["items"]:
+            it["_names"] = (namer.idea(it["id"], it.get("project"))[0] if it.get("kind") == "idea"
+                            else namer.spec(it.get("project"), it["id"]))
         console.print(_unqueued_table(u["items"], console.width))
 
     @queue_group.command("prioritize")
@@ -2131,8 +2234,15 @@ def attach(queue_group):
         def frame():
             tty = stdout_is_tty(console)
             h = height or (console.height if tty else DEFAULT_HEIGHT)
-            return _dashboard(payload(), console.width, recent_hours, h,
-                              fill=bool(height) or tty)
+            p = payload()
+            namer = WN.Namer(cfg)                   # the link map is kept and rechecked
+            for key in ("active", "needs_you", "conductor_handling", "waiting", "backlog",
+                        "delivered"):
+                namer.annotate(p.get(key) or [])
+            for r in p.get("spec_reviews") or []:
+                if r.get("spec_id"):
+                    r["_names"] = namer.spec(None, r["spec_id"])
+            return _dashboard(p, console.width, recent_hours, h, fill=bool(height) or tty)
 
         if once:
             console.print(frame())

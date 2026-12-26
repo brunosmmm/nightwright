@@ -83,11 +83,9 @@ def test_every_state_has_a_style():
         assert R.state_style(st), st
 
 
-def test_project_style_is_stable_and_distinguishes():
-    assert R.project_style("Meta-Tools") == R.project_style("Meta-Tools")
-    assert R.project_style(None) == "dim"
-    assert len({R.project_style(p) for p in ("Meta-Tools", "comfort-assistant", "a", "b")}) > 1
-
+def test_project_text_is_the_project_tag():
+    assert R.project_text(None).plain == "no project"
+    assert not hasattr(R, "project_style")           # SPEC-0682: no color from the name
 
 def test_plan_keeps_key_colon_value_lines():
     c = Console(file=io.StringIO(), width=100)

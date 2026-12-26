@@ -164,7 +164,7 @@ def test_no_line_exceeds_width(tmp_path, width, plain, fn_name):
 def test_all_columns_present(tmp_path, width, plain):
     out = _render(R.ideas, _seeded(tmp_path), width=width, plain=plain)
     header = next(ln for ln in out.splitlines() if " id " in ln and "idea" in ln)
-    for col in ("id", "state", "kind", "project", "updated", "idea"):
+    for col in ("id", "state", "kind", "updated", "idea"):
         assert col in header, f"{col} missing at {width} (plain={plain})"
 
 

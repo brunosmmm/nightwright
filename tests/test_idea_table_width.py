@@ -59,7 +59,9 @@ def _render(fn, cfg, width, **kw):
 
 
 def _rows(out):
-    return [ln for ln in out.splitlines() if "IDEA-" in ln]
+    """The first line of each row: the one led by the project tag (SPEC-0682)."""
+    return [ln for ln in out.splitlines()
+            if ln.lstrip().startswith(("Meta-Tools", "AI-workstreams"))]
 
 
 WIDTHS = [200, 120, 80, 60]
@@ -113,7 +115,7 @@ def test_ideas_keeps_all_columns_when_narrow(tmp_path, width):
     """Regression guard for the rejected Rich-flex alternative, where `kind` vanished at <=80."""
     out = _render(R.ideas, _seeded(tmp_path), width)
     header = next(ln for ln in out.splitlines() if " id " in ln and "idea" in ln)
-    for col in ("id", "state", "kind", "project", "idea"):
+    for col in ("id", "state", "kind", "idea"):
         assert col in header, f"column {col!r} missing at width {width}: {header!r}"
 
 
@@ -121,7 +123,7 @@ def test_ideas_keeps_all_columns_when_narrow(tmp_path, width):
 def test_next_keeps_all_columns_when_narrow(tmp_path, width):
     out = _render(R.next_ideas, _seeded(tmp_path), width)
     header = next(ln for ln in out.splitlines() if " id " in ln and "idea" in ln)
-    for col in ("id", "state", "kind", "project", "next", "idea"):
+    for col in ("id", "state", "kind", "next", "idea"):
         assert col in header, f"column {col!r} missing at width {width}: {header!r}"
 
 
@@ -146,7 +148,7 @@ def test_truncation_is_marked(tmp_path, width):
     rejected letting Rich flex the column."""
     out = _render(R.ideas, _seeded(tmp_path), width)
     # Match by id: at narrow widths the word "Unified" itself may be clipped to "Unifie…".
-    long_row = next(ln for ln in _rows(out) if "IDEA-001" in ln)
+    long_row = next(ln for ln in _rows(out) if "Meta-Tools" in ln)
     assert "…" in long_row, f"headline cropped without a marker at {width}: {long_row!r}"
 
 
@@ -233,9 +235,8 @@ def test_ideas_and_next_tables_show_open_clock_glyph(tmp_path):
     ideas_out = _render(R.ideas, cfg, 200)
     next_out = _render(R.next_ideas, cfg, 200)
     for out in (ideas_out, next_out):
-        rows = _rows(out)
-        clocked = [ln for ln in rows if "IDEA-001" in ln]
-        idle = [ln for ln in rows if "IDEA-002" in ln]
+        clocked = [ln for ln in out.splitlines() if "IDEA-001 / " in ln]
+        idle = [ln for ln in out.splitlines() if "IDEA-002 / " in ln]
         assert clocked and "◕" in clocked[0]
         assert idle and "◕" not in idle[0]
     # JSON id stays bare (agents use clock_open)

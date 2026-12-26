@@ -209,7 +209,7 @@ def test_spec_0075_width_invariants_hold(tmp_path, width):
         console._width, console._height = prev_w, prev_h
 
     header = next(ln for ln in out.splitlines() if " id " in ln and "idea" in ln)
-    for col in ("id", "state", "kind", "project", "updated", "idea"):
+    for col in ("id", "state", "kind", "updated", "idea"):
         assert col in header, f"{col} missing at {width}"
     for ln in out.splitlines():
         assert len(ln) <= width, f"{len(ln)} > {width}: {ln!r}"

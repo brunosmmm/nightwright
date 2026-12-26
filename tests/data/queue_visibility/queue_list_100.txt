@@ -1,14 +1,27 @@
 Active (1/2) · no loop running                                                                      
-campaign                  state          title              park         pri   cost       project   
+campaign                  state          title                   park         pri   cost       loops
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-SPEC-0341-20261031-c0de   PARKED         Coordinator re-…   budget_cap     3   $1.25/10   Meta-Tools
-SPEC-0340-20261031-9b1c   GATING         Failed-first lo…                  2   $1.25/10   Meta-Tools
-SPEC-0338-20261031-23a7   IMPLEMENTING   Remote gate dis…                  1   $1.25/10   Meta-Tools
-Waiting for a slot (1)                                                                              
-campaign                  continues at   title             pri   project      loops   size   waiting
-────────────────────────────────────────────────────────────────────────────────────────────────────
-SPEC-0342-20261031-d00d   IMPLEMENTING   nw workers boo…     1   Meta-Tools   1/3     -           4m
+Meta-Tools                                                                                          
+SPEC-0341-20261031-c0de   PARKED         Coordinator re-attac…   budget_cap     3   $1.25/10   1/3  
+no idea                                                                                             
+SPEC-0340                                                                                           
+SPEC-0340-20261031-9b1c   GATING         Failed-first loop ga…                  2   $1.25/10   1/3  
+no idea                                                                                             
+SPEC-0339                                                                                           
+SPEC-0338-20261031-23a7   IMPLEMENTING   Remote gate dispatch…                  1   $1.25/10   1/3  
+no idea                                                                                             
+SPEC-0338                                                                                           
+Waiting for a slot (1)                                                                      
+campaign                  continues at   title                  pri   loops   size   waiting
+────────────────────────────────────────────────────────────────────────────────────────────
+Meta-Tools                                                                                  
+SPEC-0342-20261031-d00d   IMPLEMENTING   nw workers bootstrap     1   1/3     -           4m
+no idea                                                                                     
+SPEC-0341                                                                                   
 Backlog (1)                                                                                         
-#   campaign                  state    title               waiting on               pri   project   
+#   campaign                  state    title                         waiting on     pri   size   age
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-1   SPEC-0343-20261031-e1e1   QUEUED   Lost-job retry a…   ⧗ SPEC-0337, SPEC-0399     2   Meta-Tools
+    Meta-Tools                                                                                      
+1   SPEC-0343-20261031-e1e1   QUEUED   Lost-job retry across work…   ⧗ SPEC-0337,     2   -      4m 
+    no idea                                                          SPEC-0399                      
+    SPEC-0342                                                                                       

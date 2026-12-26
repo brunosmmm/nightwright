@@ -227,7 +227,7 @@ def test_layout_picks_the_densest_style_that_fits():
     assert CQ.active_region(items, 100, 14)[0] == "row"
     density, rows = CQ.active_region(items, 100, 3)
     text = _plain(rows, 100)
-    assert density == "row" and "+3 more" in text and len(text.splitlines()) == 3
+    assert density == "row" and "+4 more" in text and len(text.splitlines()) == 3
     # columns: 1, 2 at >= 140, 3 at >= 210
     assert [CQ.card_columns(w, 5) for w in (139, 140, 209, 210)] == [1, 2, 2, 3]
     assert CQ.card_columns(300, 1) == 1
@@ -270,9 +270,9 @@ def test_bottom_sections_truncate_with_more_rows(tmp_path):
     p = Q.dashboard_payload(cfg, recent=8)
     for width in (100, 160):
         out = _plain(CQ._dashboard(p, width, 24, height=30, fill=False), width)
-        assert "Backlog (7)" in out and "+3 more" in out           # 4 of 7 shown
-        assert "Recently delivered (8" in out                     # 5 of 8 shown
-        assert "Conductor handling (6)" in out and "+2 more" in out
+        assert "Backlog (7)" in out and "+6 more" in out           # 1 of 7: rows are 4 lines
+        assert "Recently delivered (8" in out                     # 1 of 8 shown
+        assert "Conductor handling (6)" in out and "+5 more" in out
         assert "Active (6)  row view" in out
         lines = out.splitlines()
         assert lines[-1].strip(), "no trailing blank: the delivered rows end the frame"

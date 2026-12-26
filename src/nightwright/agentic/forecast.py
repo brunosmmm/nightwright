@@ -512,9 +512,10 @@ def range_text(forecast: dict) -> str:
 
 def text_lines(doc: dict) -> list[str]:
     """`nw queue forecast` without `--json`, one line per campaign."""
+    from .. import worknames as WN
     out = []
     for row in doc["campaigns"]:
-        bits = [row["campaign"], row["spec_id"] or "—", str(row["state"]),
+        bits = [row["campaign"], WN.name_of(row), str(row["state"]),
                 range_text(row["forecast"])]
         current = row["current"]
         if current and current["kind"] == "wait":

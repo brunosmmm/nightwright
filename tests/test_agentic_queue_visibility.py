@@ -164,7 +164,9 @@ def test_cli_lists_never_cut_ids_or_states(snap, monkeypatch, width):
             assert f"{state[:-1]}…" not in row
         for line in (l for l in lines if any(cid in l for cid in IDS.values())):
             cells = [c for c in line.split("  ") if c.strip()]
-            assert len(cells) >= 3, (args, line)                # id, state, a title cell
+            # id, state, a title cell; below 80 the waiting-on names are never cut
+            # (SPEC-0682), so the title goes under the id
+            assert len(cells) >= (3 if width >= 80 else 2), (args, line)
 
 
 def test_drop_order_follows_ranks(snap):
@@ -172,14 +174,14 @@ def test_drop_order_follows_ranks(snap):
     blocked-by and park reason fold into the title when dropped."""
     cfg, _ = snap
     tables = _tables(cfg)
-    rank = {"blocked by": 1, "waiting on": 1, "park": 2, "pri": 3, "cost": 4, "project": 5,
+    rank = {"blocked by": 1, "waiting on": 1, "park": 2, "pri": 3, "cost": 4,
             "loops": 6, "size": 7, "tone": 7, "profile": 7, "age": 8, "updated": 8}
     full = {name: set().union(*_headers(_render(t(160), 160))) for name, t in tables.items()}
-    assert {"park", "pri", "cost", "project", "loops", "size", "tone", "profile",
+    assert {"park", "pri", "cost", "loops", "size", "tone", "profile",
             "age"} <= full["queue_list"]
-    assert {"blocked by", "park", "pri", "cost", "project", "loops", "updated"} <= \
+    assert {"blocked by", "park", "pri", "cost", "loops", "updated"} <= \
         full["campaign_list"]
-    assert {"waiting on", "pri", "project", "size", "age"} <= full["queue_backlog"]
+    assert {"waiting on", "pri", "size", "age"} <= full["queue_backlog"]
     for name, table in tables.items():
         wide = _headers(_render(table(160), 160))
         for width in range(60, 161, 5):
@@ -321,6 +323,7 @@ def dag(tmp_path):
 def test_graph_tree_reference_cycles_and_stubs(dag, monkeypatch):
     cfg, _ = dag
     _cols(monkeypatch, 120)
+    _cols(monkeypatch, 200)                          # names make the lines longer
     r = run_cli(cfg, monkeypatch, ["queue", "graph"])
     assert r.exit_code == 0, r.output
     out = r.output
@@ -328,14 +331,14 @@ def test_graph_tree_reference_cycles_and_stubs(dag, monkeypatch):
     pos = lambda s: next(i for i, l in enumerate(lines) if s in l)        # noqa: E731
     # dependents under their dependencies
     assert pos("SPEC-0020  IMPLEMENTING") < pos("SPEC-0021  QUEUED") < pos("SPEC-0022  QUEUED")
-    assert "↑ SPEC-0022 (above)" in out                     # shared C: once in full, once as ref
+    assert "↑ no idea / SPEC-0022 (above)" in out                     # shared C: once in full, once as ref
     assert sum(1 for l in lines if "SPEC-0022  QUEUED" in l) == 1
     assert "SPEC-0026  accepted, no campaign" in out        # stub for the unqueued dependency
-    assert "↑ SPEC-0021 (above)" in out                     # B under its second root X
+    assert "↑ no idea / SPEC-0021 (above)" in out                     # B under its second root X
     cyc = pos("Cycles")
     assert pos("SPEC-0024  QUEUED") > cyc and pos("SPEC-0025  QUEUED") > cyc
-    assert "SPEC-0024 ⇄ SPEC-0025" in out
-    assert "⧗ waiting on SPEC-0020, SPEC-0026" in out      # B waits on A and the stub X
+    assert "no idea / SPEC-0024 ⇄ no idea / SPEC-0025" in out
+    assert "⧗ waiting on no idea / SPEC-0020, no idea / SPEC-0026" in out      # B waits on A and the stub X
 
 
 def test_graph_json_and_project_external(dag, monkeypatch):

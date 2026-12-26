@@ -74,6 +74,15 @@ def _git_guard_installed(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _project_colors_dir(monkeypatch, tmp_path_factory):
+    """SPEC-0682: a project tag rendered without a config stores its color slot under the data
+    dir. No test may write the user's."""
+    from nightwright import worknames
+    colors = str(tmp_path_factory.mktemp("project-colors"))
+    monkeypatch.setattr(worknames, "_data_dir", lambda: colors)
+
+
+@pytest.fixture(autouse=True)
 def _git_identity(monkeypatch):
     """Hermetic commits: many tests build throwaway repos and `git commit` in them. A sandbox with
     no global user.name/user.email (the queue's gate runner) would exit 128, so give every test an

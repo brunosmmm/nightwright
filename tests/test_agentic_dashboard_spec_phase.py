@@ -119,7 +119,7 @@ def test_title_sources(env):
     assert Q._spec_title(st) == "Trivial feature"        # merged: the worktree is gone
     st["spec"]["rel_path"] = "docs/specs/nope.md"
     assert Q._spec_title(st) is None
-    assert str(CQ._human_title({"spec_id": "SPEC-0001", "spec_title": None})) == "SPEC-0001"
+    assert str(CQ._human_title({"spec_id": "SPEC-0001", "spec_title": None})) == "no project no idea / SPEC-0001"
 
 
 def test_title_sits_inside_the_card(env):
@@ -129,7 +129,7 @@ def test_title_sits_inside_the_card(env):
     out = _text(CQ._active_panel(_item(cfg, cid)), 160)
     assert HEADING in out and "writing…" not in out
     titled = str(CQ._human_title({"spec_id": "SPEC-0001", "spec_title": HEADING}))
-    assert titled.startswith("SPEC-0001  ") and HEADING in titled and "…" not in titled
+    assert titled.startswith("no project no idea / SPEC-0001  ") and HEADING in titled and "…" not in titled
 
 
 @pytest.mark.parametrize("width", [80, 160])

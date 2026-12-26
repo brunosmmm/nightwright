@@ -12,6 +12,7 @@ from rich import box
 from rich.cells import cell_len
 from rich.panel import Panel
 from rich.prompt import Prompt
+from rich.text import Text
 from rich.table import Table
 
 from .spec_links import link_value
@@ -1119,6 +1120,33 @@ def _idea_id_label(prow) -> str:
     return prefix + (prow.get("id") or "")
 
 
+def _idea_name_cells(cfg, rows, prows, *, tag=True) -> None:
+    """SPEC-0682: `_name_cell` (the project tag, then each of the idea's specs as `IDEA-n /
+    SPEC-n`, stacked below 120 columns) and `_id`, the same text for the width planner."""
+    from . import worknames as WN
+    namer = WN.Namer(cfg)
+    stacked = console.width < WN.STACK_BELOW
+    for tk, prow in zip(rows, prows):
+        found = namer.idea(prow.get("id"), prow.get("project") or None) if prow.get("id") else []
+        mark = "◕ " if prow.get("clock_open") else "  "
+        style = "cyan" if prow.get("clock_open") else "dim"
+        cell = Text()
+        if tag:
+            own = (tk.properties.get("PROJECT") or "").strip()
+            cell.append_text(WN.project_tag(own or (found[0]["project"] if found else None),
+                                            cfg=cfg))
+        lines = []
+        for names in found:                             # one line per spec; the idea once
+            parts = WN.work_name(names, stacked=stacked).split("\n")
+            lines += [p for p in parts if not (stacked and p in lines)]
+        for i, line in enumerate(lines):
+            if cell:
+                cell.append("\n")
+            cell.append(("  " if i else mark) + line, style=style)
+        prow["_name_cell"] = cell
+        prow["_id"] = cell.plain
+
+
 def _meta_widths(prows, keys):
     """Rendered width each metadata column needs for `prows`: the widest cell (bounded by the
     column's cap), never below the column's min_width or its own header."""
@@ -1128,8 +1156,9 @@ def _meta_widths(prows, keys):
         # `updated` renders as a short relative age, not the raw stamp, so measure what is shown.
         # SPEC-0140: `id` measures `_id` (glyph + id), same pattern as `_kind` / `_age`.
         if k == "id":
-            widest = max(
-                (cell_len(str(r.get("_id") or _idea_id_label(r))) for r in prows),
+            widest = max(                       # SPEC-0682: `_id` may be several lines
+                (cell_len(line) for r in prows
+                 for line in str(r.get("_id") or _idea_id_label(r)).split("\n")),
                 default=0)
         else:
             cell = {"updated": "_age", "kind": "_kind"}.get(k, k)
@@ -1184,8 +1213,11 @@ def _print_idea_tree(cfg, tree, *, plain=False):
     row clips with an ellipsis rather than being silently cropped. Context ancestors — kept so a
     matched child is never orphaned — render dim.
     """
+    from . import worknames as WN
+    namer = WN.Namer(cfg)
     for group in tree:
-        console.print(f"[bold blue]▾ {group['project']}[/]  [dim]{group['count']}[/]")
+        console.print(Text.assemble(("▾ ", "bold blue"), WN.project_tag(group["project"], cfg=cfg),
+                                    (f"  {group['count']}", "dim")))
         stack = [(n, 1) for n in reversed(group["nodes"])]
         while stack:
             node, depth = stack.pop()
@@ -1202,7 +1234,10 @@ def _print_idea_tree(cfg, tree, *, plain=False):
                 stack.extend((c, depth + 1) for c in reversed(node["children"]))
                 continue
             kind = _kind_cell(row.get("kind") or "idea", plain)
-            id_label = _idea_id_label(row)
+            found = namer.idea(row.get("id")) if row.get("id") else []
+            id_label = ("◕ " if row.get("clock_open") else "  ") + ", ".join(
+                WN.work_name(n) for n in found)
+            budget = max(12, budget - max(0, len(id_label) - 12))
             id_style = "cyan" if row.get("clock_open") else "dim"
             console.print(
                 f"{indent}[dim]{marker}[/][{id_style}]{id_label}[/] {kind} "
@@ -1291,7 +1326,6 @@ def ideas(cfg, *, state=None, all_done=False, as_json=False, kind=None, plain=Fa
     for tk, prow in zip(rows, prows):                       # SPEC-0077: relative age per row
         prow["_age"] = _age(prow.get("updated"), now=dt.datetime.now(cfg.get("_tz")))
         prow["_kind"] = _kind_cell(prow["kind"], plain)          # SPEC-0085
-        prow["_id"] = _idea_id_label(prow)                       # SPEC-0140
         prow["pri"] = tk.priority or ""                          # SPEC-0093
         n_open = prow.get("open_questions") or 0                 # SPEC-0110
         prow["q"] = str(n_open) if n_open else ""
@@ -1307,7 +1341,8 @@ def ideas(cfg, *, state=None, all_done=False, as_json=False, kind=None, plain=Fa
     show_q = any(p["q"] for p in prows)
     show_epic = any(p["epic"] for p in prows)                # SPEC-0116, same rule
     optional = (("pri",) if show_pri else ()) + (("q",) if show_q else ())
-    tail = ("kind", "project") + (("epic",) if show_epic else ()) + ("updated",)
+    tail = ("kind",) + (("epic",) if show_epic else ()) + ("updated",)
+    _idea_name_cells(cfg, rows, prows)
     if searching:
         keys = ("score", "id", "state") + optional + tail
     else:
@@ -1321,17 +1356,12 @@ def ideas(cfg, *, state=None, all_done=False, as_json=False, kind=None, plain=Fa
     for tk, prow in zip(rows, prows):
         st = _state_style(tk)                    # headline: open vs done, unchanged
         sst = _idea_state_style(tk)              # state cell: hue (SPEC-0082)
-        proj = prow.get("project", "")
         cells = []
         for k in keys:
             if k == "score":
                 cells.append(f"[cyan]{_clip(prow['score'], widths['score'])}[/]")
             elif k == "id":
-                label = _clip(prow.get("_id") or _idea_id_label(prow), widths["id"])
-                if prow.get("clock_open"):
-                    cells.append(f"[cyan]{label}[/]")
-                else:
-                    cells.append(f"[dim]{label}[/]")
+                cells.append(prow["_name_cell"])         # SPEC-0682: never clipped
             elif k == "state":
                 cells.append(
                     f"[{sst}]{_clip(prow['state'] or '·', widths['state'])}[/]" if sst
@@ -1342,8 +1372,6 @@ def ideas(cfg, *, state=None, all_done=False, as_json=False, kind=None, plain=Fa
                 cells.append(f"[yellow]{_clip(prow['q'], widths['q'])}[/]" if prow["q"] else "")
             elif k == "kind":
                 cells.append(f"[magenta]{_clip(prow['_kind'], widths['kind'])}[/]")
-            elif k == "project":
-                cells.append(f"[green]{_clip(proj, widths['project'])}[/]" if proj else "")
             elif k == "epic":
                 cells.append(f"[magenta]{_clip(prow['epic'], widths['epic'])}[/]"
                              if prow["epic"] else "")
@@ -1388,8 +1416,8 @@ def next_ideas(cfg, *, all_done=False, as_json=False, plain=False, state=None, k
     prows = [idea_row(cfg, tk) for tk in rows]
     for prow in prows:                                           # SPEC-0085
         prow["_kind"] = _kind_cell(prow["kind"], plain)
-        prow["_id"] = _idea_id_label(prow)                       # SPEC-0140
-    keys = ("id", "state", "kind", "project", "next")
+    _idea_name_cells(cfg, rows, prows)                           # SPEC-0682
+    keys = ("id", "state", "kind", "next")
     widths, budget = _idea_table_widths(prows, keys)
 
     t = Table(box=box.SIMPLE_HEAVY, header_style="dim", pad_edge=False)
@@ -1400,15 +1428,10 @@ def next_ideas(cfg, *, all_done=False, as_json=False, plain=False, state=None, k
     for tk, prow in zip(rows, prows):
         st = _state_style(tk)                    # headline: open vs done, unchanged
         sst = _idea_state_style(tk)              # state cell: hue (SPEC-0082)
-        proj = prow.get("project", "")
-        id_label = _clip(prow.get("_id") or _idea_id_label(prow), widths["id"])
-        id_cell = (f"[cyan]{id_label}[/]" if prow.get("clock_open")
-                   else f"[dim]{id_label}[/]")
-        t.add_row(id_cell,
+        t.add_row(prow["_name_cell"],
                   f"[{sst}]{_clip(prow['state'] or '·', widths['state'])}[/]" if sst
                   else _clip(prow["state"] or "·", widths["state"]),
                   f"[magenta]{_clip(prow['_kind'], widths['kind'])}[/]",
-                  f"[green]{_clip(proj, widths['project'])}[/]" if proj else "",
                   _clip(prow["next"], widths["next"]),
                   f"[{st}]{_clip(prow['heading'], budget)}[/]")
     console.print(t)

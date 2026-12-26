@@ -195,9 +195,9 @@ def test_show_lists_split_parts(tmp_path, monkeypatch):               # SPEC-029
     r = _run(cfg, monkeypatch, ["campaign", "show", "SPEC-0005-20261030-cccc"])
     assert r.exit_code == 0, r.output
     assert "split of SPEC-0005 into 3 parts" in r.output
-    assert "part 1: SPEC-0101 First half" in r.output
-    assert "part 2: SPEC-0102 Second half" in r.output
-    assert "part 3: (pending) Rest" in r.output
+    assert "part 1: no idea / SPEC-0101  First half" in r.output
+    assert "part 2: no idea / SPEC-0102  Second half" in r.output
+    assert "part 3: (pending)  Rest" in r.output
 
 
 # ---- SPEC-0425: note attribution -------------------------------------------------------------

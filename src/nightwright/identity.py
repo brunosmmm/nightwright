@@ -6,6 +6,9 @@ explicit: `"none"` (decided) or `"not recorded"` (missing). It only reads, and a
 source never raises. Idea ids in records are local output only (SPEC-0535)."""
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import re
 from collections import defaultdict
 from dataclasses import dataclass
@@ -680,3 +683,134 @@ class Index:
         return {"schema": LINKS_SCHEMA, "findings": findings,
                 "summary": {"items": items, "findings": len(findings),
                             "waits_not_recorded": waits_unknown}}
+
+
+# ---- links for display (SPEC-0682) ----------------------------------------------------------
+
+_LINKS_CACHE_SCHEMA = "nw.identitylinks.v1"
+_LINKS_MEMO: dict = {}                              # data dir -> (signature, map)
+
+
+class _Sources(Index):
+    """The files `Index` reads for links, listed without parsing any of them."""
+
+    def __init__(self, cfg):
+        self.cfg, self.specs, self.unreadable, self.paths = cfg, {}, False, []
+        self._load_specs()
+        self._load_campaigns()
+
+    def _read(self, path):
+        self.paths.append(Path(path))
+        return None, ""
+
+
+def _links_signature(cfg) -> str:
+    paths = [*_Sources(cfg).paths, *(Path(p) for p in ORG._iter_org_paths(cfg))]
+    seen = [_LINKS_CACHE_SCHEMA, list(cfg.get("org_idea_keywords") or [])]
+    for path in sorted({str(p) for p in paths}):
+        try:
+            st = os.stat(path)
+            seen.append([path, st.st_mtime_ns, st.st_size])
+        except OSError:
+            seen.append([path, None, None])
+    return hashlib.sha256(json.dumps(seen).encode()).hexdigest()
+
+
+def _iso(value):
+    return value.isoformat() if value else None
+
+
+def _build_links(cfg) -> dict:
+    index = Index(cfg)
+    specs = {f"{key[0]}\t{key[1]}": {"idea_id": idea_id, "why": why or "",
+                                     "created": _iso(_as_date(index.specs[key].fm.get("created")))}
+             for key, (idea_id, _task, why) in index.spec_idea.items()}
+    ideas = {}
+    for iid, carriers in index.ideas.items():
+        task = _newest(carriers)
+        named = (link_value(task.properties, "SPEC") or "").split()
+        stamp = _idea_created(task)
+        ideas[iid] = {"project": link_value(task.properties, "PROJECT"),
+                      "spec": _canon(named[0]) if named else None,
+                      "created": _iso(stamp.date() if stamp else None),
+                      "specs": [list(k) for k in index.idea_specs.get(id(task)) or []]}
+    return {"specs": specs, "ideas": ideas, "unreadable": index.unreadable}
+
+
+def link_map(cfg) -> dict:
+    """SPEC-0682: the links `Index` finds, cached in `<data_dir>/cache/identity-links.json` and
+    rebuilt only when a file they come from changes. `specs` is keyed `project\\tSPEC-ID`, `ideas`
+    by idea id. A failed read yields an empty, `unreadable` map, never an error."""
+    try:
+        data_dir = Path(cfg["data_dir"])
+        signature = _links_signature(cfg)
+        memo = _LINKS_MEMO.get(str(data_dir))
+        if memo and memo[0] == signature:
+            return memo[1]
+        cache = data_dir / "cache" / "identity-links.json"
+        links = None
+        try:
+            doc = json.loads(cache.read_text(encoding="utf-8"))
+            if doc["signature"] == signature:
+                links = {k: doc[k] for k in ("specs", "ideas", "unreadable")}
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        if links is None:
+            links = _build_links(cfg)
+            tmp = cache.with_name(f"{cache.name}.{os.getpid()}.tmp")
+            try:
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                tmp.write_text(json.dumps({"signature": signature, **links}), encoding="utf-8")
+                os.replace(tmp, cache)
+            except OSError:
+                pass                                # an unwritable cache is ignored
+        _LINKS_MEMO[str(data_dir)] = signature, links
+        return links
+    except Exception:                               # noqa: BLE001 - a name never fails a surface
+        return {"specs": {}, "ideas": {}, "unreadable": True}
+
+
+def _names(project, idea_id, spec_id, kind="work") -> dict:
+    return {"project": project, "kind": kind, "idea_id": idea_id, "spec_id": spec_id}
+
+
+def names_of_campaign(links, state) -> dict:
+    """`Index.of_campaign`'s project, kind, idea and spec, with two display rules of its own:
+    a spec the state or the idea's `:SPEC:` names is shown even with no file, and the state's
+    idea fills in for a spec that names none (`missing` only, date rule)."""
+    project = state.get("project") or INTERNAL_PROJECT
+    kind = _campaign_kind(state)
+    if kind != "work":
+        return _names(project, NONE, NONE, kind)
+    spec_id = state.get("spec_id")
+    iid = (state.get("idea") or {}).get("id")
+    iid = _canon(iid) if iid else None
+    idea = links["ideas"].get(iid) if iid else None
+    spec = links["specs"].get(f"{project}\t{spec_id}")
+    if spec is not None:
+        idea_id = spec["idea_id"]
+        if (spec["why"] == "missing" and idea and idea["created"] and spec["created"]
+                and idea["created"] <= spec["created"]):            # ISO dates sort as dates
+            idea_id = iid
+        return _names(project, idea_id, spec_id)
+    if not spec_id:
+        unresolved = idea and not idea["specs"] and idea["spec"]
+        spec_id = idea["spec"] if unresolved else NONE
+    return _names(project, iid if idea else UNKNOWN, spec_id)
+
+
+def names_of_spec(links, project, spec_id) -> dict:
+    """The names of one spec; an id with no file is still shown."""
+    sid = _canon(spec_id)
+    spec = links["specs"].get(f"{project}\t{sid}")
+    return _names(project or UNKNOWN, spec["idea_id"] if spec else UNKNOWN, sid or UNKNOWN)
+
+
+def names_of_idea(links, idea_id) -> list[dict]:
+    """One entry per spec of the idea, else one for the idea; [] for an unknown id."""
+    iid = _canon(idea_id)
+    idea = links["ideas"].get(iid)
+    if idea is None:
+        return []
+    return ([_names(project, iid, sid) for project, sid in idea["specs"]]
+            or [_names(idea["project"] or UNKNOWN, iid, idea["spec"] or NONE)])
