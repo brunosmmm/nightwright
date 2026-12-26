@@ -257,13 +257,20 @@ and bare campaign columns, applies the rule and adds them to these tables.
 - Loop 1: updated the old expectations in `test_agentic_decisions.py` (the confirmation line) and
   `test_tui_escalations_model.py` (the answer view); both pass. The affected-test selection was
   not run here; it is left to the queue's gates.
+- Loop 3: added cases to `test_work_names_messages.py` and `test_tui_work_names.py` for removed
+  and federated campaign ids, the producers and followers, the herdr watcher and the TUI panes.
+  Both files pass, as do `test_tui_budget.py`, `test_agentic_decisions.py` and `test_herdr.py`;
+  `test_tiers.py --check` exits 0. The affected tests are left to the queue's gates.
 
 ### As shipped
 
 - Design's `nw campaign timeline` header is `nw campaign history <id>` (the command with the
   timeline; there is no `timeline` command): tag and name are its first line.
 - A campaign with nothing on record (no readable state) prints no name in event and mailbox lines,
-  tables and tab labels; `message_names` itself still returns `not recorded` values.
+  blocks, tables, tab labels and messages; `message_names` itself still returns `not recorded`
+  values. An escalation for such a campaign shows its record's own project and spec.
+- Merge and repair names are built without the link map.
+- The queue tab has no project heading or project filter, so its rows always carry the tag.
 - Mailbox threads table: the `campaign` column now comes before `subject`, so the name is on screen
   at 80 columns.
 - The steward display drops the cost, then the loop, then shortens the role's project.

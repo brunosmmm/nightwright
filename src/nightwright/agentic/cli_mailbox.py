@@ -168,7 +168,8 @@ def mailbox_list(cfg, to, unanswered, as_json):
             console.print()
             console.print("  ".join(head), markup=False, highlight=False)
             if cid := msg.get("campaign"):
-                console.print(WN.tagged(namer.campaign(cid), cfg=cfg))
+                if names := namer.known(cid):
+                    console.print(WN.tagged(names, cfg=cfg))
                 console.print(cid, markup=False, highlight=False)
             console.print(Text(str(msg["text"])))
         return
@@ -196,6 +197,6 @@ def mailbox_thread(cfg, msg_id, as_json):
     if as_json:
         _dump_json({"schema": "nw.mailbox.thread.v1", "id": msg_id, "messages": msgs})
         return
-    namer = WN.Namer(cfg)
+    names = WN.Cached(cfg)
     for m in msgs:
-        console.print(R.message(m, namer.campaign), highlight=False)
+        console.print(R.message(m, names), highlight=False)

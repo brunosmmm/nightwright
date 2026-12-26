@@ -228,6 +228,12 @@ def test_mailbox_views(store, monkeypatch, width):
     out = _run("mailbox", "list", "--to", "conductor")
     _has(out, "Meta-Tools", "IDEA-1630", "SPEC-0655", BOTH, "no campaign")
     assert "no idea" not in out                         # nothing behind it: no invented name
+    if width == "80":                                   # blocks, else a table
+        _has(out, f"{first['id']}  info  from=human")
+        assert "┃" not in out
+    else:
+        _has(out, "┃", "│")
+        assert "from=human" not in out
     _has(_run("mailbox", "thread", first["id"]), f"[{BOTH}] ({BOTH_NAME})")
     _has(M.summary_line(first, WN.Cached(store.cfg)), f"[{BOTH}] ({BOTH_NAME})")
     assert "names" not in json.loads(_run("mailbox", "list", "--to", "conductor",
@@ -316,3 +322,225 @@ def test_json_outputs_carry_no_names(store):
         out = _run(*args)
         json.loads(out)
         assert BOTH_NAME not in out and '"_names"' not in out and '"tag"' not in out, args
+    # listings give back the stored records, field for field
+    _esc(store)
+    M.send(store.cfg, to="conductor", frm="human", text="hi", campaign=BOTH)
+    assert json.loads(_run("queue", "events"))["events"] == E.read_since(store.cfg, 0)
+    assert json.loads(_run("mailbox", "list", "--to", "conductor", "--json"))["messages"] == \
+        M.read_inbox(store.cfg, "conductor")
+    assert json.loads(_run("escalations", "list", "--json"))["escalations"] == \
+        ESC.list_all(store.cfg, "open")
+    assert set(ESC.list_all(store.cfg, "open")[0]) == set(_esc(store))
+
+
+# ---- campaigns with no readable state ------------------------------------------------------------
+
+GONE = ["gone", f"{BOTH}@box"]           # removed or mistyped, and a federated id
+
+
+PARKED = {"reason": "x", "detail": "d", "resume_to": "QUEUED"}
+
+
+def _no_name(out):
+    for invented in ("no idea", "no spec yet", "no project", "not recorded"):
+        assert invented not in out, out
+
+
+@pytest.mark.parametrize("cid", GONE)
+def test_event_and_message_lines_of_a_gone_campaign(store, cid):
+    names = WN.Cached(store.cfg)
+    ev = {"id": 3, "type": "parked", "campaign": cid, "data": {"reason": "x"}}
+    assert R.queue_event(ev, names).plain == E.summary_line(ev, names) == \
+        f"#3 parked {cid} reason=x"
+    msg = {"id": "M-1", "kind": "info", "from": "human", "campaign": cid, "text": "t"}
+    assert R.message(msg, names).plain == M.summary_line(msg, names)
+    assert WN.campaign_ref(store.cfg, cid) == cid
+    E.append(store.cfg, "parked", campaign=cid, by="queue", data=PARKED)
+    out = _run("queue", "events", "--text")
+    assert f"parked {cid} reason=x" in out
+    _no_name(out)
+
+
+@pytest.mark.parametrize("cid", GONE)
+@pytest.mark.parametrize("width", ["80", "120"])
+def test_commands_invent_no_name_for_a_gone_campaign(store, monkeypatch, width, cid):
+    _width(monkeypatch, width)
+    first = M.send(store.cfg, to="conductor", frm="human", text="look", campaign=cid)
+    for out in (_run("mailbox", "list", "--to", "conductor"),
+                _run("mailbox", "thread", first["id"])):
+        _has(out, cid if width == "80" else "look")
+        _no_name(out)
+        assert "Meta-Tools" not in out
+    # the record's own project and spec stay; nothing else is filled in
+    _esc(store, campaign=cid, project="comfort-assistant", spec_id=None)
+    _esc(store, 2, campaign=cid, project="boardwright", spec_id="SPEC-0492")
+    listed = _run("escalations", "list")
+    one, two = _run("escalations", "show", "ESC-0001"), _run("escalations", "show", "ESC-0002")
+    _has(listed, "comfort-assistant", "boardwright", "SPEC-0492")
+    _has(one, "comfort-assistant")
+    _no_name(one)
+    _has(two, "boardwright", "SPEC-0492")
+    for out in (listed, one, two):
+        assert "Meta-Tools IDEA" not in out and "Meta-Tools no" not in out, out
+    assert "no spec yet" not in listed + one + two
+
+
+def test_merge_names_need_no_link_map(store, monkeypatch):
+    state = S.read_state(store.cfg, MERGE)
+    monkeypatch.setattr(ID, "link_map", lambda *a, **k: 1 / 0)
+    names = WN.message_names(store.cfg, state)
+    assert names["kind"] == "merge" and names["label"] == Q.campaign_label(state)
+
+
+def test_steward_display_without_readable_names(store):
+    snap = {"active_states": ("RUNNING",), "items": [
+        {"project": "Meta-Tools", "state": "RUNNING", "campaign": "gone", "label": "SPEC-0001",
+         "loops": "1/3", "cost_usd": 1.0, "cap_usd": 5}]}
+    line = HW.steward_display(snap, "Meta-Tools", WN.Cached(store.cfg))
+    assert line == HW.steward_display(snap, "Meta-Tools") and "SPEC-0001 loop 1" in line
+
+
+# ---- the producers and the wiring ----------------------------------------------------------------
+
+def test_close_gate_note_names_the_campaign(store):
+    with RM.locked(store.cfg, "Meta-Tools"):
+        RM._save(store.cfg, "Meta-Tools", {**RM._blank(), "episode": 1, "open": True,
+                                           "source": "cadence:tui"})
+    RM.on_green(store.cfg, "Meta-Tools", "a" * 40, source="cadence:tui",
+                evidence={"campaign": BOTH, "gate": "tui", "gate_seq": 3})
+    what = RM.read(store.cfg, "Meta-Tools")["history"][-1]["what"]
+    assert f"(close gate tui #3 of {BOTH} ({BOTH_NAME}))" in what
+
+
+def test_red_base_escalation_facts(store):
+    rec = {"episode": 1, "failing": ["t::a"], "culprit": {"campaign": BOTH},
+           "fixes": [{"campaign": IDEA_ONLY, "kind": "fix", "outcome": "parked"}]}
+    facts = RM.escalation_plan(store.cfg, "Meta-Tools", rec, "why")["facts"]
+    assert f"culprit: {BOTH} ({BOTH_NAME})" in facts
+    assert f"fix {IDEA_ONLY} ({IDEA_NAME}) (fix): parked" in facts
+    facts = RM.escalation_plan(store.cfg, "Meta-Tools", {**rec, "culprit": None}, "why")["facts"]
+    assert "culprit: not localized" in facts
+
+
+def test_dashboard_park_mail(store, monkeypatch):
+    from nightwright.agentic.dashboard import parked as PK
+    st = {**S.read_state(store.cfg, BOTH), "state": "PARKED"}
+    monkeypatch.setattr(PK, "_read", lambda cfg, cid: st)
+    monkeypatch.setattr(PK, "_plan", lambda *a: ({}, "", []))
+    monkeypatch.setattr(PK.ANS, "check_token", lambda *a: None)
+    monkeypatch.setattr(Q, "apply_abandon", lambda cfg, p: {"state": "ABANDONED"})
+    PK.apply(store.cfg, BOTH, {"form": "abandon", "plan_token": "t"}, None, "csrf")
+    text = M.read_inbox(store.cfg, "conductor")[-1]["text"]
+    assert text.startswith(f"The human abandoned {BOTH} ({BOTH_NAME}) from the dashboard")
+
+
+def test_notify_steward_stores_the_name(store, monkeypatch):
+    monkeypatch.setattr("nightwright.rules.projects_payload",
+                        lambda cfg: {"projects": [{"name": "Meta-Tools"}]})
+    state = S.read_state(store.cfg, BOTH)
+    with E.reader_lock(store.cfg, "mailbox:steward:Meta-Tools"):
+        Q._notify_steward(store.cfg, state, "PARKED", "why", 1, "tick")
+    text = M.read_inbox(store.cfg, "steward:Meta-Tools")[-1]["text"]
+    assert text.startswith(f"queue: campaign {BOTH} ({BOTH_NAME}) is PARKED")
+
+
+def test_cost_escalate_files_the_name(store):
+    decision = CP.Decision.__new__(CP.Decision)
+    for key, value in (("facts", {"cap_usd": 5.0, "spent_usd": 6.0}), ("topic", "judgment"),
+                       ("why", "x")):
+        object.__setattr__(decision, key, value)
+    rec = Q._cost_escalate(store.cfg, BOTH, decision, [])
+    assert rec and ESC.read(store.cfg, rec["id"])["question"].startswith(
+        f"{BOTH} ({BOTH_NAME}) is parked at its cost cap")
+
+
+def test_plain_followers_and_queue_events_name_work(store):
+    M.send(store.cfg, to="conductor", frm="human", text="hi", campaign=BOTH)
+    buf = io.StringIO()
+    M.follow(store.cfg, "conductor", as_json=False, from_start=True, out=buf, max_events=1,
+             code_root=None, poll_s=0)
+    assert f"[{BOTH}] ({BOTH_NAME})" in buf.getvalue()
+    E.append(store.cfg, "parked", campaign=IDEA_ONLY, by="queue", data=PARKED)
+    buf = io.StringIO()
+    E.follow(store.cfg, "tester", as_json=False, from_start=True, out=buf, max_events=1,
+             code_root=None, poll_s=0, types=["parked"])
+    assert f"parked {IDEA_ONLY} ({IDEA_NAME})" in buf.getvalue()
+    assert f"parked {IDEA_ONLY} ({IDEA_NAME})" in _run("queue", "events", "--text")
+
+
+def test_quiet_follower_digest_line_names_merges(store):
+    import datetime as dt
+    E.append(store.cfg, "merged", campaign=BOTH, by="queue", data={"merged_sha": "a" * 40})
+    start = dt.datetime.now().astimezone()
+    ticks = iter(range(1000))
+    buf = io.StringIO()
+    E.follow(store.cfg, "conductor", as_json=False, from_start=True, out=buf, max_events=1,
+             code_root=None, poll_s=0, quiet=True, types=["merged"],
+             now=lambda: start + dt.timedelta(days=next(ticks)))
+    assert f"merged={BOTH_NAME}" in buf.getvalue()
+
+
+def test_conductor_top_campaigns_cell(store, monkeypatch):
+    from nightwright.agentic import cli_conductor as CLC
+    _width(monkeypatch, "160")
+    rep = {"sessions": [{"session_id": "s", "found": True}], "unpriced_models": [], "by_day": [],
+           "campaigns": [{"campaign": BOTH, "spec_id": "SPEC-0655", "outcome": None,
+                          "conductor_usd": 1.0, "persona_usd": 2.0}],
+           "idle_usd": 0.0, "persona_usd": 0.0, "subagents": None}
+    monkeypatch.setattr(CLC.CC, "cost_report", lambda cfg, **kw: rep)
+    monkeypatch.setattr(CLC, "summary_line", lambda rep: "summary")
+    out = _run("queue", "conductor-cost")
+    table = out[out.index("campaigns by conductor share"):]
+    _has(table, "Meta-Tools", "IDEA-1630 / SPEC-0655", BOTH)
+
+
+def test_conduct_status_parked_and_mail_cells(store, monkeypatch):
+    _width(monkeypatch, "160")
+    path = S.campaign_dir(store.cfg, IDEA_ONLY) / "state.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "state": "PARKED",
+                                "park": PARKED}))
+    M.send(store.cfg, to="conductor", frm="human", text="please", kind="request", campaign=BOTH)
+    out = _run("queue", "conduct-status")
+    parked = out[out.index("Parked"):out.index("Unanswered conductor mail")]
+    _has(parked, "comfort-assistant", "IDEA-1132 / no spec yet", IDEA_ONLY)
+    mail = out[out.index("Unanswered conductor mail"):].split("Recent events")[0]
+    _has(mail, "Meta-Tools", "IDEA-1630 / SPEC-0655", BOTH)
+
+
+class _Herdr:
+    def __init__(self):
+        self.calls = []
+
+    def next_seq(self):
+        return len(self.calls) + 1
+
+    def call(self, args):
+        self.calls.append(args)
+        return True
+
+
+def test_herdr_watcher_poll_carries_the_names(store, monkeypatch):
+    E.append(store.cfg, "merged", campaign=BOTH, spec_id="SPEC-0655", by="queue",
+             data={"merged_sha": "a" * 40})
+    client = _Herdr()
+    w = HW.Watcher(store.cfg, client, env={}, conductor_pane="pane-c")
+    assert w.poll_events() == 1
+    assert BOTH_NAME in client.calls[-1][client.calls[-1].index("--body") + 1]
+    monkeypatch.setattr(w, "placements", lambda: {"steward:Meta-Tools": {"pane_id": "p1"}})
+    snap = {"active_states": ("RUNNING",), "items": [
+        {"project": "Meta-Tools", "state": "RUNNING", "campaign": BOTH, "loops": "2/3",
+         "cost_usd": 1.0, "cap_usd": 5}]}
+    monkeypatch.setattr(w, "conductor_cost", lambda sid: "")
+    monkeypatch.setattr(HW, "conductor_display", lambda *a: "conductor")
+    display = [d for _, target, _, d in w.targets({**snap, "active": 1, "queued": 0, "parked": 0,
+                                                   "escalations": 0, "undecided": 0,
+                                                   "spend_today": 0.0}) if target == "p1"]
+    assert display and "IDEA-1630 / SPEC-0655 loop 2" in display[0]
+
+
+def test_auto_body_of_a_record_with_no_work_is_the_question(store, monkeypatch):
+    seen = []
+    monkeypatch.setattr(ESC._notify_mod, "auto_argv",
+                        lambda title, body, **kw: seen.append(body) or ("x", None, None))
+    _argv(store, _esc(store, campaign=None, project="Meta-Tools", spec_id=None), "auto")
+    assert seen == ["which way now?"]

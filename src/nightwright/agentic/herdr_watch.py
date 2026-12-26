@@ -69,8 +69,8 @@ def steward_display(snap, project, names=None) -> str:
     spend = _money(sum(float(i.get("cost_usd") or 0) for i in mine))
     cost = (f"{spend}/{_money(sum(float(c) for c in caps))}"
             if all(c is not None for c in caps) else spend)
-    if len(mine) == 1 and names is not None and mine[0].get("campaign"):
-        return _named_display(role, mine[0], WN.resolve(names, mine[0]["campaign"]), cost)
+    if len(mine) == 1 and (found := WN.resolve(names, mine[0].get("campaign"))):
+        return _named_display(role, mine[0], found, cost)
     if len(mine) == 1:
         it = mine[0]
         label = _cut(it.get("label") or it.get("spec_id") or it.get("campaign") or "?", PART_MAX)

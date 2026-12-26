@@ -152,9 +152,9 @@ def queue_event(ev: dict, names=None) -> Text:
     t.append(etype, style=style)
     t.append(" ")
     t.append(ev.get("campaign") or "-", style="bold")
-    if names is not None and ev.get("campaign"):
-        from .worknames import plain_name, resolve
-        t.append(f" ({plain_name(resolve(names, ev['campaign']))})")
+    from .worknames import plain_name, resolve
+    if found := resolve(names, ev.get("campaign")):
+        t.append(f" ({plain_name(found)})")
     bits = [(k, v) for k, v in (ev.get("data") or {}).items() if v not in (None, "", [])]
     for k, v in bits:
         t.append(" ")
@@ -174,9 +174,9 @@ def message(m: dict, names=None) -> Text:
     if m.get("campaign"):
         t.append(" ")
         t.append(f"[{m['campaign']}]", style="bold")
-        if names is not None:
-            from .worknames import plain_name, resolve
-            t.append(f" ({plain_name(resolve(names, m['campaign']))})")
+        from .worknames import plain_name, resolve
+        if found := resolve(names, m["campaign"]):
+            t.append(f" ({plain_name(found)})")
     if m.get("re"):
         t.append(f" re={m['re']}", style="dim")
     t.append(": ")
