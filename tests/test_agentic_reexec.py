@@ -547,7 +547,9 @@ def test_drain_window_not_reopened_by_a_gate_back_from_remote(drain, monkeypatch
     assert drain.tick() == [] and drain.report.restart_deferred == ["C-write"]
 
 
-def test_drain_no_spec_review_after_window_shuts(drain):
+def test_drain_no_spec_review_after_window_shuts(drain, monkeypatch):
+    prechecks = []
+    monkeypatch.setattr(Q, "_spec_review_precheck", lambda *a: prechecks.append(a))
     drain.begin("C-close", "close")
     drain.add("C-gate", "gate")
     drain.add("C-write", "write_spec")
@@ -556,7 +558,7 @@ def test_drain_no_spec_review_after_window_shuts(drain):
     drain.add("C-write", "spec_review")                 # the written spec now wants a review
     assert drain.tick() == []
     assert drain.report.restart_deferred == ["C-write"]
-    assert "C-gate" in drain.pool.flights
+    assert "C-gate" in drain.pool.flights and prechecks == []
 
 
 def test_drain_window_stays_shut_for_cadence_run_and_attached_gate(drain, monkeypatch):
@@ -592,9 +594,11 @@ def test_drain_window_keeps_close_resolve_finalize_split_deferred(drain, detacha
 
 
 @pytest.mark.parametrize("case", ["free", "full", "flight", "flight_holds_slot", "second",
-                                  "waiter"])
+                                  "waiter", "regating_close"])
 def test_drain_window_gate_needs_free_slot(drain, monkeypatch, case):
     drain.cfg["agentic"]["gates"]["slots"] = 2 if case == "flight_holds_slot" else 1
+    if case == "regating_close":                    # the running close counts as a gate
+        monkeypatch.setattr(Q, "_close_regates", lambda st, pcfg: True)
     drain.begin("C-close", "close")
     if case in ("flight", "flight_holds_slot"):
         drain.begin("C-running", "gate")
@@ -616,6 +620,36 @@ def test_drain_window_gate_needs_free_slot(drain, monkeypatch, case):
     assert "C-write" in started                     # never held by the gate slots
     n = 2 if case == "second" else 1
     assert len(drain.report.restart_deferred) == n - len(gates)
+
+
+@pytest.mark.parametrize("case,local,box,held,starts", [
+    ("free", 1, 1, 0, True),                # the only local slot is taken: not this side's
+    ("one_of_two_held", 1, 2, 1, True),     # the capacity is the worker's, not the local one
+    ("held", 3, 1, 1, False),
+    ("flight", 3, 1, 0, False),             # a remote gate flight with no held row yet
+])
+def test_drain_window_remote_gate_needs_free_worker_slot(drain, monkeypatch, case, local, box,
+                                                         held, starts):
+    drain.cfg["agentic"]["gates"]["slots"] = local
+    monkeypatch.setattr(Q, "_gate_side", lambda ctx, st, kind, pcfg=None:
+                        "remote" if kind == "gate" else "local")
+    monkeypatch.setattr(Q.workers, "gate_pools",
+                        lambda cfg, now=None: [(Q.workers.LOCAL, 4), ("box", box)])
+    real = gate_slots.occupancy
+    rows = [{"campaign": f"other-{i}"} for i in range(held)]
+    monkeypatch.setattr(gate_slots, "occupancy", lambda cfg: {
+        **real(cfg), "workers": {"box": {"slots": box, "held": rows}}})
+    drain.begin("C-close", "close")
+    if case == "flight":
+        drain.begin("C-running", "gate")
+        drain.pool.mark_restart_set()
+    drain.add("C-gate", "gate")
+    full_local = gate_slots.acquire(drain.cfg, "other") if local == 1 \
+        else contextlib.nullcontext()
+    with full_local:
+        started = drain.tick()
+    assert started == (["C-gate"] if starts else [])
+    assert drain.report.restart_deferred == ([] if starts else ["C-gate"])
 
 
 def _committing_tick(monkeypatch, root, drain, after):
@@ -650,6 +684,8 @@ def test_drain_waits_for_window_steps_then_execs(drain, monkeypatch, tmp_path):
             _commit(root, "src/nightwright/x.py", "A = 10\n", "code again")     # AC5
         elif n == 3:
             seen["sets"].append([c for c, _f in pool.restart_set])
+            assert set(window) <= set(pool.flights)            # still running beside the close
+            seen["during"] = L.read_lease(drain.cfg)["draining"]
             drain.add("C-late", "gate")
             drain.finish("C-close")
         elif n > 4:
@@ -664,6 +700,7 @@ def test_drain_waits_for_window_steps_then_execs(drain, monkeypatch, tmp_path):
     monkeypatch.setattr(Q, "_EXEC", lambda *a: seen["execs"].append(set(drain.ended)))
     Q.run(drain.cfg, max_ticks=500, poll_interval_s=0, reexec=True, code_root=root)
     assert seen["execs"] == [{"C-close", *window}]
+    assert seen["during"]["blockers"] == [{"campaign": "C-close", "kind": "close"}]
     assert seen["sets"][0] == ["C-close"] and all(s == [] for s in seen["sets"][1:])
     assert any(d["deferred"] == ["C-late"] and d["blockers"] for d in seen["lease"])
     draining, = [r for r in Q.read_journal(drain.cfg) if r["kind"] == "draining"]
@@ -698,7 +735,7 @@ def test_drain_window_stop_signal_no_exec(drain, monkeypatch, tmp_path):
     assert not L.is_held(drain.cfg)
 
 
-def test_restart_wait_in_queue_list(drain):
+def test_restart_wait_in_queue_list(drain, monkeypatch):
     drain.add("C-wait", "write_spec")
     drain.add("C-free", "implement")
     text = "waiting for the runner restart, blocked by the close of C-close"
@@ -735,6 +772,9 @@ def test_restart_wait_in_queue_list(drain):
             fut = pool.submit(release.wait)
             pool.sentinel = ("demo", fut) if job is None else ("demo", fut, job)
             assert Q.restart_wait_text(Q._restart_blockers(pool)).endswith(f"blocked by {want}")
+            with monkeypatch.context() as m:        # attached to its remote job: holds nothing
+                m.setitem(RG._ATTACHED, SN.run_id("demo", job), threading.Event())
+                assert Q._restart_blockers(pool) == []
     finally:
         release.set()
 

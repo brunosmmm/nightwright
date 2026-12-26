@@ -268,6 +268,16 @@ Built to the Design. Points the Design leaves open:
 - `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
 - The affected tests were left to the queue's gates.
 
+### Test record (2026-12-26, loop 1)
+
+- Added tests for the remote side of the free-slot check (AC8), a re-gating close holding the only
+  local slot, the blockers a real drain publishes (AC10), no spec-review precheck once the window
+  has shut (AC3), and an attached sentinel or cadence run giving no blocker.
+- `uv run pytest -q tests/test_agentic_reexec.py`: 51 passed.
+- Each of these changes to `queue.py` made at least one test fail, and was then undone: the local
+  capacity used for the remote side, worker-held rows ignored, the local pool counted as remote,
+  every blocking task listed as a blocker, an attached run listed as a blocker.
+
 ## Rollout / migration
 
 No data migration and no configuration. The new behavior applies from the first drain after the
