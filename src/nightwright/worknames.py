@@ -12,6 +12,7 @@ from pathlib import Path
 from rich.text import Text
 
 from . import identity as I
+from .org_write import PERSONA_ENV
 
 STACK_BELOW = 120
 SLOT_COLORS = ("#96dee5", "#8296dc", "#efc0a6", "#e7f7aa", "#71c0fb", "#d5a1c8", "#99999a",
@@ -52,12 +53,15 @@ def _free_slot(slots: dict) -> int:
 
 def project_slot(cfg, project: str) -> int:
     """The project's stored color slot (1..8), assigned on first sight. A damaged or unwritable
-    file is left alone."""
+    file is left alone, and a persona run (SPEC-0272) writes nothing."""
     from .agentic import store
     path = Path(cfg["data_dir"]) / "project-colors.json"
     slots = _stored_slots(path)
     if slots and path.exists() and slots.get(project) in range(1, 9):
         return slots[project]
+    if os.environ.get(PERSONA_ENV) == "1":
+        slots = slots or _SEED
+        return slots[project] if slots.get(project) in range(1, 9) else _free_slot(slots)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with store._flocked(path.with_name(path.name + ".lock")):

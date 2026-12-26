@@ -1122,7 +1122,8 @@ def _idea_id_label(prow) -> str:
 
 def _idea_name_cells(cfg, rows, prows, *, tag=True) -> None:
     """SPEC-0682: `_name_cell` (the project tag, then each of the idea's specs as `IDEA-n /
-    SPEC-n`, stacked below 120 columns) and `_id`, the same text for the width planner."""
+    SPEC-n`; from 120 columns the first is on the tag's line, below that the parts are stacked
+    under it) and `_id`, the same text for the width planner."""
     from . import worknames as WN
     namer = WN.Namer(cfg)
     stacked = console.width < WN.STACK_BELOW
@@ -1141,7 +1142,7 @@ def _idea_name_cells(cfg, rows, prows, *, tag=True) -> None:
             lines += [p for p in parts if not (stacked and p in lines)]
         for i, line in enumerate(lines):
             if cell:
-                cell.append("\n")
+                cell.append("\n" if i or stacked else " ")
             cell.append(("  " if i else mark) + line, style=style)
         prow["_name_cell"] = cell
         prow["_id"] = cell.plain

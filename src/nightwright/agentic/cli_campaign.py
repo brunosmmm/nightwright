@@ -828,6 +828,7 @@ def attach(campaign_group):
                     _dump_json({"schema": SC.HISTORY_INDEX_SCHEMA, "rows": rows})
                     return
                 from . import listview as LV
+                from .cli_queue import _col
                 views = [dict(row) for row in rows]
                 WN.Namer(cfg).annotate(views)
                 stacked = console.width < WN.STACK_BELOW

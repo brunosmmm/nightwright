@@ -289,3 +289,13 @@ def test_json_carries_no_names(store, args):
     out = _run(*args)
     assert "_names" not in out and "_refs" not in out
     json.loads(out)
+
+
+def test_persona_run_writes_no_cache_or_colors(store, monkeypatch):
+    _links_fixture(store)
+    monkeypatch.setenv("NW_PERSONA_RUN", "1")
+    assert ID.link_map(store.cfg)["specs"]
+    assert WN.project_slot(store.cfg, "Meta-Tools") == 1
+    assert WN.project_slot(store.cfg, "unlisted") == 5
+    assert not os.path.exists(os.path.join(store.cfg["data_dir"], "cache"))
+    assert not os.path.exists(os.path.join(store.cfg["data_dir"], "project-colors.json"))

@@ -230,11 +230,25 @@ The implementer searches these commands' render paths for other either-or picks 
   second `queue status` left `identity-links.json` untouched (same mtime), so it was not rebuilt.
 - The affected tests were left to gating.
 
+### Test record (2026-12-26, after the first gate)
+
+- The five failures of `pytest-affected` were addressed. Two more in `test_idea_freshness.py`, hidden
+  by `-x`, were fixed too. That file, `test_federation_relay.py`, `test_cli_campaign_history.py`,
+  `test_idea_capture_guard.py`, `test_work_names.py` and the idea table tests pass (278 tests, then
+  `test_work_names.py` alone with one more: 40). The rest of the affected tests are left to gating.
+- `campaign history --list` crashed on a missing import; it ran on the real store after the fix.
+- `test_status_all_hosts_filters` compares live ages and failed when a second passed between calls.
+  It now freezes `queue._age`; its assertions are unchanged.
+- Manual: `ideas` and `next` at 120 and 200 columns showed no cut id.
+
 ### As shipped (2026-12-26)
 
 - Names are put on payload rows (`worknames.Namer.annotate`) after any `--json` output, so the
   renderers take no config.
 - Below 120 columns an idea with several specs shows the idea once, then one spec per line.
+- From 120 columns the idea tables put the tag and the first name on one line.
+- Under `NW_PERSONA_RUN=1` the link map and new color slots are kept in memory and nothing is
+  written (SPEC-0272).
 - "Idea-only and spec-only" cases apply to `queue list` and `campaign list`; an ideas row always
   has an idea, so it has no spec-only case.
 - `campaign show` prints tag and name on their own first line, above the campaign id and state.

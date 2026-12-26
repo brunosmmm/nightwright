@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import yaml
 
 from . import org as ORG
-from .org_write import _normalize_selector, parse_after_refs
+from .org_write import PERSONA_ENV, _normalize_selector, parse_after_refs
 from .rules import INTERNAL_PROJECT, registered_projects, resolve_research_context
 from .spec_links import NONE, is_none, link_value, raw_value
 from .spec_scope import SPEC_DIR_REL, campaign_spec_path, idea_project
@@ -748,15 +748,16 @@ def link_map(cfg) -> dict:
         if memo and memo[0] == signature:
             return memo[1]
         cache = data_dir / "cache" / "identity-links.json"
-        links = None
+        links, fresh = None, True
         try:
             doc = json.loads(cache.read_text(encoding="utf-8"))
             if doc["signature"] == signature:
-                links = {k: doc[k] for k in ("specs", "ideas", "unreadable")}
+                links, fresh = {k: doc[k] for k in ("specs", "ideas", "unreadable")}, False
         except (OSError, ValueError, KeyError, TypeError):
             pass
         if links is None:
             links = _build_links(cfg)
+        if fresh and os.environ.get(PERSONA_ENV) != "1":   # SPEC-0272: a persona run only reads
             tmp = cache.with_name(f"{cache.name}.{os.getpid()}.tmp")
             try:
                 cache.parent.mkdir(parents=True, exist_ok=True)

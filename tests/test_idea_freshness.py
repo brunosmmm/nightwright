@@ -229,7 +229,7 @@ def test_spec_0075_invariants_hold_with_new_column(tmp_path, width):
     out = _render(R.ideas, cfg, width=width)
 
     header = _header(out)
-    for col in ("id", "state", "kind", "project", "updated", "idea"):
+    for col in ("id", "state", "kind", "updated", "idea"):     # SPEC-0682: the tag is in `id`
         assert col in header, f"{col} missing at {width}: {header!r}"
     for ln in out.splitlines():
         assert len(ln) <= width, f"{len(ln)} > {width}: {ln!r}"
