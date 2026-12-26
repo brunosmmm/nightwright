@@ -200,6 +200,10 @@ In the tick, steps "0b" and "1" become one:
   held the slot and priority 2 still waited.
 - `python3 tools/test_tiers.py --check` (no new test module) and `python3 tools/spec_lint.py`
   exit 0.
+- After review, `tests/test_gate_slots.py` also covers: an attempt waiting for `grant.lock`,
+  `acquire` ranking a job holder, and the two marker-rewrite cases (another pid's marker is left
+  alone; a failed rewrite does not end the wait). `uv run pytest -q -n 4
+  tests/test_gate_slots.py`: passed. No production code changed.
 
 ### As shipped (2026-12-25)
 

@@ -1,5 +1,6 @@
 """SPEC-0309: the host-wide gate-slot pool — flock slots shared across processes, the waiter
 marker, the stop path, `settings`, and `gates.run_all` holding one slot per run."""
+import fcntl
 import json
 import os
 import signal
@@ -637,3 +638,78 @@ def test_gate_priority(cfg, monkeypatch):
 
     monkeypatch.setattr(GS, "read_state", boom)
     assert GS.gate_priority(cfg, "c1") == 3
+
+
+def test_an_attempt_waits_for_the_grant_lock(cfg):
+    GS.slots_dir(cfg).mkdir(parents=True)
+    entered = threading.Event()
+
+    def waiter():
+        with GS.acquire(cfg, "w", poll_s=0.02):
+            entered.set()
+
+    fd = os.open(GS.slots_dir(cfg) / "grant.lock", os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        t = threading.Thread(target=waiter, daemon=True)
+        t.start()
+        assert not entered.wait(0.5)        # both slots are free: only the lock holds it back
+    finally:
+        os.close(fd)
+    join(t)
+    assert entered.is_set()
+
+
+def test_acquire_ranks_a_job_holder_after_every_campaign(cfg):
+    one = _one(cfg)
+    _marker(one, "low", priority=5)
+    assert _try_once(one, "GATEJOB-0001", holder={"job": "GATEJOB-0001"}).interrupted
+
+
+def test_a_rewrite_leaves_another_waits_marker(cfg):
+    one = _one(cfg)
+    stop = threading.Event()
+    polls = []
+
+    def repool():                           # called before each retry
+        polls.append(None)
+        return [(None, 1)]
+
+    def waiter():
+        with GS.acquire(one, "w", stop=stop, poll_s=0.02, repool=repool):
+            pass
+
+    t = threading.Thread(target=waiter)
+    with GS.acquire(one, "holder"):
+        t.start()
+        assert until(lambda: GS.waiting(one, "w") is not None)
+        with GS._grant_lock(one):           # between attempts, so none is mid-write
+            other = _marker(one, "w", pid=os.getpid() + 1)
+            before = len(polls)
+        assert until(lambda: len(polls) > before + 2)
+        stop.set()
+        join(t)
+    assert json.loads((GS.slots_dir(one) / "waiting-w.json").read_text()) == other
+
+
+def test_a_failed_marker_rewrite_does_not_end_the_wait(cfg, monkeypatch):
+    one = _one(cfg)
+    real, writes, got = GS._atomic_write, [], []
+
+    def only_the_first(path, text):
+        writes.append(path)
+        if len(writes) > 1:
+            raise OSError("disk full")
+        real(path, text)
+
+    def waiter():
+        with GS.acquire(one, "w", poll_s=0.02) as hold:
+            got.append(hold.slot)
+
+    monkeypatch.setattr(GS, "_atomic_write", only_the_first)
+    t = threading.Thread(target=waiter)
+    with GS.acquire(one, "holder"):
+        t.start()
+        assert until(lambda: len(writes) > 2)
+    join(t)
+    assert got == [0] and GS.waiting(one, "w") is None
