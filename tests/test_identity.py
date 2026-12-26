@@ -60,6 +60,15 @@ def test_each_kind_and_record_shape(store):
     assert (record["epic"], record["idea_id"], record["waits"]) == ("none", "none", "none")
 
 
+def test_epic_spec_without_a_parent_reads_none(store):
+    store.epic("SPEC-0001")
+    idx = index(store)
+    record = idx.of_spec("Meta-Tools", "SPEC-0001")
+    assert (record["epic"], record["epic_project"]) == ("none", "none")
+    codes = {(f["code"], f["id"]) for f in idx.check()["findings"]}
+    assert ("missing_epic", "SPEC-0001") not in codes
+
+
 def test_missing_links_read_not_recorded(store):
     store.spec("SPEC-0001")
     store.idea("IDEA-001")

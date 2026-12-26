@@ -81,6 +81,15 @@ def test_idea_claim_that_fails_the_date_rule(store):
     assert [(f["code"], f["id"]) for f in findings] == [("reused_id_mismatch", "IDEA-001")]
 
 
+def test_closed_idea_listed_by_two_breakdowns(store):
+    for sid in ("SPEC-0001", "SPEC-0002"):
+        store.epic(sid, "existing IDEA-001", parent="none", source_idea="none")
+    store.idea("IDEA-001", state="PROMOTED", project="Meta-Tools")     # not an open item
+    [finding] = json.loads(run("--json").output)["findings"]
+    assert (finding["code"], finding["id"]) == ("conflicting_epic", "IDEA-001")
+    assert "SPEC-0001, SPEC-0002" in finding["detail"]
+
+
 def test_project_named_only_by_an_idea(store):
     store.idea("IDEA-001", project="elsewhere")
     result = run("--project", "elsewhere", "--json")

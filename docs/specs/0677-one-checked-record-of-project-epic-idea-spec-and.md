@@ -229,7 +229,7 @@ line). Waits that read `"not recorded"` are not broken links; the summary counts
 
 ### Test record (2026-12-26)
 
-- `uv run pytest -q tests/test_identity.py tests/test_links_check.py`: 38 passed.
+- `uv run pytest -q tests/test_identity.py tests/test_links_check.py`: 40 passed.
 - `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
 - The affected tests, including the existing roadmap, queue and spec tests, were left to the
   queue's gates.
