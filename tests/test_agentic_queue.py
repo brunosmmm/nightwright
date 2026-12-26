@@ -2428,8 +2428,9 @@ def test_exclusive_hold_expires_past_gate_timeout(opened, monkeypatch):
 
 def test_tick_defers_gate_steps_around_exclusive_regate(opened, monkeypatch):
     """`_tick` itself applies the serialization (SPEC-0311): with B's gate in flight, the
-    exclusive A and the later C are not submitted and their state and ledger stay untouched, while
-    D's implementer still is; once B is done only A starts, and C after it."""
+    exclusive A and the later C are not submitted and their state stays untouched (each ledger
+    gains one SPEC-0664 `wait`), while D's implementer still is; once B is done only A starts, and
+    C after it."""
     import threading
 
     from waits import until
@@ -2466,6 +2467,9 @@ def test_tick_defers_gate_steps_around_exclusive_regate(opened, monkeypatch):
     def snapshot(*names):
         return {n: (S.read_state(cfg, ids[n]), S.read_ledger(cfg, ids[n])) for n in names}
 
+    def new_events(name):
+        return S.read_ledger(cfg, ids[name])[len(before[name][1]):]
+
     gates.update({k: threading.Event() for k in "ABCD"})
     monkeypatch.setattr(Q, "_do_gate", fake_gate)
     monkeypatch.setattr(Q, "_do_persona", fake_persona)
@@ -2485,16 +2489,20 @@ def test_tick_defers_gate_steps_around_exclusive_regate(opened, monkeypatch):
         assert until(lambda: started == ["B", "D:implement"])
         assert set(pool.flights) == {ids["B"], ids["D"]}
         Q.tick(cfg, pool=pool)
-        # SPEC-0507: A's first deferral adds one ledger note (and the `noted` flag); C is untouched
-        assert started == ["B", "D:implement"] and snapshot("C") == {"C": before["C"]}
-        a_notes = S.read_ledger(cfg, ids["A"])[len(before["A"][1]):]
-        assert [e["type"] for e in a_notes] == ["note"]
-        assert ids["B"] in a_notes[0]["text"]
+        # SPEC-0507: A's first deferral adds one ledger note (and the `noted` flag). SPEC-0664:
+        # each deferred campaign records why it waits, once; C is otherwise untouched
+        assert started == ["B", "D:implement"]
+        assert [e["type"] for e in new_events("A")] == ["note", "wait"]
+        assert ids["B"] in new_events("A")[0]["text"]
+        assert [(e["type"], e["cause"], e["detail"]) for e in new_events("C")] \
+            == [("wait", "gate_slot", "exclusive")]
+        deferred_c = snapshot("C")["C"]
+        assert deferred_c[0] == before["C"][0]
         finish("B")
         Q.tick(cfg, pool=pool)                    # (c) B harvested: only the exclusive A starts
         assert until(lambda: gate_starts() == ["B", "A"]) and ids["C"] not in pool.flights
         assert S.read_state(cfg, ids["B"])["state"] == "REVIEWING"
-        assert snapshot("C") == {"C": before["C"]}
+        assert snapshot("C") == {"C": deferred_c}
         Q.tick(cfg, pool=pool)                    # A in flight and exclusive: C still waits
         assert gate_starts() == ["B", "A"]
         finish("A")
