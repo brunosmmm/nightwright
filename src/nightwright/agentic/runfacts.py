@@ -205,7 +205,8 @@ def _steps(events) -> list:
         text, detail = _short_line(line.get("text")), _DECIDED.sub("", _clean(note) or "")
         if inline := _RESUMED.match(text):          # a short note sits in the line itself
             text, detail = inline[1], detail or _DECIDED.sub("", inline[2])
-        out.append({"seq": seq, "ts": stamps[seq], "kind": kind, "text": text, "detail": detail})
+        out.append({"seq": seq, "ts": stamps[seq], "kind": kind, "text": text, "detail": detail,
+                    "line": _clean(line.get("text"))})
     return out
 
 

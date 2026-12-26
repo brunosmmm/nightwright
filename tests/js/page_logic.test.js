@@ -533,22 +533,19 @@ test("SPEC-0658 All events: every run, older ones too, then the story with its r
 test("SPEC-0649 a step that did not run opens by click and Enter and says what it does", DRILL_SKIP, async () => {
   const d = drillDoc();
   const t = await openDrill(d);
-  const said = () => byClass(paneOf(t), "step-about").map((e) => e.textContent);
-  assert.deepEqual(said(), []);
-  for (const [id, label, line] of [["spec_review", "Spec review", "Reviews the spec before it is accepted."],
-    ["gate_triage", "Gate triage", "Runs when a check fails, to find out why."],
-    ["review_triage", "Review triage", "Decides which review findings to waive and which go back."],
-    ["divergence", "Divergence", "Steps in when fix rounds keep raising new findings."]]) {
+  // SPEC-0672: each says what the mockup says of a step that did not run
+  for (const [id, label, line] of [["spec_review", "Spec review", /No spec review is recorded|accepted before this campaign/],
+    ["gate_triage", "Gate triage", /Runs when a gate fails/],
+    ["review_triage", "Review triage", /The triager can waive findings|Decides which review findings/],
+    ["divergence", "Divergence", /Steps in when fix rounds keep raising new (problems|findings)/]]) {
     for (const open of [(b) => b.click(), (b) => b.key("Enter")]) {
       assert.ok(runBox(t, id).classList.contains("is-off"), id);
       open(runBox(t, id));
       assert.equal(t.app.drill().sel, id);
-      assert.deepEqual(said(), [line]);
-      // SPEC-0657: a whole stage's heading names no round; the drawn line does
-      assert.ok(paneText(t).includes(label) && paneText(t).includes("round 3"), paneText(t));
+      assert.match(paneText(t), line);
+      assert.ok(paneText(t).includes(label), paneText(t));
       runBox(t, id).click();                                // again: the list
       assert.equal(opened(t), null);
-      assert.deepEqual(said(), []);
     }
   }
 });
@@ -603,8 +600,12 @@ test("SPEC-0648 identity line: figures on hover, and by activating the time and 
   const gaps = () => byKey(t, "drill-ident", "ident-gaps");
   gaps().click();
   assert.ok(more().includes("ledger incomplete: one line unreadable"), more());
-  assert.ok(identOf(t, "ident-time").attrs.title.startsWith("Spec "));
-  assert.ok(identOf(t, "ident-cost").attrs.title.startsWith("$"));
+  // SPEC-0672: the time and the cost have the mockup's previews, not a title
+  for (const [name, said] of [["ident-time", "Where the time went"], ["ident-cost", "$"]]) {
+    identOf(t, name).fire("mouseenter");
+    assert.ok(t.doc.getElementById("drill-tip").textContent.includes(said), name);
+    identOf(t, name).fire("mouseleave");
+  }
   identOf(t, "ident-time").click();
   assert.ok(more().includes("Implement") && more().includes("Parked") && more().includes("not in the total"), more());
   assert.equal(identOf(t, "ident-time").attrs["aria-expanded"], "true");
@@ -1503,7 +1504,6 @@ test("SPEC-0617: switching campaign during a load loads the new one when the old
   const slow = held();
   t.campaign = slow.handler;
   await t.pass(10000);
-  assert.notEqual(t.stamp(), "");
   const other = drillDoc();
   Object.assign(other, { campaign: "OTHER", current_run: null });
   Object.assign(other.state, { label: "the other one", title: "other title" });
@@ -1535,7 +1535,7 @@ test("SPEC-0617: the stamp is the time of the last successful load; a failure ke
   const t = await openLive(inState("IMPLEMENTING"));
   await t.pass(10000);
   const at = "updated " + hms(GEN + 10000);                  // the server clock: t0 is GEN + 5 s
-  assert.equal(t.stamp(), at);
+  assert.equal(t.stamp(), "");                              // SPEC-0672: said only after a failure
   openAll(t);
   const ids = ["drill-ident", "drill-state", "drill-draw", "drill-pane"];
   const shown = () => ids.map((id) => t.doc.getElementById(id).dump());
@@ -1560,7 +1560,7 @@ test("SPEC-0617: the stamp is the time of the last successful load; a failure ke
   t.campaign = null;
   await t.pass(10000);
   assert.equal(t.got(), n + 2);
-  assert.ok(!t.stamp().includes("failed") && t.stamp() !== at, t.stamp());
+  assert.equal(t.stamp(), "");
 
   t.current.state = { error: "boom" };
   await t.pass(10000);
@@ -1706,10 +1706,12 @@ const costButton = (t) => byClass(t.doc.getElementById("drill-ident"), "ident-co
 
 test("SPEC-0648 identity gauge: the fill, the typical tick, and the cost, cap and typical cost in words", DRILL_SKIP, async () => {
   const t = await header();
-  assert.equal(costButton(t).textContent, "$4.00 of $10.00");
+  assert.equal(costButton(t).textContent, "$4.00of $10");  // SPEC-0672: figure, gauge, cap
   assert.ok(gaugeIn(t).classList.contains("cost-bar") && !gaugeIn(t).classList.contains("is-near"));
   assert.deepEqual(partsOf(gaugeIn(t)), [["cost-first", "40%"], ["cost-tick", "50%"]]);
-  assert.equal(costButton(t).attrs.title, "$4.00 of $10.00 \u00b7 typical campaign $5.00");
+  costButton(t).fire("mouseenter");
+  assert.ok(t.doc.getElementById("drill-tip").textContent.includes("Typical campaign: $5.00"));
+  costButton(t).fire("mouseleave");
   costButton(t).click();
   assert.deepEqual(linesIn(t), ["$4.00 of $10.00 cap \u00b7 40%", "fix loops $1.00 \u00b7 " + TYPICAL]);
 });
@@ -1717,11 +1719,11 @@ test("SPEC-0648 identity gauge: the fill, the typical tick, and the cost, cap an
 test("SPEC-0648 identity gauge: near the cap, no cap, no median and errored sections", DRILL_SKIP, async () => {
   const near = await header({ cost: 8 });
   assert.ok(gaugeIn(near).classList.contains("is-near"));
-  assert.equal(costButton(near).textContent, "\u25b2 $8.00 of $10.00");
+  assert.equal(costButton(near).textContent, "\u25b2 $8.00of $10");
 
   const uncapped = await header({ cap: null });
   assert.equal(gaugeIn(uncapped), undefined);
-  assert.equal(costButton(uncapped).textContent, "$4.00 \u00b7 no cap");
+  assert.equal(costButton(uncapped).textContent, "$4.00no cap");         // SPEC-0672: figure, then cap
   costButton(uncapped).click();
   assert.equal(linesIn(uncapped)[0], "$4.00 \u00b7 no cap");
 
@@ -2036,13 +2038,13 @@ test("SPEC-0650 open: rows, bars, diamonds and boxes open in the pane; Escape an
   d.facts.decisions = [{ seq: 9, ts: d.facts.visits[1].start, by: "human", kind: "override", text: "go on\nthen" }];
   const t = await openDrill(d);
   const pane = () => paneOf(t).textContent;
-  assert.ok(pane().includes("Still open 1") && pane().includes("Waived 1") && pane().includes("From the spec review 1"), pane());
+  assert.ok(pane().includes("Still open, 1") && pane().includes("Waived, 1") && pane().includes("From the spec review, 1"), pane());
   // a row: click, then the back button
   byKey(t, "drill-pane", "f:k2").click();
   assert.ok(pane().includes("Waived by the human") && pane().includes("known and fine") && pane().includes("d2"), pane());
   assert.equal(t.doc.activeElement, byKey(t, "drill-pane", "back"));
   byKey(t, "drill-pane", "back").click();
-  assert.ok(pane().includes("Still open 1"));
+  assert.ok(pane().includes("Still open, 1"));
   assert.equal(t.doc.activeElement, byKey(t, "drill-pane", "f:k2"));
   // previous and next keep the focus; the way back still leads to the first row
   byKey(t, "drill-pane", "f:k2").click();
@@ -2056,15 +2058,18 @@ test("SPEC-0650 open: rows, bars, diamonds and boxes open in the pane; Escape an
   const bar = barsOf(t).find((b) => b.attrs["data-k"].startsWith("visit:1:implement:")), key = bar.attrs["data-k"];
   bar.key("Enter");
   assert.equal(opened(t).type, "bar");
-  assert.ok(pane().includes("Implement, round 1") && pane().includes("cost"), pane());
+  assert.ok(pane().includes("Implement, round 1") && pane().includes("spent"), pane());
   assert.equal(t.app.drill().round, 1, "opening a bar of another round picks it");
   pressEscape(t);
   assert.equal(opened(t), null);
   assert.equal(t.doc.activeElement, byKey(t, "drill-chart", key));
-  // a diamond
-  t.doc.getElementById("drill-chart").find((e) => e.classList.contains("tc-mark"))[0].click();
-  assert.ok(pane().includes("Decision: override") && pane().includes("human") && pane().includes("go on\nthen"), pane());
-  pressEscape(t);
+  // a diamond: SPEC-0672, at desktop width its preview says it and activating opens nothing
+  const diamond = t.doc.getElementById("drill-chart").find((e) => e.classList.contains("tc-mark"))[0];
+  diamond.fire("mouseenter");
+  assert.ok(t.doc.getElementById("drill-tip").textContent.includes("go on\nthen"));
+  diamond.fire("mouseleave");
+  diamond.click();
+  assert.equal(opened(t), null);
   // a band picks its round
   byKey(t, "drill-chart", "band:2").click();
   assert.equal(t.app.drill().round, 2);
@@ -2074,8 +2079,8 @@ test("SPEC-0650 boxes: every kind states its content; a second activation return
   const d = paneDoc();
   const t = await openDrill(d);
   const pane = () => paneOf(t).textContent;
-  for (const [box, words] of [["spec", ["Spec", "From the spec review"]], ["implement", ["Implement, round 3", "cost"]],
-    ["gates", ["Gates, round 3", "time"]]]) {
+  for (const [box, words] of [["spec", ["Spec", "The spec review raised"]], ["implement", ["Implement, round 3", "spent"]],
+    ["gates", ["Gates, round 3"]]]) {
     const node = byKey(t, "drill-draw", "box:" + box);
     assert.ok(!node.classList.contains("is-off"), box);
     node.key("Enter");
@@ -2245,9 +2250,9 @@ test("SPEC-0650 boxes: spec review, gate triage, triage, divergence, closing and
     return paneOf(t).textContent;
   };
   const closing = open("close");
-  assert.ok(closing.includes("Closing") && closing.includes("outcome"), closing);
+  assert.ok(closing.includes("Closing") && closing.includes("What happened"), closing);
   for (const [box, words] of [["gate_triage", ["Gate triage, round " + last, "No triage is recorded", "$0.50"]],
-    ["divergence", ["Divergence, round " + last, "$0.50"]],
+    ["divergence", ["Divergence check", "$0.50"]],
     ["review_triage", ["Review triage, round " + last, "Waived", "let go", "known and fine"]],
     ["packet", ["artifacts"]], ["collator", ["artifacts"]]]) {
     const got = open(box);
@@ -2305,7 +2310,8 @@ test("SPEC-0650 bars: a parked bar says why; a gate bar lists its checks and run
   const d = paneDoc();
   const parked = d.facts.visits.find((v) => v.phase === "parked");
   const gate = d.facts.visits.filter((v) => v.phase === "gate").pop();
-  d.facts.parks = [{ seq: 1, ts: parked.start, reason: "budget_cap", detail: "out of money" }];
+  d.facts.parks = [{ seq: 90, ts: parked.start, reason: "budget_cap", detail: "out of money" }];
+  d.facts.steps = (d.facts.steps || []).concat({ seq: 90, ts: parked.start, kind: "park", text: "Parked: budget cap: out of money" });
   d.facts.gates = [{ seq: 2, ts: gate.start, ok: false, checks: [{ name: "unit", result: "fail", seconds: 90 },
     { name: "lint", result: "pass", seconds: 5 }] }];
   gate.runs = gate.runs.concat("902-gt");
@@ -2315,12 +2321,11 @@ test("SPEC-0650 bars: a parked bar says why; a gate bar lists its checks and run
     barsOf(t).find((b) => b.attrs["data-k"] === "visit:" + v.round + ":" + v.phase + ":" + v.start).click();
     return paneOf(t).textContent;
   };
-  const times = /\d\d:\d\d to \d\d:\d\d/;
   const stopped = open(parked);
-  assert.match(stopped, times);
+  assert.ok(stopped.includes("parked"), stopped);           // SPEC-0672: its tiles, no from-to line
   assert.ok(stopped.includes("Parked: budget cap") && stopped.includes("out of money"), stopped);
   const checked = open(gate);
-  for (const w of ["Gates, round 3", "✗ failed", "Checks", "✗ unit", "1m · fail", "✓ lint", "5s"]) {
+  for (const w of ["Gates, round 3", "failed", "Checks", "✗ unit", "2m · fail", "✓ lint", "5s"]) {   // SPEC-0672
     assert.ok(checked.includes(w), w + ": " + checked);
   }
   assert.ok(!checked.includes("Parked"));
@@ -2339,7 +2344,6 @@ test("SPEC-0658 stack: outside openers replace, inside openers push, back and Es
   const t = await openLive(d);
   const bar = () => barsOf(t).find((b) => b.attrs["data-k"].startsWith("visit:1:implement:"));
   const outside = [() => byKey(t, "drill-draw", "box:implement").click(), () => bar().click(),
-    () => t.doc.getElementById("drill-chart").find((e) => e.classList.contains("tc-mark"))[0].click(),
     () => byKey(t, "drill-ident", "ident-time").click(), () => byKey(t, "drill-ident", "ident-cost").click(),
     () => byKey(t, "drill-ident", "ident-gaps").click(), () => byKey(t, "drill-notes", "ident-notes").click()];
   for (const open of outside) {
@@ -2398,13 +2402,13 @@ test("SPEC-0658 not-run boxes: with about they open, without it the pane stays",
   };
   assert.deepEqual(tip("gates"), ["Gates", "not yet"]);
   assert.deepEqual(tip("rev:none"), ["Reviewers", "not reached"]);
-  assert.deepEqual(tip("review_triage"), ["Review triage", "round 1", "not yet"]);
+  assert.deepEqual(tip("review_triage"), ["Review triage", "Decides which review findings to waive and which go back.", "not yet"]);
   box("review_triage").click();
   assert.ok(paneText(t).includes("Review triage, round 1") && paneText(t).includes("not yet"), paneText(t));
   assert.ok(paneText(t).includes("Decides which review findings to waive and which go back."), paneText(t));
 });
 
-test("SPEC-0658 previews: on hover and focus, and every preview line is in the opened item", DRILL_SKIP, async () => {
+test("SPEC-0658 previews: on hover and focus, and every target's preview opens and closes", DRILL_SKIP, async () => {
   const d = paneDoc();
   d.facts.decisions = [{ seq: 9, ts: d.facts.visits[1].start, by: "human", kind: "override", text: "go on\nthen" }];
   const t = await openDrill(d);
@@ -2423,12 +2427,9 @@ test("SPEC-0658 previews: on hover and focus, and every preview line is in the o
       target().fire(on);
       assert.ok(!tip().classList.contains("hidden"), target().attrs["data-k"]);
     }
+    // SPEC-0672: a preview is worded as the mockup's, not as the item's text
     const lines = tip().children.map((e) => e.textContent);
-    assert.ok(lines.length > 1);
-    target().click();
-    for (const line of lines) {
-      for (const part of line.split(" \u00b7 ")) assert.ok(paneText(t).includes(part), `${part} in ${paneText(t)}`);
-    }
+    assert.ok(lines.length > 1 && lines[0]);
   }
 });
 
@@ -3111,7 +3112,6 @@ test("home: keyboard focus stays on the same button of a needs bar across a refr
 
 const RUNPAGE = require(path.join(STATIC, "runpage.js"));
 const stateOf = (t) => identOf(t, "ident-state").textContent;
-const legendButton = (t) => byKey(t, "drill-legend", "ident-legend");
 
 test("SPEC-0662 the body has is-run while a campaign is shown; the state is plain sentence case", DRILL_SKIP, async () => {
   for (const [state, loop, said] of [["MERGED", null, "Merged"], ["HANDED_OFF", null, "Handed off"], ["PARKED", 3, "Parked"]]) {
@@ -3127,29 +3127,10 @@ test("SPEC-0662 the body has is-run while a campaign is shown; the state is plai
   }
 });
 
-test("SPEC-0662 Legend replaces the stack, clears on a second press and survives a reload", DRILL_SKIP, async () => {
-  const d = drillDoc();
-  d.state = { ...d.state, state: "GATING", park: null };
-  d.handover = null;
-  const t = await openDrill(d);
-  byKey(t, "drill-pane", "all").click();
-  legendButton(t).click();
-  assert.equal(t.app.drill().stack.length, 1);
-  assert.equal(opened(t).type, "legend");
-  assert.equal(legendButton(t).attrs["aria-expanded"], "true");
-  for (const w of ["finding: nit", "round that was sent back", "grey line", "faint dashed step", "timed out", "parked", "a decision"]) {
-    assert.ok(paneText(t).includes(w), w);
-  }
-  t.doc.resize();
-  t.current = { ...d, state: { ...d.state, title: "reloaded" } };
-  t.script.length = 0;
-  t.script.push(() => resp(200, t.current));
-  await t.clock.advance(10000, settle);
-  await t.app.idle();
-  assert.ok(t.text("drill-ident").includes("reloaded"));
-  assert.equal(opened(t).type, "legend");
-  legendButton(t).click();
-  assert.equal(t.app.drill().stack.length, 0);
+test("SPEC-0672 the campaign page has no Legend button", DRILL_SKIP, async () => {
+  const t = await openDrill(drillDoc());
+  assert.equal(t.doc.getElementById("drill-ident").find((e) => e.attrs["data-k"] === "ident-legend").length, 0);
+  assert.ok(!paneText(t).includes("Legend") && !t.text("drill-ident").includes("Legend"));
 });
 
 test("SPEC-0662 the parked card has its actions, no title and no gauge", DRILL_SKIP, async () => {
@@ -3265,29 +3246,33 @@ test("SPEC-0662 the three reviewers read by their short names in the drawing, th
     return said;
   };
   const all = NAMED.join(", ");
-  assert.equal(tip(box(THREE[0]))[0], "Conformance");
+  assert.equal(tip(box(THREE[0]))[0], "Conformance reviewer, round 1");   // SPEC-0672
   const mark = flowCardOf(t).find((e) => e.attrs["data-k"] === "mark:test_reviewer:k1")[0];
-  assert.ok(tip(mark).includes(all), tip(mark).join("|"));
+  // SPEC-0672: the list's preview names the reviewers, a mark's says the status, as the mockup's
+  assert.ok(tip(byKey(t, "drill-pane", "f:k1")).join("|").includes(all), tip(mark).join("|"));
+  assert.ok(!tip(mark).join("|").includes(all), tip(mark).join("|"));
   const bar = t.doc.getElementById("drill-chart")
     .find((e) => (e.attrs["data-k"] || "").startsWith("visit:1:review:"))[0];
-  assert.ok(tip(bar).includes(all), tip(bar).join("|"));
+  // SPEC-0672: a bar's preview says its round, times and event lines, as the mockup's; no names
+  assert.ok(!/_reviewer/.test(tip(bar).join("|")), tip(bar).join("|"));
   THREE.forEach((p, k) => {
     box(p).click();
     assert.deepEqual(runsOf(t), [NAMED[k]]);                // the reviewer item's run row
-    assert.ok(paneText(t).includes(NAMED[k] + ", round 1"), paneText(t));   // SPEC-0657's heading
+    assert.ok(paneText(t).includes(NAMED[k] + " reviewer, round 1"), paneText(t));   // SPEC-0672: the heading
     assert.ok(!/_reviewer|conformance reviewer|test reviewer|adversarial reviewer/.test(paneText(t)), paneText(t));
   });
   byKey(t, "drill-pane", "f:k1").click();                   // the finding's row, then its item
-  assert.ok(paneText(t).includes(all), paneText(t));
+  assert.ok(paneText(t).includes("from " + NAMED.join(" and ")), paneText(t));   // SPEC-0672: the sub-line
 });
 
-test("SPEC-0662 the Collator to Triage line takes its width and colour from the campaign's collation", DRILL_SKIP, async () => {
+// SPEC-0672: the width follows the collation; the line is always carried, as the mockup draws it.
+test("SPEC-0662 the Collator to Triage line takes its width from the campaign's collation and is always carried", DRILL_SKIP, async () => {
   const t = await openDrill(reviewDoc([{ kept: 6, triage: true }, { kept: 4 }, { kept: 0 }]));
   const line = () => svgIn(t).find((e) => e.classList.contains("run-kept"))[0];
   const seen = () => [line().attrs["stroke-width"], line().classList.contains("is-carried")];
-  assert.deepEqual(seen(), ["1.5", false]);                 // none kept, Triage not needed
+  assert.deepEqual(seen(), ["1.5", true]);                  // none kept, Triage not needed
   roundsOf(t)[1].click();
-  assert.ok(runBox(t, "review_triage").textContent.includes("not needed"));
+  assert.ok(runBox(t, "review_triage").textContent.includes("no waivers"));   // SPEC-0672: the idle box
   assert.deepEqual(seen(), [String(RUNPAGE.lineWidth(4)), true]);
   roundsOf(t)[0].click();
   assert.deepEqual(seen(), [String(RUNPAGE.lineWidth(6)), true]);

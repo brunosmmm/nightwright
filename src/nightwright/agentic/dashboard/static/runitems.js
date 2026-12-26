@@ -62,7 +62,7 @@
     var v = money(runs, "?");
     return tile(v, v === "?" ? "cost not recorded" : "spent");
   }
-  function note(text, cls) { return { t: "note", text: text, cls: cls || "muted" }; }
+  function note(text, cls) { return { t: "note", text: text, cls: cls === undefined ? "muted" : cls }; }
 
   /* ---- what the views share ---- */
 
@@ -111,7 +111,7 @@
       return { icon: ICON[s.kind] || "·", tone: warn ? "warn" : s.kind === "close" ? "good" : null,
                text: s.text, detail: s.detail || "", ts: s.ts, seq: s.seq };
     });
-    return { t: "steps", h: h || "What happened", steps: byTime(out) };
+    return { t: "steps", h: h || "What happened", steps: out };      /* the story's order */
   }
 
   /* the visits of one time-chart row in a round, waiting included (the mockup's segments) */
@@ -271,10 +271,12 @@
     var late = mine.filter(function (r) { return r.timed_out === true; })[0];
     var how = last && !late ? { done: tile("✓", "done", "ok"), partial: tile("◐", "partly done"),
                                 blocked: tile("✗", "blocked", "fail") }[last.verdict_status] : null;
-    var commits = byTime(c.facts.commits).filter(function (e) { return !!e.sha && inside(visits, e.ts); });
+    var commits = byTime(c.facts.commits).filter(function (e) { return !!e.sha && inside(visits, e.ts) &&
+      /* a commit made as the stage began is the stage before's (the spec's acceptance) */
+      !visits.some(function (v) { return Math.abs(Date.parse(e.ts) - Date.parse(v.start)) <= 2000; }); });
     var limit = late && num(late.duration_s) !== null ? "the " + Math.round(late.duration_s / 60) + " minute" : "its time";
     return [
-      tiles([timeTile(secondsOf(visits), late ? "then timed out" : "working"), costTile(mine), how]),
+      tiles([late ? tile(run.dur(secondsOf(visits)), "then timed out", "fail") : timeTile(secondsOf(visits)), costTile(mine), how]),
       late ? note("It hit " + limit + " limit. The work so far was saved and went on to the gates.", "it-call") : null,
       { t: "commits", h: commits.length > 1 ? "Commits" : "Commit", commits: commits.map(function (e) {
         return { sha: short(e.sha), subject: e.title || e.subject || "" };
@@ -370,11 +372,12 @@
     ]);
   }
 
-  function specView(c) {
+  function specView(c, shown) {
     var visits = shownVisits(c, "spec");
     var runs = c.runs(c.visits("spec"), function (r, node) { return node === "spec_write" || node === "spec_review"; });
     var drafts = runs.filter(function (r) { return c.nodeOf[r.run] === "spec_write"; }).length;
-    var packet = list(c.art && c.art.loops).map(function (l) { return l.packet; }).filter(Boolean).pop();
+    var packets = list(c.art && c.art.loops).map(function (l) { return l.packet; }).filter(Boolean);
+    var packet = packets[shown - 1] || packets.pop();    /* the shown round's, as the mockup's */
     return [
       visits.length ? tiles([timeTile(secondsOf(visits), "to an accepted spec")].concat(drafts ?  /* none ran: nothing to cost */
         [costTile(runs), tile(drafts, drafts === 1 ? "draft" : "drafts")] : [])) : null,
@@ -442,7 +445,8 @@
     }
     var keys = list(last.fix_keys).concat(list(last.waive).map(function (w) { return w.key; }),
       c.keys(function (f) { return f.node === "gate_triage" && list(f.loops).indexOf(n) >= 0; }));
-    var closing = shownVisits(c, "close", n);
+    var closing = shownVisits(c, "close", n).concat(     /* and the parks among them, as the mockup lists */
+      list(c.facts.visits).filter(function (v) { return v.phase === "parked" && v.round === n; }));
     var happened = c.facts.steps ? steps(c, closing, null, ["finding", "park", "resume", "close"]) : steps(c, visits);
     var ok = last.disposition === "fix";
     return [eventTiles(c, last, "↩", ok ? "asked for a fix" : words(last.disposition || "no disposition"), "fail"),
@@ -500,7 +504,12 @@
       state === "ABANDONED" ? tile("✗", "abandoned", "fail") : state ? tile("…", "running") : null;
     if (!visits.length) return [];
     var gates = list(c.facts.gates).filter(function (g) { return inside(visits, g.ts); });
-    return [tiles([how, timeTile(secondsOf(visits), "closing")])].concat(checks(c, gates), [steps(c, visits)]);
+    var said = steps(c, visits);
+    /* the resume that ended a park is the park's line, not closing's, as the mockup has it */
+    var waits = list(c.facts.visits).filter(function (v) { return v.phase === "parked"; })
+      .map(function (v) { return Date.parse(v.end); });
+    said.steps = said.steps.filter(function (s) { return s.icon !== ICON.resume || waits.indexOf(Date.parse(s.ts)) < 0; });
+    return [tiles([how, timeTile(secondsOf(visits), "closing")])].concat(checks(c, gates), [said]);
   }
 
   /* ---- the items ---- */
@@ -568,8 +577,9 @@
       (box.persona ? box.title + " reviewer" : box.name || box.title);
     var heading = capital(named_) + (n === null || whole || id === "divergence" ? "" : ", round " + n);
     var blocks;
-    if (id.indexOf("rev:") === 0) blocks = reviewerView(c, m, box);
-    else if (id === "spec") blocks = specView(c);
+    if (box.off && box.lines[0] === "not yet" && box.about) blocks = [note(box.about, ""), note("not yet")];
+    else if (id.indexOf("rev:") === 0) blocks = reviewerView(c, m, box);
+    else if (id === "spec") blocks = specView(c, m.round);
     else if (id === "spec_review") blocks = specReviewView(c);
     else if (id === "implement") {
       var vs = shownVisits(c, "implement", n);
@@ -597,7 +607,7 @@
     if (b.phase === "implement") return model("bar", heading, implementView(c, b.round, visits, runs));
     if (b.phase === "gate") return model("bar", heading, gatesView(c, b.round, visits));
     if (b.phase === "review") return model("bar", heading, reviewView(c, b.round, visits, runs));
-    if (b.phase === "spec") return model("bar", heading, specView(c));
+    if (b.phase === "spec") return model("bar", heading, specView(c, b.round));
     if (b.parked) {
       var resumes = byTime(c.facts.resumes).filter(function (e) { return inside(visits, e.ts); });
       var happened;
@@ -827,8 +837,10 @@
       },
       agents: function (b) {
         return b.rows.map(function (r) {
-          return put(el("div", "it-bar" + (r.bad ? " is-bad" : "")), el("span", "it-name", r.name),
-                     bar(r.width, r.start, r.bad ? "fail" : null), el("span", "it-value", r.text));
+          var at = r.text.indexOf(" $"), value = el("span", "it-value", at < 0 ? r.text : r.text.slice(0, at));
+          if (at >= 0) put(value, el("span", "muted", r.text.slice(at)));
+          return put(el("div", "it-bar is-agent" + (r.bad ? " is-bad" : "")), el("span", "it-name", r.name),
+                     bar(r.width, r.start, r.bad ? "fail" : null), value);
         });
       },
       findings: function (b) {

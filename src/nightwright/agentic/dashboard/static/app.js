@@ -2706,7 +2706,7 @@ function createApp(env) {
     var m = panelsLib.chartModel(d);
     var round = m.ok ? runLib.runModel(d, dv.round).round : null;
     var thin = narrow(), room = roomIn(host);
-    var width = Math.max(thin ? 900 : 0, room.width);
+    var width = Math.max(thin ? 280 : 0, room.width);     /* SPEC-0672: it fits a phone too */
     var sig = JSON.stringify([m.ok, m.bars, m.bands, m.diamonds, round, width, thin ? "narrow" : room.height]);
     if (sig === dv.chartSig) return;
     dv.chartSig = sig;
@@ -3011,7 +3011,7 @@ function createApp(env) {
       if (b) {
                         
         itemLive(above, d, entry, b.now);
-        itemRuns(below, b.runs);
+        if (b.runs.length || !(b.off || b.idle)) itemRuns(below, b.runs);   /* never ran: nothing to fold */
         itemCost(below, d, b);
       }
     } else if (it.type === "bar") {
@@ -3105,7 +3105,7 @@ function createApp(env) {
   function ranFor(runs) {
     return (runs || []).reduce(function (a, r) { return a + (typeof r.duration_s === "number" ? r.duration_s : 0); }, 0);
   }
-  function plural(n, one) { return n + " " + one + (n === 1 ? "" : "s"); }
+  function counted(n, one) { return n + " " + one + (n === 1 ? "" : "s"); }
 
   function boxPreview(d, m, bx) {
     var n = m.round, name = bx.persona ? bx.title + " reviewer" : bx.name || bx.title;
@@ -3131,7 +3131,7 @@ function createApp(env) {
               "Earlier findings: " + (prior.open || 0) + " open, " + (prior.fixed || 0) + " fixed, " + (prior.waived || 0) + " waived"];
     }
     if (bx.id === "collator" && c) {
-      return [name + at_, plural(c.raised, "finding") + " came in", c.merged + " merged as duplicates",
+      return [name + at_, counted(c.raised, "finding") + " came in", c.merged + " merged as duplicates",
               (c.out_of_scope || 0) + " out of scope", c.in_scope + " kept"];
     }
     if (bx.id === "spec_review") {
@@ -3154,7 +3154,7 @@ function createApp(env) {
     return [name, n === null || opensNothing(bx) ? "" : "round " + n].concat(bx.lines);
   }
 
-  function previewLines(key) {
+  function previewLines(key, row) {
     var d = dv.doc;
     if (key.indexOf("ident-") === 0) {
       var i = runLib.runModel(d, dv.round).identity;
@@ -3170,7 +3170,8 @@ function createApp(env) {
     }
     if (key.indexOf("f:") === 0) {
       var f = (d.flow && d.flow.findings || []).filter(function (x) { return "f:" + x.key === key; })[0];
-      return f ? [f.title, [String(f.severity || "unrated").replace("_", " "), personasText(f.personas), f.status]
+      /* the list says who raised it, a mark in the drawing (under that reviewer) its status */
+      return f ? [f.title, [String(f.severity || "unrated").replace("_", " "), row ? personasText(f.personas) : f.status]
         .filter(Boolean).join(", ")] : [];
     }
     var chart = panelsLib.chartModel(d);
@@ -3179,7 +3180,10 @@ function createApp(env) {
       var said = (d.facts.steps || []).filter(function (s) {
         var t = Date.parse(s.ts);
         return b.visits.some(function (v) { return t >= Date.parse(v.start) && t <= Date.parse(v.end); });
-      }).slice(-3).map(function (s) { return s.text.length > 130 ? s.text.slice(0, 130) + "…" : s.text; });
+      }).slice(-3).map(function (s) {
+        var line = s.line || s.text;                 /* the event's own words, as the mockup's preview */
+        return line.length > 130 ? line.slice(0, 130) + "…" : line;
+      });
       return [(b.parked ? "Parked" : b.stage) + ", round " + b.round, b.from + " to " + b.to + ", " + b.duration,
               b.timedOut ? "Timed out" : ""].concat(said);
     }
@@ -3190,7 +3194,7 @@ function createApp(env) {
   function showTip(node, key) {
     var tip = $("drill-tip");
     if (!tip || !dv.doc || narrow()) return;
-    var lines = previewLines(key).filter(Boolean);
+    var lines = previewLines(key, node.classList.contains("pane-row")).filter(Boolean);
     if (!lines.length) return;
     put("drill-tip", lines.map(function (t) { return el("div", "", t); }));
     tip.classList.remove("hidden");

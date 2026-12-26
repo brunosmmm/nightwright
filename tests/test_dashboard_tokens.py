@@ -222,7 +222,9 @@ def test_wait_and_fail_are_used_only_where_stated():
         ".run-mark.is-minor .run-sev",                       # SPEC-0648: a finding's mark
         ".pane-sev.is-minor",                                # SPEC-0650: the same mark, in the pane
         ".item-body .it-step.is-there", ".item-body .it-ac.is-partly",        # SPEC-0657
-        ".it-steps li.is-warn .it-icon"}
+        ".it-steps li.is-warn .it-icon",
+        "body.is-run .item-body .it-step.is-there",           # SPEC-0672: the campaign page's look
+        "body.is-run .item-body .it-step.is-there::before"}
     assert {s for s in users_of("--c-fail") if not s.startswith("body.home")} == {".pane-sev.is-hi", ".tc-bar.is-bad .tc-fill",     # SPEC-0650
                                     ".dot.red", "progress.crit", ".live.is-offline", ".msg.err",
                                     ".tone-bad", ".tl-kid.tone-bad",
@@ -235,7 +237,7 @@ def test_wait_and_fail_are_used_only_where_stated():
                                     ".it-removed", ".it-diff tr.is-del", ".item-body .it-ac.is-not",   # SPEC-0657
                                     ".it-tile.is-fail b", ".it-fail",
                                     ".it-call", ".it-fill.is-fail", ".it-steps li.is-bad .it-icon",
-                                    ".run-key.is-red::before", ".run-key.is-late::before",  # SPEC-0662: the Legend item's keys
+                                    "body.is-run .it-col-fill.is-fail",      # SPEC-0672: a failed round's column
                                     TIMEOUT_BOX}
     assert not (users_of("--c-wait") | users_of("--c-fail")) & set(NOTICES)
 

@@ -334,7 +334,11 @@ def test_a_phone_header_takes_two_lines_and_nothing_scrolls_sideways(
     assert got["top"]["height"] <= 89
     assert got["select"]["height"] >= 44
     assert one_line(got["dot"], got["live"]) and one_line(got["campaigns"], got["select"])
-    assert got["campaigns"]["right"] <= got["roadmap"]["left"]
+    if view == "drilldown":      # SPEC-0672: one row as the mockup's, and of the links only Campaigns
+        assert got["top"]["height"] <= 46 and got["roadmap"]["width"] == 0
+        assert one_line(got["dot"], got["campaigns"]) and got["campaigns"]["right"] <= got["select"]["left"]
+    else:
+        assert got["campaigns"]["right"] <= got["roadmap"]["left"]
     assert got["select"]["right"] >= got["status"]["right"] - 1
     assert got["updated"]["height"] == 0
     assert got["focused"]["updated"]["height"] > 0
@@ -581,7 +585,7 @@ setTimeout(function () {
 
 @pytest.mark.parametrize("width", [390, 1280])
 def test_the_time_chart_and_findings_pane(header_snapshot, campaign_doc, tmp_path, width):
-    """SPEC-0650: side by side when wide; stacked on a phone, where the chart swipes, rows are tap
+    """SPEC-0650: side by side when wide; stacked on a phone, where the chart fits the screen (SPEC-0672), rows are tap
     targets and an opened item is in the window. More than 20 findings scroll inside the pane."""
     many = [{"key": f"k{n}", "title": f"finding {n} " + "long words " * 8, "severity": "major",
              "status": "open", "loops": [1, 2, 3], "personas": ["conformance_reviewer"],
@@ -605,7 +609,7 @@ def test_the_time_chart_and_findings_pane(header_snapshot, campaign_doc, tmp_pat
         assert got["pane"]["bottom"] <= got["inner"] and got["pane"]["height"] >= 250
     else:
         assert got["pane"]["top"] >= got["time"]["bottom"]
-        assert got["chart"][1] > got["chart"][0] >= 1 and got["chart"][1] >= 900
+        assert 280 <= got["chart"][1] <= got["chart"][0] + 1          # SPEC-0672: no swiping
         assert min(got["rows"]) >= 44
     for seen in got["opened"]:
         assert 0 <= seen["head"]["top"] and seen["head"]["bottom"] <= got["inner"], seen
@@ -937,12 +941,12 @@ def test_a_phone_is_one_column_of_44_px_targets(header_snapshot, campaign_doc, t
     assert got["targets"] and not small, small
     assert min(got["boxes"]) >= 44
     assert len(got["still"]) > 3 and not any(e["tab"] or e["pointer"] != "none" for e in got["still"])
-    assert got["swapped"]["svg"] == 300 and got["swapped"]["drawn"] >= 900
+    assert got["swapped"]["svg"] == 300 and 280 <= got["swapped"]["drawn"] <= 390
     # every visit and decision is behind its row's item, every finding behind its reviewer's
     visits = sum(len(r["entries"]) for r in got["rows"] if r["row"] != "row:decision")
     assert visits == len(doc["facts"]["visits"])
     assert [r["entries"][0].split(" · ")[1] for r in got["rows"] if r["row"] == "row:decision"] == ["resume"]
-    assert all(r["height"] == pytest.approx(44, abs=0.5) and r["width"] >= 900 for r in got["rows"])
+    assert all(r["height"] == pytest.approx(44, abs=0.5) and 280 <= r["width"] <= 390 for r in got["rows"])
     # SPEC-0657 heads an opened visit: the spec and closing stages have no round
     heads = {"row:spec": "Spec", "row:implement": "Implement, round ", "row:gate": "Gates, round ",
              "row:review": "Review, round ", "row:close": "Closing", "row:decision": "Decision: "}

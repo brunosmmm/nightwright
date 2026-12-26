@@ -78,6 +78,8 @@
       var known = ROWS.some(function (r) { return r[0] === v.phase; });
       /* a gate triage of the final checks stays on the Closing row */
       if (known && !(v.phase === "gate" && stage === "close")) stage = v.phase;
+      /* and so does the park the final checks waited out, as the mockup draws it */
+      if (v.phase === "parked" && visits[i + 1] && visits[i + 1].phase === "close") stage = "close";
       var mine = list(v.runs).map(function (id) { return runs[id] || { run: id }; });
       var late = mine.some(function (r) { return r.timed_out === true; }) || gates[i].some(function (g) {
         return list(g.checks).some(function (c) { return c.result === "timeout"; });
@@ -111,6 +113,15 @@
       out.diamonds.push({ key: "dec:" + d.ts + ":" + d.seq, x: x(t), time: when(t, long), by: d.by || "",
                           kind: d.kind ? run.words(d.kind) : "decision", text: d.text || "" });
     });
+    /* a park is a diamond too, as in the mockup */
+    list(facts.parks).forEach(function (p) {
+      var t = at(p.ts);
+      if (t === null) return;
+      var line = list(facts.steps).filter(function (s) { return s.seq === p.seq; })[0];
+      out.diamonds.push({ key: "park:" + p.ts + ":" + p.seq, x: x(t), time: when(t, long), by: "", kind: "park",
+                          text: line ? line.text : ["Parked:", run.words(p.reason || ""), p.detail || ""].join(" ").trim() });
+    });
+    out.diamonds.sort(function (a, b) { return a.x - b.x; });
 
     var step = STEPS.slice(1).filter(function (s) { return span / 1000 / s < 9; })[0] || STEPS[STEPS.length - 1];
     for (var t = Math.ceil(start / (step * 1000)) * step * 1000; t <= end; t += step * 1000) {

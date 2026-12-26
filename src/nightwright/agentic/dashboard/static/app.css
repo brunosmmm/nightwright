@@ -941,6 +941,7 @@ body.is-run .ident-state { font-weight: 700; font-size: 15px; }
 body.is-run .ident-label, body.is-run .ident-state, body.is-run .ident-btn { flex: none; }
 body.is-run .ident-title { font-size: 17px; font-weight: 700; line-height: 1.25; }
 body.is-run #drill .ident-time, body.is-run #drill .ident-cost { border: 0; background: none; padding: 0; color: var(--fg); }
+body.is-run #drill .ident-cost { gap: 0; }
 body.is-run .ident-time b, body.is-run .ident-cost b { font-size: 15px; }
 body.is-run .ident-cost .ident-gauge { display: inline-block; position: relative; width: 96px; height: 8px; margin: 0 6px;
                                        border: 1px solid var(--grey); border-radius: 2px; background: none; vertical-align: 0; }
@@ -954,6 +955,8 @@ body.is-run #drill .card h2 { color: var(--fg); font-size: 14px; font-weight: 70
 body.is-run #drill .run-head { gap: 6px; padding: 8px 12px 0; margin: 0; }
 body.is-run #drill .run-head h2 { margin-right: 8px; }
 body.is-run #drill button.run-round { min-width: 40px; font-weight: 600; border: 1px solid var(--line); border-radius: 6px; background: none; }
+@media not all and (max-width: 820px) { body.is-run #drill button.run-round { min-height: 28px; height: 28px; padding: 1px 6px; } }
+body.is-run .run-graph .run-back { opacity: 0.75; }
 body.is-run #drill button.run-round[aria-pressed="true"] { border: 2px solid var(--fg); }
 body.is-run .pane-head { padding: 9px 12px 4px; margin: 0; }
 body.is-run #drill .pane-group { color: var(--muted); font-size: 12.5px; font-weight: 400; text-transform: none; margin: 0; padding: 5px 8px 2px; }
@@ -1018,6 +1021,13 @@ body.is-run #drill button.it-col.is-cur { background: var(--bg); color: var(--fg
 body.is-run .it-col-track { display: flex; align-items: flex-end; width: 24px; height: 44px; background: var(--c-time-2); border-radius: 2px; }
 body.is-run .it-col-fill { width: 100%; background: var(--c-ok); border-radius: 2px; }
 body.is-run .it-col-fill.is-fail { background: var(--c-fail); }
+body.is-run .it-col b.it-ok { color: var(--muted); }
+body.is-run .it-col.is-cur b.it-ok { color: var(--fg); }
+body.is-run .item-body .it-gauge b.it-ok, body.is-run .item-body .it-gauge b.it-fail { color: var(--fg); font-size: 16px; }
+body.is-run .it-col b.it-fail { color: var(--muted); }
+body.is-run .item-body .it-ac { text-align: center; }
+body.is-run .item-body .it-life > :last-child .muted { color: var(--fg); font-weight: 700; }
+body.is-run .it-steps li .it-detail { display: inline; margin-left: 4px; }
 body.is-run .it-waive.is-plain { margin: 0 0 8px 22px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 13px; }
 body.is-run .ident-cost .cost-first { display: block; height: 100%; }
 body.is-run .tc-band.is-on .tc-band-box { fill: color-mix(in srgb, var(--c-time-2) 45%, var(--card)); }
@@ -1039,7 +1049,8 @@ body.is-run .item-body code { font-size: 12px; padding: 1px 4px; }
 body.is-run .it-lead { font-size: 14.5px; }
 body.is-run .it-tiles { gap: 26px; margin: 4px 0 8px; }
 body.is-run .it-tile b { font-size: 22px; line-height: 1.15; }
-body.is-run .it-tile span, body.is-run .it-value { font-size: 12.5px; }
+body.is-run .it-tile span { font-size: 12.5px; }
+body.is-run .it-value { font-size: inherit; }
 body.is-run .it-track { background: var(--c-time-2); }
 body.is-run .it-bar { grid-template-columns: 128px minmax(2rem, 1fr) 112px; min-height: 23px; align-items: center; }
 body.is-run .it-fix { border: 0; border-radius: 6px; background: var(--c-time-2); padding: 7px 11px; margin: 8px 0; }
@@ -1063,11 +1074,26 @@ body.is-run .pane-sev.is-minor { width: 11px; height: 11px; margin: 0 1px; }
 body.is-run .it-track, body.is-run .it-fix, body.is-run .it-col-track, body.is-run .run-time-track { background: color-mix(in srgb, var(--c-time-2) 45%, var(--card)); }
 body.is-run .run-time-track { fill: color-mix(in srgb, var(--c-time-2) 45%, var(--card)); }
 body.is-run .it-stack { flex-wrap: nowrap; height: 30px; margin: 4px 0 10px; }
-body.is-run .it-part { display: flex; align-items: center; gap: 2px; padding: 0 9px; border: 0; min-width: max-content;
+body.is-run .it-part { display: flex; align-items: center; gap: 4px; padding: 0 9px; border: 0; min-width: max-content;
                        background: color-mix(in srgb, var(--c-time-2) 45%, var(--card)); }
 body.is-run .it-part.is-open { background: var(--c-time-4); border: 0; }
 body.is-run .it-part.is-ok { background: var(--c-ok); color: var(--card); border: 0; }
 @media not all and (max-width: 820px) {
   body.is-run #drill .item-body .it-all { min-height: 0; height: auto; padding: 0; }
 }
-@media (max-width: 820px) { body.is-run .ident-title { white-space: normal; flex-basis: 100%; } }
+/* as the mockup's on a phone: the id runs into the title, the figures follow; the header is one row, and
+   of its links only Campaigns stays */
+@media (max-width: 820px) {
+  body.is-run #drill-ident { display: block; }
+  body.is-run #drill-ident > * { display: inline-block; margin-right: 16px; vertical-align: middle; }
+  body.is-run #drill-ident > .ident-btn { display: inline-flex; }
+  body.is-run #drill-ident > .ident-label, body.is-run #drill-ident > .ident-title { display: inline; margin-right: 8px; }
+  body.is-run #drill-ident > .ident-title { white-space: normal; }
+  body.is-run #drill-ident > .ident-title::after { content: "\A"; white-space: pre; }
+  body.is-run #drill-ident > .ident-cost { gap: 0; }
+  body.is-run main { padding: 0 14px 12px; }
+  body.is-run .ident-line { margin: 0; padding: 4px 0; }
+  body.is-run #drill .card { padding: 8px 12px; margin: 0 0 10px; }
+  body.is-run .status { flex-wrap: nowrap; column-gap: 9px; }
+  body.is-run .status::after, body.is-run .status .navlink[href="#/roadmap"] { display: none; }
+}

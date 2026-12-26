@@ -282,8 +282,8 @@
       var check = last(gatesIn(facts, closing));
       var title = state === "MERGED" ? "Merged" : "Closing";
       boxes.push(box("close", "close", title,
-        [dur(seconds(closing)), !check || (check.ok && state !== "MERGED") ? "final checks" : check.ok ? "final checks ok" : "checks failed"],
-        { time: seconds(closing), bad: !!check && check.ok === false }));
+        [dur(seconds(closing.concat(triaging))), !check || (check.ok && state !== "MERGED") ? "final checks" : check.ok ? "final checks ok" : "checks failed"],
+        { time: seconds(closing.concat(triaging)), bad: !!check && check.ok === false }));    /* as the mockup sums it */
     } else {
       boxes.push(notYet("close", "close", state === "MERGED" ? "Merged" : "Closing"));
     }
