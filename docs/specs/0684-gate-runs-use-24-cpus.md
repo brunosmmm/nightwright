@@ -2,7 +2,7 @@
 id: SPEC-0684
 title: "Gate test runs use 24 cpus"
 short_title: "Gates on 24 cpus"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-26
 kind: feature
@@ -29,15 +29,21 @@ on 16 cpus and 208 s on 32 with both jobs running side by side; the whole fast s
 
 ## Acceptance criteria
 
-- [ ] The loop and close test gates request 24 cpus and 16G.
-- [ ] A gate run with that request passes on the worker, faster than the 3 cpu runs.
+- [x] The loop and close test gates request 24 cpus and 16G.
+- [x] A gate run with that request passes on the worker, faster than the 3 cpu runs.
 
 ## Test plan
 
 - `tests/test_agentic_dogfood_config.py` and `tests/test_agentic_project.py` pass.
 - **Manual verification:** run the loop gate on the worker with 24 cpus and record its time here.
 
+## As shipped
+
+GATEJOB-5091, 24 cpus and 16G on the worker, 2026-12-26: 4687 passed, 3 skipped, 25 warnings in 110.49s (0:01:50); 144.8s for the whole job. The selection was this
+branch's own, so it is smaller than IDEA-1673's; the 16 and 32 cpu figures above are the like for like
+comparison. `tests/test_gate_resources.py` now expects the new request.
+
 ## Definition of done
 
-- [ ] Acceptance criteria met and the test plan executed.
-- [ ] `docs/LEDGER.md` regenerated and `python3 tools/spec_lint.py` passes.
+- [x] Acceptance criteria met and the test plan executed.
+- [x] `docs/LEDGER.md` regenerated and `python3 tools/spec_lint.py` passes.
