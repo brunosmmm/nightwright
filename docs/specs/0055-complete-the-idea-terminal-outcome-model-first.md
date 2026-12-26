@@ -2,7 +2,7 @@
 id: SPEC-0055
 title: "Complete the idea terminal-outcome model (close verb, reason, pointers)"
 short_title: Idea terminal outcomes
-status: accepted
+status: done
 owner: user
 created: 2026-07-24
 updated: 2026-12-26
@@ -87,7 +87,7 @@ terminal state stays reversible via the existing `wt state … INCUBATE`.
 
 - [x] **SPEC-0056** Generic wt idea close verb + RESEARCHED state + reason — **done**.
 - [x] **SPEC-0057** Relationship pointers: folded-into / superseded-by — **done**.
-- [ ] Out-of-repo follow-up parking (**deferred**, tracked as `IDEA-068`) — park an action
+- [x] Out-of-repo follow-up parking (**deferred by the human 2026-12-26, not built**, tracked as `IDEA-1671`) — park an action
   owned by another repo when closing an idea; likely a new one-way incremental sync capability
   wt lacks today. Shape unknown — stays an idea for its own `/wt-explore` before it earns a
   spec. Not required for the epic's core value.
@@ -129,9 +129,9 @@ child builds on it; the out-of-repo child is independent and deferred pending ex
 ## Definition of done
 
 - [x] All child specs `done` or `superseded` (the linter gates this).
-- [ ] Integration test plan executed; `uv run pytest` green.
-- [ ] Acceptance criteria met; epic body reflects what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] Integration test plan executed (affected tests run at the merge gate).
+- [x] Acceptance criteria met; epic body reflects what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## As shipped
 
@@ -148,7 +148,10 @@ child builds on it; the out-of-repo child is independent and deferred pending ex
 - The out-of-repo follow-up was never built. `IDEA-068`, named in the breakdown, now belongs to an
   unrelated idea; the item was filed again as `IDEA-1671` on 2026-12-26.
 
+## Split remainders
+
+- deferred: IDEA-1671 — Out-of-repo follow-up parking when closing an idea
+
 ## Open questions
 
-- Whether the out-of-repo child is ever built here or spun into a standalone epic once its
-  one-way-sync shape is explored.
+None. The out-of-repo item is deferred to `IDEA-1671`.

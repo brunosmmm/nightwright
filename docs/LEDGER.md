@@ -32,7 +32,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0051](./specs/0051-align-skills-and-help-with-cli-reality.md) Align skills and help with CLI reality — done
   - [x] [SPEC-0052](./specs/0052-wt-hub-json-triage-across-ideas-specs-outbox.md) wt hub JSON triage across ideas, specs, and outbox — done
   - [x] [SPEC-0053](./specs/0053-defer-optional-wt-mcp-server.md) Defer optional wt MCP server — done
-- **[SPEC-0055](./specs/0055-complete-the-idea-terminal-outcome-model-first.md) — Complete the idea terminal-outcome model (close verb, reason, pointers)** · accepted · (2/2 done · 1 breakdown open)
+- **[SPEC-0055](./specs/0055-complete-the-idea-terminal-outcome-model-first.md) — Complete the idea terminal-outcome model (close verb, reason, pointers)** · done · (2/2 done)
   - [x] [SPEC-0056](./specs/0056-generic-wt-idea-close-verb-researched-state-reason.md) Generic wt idea close verb + RESEARCHED state + reason — done
   - [x] [SPEC-0057](./specs/0057-relationship-pointers-folded-into-superseded-by.md) Relationship pointers: folded-into / superseded-by — done
 - **[SPEC-0060](./specs/0060-agent-clock-in-clock-out-guidance-for-wt-tracked.md) — Agent clock-in/clock-out for wt-tracked work (org + markdown, reconciled)** · done · (3/3 done)
@@ -343,7 +343,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | ID | Title | Kind | Status | Milestone | Updated |
 |----|-------|------|--------|-----------|---------|
 | [SPEC-0000](./specs/0000-how-we-write-specs.md) | How we write & execute specs | policy | accepted | M0: process | 2026-07-16 |
-| [SPEC-0055](./specs/0055-complete-the-idea-terminal-outcome-model-first.md) | Complete the idea terminal-outcome model (close verb, reason, pointers) | epic | accepted | M4: cli ergonomics | 2026-12-26 |
 | [SPEC-0087](./specs/0087-workstreams-and-concern-separation-routing.md) | Workstreams and concern separation (routing, streams, filters, hub; umbrella for priority & sort) | epic | accepted | M4: cli ergonomics | 2026-07-28 |
 | [SPEC-0148](./specs/0148-example-heavy-docs-svg-captures-and-workflow.md) | Example-heavy docs: SVG captures and workflow architecture | epic | accepted | M8: product documentation | 2026-09-09 |
 | [SPEC-0169](./specs/0169-mini-agentic-workflow-queue-campaigns-headless.md) | Mini agentic workflow: queue, campaigns, headless personas, conductor | epic | accepted | M9: agentic workflow | 2026-10-25 |
@@ -419,6 +418,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0052](./specs/0052-wt-hub-json-triage-across-ideas-specs-outbox.md) | wt hub JSON triage across ideas, specs, and outbox | feature | done | M4: cli ergonomics | 2026-07-24 |
 | [SPEC-0053](./specs/0053-defer-optional-wt-mcp-server.md) | Defer optional wt MCP server | policy | done | M4: cli ergonomics | 2026-07-24 |
 | [SPEC-0054](./specs/0054-custom-org-todo-keywords-for-open-questions-items.md) | Custom org TODO keywords for Open-questions items (OPEN/RESOLVED) | feature | done | M4: cli ergonomics | 2026-07-24 |
+| [SPEC-0055](./specs/0055-complete-the-idea-terminal-outcome-model-first.md) | Complete the idea terminal-outcome model (close verb, reason, pointers) | epic | done | M4: cli ergonomics | 2026-12-26 |
 | [SPEC-0056](./specs/0056-generic-wt-idea-close-verb-researched-state-reason.md) | Generic wt idea close verb + RESEARCHED state + reason | feature | done | M4: cli ergonomics | 2026-07-24 |
 | [SPEC-0057](./specs/0057-relationship-pointers-folded-into-superseded-by.md) | Relationship pointers: folded-into / superseded-by | feature | done | M4: cli ergonomics | 2026-07-24 |
 | [SPEC-0058](./specs/0058-export-schemes-should-be-loadable-from-the-user.md) | Export schemes loadable from the user config dir | feature | done | M3: idea→spec pipeline | 2026-07-24 |
