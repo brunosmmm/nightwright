@@ -136,6 +136,14 @@ def _load_cache(path: Path) -> dict:
     return entries
 
 
+def _journals_read(cfg, evidence) -> bool:
+    """False when a journal that exists could not be read, so waits derived from it are missing.
+    A bad line in one is permanent and does not count."""
+    return not any(gap.startswith(f"{name}: ") and not gap.startswith(f"{name}: line ")
+                   and (store.agentic_dir(cfg) / name).exists()
+                   for name in ("runner.jsonl", "events.jsonl") for gap in evidence.gaps)
+
+
 def load_samples(cfg, closed, evidence, now) -> list[dict]:
     """The samples of the `closed` campaigns, from the cache where it has them."""
     path = samples_path(cfg)
@@ -150,7 +158,7 @@ def load_samples(cfg, closed, evidence, now) -> list[dict]:
             read, sample = _sample(cfg, cid, evidence, now)
         if read:
             cache[cid], added = sample, True
-    if added:
+    if added and _journals_read(cfg, evidence):      # never keep samples from partial evidence
         try:
             _atomic_write(path, json.dumps({"schema": SAMPLES_SCHEMA, "campaigns": cache}) + "\n")
         except OSError:
@@ -299,13 +307,22 @@ def simulate(jobs, slots, side) -> dict:
             finished.add(cid)
 
 
-def red_wait(red: dict, project: str, now):
-    """Seconds from `now` until `project`'s main is green, `(low, high)`; None without an open
-    red-base episode, False when too few past episodes lasted this long."""
-    opened = [a for a, b, _ in red.get(project, []) if b is None]
-    if not opened:
+def red_since(cfg, project: str, now):
+    """When `project`'s open red-base episode began, None without one. The red-base record says
+    so, not the events journal: a clear can be missing from the journal."""
+    record = RM.read(cfg, project)
+    if not record or not record.get("open"):
         return None
-    elapsed = H._seconds(max(opened), now)
+    return H._parse_ts(record.get("opened_at")) or now
+
+
+def red_wait(red: dict, project: str, since, now):
+    """Seconds from `now` until `project`'s main is green, `(low, high)`; None without an open
+    red-base episode (`since` None), False when too few of the past episodes in `red` lasted
+    this long."""
+    if since is None:
+        return None
+    elapsed = H._seconds(since, now)
 
     def longer(rows):
         return [H._seconds(a, b) for a, b, _ in rows if b and H._seconds(a, b) > elapsed]
@@ -414,7 +431,8 @@ def build(cfg, now=None) -> dict:
     with Q.read_once():
         jobs = [_job(cfg, st, live, samples, evidence, now) for st in live]
 
-    red = {p: red_wait(evidence.red, p, now) for p in {_project(s) for s in live}}
+    red = {p: red_wait(evidence.red, p, red_since(cfg, p, now), now)
+           for p in {_project(s) for s in live}}
     for job in jobs:
         wait = red[_project(job["st"])]
         job["main_red"] = wait is not None and not Q._fixes_red_base(job["st"])
@@ -449,7 +467,10 @@ def build(cfg, now=None) -> dict:
         cid, no_time = job["st"]["id"], job["no_time"]
         ends = [run.get(cid, math.inf) for run in (low, high)]
         if not no_time and any(math.isinf(e) for e in ends):
-            no_time = _no("no_slot", "no campaign slot frees for it")
+            # a blocker that never ends here (no slot of its own, or a cycle) is the cause
+            stuck = sorted(c for c in job["after"] if math.isinf(low.get(c, math.inf)))
+            no_time = (_no("blocker_no_time", f"blocked by {stuck[0]}, which has no estimate")
+                       if stuck else _no("no_slot", "no campaign slot frees for it"))
         out[cid] = {"low": None if no_time else _rounded(now, min(ends), False),
                     "high": None if no_time else _rounded(now, max(ends), True),
                     "no_time": no_time, "samples": job["samples"], "main_red": job["main_red"]}

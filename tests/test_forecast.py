@@ -12,6 +12,7 @@ from nightwright.agentic import forecast as FC
 from nightwright.agentic import history as H
 from nightwright.agentic import lease as L
 from nightwright.agentic import queue as Q
+from nightwright.agentic import redmain as RM
 from nightwright.agentic import roadmap_view as RV
 from nightwright.agentic import store as S
 from nightwright.agentic import waits as WT
@@ -19,8 +20,7 @@ from nightwright.agentic import waits as WT
 pytestmark = pytest.mark.fast
 
 FIXTURE = Path(__file__).parent / "fixtures" / "waits_20261225"
-# the CLI uses the real clock; a 5 minute boundary keeps the rounded ranges exact
-BASE = dt.datetime.fromtimestamp(dt.datetime.now().timestamp() // 300 * 300).astimezone()
+BASE = dt.datetime(2026, 12, 25, 12, 0).astimezone()
 
 
 def at(m):
@@ -29,6 +29,12 @@ def at(m):
 
 def ts(m):
     return at(m).isoformat(timespec="seconds")
+
+
+def clock():
+    """The real time as a minute of `at`: the CLI uses the real clock, so what it reads as
+    running starts here."""
+    return (dt.datetime.now().astimezone() - BASE).total_seconds() / 60
 
 
 def mins(stamp):
@@ -102,7 +108,8 @@ def queued(cfg, cid, *after, **kw):
 
 
 def red(cfg, *episodes):
-    """`(project, start minute, end minute or None)` rows of the events journal."""
+    """`(project, start minute, end minute or None)` rows of the events journal; an open one is
+    in the project's red-base record too."""
     rows = []
     for n, (project, start, end) in enumerate(episodes):
         rows.append({"ts": ts(start), "type": "red_main", "project": project,
@@ -113,6 +120,15 @@ def red(cfg, *episodes):
     S.agentic_dir(cfg).mkdir(parents=True, exist_ok=True)
     (S.agentic_dir(cfg) / "events.jsonl").write_text(
         "".join(json.dumps(r) + "\n" for r in rows))
+    for project, start, end in episodes:
+        if end is None:
+            record(cfg, project, True, start)
+
+
+def record(cfg, project, open_, since):
+    p = RM.path(cfg, project)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"episode": 1, "open": open_, "opened_at": ts(since)}))
 
 
 def build(cfg):
@@ -224,6 +240,18 @@ def test_sample_selection_window_and_cache(cfg, monkeypatch):
         assert len(json.loads(FC.samples_path(cfg).read_text())["campaigns"]) == len(entries)
     FC.samples_path(cfg).unlink()
     assert samples_of(cfg) == got
+
+
+def test_samples_from_an_unreadable_journal_are_not_cached(cfg):
+    history(cfg)
+    journal = S.agentic_dir(cfg) / "events.jsonl"
+    journal.mkdir(parents=True)                     # it exists and cannot be read
+    assert len(samples_of(cfg)) == 5
+    assert not FC.samples_path(cfg).exists()
+    journal.rmdir()
+    journal.write_text("not json\n")                # a bad line is permanent: still cached
+    assert len(samples_of(cfg)) == 5
+    assert FC.samples_path(cfg).exists()
 
 
 def test_too_little_history(cfg, runner):
@@ -397,6 +425,21 @@ def test_no_slot_and_an_empty_history(cfg, runner):
     assert reason(build(cfg)["next"]) == "no_slot"
 
 
+def test_cycles_and_dependents_of_stuck_blockers_name_the_blocker(cfg, runner):
+    history(cfg)
+    queued(cfg, "a", "b")
+    queued(cfg, "b", "a")
+    got = build(cfg)                                        # a free slot, and a cycle
+    assert reason(got["a"]) == reason(got["b"]) == "blocker_no_time"
+    running(cfg, "run", "SPEC_WRITING", kind="split")       # never ends: the slot never frees
+    queued(cfg, "first")
+    queued(cfg, "second", "first")
+    got = build(cfg)
+    assert reason(got["first"]) == "no_slot"
+    assert reason(got["second"]) == "blocker_no_time"
+    assert "first" in got["second"]["no_time"]["text"]
+
+
 def test_runner_not_running(cfg):
     history(cfg)
     running(cfg, "run")
@@ -512,32 +555,53 @@ def test_red_main_holds_a_long_closing_campaign(cfg, runner):
     running(cfg, "fix", kind="fixforward", since=0)
     running(cfg, "rev", "CLOSING", kind="revert", since=0)
     running(cfg, "fixes", "CLOSING", fixes_red=True, since=0)
+    history(cfg, project="O")
+    running(cfg, "other", project="O", since=0)
     red(cfg, ("P", -3000, -2700), ("P", -2000, -1700), ("P", -1000, -700), ("P", -200, None))
     got = build(cfg)
     assert got["held"]["main_red"] and reason(got["held"]) is None
     assert mins(got["held"]["low"]) == 100 + 10          # 300 past, 200 elapsed, 10 to close
-    for cid in ("fix", "rev", "fixes"):
+    for cid in ("fix", "rev", "fixes", "other"):
         assert not got[cid]["main_red"] and reason(got[cid]) is None
+    assert mins(got["other"]["low"]) == mins(got["other"]["high"]) == 100
     assert mins(got["fixes"]["high"]) == 10
 
 
 def test_red_main_episode_fallbacks(cfg):
-    now = at(0)
+    now, since = at(0), at(-50)
     mine = [(at(-900), at(-800), 1)]                        # 100 minutes
     other = [(at(-700), at(-500), 2), (at(-400), at(-100), 3)]
-    opened = (at(-50), None, 4)
-    assert FC.red_wait({"P": mine}, "P", now) is None
-    assert FC.red_wait({"P": mine + [opened], "O": other}, "P", now) == pytest.approx(
+    opened = (since, None, 4)
+    assert FC.red_wait({"P": mine}, "P", None, now) is None
+    assert FC.red_wait({"P": mine + [opened], "O": other}, "P", since, now) == pytest.approx(
         ((140 - 50) * 60, (260 - 50) * 60))
-    assert FC.red_wait({"P": mine + [opened]}, "P", now) is False
+    assert FC.red_wait({"P": mine + [opened]}, "P", since, now) is False
 
     # no longer than the 50 minutes elapsed, the last one exactly as long: never counted
     short = [(at(-300), at(-290), 5), (at(-280), at(-270), 6), (at(-240), at(-190), 7)]
     long = mine + other
     want = pytest.approx(((140 - 50) * 60, (260 - 50) * 60))
-    assert FC.red_wait({"P": short + long + [opened]}, "P", now) == want
-    assert FC.red_wait({"P": short + mine + [opened], "O": other}, "P", now) == want
-    assert FC.red_wait({"P": short + other + [opened]}, "P", now) is False
+    assert FC.red_wait({"P": short + long + [opened]}, "P", since, now) == want
+    assert FC.red_wait({"P": short + mine + [opened], "O": other}, "P", since, now) == want
+    assert FC.red_wait({"P": short + other + [opened]}, "P", since, now) is False
+
+    # three long episodes of its own: the far longer ones of another project change nothing
+    far = [(at(-90000), at(-80000), 8), (at(-70000), at(-60000), 9), (at(-50000), at(-40000), 10)]
+    assert FC.red_wait({"P": long + [opened], "O": far}, "P", since, now) == want
+
+
+def test_red_record_says_whether_main_is_red(cfg, runner):
+    history(cfg)
+    running(cfg, "run", since=0)
+    past_episodes = [("P", -3000, -2700), ("P", -2000, -1700), ("P", -1000, -700)]
+    red(cfg, *past_episodes, ("P", -200, None))
+    record(cfg, "P", False, -200)               # closed, the clear missing from the journal
+    got = build(cfg)["run"]
+    assert not got["main_red"] and mins(got["low"]) == 100
+    red(cfg, *past_episodes)
+    record(cfg, "P", True, -200)                # open, the opening missing from the journal
+    got = build(cfg)["run"]
+    assert got["main_red"] and mins(got["low"]) == 100 + 10
 
 
 def test_main_red_beyond_history(cfg, runner):
@@ -557,8 +621,8 @@ def tree(cfg):
 
 def seeded(cfg):
     history(cfg)
-    running(cfg, "run")
-    camp(cfg, "park", "PARKED", project="O")
+    running(cfg, "run", since=clock())
+    camp(cfg, "park", "PARKED", project="O", created=clock() - 60)
 
 
 def test_cli_forecast(cfg, runner, monkeypatch):
@@ -586,8 +650,8 @@ def test_cli_forecast(cfg, runner, monkeypatch):
 
 def test_cli_forecast_orders_by_low_and_says_main_is_red(cfg, runner, monkeypatch):
     history(cfg)
-    running(cfg, "aa", since=0)                             # about 100 minutes to go
-    running(cfg, "zz", "CLOSING", since=0)                  # about 10
+    running(cfg, "aa", since=clock())                       # about 100 minutes to go
+    running(cfg, "zz", "CLOSING", since=clock())            # about 10
 
     def lines():
         text = run_cli(cfg, monkeypatch, ["queue", "forecast"])
@@ -597,7 +661,8 @@ def test_cli_forecast_orders_by_low_and_says_main_is_red(cfg, runner, monkeypatc
     green = lines()
     assert [line.split()[0] for line in green] == ["zz", "aa"]
     assert not any("main branch red" in line for line in green)
-    red(cfg, ("P", -3000, -2700), ("P", -2000, -1700), ("P", -1000, -700), ("P", -200, None))
+    red(cfg, ("P", -3000, -2700), ("P", -2000, -1700), ("P", -1000, -700),
+        ("P", clock() - 200, None))
     assert all(line.endswith("main branch red") for line in lines())
 
 

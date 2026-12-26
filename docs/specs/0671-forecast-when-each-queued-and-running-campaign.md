@@ -233,8 +233,8 @@ Text goes through Rich (SPEC-0185 guard).
 
 ### Test record (2026-12-25)
 
-- `uv run pytest -q tests/test_forecast.py tests/test_roadmap_view.py`: 103 passed, after the tests
-  the review asked for were added.
+- `uv run pytest -q tests/test_forecast.py tests/test_roadmap_view.py`: 106 passed, with the tests
+  and fixes the reviews asked for.
 - `tests/test_waits.py`, `tests/test_waits_tick_integration.py`, `tests/test_dashboard_roadmap.py`,
   `tests/test_rich_output_guard.py`, `tests/test_agentic_queue_cli.py`: passed.
 - `python3 tools/test_tiers.py --check`: exit 0.
@@ -266,6 +266,13 @@ Where the code differs from, or settles something left open in, the Design:
   (`runner_not_running`, `beyond_history`, `no_slot`, `blocker_no_time`,
   `main_red_beyond_history`) as exceptions too.
 - The CLI shows the `text` of a no-time reason, not its code; `--json` has both.
+- Whether a project's red-base episode is open, and since when, is read from the red-base record
+  (`redmain.read`), because a clear can be missing from the events journal. The journal gives the
+  lengths of past episodes.
+- Samples computed while `runner.jsonl` or `events.jsonl` exists and cannot be read are used but
+  not cached.
+- A campaign whose blocker never ends in the simulation (an `after` cycle, or a blocker that gets
+  no slot) has `blocker_no_time`, not `no_slot`.
 
 `uv run nw queue forecast --project Meta-Tools` at 20:55:
 
