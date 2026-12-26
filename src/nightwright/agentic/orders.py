@@ -132,8 +132,7 @@ class _World:
                     self.by_idea.setdefault(Q._canon_id(idea), []).append((project, sid))
                 if parent := link_value(fm, "parent"):
                     self.children.setdefault((project, Q._canon_id(parent)), []).append(sid)
-        self.campaigns = sorted(store.list_campaigns(cfg, include_terminal=True),
-                                key=lambda s: (s.get("created_at") or "", s.get("id") or ""))
+        self.campaigns = sorted(store.list_campaigns(cfg, include_terminal=True), key=_age_key)
         self.by_spec, self.by_idea_camp, self.by_origin, self.by_node = {}, {}, {}, {}
         for st in self.campaigns:
             if sid := _spec_id(st):
@@ -170,6 +169,12 @@ class _World:
 
 def _project(st: dict) -> str:
     return st.get("project") or INTERNAL_PROJECT
+
+
+def _age_key(st: dict) -> tuple:
+    """Oldest first. `created_at` has whole seconds: in one, a finished campaign sorts first."""
+    return (st.get("created_at") or "", st.get("state") not in store.TERMINAL_STATES,
+            st.get("id") or "")
 
 
 def _spec_id(st: dict) -> str | None:
@@ -213,18 +218,45 @@ def _cached(key, ask):
     return _git_cache[key]
 
 
-def _merged_paths(root, close: dict) -> list[str] | None:
-    """What a merge brought to the base; None when git cannot say. The close step merges
-    fast-forward only, so the merged commit's first parent is just the branch's previous commit:
-    the range starts at `target_sha`, the base it fast-forwarded from. A PR merge has none and is
-    read against its first parent."""
+def _pr_before(root, close: dict, branch) -> tuple[str, str]:
+    """`(before, after)` of a PR's own change. `target_sha` is the base at push time, and others
+    may have landed before the merge. A merge commit or squash is read against its first parent;
+    a rebase merge keeps the branch's commits, so it starts below the last one of them. A merge
+    commit not fetched yet is read from the pushed branch."""
+    sha, target = close["merged_sha"], close.get("target_sha")
+    own = set()
+    if target and branch:
+        r = G.git(root, "log", "--format=%s", f"{target}..{branch}", check=False)
+        own = set(r.stdout.splitlines()) if r.returncode == 0 else set()
+    if not own:
+        return f"{sha}^1", sha
+    r = G.git(root, "log", "--first-parent", f"-n{len(own)}", "--format=%P%x09%s", sha,
+              check=False)
+    if r.returncode != 0:
+        return target, branch
+    count = 0
+    for line in r.stdout.splitlines():
+        parents, _, subject = line.partition("\t")
+        if len(parents.split()) != 1 or subject not in own:
+            break
+        count += 1
+    return f"{sha}~{max(count, 1)}", sha
+
+
+def _merged_paths(root, close: dict, branch=None) -> list[str] | None:
+    """What a merge brought to the base; None when git cannot say. A local merge is fast-forward
+    only, so the merged commit's first parent is just the branch's previous commit: the range
+    starts at `target_sha`, the base it fast-forwarded from. A PR merge is `_pr_before`'s."""
     sha = close["merged_sha"]
-    before = close.get("target_sha") or f"{sha}^1"
+    pr = close.get("mode") in ("pr", "draft-pr")
+    target = close.get("target_sha")
 
     def ask():
-        r = G.git(root, "diff", "--name-only", "--no-renames", before, sha, check=False)
+        before, after = (_pr_before(root, close, branch) if pr
+                         else (target or f"{sha}^1", sha))
+        r = G.git(root, "diff", "--name-only", "--no-renames", before, after, check=False)
         return r.stdout.splitlines() if r.returncode == 0 else None
-    return None if root is None else _cached(("paths", str(root), before, sha), ask)
+    return None if root is None else _cached(("paths", str(root), target, sha, pr), ask)
 
 
 def _commit_time(root, sha):
@@ -259,13 +291,25 @@ def _after(a, b) -> bool:
         return False
 
 
-def _served(world: _World, project, close: dict, sid=None) -> bool:
-    """Whether a merged part is live. Only the dashboard's project needs the running server."""
+def _branch(st: dict) -> str | None:
+    return (st.get("repo") or {}).get("branch")
+
+
+def _close_time(cfg, st: dict):
+    """When the campaign's `close` event was written: a local merge records no `merged_at`."""
+    events = store.read_ledger(cfg, st["id"], types=["close"])
+    return events[-1].get("ts") if events else None
+
+
+def _served(world: _World, project, st: dict, sid=None) -> bool:
+    """Whether the merge of campaign `st` ({} when none is known) is live. Only the dashboard's
+    project needs the running server."""
     if not world.is_dashboard(project):
         return True
-    root, sha, merged_at = world.root(project), close.get("merged_sha"), close.get("merged_at")
+    close = st.get("close") or {}
+    root, sha = world.root(project), close.get("merged_sha")
     if sha:
-        changed = _merged_paths(root, close)
+        changed = _merged_paths(root, close, _branch(st))
         if changed is not None and not any(p.startswith("src/") for p in changed):
             return True
     rec = LC.read_server_record(world.cfg)
@@ -274,7 +318,7 @@ def _served(world: _World, project, close: dict, sid=None) -> bool:
     if sha and rec.get("code_sha"):
         return G.is_ancestor(root, sha, rec["code_sha"])
     if sha:
-        merged_at = merged_at or _commit_time(root, sha)
+        merged_at = close.get("merged_at") or _close_time(world.cfg, st) or _commit_time(root, sha)
     else:
         merged_at = _done_time(world, project, sid)
     return _after(rec.get("started_at"), merged_at)
@@ -296,7 +340,7 @@ def _merged_product(world: _World, st: dict) -> bool:
         return False
     if st.get("kind") == "merge":                            # the request itself was the order
         return True
-    changed = _merged_paths(world.root(_project(st)), close)
+    changed = _merged_paths(world.root(_project(st)), close, _branch(st))
     return not changed or any(not p.startswith(_NO_PRODUCT) for p in changed)
 
 
@@ -315,16 +359,13 @@ def _part(world: _World, node: str, campaigns: list, *, project=None, spec=None,
         part["abandoned_by"] = _abandoned_by(world.cfg, campaigns[-1]["id"])
     fm = world.specs.get(project, {}).get(spec, ({}, ""))[0]
     if str(fm.get("status") or "") == "done":
-        merged = [s for s in campaigns
-                  if s.get("state") == "MERGED" and (s.get("close") or {}).get("merged_sha")]
-        close = (merged[-1].get("close") or {}) if merged else {}
-        served = _served(world, project, close, spec)
+        merged = [s for s in campaigns if _merged_product(world, s)]
+        served = _served(world, project, merged[-1] if merged else {}, spec)
         part["state"] = "live" if served else "merged"
     elif camp is None:
         part["state"] = "not_queued" if spec or idea or campaigns else "unfiled"
     elif camp.get("state") == "MERGED":
-        close = camp.get("close") or {}
-        served = _served(world, _project(camp), close)
+        served = _served(world, _project(camp), camp)
         part["state"] = "live" if served else "merged"
     else:
         state = camp.get("state")
@@ -415,7 +456,7 @@ def _expand(world: _World, members: list) -> tuple[list[dict], list[str]]:
                 if iid and not any(s.get("state") != "ABANDONED" for s in pool):
                     pool += [s for s in world.by_idea_camp.get(Q._canon_id(iid), [])
                              if not _spec_id(s)]
-                    pool.sort(key=lambda s: (s.get("created_at") or "", s.get("id") or ""))
+                    pool.sort(key=_age_key)
                 parts[node] = _part(world, node, pool, project=project, spec=sid,
                                     idea=Q._canon_id(iid) if iid else None,
                                     title=fm.get("title") and str(fm["title"]))
@@ -474,14 +515,17 @@ def _find(orders: list, keys) -> dict | None:
 
 
 def _join(world: _World, order: dict, keys: list) -> None:
-    new = [k for k in keys if k not in order["nodes"]]
+    # an idea the order knows only as a way to join is not expanded: joining it makes it a member
+    new = [k for k in keys if k not in order["members"]
+           and (k.startswith("idea:") or k not in order["nodes"])]
     if new:
         order["members"] += new
         _recompute(world, order)
 
 
-def _reopen(order: dict) -> None:
+def _reopen(world: _World, order: dict) -> None:
     order["live_at"] = order["dropped"] = None
+    _recompute(world, order)        # a closed order keeps the parts it had when it closed
 
 
 def _campaign_order(world: _World, st: dict, now) -> dict:
@@ -540,7 +584,7 @@ def _open_campaigns(world: _World, doc: dict, now, first: bool) -> None:
         elif _is_open(order):
             _join(world, order, [k for k in keys if not k.startswith("camp:")])
         elif stamp not in order["seen"]:                     # a new command on a closed order
-            _reopen(order)
+            _reopen(world, order)
             _join(world, order, [k for k in keys if not k.startswith("camp:")])
         if stamp not in order["seen"]:
             order["seen"].append(stamp)
@@ -596,24 +640,28 @@ def tick(cfg) -> None:
 
 # ---- commands ------------------------------------------------------------------------------------
 
-def _resolve_ref(world: _World, ref: str, project=None) -> tuple[str, str, str]:
-    """`(node, ref, project)` of an idea, spec or campaign id."""
+def _resolve_ref(world: _World, ref: str, project=None) -> tuple[list, str, str]:
+    """`(keys, ref, project)` of an idea, spec or campaign id: the keys are what it can be joined
+    by, its own node first."""
     cid = ref.strip()
     for st in world.campaigns:
         if st.get("id") == cid:
             iid = Q._idea_id_of(st)
-            return _own_node(st), Q._canon_id(iid) if iid else _spec_id(st) or cid, _project(st)
+            own = _own_node(st)
+            keys = [own] + [k for k in _keys(world, st) if k != own and not k.startswith("camp:")]
+            return keys, Q._canon_id(iid) if iid else _spec_id(st) or cid, _project(st)
     rid = Q._canon_id(cid)
     if rid in world.ideas() or rid in world.by_idea:
         task = world.ideas().get(rid)
         owner = task.properties.get("PROJECT") if task is not None else None
-        return _idea_node(rid), rid, project or owner or INTERNAL_PROJECT
+        return [_idea_node(rid)], rid, project or owner or INTERNAL_PROJECT
     hits = [p for p, found in world.specs.items() if rid in found and project in (None, p)]
     if len(hits) > 1:
         raise ValueError(f"{rid} exists in {', '.join(hits)}; pass --project")
     if not hits:
         raise ValueError(f"no idea, spec or campaign {cid!r}")
-    return _spec_node(hits[0], rid), rid, hits[0]
+    idea = link_value(world.specs[hits[0]][rid][0], "source_idea")
+    return [_spec_node(hits[0], rid)] + ([_idea_node(idea)] if idea else []), rid, hits[0]
 
 
 def _off() -> ValueError:
@@ -627,12 +675,15 @@ def add(cfg, ref, why, *, project=None, now=None) -> dict:
     now = now or store.now_iso()
     with _lock(cfg), Q.read_once(reuse_parsed=True):
         world, doc = _refresh(cfg, now)
-        node, rid, where = _resolve_ref(world, ref, project)
-        order = _find(doc["orders"], [node])
+        keys, rid, where = _resolve_ref(world, ref, project)
+        node = keys[0]
+        order = _find(doc["orders"], keys)
         action = "opened"
         if order is not None:
             action = "joined" if _is_open(order) else "reopened"
-            _reopen(order)
+            if action == "reopened":
+                _reopen(world, order)
+            _join(world, order, keys)
         else:
             order = _order(rid, where, "manual", [node], now, why)
             _recompute(world, order)
@@ -657,7 +708,8 @@ def _matching(doc: dict, ref: str, project=None) -> list[dict]:
 
 
 def drop(cfg, ref, why, *, by="human", project=None, now=None) -> dict:
-    """Close an order the human no longer wants."""
+    """Close an order the human no longer wants. A part's id is refused, naming its order: a
+    dropped order is not reopened automatically."""
     if not enabled(cfg):
         raise _off()
     now = now or store.now_iso()
@@ -668,6 +720,9 @@ def drop(cfg, ref, why, *, by="human", project=None, now=None) -> dict:
             raise ValueError(f"no open order {ref!r}")
         if len(hits) > 1:
             raise ValueError(f"{ref} names {len(hits)} orders; pass --project or the order's ref")
+        if hits[0]["ref"] != Q._canon_id(ref):
+            raise ValueError(f"{ref} is a part of order {hits[0]['ref']}; to drop the whole order: "
+                             f"nw order drop {hits[0]['ref']}")
         hits[0]["dropped"] = {"by": by, "at": now, "why": why}
         _save(cfg, doc)
     return hits[0]

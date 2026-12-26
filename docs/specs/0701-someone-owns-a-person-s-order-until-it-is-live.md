@@ -195,7 +195,8 @@ with their states. `REF` also finds a closed order, and the order that holds a p
 
 ### Test record (2026-12-26)
 
-- `uv run pytest tests/test_orders.py tests/test_order_provenance.py -n 4`: 72 passed.
+- `uv run pytest tests/test_orders.py tests/test_order_provenance.py -n 4`: passed, again after
+  the review fixes (`tests/test_orders.py`: 46 passed).
 - `python3 tools/test_tiers.py --check`: exit 0.
 - Manual, temporary data dir: queued with `--for-human`, then `nw order status` showed one order,
   owner `conductor`, one part `queued`. A spec (SPEC-0001) was queued instead of an idea: a
@@ -207,10 +208,18 @@ with their states. `REF` also finds a closed order, and the order that holds a p
 
 - `agentic/orders.py`, `agentic/cli_orders.py`, `provenance.ordered`. `ordered.at` carries
   microseconds: a command whose `at` the order has not seen reopens a closed one.
-- **The merged range.** The close step merges fast-forward only, so a merged commit's first
-  parent is the branch's previous commit, often ahead of bookkeeping alone. "What the merge
-  changed" (no change under `src/`, no product) is read from `close.target_sha`, the base it
-  fast-forwarded from, and against the first parent only without one (a PR merge).
+- **The merged range.** A local merge is fast-forward only, so a merged commit's first parent
+  is the branch's previous commit, often ahead of bookkeeping alone. "What the merge changed"
+  (no change under `src/`, no product) is read from `close.target_sha`, the base it
+  fast-forwarded from. A PR merge also records `target_sha`, but others may land before it
+  merges: it is read against the first parent (merge commit, squash), below the branch's own
+  commits (rebase), or from the pushed branch while the merge commit is not fetched.
+- Only a product merge supplies the commit of a spec that is `done`.
+- A server without `code_sha` is compared with the time of the campaign's `close` event.
+- `nw order add` joins by the spec's source idea too. An idea that joins an order is a member of
+  it, so the idea's other specs are parts.
+- `nw order drop` takes the order's own ref. A part's id is refused and the message names the
+  order, because a dropped order is not reopened automatically.
 - "Merged no product" means nothing outside `docs/specs/`, `docs/reviews/` and `docs/LEDGER.md`.
   A merge request always counts as product.
 - An epic whose parts are all live is not opened; it opens when an unlive part appears.

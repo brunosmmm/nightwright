@@ -336,6 +336,157 @@ def test_another_project_is_live_when_merged_and_order_needs_all_parts(env, monk
     assert got[b]["live_at"] is None
 
 
+# ---- closing, reopening, joining -------------------------------------------------------------
+
+def test_an_order_is_live_only_when_all_its_parts_are(env):
+    cfg, repo, _ = env
+    spec(repo, "SPEC-0100", kind="epic")
+    spec(repo, "SPEC-0101", parent="SPEC-0100")
+    spec(repo, "SPEC-0102", parent="SPEC-0100")
+    orders(cfg)
+    spec(repo, "SPEC-0101", status="done", parent="SPEC-0100")
+    got = orders(cfg)["SPEC-0100"]
+    assert states(got) == {"SPEC-0101": "live", "SPEC-0102": "not_queued"}
+    assert got["live_at"] is None
+    spec(repo, "SPEC-0102", status="done", parent="SPEC-0100")
+    assert orders(cfg)["SPEC-0100"]["live_at"]
+
+
+def test_add_reopens_a_live_epic_that_gained_a_child(env):
+    cfg, repo, _ = env
+    spec(repo, "SPEC-0100", kind="epic")
+    spec(repo, "SPEC-0101", parent="SPEC-0100")
+    orders(cfg)
+    spec(repo, "SPEC-0101", status="done", parent="SPEC-0100")
+    assert orders(cfg)["SPEC-0100"]["live_at"]
+    spec(repo, "SPEC-0102", parent="SPEC-0100")
+    assert "reopened order SPEC-0100" in nw("order", "add", "SPEC-0100", "--why", "more")
+    got = orders(cfg)["SPEC-0100"]
+    assert got["live_at"] is None and states(got)["SPEC-0102"] == "not_queued"
+    assert "joined order SPEC-0100" in nw("order", "add", "SPEC-0102", "--why", "again")
+    assert len(orders(cfg)) == 1
+    spec(repo, "SPEC-0100", status="superseded", kind="epic")
+    assert orders(cfg)["SPEC-0100"]["dropped"]["why"] == "epic superseded"
+
+
+def test_a_second_merge_request_reopens_a_live_order(env):
+    cfg, repo, _ = env
+    _git(repo, "checkout", "-q", "-b", "feature")
+    sha = commit(repo)
+    _git(repo, "checkout", "-q", "main")
+    nw("queue", "merge", "feature", "--for-human", "--yes")
+    (first,) = S.list_campaigns(cfg)
+    (ref,) = orders(cfg)
+    S.write_state(cfg, first["id"], dict(first, state="MERGED", close={"merged_sha": sha}))
+    assert orders(cfg)[ref]["live_at"]
+    nw("queue", "merge", "feature", "--for-human", "--yes")
+    got = orders(cfg)
+    assert set(got) == {ref} and got[ref]["live_at"] is None
+    assert [p["state"] for p in got[ref]["parts"]] == ["queued"]
+    assert orders(cfg)[ref]["live_at"] is None
+
+
+@pytest.mark.parametrize("epic", [False, True])
+def test_add_joins_by_the_specs_source_idea(env, epic):
+    cfg, repo, (a, _, _, _) = env
+    if epic:
+        spec(repo, "SPEC-0100", kind="epic", source_idea=a)
+    else:
+        spec(repo, "SPEC-0101", source_idea=a)
+    spec(repo, "SPEC-0102", source_idea=a)                     # no `parent:`
+    ref = "SPEC-0100" if epic else "SPEC-0101"
+    if not epic:
+        nw("order", "add", "SPEC-0101", "--why", "w")
+    else:
+        orders(cfg)
+    assert f"joined order {ref}" in nw("order", "add", "SPEC-0102", "--why", "w")
+    got = orders(cfg)
+    assert set(got) == {ref} and "SPEC-0102" in states(got[ref])
+
+
+def test_status_finds_the_order_of_a_part_and_drop_names_it(env):
+    cfg, repo, _ = env
+    spec(repo, "SPEC-0100", kind="epic")
+    spec(repo, "SPEC-0101", parent="SPEC-0100")
+    cid = camp(cfg, spec_id="SPEC-0101")
+    for part in ("SPEC-0101", cid):
+        (row,) = json.loads(nw("order", "status", part, "--json"))["orders"]
+        assert row["ref"] == "SPEC-0100"
+        assert "part of order SPEC-0100" in nw("order", "drop", part, "--why", "w", ok=False)
+    assert orders(cfg)["SPEC-0100"]["dropped"] is None
+    nw("order", "status", "SPEC-9999", ok=False)
+    nw("order", "drop", "SPEC-9999", "--why", "w", ok=False)
+
+
+@pytest.mark.parametrize("text", ["{not json", '{"schema": "other.v1", "orders": []}'])
+def test_an_unreadable_register_is_left_alone(env, text):
+    cfg, _, _ = env
+    orders(cfg)
+    O.path(cfg).write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError):
+        O.refresh(cfg)
+    nw("order", "status", ok=False)
+    nw("order", "add", "IDEA-001", "--why", "w", ok=False)
+    Q.tick(cfg)
+    assert O.path(cfg).read_text(encoding="utf-8") == text
+
+
+# ---- which commit, and what it changed -------------------------------------------------------
+
+def test_a_done_spec_is_not_live_by_a_docs_only_merge(env, monkeypatch):
+    cfg, repo, _ = env
+    commit(repo, "src/nightwright/agentic/dashboard/page.py")
+    spec(repo, "SPEC-0001")
+    camp(cfg, "MERGED", spec_id="SPEC-0001", ordered=True,
+         sha=commit(repo, "docs/specs/note.md"))              # a spec written only
+    server(monkeypatch, None)
+    orders(cfg)
+    spec(repo, "SPEC-0001", status="done")
+    commit(repo)                                              # implemented outside the queue
+    assert states(orders(cfg)["SPEC-0001"]) == {"SPEC-0001": "merged"}
+    server(monkeypatch, {"started_at": "2999-01-01T00:00:00+00:00"})
+    assert states(orders(cfg)["SPEC-0001"]) == {"SPEC-0001": "live"}
+
+
+def test_a_server_without_code_sha_must_start_after_the_merge(env, monkeypatch):
+    cfg, repo, (a, _, _, _) = env
+    commit(repo, "src/nightwright/agentic/dashboard/page.py")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2000-01-01T00:00:00+00:00")
+    sha = commit(repo)
+    cid = camp(cfg, "MERGED", idea=a, sha=sha, ordered=True)
+    S.append_event(cfg, cid, "close", {"mode": "merge"}, by="queue")     # merged just now
+    server(monkeypatch, {"started_at": "2001-01-01T00:00:00+00:00"})     # after the commit only
+    O.add(cfg, a, "w")
+    assert states(orders(cfg)[a]) == {a: "merged"}
+
+
+@pytest.mark.parametrize("how", ["merge", "squash", "rebase", "not fetched"])
+@pytest.mark.parametrize("changed", ["docs/specs/note.md", "src/y.py"])
+def test_a_pr_merge_is_judged_by_the_prs_own_change(env, how, changed):
+    cfg, repo, (a, _, _, _) = env
+    target = _git(repo, "rev-parse", "HEAD").strip()
+    _git(repo, "checkout", "-q", "-b", "nw/x")
+    for rel in (changed, "docs/specs/more.md"):              # a rebase merge has several commits
+        _write(repo, rel, "x\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", f"nw: {rel}")
+    _git(repo, "checkout", "-q", "main")
+    commit(repo, "src/unrelated.py")                          # landed while the PR was open
+    if how == "merge":
+        _git(repo, "merge", "-q", "--no-ff", "-m", "Merge pull request", "nw/x")
+    elif how == "squash":
+        _git(repo, "merge", "-q", "--squash", "nw/x")
+        _git(repo, "commit", "-q", "-m", "title (#1)")
+    elif how == "rebase":
+        _git(repo, "cherry-pick", f"{target}..nw/x")
+    sha = "0" * 40 if how == "not fetched" else _git(repo, "rev-parse", "HEAD").strip()
+    camp(cfg, "MERGED", idea=a, ordered=True, repo={"branch": "nw/x"},
+         close={"mode": "pr", "merged_sha": sha, "target_sha": target})
+    O.add(cfg, a, "w")
+    expected = "not_queued" if changed.startswith("docs/") else "live"
+    assert states(orders(cfg)[a]) == {a: expected}
+
+
 # ---- owner, CLI, settings, runner ------------------------------------------------------------
 
 def test_status_text_json_and_owner(env):
