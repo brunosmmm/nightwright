@@ -366,7 +366,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) | Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) | feature | accepted | — | 2026-11-12 |
 | [SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) | Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow | epic | accepted | M9: agentic workflow | 2026-12-21 |
 | [SPEC-0651](./specs/0651-nw-scheduling.md) | nw scheduling: what runs when, why work waits, and a better order | epic | accepted | M9: agentic workflow | 2026-12-25 |
-| [SPEC-0655](./specs/0655-a-runner-restart-after-a-merge-does-not-wait-for.md) | A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them | feature | in-progress | M9: agentic workflow | 2026-12-25 |
 | [SPEC-0676](./specs/0676-work-identity.md) | Every item shows its project, epic, idea and spec, from one checked record | epic | accepted | M9: agentic workflow | 2026-12-26 |
 
 ## Done
@@ -951,6 +950,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0650](./specs/0650-run-page-redesign-2b-time-chart-and-findings-pane.md) | Run page redesign 2b: the time chart and the findings pane | feature | done | — | 2026-12-25 |
 | [SPEC-0652](./specs/0652-nw-idea-commands-take-about-20-s-each-every-call.md) | Fast idea commands: parse only the named idea, cache parsed tasks per file, one-call capture | feature | done | — | 2026-12-25 |
 | [SPEC-0654](./specs/0654-cadence-test-jobs-get-a-full-rerun-so-one-flaky.md) | Cadence test jobs get a full rerun, so one flaky test no longer opens a red episode and holds every merge | feature | done | — | 2026-12-25 |
+| [SPEC-0655](./specs/0655-a-runner-restart-after-a-merge-does-not-wait-for.md) | A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them | feature | done | M9: agentic workflow | 2026-12-25 |
 | [SPEC-0656](./specs/0656-dashboard-stall-one-org-load-per-snapshot.md) | Dashboard stall: one org load per snapshot and runner pass, and requests never wait for a rebuild | feature | done | M9: agentic workflow | 2026-12-25 |
 | [SPEC-0657](./specs/0657-run-page-redesign-3-3-designed-detail-pane-for.md) | Run page redesign 3/3: designed detail pane for findings and steps, with coloured diffs | feature | done | — | 2026-12-25 |
 | [SPEC-0658](./specs/0658-run-page-redesign-2c-one-screen-layout-without.md) | Run page redesign 2c-1: the pane holds everything opened | feature | done | — | 2026-12-25 |
