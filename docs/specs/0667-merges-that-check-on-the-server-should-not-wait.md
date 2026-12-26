@@ -228,6 +228,10 @@ window is small and exclusivity is advisory (SPEC-0523), so no further locking i
   run after a yield is proven local. Checked by reverting `local=bool(fallen) or ...` in
   `close.py` (the close test fails) and forcing `local=False` in `_do_gate` (the loop test
   fails); both restored.
+- Second review follow-up: 38 passed, with cases for a one-off tick's closes (each fails when
+  the placement, the fresh prediction or the fresh blocker list is removed), a lapsed pending
+  marker, remote-side expiry, `close_on_worker: false` under a PR policy, the real failed
+  adoption path and both slot pools.
 - The affected tests were left to gating. No manual verification is required.
 
 ### As shipped (2026-12-25)
@@ -245,6 +249,8 @@ window is small and exclusivity is advisory (SPEC-0523), so no further locking i
 - A yielded result that lands while the runner is stopping is discarded like any other gate or
   close result.
 - `gate_fallback_yielded` is registered in `schemas.RUNNER_KINDS`.
+- A tick without a pool runs its closes after its own gate steps, so before each such close it
+  predicts the sides again and publishes what blocks a local start from the states on disk.
 
 ## Rollout / migration
 

@@ -422,6 +422,9 @@ def test_gate_side_table(opened, monkeypatch):
     assert sides(dict(st, closing={"gate_local": FELL})) == ("remote", "local")    # rule 3
     off = dict(cfg, agentic={**cfg["agentic"], "workers": {"close_on_worker": False}})
     assert sides(config=off) == ("remote", "local")
+    for policy in ("pr", "draft-pr"):                         # rule 3 is for `merge` only
+        assert sides(project={**pcfg, "merge": {"policy": policy}}, config=off) \
+            == ("remote", "remote"), policy
     assert sides(project={**pcfg, "remote_gates": False}) == ("local", "local")    # rule 5
     assert sides(project={**pcfg, "gates": [gates[0], dict(gates[1], remote=False)]}) \
         == ("remote", "local")
@@ -496,6 +499,7 @@ def test_remote_exclusive_holds_only_remote_steps(opened, monkeypatch, running):
         clone("LC", "CLOSING", kind="merge", closing={"gate_local": FELL})
         Q.tick(cfg, pool=pool)
         assert until(lambda: set(started) == {"L", "LC:close"})
+        assert ids["R"] not in pool.flights and ids["RC"] not in pool.flights   # never submitted
         holder = "RF" if running else ids["X"]
         assert _notes(cfg, ids["RC"]) == [f"close re-gate waits for exclusive re-gate(s) {holder}"]
         if not running:
@@ -521,9 +525,12 @@ def _remote_down(monkeypatch, mode, cfg, cid):
             return RG.Outcome(None, 0.0, down, lost=record("lost"))
         return RG.Outcome(None, 0.0, down)
 
+    def follow(*a, **kw):                       # the real `adopt` ends the record itself
+        raise down
+
     monkeypatch.setattr(RG, "run", run)
-    monkeypatch.setattr(RG, "adopt", lambda rec, *a, **kw: (
-        RJ.update(cfg, rec["job_id"], state="local") and RG.Outcome(None, 0.0, down), 0.0))
+    monkeypatch.setattr(RG, "_follow", follow)
+    monkeypatch.setattr(RG, "_cancel", lambda *a: None)
     if mode == "empty":
         _worker(cfg, cooldown_until=_ago(-600))
     return record("attached") if mode == "adopt" else None
@@ -544,7 +551,8 @@ def test_refused_fallback_runs_nothing(opened, monkeypatch, tmp_path, mode, reas
     assert run.yielded["reason"] == reason and run.yielded["where"] == "local"
     assert run.interrupted and not run.ok and not run.results and not answers
     assert not ran.exists() and RJ.live(cfg, cid) == []
-    assert not gate_slots.occupancy(cfg).get("held")
+    occupancy = gate_slots.occupancy(cfg)
+    assert occupancy["held"] == [] and occupancy["workers"]["box"]["held"] == []
     # admitted as local (no check): the same fall-back runs
     adopt = _remote_down(monkeypatch, "transport" if mode == "slot" else mode, cfg, cid) \
         if mode != "adopt" else None
@@ -677,3 +685,106 @@ def test_single_shot_tick_yields_and_returns(opened, monkeypatch):
     assert len(_gate_events(cfg, ids["X"])) == 1
     Q.tick(cfg)
     assert len(_gate_events(cfg, ids["G"])) == 1
+
+
+def _single_shot_close(opened, monkeypatch, finish=None):
+    """A remote close that falls back, run by ticks without a pool. Ids ending in `-L` are
+    local by their project."""
+    orig = Q._Ctx.project
+
+    def project(self, st):
+        pcfg = {**orig(self, st), "gates": [{"name": "t", "cmd": "true", "required": True}]}
+        return {**pcfg, "remote_gates": False} if st.get("id", "").endswith("-L") else pcfg
+
+    park = CL.CloseOutcome("PARKED", park={"reason": "human", "detail": "stub",
+                                           "resume_to": "CLOSING"})
+    monkeypatch.setattr(Q._Ctx, "project", project)
+    monkeypatch.setattr(CL, "spec_guard", lambda *a: (True, None, []))
+    monkeypatch.setattr(CL, "spec_dod", lambda *a: (True, None))
+    monkeypatch.setattr(CL, "finish_close", finish or (lambda *a, **kw: park))
+    cfg, ids, clone = _clones(opened)
+    _worker(cfg)
+    calls = []
+    monkeypatch.setattr(RG, "run", lambda *a, **kw: (calls.append(a[0]), RG.Outcome(
+        None, 0.0, RG.RemoteFailure("connect", "down")))[1])
+    return cfg, ids, clone, calls, park
+
+
+def _yield_note(holder):
+    return ("remote gate fell back (transport); the local run waits for exclusive re-gate(s) "
+            f"{holder}")
+
+
+def test_single_shot_close_yields_to_a_pending_exclusive(opened, monkeypatch):
+    cfg, ids, clone, calls, _park = _single_shot_close(opened, monkeypatch)
+    for name, age in (("X1", 30), ("X2", 5)):                # X1 runs in this tick, X2 waits
+        clone(name, gate_local=FELL, gate_exclusive={"entered_at": _ago(age)})
+    clone("K", "CLOSING")
+    Q.tick(cfg)
+    st = S.read_state(cfg, ids["K"])
+    assert st["state"] == "CLOSING" and st["closing"]["gate_local"] and calls == ["box"]
+    assert not _gate_events(cfg, ids["K"]) and _yield_note(ids["X2"]) in _notes(cfg, ids["K"])
+
+
+def test_single_shot_close_ignores_a_finished_exclusive(opened, monkeypatch):
+    cfg, ids, clone, calls, _park = _single_shot_close(opened, monkeypatch)
+    clone("X", gate_local=FELL, gate_exclusive={"entered_at": _ago(5)})   # done before K runs
+    clone("K", "CLOSING")
+    Q.tick(cfg)
+    assert len(_gate_events(cfg, ids["X"])) == 1 and len(_gate_events(cfg, ids["K"])) == 1
+    assert calls == ["box"] and not any("fell back" in t for t in _notes(cfg, ids["K"]))
+
+
+def test_single_shot_close_yields_to_an_exclusive_of_this_tick(opened, monkeypatch):
+    cfg, ids, clone, _calls, _park = _single_shot_close(opened, monkeypatch)
+    monkeypatch.setattr(Q, "_do_gate", lambda ctx, st: Q.StepResult(
+        st["id"], Q.Step("gate"), "GATING",
+        gate_run=_gate_run(1, ("t", True, False, True))))    # times out: marked exclusive
+    clone("L")
+    clone("K", "CLOSING")
+    Q.tick(cfg)
+    assert Q.gate_exclusive(S.read_state(cfg, ids["L"]))
+    assert not _gate_events(cfg, ids["K"]) and _yield_note(ids["L"]) in _notes(cfg, ids["K"])
+
+
+def test_single_shot_redo_predicts_the_close_anew(opened, monkeypatch):
+    """The first close is local (`closing.gate_local`); the base moves, so the redo is remote
+    and checks its fall-back against a re-gate that became pending meanwhile."""
+    outcomes = []
+
+    def finish(*a, **kw):
+        if outcomes:
+            return park
+        outcomes.append("moved")
+        clone("X", gate_local=FELL, gate_exclusive={"entered_at": _ago(5)})
+        return CL.CloseOutcome("CLOSING", retry=True)
+
+    cfg, ids, clone, calls, park = _single_shot_close(opened, monkeypatch, finish)
+    clone("K", "CLOSING", closing={"gate_local": FELL})
+    Q.tick(cfg)
+    assert calls == ["box"] and len(_gate_events(cfg, ids["K"])) == 1   # the first run only
+    assert _yield_note(ids["X"]) in _notes(cfg, ids["K"])
+
+
+def test_lapsed_pending_exclusive_blocks_no_fallback(opened):
+    _cfg, _cid, ctx = opened
+    pool = Q.StepPool()
+    Q._publish_local_blocked(ctx, pool, [_gs("A", _ago(1))])
+    fl = _flight(pool, ctx, "R", "remote")
+    check = Q._fallback_check(ctx, pool, fl.state, "gate")
+    assert check() is False and fl.side == "remote"
+    Q._publish_local_blocked(ctx, pool, [_gs("A", _ago(Q.EXCLUSIVE_WAIT_MAX_S + 60))])
+    assert check() is True and fl.side == "local"
+
+
+def test_remote_expiry_names_remote_flights_only(opened):
+    cfg, ids, clone = _clones(opened)
+    _worker(cfg)
+    clone("X", gate_exclusive={"entered_at": _ago(Q.EXCLUSIVE_WAIT_MAX_S + 60)})
+    ctx, pool = Q._Ctx(cfg), Q.StepPool()
+    _flight(pool, ctx, "LF", "local")
+    _flight(pool, ctx, "RF", "remote")
+    busy = [S.read_state(cfg, ids["X"])]
+    assert Q._gate_starts(ctx, pool, busy, set(), {"LF", "RF"}) == {ids["X"]}
+    (note,) = _notes(cfg, ids["X"])
+    assert "for 1 gate step(s) (RF)" in note

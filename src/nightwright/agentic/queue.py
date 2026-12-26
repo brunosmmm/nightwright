@@ -6729,6 +6729,15 @@ def _local_gate_blockers(ctx: _Ctx, pool: StepPool, busy: list) -> list:
     return sorted(running | pending)
 
 
+def _publish_local_blocked(ctx: _Ctx, pool: StepPool, states: list) -> None:
+    """SPEC-0667: publish what a fall-back reads before it runs locally: per step kind, the local
+    exclusive re-gates among `states` that block a start."""
+    blocked = {"gate": _local_gate_blockers(ctx, pool, states),
+               "close": _exclusive_held(ctx, pool, states)}
+    with pool.lock:
+        pool.local_blocked = blocked
+
+
 def _note_gate_deferred(ctx: _Ctx, pool: StepPool, st: dict, busy: list = ()) -> None:
     """Journal (runner memory de-dupes) that an exclusive re-gate waits, once per campaign per
     `timeout_regates` value (SPEC-0311). SPEC-0507: the first deferral of each marker also
@@ -7673,10 +7682,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     gate_starts = _gate_starts(ctx, pool, busy, admitted_ids, flying)
     exclusive_held = {side: _exclusive_held(ctx, pool, busy, side)   # SPEC-0507: closes yield
                       for side in ("local", "remote")}                # SPEC-0667: per side
-    local_blocked = {"gate": _local_gate_blockers(ctx, pool, busy),
-                     "close": exclusive_held["local"]}
-    with pool.lock:                         # SPEC-0667: what a fall-back reads before it runs
-        pool.local_blocked = local_blocked
+    _publish_local_blocked(ctx, pool, busy)                 # SPEC-0667: for the fall-backs
     # SPEC-0345: the dispatch gate. Its live count also reads the campaigns with a step in
     # flight that are not active any more (a human parked one mid-run): the run still runs.
     pgate = PG.Gate(cfg, [s["id"] for s in busy] + sorted(flying - {s["id"] for s in busy}))
@@ -7829,6 +7835,9 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     for st in sorted(pending_close, key=_train_key):
         ctx.progress()
         while not ctx.stop.is_set():
+            # SPEC-0667: this tick's gate and close steps moved campaigns: predict and publish anew
+            ctx.sides.clear()
+            _publish_local_blocked(ctx, pool, store.list_campaigns(cfg))
             pool.flights[st["id"]] = fl = _Flight(st, ctx)
             _place(ctx, pool, fl, st, "close")                    # SPEC-0667
             fl.tasks.append((Step("close"), pool.submit(_do_prepare_close, ctx, st), None))
@@ -7837,7 +7846,6 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             if report.steps[-1].get("reason") != "base_moved":
                 break
             st = store.read_state(cfg, st["id"])
-            ctx.sides.pop((st["id"], "close"), None)      # SPEC-0667: the redo predicts anew
     if not ctx.stop.is_set():                    # SPEC-0664; a stopping tick plans nothing
         _record_waits(cfg, pool, report, found)
     _record_auto_waits(cfg)          # SPEC-0302: parks written this tick, outside any item lock
