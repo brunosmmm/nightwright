@@ -2,7 +2,7 @@
 id: SPEC-0690
 title: "Roadmap page by project: selector, sections, true waits"
 short_title: "Roadmap page by project"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -225,32 +225,32 @@ scrolls inside itself. Text enters through `textContent`; no `innerHTML`, `style
 
 ## Acceptance criteria
 
-- [ ] Every entry of `map.items` and every non-epic row is exactly one block, under its project.
-- [ ] Every unmet wait is visible: `needs` as a drawn or implied line or written text, `remote_waits`
+- [x] Every entry of `map.items` and every non-epic row is exactly one block, under its project.
+- [x] Every unmet wait is visible: `needs` as a drawn or implied line or written text, `remote_waits`
       as a tagged link that opens the target, `other_waits` as text; a wait between two epics of one
       project is an arrow.
-- [ ] Lanes follow the five rules, including a no-epic item waiting on an epic item (same epic lane,
+- [x] Lanes follow the five rules, including a no-epic item waiting on an epic item (same epic lane,
       reads `no epic`), an item held only by another project (not in No dependencies) and a quiet item.
-- [ ] Projects, lanes, No dependencies and Epics to close are in the stated order, headings are
+- [x] Projects, lanes, No dependencies and Epics to close are in the stated order, headings are
       sticky above 760 px, and the page's words call epics "epic".
-- [ ] The selector offers All projects and each project with parked counts, a project that has only
+- [x] The selector offers All projects and each project with parked counts, a project that has only
       an epic card included; `#/roadmap/<name>` survives reload and Back; at 390 px it is a native
       select.
-- [ ] Tags are real text in the stored slot's color and `tools/dashboard_contrast.py` passes for all
+- [x] Tags are real text in the stored slot's color and `tools/dashboard_contrast.py` passes for all
       of them in light and dark.
-- [ ] Numbers read `idea / spec` with the stated words, and `no spec yet` is never broken inside.
-- [ ] Blockers have heavy arrows and `Holds up N`; idea blocks are quiet; an abandoned or idea block
+- [x] Numbers read `idea / spec` with the stated words, and `no spec yet` is never broken inside.
+- [x] Blockers have heavy arrows and `Holds up N`; idea blocks are quiet; an abandoned or idea block
       is not green; no block that shows a wait is green or reads `Can start`; titles take at most two
       lines.
-- [ ] Every block, lane-head epic and card opens the panel, with and without a row, as described; the
+- [x] Every block, lane-head epic and card opens the panel, with and without a row, as described; the
       panel's `Holds up` lists N entries for a block reading `Holds up N`; the buttons of an epic
       shown more than once share pressed state, panel and action area.
-- [ ] Each epic of `map.epics` is shown exactly once in its own project (lane head or card) and in the
+- [x] Each epic of `map.epics` is shown exactly once in its own project (lane head or card) and in the
       lane head of every other project with a lane of its items, with row words and action or
       `map.epics` counts, including an outbox epic and an internal epic with a Breakdown-only idea
       member.
-- [ ] A document without `map` still shows every row and says what is missing.
-- [ ] No sideways page scroll at 1440 and 390 px, light and dark, with 2 and with 8 projects.
+- [x] A document without `map` still shows every row and says what is missing.
+- [x] No sideways page scroll at 1440 and 390 px, light and dark, with 2 and with 8 projects.
 
 ## Test plan
 
@@ -286,6 +286,58 @@ scrolls inside itself. Text enters through `textContent`; no `innerHTML`, `style
   reload and Back on a project route, a cross-project link and a panel with and without a row.
   Compare with the `roadmap-*.png` captures and record the result under *As shipped*.
 
+### As shipped (2026-12-26)
+
+The model is `model(doc, project)` in `static/lanes.js`; `app.js` draws it. Choices the Design left
+open, and the points the admitting review asked for:
+
+- The selector entries and cross-project waits are buttons styled as links that set the route. No
+  `href` is written from data (SPEC-0413).
+- `M` counts the shown blocks that are neither ideas nor epics and have an entry in `needs`,
+  `remote_waits` or `other_waits`, or whose row is in a cycle or `blocked`; `N` counts the other
+  such blocks.
+- The neutral tag (`p-none`) is `--card` text on `--fg`.
+- A block made from a row takes its `spec_id` from the row's `id` when the row has a `spec_status`;
+  its other numbers read `not recorded`.
+- A cross-project link changes the route, which clears the selection, then selects and focuses its
+  target, opening the target's lane when it is folded on a phone.
+- A project heading keeps its tag in a one-project view too.
+- A card for an epic with a row uses that row's counts. A lane head uses `map.epics` counts, so the
+  two can differ for an epic with a child in another project (card `No parts yet`, head
+  `0 of 1 finished`).
+- Because of lane rules 3 to 5, an epic whose items are all quiet has no lane: its items are under
+  No dependencies, reading `Epic <short title>`, and the epic has a card.
+- `tests/js/fakedom.js` gained `removeAttribute`. The roadmap CSS guard in
+  `tests/test_dashboard_assets.py` now allows `white-space: nowrap` on `.road-no` only.
+
+Visual comparison with `roadmap-all.png`: headings, tags, epic and `No epic` lanes, numbers,
+blocker weight and arrows match. The key, the ideas groups and the shared "Nothing running or
+queued" line are the third remainder of SPEC-0681; the selector entries are links, not the capture's
+bordered pills.
+
+### Test record (2026-12-26)
+
+- `tests/test_dashboard_page_logic.py` (node tests of the page, with the new two-project fixture
+  from the real builder, and the CSS assertions), `tests/test_dashboard_assets.py`,
+  `tests/test_dashboard_layout.py` (new: no sideways scroll at 1440 and 390 px, light and dark, 2
+  and 8 projects, in headless Chromium).
+- `python3 tools/dashboard_contrast.py`: all pairs pass, the eight project colors in both schemes.
+- `python3 tools/test_tiers.py --check`: passes.
+- Manual, in headless Chromium: the static files of this tree inlined with the live
+  `nw queue roadmap --json` document and with fixtures of the mapped, 2-project and 8-project
+  cases, at 1440 px light and 390 px dark. No sideways scroll; headings sticky at 1440 px; the
+  native select at 390 px; a cross-project link selects and focuses its target and Back returns;
+  the panel opens. Screenshots were looked at (1440 px light and dark, 500 px dark); this found the
+  card heading style upper-casing the tag in headings, now fixed.
+- Manual, served: this tree's dashboard server on a loopback port with the live data; a fresh load
+  of `#/roadmap/Meta-Tools` (what a reload does) showed that project only, marked current, with no
+  Content Security Policy message.
+- Regression: `test_dashboard_page_logic.py`, `test_dashboard_assets.py`,
+  `test_dashboard_roadmap.py`, `test_dashboard_roadmap_actions.py`, `test_roadmap_view.py` and
+  `test_roadmap_map.py`: 195 passed. The new classes are `road-group*`, since `road-project` is one
+  of the removed SPEC-0612 diagram's names, which a guard test keeps out.
+- The affected-test selection was left to gating.
+
 ## Rollout / migration
 
 One change to the static page and the contrast tool; the server document is unchanged, so reverting
@@ -297,11 +349,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

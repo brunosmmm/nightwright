@@ -142,7 +142,9 @@ def test_roadmap_wraps_and_never_scrolls_sideways():
         assert declared(rule)["outline-color"] == "var(--card)", button
     assert re.search(r"\.road-solo \{[^}]*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)", wide)
     for selectors, decls in road_rules():
-        if selectors != [".road-scroll"]:
+        if selectors == [".road-no"]:           # SPEC-0690: each half of `idea / spec` is unbroken
+            assert decls == {"white-space": "nowrap"}
+        elif selectors != [".road-scroll"]:
             assert not {"overflow-x", "white-space", "text-overflow"} & set(decls), selectors
 
 

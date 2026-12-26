@@ -30,6 +30,9 @@ showed five small faults:
    (`.road-panel .road-act:not(:empty)` in `static/app.css`).
 5. SPEC-0515's short name, `OOM kills`, names only one of the outcomes the spec covers.
 
+Note (2026-12-26): [SPEC-0690](./0690-roadmap-page-by-project-selector-sections-true.md) groups the
+page by project and replaces the count line words.
+
 ## Goals / Non-goals
 
 **Goals**

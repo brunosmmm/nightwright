@@ -34,6 +34,10 @@ close count were changed by SPEC-0639.
 Note (2026-12-26): the order within a column, wrapping of long chains, the lines and the cycle
 mark were changed by SPEC-0691.
 
+Note (2026-12-26): [SPEC-0690](./0690-roadmap-page-by-project-selector-sections-true.md) groups the
+page by project and replaces the lanes ("Which lane"), the block height steps, the `Holds up` threshold and the project
+mark described here.
+
 ## Goals / Non-goals
 
 **Goals**

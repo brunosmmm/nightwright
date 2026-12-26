@@ -342,7 +342,7 @@ button.camp.row-head { align-items: baseline; align-content: center; }
 .loop-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.25rem; }
 .loop-bar button[aria-pressed="true"] { border-color: var(--fg); border-width: 2px; font-weight: 700; }
 
-/* SPEC-0638: the queue roadmap, one lane per project. States and marks are words; long text wraps.
+/* SPEC-0638, SPEC-0690: the queue roadmap, lanes under one heading per project. States and marks are words; long text wraps.
    Only a long chain scrolls sideways, inside its own lane. */
 .navlink { display: inline-flex; align-items: center; flex: none; color: inherit; }
 #road { padding: 0.75rem; max-width: 100%; }
@@ -381,12 +381,6 @@ button.camp.row-head { align-items: baseline; align-content: center; }
   display: flex; flex-direction: column; justify-content: center; width: 100%; min-width: 0;
   min-height: 56px; padding: 0.5rem 0.75rem; position: relative; z-index: 1;
   color: var(--fg); background: var(--card); border: 1.5px solid var(--grey); border-radius: 8px; }
-#road-list button.road-h1 { min-height: 69px; }
-#road-list button.road-h2 { min-height: 82px; }
-#road-list button.road-h3 { min-height: 95px; }
-#road-list button.road-h4 { min-height: 108px; }
-#road-list button.road-h5 { min-height: 121px; }
-#road-list button.road-h6 { min-height: 134px; }
 #road-list button.is-go { border-color: var(--c-ok);
                           background: color-mix(in srgb, var(--c-ok) 12%, var(--card)); }
 #road-list button.is-new { border-style: dashed; }
@@ -395,18 +389,39 @@ button.camp.row-head { align-items: baseline; align-content: center; }
 #road-list button.is-parked { border-color: var(--c-wait);
                               background: color-mix(in srgb, var(--c-wait) 12%, var(--card)); }
 #road-list button.is-queued { border-color: var(--c-queue); }
+#road-list button.road-block.is-idea { background: var(--bg); border: 1.5px dotted var(--grey); }
+#road-list button.road-block.is-blocker { border-width: 3px; }
 #road-list button.is-selected { outline: 3px solid var(--fg); outline-offset: 1px; }
 .road-id { font-size: 0.8rem; color: var(--muted); }
 .road-title { font-weight: 600; }
+.road-block .road-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+                          overflow: hidden; }
+.road-no { white-space: nowrap; }
 .road-state, .road-words-card { font-size: 0.85rem; font-weight: 600; }
 .road-mark, .road-wait { font-size: 0.85rem; color: var(--muted); }
 .road-block .road-mark { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
                          overflow: hidden; }
 .road-holds { font-size: 1.5rem; font-weight: 700; line-height: 1.1; margin-top: 0.35rem; }
+.road-epic { font-size: 0.85rem; }
 .road-wait.is-narrow { display: none; }
 #road-list.is-picking .road-block:not(.is-lit) { opacity: 0.28; }
 #road-list.is-picking .road-lines path:not(.is-lit) { opacity: 0.2; }
-.road-lines path.is-lit { stroke: var(--fg); stroke-width: 2.5; }
+.road-lines path.is-heavy, .road-lines path.is-lit { stroke: var(--fg); stroke-width: 2.5; }
+/* SPEC-0690: the selector, the project headings and tags, and waits on another project */
+/* the tag is SPEC-0692's .pj; here a long name wraps, and a tag without a slot is --card on --fg */
+#road .pj { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+#road .pj-none { background: var(--fg); }
+.road-tabs { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
+#road-list button.road-tab, #road-list button.road-cross { border: 0; background: none; color: var(--fg); padding: 0;
+                                                         text-decoration: underline; }
+#road-list button.road-tab[aria-current="page"] { font-weight: 700; text-decoration-thickness: 3px; }
+.road-pick { display: none; min-height: 44px; max-width: 100%; width: 100%; font: inherit; color: var(--fg);
+             background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
+.road-group { min-width: 0; }
+#road-list .road-group-head { position: sticky; top: 45px; z-index: 3; margin: 1rem 0 0; padding: 0.35rem 0;
+                     font-size: 1rem; text-transform: none; letter-spacing: normal; background: var(--card); }
+.road-group-counts { font-size: 0.85rem; font-weight: 400; }
+.road-cell { display: flex; flex-direction: column; min-width: 0; }
 .road-panel { position: sticky; bottom: 10px; z-index: 5; max-height: 70vh; overflow-y: auto;
               margin-top: 1rem; padding: 0.875rem 1rem; border-radius: 12px; min-width: 0;
               color: var(--card); background: var(--fg); }
@@ -445,6 +460,9 @@ button.camp.row-head { align-items: baseline; align-content: center; }
   .road-col ~ .road-col { border-left: 3px solid var(--line); padding-left: 0.5rem; }
   .road-solo { grid-template-columns: minmax(0, 1fr); margin-top: 12px; }
   .road-wait.is-wide { display: none; }
+  .road-tabs { display: none; }
+  .road-pick { display: block; }
+  #road-list .road-group-head { position: static; }
   .road-wait.is-narrow { display: block; }
 }
 /* SPEC-0637: the row's action area */

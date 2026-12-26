@@ -713,21 +713,23 @@ test("SPEC-0648 an unchanged item is not rebuilt and a focused run row keeps the
 /* ---- the queue roadmap (SPEC-0635), on real endpoint output ---- */
 
 const ROAD_SKIP = { skip: !process.env.NW_DASH_FIXTURE };
+const LANES = require(path.join(STATIC, "lanes.js"));
 const roadDocs = () => JSON.parse(fs.readFileSync(process.env.NW_DASH_FIXTURE, "utf8")).roadmap;
 const settled = async (t) => { for (let i = 0; i < 4; i += 1) { await settle(); await t.app.idle(); } };
 const roadCalls = (t) => t.calls.filter((c) => c.url.startsWith("/api/roadmap"));
 const inId = (t, id) => t.doc.getElementById(id);
 const roadList = (t) => inId(t, "road-list");
 const roadBlocks = (t) => byClass(roadList(t), "road-block");
-const numOf = (id) => String(id).replace(/^SPEC-/, "");
-const roadRow = (t, id) => roadBlocks(t).find((r) => byClass(r, "road-id")[0].textContent === numOf(id));
+/* the last of a block's numbers: the spec's, in every block these tests ask for by id */
+const lastNo = (b) => byClass(b, "road-id")[0].textContent.split(" / ").pop();
+const roadRow = (t, id) => roadBlocks(t).find((r) => lastNo(r) === id);
 const roadMsg = (t) => inId(t, "road-msg").textContent;
 const words = (node, cls) => byClass(node, cls).map((e) => e.textContent);
 const lanesOf = (t) => byClass(roadList(t), "road-lane");
 const roadCards = (t) => byClass(roadList(t), "road-card");
 const namesOf = (t) => byClass(roadList(t), "road-name");
 const panelOf = (t) => byClass(roadList(t), "road-panel")[0];
-const idsIn = (node) => byClass(node, "road-block").map((b) => words(b, "road-id")[0]);
+const idsIn = (node) => byClass(node, "road-block").map(lastNo);
 const shown = (t) => roadList(t).all().map((e) => e.textContent).join("|");
 const flatRows = (rows) => rows.flatMap((r) => [r, ...flatRows(r.children)]);
 const choose = (t, id) => {
@@ -745,7 +747,8 @@ const mkRow = (t, id, over = {}) => ({ ...t.docs.doc.sections[0].rows[0], id, ke
   park_reason: null, hold: null, ticked_not_closed: false, parts: null, note: null, action: null,
   short_title: null, section: "can_start", started: false, progress: null, kind: "feature",
   children: [], ...over });
-const mkDoc = (t, ...sections) => ({ ...t.docs.doc,
+/* rows only, as when the map could not be built: every block and epic comes from them */
+const mkDoc = (t, ...sections) => ({ ...t.docs.doc, map: undefined, projects: undefined,
   sections: sections.map(([key, rows]) => ({ key, title: key.toUpperCase(), rows })) });
 /* a changed 200 with this document */
 async function redraw(t, body) {
@@ -784,9 +787,11 @@ async function openRoad(hash = "#/roadmap", road) {
 test("roadmap: every row of the document is shown once, with campaign links in the panel", ROAD_SKIP, async () => {
   const t = await openRoad();
   assert.ok(!inId(t, "road").classList.contains("hidden") && inId(t, "main").classList.contains("hidden"));
-  const rows = flatRows(t.docs.doc.sections.flatMap((s) => s.rows));
-  assert.equal(roadBlocks(t).length + namesOf(t).length + roadCards(t).length, rows.length);
-  assert.equal(roadBlocks(t).length, rows.filter((r) => r.kind !== "epic").length);
+  const doc = t.docs.doc, rows = flatRows(doc.sections.flatMap((s) => s.rows));
+  const named = new Set(doc.map.items.map((i) => i.row));
+  const extra = rows.filter((r) => r.kind !== "epic" && !named.has(r.key));
+  assert.equal(roadBlocks(t).length, doc.map.items.length + extra.length);
+  assert.equal(namesOf(t).length + roadCards(t).length >= doc.map.epics.length, true);
   assert.equal(roadMsg(t), "");
   for (const e of [...roadBlocks(t), ...namesOf(t), ...roadCards(t)]) {
     assert.equal(e.tag, "button");
@@ -816,29 +821,33 @@ test("roadmap: lanes, cards, counts and the first and last lines", ROAD_SKIP, as
     mkRow(t, "A", of("E1")), mkRow(t, "B", { ...of("E1"), needs: ["A"], section: "blocked" }),
     mkRow(t, "C", of("E2")), mkRow(t, "L"), mkRow(t, "O", { project: "other" }),
     mkRow(t, "P", of("E9"))]]));
-  const [e1, e2, loose, closing] = lanesOf(t);
+  /* C is quiet, so its epic has no lane: No dependencies, and a card for E2 */
+  const [e1, quiet, closing, other] = lanesOf(t);
   assert.equal(lanesOf(t).length, 4);
-  assert.deepEqual([idsIn(e1), idsIn(e2), idsIn(loose).sort()], [["A", "B"], ["C"], ["L", "O", "P"]]);
+  assert.deepEqual([idsIn(e1), idsIn(quiet).sort(), idsIn(other)], [["A", "B"], ["C", "L", "P"], ["O"]]);
+  assert.deepEqual(words(roadRow(t, "C"), "road-epic"), ["Epic name E2"]);
   assert.deepEqual(words(e1, "road-name"), ["name E1 "]);
-  assert.deepEqual(words(e1, "road-count"), ["1 of 4 finished", "2 started, 1 not started"]);
-  assert.equal(byClass(e1, "road-bar")[0].attrs["aria-label"], "1 finished, 2 started, 1 not started");
+  assert.deepEqual(words(e1, "road-count"), ["2 of 5 finished"]);
+  assert.equal(byClass(e1, "road-bar")[0].attrs["aria-label"], "2 finished, 3 unfinished");
   assert.equal(byClass(e1, "road-bar")[0].attrs.role, "img");
   assert.deepEqual(byClass(e1, "road-bar")[0].children.map((c) => String(c.classList)),
-                   ["is-finished", "is-started", "is-started", "is-rest"]);
+                   ["is-finished", "is-finished", "is-rest", "is-rest", "is-rest"]);
   assert.equal(byClass(e1, "road-also")[0].textContent, "Also waits for name E2");
-  assert.deepEqual(words(e2, "road-count"), ["0 of 1 finished", "1 not started"]);
-  assert.ok(loose.textContent.includes("Not in a project") && loose.textContent.includes("other"));
-  assert.ok(closing.textContent.includes("Ready to close"));
+  assert.ok(quiet.textContent.includes("No dependencies"));
+  assert.ok(closing.textContent.includes("Epics to close"));
+  assert.deepEqual(words(roadList(t), "road-group-head").map((x) => x.trim()),
+    ["Meta-Tools nothing running", "other nothing running"]);
   assert.deepEqual(roadCards(t).map((c) => [words(c, "road-title")[0], words(c, "road-words-card")[0]]), [
-    ["name E4", "1 of 1 finished"], ["name E3", "0 of 1 finished. Waits for name E4 to close"],
+    ["name E4", "1 of 1 finished"], ["name E2", "0 of 1 finished"],
+    ["name E3", "0 of 1 finished. Waits for name E4 to close"],
     ["name E5", "No parts yet"]]);
-  assert.equal(byClass(closing, "road-counts")[0].textContent, "1 project, 1 waiting, 1 not ready");
+  assert.equal(byClass(closing, "road-counts")[0].textContent, "1 epic, 1 waiting, 2 not ready");
   assert.equal(roadList(t).children[0].textContent.split(". ")[0],
-    "5 specs have nothing in their way, 1 is waiting, 1 project is ready to close");
+    "5 items have nothing in their way, 1 is waiting, 1 epic is ready to close");
   assert.match(roadList(t).children[0].textContent, /free slots?\.$/);
-  assert.match(roadList(t).children[roadList(t).children.length - 1].textContent, /finished \u00b7 open ideas: /);
+  assert.match(byClass(roadList(t), "road-last")[0].textContent, /finished \u00b7 open ideas: /);
 
-  await redraw(t, mkDoc(t, ["open_projects", [epic("E1"), mkRow(t, "A", of("E1"))]]));
+  await redraw(t, mkDoc(t, ["open_projects", [epic("E1"), mkRow(t, "A", { ...of("E1"), needs: ["Z"] })]]));
   assert.equal(lanesOf(t).length, 1);
   assert.deepEqual(idsIn(lanesOf(t)[0]), ["A"]);
 
@@ -846,9 +855,9 @@ test("roadmap: lanes, cards, counts and the first and last lines", ROAD_SKIP, as
   const closingCount = () => byClass(lanesOf(t).at(-1), "road-counts")[0].textContent;
   const done = { parts: { finished: 1, rejected: 0, total: 1, closable: true } };
   await redraw(t, mkDoc(t, ["to_close", [epic("E1", done), epic("E2", done)]]));
-  assert.equal(closingCount(), "2 projects");
+  assert.equal(closingCount(), "2 epics");
   await redraw(t, mkDoc(t, ["open_projects", [epic("E1", { parts: null })]]));
-  assert.equal(closingCount(), "0 projects, 1 not ready");
+  assert.equal(closingCount(), "0 epics, 1 not ready");
   assert.equal(roadCards(t).length, 1);
 });
 
@@ -860,7 +869,7 @@ test("roadmap: rejected parts are counted apart, and closing follows parts.closa
     progress: { finished: 0, started: 0, not_started: 0, total: 0, rejected: 0, ...progress } });
   await redraw(t, mkDoc(t, ["open_projects", [
     epic("E1", { finished: 1, rejected: 1, total: 3 }, { finished: 1, not_started: 1, total: 2, rejected: 1 }),
-    mkRow(t, "A", { parent: { id: "E1", title: "E1" } }),
+    mkRow(t, "A", { parent: { id: "E1", title: "E1" }, needs: ["Z"] }),
     epic("E2", { finished: 1, rejected: 2, total: 3, closable: true }, { finished: 1, total: 1, rejected: 2 }),
     epic("E3", { rejected: 2, total: 2 }, { rejected: 2 }),
     /* equal numbers are not enough: only the document says an epic may be closed */
@@ -868,7 +877,7 @@ test("roadmap: rejected parts are counted apart, and closing follows parts.closa
     epic("E5", { rejected: 1, total: 2 }, { not_started: 1, total: 1, rejected: 1 }),
     { ...epic("E6", { total: 1 }, { not_started: 1, total: 1 }), parent: { id: "E5", title: "E5" } }]]));
   const [project, closing] = lanesOf(t);
-  assert.deepEqual(words(project, "road-count"), ["1 of 2 finished", "1 not started", "1 rejected"]);
+  assert.deepEqual(words(project, "road-count"), ["1 of 2 finished, 1 dropped"]);
   const card = (id) => roadCards(t).find((c) => words(c, "road-title")[0] === `name ${id}`);
   assert.deepEqual(["E2", "E3", "E4"].map((id) => words(card(id), "road-words-card")[0]),
     ["1 of 1 finished, 2 rejected", "All parts rejected", "1 of 1 finished"]);
@@ -876,7 +885,7 @@ test("roadmap: rejected parts are counted apart, and closing follows parts.closa
     [true, false, false]);
   assert.equal(words(card("E5"), "road-words-card")[0],
     "0 of 1 finished, 1 rejected. Waits for name E6 to close");
-  assert.equal(byClass(closing, "road-counts")[0].textContent, "1 project, 1 waiting, 3 not ready");
+  assert.equal(byClass(closing, "road-counts")[0].textContent, "1 epic, 1 waiting, 3 not ready");
 });
 
 test("roadmap: state words, marks, Holds up, heights and colours", ROAD_SKIP, async () => {
@@ -891,7 +900,7 @@ test("roadmap: state words, marks, Holds up, heights and colours", ROAD_SKIP, as
     [{ section: "blocked", started: true }, "Started, nobody on it", null, ["Z"]],
     [{ section: "blocked", spec_status: "draft" }, "Not started, needs acceptance", null, ["Z"]],
     [{ section: "blocked" }, "Blocked"],
-    [{ section: "stopped" }, "Stopped earlier", "is-go"],
+    [{ section: "stopped" }, "Stopped earlier"],
     [{ section: "unattended", started: true }, "Started, nobody on it", "is-go"],
     [{ section: "unattended", state: "MERGED" }, "Campaign merged, not closed", "is-go"],
     [{ section: "can_start" }, "Can start", "is-go"],
@@ -913,19 +922,18 @@ test("roadmap: state words, marks, Holds up, heights and colours", ROAD_SKIP, as
     mkRow(t, "A", { state: "QUEUED", section: "queued", needs: ["SPEC-0001"], project: "other",
       cycle: ["SPEC-0003"], park_reason: "budget_cap", hold: "held by human: wait",
       blocked_by: ["a", "b"], ticked_not_closed: true, parts: { finished: 1, rejected: 1, total: 3, closable: false },
-      note: "campaign merged", action: { kind: "close", requested_at: "2026-12-23T10:00:00+00:00" },
-      frees_ids: ids }),
-    mkRow(t, "K", { project: "other", frees_ids: ["B"] }),
-    ...ids.map((id) => mkRow(t, id, { project: "other" }))]]));
+      note: "campaign merged", action: { kind: "close", requested_at: "2026-12-23T10:00:00+00:00" } }),
+    mkRow(t, "K", { project: "other" }),
+    ...ids.map((id) => mkRow(t, id, { project: "other", needs: ["K"] }))]]));
   const a = roadRow(t, "A");
-  assert.deepEqual(words(a, "road-mark"), ["other", "queued", "In a cycle with 0003", "parked: budget_cap",
+  assert.deepEqual(words(a, "road-mark"), ["queued", "In a cycle with 0003", "parked: budget_cap",
     "held by human: wait", "blocked: a; b", "ticked, not closed", "1/3 parts finished, 1 rejected",
     "close requested", "campaign merged"]);
-  assert.deepEqual(words(a, "road-holds"), ["Holds up 7"]);
-  assert.ok(a.classList.contains("road-h6"));
+  assert.deepEqual(words(a, "road-holds"), []);
   const k = roadRow(t, "K");
-  assert.deepEqual(words(k, "road-holds"), []);
-  assert.ok(k.classList.contains("road-h1"));
+  assert.deepEqual(words(k, "road-holds"), ["Holds up 7"]);
+  assert.ok(k.classList.contains("is-blocker"));
+  assert.ok(byClass(roadList(t), "road-lines").some((l) => l.children.every((p) => p.classList.contains("is-heavy"))));
 });
 
 test("roadmap: the epic table", ROAD_SKIP, async () => {
@@ -968,14 +976,14 @@ test("roadmap: selecting lights the chain, dims the rest and fills the panel", R
   assert.equal(b.attrs["aria-pressed"], "true");
   assert.ok(roadList(t).classList.contains("is-picking"));
   assert.deepEqual(roadBlocks(t).filter((x) => x.classList.contains("is-lit"))
-    .map((x) => words(x, "road-id")[0]).sort(), ["A", "B", "C"]);
+    .map(lastNo).sort(), ["A", "B", "C"]);
   assert.ok(t.doc.activeElement === b, "a pointer click leaves the focus");
   const lit = () => byClass(roadList(t), "road-lines").flatMap((s) => s.children)
     .map((path) => path.classList.contains("is-lit"));
   assert.deepEqual([lit().length, lit().filter(Boolean).length], [6, 4]);   // a line and its arrow
   const text = panelOf(t).textContent;
-  for (const part of ["B Not started", "title B", "Status: accepted", "Waits for A first",
-    "Holds up C", "Part of: E Epic", "Close"]) assert.ok(text.includes(part), `${part}: ${text}`);
+  for (const part of ["idea not recorded / B Not started", "title B", "Status: accepted", "Waits for A first",
+    "Holds up idea not recorded / C", "Part of: E Epic", "Close"]) assert.ok(text.includes(part), `${part}: ${text}`);
   pressEscape(t);
   assert.ok(!panelOf(t), "no panel");
   assert.equal(b.attrs["aria-pressed"], "false");
@@ -1021,14 +1029,14 @@ test("roadmap: lanes fold, and blocks say all they wait for", ROAD_SKIP, async (
   await redraw(t, mkDoc(t, ["can_start", [mkRow(t, "A"),
     mkRow(t, "B", { needs: ["A", "SPEC-0009"], section: "blocked" })]]));
   const b = roadRow(t, "B");
-  assert.deepEqual(byClass(b, "road-wait").map((e) => [e.classList.contains("is-wide"), e.textContent]),
-    [[true, "Waits for 0009"], [false, "Waits for A, 0009"]]);
+  assert.deepEqual(byClass(b, "road-wait").map((e) => [e.classList.contains("is-narrow"), e.textContent]),
+    [[true, "Waits for idea not recorded / A"], [false, "Waits for SPEC-0009 (not on the map)"]]);
   const lane = lanesOf(t)[0];
   const fold = byClass(lane, "road-fold")[0];
   assert.deepEqual([fold.tag, fold.textContent, fold.attrs["aria-expanded"]], ["button", "Show", "false"]);
   fold.click();
   assert.deepEqual([fold.textContent, fold.attrs["aria-expanded"]], ["Hide", "true"]);
-  await redraw(t, mkDoc(t, ["can_start", [mkRow(t, "A"), mkRow(t, "C")]]));
+  await redraw(t, mkDoc(t, ["can_start", [mkRow(t, "A"), mkRow(t, "C", { needs: ["A"] })]]));
   assert.ok(lanesOf(t)[0].classList.contains("is-open"), "an open lane stays open");
 });
 
@@ -1241,7 +1249,8 @@ test("roadmap: loading, no unfinished work, and the old project route", ROAD_SKI
   const t = await openRoad("#/roadmap/Meta-Tools", () => new Promise((r) => { release = r; }));
   assert.equal(roadMsg(t), "Loading the roadmap\u2026");
   assert.equal(roadCalls(t)[0].url, "/api/roadmap");
-  release(resp(200, { ...t.docs.doc, sections: [] }, { etag: '"e"' }));
+  release(resp(200, { ...t.docs.doc, sections: [], projects: [], map: { items: [], epics: [] } },
+               { etag: '"e"' }));
   await settled(t);
   assert.equal(roadMsg(t), "");
   assert.ok(roadList(t).textContent.includes("No unfinished work."));
@@ -1400,30 +1409,35 @@ const partOf = (id) => ({ parent: { id, title: id } });
 
 test("roadmap: the project with the most rows comes first, then by id", ROAD_SKIP, async () => {
   const t = await openRoad();
+  const part = (id, epic, over = {}) => mkRow(t, id, { ...partOf(epic), needs: ["Z"], ...over });
   await redraw(t, mkDoc(t, ["can_start", [epicRow(t, "E2"), epicRow(t, "E3"), epicRow(t, "E1"),
-    mkRow(t, "A", partOf("E2")), mkRow(t, "B", partOf("E1")), mkRow(t, "C", partOf("E3")),
-    mkRow(t, "D", partOf("E3"))]]));
-  assert.deepEqual(lanesOf(t).map((l) => words(l, "road-name")[0]), ["name E3 ", "name E1 ", "name E2 "]);
+    part("A", "E2"), part("B", "E1"), part("C", "E3"), part("D", "E3")]]));
+  assert.deepEqual(lanesOf(t).map((l) => words(l, "road-name")[0]), ["name E3 ", "name E2 ", "name E1 "]);
+  await redraw(t, mkDoc(t, ["running", [epicRow(t, "E2"), epicRow(t, "E3"),
+    part("A", "E2", { section: "running" }), part("B", "E3"), part("C", "E3")]]));
+  assert.deepEqual(lanesOf(t).map((l) => words(l, "road-name")[0]), ["name E2 ", "name E3 "], "hottest first");
 });
 
-test("roadmap: in the loose lane rows with a line form a graph, the rest a grid", ROAD_SKIP, async () => {
+test("roadmap: linked blocks without an epic are lanes, the rest has no dependencies", ROAD_SKIP, async () => {
   const t = await openRoad();
   const cycle = (id, other) => mkRow(t, id, { cycle: [other], needs: [other], section: "blocked" });
   await redraw(t, mkDoc(t, ["can_start", [mkRow(t, "A"), mkRow(t, "B", { needs: ["A"] }), mkRow(t, "C"),
     cycle("D", "F"), cycle("F", "D"), mkRow(t, "G", { needs: ["F"] }),
     cycle("H", "I"), cycle("I", "H")]]));
-  const lane = lanesOf(t)[0];
-  const graph = byClass(lane, "road-graph")[0];
-  assert.deepEqual(idsIn(graph).sort(), ["A", "B", "D", "F", "G"], "a tied cycle stays together");
-  assert.deepEqual(idsIn(byClass(lane, "road-solo")[0]).sort(), ["C", "H", "I"]);
-  assert.equal(idsIn(lane).length, 8, "each once");
+  const [first, second, third, quiet] = lanesOf(t);
+  assert.deepEqual([first, second, third].map((l) => idsIn(l).sort()), [["D", "F", "G"], ["A", "B"], ["H", "I"]]);
+  assert.ok([first, second, third].every((l) => l.textContent.startsWith("No epic")));
+  assert.deepEqual(idsIn(byClass(quiet, "road-solo")[0]), ["C"]);
+  /* a cycle's member that no line shows is written */
+  assert.ok(byClass(roadRow(t, "H"), "road-wait")[0].classList.contains("is-wide"));
 });
 
 test("roadmap: a project head has its epic's words, marks and waits", ROAD_SKIP, async () => {
   const t = await openRoad();
   await redraw(t, mkDoc(t, ["blocked", [
     epicRow(t, "E1", { section: "blocked", spec_status: "draft", needs: ["SPEC-0009"], note: "a note" }),
-    epicRow(t, "E2"), mkRow(t, "A", partOf("E1")), mkRow(t, "B", partOf("E2"))]]));
+    epicRow(t, "E2"), mkRow(t, "A", { ...partOf("E1"), needs: ["Z"] }),
+    mkRow(t, "B", { ...partOf("E2"), needs: ["Z"] })]]));
   const [e1, e2] = lanesOf(t);
   const head = byClass(e1, "road-words")[0];
   assert.deepEqual(words(head, "road-state"), ["Not started, needs acceptance"]);
@@ -1435,24 +1449,24 @@ test("roadmap: a project head has its epic's words, marks and waits", ROAD_SKIP,
 test("roadmap: a dependency on another project's same id is written, and counts for nothing",
      ROAD_SKIP, async () => {
   const t = await openRoad();
-  await redraw(t, mkDoc(t, ["blocked", [mkRow(t, "X", { frees_ids: ["B", "C"] }), mkRow(t, "C"),
+  await redraw(t, mkDoc(t, ["blocked", [mkRow(t, "X"), mkRow(t, "C", { needs: ["X"] }),
     mkRow(t, "B", { key: "other/B", project: "other", needs: ["X"], section: "blocked" })]]));
   const b = roadRow(t, "B");
-  assert.deepEqual(byClass(b, "road-wait").map((e) => [e.classList.contains("is-wide"), e.textContent]),
-    [[true, "Waits for X"], [false, "Waits for X"]]);
-  const x = roadRow(t, "X");                       // frees only C: B is another project's
-  assert.ok(x.classList.contains("road-h1"));
-  assert.deepEqual(words(x, "road-holds"), []);
+  assert.deepEqual(words(b, "road-wait"), ["Waits for X (not on the map)"]);
+  assert.deepEqual(words(roadRow(t, "X"), "road-holds"), ["Holds up 1"]);      // B is another project's
 });
 
-test("roadmap: an epic is not counted in Holds up, the height or the order", ROAD_SKIP, async () => {
+test("roadmap: Holds up counts everything that waits, directly or not", ROAD_SKIP, async () => {
   const t = await openRoad();
-  await redraw(t, mkDoc(t, ["can_start", [mkRow(t, "A", { frees_ids: ["C"] }),
-    mkRow(t, "B", { frees_ids: ["C", "D", "E1"] }), mkRow(t, "F", { frees_ids: ["C", "D", "G"] }),
-    mkRow(t, "C"), mkRow(t, "D"), mkRow(t, "G"), epicRow(t, "E1")]]));
-  assert.deepEqual(words(roadRow(t, "B"), "road-holds"), ["Holds up 2"]);
-  assert.ok(roadRow(t, "B").classList.contains("road-h2"));
-  assert.deepEqual(idsIn(lanesOf(t)[0]).slice(0, 3), ["F", "B", "A"]);
+  await redraw(t, mkDoc(t, ["can_start", [mkRow(t, "A"), mkRow(t, "B", { needs: ["A"], section: "blocked" }),
+    mkRow(t, "C", { needs: ["B"], section: "blocked" })]]));
+  assert.deepEqual(words(roadRow(t, "A"), "road-holds"), ["Holds up 2"]);
+  assert.deepEqual(words(roadRow(t, "B"), "road-holds"), [], "a block that waits is no blocker");
+  choose(t, "B");                                                // without a row's frees_ids
+  assert.ok(panelOf(t).textContent.includes("Holds up idea not recorded / C"));
+  choose(t, "A");
+  assert.equal(words(panelOf(t), "road-frees")[0],
+    "Holds up idea not recorded / B B; idea not recorded / C C");
 });
 
 test("roadmap: a lane box keeps its sideways scroll across a refresh that moves it", ROAD_SKIP, async () => {
@@ -1461,15 +1475,237 @@ test("roadmap: a lane box keeps its sideways scroll across a refresh that moves 
   await redraw(t, mkDoc(t, ["can_start", rows]));
   const scroll = byClass(roadList(t), "road-scroll")[0];
   scroll.scrollLeft = 120;
-  await redraw(t, mkDoc(t, ["can_start", [epicRow(t, "E1"), mkRow(t, "C", partOf("E1")), ...rows]]));
-  assert.ok(byClass(lanesOf(t)[1], "road-scroll")[0] === scroll, "the loose lane moved down");
+  await redraw(t, mkDoc(t, ["can_start", [epicRow(t, "E1"),
+    mkRow(t, "C", { ...partOf("E1"), section: "running", needs: ["Z"] }), ...rows]]));
+  assert.ok(byClass(lanesOf(t)[1], "road-scroll")[0] === scroll, "the linked lane moved down");
   assert.equal(scroll.scrollLeft, 120);
 });
 
+/* ---- SPEC-0690: the page by project, from the real builder's map ---- */
+const MT = "Meta-Tools", BW = "boardwright";
+const mapped = () => roadDocs().mapped;
+async function openMapped(hash = "#/roadmap", doc = mapped()) {
+  const t = await openRoad(hash, () => resp(200, doc, { etag: '"m"' }));
+  t.full = doc;
+  return t;
+}
+const projectsOf = (t) => byClass(roadList(t), "road-group");
+const projectBox = (t, name) => projectsOf(t).find((p) => byClass(p, "pj")[0].textContent === name);
+const blockNo = (t, no) => roadBlocks(t).find((b) => byClass(b, "road-id")[0].textContent.endsWith(no));
+const byTitle = (nodes, title) => nodes.find((n) => words(n, "road-title")[0] === title);
+const laneWith = (t, no) => lanesOf(t).find((l) => l.contains(blockNo(t, no)));
+const tabs = (t) => byClass(roadList(t), "road-tab");
+
+test("model: every item and row once, the lane rules and the order", ROAD_SKIP, () => {
+  const d = mapped(), m = LANES.model(d, null);
+  assert.equal(m.blocks.size, d.map.items.length, "every row here is named by an item");
+  const seen = [];
+  m.views.forEach((v) => {
+    v.lanes.forEach((l) => seen.push(...l.ids));
+    seen.push(...v.quiet);
+  });
+  assert.deepEqual(seen.slice().sort(), Array.from(m.blocks.keys()).sort(), "each block in one place");
+  assert.deepEqual(m.views.map((v) => v.name), m.projects.map((p) => p.name));
+  const bw = m.views.find((v) => v.name === BW), mt = m.views.find((v) => v.name === MT);
+  const lane = (v, key) => v.lanes.find((l) => l.ids.includes(key));
+  /* an item of no epic that waits on an epic's item is in its lane */
+  const epicLane = lane(bw, `${BW}/BOARDWRIGHT-0002`);
+  assert.deepEqual(epicLane.ids.slice().sort(), [1, 2, 3].map((n) => `${BW}/BOARDWRIGHT-000${n}`));
+  assert.deepEqual(epicLane.epics.map((e) => e.key), [`${MT}/SPEC-0100`]);
+  /* held only by another project: the shared lane, not "No dependencies" */
+  const loose = lane(bw, `${BW}/BOARDWRIGHT-0004`);
+  assert.deepEqual([loose.epics.length, loose.graph, bw.quiet], [0, null, []]);
+  assert.deepEqual(mt.quiet, [`${MT}/SPEC-0130`]);
+  assert.equal(m.blocks.get(`${BW}/BOARDWRIGHT-0001`).holds, 5);
+  assert.deepEqual(mt.lanes.map((l) => l.ids.length), [3, 2, 1], "by size within one heat");
+  const running = JSON.parse(JSON.stringify(d));
+  running.map.items.find((i) => i.id === "SPEC-0105").section = "running";
+  assert.deepEqual(LANES.model(running, MT).views[0].lanes.map((l) => l.ids.length), [1, 3, 2]);
+});
+
+test("model: each epic once in its own project, and in another project's lane head", ROAD_SKIP, () => {
+  const d = mapped();
+  for (const name of [null, MT, BW, "jerome"]) {
+    const m = LANES.model(d, name);
+    d.map.epics.filter((e) => name === null || e.project === name).forEach((e) => {
+      const v = m.views.find((x) => x.name === e.project);
+      const times = v.lanes.filter((l) => l.epics.some((x) => x.key === e.key)).length +
+                    v.cards.filter((c) => c.epic.key === e.key).length;
+      assert.equal(times, 1, `${e.key} in ${name}`);
+    });
+  }
+  const heads = (name, project) => LANES.model(d, name).views.find((v) => v.name === project).lanes
+    .flatMap((l) => l.epics.map((e) => e.key));
+  for (const name of [null, BW]) assert.ok(heads(name, BW).includes(`${MT}/SPEC-0100`));
+  /* the Breakdown-only idea member heads its project's lane; its own project has the card */
+  assert.ok(heads(null, "not recorded").includes(`${MT}/SPEC-0120`));
+  assert.ok(LANES.model(d, MT).views[0].cards.some((c) => c.epic.id === "SPEC-0120"));
+  /* a project with an epic card and nothing else */
+  const last = LANES.model(d, null).projects.at(-1);
+  assert.deepEqual([last.name, last.slot, last.items], ["jerome", "none", 0]);
+  assert.deepEqual(LANES.model(d, "jerome").views[0].cards.map((c) => c.words), ["No parts yet"]);
+  assert.equal(LANES.model(d, "nobody").project, null);
+});
+
+test("model: without a map, and a row that no item names", ROAD_SKIP, () => {
+  const d = mapped();
+  const bare = LANES.model({ ...d, map: undefined, projects: undefined }, null);
+  assert.ok(bare.unmapped);
+  const flat = flatRows(d.sections.flatMap((s) => s.rows));
+  assert.equal(bare.blocks.size, flat.filter((r) => r.kind !== "epic").length);
+  assert.ok(bare.projects.every((p) => p.slot === "none"));
+  const left = { ...d, map: { ...d.map, items: d.map.items.filter((i) => i.id !== "SPEC-0103") } };
+  const b = LANES.model(left, null).blocks.get(`${MT}/SPEC-0103`);
+  assert.deepEqual([b.needs, b.spec_id, b.idea_id], [["SPEC-0101"], "SPEC-0103", "not recorded"]);
+});
+
+test("roadmap: headings, tags, numbers, written waits, the cross-project link and blockers",
+     ROAD_SKIP, async () => {
+  const t = await openMapped();
+  const head = (name) => byClass(projectBox(t, name), "road-group-head")[0];
+  assert.equal(head(MT).textContent.trim(), "Meta-Tools nothing running");
+  assert.equal(String(byClass(head(MT), "pj")[0].classList), "pj pj-s1");
+  assert.equal(String(byClass(head("jerome"), "pj")[0].classList), "pj pj-none");
+  /* no tag on a block; another project's epic keeps its tag in a lane head */
+  assert.ok(roadBlocks(t).every((b) => !byClass(b, "pj").length));
+  assert.deepEqual(byClass(projectBox(t, BW), "road-name").map((n) => words(n, "pj")), [[MT]]);
+  const across = blockNo(t, "SPEC-0101");
+  assert.deepEqual(words(across, "road-id"), ["idea not recorded / SPEC-0101"]);
+  assert.deepEqual(words(across, "road-no"), ["idea not recorded", "SPEC-0101"]);
+  assert.deepEqual(words(across, "road-holds"), [], "it waits, so it is no blocker");
+  assert.ok(!across.classList.contains("is-go"));
+  const cross = byClass(projectBox(t, MT), "road-cross")
+    .find((c) => c.textContent.includes("BOARDWRIGHT-0001"));
+  assert.ok(cross.parentNode.contains(across) && !across.contains(cross), "beside the button");
+  assert.deepEqual([cross.tag, words(cross, "pj")], ["button", [BW]]);
+  const blocker = blockNo(t, "BOARDWRIGHT-0001");
+  assert.deepEqual(words(blocker, "road-holds"), ["Holds up 5"]);
+  assert.ok(blocker.classList.contains("is-blocker"));
+  assert.deepEqual(words(blocker, "road-epic"), ["epic not recorded"]);
+  assert.deepEqual(words(blockNo(t, "SPEC-0103"), "road-wait"),
+    ["Waits for idea not recorded / SPEC-0101"]);
+  assert.ok(byClass(blockNo(t, "SPEC-0103"), "road-wait")[0].classList.contains("is-narrow"));
+  assert.ok(blockNo(t, "IDEA-2011 / no spec yet").classList.contains("is-idea"));
+  assert.ok(!blockNo(t, "IDEA-2011 / no spec yet").classList.contains("is-go"));
+  assert.match(roadList(t).children[0].textContent,
+    /^\d+ items have nothing in their way, \d+ are waiting, 0 epics are ready to close\. /);
+
+  await t.go("#/roadmap/boardwright");
+  assert.deepEqual(projectsOf(t).length, 1);
+  assert.deepEqual(byClass(roadList(t), "road-name").map((n) => words(n, "pj")), [[MT]]);
+});
+
+test("roadmap: a row that misses a remote wait is not green and does not read Can start",
+     ROAD_SKIP, async () => {
+  const doc = mapped();
+  const row = flatRows(doc.sections.flatMap((s) => s.rows)).find((r) => r.id === "SPEC-0101");
+  Object.assign(row, { needs: [], section: "can_start", started: false });
+  const t = await openMapped("#/roadmap", doc);
+  const b = blockNo(t, "SPEC-0101");
+  assert.deepEqual(words(b, "road-state"), ["Not started"]);
+  assert.ok(!b.classList.contains("is-go"));
+  b.click();
+  assert.match(panelOf(t).textContent, /Waits for boardwright idea not recorded \/ BOARDWRIGHT-0001/);
+  Object.assign(row, { section: "stopped" });
+  const u = await openMapped("#/roadmap", doc);
+  assert.ok(!blockNo(u, "SPEC-0101").classList.contains("is-go"));
+});
+
+test("roadmap: the panel with and without a row, for blocks, epics and cards", ROAD_SKIP, async () => {
+  const t = await openMapped();
+  const chain = blockNo(t, "BOARDWRIGHT-0001");                  // no row
+  chain.click();
+  let text = panelOf(t).textContent;
+  for (const part of [BW, "Board base", "Can start", "Nothing in its way"]) assert.ok(text.includes(part), text);
+  const holds = words(panelOf(t), "road-frees")[0];
+  assert.equal(holds.split(";").length, 5, holds);
+  assert.ok(holds.includes("Meta-Tools idea not recorded / SPEC-0101"), "tagged, and transitive");
+  assert.ok(!byClass(panelOf(t), "camp").length);
+  blockNo(t, "SPEC-0103").click();                               // a row, equal waits
+  text = panelOf(t).textContent;
+  assert.ok(text.includes("Status: accepted") && text.includes("Waits for 0101 "), text);
+  assert.equal(words(panelOf(t), "road-frees")[0], "Holds up idea not recorded / SPEC-0104 Last");
+  blockNo(t, "SPEC-0101").click();                               // a row whose waits differ: the item's
+  assert.ok(panelOf(t).textContent.includes("Waits for boardwright idea not recorded / BOARDWRIGHT-0001"));
+  assert.equal(words(panelOf(t), "road-frees")[0].split(";").length, 2, "Holds up 2: a three-item chain");
+
+  const card = byTitle(roadCards(t), "Board epic");              // an epic with no row
+  card.click();
+  text = panelOf(t).textContent;
+  for (const part of ["BOARDWRIGHT-0005", "Board epic", "No parts yet", BW]) assert.ok(text.includes(part), text);
+  assert.equal(byClass(panelOf(t), "road-act")[0].children.length, 0);
+  const shared = byTitle(roadCards(t), "Shared epic");           // a card and a head, with a row
+  assert.equal(words(shared, "road-words-card")[0], "No parts yet", "a row's card uses the row's counts");
+  const named = byTitle(namesOf(t), "Shared epic");
+  named.click();
+  assert.deepEqual([shared.attrs["aria-pressed"], named.attrs["aria-pressed"]], ["true", "true"]);
+  assert.ok(panelOf(t).textContent.includes("Status: accepted"));
+});
+
+test("roadmap: a wait between two epics is an arrow, and their buttons share one panel",
+     ROAD_SKIP, async () => {
+  const t = await openMapped();
+  const block = blockNo(t, "SPEC-0110"), name = byTitle(namesOf(t), "First epic");
+  const lane = laneWith(t, "SPEC-0110");
+  assert.ok(lane.contains(blockNo(t, "SPEC-0111")) && lane.contains(name));
+  assert.equal(byClass(lane, "road-lines")[0].children.length, 2, "a line and its arrow");
+  name.focus();
+  name.click();
+  assert.deepEqual([block.attrs["aria-pressed"], name.attrs["aria-pressed"]], ["true", "true"]);
+  assert.equal(byClass(roadList(t), "road-panel").length, 1);
+  assert.equal(byClass(roadList(t), "road-act").length, 1);
+  assert.ok(panelOf(t).textContent.includes("Holds up "), "the block's lines");
+  byClass(panelOf(t), "road-close")[0].click();
+  assert.ok(t.doc.activeElement === name, "focus on the activated button");
+  name.click();
+  block.click();                                                 // either closes it
+  assert.ok(!panelOf(t));
+});
+
+test("roadmap: the route picks the project, without a fetch", ROAD_SKIP, async () => {
+  const t = await openMapped("#/roadmap/boardwright");           // set before the first load
+  assert.equal(projectsOf(t).length, 1);
+  const n = roadCalls(t).length;
+  const current = () => tabs(t).filter((a) => a.attrs["aria-current"] === "page").map((a) => a.textContent.trim());
+  assert.deepEqual(tabs(t).map((a) => a.textContent.trim()),
+    ["All projects", MT, BW, "not recorded", "jerome"]);
+  assert.deepEqual(current(), [BW]);
+  tabs(t)[4].click();
+  assert.equal(t.location.hash, "#/roadmap/jerome");
+  await t.go(t.location.hash);
+  assert.deepEqual([projectsOf(t).length, roadCards(t).length, current()], [1, 1, ["jerome"]]);
+  const pick = byClass(roadList(t), "road-pick")[0];
+  assert.equal(pick.tag, "select");
+  pick.value = "not recorded";
+  pick.fire("change");
+  assert.equal(t.location.hash, "#/roadmap/not%20recorded");
+  for (const hash of ["#/roadmap/nobody", "#/roadmap/%E0%A4%A", "#/roadmap"]) {
+    await t.go(hash);
+    assert.equal(projectsOf(t).length, 4, hash);
+    assert.deepEqual(current(), ["All projects"]);
+  }
+  blockNo(t, "SPEC-0130").click();
+  await t.go("#/roadmap/Meta-Tools");
+  assert.ok(!panelOf(t), "a route change clears the selection");
+  byClass(roadList(t), "road-cross").find((c) => c.textContent.includes("BOARDWRIGHT-0004")).click();
+  await t.go(t.location.hash);
+  const target = blockNo(t, "BOARDWRIGHT-0004");
+  assert.equal(t.location.hash, "#/roadmap/boardwright");
+  assert.equal(target.attrs["aria-pressed"], "true");
+  assert.ok(t.doc.activeElement === target && panelOf(t), "selected and focused");
+  assert.equal(roadCalls(t).length, n, "no fetch");
+});
+
+test("roadmap: a document without a map says what is missing", ROAD_SKIP, async () => {
+  const t = await openMapped("#/roadmap", { ...mapped(), map: undefined, projects: undefined });
+  assert.equal(roadMsg(t),
+    "Some projects, waits and counts are missing: the project map could not be built.");
+  assert.ok(blockNo(t, "SPEC-0130"));
+});
+
 /* ---- SPEC-0638: the lane layout (lanes.js) ---- */
-const LANES = require(path.join(STATIC, "lanes.js"));
 const laneRows = (spec) => Object.entries(spec).map(([id, needs]) =>
-  ({ key: id, id, project: "p", needs, frees_ids: [] }));
+  ({ key: id, id, project: "p", needs, holds: 0 }));
 const laneLayout = (spec, ids = Object.keys(spec)) => {
   const out = LANES.layout(laneRows(spec), ids);
   return { columns: out.columns.map((c) => c.map((x) => (x.key === undefined ? `gap ${x.gap}` : x.key))),
@@ -1495,19 +1731,19 @@ test("lanes: a dependency implied only through another lane is drawn and sets th
 
 test("lanes: the most held up come first, and a long line gets a gap in each column", () => {
   const rows = laneRows({ a: [], b: [], c: [] });
-  rows[2].frees_ids = ["a"];
+  rows[2].holds = 1;
   assert.deepEqual(LANES.layout(rows, ["a", "b", "c"]).columns[0].map((x) => x.key), ["c", "a", "b"]);
   assert.deepEqual(laneLayout({ a: [], e: [], b: ["a"], d: [], c: ["b", "e"] }),
                    { columns: [["a", "d", "e"], ["b", "gap 2"], ["c"]], edges: ["a>b", "b>c", "e>c"] });
 });
 
-test("lanes: needs and holds match rows of their own project", () => {
-  const row = (key, id, project, needs, frees = []) => ({ key, id, project, needs, frees_ids: frees });
-  const rows = [row("p/a", "a", "p", [], ["b"]), row("q/a", "a", "q", []), row("q/b", "b", "q", ["a"]),
+test("lanes: needs match blocks of their own project, and holds is the block's", () => {
+  const row = (key, id, project, needs, holds = 0) => ({ key, id, project, needs, holds });
+  const rows = [row("p/a", "a", "p", [], 1), row("q/a", "a", "q", []), row("q/b", "b", "q", ["a"]),
                 row("p/c", "c", "p", ["a"])];
   const out = LANES.layout(rows, rows.map((r) => r.key));
   assert.deepEqual(out.edges.map((e) => `${e.from}>${e.to}`), ["q/a>q/b", "p/a>p/c"]);
-  assert.equal(LANES.holds(rows)["p/a"], 0, "b is a row of q only");
+  assert.equal(LANES.holds(rows)["p/a"], 1);
 });
 
 test("lanes: a cycle shares a column; a row depending on its members gets one line", () => {

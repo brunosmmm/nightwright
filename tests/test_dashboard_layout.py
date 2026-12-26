@@ -78,9 +78,10 @@ setTimeout(function () {
 """
 
 
-def page(snapshot, measure_js=MEASURE, stored=None, drill=None):
+def page(snapshot, measure_js=MEASURE, stored=None, drill=None, road=None):
     """index.html with its stylesheet and scripts inlined, and `snapshot` behind `fetch`.
-    `stored` is the theme in `localStorage` before theme.js runs; `drill` answers a campaign."""
+    `stored` is the theme in `localStorage` before theme.js runs; `drill` answers a campaign;
+    `road` answers the roadmap, and the page opens on it."""
     doc = (STATIC / "index.html").read_text(encoding="utf-8")
     doc = re.sub(r'<script src="[^"]*" defer></script>\n', "", doc)
     theme = (STATIC / "theme.js").read_text(encoding="utf-8")
@@ -96,6 +97,11 @@ def page(snapshot, measure_js=MEASURE, stored=None, drill=None):
             "window.fetch = async function (url) { return new Response("
             f"String(url).indexOf('/api/campaigns/') < 0 ? {data} : {campaign}, "
             "{ status: 200, headers: { etag: 'r1' } }); };")
+    if road is not None:
+        answer = json.dumps(json.dumps(road)).replace("</", "<\\/")
+        stub += ("location.hash = '#/roadmap'; var other = window.fetch;"
+                 "window.fetch = async function (url) { return String(url).indexOf('/api/roadmap') < 0 "
+                 f"? other(url) : new Response({answer}, {{ status: 200, headers: {{ etag: 'm' }} }}); }};")
     sources = [stub, *((STATIC / n).read_text(encoding="utf-8") for n in SCRIPTS), measure_js]
     scripts = "".join(f"<script>{s}</script>\n" for s in sources)
     head, _, tail = doc.rpartition("</body>")
@@ -1195,3 +1201,59 @@ def test_the_campaign_header_names_the_item_whole(header_snapshot, campaign_doc,
     assert not got["bad"] and got["wide"] <= 0, got
     assert "comfort-assistantIDEA-1608 / BOARDWRIGHT-0002" in text, got
     assert got["title"] == "IDEA-1608 / BOARDWRIGHT-0002 \u00b7 comfort-assistant \u00b7 nightwright", got
+
+
+ROAD_MEASURE = """
+setTimeout(function () {
+  var d = document.documentElement;
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify({ view: d.clientWidth, scroll: d.scrollWidth,
+    blocks: document.querySelectorAll(".road-block").length,
+    projects: document.querySelectorAll(".road-group").length });
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+}, 500);
+"""
+
+
+def roadmap(names):
+    """Per project a chain of five with long titles and ids, an epic card, and a wait on the next
+    project."""
+    long = "A title that does not fit one box " * 4 + "x" * 60
+    items, epics = [], []
+    for p, name in enumerate(names):
+        for n in range(5):
+            items.append({
+                "key": f"{name}/S-{n}", "project": name, "id": f"S-{n}", "kind": "spec",
+                "idea_id": f"IDEA-{p}{n}00", "spec_id": "none" if n % 2 else f"SPEC-{p}{n}00",
+                "title": long, "short_title": long, "epic": "none", "state": "none", "started": False,
+                "row": "none", "needs": [f"S-{n - 1}"] if n else [], "other_waits": [],
+                "remote_waits": [] if n else [{"ref": "x", "project": names[(p + 1) % len(names)],
+                                                "key": f"{names[(p + 1) % len(names)]}/S-1"}],
+                "section": "blocked"})
+        epics.append({"key": f"{name}/E", "project": name, "id": "E", "title": long, "short_title": long,
+                      "finished": 3, "dropped": 1, "total": 40, "row": "none"})
+    return {"summary": {"running": 0, "queued": 0, "slots": {"free": 1}, "finished": 0, "ideas": 0},
+            "sections": [], "ideas": [], "map": {"items": items, "epics": epics},
+            "projects": [{"name": n, "slot": i, "parked": 1, "running": 1, "queued": 0, "items": 5,
+                          "ideas": 0} for i, n in enumerate(names)]}
+
+
+@pytest.mark.parametrize("count", [2, 8])
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_the_roadmap_never_scrolls_sideways(header_snapshot, tmp_path, count, scheme):
+    """SPEC-0690: at 1440 and 390 px, with long titles and long project names."""
+    names = [f"project-with-a-rather-long-name-{n}" for n in range(count)]
+    doc = page(header_snapshot, ROAD_MEASURE, stored=scheme, road=roadmap(names))
+    (tmp_path / "road.html").write_text(doc, encoding="utf-8")
+    for width in (1440, 390):
+        frame = tmp_path / f"frame{width}.html"
+        frame.write_text(
+            '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+            'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+            'p.textContent = e.data; });</script>'
+            f'<iframe src="road.html" style="border:0;width:{width}px;height:844px"></iframe></body>',
+            encoding="utf-8")
+        got = measure(frame, max(width, 800), scrollbars=False)
+        assert (got["blocks"], got["projects"]) == (5 * count, count), got
+        assert got["scroll"] <= got["view"], (width, got)
