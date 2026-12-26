@@ -2,7 +2,7 @@
 id: SPEC-0683
 title: "Repair old records that lack an idea, epic or project link"
 short_title: "Repair old links"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -298,6 +298,10 @@ Land the command, then run it on the real store as in *Applying it*. Undo with `
   campaign worktree's docs/specs, every planned path checked to be under the worktree before
   `--yes`, and the main checkout not read as a second project. Specs the repair skips are filled by
   hand with the reason recorded. Effects on spec review hashes and on exports are checked.
+
+## Post-merge checks
+
+- AC9 — pending — IDEA-1674-20261226-1a65 — run `nw links repair --only outbox,ideas,campaigns --yes`, then the same plan shows no changes.
 
 ## Definition of done
 
