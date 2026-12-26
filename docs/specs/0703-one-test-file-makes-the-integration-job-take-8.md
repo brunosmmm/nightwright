@@ -202,6 +202,20 @@ Built to the Design, with these details:
   end of the call.
 - Escalation files are ASCII-only JSON, so their markers are unescaped before the split. Compile
   also raises `ValueError` for an escalation unit holding a literal `\ue00`.
+- After review: `scaled_data` picks `root` through `history_scale.shared_root`, which tells an
+  xdist worker by `config.workerinput`, not by `PYTEST_XDIST_WORKER` as the Design says. A child
+  pytest inherits that variable without being a worker, and would then use the parent directory
+  that outlives the run.
+- After review: `scaled_data` also compares `history_scale.tree_state` (size and mtime of every
+  path) of the shared data dir before and after its tests, and fails at teardown on a write.
+
+### Test record (2026-12-26, review fixes)
+
+- Added tests for `shared_root` (both branches), the data dir naming by `campaigns`, `records`
+  and `seed`, `tree_state`, and the marker `ValueError` paths.
+- On the worker box, 8 cpus (GATEJOB-5106): `tests/test_history_scale.py` 30 passed in 4.95 s.
+  `tests/test_history_perf.py` 3 passed, 1 xpassed with `-n 3` (47.16 s) and with `-n 0`
+  (47.91 s); each base temp held one `clone-500-50000-0` data dir.
 
 ## Rollout / migration
 

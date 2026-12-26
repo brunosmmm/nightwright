@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -354,3 +355,58 @@ def test_shared_clone_rebuilds_after_failed_build(tmp_path):
     HS.clone_fixture(tmp_path / "expected", campaigns=9, records=0)
     assert _tree_digest(data) == _tree_digest(tmp_path / "expected")
     assert len(list(root.glob("*.done"))) == 1
+
+
+def test_shared_root_is_the_runs_base_temp(tmp_path, monkeypatch):
+    base = tmp_path / "run" / "popen-gw0"
+    factory = SimpleNamespace(getbasetemp=lambda: base)
+    # inherited by a child pytest that is not an xdist worker: must not matter
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw0")
+    assert HS.shared_root(factory, SimpleNamespace()) == base
+    assert HS.shared_root(factory, SimpleNamespace(workerinput={})) == base.parent
+
+
+def test_shared_clone_keys_by_campaigns_records_and_seed(tmp_path):
+    built = []
+
+    def fake(dst, **kwargs):
+        built.append(kwargs)
+        Path(dst).mkdir()
+
+    variants = [dict(campaigns=c, records=r, seed=s)
+                for c, r, s in ((9, 0, 0), (10, 0, 0), (9, 1, 0), (9, 0, 7))]
+    with mock.patch.object(HS, "clone_fixture", fake):
+        dirs = [HS.shared_clone(tmp_path, **kwargs) for kwargs in variants * 2]
+    assert len(set(dirs)) == len(variants) and dirs[:4] == dirs[4:]
+    assert built == variants
+
+
+def test_tree_state_sees_writes(tmp_path):
+    (tmp_path / "a").write_text("x")
+    before = HS.tree_state(tmp_path)
+    assert HS.tree_state(tmp_path) == before
+    (tmp_path / "a").write_text("xy")
+    assert HS.tree_state(tmp_path) != before
+
+
+@pytest.mark.parametrize("name, content", [
+    ("ledger.jsonl", '{"text": "\\ue000"}\n'),   # JSON escape: a marker only once decoded
+    ("ledger.jsonl", "not json \ue001\n"),
+    ("state.json", '{"text": "\\ue003"}'),
+    ("stderr.log", "log \ue004\n"),
+])
+def test_template_refuses_a_marker_in_a_source(tmp_path, name, content):
+    path = tmp_path / name
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError, match="marker"):
+        HS._Sources(tmp_path).template(path, SOURCES[0])
+
+
+@pytest.mark.parametrize("kind, text", [
+    ("finding", "\ue000"),
+    ("escalation", "\ue002"),
+    ("escalation", "\\ue000"),   # the six literal characters, as the escaped marker reads
+])
+def test_unit_template_refuses_a_marker(kind, text):
+    with pytest.raises(ValueError, match="marker"):
+        HS._unit_template(kind, SOURCES[0], {"campaign": SOURCES[0], "text": text}, None)

@@ -25,16 +25,15 @@ LIMIT_FILTER = 0.6                    # SPEC-0412: 200 ms x3 slack
 
 
 @pytest.fixture(scope="module")
-def scaled_data(tmp_path_factory):
-    # SPEC-0703: one build per run. With xdist the parent of the base temp is shared by the run's
-    # workers; without it that directory outlives the run, so it is never used.
-    root = tmp_path_factory.getbasetemp()
-    if os.environ.get("PYTEST_XDIST_WORKER"):
-        root = root.parent
-    data = HS.shared_clone(root, campaigns=500, records=50_000, seed=0)  # read-only
+def scaled_data(tmp_path_factory, request):
+    # SPEC-0703: one build per run, shared by its xdist workers and read-only for the tests.
+    root = HS.shared_root(tmp_path_factory, request.config)
+    data = HS.shared_clone(root, campaigns=500, records=50_000, seed=0)
     cache = tmp_path_factory.mktemp("history-perf") / "cache"
     cache.mkdir()
-    return data, cache
+    before = HS.tree_state(data)
+    yield data, cache
+    assert HS.tree_state(data) == before, "a perf test wrote under the shared data dir"
 
 
 def _cfg(data_dir: Path, cache_dir: Path) -> dict:

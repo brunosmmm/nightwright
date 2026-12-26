@@ -579,6 +579,23 @@ def clone_fixture(
     return dst
 
 
+def shared_root(tmp_path_factory, config) -> Path:
+    """The `shared_clone` root of this pytest run: its base temp, which an xdist worker finds one
+    level up. Without xdist the parent outlives the run, so it is never used. A worker is told by
+    `config.workerinput`: a child pytest inherits `PYTEST_XDIST_WORKER` without being one."""
+    base = tmp_path_factory.getbasetemp()
+    return base.parent if hasattr(config, "workerinput") else base
+
+
+def tree_state(root: Path) -> dict[str, tuple[int, int]]:
+    """(size, mtime) of every path under `root`, to tell whether anything wrote there."""
+    state = {}
+    for path in Path(root).rglob("*"):
+        stat = path.lstat()
+        state[path.relative_to(root).as_posix()] = (stat.st_size, stat.st_mtime_ns)
+    return state
+
+
 def shared_clone(root: Path, *, campaigns: int, records: int, seed: int = 0) -> Path:
     """Return the clone data dir under `root`, building it if no caller has finished one."""
     root = Path(root)
