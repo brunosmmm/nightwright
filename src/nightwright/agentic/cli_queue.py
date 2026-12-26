@@ -2664,9 +2664,10 @@ def attach(queue_group):
                        "options unless --option is given")
     @click.option("--project", default=None, shell_complete=C.complete_project,
                   help="without CAMPAIGN: the project it is about (a steward's own by default)")
-    @click.option("--idea", default=None,
+    @click.option("--idea", default=None, shell_complete=C.complete_idea_id,
                   help="without CAMPAIGN: the idea it is about (gives the project and the spec)")
-    @click.option("--spec", default=None, help="without CAMPAIGN: the spec it is about")
+    @click.option("--spec", default=None, shell_complete=C.complete_any_spec_id,
+                  help="without CAMPAIGN: the spec it is about")
     @click.option("--another", is_flag=True,
                   help="open a second question on the same idea or spec (SPEC-0704)")
     @click.option("--yes", "do_write", is_flag=True, help="apply (default is dry-run)")

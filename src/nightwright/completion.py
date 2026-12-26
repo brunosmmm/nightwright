@@ -77,6 +77,7 @@ FREE_TEXT_NAMES = frozenset({
     "blob",
     "payload",
     "words",
+    "human_said",    # SPEC-0704: the human's own words
     "argv",
     "args",
     "url",

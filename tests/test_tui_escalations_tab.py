@@ -27,8 +27,8 @@ def world(tmp_path, n=0, campaign=True, **kw):
     repo, cfg, ids = _fixture(tmp_path)
     cfg.setdefault("agentic", {}).setdefault("escalations", {})["notify"] = "none"
     cid = _campaign(cfg, repo, "SPEC-0001-hd", "PARKED", park=PARK) if campaign else None
-    for _ in range(n):
-        esc(cfg, cid, **kw)
+    for i in range(n):          # SPEC-0704: the same question twice is one record
+        esc(cfg, cid, **{"question": f"ship it?{' again' * i}", **kw})
         cid = None                                  # one open record per campaign
     return cfg, ids
 
