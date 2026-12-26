@@ -102,7 +102,7 @@ brief, and without a sort every minor would.
 (mean $0.105) with 4 to 11 s of API time, under the persona's $0.50 budget. The new cost falls on
 reviews that pass today. With `loop_max` 3 and a deep close there are at most 5 such reviews in a
 campaign without human resumes. The prompt now asks for a code check of every finding, so runs may
-cost more; the implementation records the measured cost of the manual run below.
+cost more: the manual run below cost $0.197 for ten findings.
 
 ### 2. Verdict shape and validation
 
@@ -125,14 +125,16 @@ A verdict with a `waive` list and no `sort` (the old shape) is still valid: its 
 `waive` decisions and every other finding is unsorted.
 
 `_triage_input` renames `waivable` to `findings` and lists exactly `result["unsorted"]`. Demoted
-minors, which today are offered although they never score, are no longer offered.
+minors, which were offered although they never score, are no longer offered, nor are findings that
+already have a decision (a waiver, or a sort from before a deep close).
 
 ### 3. Scoring and routing
 
 `triage_reviews` gains `sorted_=()`: stored decisions, matched to surviving `minor`/`nit` findings by
 `followups.finding_key` and not by id. The deep close (SPEC-0553) replaces one reviewer's verdict in
 place, so `adversarial_reviewer#0` can then name another finding. If two decisions share a key, the
-most cautious applies. The existing `waived` id parameter stays for the SPEC-0540 path.
+most cautious applies. The existing `waived` id parameter stays for waivers that have no `waive`
+decision in the sort (the SPEC-0540 path and states stored before this change).
 
 1. `waive` findings are removed, as today.
 2. `fix_now` and `later` findings survive but do not score.
@@ -142,8 +144,8 @@ most cautious applies. The existing `waived` id parameter stays for the SPEC-054
    `fix` keeps today's list.
 5. `score_only` keeps its meaning: not hard and `score < pass_score`.
 
-New result keys: `fix_now`, `later` and `unsorted` (records). `later` and unsorted findings that
-are not blocking are also in `advisory`.
+New result keys: `fix_now`, `later` and `unsorted` (records), and the flags `hard` and `sorted`.
+`later` and unsorted findings that are not blocking are also in `advisory`.
 
 | Non-hard review after the sort | Outcome | Blocking |
 |---|---|---|
@@ -195,7 +197,8 @@ readers. `_begin_review` clears `sort` with the other per-review keys.
 - **Parked campaigns:** no `sort`, so the SPEC-0540 classification does not change.
 - **Deep close:** `_start_deep_close` first merges the current sort into `review_carry`, then clears
   `triage` and keeps `sort`. Findings whose key is already sorted are not sorted again; the triager
-  runs only if the deep verdict adds unsorted minors.
+  runs only if the deep verdict adds unsorted minors. Waivers stored without a sort become `waive`
+  entries of it, so their ids are not applied to the deep verdict.
 
 ### 6. No `later` finding is lost
 
@@ -267,9 +270,10 @@ The sentences "Keep every finding …" and "When in doubt, waive nothing" go awa
 
 ### Files
 
-`agentic/queue.py`, `personas.py`, `personas/review_triager.md`, `followups.py`, `packet.py`,
-`schemas.py`, `history.py`, `timeline.py`, `flow.py`, `tail.py`, `cli_campaign.py`,
-`tui/agentic_model.py`, `dashboard/static/runitems.js`.
+`agentic/queue.py`, `personas.py`, `personas/review_triager.md`,
+`persona_defs/review_triager.yaml`, `followups.py`, `packet.py`, `schemas.py`, `history.py`,
+`timeline.py`, `flowread.py`, `runfacts.py`, `tail.py`, `cli_campaign.py`, `tui/agentic_model.py`,
+`dashboard/static/runitems.js`, `dashboard/static/app.js`.
 
 ## Alternatives considered
 
@@ -292,47 +296,47 @@ The sentences "Keep every finding …" and "When in doubt, waive nothing" go awa
 
 ## Acceptance criteria
 
-- [ ] AC1. With the triager on and no hard finding, `needs_triager` is true whenever an unsorted
+- [x] AC1. With the triager on and no hard finding, `needs_triager` is true whenever an unsorted
       `minor`/`nit` survives, for scores above and below `pass_score`, including two non-blocking
       majors that alone score 70. It is false for a hard review, for no minors, for only demoted or
       out-of-scope minors, and with the triager off.
-- [ ] AC2. Any accepted `fix_now` gives outcome `fix` at any score. When `score >= pass_score` the
+- [x] AC2. Any accepted `fix_now` gives outcome `fix` at any score. When `score >= pass_score` the
       blocking list and the brief contain only `fix_now` findings, and with one reviewer the brief
       has none of that reviewer's `fix_brief` text.
-- [ ] AC3. With every minor/nit sorted and no `fix_now`, the score counts only majors: no major
+- [x] AC3. With every minor/nit sorted and no `fix_now`, the score counts only majors: no major
       passes at 100, and two non-blocking majors give a `fix` whose blocking list is those majors.
-- [ ] AC4. For `must_fix`, surviving `fix` verdicts, unmet ACs, security majors, human waivers,
+- [x] AC4. For `must_fix`, surviving `fix` verdicts, unmet ACs, security majors, human waivers,
       attestations and demotions, `triage_reviews` without a sort returns the same outcome, score,
       blocking and advisory as before this change.
-- [ ] AC5. A failed run, invalid verdict, cost-cap skip, omitted finding, ignored item and unknown
+- [x] AC5. A failed run, invalid verdict, cost-cap skip, omitted finding, ignored item and unknown
       id each leave the affected findings unsorted and scored. On a pass each is stored as `later`
       with `unsorted: true`; on a fix they cause, each is in the brief. The triager is not rerun for
       the same verdict set.
-- [ ] AC6. With `followups_max: 2`, `followups_nits: false` and 12 `later` findings (nits
+- [x] AC6. With `followups_max: 2`, `followups_nits: false` and 12 `later` findings (nits
       included), all 12 are lines in the campaign's idea and `capped` has no `later` finding. The
       same 12 are filed with `followups: false`.
-- [ ] AC7. `later` lines do not reduce the room `followups_max` leaves for advisory findings. A
+- [x] AC7. `later` lines do not reduce the room `followups_max` leaves for advisory findings. A
       finding dropped by `followups_nits` or `followups` is in the close row's `dropped` with its
       title.
-- [ ] AC8. When the ideas write fails, every `later` finding is in `unfiled` and in a `note` event,
+- [x] AC8. When the ideas write fails, every `later` finding is in `unfiled` and in a `note` event,
       by title.
-- [ ] AC9. `fix_now` findings at `loop_max` park `loop_exhausted` with a detail that
+- [x] AC9. `fix_now` findings at `loop_max` park `loop_exhausted` with a detail that
       `_CONFORMANCE_LOOP_EXHAUSTED_RE` matches. The SPEC-0540 command waives them and leaves
       `later` findings `later`.
-- [ ] AC10. A stored `triage: "done"` with only `waived` routes to the same outcome and brief as
+- [x] AC10. A stored `triage: "done"` with only `waived` routes to the same outcome and brief as
       before this change. A stored `pending` runs the new prompt, and an old-shape verdict is
       accepted as waivers.
-- [ ] AC11. After a deep close, findings sorted before it keep their decision and none is filed
+- [x] AC11. After a deep close, findings sorted before it keep their decision and none is filed
       twice or lost; a new finding with a reused `adversarial_reviewer#0` id does not inherit one.
-- [ ] AC12. In the next loop's packet a `later` finding has status `waived` with the `later`
+- [x] AC12. In the next loop's packet a `later` finding has status `waived` with the `later`
       evidence.
-- [ ] AC13. The `triage` and `review_outcome` events carry the fields of §7; the timeline, run
+- [x] AC13. The `triage` and `review_outcome` events carry the fields of §7; the timeline, run
       items, `nw campaign show` and the TUI show the counts; ledgers without them render as before.
-- [ ] AC14. The recorded SPEC-0394 review (runs 004 to 006) scores 72 with outcome `fix` unsorted
+- [x] AC14. The recorded SPEC-0394 review (runs 004 to 006) scores 72 with outcome `fix` unsorted
       and 78 with outcome `fix` with run 007's old waivers. With the recorded new-prompt sort it
       follows the rules of §3, and every finding is in exactly one of the brief, the follow-up idea
       or the waived list.
-- [ ] AC15. The prompt asks for a decision on every finding after checking the code, defines the
+- [x] AC15. The prompt asks for a decision on every finding after checking the code, defines the
       three decisions, and has neither removed sentence.
 
 ## Test plan
@@ -350,9 +354,13 @@ The sentences "Keep every finding …" and "When in doubt, waive nothing" go awa
   - `tests/test_advisory_waiver.py`: AC9, `later` findings are not waived.
   - `tests/test_agentic_packet.py`: AC12.
   - `tests/test_agentic_reviewers.py`: AC15 and the schema, old shape included.
-  - `tests/test_campaign_timeline.py`, `tests/test_history.py`, `tests/test_flow.py`,
-    `tests/test_dashboard_run_items.py`, `tests/test_tui_campaign_model.py`: AC13, each with a new
-    and an old event.
+  - `tests/test_campaign_timeline.py`, `tests/test_history.py`, `tests/test_run_facts.py`,
+    `tests/test_agentic_stream.py`, `tests/test_flow_node_metrics.py` (the flow, instead of
+    `tests/test_flow.py`), `tests/js/runitems.test.js` and `tests/js/page_logic.test.js` (run by
+    `tests/test_dashboard_run_items.py` and `tests/test_dashboard_page_logic.py`),
+    `tests/test_tui_campaign_model.py`: AC13, with new and old events.
+  - Added on request: `test_no_finding_ever_vanishes` (every full and partial sort of three
+    findings, with and without majors) and `test_without_the_triager_nothing_changes`.
   - `tests/test_review_sort_replay.py` (new): AC14. It reads the reviewers' `result.json` of runs
     004 to 006 and run 007's waivers from
     `tests/fixtures/agentic_history/agentic/campaigns/SPEC-0394-20261102-ae5b/runs/`, uses the
@@ -365,6 +373,51 @@ The sentences "Keep every finding …" and "When in doubt, waive nothing" go awa
   the fixture above. Record here the split, the cost and the time, and check by hand that each
   `fix_now` meets the definition. Fakes do not prove that the prompt sorts well.
 - **Regression guard:** AC4 and AC10. No profile file changes. `python3 tools/spec_lint.py` exits 0.
+
+## As shipped
+
+**Manual run (2026-12-26).** One run of the real `claude` CLI, with the request `build_request`
+renders for the `balanced` profile: model `sonnet` (served by `claude-sonnet-5-6`), effort
+`medium`, budget $0.50, `--permission-mode dontAsk --restricted`. It ran in a scratch worktree at
+`97e512b2`, the implementer commit that runs 004 to 006 reviewed. It cost $0.197 and took 22 s
+(8 turns); the old prompt's runs cost $0.09 to $0.13. The verdict is the fixture, unedited.
+
+- Split: 0 `fix_now`, 8 `later`, 2 `waive`; all ten findings were sorted and none was ignored. The
+  review now passes at 100, and the loop of run 008 would not have happened.
+- There was no `fix_now` to check by hand, so this run does not show how the prompt behaves on a
+  finding that users would hit. Rollout step 3 watches that.
+- Checked by hand in the code instead: the two waivers hold (the spec's own As shipped records the
+  extra `trigger`, and its AC9 is checked with `git diff --stat main`). `.nan` and `.inf` do pass
+  `<= 0`, and `profiles.py` has the same gap. The registry is loaded twice. No test covers a
+  reviewer from the user layer. `later` fits these: they need odd input or are missing tests.
+  Not checked: `adversarial_reviewer#2` and `test_reviewer#2`.
+
+**Decisions made while building**
+
+- Unsorted findings are not written to `last_review.sort`: they keep scoring, and a triager run
+  after a deep close may still sort them. The close files them from `last_review.later`.
+- With the triager on, an unsorted finding on a pass is filed even when the profile turns
+  follow-ups or nits off (§4). Score and outcome are as before; the filing is new.
+- `later` and `fix_now` with an empty reason are accepted. Only a waiver needs one.
+- An unknown decision word fails the schema's enum, so the whole verdict is invalid and every
+  finding stays unsorted and scored. `_accept_sort` checks the word as well.
+- `_previous_runs` leaves the reviewers' summaries out of the implementer's prompt once a review is
+  sorted. They name the `later` findings too.
+- `review_outcome` has the sort counts only when the triager run was accepted (`triage: "done"`).
+
+**Existing tests whose expectations changed**
+
+- `test_flag_off_triage_result_shape_unchanged`: five new result keys.
+- The triager input tests: `findings` in place of `waivable`, without findings already waived.
+- The follow-up summary and close row: the new `dropped` key.
+- The pins on the triager's prompt and schema.
+- `tests/test_agentic_e2e.py`: score-only cases turn the triager off or script a sort.
+
+**Test runs (2026-12-26).** On the worker box: the changed test files and the persona, flow and run
+item files, 1238 passed and 1 skipped (GATEJOB-5111); `tests/test_dashboard_page_logic.py`, 16
+passed (GATEJOB-5107). On the loaded local host one page logic case exceeded its 60 s limit; it
+passed there when run alone. The affected selection has not been run, so "No regressions" stays open
+and the spec stays `in-progress` until it passes.
 
 ## Rollout / migration
 
@@ -384,10 +437,10 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
 - [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
+- [x] Spec body updated to match what shipped.
 - [ ] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions

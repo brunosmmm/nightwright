@@ -1319,7 +1319,8 @@ def test_campaign_show_lists_followups_unfiled_and_waivers(opened, monkeypatch):
         "filed": [{"idea_id": "IDEA-007", "severity": "minor", "title": "naming", "origin": "advisory"}],
         "unfiled": [{"severity": "major", "title": "big one", "error": "OSError('full')"}],
         "waived": [{"severity": "nit", "title": "tiny", "waive_reason": "style only"}],
-        "capped": [{"severity": "minor", "title": "left out"}], "idea_id": "IDEA-009"}}
+        "capped": [{"severity": "minor", "title": "left out"}], "idea_id": "IDEA-009",
+        "dropped": [{"severity": "nit", "title": "off", "origin": "advisory", "why": "nits_off"}]}}
     S.write_state(cfg, cid, st)
     r = run_cli(cfg, monkeypatch, ["campaign", "show", cid])
     assert r.exit_code == 0, r.output
@@ -1328,6 +1329,7 @@ def test_campaign_show_lists_followups_unfiled_and_waivers(opened, monkeypatch):
     assert "[capped] minor left out" in r.output
     assert "[unfiled] major big one: OSError('full')" in r.output
     assert "[waived] nit tiny: style only" in r.output
+    assert "[dropped] nit off: nits_off" in r.output                                 # SPEC-0688 AC13
 
 
 def test_regate_failed_rerun_reports_earlier_filings_without_duplicates(opened, monkeypatch):
