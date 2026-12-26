@@ -17,6 +17,11 @@ from test_agentic_idea_campaign import add_idea_campaign, capture, env  # noqa: 
 pytestmark = pytest.mark.fast
 
 
+def _wants(entries):
+    """What an `after` list waits on, without the SPEC-0669 provenance keys."""
+    return [{"ref": e["ref"], "kind": e["kind"]} for e in entries]
+
+
 def _state(cfg, cid):
     return S.read_state(cfg, cid)
 
@@ -34,7 +39,7 @@ def test_after_idea_waits_then_is_ready_when_prerequisite_merges(env, monkeypatc
     ca = add_idea_campaign(cfg, monkeypatch, a)
     cb = add_idea_campaign(cfg, monkeypatch, b, "--after", a)
     st = _state(cfg, cb)
-    assert st["after"] == [{"ref": a, "kind": "idea"}]
+    assert _wants(st["after"]) == [{"ref": a, "kind": "idea"}]
     assert "after" not in _state(cfg, ca)               # a campaign without --after is untouched
     assert any("after: " in e["text"] for e in S.read_ledger(cfg, cb, types=["note"]))
     ready, blocked = Q.backlog_readiness(cfg, st)
@@ -70,8 +75,8 @@ def test_after_spec_and_campaign_refs(env, monkeypatch):
     ca = add_idea_campaign(cfg, monkeypatch, a)
     cb = add_idea_campaign(cfg, monkeypatch, b, "--after", "SPEC-0001")
     cc = add_idea_campaign(cfg, monkeypatch, c, "--after", ca)
-    assert _state(cfg, cb)["after"] == [{"ref": "SPEC-0001", "kind": "spec"}]
-    assert _state(cfg, cc)["after"] == [{"ref": ca, "kind": "campaign"}]
+    assert _wants(_state(cfg, cb)["after"]) == [{"ref": "SPEC-0001", "kind": "spec"}]
+    assert _wants(_state(cfg, cc)["after"]) == [{"ref": ca, "kind": "campaign"}]
     ready, blocked = Q.backlog_readiness(cfg, _state(cfg, cb))
     assert not ready and blocked == ["waiting on SPEC-0001 (after: accepted)"]
     spec = repo / "docs/specs/0001-trivial.md"
@@ -137,7 +142,7 @@ def test_queue_after_command(env, monkeypatch):
     r = run_cli(cfg, monkeypatch, ["queue", "after", cb, "--add", a])
     assert r.exit_code == 0 and "after" not in _state(cfg, cb)          # dry-run
     r = run_cli(cfg, monkeypatch, ["queue", "after", cb, "--add", a, "--yes"])
-    assert r.exit_code == 0 and _state(cfg, cb)["after"] == [{"ref": a, "kind": "idea"}]
+    assert r.exit_code == 0 and _wants(_state(cfg, cb)["after"]) == [{"ref": a, "kind": "idea"}]
     assert not Q.backlog_readiness(cfg, _state(cfg, cb))[0]
     r = run_cli(cfg, monkeypatch, ["queue", "after", cb, "--remove", "IDEA-777", "--yes"])
     assert r.exit_code != 0
@@ -466,7 +471,7 @@ def test_batch_orders_ideas_by_after_and_refuses_cycles(env, monkeypatch):
     assert "after" not in batch["items"][0]["plan"]
     Q.apply_add_batch(cfg, batch)
     by_idea = {s["idea"]["id"]: s for s in S.list_campaigns(cfg)}
-    assert by_idea[a]["after"] == [{"ref": b, "kind": "idea"}, {"ref": c, "kind": "idea"}]
+    assert _wants(by_idea[a]["after"]) == [{"ref": b, "kind": "idea"}, {"ref": c, "kind": "idea"}]
     assert "after" not in by_idea[c]
 
 
@@ -490,7 +495,7 @@ def test_batch_cli_after_applies_to_every_id(env, monkeypatch):
     ca = add_idea_campaign(cfg, monkeypatch, a)
     r = run_cli(cfg, monkeypatch, ["queue", "add", b, c, "--after", a, "--yes"])
     assert r.exit_code == 0, r.output
-    afters = [s.get("after") for s in S.list_campaigns(cfg) if s["id"] != ca]
+    afters = [_wants(s.get("after") or []) for s in S.list_campaigns(cfg) if s["id"] != ca]
     assert afters == [[{"ref": a, "kind": "idea"}]] * 2
 
 

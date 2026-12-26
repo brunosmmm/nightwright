@@ -60,6 +60,7 @@ from . import lease as L
 from . import packet as PK
 from . import persona_gate as PG
 from . import personas as PS
+from . import provenance as PV
 from . import project as P
 from . import redmain as RM
 from . import remote_jobs as RJ
@@ -82,6 +83,7 @@ from .events import settings as events_settings
 from .events import temp_pressure as events_temp_pressure
 from . import runproc as RP
 from .runner import DETACHED, RunHooks, RunResult, rebuild_request, resolve_runner, select_runner
+from .provenance import PRIORITY_DEFAULT
 
 STATES = ("QUEUED", "WAITING", "OPENING", "SPEC_WRITING", "SPEC_REVIEW", "IMPLEMENTING", "GATING", "TRIAGING",
           "REVIEWING", "DIVERGENCE_TRIAGE", "CLOSING", "PARKED", "MERGED", "HANDED_OFF", "ABANDONED")
@@ -166,7 +168,7 @@ MAX_RESOLVE_RUNS = 4
 _STOP_GRACE_S = 30
 # With steps in flight, the loop never waits less than this between ticks (no busy spin).
 _MIN_INFLIGHT_WAIT_S = 0.1
-PRIORITY_MIN, PRIORITY_MAX, PRIORITY_DEFAULT = 1, 5, 3
+PRIORITY_MIN, PRIORITY_MAX = 1, 5
 # SPEC-0233: a merge request is short and usually unblocks a person, so it goes first.
 MERGE_PRIORITY_DEFAULT = 2
 # A dependency counts as satisfied once its spec reached one of these in the base checkout.
@@ -1588,11 +1590,13 @@ def _dep_blocker(cfg, state: dict, dep: str, spec_id=None) -> str | None:
 
 def after_entries(state: dict) -> list[dict]:
     """SPEC-0423: the campaign's `after` prerequisites as `[{"ref", "kind"}]` (kind `idea|spec|
-    campaign`); [] for a campaign without any (every campaign queued before SPEC-0423)."""
+    campaign`), plus the SPEC-0669 provenance keys an entry has; [] for a campaign without any
+    (every campaign queued before SPEC-0423)."""
     out = []
     for e in state.get("after") or []:
         if isinstance(e, dict) and e.get("ref"):
-            out.append({"ref": str(e["ref"]), "kind": str(e.get("kind") or "spec")})
+            out.append({"ref": str(e["ref"]), "kind": str(e.get("kind") or "spec"),
+                        **{k: e[k] for k in PV.ENTRY_KEYS if k in e}})
         elif isinstance(e, str) and e:
             out.append({"ref": e, "kind": "idea" if _IDEA_ID_RE.match(e) else "spec"})
     return out
@@ -1825,6 +1829,9 @@ def backlog_view(cfg, *, readiness=None) -> list[dict]:
                                               "park_reason", "cost_usd", "cap_usd")})
         if "after" in rv:                                               # SPEC-0423
             rows[-1]["after"] = rv["after"]
+        rows[-1].update(priority_set=st.get("priority_set"),            # SPEC-0669
+                        after_set=after_entries(st),
+                        after_removed=list(st.get("after_removed") or []))
     return rows
 
 
@@ -5069,6 +5076,8 @@ def _queue_split_children(cfg, state: dict, events: list) -> None:
         batch = plan_add_batch(cfg, ids, project=state.get("project"),
                                priority=state.get("priority") or PRIORITY_DEFAULT,
                                split_origin=state,
+                               priority_from={k: state[k] for k in ("priority_set",)
+                                              if k in state},           # SPEC-0669
                                lean_request=state.get("lean_request"),   # SPEC-0558: inherit
                                cohort=state.get("cohort"))
         apply_add_batch(cfg, batch, skip_invalid=True, by="queue")
@@ -10965,6 +10974,35 @@ def _note_after(cfg, state: dict, by: str) -> None:
             "author": "queue"}, by=by)
 
 
+def _plan_provenance(priority, why, for_human) -> dict:
+    """SPEC-0669: the plan keys `apply_*` turns into records; empty when nothing was given."""
+    return {**({"priority_given": True} if priority is not None else {}),
+            **({"why": why} if why else {}),
+            **({"for_human": True} if for_human else {})}
+
+
+def _stamp_provenance(state: dict, plan: dict, by: str) -> None:
+    """SPEC-0669: record on a new campaign's state who set its waits and priority. A split child
+    (`priority_from`) takes its parent's `priority_set`, or lacks the key like its parent."""
+    rec = PV.record(by, at=store.now_iso(), why=plan.get("why"),
+                    for_human=plan.get("for_human"))
+    if "priority_from" in plan:
+        state.update(plan["priority_from"])
+    else:
+        state["priority_set"] = dict(rec) if plan.get("priority_given") else None
+    if plan.get("after"):                                              # SPEC-0423
+        from_idea = set(plan.get("after_idea") or ())
+        given = set(plan.get("after_given") or ())
+        entries = []
+        for e in plan["after"]:
+            source = PV.SOURCE_IDEA_AFTER if e["ref"] in from_idea else PV.SOURCE_OPTION
+            # `--why` / `--for-human` speak for what the command itself gave, not `:AFTER:`
+            own = (rec if source == PV.SOURCE_OPTION or e["ref"] in given
+                   else {**rec, "why": None, "for_human": False})
+            entries.append({**e, **own, "source": source})
+        state["after"] = entries
+
+
 def _campaign_runner_pin(runner) -> dict:
     """SPEC-0436: `{runner}` when `--runner` was passed; empty when the campaign stays live."""
     if runner is None:
@@ -10985,8 +11023,8 @@ def _campaign_lean_pin(lean_request, cohort) -> dict:
 
 
 def plan_add(cfg, spec_id, *, project=None, profile=None, base=None, force=False,
-             priority=PRIORITY_DEFAULT, split_origin=None, after=(), runner=None,
-             lean_request=None, cohort=None) -> dict:
+             priority=None, split_origin=None, after=(), runner=None,
+             lean_request=None, cohort=None, why=None, for_human=False) -> dict:
     """Resolve everything `nw queue add` needs and return the plan (no writes). Raises
     ValueError with the fix when the spec is not admissible. SPEC-0294: a spec with no review
     that a split campaign wrote as a part is admitted as `split_child` (`split_origin` is the
@@ -10994,7 +11032,8 @@ def plan_add(cfg, spec_id, *, project=None, profile=None, base=None, force=False
     spec_id = (spec_id or "").strip()
     if not spec_id:
         raise ValueError("spec id is required")
-    priority = check_priority(priority)
+    given = _plan_provenance(priority, why, for_human)                 # SPEC-0669
+    priority = check_priority(PRIORITY_DEFAULT if priority is None else priority)
     outbound = SP._is_outbound_spec_id(spec_id)
     if project and project != INTERNAL_PROJECT and not outbound:
         # SPEC-0327: a second project's bare id lives in that project's repo, not wt's store
@@ -11091,6 +11130,7 @@ def plan_add(cfg, spec_id, *, project=None, profile=None, base=None, force=False
                     "created": str(fm.get("created") or "")},
         "split": split, "split_origin": origin["id"] if origin else None,
         **_campaign_runner_pin(runner),
+        **given,                                                        # SPEC-0669
         # SPEC-0553: the flags this campaign pins, and the `--profile` asked for (the open
         # re-applies the cap with the spec's hand-written size/tone)
         **({"lean": lean, "lean_off": lean_off}
@@ -11152,8 +11192,7 @@ def apply_add(cfg, plan: dict, *, by="human") -> dict:
         state["runner"] = plan["runner"]
     _pin_lean_request(state, plan)                                     # SPEC-0558
     _pin_profile_flag(state, plan)                                     # SPEC-0553
-    if plan.get("after"):
-        state["after"] = list(plan["after"])                           # SPEC-0423
+    _stamp_provenance(state, plan, by)                                 # SPEC-0423 / SPEC-0669
     if plan.get("split_origin"):
         state["split_origin"] = plan["split_origin"]                   # SPEC-0294
     split = plan.get("split")
@@ -11282,8 +11321,8 @@ docs_only_violations = git.docs_only_violations      # SPEC-0234 (lives in gitop
 
 
 def plan_merge(cfg, branch, *, project=None, worktree=None, profile=None,
-               priority=MERGE_PRIORITY_DEFAULT, note=None, requested_by="human",
-               docs_only=False, fixes_red=False) -> dict:
+               priority=None, note=None, requested_by="human",
+               docs_only=False, fixes_red=False, why=None, for_human=False) -> dict:
     """SPEC-0233: resolve everything `nw queue merge` needs and return the plan (no writes).
     Raises ValueError naming the fix when the branch cannot be queued for a merge.
     SPEC-0234: `docs_only` also needs every changed path to be on `merge.docs_only_paths`.
@@ -11292,7 +11331,9 @@ def plan_merge(cfg, branch, *, project=None, worktree=None, profile=None,
     branch = (branch or "").strip()
     if not branch:
         raise ValueError("branch is required")
-    priority = check_priority(priority)
+    # SPEC-0669: `--fixes-red` picks the priority itself, so none was given
+    given = _plan_provenance(None if fixes_red else priority, why, for_human)
+    priority = check_priority(MERGE_PRIORITY_DEFAULT if priority is None else priority)
     project = project or P.find_project_for_cwd(cfg) or "Meta-Tools"
     if fixes_red:
         if docs_only:
@@ -11364,6 +11405,7 @@ def plan_merge(cfg, branch, *, project=None, worktree=None, profile=None,
         "requested_by": requested_by, "note": note, "cap_usd": prof.get("campaign_cap_usd"),
         "slots": prof.get("slots"), "merge_policy": policy,
         "profile_sha256": profile_sha256(prof),                         # SPEC-0397
+        **given,                                                        # SPEC-0669
         **({"docs_only": True, "docs_only_paths": allow,
             "gates": f"none (docs-only; {len(changed)} paths within merge.docs_only_paths)"}
            if docs_only else {}),
@@ -11398,6 +11440,7 @@ def apply_merge(cfg, plan: dict, *, by="human") -> dict:
     }
     if plan.get("fixes_red"):                                          # SPEC-0420
         state.update(fixes_red=True, full_suite=True)
+    _stamp_provenance(state, plan, by)                                 # SPEC-0669
     with store.add_lock(cfg):
         active = _campaign_on_branch(cfg, plan["project"], plan["branch"])
         if active:
@@ -11419,12 +11462,13 @@ def _open_idea_campaign(cfg, idea_id) -> dict | None:
 
 
 def plan_add_idea(cfg, idea_id, *, project=None, profile=None, base=None,
-                  priority=PRIORITY_DEFAULT, after=(), runner=None, lean_request=None,
-                  cohort=None) -> dict:
+                  priority=None, after=(), runner=None, lean_request=None,
+                  cohort=None, why=None, for_human=False) -> dict:
     """`plan_add` for an idea (SPEC-0209): no writes. Refusals, first match wins: unknown idea,
     idea with a `:SPEC:`, closed idea, open campaign for the idea, unloadable project."""
     idea_id = (idea_id or "").strip()
-    priority = check_priority(priority)
+    given = _plan_provenance(priority, why, for_human)                 # SPEC-0669
+    priority = check_priority(PRIORITY_DEFAULT if priority is None else priority)
     lean_pin = _campaign_lean_pin(lean_request, cohort)                # SPEC-0558
     task = _idea_task(cfg, idea_id)
     if task is None:
@@ -11459,8 +11503,13 @@ def plan_add_idea(cfg, idea_id, *, project=None, profile=None, base=None,
     base = base or (pcfg.get("merge") or {}).get("base") or pcfg.get("base") or "main"
     cid = store.new_campaign_id(cfg, idea_id)
     worktree = P.worktree_root(pcfg, root, project) / cid
-    after_plan = resolve_after(cfg, list(after or ()) + _idea_after_refs(task), project=project,
+    after = list(after or ())
+    idea_refs = _idea_after_refs(task)
+    after_plan = resolve_after(cfg, after + idea_refs, project=project,
                                own=idea_id)                            # SPEC-0423: `:AFTER:` too
+    if idea_refs:                                                      # SPEC-0669: the sources
+        given["after_idea"] = [e["ref"] for e in resolve_after(cfg, idea_refs, project=project)]
+        given["after_given"] = [e["ref"] for e in resolve_after(cfg, after, project=project)]
     return {
         **({"after": after_plan, "after_status": _after_status(cfg, after_plan, project, root)}
            if after_plan else {}),
@@ -11471,6 +11520,7 @@ def plan_add_idea(cfg, idea_id, *, project=None, profile=None, base=None,
         "slots": prof.get("slots"), "merge_policy": (pcfg.get("merge") or {}).get("policy"),
         "profile_sha256": profile_sha256(prof),                         # SPEC-0397
         **_campaign_runner_pin(runner),
+        **given,                                                        # SPEC-0669
         **({"lean": lean, "lean_off": lean_off}                         # SPEC-0558
            if "lean_request" in lean_pin else {}),
         **flag_pin,                                                     # SPEC-0553
@@ -11528,8 +11578,7 @@ def apply_add_idea(cfg, plan: dict, *, by="human") -> dict:
                                "source": plan.get("profile_source"),
                                "reason": plan.get("profile_reason")}
             _pin_profile_flag(state, plan)
-        if plan.get("after"):
-            state["after"] = list(plan["after"])                       # SPEC-0423
+        _stamp_provenance(state, plan, by)                             # SPEC-0423 / SPEC-0669
         store.create_campaign(cfg, state, by=by)
         _note_after(cfg, state, by)
         OW.set_property(cfg, task, "CAMPAIGN", plan["campaign"])
@@ -11759,15 +11808,20 @@ def _cascade(items, deps_of) -> None:
 
 
 def plan_add_batch(cfg, ids, *, project=None, profile=None, base=None, force=False,
-                   priority=PRIORITY_DEFAULT, split_origin=None, after=(), runner=None,
-                   lean_request=None, cohort=None) -> dict:
+                   priority=None, split_origin=None, after=(), runner=None,
+                   lean_request=None, cohort=None, by=None, why=None, for_human=False,
+                   priority_from=None) -> dict:
     """SPEC-0276: plan several specs and ideas as one batch (no writes). Each id goes through
     `plan_add` / `plan_add_idea`; on top, specs are ordered by their in-batch `depends_on`
     (ideas follow), cycles and dependents of refused items are refused, and dependencies that
     would block a spec forever are listed in its `would_block`."""
     ids = list(dict.fromkeys(_canon_id(i) for i in ids if i and i.strip()))
     params = {"project": project, "profile": profile, "base": base, "force": bool(force),
-              "priority": priority, **_campaign_runner_pin(runner),
+              "priority": PRIORITY_DEFAULT if priority is None else priority,
+              **_plan_provenance(priority, why, for_human),          # SPEC-0669
+              **({"by": by} if by else {}),
+              **({"priority_from": dict(priority_from)} if priority_from is not None else {}),
+              **_campaign_runner_pin(runner),
               **_campaign_lean_pin(lean_request, cohort)}                # SPEC-0558
     after = [str(a) for a in (after or ())]
     if after:
@@ -11784,12 +11838,13 @@ def plan_add_batch(cfg, ids, *, project=None, profile=None, base=None, force=Fal
         try:
             item["plan"] = (plan_add_idea(cfg, i, project=project, profile=profile, base=base,
                                           priority=priority, after=after, runner=runner,
-                                          lean_request=lean_request, cohort=cohort)
+                                          lean_request=lean_request, cohort=cohort, why=why,
+                                          for_human=for_human)
                             if kind == "idea" else
                             plan_add(cfg, i, project=project, profile=profile, base=base,
                                      force=force, priority=priority, split_origin=split_origin,
                                      after=after, runner=runner, lean_request=lean_request,
-                                     cohort=cohort))
+                                     cohort=cohort, why=why, for_human=for_human))
         except ValueError as e:
             item["error"] = str(e)
         items[i] = item
@@ -11824,6 +11879,12 @@ def apply_add_batch(cfg, batch: dict, *, skip_invalid=False, by="human") -> dict
         raise ValueError(f"{bad} of {len(items)} items cannot be queued; fix them or pass "
                          f"--skip-invalid")
     prm = batch.get("params") or {}
+    by = prm.get("by") or by
+    # SPEC-0669: only a given priority is re-planned as one
+    priority = prm.get("priority") if prm.get("priority_given") else None
+    given = {"why": prm.get("why"), "for_human": bool(prm.get("for_human"))}
+    inherited = ({"priority_from": prm["priority_from"]}       # split children (SPEC-0294)
+                 if "priority_from" in prm else {})
     _, deps_of = _batch_deps(cfg, [it["id"] for it in items if it["kind"] == "spec"],
                             prm.get("project"))
     deps_of = {**deps_of, **_idea_edges(cfg, [it["id"] for it in items if it["kind"] == "idea"],
@@ -11838,21 +11899,21 @@ def apply_add_batch(cfg, batch: dict, *, skip_invalid=False, by="human") -> dict
             if it["kind"] == "idea":
                 plan = plan_add_idea(cfg, it["id"], project=prm.get("project"),
                                      profile=prm.get("profile"), base=prm.get("base"),
-                                     priority=prm.get("priority", PRIORITY_DEFAULT),
+                                     priority=priority,
                                      after=prm.get("after") or (), runner=prm.get("runner"),
                                      lean_request=prm.get("lean_request"),
-                                     cohort=prm.get("cohort"))
-                apply_add_idea(cfg, plan, by=by)
+                                     cohort=prm.get("cohort"), **given)
+                apply_add_idea(cfg, {**plan, **inherited}, by=by)
             else:
                 plan = plan_add(cfg, it["id"], project=prm.get("project"),
                                 profile=prm.get("profile"), base=prm.get("base"),
                                 force=bool(prm.get("force")),
-                                priority=prm.get("priority", PRIORITY_DEFAULT),
+                                priority=priority,
                                 split_origin=prm.get("split_origin"),
                                 after=prm.get("after") or (), runner=prm.get("runner"),
                                 lean_request=prm.get("lean_request"),
-                                cohort=prm.get("cohort"))
-                apply_add(cfg, plan, by=by)
+                                cohort=prm.get("cohort"), **given)
+                apply_add(cfg, {**plan, **inherited}, by=by)
         except ValueError as e:
             it["error"] = str(e)
             it.pop("plan", None)
@@ -11865,9 +11926,11 @@ def apply_add_batch(cfg, batch: dict, *, skip_invalid=False, by="human") -> dict
 
 # ---- human commands ------------------------------------------------------------------------------
 
-def plan_after(cfg, campaign, *, add=(), remove=(), by="human") -> dict:
+def plan_after(cfg, campaign, *, add=(), remove=(), by="human", why=None,
+               for_human=False) -> dict:
     """SPEC-0423: edit a campaign's `after` list (no writes). Only a QUEUED or PARKED campaign
-    can be edited; an added ref must resolve now, a removed one must be present."""
+    can be edited; an added ref must resolve now, a removed one must be present. SPEC-0669:
+    entries are matched by `ref`; a removed one becomes an `after_removed` record."""
     st = store.read_state(cfg, campaign)
     if st.get("state") not in ("QUEUED", "PARKED"):
         raise ValueError(f"{campaign} is {st.get('state')}; only QUEUED or PARKED campaigns can "
@@ -11879,9 +11942,26 @@ def plan_after(cfg, campaign, *, add=(), remove=(), by="human") -> dict:
     missing = [r for r in remove or () if not any(e["ref"] in (r, _canon_id(r)) for e in cur)]
     if missing:
         raise ValueError(f"{campaign} does not wait after {', '.join(missing)}")
+    rec = PV.record(by, at=store.now_iso(), why=why, for_human=for_human)
     after = [e for e in cur if e["ref"] not in drop]
-    after += [e for e in new if e not in after]
-    return {"campaign": campaign, "state": st.get("state"), "from": cur, "to": after, "by": by}
+    gone = {e["ref"]: {"ref": e["ref"], **rec} for e in cur if e["ref"] in drop}
+    removed = [r for r in st.get("after_removed") or [] if r.get("ref") not in gone]
+    removed += gone.values()
+    for e in new:
+        removed = [r for r in removed if r.get("ref") != e["ref"]]
+        at = next((i for i, old in enumerate(after) if old["ref"] == e["ref"]), None)
+        if at is None:
+            after.append({**e, **rec, "source": PV.SOURCE_OPTION})
+        elif PV.locked(rec):       # an unlocked repeat never unlocks what a person set
+            after[at] = {**after[at], **rec,
+                         "source": after[at].get("source") or PV.SOURCE_OPTION}
+    return {"campaign": campaign, "state": st.get("state"), "from": cur, "to": after,
+            "after_removed": removed, "by": by, **({"why": why} if why else {})}
+
+
+def _actor_why(by, why) -> str:
+    """The tail of a ledger note: who acted and, if given, why (SPEC-0669)."""
+    return f" by {by}" + (f": {why}" if why else "")
 
 
 def apply_after(cfg, plan: dict) -> dict:
@@ -11891,14 +11971,17 @@ def apply_after(cfg, plan: dict) -> dict:
         if st.get("state") not in ("QUEUED", "PARKED"):
             raise ValueError(f"{cid} is {st.get('state')}; only QUEUED or PARKED campaigns can "
                              f"change their `after`")
-        if plan["to"]:
-            st["after"] = list(plan["to"])
-        else:
-            st.pop("after", None)
+        for key, value in (("after", plan["to"]), ("after_removed", plan.get("after_removed"))):
+            if value:
+                st[key] = list(value)
+            else:
+                st.pop(key, None)
         st["backlog"] = None            # re-record readiness against the new list
-        text = "after: " + (", ".join(f"{e['ref']} ({e['kind']})" for e in plan["to"]) or "(none)")
-        return _transition(cfg, st, st["state"], "after edited", by=plan.get("by") or "human",
-                           extra_events=[("note", {"text": text, "author": plan.get("by") or "human"})])
+        by = plan.get("by") or "human"
+        text = ("after: " + (", ".join(f"{e['ref']} ({e['kind']})" for e in plan["to"])
+                             or "(none)") + _actor_why(by, plan.get("why")))
+        return _transition(cfg, st, st["state"], "after edited", by=by,
+                           extra_events=[("note", {"text": text, "author": by})])
 
 
 def plan_backend(cfg, campaign, runner, *, by="human") -> dict:
@@ -12009,14 +12092,15 @@ def apply_backend_all(cfg, plan: dict) -> dict:
     return {**plan, "written": len(written)}
 
 
-def plan_prioritize(cfg, campaign, priority, *, by="human") -> dict:
+def plan_prioritize(cfg, campaign, priority, *, by="human", why=None, for_human=False) -> dict:
     priority = check_priority(priority)
     st = store.read_state(cfg, campaign)
     if st.get("state") not in ("QUEUED", "WAITING", "PARKED"):
         raise ValueError(f"{campaign} is {st.get('state')}; only QUEUED, WAITING or PARKED "
                          f"campaigns can be re-prioritized")
     return {"campaign": campaign, "state": st.get("state"), "from": _priority(st),
-            "to": priority, "by": by}
+            "to": priority, "by": by, **({"why": why} if why else {}),
+            **({"for_human": True} if for_human else {})}
 
 
 def apply_prioritize(cfg, plan: dict) -> dict:
@@ -12026,10 +12110,16 @@ def apply_prioritize(cfg, plan: dict) -> dict:
         if st.get("state") not in ("QUEUED", "WAITING", "PARKED"):
             raise ValueError(f"{cid} is {st.get('state')}; only QUEUED, WAITING or PARKED "
                              f"campaigns can be re-prioritized")
-        ev = ("priority", {"from": _priority(st), "to": plan["to"]})
+        old, by = _priority(st), plan.get("by") or "human"
+        rec = PV.record(by, at=store.now_iso(), why=plan.get("why"),
+                        for_human=plan.get("for_human"))
+        if old != plan["to"] or PV.locked(rec):    # SPEC-0669: an unlocked repeat changes nothing
+            st["priority_set"] = rec
         st["priority"] = plan["to"]
-        return _transition(cfg, st, st["state"], "prioritized", by=plan.get("by") or "human",
-                           extra_events=[ev])
+        note = f"priority: {old} → {plan['to']}" + _actor_why(by, plan.get("why"))
+        return _transition(cfg, st, st["state"], "prioritized", by=by,
+                           extra_events=[("priority", {"from": old, "to": plan["to"]}),
+                                         ("note", {"text": note, "author": by})])
 
 
 def _refuse_pending_escalation(cfg, st: dict) -> None:

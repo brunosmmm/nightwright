@@ -1401,7 +1401,15 @@ def _print_restart_plan(plan: dict) -> None:
                       f"{', '.join(plan['untouched'])}", style="dim", highlight=False)
 
 
+def _given(name: str, value):
+    """SPEC-0669: `value` when the option `name` was passed, None when it is click's default."""
+    source = click.get_current_context().get_parameter_source(name)
+    return None if source == click.core.ParameterSource.DEFAULT else value
+
+
 def _print_plan(title: str, plan: dict) -> None:
+    hidden = ("priority_given", "after_idea", "after_given")          # SPEC-0669 bookkeeping
+    plan = {k: v for k, v in plan.items() if k not in hidden}
     rev = plan.get("revision")
     if isinstance(rev, dict) and rev.get("pending"):                   # SPEC-0279
         plan = {**plan, "revision": (f"pending ({len(rev.get('findings') or [])} findings), "
@@ -1418,19 +1426,22 @@ def _print_plan(title: str, plan: dict) -> None:
 
 
 def _queue_add_one(cfg, spec_id, project, profile, base, force, priority, do_write, as_json,
-                    by="human", after=(), runner=None, lean_request=None, cohort=None):
+                    by="human", after=(), runner=None, lean_request=None, cohort=None,
+                    why=None, for_human=False):
     """The single-id `nw queue add` (nw.queue.add.v1)."""
     try:
         if Q._IDEA_ID_RE.match((spec_id or "").strip()):
             plan = Q.plan_add_idea(cfg, spec_id, project=project, profile=profile,
                                    base=base, priority=priority, after=after, runner=runner,
-                                   lean_request=lean_request, cohort=cohort)
+                                   lean_request=lean_request, cohort=cohort, why=why,
+                                   for_human=for_human)
             if do_write:
                 Q.apply_add_idea(cfg, plan, by=by)
         else:
             plan = Q.plan_add(cfg, spec_id, project=project, profile=profile, base=base,
                               force=force, priority=priority, after=after, runner=runner,
-                              lean_request=lean_request, cohort=cohort)
+                              lean_request=lean_request, cohort=cohort, why=why,
+                              for_human=for_human)
             if do_write:
                 Q.apply_add(cfg, plan, by=by)
     except ValueError as e:
@@ -1720,9 +1731,14 @@ def attach(queue_group):
                        "(default `lean` with --lean / --lean-flags, none otherwise)")
     @click.option("--by", default=None,
                   help="who acts (default: $NW_MAILBOX_ADDR, then human)")
+    @click.option("--why", default=None, metavar="TEXT",
+                  help="why, recorded with the waits and priority given here")
+    @click.option("--for-human", "for_human", is_flag=True,
+                  help="relaying a person's order: automatic reordering leaves it alone")
     @click.pass_obj
     def queue_add(cfg, ids, from_file, epic, after, skip_invalid, project, profile, base, force,
-                  priority, do_write, as_json, by, runner, lean, lean_flags, cohort):
+                  priority, do_write, as_json, by, runner, lean, lean_flags, cohort, why,
+                  for_human):
         """Queue accepted specs and ideas as new campaigns (dry-run unless --yes).
 
         \b
@@ -1739,6 +1755,7 @@ def attach(queue_group):
         if not ids and not from_file and not epic:
             raise click.UsageError("give at least one SPEC-NNNN / IDEA-NNN id, --from-file or "
                                    "--epic")
+        priority = _given("priority", priority)                        # SPEC-0669
         from . import tiers as TR
         try:
             actor = _actor(cfg, by)
@@ -1749,7 +1766,8 @@ def attach(queue_group):
         if len(ids) == 1 and not from_file and not epic:
             return _queue_add_one(cfg, ids[0], project, profile, base, force, priority,
                                   do_write, as_json, by=actor, after=after, runner=runner,
-                                  lean_request=lean_request, cohort=cohort)
+                                  lean_request=lean_request, cohort=cohort, why=why,
+                                  for_human=for_human)
         try:
             batch_ids = list(ids)
             if from_file:
@@ -1762,7 +1780,8 @@ def attach(queue_group):
                 batch_ids += epic_ids
             batch = Q.plan_add_batch(cfg, batch_ids, project=project, profile=profile,
                                      base=base, force=force, priority=priority, after=after,
-                                     runner=runner, lean_request=lean_request, cohort=cohort)
+                                     runner=runner, lean_request=lean_request, cohort=cohort,
+                                     by=actor, why=why, for_human=for_human)
             batch["skipped"] = [s for s in skipped if s["id"] not in explicit]
             refused = None
             if do_write:
@@ -1787,13 +1806,18 @@ def attach(queue_group):
     @click.option("--yes", "do_write", is_flag=True, help="apply (default is dry-run)")
     @click.option("--json", "as_json", is_flag=True, help="emit JSON")
     @click.option("--by", default=None, help="who acts (default: $NW_MAILBOX_ADDR, then human)")
+    @click.option("--why", default=None, metavar="TEXT",
+                  help="why, recorded with the waits and priority given here")
+    @click.option("--for-human", "for_human", is_flag=True,
+                  help="relaying a person's order: automatic reordering leaves it alone")
     @click.pass_obj
-    def queue_after(cfg, campaign, add, remove, do_write, as_json, by):
+    def queue_after(cfg, campaign, add, remove, do_write, as_json, by, why, for_human):
         """Edit a QUEUED or PARKED campaign's `after` prerequisites (SPEC-0423; dry-run unless --yes)."""
         if not add and not remove:
             raise click.UsageError("give --add REF and/or --remove REF")
         try:
-            plan = Q.plan_after(cfg, campaign, add=add, remove=remove, by=_actor(cfg, by))
+            plan = Q.plan_after(cfg, campaign, add=add, remove=remove, by=_actor(cfg, by),
+                                why=why, for_human=for_human)
             if do_write:
                 Q.apply_after(cfg, plan)
         except ValueError as e:
@@ -1824,9 +1848,13 @@ def attach(queue_group):
                        "held; refused unless the project has an open red episode")
     @click.option("--yes", "do_write", is_flag=True, help="create the campaign (default is dry-run)")
     @click.option("--json", "as_json", is_flag=True, help="emit nw.queue.merge.v1 JSON")
+    @click.option("--why", default=None, metavar="TEXT",
+                  help="why, recorded with the waits and priority given here")
+    @click.option("--for-human", "for_human", is_flag=True,
+                  help="relaying a person's order: automatic reordering leaves it alone")
     @click.pass_obj
     def queue_merge(cfg, branch, project, worktree, profile, priority, note, requested_by,
-                    docs_only, fixes_red, do_write, as_json):
+                    docs_only, fixes_red, do_write, as_json, why, for_human):
         """Queue a local branch for a rebase + re-gate + ff-only merge (dry-run unless --yes).
 
         \b
@@ -1836,8 +1864,9 @@ def attach(queue_group):
         """
         try:
             plan = Q.plan_merge(cfg, branch, project=project, worktree=worktree, profile=profile,
-                                priority=priority, note=note, requested_by=requested_by,
-                                docs_only=docs_only, fixes_red=fixes_red)
+                                priority=_given("priority", priority), note=note,
+                                requested_by=requested_by, docs_only=docs_only,
+                                fixes_red=fixes_red, why=why, for_human=for_human)
             if do_write:
                 Q.apply_merge(cfg, plan, by=requested_by)
         except ValueError as e:
@@ -1979,11 +2008,16 @@ def attach(queue_group):
                   help="who acts (default: $NW_MAILBOX_ADDR, then human)")
     @click.option("--yes", "do_write", is_flag=True, help="apply (default is dry-run)")
     @click.option("--json", "as_json", is_flag=True, help="emit nw.queue.prioritize.v1 JSON")
+    @click.option("--why", default=None, metavar="TEXT",
+                  help="why, recorded with the waits and priority given here")
+    @click.option("--for-human", "for_human", is_flag=True,
+                  help="relaying a person's order: automatic reordering leaves it alone")
     @click.pass_obj
-    def queue_prioritize(cfg, campaign, priority, by, do_write, as_json):
+    def queue_prioritize(cfg, campaign, priority, by, do_write, as_json, why, for_human):
         """Set a QUEUED or PARKED campaign's backlog priority (1..5, 1 = admitted first)."""
         try:
-            plan = Q.plan_prioritize(cfg, campaign, priority, by=_actor(cfg, by))
+            plan = Q.plan_prioritize(cfg, campaign, priority, by=_actor(cfg, by), why=why,
+                                     for_human=for_human)
             if do_write:
                 Q.apply_prioritize(cfg, plan)
         except ValueError as e:

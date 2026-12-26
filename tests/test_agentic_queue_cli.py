@@ -867,7 +867,8 @@ def test_batch_wide_flags_reach_every_written_campaign(tmp_path, monkeypatch):
             "--base", "main", "--project", "Meta-Tools")
     r, d = batch(cfg, monkeypatch, *args)
     assert r.exit_code == 0 and d["params"] == {"project": "Meta-Tools", "profile": "thorough",
-                                                "base": "main", "force": False, "priority": 2}
+                                                "base": "main", "force": False, "priority": 2,
+                                                "priority_given": True, "by": "human"}
     assert [i["plan"]["profile"] for i in d["items"]] == ["thorough"] * 3
     assert not S.list_campaigns(cfg)
     r, d = batch(cfg, monkeypatch, *args, "--yes")

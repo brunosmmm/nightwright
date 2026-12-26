@@ -23,6 +23,11 @@ EPIC_BREAKDOWN = ("## Breakdown / sub-specs\n\n"
                   "- Third child — needs both (depends_on child 1 and child 2)\n")
 
 
+def _wants(entries):
+    """What an `after` list waits on, without the SPEC-0669 provenance keys."""
+    return [{"ref": e["ref"], "kind": e["kind"]} for e in entries]
+
+
 def _setup(tmp_path, monkeypatch):
     repo = make_project(tmp_path)
     _write(repo, "docs/specs/0100-the-epic.md", _spec_md(
@@ -62,8 +67,8 @@ def test_epic_after_graph_gates_real_ticks_and_writer_validation(tmp_path, monke
     assert [it["id"] for it in out["items"]] == [i1, i2, i3]
     camps = {c["idea"]["id"]: c for c in S.list_campaigns(cfg)}
     assert "after" not in camps[i1]
-    assert camps[i2]["after"] == [{"ref": i1, "kind": "idea"}]
-    assert camps[i3]["after"] == [{"ref": i1, "kind": "idea"}, {"ref": i2, "kind": "idea"}]
+    assert _wants(camps[i2]["after"]) == [{"ref": i1, "kind": "idea"}]
+    assert _wants(camps[i3]["after"]) == [{"ref": i1, "kind": "idea"}, {"ref": i2, "kind": "idea"}]
     rows = {r["idea_id"]: r for r in Q.backlog_view(cfg)}
     assert rows[i1]["ready"] and not rows[i2]["ready"] and not rows[i3]["ready"]
     assert rows[i2]["waiting_on"] == [i1] and rows[i3]["waiting_on"] == [i1, i2]

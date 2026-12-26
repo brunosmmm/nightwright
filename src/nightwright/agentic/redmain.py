@@ -779,7 +779,7 @@ def _new_state(cfg, project, kind, rec, *, now=None) -> dict:
     return {
         "schema": "nw.campaign.v1", "id": cid, "kind": kind, "spec_id": None,
         "project": project, "profile": prof["name"], "state": "QUEUED", "prev_state": None,
-        "created_at": store.now_iso(), "priority": 1, "force": False, "backlog": None,
+        "created_at": store.now_iso(), "priority": 1, "priority_set": None, "force": False, "backlog": None,
         "full_suite": True, "red_episode": rec["episode"], "red_attempt": n,
         "profile_sha256": profile_sha256(prof),
         "repo": {"root": str(root), "base": base, "base_sha_at_open": None,

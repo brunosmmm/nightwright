@@ -2,7 +2,7 @@
 id: SPEC-0669
 title: "Record who set each wait and priority, and why"
 short_title: "Who set each wait and priority"
-status: accepted
+status: done
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -126,21 +126,21 @@ human's reason, when relaying a human's ordering request.
 
 ## Acceptance criteria
 
-- [ ] `nw queue add` (single and batch), `merge`, `after` and `prioritize` record `by`, `at`, `why`
+- [x] `nw queue add` (single and batch), `merge`, `after` and `prioritize` record `by`, `at`, `why`
       and `for_human` for the waits and priorities they are given.
-- [ ] An add or merge without `--priority`, and a queue-chosen priority, store `priority_set: null`
+- [x] An add or merge without `--priority`, and a queue-chosen priority, store `priority_set: null`
       and are not locked.
-- [ ] A split child carries its parent's priority provenance, including the legacy case.
-- [ ] An entry derived from an idea's `:AFTER:` is locked even when an agent queues it.
-- [ ] Editing `after` keeps the provenance of the other entries, and `--remove` writes an
+- [x] A split child carries its parent's priority provenance, including the legacy case.
+- [x] An entry derived from an idea's `:AFTER:` is locked even when an agent queues it.
+- [x] Editing `after` keeps the provenance of the other entries, and `--remove` writes an
       `after_removed` record that a later `--add` of the same ref deletes.
-- [ ] Repeating a locked wait or priority with an unlocked actor leaves it locked.
-- [ ] `locked`, `priority_locked` and `edit_locked` give the results of section 4, including a
+- [x] Repeating a locked wait or priority with an unlocked actor leaves it locked.
+- [x] `locked`, `priority_locked` and `edit_locked` give the results of section 4, including a
       removed wait re-added in either direction and legacy state.
-- [ ] `nw queue backlog --json` and the ledger notes show the provenance.
-- [ ] Admission order and `after_met` results are unchanged, for old and new state.
-- [ ] No module other than `provenance.py` decides whether a value is locked.
-- [ ] The `nw-conduct` and `nw-steward` skills name `--for-human` and `--why`.
+- [x] `nw queue backlog --json` and the ledger notes show the provenance.
+- [x] Admission order and `after_met` results are unchanged, for old and new state.
+- [x] No module other than `provenance.py` decides whether a value is locked.
+- [x] The `nw-conduct` and `nw-steward` skills name `--for-human` and `--why`.
 
 ## Test plan
 
@@ -155,6 +155,39 @@ human's reason, when relaying a human's ordering request.
   `nw queue backlog --json` shows the removal record with its actor.
 - **Regression guard:** existing `after`, prioritize, split queueing and queue add tests pass
   unchanged.
+
+### Test record (2026-12-25)
+
+- `uv run pytest -q tests/test_order_provenance.py`: 32 passed.
+- The regression guard, run with `uv run pytest -q -n 4`: `test_agentic_queue_cli`,
+  `test_agentic_queue_by`, `test_agentic_queue_merge`, `test_agentic_queue`,
+  `test_agentic_split_queue`, `test_idea_after`, `test_idea_ordering`, `test_idea_ordering_e2e`,
+  `test_agentic_queue_visibility`, `test_agentic_lean_optin`, `test_agentic_idea_campaign`,
+  `test_agentic_e2e`, `test_agentic_dashboard`, `test_redmain_e2e`, `test_tui_queue_model`,
+  `test_tui_queue_parity`, `test_tui_queue_tab` and `test_skills` passed, after the assertion
+  changes listed under As shipped.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Manual: on a temporary data dir, queued SPEC-0001, then SPEC-0002 with
+  `--after SPEC-0001 --why test`, removed the wait, and `nw queue backlog --json` showed
+  `after_removed: [{ref: SPEC-0001, by: human, at: …}]` with an empty `after_set`. Two specs were
+  used instead of two ideas: queueing an idea writes the org, which a campaign agent may not do.
+  The idea path is covered by the automated tests.
+- The affected tests were left to gating.
+
+### As shipped
+
+- The regression guard did not hold literally. Eight assertions in `tests/test_idea_ordering*.py`
+  compared stored `after` entries to the exact `{ref, kind}` dict; they now compare those two keys,
+  because section 1 adds keys to every entry. The batch test in `tests/test_agentic_queue_cli.py`
+  compared `params` exactly; it now includes `by` (section 2) and `priority_given`.
+- "Explicitly given" is a `priority` other than `None` in `plan_add`, `plan_add_idea`,
+  `plan_add_batch` and `plan_merge`; the CLI passes `None` when click reports the default. Add plans
+  carry `priority_given`, and idea plans with `:AFTER:` refs also `after_idea` and `after_given`
+  (additive keys in `--json`; hidden in the text plan).
+- A wait that comes only from `:AFTER:` records who queued it, with `why` null and `for_human`
+  false.
+- `PRIORITY_DEFAULT` now lives in `provenance.py`; `queue.py` imports it.
+- A dashboard add needed no change: it gives no wait and no priority, so `priority_set` is null.
 
 ## Rollout / migration
 
@@ -200,11 +233,11 @@ picks up the change by its usual code restart.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass at the queue's gates; manual step performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass at the queue's gates; manual step performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 

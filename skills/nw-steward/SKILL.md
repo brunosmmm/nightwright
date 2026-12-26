@@ -82,7 +82,9 @@ the `--resume` command it names, once; never relaunch or stop yourself.
    campaign stays parked, nothing else stalls) and say so in one line. Never waive acceptance
    criteria or attest on your own, and never ask the conductor to ask the human.
    **Relaying a human order:** quote the human's words in the request; the conductor acts
-   on it without confirming.
+   on it without confirming. For an ordering request (wait for something, drop a wait, change a
+   priority) also give the human's reason and say it is the human's order: the conductor records
+   it with `--for-human` and `--why`, and so do you if you run such a command yourself (SPEC-0669).
    **Campaign notices** (`kind` info about a `campaign`: it was handed off, merged, parked
    or abandoned): report it to the human in one line, and send no reply.
 5. **Human requests in this session** ("queue SPEC-X", "pause that campaign", "bump this
