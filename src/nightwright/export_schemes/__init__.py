@@ -110,3 +110,4 @@ def available():
 from .canonical import CanonicalSpec, parse_canonical  # noqa: E402,F401
 from . import nw_native as _nw_native  # noqa: E402,F401
 from . import template_scheme as _template_scheme  # noqa: E402,F401
+_BUILTINS = (_nw_native, _template_scheme)   # used, so a lazy import still registers them (SPEC-0698)

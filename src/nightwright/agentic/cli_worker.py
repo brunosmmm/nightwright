@@ -7,6 +7,7 @@ import sys
 
 import click
 
+from . import cli_constants as K
 from ..report import _dump_json
 from . import worker as W
 from . import worker_job as WJ
@@ -296,7 +297,7 @@ def worker_jobs(cfg, as_json):
 
 
 @worker_group.command("gc")
-@click.option("--keep-days", type=click.IntRange(min=0), default=W.DEFAULT_KEEP_DAYS,
+@click.option("--keep-days", type=click.IntRange(min=0), default=K.WORKER_DEFAULT_KEEP_DAYS,
               show_default=True, help="keep job dirs and cached commits used this recently")
 @click.pass_obj
 def worker_gc(cfg, keep_days):

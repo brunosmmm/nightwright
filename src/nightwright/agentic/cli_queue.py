@@ -22,6 +22,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from . import cli_constants as K
 from .. import completion as C
 from .. import render as R
 from .. import worknames as WN
@@ -38,7 +39,6 @@ from . import listview as LV
 from . import mailbox as M
 from . import project as P
 from . import decisions as DEC
-from .escalations import TOPICS as ESC_TOPICS
 from . import queue as Q
 from . import restart as RS
 from . import store
@@ -1809,7 +1809,7 @@ def attach(queue_group):
     @click.option("--profile", default=None, help="workflow profile (default: agentic.default_profile)")
     @click.option("--base", default=None, help="base branch (default: the project's merge.base)")
     @click.option("--force", is_flag=True, help="also admit an in-progress spec")
-    @click.option("--priority", type=int, default=Q.PRIORITY_DEFAULT, show_default=True,
+    @click.option("--priority", type=int, default=K.PRIORITY_DEFAULT, show_default=True,
                   help="backlog priority 1..5 (1 = admitted first)")
     @click.option("--yes", "do_write", is_flag=True, help="create the campaign (default is dry-run)")
     @click.option("--json", "as_json", is_flag=True,
@@ -1934,7 +1934,7 @@ def attach(queue_group):
     @click.option("--worktree", default=None, type=click.Path(),
                   help="the branch's worktree (default: its existing worktree, else a new one)")
     @click.option("--profile", default=None, help="workflow profile (sizes the cap and slots)")
-    @click.option("--priority", type=int, default=Q.MERGE_PRIORITY_DEFAULT, show_default=True,
+    @click.option("--priority", type=int, default=K.MERGE_PRIORITY_DEFAULT, show_default=True,
                   help="backlog priority 1..5 (1 = admitted first)")
     @click.option("--note", default=None, help="why this merge (shown in the queue)")
     @click.option("--by", "requested_by", default="human", show_default=True,
@@ -2098,7 +2098,7 @@ def attach(queue_group):
     @queue_group.command("unqueued")
     @click.option("--project", shell_complete=C.complete_project, help="filter by project")
     @click.option("--status", "statuses", multiple=True,
-                  type=click.Choice(list(Q.UNQUEUED_STATUSES)),
+                  type=click.Choice(list(K.UNQUEUED_STATUSES)),
                   help="spec statuses to list (repeatable; default accepted, proposed, draft)")
     @click.option("--json", "as_json", is_flag=True, help="emit nw.queue.unqueued.v1 JSON")
     @click.pass_obj
@@ -2653,7 +2653,7 @@ def attach(queue_group):
     @click.option("--option", "options", multiple=True, help="a numbered choice (repeatable)")
     @click.option("--recommend", type=int, default=None, help="the recommended option, 1-based")
     @click.option("--fact", "facts", multiple=True, help="a fact the decision rests on")
-    @click.option("--topic", type=click.Choice(ESC_TOPICS), default=None,
+    @click.option("--topic", type=click.Choice(K.ESCALATION_TOPICS), default=None,
                   help="what it is about (required with --recommend; SPEC-0425): recovery / "
                        "judgment time out after 30 min to the recommendation, the rest are "
                        "human-only")
@@ -2689,7 +2689,7 @@ def attach(queue_group):
 
     @queue_group.command("resume")
     @click.argument("campaign", shell_complete=C.complete_campaign_id)
-    @click.option("--to", type=click.Choice(Q.RESUMABLE_STATES), default=None,
+    @click.option("--to", type=click.Choice(K.RESUMABLE_STATES), default=None,
                   help="state to resume to (default: where it parked)")
     @click.option("--note", default=None, help="a note for the next implementer run")
     @click.option("--raise-cap", type=float, default=None, help="new campaign cost cap in USD")

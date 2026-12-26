@@ -5,6 +5,7 @@ from __future__ import annotations
 import click
 from rich.table import Table
 
+from . import cli_constants as K
 from ..console import console
 from ..report import _dump_json
 from . import queue_jobs as QJ
@@ -127,7 +128,7 @@ def attach(queue_group):
     @queue_jobs.command("bump")
     @click.argument("job", metavar="JOB")
     @click.option("--down", type=int, default=None,
-                  help=f"Nice value to set, 0..{QJ.BUMP_DOWN_MAX} (default {QJ.BUMP_DOWN_DEFAULT})")
+                  help=f"Nice value to set, 0..{K.BUMP_DOWN_MAX} (default {K.BUMP_DOWN_DEFAULT})")
     @click.option("--worker", default=None, metavar="NAME", help="the worker to ask")
     @click.option("--json", "as_json", is_flag=True, help="emit the result as JSON")
     @click.pass_obj
@@ -137,7 +138,7 @@ def attach(queue_group):
 
     @queue_jobs.command("class")
     @click.argument("job", metavar="JOB")
-    @click.argument("cls", metavar="CLASS", type=click.Choice(list(QJ.CLASSES)))
+    @click.argument("cls", metavar="CLASS", type=click.Choice(list(K.JOB_CLASSES)))
     @click.option("--worker", default=None, metavar="NAME", help="the worker to ask")
     @click.option("--json", "as_json", is_flag=True, help="emit the result as JSON")
     @click.pass_obj

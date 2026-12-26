@@ -360,19 +360,36 @@ def _build_persona(defn) -> Persona:
                    INVARIANTS[defn.invariant], tier=defn.tier)
 
 
-_BUILTIN_DEFS = PR.load_builtin(KNOWN)
-
-# Builtin layer only: user/project definitions are listed by `nw personas`, never run here.
-PERSONAS = {d.name: _build_persona(d) for d in _BUILTIN_DEFS}
-
-# Personas that get the review context (diff, gate summary, previous verdicts) and may be listed
+# The builtin persona files are parsed on first use of a table below (SPEC-0698).
+#
+# PERSONAS: builtin layer only; user/project definitions are listed by `nw personas`, never run
+# here.
+#
+# REVIEWER_PERSONAS: the personas that get the review context (diff, gate summary, previous verdicts) and may be listed
 # in a profile's `reviewers` (SPEC-0201).
-REVIEWER_PERSONAS = PR.reviewer_personas(_BUILTIN_DEFS)
-
-# SPEC-0225: how adoption classifies an open run that has no `step` in its `run.start` (written
+#
+# ADOPT_REGISTRY, SPEC-0225: how adoption classifies an open run that has no `step` in its `run.start` (written
 # by an earlier runner): persona -> (step kind, review personas or None = the reviewer group).
 # Every campaign persona must be here; `spec_reviewer` has no campaign ledger.
-ADOPT_REGISTRY = PR.adopt_registry(_BUILTIN_DEFS)
+_LAZY_TABLES = ("_BUILTIN_DEFS", "PERSONAS", "REVIEWER_PERSONAS", "ADOPT_REGISTRY")
+
+
+def _tables() -> dict:
+    """This module's globals, with the persona tables filled in."""
+    g = globals()
+    if any(n not in g for n in _LAZY_TABLES):
+        defs = PR.load_builtin(KNOWN)
+        built = (defs, {d.name: _build_persona(d) for d in defs}, PR.reviewer_personas(defs),
+                 PR.adopt_registry(defs))
+        for name, value in zip(_LAZY_TABLES, built):
+            g.setdefault(name, value)               # never replaces a table already handed out
+    return g
+
+
+def __getattr__(name):
+    if name in _LAZY_TABLES:
+        return _tables()[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 # SPEC-0371: the `{{placeholders}}` a declared persona's template may use, per role. Derived from
@@ -396,22 +413,23 @@ def get_persona(name, project_root=None, *, user_dir=None) -> Persona:
     """A builtin persona; with `project_root` also one declared by the user or that project
     (SPEC-0371). Without it only builtins are known. `user_dir` is the user personas dir
     (default `<config dir>/personas`, as the CLI)."""
-    if name in PERSONAS:
-        return PERSONAS[name]
+    personas = _tables()["PERSONAS"]
+    if name in personas:
+        return personas[name]
     if project_root is not None:
         from .persona_defs import load_registry
         registry = load_registry(project_root, user_dir=user_dir)
         if name in registry:
             return registry[name]
-    raise ValueError(f"unknown persona {name!r}; known: {', '.join(sorted(PERSONAS))}")
+    raise ValueError(f"unknown persona {name!r}; known: {', '.join(sorted(personas))}")
 
 
 def is_reviewer(name, project_root=None, *, user_dir=None) -> bool:
     """SPEC-0394: a builtin reviewer, or (with `project_root`) a persona the user or that project
     declares with `role: reviewer`. Without a root only builtins count."""
-    if name in REVIEWER_PERSONAS:
+    if name in _tables()["REVIEWER_PERSONAS"]:
         return True
-    if name in PERSONAS or project_root is None:
+    if name in _tables()["PERSONAS"] or project_root is None:
         return False
     from .persona_defs import load_registry
     p = load_registry(project_root, user_dir=user_dir).get(name)
@@ -1056,7 +1074,7 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
     project_root = (project_cfg or {}).get("_root")
     user_dir = user_personas_dir(cfg)
     p = get_persona(persona, project_root, user_dir=user_dir)
-    settings = persona_settings(profile, persona) if persona in PERSONAS \
+    settings = persona_settings(profile, persona) if persona in _tables()["PERSONAS"] \
         else declared_settings(profile, p)
     repo = state.get("repo") or {}
     worktree = Path(repo.get("worktree") or ".")
@@ -1070,7 +1088,7 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
             or "bypassPermissions"
         allowed = tuple(list(agents.get("allowed_tools") or []) + _gate_tool_patterns(project_cfg))
     extra = {**(persona_extra(state, persona, project_cfg) or {}), **(extra or {})} or None
-    is_rev = persona in REVIEWER_PERSONAS or (p.declared is not None and p.role == "reviewer")
+    is_rev = persona in _tables()["REVIEWER_PERSONAS"] or (p.declared is not None and p.role == "reviewer")
     pk = None
     if _PK.on(state):                                       # SPEC-0554: pinned at open
         if persona == _PK.MARSHAL:
@@ -1081,7 +1099,7 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
                 extra = {**(extra or {}), **pk}
     ctx = build_context(cfg, state, project_cfg, loop_max=profile.get("loop_max"),
                         previous=previous,
-                        review=persona in REVIEWER_PERSONAS or persona == "divergence_triager"
+                        review=persona in _tables()["REVIEWER_PERSONAS"] or persona == "divergence_triager"
                         or (p.declared is not None and p.role == "reviewer"),
                         with_tests=persona == "test_reviewer", extra=extra)
     env = {

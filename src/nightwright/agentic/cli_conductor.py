@@ -12,6 +12,7 @@ import sys
 import click
 from rich.table import Table
 
+from . import cli_constants as K
 from .. import render as R
 from ..console import console
 from ..report import _dump_json
@@ -119,7 +120,7 @@ def attach(queue_group):
                           f"{_usd(s['usd'])}", highlight=False)
 
     @queue_group.command("mvp-report")
-    @click.option("--window", "n", type=click.IntRange(min=1), default=MVP.DEFAULT_WINDOW,
+    @click.option("--window", "n", type=click.IntRange(min=1), default=K.MVP_DEFAULT_WINDOW,
                   show_default=True, help="the last N merged campaigns")
     @click.option("--since", default=None,
                   help="only campaigns opened at or after this ISO date/datetime")
@@ -201,7 +202,7 @@ def attach(queue_group):
 
     @queue_group.command("decision")
     @click.argument("words", nargs=-1, metavar="[CAMPAIGN] RATIONALE")
-    @click.option("--kind", required=True, help="one of: " + ", ".join(D.KINDS))
+    @click.option("--kind", required=True, help="one of: " + ", ".join(K.DECISION_KINDS))
     @click.option("--rule", required=True,
                   help="the decision-table row id (<event> or parked.<reason>)")
     @click.option("--event", "event_id", type=int, default=None, help="the queue event id")

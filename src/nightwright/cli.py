@@ -16,16 +16,72 @@
   ingest-meetings / refresh-meetings
 Run with no command for a today + this-week dashboard.
 """
+import gc
+import os
+import sys
+
+# SPEC-0698: a short `nw` command loads only what it uses. Both switches must be set before the
+# imports below, apply only to the installed `nw` entry point, and are decided from argv: a
+# long-running process stays eager, so it can never import newly merged code later on.
+_SHORT_TOP = frozenset(
+    "add agenda backups completion data done export hub idea ideas links map next override "
+    "personas profiles projects report sheet skills snapshot state tasks topics".split())
+# groups and commands of which only these subcommands are known to be short
+_SHORT_SUB = {
+    "campaign": frozenset("artifacts export flow history list note prompt records runs show".split()),
+    "escalations": frozenset(("list", "show")),
+    "hosts": frozenset(("list",)),
+    "mailbox": frozenset(("list", "send", "thread")),
+    "queue": frozenset("backlog cost-policy decisions flaky forecast gates graph list roadmap "
+                       "status unqueued".split()),
+    "spec": frozenset("check-numbers lint reservations reviews schemes status".split()),
+    "workers": frozenset(("list",)),
+}
+
+
+def _is_nw_entry(argv0: str) -> bool:
+    return os.path.basename(argv0).lower() in ("nw", "nw.exe", "nw-script.py", "nw-script.pyw")
+
+
+def _is_short_lived(args: list) -> bool:
+    """True when `nw <args>` is known to print and exit. Unsure means False (eager)."""
+    args = args[:args.index("--")] if "--" in args else list(args)
+    if "--follow" in args or "-f" in args:
+        return False
+    if "-h" in args or "--help" in args or "--version" in args:
+        return True
+    while args and args[0] == "--split":
+        args = args[1:]
+    if not args:                                    # the dashboard, and shell completion
+        return True
+    top, rest = args[0], args[1:]
+    if top == "review":
+        return "--fix" not in rest                  # --fix waits for the user
+    if top == "digest":
+        return "--prose" not in rest                # --prose runs a model
+    if top in _SHORT_SUB:
+        return bool(rest) and rest[0] in _SHORT_SUB[top]
+    return top in _SHORT_TOP
+
+
+_IS_CLI = _is_nw_entry(sys.argv[0] if sys.argv else "")
+_GC_WAS_ENABLED = gc.isenabled()
+if _IS_CLI:
+    gc.disable()        # re-enabled at the end of this module; a failed import ends the process
+    if hasattr(sys, "set_lazy_imports") and _is_short_lived(sys.argv[1:]):
+        sys.set_lazy_imports("all")
+
 import collections
 import datetime as dt
 import json
 import re
-import sys
 
 import click
 from rich.markup import escape
 
 from . import report as R
+from . import __version__
+from .agentic import cli_constants as K
 from . import completion as C
 from . import paths
 from .config import DEFAULT_CONFIG, load_config
@@ -57,6 +113,8 @@ class NwRootGroup(click.Group):
     def invoke(self, ctx):
         try:
             return super().invoke(ctx)
+        except (click.exceptions.Exit, click.ClickException):
+            raise           # `--help` exits this way: do not load org_write to compare it
         except OW.PersonaOrgWriteRefused as e:
             raise click.ClickException(str(e))
 
@@ -88,6 +146,7 @@ def _worker_config_set_fallback_cfg() -> dict:
 @click.group(cls=NwRootGroup, invoke_without_command=True,
              context_settings={"help_option_names": ["-h", "--help"]})
 @click.option("--split", is_flag=True, help="diagnostic: Claude-generating vs your-turn time")
+@click.version_option(__version__, "--version", prog_name="nw")
 @click.pass_context
 def cli(ctx, split):
     """nightwright — passive time tracking plus a spec-first agentic pipeline. Turns Claude
@@ -220,7 +279,7 @@ def topics_cmd(cfg, last, unmapped, by):
 @click.option("--key", is_flag=True, help="only tasks with a topic_key (JIRA-linked)")
 @click.option("--json", "as_json", is_flag=True,
               help="emit nw.tasks.v1 JSON on stdout (SPEC-0092)")
-@click.option("--sort", type=click.Choice(list(R.TASK_SORT_NAMES), case_sensitive=False),
+@click.option("--sort", type=click.Choice(list(K.TASK_SORT_NAMES), case_sensitive=False),
               help="override order (SPEC-0094; default: done/pri/project/heading)")
 @click.option("--desc", is_flag=True, help="reverse --sort order (SPEC-0094)")
 @click.pass_obj
@@ -253,7 +312,7 @@ def tasks_cmd(cfg, state, tag, project, priority, workstream, all_done, key, as_
               help="include dated ideas alongside tasks (SPEC-0088; default: tasks only)")
 @click.option("--state", help="only this TODO/idea state (SPEC-0096)",
               shell_complete=C.complete_todo_state)
-@click.option("--kind", type=click.Choice(list(IDEA_KINDS), case_sensitive=False),
+@click.option("--kind", type=click.Choice(list(K.IDEA_KINDS), case_sensitive=False),
               help="only this idea kind when --ideas (SPEC-0096)")
 @click.option("--tag", help="only this tag (SPEC-0096)")
 @click.option("--project", help="only this project (SPEC-0096)",
@@ -453,7 +512,7 @@ def idea_search_cmd(cfg, text, limit, as_json, plain):
 @click.option("--epic", help="associate a known epic (SPEC-NNNN or outbound PROJ-NNNN)",
               shell_complete=C.complete_epic)
 @click.option("--key", help="JIRA key (e.g. DEMO-100) to set as the idea's topic_key")
-@click.option("--kind", type=click.Choice(list(IDEA_KINDS), case_sensitive=False),
+@click.option("--kind", type=click.Choice(list(K.IDEA_KINDS), case_sensitive=False),
               help="capture kind label (default: idea; SPEC-0044)")
 @click.option("--workstream", help="curated :WORKSTREAM: lane (SPEC-0090)",
               shell_complete=C.complete_workstream)
@@ -1133,7 +1192,7 @@ def idea_retitle_cmd(cfg, selector, title):
 @idea_group.command("kind")
 @click.argument("selector", shell_complete=C.complete_idea_id)
 @click.option("--set", "kind", required=True,
-              type=click.Choice(list(IDEA_KINDS), case_sensitive=False),
+              type=click.Choice(list(K.IDEA_KINDS), case_sensitive=False),
               help="capture kind (idea/bug/improvement/chore)")
 @click.pass_obj
 def idea_kind_cmd(cfg, selector, kind):
@@ -1506,7 +1565,7 @@ def ideas_group():
 @ideas_group.command("list")
 @click.option("--state", help="only this idea state",
               shell_complete=C.complete_idea_state)
-@click.option("--kind", type=click.Choice(list(IDEA_KINDS), case_sensitive=False),
+@click.option("--kind", type=click.Choice(list(K.IDEA_KINDS), case_sensitive=False),
               help="only this capture kind (SPEC-0044)")
 @click.option("--tag", help="only ideas with this tag (SPEC-0089)")
 @click.option("--project", help="only ideas under this project (SPEC-0089)",
@@ -1527,7 +1586,7 @@ def ideas_group():
 @click.option("--json", "as_json", is_flag=True,
               help="emit nw.ideas.v1 JSON on stdout (no Rich table)")
 @click.option("--plain", is_flag=True, help="spell the kind out instead of using a glyph")
-@click.option("--sort", type=click.Choice(list(R.IDEA_SORT_NAMES), case_sensitive=False),
+@click.option("--sort", type=click.Choice(list(K.IDEA_SORT_NAMES), case_sensitive=False),
               help="override order (SPEC-0094; default freshness; ignored with --query)")
 @click.option("--desc", is_flag=True, help="reverse --sort order (SPEC-0094)")
 @click.pass_obj
@@ -1602,7 +1661,7 @@ def ideas_group_followups_cmd(cfg, apply, as_json):
 @ideas_group.command("export")
 @click.option("--state", help="only this idea state",
               shell_complete=C.complete_idea_state)
-@click.option("--kind", type=click.Choice(list(IDEA_KINDS), case_sensitive=False),
+@click.option("--kind", type=click.Choice(list(K.IDEA_KINDS), case_sensitive=False),
               help="only this capture kind (SPEC-0044)")
 @click.option("--tag", help="only ideas with this tag (SPEC-0089)")
 @click.option("--project", help="only ideas under this project (SPEC-0089)",
@@ -1676,7 +1735,7 @@ def release_archive_cmd(cfg, output, project, all_done):
 @click.option("--plain", is_flag=True, help="spell the kind out instead of using a glyph")
 @click.option("--state", help="only this idea state (SPEC-0096)",
               shell_complete=C.complete_idea_state)
-@click.option("--kind", type=click.Choice(list(IDEA_KINDS), case_sensitive=False),
+@click.option("--kind", type=click.Choice(list(K.IDEA_KINDS), case_sensitive=False),
               help="only this capture kind (SPEC-0096)")
 @click.option("--tag", help="only this tag (SPEC-0096)")
 @click.option("--project", help="only this project (SPEC-0096)",
@@ -1710,7 +1769,7 @@ def next_cmd(cfg, all_done, as_json, plain, state, kind, tag, project, workstrea
               help="hub task block: today+overdue (default), capped open, or omit (SPEC-0092)")
 @click.option("--state", help="filter ideas + today/open tasks by state (SPEC-0096)",
               shell_complete=C.complete_idea_state)
-@click.option("--kind", type=click.Choice(list(IDEA_KINDS), case_sensitive=False),
+@click.option("--kind", type=click.Choice(list(K.IDEA_KINDS), case_sensitive=False),
               help="filter hub ideas by capture kind (SPEC-0096)")
 @click.option("--tag", help="filter ideas + today/open tasks by tag (SPEC-0096)")
 @click.option("--project", help="filter ideas + today/open tasks by project (SPEC-0096)",
@@ -1740,7 +1799,7 @@ def hub_cmd(cfg, as_json, tasks_slice, state, kind, tag, project, workstream, pr
 @cli.command("tui")
 @click.option("--state", help="open pre-filtered to this idea state (SPEC-0100)",
               shell_complete=C.complete_idea_state)
-@click.option("--kind", type=click.Choice(list(IDEA_KINDS), case_sensitive=False),
+@click.option("--kind", type=click.Choice(list(K.IDEA_KINDS), case_sensitive=False),
               help="open pre-filtered to this capture kind")
 @click.option("--tag", help="open pre-filtered to this tag")
 @click.option("--project", help="open on this project's board (rail entry)",
@@ -1749,7 +1808,7 @@ def hub_cmd(cfg, as_json, tasks_slice, state, kind, tag, project, workstream, pr
               shell_complete=C.complete_workstream)
 @click.option("--priority", type=click.Choice(["A", "B", "C"]),
               help="open pre-filtered to this priority")
-@click.option("--sort", type=click.Choice(list(R.IDEA_SORT_NAMES), case_sensitive=False),
+@click.option("--sort", type=click.Choice(list(K.IDEA_SORT_NAMES), case_sensitive=False),
               help="ignored since SPEC-0495 (board buckets have a fixed order)")
 @click.option("--desc", is_flag=True, help="ignored since SPEC-0495")
 @click.option("--all", "all_done", is_flag=True, help="start with the DROPPED bucket shown")
@@ -2167,7 +2226,7 @@ def spec_postmortem_cmd(cfg, spec_id, note):
 
 @spec_group.command("status")
 @click.argument("spec_id", shell_complete=C.complete_any_spec_id)
-@click.option("--set", "new_status", type=click.Choice(SPEC_STATUSES), default=None,
+@click.option("--set", "new_status", type=click.Choice(K.SPEC_STATUSES), default=None,
               help="set the frontmatter status (edits only status: and updated:)")
 @click.option("--json", "as_json", is_flag=True, help="emit nw.spec.status.v1")
 @click.pass_obj
@@ -3219,6 +3278,10 @@ projects_group.commands = _LazyCommands(projects_group.commands, _load_agentic)
 from .backlog import backlog as backlog_group  # noqa: E402
 
 cli.add_command(backlog_group)
+
+if _IS_CLI and _GC_WAS_ENABLED:
+    gc.freeze()         # SPEC-0698: the imported objects live as long as the process
+    gc.enable()
 
 
 if __name__ == "__main__":
