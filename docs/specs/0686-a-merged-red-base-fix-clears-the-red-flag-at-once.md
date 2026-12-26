@@ -2,11 +2,12 @@
 id: SPEC-0686
 title: A merged red-base fix clears the red flag at once when its close gate already passed the same job on the same commit; otherwise the dashboard says it is re-checking
 short_title: "Clear red from the fix's close gate"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 source_idea: IDEA-1685
 created: 2026-12-26
+updated: 2026-12-26
 depends_on: [SPEC-0420, SPEC-0493]
 ---
 
