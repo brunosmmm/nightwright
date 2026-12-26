@@ -1074,7 +1074,7 @@ function createApp(env) {
   var ROAD_MS = 60000, ROAD_RETRY_MS = 6000;     /* the retry: past the server's default refresh_s */
   var UNMAPPED = "Some projects, waits and counts are missing: the project map could not be built.";
   var rd = { open: false, gen: 0, etag: null, inflight: null, again: false, timer: null, view: null,
-             plans: 0, framed: false, doc: null, hash: "", pick: null, msg: [] };
+             plans: 0, framed: false, doc: null, hash: "", pick: null };
   var SVG_NS = "http://www.w3.org/2000/svg";
   /* #/roadmap/<name> shows one project (SPEC-0690); an unknown name shows all */
   function routeProject() {
@@ -1094,7 +1094,6 @@ function createApp(env) {
     }
     rd.hash = hash;
     rd.doc = rd.pick = null;
-    rd.msg = [];
     clearRoadTimer();
     rd.open = open;
     rd.gen += 1;                                  /* a response for the view that was left is dropped */
@@ -1863,9 +1862,9 @@ function createApp(env) {
     setKids(p.box, [p.close, p.info, e.act]);
     return p.box;
   }
-  /* the chosen one, and for a block its whole chain lit with the rest dimmed */
+  /* the chosen one, and for a block (an epic may be one) its whole chain lit, the rest dimmed */
   function paintSelection() {
-    var view = rd.view, e = view.selected, picking = !!e && !!e.block && !e.epic;
+    var view = rd.view, e = view.selected, picking = !!e && !!e.block;
     var lit = picking ? lanesLib.chain(view.specs, e.key) : new Set();
     view.rows.forEach(function (o) {
       o.shown.forEach(function (b) {

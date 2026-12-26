@@ -156,6 +156,33 @@ def test_roadmap_titles_numbers_headings_and_selector_are_styled():
         assert rule in phone
 
 
+PROJECT_COLORS = (("145a5e", "96dee5"), ("394183", "8296dc"), ("481200", "efc0a6"),
+                  ("3f4205", "e7f7aa"), ("056ea3", "71c0fb"), ("5b224b", "d5a1c8"),
+                  ("6a6c6f", "99999a"), ("142030", "e4f0fe"))   # docs/design/project-identity
+
+
+def test_each_project_tag_class_takes_its_slots_color():
+    """SPEC-0690: `p<slot>` is the slot's color, in the mockup's order, with `--card` text."""
+    root = declared(":root")
+    for slot, (light, dark) in enumerate(PROJECT_COLORS):
+        assert root[f"--proj-{slot}"] == f"light-dark(#{light}, #{dark})", slot
+        assert declared(f".ptag.p{slot}")["background"] == f"var(--proj-{slot})", slot
+    assert declared(".ptag.p-none")["background"] == "var(--fg)"
+    assert declared(".ptag")["color"] == "var(--card)"
+
+
+def test_roadmap_blockers_and_idea_blocks_are_styled():
+    """SPEC-0690: a blocker has a thicker border and heavy `--fg` lines, the others are `--grey`,
+    and an idea block is `--bg` with a dotted grey border."""
+    block = declared("#road-list button.road-block")
+    assert block["border"] == "1.5px solid var(--grey)"
+    assert declared("#road-list button.road-block.is-blocker")["border-width"] == "3px"
+    idea = declared("#road-list button.road-block.is-idea")
+    assert (idea["background"], idea["border"]) == ("var(--bg)", "1.5px dotted var(--grey)")
+    assert declared(".road-lines path")["stroke"] == "var(--grey)"
+    assert declared(".road-lines path.is-heavy")["stroke"] == "var(--fg)"
+
+
 def test_the_sticky_header_is_opaque_and_above_the_page():
     """SPEC-0618: without a z-index, later translucent elements paint over the header."""
     top = declared(".top")

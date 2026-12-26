@@ -357,6 +357,22 @@ bordered pills.
   `tests/test_dashboard_roadmap_actions.py`, `tests/test_roadmap_view.py` and
   `tests/test_roadmap_map.py` pass.
 
+### As shipped, after the second review (2026-12-26)
+
+- Selecting an epic that is also a block lights its wait chain and dims the rest, by any of its
+  buttons, since they share one selection. An epic that is no block dims nothing.
+- The unused `rd.msg` state is gone.
+
+### Test record (2026-12-26, after the second review)
+
+- Added tests: the epic block's lit chain (failed before the fix); only a blocker's lines are
+  heavy; the `no epic` words; a project with no block and no card; the heat order of lanes and of
+  No dependencies, with the first-key tiebreak; each tag class's color token; the blocker and idea
+  styling. The parked counts and option texts were already covered by the review's earlier tests.
+- `tests/test_dashboard_page_logic.py`, `tests/test_dashboard_assets.py`,
+  `tests/test_dashboard_roadmap.py`, `tests/test_dashboard_roadmap_actions.py`,
+  `tests/test_roadmap_view.py` and `tests/test_roadmap_map.py` pass.
+
 ## Rollout / migration
 
 One change to the static page and the contrast tool; the server document is unchanged, so reverting

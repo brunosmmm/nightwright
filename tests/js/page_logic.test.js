@@ -1813,9 +1813,7 @@ test("roadmap: the state words and green of blocks without a row", ROAD_SKIP, as
       ["Started, nobody on it"]],
   ];
   const full = mapped();
-  const items = table.map(([over], i) => ({ key: `${MT}/S${i}`, project: MT, id: `S${i}`, kind: "spec",
-    idea_id: "none", spec_id: `S${i}`, title: `t${i}`, short_title: `t${i}`, epic: "none", state: "none",
-    started: false, row: "none", needs: [], remote_waits: [], other_waits: [], ...over }));
+  const items = table.map(([over], i) => mapItem(`S${i}`, over));
   const t = await openMapped("#/roadmap", { ...full, sections: [], map: { items, epics: [] } });
   table.forEach(([, want, cls], i) => {
     const b = blockNo(t, `/ S${i}`);
@@ -1836,6 +1834,73 @@ test("roadmap: a waiting draft keeps `needs acceptance` when the row would read 
     const t = await openMapped("#/roadmap", doc);
     assert.deepEqual(words(blockNo(t, "SPEC-0101"), "road-state"), [want]);
   }
+});
+
+/* ---- SPEC-0690: epic chains, epic words, empty projects, heat order and line weight ---- */
+const mapItem = (id, over = {}) => ({ key: `${MT}/${id}`, project: MT, id, kind: "spec", idea_id: "none",
+  spec_id: id, title: id, short_title: id, epic: "none", state: "none", started: false, row: "none",
+  needs: [], remote_waits: [], other_waits: [], section: "blocked", ...over });
+
+test("roadmap: selecting an epic block lights its wait chain, by either of its buttons", ROAD_SKIP, async () => {
+  const t = await openMapped();
+  const lit = () => roadBlocks(t).filter((b) => b.classList.contains("is-lit")).map(lastNo).sort();
+  const lines = (no) => byClass(laneWith(t, no), "road-lines")[0].children.map((p) => p.classList.contains("is-lit"));
+  for (const button of [blockNo(t, "SPEC-0110"), byTitle(namesOf(t), "First epic")]) {
+    button.click();
+    assert.ok(roadList(t).classList.contains("is-picking"));
+    assert.deepEqual(lit(), ["SPEC-0110", "SPEC-0111"]);
+    assert.deepEqual(lines("SPEC-0110"), [true, true]);
+    button.click();
+    assert.ok(!roadList(t).classList.contains("is-picking"));
+  }
+  byTitle(roadCards(t), "Board epic").click();                   // an epic that is no block
+  assert.ok(!roadList(t).classList.contains("is-picking"));
+});
+
+test("roadmap: only a blocker's lines are heavy", ROAD_SKIP, async () => {
+  const t = await openMapped();
+  const heavy = (no) => byClass(laneWith(t, no), "road-lines")[0].children.map((p) => p.classList.contains("is-heavy"));
+  assert.deepEqual(heavy("SPEC-0101"), [false, false, false, false], "both blocks a line leaves wait");
+  assert.deepEqual(heavy("SPEC-0110"), [true, true]);
+});
+
+test("roadmap: an item of no epic in an epic lane reads `no epic`", ROAD_SKIP, async () => {
+  const doc = mapped();
+  doc.map.items.filter((i) => i.project === BW && i.epic === "not recorded")
+    .forEach((i) => { i.epic = "none"; });
+  const t = await openMapped("#/roadmap", doc);
+  const after = blockNo(t, "BOARDWRIGHT-0003");                 // it waits on the epic's item
+  assert.ok(laneWith(t, "BOARDWRIGHT-0003").contains(blockNo(t, "BOARDWRIGHT-0002")));
+  assert.deepEqual(words(after, "road-epic"), ["no epic"]);
+  assert.deepEqual(words(blockNo(t, "BOARDWRIGHT-0004"), "road-epic"), [], "its lane has no epic");
+});
+
+test("roadmap: a project with no block and no card has no heading, and says so when selected",
+     ROAD_SKIP, async () => {
+  const doc = mapped();
+  doc.projects.push({ name: "ideas-only", slot: 3, parked: 0, running: 0, queued: 0, items: 0, ideas: 2 });
+  const t = await openMapped("#/roadmap", doc);
+  assert.ok(tabs(t).some((a) => words(a, "ptag")[0] === "ideas-only"), "it is in the selector");
+  assert.ok(!projectBox(t, "ideas-only"));
+  assert.ok(!roadList(t).textContent.includes("Nothing running or queued."));
+  await t.go("#/roadmap/ideas-only");
+  assert.equal(projectsOf(t).length, 0);
+  assert.ok(roadList(t).textContent.includes("Nothing running or queued."));
+});
+
+test("model: lanes and No dependencies go parked, running, queued, then the rest", ROAD_SKIP, () => {
+  const pair = (a, b, section) => [mapItem(a, { section }), mapItem(b, { needs: [a] })];
+  const items = [
+    ...pair("B1", "B2", "blocked"), ...pair("A1", "A2", "blocked"), ...pair("Q1", "Q2", "queued"),
+    ...pair("R1", "R2", "running"), ...pair("P1", "P2", "parked"),
+    mapItem("q1", { section: "can_start" }), mapItem("q2", { section: "queued" }),
+    mapItem("q3", { section: "parked" }), mapItem("q4", { section: "running" }),
+    mapItem("q0", { section: "stopped" })];
+  const view = LANES.model({ ...mapped(), sections: [], map: { items, epics: [] } }, MT).views[0];
+  const id = (key) => key.split("/")[1];
+  assert.deepEqual(view.lanes.map((l) => id(l.first)), ["P1", "R1", "Q1", "A1", "B1"],
+    "equal heat and size: the first key");
+  assert.deepEqual(view.quiet.map(id), ["q3", "q4", "q2", "q0", "q1"]);
 });
 
 /* ---- SPEC-0638: the lane layout (lanes.js) ---- */
