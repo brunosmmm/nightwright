@@ -111,6 +111,7 @@ class Document {
     this.byId = {};
     this.hidden = false;
     this.innerHeight = 0;
+    this.body = new Element(this, "body");   // SPEC-0662: the view's class
     this.scrollY = 0;
     this.scrolls = [];                  // SPEC-0636: every scrollBy
     for (const id of ids) {

@@ -1970,6 +1970,7 @@ function createApp(env) {
     if (agg) agg.classList.toggle("hidden", ag.filters === null);
     if (drill) drill.classList.toggle("hidden", !cid);
     if (road) road.classList.toggle("hidden", !rd.open);
+    if (doc.body) doc.body.classList.toggle("is-run", !!cid);      /* SPEC-0662: the one-screen grid */
   }
   function route() {
     routeRoad();
@@ -1982,7 +1983,7 @@ function createApp(env) {
     dv.doc = null;
     dv.open = {};
     dv.raw = false;
-    dv.sel = dv.round = dv.identSig = dv.runSig = dv.notesSig = null;
+    dv.sel = dv.round = dv.identSig = dv.runSig = dv.notesSig = dv.legendSig = null;
     dv.stack = [];
     dv.hl = dv.chartSig = dv.paneSig = dv.shownPark = null;
     dv.chart = false;
@@ -2000,7 +2001,7 @@ function createApp(env) {
     dv.cardSig = null;
     if (cid) {
       put("drill-ident", [el("strong", "ident-label", cid)]);
-      ["drill-state", "drill-rounds", "drill-notes", "drill-draw", "drill-chart", "drill-pane"].forEach(function (id) { if ($(id)) put(id, []); });
+      ["drill-state", "drill-rounds", "drill-legend", "drill-notes", "drill-draw", "drill-chart", "drill-pane"].forEach(function (id) { if ($(id)) put(id, []); });
       loadDrill();
     }
   }
@@ -2103,7 +2104,7 @@ function createApp(env) {
      el("span", "finding-title", g.title),
      el("span", "finding-loops", "seen in " + (loops.length === 1 ? "loop " : "loops ") + loops.join(",")),
      g.status ? el("span", "finding-status", g.status) : null,
-     el("span", "muted", (g.personas || []).join(", "))].forEach(function (n) { if (n) head.appendChild(n); });
+     el("span", "muted", personasText(g.personas))].forEach(function (n) { if (n) head.appendChild(n); });
     item.appendChild(head);
     item.appendChild(remembered("park:" + g.key, "finding-more", "details",
       [el("div", "park-text", g.detail), el("div", "park-text muted", (g.files || []).join("\n"))]));
@@ -2135,14 +2136,14 @@ function createApp(env) {
     var sig = JSON.stringify([h, s, a.open ? "" : ageText, d.flow_medians, a.open, a.busy, a.msg, a.confirm]);
     if (sig === dv.cardSig) return;
     dv.cardSig = sig;
-    var n = [el("p", "park-title", s.title || s.label || d.campaign), el("p", "park-cause", parkCause(s.park, h))];
+    var n = [el("p", "park-cause", parkCause(s.park, h))];       /* the identity line has the title and cost */
     n.push(el("p", "park-move" + (h.waits_on === "you" ? " is-you" : ""), moveText(h, ageText)));
     if (h.hold) n.push(el("p", "park-hold", h.hold));
     if (h.word) n.push(quote("The steward's last word", "word", h.word.text));
     else if (h.decision) n.push(quote("The conductor's last note", "word", h.decision.text));
     var scored = h.rounds.filter(function (r) { return num(r.score) !== null && num(r.pass_score) !== null; });
     if (scored.length) n.push(scoreStrip(scored));
-    var side = [actionArea(s, h), costBar(s, d.flow, d.flow_medians)];
+    var side = [actionArea(s, h)];
     if (num(h.estimated_usd) > 0) side.push(el("p", "muted", "Runs with no recorded cost add an estimated " + formatUsd(h.estimated_usd) + "."));
     if (s.park.detail) n.push(remembered("park-text", "park-full", "Full park text", [el("div", "park-text", s.park.detail)]));
     var card = el("div", "handover"), left = el("div", "handover-main"), right = el("div", "handover-side");
@@ -2464,7 +2465,7 @@ function createApp(env) {
   /* the identity or notes item that is open, as its button's name */
   function openName() {
     var first = dv.stack[0];
-    return first && (first.item.type === "ident" || first.item.type === "notes") ? first.item.name : null;
+    return first && ["ident", "notes", "legend"].indexOf(first.item.type) >= 0 ? first.item.name : null;
   }
 
   /* not reached and nothing to say about it */
@@ -2539,7 +2540,7 @@ function createApp(env) {
 
   function toggleIdent(name) {
     if (openName() === name) return clearItems();
-    openOutside({ type: name === "notes" ? "notes" : "ident", name: name }, "ident-" + name);
+    openOutside({ type: name === "notes" || name === "legend" ? name : "ident", name: name }, "ident-" + name);
   }
 
   function identButton(name, cls, tip, label, kids) {
@@ -2593,6 +2594,49 @@ function createApp(env) {
                                                     [el("span", "", label)])] : []);
   }
 
+  /* SPEC-0662: the campaign page's own legend, in the pane */
+  function renderLegend() {
+    var sig = String(openName() === "legend");
+    if (sig === dv.legendSig) return;
+    dv.legendSig = sig;
+    putKeepingFocus("drill-legend", [identButton("legend", "tl-toggle", "What the marks mean", "Legend",
+                                                 [el("span", "", "Legend")])]);
+  }
+
+  var LEGEND = [
+    ["", "pane-sev is-hi", "", "finding: blocker, critical, major or must fix"],
+    ["", "pane-sev is-minor", "", "finding: minor"],
+    ["", "pane-sev is-nit", "", "finding: nit"],
+    ["", "", "✓", "round that passed review"],
+    ["", "", "↩", "round that was sent back"],
+    ["is-thick", "", "", "a thicker line passed on more findings"],
+    ["is-blue", "", "", "blue line: work was carried along it"],
+    ["is-grey", "", "", "grey line: nothing went this way"],
+    ["is-faint", "", "", "faint dashed step: it did not run"],
+    ["is-red", "", "", "red line: sent back, or checked again after closing"],
+    ["is-late", "", "", "bar of a visit that timed out"],
+    ["is-parked", "", "", "bar of a parked wait"],
+    ["", "", "◆", "a decision"]];
+
+  function legendItem() {
+    return [el("h3", "", "Legend")].concat(LEGEND.map(function (x) {
+      var p = el("p", "legend-item"), key = el("span", "run-key" + (x[0] ? " " + x[0] : ""), x[2]);
+      key.setAttribute("aria-hidden", "true");
+      if (x[1]) key.appendChild(el("span", x[1]));
+      p.appendChild(key);
+      p.appendChild(el("span", "", x[3]));
+      return p;
+    }));
+  }
+
+  /* a host's inner size in whole pixels, never a fraction more: that would bring a scrollbar */
+  function roomIn(host) {
+    var r = host.getBoundingClientRect ? host.getBoundingClientRect() : null;
+    var w = host.clientWidth || 0, h = host.clientHeight || 0;
+    return { width: r && r.width ? Math.min(w, Math.floor(r.width)) : w,
+             height: r && r.height ? Math.min(h, Math.floor(r.height)) : h };
+  }
+
   function pickRound(n, newest) {
     dv.round = n === newest ? null : n;       /* picking the newest resumes following */
     renderRun();
@@ -2601,7 +2645,7 @@ function createApp(env) {
 
   function renderRounds(m) {
     var nodes = m.rounds.map(function (r) {
-      var b = keyed("round:" + r.n, button(r.mark ? r.n + " " + r.mark : r.n, "tl-toggle run-round",
+      var b = keyed("round:" + r.n, button(r.mark ? r.mark + " " + r.n : r.n, "tl-toggle run-round",
                                            function () { pickRound(r.n, m.newest); }));
       b.setAttribute("data-k", "round:" + r.n);
       b.setAttribute("aria-label", "round " + r.n + (r.mark === "↩" ? ", sent back" : r.mark ? ", passed review" : ""));
@@ -2612,17 +2656,18 @@ function createApp(env) {
     putKeepingFocus("drill-rounds", nodes);
   }
 
-  /* redrawn only when what it shows changes; the scroll position and the focus are kept */
-  function renderRun() {
+  /* redrawn only when what it shows changes, its host's size included; the scroll position and
+     the focus are kept */
+  function renderRun(settled) {
     var d = dv.doc;
     if (!d || !$("drill-draw")) return;
     var m = runLib.runModel(d, dv.round);
     renderIdent(m.identity);
     renderNotes(m);
-    var host = $("drill-draw");
-    var tall = Math.round(Math.max(292, Math.min(400, 0.43 * (env.innerHeight ? env.innerHeight() : 0))));
-    var width = host.clientWidth || 0;
-    var sig = JSON.stringify([m.ok, m.rounds, m.round, m.boxes, m.back, m.letThrough, m.regate, width, tall, dv.sel],
+    renderLegend();
+    var host = $("drill-draw"), thin = narrow(), room = roomIn(host);
+    var sig = JSON.stringify([m.ok, m.rounds, m.round, m.boxes, m.back, m.letThrough, m.regate, m.kept, room.width,
+                              thin ? "narrow" : room.height, dv.sel],
                              function (k, v) { return k === "runs" && Array.isArray(this.lines) ? undefined : v; });
                              /* a box's runs are not drawn */
     if (sig === dv.runSig) return;
@@ -2632,17 +2677,21 @@ function createApp(env) {
       put("drill-draw", [el("p", "muted", "flow not available")]);
       return;
     }
-    var left = host.scrollLeft || 0;
+    var left = host.scrollLeft || 0, top = host.scrollTop || 0;
     var active = doc.activeElement;
     var key = active && active.nwKey !== undefined && host.contains(active) ? active.nwKey : null;
     hideTip();                  /* a removed box gets no `mouseleave` */
-    put("drill-draw", [runLib.drawFlow(doc, m, { width: width, height: tall, selected: dv.sel, watch: watch,
-                                                  onBox: selectBox, onMark: openMark,
+    put("drill-draw", [runLib.drawFlow(doc, m, { width: room.width, height: room.height, narrow: thin,
+                                                  selected: dv.sel, watch: watch, onBox: selectBox, onMark: openMark,
                                                   onMore: function (b) { openReviewer(b, "more:" + b.persona); } })]);
     host.scrollLeft = left;
+    host.scrollTop = top;
     var again = key === null ? null : findKey(host, key);
     if (again) again.focus({ preventScroll: true });
     highlight();
+    /* the drawing's own scrollbar takes from the host: once more, to what it leaves */
+    var after = roomIn(host);
+    if (!settled && (after.width !== room.width || after.height !== room.height)) renderRun(true);
   }
 
   /* ---- the time chart, the findings pane and the preview (SPEC-0650) ---- */
@@ -2669,10 +2718,6 @@ function createApp(env) {
     return w > 0 && w <= 820;
   }
 
-  function paneHeight() {
-    return Math.round(Math.max(280, Math.min(360, 0.4 * (env.innerHeight ? env.innerHeight() : 0))));
-  }
-
   function renderSwap() {
     var d = dv.doc, parked = !!(d.state && !isErr(d.state) && d.state.park);
     var b = $("drill-swap");
@@ -2690,25 +2735,52 @@ function createApp(env) {
     renderChart();          /* it had no width while hidden */
   }
 
-  function renderChart() {
+  function renderChart(settled) {
     var d = dv.doc, host = $("drill-chart");
     if (!d || !host) return;
     var m = panelsLib.chartModel(d);
     var round = m.ok ? runLib.runModel(d, dv.round).round : null;
-    var thin = narrow();
-    var width = Math.max(thin ? 900 : 0, host.clientWidth || 0);
-    var height = Math.max(thin ? 300 : 0, paneHeight() - 44);
-    var sig = JSON.stringify([m.ok, m.bars, m.bands, m.diamonds, round, width, height]);
+    var thin = narrow(), room = roomIn(host);
+    var width = Math.max(thin ? 900 : 0, room.width);
+    var sig = JSON.stringify([m.ok, m.bars, m.bands, m.diamonds, round, width, thin ? "narrow" : room.height]);
     if (sig === dv.chartSig) return;
     dv.chartSig = sig;
     hideTip();
     if (!m.ok) { put("drill-chart", [el("p", "muted", "time not available")]); return; }
     if (!m.bars.length) { put("drill-chart", [el("p", "muted", "no time recorded yet")]); return; }
-    var left = host.scrollLeft || 0;
-    putKeepingFocus("drill-chart", [panelsLib.drawChart(doc, m, { width: width, height: height, round: round,
-      watch: watch, onBand: function (n) { pickRound(n, runLib.runModel(dv.doc, null).newest); },
-      onOpen: openChart })]);
+    var left = host.scrollLeft || 0, top = host.scrollTop || 0;
+    putKeepingFocus("drill-chart", [panelsLib.drawChart(doc, m, { width: width, height: room.height, narrow: thin,
+      round: round, watch: watch, onBand: function (n) { pickRound(n, runLib.runModel(dv.doc, null).newest); },
+      onOpen: openChart, onRow: openRow })]);
     host.scrollLeft = left;
+    host.scrollTop = top;
+    var after = roomIn(host);
+    if (!settled && (after.width !== room.width || after.height !== room.height)) renderChart(true);
+  }
+
+  /* SPEC-0662: on a phone a chart row is the target; it follows the Replace rule */
+  function openRow(name) {
+    var first = dv.stack[0] && dv.stack[0].item;
+    if (first && first.type === "row" && first.row === name) return clearItems();
+    openOutside({ type: "row", row: name }, "row:" + name);
+  }
+
+  /* a chart row's visits, or the decisions, oldest first; null when it has none */
+  function rowItem(d, name) {
+    var chart = panelsLib.chartModel(d), decisions = name === "decision";
+    var mine = decisions ? chart.diamonds.slice().sort(function (a, b) { return a.x - b.x; })
+      : chart.bars.filter(function (b) { return b.row === name; }).sort(function (a, b) { return a.x0 - b.x0; });
+    if (!mine.length) return null;
+    var stage = chart.rows.filter(function (r) { return r[0] === name; })[0];
+    return [el("h3", "", decisions ? "Decisions" : stage[1])].concat(mine.map(function (x) {
+      var text = decisions ? x.time + " · " + x.kind
+        : "Round " + x.round + " · " + x.duration + (x.timedOut ? " · timed out" : "") + (x.open ? " · current" : "");
+      var b = keyed(x.key, button(text, "pane-row", function () {
+        openInside({ type: decisions ? "decision" : "bar", key: x.key }, x.key);
+      }));
+      b.setAttribute("data-k", x.key);
+      return b;
+    }));
   }
 
   function openChart(key) {
@@ -2740,7 +2812,7 @@ function createApp(env) {
     renderPane();
     renderRun();
     var hit = null;
-    ["drill-pane", "drill-draw", "drill-chart", "drill-ident", "drill-notes"].forEach(function (id) {
+    ["drill-pane", "drill-draw", "drill-chart", "drill-ident", "drill-legend", "drill-notes"].forEach(function (id) {
       if (!hit && gone.opener && $(id)) hit = findKey($(id), gone.opener);
     });
     if (!hit) return;
@@ -2756,7 +2828,7 @@ function createApp(env) {
   }
 
   function personasText(list) {
-    return (list || []).map(function (p) { return String(p).replace(/_/g, " "); }).join(", ");
+    return (list || []).map(function (p) { return runLib.personaName(p); }).join(", ");
   }
 
   function sevMark(kind) {
@@ -2820,7 +2892,7 @@ function createApp(env) {
     }));
     b.setAttribute("data-k", "run:" + r.run);
     b.appendChild(el("span", "k", name));
-    b.appendChild(el("span", "v", [name === String(r.run) ? r.persona : null, r.status, verdictOf(r),
+    b.appendChild(el("span", "v", [name === String(r.run) ? runLib.personaName(r.persona) : null, r.status, verdictOf(r),
       typeof r.duration_s === "number" ? flowLib.duration(r.duration_s) : null,
       typeof r.cost_usd === "number" ? formatUsd(r.cost_usd) : null].filter(Boolean).join(" · ") || "not recorded"));
     return b;
@@ -2829,7 +2901,7 @@ function createApp(env) {
   function itemRuns(out, runs) {
     out.push(el("h3", "", "Runs"));
     if (!runs.length) itemLine(out, "none", "muted");
-    runs.forEach(function (r) { out.push(runButton(r, String(r.persona || r.run))); });
+    runs.forEach(function (r) { out.push(runButton(r, String(runLib.personaName(r.persona) || r.run))); });
   }
 
   /* SPEC-0658: the box's total, and this campaign's typical run against the project's median,
@@ -2854,7 +2926,7 @@ function createApp(env) {
   /* the output of `current_run`, in the one element the tail writes into */
   function liveNodes(out, d) {
     var run = d.current_run, r = run ? runLib.runsById(d)[run] : null;
-    out.push(el("h3", "", "Live output" + (run ? " · " + run + " · " + (r && r.persona || "persona not recorded") : "")));
+    out.push(el("h3", "", "Live output" + (run ? " · " + run + " · " + (r && runLib.personaName(r.persona) || "persona not recorded") : "")));
     out.push(tailEl);
   }
 
@@ -2873,7 +2945,7 @@ function createApp(env) {
     if (!r && !named) return null;
     r = r || { run: id };
     var out = [el("h3", "", "Run " + id)];
-    [["persona", r.persona], ["status", r.status], ["verdict status", verdictOf(r)],
+    [["persona", runLib.personaName(r.persona)], ["status", r.status], ["verdict status", verdictOf(r)],
      ["duration", typeof r.duration_s === "number" ? flowLib.duration(r.duration_s) : null],
      ["cost", typeof r.cost_usd === "number" ? formatUsd(r.cost_usd) : null]].forEach(function (x) {
       if (x[1] !== null && x[1] !== undefined && x[1] !== "") out.push(row(x[0], x[1]));
@@ -2951,6 +3023,8 @@ function createApp(env) {
     if (it.type === "run") return runItem(d, it.id);
     if (it.type === "ident") return identItem(d, it.name);
     if (it.type === "notes") return notesItem(d);
+    if (it.type === "legend") return legendItem();
+    if (it.type === "row") return rowItem(d, it.row);
     if (it.type === "all") return allItem(d);
     return null;
   }

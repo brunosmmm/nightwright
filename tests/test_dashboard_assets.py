@@ -328,6 +328,14 @@ def test_css_layout_rules():
     assert "url(" not in css
 
 
+def test_the_back_link_is_inside_the_identity_line():
+    """SPEC-0662: no separate back-link row, and no card around the line."""
+    html = shipped("index.html")
+    drill = re.search(r'<section id="drill" class="hidden">\s*<div class="ident-line">(.*?)</div>\s*<div class="run-body">',
+                      html, re.S)
+    assert drill and '<a id="drill-back" class="back" href="#" aria-label="all campaigns">' in drill.group(1)
+
+
 def header_markup():
     return re.search(r'<div class="status">(.*?)</div>\s*<div id="banner"', shipped("index.html"),
                      re.S).group(1)

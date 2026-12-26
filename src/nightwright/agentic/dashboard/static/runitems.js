@@ -161,7 +161,7 @@
     return { t: "agents", h: "Agents", rows: runs.map(function (r) {
       var from = at(r.started_at) === null ? 0 : (at(r.started_at) - start) / span;
       var took = num(r.duration_s);
-      return { name: capital(words(r.persona || r.run)), start: from,
+      return { name: run.personaName(r.persona) || capital(words(r.run)), start: from,
                width: Math.min(1 - from, took === null ? 0 : took * 1000 / span), bad: r.timed_out === true,
                text: [took === null ? r.status : lib.duration(took), cost([r]),
                       r.timed_out === true ? "timed out" : null].filter(Boolean).join(" · ") };
@@ -338,7 +338,7 @@
       gauge(c, n),
       findingsBlock("What came in", came),
       { t: "outs", h: "Out of scope", items: list(coll && coll.out).map(function (o) {
-        return { title: o.title, sub: [o.persona, o.idea_id || "follow-up not filed"].filter(Boolean).join(" · ") };
+        return { title: o.title, sub: [run.personaName(o.persona), o.idea_id || "follow-up not filed"].filter(Boolean).join(" · ") };
       }) }
     ]);
   }
@@ -517,7 +517,7 @@
     if (files.length === 1 && named.some(function (d) { return d.name === files[0]; })) files = [];
     return model("finding", null, [
       { t: "title", text: r.title, sev: r.kind },
-      { t: "sub", text: [words(r.severity), r.personas.map(words).join(", "), r.status].filter(Boolean).join(" · ") },
+      { t: "sub", text: [words(r.severity), r.personas.map(run.personaName).join(", "), r.status].filter(Boolean).join(" · ") },
       { t: "life", steps: life },
       { t: "lead", text: f.lead || "" },
       { t: "why", text: f.rest || "" },

@@ -2,7 +2,7 @@
 id: SPEC-0662
 title: "Run page redesign 2c-2: one-screen grid, no page scroll, plain identity line"
 short_title: "Run page: one screen, no page scroll"
-status: accepted
+status: done
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -176,32 +176,32 @@ campaigns" use stay as they are.
 
 ## Acceptance criteria
 
-- [ ] At 1280x680 and 1440x900 the document's scroll height equals the window height and nothing
+- [x] At 1280x680 and 1440x900 the document's scroll height equals the window height and nothing
   overflows sideways, for a campaign with four rounds, a running one, a parked one and one with
   more than 20 findings, also with a long item open.
-- [ ] From 821 px the header, identity line, full-width flow, chart bottom left and pane bottom
+- [x] From 821 px the header, identity line, full-width flow, chart bottom left and pane bottom
   right are in that order with 10 px gaps, and long content scrolls inside its panel. At 1280x500
   the page is 620 px high, scrolls, and nothing is clipped.
-- [ ] At 1280x680 with 3 reviewers every label of the drawing is inside its box or chip and no
+- [x] At 1280x680 with 3 reviewers every label of the drawing is inside its box or chip and no
   boxes overlap; the drawing and the chart are sized to their panels, also after a window resize.
   At 821x680 the drawing keeps at least its smallest height and nothing of it is clipped.
-- [ ] The identity line is one line of about 40 px at 1280 px, with the "all campaigns" link in it,
+- [x] The identity line is one line of about 40 px at 1280 px, with the "all campaigns" link in it,
   no card, a large title, and state, time and cost as plain text with the gauge; a merged campaign
   reads `Merged` with no loop number.
-- [ ] The campaign page shows no `#legend`; `Legend` opens the page's marks in the pane. The home,
+- [x] The campaign page shows no `#legend`; `Legend` opens the page's marks in the pane. The home,
   roadmap and "Across all campaigns" views still show `#legend` and look as before.
-- [ ] A parked campaign shows the decision card in the chart's place, with its actions, and the
+- [x] A parked campaign shows the decision card in the chart's place, with its actions, and the
   card has neither the campaign title nor a cost gauge.
-- [ ] At 390x844: one column, the drawing swipes inside its panel, no sideways page overflow, every
+- [x] At 390x844: one column, the drawing swipes inside its panel, no sideways page overflow, every
   target in `#drill` (identity line, panels, pane and decision card, including the `summary`
   elements; a radio's target is its label) is at least 44 px high and wide, and marks, `+N`, bars
   and diamonds are not targets. The shared header `#topbar` is not covered and is not changed.
-- [ ] At 390x844 every finding, bar visit and decision is still reachable: through its reviewer
+- [x] At 390x844 every finding, bar visit and decision is still reachable: through its reviewer
   item, or through its chart row's item.
-- [ ] On a computer the round buttons are about 28 px high with the sign first, the three reviewers
+- [x] On a computer the round buttons are about 28 px high with the sign first, the three reviewers
   read `Conformance`, `Tests` and `Adversarial`, the line-width hint is shown, and the panel titles
   are in sentence case.
-- [ ] Lines to steps not drawn faint dashed are blue and the others grey; the Collator to Triage
+- [x] Lines to steps not drawn faint dashed are blue and the others grey; the Collator to Triage
   line is blue whenever findings were kept, also when Triage was not needed, and its width follows
   the findings kept.
 
@@ -265,17 +265,41 @@ sizes, the layout of the mockup, and no console or CSP errors. Note the results 
 The affected tests pass at the queue's close gate; the home, roadmap and aggregate tests pass
 without edits.
 
+### Test record (2026-12-25)
+
+- `uv run pytest -q` on `tests/test_dashboard_{layout,assets,page_logic,parked,page,live,answer_page,flow_aggregate,theme}.py`:
+  164 passed, 1 skipped, before the last one-line CSS change (the hint left-aligned); the layout and
+  asset files were run again after it. The layout tests ran in a headless Chromium, none skipped.
+- `python3 tools/test_tiers.py --check` exits 0. The affected-test selection is left to gating.
+- Manual, real campaigns: SPEC-0643 at 1440x900 and 1280x680 in light and dark beside the mockup;
+  a running campaign, a parked one with 27 findings (also swapped to the chart with `Legend` open)
+  and a phone width of 390. No page scroll at the laptop sizes. The page served by this worktree's
+  server on loopback logged no console or CSP error.
+
+### As shipped (2026-12-25)
+
+- Below 290 px the drawing is laid out compact (main boxes 84 px, side steps 36 px, the main row
+  moved up) so that the send-back and re-gate lines fit at 250 px. From 290 px it is as before.
+- Drawing and chart sizes are whole pixels, so they can be one pixel less than their host.
+- The persona naming rule also covers run rows and the live-output heading (`Implementer`).
+- On a phone, pushing a visit from a row item does not change the round shown.
+- On a phone the title is on its own row and still ellipsized, with the full text on hover.
+- Differences from the mockup, kept: the `Round` label before the round buttons and the cost text
+  `$x of $y` before its gauge (both SPEC-0648); no hint in the time panel's header (not in this
+  spec); item and box texts (SPEC-0648, SPEC-0658); line colours follow section 6 (the mockup has
+  Triage to Merged grey).
+
 ## Rollout / migration
 
 No data migration and no API change. Restarting the dashboard service picks up the page.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

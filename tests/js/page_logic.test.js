@@ -582,7 +582,7 @@ const svgIn = (t) => flowCardOf(t).children[0];
 
 test("SPEC-0648 rounds: a button per round redraws the drawing; the newest is followed unless an older one was picked", DRILL_SKIP, async () => {
   const t = await openDrill(drillDoc());
-  assert.deepEqual(roundsOf(t).map((b) => b.textContent), ["1 ↩", "2 ↩", "3"]);
+  assert.deepEqual(roundsOf(t).map((b) => b.textContent), ["↩ 1", "↩ 2", "3"]);
   const pressed = () => roundsOf(t).map((b) => b.attrs["aria-pressed"]);
   assert.deepEqual(pressed(), ["false", "false", "true"]);
   roundsOf(t)[0].click();
@@ -598,7 +598,7 @@ test("SPEC-0648 identity line: figures on hover, and by activating the time and 
   d.flow.gaps = ["one line unreadable"];
   const t = await openDrill(d);
   const line = t.doc.getElementById("drill-ident").textContent;
-  assert.ok(line.includes(d.state.label) && line.includes(d.state.state), line);
+  assert.ok(line.includes(d.state.label) && line.includes(d.state.state.charAt(0) + d.state.state.slice(1).toLowerCase().replace(/_/g, " ")), line);
   const more = () => (opened(t) ? paneText(t) : "");
   const gaps = () => byKey(t, "drill-ident", "ident-gaps");
   gaps().click();
@@ -1807,7 +1807,7 @@ test("SPEC-0625 park block: headline, collapsed text, finding rows and open stat
   assert.ok(byClass(rows[0], "sev")[0].classList.contains("sev-high"));
   assert.ok(byClass(rows[1], "sev")[0].classList.contains("sev-low"));
   assert.equal(byClass(rows[1], "sev")[0].textContent, "nit");
-  assert.ok(rows[1].textContent.includes("a, b") && rows[0].textContent.includes("why") &&
+  assert.ok(rows[1].textContent.includes("A, B") && rows[0].textContent.includes("why") &&
     rows[0].textContent.includes("a.py"));
 
   const none = await openDrill(parkDoc("y".repeat(300), []));
@@ -3105,4 +3105,121 @@ test("home: keyboard focus stays on the same button of a needs bar across a refr
   t.script.push(ok({ ...body, rev: "r2" }, GEN + 20000));
   await t.clock.advance(15000, settle);
   assert.equal(t.doc.activeElement, answer());
+});
+
+// ---- SPEC-0662: the one-screen campaign page -------------------------------------------------
+
+const RUNPAGE = require(path.join(STATIC, "runpage.js"));
+const stateOf = (t) => identOf(t, "ident-state").textContent;
+const legendButton = (t) => byKey(t, "drill-legend", "ident-legend");
+
+test("SPEC-0662 the body has is-run while a campaign is shown; the state is plain sentence case", DRILL_SKIP, async () => {
+  for (const [state, loop, said] of [["MERGED", null, "Merged"], ["HANDED_OFF", null, "Handed off"], ["PARKED", 3, "Parked"]]) {
+    const d = drillDoc();
+    d.state = { ...d.state, state, loop, park: null };
+    d.handover = null;
+    const t = await openDrill(d);
+    assert.ok(t.doc.body.classList.contains("is-run"));
+    assert.equal(stateOf(t), said);
+    t.location.hash = "";
+    t.app.route();
+    assert.ok(!t.doc.body.classList.contains("is-run"));
+  }
+});
+
+test("SPEC-0662 Legend replaces the stack, clears on a second press and survives a reload", DRILL_SKIP, async () => {
+  const d = drillDoc();
+  d.state = { ...d.state, state: "GATING", park: null };
+  d.handover = null;
+  const t = await openDrill(d);
+  byKey(t, "drill-pane", "all").click();
+  legendButton(t).click();
+  assert.equal(t.app.drill().stack.length, 1);
+  assert.equal(opened(t).type, "legend");
+  assert.equal(legendButton(t).attrs["aria-expanded"], "true");
+  for (const w of ["finding: nit", "round that was sent back", "grey line", "faint dashed step", "timed out", "parked", "a decision"]) {
+    assert.ok(paneText(t).includes(w), w);
+  }
+  t.doc.resize();
+  t.current = { ...d, state: { ...d.state, title: "reloaded" } };
+  t.script.length = 0;
+  t.script.push(() => resp(200, t.current));
+  await t.clock.advance(10000, settle);
+  await t.app.idle();
+  assert.ok(t.text("drill-ident").includes("reloaded"));
+  assert.equal(opened(t).type, "legend");
+  legendButton(t).click();
+  assert.equal(t.app.drill().stack.length, 0);
+});
+
+test("SPEC-0662 the parked card has its actions, no title and no gauge", DRILL_SKIP, async () => {
+  const d = parkDoc("boom: it broke", []);
+  d.handover = { parked_at: "2026-09-23T10:00:00+00:00", owner: "conductor", waits_on: "you", rounds: [], loops: 3,
+    loop_max: 3, estimated_usd: 0, resume_to: "IMPLEMENTING", modes: ["continue"], last_review: [], question: null,
+    resume_at: null, word: null, decision: null, hold: null };
+  const t = await openDrill(d);
+  assert.equal(byClass(drillState(t), "handover").length, 1);
+  assert.equal(byClass(drillState(t), "park-title").length, 0);
+  assert.equal(byClass(drillState(t), "cost").length, 0);
+  assert.equal(byClass(drillState(t), "park-cause").length, 1);
+  assert.equal(byClass(drillState(t), "acts-bar").length, 1);
+});
+
+test("SPEC-0662 narrow: chart rows are the targets; their items push bar and decision items", DRILL_SKIP, async () => {
+  const d = drillDoc();
+  d.state = { ...d.state, state: "GATING", park: null };
+  d.handover = null;
+  d.facts.decisions = [{ ts: d.facts.visits[0].start, seq: 1, by: "conductor", kind: "resume", text: "go on" }];
+  const t = await openDrill(d);
+  t.env.innerWidth = () => 390;
+  t.doc.resize();
+  const chart = () => t.doc.getElementById("drill-chart");
+  const focusable = (cls) => chart().find((e) => e.classList.contains(cls) && e.attrs.tabindex !== undefined);
+  for (const cls of ["tc-bar", "tc-mark", "tc-band"]) assert.equal(focusable(cls).length, 0, cls);
+  assert.equal(flowCardOf(t).find((e) => e.classList.contains("run-mark") && e.attrs.tabindex !== undefined).length, 0);
+  const rows = chart().find((e) => e.classList.contains("tc-row"));
+  assert.ok(rows.length >= 2);
+  rows[0].click();
+  assert.equal(opened(t).type, "row");
+  const entries = () => byClass(t.doc.getElementById("drill-pane"), "pane-row");
+  assert.match(entries()[0].textContent, /^Round \d+ · \S/);
+  entries()[0].click();
+  assert.equal(opened(t).type, "bar");
+  assert.equal(t.app.drill().stack.length, 2);
+  const decisions = rows.at(-1);
+  decisions.click();
+  assert.equal(t.app.drill().stack.length, 1);
+  assert.match(entries()[0].textContent, /· resume$/);
+  entries()[0].click();
+  assert.equal(opened(t).type, "decision");
+  decisions.click();                                        // over a pushed entry: clears
+  assert.equal(t.app.drill().stack.length, 0);
+});
+
+test("SPEC-0662 reviewer names: the three short ones, another persona spaced and capitalised", () => {
+  assert.deepEqual(["conformance_reviewer", "test_reviewer", "adversarial_reviewer", "spec_fit"].map(RUNPAGE.personaName),
+    ["Conformance", "Tests", "Adversarial", "Spec fit"]);
+});
+
+test("SPEC-0662 lines: blue into a step that is not faint; Collator to Triage blue and as wide as what was kept", () => {
+  const draw = (kept, off) => {
+    const ids = ["spec", "implement", "gates", "packet", "rev:test_reviewer", "collator", "close",
+                 "spec_review", "gate_triage", "review_triage", "divergence"];
+    const boxes = ids.map((id) => ({ id, title: id, lines: ["x"], marks: [], time: null, off: off.includes(id) }));
+    const svg = RUNPAGE.drawFlow(new Document([]), { boxes, kept, back: null, letThrough: null, regate: null },
+                                 { width: 1200, height: 292 });
+    const lines = svg.find((e) => e.classList.contains("run-line"));
+    const into = lines.filter((e) => e.classList.contains("run-kept"))[0];
+    return { carried: lines.map((e) => e.classList.contains("is-carried")), into };
+  };
+  const all = draw(5, []);
+  assert.ok(all.carried.every(Boolean));
+  assert.equal(all.into.attrs["stroke-width"], String(RUNPAGE.lineWidth(5)));
+  const none = draw(0, ["review_triage", "gate_triage"]);
+  assert.ok(!none.into.classList.contains("is-carried"));
+  assert.equal(none.into.attrs["stroke-width"], "1.5");
+  assert.equal(none.carried.filter((c) => !c).length, 2);   // the stem to Gate triage and this line
+  const skipped = draw(3, ["review_triage"]);               // Triage not needed, findings kept
+  assert.ok(skipped.into.classList.contains("is-carried"));
+  assert.equal(skipped.into.attrs["stroke-width"], String(RUNPAGE.lineWidth(3)));
 });

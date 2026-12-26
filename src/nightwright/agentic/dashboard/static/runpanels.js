@@ -170,7 +170,8 @@
 
   var LEFT = 76, RIGHT = 10, TOP = 18, FOOT = 18;
 
-  /* `opts`: width, height, round (the band shown), onBand(n), onOpen(key), watch(node, key) */
+  /* `opts`: width, height, narrow, round (the band shown), onBand(n), onOpen(key), onRow(row),
+     watch(node, key) */
   function drawChart(doc, model, opts) {
     function el(tag, cls, attrs, text) {
       var e = doc.createElementNS(SVG_NS, tag);
@@ -191,14 +192,17 @@
         fn();
       });
     }
-    var W = Math.max(320, opts.width || 0), H = Math.max(200, opts.height || 0);
-    var inner = W - LEFT - RIGHT, rows = model.rows.length + 1;          /* and the decisions' */
+    var thin = !!opts.narrow, rows = model.rows.length + 1;              /* and the decisions' */
+    /* SPEC-0662: a phone's rows are 44 px targets; else the chart is as high as its panel */
+    var W = Math.max(320, opts.width || 0);
+    var H = thin ? TOP + 44 * rows + FOOT : Math.max(170, opts.height || 0);
+    var inner = W - LEFT - RIGHT;
     var rh = (H - TOP - FOOT) / rows, plot = rh * rows;
     function px(share) { return LEFT + share * inner; }
     function rowTop(phase) {
       return TOP + rh * model.rows.map(function (r) { return r[0]; }).indexOf(phase);
     }
-    var svg = el("svg", "tc", { viewBox: "0 0 " + W + " " + H, width: W, height: H });
+    var svg = el("svg", thin ? "tc is-thin" : "tc", { viewBox: "0 0 " + W + " " + H, width: W, height: H });
     var pattern = el("pattern", "", { id: "run-hatch", patternUnits: "userSpaceOnUse", width: 7, height: 7,
                                       patternTransform: "rotate(45)" });
     pattern.appendChild(el("rect", "tc-hatch-bg", { width: 7, height: 7 }));
@@ -209,8 +213,10 @@
 
     model.bands.forEach(function (b) {
       var g = el("g", "tc-band" + (b.n === opts.round ? " is-on" : ""), {});
-      control(g, "band:" + b.n, "Round " + b.n, function () { opts.onBand(b.n); });
-      g.setAttribute("aria-pressed", b.n === opts.round ? "true" : "false");
+      if (!thin) {
+        control(g, "band:" + b.n, "Round " + b.n, function () { opts.onBand(b.n); });
+        g.setAttribute("aria-pressed", b.n === opts.round ? "true" : "false");
+      }
       var width = Math.max(4, px(b.x1) - px(b.x0));
       g.appendChild(el("rect", "tc-band-box", { x: px(b.x0), y: 2, width: width, height: TOP + plot - 2, rx: 3 }));
       g.appendChild(el("text", "tc-muted", { x: px(b.x0) + 3, y: 13 }, width >= 56 ? "Round " + b.n : b.n));
@@ -218,6 +224,15 @@
     });
     model.rows.concat([["decision", "Decisions"]]).forEach(function (r, i) {
       var y = TOP + rh * i;
+      var there = r[0] === "decision" ? model.diamonds.length :
+        model.bars.filter(function (b) { return b.row === r[0]; }).length;
+      if (thin && there) {          /* bars and diamonds are too close to be targets: the row is */
+        var row = el("g", "tc-row", {});
+        control(row, "row:" + r[0], r[1] + ", " + there + (there === 1 ? " entry" : " entries"),
+                function () { opts.onRow(r[0]); });
+        row.appendChild(el("rect", "run-hit", { x: 0, y: y, width: W, height: rh }));
+        svg.appendChild(row);
+      }
       svg.appendChild(el("text", "tc-label", { x: 4, y: y + rh / 2 + 4 }, r[1]));
     });
     model.ticks.forEach(function (t) {
@@ -232,9 +247,11 @@
       var y = rowTop(b.row) + (rh - tall) / 2;
       var g = el("g", "tc-bar" + (b.timedOut ? " is-bad" : "") + (b.open ? " is-open" : "") +
                  (b.parked ? " is-parked" : "") + (b.faint ? " is-faint" : ""), {});
-      control(g, b.key, b.stage + ", round " + b.round + ", " + b.duration + (b.timedOut ? ", timed out" : "") +
-              (b.open ? ", current" : ""), function () { opts.onOpen(b.key); });
-      opts.watch(g, b.key);
+      if (!thin) {
+        control(g, b.key, b.stage + ", round " + b.round + ", " + b.duration + (b.timedOut ? ", timed out" : "") +
+                (b.open ? ", current" : ""), function () { opts.onOpen(b.key); });
+        opts.watch(g, b.key);
+      }
       var rect = { x: left, y: y, width: width, height: tall, rx: 3 };
       if (b.parked && !b.timedOut) rect.fill = "url(#run-hatch)";
       g.appendChild(el("rect", "tc-fill", rect));
@@ -248,8 +265,10 @@
     var cy = TOP + rh * model.rows.length + rh / 2;
     model.diamonds.forEach(function (d) {
       var cx = px(d.x), g = el("g", "tc-mark", {});
-      control(g, d.key, "Decision, " + d.time + ", " + d.kind, function () { opts.onOpen(d.key); });
-      opts.watch(g, d.key);
+      if (!thin) {
+        control(g, d.key, "Decision, " + d.time + ", " + d.kind, function () { opts.onOpen(d.key); });
+        opts.watch(g, d.key);
+      }
       g.appendChild(el("rect", "run-hit", { x: cx - 10, y: cy - 10, width: 20, height: 20, rx: 4 }));
       g.appendChild(el("path", "tc-diamond", { d: "M" + cx + " " + (cy - 7) + "l7 7l-7 7l-7 -7z" }));
       svg.appendChild(g);

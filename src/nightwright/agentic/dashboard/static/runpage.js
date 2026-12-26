@@ -35,6 +35,10 @@
   function num(v) { return typeof v === "number" && isFinite(v) ? v : null; }
   function list(v) { return Array.isArray(v) ? v : []; }
   function words(s) { return String(s).replace(/_/g, " "); }
+  function capital(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+  /* SPEC-0662: a reviewer as the campaign page names it; data keys keep the persona */
+  var NAMES = { conformance_reviewer: "Conformance", test_reviewer: "Tests", adversarial_reviewer: "Adversarial" };
+  function personaName(p) { return p ? NAMES[p] || capital(words(p)) : ""; }
   /* a run's verdict, or how it ended; "—" is a run row with no verdict */
   function said(run) {
     return run.verdict_status && run.verdict_status !== "—" ? run.verdict_status : run.status || "";
@@ -75,7 +79,7 @@
     var costText = cost === null ? "cost not available" : usd(cost) + (cap === null ? " · no cap" : " of " + usd(cap));
     return {
       label: s ? s.label || doc.campaign : doc.campaign, title: s ? s.title || "" : "",
-      state: s ? String(s.state) + (s.loop ? " · loop " + s.loop : "") : "state not available",
+      state: s ? capital(words(s.state).toLowerCase()) : "state not available",
       wall: wall === null ? "time not available" : lib.duration(wall),
       time: time, timeText: timeText, cost: costText,
       costDetail: costText + (typical === null ? "" : " · typical campaign " + usd(typical)),
@@ -161,7 +165,7 @@
 
   function runModel(doc, picked) {
     var out = { ok: false, identity: identity(doc), rounds: [], round: null, newest: null,
-                boxes: [], back: null, letThrough: null, regate: null };
+                boxes: [], back: null, letThrough: null, regate: null, kept: 0 };
     if (!good(doc.facts) || !good(doc.flow)) return out;
     out.ok = true;
     var facts = doc.facts, flow = doc.flow, state = good(doc.state) ? doc.state.state : flow.state;
@@ -247,7 +251,7 @@
       var theirs = list(art.entry && art.entry.reviewers).filter(function (a) { return a.persona === r.persona; })[0];
       var score = running ? "running" : r.verdict === null && r.score === null ? "no result" :
         (passed ? "✓" : "✗") + (num(r.score) === null ? "" : " " + r.score);
-      boxes.push(box("rev:" + r.persona, "reviewers", words(r.persona), [score],
+      boxes.push(box("rev:" + r.persona, "reviewers", personaName(r.persona), [score],
         { persona: r.persona, running: running, marks: marks, bad: !running && !!r.verdict && !passed,
           good: !running && passed,
           found: theirs && Number.isInteger(theirs.findings) ? theirs.findings : marks.length }));
@@ -256,6 +260,7 @@
 
     if (!reached) boxes.push(notYet("collator", "collator", "Collator"));
     else if (coll) {
+      out.kept = num(coll.in_scope) || 0;
       boxes.push(box("collator", "collator", "Collator",        /* one count a line: two do not fit */
         [coll.raised + " in, " + coll.in_scope + " kept", coll.merged + " merged"]
           .concat(coll.out_of_scope ? [coll.out_of_scope + " out"] : [])));
@@ -356,8 +361,8 @@
 
   function lineWidth(found) { return Math.max(1.5, Math.min(26, 3.2 * found)); }
 
-  /* `opts`: width, height, selected (a box id), onBox(box), onMore(box), onMark(box, key),
-     watch(node, key) */
+  /* `opts`: width, height (the host's), narrow, selected (a box id), onBox(box), onMore(box),
+     onMark(box, key), watch(node, key) */
   function drawFlow(doc, model, opts) {
     function el(tag, cls, attrs, text) {
       var e = doc.createElementNS(SVG_NS, tag);
@@ -379,22 +384,29 @@
         fn();
       });
     }
-    var W = Math.max(1200, opts.width || 0), H = opts.height;
+    var reviewers = [], most = 0, byId = {};
+    model.boxes.forEach(function (b) {
+      byId[b.id] = b;
+      if (b.id.indexOf("rev:") === 0) reviewers.push(b);
+      if (b.time !== null) most = Math.max(most, b.time);
+    });
+    /* SPEC-0662: never below its smallest height (a shorter host scrolls); a phone's is fixed */
+    var extra = 48 * Math.max(0, reviewers.length - 3);
+    var W = Math.max(1200, opts.width || 0);
+    var H = opts.narrow ? 340 + extra : Math.max(250 + extra, opts.height || 0);
+    var tight = H < 290;
     var nw = Math.min(116, W * 0.085), rw = Math.min(222, W * 0.168);
     var gap = (W - 28 - nw * 7 - rw) / 7;
     var X = [], x = 14, i;
     for (i = 0; i < 8; i += 1) { X.push(x); x += (i === 4 ? rw : nw) + gap; }
-    var top = 26, bottom = H - 46, mid = (top + bottom) / 2, nh = 92;
-    var low = mid + nh / 2 + 10, small = 40;
+    var nh = tight ? 84 : 92, small = opts.narrow ? 44 : tight ? 36 : 40, under = tight ? 6 : 10;
+    /* the main row moves up when the lines under it need the room */
+    var top = 26, bottom = H - 46, mid = Math.min((top + bottom) / 2, H - 57 - small - under - nh / 2);
+    var low = mid + nh / 2 + under;
     var svg = el("svg", "run-graph", { viewBox: "0 0 " + W + " " + H, width: W, height: H });
     svg.appendChild(el("rect", "run-frame", { x: X[3] - 12, y: 4, width: X[6] + nw - X[3] + 24, height: bottom - 4, rx: 8 }));
     svg.appendChild(el("text", "run-title", { x: X[3], y: 20 }, "Review"));
 
-    var reviewers = [], most = 0;
-    model.boxes.forEach(function (b) {
-      if (b.id.indexOf("rev:") === 0) reviewers.push(b);
-      if (b.time !== null) most = Math.max(most, b.time);
-    });
     var free = bottom - top - 16, rows = reviewers.length;
     var rh = Math.min(66, (bottom - top - 32) / Math.max(3, rows));
     var space = rows > 1 ? Math.min((free - rows * rh) / (rows - 1), 24) : 0;
@@ -409,26 +421,30 @@
       var m = (x1 + x2) / 2;
       return path(cls || "run-line", "M" + x1 + " " + y1 + "C" + m + " " + y1 + " " + m + " " + y2 + " " + x2 + " " + y2, width);
     }
-    curve(X[0] + nw, mid, X[1], mid, 1.5);
-    curve(X[1] + nw, mid, X[2], mid, 1.5);
-    curve(X[2] + nw, mid, X[3], mid, 1.5);
+    /* SPEC-0662: blue where work was carried, that is, where the step it leads to is not faint */
+    function carried(id, also) { return also || (byId[id] && !byId[id].off) ? " is-carried" : ""; }
+    function line(id) { return "run-line" + carried(id); }
+    curve(X[0] + nw, mid, X[1], mid, 1.5, line("implement"));
+    curve(X[1] + nw, mid, X[2], mid, 1.5, line("gates"));
+    curve(X[2] + nw, mid, X[3], mid, 1.5, line("packet"));
     reviewers.forEach(function (b, k) {
       var y = first + k * (rh + space) + rh / 2;
-      curve(X[3] + nw, mid, X[4], y, 1.5);
+      curve(X[3] + nw, mid, X[4], y, 1.5, line(b.id));
       var into = mid + (k - (rows - 1) / 2) * 13;
-      curve(X[4] + rw, y, X[5], into, b.found === undefined ? 1.5 : lineWidth(b.found), "run-line run-found")
+      curve(X[4] + rw, y, X[5], into, b.found === undefined ? 1.5 : lineWidth(b.found), line("collator") + " run-found")
         .setAttribute("data-from", b.id);
     });
-    curve(X[5] + nw, mid, X[6], mid, 1.5);
-    curve(X[6] + nw, mid, X[7], mid, 1.5);
-    function stem(column, y1, y2) {
+    curve(X[5] + nw, mid, X[6], mid, lineWidth(model.kept || 0),
+          "run-line run-kept" + carried("review_triage", model.kept > 0));
+    curve(X[6] + nw, mid, X[7], mid, 1.5, line("close"));
+    function stem(column, y1, y2, id) {
       var cx = X[column] + nw / 2;
-      path("run-line", "M" + cx + " " + y1 + "V" + y2, 1.5);
+      path(line(id), "M" + cx + " " + y1 + "V" + y2, 1.5);
     }
-    stem(0, mid + nh / 2, low);
-    stem(2, mid + nh / 2, low);
-    var above = mid - nh / 2 - 8 - small;
-    stem(6, above + small, mid - nh / 2);
+    stem(0, mid + nh / 2, low, "spec_review");
+    stem(2, mid + nh / 2, low, "gate_triage");
+    var above = mid - nh / 2 - (tight ? 6 : 8) - small;
+    stem(6, above + small, mid - nh / 2, "divergence");
 
     function chip(cx, cy, text, cls) {
       var w = text.length * 6.6 + 14;
@@ -502,19 +518,20 @@
       var shown = b.marks.length > slots ? slots - 1 : b.marks.length;
       var cy = y + rh - Math.min(14, rh * 0.27);
       b.marks.slice(0, shown).forEach(function (m, j) {
-        var cx = left + 18 + j * MARK_STEP, s = el("g", "run-mark is-" + m.kind, {});
-        control(s, "mark:" + b.persona + ":" + m.key, m.label, function () { opts.onMark(b, m.key); }, true);
+        /* on a phone marks are too close to be targets: the box under them opens the list */
+        var cx = left + 18 + j * MARK_STEP, s = el("g", "run-mark is-" + m.kind + (opts.narrow ? " is-still" : ""), {});
+        if (!opts.narrow) control(s, "mark:" + b.persona + ":" + m.key, m.label, function () { opts.onMark(b, m.key); }, true);
         s.setAttribute("data-mark", m.key);
-        if (opts.watch) opts.watch(s, "f:" + m.key);
+        if (opts.watch && !opts.narrow) opts.watch(s, "f:" + m.key);
         s.appendChild(el("rect", "run-hit", { x: cx - 10, y: cy - 10, width: 20, height: 20, rx: 4 }));
         s.appendChild(m.kind === "hi" ? el("rect", "run-sev", { x: cx - 6, y: cy - 6, width: 12, height: 12, rx: 2 })
                                       : el("circle", "run-sev", { cx: cx, cy: cy, r: m.kind === "nit" ? 3 : 5 }));
         svg.appendChild(s);
       });
       if (shown < b.marks.length) {
-        var more = el("g", "run-more", {}), mx = left + 18 + shown * MARK_STEP;
-        control(more, "more:" + b.persona, (b.marks.length - shown) + " more findings of " + b.title,
-                function () { opts.onMore(b); });         /* opens, never toggles off */
+        var more = el("g", "run-more" + (opts.narrow ? " is-still" : ""), {}), mx = left + 18 + shown * MARK_STEP;
+        if (!opts.narrow) control(more, "more:" + b.persona, (b.marks.length - shown) + " more findings of " + b.title,
+                                  function () { opts.onMore(b); });         /* opens, never toggles off */
         more.setAttribute("data-marks", b.marks.slice(shown).map(function (m) { return m.key; }).join(" "));
         more.appendChild(el("rect", "run-hit", { x: mx - 10, y: cy - 10, width: 20, height: 20, rx: 4 }));
         text(more, "run-muted", mx, cy + 4, "+" + (b.marks.length - shown), "middle");
@@ -525,7 +542,7 @@
   }
 
   var api = { runModel: runModel, drawFlow: drawFlow, lineWidth: lineWidth, good: good, kind: kind, words: words,
-              isWaived: isWaived, runsById: runsById, roundNumbers: roundNumbers, STAGES: STAGES,
+              isWaived: isWaived, personaName: personaName, runsById: runsById, roundNumbers: roundNumbers, STAGES: STAGES,
               BUILD: BUILD, REVIEW_NODES: REVIEW_NODES };
   if (typeof window !== "undefined") window.nwRun = api;
   else module.exports = api;

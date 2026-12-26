@@ -101,7 +101,7 @@ test("a held park says who asked and why; an unheld one has no such line", async
 test("a campaign that is not parked keeps the plain block", async () => {
   const t = await parked({ handover: null, state: { state: "GATING", label: "SPEC-1", loop: 1, cost_usd: 1, cap_usd: 5, park: null } });
   assert.equal(byClass(t, "drill-state", "handover").length, 0);
-  assert.ok(text(t, "drill-ident").includes("GATING"));
+  assert.ok(text(t, "drill-ident").includes("Gating"));
   assert.ok(!hiddenCard(t, "drill-chart") && !hiddenCard(t, "drill-state"));
 });
 

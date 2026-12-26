@@ -536,7 +536,6 @@ button.camp.row-head { align-items: baseline; align-content: center; }
 .handover > div { min-width: 0; }
 .handover-main { flex: 3 1 22rem; max-width: 46rem; }   /* they stack when the panel is narrow */
 .handover-side { flex: 2 1 18rem; max-width: 30rem; }
-.handover .park-title { margin: 0 0 0.5rem; font-size: 1.6rem; line-height: 1.2; font-weight: 650; max-width: 32ch; text-wrap: balance; }
 .handover .park-cause { margin: 0; font-size: 1.1rem; max-width: 62ch; }
 .handover .park-move { margin: 0.35rem 0 0; max-width: 62ch; }
 .handover .park-move.is-you { color: var(--c-wait); font-weight: 600; }
@@ -597,7 +596,7 @@ button.tl-loop-toggle { display: block; width: 100%; border: 0; padding-left: 0;
 .run-graph .run-muted { fill: var(--muted); font-size: 12px; }
 .run-frame { fill: var(--bg); stroke: var(--line); }
 .run-line { fill: none; stroke: var(--grey); }
-.run-found { stroke: var(--c-time-4); }
+.run-line.is-carried { stroke: var(--c-time-4); }
 .run-back, .run-regate { fill: none; stroke: var(--c-fail); }
 .run-arrow { fill: var(--c-fail); }
 .run-chip { fill: var(--card); stroke: var(--line); }
@@ -626,7 +625,7 @@ button.tl-loop-toggle { display: block; width: 100%; border: 0; padding-left: 0;
 .run-panels { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 0.75rem; align-items: start;
               margin-bottom: 0.75rem; }
 .run-panels > .card { margin: 0; min-width: 0; }
-.run-pane { height: clamp(280px, 40vh, 360px); display: flex; flex-direction: column; box-sizing: border-box; }
+.run-pane { display: flex; flex-direction: column; box-sizing: border-box; }
 #drill-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .pane-scroll { flex: 1; min-height: 0; overflow-y: auto; }
 .pane-head { display: flex; align-items: baseline; gap: 0.5rem; }
@@ -930,3 +929,62 @@ body.home.phone .dock { display: block; }
 body.home.phone .dock .panel { margin-bottom: 10px; }
 body.home.phone #h-pv { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: auto; border-radius: 14px 14px 0 0; max-height: 82vh; padding-bottom: 20px; }
 body.home.phone #h-veil.show { display: block; position: fixed; inset: 0; background: #0008; z-index: 19; }
+
+/* SPEC-0662: the campaign page (body.is-run): a bare identity line, its own legend, and from
+   821 px a grid as high as the window whose panels scroll inside themselves. */
+body.is-run #legend { display: none; }
+body.is-run #drill .card h2 { text-transform: none; }
+body.is-run .ident-line { column-gap: 0.75rem; min-height: 40px; }
+body.is-run .ident-line .back { flex: none; justify-content: center; min-width: 28px; min-height: 28px; margin: 0;
+                                text-decoration: none; }
+body.is-run .ident-label, body.is-run .ident-state, body.is-run .ident-btn { flex: none; }
+body.is-run .ident-title { font-size: 17px; font-weight: 600; }
+body.is-run #drill .ident-time, body.is-run #drill .ident-cost { border: 0; background: none; padding: 0 0.125rem; }
+body.is-run #drill-updated { font-size: 0.85rem; }
+body.is-run #drill-notes { margin-left: 0; }
+body.is-run .run-hint { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+                        font-size: 0.85rem; }
+.run-key { flex: none; display: flex; align-items: center; justify-content: center; width: 2rem; }
+.run-key.is-thick::before, .run-key.is-blue::before, .run-key.is-grey::before, .run-key.is-faint::before,
+.run-key.is-red::before, .run-key.is-late::before, .run-key.is-parked::before { content: ""; width: 100%; }
+.run-key.is-thick::before { height: 9px; background: var(--c-time-4); }
+.run-key.is-blue::before { height: 2px; background: var(--c-time-4); }
+.run-key.is-grey::before { height: 2px; background: var(--grey); }
+.run-key.is-faint::before { height: 14px; border: 1px dashed var(--grey); opacity: 0.5; }
+.run-key.is-red::before { height: 3px; background: var(--c-fail); }
+.run-key.is-late::before { height: 12px; background: var(--c-fail); }
+.run-key.is-parked::before { height: 12px; background: repeating-linear-gradient(135deg, var(--grey) 0 3px, transparent 3px 7px); }
+.run-graph .is-still, .tc.is-thin text, .tc.is-thin line, .tc.is-thin .tc-band, .tc.is-thin .tc-bar,
+.tc.is-thin .tc-mark { pointer-events: none; }
+.tc-row { cursor: pointer; }
+.tc-row:focus-visible .run-hit { stroke: var(--fg); stroke-width: 2; }
+@media not all and (max-width: 820px) {
+  body.is-run { display: flex; flex-direction: column; height: 620px; height: max(100vh, 620px);
+                height: max(100dvh, 620px); }
+  body.is-run .top { flex: none; }
+  body.is-run #drill { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 10px; }
+  body.is-run .ident-line { flex: none; flex-wrap: nowrap; height: 40px; }
+  body.is-run .ident-title { flex: 1 1 0; max-width: max-content; }       /* gives way first */
+  body.is-run #drill-updated { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden;
+                               white-space: nowrap; text-overflow: ellipsis; }
+  body.is-run .run-body { flex: 1; min-height: 0; display: grid; gap: 10px;
+                          grid-template-columns: minmax(0, 1fr) clamp(360px, 39vw, 620px);
+                          grid-template-rows: clamp(292px, 43vh, 400px) minmax(0, 1fr); }
+  body.is-run .run-panels { display: contents; }
+  body.is-run .run-body .card { display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: 0;
+                                padding: 0 0.75rem 0.5rem; }
+  body.is-run .run-body .card.flow-full { grid-column: 1 / -1; padding: 0 0.5rem; }
+  body.is-run .run-head { flex: none; min-height: 36px; }
+  body.is-run #drill-draw, body.is-run #drill-chart { flex: 1 1 0; min-height: 0; overflow: auto; }
+  body.is-run #drill-state { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+  body.is-run #drill button.tl-toggle, body.is-run #drill .ident-btn { height: 28px; min-height: 28px;
+                                                                      padding-top: 0; padding-bottom: 0; }
+  body.is-run .run-round { min-width: 36px; }
+}
+@media (max-width: 820px) {
+  body.is-run .run-hint { display: none; }
+  body.is-run #drill button, body.is-run #drill a, body.is-run #drill summary, body.is-run #drill select,
+  body.is-run #drill textarea, body.is-run #drill input:not([type="radio"]):not([type="checkbox"]),
+  body.is-run #drill .item-body [tabindex] {      /* SPEC-0657's tiles and criteria take focus */
+    min-width: 44px; min-height: 44px; }
+}

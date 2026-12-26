@@ -119,13 +119,14 @@ def document(tmp_path_factory):
     return out
 
 
-def measure(document, width, scheme=None):
+def measure(document, width, scheme=None, scrollbars=False):
     binary = chromium()
     if not binary:
         pytest.skip("no headless Chromium on this box")
     profile = document.parent / f"profile-{document.stem}-{width}"
     dom = subprocess.run(
-        [binary, "--headless", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
+        [binary, "--headless", "--no-sandbox", "--disable-gpu",
+         *([] if scrollbars else ["--hide-scrollbars"]),
          f"--user-data-dir={profile}", f"--window-size={width},900",
          "--virtual-time-budget=5000", "--dump-dom", document.as_uri()],
         capture_output=True, text=True, timeout=WAIT_S * 6, check=True).stdout
@@ -407,7 +408,11 @@ def test_the_campaign_page_swipes_its_drawing_and_never_the_page(header_snapshot
     assert got["drawn"] >= 1200
     if width == 390:
         assert got["inner"] > got["host"]
-    assert len(got["rounds"]) == 3 and min(got["rounds"] + got["ident"]) >= 44
+    assert len(got["rounds"]) == 3
+    if width == 390:
+        assert min(got["rounds"] + got["ident"]) >= 44
+    else:                                                    # SPEC-0662: compact on a computer
+        assert all(26 <= h <= 30 for h in got["rounds"]), got["rounds"]
 
 
 # SPEC-0649: every round in turn, the box texts and the thin line's label as laid out
@@ -442,11 +447,11 @@ setTimeout(function () {
 """
 
 
-def stepped_campaign(base):
+def stepped_campaign(base, extra=(), rounds=3):
     """`base` with three rounds: closing fails and gate triage asks for a fix (thin line,
     let-through), a review that Triage passes on with no waiver, and a newest one that merged
     after gate triage."""
-    people = ["correctness", "adversarial_reviewer", "spec_fit"]
+    people = ["correctness", "adversarial_reviewer", "spec_fit", *extra]
     visits, runs, nodes, reviews, gates, loops = [], [], {}, [], [], []
     clock = [0]
 
@@ -466,7 +471,7 @@ def stepped_campaign(base):
         clock[0] += 5
 
     visit("spec", 1, [run("w", "spec_writer", "spec_write")])
-    for n in (1, 2, 3):
+    for n in range(1, rounds + 1):
         visit("implement", n, [run(f"i{n}", "implementer", "implement")])
         visit("gate", n, [], ok=True)
         ids = [run(f"{p}{n}", p, "reviewers") for p in people]
@@ -482,7 +487,7 @@ def stepped_campaign(base):
                       "collation": {"raised": 32, "in_scope": 22, "merged": 10,
                                     "out_of_scope": 10}})
         if n != 2:
-            visit("close", n, [], ok=n == 3)
+            visit("close", n, [], ok=n == rounds)
             visit("gate", n, [run(f"gt{n}", "gate_triager", "gate_triage",
                                   "fix" if n == 1 else "retry_gate")])
     return {**base, "facts": {"visits": visits, "rounds": reviews, "gates": gates},
@@ -497,11 +502,12 @@ def overlap(a, b):
             and a["top"] < b["bottom"] and b["top"] < a["bottom"])
 
 
+@pytest.mark.parametrize("extra", [(), ("security", "docs")], ids=["three", "five"])
 @pytest.mark.parametrize("width", [1280, 390])
 def test_the_drawing_keeps_its_texts_in_their_boxes_and_the_thin_label_clear(
-        header_snapshot, campaign_doc, tmp_path, width):
-    """SPEC-0649: at the drawing's least height."""
-    doc = stepped_campaign(campaign_doc)
+        header_snapshot, campaign_doc, tmp_path, width, extra):
+    """SPEC-0649, SPEC-0662: at the drawing's least height; five reviewers make it taller."""
+    doc = stepped_campaign(campaign_doc, extra)
     (tmp_path / "header.html").write_text(
         page(header_snapshot, STEPS_MEASURE, drill=doc), encoding="utf-8")
     frame = tmp_path / "frame.html"
@@ -516,6 +522,9 @@ def test_the_drawing_keeps_its_texts_in_their_boxes_and_the_thin_label_clear(
     assert len(got["rounds"]) == 3
     seen = set()
     for shown in got["rounds"]:
+        for k, one in enumerate(shown["boxes"]):
+            for other in shown["boxes"][k + 1:]:
+                assert not overlap(one["box"], other["box"]), (one["id"], other["id"])
         for node in shown["boxes"]:
             for text in node["texts"]:
                 seen.add(text["text"])
@@ -553,7 +562,8 @@ setTimeout(function () {
     list: [list.clientHeight, list.scrollHeight],
     rows: Array.from(document.querySelectorAll("#drill-pane .pane-row"),
                      function (e) { return e.getBoundingClientRect().height; }) };
-  got.opened = [".run-mark", ".tc-bar"].map(function (s) {
+  var wide = window.innerWidth > 820;     /* SPEC-0662: a phone opens from a box and a chart row */
+  got.opened = (wide ? [".run-mark", ".tc-bar"] : ['[data-box^="rev:"]', ".tc-row"]).map(function (s) {
     window.scrollTo(0, 0);
     one(s).scrollIntoView({ block: "center" });
     tap(one(s));
@@ -592,7 +602,7 @@ def test_the_time_chart_and_findings_pane(header_snapshot, campaign_doc, tmp_pat
     assert got["list"][1] > got["list"][0] and len(got["rows"]) == 25
     if width == 1280:
         assert got["pane"]["left"] >= got["time"]["right"] and got["pane"]["top"] == got["time"]["top"]
-        assert 280 <= got["pane"]["height"] <= 360
+        assert got["pane"]["bottom"] <= got["inner"] and got["pane"]["height"] >= 250
     else:
         assert got["pane"]["top"] >= got["time"]["bottom"]
         assert got["chart"][1] > got["chart"][0] >= 1 and got["chart"][1] >= 900
@@ -652,3 +662,307 @@ def test_all_events_scrolls_inside_the_pane(header_snapshot, campaign_doc, tmp_p
         if width == 390:
             assert min(heights) >= 44, (name, heights)
 
+
+
+# ---- SPEC-0662: one screen, no page scroll ----
+
+FRAME = """<!doctype html><body style="margin:0"><script>
+var sizes = %s, seen = [];
+addEventListener("message", function (e) {
+  seen.push(JSON.parse(e.data));
+  var f = document.querySelector("iframe"), next = sizes[seen.length];
+  if (next) {                  /* headless draws no frame, so the page is told it was resized */
+    f.style.width = next[0] + "px"; f.style.height = next[1] + "px";
+    f.getBoundingClientRect(); f.contentWindow.postMessage("resized", "*"); return;
+  }
+  var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";
+  p.textContent = JSON.stringify(seen);
+});</script>
+<iframe src="header.html#/c/%s" style="border:0;width:%dpx;height:%dpx"></iframe></body>"""
+
+ONE_SCREEN = """
+window.onerror = function (m, src, line, col, err) {
+  window.parent.postMessage(JSON.stringify({ error: String(m) + " " + (err && err.stack) }), "*"); };
+var one = function (s) { return document.querySelector(s); };
+var all = function (s) { return Array.from(document.querySelectorAll(s)); };
+var box = function (e) {
+  if (typeof e === "string") e = one(e);
+  var r = e.getBoundingClientRect();
+  return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+};
+var shown = function (e) { return e.getClientRects().length > 0; };
+var page = function () {
+  var d = document.documentElement;
+  return { view: d.clientWidth, inner: window.innerHeight, scroll: d.scrollWidth, tall: d.scrollHeight };
+};
+/* every control of the campaign page; a radio's or checkbox's target is its label */
+var targets = function () {
+  return all("#drill button, #drill a, #drill summary, #drill input, #drill select, #drill textarea, #drill [tabindex]")
+    .map(function (e) { return /^(radio|checkbox)$/.test(e.type) ? e.closest("label") || e : e; }).filter(shown)
+    .map(function (e) {
+      var r = box(e);
+      return { what: e.tagName + " " + (e.getAttribute("class") || "") + " " + e.textContent.slice(0, 30),
+               width: r.width, height: r.height };
+    });
+};
+var still = function () {
+  return all(".run-mark, .run-more, .tc-bar, .tc-mark, .tc-band").map(function (e) {
+    return { tab: e.hasAttribute("tabindex"), pointer: getComputedStyle(e).pointerEvents };
+  });
+};
+function seen() {
+  var draw = one("#drill-draw"), chart = one("#drill-chart"), svg = one("#drill-draw svg"), tc = one("#drill-chart svg");
+  var got = page();
+  got.top = box("#topbar"); got.ident = box(".ident-line"); got.flow = box("#drill .flow-full");
+  got.time = box("#drill-time-card"); got.pane = box("#drill-pane-card");
+  got.draw = { height: draw.clientHeight, width: draw.clientWidth, inner: draw.scrollWidth, svg: +svg.getAttribute("height"),
+               drawn: +svg.getAttribute("width") };
+  got.chart = tc && shown(chart) ? { height: chart.clientHeight, width: chart.clientWidth,
+                                     svg: +tc.getAttribute("height"), drawn: +tc.getAttribute("width") } : null;
+  got.rounds = all("#drill-rounds button").map(function (e) { return box(e).height; });
+  got.titles = all("#drill h2").map(function (e) { return getComputedStyle(e).textTransform; });
+  got.legend = getComputedStyle(one("#legend")).display;
+  got.card = shown(one("#drill-state")) && !!one("#drill .handover");
+  got.parts = {};
+  [".ident-title", ".ident-state", ".ident-time", ".ident-cost", "#drill-updated"].forEach(function (s) {
+    var e = one(s);
+    got.parts[s] = { cut: e.scrollWidth > e.clientWidth, right: box(e).right, height: box(e).height,
+                     title: e.getAttribute("title"), text: e.textContent };
+  });
+  return got;
+}
+"""
+
+SIZES = ONE_SCREEN + """
+setTimeout(function () {
+  one("#drill-rounds button").click();          /* an older round has the send-back line */
+  var got = seen(), list = one("#drill-pane .pane-scroll"), draw = one("#drill-draw");
+  got.list = [list.clientHeight, list.scrollHeight];
+  got.clipped = ["#drill-time-card", "#drill-pane-card", "#drill-draw"].some(function (s) {
+    for (var e = one(s).parentElement; e && e !== document.body; e = e.parentElement) {
+      if (getComputedStyle(e).overflowY === "hidden") return true;
+    }
+    return false;
+  });
+  draw.scrollTop = draw.scrollHeight; draw.scrollLeft = 0;
+  var back = one("#drill-draw .run-back-text");
+  got.back = back && { at: box(back), host: box(draw) };
+  draw.scrollTop = 0;
+  one(".pane-all").click();
+  got.opened = page();
+  window.parent.postMessage(JSON.stringify(got), "*");
+}, 500);
+"""
+
+
+def framed(header_snapshot, tmp_path, doc, js, sizes, scrollbars=False):
+    """The campaign page of `doc` in a frame of the first size, then resized to each further one."""
+    (tmp_path / "header.html").write_text(page(header_snapshot, js, drill=doc), encoding="utf-8")
+    frame = tmp_path / "frame.html"
+    frame.write_text(FRAME % (json.dumps(sizes), doc["campaign"], *sizes[0]), encoding="utf-8")
+    got = measure(frame, max(800, *(w for w, _ in sizes)), scrollbars=scrollbars)
+    assert len(got) == len(sizes) and not any("error" in g for g in got), got
+    return got
+
+
+def finding(n):
+    return {"key": f"k{n}", "title": f"finding {n} " + "long words " * 8, "severity": "major",
+            "status": "open", "loops": [1, 2, 3], "personas": ["conformance_reviewer"],
+            "node": "reviewers", "detail": "d", "files": []}
+
+
+def screen_campaign(base, which):
+    doc = stepped_campaign(base, rounds=4 if which == "four" else 3)
+    for loop in doc["artifacts"]["loops"]:           # the reviewer item shows the loop's dataflow
+        loop["packet"].update(prior={"open": 0, "fixed": 0, "waived": 0}, partial=1, none=1)
+        loop["collation"]["out"] = []
+    doc["flow"]["findings"] = [{**finding(n), "personas": ["correctness"]} for n in range(25 if which == "many" else 3)]
+    doc["state"] = {**doc["state"], "park": None, "title": "A long title " * 12}
+    if which == "running":
+        doc["state"]["state"] = "GATING"
+        doc["flow"] = {**doc["flow"], "finished": False, "current_leaf": "gate_run"}
+    if which == "parked":
+        doc["state"] = {**doc["state"], "state": "PARKED", "loop": 3,
+                        "park": {"reason": "loop_exhausted", "detail": "three of three loops " * 40}}
+        doc["handover"] = {"parked_at": "2026-12-25T10:00:00+00:00", "owner": "conductor", "waits_on": "you",
+                           "rounds": [{"loop": n, "score": 60 + n, "pass_score": 80, "major": 1, "must_fix": 0}
+                                      for n in (1, 2, 3)],
+                           "word": {"text": "The steward said a lot. " * 30}, "decision": None, "question": None,
+                           "hold": None, "resume_at": None, "estimated_usd": 1.5,
+                           "loops": 3, "loop_max": 3, "resume_to": "IMPLEMENTING",
+                           "modes": ["continue", "review", "fresh"], "last_review": ["k1"]}
+    return doc
+
+
+def laid_out(got):
+    """From 821 px: identity line, the flow across, then chart and pane, 10 px apart."""
+    assert got["ident"]["top"] >= got["top"]["bottom"] and 36 <= got["ident"]["height"] <= 44
+    assert got["flow"]["top"] - got["ident"]["bottom"] == pytest.approx(10, abs=1)
+    for low in (got["time"], got["pane"]):
+        assert low["top"] - got["flow"]["bottom"] == pytest.approx(10, abs=1)
+    assert got["pane"]["left"] - got["time"]["right"] == pytest.approx(10, abs=1)
+    assert got["flow"]["left"] == got["time"]["left"] and got["flow"]["right"] == got["pane"]["right"]
+
+
+def one_screen(got, height):
+    for at in (got, got["opened"]):
+        assert at["tall"] == height and at["scroll"] <= at["view"], at
+    laid_out(got)
+    assert all(26 <= h <= 30 for h in got["rounds"]), got["rounds"]
+    assert set(got["titles"]) == {"none"} and got["legend"] == "none"
+    assert got["draw"]["svg"] >= 250
+
+
+@pytest.mark.parametrize("which", ["four", "running", "parked", "many"])
+@pytest.mark.parametrize("width,height", [(1280, 680), (1440, 900)])
+def test_the_campaign_page_is_one_screen(header_snapshot, campaign_doc, tmp_path, width, height, which):
+    got, = framed(header_snapshot, tmp_path, screen_campaign(campaign_doc, which), SIZES, [[width, height]])
+    one_screen(got, height)
+    assert got["draw"]["height"] >= 250
+    assert got["draw"]["height"] - 1 <= got["draw"]["svg"] <= got["draw"]["height"]    # whole pixels
+    assert got["card"] == (which == "parked")
+    if which != "parked":
+        assert max(170, got["chart"]["height"] - 1) <= got["chart"]["svg"] <= max(170, got["chart"]["height"])
+        assert got["chart"]["width"] - got["chart"]["drawn"] in (0, 1)
+    if height == 900:
+        assert 375 <= got["flow"]["height"] <= 395
+    if which == "many":
+        assert got["list"][1] > got["list"][0]
+
+
+@pytest.mark.parametrize("which", ["four", "running", "parked", "many"])
+def test_a_narrow_computer_window_keeps_one_screen(header_snapshot, campaign_doc, tmp_path, which):
+    """821 px, with real scrollbars: the drawing swipes and keeps its height; the title gives way."""
+    doc = screen_campaign(campaign_doc, which)
+    js = SIZES.replace("var got = seen()", 'one("#drill-updated").textContent = '
+                       '"updated 10:00:00 · last reload failed (503)"; var got = seen()')
+    got, = framed(header_snapshot, tmp_path, doc, js, [[821, 680]], scrollbars=True)
+    one_screen(got, 680)
+    assert got["draw"]["inner"] > got["draw"]["width"] and got["draw"]["svg"] >= 250
+    if which in ("four", "many"):
+        back, host = got["back"]["at"], got["back"]["host"]
+        assert host["top"] <= back["top"] and back["bottom"] <= host["bottom"], got["back"]
+    parts = got["parts"]
+    assert parts[".ident-title"]["cut"] and parts[".ident-title"]["title"] == doc["state"]["title"]
+    assert parts[".ident-title"]["text"] == doc["state"]["title"]
+    assert not any(parts[s]["cut"] for s in (".ident-state", ".ident-time", ".ident-cost"))
+    assert parts[".ident-cost"]["right"] <= got["view"] and parts[".ident-title"]["height"] < 30
+
+
+def test_a_short_window_scrolls_the_page_and_clips_nothing(header_snapshot, campaign_doc, tmp_path):
+    got, = framed(header_snapshot, tmp_path, screen_campaign(campaign_doc, "many"), SIZES, [[1280, 500]])
+    assert got["tall"] == 620 and not got["clipped"]
+    assert max(got["time"]["bottom"], got["pane"]["bottom"]) <= 620
+
+
+RESIZE = ONE_SCREEN + """
+var post = function () { window.parent.postMessage(JSON.stringify(seen()), "*"); };
+addEventListener("message", function (e) {
+  if (e.data !== "resized") return;
+  setTimeout(function () { dispatchEvent(new Event("resize")); setTimeout(post, 100); }, 200);
+});
+setTimeout(post, 500);
+"""
+
+
+def test_a_resize_redraws_to_the_hosts(header_snapshot, campaign_doc, tmp_path):
+    first, big, phone, again = framed(header_snapshot, tmp_path, screen_campaign(campaign_doc, "four"), RESIZE,
+                                      [[1280, 680], [1440, 900], [390, 844], [1280, 680]])
+    for got in (first, big, again):
+        assert got["draw"]["height"] - got["draw"]["svg"] in (0, 1)
+        assert got["chart"]["height"] - got["chart"]["svg"] in (0, 1) and got["chart"]["width"] - got["chart"]["drawn"] in (0, 1)
+    assert big["draw"]["svg"] > first["draw"]["svg"] == again["draw"]["svg"]
+    assert phone["draw"]["svg"] == 340 and phone["chart"]["svg"] == 300
+
+
+PHONE = ONE_SCREEN + """
+setTimeout(function () {
+  var got = seen(), found = [], kept = [];
+  var note = function () { found = found.concat(targets()); };
+  var click = function (e) { e.dispatchEvent(new MouseEvent("click", { bubbles: true })); };
+  got.still = still();
+  got.boxes = all("#drill-draw .run-node .run-box").map(function (e) { return box(e).height; });
+  note();
+  all("#drill details").forEach(function (d) { d.open = true; });
+  note();
+  var resume = one("#drill .act-resume");
+  if (resume) { resume.click(); note(); }
+  one(".pane-all").click(); note();
+  click(one('[data-box="rev:correctness"]')); note();
+  got.reviewer = all("#drill-pane .pane-row").length;
+  if (resume) one("#drill-swap").click();
+  got.swapped = seen().chart;
+  all("#drill-chart .tc-row").forEach(function (row) {
+    got.still = got.still.concat(still());
+    click(row); note();
+    var entries = all("#drill-pane .pane-row");
+    kept.push({ row: row.getAttribute("data-k"), height: box(row).height, width: box(row).width,
+                entries: entries.map(function (e) { return e.textContent; }) });
+    entries[0].click(); note();
+    kept[kept.length - 1].pushed = one("#drill-pane h2.it-h").textContent;
+    one("#drill-pane .pane-back").click();
+  });
+  got.targets = found;
+  got.rows = kept;
+  got.after = page();
+  window.parent.postMessage(JSON.stringify(got), "*");
+}, 500);
+"""
+
+
+@pytest.mark.parametrize("which", ["four", "parked", "many"])
+def test_a_phone_is_one_column_of_44_px_targets(header_snapshot, campaign_doc, tmp_path, which):
+    doc = screen_campaign(campaign_doc, which)
+    doc["facts"]["decisions"] = [{"ts": "2026-12-25T10:07:00Z", "seq": 1, "by": "conductor",
+                                  "kind": "resume", "text": "go on"}]
+    got, = framed(header_snapshot, tmp_path, doc, PHONE, [[390, 844]])
+    assert got["scroll"] <= got["view"] and got["after"]["scroll"] <= got["after"]["view"]
+    assert got["ident"]["bottom"] <= got["flow"]["top"] and got["flow"]["bottom"] <= got["time"]["top"]
+    assert got["time"]["bottom"] <= got["pane"]["top"]
+    assert got["draw"]["svg"] == 340 and got["draw"]["inner"] > got["draw"]["width"]
+    small = [t for t in got["targets"] if t["width"] < 43.5 or t["height"] < 43.5]
+    assert got["targets"] and not small, small
+    assert min(got["boxes"]) >= 44
+    assert len(got["still"]) > 3 and not any(e["tab"] or e["pointer"] != "none" for e in got["still"])
+    assert got["swapped"]["svg"] == 300 and got["swapped"]["drawn"] >= 900
+    # every visit and decision is behind its row's item, every finding behind its reviewer's
+    visits = sum(len(r["entries"]) for r in got["rows"] if r["row"] != "row:decision")
+    assert visits == len(doc["facts"]["visits"])
+    assert [r["entries"][0].split(" · ")[1] for r in got["rows"] if r["row"] == "row:decision"] == ["resume"]
+    assert all(r["height"] == pytest.approx(44, abs=0.5) and r["width"] >= 900 for r in got["rows"])
+    # SPEC-0657 heads an opened visit: the spec and closing stages have no round
+    heads = {"row:spec": "Spec", "row:implement": "Implement, round ", "row:gate": "Gates, round ",
+             "row:review": "Review, round ", "row:close": "Closing", "row:decision": "Decision: "}
+    assert all(r["pushed"].startswith(heads[r["row"]]) for r in got["rows"])
+    assert got["reviewer"] >= (25 if which == "many" else 0)
+
+
+HOME = """
+setTimeout(function () {
+  var seen = function () {
+    return [document.body.classList.contains("is-run"), getComputedStyle(document.getElementById("legend")).display];
+  };
+  var got = [seen()];
+  location.hash = "#/roadmap";
+  setTimeout(function () {
+    got.push(seen());
+    var out = document.body.appendChild(document.createElement("pre"));
+    out.id = "layout";
+    out.textContent = JSON.stringify(got);
+  }, 200);
+}, 500);
+"""
+
+
+def test_only_the_home_page_hides_the_shared_legend_outside_a_campaign(header_snapshot, tmp_path):
+    # SPEC-0661 drops the legend on home; the other views keep it, and none of them is `is-run`
+    out = tmp_path / "home.html"
+    out.write_text(page(header_snapshot, HOME), encoding="utf-8")
+    assert measure(out, 1280) == [[False, "none"], [False, "block"]]
+
+
+def test_five_reviewers_make_a_drawing_that_scrolls_in_its_panel(header_snapshot, campaign_doc, tmp_path):
+    doc = stepped_campaign(campaign_doc, ("security", "docs"))
+    got, = framed(header_snapshot, tmp_path, doc, SIZES, [[1280, 680]])
+    assert got["draw"]["svg"] == 250 + 2 * 48 > got["draw"]["height"]
+    assert got["tall"] == 680
