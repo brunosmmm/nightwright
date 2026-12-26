@@ -4,6 +4,7 @@ import asyncio
 
 from test_agentic_dashboard import _fixture
 from test_tui_queue_tab import SIZE, _desk, _run, press, settle, spy_titles
+from nightwright import worknames as WN
 from nightwright.agentic import events as EV
 from nightwright.agentic import mailbox as MB
 from nightwright.tui import agentic_model as AM
@@ -273,7 +274,7 @@ def test_new_message_end_to_end_selects_the_target_inbox_and_maps_the_campaign(t
             assert camp_choices[0] == "(none)"
             label = camp_choices[1]
             cid = label.split()[0]
-            assert label == f"{cid}  {S_spec(cfg, cid)}"
+            assert label == f"{cid}  {WN.plain_name(WN.message_names(cfg, campaign=cid))}"
             assert "SPEC-0001-merged" not in [c.split()[0] for c in camp_choices[1:]]
             (m,) = sent(cfg, STEWARD)
             assert (m["from"], m["kind"], m["campaign"], m["re"]) == ("human", "request", cid, None)
@@ -291,10 +292,6 @@ def test_new_message_end_to_end_selects_the_target_inbox_and_maps_the_campaign(t
 
     _run(drive())
 
-
-def S_spec(cfg, cid):
-    from nightwright.agentic import store
-    return store.read_state(cfg, cid).get("spec_id") or ""
 
 
 def test_new_message_cancel_and_esc_at_each_step_write_nothing(tmp_path):

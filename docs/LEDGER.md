@@ -337,10 +337,14 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
 - **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (0/0 done · 9 breakdown open)
   - _(no child specs yet)_
-- **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (3/3 done · 10 breakdown open · 8 remainders open)
+- **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (7/7 done · 10 breakdown open · 6 remainders open)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
   - [x] [SPEC-0682](./specs/0682-show-an-idea-and-its-spec-together-everywhere.md) Project tag and both numbers on the queue, campaign and ideas terminal surfaces — done
+  - [x] [SPEC-0690](./specs/0690-roadmap-page-by-project-selector-sections-true.md) Roadmap page by project: selector, sections, true waits — done
+  - [x] [SPEC-0691](./specs/0691-roadmap-lane-layout-fewer-crossings-long-chains.md) Roadmap lane layout: fewer crossings, long chains wrapped — done
+  - [x] [SPEC-0692](./specs/0692-dashboard-project-tag-and-both-numbers-on-every.md) Dashboard: project tag and both numbers on every item — done
+  - [x] [SPEC-0693](./specs/0693-messages-and-remaining-terminal-views-name.md) Messages and remaining terminal views name project, idea and spec — done
 - **[SPEC-0694](./specs/0694-speed-the-nw-cli-on-large-data.md) — Speed the nw CLI on large data** · accepted · (0/6 done · 6 breakdown open · 1 remainders open)
   - [ ] [SPEC-0695](./specs/0695-event-log-reads-bounded-by-what-is-new.md) Event log: append, idle poll and followers read only what is new — in-progress
   - [ ] [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) Ideas and specs commands read each spec and org file once — in-progress
@@ -997,6 +1001,10 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0684](./specs/0684-gate-runs-use-24-cpus.md) | Gate test runs use 24 cpus | feature | done | — | 2026-12-26 |
 | [SPEC-0686](./specs/0686-a-merged-red-base-fix-clears-the-red-flag-at-once.md) | A merged red-base fix clears the red flag at once when its close gate already passed the same job on the same commit; otherwise the dashboard says it is re-checking | feature | done | — | 2026-12-26 |
 | [SPEC-0689](./specs/0689-two-unreliable-tests-fail-campaigns-status-all.md) | Two unreliable tests fail campaigns: status all hosts, stale server.json | feature | done | — | 2026-12-26 |
+| [SPEC-0690](./specs/0690-roadmap-page-by-project-selector-sections-true.md) | Roadmap page by project: selector, sections, true waits | feature | done | M9: agentic workflow | 2026-12-26 |
+| [SPEC-0691](./specs/0691-roadmap-lane-layout-fewer-crossings-long-chains.md) | Roadmap lane layout: fewer crossings, long chains wrapped | feature | done | M9: agentic workflow | 2026-12-26 |
+| [SPEC-0692](./specs/0692-dashboard-project-tag-and-both-numbers-on-every.md) | Dashboard: project tag and both numbers on every item | feature | done | M9: agentic workflow | 2026-12-26 |
+| [SPEC-0693](./specs/0693-messages-and-remaining-terminal-views-name.md) | Messages and remaining terminal views name project, idea and spec | feature | done | M9: agentic workflow | 2026-12-26 |
 
 ## Superseded / rejected
 

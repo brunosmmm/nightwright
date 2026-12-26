@@ -20,7 +20,7 @@ from waits import WAIT_S
 pytestmark = pytest.mark.fast
 
 STATIC = Path(__file__).resolve().parent.parent / "src/nightwright/agentic/dashboard/static"
-SCRIPTS = ("flow.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "home.js", "app.js")
+SCRIPTS = ("flow.js", "worknames.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "home.js", "app.js")
 MEASURE = """
 setTimeout(function () {
   var box = function (e) {
@@ -78,9 +78,10 @@ setTimeout(function () {
 """
 
 
-def page(snapshot, measure_js=MEASURE, stored=None, drill=None):
+def page(snapshot, measure_js=MEASURE, stored=None, drill=None, road=None):
     """index.html with its stylesheet and scripts inlined, and `snapshot` behind `fetch`.
-    `stored` is the theme in `localStorage` before theme.js runs; `drill` answers a campaign."""
+    `stored` is the theme in `localStorage` before theme.js runs; `drill` answers a campaign;
+    `road` answers the roadmap, and the page opens on it."""
     doc = (STATIC / "index.html").read_text(encoding="utf-8")
     doc = re.sub(r'<script src="[^"]*" defer></script>\n', "", doc)
     theme = (STATIC / "theme.js").read_text(encoding="utf-8")
@@ -96,6 +97,11 @@ def page(snapshot, measure_js=MEASURE, stored=None, drill=None):
             "window.fetch = async function (url) { return new Response("
             f"String(url).indexOf('/api/campaigns/') < 0 ? {data} : {campaign}, "
             "{ status: 200, headers: { etag: 'r1' } }); };")
+    if road is not None:
+        answer = json.dumps(json.dumps(road)).replace("</", "<\\/")
+        stub += ("location.hash = '#/roadmap'; var other = window.fetch;"
+                 "window.fetch = async function (url) { return String(url).indexOf('/api/roadmap') < 0 "
+                 f"? other(url) : new Response({answer}, {{ status: 200, headers: {{ etag: 'm' }} }}); }};")
     sources = [stub, *((STATIC / n).read_text(encoding="utf-8") for n in SCRIPTS), measure_js]
     scripts = "".join(f"<script>{s}</script>\n" for s in sources)
     head, _, tail = doc.rpartition("</body>")
@@ -1071,3 +1077,183 @@ def test_an_opened_items_runs_are_folded_and_stay_open(header_snapshot, campaign
     got, = framed(header_snapshot, tmp_path, stepped_campaign(campaign_doc), FOLD_MEASURE, [[1280, 680]])
     assert got["closed"] and got["summary"] == "Runs and cost" and got["inside"] >= 1, got
     assert got["kept"] and got["idle"], got
+
+
+# ---- SPEC-0692: the project tag and both numbers ------------------------------------------------
+
+NAMES_MEASURE = """
+setTimeout(function () {
+  var bad = [], d = document.documentElement;
+  var within = function (e) {                     /* `e` lies inside every box that clips it */
+    var r = e.getBoundingClientRect();
+    for (var p = e.parentElement; p && p !== document.body; p = p.parentElement) {
+      var s = getComputedStyle(p), b = p.getBoundingClientRect();
+      if (s.overflowX !== "visible" && (r.left < b.left - 1 || r.right > b.right + 1)) return false;
+      if (s.overflowY === "hidden" && (r.top < b.top - 1 || r.bottom > b.bottom + 1)) return false;
+    }
+    return r.width > 0 && r.right <= window.innerWidth + 1;
+  };
+  var check = function (where) {
+    document.querySelectorAll(where + " .pj, " + where + " .np").forEach(function (e) {
+      if (!e.getClientRects().length) return;
+      if (e.getClientRects().length > 1 || e.scrollWidth > e.clientWidth + 1 && e.clientWidth || !within(e))
+        bad.push([where, e.textContent]);
+    });
+  };
+  var all = function (q) { return Array.from(document.querySelectorAll(q)); };
+  var row = document.querySelector(".dock button.q");
+  if (row) row.click();
+  setTimeout(function () {
+    check("body");
+    var clipped = all(".grid button.it").filter(function (c) { return c.scrollHeight > c.clientHeight + 1; })
+      .map(function (c) { return c.textContent.slice(0, 40); });
+    all(".dock .panel button.q").forEach(function (r) {      /* no row is cut off by its panel */
+      var p = r.closest(".panel").getBoundingClientRect();
+      if (r.getClientRects().length && r.getBoundingClientRect().bottom > p.bottom + 1)
+        clipped.push(r.textContent.slice(0, 40));
+    });
+    var panels = all(".dock .panel").map(function (p) {
+      var more = p.querySelector("h2 button");
+      return { rows: p.querySelectorAll("button.q").length,
+               more: more && !more.hidden ? parseInt(more.textContent, 10) : 0 };
+    });
+    var more = document.querySelector(".grid .more b");
+    /* a title beside the name with room to give: the name may not have wrapped before it */
+    var split = all(".grid button.it > span:first-child").filter(function (h) {
+      var t = h.querySelector(":scope > .el"), np = h.querySelectorAll(".np");
+      return t && np.length > 1 && t.clientWidth > 5 * parseFloat(getComputedStyle(t).fontSize) + 1 &&
+        Math.abs(np[0].getBoundingClientRect().top - np[1].getBoundingClientRect().top) > 1;
+    }).map(function (h) { return h.textContent.slice(0, 80); });
+    var out = document.body.appendChild(document.createElement("pre"));
+    out.id = "layout";
+    out.textContent = JSON.stringify({ bad: bad, clipped: clipped, panels: panels, split: split,
+      large: all(".grid button.it.L").length, cards: all(".grid button.it").length, folded: more ? parseInt(more.textContent.slice(2), 10) : 0,
+      wide: d.scrollWidth - window.innerWidth, tags: all(".pj").length,
+      text: document.body.textContent, title: document.title });
+    if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+  }, 300);
+}, 600);
+"""
+
+
+def named(base, n, queued):
+    """`crowded` with names: cross-project waits on a `BOARDWRIGHT-0002` item and a needs-you bar."""
+    def ident(project, i, spec=None, **more):
+        return {"project": project, "kind": "work", "idea_id": f"IDEA-{1600 + i}",
+                "spec_id": spec or f"SPEC-{i:04d}", **more}
+    board = ident("boardwright", 8, "BOARDWRIGHT-0002")
+    snap = crowded(base, n, 1, queued)
+    snap.update(waiting=[], conductor_handling=[])
+    snap["project_slots"] = {"Meta-Tools": 1, "boardwright": 2, "comfort-assistant": 3}
+    for i, row in enumerate(snap["active"]):
+        row.update(project="comfort-assistant", identity=ident("comfort-assistant", i))
+    snap["active"][0].update(project="boardwright", spec_id="BOARDWRIGHT-0002", identity=board)
+    for i, row in enumerate(snap["backlog"]["rows"]):
+        row.update(project="comfort-assistant", ready=False, blocked_by=["waiting on BOARDWRIGHT-0002 (accepted)"],
+                   identity=ident("comfort-assistant", i, refs={"BOARDWRIGHT-0002": board}))
+    for i, row in enumerate(snap["delivered"]):
+        row.update(project="comfort-assistant", identity=ident("comfort-assistant", i))
+    snap["inbox"]["escalations"][0]["identity"] = board
+    return snap
+
+
+@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("n,queued", [(1, 3), (2, 3), (4, 3), (3, 3), (9, 16)])
+def test_tags_and_numbers_are_whole(header_snapshot, tmp_path, width, height, n, queued):
+    (tmp_path / "home.html").write_text(page(named(header_snapshot, n, queued), NAMES_MEASURE),
+                                        encoding="utf-8")
+    frame = tmp_path / "names.html"
+    frame.write_text(
+        '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+        'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+        'p.textContent = e.data; });</script>'
+        f'<iframe src="home.html" style="border:0;width:{width}px;height:{height}px"></iframe></body>',
+        encoding="utf-8")
+    got = measure(frame, max(width, 800))
+    text = got.pop("text")
+    assert not got["bad"] and not got["clipped"] and got["wide"] <= 0 and got["tags"], got
+    assert not got["split"], got
+    if width > 820 and n in (1, 2, 4):                          # the large cards are drawn
+        assert got["large"] == n, got
+    assert "waits for boardwrightIDEA-1608 / BOARDWRIGHT-0002" in text, got
+    assert got["cards"] + got["folded"] == n, got
+    for panel in got["panels"]:
+        assert panel["rows"] + panel["more"] == queued, got
+
+
+@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+def test_the_campaign_header_names_the_item_whole(header_snapshot, campaign_doc, tmp_path, width, height):
+    doc = json.loads(json.dumps(campaign_doc))
+    doc["state"].update(title="A very long campaign title " * 6, identity={
+        "project": "comfort-assistant", "kind": "work", "idea_id": "IDEA-1608",
+        "spec_id": "BOARDWRIGHT-0002"})
+    doc["project_slots"] = {"comfort-assistant": 3}
+    (tmp_path / "home.html").write_text(page(header_snapshot, NAMES_MEASURE, drill=doc), encoding="utf-8")
+    frame = tmp_path / "campaign.html"
+    frame.write_text(
+        '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+        'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+        'p.textContent = e.data; });</script>'
+        f'<iframe src="home.html#/c/{doc["campaign"]}" style="border:0;width:{width}px;height:{height}px">'
+        '</iframe></body>', encoding="utf-8")
+    got = measure(frame, max(width, 800))
+    text = got.pop("text")
+    assert not got["bad"] and got["wide"] <= 0, got
+    assert "comfort-assistantIDEA-1608 / BOARDWRIGHT-0002" in text, got
+    assert got["title"] == "IDEA-1608 / BOARDWRIGHT-0002 \u00b7 comfort-assistant \u00b7 nightwright", got
+
+
+ROAD_MEASURE = """
+setTimeout(function () {
+  var d = document.documentElement;
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify({ view: d.clientWidth, scroll: d.scrollWidth,
+    blocks: document.querySelectorAll(".road-block").length,
+    projects: document.querySelectorAll(".road-group").length });
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+}, 500);
+"""
+
+
+def roadmap(names):
+    """Per project a chain of five with long titles and ids, an epic card, and a wait on the next
+    project."""
+    long = "A title that does not fit one box " * 4 + "x" * 60
+    items, epics = [], []
+    for p, name in enumerate(names):
+        for n in range(5):
+            items.append({
+                "key": f"{name}/S-{n}", "project": name, "id": f"S-{n}", "kind": "spec",
+                "idea_id": f"IDEA-{p}{n}00", "spec_id": "none" if n % 2 else f"SPEC-{p}{n}00",
+                "title": long, "short_title": long, "epic": "none", "state": "none", "started": False,
+                "row": "none", "needs": [f"S-{n - 1}"] if n else [], "other_waits": [],
+                "remote_waits": [] if n else [{"ref": "x", "project": names[(p + 1) % len(names)],
+                                                "key": f"{names[(p + 1) % len(names)]}/S-1"}],
+                "section": "blocked"})
+        epics.append({"key": f"{name}/E", "project": name, "id": "E", "title": long, "short_title": long,
+                      "finished": 3, "dropped": 1, "total": 40, "row": "none"})
+    return {"summary": {"running": 0, "queued": 0, "slots": {"free": 1}, "finished": 0, "ideas": 0},
+            "sections": [], "ideas": [], "map": {"items": items, "epics": epics},
+            "projects": [{"name": n, "slot": i, "parked": 1, "running": 1, "queued": 0, "items": 5,
+                          "ideas": 0} for i, n in enumerate(names)]}
+
+
+@pytest.mark.parametrize("count", [2, 8])
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_the_roadmap_never_scrolls_sideways(header_snapshot, tmp_path, count, scheme):
+    """SPEC-0690: at 1440 and 390 px, with long titles and long project names."""
+    names = [f"project-with-a-rather-long-name-{n}" for n in range(count)]
+    doc = page(header_snapshot, ROAD_MEASURE, stored=scheme, road=roadmap(names))
+    (tmp_path / "road.html").write_text(doc, encoding="utf-8")
+    for width in (1440, 390):
+        frame = tmp_path / f"frame{width}.html"
+        frame.write_text(
+            '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+            'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+            'p.textContent = e.data; });</script>'
+            f'<iframe src="road.html" style="border:0;width:{width}px;height:844px"></iframe></body>',
+            encoding="utf-8")
+        got = measure(frame, max(width, 800), scrollbars=False)
+        assert (got["blocks"], got["projects"]) == (5 * count, count), got
+        assert got["scroll"] <= got["view"], (width, got)

@@ -11,7 +11,7 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from rich.text import Text
 
@@ -25,6 +25,7 @@ class Snapshot:
     payload: dict           # the nw.digest.v1 dict, `prose` attached
     signature: tuple
     age_s: int | None       # now - generated_at at load time (None when unparseable)
+    names: dict = field(default_factory=dict, compare=False)
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,7 @@ class DigestRow:
     detail: str
     command: str
     campaign: str | None
+    names: dict = field(default_factory=dict, compare=False)     # SPEC-0693: ready, with `tag`
 
 
 def _stat(path):
@@ -79,14 +81,28 @@ def load_snapshot(cfg, now=None) -> Snapshot | None:
     if not _valid(payload):
         return None
     digest.attach_prose(cfg, payload, generate=False)
-    return Snapshot(payload, sig, payload_age(payload, now))
+    return Snapshot(payload, sig, payload_age(payload, now), _names(cfg, payload))
+
+
+def _names(cfg, payload) -> dict:
+    """Item key -> ready names; a name never fails the snapshot."""
+    try:
+        resolve = digest.work_namer(cfg)
+        found = {}
+        for cls in ("needs_you", "fyi"):
+            for it in payload.get(cls) or []:
+                it = _dict(it)
+                found[str(it.get("key") or "")] = resolve(_dict(it.get("ref")))
+        return found
+    except Exception:                       # noqa: BLE001
+        return {}
 
 
 def _dict(v) -> dict:
     return v if isinstance(v, dict) else {}
 
 
-def rows(payload) -> list[DigestRow]:
+def rows(payload, names=None) -> list[DigestRow]:
     """`needs_you` items then `fyi` items, in payload order."""
     out = []
     for cls in ("needs_you", "fyi"):
@@ -98,7 +114,8 @@ def rows(payload) -> list[DigestRow]:
                 title=str(it.get("title") or ""),
                 age_s=it.get("age_s") if isinstance(it.get("age_s"), int) else 0,
                 detail=str(it.get("detail") or ""), command=str(it.get("command") or ""),
-                campaign=campaign if isinstance(campaign, str) and campaign else None))
+                campaign=campaign if isinstance(campaign, str) and campaign else None,
+                names=(names or {}).get(str(it.get("key") or ""), {})))
     return out
 
 
@@ -160,7 +177,7 @@ def refresh_facts(cfg, now=None) -> Snapshot:
     payload = digest.build(cfg, now=now)
     digest.write_last(cfg, payload)
     digest.attach_prose(cfg, payload, generate=False)
-    return Snapshot(payload, digest_signature(cfg), payload_age(payload, now))
+    return Snapshot(payload, digest_signature(cfg), payload_age(payload, now), _names(cfg, payload))
 
 
 def generate_prose(cfg, snapshot: Snapshot, now=None) -> Snapshot:
@@ -176,7 +193,7 @@ def generate_prose(cfg, snapshot: Snapshot, now=None) -> Snapshot:
     except Exception as e:      # noqa: BLE001 — the tab must outlive any model failure
         payload.setdefault("errors", []).append({"source": "prose", "error": str(e) or repr(e)})
         digest.attach_prose(cfg, payload, generate=False)
-    return Snapshot(payload, digest_signature(cfg), snapshot.age_s)
+    return Snapshot(payload, digest_signature(cfg), snapshot.age_s, snapshot.names)
 
 
 def prose_error(payload) -> str | None:

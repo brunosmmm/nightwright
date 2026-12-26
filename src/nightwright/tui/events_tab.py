@@ -19,6 +19,7 @@ from textual.widgets import DataTable, Input, Static
 
 from .. import report as R
 from . import agentic_model as AM
+from .. import worknames as WN
 from .campaign_detail import OpenCampaign
 
 POLL_S = 2.0
@@ -217,7 +218,7 @@ class EventsView(Horizontal):
             new = [r for r in rows if AM.matches(r, self.event_filter)]
             width = self._text_width()
             for r in new:
-                table.add_row(*self._cells(r, width), key=str(r.id))
+                table.add_row(*self._cells(r, width), key=str(r.id), height=None)
             self.shown.extend(new)
             if new and at_tail:
                 table.move_cursor(row=len(self.shown) - 1)
@@ -231,8 +232,12 @@ class EventsView(Horizontal):
 
     def _cells(self, r, width):
         # Text, never str: DataTable parses a str cell as markup, and event text is untrusted.
+        camp = Text(R._clip(r.campaign, _CAMPAIGN_W))
+        if r.names:                             # SPEC-0693: tag, name, campaign id, unclipped
+            camp = WN.tag_and_name(r.names, stacked=self.app.size.width < WN.STACK_BELOW)
+            camp.append("\n" + r.campaign)
         return (Text(str(r.id)), Text(AM.event_time(r.ts)), Text(r.type, style=r.style),
-                Text(R._clip(r.campaign, _CAMPAIGN_W)), Text(R._clip(r.text, width)))
+                camp, Text(R._clip(r.text, width)))
 
     def _repaint(self, *, tail=False, keep=None) -> None:
         """Rebuild the table from `self.shown`; `keep` (an EventRow, or True for the one under
@@ -242,7 +247,7 @@ class EventsView(Horizontal):
         table.clear()
         width = self._text_width()
         for r in self.shown:
-            table.add_row(*self._cells(r, width), key=str(r.id))
+            table.add_row(*self._cells(r, width), key=str(r.id), height=None)
         if not self.shown:
             return
         index = len(self.shown) - 1
@@ -366,7 +371,10 @@ class EventsView(Horizontal):
         else:
             out = Text()
             for i, r in enumerate(rows):
-                out.append(("\n" if i else "") + f"{r.type} {r.campaign or '-'} {r.text}".strip(),
+                who = r.campaign or "-"
+                if r.names:
+                    who = f"{who} ({WN.plain_name(r.names)})"
+                out.append(("\n" if i else "") + f"{r.type} {who} {r.text}".strip(),
                            style=r.style)
             panel.update(out)
 

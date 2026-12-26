@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from identity_fixtures import without_names_files
 
 from fixtures.dashboard_data import ACTIVE, seed
 from nightwright.agentic import queue as Q
@@ -198,7 +199,7 @@ def test_serving_the_page_writes_nothing(stub):
         get(stub, path)
     out = run_node(stub, "readonly")
     assert out["second_status"] == 304 and out["banner_after"] == ""
-    assert tree(data) == before
+    assert without_names_files(tree(data)) == without_names_files(before)
     assert {m for m, _ in stub.requests if not _.startswith("/__test/")} == {"GET"}
 
 

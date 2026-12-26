@@ -6,6 +6,7 @@ import pytest
 
 from test_agentic_escalations import (AC4, CID, RV, _answer, _camp, _cfg, _esc,
                                       _half_answered, _parked, _reviewed)
+from nightwright import worknames as WN
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import mailbox as MB
 from nightwright.agentic import store as S
@@ -46,7 +47,9 @@ def test_escalation_text_for_an_open_record_shows_every_field(tmp_path):
          facts=["gate red", "two loops"])
     text = AM.escalation_text(cfg, ESC.read(cfg, "ESC-0001")).plain
     assert text.splitlines()[0].startswith("ESC-0001  open  ")
-    for want in (f"campaign {CID}  {CID[:9]}  PARKED", "ship it?\nreally", "  1. yes\n",
+    names = WN.plain_name(WN.message_names(cfg, campaign=CID))     # SPEC-0693: tag and name
+    assert CID[:9] in names
+    for want in (f"campaign {CID}  PARKED\n{names}\n", "ship it?\nreally", "  1. yes\n",
                  "  2. no (recommended)", "facts:", "  - gate red", "  - two loops",
                  "park: loop_exhausted → IMPLEMENTING (immediate)", "notified via none ok",
                  "reminded never", "override (CLI):",
@@ -97,7 +100,7 @@ def test_campaignless_and_gone_campaign_records(tmp_path):
     import shutil
     shutil.rmtree(S.campaign_dir(cfg, CID))
     t = AM.escalation_text(cfg, ESC.read(cfg, "ESC-0002")).plain
-    assert f"campaign {CID}  {CID[:9]}  (campaign gone)" in t
+    assert f"campaign {CID}  (campaign gone)\n" in t and f" / {CID[:9]}\n" in t
     assert "override (CLI):" in t            # still a template, no ids
 
 

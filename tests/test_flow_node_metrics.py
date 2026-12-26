@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from identity_fixtures import without_names_files
 
 from fixtures.dashboard_data import DRILL, seed_drill
 from nightwright.agentic import flow as FL
@@ -257,7 +258,7 @@ def test_building_the_documents_writes_nothing(tmp_path):
                                    S.read_ledger(cfg, DRILL), now=now)
     drilldown = CP.build(cfg, DRILL)
     aggregate = FLR.AggregateReader(cfg).read(now=now)
-    assert tree() == before
+    assert without_names_files(tree()) == without_names_files(before)
     assert "time" in overlay and "time" in drilldown["flow"]
     assert "time" not in aggregate and aggregate["sample"]["campaigns"]
     assert all("work_s" not in n and "wait_s" not in n for n in aggregate["nodes"].values())

@@ -17,7 +17,8 @@ FILES = {"index.html": "text/html; charset=utf-8", "app.js": "application/javasc
          "runpage.js": "application/javascript; charset=utf-8",
          "runpanels.js": "application/javascript; charset=utf-8",
          "runitems.js": "application/javascript; charset=utf-8",
-         "theme.js": "application/javascript; charset=utf-8"}
+         "theme.js": "application/javascript; charset=utf-8",
+         "worknames.js": "application/javascript; charset=utf-8"}
 SVG_NS = "http://www.w3.org/2000/svg"                        # SPEC-0610: createElementNS only
 
 
@@ -29,12 +30,12 @@ def test_read_asset_allow_table():
     for path, name in (("/", "index.html"), ("/app.js", "app.js"), ("/app.css", "app.css"),
                        ("/flow.js", "flow.js"), ("/lanes.js", "lanes.js"), ("/runpage.js", "runpage.js"), ("/runpanels.js", "runpanels.js"),
                        ("/runitems.js", "runitems.js"),
-                       ("/theme.js", "theme.js")):
+                       ("/theme.js", "theme.js"), ("/worknames.js", "worknames.js")):
         data, ctype = assets.read_asset(path)
         assert data == shipped(name).encode("utf-8") and data
         assert ctype == FILES[name]
     assert set(assets.ROUTES) == {"/", "/app.js", "/home.js", "/app.css", "/flow.js", "/lanes.js", "/runpage.js", "/runpanels.js", "/runitems.js",
-                                  "/theme.js"}
+                                  "/theme.js", "/worknames.js"}
 
 
 @pytest.mark.parametrize("path", ["/index.html", "/../x", "/app.js?x=1", "/static/app.js", "",
@@ -52,7 +53,7 @@ FORBIDDEN_JS = ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"
                 'setAttribute("style"', "setAttribute('style'"]
 
 
-@pytest.mark.parametrize("name", ["app.js", "flow.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "theme.js"])
+@pytest.mark.parametrize("name", ["app.js", "flow.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "theme.js", "worknames.js"])
 def test_app_js_forbidden_tokens(name):
     js = shipped(name)
     assert [t for t in FORBIDDEN_JS if t in js] == []
@@ -141,7 +142,11 @@ def test_roadmap_wraps_and_never_scrolls_sideways():
         assert declared(rule)["outline-color"] == "var(--card)", button
     assert re.search(r"\.road-solo \{[^}]*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)", wide)
     for selectors, decls in road_rules():
-        if selectors != [".road-scroll"]:
+        if selectors == [".road-no"]:           # SPEC-0690: each half of `idea / spec` is unbroken
+            assert decls == {"white-space": "nowrap"}
+        elif selectors == ["#road .pj"]:        # SPEC-0690: undoes `.pj`'s nowrap, so a long name wraps
+            assert decls["white-space"] == "normal"
+        elif selectors != [".road-scroll"]:
             assert not {"overflow-x", "white-space", "text-overflow"} & set(decls), selectors
 
 
@@ -177,6 +182,19 @@ def test_roadmap_phone_folds_lanes_and_hides_the_lines():
     assert ".road-col:empty, .road-gap, .road-lines { display: none; }" in phone
     assert ".road-wait.is-wide { display: none; }" in phone
     assert ".road-wait.is-narrow { display: block; }" in phone
+
+
+def test_roadmap_long_chains_wrap_into_bands_of_five():
+    """SPEC-0691: a wrapped graph is five columns wide, with room for the lines between the bands
+    and beside them; on a phone it is one column like any other."""
+    css = re.sub(r"/\*.*?\*/", "", shipped("app.css"), flags=re.S)
+    wide, phone = css.split("@media (max-width: 760px) {")[:2]
+    rule = re.search(r"\.road-graph\.is-wrapped \{([^}]*)\}", wide).group(1)
+    assert "grid-auto-flow: row; grid-template-columns: repeat(5, minmax(10rem, 1fr)); row-gap: 48px;" in rule
+    assert "padding: 0 28px;" in rule
+    assert "var WRAP = 5," in shipped("lanes.js")
+    one = re.search(r"\.road-graph, \.road-graph\.is-wrapped \{([^}]*)\}", phone).group(1)
+    assert "grid-template-columns: minmax(0, 1fr)" in one and "padding: 0;" in one
 
 
 def test_roadmap_phone_fold_button_is_on_the_name_row():

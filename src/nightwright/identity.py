@@ -765,17 +765,38 @@ def _build_links(cfg) -> dict:
     return {"specs": specs, "ideas": ideas, "unreadable": index.unreadable}
 
 
-def link_map(cfg) -> dict:
+def _holds(links, known) -> bool:
+    if isinstance(known, str):
+        return _canon(known) in links["ideas"]
+    project, spec_id = known
+    return f"{project or INTERNAL_PROJECT}\t{_canon(spec_id)}" in links["specs"]
+
+
+def link_map(cfg, *, known=None) -> dict:
     """SPEC-0682: the links `Index` finds, cached in `<data_dir>/cache/identity-links.json` and
     rebuilt only when a file they come from changes. `specs` is keyed `project\\tSPEC-ID`, `ideas`
-    by idea id. A failed read yields an empty, `unreadable` map, never an error."""
+    by idea id. A failed read yields an empty, `unreadable` map, never an error.
+
+    SPEC-0693: when `known` (a `(project, spec_id)` pair or an idea id) is in the cached map, that
+    map is returned without the signature check: a message must not wait for a rebuild."""
     try:
         data_dir = Path(cfg["data_dir"])
+        cache = data_dir / "cache" / "identity-links.json"
+        if known is not None:
+            memo = _LINKS_MEMO.get(str(data_dir))
+            if memo and _holds(memo[1], known):
+                return memo[1]
+            try:
+                doc = json.loads(cache.read_text(encoding="utf-8"))
+                links = {k: doc[k] for k in ("specs", "ideas", "unreadable")}
+                if _holds(links, known):
+                    return links
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
         signature = _links_signature(cfg)
         memo = _LINKS_MEMO.get(str(data_dir))
         if memo and memo[0] == signature:
             return memo[1]
-        cache = data_dir / "cache" / "identity-links.json"
         links, fresh = None, True
         try:
             doc = json.loads(cache.read_text(encoding="utf-8"))

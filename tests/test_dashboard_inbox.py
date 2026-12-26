@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 import pytest
+from identity_fixtures import without_names_files
 
 from fixtures.dashboard_data import (DEC_QUESTION, I_ANS, I_BAD, I_DEC, I_DIRTY,
                                      I_OFF, I_WD, LONG_DETAIL, UNMET_AC, seed_inbox)
@@ -42,7 +43,7 @@ def test_entries_are_the_open_records_in_created_order_with_every_field(fx, inbo
     assert {r["id"] for r in ESC.list_all(fx["cfg"], "open")} == {e["id"] for e in escs}
     for e in escs:
         if e["id"] != "ESC-0005":
-            assert set(e) == ENTRY_KEYS, (e["id"], set(e) ^ ENTRY_KEYS)
+            assert set(e) - {"identity"} == ENTRY_KEYS, (e["id"], set(e) ^ ENTRY_KEYS)
     e = by_id(inbox)["ESC-0001"]
     assert e["question"] == "Waive the review?" and e["question_text"] == DEC_QUESTION
     assert e["options"] == [{"n": 1, "label": "Waive and resume"}, {"n": 2, "label": "Abandon"}]
@@ -152,7 +153,7 @@ def test_parks_are_needs_you_rows_without_an_open_escalation(fx, inbox):
     assert I_DIRTY in {r["campaign"] for r in dp["conductor_handling"]}
     assert "main_dirty" not in IB.HOST_FIX
     for cid, p in parks.items():
-        assert set(p) == set(rows[cid]) | {"inbox_state", "fix"}
+        assert set(p) == set(rows[cid]) | {"inbox_state", "fix", "identity"}
         assert SN._strip({k: p[k] for k in rows[cid]}) == SN._strip(rows[cid])
     assert parks[I_OFF]["inbox_state"] == "needs_host"
     assert parks[I_OFF]["fix"] == (
@@ -210,7 +211,7 @@ def test_build_inbox_writes_nothing(fx):
     for _ in range(5):
         IB.build_inbox(fx["cfg"], Q.dashboard_payload(fx["cfg"])["needs_you"])
         SN.build(fx["cfg"])
-    assert tree(fx["data"]) == before
+    assert without_names_files(tree(fx["data"])) == without_names_files(before)
 
 
 def test_effects_match_nw_conduct_row():

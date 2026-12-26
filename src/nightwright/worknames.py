@@ -33,6 +33,92 @@ def work_name(names: dict, *, stacked: bool = False, fallback: str = "") -> str:
         "no spec yet" if spec in _NO_VALUE else str(spec)))
 
 
+def plain_name(names: dict) -> str:
+    """SPEC-0693: `<project> <work name>` on one line, no color; a merge or a repair keeps its
+    present name (`label`)."""
+    project = names.get("project")
+    work = work_name(names, fallback=str(names.get("label") or names.get("kind") or ""))
+    return f"{'no project' if project in _NO_VALUE else project} {work}".rstrip()
+
+
+def message_names(cfg, state=None, *, project=None, campaign=None, spec_id=None,
+                  idea_id=None) -> dict:
+    """SPEC-0693: the names a message carries, from a campaign state, a campaign id or bare ids.
+    Never raises: on any failure it keeps what the arguments or the state carry."""
+    try:
+        from .agentic import queue as Q, store
+        if state is None and campaign:
+            try:
+                state = store.read_state(cfg, campaign)
+            except (OSError, ValueError, KeyError):
+                state = None
+        if state and I._campaign_kind(state) != "work":     # no links to look up (no rebuild)
+            names = I.names_of_campaign({"specs": {}, "ideas": {}}, state)
+            return {**names, "label": Q.campaign_label(state)}
+        if state:
+            project = state.get("project") or project or I.INTERNAL_PROJECT
+            spec_id = state.get("spec_id") or spec_id
+            idea_id = (state.get("idea") or {}).get("id") or idea_id
+        known = (project, spec_id) if spec_id else (idea_id or None)
+        links = I.link_map(cfg, known=known)
+        if state:
+            return {**I.names_of_campaign(links, {**state, "project": project}), "label": None}
+        if spec_id:
+            names = I.names_of_spec(links, project or I.INTERNAL_PROJECT, spec_id)
+            if names["idea_id"] == I.UNKNOWN and idea_id:
+                names["idea_id"] = idea_id
+            return names
+        if idea_id:
+            found = I.names_of_idea(links, idea_id)
+            if found:
+                return found[0]
+    except Exception:                                   # noqa: BLE001 - a name never fails a message
+        pass
+    try:
+        state = state or {}
+        project = project or state.get("project")
+        spec_id = spec_id or state.get("spec_id")
+        idea_id = idea_id or (state.get("idea") or {}).get("id")
+    except (AttributeError, TypeError):
+        pass
+    return {"project": project or I.UNKNOWN, "kind": "work", "idea_id": idea_id or I.UNKNOWN,
+            "spec_id": spec_id or I.UNKNOWN}
+
+
+def campaign_ref(cfg, cid: str, state=None, **kw) -> str:
+    """`<campaign id> (<project> IDEA-n / SPEC-n)`; the id stays, commands need it. The bare
+    id when nothing is on record."""
+    found = resolve(message_names(cfg, state, campaign=cid, **kw), cid)
+    return f"{cid} ({plain_name(found)})" if found else cid
+
+
+class Cached:
+    """`names(campaign_id)` for line formatters: once per campaign until `clear` (a command or a
+    poll)."""
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self._done: dict = {}
+
+    def __call__(self, cid: str) -> dict:
+        if cid not in self._done:
+            self._done[cid] = message_names(self.cfg, campaign=cid)
+        return self._done[cid]
+
+    def clear(self) -> None:
+        self._done.clear()
+
+
+def resolve(names, cid) -> dict | None:
+    """A formatter's optional `names` argument: the dict itself, or a function of the campaign."""
+    if not cid or names is None:
+        return None
+    found = names(cid) if callable(names) else names
+    if found and all(found.get(k) == I.UNKNOWN for k in ("project", "idea_id", "spec_id")):
+        return None                             # nothing behind it: no invented name
+    return found
+
+
 # ---- project colors ----------------------------------------------------------------------------
 
 def _stored_slots(path: Path):
@@ -153,6 +239,44 @@ def identity_cell(row: dict, *, stacked: bool, tag: bool = False) -> Text:
     return out
 
 
+def tagged(names: dict, *, cfg=None, stacked: bool = False) -> Text:
+    """SPEC-0693: the colored project tag, then the work name. Ready names carry their `tag`."""
+    ready = names.get("tag")
+    out = ready.copy() if ready is not None else project_tag(names.get("project"), cfg=cfg)
+    work = work_name(names, stacked=stacked,
+                     fallback=str(names.get("label") or names.get("kind") or ""))
+    out.append("\n" if stacked else " ")
+    out.append(work, style="")
+    return out
+
+
+def tag_and_name(names: dict, *, stacked: bool = False) -> Text:
+    """Ready names as Text; only the tag without work behind it, nothing for none."""
+    if not names:
+        return Text()
+    if "kind" not in names:
+        return names["tag"].copy()
+    return tagged(names, stacked=stacked)
+
+
+def campaign_cell(namer, cid, *, stacked: bool) -> Text:
+    """SPEC-0693: tag, campaign id and name for a table that names a campaign."""
+    names = namer.known(cid)
+    if names is None:                                    # nothing behind it: no invented name
+        return Text(str(cid))
+    return identity_cell({"campaign": cid, "_names": names}, stacked=stacked, tag=True)
+
+
+def record_names(cfg, rec: dict) -> dict:
+    """SPEC-0693: the names an escalation record carries by itself, for a campaign that is gone:
+    its project and spec, only the tag without a spec, nothing without either."""
+    project = rec.get("project")
+    if rec.get("spec_id"):
+        names = message_names(cfg, project=project, spec_id=rec["spec_id"])
+        return {**names, "tag": project_tag(names.get("project"), cfg=cfg)}
+    return {"tag": project_tag(project, cfg=cfg)} if project else {}
+
+
 def grouped(pairs: list, column: str = "campaign") -> list[dict]:
     """`(source row, table row)` pairs as table rows under one heading row per project, groups in
     the order of their first row."""
@@ -185,6 +309,11 @@ class Namer:
             label = Q.campaign_label(state) if state.get("kind") else (row or {}).get("label")
             self._done[cid] = {**I.names_of_campaign(self.links, state), "label": label}
         return self._done[cid]
+
+    def known(self, cid: str) -> dict | None:
+        """`campaign`'s names, or None for a campaign with no readable state."""
+        from .agentic import store
+        return None if store.campaign_state(self.cfg, cid) is None else self.campaign(cid)
 
     def spec(self, project, spec_id) -> dict:
         """A spec id seen from `project`: a bare `SPEC-NNNN` without one is internal, a

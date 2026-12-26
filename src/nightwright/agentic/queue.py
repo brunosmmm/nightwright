@@ -38,6 +38,7 @@ import yaml
 
 from ..spec_links import link_value
 from .. import specs as SP
+from .. import worknames as WN
 from ..rules import INTERNAL_PROJECT, registered_projects
 from ..spec_scope import idea_project
 from ..specmeta import split_frontmatter
@@ -1754,7 +1755,7 @@ def resolve_dependency_conflicts(cfg, queued: list[dict]) -> None:
             idea = m.group(1)
             if idea in seen:
                 continue
-            text = (f"{st['id']} waits on {idea}. {idea} has no campaign and no spec. "
+            text = (f"{WN.campaign_ref(cfg, st['id'], st)} waits on {idea}. {idea} has no campaign and no spec. "
                     f"Do not queue {idea}.")
             try:
                 M.send(cfg, to="conductor", frm="conductor", kind="request", campaign=st["id"],
@@ -1950,10 +1951,11 @@ STEWARD_NOTIFY_STATES = frozenset({"HANDED_OFF", "MERGED", "PARKED", "ABANDONED"
 _STEWARD_NOTIFIED_KEEP = 20
 
 
-def _steward_notice_text(state: dict, to: str, reason: str) -> str:
+def _steward_notice_text(state: dict, to: str, reason: str, names: dict | None = None) -> str:
     close = state.get("close") or {}
     spec = state.get("spec_id") or (state.get("spec") or {}).get("id") or "-"
-    bits = [f"queue: campaign {state['id']} ({spec}) is {to} ({reason})"]
+    label = WN.plain_name(names) if names else spec
+    bits = [f"queue: campaign {state['id']} ({label}) is {to} ({reason})"]
     if close.get("pr_url"):
         bits.append(f"PR {close['pr_url']}")
     if close.get("merged_sha"):
@@ -1989,7 +1991,8 @@ def _notify_steward(cfg, state: dict, to: str, reason: str, seq, by: str) -> Non
         return
     try:
         M.send(cfg, to=addr, frm="conductor", kind="info", campaign=state["id"],
-               needs_reply=False, text=_steward_notice_text(state, to, reason))
+               needs_reply=False,
+               text=_steward_notice_text(state, to, reason, WN.message_names(cfg, state)))
     except Exception as e:                # noqa: BLE001 — a mail failure never undoes the transition
         try:
             store.append_event(cfg, state["id"], "note", {
@@ -2647,7 +2650,7 @@ def _worktree_conflict_mail(cfg, state: dict, worktree: Path, status: str) -> No
     if marker in mailed:
         return
     repo = state.get("repo") or {}
-    text = (f"{state['id']} already has worktree {worktree} on {repo.get('branch')}, "
+    text = (f"{WN.campaign_ref(cfg, state['id'], state)} already has worktree {worktree} on {repo.get('branch')}, "
             f"and its spec status is {status}. Not opened.")
     try:
         M.send(cfg, to="conductor", frm="conductor", kind="request", campaign=state["id"],
@@ -8796,7 +8799,8 @@ def _cost_escalate(cfg, cid, decision, ledger) -> dict | None:
             return None
         st = store.read_state(cfg, cid)
         question, options, facts = CP.escalation_text(st, decision, CP.review_outcomes(ledger),
-                                                      CP.settings(cfg))
+                                                      CP.settings(cfg),
+                                                      names=WN.message_names(cfg, st))
         kw = {"topic": decision.topic} \
             if "topic" in inspect.signature(ESC.plan_escalate).parameters else {}
         plan = ESC.plan_escalate(cfg, cid, question=question, options=options, recommend=None,

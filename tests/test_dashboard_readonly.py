@@ -4,6 +4,7 @@ the data dir: every file stays byte-identical and no file or directory appears."
 import hashlib
 
 from fixtures.dashboard_data import seed
+from identity_fixtures import without_names_files
 from test_dashboard_cli import run_nw
 from nightwright.agentic import store as S
 from nightwright.agentic.dashboard import snapshot as SN
@@ -42,7 +43,7 @@ def test_snapshot_paths_write_nothing(tmp_path):
     for args in ((), ("--json",)):
         r = run_nw(fx, *args)
         assert r.returncode == 0, r.stderr
-    after = tree(data)
+    after, before = without_names_files(tree(data)), without_names_files(before)
     assert after == before, {k for k in set(after) ^ set(before)} or \
         {k for k in after if after[k] != before.get(k)}
     assert not (S.agentic_dir(cfg) / "dashboard").exists()

@@ -7,6 +7,7 @@ import click
 from rich.table import Table
 
 from .. import render as R
+from .. import worknames as WN
 from ..console import console
 from ..report import _dump_json
 from . import events as E
@@ -173,8 +174,9 @@ def attach(queue_group):
         if tail:
             evs = evs[-tail:]
         if as_text:
+            namer = WN.Cached(cfg)
             for ev in evs:
-                console.print(R.queue_event(ev), highlight=False)
+                console.print(R.queue_event(ev, namer), highlight=False)
             return
         _dump_json({"schema": "nw.events.v1", "events": evs})
 
@@ -214,31 +216,39 @@ def attach(queue_group):
                           highlight=False)
         else:
             console.print("dashboard: [dim]not installed (nw dashboard install)[/]")
+        namer = WN.Namer(cfg)
+        stacked = console.width < WN.STACK_BELOW
+
+        def cell(cid):
+            return WN.campaign_cell(namer, cid, stacked=stacked) if cid else "-"
+
         if st["parked"]:
             t = Table(title="Parked")
-            for col in ("campaign", "spec", "reason", "detail", "cost"):
+            t.add_column("campaign", no_wrap=True)
+            for col in ("reason", "detail", "cost"):
                 t.add_column(col)
             for p in st["parked"]:
                 park = p["park"] or {}
-                t.add_row(p["campaign"], p["label"], str(park.get("reason")),
+                t.add_row(cell(p["campaign"]), str(park.get("reason")),
                           str(park.get("detail") or "")[:60], f"${p['cost_usd']:.2f}")
             console.print(t)
         if st["unanswered_mail"]:
             t = Table(title="Unanswered conductor mail")
-            for col in ("id", "from", "kind", "text"):
-                t.add_column(col)
+            for col in ("id", "from", "kind", "campaign", "text"):
+                t.add_column(col, no_wrap=col == "campaign")
             for m in st["unanswered_mail"]:
                 t.add_row(str(m.get("id")), str(m.get("from")), str(m.get("kind")),
+                          cell(m.get("campaign")) if m.get("campaign") else "",
                           str(m.get("text") or "")[:70])
             console.print(t)
         if st["recent_events"]:
             t = Table(title="Recent events")
             for col in ("#", "type", "campaign", "data"):
-                t.add_column(col)
+                t.add_column(col, no_wrap=col == "campaign")
             for ev in st["recent_events"]:
                 data = " ".join(f"{k}={v}" for k, v in (ev.get("data") or {}).items()
                                 if v not in (None, "", []))
-                t.add_row(str(ev["id"]), ev["type"], str(ev.get("campaign") or "-"), data[:70])
+                t.add_row(str(ev["id"]), ev["type"], cell(ev.get("campaign")), data[:70])
             console.print(t)
 
     @queue_group.command("wakeups")

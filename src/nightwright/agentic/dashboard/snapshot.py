@@ -24,7 +24,7 @@ from . import settings
 SCHEMA = "nw.dashboard.v1"
 TOP_KEYS = ("schema", "generated_at", "rev", "health", "totals", "slots", "gate_pools",
             "active", "needs_you", "conductor_handling", "waiting", "backlog", "delivered",
-            "recent_events", "inbox", "flow_definition", "gate_slots", "spec_reviews", "main")
+            "recent_events", "inbox", "flow_definition", "gate_slots", "spec_reviews", "main", "project_slots")
 RECENT_TYPES = ("merged", "handed_off", "abandoned", "run_failed", "parked", "resumed",
                 "escalation", "escalation_answered", "escalation_withdrawn", "runner_dead",
                 "lease_stale", "cost_warning", "worker_failed")
@@ -326,6 +326,7 @@ def build(cfg, now=None) -> dict:
     from .. import flow as FL
     from .. import queue as Q
     from . import flowcards as FC
+    from . import identity_doc as ID
     from .. import waits as WT
     _require_data_dir(cfg)
     now = now or dt.datetime.now().astimezone()
@@ -384,6 +385,7 @@ def build(cfg, now=None) -> dict:
         "spec_reviews": _dp_section(dp, _spec_reviews),
         "main": _safe(_main_red, cfg),
     }
+    doc = ID.annotate(cfg, doc)                     # SPEC-0692
     doc["rev"] = compute_rev(doc)
     return doc
 

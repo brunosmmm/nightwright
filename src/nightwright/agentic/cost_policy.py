@@ -20,6 +20,7 @@ import re
 import statistics
 from dataclasses import asdict, dataclass, field
 
+from .. import worknames as WN
 from . import divergence as DV
 from . import personas as PS
 from . import store
@@ -404,7 +405,8 @@ def decide(state: dict, profile: dict, ledger, cfg, *, blocked_budget, sett=None
         f"{why}; raise ${cap:.2f} → ${new:.2f} (ceiling ${ceil:.2f}, spent ${total:.2f})"))
 
 
-def escalation_text(state: dict, decision: Decision, outcomes, sett: dict) -> tuple:
+def escalation_text(state: dict, decision: Decision, outcomes, sett: dict, *,
+                    names: dict | None = None) -> tuple:
     """`(question, options, facts)` of the human-only escalation a `decide` escalation files."""
     f = decision.facts
     cap, ceil, base = f.get("cap_usd") or 0.0, f.get("ceiling_usd") or 0.0, f.get("base_cap_usd") or 0.0
@@ -413,6 +415,8 @@ def escalation_text(state: dict, decision: Decision, outcomes, sett: dict) -> tu
         if decision.topic == TOPIC_CEILING \
         else min(float(ceil), _ceil_cent(float(cap) + max(step, f.get("blocked_budget_usd") or 0.0)))
     label = state.get("spec_id") or (state.get("idea") or {}).get("id") or state.get("id")
+    if names:
+        label = f"{state.get('id')} ({WN.plain_name(names)})"
     what = "would cross its spend ceiling" if decision.topic == TOPIC_CEILING else "is not converging"
     question = (f"{label} is parked at its cost cap (${f.get('spent_usd', 0):.2f} of "
                 f"${float(cap):.2f}) and {what}: {decision.why}. The cost-cap policy "

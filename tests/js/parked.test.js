@@ -248,3 +248,17 @@ test("whose move: the queue's own resume, an open question, and a second park dr
   await t.clock.advance(61000, settle);
   assert.ok(!text(t, "drill-state").includes("Sent to the conductor."));
 });
+
+test("SPEC-0692: the resume and abandon forms say which item, above the submit button", async () => {
+  const t = await parked();
+  t.body = { ...t.body, project_slots: { "Meta-Tools": 1 }, state: { ...t.body.state,
+    identity: { project: "Meta-Tools", kind: "work", idea_id: "IDEA-1630", spec_id: "SPEC-0655" } } };
+  await t.clock.advance(61000, settle);
+  for (const name of ["act-resume", "act-abandon"]) {
+    await click(t, name);
+    const form = byClass(t, "drill-state", "act-form")[0];
+    const at = form.children.findIndex((c) => c.classList && c.classList.contains("ident-line"));
+    assert.ok(at >= 0 && at < form.children.length - 1, name);
+    assert.equal(form.children[at].textContent, "Meta-ToolsIDEA-1630 / SPEC-0655");
+  }
+});

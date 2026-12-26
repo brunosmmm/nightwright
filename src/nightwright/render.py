@@ -140,7 +140,7 @@ def campaign_event(ev: dict) -> Text:
     return t
 
 
-def queue_event(ev: dict) -> Text:
+def queue_event(ev: dict, names=None) -> Text:
     """`nw queue events --text` line (same words as `events.summary_line`)."""
     etype = ev.get("type", "?")
     style = ("red" if any(w in etype for w in ("fail", "dead", "stale", "stuck"))
@@ -152,6 +152,9 @@ def queue_event(ev: dict) -> Text:
     t.append(etype, style=style)
     t.append(" ")
     t.append(ev.get("campaign") or "-", style="bold")
+    from .worknames import plain_name, resolve
+    if found := resolve(names, ev.get("campaign")):
+        t.append(f" ({plain_name(found)})")
     bits = [(k, v) for k, v in (ev.get("data") or {}).items() if v not in (None, "", [])]
     for k, v in bits:
         t.append(" ")
@@ -160,7 +163,7 @@ def queue_event(ev: dict) -> Text:
     return t
 
 
-def message(m: dict) -> Text:
+def message(m: dict, names=None) -> Text:
     """Mailbox line (same words as `mailbox.summary_line`)."""
     t = Text()
     t.append(m["id"], style="dim")
@@ -171,6 +174,9 @@ def message(m: dict) -> Text:
     if m.get("campaign"):
         t.append(" ")
         t.append(f"[{m['campaign']}]", style="bold")
+        from .worknames import plain_name, resolve
+        if found := resolve(names, m["campaign"]):
+            t.append(f" ({plain_name(found)})")
     if m.get("re"):
         t.append(f" re={m['re']}", style="dim")
     t.append(": ")

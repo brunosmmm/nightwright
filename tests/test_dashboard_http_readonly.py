@@ -4,8 +4,9 @@ import http.client
 import json
 
 from fixtures.dashboard_data import ACTIVE, seed
+from identity_fixtures import without_names_files
 from test_dashboard_readonly import tree
-from test_dashboard_serve_cli import dash, get, start, stop, wait_server
+from test_dashboard_serve_cli import dash, get, start, stop, wait_server, wait_loaded
 from test_dashboard_snapshot import ledger_run_end
 from waits import until
 import pytest
@@ -17,8 +18,8 @@ ALLOWED = {"audit.jsonl", "audit.jsonl.1", "server.json", "server.lock",
 
 
 def outside(data):
-    return {k: v for k, v in tree(data).items()
-            if k != "agentic/dashboard" and not k.startswith("agentic/dashboard/")}
+    return without_names_files({k: v for k, v in tree(data).items()
+            if k != "agentic/dashboard" and not k.startswith("agentic/dashboard/")})
 
 
 def raw(port, method, path, headers, body=None):
@@ -37,6 +38,7 @@ def test_server_writes_nothing_outside_its_directory(tmp_path):
     try:
         rec = wait_server(fx, proc)
         port = rec["port"]
+        wait_loaded(port)           # SPEC-0692: the first build reads the link map
         auth = {"Authorization": "Bearer junk"}             # ignored on loopback (SPEC-0428)
         before = outside(data)
 

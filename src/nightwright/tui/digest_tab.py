@@ -17,6 +17,7 @@ from textual.css.query import NoMatches
 from textual.widgets import DataTable, Static
 
 from .. import report as R
+from .. import worknames as WN
 from . import digest_model as DM
 from .campaign_detail import OpenCampaign
 
@@ -162,7 +163,7 @@ class DigestView(Horizontal):
         old_index = table.cursor_row
         key = keep if isinstance(keep, str) else (self.current_key() if keep else None)
         snap = self.snapshot
-        self.rows = DM.rows(snap.payload) if snap else []
+        self.rows = DM.rows(snap.payload, snap.names) if snap else []
         table.clear()
         self._row_keys, self._ages = [], []
         width = self._title_width()
@@ -172,8 +173,15 @@ class DigestView(Horizontal):
             rk = r.key if n == 1 else f"{r.key}#{n}"
             age = DM.age_label(DM.row_age(r, snap.age_s if snap else None))
             style = "red" if r.cls == "needs_you" else "dim"
+            title = Text(R._clip(r.title, width), style=style)
+            if r.names:                     # SPEC-0693: tag and name lead, never clipped
+                stacked = self.app.size.width < WN.STACK_BELOW
+                name = WN.tag_and_name(r.names, stacked=stacked)
+                name.append("\n" if stacked else " ")
+                room = width if stacked else max(10, width - max(map(len, name.plain.split("\n"))))
+                title = name + Text(R._clip(r.title, room), style=style)
             table.add_row(Text(r.cls, style=style), Text(r.kind, style=style),
-                          Text(R._clip(r.title, width), style=style), Text(age), key=rk)
+                          title, Text(age), key=rk, height=None)
             self._row_keys.append(rk)
             self._ages.append(age)
         index = 0

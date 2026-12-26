@@ -9,6 +9,7 @@ from rich.text import Text
 
 from .. import completion as C
 from .. import render as R
+from .. import worknames as WN
 from ..console import console
 from ..report import _dump_json
 from . import escalations as ESC
@@ -41,6 +42,18 @@ def _age(rec, now) -> str:
     return f"{int(s // 3600)}h" if s >= 3600 else f"{int(s // 60)}m" if s >= 60 else f"{int(s)}s"
 
 
+def _print_work(cfg, namer, rec) -> None:
+    """SPEC-0693: the tag and name line: the campaign's, else what the record carries."""
+    cid = rec.get("campaign")
+    if not cid:                                         # no campaign: no name line, only the tag
+        if rec.get("project"):
+            console.print(WN.project_tag(rec["project"], cfg=cfg))
+    elif (names := namer.known(cid)) is not None:
+        console.print(WN.tagged(names, cfg=cfg))
+    elif names := WN.record_names(cfg, rec):             # campaign gone: the record's own
+        console.print(WN.tag_and_name(names))
+
+
 @escalations_group.command("list")
 @click.option("--all", "show_all", is_flag=True, help="every status, not only open")
 @click.option("--json", "as_json", is_flag=True, help="emit nw.escalation.list.v1 JSON")
@@ -56,12 +69,35 @@ def escalations_list(cfg, show_all, as_json):
         return
     import datetime as dt
     now = dt.datetime.now().astimezone()
+    namer = WN.Namer(cfg)
+    if console.width < WN.STACK_BELOW:                              # SPEC-0693: blocks
+        for i, r in enumerate(recs):
+            if i:
+                console.print()
+            console.print("  ".join((r["id"], r.get("status", "?"), _age(r, now),
+                                     ESC.topic_of(r) or "-", ESC.auto_marker(r, now),
+                                     f"options {len(r.get('options') or [])}")),
+                          markup=False, highlight=False)
+            cid = r.get("campaign")
+            _print_work(cfg, namer, r)
+            if cid:
+                console.print(cid, markup=False, highlight=False)
+            console.print(Text(str(r.get("question", ""))))
+        return
     table = Table(title=f"Escalations  ({len(recs)} shown)")
     for col in ("id", "age", "campaign", "status", "topic", "auto", "question", "options"):
-        table.add_column(col, max_width=60 if col == "question" else None,
-                         overflow="fold", no_wrap=col in ("id", "status", "age", "topic", "auto"))
+        table.add_column(col, max_width=60 if col == "question" else None, overflow="fold",
+                         no_wrap=col in ("id", "status", "age", "topic", "auto", "campaign"))
     for r in recs:
-        table.add_row(r["id"], _age(r, now), r.get("campaign") or "-", r.get("status", "?"),
+        cid = r.get("campaign")
+        if not cid:
+            work = WN.project_tag(r["project"], cfg=cfg) if r.get("project") else "-"
+        elif namer.known(cid) is not None:
+            work = WN.campaign_cell(namer, cid, stacked=False)
+        else:                                           # campaign gone: the record's own
+            own = WN.tag_and_name(WN.record_names(cfg, r))
+            work = Text(" ").join([own, Text(cid)]) if own else Text(cid)
+        table.add_row(r["id"], _age(r, now), work, r.get("status", "?"),
                       ESC.topic_of(r) or "-", ESC.auto_marker(r, now),
                       r.get("question", ""), str(len(r.get("options") or [])))
     console.print(table)
@@ -84,6 +120,7 @@ def escalations_show(cfg, esc_id, as_json):
                                 f"  by {rec.get('by')}  {rec.get('created')}"), highlight=False)
     if rec.get("campaign"):
         console.print(f"campaign: {rec['campaign']}", highlight=False)
+    _print_work(cfg, WN.Namer(cfg), rec)
     console.print(f"\n{rec['question']}\n", highlight=False)
     for o in rec.get("options") or []:
         mark = "  (recommended)" if o["n"] == rec.get("recommendation") else ""

@@ -5,10 +5,12 @@ import os
 
 import click
 from rich.table import Table
+from rich.text import Text
 
 from . import cli_constants as K
 from .. import completion as C
 from .. import render as R
+from .. import worknames as WN
 from ..console import console
 from ..report import _dump_json
 from . import federation as FED
@@ -157,12 +159,29 @@ def mailbox_list(cfg, to, unanswered, as_json):
         _dump_json({"schema": "nw.mailbox.list.v1", "to": addr, "unanswered": unanswered,
                     "messages": msgs})
         return
+    namer = WN.Namer(cfg)
+    if console.width < WN.STACK_BELOW:                              # SPEC-0693: blocks
+        console.print(f"Mailbox {addr}  ({len(msgs)} shown)", markup=False, highlight=False)
+        for msg in msgs:
+            head = [msg["id"], msg["kind"], f"from={msg['from']}"]
+            if msg.get("re"):
+                head.append(f"re={msg['re']}")
+            console.print()
+            console.print("  ".join(head), markup=False, highlight=False)
+            if cid := msg.get("campaign"):
+                if names := namer.known(cid):
+                    console.print(WN.tagged(names, cfg=cfg))
+                console.print(cid, markup=False, highlight=False)
+            console.print(Text(str(msg["text"])))
+        return
     table = Table(title=f"Mailbox {addr}  ({len(msgs)} shown)")
     for col in ("id", "kind", "from", "campaign", "re", "text"):
-        table.add_column(col)
+        table.add_column(col, no_wrap=col == "campaign")
     for m in msgs:
-        table.add_row(m["id"], m["kind"], m["from"], m.get("campaign") or "",
-                      m.get("re") or "", m["text"])
+        cid = m.get("campaign")
+        table.add_row(m["id"], m["kind"], m["from"],
+                      WN.campaign_cell(namer, cid, stacked=False) if cid else "",
+                      m.get("re") or "", Text(str(m["text"])))
     console.print(table)
 
 
@@ -179,5 +198,6 @@ def mailbox_thread(cfg, msg_id, as_json):
     if as_json:
         _dump_json({"schema": "nw.mailbox.thread.v1", "id": msg_id, "messages": msgs})
         return
+    names = WN.Cached(cfg)
     for m in msgs:
-        console.print(R.message(m), highlight=False)
+        console.print(R.message(m, names), highlight=False)

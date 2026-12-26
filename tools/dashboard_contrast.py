@@ -27,7 +27,10 @@ PAIRS: list[tuple[str, str, float]] = (
     + [(fg, tint, TEXT) for fg in ("--fg", "--muted") for tint in ("--c-ok/12", "--c-wait/12")]
     # SPEC-0657: the code of a diff on its removed rows (added rows are the --c-ok tint above)
     + [(fg, "--c-fail/12", TEXT) for fg in ("--fg", "--muted")]
-    + [("--card", "--fg", TEXT)]
+    + [("--card", "--fg", TEXT)]                # also the roadmap's tag without a slot (SPEC-0690)
+    # SPEC-0692, SPEC-0690: a project tag (`--card` on its color; inverted on the needs-you bar)
+    + [("--card", f"--pj-{n}", TEXT) for n in range(1, 9)]
+    + [(f"--pj-{n}", "--c-on-wait", TEXT) for n in range(1, 9)]
 )
 
 ROOT = re.compile(r":root\s*\{([^{}]*)\}")                  # the bare block, never `:root[…]`

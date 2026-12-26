@@ -84,6 +84,7 @@ class Element {
   getBoundingClientRect() { return (this.doc.layout && this.doc.layout(this)) || { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }; }
   setAttribute(k, v) { this.attrs[k] = String(v); this.doc.attrWrites.push([this.tag, k, String(v)]); }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  removeAttribute(k) { delete this.attrs[k]; }
   get textContent() { return this.children.map((c) => c.textContent).join(""); }
   set textContent(v) {
     const s = String(v);

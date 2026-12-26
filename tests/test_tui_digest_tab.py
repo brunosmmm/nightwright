@@ -462,7 +462,10 @@ def test_tab_writes_only_digest_cache_files(tmp_path):
             await wait(app, pilot, lambda: "Two things need you." in text(app, "summary"), "prose")
 
     _run(drive())
-    assert _tree(tmp_path, skip) == before
+    # SPEC-0693: naming the items may write the derived link map and project colors
+    derived = ("identity-links.json", "project-colors.json", "project-colors.json.lock")
+    after = {k: v for k, v in _tree(tmp_path, skip).items() if not str(k).endswith(derived)}
+    assert after == {k: v for k, v in before.items() if not str(k).endswith(derived)}
     digest_dir = D.cache_path(cfg, "last", None).parent
     assert sorted(f.name for f in digest_dir.iterdir()) == ["last.all.json", "prose.all.json"]
     assert _runs(log) == 1

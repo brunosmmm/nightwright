@@ -23,6 +23,11 @@
   --c-time-2: light-dark(#cfe1fa, #1b2f4a);
   --c-time-3: light-dark(#b0cdf6, #1f3d64);
   --c-time-4: light-dark(#8fb8f1, #254b7d);
+  /* SPEC-0692: the project color slots */
+  --pj-1: light-dark(#145a5e, #96dee5); --pj-2: light-dark(#394183, #8296dc);
+  --pj-3: light-dark(#481200, #efc0a6); --pj-4: light-dark(#3f4205, #e7f7aa);
+  --pj-5: light-dark(#056ea3, #71c0fb); --pj-6: light-dark(#5b224b, #d5a1c8);
+  --pj-7: light-dark(#6a6c6f, #99999a); --pj-8: light-dark(#142030, #e4f0fe);
 }
 /* SPEC-0646: the header's choice; static/theme.js sets the attribute */
 :root[data-theme="light"] { color-scheme: light; }
@@ -337,7 +342,7 @@ button.camp.row-head { align-items: baseline; align-content: center; }
 .loop-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.25rem; }
 .loop-bar button[aria-pressed="true"] { border-color: var(--fg); border-width: 2px; font-weight: 700; }
 
-/* SPEC-0638: the queue roadmap, one lane per project. States and marks are words; long text wraps.
+/* SPEC-0638, SPEC-0690: the queue roadmap, lanes under one heading per project. States and marks are words; long text wraps.
    Only a long chain scrolls sideways, inside its own lane. */
 .navlink { display: inline-flex; align-items: center; flex: none; color: inherit; }
 #road { padding: 0.75rem; max-width: 100%; }
@@ -361,6 +366,10 @@ button.camp.row-head { align-items: baseline; align-content: center; }
 .road-scroll { overflow-x: auto; max-width: 100%; padding: 4px; }
 .road-graph { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(10rem, 1fr);
               column-gap: 52px; align-items: center; }
+/* SPEC-0691: a long chain wraps into bands of five columns (lanes.js WRAP); lines pass from one
+   band to the next through the padding and the row gap */
+.road-graph.is-wrapped { grid-auto-flow: row; grid-template-columns: repeat(5, minmax(10rem, 1fr)); row-gap: 48px;
+                         padding: 0 28px; }
 .road-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .road-gap { display: block; height: 6px; }
 .road-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
@@ -372,12 +381,6 @@ button.camp.row-head { align-items: baseline; align-content: center; }
   display: flex; flex-direction: column; justify-content: center; width: 100%; min-width: 0;
   min-height: 56px; padding: 0.5rem 0.75rem; position: relative; z-index: 1;
   color: var(--fg); background: var(--card); border: 1.5px solid var(--grey); border-radius: 8px; }
-#road-list button.road-h1 { min-height: 69px; }
-#road-list button.road-h2 { min-height: 82px; }
-#road-list button.road-h3 { min-height: 95px; }
-#road-list button.road-h4 { min-height: 108px; }
-#road-list button.road-h5 { min-height: 121px; }
-#road-list button.road-h6 { min-height: 134px; }
 #road-list button.is-go { border-color: var(--c-ok);
                           background: color-mix(in srgb, var(--c-ok) 12%, var(--card)); }
 #road-list button.is-new { border-style: dashed; }
@@ -386,18 +389,39 @@ button.camp.row-head { align-items: baseline; align-content: center; }
 #road-list button.is-parked { border-color: var(--c-wait);
                               background: color-mix(in srgb, var(--c-wait) 12%, var(--card)); }
 #road-list button.is-queued { border-color: var(--c-queue); }
+#road-list button.road-block.is-idea { background: var(--bg); border: 1.5px dotted var(--grey); }
+#road-list button.road-block.is-blocker { border-width: 3px; }
 #road-list button.is-selected { outline: 3px solid var(--fg); outline-offset: 1px; }
 .road-id { font-size: 0.8rem; color: var(--muted); }
 .road-title { font-weight: 600; }
+.road-block .road-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+                          overflow: hidden; }
+.road-no { white-space: nowrap; }
 .road-state, .road-words-card { font-size: 0.85rem; font-weight: 600; }
 .road-mark, .road-wait { font-size: 0.85rem; color: var(--muted); }
 .road-block .road-mark { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
                          overflow: hidden; }
 .road-holds { font-size: 1.5rem; font-weight: 700; line-height: 1.1; margin-top: 0.35rem; }
+.road-epic { font-size: 0.85rem; }
 .road-wait.is-narrow { display: none; }
 #road-list.is-picking .road-block:not(.is-lit) { opacity: 0.28; }
 #road-list.is-picking .road-lines path:not(.is-lit) { opacity: 0.2; }
-.road-lines path.is-lit { stroke: var(--fg); stroke-width: 2.5; }
+.road-lines path.is-heavy, .road-lines path.is-lit { stroke: var(--fg); stroke-width: 2.5; }
+/* SPEC-0690: the selector, the project headings and tags, and waits on another project */
+/* the tag is SPEC-0692's .pj; here a long name wraps, and a tag without a slot is --card on --fg */
+#road .pj { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+#road .pj-none { background: var(--fg); }
+.road-tabs { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
+#road-list button.road-tab, #road-list button.road-cross { border: 0; background: none; color: var(--fg); padding: 0;
+                                                         text-decoration: underline; }
+#road-list button.road-tab[aria-current="page"] { font-weight: 700; text-decoration-thickness: 3px; }
+.road-pick { display: none; min-height: 44px; max-width: 100%; width: 100%; font: inherit; color: var(--fg);
+             background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
+.road-group { min-width: 0; }
+#road-list .road-group-head { position: sticky; top: 45px; z-index: 3; margin: 1rem 0 0; padding: 0.35rem 0;
+                     font-size: 1rem; text-transform: none; letter-spacing: normal; background: var(--card); }
+.road-group-counts { font-size: 0.85rem; font-weight: 400; }
+.road-cell { display: flex; flex-direction: column; min-width: 0; }
 .road-panel { position: sticky; bottom: 10px; z-index: 5; max-height: 70vh; overflow-y: auto;
               margin-top: 1rem; padding: 0.875rem 1rem; border-radius: 12px; min-width: 0;
               color: var(--card); background: var(--fg); }
@@ -430,11 +454,15 @@ button.camp.row-head { align-items: baseline; align-content: center; }
   .road-words:empty { display: none; }
   .road-lane:not(.is-open) .road-body, .road-lane:not(.is-open) .road-words,
   .road-lane:not(.is-open) .road-also { display: none; }
-  .road-graph { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .road-graph, .road-graph.is-wrapped { grid-auto-flow: row; grid-auto-columns: auto;
+                                        grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 0; }
   .road-col:empty, .road-gap, .road-lines { display: none; }
   .road-col ~ .road-col { border-left: 3px solid var(--line); padding-left: 0.5rem; }
   .road-solo { grid-template-columns: minmax(0, 1fr); margin-top: 12px; }
   .road-wait.is-wide { display: none; }
+  .road-tabs { display: none; }
+  .road-pick { display: block; }
+  #road-list .road-group-head { position: static; }
   .road-wait.is-narrow { display: block; }
 }
 /* SPEC-0637: the row's action area */
@@ -931,7 +959,7 @@ body.home.phone .needs { grid-auto-flow: row; }
 body.home.phone .need-bar { height: auto; grid-template-columns: minmax(0, 1fr); padding: 10px 14px; }
 body.home.phone .need-bar .bt { grid-row: auto; grid-column: 1; flex-wrap: wrap; margin-top: 8px; }
 body.home.phone .need-bar button.btn { white-space: normal; flex: 1 1 45%; }
-body.home.phone .cell { height: 134px; }
+body.home.phone .cell { min-height: 134px; display: flex; }
 body.home.phone .dock { display: block; }
 body.home.phone .dock .panel { margin-bottom: 10px; }
 body.home.phone #h-pv { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: auto; border-radius: 14px 14px 0 0; max-height: 82vh; padding-bottom: 20px; }
@@ -1144,3 +1172,40 @@ body.is-run .it-part.is-open { background: light-dark(#8fb8f1, #2f5f9e); }
 body.is-run .tc-mark:hover .tc-diamond { fill: var(--c-wait); }
 body.is-run .tc-mark:hover:not(:focus-visible) .run-hit { fill: transparent; }
 body.is-run :has(> #drill-swap:not(.hidden)):has(+ #drill-state:not(.hidden)) > .time-hint { visibility: hidden; }   /* the decision card covers the chart */
+
+/* ---- SPEC-0692: the project tag and the two-part name ---- */
+.pj { display: inline-block; flex: none; font-size: 11.5px; line-height: 17px; font-weight: 600; padding: 0 6px;
+      border-radius: 4px; background: var(--grey); color: var(--card); white-space: nowrap; }
+.pj-s1 { background: var(--pj-1); } .pj-s2 { background: var(--pj-2); }
+.pj-s3 { background: var(--pj-3); } .pj-s4 { background: var(--pj-4); }
+.pj-s5 { background: var(--pj-5); } .pj-s6 { background: var(--pj-6); }
+.pj-s7 { background: var(--pj-7); } .pj-s8 { background: var(--pj-8); }
+.np { white-space: nowrap; }
+/* a line that wraps: the two parts of a name are items of it, so it breaks only between them */
+.hd, .meta, .wl { flex-wrap: wrap; row-gap: 0; }
+.hd > .nm, .meta > .nm { display: contents; }
+.meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: 7px; min-width: 0; }
+.wl { min-width: 0; }
+body.home .r.hd { flex-wrap: wrap; row-gap: 0; }
+body.home #h-pv .ls button.hd { flex-wrap: wrap; }
+body.home .hd > .el, body.home .meta > .el { flex: 1 1 5em; }
+body.home .q .w.wl { max-width: none; flex: none; white-space: nowrap; }
+body.home .q .t { min-width: 4em; }
+body.home .need-bar .nb { display: flex; flex-wrap: wrap; align-items: center; gap: 0 7px; min-width: 0; }
+body.home .need-bar .nb > .el { flex: 1 1 5em; }
+body.home .need-bar .pj { background: var(--c-on-wait); color: var(--grey); }
+body.home .need-bar .pj-s1 { color: var(--pj-1); } body.home .need-bar .pj-s2 { color: var(--pj-2); }
+body.home .need-bar .pj-s3 { color: var(--pj-3); } body.home .need-bar .pj-s4 { color: var(--pj-4); }
+body.home .need-bar .pj-s5 { color: var(--pj-5); } body.home .need-bar .pj-s6 { color: var(--pj-6); }
+body.home .need-bar .pj-s7 { color: var(--pj-7); } body.home .need-bar .pj-s8 { color: var(--pj-8); }
+@media not all and (max-width: 820px) {
+  body.home:not(.phone) .need-bar .nb { grid-column: 1 / -1; }
+  body.home:not(.phone) .need-bar .nb ~ .bt { grid-row: 2; }
+  body.home:not(.phone) .need-bar .nb ~ .q1 { grid-column: 1; }
+}
+body.is-run .ident-label.ident-name { margin-right: 0; }
+.ident-name { overflow: visible; }
+.ident-line, .need .head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 7px; }
+.need .head .pj { align-self: center; }
+.hd > .nm > .np:first-child, .meta > .nm > .np:first-child { margin-right: -3px; }
+.wl > .pj { margin-right: 4px; }

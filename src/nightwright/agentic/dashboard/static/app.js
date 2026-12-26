@@ -7,7 +7,7 @@
    value (env.csrf(), the <meta name="nw-csrf"> the server fills in) as X-NW-CSRF.
    (SPEC-0429) The inbox answers escalations: choose / text / override -> plan -> confirm ->
    answer. (SPEC-0430) #/c/<cid> is a campaign drilldown with a live run tail.
-   (SPEC-0635, SPEC-0638) #/roadmap shows the unfinished specs in project lanes from GET /api/roadmap, fetched only while
+   (SPEC-0635, SPEC-0638) #/roadmap shows the unfinished work in lanes by project (SPEC-0690) from GET /api/roadmap, fetched only while
    open. Selecting one opens a panel, and a refresh patches what is shown by row `key`.
    (SPEC-0614) #/flow[/<project>[/<since>[/<until>]]] lays GET /api/flow/aggregate over the full
    flow graph, read when opened, filtered or refreshed.
@@ -259,6 +259,7 @@ function createApp(env) {
   /* SPEC-0638: the roadmap's lane layout (lanes.js) */
   var lanesLib = env.lanes || (typeof window !== "undefined" ? window.nwLanes : require("./lanes.js"));
   var homeLib = env.home || (typeof window !== "undefined" ? window.nwHome : require("./home.js"));
+  var namesLib = env.names || (typeof window !== "undefined" ? window.nwNames : require("./worknames.js"));
   if (env.onResize) env.onResize(function () { onRoadResize(); if (dv.cid && dv.doc) { hideTip(); renderRun(); renderChart(); renderPane(); } });
   doc.addEventListener("keydown", function (ev) { if (ev && ev.key === "Escape") closePanel(); });
   var st = {
@@ -415,6 +416,15 @@ function createApp(env) {
 
   /* A campaign link (SPEC-0430): a button that sets the #/c/<cid> route (no href attribute is
      ever written from data, SPEC-0413's guard). */
+  /* SPEC-0692: the short name a merge or a repair keeps as its name */
+  function presentName(identity, label, specId, cid) {
+    return homeLib.shortId({ label: label, kind: identity.kind, spec_id: specId, campaign: cid });
+  }
+  /* the tag and name of one item, from a row's `identity` and its document's `project_slots` */
+  function named(identity, slots, fallback, tag) {
+    return [namesLib.tagNode(doc, identity.project, slots), namesLib.nameNode(doc, identity, fallback, tag)];
+  }
+
   function link(text, cid) {
     return button(text, "camp", function () {
       env.location.hash = "#/c/" + encodeURIComponent(cid);
@@ -618,8 +628,16 @@ function createApp(env) {
     if (!bare) {
       var head = el("div", "head");
       head.appendChild(el("span", "id", e.id));
-      if (e.campaign) head.appendChild(link(labelOf(e), e.campaign));
-      else head.appendChild(el("span", "who", labelOf(e)));
+      var who = null;
+      if (e.identity) {
+        var parts = named(e.identity, (st.snap || {}).project_slots,
+                          presentName(e.identity, e.label, e.spec_id, e.campaign), "span");
+        head.appendChild(parts[0]);
+        who = parts[1];
+      }
+      var at = e.campaign ? link(who ? "" : labelOf(e), e.campaign) : el("span", "who", who ? null : labelOf(e));
+      if (who) at.appendChild(who);
+      head.appendChild(at);
       d.appendChild(head);
     }
     if (auto) d.appendChild(el("p", "auto", "auto-applied: " + (e.auto_answer || "") + " — you may reverse it once"));
@@ -1054,18 +1072,28 @@ function createApp(env) {
 
   /* ---- the queue roadmap (SPEC-0635) ---- */
   var ROAD_MS = 60000, ROAD_RETRY_MS = 6000;     /* the retry: past the server's default refresh_s */
-  var INTERNAL_PROJECT = "Meta-Tools";           /* rules.INTERNAL_PROJECT: not named on a row */
+  var UNMAPPED = "Some projects, waits and counts are missing: the project map could not be built.";
   var rd = { open: false, gen: 0, etag: null, inflight: null, again: false, timer: null, view: null,
-             plans: 0, framed: false };
+             plans: 0, framed: false, doc: null, hash: "", pick: null };
   var SVG_NS = "http://www.w3.org/2000/svg";
-  /* an old #/roadmap/<project> link shows the same view */
+  /* #/roadmap/<name> shows one project (SPEC-0690); an unknown name shows all */
+  function routeProject() {
+    var m = /^#\/roadmap\/([^&]+)$/.exec(String(env.location.hash || ""));
+    try { return m ? decodeURIComponent(m[1]) : null; } catch (e) { return null; }
+  }
+  function roadHash(name) { return "#/roadmap" + (name ? "/" + encodeURIComponent(name) : ""); }
   function routeIsRoad() { return /^#\/roadmap(?:\/[^&]*)?$/.test(String(env.location.hash || "")); }
   function clearRoadTimer() {
     if (rd.timer !== null) { env.clearTimeout(rd.timer); rd.timer = null; }
   }
   function routeRoad() {
-    var open = routeIsRoad();
-    if (open === rd.open) return;
+    var open = routeIsRoad(), hash = String(env.location.hash || "");
+    if (open === rd.open) {
+      if (open && hash !== rd.hash) { rd.hash = hash; turnRoad(); }
+      return;
+    }
+    rd.hash = hash;
+    rd.doc = rd.pick = null;
     clearRoadTimer();
     rd.open = open;
     rd.gen += 1;                                  /* a response for the view that was left is dropped */
@@ -1077,6 +1105,21 @@ function createApp(env) {
     put("road-msg", [el("p", "muted", "Loading the roadmap\u2026")]);
     put("road-list", []);
     loadRoad();
+  }
+  /* one project view to another: from the held document, nothing selected */
+  function turnRoad() {
+    var view = rd.view, pick = rd.pick;
+    rd.pick = null;
+    if (!rd.doc || !view) return;
+    view.selected = null;
+    var plan = planRoad(rd.doc), e = pick && plan.entries.get(pick);
+    if (e) view.open.add(e.button.nwLane);            /* a folded lane would hide the target */
+    patchRoad(plan);
+    drawLines();
+    if (e) {
+      select(e);
+      e.button.focus();
+    }
   }
   /* on entering the view, on a new snapshot rev ("rev") and every ROAD_MS while it is open */
   function loadRoad(why) {
@@ -1123,99 +1166,86 @@ function createApp(env) {
      kept: the selected element, else the first block or head that stays in its lane and column,
      stays where it was. */
   function showRoad(d, msg) {
+    if (d) rd.doc = d;
     var plan = d ? planRoad(d) : null;
     var anchor = roadAnchor(plan);
-    var before = anchor && anchor.button.getBoundingClientRect().top;
+    var before = anchor && anchor.getBoundingClientRect().top;
     if (plan) patchRoad(plan);
-    put("road-msg", msg);
+    put("road-msg", (rd.doc && !rd.doc.map ? [el("p", "msg warn", UNMAPPED)] : []).concat(msg));
     if (plan) drawLines();
     if (!anchor || !env.scrollBy) return;
-    var after = anchor.button.getBoundingClientRect().top;
+    var after = anchor.getBoundingClientRect().top;
     if (after !== before) env.scrollBy(0, after - before);
   }
-  /* What is shown: one entry per row (by `key`), the lanes, and what the reader chose. */
+  /* What is shown: one entry per block or epic (by key), the lanes, and what the reader chose. */
   function roadView() {
     if (!rd.view) {
-      rd.view = { rows: new Map(), lanes: new Map(), order: [], shown: [], selected: null,
-                  open: new Set(), first: el("p", "road-first"),
+      rd.view = { rows: new Map(), lanes: new Map(), sections: new Map(), order: [], selected: null,
+                  open: new Set(), first: el("p", "road-first"), nav: roadNav(), project: null,
                   empty: el("p", "muted", "No unfinished work."), last: el("p", "road-last muted"),
                   panel: null };
     }
     return rd.view;
   }
 
-  /* ---- which lane (SPEC-0638) ---- */
+  /* ---- the project selector: links when wide, a native select on a phone ---- */
+  function roadNav() {
+    var nav = { box: el("nav", "road-nav"), tabs: el("div", "road-tabs"), pick: el("select", "road-pick"),
+                links: new Map(), options: new Map() };
+    nav.box.setAttribute("aria-label", "Projects");
+    nav.pick.setAttribute("aria-label", "Project");
+    nav.pick.addEventListener("change", function () { env.location.hash = roadHash(nav.pick.value); });
+    nav.box.appendChild(nav.tabs);
+    nav.box.appendChild(nav.pick);
+    return nav;
+  }
+  function tag(p) { return ["pj pj-" + (p.slot === "none" ? "none" : "s" + (p.slot + 1)), p.name]; }   /* slots are 0-7, .pj-sN 1-8 */
+  function tagFor(model, name) {
+    return tag(model.projects.find(function (p) { return p.name === name; }) || { name: name, slot: "none" });
+  }
+  function paintNav(model) {
+    var nav = rd.view.nav, all = [{ name: "" }].concat(model.projects);
+    var links = all.map(function (p) {
+      var a = nav.links.get(p.name);
+      if (!a) {
+        a = button("", "road-tab", function () { env.location.hash = roadHash(p.name); });
+        nav.links.set(p.name, a);
+      }
+      setParts(a, p.name ? [tag(p)].concat(p.parked > 0 ? [["road-tab-count", p.parked + " parked"]] : [])
+        : [["", "All projects"]]);
+      if (p.name === (model.project || "")) setAttr(a, "aria-current", "page");
+      else a.removeAttribute("aria-current");
+      return a;
+    });
+    setKids(nav.tabs, links);
+    var options = all.map(function (p) {
+      var o = nav.options.get(p.name);
+      if (!o) {
+        o = el("option");
+        o.value = p.name;
+        nav.options.set(p.name, o);
+      }
+      setLine(o, p.name ? [p.name, p.parked > 0 ? p.parked + " parked" : "",
+        p.running > 0 ? p.running + " running" : ""].filter(Boolean).join(", ") : "All projects");
+      return o;
+    });
+    setKids(nav.pick, options);
+    if (nav.pick.value !== (model.project || "")) nav.pick.value = model.project || "";
+  }
+
   function specNo(id) { return String(id).replace(/^SPEC-/, ""); }
   function shortName(r) { return r.short_title || r.id; }
-  function byId(a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; }
   function closable(r) { return !!(r.parts && r.parts.closable); }
-  function allRejected(r) { return !!(r.parts && r.parts.total && r.parts.rejected === r.parts.total); }
   function liveState(r) { return !!r.state && ["MERGED", "HANDED_OFF", "ABANDONED"].indexOf(r.state) < 0; }
   function inTheWay(r) { return r.needs.length > 0 || r.cycle.length > 0 || r.section === "blocked"; }
-
-  function roadModel(d) {
-    var rows = [];
-    (function walk(list) {
-      list.forEach(function (r) { rows.push(r); walk(r.children); });
-    })([].concat.apply([], d.sections.map(function (s) { return s.rows; })));
-    var specs = rows.filter(function (r) { return r.kind !== "epic"; });
-    var epics = rows.filter(function (r) { return r.kind === "epic"; }).sort(byId);
-    function at(r) { return r.project + "\n" + r.id; }
-    var epicAt = new Map(), own = new Map(), loose = [];
-    epics.forEach(function (e) { epicAt.set(at(e), e); own.set(e, []); });
-    function parentOf(r) { return r.parent ? epicAt.get(r.project + "\n" + r.parent.id) : undefined; }
-    specs.forEach(function (r) {
-      var p = parentOf(r);
-      if (p) own.get(p).push(r.key); else loose.push(r.key);
-    });
-    function openEpics(e) { return epics.filter(function (c) { return parentOf(c) === e; }); }
-    var held = lanesLib.holds(specs), lanes = [];
-    epics.filter(function (e) { return own.get(e).length; })
-      .sort(function (a, b) { return own.get(b).length - own.get(a).length || byId(a, b); })
-      .forEach(function (e) {
-        lanes.push({ key: e.key, type: "project", epic: e, ids: own.get(e),
-                     graph: lanesLib.layout(specs, own.get(e)), solo: [], also: openEpics(e) });
-      });
-    if (loose.length) {
-      var all = lanesLib.layout(specs, loose), tied = new Set();
-      all.edges.forEach(function (x) { tied.add(x.from); tied.add(x.to); });
-      /* a cycle has no line between its members: one tied member brings the others along */
-      var rowAt = new Map(specs.map(function (r) { return [r.key, r]; }));
-      var tiedAt = new Set(Array.from(tied, function (k) { return at(rowAt.get(k)); }));
-      loose.forEach(function (k) {
-        var r = rowAt.get(k);
-        if (r.cycle.some(function (id) { return tiedAt.has(r.project + "\n" + id); })) tied.add(k);
-      });
-      var solo = [];
-      all.columns.forEach(function (cells) {
-        cells.forEach(function (c) { if (c.key && !tied.has(c.key)) solo.push(c.key); });
-      });
-      lanes.push({ key: "loose", type: "loose", ids: loose, solo: solo,
-                   graph: lanesLib.layout(specs, loose.filter(function (k) { return tied.has(k); })) });
+  function hasWaits(b) { return !!(b.needs.length || b.remote_waits.length || b.other_waits.length); }
+  /* `idea / spec`, each half unbroken; a campaign with neither shows its id */
+  function numbers(b) {
+    if (b.kind === "campaign" && b.idea_id === "none" && b.spec_id === "none") return [b.id];
+    function half(v, kind, none) {
+      return ["road-no", v === "none" ? none : v === "not recorded" || v === "conflict" ? kind + " " + v : v];
     }
-    var cards = epics.filter(function (e) { return !own.get(e).length; })
-      .sort(function (a, b) { return closable(b) - closable(a) || byId(a, b); })
-      .map(function (e) {
-        var p = e.progress, open = openEpics(e), words;
-        var count = p.finished + " of " + p.total + " finished" +
-                    (p.rejected > 0 ? ", " + p.rejected + " rejected" : "");
-        if (allRejected(e)) words = "All parts rejected";
-        else if (closable(e)) words = count;
-        else if (open.length) {
-          words = count + ". Waits for " + open.map(shortName).join(", ") + " to close";
-        } else if (!e.parts || !e.parts.total) words = "No parts yet";
-        else words = count;
-        return { epic: e, words: words };
-      });
-    if (cards.length) lanes.push({ key: "closing", type: "closing", cards: cards });
-    var clear = specs.filter(function (r) { return !inTheWay(r); }).length;
-    /* SPEC-0639: each card is closable, waiting on an open child, or not ready */
-    var ready = cards.filter(function (c) { return closable(c.epic); }).length;
-    var waiting = cards.filter(function (c) {
-      return !closable(c.epic) && openEpics(c.epic).length;
-    }).length;
-    return { rows: rows, specs: specs, lanes: lanes, held: held, clear: clear,
-             closable: ready, waiting: waiting, unready: cards.length - ready - waiting };
+    return [half(b.idea_id, "idea", "no idea"), " / ", half(b.spec_id, "spec", "no spec yet")];
   }
 
   /* ---- words and marks ---- */
@@ -1251,12 +1281,36 @@ function createApp(env) {
     }
     return words;
   }
-  /* `nw queue roadmap`'s own words; `parts` is false where a bar or a card already says it */
+  /* a block's words: the row's, else from its section; a wait the row misses still counts */
+  function blockState(b) {
+    var r = b.row, words;
+    if (r) words = stateWords(r);
+    else {
+      words = { parked: "Parked", queued: "Queued", running: "Running: " + String(b.state).toLowerCase(),
+                stopped: "Stopped earlier", can_start: "Can start", needs_acceptance: "Needs acceptance",
+                idea: "Idea", unattended: "Started, nobody on it",
+                blocked: b.started ? "Started, nobody on it" : "Not started" }[b.section] || "";
+    }
+    if (hasWaits(b) && /^(Can start|Blocked)(,|$)/.test(words)) {
+      var draft = r && (r.spec_status === "draft" || r.spec_status === "proposed");
+      words = ((r || b).started ? "Started, nobody on it" : "Not started") + (draft ? ", needs acceptance" : "");
+    }
+    return words;
+  }
+  function blockClass(b) {
+    var r = b.row, src = r || { state: b.state === "none" ? null : b.state, section: b.section, started: b.started };
+    var live = liveState(src), waits = hasWaits(b);
+    var go = !waits && !live && src.section !== "stopped" && src.section !== "idea" &&
+             (r ? !inTheWay(r) : b.kind === "spec" && src.section === "can_start");
+    return "road-block " + tone(src, go) + (b.kind === "idea" && !live ? " is-idea" : "") +
+           (b.holds && !waits ? " is-blocker" : "");
+  }
+  /* `nw queue roadmap`'s own words, but a cycle reads as in the state words (SPEC-0691); `parts`
+     is false where a bar or a card already says it */
   function marks(r, parts) {
     var words = stateWords(r);
-    return [r.project !== INTERNAL_PROJECT ? r.project : null,
-            r.needs.length && (r.state === "QUEUED" || r.state === "WAITING") ? "queued" : null,
-            r.cycle.length && words.indexOf("In a cycle") < 0 ? "cycle with " + r.cycle.join(", ") : null,
+    return [r.needs.length && (r.state === "QUEUED" || r.state === "WAITING") ? "queued" : null,
+            words.indexOf("In a cycle") < 0 ? cycleWords(r) : null,
             r.park_reason ? "parked: " + r.park_reason : null,
             r.hold,
             r.blocked_by.length ? "blocked: " + r.blocked_by.join("; ") : null,
@@ -1289,90 +1343,129 @@ function createApp(env) {
   function setAttr(node, name, value) {
     if (node.getAttribute(name) !== value) node.setAttribute(name, value);
   }
-  /* `[class, text]` pairs as spans, rebuilt only when they differ; the space keeps the words
-     apart when read out */
+  /* `[class, text or parts]` as spans (a plain string is text) */
+  function build(p, tagName) {
+    if (typeof p === "string") return doc.createTextNode(p);
+    var node = el(tagName || "span", p[0], Array.isArray(p[1]) ? undefined : p[1]);
+    if (Array.isArray(p[1])) p[1].forEach(function (c) { node.appendChild(build(c)); });
+    return node;
+  }
+  /* rebuilt only when they differ; the space keeps the words apart when read out */
   function setParts(node, parts) {
     var text = JSON.stringify(parts);
     if (node.nwParts === text) return;
     node.nwParts = text;
     var nodes = [];
-    parts.forEach(function (p) { nodes.push(el("span", p[0], p[1]), doc.createTextNode(" ")); });
+    parts.forEach(function (p) { nodes.push(build(p), doc.createTextNode(" ")); });
     node.replaceChildren.apply(node, nodes);
   }
-  /* a row's elements: its block, head name or card, and its action area, which the panel shows */
+  /* a block's or an epic's elements: its buttons (block, head names, card) share the selection
+     and the action area, which the panel shows */
   function roadEntry() {
-    var e = { button: el("button"), data: null,
-              /* SPEC-0637: the action area, its open preview and the last result */
-              act: el("div", "road-act"), actSig: null, id: null, action: null, preview: null,
-              msg: null, busy: false };
-    e.button.setAttribute("type", "button");
-    e.button.setAttribute("aria-pressed", "false");
-    e.button.addEventListener("click", function (ev) {
+    return { buttons: new Map(), shown: [], button: null, from: null, cell: null, cross: new Map(),
+             block: null, epic: null, data: null,
+             /* SPEC-0637: the action area, its open preview and the last result */
+             act: el("div", "road-act"), actSig: null, id: null, action: null, preview: null,
+             msg: null, busy: false };
+  }
+  function entryButton(e, slot) {
+    var b = e.buttons.get(slot);
+    if (b) return b;
+    b = el("button");
+    e.buttons.set(slot, b);
+    b.setAttribute("type", "button");
+    b.setAttribute("aria-pressed", "false");
+    b.nwEntry = e;
+    b.addEventListener("click", function (ev) {
+      e.from = b;
       if (rd.view.selected === e) select(null);
       else {
         select(e);
         if (ev && ev.detail === 0) rd.view.panel.box.focus();    /* a keyboard click */
       }
     });
-    return e;
+    return b;
   }
-  /* Match the new document's rows to the shown entries; nothing on the page is written here. */
+  /* where focus goes back to: the one activated, else the block, else the first that is shown */
+  function backTo(e) {
+    var block = e.buttons.get("block");
+    if (e.shown.indexOf(e.from) >= 0) return e.from;
+    return e.shown.indexOf(block) >= 0 ? block : e.shown[0];
+  }
+  /* Match the new document to the shown entries; nothing on the page is written here. */
   function planRoad(d) {
-    var view = roadView(), model = roadModel(d), entries = new Map(), taken = new Set(),
-        keys = new Set(model.rows.map(function (r) { return r.key; }));
-    function take(r, entry) { entries.set(r.key, entry); taken.add(entry); }
-    model.rows.forEach(function (r) { if (view.rows.has(r.key)) take(r, view.rows.get(r.key)); });
+    var view = roadView(), model = lanesLib.model(d, routeProject());
+    var entries = new Map(), taken = new Set(), spots = [], places = new Map();
+    function rowOf(key) {
+      var b = model.blocks.get(key), ep = model.epics.get(key);
+      return (b && b.row) || (ep && ep.row) || null;
+    }
     /* a key changed (a campaign gained a spec id, a second loose campaign): same campaign */
     var vanished = new Map();
     view.rows.forEach(function (e, key) {
-      if (e.data.campaign && !keys.has(key)) vanished.set(e.data.campaign, e);
-    });
-    model.rows.forEach(function (r) {
-      if (entries.has(r.key)) return;
-      var entry = r.campaign ? vanished.get(r.campaign) : null;
-      take(r, entry && !taken.has(entry) ? entry : roadEntry());
-    });
-    var places = new Map();                       /* entry -> lane and column, in page order */
-    model.lanes.forEach(function (lane) {
-      function put(key, col) { places.set(entries.get(key), lane.key + ":" + col); }
-      if (lane.epic) put(lane.epic.key, "head");
-      if (lane.cards) lane.cards.forEach(function (c) { put(c.epic.key, "card"); });
-      if (lane.graph) {
-        lane.graph.columns.forEach(function (cells, i) {
-          cells.forEach(function (c) { if (c.key) put(c.key, i); });
-        });
-        lane.solo.forEach(function (key) { put(key, "solo"); });
+      if (e.data && e.data.campaign && !model.blocks.has(key) && !model.epics.has(key)) {
+        vanished.set(e.data.campaign, e);
       }
     });
-    return { d: d, model: model, entries: entries, places: places };
+    function spot(key, slot, lane, col) {
+      var e = entries.get(key);
+      if (!e) {
+        var r = rowOf(key);
+        e = view.rows.get(key) || (r && r.campaign && vanished.get(r.campaign)) || null;
+        if (!e || taken.has(e)) e = roadEntry();
+        entries.set(key, e);
+        taken.add(e);
+      }
+      var b = entryButton(e, slot);
+      spots.push({ entry: e, button: b, lane: lane, place: lane + ":" + col });
+      places.set(b, lane + ":" + col);
+    }
+    model.views.forEach(function (v) {
+      v.lanes.forEach(function (lane) {
+        lane.epics.forEach(function (ep) { spot(ep.key, "head:" + v.name, lane.key, "head"); });
+        if (lane.graph) {
+          lane.graph.columns.forEach(function (cells, i) {
+            cells.forEach(function (c) { if (c.key) spot(c.key, "block", lane.key, i); });
+          });
+        }
+        lane.solo.forEach(function (key) { spot(key, "block", lane.key, "solo"); });
+      });
+      v.quiet.forEach(function (key) { spot(key, "block", v.name + "|quiet", "solo"); });
+      v.cards.forEach(function (c) { spot(c.epic.key, "card", v.name + "|closing", "card"); });
+    });
+    entries.forEach(function (e) {                /* the block, else the first of its buttons */
+      var mine = spots.filter(function (s) { return s.entry === e; });
+      var main = mine.find(function (s) { return s.button === e.buttons.get("block"); }) || mine[0];
+      e.button = main.button;
+      e.button.nwLane = main.lane;
+    });
+    return { d: d, model: model, entries: entries, spots: spots, places: places };
   }
-  function onScreen(e) {
+  function onScreen(button) {
     var top = $("topbar").getBoundingClientRect().bottom, bottom = env.innerHeight ? env.innerHeight() : 0;
-    var box = e.button.getBoundingClientRect();
+    var box = button.getBoundingClientRect();
     return box.bottom > top && box.top < bottom;
   }
-  /* Without a plan nothing moves. */
+  /* The button that keeps its place on the screen. Without a plan nothing moves. */
   function roadAnchor(plan) {
     var view = rd.view;
     if (!view) return null;
-    var chosen = view.selected;
+    var chosen = view.selected && backTo(view.selected);
     if (chosen && (!plan || plan.places.has(chosen)) && onScreen(chosen)) return chosen;
-    return view.order.find(function (e) {
-      return onScreen(e) && (!plan || plan.places.get(e) === e.place);
+    return view.order.find(function (b) {
+      return onScreen(b) && (!plan || plan.places.get(b) === b.nwPlace);
     }) || null;
   }
 
   function roadLane(key) {
     var lane = { box: el("section", "road-lane"), head: el("div", "road-head"), title: el("h3"),
-                 fold: null, words: el("p", "road-words"), bar: el("div", "road-bar"),
-                 counts: el("p", "road-counts muted"), also: el("p", "road-also muted"),
+                 fold: null, epics: new Map(), counts: el("p", "road-counts muted"),
                  body: el("div", "road-body"), scroll: el("div", "road-scroll"),
                  graph: el("div", "road-graph"), solo: el("div", "road-solo"),
                  cards: el("div", "road-cards"), svg: doc.createElementNS(SVG_NS, "svg"),
                  cols: [], gaps: new Map(), edges: [], drawn: null };
     lane.svg.setAttribute("aria-hidden", "true");
     lane.svg.classList.add("road-lines");
-    lane.bar.setAttribute("role", "img");
     lane.scroll.appendChild(lane.graph);
     lane.fold = button("Show", "road-fold", function () {
       var view = rd.view;
@@ -1388,71 +1481,121 @@ function createApp(env) {
     setAttr(lane.fold, "aria-expanded", String(open));
     setCls(lane.box, "road-lane" + (open ? " is-open" : ""));
   }
-  function paintBlock(e, r, held, inLane, sources) {
-    var n = held[r.key];
-    var written = r.needs.filter(function (id) { return !inLane.has(r.project + "\n" + id); });
-    var all = sources.concat(written).sort();
-    var parts = [["road-id", specNo(r.id)], ["road-title", shortName(r)], ["road-state", stateWords(r)]];
-    marks(r, true).forEach(function (m) { parts.push(["road-mark", m]); });
-    if (n >= 2) parts.push(["road-holds", "Holds up " + n]);
-    if (written.length) parts.push(["road-wait is-wide", "Waits for " + written.map(specNo).join(", ")]);
-    if (all.length) parts.push(["road-wait is-narrow", "Waits for " + all.map(specNo).join(", ")]);
-    setParts(e.button, parts);
-    setCls(e.button, "road-block " + tone(r, !inTheWay(r) && !liveState(r)) +
-           (n ? " road-h" + Math.min(n, 6) : ""));
-  }
-  function paintProject(lane, spec, plan) {
-    var r = spec.epic, p = r.progress, e = plan.entries.get(r.key);
-    setParts(e.button, [["road-title", shortName(r)]]);
-    setCls(e.button, "road-name " + tone(r, false));
-    var words = [];
-    if (stateWords(r)) words.push(["road-state", stateWords(r)]);
-    marks(r, false).forEach(function (m) { words.push(["road-mark", m]); });
-    if (r.needs.length) words.push(["road-wait", "Waits for " + r.needs.map(specNo).join(", ")]);
-    setParts(lane.words, words);
-    setKids(lane.title, [e.button]);
-    var counts = [p.finished + " of " + p.total + " finished"];
-    var rest = [p.started ? p.started + " started" : null,
-                p.not_started ? p.not_started + " not started" : null].filter(Boolean);
-    if (rest.length) counts.push(rest.join(", "));
-    if (p.rejected > 0) counts.push(p.rejected + " rejected");
-    setAttr(lane.bar, "aria-label", p.finished + " finished, " + p.started + " started, " +
-            p.not_started + " not started");
-    var sig = [p.finished, p.started, p.not_started].join();
-    if (lane.bar.nwSig !== sig) {           /* one segment a spec: widths without inline styles */
-      lane.bar.nwSig = sig;
-      var segs = [];
-      [["is-finished", p.finished], ["is-started", p.started], ["is-rest", p.not_started]].forEach(function (s) {
-        for (var i = 0; i < s[1]; i += 1) segs.push(el("i", s[0]));
+  /* the block's button, in a cell with a link per wait on another project */
+  function paintBlock(e, plan, extra, wide, narrow) {
+    var m = plan.model, b = e.block, button = e.buttons.get("block");
+    var parts = [["road-id", numbers(b)], ["road-title", b.short_title]];
+    var words = blockState(b);
+    if (words) parts.push(["road-state", words]);
+    if (b.row) marks(b.row, true).forEach(function (x) { parts.push(["road-mark", x]); });
+    if (b.holds && !hasWaits(b)) parts.push(["road-holds", "Holds up " + b.holds]);
+    if (extra) parts.push(["road-epic muted", extra]);
+    function named(cls, ids) {
+      if (!ids.length) return;
+      var list = ["Waits for "];
+      ids.forEach(function (id, i) {
+        var t = m.byId.get(b.project + "\n" + id);
+        if (i) list.push(", ");
+        list.push.apply(list, t ? numbers(t) : [id]);
       });
-      lane.bar.replaceChildren.apply(lane.bar, segs);
+      parts.push([cls, list]);
     }
-    setParts(lane.counts, counts.map(function (c) { return ["road-count", c]; }));
-    var also = spec.also.length ? "Also waits for " + spec.also.map(shortName).join(", ") : "";
-    setLine(lane.also, also);
-    return [lane.title, lane.fold, lane.words, lane.bar, lane.counts].concat(also ? [lane.also] : []);
+    named("road-wait is-wide", wide);
+    named("road-wait is-narrow", narrow);
+    b.other_waits.forEach(function (w) { parts.push(["road-wait", "Waits for " + w.ref + " (" + w.why + ")"]); });
+    setParts(button, parts);
+    setCls(button, blockClass(b));
+    if (!b.remote_waits.length) return button;
+    var cell = e.cell || (e.cell = el("div", "road-cell"));
+    setKids(cell, [button].concat(b.remote_waits.map(function (w) {
+      var a = e.cross.get(w.key);
+      if (!a) {
+        a = crossLink(w);
+        e.cross.set(w.key, a);
+      }
+      var t = m.blocks.get(w.key);
+      setParts(a, [["", "Waits for"], tagFor(m, w.project), ["road-id", t ? numbers(t) : [w.ref]]]);
+      return a;
+    })));
+    return cell;
+  }
+  function crossLink(wait) {
+    return button("", "road-cross", function () {
+      rd.pick = wait.key;
+      env.location.hash = roadHash(wait.project);
+    });
+  }
+  /* one epic of a lane head: name, words, bar and counts */
+  function paintEpic(lane, v, ep, plan) {
+    var r = ep.row, e = plan.entries.get(ep.key), name = e.buttons.get("head:" + v.name);
+    var x = lane.epics.get(ep.key);
+    if (!x) {
+      x = { title: el("h3"), words: el("p", "road-words"), bar: el("div", "road-bar"),
+            counts: el("p", "road-counts muted"), also: el("p", "road-also muted") };
+      x.bar.setAttribute("role", "img");
+      lane.epics.set(ep.key, x);
+    }
+    setParts(name, (ep.project !== v.name ? [tagFor(plan.model, ep.project)] : [])
+      .concat([["road-title", ep.short_title]]));
+    setCls(name, "road-name" + (r ? " " + tone(r, false) : ""));
+    var words = [];
+    if (r) {
+      if (stateWords(r)) words.push(["road-state", stateWords(r)]);
+      marks(r, false).forEach(function (m) { words.push(["road-mark", m]); });
+      if (r.needs.length) words.push(["road-wait", "Waits for " + r.needs.map(specNo).join(", ")]);
+    }
+    setParts(x.words, words);
+    setKids(x.title, [name]);
+    var sig = ep.finished + "," + ep.total;
+    if (x.bar.nwSig !== sig) {           /* one segment a part: widths without inline styles */
+      x.bar.nwSig = sig;
+      var segs = [];
+      for (var i = 0; i < ep.total; i += 1) segs.push(el("i", i < ep.finished ? "is-finished" : "is-rest"));
+      x.bar.replaceChildren.apply(x.bar, segs);
+    }
+    setAttr(x.bar, "aria-label", ep.finished + " finished, " + (ep.total - ep.finished) + " unfinished");
+    setParts(x.counts, [["road-count", lanesLib.countWords(ep)]]);
+    var open = r ? lanesLib.openChildren(plan.model.epicRows, r) : [];
+    var also = open.length ? "Also waits for " + open.map(shortName).join(", ") : "";
+    setLine(x.also, also);
+    return [x.title, x.words, x.bar, x.counts].concat(also ? [x.also] : []);
   }
   function paintPlain(lane, name, count) {
     setLine(lane.title, name);
     setLine(lane.counts, count);
     return [lane.title, lane.fold, lane.counts];
   }
-  function paintGraph(lane, spec, plan) {
-    var rows = new Map(plan.model.specs.map(function (r) { return [r.key, r]; }));
-    var inLane = new Set(spec.ids.map(function (k) {     /* ids repeat across projects */
-      var r = rows.get(k);
-      return r.project + "\n" + r.id;
-    }));
-    function block(key) {
-      var e = plan.entries.get(key), r = rows.get(key);
-      var sources = spec.graph.edges.filter(function (x) { return x.to === key; })
-        .map(function (x) { return rows.get(x.from).id; });
-      paintBlock(e, r, plan.model.held, inLane, sources);
-      return e.button;
+  /* does a drawn line show, or imply through others, that `to` needs `from` */
+  function shows(edges, from, to) {
+    var seen = new Set([from]), todo = [from];
+    while (todo.length) {
+      var k = todo.pop();
+      edges.forEach(function (x) {
+        if (x.from === k && !seen.has(x.to)) { seen.add(x.to); todo.push(x.to); }
+      });
     }
-    var gaps = new Map();
+    return seen.has(to);
+  }
+  function paintGraph(lane, spec, v, plan) {
+    var m = plan.model, epicLane = spec.epics.length > 0;
+    function block(key) {
+      var e = plan.entries.get(key), b = e.block;
+      var written = b.needs.filter(function (id) {
+        var t = m.byId.get(b.project + "\n" + id);
+        return !t || !shows(spec.graph.edges, t.key, key);
+      });
+      var none = b.epic === "not recorded" || b.epic === "conflict" ? "epic " + b.epic : "no epic";
+      return paintBlock(e, plan, epicLane && !b.own ? none : "", written, b.needs);
+    }
+    var gaps = new Map(), colOf = new Map();
+    spec.graph.columns.forEach(function (cells, i) {
+      cells.forEach(function (cell) { if (cell.key) colOf.set(cell.key, i); });
+    });
     lane.edges = spec.graph.edges.map(function (x) {
-      return { from: plan.entries.get(x.from), to: plan.entries.get(x.to), gaps: [] };
+      var from = plan.entries.get(x.from);
+      return { from: from.buttons.get("block"), to: plan.entries.get(x.to).buttons.get("block"),
+               col: colOf.get(x.from), gaps: [],
+               heavy: !!from.block.holds && !hasWaits(from.block) };
     });
     var cols = spec.graph.columns.map(function (cells, i) {
       var col = lane.cols[i] || (lane.cols[i] = el("div", "road-col"));
@@ -1473,71 +1616,136 @@ function createApp(env) {
       setKids(pad, []);
       cols.push(pad);
     }
+    lane.count = cols.length;
+    setCls(lane.graph, "road-graph" + (lane.count > lanesLib.WRAP ? " is-wrapped" : ""));
     setKids(lane.graph, cols.length ? [lane.svg].concat(cols) : []);
-    setKids(lane.solo, spec.solo.map(block));
-    return (cols.length ? [lane.scroll] : []).concat(spec.solo.length ? [lane.solo] : []);
+    return cols.length ? [lane.scroll] : [];
   }
-  function paintCards(lane, spec, plan) {
-    setKids(lane.cards, spec.cards.map(function (c) {
-      var r = c.epic, e = plan.entries.get(r.key);
-      var parts = [["road-title", shortName(r)], ["road-words-card", c.words]];
-      if (stateWords(r)) parts.push(["road-state", stateWords(r)]);
-      marks(r, false).forEach(function (m) { parts.push(["road-mark", m]); });
-      if (r.needs.length) parts.push(["road-wait", "Waits for " + r.needs.map(specNo).join(", ")]);
-      setParts(e.button, parts);
-      setCls(e.button, "road-card " + (liveState(r) ? tone(r, false) : closable(r) ? "is-go" : ""));
-      return e.button;
+  /* blocks with no lines between them; `quiet` ones name their epic */
+  function paintSolo(lane, keys, plan, quiet) {
+    lane.edges = [];
+    setKids(lane.solo, keys.map(function (key) {
+      var e = plan.entries.get(key), b = e.block;
+      var extra = quiet && b.own && b.own !== b.key ? "Epic " + plan.model.epics.get(b.own).short_title : "";
+      return paintBlock(e, plan, extra, [], b.needs);
+    }));
+    return [lane.solo];
+  }
+  function paintCards(lane, cards, plan) {
+    lane.edges = [];
+    setKids(lane.cards, cards.map(function (c) {
+      var r = c.epic.row, button = plan.entries.get(c.epic.key).buttons.get("card");
+      var parts = [["road-title", c.epic.short_title], ["road-words-card", c.words]];
+      if (r) {
+        if (stateWords(r)) parts.push(["road-state", stateWords(r)]);
+        marks(r, false).forEach(function (m) { parts.push(["road-mark", m]); });
+        if (r.needs.length) parts.push(["road-wait", "Waits for " + r.needs.map(specNo).join(", ")]);
+      }
+      setParts(button, parts);
+      setCls(button, "road-card " + (!r ? "" : liveState(r) ? tone(r, false) : closable(r) ? "is-go" : ""));
+      return button;
     }));
     return [lane.cards];
   }
   function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
+  /* a project's heading, lanes, "No dependencies" and "Epics to close" */
+  function paintProject(v, plan, lanes) {
+    var view = rd.view, section = view.sections.get(v.name);
+    if (!section) {
+      section = { box: el("div", "road-group"), head: el("h2", "road-group-head") };
+      view.sections.set(v.name, section);
+    }
+    var counts = [["running", v.running], ["parked", v.parked], ["queued", v.queued]]
+      .filter(function (c) { return c[1] > 0; }).map(function (c) { return c[1] + " " + c[0]; });
+    setParts(section.head, [tag(v), ["road-group-counts muted", counts.join(", ") || "nothing running"]]);
+    function laneFor(key, paint) {
+      var lane = view.lanes.get(key) || roadLane(key);
+      lanes.set(key, lane);
+      paintFold(lane, key);
+      var made = paint(lane);
+      setKids(lane.head, made[0]);
+      setKids(lane.body, made[1]);
+      setKids(lane.box, [lane.head, lane.body]);
+      return lane.box;
+    }
+    var boxes = v.lanes.map(function (spec) {
+      return laneFor(spec.key, function (lane) {
+        var head;
+        if (spec.epics.length) {
+          head = [];
+          spec.epics.forEach(function (ep) { head = head.concat(paintEpic(lane, v, ep, plan)); });
+          head.splice(1, 0, lane.fold);
+        } else head = paintPlain(lane, "No epic", plural(spec.ids.length, "item", "items"));
+        return [head, spec.graph ? paintGraph(lane, spec, v, plan) : paintSolo(lane, spec.solo, plan, false)];
+      });
+    });
+    if (v.quiet.length) {
+      boxes.push(laneFor(v.name + "|quiet", function (lane) {
+        return [paintPlain(lane, "No dependencies", plural(v.quiet.length, "item", "items")),
+                paintSolo(lane, v.quiet, plan, true)];
+      }));
+    }
+    if (v.cards.length) {
+      boxes.push(laneFor(v.name + "|closing", function (lane) {
+        var ready = v.cards.filter(function (c) { return c.ready; }).length;
+        var waiting = v.cards.filter(function (c) { return c.waiting; }).length;
+        var unready = v.cards.length - ready - waiting;
+        return [paintPlain(lane, "Epics to close", [plural(ready, "epic", "epics"),
+          waiting ? waiting + " waiting" : "", unready ? unready + " not ready" : ""]
+          .filter(Boolean).join(", ")), paintCards(lane, v.cards, plan)];
+      }));
+    }
+    setKids(section.box, [section.head].concat(boxes));
+    return section.box;
+  }
   function patchRoad(plan) {
     var view = rd.view, d = plan.d, s = d.summary, m = plan.model, focus = doc.activeElement;
     if (!focus || !$("road-list").contains(focus)) focus = null;
     var held = focus && view.panel && view.panel.box.contains(focus) ? focus : null;
     var scrolls = [];
     view.lanes.forEach(function (lane) { scrolls.push([lane.scroll, lane.scroll.scrollLeft]); });
-    var waiting = m.specs.length - m.clear;
-    setLine(view.first, plural(m.clear, "spec has", "specs have") + " nothing in their way, " +
-            waiting + (waiting === 1 ? " is" : " are") + " waiting, " +
-            plural(m.closable, "project is", "projects are") + " ready to close. " +
-            s.running + " running, " + (s.queued ? s.queued + " queued" : "nothing queued") + ", " +
+    var own = m.project === null ? s : m.projects.find(function (p) { return p.name === m.project; });
+    setLine(view.first, plural(m.clear, "item has", "items have") + " nothing in their way, " +
+            m.waiting + (m.waiting === 1 ? " is" : " are") + " waiting, " +
+            plural(m.closing, "epic is", "epics are") + " ready to close. " +
+            own.running + " running, " + (own.queued ? own.queued + " queued" : "nothing queued") + ", " +
             plural(s.slots.free, "free slot", "free slots") + ".");
     setLine(view.last, s.finished + " finished \u00b7 open ideas: " + (s.ideas === null ? "unknown" : s.ideas));
-    view.rows = plan.entries;
-    view.specs = m.specs;
-    view.data = m.rows;
-    m.rows.forEach(function (r) {
-      var e = plan.entries.get(r.key);
-      e.data = r;
-      e.id = r.id;
-      e.action = r.action || null;
+    /* a row the project filter hides keeps its entry: a request in flight, its preview, its result */
+    var kept = new Map(plan.entries);
+    view.rows.forEach(function (e, key) {
+      if (!kept.has(key) && (m.blocks.has(key) || m.epics.has(key))) kept.set(key, e);
+    });
+    view.rows = kept;
+    view.model = m;
+    view.project = m.project;
+    view.specs = Array.from(m.blocks.values());
+    kept.forEach(function (e, key) {
+      e.key = key;
+      e.block = m.blocks.get(key) || null;
+      e.epic = m.epics.get(key) || null;
+      e.data = (e.block && e.block.row) || (e.epic && e.epic.row) || null;
+      e.id = e.data && e.data.id;
+      e.action = (e.data && e.data.action) || null;
+      e.shown = plan.spots.filter(function (x) { return x.entry === e; }).map(function (x) { return x.button; });
       if (e.preview && (!e.action || e.action.kind !== e.preview.kind)) e.preview = null;
       paintAct(e);
     });
-    var lanes = new Map(), nodes = [view.first];
-    if (!m.rows.length) nodes.push(view.empty);
-    m.lanes.forEach(function (spec) {
-      var lane = view.lanes.get(spec.key) || roadLane(spec.key);
-      lanes.set(spec.key, lane);
-      paintFold(lane, spec.key);
-      var head, body;
-      if (spec.type === "project") head = paintProject(lane, spec, plan);
-      else if (spec.type === "loose") head = paintPlain(lane, "Not in a project", plural(spec.ids.length, "spec", "specs"));
-      else head = paintPlain(lane, "Ready to close", [plural(m.closable, "project", "projects"),
-        m.waiting ? m.waiting + " waiting" : "", m.unready ? m.unready + " not ready" : ""]
-        .filter(Boolean).join(", "));
-      body = spec.cards ? paintCards(lane, spec, plan) : paintGraph(lane, spec, plan);
-      setKids(lane.head, head);
-      setKids(lane.body, body);
-      setKids(lane.box, [lane.head, lane.body]);
-      nodes.push(lane.box);
-    });
+    paintNav(m);
+    var lanes = new Map(), nodes = [view.first, view.nav.box];
+    if (!m.views.length) {
+      if (m.project !== null) setLine(view.empty, "Nothing running or queued.");
+      else setLine(view.empty, "No unfinished work.");
+      nodes.push(view.empty);
+    }
+    m.views.forEach(function (v) { nodes.push(paintProject(v, plan, lanes)); });
     nodes.push(view.last);
     view.lanes = lanes;
-    view.order = [];
-    plan.places.forEach(function (place, e) { e.place = place; view.order.push(e); });
-    if (view.selected && !plan.places.has(view.selected)) view.selected = null;
+    view.order = plan.spots.map(function (x) {
+      x.button.nwPlace = x.place;
+      return x.button;
+    });
+    if (view.selected && plan.entries.get(view.selected.key) !== view.selected) view.selected = null;
     if (view.selected) nodes.push(paintPanel());
     setKids($("road-list"), nodes);
     paintSelection();
@@ -1548,10 +1756,13 @@ function createApp(env) {
   function restoreFocus(focus, held) {
     if (!focus) return;
     var list = $("road-list"), target = list.contains(focus) ? focus : null;
+    if (!target && focus.nwEntry && rd.view.rows.get(focus.nwEntry.key) === focus.nwEntry) {
+      target = backTo(focus.nwEntry);
+    }
     if (!target && held && rd.view.selected) {
       var panel = rd.view.panel;
       target = (focus.nwKey && (findKey(panel.box, focus.nwKey) || findKey(panel.box, "msg"))) ||
-        (focus === panel.link && panel.newLink) || rd.view.selected.button;
+        (focus === panel.link && panel.newLink) || backTo(rd.view.selected);
     }
     if (target && doc.activeElement !== target) target.focus({ preventScroll: true });
   }
@@ -1560,7 +1771,7 @@ function createApp(env) {
   function select(e) {
     var view = rd.view, was = view.selected;
     view.selected = e;
-    var anchor = e || was, before = anchor && anchor.button.getBoundingClientRect().top;
+    var anchor = (e || was) && backTo(e || was), before = anchor && anchor.getBoundingClientRect().top;
     /* only the panel moves: re-inserting the lanes would drop the focus and their scroll */
     var list = $("road-list");
     if (e) {
@@ -1570,7 +1781,7 @@ function createApp(env) {
     paintSelection();
     drawLines();
     if (anchor && env.scrollBy) {
-      var after = anchor.button.getBoundingClientRect().top;
+      var after = anchor.getBoundingClientRect().top;
       if (after !== before) env.scrollBy(0, after - before);
     }
   }
@@ -1578,10 +1789,10 @@ function createApp(env) {
     var was = rd.view && rd.view.selected;
     if (!was) return;
     select(null);
-    was.button.focus({ preventScroll: true });
+    backTo(was).focus({ preventScroll: true });
   }
   function paintPanel() {
-    var view = rd.view, e = view.selected, r = e.data;
+    var view = rd.view, e = view.selected, m = view.model, b = e.block, ep = e.epic, r = e.data;
     if (!view.panel) {
       var box = el("aside", "road-panel"), close = button("Close", "road-close", closePanel);
       box.setAttribute("tabindex", "-1");
@@ -1589,43 +1800,78 @@ function createApp(env) {
       view.panel = { box: box, info: el("div", "road-info"), close: close, link: null, newLink: null,
                      sig: null };
     }
-    var p = view.panel, names = new Map();
-    view.data.forEach(function (o) { if (o.project === r.project) names.set(o.id, shortName(o)); });
+    var p = view.panel, project = (b || ep).project;
+    /* rows name each other by id, within their project */
+    var names = new Map();
+    m.rows.forEach(function (o) { if (o.project === project) names.set(o.id, shortName(o)); });
     function list(ids) {
       return ids.map(function (id) { return specNo(id) + (names.has(id) ? " " + names.get(id) : ""); }).join("; ");
     }
-    var lines = [["road-title-full", r.title || r.id]];
-    marks(r, true).forEach(function (m) { lines.push(["road-mark", m]); });
-    if (r.spec_status) lines.push(["", "Status: " + r.spec_status]);
-    lines.push(["", r.needs.length ? "Waits for " + list(r.needs) : "Nothing in its way"]);
-    if (r.frees_ids.length) lines.push(["", "Holds up " + list(r.frees_ids)]);
-    var also = r.also_needs.filter(function (id) { return r.needs.indexOf(id) < 0; });
-    if (also.length) lines.push(["", "Also needs " + list(also)]);
-    if (r.parent) lines.push(["", "Part of: " + r.parent.id + (r.parent.title ? " " + r.parent.title : "")]);
-    var sig = JSON.stringify([r.id, stateWords(r), lines, r.campaign]);
+    /* blocks as `numbers title`, tagged when of another project */
+    function blocks(word, found) {
+      var out = [word];
+      found.forEach(function (t, i) {
+        if (i) out.push("; ");
+        if (typeof t === "string") { out.push(t); return; }
+        if (t.project !== project) out.push(tagFor(m, t.project), " ");
+        out.push.apply(out, numbers(t).concat([" " + t.short_title]));
+      });
+      return out;
+    }
+    var id = b ? numbers(b) : [ep.id];
+    var words = b ? blockState(b) : r ? stateWords(r) : "";
+    var lines = [["road-title-full", r ? r.title || r.id : (b || ep).title]];
+    if (r) {
+      marks(r, true).forEach(function (x) { lines.push(["road-mark", x]); });
+      if (r.spec_status) lines.push(["", "Status: " + r.spec_status]);
+    } else if (ep) lines.push(["", lanesLib.countWords(ep)]);
+    var differ = b && r && (b.remote_waits.length || b.other_waits.length ||
+                            b.needs.slice().sort().join() !== r.needs.slice().sort().join());
+    if (r && !differ) lines.push(["", r.needs.length ? "Waits for " + list(r.needs) : "Nothing in its way"]);
+    else if (b) {
+      var found = b.needs.map(function (x) { return m.byId.get(b.project + "\n" + x) || x; })
+        .concat(b.remote_waits.map(function (w) { return m.blocks.get(w.key) || w.ref; }))
+        .concat(b.other_waits.map(function (w) { return w.ref + " (" + w.why + ")"; }));
+      lines.push(["", found.length ? blocks("Waits for ", found) : "Nothing in its way"]);
+    }
+    if (b && b.waiters.length) {
+      lines.push(["road-frees", blocks("Holds up ", b.waiters.map(function (k) { return m.blocks.get(k); }))]);
+    }
+    if (r) {
+      var also = r.also_needs.filter(function (x) { return r.needs.indexOf(x) < 0; });
+      if (also.length) lines.push(["", "Also needs " + list(also)]);
+    }
+    if (r && r.parent) lines.push(["", "Part of: " + r.parent.id + (r.parent.title ? " " + r.parent.title : "")]);
+    else if (!r && b && b.own && b.own !== b.key) {
+      var up = m.epics.get(b.own);
+      lines.push(["", "Part of: " + up.id + " " + up.short_title]);
+    }
+    var tagged = view.project === null || project !== view.project;
+    var top = (tagged ? [tagFor(m, project), " "] : []).concat([["road-panel-id", id], " ", ["road-state", words]]);
+    var campaign = r && r.campaign;
+    var sig = JSON.stringify([top, lines, campaign]);
     if (sig !== p.sig) {
       p.sig = sig;
-      var top = el("p", "road-panel-head");
-      top.appendChild(el("strong", "", r.id));
-      top.appendChild(doc.createTextNode(" "));
-      top.appendChild(el("span", "road-state", stateWords(r)));
-      var nodes = [top].concat(lines.map(function (l) { return el("p", l[0], l[1]); }));
+      var head = build(["road-panel-head", top], "p");
+      var nodes = [head].concat(lines.map(function (l) { return build(l, "p"); }));
       p.link = p.newLink;
-      p.newLink = r.campaign ? link("Open campaign " + r.campaign, r.campaign) : null;
+      p.newLink = campaign ? link("Open campaign " + campaign, campaign) : null;
       if (p.newLink) nodes.push(p.newLink);
       p.info.replaceChildren.apply(p.info, nodes);
     }
     setKids(p.box, [p.close, p.info, e.act]);
     return p.box;
   }
-  /* the chosen row, and for a block its whole chain lit with the rest dimmed */
+  /* the chosen one, and for a block (an epic may be one) its whole chain lit, the rest dimmed */
   function paintSelection() {
-    var view = rd.view, e = view.selected, picking = !!e && e.data.kind !== "epic";
-    var lit = picking ? lanesLib.chain(view.specs, e.data.key) : new Set();
+    var view = rd.view, e = view.selected, picking = !!e && !!e.block;
+    var lit = picking ? lanesLib.chain(view.specs, e.key) : new Set();
     view.rows.forEach(function (o) {
-      setAttr(o.button, "aria-pressed", String(o === e));
-      o.button.classList.toggle("is-selected", o === e);
-      o.button.classList.toggle("is-lit", picking && lit.has(o.data.key));
+      o.shown.forEach(function (b) {
+        setAttr(b, "aria-pressed", String(o === e));
+        b.classList.toggle("is-selected", o === e);
+        b.classList.toggle("is-lit", picking && lit.has(o.key));
+      });
     });
     $("road-list").classList.toggle("is-picking", picking);
   }
@@ -1635,30 +1881,68 @@ function createApp(env) {
     if (!rd.view) return;
     rd.view.lanes.forEach(drawLane);
   }
+  /* SPEC-0691: where each band of a wrapped graph passes to the next: the middle of the space
+     between them, and one track per source block of the lines there, top source first */
+  function bandBreaks(lane, origin) {
+    var out = [], wrap = lanesLib.WRAP;
+    function rects(from) {
+      return lane.cols.slice(from, Math.min(from + wrap, lane.count))
+        .map(function (c) { return c.getBoundingClientRect(); });
+    }
+    for (var next = wrap; next < lane.count; next += wrap) {
+      var above = Math.max.apply(Math, rects(next - wrap).map(function (r) { return r.bottom; }));
+      var below = Math.min.apply(Math, rects(next).map(function (r) { return r.top; }));
+      var tracks = [];
+      lane.edges.forEach(function (x) {
+        if (x.col < next && x.col + x.gaps.length + 1 >= next && tracks.indexOf(x.from) < 0) tracks.push(x.from);
+      });
+      tracks.sort(function (p, q) {
+        var a = p.getBoundingClientRect(), b = q.getBoundingClientRect();
+        return a.top - b.top || a.left - b.left;
+      });
+      out.push({ mid: (above + below) / 2 - origin.top, tracks: tracks,
+                 step: Math.min(6, 18 / Math.max(1, tracks.length - 1)) });
+    }
+    return out;
+  }
   function drawLane(lane) {
-    var origin = lane.graph.getBoundingClientRect(), paths = [];
-    function top(e) { return e.button.getBoundingClientRect().top; }
-    function slot(list, edge, pick) {
-      var sorted = list.slice().sort(function (a, b) { return top(pick(a)) - top(pick(b)); });
+    var origin = lane.graph.getBoundingClientRect(), paths = [], wrap = lanesLib.WRAP;
+    var breaks = lane.edges.length ? bandBreaks(lane, origin) : [];
+    function top(node) { return node.getBoundingClientRect().top; }
+    /* lines that share a block are ordered by their next or previous point */
+    function next(x) { return x.gaps[0] || x.to; }
+    function previous(x) { return x.gaps[x.gaps.length - 1] || x.from; }
+    function slot(list, edge, point) {
+      var sorted = list.slice().sort(function (a, b) { return top(point(a)) - top(point(b)); });
       return (sorted.indexOf(edge) + 1) / (sorted.length + 1);
     }
     lane.edges.forEach(function (edge) {
-      var a = edge.from.button.getBoundingClientRect(), b = edge.to.button.getBoundingClientRect();
+      var a = edge.from.getBoundingClientRect(), b = edge.to.getBoundingClientRect();
       var out = lane.edges.filter(function (x) { return x.from === edge.from; });
       var into = lane.edges.filter(function (x) { return x.to === edge.to; });
-      var px = a.right - origin.left, py = a.top - origin.top + a.height * slot(out, edge, function (x) { return x.to; });
-      var x2 = b.left - origin.left - 2, y2 = b.top - origin.top + b.height * slot(into, edge, function (x) { return x.from; });
-      var d = "M" + px + " " + py;
+      var px = a.right - origin.left, py = a.top - origin.top + a.height * slot(out, edge, next);
+      var x2 = b.left - origin.left - 2, y2 = b.top - origin.top + b.height * slot(into, edge, previous);
+      var d = "M" + px + " " + py, col = edge.col;
+      /* to the next column; from the last one of a band, around through the margins */
+      function reach(x, y) {
+        var band = col % wrap === wrap - 1 ? breaks[(col + 1) / wrap - 1] : null;
+        col += 1;
+        if (!band) return "C" + (px + 30) + " " + py + " " + (x - 30) + " " + y + " " + x + " " + y;
+        var t = band.tracks.indexOf(edge.from), off = 8 + t * band.step;
+        var mid = band.mid + (t - (band.tracks.length - 1) / 2) * band.step;
+        return "L" + (px + off) + " " + py + "L" + (px + off) + " " + mid + "L" + (x - off) + " " + mid +
+               "L" + (x - off) + " " + y + "L" + x + " " + y;
+      }
       edge.gaps.forEach(function (gap) {            /* flat through each column in between */
         var z = gap.getBoundingClientRect(), zx = z.left - origin.left, zy = z.top - origin.top + z.height / 2;
-        d += "C" + (px + 30) + " " + py + " " + (zx - 30) + " " + zy + " " + zx + " " + zy +
-             "L" + (zx + z.width) + " " + zy;
+        d += reach(zx, zy) + "L" + (zx + z.width) + " " + zy;
         px = zx + z.width;
         py = zy;
       });
-      d += "C" + (px + 30) + " " + py + " " + (x2 - 30) + " " + y2 + " " + x2 + " " + y2;
-      var lit = edge.from.button.classList.contains("is-lit") && edge.to.button.classList.contains("is-lit");
-      paths.push([d, lit], ["M" + (x2 - 6) + " " + (y2 - 4) + "L" + x2 + " " + y2 + "L" + (x2 - 6) + " " + (y2 + 4), lit]);
+      d += reach(x2, y2);
+      var lit = edge.from.classList.contains("is-lit") && edge.to.classList.contains("is-lit");
+      var arrow = "M" + (x2 - 6) + " " + (y2 - 4) + "L" + x2 + " " + y2 + "L" + (x2 - 6) + " " + (y2 + 4);
+      paths.push([d, lit, edge.heavy], [arrow, lit, edge.heavy]);
     });
     var sig = JSON.stringify(paths);
     if (sig === lane.drawn) return;
@@ -1667,6 +1951,7 @@ function createApp(env) {
       var path = doc.createElementNS(SVG_NS, "path");
       path.setAttribute("d", p[0]);
       if (p[1]) path.classList.add("is-lit");
+      if (p[2]) path.classList.add("is-heavy");
       return path;
     }));
   }
@@ -1721,10 +2006,10 @@ function createApp(env) {
     var active = doc.activeElement;
     var held = active && e.act.contains(active) ? active.nwKey : null;
     var anchor = roadAnchor(null);
-    var before = anchor && anchor.button.getBoundingClientRect().top;
+    var before = anchor && anchor.getBoundingClientRect().top;
     paintAct(e);
     if (anchor && env.scrollBy) {
-      var after = anchor.button.getBoundingClientRect().top;
+      var after = anchor.getBoundingClientRect().top;
       if (after !== before) env.scrollBy(0, after - before);
     }
     var key = to || held, hit = key && rd.view && rd.view.selected === e && findKey(e.act, key);
@@ -1981,6 +2266,7 @@ function createApp(env) {
     var cid = routeCid();
     showViews(cid);
     if (cid === dv.cid) return;
+    doc.title = cid ? cid + " \u00b7 nightwright" : "nightwright";     /* SPEC-0692 */
     closeTail();
     dv.cid = cid;
     dv.doc = null;
@@ -2063,9 +2349,18 @@ function createApp(env) {
     return fn(v);
   }
 
+  /* SPEC-0692: the tab names the item, once its document says what it is */
+  function tabTitle(s) {
+    if (!s || isErr(s) || !s.identity) return;
+    var name = namesLib.workName(s.identity, presentName(s.identity, s.label, s.spec_id, dv.cid));
+    doc.title = [name, namesLib.has(s.identity.project) ? s.identity.project : "no project", "nightwright"]
+      .join(" \u00b7 ");
+  }
+
   function renderDrill() {
     var d = dv.doc;
     var s0 = d.state;
+    tabTitle(s0);
     var h = parkedNow(d);
     if (h && dv.park !== h.parked_at) {       /* another park: what was typed or said is about the last one */
       dv.park = h.parked_at;
@@ -2249,6 +2544,7 @@ function createApp(env) {
       var keep = check("Keep the worktree on disk", a.keep, function (on) { a.keep = on; });
       keyed("keep", keep.children[0]);
       form.appendChild(keep);
+      identLine(form);
       form.appendChild(submit("Preview", planAct));
     } else {
       form.appendChild(field("textarea", "Message to the conductor", a.text, function (v) { a.text = v; }));
@@ -2256,6 +2552,16 @@ function createApp(env) {
     }
     box.appendChild(form);
     return box;
+  }
+
+  /* SPEC-0692: which item the form acts on */
+  function identLine(form) {
+    var s = dv.doc && dv.doc.state;
+    if (!s || !s.identity) return;
+    var line = el("div", "ident-line");
+    named(s.identity, dv.doc.project_slots, presentName(s.identity, s.label, s.spec_id, dv.cid))
+      .forEach(function (n) { line.appendChild(n); });
+    form.appendChild(line);
   }
 
   /* busy is said, not `disabled`: a disabled button would drop the keyboard focus */
@@ -2295,6 +2601,7 @@ function createApp(env) {
     var f = field("input", "New cost cap in USD (optional" + (cap === null ? ")" : ", now " + formatUsd(cap) + ")"), a.cap, function (v) { a.cap = v; });
     f.children[1].setAttribute("inputmode", "decimal");
     form.appendChild(f);
+    identLine(form);
     form.appendChild(submit("Preview", planAct));
   }
 
@@ -2577,11 +2884,18 @@ function createApp(env) {
     gauge.push(el("span", "ident-of muted", i.of));
     var title = el("span", "ident-title", i.title);
     title.setAttribute("title", i.title);
-    putKeepingFocus("drill-ident", [el("strong", "ident-label", i.label), title, el("span", "ident-state", i.state),
+    var who = [el("strong", "ident-label", i.label)];
+    if (i.identity) {
+      who = named(i.identity, dv.doc && dv.doc.project_slots,
+                  presentName(i.identity, i.label, i.specId, dv.cid), "strong");
+      who[1].classList.add("ident-label");
+      who[1].classList.add("ident-name");
+    }
+    putKeepingFocus("drill-ident", who.concat([title, el("span", "ident-state", i.state),
       identButton("time", "ident-time", i.timeText, "Total time " + i.wall + "; time per stage", [el("b", "", i.wall)]),
       identButton("cost", "ident-cost", i.costDetail, "Cost " + i.cost + "; cost, cap and typical cost", gauge)]
       .concat(i.gaps.length ? [identButton("gaps", "ident-gaps msg err", "ledger incomplete: " + i.gaps.join("; "),
-                                           "ledger incomplete; the gaps", [el("span", "", "ledger incomplete")])] : []));
+                                           "ledger incomplete; the gaps", [el("span", "", "ledger incomplete")])] : [])));
   }
 
   function notesCount(o) {

@@ -5,6 +5,8 @@
 (function () {
 "use strict";
 
+var N = typeof module !== "undefined" && module.exports ? require("./worknames.js") : window.nwNames;
+
 var NAME = { spec: "Spec", build: "Build", tests: "Tests", review: "Review", close: "Close", delivered: "Done" };
 var ORD = ["", "First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth"];
 var PER = { spec_writer: "Spec writer", spec_reviewer: "Spec reviewer", implementer: "Implementer",
@@ -184,6 +186,7 @@ function cardModel(row, kind, ctx) {
 
   return {
     key: "item:" + row.campaign, campaign: row.campaign, kind: kind, id: shortId(row), title: titleOf(row),
+    identity: row.identity || null,
     project: row.project || "", size: row.size || null, state: row.state, age: num(row.age_s),
     stateAge: stateAge, say: short, sayLong: long, why: why, held: held, frozen: !!ctx.dead && live,
     hold: kind === "conductor" ? null : row.hold || null,
@@ -212,7 +215,25 @@ function cardsOf(snap, ctx) {
   return out;
 }
 
-/* one kind a queued row, from the ids its `blocked_by` strings name (the mockup's `model()`) */
+/* SPEC-0692: the key of `identity.refs` that names the current row `it`: by campaign id, idea id,
+   or spec id or label in the ref's project */
+function refTo(refs, it, project) {
+  var idea = (it.identity && it.identity.idea_id) || it.idea_id;
+  return Object.keys(refs).filter(function (k) {
+    var p = N.has((refs[k] || {}).project) ? refs[k].project : project;
+    return k === it.campaign || k === idea ||
+      ((!it.project || it.project === p) && (k === it.spec_id || k === it.label));
+  })[0] || null;
+}
+
+/* what a queued row waits on: the ref's names, and its tag when its project is another */
+function waitTarget(ref, fallback, project) {
+  return { identity: ref, fallback: fallback,
+           tag: N.has(ref.project) && ref.project !== project ? ref.project : null };
+}
+
+/* one kind a queued row: the ids are the keys of its `identity.refs`; a row without `identity`
+   (an older server) is matched by the words of its `blocked_by` strings */
 function queueWaits(snap, dead) {
   var rows = snap.backlog && !isErr(snap.backlog) ? list(snap.backlog.rows) : [];
   rows = rows.slice().sort(function (a, b) { return a.position - b.position; });
@@ -222,17 +243,20 @@ function queueWaits(snap, dead) {
   var slots = snap.slots && !isErr(snap.slots) ? snap.slots : {};
   var free = Math.max(0, (num(slots.total) || 0) - (num(slots.busy) || 0));
   return rows.map(function (row) {
+    var refs = row.identity ? row.identity.refs || {} : null;
     var tokens = {};
-    list(row.blocked_by).forEach(function (s) {
+    if (!refs) list(row.blocked_by).forEach(function (s) {
       String(s).split(/[\s(),;'"`]+/).forEach(function (t) { tokens[t.replace(/[.:]+$/, "")] = true; });
     });
     function named(it) {
       if (!it.campaign && !it.spec_id) return false;
+      if (refs) return !!refTo(refs, it, row.project);
       return !!(tokens[it.campaign] || tokens[it.idea_id] ||
         ((!it.project || it.project === row.project) && (tokens[it.spec_id] || tokens[it.label])));
     }
     var out = { key: "q:" + row.campaign, campaign: row.campaign, pos: row.position, id: shortId(row),
-                title: titleOf(row), project: row.project, ageS: num(row.age_s), on: null, why: row.why };
+                title: titleOf(row), project: row.project, ageS: num(row.age_s), on: null, why: row.why,
+                identity: row.identity || null, target: null };
     var you = yours.filter(named)[0], run = running.filter(named)[0];
     var other = rows.filter(function (q) { return q !== row && named(q); })[0];
     var hit = you || run || other;
@@ -240,9 +264,18 @@ function queueWaits(snap, dead) {
       out.kind = you ? "you" : run ? "run" : "queue";
       out.on = hit.campaign || null;
       out.onId = hit.label || hit.spec_id ? shortId(hit) : hit.id;
+      if (refs) {
+        out.target = waitTarget(refs[refTo(refs, hit, row.project)], out.onId, row.project);
+        out.onId = N.workName(out.target.identity, out.onId);
+      }
       out.say = you ? "waits for you" : out.onId;
     } else if (list(row.blocked_by).length || row.ready === false) {
-      out.kind = "why"; out.say = row.why || "blocked";
+      out.kind = "why";
+      var first = refs ? Object.keys(refs)[0] : null;
+      if (first) {
+        out.target = waitTarget(refs[first], first, row.project);
+        out.say = N.workName(out.target.identity, first);
+      } else out.say = row.why || "blocked";
     } else if (free > 0) {
       free -= 1;
       out.kind = "next"; out.say = dead ? "runner stopped" : "starts next";
@@ -252,6 +285,9 @@ function queueWaits(snap, dead) {
     return out;
   });
 }
+
+/* a wait that reads `waits for <name>` */
+function namesTarget(q) { return q.kind === "run" || q.kind === "queue" || (q.kind === "why" && !!q.target); }
 
 function homeView(snap, opts) {
   opts = opts || {};
@@ -283,16 +319,19 @@ function foldCalm(cards, k) {
   return [cards.filter(function (c) { return calm.indexOf(c) < 0; }), calm];
 }
 
-function gridLayout(n, width, height, needsShown, alarmShown) {
+/* `head`: the pixels a card head that wraps adds to each card (SPEC-0692) */
+function gridLayout(n, width, height, needsShown, alarmShown, head) {
+  var extra = head || 0;
   var W = width - 28, G = 8, dockMin = 145;
   var H = height - 44 - 42 - (alarmShown ? 54 : 0) - 12 - (needsShown ? 82 : 0) - 10;
   var cols = n < 4 ? Math.max(1, n) : n === 4 ? 2 : n <= 6 ? 3 : n <= 12 ? 4 :
     Math.max(1, Math.min(6, Math.floor((W + G) / 238)));
   var rows = Math.ceil(n / cols) || 1, density, ch;
-  function fit(x) { return rows * (x + G) - G + dockMin <= H; }
+  function fit(x) { return rows * (x + extra + G) - G + dockMin <= H; }
   if ((cols <= 2 || W / cols > 590) && fit(162)) { density = "L"; ch = 162; }
   else if (fit(130)) { density = "M"; ch = 130; }
   else { density = "S"; ch = 106; }
+  ch += extra;
   var shown = n, folded = 0;
   var most = Math.max(1, Math.floor((H - dockMin + G) / (ch + G)));
   if (rows > most) { rows = most; shown = Math.max(0, cols * most - 1); folded = n - shown; }
@@ -529,6 +568,15 @@ function createHome(h) {
     return b;
   }
 
+  /* SPEC-0692: an element `fitDock` takes off the page is no anchor: the next twin is, if any */
+  function unregister(node) {
+    var key = node.getAttribute && node.getAttribute("data-pv");
+    if (!key || !twins[key]) return;
+    twins[key] = twins[key].filter(function (b) { return b !== node; });
+    if (triggers[key] === node) triggers[key] = twins[key][0];
+    if (!twins[key].length) { delete twins[key]; delete triggers[key]; }
+  }
+
   function mark(on) { var a = triggers[pv.key]; if (a) a.classList.toggle("on", on); }
 
   function open(key, pinned) {
@@ -668,15 +716,34 @@ function createHome(h) {
     return el("div", "pv-end", [el("div", "hint", "Click to keep this open"),
       el("div", "foot", [main, btn("btn x", "Close", function () { close(true); })])]);
   }
-  function headRow(id, meta, right) {
-    return el("div", "r sm", [el("b", "", id), el("span", "mu", meta), right ? add(el("span", "mu push"), right) : null]);
+  function tag(project) { return N.tagNode(doc, project, view.snap.project_slots); }
+  /* the tag and name of one item; a row without `identity` (an older server) keeps its short id */
+  function who(identity, id, cls) {
+    if (!identity) return [el("b", cls === undefined ? "nw1" : cls, id)];
+    var name = N.nameNode(doc, identity, id);
+    (cls === undefined ? "" : cls).split(" ").forEach(function (c) { if (c && c !== "nw1") name.classList.add(c); });
+    return [tag(identity.project), name];
+  }
+  /* the plain project text a row without `identity` still shows */
+  function plainProject(m, cls) { return m.identity ? null : el("span", cls, m.project || ""); }
+  function waitNodes(q, long) {
+    if (q.kind === "slot") return [long ? "waits for a free slot" : "free slot"];
+    if (q.kind === "you") return [long ? "waits for you" : q.identity ? "waits for you" : "you"];
+    if (!namesTarget(q)) return [q.say];
+    if (!q.target) return [long ? "waits for " + q.say : q.say];
+    return ["waits for ", q.target.tag ? tag(q.target.tag) : null,
+            N.nameNode(doc, q.target.identity, q.target.fallback, "span")];
+  }
+  function headRow(identity, id, meta, right) {
+    return el("div", "r sm hd", who(identity, id, "").concat([meta ? el("span", "mu", meta) : null,
+      right ? add(el("span", "mu push"), right) : null]));
   }
   function h3(text, cls) { return el("h3", cls, text); }
   function h4(text) { return el("h4", "", text); }
   function behindNodes(rows) {
     if (!rows.length) return [];
     return [h4("Queued behind it")].concat(rows.map(function (q) {
-      return el("div", "r sm", [el("b", "nw1", q.id), el("span", "el", q.title)]);
+      return el("div", "r sm hd", who(q.identity, q.id).concat([el("span", "el", q.title)]));
     }));
   }
   function costRow(c) {
@@ -684,8 +751,8 @@ function createHome(h) {
       el("span", "sm mu nw1", capText(c) + ", " + counted(c.runs, "run"))]);
   }
   function itemRow(c) {
-    return [steps(c), el("b", "sm nw1", c.id), el("span", "el sm grow", c.say),
-      c.backs ? el("span", "rp nw1", "\u21a9 " + c.backs) : null];
+    return [steps(c)].concat(who(c.identity, c.id, "sm nw1"), [el("span", "el sm grow", c.say),
+      c.backs ? el("span", "rp nw1", "\u21a9 " + c.backs) : null]);
   }
   function outcome(d) {
     return d.state === "MERGED" || d.state === "HANDED_OFF" ? el("b", "gd", "\u2713") : el("b", "bd", "\u2717");
@@ -713,7 +780,8 @@ function createHome(h) {
   var DRAW = {
     item: function (m) {
       var c = m.card;
-      var out = [headRow(c.id, c.project + (c.size ? ", size " + c.size : ""),
+      var out = [headRow(c.identity, c.id, c.identity ? (c.size ? "size " + c.size : "") :
+                           c.project + (c.size ? ", size " + c.size : ""),
                          c.age === null ? null : aged("", c.age, "", " old")),
                  h3(c.title), steps(c, true)];
       out.push(el("div", "sm mu", [el("b", "", c.sayLong), aged("", c.stateAge, ", ", " in this state")]));
@@ -740,7 +808,8 @@ function createHome(h) {
     },
     esc: function (m) {
       var e = m.need.e, c = m.card;
-      var out = [headRow(e.campaign ? shortId(m.row || e) : e.id, e.id,
+      var named = e.identity || (m.row || {}).identity || null;
+      var out = [headRow(named, e.campaign ? shortId(m.row || e) : e.id, e.id,
                          m.age === null ? null : aged("", m.age, m.row && !e.pending ? "parked " : "asked ", " ago")),
                  h3(e.question || e.question_text || "")];
       if (e.pending) out.push(el("div", "wt", "Waiting for the campaign to park"));
@@ -752,7 +821,7 @@ function createHome(h) {
     },
     park: function (m) {
       var p = m.need.p, park = p.park || {};
-      var out = [headRow(shortId(p), "parked", m.age === null ? null : aged("", m.age, "", " ago")),
+      var out = [headRow(p.identity || null, shortId(p), "parked", m.age === null ? null : aged("", m.age, "", " ago")),
                  h3(titleOf(p)), el("div", "", cap(String(park.reason || "parked").replace(/_/g, " "))),
                  park.detail ? el("div", "sm pre", park.detail) : null,
                  p.fix ? el("code", "", p.fix) : null];
@@ -761,21 +830,24 @@ function createHome(h) {
     q: function (m) {
       var q = m.q, on = m.on, waits;
       if (q.kind === "run" && on) {
-        waits = [el("div", "r", [el("b", "nw1", on.id), el("span", "el", on.title)]),
+        waits = [el("div", "r hd", who(on.identity, on.id).concat([el("span", "el", on.title)])),
                  el("div", "r", [steps(on), el("b", "", on.say), on.backs ? el("span", "rp", "\u21a9 " + on.backs) : null])];
       } else if (q.kind === "you") {
-        waits = [el("div", "r", [el("b", "nw1", q.onId), el("span", "wt", "waits for you")])];
+        waits = [el("div", "r hd", (q.target ? who(q.target.identity, q.target.fallback) : [el("b", "nw1", q.onId)])
+          .concat([el("span", "wt", "waits for you")]))];
       } else if (q.kind === "queue" && m.ahead) {
-        waits = [el("div", "r", [el("b", "nw1", m.ahead.id), el("span", "el", m.ahead.title)]),
-                 el("div", "sm mu", "Number " + m.ahead.pos + " in the queue, waits for " + m.ahead.say)];
+        waits = [el("div", "r hd", who(m.ahead.identity, m.ahead.id).concat([el("span", "el", m.ahead.title)])),
+                 el("div", "sm mu wl", ["Number " + m.ahead.pos + " in the queue, "].concat(
+                   namesTarget(m.ahead) ? waitNodes(m.ahead, true) : ["waits for " + m.ahead.say]))];
       } else {
         waits = [el("div", "", q.kind === "next" ? (view.trouble.dead ? "The runner is stopped." :
                  "A slot is free. It starts on the next pass.") : q.kind === "slot" ?
-                 "All slots are busy. It is ready to start." : q.say)];
+                 "All slots are busy. It is ready to start." : q.target ? waitNodes(q, true) : q.say)];
+        if (q.target) waits[0].classList.add("wl");
       }
       var place_ = el("span", "pips");
       for (var i = 1; i <= m.total; i++) place_.appendChild(el("i", i === q.pos ? "me" : ""));
-      return [headRow(q.id, q.project || "", q.ageS === null ? null : aged("", q.ageS, "queued ")), h3(q.title),
+      return [headRow(q.identity, q.id, q.identity ? "" : q.project || "", q.ageS === null ? null : aged("", q.ageS, "queued ")), h3(q.title),
               h4("Waits for")].concat(waits, h4("Place in the queue"),
               el("div", "r", [place_, el("span", "sm", q.pos + " of " + m.total)]),
               foot(btn("btn", "Open on the roadmap", goto("#/roadmap"))));
@@ -785,7 +857,7 @@ function createHome(h) {
       var good = d.state === "MERGED" || d.state === "HANDED_OFF";
       var word = d.state === "MERGED" ? "\u2713 Merged " + String(d.merged_sha || "").slice(0, 8) :
         d.state === "HANDED_OFF" ? "\u2713 Handed off" : "\u2717 Abandoned";
-      return [headRow(shortId(d), d.project || "", aged("", num(d.finished_age_s), "", " ago")), h3(titleOf(d)),
+      return [headRow(d.identity || null, shortId(d), d.identity ? "" : d.project || "", aged("", num(d.finished_age_s), "", " ago")), h3(titleOf(d)),
         kv([[el("span", "mu", "Outcome"), el("b", good ? "gd" : "bd", word), el("span")],
             [el("span", "mu", "Took"), gauge((num(d.duration_s) || 0) / 7200 * 100, "t wide"), el("span", "", dur(d.duration_s))],
             [el("span", "mu", "Cost"), gauge((num(d.cost_usd) || 0) / 15 * 100, "wide"), el("span", "", usd(d.cost_usd))]]),
@@ -793,20 +865,21 @@ function createHome(h) {
         foot(campaignLink(d.campaign))];
     },
     cost: function () {
-      var rows = view.cards.map(function (c) { return [c.id, c.cost]; })
+      var rows = view.cards.map(function (c) { return [c.id, c.cost, c.identity]; })
         .concat(view.delivered.filter(function (d) { return d.cost_usd > 0; })
-                .map(function (d) { return [shortId(d), d.cost_usd]; }))
+                .map(function (d) { return [shortId(d), d.cost_usd, d.identity]; }))
         .sort(function (a, b) { return b[1] - a[1]; });
       var top = rows.length ? rows[0][1] || 1 : 1;
       return [h3(usd(view.totals.spend_today_usd) + " today"), kv(rows.map(function (r) {
-        return [el("span", "sm", r[0]), gauge(r[1] / top * 100, "wide"), el("b", "sm", usd(r[1]))];
+        return [el("span", "sm hd", who(r[2], r[0], "")), gauge(r[1] / top * 100, "wide"), el("b", "sm", usd(r[1]))];
       })), foot()];
     },
     slots: function () {
       var s = view.snap.slots || {};
       return [h3((s.busy || 0) + " of " + (s.total || 0) + " campaign slots busy"),
         kv(view.cards.filter(function (c) { return c.kind === "active"; }).slice(0, 12).map(function (c) {
-          return [steps(c), el("span", "el sm", c.id), el("span", "sm", c.say)];
+          return [steps(c), c.identity ? el("span", "sm hd", who(c.identity, c.id, "")) : el("span", "el sm", c.id),
+                  el("span", "sm", c.say)];
         })), foot(btn("btn", "Flow across campaigns", goto("#/flow")))];
     },
     gates: function () {
@@ -824,13 +897,15 @@ function createHome(h) {
       var running = list(s.active).filter(function (r) { return r.gate_hold; });
       running.forEach(function (r) {
         var prog = r.gate_hold.progress, pct = prog ? num(prog.percent) : null;
-        out.push(el("div", "r", [el("b", "sm nw1", shortId(r)), el("span", "g", pct === null ? null : gauge(pct, "t wide")),
-                                 el("span", "sm", pct === null ? r.gate_hold.pool || "" : Math.round(pct) + "%")]));
+        out.push(el("div", "r hd", who(r.identity, shortId(r), "sm nw1").concat([
+          el("span", "g", pct === null ? null : gauge(pct, "t wide")),
+          el("span", "sm", pct === null ? r.gate_hold.pool || "" : Math.round(pct) + "%")])));
       });
       var jobs = s.gate_pools && !isErr(s.gate_pools) ? list(s.gate_pools.gate_jobs) : [];
       jobs.forEach(function (j) {
-        out.push(el("div", "r sm", [el("b", "nw1", "gate job " + j.job), el("span", "el", [j.project, j.branch].filter(Boolean).join(" ")),
-                                    el("span", "mu", j.where)]));
+        var tagged = !!view.snap.project_slots;
+        out.push(el("div", "r sm hd", [tagged ? tag(j.project) : null, el("b", "nw1", "gate job " + j.job),
+          el("span", "el", [tagged ? null : j.project, j.branch].filter(Boolean).join(" ")), el("span", "mu", j.where)]));
       });
       if (!running.length && !jobs.length) out.push(el("div", "mu", "Nothing is running."));
       return out.concat(foot());
@@ -880,8 +955,9 @@ function createHome(h) {
       var link = null;
       red.forEach(function (r) {
         var fix = view.cards.filter(function (c) { return c.campaign === r.fix_campaign; })[0];
-        out.push(h4("The fix, " + r.project), fix ?
-                 el("div", "r", [steps(fix), el("b", "", fix.say), fix.backs ? el("span", "rp", "\u21a9 " + fix.backs) : null]) :
+        out.push(view.snap.project_slots ? el("h4", "", ["The fix, ", tag(r.project)]) : h4("The fix, " + r.project), fix ?
+                 el("div", "r hd", [steps(fix)].concat(fix.identity ? who(fix.identity, fix.id) : [],
+                    [el("b", "", fix.say), fix.backs ? el("span", "rp", "\u21a9 " + fix.backs) : null])) :
                  r.recheck ? recheckLine(r) : el("b", "", r.fix_campaign || "Not running yet"));
         if (r.fix_campaign && !link) link = campaignLink(r.fix_campaign, "Open the failing check");
       });
@@ -889,8 +965,8 @@ function createHome(h) {
     },
     reviews: function () {
       return [h3("Spec reviews")].concat(reviewRows().map(function (r) {
-        return el("div", "r sm", [el("b", "nw1", r.spec_id || "-"), el("span", "grow", r.status),
-          r.status === "running" ? aged("mu", since(r.started_at, view.genMs)) : el("span", "mu", dur(r.duration_s))]);
+        return el("div", "r sm hd", who(r.identity, r.spec_id || "-").concat([el("span", "grow", r.status),
+          r.status === "running" ? aged("mu", since(r.started_at, view.genMs)) : el("span", "mu", dur(r.duration_s))]));
       }), foot());
     },
     auto: function () {
@@ -906,25 +982,27 @@ function createHome(h) {
       if (m.arg === "q") {
         title = "The whole queue";
         rows = view.queue.map(function (q) {
-          return trig("", q.key, [el("span", "n", q.pos), el("span", "el grow", q.title),
-                                  el("span", "sm nw1 " + (q.kind === "you" ? "wt" : "mu"), q.say)]);
+          var wait = q.target && q.kind !== "you" ? waitNodes(q, true) : [q.say];
+          return trig("hd", q.key, [el("span", "n", q.pos)].concat(q.identity ? who(q.identity, q.id, "sm") : [],
+            [el("span", "el grow", q.title), el("span", "sm wl " + (q.kind === "you" ? "wt" : "mu"), wait)]));
         });
       } else if (m.arg === "d") {
         title = view.delivered.length + " delivered in the last 24 hours";
         rows = view.delivered.map(function (d) {
-          return trig("", "done:" + d.campaign, [outcome(d), el("span", "el grow", titleOf(d))]);
+          return trig("hd", "done:" + d.campaign, [outcome(d)].concat(d.identity ? who(d.identity, shortId(d), "sm") : [],
+            [el("span", "el grow", titleOf(d))]));
         });
       } else if (m.arg === "needs") {
         title = view.needs.length + " need you";
         rows = view.needs.map(function (n) {
           var x = n.e || n.p;
-          return trig("", n.key, [el("b", "sm nw1", n.e ? n.e.id : shortId(n.p)),
-                                  el("span", "el grow", x.question || (x.park || {}).reason || "")]);
+          return trig("hd", n.key, who(x.identity, n.e ? n.e.id : shortId(n.p), "sm nw1").concat(
+            [el("span", "el grow", x.question || (x.park || {}).reason || "")]));
         });
       } else {
         var folded = view.cards.filter(function (c) { return (view.folded || []).indexOf(c.campaign) >= 0; });
         title = folded.length + " more running";
-        rows = folded.map(function (c) { return trig("", c.key, itemRow(c)); });
+        rows = folded.map(function (c) { return trig("hd", c.key, itemRow(c)); });
       }
       var ls = el("div", "ls", rows), more = el("div", "ls-more none");
       ls.addEventListener("scroll", function () { sayBelow(ls, more); });
@@ -1022,9 +1100,11 @@ function createHome(h) {
     var opts = e && !e.error ? list(e.options).slice() : [];
     opts.sort(function (a, b) { return (String(b.n) === String(e.recommendation)) - (String(a.n) === String(e.recommendation)); });
     var keep = width() >= 1800 ? 2 : phone() || !e || e.recommendation === null || e.recommendation === undefined ? 0 : 1;
+    var named = item.identity || row.identity, title = item.spec_title || row.spec_title || "";
     return el("div", "need-bar", [
-      el("span", "el sm", [el("b", "", "! Needs you"), " \u00a0" + (item.campaign ? shortId(row) : item.id) + " " +
-                           (item.spec_title || row.spec_title || "")]),
+      named ? el("span", "nb sm", [el("b", "nw1", "! Needs you")].concat(
+          who(named, item.campaign ? shortId(row) : item.id), [el("span", "el", title)])) :
+        el("span", "el sm", [el("b", "", "! Needs you"), " \u00a0" + (item.campaign ? shortId(row) : item.id) + " " + title]),
       el("span", "q1", cap(short)),
       el("span", "bt", opts.slice(0, keep).map(function (o) { return trig("btn", n.key, o.label); })
          .concat(trig("btn pri", n.key, "Answer")))]);
@@ -1062,8 +1142,8 @@ function createHome(h) {
                                                      el("span", "mu", c.rounds)]) : null;
       var ended = c.attempts.filter(function (a) { return a.end; });
       return trig(cls, c.key, [
-        el("span", "r", [el("b", "nw1", c.id), el("span", "mu sm nw1", c.project), el("span", "el", c.title),
-                         aged("sp mu sm nw1", c.stateAge, "", " in this state")]),
+        el("span", "r hd", who(c.identity, c.id).concat([plainProject(c, "mu sm nw1"), el("span", "el", c.title),
+                         aged("sp mu sm nw1", c.stateAge, "", " in this state")])),
         el("span", "r", [el("span", "st", c.sayLong), words]),
         el("span", "el sm mu", c.hold ? tag : third),
         el("span", "trk", [c.backs ? bars(ended, c.pass, { h: 26, w: 18, lab: true, max: width() < 1400 && view.cards.length > 1 ? 3 : 4 }) : null,
@@ -1073,7 +1153,7 @@ function createHome(h) {
           el("b", "", usd(c.cost)), costGauge(c), el("span", "mu", capText(c))])]);
     }
     return trig(cls, c.key, [
-      el("span", "r sm", [el("b", "nw1", c.id), el("span", "mu el", c.project), aged("sp mu nw1", c.stateAge)]),
+      el("span", "r sm hd", who(c.identity, c.id).concat([plainProject(c, "mu el"), aged("sp mu nw1", c.stateAge)])),
       el("span", "el full", c.title),
       el("span", "r", [el("span", "st el", c.say), el("span", "sp sm nw1", [sent, " ", c.hold ? tag :
         c.left === null ? null : el("span", "mu", counted(c.left, "fix", "fixes") + " left")])]),
@@ -1085,17 +1165,22 @@ function createHome(h) {
 
   function qRow(q, two) {
     var tone = q.kind === "you" ? "wt" : q.kind === "next" ? "gd" : "mu";
-    var long = q.kind === "run" || q.kind === "queue" ? "waits for " + q.say : q.kind === "slot" ? "waits for a free slot" : q.say;
-    var short = q.kind === "you" ? "you" : q.kind === "slot" ? "free slot" : q.say;
+    var named = q.identity ? who(q.identity, q.id, "") : [];
     return trig("q", q.key, [el("span", "n", q.pos), two ?
-      el("span", "tx", [el("span", "el", q.title), el("span", "el sm " + tone, long)]) : el("span", "el t", q.title),
-      two ? null : el("span", "sm w el " + tone, short)]);
+      el("span", "tx", [el("span", "el", q.title), q.identity ?
+        el("span", "sm meta", named.concat(el("span", "wl " + tone, waitNodes(q, true)))) :
+        el("span", "el sm " + tone, waitNodes(q, true))]) : null].concat(two ? [] :
+      named.concat(el("span", "el t", q.title), el("span", "sm w " + (q.identity ? "wl " : "el ") + tone,
+                                                  waitNodes(q, false)))));
   }
   function dRow(d, two) {
     var age = num(d.finished_age_s), cost = d.cost_usd ? ", " + usd(d.cost_usd) : "";
+    var named = d.identity ? who(d.identity, shortId(d), "") : [];
     return trig("q", "done:" + d.campaign, [el("span", "n", outcome(d)), two ?
-      el("span", "tx", [el("span", "el", titleOf(d)), aged("el sm mu", age, "", " ago" + cost)]) : el("span", "el t", titleOf(d)),
-      two ? null : aged("sm w mu", age)]);
+      el("span", "tx", [el("span", "el", titleOf(d)), d.identity ?
+        el("span", "sm meta", named.concat(aged("mu", age, "", cost))) :
+        aged("el sm mu", age, "", " ago" + cost)]) : null].concat(two ? [] :
+      named.concat(el("span", "el t", titleOf(d)), aged("sm w mu", age))));
   }
 
   function dock(H) {
@@ -1114,26 +1199,106 @@ function createHome(h) {
     else if (!view.queue.length) queue = muted("Nothing is queued.");
     else {
       queue = el("div", "cols", view.queue.slice(0, L.queueShown).map(function (q) { return qRow(q, L.two); }));
-      css(queue, "grid-template-rows", "repeat(" + L.rows + "," + L.rowH + "px)");
+      css(queue, "grid-template-rows", rowTracks(L.rows, L.rowH));
       css(queue, "grid-auto-columns", "minmax(0,1fr)");
     }
     if (isErr(snap.delivered)) done = muted("unavailable");
     else {
       done = el("div", "cols down", view.delivered.slice(0, L.doneShown).map(function (d) { return dRow(d, L.two); }));
-      css(done, "grid-auto-rows", L.rowH + "px");
+      css(done, "grid-auto-rows", view.snap.project_slots ? "minmax(" + L.rowH + "px,max-content)" : L.rowH + "px");
     }
-    return el("div", "dock", [panel("Queued", view.queue.length, L.queueMore, "list:q", "Queued", queue),
-                              panel("Delivered today", view.delivered.length, L.doneMore, "list:d", "Delivered today", done)]);
+    view.dock = { L: L, queue: queue, done: done };
+    view.dock.panels = [panel("Queued", view.queue.length, L.queueMore, "list:q", "Queued", queue),
+                        panel("Delivered today", view.delivered.length, L.doneMore, "list:d", "Delivered today", done)];
+    return el("div", "dock", view.dock.panels);
   }
 
-  function body(alarmShown) {
+  function rowTracks(rows, height) {
+    var size = view.snap.project_slots ? "minmax(" + height + "px,max-content)" : height + "px";
+    return "repeat(" + rows + "," + size + ")";
+  }
+
+  /* ---- SPEC-0692: fit what was drawn, from real heights ---- */
+
+  function sayMore(panel, key, hidden) {
+    var head = panel.children[0];
+    var old = head.children[head.children.length - 1];
+    if (old && (old.tagName || old.tag || "").toLowerCase() === "button") {
+      if (old.textContent === hidden + " more") return;
+      unregister(old);
+      head.removeChild(old);
+    }
+    if (hidden) head.appendChild(trig("", key, hidden + " more"));
+  }
+  function dropLast(box) {
+    var last_ = box.children[box.children.length - 1];
+    unregister(last_);
+    box.removeChild(last_);
+  }
+  /* the old rows leave the maps before the new ones are made, so the new ones are the anchors */
+  function redraw(box, items, row) {
+    Array.prototype.forEach.call(box.children, unregister);
+    box.replaceChildren.apply(box, items.map(row));
+  }
+  function tooTall(box) { return box.scrollHeight > box.clientHeight + 1; }
+  function tooWide(box) {
+    return Array.prototype.some.call(box.children, function (row) { return row.scrollWidth > row.clientWidth + 1; });
+  }
+
+  /* one-line rows that do not fit their line become two-line rows; rows that do not fit the panel
+     leave it and are counted in `more`. Nothing is measured where nothing has a size. */
+  function fitDock() {
+    var d = view.dock;
+    if (!d || phone()) return;
+    var queue = d.queue, done = d.done, two = d.L.two;
+    if (!two && ((queue.clientWidth && tooWide(queue)) || (done.clientWidth && tooWide(done)))) {
+      two = true;
+      var rowH = Math.max(40, d.L.rowH);
+      if (!isErr(view.snap.backlog) && view.queue.length) {
+        redraw(queue, view.queue.slice(0, d.L.queueShown), function (q) { return qRow(q, true); });
+        css(queue, "grid-template-rows", rowTracks(d.L.rows, rowH));
+      }
+      if (!isErr(view.snap.delivered)) {
+        redraw(done, view.delivered.slice(0, d.L.doneShown), function (x) { return dRow(x, true); });
+        css(done, "grid-auto-rows", "minmax(" + rowH + "px,max-content)");
+      }
+    }
+    var rows = d.L.rows, shown = d.L.queueShown;
+    if (!isErr(view.snap.backlog) && view.queue.length && queue.clientHeight) {
+      while (rows > 1 && tooTall(queue)) {
+        rows -= 1;
+        shown = Math.min(shown, rows * d.L.cols);
+        while (queue.children.length > shown) dropLast(queue);
+        css(queue, "grid-template-rows", rowTracks(rows, two ? Math.max(40, d.L.rowH) : d.L.rowH));
+      }
+      sayMore(d.panels[0], "list:q", view.queue.length - shown);
+    }
+    if (!isErr(view.snap.delivered) && done.clientHeight) {
+      while (done.children.length > 1 && tooTall(done)) dropLast(done);
+      sayMore(d.panels[1], "list:d", view.delivered.length - done.children.length);
+    }
+  }
+
+  /* the pixels the tallest card head takes beyond its one line */
+  function headExtra() {
+    var most = 0;
+    (function look(node) {
+      if (node.classList && node.classList.contains("hd") && node.parentNode && node.parentNode.classList.contains("it")) {
+        most = Math.max(most, (node.offsetHeight || 0) - 18);
+      }
+      Array.prototype.forEach.call(node.children || [], look);
+    })($("h-body"));
+    return most > 3 ? most : 0;
+  }
+
+  function body(alarmShown, head) {
     var ph = phone(), cards = view.cards, n = cards.length, out = [needs()];
     var lost = [["active", "Running items"], ["waiting", "Waiting items"], ["conductor_handling", "Items the conductor has"]]
       .filter(function (s) { return isErr(view.snap[s[0]]); })
       .map(function (s) { return s[1] + " are unavailable"; });
     /* a note takes no more than the alarm bar does */
     var layout = gridLayout(n, width(), height(), view.needs.length > 0 || needsFailed().length > 0,
-                            alarmShown || (n > 0 && lost.length > 0));
+                            alarmShown || (n > 0 && lost.length > 0), head);
     view.folded = [];
     var grid;
     if (lost.length && !n) grid = el("div", "panel none", lost.join(". "));
@@ -1164,28 +1329,35 @@ function createHome(h) {
 
   function put(id, nodes) { var host = $(id); host.replaceChildren.apply(host, nodes.filter(Boolean)); }
 
-  function draw() {
-    var page = $("h-body");
-    if (!page) return;
-    var focused = null, nth = 0, a = doc.activeElement;
-    Object.keys(twins).forEach(function (k) { if (twins[k].indexOf(a) >= 0) { focused = k; nth = twins[k].indexOf(a); } });
+  function paint(head) {
     triggers = {};
     twins = {};
     ticks = pageTicks = [];
-    if (doc.body) {
-      doc.body.classList.toggle("phone", phone());
-      doc.body.classList.toggle("dead", !!(view && view.trouble.dead));
-    }
     var bar = alarm();
     if (view) {
       put("h-strip", strip());
       put("h-alarm", [bar]);
-      put("h-body", body(!!bar));
+      put("h-body", body(!!bar, head));
     } else {
       put("h-strip", [el("h1", "", last.lost ? "" : "Loading")]);
       put("h-alarm", [bar]);
       put("h-body", []);
     }
+  }
+
+  function draw() {
+    var page = $("h-body");
+    if (!page) return;
+    var focused = null, nth = 0, a = doc.activeElement;
+    Object.keys(twins).forEach(function (k) { if (twins[k].indexOf(a) >= 0) { focused = k; nth = twins[k].indexOf(a); } });
+    if (doc.body) {
+      doc.body.classList.toggle("phone", phone());
+      doc.body.classList.toggle("dead", !!(view && view.trouble.dead));
+    }
+    paint(0);
+    var head = view ? headExtra() : 0;
+    if (head) paint(head);                     /* SPEC-0692: a card head wraps: room for it */
+    if (view) fitDock();
     /* the triggers of an open list preview are registered again by fill() */
     if (pv.shown) {
       fill(true);
@@ -1240,7 +1412,7 @@ function createHome(h) {
 
 var api = { homeView: homeView, gridLayout: gridLayout, dockLayout: dockLayout, cardModel: cardModel,
   queueWaits: queueWaits, foldCalm: foldCalm, troubleModel: troubleModel, previewModel: previewModel,
-  createHome: createHome, dur: dur, rowsBelow: rowsBelow };
+  createHome: createHome, dur: dur, rowsBelow: rowsBelow, shortId: shortId };
 if (typeof window !== "undefined") window.nwHome = api;
 else module.exports = api;
 })();

@@ -46,6 +46,11 @@ comparison. `tests/test_gate_resources.py` now expects the new request.
 Corrected the same day: the memory request is 12G, not 16G. The worker has 62G, so four gates at 16G
 did not fit and the fourth would wait. Measured use at 24 cpus is about 4G.
 
+`integration`, the job every merge waits for when it is red, took 10 minutes with 4 processes inside a
+close job that already held 24 cpus. It now uses that allocation. Measured on 32 cpus (GATEJOB-5101,
+1875 passed): 7 min 42 s and 9.6G, so a few long tests set its length, not the cpu count. A cadence job
+may now declare `resources` like a gate; no job of this repository does yet.
+
 ## Definition of done
 
 - [x] Acceptance criteria met and the test plan executed.

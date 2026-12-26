@@ -855,6 +855,8 @@ def attach(campaign_group):
             _dump_json(doc)
             return
         header = doc["header"]
+        # SPEC-0693: tag and name on their own first line
+        console.print(WN.tagged(WN.Namer(cfg).campaign(header["campaign"]), cfg=cfg))
         console.print(Text(
             f"{header['campaign']}  {header.get('state') or '-'}  "
             f"{header.get('project') or '-'}  loops {header.get('loops')}/{header.get('loop_max')}"

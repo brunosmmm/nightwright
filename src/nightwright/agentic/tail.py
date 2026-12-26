@@ -17,6 +17,7 @@ from pathlib import Path
 from rich.console import Console
 from rich.text import Text
 
+from .. import worknames as WN
 from . import conductor_cost as CC
 from . import runproc as RP
 from . import runs as RN
@@ -995,6 +996,8 @@ def follow_campaign(cfg, cid, *, raw=False, out: Console | None = None, poll_s: 
         out.file.write(CLEAR)                  # wipes the command line the shell echoed
         out.file.flush()
     store.read_state(cfg, cid)                 # unknown campaign → ValueError
+    if not raw:                                # SPEC-0693: tag and name lead the pane
+        out.print(WN.tagged(WN.Namer(cfg).campaign(cid), cfg=cfg), highlight=False)
     shown: set[str] = set()
     said = None
     if not running_runs(cfg, cid):

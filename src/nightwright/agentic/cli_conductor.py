@@ -14,6 +14,7 @@ from rich.table import Table
 
 from . import cli_constants as K
 from .. import render as R
+from .. import worknames as WN
 from ..console import console
 from ..report import _dump_json
 from . import brief as BR
@@ -106,10 +107,13 @@ def attach(queue_group):
             console.print(t)
         if rep["campaigns"]:
             t = Table(title=f"Top {CC.TOP_CAMPAIGNS} campaigns by conductor share")
-            for col in ("campaign", "spec", "outcome", "conductor", "personas"):
-                t.add_column(col)
+            namer = WN.Namer(cfg)
+            stacked = console.width < WN.STACK_BELOW
+            for col in ("campaign", "outcome", "conductor", "personas"):
+                t.add_column(col, no_wrap=col == "campaign")
             for c in rep["campaigns"][:CC.TOP_CAMPAIGNS]:
-                t.add_row(c["campaign"], str(c["spec_id"] or "-"), str(c["outcome"] or "live"),
+                t.add_row(WN.campaign_cell(namer, c["campaign"], stacked=stacked),
+                          str(c["outcome"] or "live"),
                           _usd(c["conductor_usd"]), _usd(c["persona_usd"]))
             console.print(t)
         console.print(f"idle (no live campaign): {_usd(rep['idle_usd'])} · "
@@ -253,7 +257,7 @@ def attach(queue_group):
         except ValueError as e:
             raise click.ClickException(str(e))
         console.print(f"decision #{rec['seq']} {kind} ({rule})"
-                      + (f" on {campaign}" if campaign else "")
+                      + (f" on {WN.campaign_ref(cfg, campaign)}" if campaign else "")
                       + (f" (campaign inferred from {campaign_from})" if campaign_from else ""),
                       highlight=False, markup=False)
 
