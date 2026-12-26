@@ -385,6 +385,16 @@ def waive_lock(cfg, campaign_id):
 
 
 @contextmanager
+def remainders_lock(cfg, campaign_id):
+    """Exclusive lock on `campaigns/<id>/.remainders.lock` (SPEC-0702), held around each
+    read-modify-write of `remainders.json`. Taken inside `item_lock`, never around it."""
+    d = campaign_dir(cfg, campaign_id)
+    d.mkdir(parents=True, exist_ok=True)
+    with _flocked(d / ".remainders.lock"):
+        yield
+
+
+@contextmanager
 def add_lock(cfg):
     """Queue-wide exclusive lock on `<agentic>/add.lock` (SPEC-0209): held around the
     duplicate re-check and `create_campaign` of `nw queue add`, so two concurrent adds of the

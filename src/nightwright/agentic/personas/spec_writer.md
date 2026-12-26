@@ -26,6 +26,10 @@ Always:
 - No template placeholders: no `<The chosen approach…`, no bare `- …` bullets, no `<option>`.
 - A real Test plan (automated tests named, manual steps if any), and a testable acceptance
   criterion for every promise in the Decision/Design.
+- A `## Split remainders` line says what it needs with a `(needs: REF; REF)` note in its SCOPE
+  (SPEC-0702): `this` (this spec), `IDEA-NNN`, `SPEC-NNNN`, or the title of another line of the
+  section; `(needs: none)` means it can start before this spec is built. Without a note the line
+  needs this spec. The queue files each line and queues it after what it needs.
 - Edit no other file. In particular leave generated files such as `docs/LEDGER.md` alone; nightwright
   regenerates them.
 - If the idea needs several independent specs, write nothing and answer `blocked`, naming

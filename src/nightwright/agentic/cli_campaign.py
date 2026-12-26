@@ -676,6 +676,9 @@ def attach(campaign_group):
                                f"{f.get('waive_reason')}"), highlight=False)
         for line in AD.show_lines(cfg, st):                            # SPEC-0675
             console.print(Text(f"  {line}"), highlight=False)
+        from . import remainders as RMD
+        for line in RMD.show_lines(cfg, st):                           # SPEC-0702
+            console.print(Text(f"  {line}"), highlight=False)
         if st.get("park"):
             p = st["park"]
             console.print(f"  [yellow]parked[/] {p.get('reason')}: {p.get('detail', '')}  "

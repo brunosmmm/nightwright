@@ -376,7 +376,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0676](./specs/0676-work-identity.md) | Every item shows its project, epic, idea and spec, from one checked record | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0685](./specs/0685-fix-round-tests-the-delta.md) | A fix round tests only what changed since the last green round | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0687](./specs/0687-fast-cli-and-watchers.md) | Fast nw commands and watchers: parse once, read what changed, load on demand | feature | in-progress | — | 2026-12-26 |
-| [SPEC-0702](./specs/0702-split-off-parts-of-a-merged-spec-are-never-queued.md) | Split-off parts of a merged spec are filed and queued | feature | accepted | — | 2026-12-26 |
 
 ## Done
 
@@ -994,6 +993,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0691](./specs/0691-roadmap-lane-layout-fewer-crossings-long-chains.md) | Roadmap lane layout: fewer crossings, long chains wrapped | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0692](./specs/0692-dashboard-project-tag-and-both-numbers-on-every.md) | Dashboard: project tag and both numbers on every item | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0693](./specs/0693-messages-and-remaining-terminal-views-name.md) | Messages and remaining terminal views name project, idea and spec | feature | done | M9: agentic workflow | 2026-12-26 |
+| [SPEC-0702](./specs/0702-split-off-parts-of-a-merged-spec-are-never-queued.md) | Split-off parts of a merged spec are filed and queued | feature | done | — | 2026-12-26 |
 
 ## Superseded / rejected
 

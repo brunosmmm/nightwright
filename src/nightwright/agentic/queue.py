@@ -1642,6 +1642,21 @@ def _spec_after_met(cfg, state: dict, spec_id: str) -> tuple[bool, str, bool]:
     return False, why, live
 
 
+def _in_project(cfg, state: dict, project, owner: dict | None = None) -> dict:
+    """SPEC-0702: what `_spec_after_met` reads to resolve a spec of `project` for the waiter
+    `state`: the waiter itself in its own project, else the `owner` campaign or the project's
+    checkout."""
+    project = (str(project or "").strip()) or INTERNAL_PROJECT
+    if project == ((state.get("project") or "").strip() or INTERNAL_PROJECT):
+        return state
+    if owner is not None:
+        return {"project": project, "repo": {"root": (owner.get("repo") or {}).get("root")}}
+    try:
+        return {"project": project, "repo": {"root": P.project_config(cfg, project)["_root"]}}
+    except (ValueError, OSError, KeyError):
+        return state
+
+
 def after_met(cfg, state: dict, ref, *, idea_task=None) -> tuple[bool, str]:
     """SPEC-0423: `(met, why)` for one `after` prerequisite (`ref` is an `after` entry or a bare
     id). `why` is the full `blocked_by` text when unmet, "" when met. An ordinary wait starts
@@ -1666,7 +1681,8 @@ def after_met(cfg, state: dict, ref, *, idea_task=None) -> tuple[bool, str]:
         # A live or merged campaign answers the wait by itself. Reading the idea file
         # here reparsed the whole corpus once per queued item on every watch refresh
         # (SPEC-0454). The file is only needed when no campaign can answer.
-        hits = [st for st in _campaigns(cfg, project=state.get("project"))
+        # SPEC-0702: in every project, so a need of a part in another project resolves
+        hits = [st for st in _campaigns(cfg)
                 if st.get("kind") == "idea" and _canon_id(_idea_id_of(st) or "") == _canon_id(rid)]
         newest = hits[0] if hits else None
         if (newest or {}).get("state") == "MERGED":
@@ -1674,7 +1690,8 @@ def after_met(cfg, state: dict, ref, *, idea_task=None) -> tuple[bool, str]:
         if newest is not None and newest.get("state") != "ABANDONED":
             spec = str(newest.get("spec_id") or "").strip()
             if spec:
-                met, why, _live = _spec_after_met(cfg, state, spec)
+                met, why, _live = _spec_after_met(
+                    cfg, _in_project(cfg, state, newest.get("project"), newest), spec)
                 if met:
                     st = newest.get("state")
                     if st == "MERGED":
@@ -1692,7 +1709,8 @@ def after_met(cfg, state: dict, ref, *, idea_task=None) -> tuple[bool, str]:
             return False, f"after {rid}: idea not found"
         spec = (task.properties.get("SPEC") or "").strip()
         if spec:
-            met, why, _live = _spec_after_met(cfg, state, spec)
+            met, why, _live = _spec_after_met(
+                cfg, _in_project(cfg, state, task.properties.get("PROJECT")), spec)
             if met:
                 return True, ""
             if (newest or {}).get("state") != "ABANDONED":
@@ -4719,6 +4737,7 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
                 # SPEC-0294: after the release, so a child can link the idea this campaign held;
                 # the state is not MERGED on disk yet
                 _queue_split_children(cfg, state, events)
+                _queue_remainders(cfg, state, events)           # SPEC-0702
             state["park"] = None
             out = finish(oc.next_state, "closed")
             if oc.next_state == "MERGED":
@@ -4816,6 +4835,7 @@ def _sweep_write(cfg, cid: str, row: dict, pr: dict | None) -> None:
             AD.capture_followups(cfg, st, events)       # SPEC-0675
             _release_idea_link(cfg, st, events)         # SPEC-0292
             _queue_split_children(cfg, st, events)      # SPEC-0294: after the release (children link the idea)
+            _queue_remainders(cfg, st, events)          # SPEC-0702
             _transition(cfg, st, "MERGED", "pr_merged", by="sweep", extra_events=events)
             return
         if action == "closed":
@@ -5110,6 +5130,13 @@ def _queue_split_children(cfg, state: dict, events: list) -> None:
         named = ", ".join(q["campaign"] for q in queued) or "none"
         finding("split children queue failed", f"{err}; queued before the failure: {named}")
     events.append(("split_queued", {"queued": queued, "refused": refused}))
+
+
+def _queue_remainders(cfg, state: dict, events: list) -> None:
+    """SPEC-0702: when a campaign becomes MERGED, queue the split-off parts its spec declares.
+    Never raises; a failure is recorded and the tick retries."""
+    from . import remainders as RMD
+    RMD.on_merged(cfg, state, events)
 
 
 def _mark_handed_off(cfg, state: dict, events: list, spec_id: str, finding) -> None:
@@ -8187,6 +8214,12 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             journal(cfg, "postmerge_followup_failed", campaign=cid, error=error)
     except Exception as e:           # never let the repair step cost the tick
         journal(cfg, "postmerge_followup_failed", error=str(e))
+    try:
+        from . import remainders as RMD
+        for cid, error in RMD.settle_remainders(cfg):     # SPEC-0702: early parts and retries
+            journal(cfg, "remainders_failed", campaign=cid, error=error)
+    except Exception as e:           # never let the repair step cost the tick
+        journal(cfg, "remainders_failed", error=str(e))
 
 
 # ---- adoption of runs left open by an earlier runner (SPEC-0225) -------------------------
@@ -11760,7 +11793,7 @@ def _open_idea_campaign(cfg, idea_id) -> dict | None:
 
 def plan_add_idea(cfg, idea_id, *, project=None, profile=None, base=None,
                   priority=None, after=(), runner=None, lean_request=None,
-                  cohort=None, why=None, for_human=False) -> dict:
+                  cohort=None, why=None, for_human=False, priority_from=None) -> dict:
     """`plan_add` for an idea (SPEC-0209): no writes. Refusals, first match wins: unknown idea,
     idea with a `:SPEC:`, closed idea, open campaign for the idea, unloadable project."""
     idea_id = (idea_id or "").strip()
@@ -11818,6 +11851,7 @@ def plan_add_idea(cfg, idea_id, *, project=None, profile=None, base=None,
         "profile_sha256": profile_sha256(prof),                         # SPEC-0397
         **_campaign_runner_pin(runner),
         **given,                                                        # SPEC-0669
+        **({"priority_from": dict(priority_from)} if priority_from is not None else {}),
         **({"lean": lean, "lean_off": lean_off}                         # SPEC-0558
            if "lean_request" in lean_pin else {}),
         **flag_pin,                                                     # SPEC-0553

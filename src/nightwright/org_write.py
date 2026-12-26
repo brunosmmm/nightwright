@@ -917,7 +917,7 @@ def idea_kind(task) -> str:
 @org_writer
 def add_task(cfg, text, *, state=None, tags=(), priority=None, scheduled=None,
              deadline=None, file=None, project=None, epic=None, key=None, idea_id=None,
-             kind=None, workstream=None):
+             kind=None, workstream=None, extra_props=()):
     """Append a new level-1 task headline to the capture file (SPEC-0010). Returns
     (path, headline). State defaults to the target file's first active keyword and, if given,
     is validated against that file's keyword set. A JIRA key in `text` becomes the task's
@@ -990,6 +990,7 @@ def add_task(cfg, text, *, state=None, tags=(), priority=None, scheduled=None,
         props.append(f"  :KIND: {kind_value}")
     if ws_value is not None:
         props.append(f"  :WORKSTREAM: {ws_value}")
+    props += [f"  :{name}: {' '.join(str(value).split())}" for name, value in extra_props]
     if props:
         new_lines.append("  :PROPERTIES:")
         new_lines.extend(props)
@@ -1183,7 +1184,7 @@ def maybe_rotate_ideas_file(cfg):
 
 @org_writer
 def add_idea(cfg, text, *, state=None, tags=(), priority=None, scheduled=None, deadline=None,
-             project=None, epic=None, key=None, kind=None, workstream=None):
+             project=None, epic=None, key=None, kind=None, workstream=None, extra_props=()):
     """Capture an idea (SPEC-0012): thin wrapper over add_task targeting cfg['org_ideas_file'],
     defaulting to state IDEA. If the ideas file doesn't exist yet, it's created with the idea
     `#+TODO` header first (so `file_keywords`/`add_task` resolve IDEA as a valid state).
@@ -1211,7 +1212,7 @@ def add_idea(cfg, text, *, state=None, tags=(), priority=None, scheduled=None, d
     path, headline = add_task(cfg, text, state=state or "IDEA", tags=tags, priority=priority,
                               scheduled=scheduled, deadline=deadline, file=path,
                               project=project, epic=epic, key=key, idea_id=idea_id,
-                              kind=kind, workstream=workstream)
+                              kind=kind, workstream=workstream, extra_props=extra_props)
     return path, headline, idea_id
 
 

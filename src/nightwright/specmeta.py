@@ -181,6 +181,98 @@ def parse_remainders(body):
     return entries, problems
 
 
+_NOTE_OPEN_RE = re.compile(r"\((?:needs|project):", re.IGNORECASE)
+
+
+def _note(scope, name):
+    """The text of the `(name: …)` note of `scope` (parentheses inside it balanced), None without
+    one, False when it is not closed. A note quoted in inline code is not one."""
+    text = _INLINE_CODE_RE.sub(
+        lambda m: "" if _NOTE_OPEN_RE.search(m.group(0)) else m.group(0), scope or "")
+    start = re.search(rf"\({name}:", text, re.IGNORECASE)
+    if not start:
+        return None
+    depth = 1
+    for i in range(start.end(), len(text)):
+        depth += {"(": 1, ")": -1}.get(text[i], 0)
+        if not depth:
+            return text[start.end():i].strip()
+    return False
+
+
+def _need_refs(entry, siblings):
+    """`(needs, problem)` of one entry, without the cycle check. `siblings` maps the title key of
+    every unfiled or idea line to its entry. A sibling is named by its title."""
+    note = _note(entry.get("scope"), "needs")
+    if note is None:
+        return ["this"], None
+    if note is False:
+        return [], "the `needs` note is not closed"
+    own = _title_key(entry["title"])
+    for key, other in siblings.items():
+        if ";" in other["title"] and key in _title_key(note):
+            return [], f"a title containing `;` cannot be named in a needs note: {other['title']}"
+    needs, unknown, none = [], [], False
+    for ref in (r.strip() for r in note.split(";")):
+        if not ref:
+            continue
+        key = _title_key(ref)
+        if key == "this":
+            needs.append("this")
+        elif key == "none":
+            none = True
+        elif _IDEA_REF_RE.fullmatch(ref.upper()) or _SPEC_REF_RE.fullmatch(ref.upper()):
+            needs.append(ref.upper())
+        elif key in siblings and key != own:
+            needs.append(siblings[key]["title"])
+        else:
+            unknown.append(ref)
+    if unknown:
+        return needs, "the needs note names nothing known: " + "; ".join(unknown)
+    if none and needs:
+        return needs, "`none` cannot be mixed with another need"
+    if not none and not needs:
+        return needs, "the needs note is empty"
+    return needs, None
+
+
+def sibling_needs(needs, siblings):
+    """The title keys of the sibling lines among `needs` (by title, or by a sibling's idea id)."""
+    by_ref = {e["ref"]: key for key, e in siblings.items() if e.get("ref")}
+    out = []
+    for need in needs:
+        key = by_ref.get(need) or _title_key(need)
+        if key in siblings and key not in out:
+            out.append(key)
+    return out
+
+
+def remainder_siblings(entries):
+    """`{title key: entry}` of the lines a `needs` note may name (SPEC-0702)."""
+    return {_title_key(e["title"]): e for e in entries if e["kind"] in ("unfiled", "idea")}
+
+
+def remainder_notes(entry, entries=()):
+    """`{project, needs, problem}` of an unfiled or idea line (SPEC-0702). `needs` lists `this`,
+    `IDEA-NNN`, `SPEC-NNNN` and titles of other lines of `entries`, the line's section; `[]` is
+    `none`. No note is `this`."""
+    siblings = remainder_siblings(entries)
+    needs, problem = _need_refs(entry, siblings)
+    if not problem:
+        own = _title_key(entry["title"])
+        todo, seen = sibling_needs(needs, siblings), set()
+        while todo:
+            key = todo.pop()
+            if key == own:
+                problem = "the needs note is part of a sibling cycle"
+                break
+            if key not in seen:
+                seen.add(key)
+                todo += sibling_needs(_need_refs(siblings[key], siblings)[0], siblings)
+    return {"project": _note(entry.get("scope"), "project") or None, "needs": needs,
+            "problem": problem}
+
+
 def _id_list(value):
     values = value if isinstance(value, (list, tuple)) else [value]
     return [str(v).strip() for v in values if v]

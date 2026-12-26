@@ -2,7 +2,7 @@
 id: SPEC-0702
 title: "Split-off parts of a merged spec are filed and queued"
 short_title: "Queue split-off parts on merge"
-status: accepted
+status: done
 source_idea: IDEA-1699
 owner: user
 created: 2026-12-26
@@ -194,42 +194,42 @@ parts from `remainders.json`.
 
 ## Acceptance criteria
 
-- [ ] `remainder_notes` returns project and needs for `this`, `none`, ids, sibling titles (one
+- [x] `remainder_notes` returns project and needs for `this`, `none`, ids, sibling titles (one
       containing parentheses) and no note, and a problem for an unknown name, `none` mixed with a
       REF and a sibling cycle.
-- [ ] Replaying SPEC-0681's three lines as unfiled (page: no note; lane layout: `needs: none`;
+- [x] Replaying SPEC-0681's three lines as unfiled (page: no note; lane layout: `needs: none`;
       ideas group: `needs: <page title>`) yields three idea campaigns: lane layout is queued when
       implementation starts, before the merge, with no `after`; after the merge the page is ready
       and the ideas group is waiting on the page.
-- [ ] Each idea has the heading, Summary, project, epic, `:REMAINDER:` and `:AFTER:` of Design 3;
+- [x] Each idea has the heading, Summary, project, epic, `:REMAINDER:` and `:AFTER:` of Design 3;
       a `(project: Name)` line lands in that project without the epic.
-- [ ] Each campaign carries the parent's priority, priority provenance, lean request and cohort,
+- [x] Each campaign carries the parent's priority, priority provenance, lean request and cohort,
       and the `after` of Design 4.
-- [ ] The merged spec names each filed idea on its line, and `tools/spec_lint.py` accepts it.
-- [ ] A redone close passes `spec_guard` with its own stamps, including a close whose result was
+- [x] The merged spec names each filed idea on its line, and `tools/spec_lint.py` accepts it.
+- [x] A redone close passes `spec_guard` with its own stamps, including a close whose result was
       discarded after the spec was edited; a different id, an edited scope or a `dropped:` rewrite
       is still reported as drift.
-- [ ] The record in `remainders.json` survives a step result dispatched before the start step and
+- [x] The record in `remainders.json` survives a step result dispatched before the start step and
       applied after it.
-- [ ] A part in project B that needs a sibling in project A becomes ready when the sibling is
+- [x] A part in project B that needs a sibling in project A becomes ready when the sibling is
       `MERGED`. A part in another project that needs a parent-project `SPEC-NNNN` waits on that
       spec's campaign, needs no wait when the spec is `done`, and is a failure otherwise.
-- [ ] Running start, close, merge and tick steps twice adds no second idea or campaign, and a part
+- [x] Running start, close, merge and tick steps twice adds no second idea or campaign, and a part
       whose campaign was abandoned is not queued again.
-- [ ] A `HANDED_OFF` campaign queues dependent parts only once its PR is swept as merged; an
+- [x] A `HANDED_OFF` campaign queues dependent parts only once its PR is swept as merged; an
       abandoned parent queues none of them.
-- [ ] The merge step reads the spec at `close.merged_sha`: a line the PR changed to `dropped:` is
+- [x] The merge step reads the spec at `close.merged_sha`: a line the PR changed to `dropped:` is
       not queued. An unreadable blob yields one `major` finding and the tick retries.
-- [ ] A filing or queueing failure does not block the merge, yields one `major` finding and is
+- [x] A filing or queueing failure does not block the merge, yields one `major` finding and is
       named in the notification. The tick retries an independent part while the parent is live and
       any part once it is `MERGED`; a `skipped` part is never retried.
-- [ ] Ten ticks over a part that always fails send no further notification and record no further
+- [x] Ten ticks over a part that always fails send no further notification and record no further
       event; a changed error or a later success does.
-- [ ] Each step that queued or failed records one `remainders_queued` event and sends one
+- [x] Each step that queued or failed records one `remainders_queued` event and sends one
       `normal` notification (a retry only when it queues or the error changes); `notify: none` sends none. `nw campaign show` lists the parts.
-- [ ] Split, spec-less and outbound campaigns, and specs with `None.` or only tracked, `dropped:`
+- [x] Split, spec-less and outbound campaigns, and specs with `None.` or only tracked, `dropped:`
       or `deferred:` lines, file and queue nothing.
-- [ ] `spec_writer.md` describes the `needs` note.
+- [x] `spec_writer.md` describes the `needs` note.
 
 ## Test plan
 
@@ -254,6 +254,30 @@ parts from `remainders.json`.
 - **Regression guard:** the existing tests of `spec_drift`, close, split-children queueing,
   escalation notification and `tests/test_spec_remainders.py` pass unchanged.
 
+### Test record (2026-12-26)
+
+- New `tests/test_agentic_remainders.py`: 33 passed.
+- Run with it, 394 passed in all: `test_agentic_close.py`, `test_agentic_spec_drift.py`,
+  `test_agentic_split_queue.py`, `test_agentic_escalations.py`, `test_spec_remainders.py` and
+  `test_postmerge_checks.py`, all unchanged.
+- `python3 tools/test_tiers.py --check` exits 0. `python3 tools/spec_lint.py` exits 0.
+- The affected tests were left to the queue's gates. No manual verification.
+
+### As shipped
+
+- `specmeta.remainder_notes(entry, entries)` also takes the lines of the section, to resolve
+  sibling titles and cycles. A needs note that names this spec's own id counts as `this`.
+- `remainders.file(cfg, state, front, parts, keys, rec)` takes the parsed parts and the record.
+  Each part in `remainders.json` also holds `title`, `held` (a note problem), `finding` and `after`
+  (the `:AFTER:` written at filing).
+- `add_task` and `add_idea` gained `extra_props`, so `:REMAINDER:` and `:AFTER:` are written in the
+  same write as the idea.
+- At queue time an idea's `:AFTER:` is rewritten when the merged spec's needs differ from the filed
+  ones and nobody edited the property since.
+- The close step also writes the id on an unfiled line whose reused idea is skipped.
+- The merge step also sends its notification when the only thing to say is that a line was not
+  stamped.
+
 ## Rollout / migration
 
 One change, no data migration. Campaigns already in `IMPLEMENTING` when the runner restarts on
@@ -266,11 +290,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass at the queue's gates.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass at the queue's gates.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 
