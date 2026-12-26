@@ -2,9 +2,10 @@
 id: SPEC-0677
 title: "One resolver for project, epic, idea, spec and waits, with a check for broken links"
 short_title: "Identity resolver and links check"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 milestone: "M9: agentic workflow"
 tags: [cli, specs, ideas]
 kind: feature
