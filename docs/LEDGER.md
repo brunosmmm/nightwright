@@ -376,6 +376,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0676](./specs/0676-work-identity.md) | Every item shows its project, epic, idea and spec, from one checked record | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0685](./specs/0685-fix-round-tests-the-delta.md) | A fix round tests only what changed since the last green round | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0687](./specs/0687-fast-cli-and-watchers.md) | Fast nw commands and watchers: parse once, read what changed, load on demand | feature | in-progress | — | 2026-12-26 |
+| [SPEC-0703](./specs/0703-one-test-file-makes-the-integration-job-take-8.md) | History perf clone: parse each fixture source once and build the 500-campaign data dir once per test run | feature | proposed | — | 2026-12-26 |
 
 ## Done
 
