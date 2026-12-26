@@ -711,3 +711,22 @@ def test_open_remainders_keep_an_epic_from_closing(cfg):
     rows = by_id(RV.build(cfg))
     assert rows[S(1)]["parts"]["open_scope"] == 0 and rows[S(1)]["parts"]["closable"]
     assert RV.action_blocker(cfg, rows[S(1)], "close") is None
+
+
+@pytest.mark.parametrize("link", ["supersedes", "superseded_by"])
+def test_open_scope_follows_a_finished_specs_successor_link(cfg, link):
+    # SPEC-0665: only one side names the link, and both specs are finished and no child of the epic
+    none = "## Split remainders\n\nNone.\n"
+    spec(cfg, 1, kind="epic", body=none)
+    spec(cfg, 2, "done", parent=S(1), body="## Split remainders\n\n- SPEC-0003 — Old\n")
+    spec(cfg, 3, "superseded", body=none,
+         **({"superseded_by": S(4)} if link == "superseded_by" else {}))
+    # plain lines with an inline list: the form `_closed_fields` reads without full YAML
+    extra = f"supersedes: [{S(3)}]\n" if link == "supersedes" else ""
+    Path(cfg["specs_dir"], "0004-s4.md").write_text(
+        f"---\nid: {S(4)}\nstatus: done\n{extra}---\n## Split remainders\n\n- Left — x\n")
+    specs_dir = Path(cfg["specs_dir"])
+    linted = open_remainders(S(1), read_spec_map(specs_dir.glob("[0-9]*.md")))
+    assert linted == [(S(4), "- Left — x")]
+    parts = by_id(RV.build(cfg))[S(1)]["parts"]
+    assert parts["open_scope"] == len(linted) and not parts["closable"]

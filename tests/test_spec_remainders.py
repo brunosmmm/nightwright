@@ -159,6 +159,35 @@ def test_a_superseded_reference_needs_settled_successors(impl):
     assert impl.open_remainders(S(1), specs) == []
 
 
+@IMPLEMENTATIONS
+@pytest.mark.parametrize("successor, owner", [(["- broken"], 3), (["None."], 2)])
+def test_a_superseded_malformed_line_is_skipped_only_when_carried(impl, successor, owner):
+    specs = world(
+        s1=("done", [], {"kind": "epic"}),
+        s2=("superseded", ["- broken"], {**KID, "superseded_by": S(3)}),
+        s3=("done", successor, {**KID, "supersedes": [S(2)]}))
+    assert impl.open_remainders(S(1), specs) == [(S(owner), "- broken")]
+
+
+@IMPLEMENTATIONS
+def test_a_line_is_carried_over_two_successors(impl):
+    specs = world(
+        s1=("done", [], {"kind": "epic"}),
+        s2=("superseded", ["- Left — x"], {**KID, "superseded_by": S(3)}),
+        s3=("superseded", ["None."], {"superseded_by": S(4)}),
+        s4=("done", ["- Left — x"]))
+    assert impl.open_remainders(S(1), specs) == [(S(4), "- Left — x")]
+
+
+@IMPLEMENTATIONS
+def test_specs_that_supersede_each_other_lose_no_line(impl):
+    specs = world(
+        s1=("done", [], {"kind": "epic"}),
+        s2=("superseded", ["- Left — x"], {**KID, "superseded_by": S(3)}),
+        s3=("superseded", ["- Left — x"], {**KID, "superseded_by": S(2)}))
+    assert impl.open_remainders(S(1), specs) == [(S(2), "- Left — x"), (S(3), "- Left — x")]
+
+
 def test_body_of_supplies_the_bodies_and_only_for_specs_reached():
     specs = world(s1=("done", ["- SPEC-0002 — B"]), s2=("done", ["- Deep — x"]), s3=("done",))
     asked = []
@@ -220,6 +249,13 @@ def test_linter_passes_an_accounted_epic(tmp_path, monkeypatch):
     problems, block = lint(tmp_path, monkeypatch)
     assert problems == []
     assert "(1/1 done)" in block
+
+
+def test_linter_passes_an_unfinished_epic_with_open_scope(tmp_path, monkeypatch):
+    epic(tmp_path, status="accepted", tick=" ", line="- Left — x")
+    problems, block = lint(tmp_path, monkeypatch)
+    assert problems == []
+    assert "(1/1 done · 1 breakdown open · 1 remainders open)" in block
 
 
 @pytest.mark.parametrize("status, expected", [("done", "fail"), ("accepted", "warn")])

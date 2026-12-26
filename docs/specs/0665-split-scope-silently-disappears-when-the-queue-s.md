@@ -186,6 +186,9 @@ rules.
 - The affected tests were left to the queue's gates.
 - After the first gate: `tests/test_agentic_close.py` now expects the third skipped epic check
   (`epic_remainders`); `uv run pytest -q -n 0 tests/test_agentic_close.py`: 55 passed.
+- After review: added tests for the Roadmap's successor links on finished specs, malformed lines
+  of superseded specs, successor chains and cycles, and an unfinished epic with open scope.
+  `uv run pytest -q -n 4 tests/test_spec_remainders.py tests/test_roadmap_view.py`: 144 passed.
 
 ### As shipped (2026-12-25)
 
