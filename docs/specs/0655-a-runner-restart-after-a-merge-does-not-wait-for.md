@@ -244,8 +244,6 @@ branch has moved, as today.
       result, other than a detach, sends `cancel`.
 - [x] A runner that crashes while the run is attached, or is killed at any time after the record
       is written, leaves the record, and the next runner adopts it.
-- [ ] A real merge during a real cadence job drains in under 30 s and the job's result is
-      recorded once.
 
 ## Test plan
 
@@ -321,12 +319,13 @@ branch has moved, as today.
 - `sentinel_done` carries `error` for an adopted run that failed without a verdict.
 - An adopted job that passes its deadline while pending in Slurm reports `deadline`, not
   `slurm_pending`.
-- AC13 live check pending after release (not verified; a steward deferral, not a waiver): a
-  real merge during a real cadence job must drain in under 30 s, show `sentinel_adopted`, then
-  one `cadence_done` for that sha. Per Rollout the first restart after release still waits, so
-  it needs the second code merge during a running cadence job. The steward checks
-  `runner.jsonl`, mails the result to record, and files a fix idea if it fails. The re-attach
-  paths are covered by the automated tests.
+- The live drain check (formerly AC13) was moved out of this spec by human decision on
+  2026-12-26. It is tracked in follow-up IDEA-1649 and has NOT been run. A real merge during a
+  real cadence job must drain in under 30 s, show `sentinel_adopted`, then one `cadence_done`
+  for that sha. Per Rollout the first restart after release still waits, so it needs the second
+  code merge during a running cadence job. The steward checks `runner.jsonl` after release and
+  files a fix idea if it fails. The re-attach paths are covered by the automated tests. The
+  manual verification step of the Test plan is moved with it and was not performed here.
 
 ## Rollout / migration
 
@@ -339,7 +338,7 @@ branch has moved, as today.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [ ] Test plan executed; affected tests pass; manual step performed and noted.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
