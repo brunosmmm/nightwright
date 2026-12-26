@@ -144,7 +144,7 @@ class Index:
         self.campaigns: list = []                   # newest first
         self.ideas: dict = defaultdict(list)        # id -> headings (several after an id reuse)
         self.unreadable = False
-        self.read_failed = False                    # `unreadable` for more than an absent place
+        self.map_unreadable = False                 # as `unreadable`, less what only repair minds
         self.unreadable_sources: list = []          # which ones, for `nw links repair`
         self._met: dict = {}
         self._load_specs()
@@ -158,10 +158,10 @@ class Index:
 
     # ---- loading ----------------------------------------------------------------------------
 
-    def _flag(self, source, *, absent=False):
-        """A source could not be read; `absent`: a configured place that is not there."""
+    def _flag(self, source, *, repair_only=False):
+        """A source could not be read; `repair_only`: the display link map tolerates it."""
         self.unreadable = True
-        self.read_failed = self.read_failed or not absent
+        self.map_unreadable = self.map_unreadable or not repair_only
         if str(source) not in self.unreadable_sources:
             self.unreadable_sources.append(str(source))
 
@@ -199,7 +199,7 @@ class Index:
             internal = None
             self._flag("internal specs directory")
         if internal and not Path(internal).is_dir():
-            self._flag(internal, absent=True)
+            self._flag(internal, repair_only=True)
         for path in self._scan(internal) if internal else []:
             if m := _INTERNAL_NAME_RE.match(path.name):
                 fm, body = self._read(path)
@@ -214,7 +214,7 @@ class Index:
                 if sub.is_dir():
                     os.listdir(sub)
             except OSError:
-                self._flag(sub)
+                self._flag(sub, repair_only=True)
         for path in self._scan(outbox, "*/*.md") if outbox else []:
             if m := _OUTBOUND_NAME_RE.match(path.name):
                 fm, body = self._read(path)
@@ -232,12 +232,12 @@ class Index:
         try:
             ctx = resolve_research_context(self.cfg, project)
         except (OSError, ValueError, KeyError):
-            self._flag(f"project {project}: context", absent=True)
+            self._flag(f"project {project}: context", repair_only=True)
             return
         if not ctx.get("root"):
             return
         if not Path(ctx["root"]).is_dir():
-            self._flag(f"project {project}: root {ctx['root']}", absent=True)
+            self._flag(f"project {project}: root {ctx['root']}", repair_only=True)
             return
         for rel in dict.fromkeys((SPEC_DIR_REL, ctx.get("spec_dir") or SPEC_DIR_REL)):
             directory = Path(ctx["root"]) / rel
@@ -285,7 +285,7 @@ class Index:
                 try:
                     json.loads(path.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
-                    self._flag(path)
+                    self._flag(path, repair_only=True)
 
     def _load_ideas(self):
         todo, done = ORG._split_keywords(list(self.cfg.get("org_idea_keywords")
@@ -749,7 +749,7 @@ class _Sources(Index):
 
     def __init__(self, cfg):
         self.cfg, self.specs, self.campaigns = cfg, {}, []
-        self.unreadable, self.read_failed = False, False
+        self.unreadable, self.map_unreadable = False, False
         self.unreadable_sources, self.paths = [], []
         self._load_specs()
         self._load_campaigns()
@@ -804,8 +804,7 @@ def _build_links(cfg) -> dict:
         ideas[iid] = {**_idea_links(index, newest), "carrier": _carrier(newest.properties),
                       "older": {_carrier(t.properties): _idea_links(index, t)
                                 for t in carriers if t is not newest}}
-    # an absent place is not a failed read for display (SPEC-0682); only repair refuses on it
-    return {"specs": specs, "ideas": ideas, "unreadable": index.read_failed}
+    return {"specs": specs, "ideas": ideas, "unreadable": index.map_unreadable}
 
 
 def _holds(links, known) -> bool:
