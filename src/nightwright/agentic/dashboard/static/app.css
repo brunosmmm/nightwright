@@ -361,6 +361,10 @@ button.camp.row-head { align-items: baseline; align-content: center; }
 .road-scroll { overflow-x: auto; max-width: 100%; padding: 4px; }
 .road-graph { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(10rem, 1fr);
               column-gap: 52px; align-items: center; }
+/* SPEC-0691: a long chain wraps into bands of five columns (lanes.js WRAP); lines pass from one
+   band to the next through the padding and the row gap */
+.road-graph.is-wrapped { grid-auto-flow: row; grid-template-columns: repeat(5, minmax(10rem, 1fr)); row-gap: 48px;
+                         padding: 0 28px; }
 .road-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .road-gap { display: block; height: 6px; }
 .road-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
@@ -430,7 +434,8 @@ button.camp.row-head { align-items: baseline; align-content: center; }
   .road-words:empty { display: none; }
   .road-lane:not(.is-open) .road-body, .road-lane:not(.is-open) .road-words,
   .road-lane:not(.is-open) .road-also { display: none; }
-  .road-graph { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .road-graph, .road-graph.is-wrapped { grid-auto-flow: row; grid-auto-columns: auto;
+                                        grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 0; }
   .road-col:empty, .road-gap, .road-lines { display: none; }
   .road-col ~ .road-col { border-left: 3px solid var(--line); padding-left: 0.5rem; }
   .road-solo { grid-template-columns: minmax(0, 1fr); margin-top: 12px; }

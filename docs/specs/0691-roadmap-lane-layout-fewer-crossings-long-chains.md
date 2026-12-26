@@ -2,7 +2,7 @@
 id: SPEC-0691
 title: "Roadmap lane layout: fewer crossings, long chains wrapped"
 short_title: "Lanes: fewer crossings, wrapped chains"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -153,23 +153,23 @@ The two-column fixtures, as `row: needs` (rows with no needs omitted):
   out 1616 (the third column) and the wait of 1624 on 1613: with that wait, 1608, 1612, 1611, 1624,
   1613 and 1618 form a ring, which no two-column order draws without a crossing.
 
-- [ ] AC1: each of the three fixtures has crossings in the starting order and none in the result.
-- [ ] AC2: for any input the result has no more crossings than the starting order, including the
+- [x] AC1: each of the three fixtures has crossings in the starting order and none in the result.
+- [x] AC2: for any input the result has no more crossings than the starting order, including the
       boardwright graph with 1616 and the wait of 1624 on 1613; a graph whose starting order has no
       crossing keeps it; two calls with the same input give the same output.
-- [ ] AC3: at 1440 px a lane with a chain of nine columns is wholly visible, in two bands, with no
+- [x] AC3: at 1440 px a lane with a chain of nine columns is wholly visible, in two bands, with no
       sideways scroll in the lane or the page.
-- [ ] AC4: in a wrapped graph every direct edge is drawn from its source to its target, including
+- [x] AC4: in a wrapped graph every direct edge is drawn from its source to its target, including
       the edge across the band boundary and a long edge over it; no line runs behind a block; a
       transitive wait that drawn lines imply gets no line of its own; lines of different sources use
       different tracks.
-- [ ] AC5: every `needs` link between lane rows is drawn, or implied by drawn lines or cycle
+- [x] AC5: every `needs` link between lane rows is drawn, or implied by drawn lines or cycle
       membership, after reordering as before; a dependency outside the lane is still written
       `Waits for`.
-- [ ] AC6: every block in a cycle reads `In a cycle with <ids>`, also when parked, queued or
+- [x] AC6: every block in a cycle reads `In a cycle with <ids>`, also when parked, queued or
       running; members share a column with no line between them.
-- [ ] AC7: graphs of five columns or fewer are not wrapped, and the phone view is unchanged.
-- [ ] AC8: SPEC-0638 carries the dated note.
+- [x] AC7: graphs of five columns or fewer are not wrapped, and the phone view is unchanged.
+- [x] AC8: SPEC-0638 carries the dated note.
 
 ## Test plan
 
@@ -204,6 +204,22 @@ No new test module; each extended module keeps its one tier marker, and
 - **AC8:** inspect the SPEC-0638 diff.
 - **Regression guard:** the existing lane and page tests, and the affected tests at the close gate.
 
+### Test record (2026-12-26)
+
+- `uv run pytest -q tests/test_dashboard_page_logic.py tests/test_dashboard_assets.py`: 62 passed
+  (with the node page tests: the new layout, page and asset cases, and the existing lane cases).
+- `python3 tools/test_tiers.py --check`: exit 0. No new test module. The affected tests were left
+  to gating.
+- Manual, the worktree's dashboard on a loopback port, headless Chromium, fixture with a nine-column
+  chain, a second source wrapping at the same boundary as a long line over it, and an implied wait.
+  At 1440 px, light and dark: two bands, five over four; page, lane and graph without sideways
+  scroll; nine lines, each traceable, the two sources on separate tracks; no sampled line point
+  inside a block. Selecting 0107 lit its whole chain; selecting 0110 lit only its three lines and
+  dimmed the rest. At 390 px: one column, no lines, no sideways scroll.
+- Manual, the real roadmap at 1440 px (its document built read-only and fed to the same page): five
+  graphs of four columns each, none wrapped, no line behind a block, no sideways scroll.
+- AC8: the SPEC-0638 diff is the one dated note.
+
 ## Rollout / migration
 
 1. `lanes.js` ordering and its tests.
@@ -220,11 +236,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status and date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status and date).
 
 ## Open questions
 

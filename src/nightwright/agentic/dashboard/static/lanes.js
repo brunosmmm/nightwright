@@ -2,13 +2,19 @@
 /* SPEC-0638: where the roadmap's blocks and lines go. Pure: rows of GET /api/roadmap in, keys
    out; no DOM.
 
-   layout(rows, ids): `rows` are all spec rows, `ids` the row keys of one lane. Returns
+   layout(rows, ids, opts): `rows` are all spec rows, `ids` the row keys of one lane. Returns
      columns: [[{key} | {gap: n}]]   n indexes `edges`: the line runs flat through that gap
      edges:   [{from, to}]           row keys; `to` needs `from` directly
+   The cells of a column are ordered to cross fewer lines (SPEC-0691); `{order: false}` keeps the
+   starting order: most held up, then id.
+   crossings(columns, edges): how many pairs of line segments cross.
+   WRAP: a graph of more columns than this wraps into bands of this many.
    chain(rows, key): the key with every row it needs and holds up, directly or not.
    holds(rows): {key: how many spec rows it holds up}. */
 
 (function () {
+  var WRAP = 5, ROUNDS = 8;
+
   /* a row's needs are ids of rows of its own project */
   function graph(rows) {
     var at = new Map(), by = new Map(), needs = new Map();
@@ -47,7 +53,148 @@
     return of;
   }
 
-  function layout(rows, ids) {
+  /* SPEC-0691: each cell's neighbours in the column before (`up`) and after (`down`); a line is
+     a run of segments from its block through its gaps to its block */
+  function neighbours(columns, edges) {
+    var up = new Map(), down = new Map(), at = new Map(), gaps = edges.map(function () { return []; });
+    columns.forEach(function (cells) {
+      cells.forEach(function (cell) {
+        up.set(cell, []);
+        down.set(cell, []);
+        if (cell.key) at.set(cell.key, cell); else gaps[cell.gap].push(cell);
+      });
+    });
+    edges.forEach(function (e, n) {
+      var line = [at.get(e.from)].concat(gaps[n], [at.get(e.to)]);
+      for (var i = 1; i < line.length; i += 1) {
+        down.get(line[i - 1]).push(line[i]);
+        up.get(line[i]).push(line[i - 1]);
+      }
+    });
+    return { up: up, down: down };
+  }
+
+  function positions(columns) {
+    var pos = new Map();
+    columns.forEach(function (cells) { cells.forEach(function (cell, i) { pos.set(cell, i); }); });
+    return pos;
+  }
+
+  /* segments cross when their ends are in opposite order; a shared end is no crossing */
+  function count(columns, down) {
+    var pos = positions(columns), total = 0;
+    columns.forEach(function (cells) {
+      var segments = [];
+      cells.forEach(function (cell, i) {
+        down.get(cell).forEach(function (other) {
+          var j = pos.get(other);
+          segments.forEach(function (s) { if ((i - s[0]) * (j - s[1]) < 0) total += 1; });
+          segments.push([i, j]);
+        });
+      });
+    });
+    return total;
+  }
+
+  function crossings(columns, edges) { return count(columns, neighbours(columns, edges).down); }
+
+  /* swaps neighbouring cells of a column while that removes crossings, judged by the segments
+     of the two cells alone */
+  function swaps(columns, near) {
+    var pos = positions(columns), moved = true;
+    function pair(a, b) {                     /* their crossings with `a` above `b` */
+      var n = 0;
+      [near.up, near.down].forEach(function (side) {
+        side.get(a).forEach(function (x) {
+          side.get(b).forEach(function (y) { if (pos.get(x) > pos.get(y)) n += 1; });
+        });
+      });
+      return n;
+    }
+    function pass(cells) {
+      for (var i = 1; i < cells.length; i += 1) {
+        var a = cells[i - 1], b = cells[i];
+        if (pair(b, a) < pair(a, b)) {
+          cells[i - 1] = b;
+          cells[i] = a;
+          pos.set(b, i - 1);
+          pos.set(a, i);
+          moved = true;
+        }
+      }
+    }
+    while (moved) {
+      moved = false;
+      columns.forEach(pass);
+    }
+  }
+
+  /* sorts a column by the mean position of each cell's neighbours on one side; a cell with none
+     stays where it is */
+  function sortByMean(cells, side, pos) {
+    function linked(cell) { return side.get(cell).length > 0; }
+    function mean(cell) {
+      var list = side.get(cell);
+      return list.reduce(function (sum, x) { return sum + pos.get(x); }, 0) / list.length;
+    }
+    var sorted = cells.filter(linked).sort(function (a, b) { return mean(a) - mean(b); }), n = 0;
+    cells.forEach(function (cell, i) { if (linked(cell)) { cells[i] = sorted[n]; n += 1; } });
+    cells.forEach(function (cell, i) { pos.set(cell, i); });
+  }
+
+  /* the second start: each connected component walked depth first from a far end, neighbours
+     with fewer segments first, and every column in the order of the visits */
+  function walk(columns, near) {
+    var visit = new Map();
+    function next(v) { return near.up.get(v).concat(near.down.get(v)); }
+    function deep(v) {
+      visit.set(v, visit.size);
+      next(v).sort(function (a, b) { return next(a).length - next(b).length; })
+        .forEach(function (w) { if (!visit.has(w)) deep(w); });
+    }
+    columns.forEach(function (cells) {
+      cells.forEach(function (first) {
+        if (visit.has(first)) return;
+        var found = [first], seen = new Set(found);     /* breadth first: the last is farthest */
+        for (var i = 0; i < found.length; i += 1) {
+          next(found[i]).forEach(function (w) { if (!seen.has(w)) { seen.add(w); found.push(w); } });
+        }
+        deep(found[found.length - 1]);
+      });
+    });
+    return columns.map(function (cells) {
+      return cells.slice().sort(function (a, b) { return visit.get(a) - visit.get(b); });
+    });
+  }
+
+  /* `columns` unless another order has strictly fewer crossings */
+  function reorder(columns, edges) {
+    var near = neighbours(columns, edges), best = columns, least = count(columns, near.down);
+    if (!least) return best;
+    function copy(cols) { return cols.map(function (cells) { return cells.slice(); }); }
+    function improve(trial) {
+      swaps(trial, near);
+      var n = count(trial, near.down);
+      if (n < least) { least = n; best = copy(trial); }
+    }
+    function sweep(trial, side, order) {
+      var pos = positions(trial);
+      order.forEach(function (i) { sortByMean(trial[i], side, pos); });
+      improve(trial);
+    }
+    var right = columns.map(function (_, i) { return i; }).slice(1);
+    var left = columns.map(function (_, i) { return i; }).slice(0, -1).reverse();
+    [copy(columns), walk(columns, near)].forEach(function (trial) {
+      improve(trial);
+      for (var round = 0; least && round < ROUNDS; round += 1) {
+        sweep(trial, near.up, right);
+        sweep(trial, near.down, left);
+      }
+    });
+    return best;
+  }
+
+  function layout(rows, ids, opts) {
     var g = graph(rows), of = components(g.needs), held = holds(rows);
     var lane = ids.filter(function (k) { return g.by.has(k); });
     var inLane = new Set(lane.map(function (k) { return of.get(k); }));
@@ -125,6 +272,7 @@
         cells[i].splice(at, 0, { gap: n });
       }
     });
+    if (!opts || opts.order !== false) cells = reorder(cells, edges);
     return { columns: cells, edges: edges };
   }
 
@@ -148,7 +296,7 @@
     return out;
   }
 
-  var api = { layout: layout, chain: chain, holds: holds };
+  var api = { layout: layout, crossings: crossings, chain: chain, holds: holds, WRAP: WRAP };
   if (typeof window !== "undefined") window.nwLanes = api;
   else module.exports = api;
 })();

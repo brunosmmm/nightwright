@@ -1251,12 +1251,13 @@ function createApp(env) {
     }
     return words;
   }
-  /* `nw queue roadmap`'s own words; `parts` is false where a bar or a card already says it */
+  /* `nw queue roadmap`'s own words, but a cycle reads as in the state words (SPEC-0691); `parts`
+     is false where a bar or a card already says it */
   function marks(r, parts) {
     var words = stateWords(r);
     return [r.project !== INTERNAL_PROJECT ? r.project : null,
             r.needs.length && (r.state === "QUEUED" || r.state === "WAITING") ? "queued" : null,
-            r.cycle.length && words.indexOf("In a cycle") < 0 ? "cycle with " + r.cycle.join(", ") : null,
+            words.indexOf("In a cycle") < 0 ? cycleWords(r) : null,
             r.park_reason ? "parked: " + r.park_reason : null,
             r.hold,
             r.blocked_by.length ? "blocked: " + r.blocked_by.join("; ") : null,
@@ -1450,9 +1451,12 @@ function createApp(env) {
       paintBlock(e, r, plan.model.held, inLane, sources);
       return e.button;
     }
-    var gaps = new Map();
+    var gaps = new Map(), colOf = new Map();
+    spec.graph.columns.forEach(function (cells, i) {
+      cells.forEach(function (cell) { if (cell.key) colOf.set(cell.key, i); });
+    });
     lane.edges = spec.graph.edges.map(function (x) {
-      return { from: plan.entries.get(x.from), to: plan.entries.get(x.to), gaps: [] };
+      return { from: plan.entries.get(x.from), to: plan.entries.get(x.to), col: colOf.get(x.from), gaps: [] };
     });
     var cols = spec.graph.columns.map(function (cells, i) {
       var col = lane.cols[i] || (lane.cols[i] = el("div", "road-col"));
@@ -1473,6 +1477,8 @@ function createApp(env) {
       setKids(pad, []);
       cols.push(pad);
     }
+    lane.count = cols.length;
+    setCls(lane.graph, "road-graph" + (lane.count > lanesLib.WRAP ? " is-wrapped" : ""));
     setKids(lane.graph, cols.length ? [lane.svg].concat(cols) : []);
     setKids(lane.solo, spec.solo.map(block));
     return (cols.length ? [lane.scroll] : []).concat(spec.solo.length ? [lane.solo] : []);
@@ -1635,28 +1641,65 @@ function createApp(env) {
     if (!rd.view) return;
     rd.view.lanes.forEach(drawLane);
   }
+  /* SPEC-0691: where each band of a wrapped graph passes to the next: the middle of the space
+     between them, and one track per source block of the lines there, top source first */
+  function bandBreaks(lane, origin) {
+    var out = [], wrap = lanesLib.WRAP;
+    function rects(from) {
+      return lane.cols.slice(from, Math.min(from + wrap, lane.count))
+        .map(function (c) { return c.getBoundingClientRect(); });
+    }
+    for (var next = wrap; next < lane.count; next += wrap) {
+      var above = Math.max.apply(Math, rects(next - wrap).map(function (r) { return r.bottom; }));
+      var below = Math.min.apply(Math, rects(next).map(function (r) { return r.top; }));
+      var tracks = [];
+      lane.edges.forEach(function (x) {
+        if (x.col < next && x.col + x.gaps.length + 1 >= next && tracks.indexOf(x.from) < 0) tracks.push(x.from);
+      });
+      tracks.sort(function (p, q) {
+        var a = p.button.getBoundingClientRect(), b = q.button.getBoundingClientRect();
+        return a.top - b.top || a.left - b.left;
+      });
+      out.push({ mid: (above + below) / 2 - origin.top, tracks: tracks,
+                 step: Math.min(6, 18 / Math.max(1, tracks.length - 1)) });
+    }
+    return out;
+  }
   function drawLane(lane) {
-    var origin = lane.graph.getBoundingClientRect(), paths = [];
-    function top(e) { return e.button.getBoundingClientRect().top; }
-    function slot(list, edge, pick) {
-      var sorted = list.slice().sort(function (a, b) { return top(pick(a)) - top(pick(b)); });
+    var origin = lane.graph.getBoundingClientRect(), paths = [], wrap = lanesLib.WRAP;
+    var breaks = lane.edges.length ? bandBreaks(lane, origin) : [];
+    function top(node) { return node.getBoundingClientRect().top; }
+    /* lines that share a block are ordered by their next or previous point */
+    function next(x) { return x.gaps[0] || x.to.button; }
+    function previous(x) { return x.gaps[x.gaps.length - 1] || x.from.button; }
+    function slot(list, edge, point) {
+      var sorted = list.slice().sort(function (a, b) { return top(point(a)) - top(point(b)); });
       return (sorted.indexOf(edge) + 1) / (sorted.length + 1);
     }
     lane.edges.forEach(function (edge) {
       var a = edge.from.button.getBoundingClientRect(), b = edge.to.button.getBoundingClientRect();
       var out = lane.edges.filter(function (x) { return x.from === edge.from; });
       var into = lane.edges.filter(function (x) { return x.to === edge.to; });
-      var px = a.right - origin.left, py = a.top - origin.top + a.height * slot(out, edge, function (x) { return x.to; });
-      var x2 = b.left - origin.left - 2, y2 = b.top - origin.top + b.height * slot(into, edge, function (x) { return x.from; });
-      var d = "M" + px + " " + py;
+      var px = a.right - origin.left, py = a.top - origin.top + a.height * slot(out, edge, next);
+      var x2 = b.left - origin.left - 2, y2 = b.top - origin.top + b.height * slot(into, edge, previous);
+      var d = "M" + px + " " + py, col = edge.col;
+      /* to the next column; from the last one of a band, around through the margins */
+      function reach(x, y) {
+        var band = col % wrap === wrap - 1 ? breaks[(col + 1) / wrap - 1] : null;
+        col += 1;
+        if (!band) return "C" + (px + 30) + " " + py + " " + (x - 30) + " " + y + " " + x + " " + y;
+        var t = band.tracks.indexOf(edge.from), off = 8 + t * band.step;
+        var mid = band.mid + (t - (band.tracks.length - 1) / 2) * band.step;
+        return "L" + (px + off) + " " + py + "L" + (px + off) + " " + mid + "L" + (x - off) + " " + mid +
+               "L" + (x - off) + " " + y + "L" + x + " " + y;
+      }
       edge.gaps.forEach(function (gap) {            /* flat through each column in between */
         var z = gap.getBoundingClientRect(), zx = z.left - origin.left, zy = z.top - origin.top + z.height / 2;
-        d += "C" + (px + 30) + " " + py + " " + (zx - 30) + " " + zy + " " + zx + " " + zy +
-             "L" + (zx + z.width) + " " + zy;
+        d += reach(zx, zy) + "L" + (zx + z.width) + " " + zy;
         px = zx + z.width;
         py = zy;
       });
-      d += "C" + (px + 30) + " " + py + " " + (x2 - 30) + " " + y2 + " " + x2 + " " + y2;
+      d += reach(x2, y2);
       var lit = edge.from.button.classList.contains("is-lit") && edge.to.button.classList.contains("is-lit");
       paths.push([d, lit], ["M" + (x2 - 6) + " " + (y2 - 4) + "L" + x2 + " " + y2 + "L" + (x2 - 6) + " " + (y2 + 4), lit]);
     });

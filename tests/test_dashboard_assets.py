@@ -179,6 +179,19 @@ def test_roadmap_phone_folds_lanes_and_hides_the_lines():
     assert ".road-wait.is-narrow { display: block; }" in phone
 
 
+def test_roadmap_long_chains_wrap_into_bands_of_five():
+    """SPEC-0691: a wrapped graph is five columns wide, with room for the lines between the bands
+    and beside them; on a phone it is one column like any other."""
+    css = re.sub(r"/\*.*?\*/", "", shipped("app.css"), flags=re.S)
+    wide, phone = css.split("@media (max-width: 760px) {")[:2]
+    rule = re.search(r"\.road-graph\.is-wrapped \{([^}]*)\}", wide).group(1)
+    assert "grid-auto-flow: row; grid-template-columns: repeat(5, minmax(10rem, 1fr)); row-gap: 48px;" in rule
+    assert "padding: 0 28px;" in rule
+    assert "var WRAP = 5," in shipped("lanes.js")
+    one = re.search(r"\.road-graph, \.road-graph\.is-wrapped \{([^}]*)\}", phone).group(1)
+    assert "grid-template-columns: minmax(0, 1fr)" in one and "padding: 0;" in one
+
+
 def test_roadmap_phone_fold_button_is_on_the_name_row():
     """SPEC-0639: at most 760 px the lane head is a grid, the title and the fold button share its
     first row and every other line spans both columns."""

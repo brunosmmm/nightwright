@@ -31,6 +31,9 @@ phone with a button.
 Note (2026-12-23): the phone lane head, the panel's Also needs line and action area, and the Ready to
 close count were changed by SPEC-0639.
 
+Note (2026-12-26): the order within a column, wrapping of long chains, the lines and the cycle
+mark were changed by SPEC-0691.
+
 ## Goals / Non-goals
 
 **Goals**

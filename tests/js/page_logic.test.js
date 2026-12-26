@@ -918,7 +918,7 @@ test("roadmap: state words, marks, Holds up, heights and colours", ROAD_SKIP, as
     mkRow(t, "K", { project: "other", frees_ids: ["B"] }),
     ...ids.map((id) => mkRow(t, id, { project: "other" }))]]));
   const a = roadRow(t, "A");
-  assert.deepEqual(words(a, "road-mark"), ["other", "queued", "cycle with SPEC-0003", "parked: budget_cap",
+  assert.deepEqual(words(a, "road-mark"), ["other", "queued", "In a cycle with 0003", "parked: budget_cap",
     "held by human: wait", "blocked: a; b", "ticked, not closed", "1/3 parts finished, 1 rejected",
     "close requested", "campaign merged"]);
   assert.deepEqual(words(a, "road-holds"), ["Holds up 7"]);
@@ -1068,6 +1068,94 @@ test("roadmap: a chain of six renders in its own box; a line over columns goes t
   assert.equal(t.doc.frames.length, 1, "once a frame");
   t.doc.frames.pop()();
   assert.notDeepEqual(paths(), before);
+});
+
+/* a graph's cells where the stylesheet puts them: 200 px a column, a band every `per` columns */
+const bandBox = (per) => (e) => {
+  const rect = (left, top, height) => ({ left, right: left + 100, width: 100, top, bottom: top + height, height });
+  const at = (col) => {
+    const i = byClass(col.parentNode, "road-col").indexOf(col);
+    return { x: (i % per) * 200, y: Math.floor(i / per) * 500 };
+  };
+  if (e.classList.contains("road-col")) {
+    const p = at(e);
+    return rect(p.x, p.y, e.children.length * 100);
+  }
+  if (!e.parentNode || !e.parentNode.classList.contains("road-col")) return null;
+  const p = at(e.parentNode), y = p.y + e.parentNode.children.indexOf(e) * 100;
+  return rect(p.x, y, e.classList.contains("road-gap") ? 6 : 60);
+};
+/* the points of each drawn line, arrowheads left out */
+const linesOf = (graph) => byClass(graph, "road-lines")[0].children.filter((_, i) => i % 2 === 0)
+  .map((p) => p.attrs.d.match(/-?[\d.]+ -?[\d.]+/g).map((s) => s.split(" ").map(Number)));
+const chainRows = (t, ids, extra = {}) =>
+  ids.map((id, i) => mkRow(t, id, { needs: (i ? [ids[i - 1]] : []).concat(extra[id] || []) }));
+
+test("roadmap: SPEC-0691 AC4 AC7 a chain of nine wraps, and every line is drawn around the blocks", ROAD_SKIP, async () => {
+  const t = await openRoad();
+  t.doc.layout = bandBox(5);
+  const nine = "ABCDEFGHI".split("");
+  await redraw(t, mkDoc(t, ["can_start", chainRows(t, nine)]));
+  let graph = byClass(roadList(t), "road-graph")[0];
+  assert.ok(graph.classList.contains("is-wrapped"));
+  assert.equal(byClass(graph, "road-col").length, 9);
+  assert.equal(linesOf(graph).length, 8);
+  const over = linesOf(graph)[4];                          // E, column five, to F, column six
+  const [start, end] = [over[0], over.at(-1)];
+  assert.ok(start[0] === 900 && end[0] === -2, JSON.stringify(over));
+  const xs = over.map((p) => p[0]), ys = over.map((p) => p[1]);
+  assert.ok(Math.max(...xs) > 900, "right of the fifth column");
+  assert.ok(Math.min(...xs) < 0, "left of the sixth");
+  const middle = over.filter((p) => p[1] > 60 && p[1] < 500);
+  assert.equal(middle.length, 2, ys.join());              // the run between the two bands
+  assert.ok(middle[0][1] === middle[1][1] && middle[0][0] > 900 && middle[1][0] < 0, JSON.stringify(over));
+  assert.ok(linesOf(graph).filter((l) => l.length === 4).length === 7, "the others are drawn as before");
+
+  /* two sources wrap at one boundary (E, and X in column one through a long line over it) */
+  const rows = chainRows(t, nine, { G: ["X"] }).concat(mkRow(t, "X"));
+  await redraw(t, mkDoc(t, ["can_start", rows]));
+  graph = byClass(roadList(t), "road-graph")[0];
+  assert.equal(byClass(graph, "road-gap").length, 5);      // X to G passes columns two to six
+  const drawn = linesOf(graph);
+  assert.equal(drawn.length, 9);
+  const turns = drawn.filter((l) => l.some((p) => p[0] < 0 && p[1] > 60 && p[1] < 500));
+  assert.equal(turns.length, 2);
+  const margin = (l) => Math.min(...l.map((p) => p[0]));
+  const middleOf = (l) => l.find((p) => p[0] === margin(l) && p[1] > 60 && p[1] < 500)[1];
+  assert.notEqual(margin(turns[0]), margin(turns[1]), "one track each on the left");
+  assert.notEqual(middleOf(turns[0]), middleOf(turns[1]), "and between the bands");
+  assert.notEqual(Math.max(...turns[0].map((p) => p[0])), Math.max(...turns[1].map((p) => p[0])));
+  for (const l of drawn) {                                 // nothing runs behind a block
+    for (const block of roadBlocks(t)) {
+      const r = bandBox(5)(block);
+      for (let i = 1; i < l.length; i += 1) {
+        const [[x1, y1], [x2, y2]] = [l[i - 1], l[i]];
+        if (x1 !== x2 && y1 !== y2) continue;              // the curves and first points
+        assert.ok(!(Math.max(x1, x2) > r.left && Math.min(x1, x2) < r.right &&
+                    Math.max(y1, y2) > r.top && Math.min(y1, y2) < r.bottom), `${l[i - 1]} to ${l[i]}`);
+      }
+    }
+  }
+
+  /* a transitive wait has no line of its own; five columns do not wrap, and the class goes */
+  await redraw(t, mkDoc(t, ["can_start", chainRows(t, nine, { G: ["A"] })]));
+  assert.equal(linesOf(byClass(roadList(t), "road-graph")[0]).length, 8);
+  await redraw(t, mkDoc(t, ["can_start", chainRows(t, nine.slice(0, 5))]));
+  graph = byClass(roadList(t), "road-graph")[0];
+  assert.ok(!graph.classList.contains("is-wrapped") && graph.classList.contains("road-graph"));
+  assert.ok(linesOf(graph).every((l) => l.length === 4));
+});
+
+test("roadmap: SPEC-0691 AC6 a parked, a queued and a running block in a cycle say so", ROAD_SKIP, async () => {
+  const t = await openRoad();
+  const states = [["P", "parked", "PARKED"], ["Q", "queued", "QUEUED"], ["R", "running", "IMPLEMENTING"]];
+  await redraw(t, mkDoc(t, ...states.map(([id, section, state]) =>
+    [section, [mkRow(t, id, { section, state, campaign: `c-${id}`, cycle: ["SPEC-0003"] })]])));
+  for (const [id] of states) {
+    const b = roadRow(t, id);
+    assert.ok(!words(b, "road-state")[0].includes("In a cycle"), id);
+    assert.deepEqual(words(b, "road-mark").filter((m) => m.includes("cycle")), ["In a cycle with 0003"], id);
+  }
 });
 
 test("roadmap: coming back from a drilldown fetches without the old ETag and redraws", ROAD_SKIP, async () => {
@@ -1364,6 +1452,114 @@ test("lanes: a cycle shares a column; a row depending on its members gets one li
   assert.deepEqual(laneLayout({ b: ["c"], c: ["b"], d: ["c", "b"] }),
                    { columns: [["b", "c"], ["d"]], edges: ["b>d"] });
   assert.deepEqual([...LANES.chain(laneRows({ a: [], b: ["a"], c: ["b"], d: [] }), "b")].sort(), ["a", "b", "c"]);
+});
+
+/* ---- SPEC-0691: fewer crossings ---- */
+const TWO_COLUMNS = {
+  "interleaved chains": { a: [], b: [], c: [], d: [], w: ["a", "c"], y: ["c"], x: ["b", "d"], z: ["d"] },
+  "fan-out with fan-in": { a: [], b: [], c: [], d: [], e: ["a"], g: ["a"], h: ["a"], f: ["b", "c", "d"] },
+  boardwright: { 1608: [], 1611: [], 1613: [], 1615: [], 1609: ["1608"], 1612: ["1608", "1611"],
+                 1618: ["1608", "1613"], 1619: ["1611"], 1620: ["1615"], 1621: ["1611"], 1624: ["1611"] },
+};
+/* both orders of one input, and their crossings */
+const both = (spec, ids = Object.keys(spec)) => {
+  const start = LANES.layout(laneRows(spec), ids, { order: false });
+  const out = LANES.layout(laneRows(spec), ids);
+  return { start, out, before: LANES.crossings(start.columns, start.edges),
+           after: LANES.crossings(out.columns, out.edges) };
+};
+const cellsOf = (columns) => columns.map((c) => c.map((x) => JSON.stringify(x)).sort());
+/* a small seeded generator (mulberry32) */
+const seeded = (seed) => () => {
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+const shuffled = (list, rnd) => {
+  const out = list.slice();
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rnd() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+};
+
+test("lanes: SPEC-0691 AC1 the two-column fixtures cross in the starting order and not in the result", () => {
+  for (const [name, spec] of Object.entries(TWO_COLUMNS)) {
+    const { out, before, after } = both(spec);
+    assert.equal(out.columns.length, 2, name);
+    assert.ok(before > 0, `${name}: ${before}`);
+    assert.equal(after, 0, name);
+  }
+});
+
+test("lanes: SPEC-0691 AC2 never more crossings than before, the same cells, the same answer twice", () => {
+  for (let seed = 1; seed <= 200; seed += 1) {
+    const rnd = seeded(seed), n = 4 + Math.floor(rnd() * 20), spec = {};
+    for (let i = 0; i < n; i += 1) {
+      const needs = new Set();
+      for (let k = Math.floor(rnd() * 3); k > 0 && i; k -= 1) needs.add(`r${Math.floor(rnd() * i)}`);
+      spec[`r${i}`] = [...needs];
+    }
+    if (seed % 4 === 0) spec.r0 = [`r${n - 1}`];                       // some with a cycle
+    const { start, out, before, after } = both(spec);
+    assert.ok(after <= before, `seed ${seed}: ${after} > ${before}`);
+    if (!before) assert.deepEqual(out, start, `seed ${seed}`);
+    assert.deepEqual(LANES.layout(laneRows(spec), Object.keys(spec)), out, `seed ${seed}`);
+    assert.deepEqual(cellsOf(out.columns), cellsOf(start.columns), `seed ${seed}`);
+    assert.deepEqual(out.edges, start.edges, `seed ${seed}`);
+  }
+  const full = { ...TWO_COLUMNS.boardwright, 1616: ["1609"], 1624: ["1611", "1613"] };
+  const { before, after } = both(full);
+  assert.ok(after <= before && after > 0, `${before} to ${after}`);
+  const flat = both({ a: [], b: [], c: ["a"], d: ["b"] });
+  assert.equal(flat.before, 0);
+  assert.deepEqual(flat.out, flat.start);
+});
+
+test("lanes: SPEC-0691 AC2 two-column forests of caterpillar trees end without a crossing", () => {
+  let crossed = 0;
+  for (let seed = 1; seed <= 100; seed += 1) {
+    const rnd = seeded(seed), needs = [], sides = [];
+    const add = (side) => { sides.push(side); needs.push([]); return sides.length - 1; };
+    const link = (a, b) => (sides[a] ? needs[a].push(b) : needs[b].push(a));
+    for (let tree = 1 + Math.floor(rnd() * 3); tree > 0; tree -= 1) {
+      let spine = add(Math.floor(rnd() * 2));
+      for (let length = 2 + Math.floor(rnd() * 5); length > 0; length -= 1) {
+        for (let leaves = Math.floor(rnd() * 3); leaves > 0; leaves -= 1) link(add(1 - sides[spine]), spine);
+        const next = add(1 - sides[spine]);
+        link(next, spine);
+        spine = next;
+      }
+    }
+    const name = shuffled(needs.map((_, i) => `n${String(i).padStart(2, "0")}`), rnd);
+    const spec = {};
+    shuffled(needs.map((_, i) => i), rnd).forEach((i) => { spec[name[i]] = needs[i].map((d) => name[d]); });
+    const { out, before, after } = both(spec);
+    assert.equal(out.columns.length, 2, `seed ${seed}`);
+    assert.equal(after, 0, `seed ${seed}: ${before} to ${after}`);
+    crossed += before > 0 ? 1 : 0;
+  }
+  assert.ok(crossed > 50, `only ${crossed} crossed to begin with`);
+});
+
+test("lanes: SPEC-0691 crossings counts a long line through its gap and ignores shared ends", () => {
+  const edges = [{ from: "a", to: "d" }, { from: "b", to: "c" }, { from: "a", to: "c" }];
+  const columns = [[{ key: "a" }, { key: "b" }], [{ key: "c" }, { gap: 0 }], [{ key: "d" }]];
+  assert.equal(LANES.crossings(columns, edges), 1);     // a to the gap crosses b to c, not a to c
+  columns[1].reverse();
+  assert.equal(LANES.crossings(columns, edges), 0);
+});
+
+test("lanes: SPEC-0691 AC5 implied waits get no line, and a cycle keeps one column and one line each way", () => {
+  assert.deepEqual(laneLayout({ a: [], b: ["a"], c: ["a", "b"] }).edges, ["a>b", "b>c"]);
+  const ids = "abcdefghi".split(""), spec = {};
+  ids.forEach((id, i) => { spec[id] = ids.slice(Math.max(0, i - 2), i); });
+  assert.deepEqual(laneLayout(spec).edges, ids.slice(1).map((id, i) => `${ids[i]}>${id}`));
+  assert.deepEqual(laneLayout({ a: [], b: ["a", "c"], c: ["b"], d: ["b", "c"] }),
+                   { columns: [["a"], ["b", "c"], ["d"]], edges: ["a>b", "b>d"] });
+  assert.equal(LANES.WRAP, 5);
 });
 
 const leanDoc = () => JSON.parse(fs.readFileSync(process.env.NW_DASH_FIXTURE, "utf8")).lean;
