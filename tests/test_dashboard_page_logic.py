@@ -98,7 +98,8 @@ def ideas_fixture(root):
     idea("IDEA-3050", created="2026-11-02", title="Looked into gliders", explored="1")
     idea("IDEA-3051", created="2026-11-01", state="INCUBATE", title="Incubating kites")
     for n in range(3):
-        idea(f"IDEA-{3060 + n}", created="2026-11-03", title=f"{FU.MARKER} tidy part {n + 1}")
+        idea(f"IDEA-{3060 + n}", created="2026-11-03", title=f"{FU.MARKER} tidy part {n + 1}",
+             **({"explored": "1"} if n == 2 else {}))           # explored, yet only a follow-up
     idea("IDEA-3100", title="Chain root")
     idea("IDEA-3101", after="IDEA-3100", title="Chain middle")
     idea("IDEA-3102", after="IDEA-3101", title="Chain end")

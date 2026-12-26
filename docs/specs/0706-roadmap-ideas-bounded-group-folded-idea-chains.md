@@ -239,6 +239,19 @@ No new test module; each module below keeps its speed tier.
   list; the CSS is unchanged. `uv run pytest -q tests/test_dashboard_tokens.py`: 30 passed.
 - That gate stopped at its first failure; the rest of the affected tests are left to gating.
 
+### Test record (2026-12-26, after review)
+
+- Tests only. Added: an explored follow-up in the ideas fixture, kept out of `Explored` (also while
+  searching) and shown under `Review follow-ups`; the chosen filter across a refresh; a shown chain
+  lane, with and without an epic, has `is-open` and no phone fold button; the card's whole second
+  line for a mapped epic, an epic not on the map, `conflict`, `not recorded` and no epic, each with
+  its state words; a resize to 760 px removes the card and the light.
+- Each of these failed with the matching line of `app.js` broken in a temporary copy.
+- `uv run pytest -q tests/test_dashboard_page_logic.py`: 20 passed. Earlier runs on this loaded box
+  failed twice for reasons outside this spec: the selection-driver test timed out (passed alone),
+  and the SPEC-0650 box test of `page_logic.test.js` depends on the clock (it also failed on the
+  code from before this spec, and passed later unchanged).
+
 ### As shipped (2026-12-26)
 
 - The ideas fixture is its own document from the real builder (`ideas_fixture`), so the SPEC-0690
