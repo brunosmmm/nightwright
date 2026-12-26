@@ -24,7 +24,7 @@ from nightwright.agentic import workers as WK
 
 from test_remote_gates import CID, Remote, World, _commit, _decode, _gate, _script
 from test_remote_gates import _short_runtime_dir  # noqa: F401  (autouse fixture)
-from waits import join, until
+from waits import WAIT_S, join, until
 
 pytestmark = pytest.mark.remote
 
@@ -40,13 +40,21 @@ ASYNC_INFO = {"protocol": "nw.job.v1", "features": ["async"], "git": "git versio
 JOB = RJ.gate_job_id(CID, 1)
 
 
+def _gate_loop(go, bound_s=2 * WAIT_S):
+    """The blocking gate: wait for `go`, but end when its directory is gone or after `bound_s`,
+    so a gate orphaned by a dead test does not spin forever."""
+    ticks = int(bound_s / 0.05)
+    return (f"n=0; while [ ! -f {go} ]; do [ -d {go.parent} ] && [ $n -lt {ticks} ] || exit 1; "
+            "n=$((n+1)); sleep 0.05; done; echo three")
+
+
 class AW(World):
     def __init__(self, tmp_path):
         super().__init__(tmp_path)
         self.go = tmp_path / "GO"
         self.project["gates"] = [
             _gate("g1", "echo one"), _gate("g2", "echo two"),
-            _gate("g3", f"while [ ! -f {self.go} ]; do sleep 0.05; done; echo three")]
+            _gate("g3", _gate_loop(self.go))]
 
     def release(self):
         self.go.write_text("go\n")
@@ -134,6 +142,24 @@ def test_append_event_dedupes_event_uid_only_when_present(aw):
         S.append_event(aw.cfg, CID, "note", {"text": str(i), "author": "t"})
     S.append_event(aw.cfg, CID, "note", {"text": "x", "author": "t", "event_uid": "j:1"})
     assert _uids(aw) == ["j:1", "j:1"]
+
+
+def test_gate_loop_ends_when_the_test_is_gone(tmp_path):
+    go = tmp_path / "w" / "GO"
+    go.parent.mkdir()
+    proc = subprocess.Popen(["sh", "-c", _gate_loop(go)], stdout=subprocess.DEVNULL)
+    try:
+        go.parent.rmdir()
+        assert until(lambda: proc.poll() is not None) and proc.returncode == 1
+    finally:
+        proc.kill()
+        proc.wait()
+    go.parent.mkdir()                                       # never released: the deadline
+    assert subprocess.run(["sh", "-c", _gate_loop(go, 0.1)], timeout=WAIT_S).returncode == 1
+    go.write_text("go\n")
+    done = subprocess.run(["sh", "-c", _gate_loop(go)], capture_output=True, text=True,
+                          timeout=WAIT_S)
+    assert (done.returncode, done.stdout) == (0, "three\n")
 
 
 # ---- the async gate step ---------------------------------------------------------------------
