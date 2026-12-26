@@ -403,6 +403,13 @@ def test_apply_close_outcomes(opened):
     assert row["to"] == "MERGED" and st["close"]["merged_sha"] == "abc"
 
 
+def _bookkeeping(cfg, cid):
+    """The reconcile's findings. The fake merge names a commit that does not exist, so the split
+    remainder step (SPEC-0702) also says that it could not read the merged spec."""
+    return [f for f in S.read_ledger(cfg, cid, types=["finding"])
+            if f["gate"] == "bookkeeping" and f["title"] != "split remainders not queued"]
+
+
 def _merge_with_idea(opened, *, spec_status="done", backlink=True):
     """`opened` campaign set to CLOSING, its spec in the main checkout naming a bare idea
     (`backlink=False`: the spec has no `source_idea`; the caller links the idea)."""
@@ -452,7 +459,7 @@ def test_merge_reconcile_failure_is_a_minor_finding(opened, monkeypatch):
     monkeypatch.setattr(Q.SP, "reconcile_ideas", boom)
     row, st = _apply(ctx, cfg, cid, "close", close_outcome=oc)
     assert st["state"] == "MERGED" and row["to"] == "MERGED"
-    (fnd,) = [f for f in S.read_ledger(cfg, cid, types=["finding"]) if f["gate"] == "bookkeeping"]
+    (fnd,) = _bookkeeping(cfg, cid)
     assert fnd["severity"] == "minor" and "org file drifted" in fnd["detail"]
     assert not list(S.read_ledger(cfg, cid, types=["idea_reconciled"]))
 
@@ -467,7 +474,7 @@ def test_merge_reconcile_skipped_for_another_repo(opened, tmp_path):
     row, st = _apply(ctx, cfg, cid, "close", close_outcome=oc)
     assert st["state"] == "MERGED"
     # SPEC-0325: another repo's spec is read from that repo's git; here it has none
-    (fnd,) = [f for f in S.read_ledger(cfg, cid, types=["finding"]) if f["gate"] == "bookkeeping"]
+    (fnd,) = _bookkeeping(cfg, cid)
     assert fnd["severity"] == "minor" and "spec not readable" in fnd["title"]
     assert _idea_state(cfg, iid) == "IDEA" and not list(S.read_ledger(cfg, cid, types=["idea_reconciled"]))
 
@@ -528,7 +535,7 @@ def test_merge_reconcile_skipped_without_a_repo_root(opened, monkeypatch, root):
     monkeypatch.chdir("/")
     row, st = _apply(ctx, cfg, cid, "close", close_outcome=oc)
     assert st["state"] == "MERGED"
-    (fnd,) = [f for f in S.read_ledger(cfg, cid, types=["finding"]) if f["gate"] == "bookkeeping"]
+    (fnd,) = _bookkeeping(cfg, cid)
     assert fnd["severity"] == "info" and "not this repo" in fnd["title"]
     assert _idea_state(cfg, iid) == "IDEA"
 
@@ -542,7 +549,7 @@ def test_merge_reconcile_skipped_when_specs_dir_unlocatable(opened, monkeypatch)
     monkeypatch.setattr(Q.SP, "_specs_dir", nowhere)
     row, st = _apply(ctx, cfg, cid, "close", close_outcome=oc)
     assert st["state"] == "MERGED"
-    (fnd,) = [f for f in S.read_ledger(cfg, cid, types=["finding"]) if f["gate"] == "bookkeeping"]
+    (fnd,) = _bookkeeping(cfg, cid)
     assert fnd["severity"] == "info" and "not this repo" in fnd["title"]
 
 
@@ -556,7 +563,7 @@ def test_merge_without_a_spec_skips_reconcile_silently(opened, monkeypatch):
     monkeypatch.setattr(Q.SP, "reconcile_ideas", lambda *a, **k: pytest.fail("must not run"))
     row, st = _apply(ctx, cfg, cid, "close", close_outcome=oc)
     assert st["state"] == "MERGED"
-    assert not [f for f in S.read_ledger(cfg, cid, types=["finding"]) if f["gate"] == "bookkeeping"]
+    assert not _bookkeeping(cfg, cid)
     assert not list(S.read_ledger(cfg, cid, types=["idea_reconciled"]))
 
 
@@ -1961,7 +1968,7 @@ def test_merge_reconcile_ambiguous_is_a_minor_finding(opened):
     (specs / "0002-other.md").write_text(other)               # a second live spec, same idea
     row, st = _apply(ctx, cfg, cid, "close", close_outcome=oc)
     assert st["state"] == "MERGED" and row["to"] == "MERGED"
-    (fnd,) = [f for f in S.read_ledger(cfg, cid, types=["finding"]) if f["gate"] == "bookkeeping"]
+    (fnd,) = _bookkeeping(cfg, cid)
     assert fnd["severity"] == "minor" and fnd["title"] == "idea reconcile ambiguous"
     assert not list(S.read_ledger(cfg, cid, types=["idea_reconciled"]))
     assert _idea_state(cfg, iid) == "IDEA"
@@ -1985,7 +1992,7 @@ def test_merge_reconcile_never_edits_the_main_checkout(opened):
     assert st["state"] == "MERGED" and _idea_state(cfg, iid) == "PROMOTED"
     assert spec.read_bytes() == before and b"source_idea" not in before
     assert dirty() == status_before     # a new tracked edit here would park the next close
-    (fnd,) = [f for f in S.read_ledger(cfg, cid, types=["finding"]) if f["gate"] == "bookkeeping"]
+    (fnd,) = _bookkeeping(cfg, cid)
     assert fnd["severity"] == "info" and fnd["title"] == "idea reconcile: spec has no source_idea"
 
 
@@ -2014,7 +2021,7 @@ def test_merge_reconcile_partial_write_is_ledgered(opened, monkeypatch):
     monkeypatch.setattr(EX, "set_idea_state", boom)
     row, st = _apply(ctx, cfg, cid, "close", close_outcome=oc)
     assert st["state"] == "MERGED"
-    (fnd,) = [f for f in S.read_ledger(cfg, cid, types=["finding"]) if f["gate"] == "bookkeeping"]
+    (fnd,) = _bookkeeping(cfg, cid)
     assert fnd["severity"] == "minor" and "org file drifted" in fnd["detail"]
     (ev,) = S.read_ledger(cfg, cid, types=["idea_reconciled"])
     assert (ev["idea_id"], ev["from"], ev["to"]) == (iid, "IDEA", "IDEA")
@@ -2135,10 +2142,6 @@ def _hand_off_with_idea(opened, *, backlink=True):
 def _idea_prop(cfg, iid, name):
     from nightwright import org_write as OW
     return (OW.resolve_selector(cfg, iid).properties.get(name) or "").strip()
-
-
-def _bookkeeping(cfg, cid):
-    return [f for f in S.read_ledger(cfg, cid, types=["finding"]) if f["gate"] == "bookkeeping"]
 
 
 def test_handed_off_marks_idea_pending(opened):
