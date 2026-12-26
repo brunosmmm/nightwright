@@ -3,7 +3,7 @@ schema: nw.persona.v1
 name: review_triager
 role: system
 template: review_triager.md
-description: "waives minor and nit review findings, keeps the rest"
+description: "sorts minor and nit review findings: fix now, later or waive"
 order: 80
 output_schema: review_triager
 read_only: true

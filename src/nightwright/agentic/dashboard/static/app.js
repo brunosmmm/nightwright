@@ -3465,7 +3465,7 @@ function createApp(env) {
         [name + at_, "The final checks failed, so it worked out why", took + ", " + spentOn(bx.runs)];
     }
     if (bx.id === "review_triage") {
-      return bx.idle ? ["Review triage" + at_, "The triager had nothing to waive, so findings passed straight on"] :
+      return bx.idle ? ["Review triage" + at_, "The triager had nothing to sort, so findings passed straight on"] :
         bx.off ? [name, bx.about, bx.lines[0]] : ["Review triage" + at_, bx.lines[0] + ", each with a reason"];
     }
     if (bx.id === "divergence") {

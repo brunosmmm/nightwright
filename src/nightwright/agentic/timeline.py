@@ -58,6 +58,7 @@ _QUIET_TYPES = frozenset({"idea_link_skipped", "idea_linked", "idea_unlinked", "
 _SKIP_KEYS = frozenset({"schema", "ts", "seq", "campaign", "type", "by"})
 _WAIVED_NOTE = re.compile(r"^waived (\S+?): (.*)$", re.S)
 _SCORE_NOTE = re.compile(r"^review score (\d+)/(\d+) (\w+)")
+_SORTED = (("fix_now", "fix now"), ("later", "later"))                  # SPEC-0688
 _DISPOSITION = {"retry_gate": "retry", "fix": "fix", "waive": "waive", "escalate": "escalate",
                 "flaky": "flaky"}
 
@@ -731,6 +732,13 @@ class _Builder:
                 kid["_reason_seq"] = ev["seq"]
             elif kid is None and w.get("id"):
                 self._mark_waived(w["id"], w.get("reason"), ev["seq"])
+        for field, label in _SORTED:
+            for d in _list(ev.get(field)):
+                kid = self.findings_by_key.get(str(d.get("key"))) if isinstance(d, dict) else None
+                if kid is not None and not kid.get("_reason_seq"):
+                    kid["text"] += f" — {label}" + (
+                        f": {_clip(d.get('reason'), 140)}" if d.get("reason") else "")
+                    kid["_reason_seq"] = ev["seq"]
         if line is None:
             self._line(f"Triage ({ev.get('kind') or '?'}): {ev.get('disposition')}", "runs",
                        [ev["seq"]], kind="triage")
@@ -881,6 +889,22 @@ def _run_head(persona, model, start, end, cost_ev):
     return head + (f" ({', '.join(bits)})" if bits else "")
 
 
+def _sort_counts(verdict: dict, triage: dict) -> str | None:
+    """`sorted 10 findings: 1 fix now, 6 later, 3 waived` of a review triager (SPEC-0688): the
+    applied event's counts, else the verdict's; None for a run from before the sort."""
+    if any(k in triage for k, _ in _SORTED):
+        n = {k: len(_list(triage.get(k))) for k in ("fix_now", "later", "waive", "unsorted")}
+    elif "sort" in verdict:
+        said = [_dict(d).get("decision") for d in _list(verdict["sort"])]
+        n = {**{k: said.count(k) for k in ("fix_now", "later", "waive")}, "unsorted": 0}
+    else:
+        return None
+    total = n["fix_now"] + n["later"] + n["waive"]
+    return (f"sorted {total} finding{'s' if total != 1 else ''}: {n['fix_now']} fix now, "
+            f"{n['later']} later, {n['waive']} waived"
+            + (f", {n['unsorted']} unsorted" if n["unsorted"] else ""))
+
+
 def _failure(end) -> str | None:
     if end.get("timed_out"):
         return "timed out"
@@ -905,6 +929,8 @@ def run_text(line) -> tuple[str, str]:
     tone = ""
     if fail:
         out, tone = fail, "bad"
+    elif "triager" in str(persona) and (sorted_ := _sort_counts(verdict, triage)):
+        out = sorted_
     elif "triager" in str(persona) and (verdict.get("disposition") or triage.get("disposition")
                                         or "waive" in verdict):
         disp = verdict.get("disposition") or triage.get("disposition")

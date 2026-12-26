@@ -675,6 +675,9 @@ def attach(campaign_group):
         for f in fu.get("waived") or []:
             console.print(Text(f"  [waived] {f.get('severity')} {f.get('title')}: "
                                f"{f.get('waive_reason')}"), highlight=False)
+        for f in fu.get("dropped") or []:                              # SPEC-0688
+            console.print(Text(f"  [dropped] {f.get('severity')} {f.get('title')}: "
+                               f"{f.get('why')}"), highlight=False)
         for line in AD.show_lines(cfg, st):                            # SPEC-0675
             console.print(Text(f"  {line}"), highlight=False)
         from . import remainders as RMD

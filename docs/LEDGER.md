@@ -97,7 +97,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0156](./specs/0156-architecture-and-lifecycle-pages.md) Architecture and lifecycle pages — done
   - [x] [SPEC-0157](./specs/0157-agent-surface-guide-schemas-skills-map-json.md) Agent surface guide: schemas, skills map, JSON recipes — done
   - [x] [SPEC-0158](./specs/0158-outbound-multi-project-depth-and-wave-c-captures.md) Outbound/multi-project depth and Wave C captures — done
-- **[SPEC-0169](./specs/0169-mini-agentic-workflow-queue-campaigns-headless.md) — Mini agentic workflow: queue, campaigns, headless personas, conductor** · accepted · (107/108 done · 25 breakdown open)
+- **[SPEC-0169](./specs/0169-mini-agentic-workflow-queue-campaigns-headless.md) — Mini agentic workflow: queue, campaigns, headless personas, conductor** · accepted · (108/109 done · 25 breakdown open)
   - [x] [SPEC-0170](./specs/0170-per-project-config-wt-project-yaml-and-wt.md) Per-project config .wt/project.yaml and wt projects config|init — done
   - [x] [SPEC-0171](./specs/0171-workflow-profiles-campaign-store-ledger-locks-and.md) Workflow profiles, campaign store, ledger, locks and wt campaign commands — done
   - [x] [SPEC-0172](./specs/0172-git-worktree-and-branch-operations-for-campaigns.md) Git worktree and branch operations for campaigns (gitops) — done
@@ -206,6 +206,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0435](./specs/0435-cursor-agent-backend-for-the-agentic-queue.md) Cursor-agent backend for the agentic queue — done
   - [x] [SPEC-0483](./specs/0483-runner-under-a-systemd-user-unit.md) The queue runner runs under a systemd user unit and resolves its own credentials — done
   - [x] [SPEC-0487](./specs/0487-cli-persona-runs-execute-in-the-runner.md) CLI persona runs execute in the runner, which holds the credentials — done
+  - [x] [SPEC-0688](./specs/0688-triager-sorts-every-minor-finding.md) Review triager sorts every minor finding: fix now, later or waive — done
 - **[SPEC-0298](./specs/0298-agentic-mvp-cheap-durable-quiet-conductor.md) — Agentic MVP: a cheap, durable, quiet conductor on a second project** · done · (16/16 done)
   - [x] [SPEC-0299](./specs/0299-conductor-cost-measurement.md) Conductor cost measurement: session registry, `wt queue conductor-cost`, conductor share in the export — done
   - [x] [SPEC-0300](./specs/0300-quiet-conductor-follower-digest.md) Quiet conductor: the conductor follower holds informational events, prints a digest, and counts wakeups — done
@@ -1002,6 +1003,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0683](./specs/0683-repair-old-records-that-lack-an-idea-epic-or.md) | Repair old records that lack an idea, epic or project link | feature | done (pending post-merge: AC9) | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0684](./specs/0684-gate-runs-use-24-cpus.md) | Gate test runs use 24 cpus | feature | done | — | 2026-12-26 |
 | [SPEC-0686](./specs/0686-a-merged-red-base-fix-clears-the-red-flag-at-once.md) | A merged red-base fix clears the red flag at once when its close gate already passed the same job on the same commit; otherwise the dashboard says it is re-checking | feature | done | — | 2026-12-26 |
+| [SPEC-0688](./specs/0688-triager-sorts-every-minor-finding.md) | Review triager sorts every minor finding: fix now, later or waive | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0689](./specs/0689-two-unreliable-tests-fail-campaigns-status-all.md) | Two unreliable tests fail campaigns: status all hosts, stale server.json | feature | done | — | 2026-12-26 |
 | [SPEC-0690](./specs/0690-roadmap-page-by-project-selector-sections-true.md) | Roadmap page by project: selector, sections, true waits | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0691](./specs/0691-roadmap-lane-layout-fewer-crossings-long-chains.md) | Roadmap lane layout: fewer crossings, long chains wrapped | feature | done | M9: agentic workflow | 2026-12-26 |

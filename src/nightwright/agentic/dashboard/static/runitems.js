@@ -15,7 +15,7 @@
     gate_triage: "Runs when a gate fails, to work out why.",
     gate_clean: "No gate failed in this round.",
     gate_lost: "No triage is recorded for this round.",
-    review_triage: "The triager can waive findings the spec does not ask for. It had nothing to waive in this round.",
+    review_triage: "The triager sorts small findings into fix now, later and waived. It had nothing to sort in this round.",
     divergence: "Steps in when fix rounds keep raising new problems instead of settling. It was not needed here.",
     spec_review: "No spec review is recorded for this campaign.",
     spec_given: "The spec was accepted before this campaign started."
@@ -486,8 +486,25 @@
     var total = coll ? num(coll.in_scope) : c.found.filter(function (f) {
       return f.node === "reviewers" && list(f.loops).indexOf(n) >= 0;
     }).length;
-    return [stack("", [part("waived", shown.length, "ok"),
-                  part("left standing", Math.max(0, (total || 0) - shown.length), "open")]), rows];
+    /* SPEC-0688: what the triager sorted, an older ledger has only the waivers */
+    function sorted(field, h) {
+      var why = {};
+      all.forEach(function (t) {
+        list(t[field]).forEach(function (d) {
+          if (d.key && !said[d.key]) why[d.key] = { who: "triager", reason: d.reason || "" };
+        });
+      });
+      var block = findingsBlock(h, c.rowsFor(Object.keys(why)), why);
+      block.plain = true;
+      return block;
+    }
+    var now = sorted("fix_now", "Fix now, and why"), later = sorted("later", "Later, filed at close");
+    var gone = shown.length + now.rows.length + later.rows.length;
+    return [stack("", [now.rows.length ? part("fix now", now.rows.length, "open") : null,
+                  later.rows.length ? part("later", later.rows.length, "plain") : null,
+                  part("waived", shown.length, "ok"),
+                  part("left standing", Math.max(0, (total || 0) - gone), "open")].filter(Boolean)),
+            now.rows.length ? now : null, later.rows.length ? later : null, rows].filter(Boolean);
   }
 
   function divergenceView(c, n, box) {

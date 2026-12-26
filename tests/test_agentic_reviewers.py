@@ -707,3 +707,28 @@ def test_no_score_note_for_a_retry_or_escalation(opened2):
     row, st = apply_reviews(ctx, cfg, cid, [(B, _rr(None, ok=False))])
     assert st["park"]["reason"] == "review_escalated"
     assert not any(n.startswith("review score") for n in _notes(cfg, cid))
+
+
+# --- SPEC-0688: the review triager's prompt and verdict ---
+
+def test_review_triager_prompt_asks_for_a_decision_on_every_finding():               # AC15
+    text = " ".join(PS.PERSONAS["review_triager"].template.split())
+    assert "sort every one of them" in text.replace("**", "")
+    assert "one entry for every finding" in text
+    assert "First open the code it names and check that the claim is true" in text
+    for decision in ("fix_now", "later", "waive"):
+        assert f"- `{decision}`: " in text
+    # the two instructions that kept small findings in the score
+    assert "When in doubt, do not waive" not in text
+    assert "waivable" not in text and "Waive nothing" not in text
+
+
+def test_review_triager_verdict_shapes():                                            # AC15, AC10
+    from nightwright.agentic.runner import _conforms
+    new = {"sort": [{"id": f"{A}#0", "decision": d, "reason": "r"}
+                    for d in ("fix_now", "later", "waive")], "note": "n"}
+    old = {"waive": [{"id": f"{A}#0", "reason": "taste"}], "note": "n"}
+    assert _conforms(new, PS.REVIEW_TRIAGER_SCHEMA)
+    assert not _conforms(old, PS.REVIEW_TRIAGER_SCHEMA)
+    assert Q._sort_items(new) == new["sort"]
+    assert Q._sort_items(old) == [{"id": f"{A}#0", "reason": "taste", "decision": "waive"}]

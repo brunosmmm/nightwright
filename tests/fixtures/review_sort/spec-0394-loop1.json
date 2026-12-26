@@ -1,0 +1,55 @@
+{
+  "sort": [
+    {
+      "id": "conformance_reviewer#0",
+      "decision": "waive",
+      "reason": "The extra `trigger` comes from deriving the section from the enforced schema, as the Design requires. The review input quotes the spec's 'As shipped' section, which already records the deviation, so nothing is left to do."
+    },
+    {
+      "id": "conformance_reviewer#1",
+      "decision": "later",
+      "reason": "True: TEMPLATE has only {{diff}}, and test_files is asserted on a separately built context. The wiring is still exercised through the diff, so this is only a small test gap."
+    },
+    {
+      "id": "test_reviewer#0",
+      "decision": "later",
+      "reason": "True, and the same gap as conformance_reviewer#1, so one follow-up covers both. build_request passes review=is_reviewer(...), so the code works."
+    },
+    {
+      "id": "test_reviewer#1",
+      "decision": "later",
+      "reason": "test_is_reviewer covers a user-layer triager but no user-layer reviewer. The code reads the merged registry, so this is only a missing test."
+    },
+    {
+      "id": "test_reviewer#2",
+      "decision": "later",
+      "reason": "The unknown-role path in check_declared_keys does check the shape of required/when. I saw no test for it in the searched test lines; it is a missing test for an error-reporting path."
+    },
+    {
+      "id": "test_reviewer#3",
+      "decision": "later",
+      "reason": "The validator uses v.strip(), and the bad-shape cases found try only ''. The code is correct and only the test is missing."
+    },
+    {
+      "id": "test_reviewer#4",
+      "decision": "waive",
+      "reason": "The spec's test plan says AC9's untouched files are checked with `git diff --stat main`. A permanent automated test of that is outside the spec."
+    },
+    {
+      "id": "adversarial_reviewer#0",
+      "decision": "later",
+      "reason": "True: check_declared_keys tests only `v <= 0`, so .nan and .inf pass, and build_request keeps them. It takes a deliberately odd value, and the queue cannot run declared personas yet. It should be fixed with the same gap in profiles.py before Pipeline A3 consumes these budgets."
+    },
+    {
+      "id": "adversarial_reviewer#1",
+      "decision": "later",
+      "reason": "True: get_persona and is_reviewer each load the registry. Disagreement needs a definition edit between two back-to-back reads, and no queue path reaches this yet. Using p.role would be a cheap cleanup."
+    },
+    {
+      "id": "adversarial_reviewer#2",
+      "decision": "later",
+      "reason": "The sha is taken from the bytes read during validation, while the template is read again when the prompt is built. The spec defines the sha this way and nothing records it as provenance yet, so this is hardening to revisit in A3."
+    }
+  ],
+  "note": "None of the findings affects normal use, since declared personas are still inert in the queue; the nan/inf budget check is the one to close before Pipeline A3."
+}

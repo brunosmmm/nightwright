@@ -540,3 +540,19 @@ def test_timeline_merges_run_events_and_caps_plain_summary():
     assert rows[0]["kind"] == "run" and rows[0]["ref"] == "r1"
     assert rows[0]["phase"] == "review" and rows[0]["loop"] == 2
     assert rows[0]["by"] == "reviewer" and len(rows[0]["summary"]) == 200
+
+
+def test_later_and_unsorted_findings_of_a_sort(tmp_path):                            # SPEC-0688 AC13
+    events = [_finding(i, "reviewer", k, "r1") for i, k in enumerate(("now", "later", "waived"), 1)]
+    events += [
+        {"type": "triage", "seq": 4, "ts": stamp(4).isoformat(), "run_id": "t1",
+         "waive": [{"key": "later"}]},                    # an earlier waiver, then sorted `later`
+        {"type": "triage", "seq": 5, "ts": stamp(5).isoformat(), "run_id": "t2",
+         "waive": [{"key": "waived"}], "later": [{"key": "later"}], "fix_now": [{"key": "now"}],
+         "unsorted": []},
+        {"type": "triage", "seq": 6, "ts": stamp(6).isoformat(), "run_id": "t3",
+         "waive": [], "later": "bad"}]
+    rows = H._ledger_records({"data_dir": str(tmp_path)}, "C", {"state": "REVIEWING"},
+                             events, [], [])
+    assert {r["links"]["key"]: r["status"] for r in rows if r["kind"] == "finding"} == {
+        "now": "open", "later": "carried", "waived": "waived"}

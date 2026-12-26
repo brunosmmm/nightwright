@@ -310,3 +310,15 @@ def test_lines_quote_the_runs_too_cleaned():
     assert any("seen it" in x["line"] for x in got)
     assert not any(ord(c) < 32 for x in got for c in x["line"])
     assert all(x["kind"] not in ("event", "bookkeeping") for x in got)
+
+
+def test_a_review_sort_keeps_its_lists_and_an_old_event_has_none():                  # SPEC-0688 AC13
+    led = reviewing()
+    old = {"persona": "review_triager", "kind": "review", "run_id": "r1", "disposition": "waive"}
+    led.add("triage", 10, **old, waive=[{"key": "k", "reason": "r"}])
+    led.add("triage", 11, **old, waive=[], later=[{"key": "l", "reason": "\x1b[1mwhy\x1b[0m"}],
+            fix_now=[{"key": "f", "reason": "x"}, "junk"], unsorted=[{"key": "u"}])
+    before, after = facts(led)["triages"]
+    assert not {"fix_now", "later", "unsorted"} & set(before)
+    assert after["later"] == [{"key": "l", "reason": "why"}]
+    assert after["fix_now"] == [{"key": "f", "reason": "x"}] and after["unsorted"] == [{"key": "u"}]

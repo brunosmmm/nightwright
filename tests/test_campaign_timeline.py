@@ -303,3 +303,39 @@ def test_a_copied_real_ledger_tells_the_story(tmp_path):
     assert "Gate triager (sonnet, 9s, $0.13): retry — suspected flaky (medium)" in got
     assert any(t.startswith("Review round — 3 reviewers (3m 10s, $3.18): ✓ conformance 90 ✓ "
                             "tests 90 ✓ adversarial 84 → pass 92/90") for t in got)
+
+
+def _sorted_round(lg, *, applied=True):
+    """`_review_round` with a SPEC-0688 sort in place of the old waivers."""
+    _review_round(lg, 0, triage=False)
+    lg.run("review_triager", "1-review_triager", "sonnet", 11, 0.12, {"sort": [
+        {"id": "conformance_reviewer#0", "decision": "fix_now", "reason": "it breaks"},
+        {"id": "test_reviewer#0", "decision": "later", "reason": "small"},
+        {"id": "test_reviewer#1", "decision": "waive", "reason": "negligible"}], "note": ""})
+    if applied:
+        lg.ev("triage", persona="review_triager", run_id="1-review_triager", kind="review",
+              disposition="fix", waive=[{"id": "test_reviewer#1", "key": "k3", "reason": "negligible"}],
+              fix_now=[{"id": "conformance_reviewer#0", "key": "k1", "reason": "it breaks"}],
+              later=[{"id": "test_reviewer#0", "key": "k2", "reason": "small"}],
+              unsorted=[{"id": "adversarial_reviewer#0", "key": "k4"}], score_before=80)
+
+
+def test_a_sorted_review_shows_its_counts_and_reasons():                             # SPEC-0688 AC13
+    lg = Ledger()
+    _sorted_round(lg)
+    doc = lg.story()
+    [tri] = [t for t in texts(doc) if t.startswith("Review triager")]
+    [rnd] = [ln for ln in lines(doc) if ln["kind"] == "review_round"]
+    got = [c["text"] for c in rnd["children"]]
+    assert tri == ("Review triager (sonnet, 11s, $0.12): sorted 3 findings: 1 fix now, 1 later, "
+                   "1 waived, 1 unsorted")
+    assert any("DoD box" in t and t.endswith("— fix now: it breaks") for t in got)
+    assert any("Tail-429" in t and t.endswith("— later: small") for t in got)
+    assert any("Wall-clock" in t and "waived by triager: negligible" in t for t in got)
+
+
+def test_a_sort_without_its_event_counts_from_the_verdict():
+    lg = Ledger()
+    _sorted_round(lg, applied=False)
+    assert any(t.endswith("sorted 3 findings: 1 fix now, 1 later, 1 waived")
+               for t in texts(lg.story()))

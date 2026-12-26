@@ -434,7 +434,7 @@ def _followups_line(state) -> Text | None:
         i = f.get("idea_id") if isinstance(f, dict) else None
         if i and i not in ids:
             ids.append(i)
-    counts = [(k, len(fu.get(k) or [])) for k in ("unfiled", "waived", "capped")]
+    counts = [(k, len(fu.get(k) or [])) for k in ("unfiled", "waived", "capped", "dropped")]
     counts = [f"{n} {k}" for k, n in counts if n]
     if not ids and not counts:
         return None
@@ -682,8 +682,8 @@ def _code_review(t: Text, cfg, state) -> None:
         pass_score = PR.review_params(profile)[0]
         stored = lr.get("verdicts") or {}
         verdicts = {p: stored[p] for p in PR.reviewers_of(profile) if isinstance(stored.get(p), dict)}
-        blocking = Q.triage_reviews(verdicts, profile, waived=[w["id"] for w in waived
-                                                               if "id" in w])["blocking"]
+        ids, sort = Q._stored_sort(state)
+        blocking = Q.triage_reviews(verdicts, profile, waived=ids, sorted_=sort)["blocking"]
     except ValueError as e:
         err = e
     t.append(f"score {lr.get('score')} / pass {pass_score}  verdict {lr.get('verdict')}  "

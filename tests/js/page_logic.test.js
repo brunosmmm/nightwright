@@ -536,7 +536,7 @@ test("SPEC-0649 a step that did not run opens by click and Enter and says what i
   // SPEC-0672: each says what the mockup says of a step that did not run
   for (const [id, label, line] of [["spec_review", "Spec review", /No spec review is recorded|accepted before this campaign/],
     ["gate_triage", "Gate triage", /Runs when a gate fails/],
-    ["review_triage", "Review triage", /The triager can waive findings|Decides which review findings/],
+    ["review_triage", "Review triage", /The triager sorts small findings|Decides which review findings/],
     ["divergence", "Divergence", /Steps in when fix rounds keep raising new (problems|findings)/]]) {
     for (const open of [(b) => b.click(), (b) => b.key("Enter")]) {
       assert.ok(runBox(t, id).classList.contains("is-off"), id);
@@ -4159,7 +4159,7 @@ test("SPEC-0672 previews: the mockup's words for each box", DRILL_SKIP, async ()
         ["packet", [/^Review packet, /, "What every reviewer is given", "Earlier findings: 3 open, 2 fixed, 1 waived"]],
         ["collator", [/, round 1$/, "7 findings came in", "4 merged as duplicates", "1 out of scope", "2 kept"]],
         ["gate_triage", [/, round 1$/, "The final checks failed, so it worked out why", "1m, $0.25"]],
-        ["review_triage", ["Review triage, round 1", "The triager had nothing to waive, so findings passed straight on"]],
+        ["review_triage", ["Review triage, round 1", "The triager had nothing to sort, so findings passed straight on"]],
         ["divergence", ["Divergence check", "Steps in when fix rounds keep raising new problems. It did not here"]],
         ["close", ["Closing", "1m of final checks, rebase and merge"]]],
     2: [["gates", ["Gates, round 2", "Passed in 1m"]],

@@ -241,11 +241,14 @@ def _spec_review(ev, n) -> dict:
 def _triage(ev, n) -> dict:
     waive = [{"key": _clean(w.get("key")), "reason": _clean(w.get("reason"))}
              for w in ev.get("waive") or [] if isinstance(w, dict)]
+    sort = {f: [{k: _clean(d.get(k)) for k in ("key", "reason") if k in d}      # SPEC-0688
+                for d in ev[f] if isinstance(d, dict)]
+            for f in ("fix_now", "later", "unsorted") if isinstance(ev.get(f), list)}
     fix = [k for k in ev.get("fix_keys") or [] if isinstance(k, str)]
     return {**_head(ev), "round": n,
             **{k: _clean(ev.get(k)) for k in ("persona", "kind", "disposition", "routed_to")},
             "run_id": ev.get("run_id"), "confidence": ev.get("confidence"),
-            "suspected_flaky": ev.get("suspected_flaky"), "waive": waive, "fix_keys": fix}
+            "suspected_flaky": ev.get("suspected_flaky"), "waive": waive, "fix_keys": fix, **sort}
 
 
 def _divergence(ev, n) -> dict:
