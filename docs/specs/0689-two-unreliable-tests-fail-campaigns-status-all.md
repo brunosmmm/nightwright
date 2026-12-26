@@ -2,12 +2,13 @@
 id: SPEC-0689
 title: "Two unreliable tests fail campaigns: status all hosts, stale server.json"
 short_title: "Two flaky tests: status, server.json"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 parent: none
 source_idea: IDEA-1691
 created: 2026-12-26
+updated: 2026-12-26
 tags: [tests, dashboard, federation]
 ---
 
