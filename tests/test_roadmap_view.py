@@ -9,6 +9,7 @@ from click.testing import CliRunner
 
 from fixtures.dashboard_data import _campaign, make_cfg
 from nightwright import org as ORG
+from nightwright.agentic import forecast as FC
 from nightwright.agentic import mailbox as MB
 from nightwright.agentic import queue as Q
 from nightwright.agentic import roadmap_view as RV
@@ -280,7 +281,9 @@ def test_cli_text_and_json_write_nothing(cfg, tmp_path, monkeypatch):
     assert text.exit_code == 0 and raw.exit_code == 0, text.output + raw.output
     assert json.loads(raw.output) == RV.build(cfg)
     assert json.loads(raw.output)["schema"] == "nw.dashboard.roadmap.v1"
-    assert _snapshot(tmp_path) == before
+    after = _snapshot(tmp_path)
+    after.pop(FC.samples_path(cfg), None)      # SPEC-0671: the forecast's one cache file
+    assert after == before
     lines = text.output.splitlines()
     free = Q.slots_for(cfg)
     assert lines[0] == f"0 running · {free} free slots · 2 queued"
@@ -292,7 +295,7 @@ def test_cli_text_and_json_write_nothing(cfg, tmp_path, monkeypatch):
     for piece in ("QUEUED", "also needs SPEC-0900", "  queued  ", "blocked: waiting on SPEC-0001",
                   "ticked, not closed"):
         assert piece in child, child
-    assert "  OTHR-0001  —  PARKED  other  parked: budget_cap" in lines
+    assert "  OTHR-0001  —  PARKED  other  parked: budget_cap  no estimate (parked)" in lines
     assert "  SPEC-0003  Spec 3  accepted  1/1 parts finished" in lines
     assert "  SPEC-0004  Spec 4  accepted  campaign abandoned" in lines
     assert lines[-1] == "1 finished · open ideas: 0"

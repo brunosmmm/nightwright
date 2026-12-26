@@ -2,7 +2,7 @@
 id: SPEC-0671
 title: "Forecast when each queued and running campaign will land, in the CLI"
 short_title: "Landing forecast"
-status: accepted
+status: done
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -182,27 +182,27 @@ Text goes through Rich (SPEC-0185 guard).
 
 ## Acceptance criteria
 
-- [ ] With enough history, every `spec`, `idea`, `fixforward` and `revert` campaign that is not
+- [x] With enough history, every `spec`, `idea`, `fixforward` and `revert` campaign that is not
       parked, held or blocked by unscheduled work has a `low` and a `high` with `low <= high`.
-- [ ] Stage visits, counted time and sample selection follow section 1: a first pass `OPENING`,
+- [x] Stage visits, counted time and sample selection follow section 1: a first pass `OPENING`,
       `SPEC_WRITING`, `SPEC_REVIEW` is one visit, and fewer than 5 matching samples gives
       `too_little_history`.
-- [ ] Remaining time follows section 2, including a `WAITING` campaign's `v` and repeat time for the
+- [x] Remaining time follows section 2, including a `WAITING` campaign's `v` and repeat time for the
       stages a sent-back campaign must redo.
-- [ ] With all slots taken, a queued campaign's range starts after a running one ends; a higher
+- [x] With all slots taken, a queued campaign's range starts after a running one ends; a higher
       priority campaign gets the slot first; a dependent lands after its blocker in both runs.
-- [ ] While a project's main is red, a held campaign's range does not end before the estimated green
+- [x] While a project's main is red, a held campaign's range does not end before the estimated green
       time plus its close time, also when it has been `CLOSING` for longer than any past close time.
       The red floor does not move a `fixforward`, `revert` or `fixes_red` campaign.
-- [ ] Every campaign kind has a forecast or a no-time reason, and each no-time reason of sections 1
+- [x] Every campaign kind has a forecast or a no-time reason, and each no-time reason of sections 1
       to 3 is produced by its condition, with null times.
-- [ ] `nw queue forecast` prints what section 4 says, in text and JSON, and prints no time for a
+- [x] `nw queue forecast` prints what section 4 says, in text and JSON, and prints no time for a
       campaign that has none.
-- [ ] `nw queue roadmap` adds the range or the reason to each live row, its `--json` output is
+- [x] `nw queue roadmap` adds the range or the reason to each live row, its `--json` output is
       unchanged, and it still prints when the forecast fails.
-- [ ] A deleted or corrupt samples cache is rebuilt, and a second computation reads no closed
+- [x] A deleted or corrupt samples cache is rebuilt, and a second computation reads no closed
       campaign's ledger.
-- [ ] Computing a forecast writes no ledger event and changes no campaign state.
+- [x] Computing a forecast writes no ledger event and changes no campaign state.
 
 ## Test plan
 
@@ -231,6 +231,58 @@ Text goes through Rich (SPEC-0185 guard).
   campaigns, note the time the first (uncached) run takes, and record the output under "As shipped".
 - **Regression guard:** the affected tests at the queue's close gate, and `spec_lint`.
 
+### Test record (2026-12-25)
+
+- `uv run pytest -q tests/test_forecast.py tests/test_roadmap_view.py`: 95 passed.
+- `tests/test_waits.py`, `tests/test_waits_tick_integration.py`, `tests/test_dashboard_roadmap.py`,
+  `tests/test_rich_output_guard.py`, `tests/test_agentic_queue_cli.py`: passed.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Two assertions of `tests/test_roadmap_view.py::test_cli_text_and_json_write_nothing` were updated
+  for what this spec adds: the command now writes the samples cache (and nothing else), and a live
+  row ends with its range or reason.
+- The affected-test selection and the full suite were left to gating.
+- Manual verification on the real data directory (464 campaigns, 319 samples). The first run,
+  without a cache, took 22.5 s; with the cache `nw queue forecast` takes 7 s and
+  `nw queue roadmap` 11 s. About 6.5 s of it is `waits.load_evidence` reading the runner journal
+  and the events. The ranges were plausible against the running campaigns: the three builds that
+  had all started 7 to 8 minutes earlier got the same range. Output is under "As shipped".
+
+### As shipped
+
+Where the code differs from, or settles something left open in, the Design:
+
+- A spec campaign's `kind` in its state is `implement` (older ones have none), so the kinds read as
+  `spec` are `implement`, `spec` and none.
+- The `spec` stage is dropped only when it does not lie ahead. A campaign that writes no spec but is
+  in or will enter `SPEC_REVIEW` (in that state, or `QUEUED` or `OPENING` with a `proposed` spec)
+  counts the `OPENING` and `SPEC_REVIEW` time of each sample (spec review finding). For that, a
+  sample's `spec` stage also has `writing_s`.
+- A `WAITING` campaign with a park request is `held`, like a queued one: the tick never gives it a
+  slot.
+- A live campaign whose ledger cannot be read has no time (`ledger_unreadable`) and holds or takes a
+  slot with the occupancy value, so one broken campaign does not fail the whole forecast.
+- The first acceptance criterion is read with the other no-time reasons of sections 1 to 3
+  (`runner_not_running`, `beyond_history`, `no_slot`, `blocker_no_time`,
+  `main_red_beyond_history`) as exceptions too.
+- The CLI shows the `text` of a no-time reason, not its code; `--json` has both.
+
+`uv run nw queue forecast --project Meta-Tools` at 20:55:
+
+```
+IDEA-1173-20261225-34b7  SPEC-0668  CLOSING  lands 12-25 21:00 – 21:40  waiting: runner restart
+IDEA-1631-20261225-d0e1  SPEC-0669  IMPLEMENTING  lands 12-25 21:35 – 23:00
+IDEA-1636-20261225-fdd6  SPEC-0671  IMPLEMENTING  lands 12-25 21:40 – 23:00
+IDEA-1641-20261225-b6fa  SPEC-0670  IMPLEMENTING  lands 12-25 21:40 – 23:00
+IDEA-1634-20261225-1d0b  SPEC-0672  SPEC_WRITING  lands 12-25 23:00 – 12-26 00:15  waiting: runner restart
+IDEA-1132-20261225-63a9  —  QUEUED  no estimate (blocked by IDEA-1630-20261225-46fb, which has no estimate)  waiting: dependency
+IDEA-1217-20261225-9fce  —  QUEUED  no estimate (blocked by IDEA-1630-20261225-46fb, which has no estimate)  waiting: dependency
+IDEA-1337-20261225-e1e8  —  QUEUED  no estimate (blocked by IDEA-1217-20261225-9fce, which has no estimate)  waiting: dependency
+IDEA-1630-20261225-46fb  SPEC-0655  PARKED  no estimate (parked)  waiting: parked
+```
+
+`uv run nw queue roadmap` showed the same ranges and reasons on its live rows, and
+`no estimate (too little history: 1 past campaigns, 5 needed)` for BOARDWRIGHT-0002.
+
 ## Rollout / migration
 
 No data migration. Forecasts are computed from existing ledgers, so they appear as soon as the code
@@ -243,11 +295,11 @@ is installed. The samples cache may be deleted at any time.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

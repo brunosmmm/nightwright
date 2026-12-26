@@ -16,6 +16,7 @@ from .. import specs as SP
 from ..rules import INTERNAL_PROJECT
 from ..spec_scope import is_internal_idea
 from ..specmeta import DECIDED_CHILD, epic_tally, open_remainders, split_frontmatter
+from . import forecast as FC
 from . import mailbox as MB
 from . import queue as Q
 from . import store
@@ -592,7 +593,7 @@ def _build(cfg) -> dict:
     }
 
 
-def _text_row(row: dict, nested: bool) -> str:
+def _text_row(row: dict, nested: bool, forecasts: dict) -> str:
     live = row["state"] and row["state"] not in store.TERMINAL_STATES
     bits = [row["id"], row["title"] or "—",
             str(row["state"] if live else row["spec_status"])]
@@ -621,11 +622,14 @@ def _text_row(row: dict, nested: bool) -> str:
         bits.append(words)
     if row["note"]:
         bits.append(row["note"])
+    if live and row["campaign"] in forecasts:
+        bits.append(FC.range_text(forecasts[row["campaign"]]))
     return "  ".join(" ".join(str(b).split()) for b in bits)     # one row, one line
 
 
-def text_lines(doc: dict) -> list[str]:
-    """`nw queue roadmap` without `--json`; titles are never cut."""
+def text_lines(doc: dict, forecasts: dict | None = None) -> list[str]:
+    """`nw queue roadmap` without `--json`; titles are never cut. `forecasts` (`forecast.build`,
+    SPEC-0671) adds each live row's landing range."""
     s = doc["summary"]
     queued = f"{s['queued']} queued" if s["queued"] else "nothing queued"
     out = [f"{s['running']} running · {s['slots']['free']} free slots · {queued}"]
@@ -634,7 +638,7 @@ def text_lines(doc: dict) -> list[str]:
         stack = [(r, 1) for r in reversed(section["rows"])]
         while stack:
             row, depth = stack.pop()
-            out.append("  " * depth + _text_row(row, depth > 1))
+            out.append("  " * depth + _text_row(row, depth > 1, forecasts or {}))
             stack += [(c, depth + 1) for c in reversed(row["children"])]
     ideas = "unknown" if s["ideas"] is None else s["ideas"]
     return out + ["", f"{s['finished']} finished · open ideas: {ideas}"]
