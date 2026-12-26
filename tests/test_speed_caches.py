@@ -176,12 +176,12 @@ def test_projection_reads_a_ledger_again_only_when_it_changes(tmp_path, monkeypa
 
 
 def test_filtered_out_campaigns_are_not_copied_and_changes_show(tmp_path, monkeypatch):
-    import pickle
+    import marshal
     cfg = {"data_dir": str(tmp_path)}
     for n, state in enumerate(("MERGED", "MERGED", "QUEUED")):
         S.create_campaign(cfg, {"id": f"c{n}", "spec_id": "SPEC-0001", "state": state})
     assert [s["id"] for s in S.list_campaigns(cfg)] == ["c2"]
-    calls = _count(monkeypatch, pickle, "loads")
+    calls = _count(monkeypatch, marshal, "loads")
     assert [s["id"] for s in S.list_campaigns(cfg)] == ["c2"]
     assert len(calls) == 1
     S.write_state(cfg, "c0", {**S.read_state(cfg, "c0"), "state": "PARKED"})
