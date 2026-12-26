@@ -343,7 +343,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | ID | Title | Kind | Status | Milestone | Updated |
 |----|-------|------|--------|-----------|---------|
 | [SPEC-0000](./specs/0000-how-we-write-specs.md) | How we write & execute specs | policy | accepted | M0: process | 2026-07-16 |
-| [SPEC-0055](./specs/0055-complete-the-idea-terminal-outcome-model-first.md) | Complete the idea terminal-outcome model (close verb, reason, pointers) | epic | accepted | M4: cli ergonomics | 2026-07-24 |
+| [SPEC-0055](./specs/0055-complete-the-idea-terminal-outcome-model-first.md) | Complete the idea terminal-outcome model (close verb, reason, pointers) | epic | accepted | M4: cli ergonomics | 2026-12-26 |
 | [SPEC-0087](./specs/0087-workstreams-and-concern-separation-routing.md) | Workstreams and concern separation (routing, streams, filters, hub; umbrella for priority & sort) | epic | accepted | M4: cli ergonomics | 2026-07-28 |
 | [SPEC-0148](./specs/0148-example-heavy-docs-svg-captures-and-workflow.md) | Example-heavy docs: SVG captures and workflow architecture | epic | accepted | M8: product documentation | 2026-09-09 |
 | [SPEC-0169](./specs/0169-mini-agentic-workflow-queue-campaigns-headless.md) | Mini agentic workflow: queue, campaigns, headless personas, conductor | epic | accepted | M9: agentic workflow | 2026-10-25 |

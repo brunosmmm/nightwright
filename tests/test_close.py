@@ -179,3 +179,49 @@ def test_cli_idea_state(tmp_path, monkeypatch):
     assert result.exit_code == 0, result.output
     assert "SHIPPED" in result.output
     assert _idea(cfg).state == "SHIPPED"
+
+
+# --- end to end through the CLI (SPEC-0055 epic test plan) -----------------------------
+
+def test_cli_close_end_to_end_both_outcomes_and_reopen(tmp_path, monkeypatch):
+    import json
+
+    from click.testing import CliRunner
+    from nightwright.cli import cli
+
+    cfg = _cfg(tmp_path)
+    for heading in ("wont do", "explored only", "keeps the value"):
+        W.add_idea(cfg, heading)
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+
+    def run(*args):
+        result = CliRunner().invoke(cli, list(args))
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    run("idea", "close", "IDEA-001", "--as", "drop", "--reason", "not worth it")
+    run("idea", "close", "IDEA-002", "--as", "researched", "--reason", "value moved",
+        "--folded-into", "IDEA-003")
+
+    raw = open(cfg["org_ideas_archive_file"]).read()
+    assert raw.count("CLOSED:") == 2
+    assert ":CLOSE_REASON: not worth it" in raw and "Closed as drop. not worth it" in raw
+    assert ":CLOSE_REASON: value moved" in raw and ":FOLDED_INTO: IDEA-003" in raw
+    assert "Folded into [[IDEA-003]]." in raw
+    assert _idea(cfg, "IDEA-001").state == "DROPPED"
+
+    for view in (run("ideas"), run("next")):
+        assert "IDEA-003" in view
+        assert "IDEA-001" not in view and "IDEA-002" not in view
+    assert "IDEA-002" in run("ideas", "--all")
+
+    shown = json.loads(run("idea", "show", "IDEA-002", "--json"))
+    assert (shown["state"], shown["close_reason"], shown["folded_into"]) == (
+        "RESEARCHED", "value moved", "IDEA-003")
+    text = run("idea", "show", "IDEA-002", "--plain")
+    assert "value moved" in text and "folded into [[IDEA-003]]" in text
+
+    run("state", "IDEA-002", "INCUBATE")
+    assert _idea(cfg, "IDEA-002").state == "INCUBATE"
+    assert open(cfg["org_ideas_archive_file"]).read().count("CLOSED:") == 1
+    assert "IDEA-002" in run("ideas")

@@ -5,7 +5,7 @@ short_title: Idea terminal outcomes
 status: accepted
 owner: user
 created: 2026-07-24
-updated: 2026-07-24
+updated: 2026-12-26
 kind: epic
 milestone: "M4: cli ergonomics"
 source_idea: IDEA-065
@@ -97,15 +97,15 @@ child builds on it; the out-of-repo child is independent and deferred pending ex
 
 ## Acceptance criteria
 
-- [ ] `wt idea close IDEA-NNN --as drop --reason "…"` sets `DROPPED`, a `CLOSED:` stamp, a
+- [x] `wt idea close IDEA-NNN --as drop --reason "…"` sets `DROPPED`, a `CLOSED:` stamp, a
       `CLOSE_REASON` property, and a Log line — in one command.
-- [ ] `wt idea close IDEA-NNN --as researched --reason "…" --folded-into IDEA-MMM` sets a new
+- [x] `wt idea close IDEA-NNN --as researched --reason "…" --folded-into IDEA-MMM` sets a new
       `RESEARCHED` terminal state and records the `FOLDED_INTO` pointer + cross-link.
-- [ ] `RESEARCHED` ideas are excluded from default `wt ideas`/`wt next` and yield no next-step
+- [x] `RESEARCHED` ideas are excluded from default `wt ideas`/`wt next` and yield no next-step
       hint; they remain visible under `--all` and in `wt idea show`.
-- [ ] A closed idea can be reopened (`wt state IDEA-NNN INCUBATE`) with the `CLOSED:` stamp
+- [x] A closed idea can be reopened (`wt state IDEA-NNN INCUBATE`) with the `CLOSED:` stamp
       removed (existing behavior, unbroken).
-- [ ] `wt idea show`/`--json` surface the close reason and any folded-into / superseded-by
+- [x] `wt idea show`/`--json` surface the close reason and any folded-into / superseded-by
       pointer.
 
 ## Test plan
@@ -128,14 +128,27 @@ child builds on it; the out-of-repo child is independent and deferred pending ex
 
 ## Definition of done
 
-- [ ] All child specs `done` or `superseded` (the linter gates this).
+- [x] All child specs `done` or `superseded` (the linter gates this).
 - [ ] Integration test plan executed; `uv run pytest` green.
 - [ ] Acceptance criteria met; epic body reflects what shipped.
 - [ ] `docs/LEDGER.md` regenerated.
 
+## As shipped
+
+- The commands are now `nw …`; this spec's `wt …` is the tool's former name.
+- The terminal state shipped as `RESEARCHED` (not `ARCHIVED`), in SPEC-0056. Pointers shipped in
+  SPEC-0057.
+- The epic's end-to-end check is `test_cli_close_end_to_end_both_outcomes_and_reopen` in
+  `tests/test_close.py`: it drives the CLI through both `--as` modes, the listing, next and show
+  views, and a reopen, on throwaway ideas.
+- The manual check on `IDEA-062` and `IDEA-059` was **not run**: those ids now belong to unrelated
+  ideas, so running it would close a live idea wrongly. The test above covers the same steps.
+- Closing an idea also moves it to the ideas archive (SPEC-0073), which this design predates. A
+  reopened idea stays in the archive file.
+- The out-of-repo follow-up was never built. `IDEA-068`, named in the breakdown, now belongs to an
+  unrelated idea; the item was filed again as `IDEA-1671` on 2026-12-26.
+
 ## Open questions
 
-- Terminal-state name `RESEARCHED` vs `ARCHIVED` — either is acceptable (owner indifferent);
-  `RESEARCHED` chosen for specificity. Confirm before the first child is accepted.
 - Whether the out-of-repo child is ever built here or spun into a standalone epic once its
   one-way-sync shape is explored.
