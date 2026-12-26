@@ -277,6 +277,8 @@ wrap at ` / `. Ids inside unchanged prose (`why`, card sentences, titles) may be
 - After the first gate run: `tests/test_flow_node_metrics.py` and `tests/test_flow_medians.py` still
   asserted that a build writes nothing. They now allow only the link cache, the colors file and its
   lock, and both files pass (68 tests).
+- After the second gate run: `tests/test_waits.py::test_snapshot_rows` pinned a whole delivered row.
+  It now asserts the row's `identity` and compares the rest exactly; the file passes (32 tests).
 - Manual: this worktree's snapshot and one campaign document were built over the live data and
   drawn from the shipped scripts in headless Chromium (not through a running server): home at
   1440 in light and dark, the campaign page at 1440 and 390. Tags and names are whole and match

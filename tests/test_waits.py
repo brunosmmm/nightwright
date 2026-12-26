@@ -350,8 +350,11 @@ def test_snapshot_rows(tmp_path, monkeypatch):
         assert row["wait_now"]["waited_s"] == 7200
         assert row["wait_totals"]["wait_s"] == 0
     whole = WT.campaign_report(cfg, HELD, now=at(120))["totals"]     # its whole lifetime
-    assert one["delivered"][0] == {"campaign": HELD, "keep": "delivered", "wait_now": None,
-                                   "wait_totals": whole}
+    delivered = dict(one["delivered"][0])
+    assert delivered.pop("identity") == {"project": "Meta-Tools", "kind": "work",   # SPEC-0692
+                                         "idea_id": "not recorded", "spec_id": "SPEC-0648"}
+    assert delivered == {"campaign": HELD, "keep": "delivered", "wait_now": None,
+                         "wait_totals": whole}
     assert whole["work_s"] + whole["wait_s"] > 0
     assert SN._strip(one) == SN._strip(two) and one != two
     assert "wait_now" not in payload["active"][0]
