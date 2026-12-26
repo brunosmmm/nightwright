@@ -572,8 +572,8 @@ def test_remind_due_claims_under_the_escalations_lock(tmp_path, monkeypatch):
     real_locked, real_write = E._locked, ESC._write
 
     class _Tracked:
-        def __init__(self, path):
-            self.cm = real_locked(path)
+        def __init__(self, path, **kw):
+            self.cm = real_locked(path, **kw)
 
         def __enter__(self):
             self.cm.__enter__()
@@ -854,11 +854,11 @@ def test_apply_takes_item_lock_then_the_escalations_lock_nested(tmp_path, monkey
             events.append("item-")
 
     @contextlib.contextmanager
-    def locked(path):
+    def locked(path, **kw):
         name = "esc" if str(path).endswith("escalations/.lock") else "other"
         events.append(name + "+")
         try:
-            with real_lock(path):
+            with real_lock(path, **kw):
                 yield
         finally:
             events.append(name + "-")

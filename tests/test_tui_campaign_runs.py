@@ -616,7 +616,11 @@ def test_runs_pane_no_writes(tmp_path):
     root = S.campaign_dir(cfg, cid)
     cache = Path(cfg["cache_dir"])
     before = _hashes(root)
-    cache_before = _hashes(cache) if cache.is_dir() else {}
+
+    def cached():       # all but the disposable read caches (SPEC-0697), which reading fills
+        found = _hashes(cache) if cache.is_dir() else {}
+        return {k: v for k, v in found.items() if not str(k).startswith("reads/")}
+    cache_before = cached()
     app = _desk(cfg, tab="queue")
 
     async def drive():
@@ -627,7 +631,7 @@ def test_runs_pane_no_writes(tmp_path):
 
     _run(drive())
     assert _hashes(root) == before
-    assert _hashes(cache) == cache_before if cache.is_dir() else cache_before == {}
+    assert cached() == cache_before
 
 
 def test_timeline_tab_does_not_tail(tmp_path, monkeypatch):
