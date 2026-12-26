@@ -4812,6 +4812,12 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
                     "detail": f"close step failed: {getattr(e, 'tail', None) or e}"})
             absorbed += list(oc.events)
         _absorb_close_events(state, counters, events, absorbed)
+        if oc.held:                 # SPEC-0708: the base turned red during the re-gate; no attempt
+            counters["close_attempts"] -= 1
+            closing = state.get("closing") or {}
+            tried = int(closing.get("attempts") or 0)
+            state["closing"] = {**closing, "attempts": max(0, tried - 1)}
+            return _apply_close_held(cfg, state, oc.held, events, finish)
         if oc.retry:
             events.append(("finding", {
                 "persona": "close", "severity": "info", "gate": "base",
@@ -7269,20 +7275,23 @@ def _sentinel_due(ctx: _Ctx, pool: StepPool, project: str, *, own=False) -> dict
     cfg = ctx.cfg
     try:
         pcfg = P.project_config(cfg, project)
+        awaited = RM.waits_on(cfg, project, RM.SENTINEL)
         due = SN.check_due(cfg, project, root=pcfg.get("_root"), project_cfg=pcfg)
-        if not due and (SN.interval_hours(cfg) <= 0 or not P.gates_for(pcfg, "close")
-                        or pcfg.get("cadence")):
+        clock = SN.interval_hours(cfg) > 0 and P.gates_for(pcfg, "close") \
+            and not pcfg.get("cadence")
+        if not due and not clock and not awaited:
             return None                     # the clock is off / nothing to run / cadence owns it
         if not own and SN.running(cfg, project):
             return None                                     # a CLI run holds the lock
         # an unresolvable base (renamed branch, re-cloned repo) is a failure, not a run
         base_sha = git.rev_parse(pcfg.get("_root") or P.project_root(cfg, project),
                                  SN._base(pcfg))
-        if not due and not SN.time_due(cfg, project, base_sha, root=pcfg.get("_root"),
-                                       project_cfg=pcfg):
+        # SPEC-0708: held merges wait for this run, and the base is not the commit it last saw red
+        due = due or (awaited and RM.base_moved(cfg, project, base_sha))
+        if not due and not (clock and SN.time_due(cfg, project, base_sha, root=pcfg.get("_root"),
+                                                  project_cfg=pcfg)):
             return None
-        why = SN.backoff(cfg, project, base_sha,
-                         awaited=RM.waits_on(cfg, project, RM.SENTINEL))
+        why = SN.backoff(cfg, project, base_sha, awaited=awaited)
     except (GitError, ValueError, OSError) as e:            # never out of the tick
         err = " ".join(str(e).split())[:500]
         key = ("sentinel", project, err)
@@ -7756,7 +7765,7 @@ def _red_act(ctx, pool, report, project, pcfg, red, action, why, *, own) -> None
     if action in ("open_fixforward", "open_revert"):
         st = (RM.open_fixforward if action == "open_fixforward" else RM.open_revert)(cfg, project)
         journal(cfg, "red_main_fix_opened", project=project, campaign=st["id"],
-                kind=st["kind"], episode=ep)
+                fix_kind=st["kind"], episode=ep)
         _record_queue_decision(cfg, st["id"], "other", f"red_main.{action}",
                                f"red episode {ep} of {project}: {why}",
                                action=f"open {st['kind']} {st['id']}")
@@ -8143,10 +8152,16 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
         candidates = pick_admissions(backlog, 0, len(backlog), lambda s: ready[s["id"]])
     waiting = [s for s in items if s.get("state") == "WAITING"]
     free = slots - n_busy()
+    fixing = any(_fixes_red_base(s) and s.get("state") in SLOT_STATES for s in busy)
     for st in slot_order(waiting, candidates):
         ctx.progress()
-        if not admit or ctx.stop.is_set() or free <= 0:
+        if not admit or ctx.stop.is_set():
             break
+        if free <= 0:
+            # SPEC-0708: held closes can fill every slot; the fix they wait for takes one over
+            if fixing or not _fixes_red_base(st) or not RM.is_red(cfg, st.get("project")):
+                continue
+            fixing = True
         if st.get("state") == "WAITING":
             if st.get("park_requested") or st["id"] in flying:
                 continue
@@ -11269,6 +11284,7 @@ def dashboard_payload(cfg, *, project=None, recent=5, recent_hours=24, now=None)
     active, needs_you, conductor, waiting, backlog, delivered = [], [], [], [], [], []
     spend_today = 0.0
     reviewers_cache: dict = {}
+    red_holds: dict = {}                # SPEC-0708: project -> `redmain.hold_info`
     for it in base["items"]:
         st = states.get(it["campaign"]) or {}
         updated = st.get("updated_at") or st.get("created_at")
@@ -11351,7 +11367,9 @@ def dashboard_payload(cfg, *, project=None, recent=5, recent_hours=24, now=None)
         if state != "REVIEWING" and all(c["status"] == "not_run" for c in reviews):
             reviews = []
         visits, elided = JY.track(ledger, state)
-        wf = JY.waiting_for(st, ledger, occupancy, now=now)
+        if state == "CLOSING" and it["project"] not in red_holds:
+            red_holds[it["project"]] = RM.hold_info(cfg, it["project"])
+        wf = JY.waiting_for(st, ledger, occupancy, now=now, red=red_holds.get(it["project"]))
         hold = next((h for h in (occupancy or {}).get("held") or []
                      if h.get("campaign") == it["campaign"]), None)
         pool = "local" if hold else None

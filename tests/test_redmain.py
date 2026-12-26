@@ -14,10 +14,12 @@ from nightwright.agentic import escalations as ESC
 from nightwright.agentic import events as E
 from nightwright.agentic import gates as G
 from nightwright.agentic import gitops as git
+from nightwright.agentic import journey as JY
 from nightwright.agentic import redmain as RM
 from nightwright.agentic import remote_gates as RG
 from nightwright.agentic import sentinel as SN
 from nightwright.agentic import store
+from nightwright.agentic import waits as WT
 
 pytestmark = pytest.mark.fast
 
@@ -196,14 +198,161 @@ def test_holding_per_kind():
     assert RM.holding({}, PROJECT, {"kind": "implement"}, {**red, "open": False}) is None
 
 
-def test_holding_releases_once_the_base_moves_past_the_red_sha(w):
+def test_no_commit_on_the_base_lifts_the_hold_only_a_green_does(w):
+    """SPEC-0708: neither a newer commit nor a merged fix that is not proved green."""
     cfg, root = w["cfg"], w["root"]
-    red_sha = git.rev_parse(root)
-    RM.on_red(cfg, PROJECT, red_sha, ["t::x"], root=str(root), now=NOW)
-    pcfg = {**_pcfg(w), "_root": str(root)}
-    assert "red" in RM.holding(cfg, PROJECT, {"kind": "implement"}, project_cfg=pcfg)
-    _commit(root, "later.txt", "x", "a fix landed")
-    assert RM.holding(cfg, PROJECT, {"kind": "implement"}, project_cfg=pcfg) is None
+    pcfg = {**_job_cfg(root), "merge": _pcfg(w)["merge"]}
+    held = lambda: RM.holding(cfg, PROJECT, {"kind": "implement"}, project_cfg=pcfg)  # noqa: E731
+    _red(cfg, root)
+    assert held()
+    _commit(root, "later.txt", "x", "not a fix")
+    assert held(), "a commit made outside the queue"
+    merged = _next(root)
+    RM.record_merge(cfg, FIX, merged, project_cfg=pcfg, now=NOW)
+    assert "FIX-1" in held() and "merged, awaiting a green cadence job tui" in held()
+    RM.on_green(cfg, PROJECT, merged, now=NOW, source="cadence:perf")
+    assert held(), "a green of another source"
+    RM.on_green(cfg, PROJECT, merged, now=NOW, source="cadence:tui")
+    assert held() is None
+
+
+def test_a_fix_proved_by_its_close_gate_lifts_the_hold_at_once(w):
+    cfg, root = w["cfg"], w["root"]
+    _red(cfg, root)
+    _next(root, "not a fix")
+    merged = _next(root)
+    RM.record_merge(cfg, FIX, merged, gate_run=_run(merged), project_cfg=_job_cfg(root), now=NOW)
+    assert RM.holding(cfg, PROJECT, {"kind": "implement"}) is None
+
+
+def test_the_hold_names_the_failing_test_and_the_fix_awaited(w):
+    cfg, root = w["cfg"], w["root"]
+    sha = _red(cfg, root)
+    RM.on_red(cfg, PROJECT, sha, ["t::now", "t::b", "t::c"], root=str(root), now=NOW,
+              source="cadence:tui")
+    text = RM.holding(cfg, PROJECT, {"kind": "implement"})
+    assert "main is failing t::now (+2 more); no fix in flight" in text, "the last run's tests"
+    d = store.campaign_dir(cfg, "MERGE-9")
+    d.mkdir(parents=True)
+    store.write_state(cfg, "MERGE-9", {"id": "MERGE-9", "kind": "merge", "fixes_red": True,
+                                       "project": PROJECT, "state": "CLOSING",
+                                       "created_at": store.now_iso()})
+    text = RM.holding(cfg, PROJECT, {"kind": "implement"})
+    assert "awaiting fix" in text and "MERGE-9" in text
+
+
+def test_the_wait_shown_is_the_red_base_while_the_tick_records_it(w):
+    cfg, root = w["cfg"], w["root"]
+    _red(cfg, root)
+    red = RM.hold_info(cfg, PROJECT)
+    wait = {"type": "wait", "cause": "merge_held", "detail": "red_base"}
+    st = {"id": "C", "state": "CLOSING", "closing": {"queued_behind": "HEAD"}}
+    wf = JY.waiting_for(st, [wait], red=red)
+    assert wf["kind"] == "red_base" and WT.KIND_CAUSE[wf["kind"]] == wait["cause"]
+    assert JY.waiting_text(wf) == "merge held: main is failing t::tui; no fix in flight"
+    assert JY.waiting_for(st, [{**wait, "detail": "close_train"}], red=red)["kind"] == "close_train"
+    assert JY.waiting_for(st, [wait], red=None)["kind"] == "close_train", "the episode closed"
+
+
+def test_a_close_whose_base_turns_red_while_it_gates_does_not_merge(w):
+    cfg, root = w["cfg"], w["root"]
+    head = git.rev_parse(root)
+    red = lambda: RM.on_red(cfg, PROJECT, head, ["t::x"], root=str(root), now=NOW)  # noqa: E731
+    out = CL.close_campaign(cfg, w["state"], _pcfg(w), _hooks={"before_merge": red})
+    assert out.next_state == "CLOSING" and "t::x" in out.held and not out.retry
+    assert out.park is None and git.rev_parse(root) == head
+    assert not [e for e in out.events if e[0] == "close"]
+    RM.on_green(cfg, PROJECT, head, now=NOW)
+    assert CL.close_campaign(cfg, w["state"], _pcfg(w)).next_state == "MERGED"
+
+
+def test_a_fix_merges_although_its_base_turns_red_while_it_gates(w):
+    cfg, root = w["cfg"], w["root"]
+    head = git.rev_parse(root)
+    red = lambda: RM.on_red(cfg, PROJECT, head, ["t::x"], root=str(root), now=NOW)  # noqa: E731
+    out = CL.close_campaign(cfg, {**w["state"], "fixes_red": True}, _pcfg(w),
+                            _hooks={"before_merge": red})
+    assert out.next_state == "MERGED"
+
+
+# ---- SPEC-0708: a red of an older commit is confirmed at the tip before a fix opens ----------
+
+def _late(cfg, root, sha, source="cadence:perf", failing=("t::p",)):
+    return RM.on_red(cfg, PROJECT, sha, list(failing), root=str(root), base="main", now=NOW,
+                     source=source)
+
+
+def _held(cfg):
+    return RM.holding(cfg, PROJECT, {"kind": "implement"})
+
+
+def _action(cfg, now=NOW + 60):
+    return RM.step(cfg, PROJECT, now=now)[0]
+
+
+def test_a_red_that_arrives_after_the_base_moved_holds_and_waits_for_the_tip(w):
+    cfg, root = w["cfg"], w["root"]
+    tested = git.rev_parse(root)
+    tip = _next(root, "merged while the job ran")
+    rec = _late(cfg, root, tested)
+    assert rec["check_sha"] == tip and "re-runs at the tip" in _held(cfg)
+    assert _action(cfg) == "none" and _action(cfg, NOW + 14401) == "escalate"
+    _late(cfg, root, tested)
+    assert _action(cfg) == "none", "a run that began before the episode confirms nothing"
+    _next(root, "moves on again")
+    _late(cfg, root, tip)
+    assert _action(cfg) == "open_fixforward" and "no fix in flight" in _held(cfg)
+
+
+@pytest.mark.parametrize("verdict", ["green", "red", "none"])
+def test_replay_of_episodes_34_and_35(w, verdict):
+    """The pending red of fast-full at a commit older than the merged fix of episode 34."""
+    cfg, root = w["cfg"], w["root"]
+    _red(cfg, root)
+    old = _next(root, "a merge")
+    _late(cfg, root, old)                                   # deferred behind the open episode
+    fix = _next(root)
+    RM.record_merge(cfg, FIX, fix, project_cfg=_job_cfg(root), now=NOW)
+    assert _held(cfg)
+    RM.on_green(cfg, PROJECT, fix, now=NOW, source="cadence:tui", root=str(root))
+    rec = RM.read(cfg, PROJECT)
+    assert rec["episode"] == 2 and rec["first_red_sha"] == old and rec["check_sha"] == fix
+    assert _held(cfg) is None, "the red is older than a merged fix"
+    assert _action(cfg) == "none" and _cad_row(cfg, "perf")["forced"] is True
+    if verdict == "green":
+        RM.on_green(cfg, PROJECT, fix, now=NOW, source="cadence:perf", root=str(root))
+        assert not RM.is_red(cfg, PROJECT) and not RM.read(cfg, PROJECT)["fixes"]
+        return
+    if verdict == "red":
+        _late(cfg, root, fix)
+        assert _action(cfg) == "open_fixforward"
+    RM.recheck_ended(cfg, PROJECT, "cadence:perf")          # with or without a verdict
+    assert _held(cfg)
+    if verdict == "none":
+        assert _action(cfg) == "none", "held, but still nothing to repair"
+
+
+def test_a_pending_red_with_no_fix_merged_since_is_held_while_it_is_checked(w):
+    cfg, root = w["cfg"], w["root"]
+    sha = _red(cfg, root)
+    _late(cfg, root, sha)
+    tip = _next(root, "outside")
+    RM.on_green(cfg, PROJECT, tip, now=NOW, source="cadence:tui", root=str(root))
+    assert RM.read(cfg, PROJECT)["check_sha"] == tip and _held(cfg)
+    assert _action(cfg) == "none"
+
+
+def test_a_late_red_of_code_older_than_the_last_fix_holds_nothing(w):
+    cfg, root = w["cfg"], w["root"]
+    old = _red(cfg, root)
+    fix = _next(root)
+    RM.record_merge(cfg, FIX, fix, gate_run=_run(fix), project_cfg=_job_cfg(root), now=NOW)
+    with RM.ending_recheck(cfg, PROJECT, "cadence:perf"):       # the late run itself
+        _late(cfg, root, old)
+    assert RM.is_red(cfg, PROJECT) and _held(cfg) is None and _action(cfg) == "none"
+    with RM.ending_recheck(cfg, PROJECT, "cadence:perf"):       # the check, no verdict
+        pass
+    assert _held(cfg) and _action(cfg) == "none"
 
 
 def test_prepare_close_holds_a_spec_campaign_without_touching_anything(w):
@@ -788,3 +937,25 @@ def test_sentinel_status_text_says_fix_merged_re_checking(w, monkeypatch):
     RM.recheck_started(cfg, PROJECT, "cadence:tui", merged, "2026-11-04T12:01:00+00:00",
                        root=str(root))
     assert "re-check: cadence job tui, started 2026-11-04T12:01:00+00:00" in text()
+
+
+@pytest.mark.parametrize("red,fixes,over", [(True, True, True), (True, False, False),
+                                            (False, True, False)])
+def test_a_fixes_red_merge_takes_one_slot_over_full_slots(w, monkeypatch, red, fixes, over):
+    """SPEC-0708: held closes can fill every slot; the fix they wait for must still start."""
+    from nightwright.agentic import queue as Q
+    cfg, root = w["cfg"], w["root"]
+    if red:
+        _red(cfg, root)
+    opened = []
+    monkeypatch.setattr(Q, "slots_for", lambda *a: 0)
+    monkeypatch.setattr(Q, "_do_open", lambda ctx, st: opened.append(st["id"]))
+    monkeypatch.setattr(Q, "_apply", lambda ctx, st, res: {"campaign": st["id"]})
+    for cid in ("MERGE-1", "MERGE-2"):
+        store.campaign_dir(cfg, cid).mkdir(parents=True)
+        store.write_state(cfg, cid, {
+            "id": cid, "kind": "merge", "fixes_red": fixes, "project": PROJECT, "priority": 1,
+            "state": "QUEUED", "created_at": store.now_iso(), "merge": {},
+            "repo": {"root": str(root), "branch": "main"}, "profile": "balanced"})
+    Q.tick(cfg)
+    assert len(opened) == int(over), "one over, not two"

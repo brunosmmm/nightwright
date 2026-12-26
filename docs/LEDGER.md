@@ -336,8 +336,9 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0612](./specs/0612-flow-v4-queue-roadmap-by-dependency-depth.md) Flow V4: queue roadmap by dependency depth — superseded
   - [x] [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) Flow V5a: per-loop artifact dataflow summary on the review edges — done
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
-- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (1/1 done · 9 breakdown open · 3 remainders open)
+- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (1/2 done · 9 breakdown open · 3 remainders open)
   - [x] [SPEC-0701](./specs/0701-someone-owns-a-person-s-order-until-it-is-live.md) Someone owns a person's order until it is live: the order register and live status — done
+  - [ ] [SPEC-0708](./specs/0708-a-red-base-holds-merges-until-it-is-green.md) A red base holds merges until it is green, whatever else lands on it — in-progress
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (10/10 done · 10 breakdown open · 6 remainders open)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
@@ -379,6 +380,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0676](./specs/0676-work-identity.md) | Every item shows its project, epic, idea and spec, from one checked record | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0685](./specs/0685-fix-round-tests-the-delta.md) | A fix round tests only what changed since the last green round | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0687](./specs/0687-fast-cli-and-watchers.md) | Fast nw commands and watchers: parse once, read what changed, load on demand | feature | in-progress | — | 2026-12-26 |
+| [SPEC-0708](./specs/0708-a-red-base-holds-merges-until-it-is-green.md) | A red base holds merges until it is green, whatever else lands on it | feature | in-progress | M9: agentic workflow | 2026-12-26 |
 
 ## Done
 
@@ -805,7 +807,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0462](./specs/0462-triage-a-diverging-campaign.md) | Triage a diverging campaign before another implement round | feature | done | — | 2026-11-07 |
 | [SPEC-0463](./specs/0463-periodic-deterministic-resolution-of-queue.md) | Periodic deterministic resolution of queue dependency conflicts | feature | done | M9: agentic workflow | 2026-11-08 |
 | [SPEC-0468](./specs/0468-stop-queue-thrash.md) | Stop the queue from thrashing a finished campaign | feature | done | — | 2026-11-16 |
-| [SPEC-0469](./specs/0469-release-red-hold-when-base-moves.md) | Release the red-base hold once the base moves past the red sha | feature | done | — | 2026-11-08 |
 | [SPEC-0470](./specs/0470-close-follows-a-renamed-spec.md) | Close follows a spec file the branch renamed | feature | done | — | 2026-11-16 |
 | [SPEC-0471](./specs/0471-run-pi-personas-through-the-node-sdk.md) | Pi test requires the task text in the user message | feature | done | — | 2026-11-08 |
 | [SPEC-0472](./specs/0472-history-cache-for-the-campaign-history-layer.md) | History cache for the campaign history layer | feature | done | — | 2026-11-10 |
@@ -1035,6 +1036,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0364](./specs/0364-herdr-run-panes-one-pane-per-active-campaign-in.md) | herdr run panes: one pane per active campaign in an nw runs tab, running nw campaign tail, agent state + display agent | feature | superseded | — | 2026-11-01 |
 | [SPEC-0414](./specs/0414-dashboard-server-nw-serve-dashboard-spec-0400.md) | Dashboard server, loopback: nw serve --dashboard with token auth and GET /api/snapshot | feature | superseded | M9: agentic workflow | 2026-11-04 |
 | [SPEC-0444](./specs/0444-conductor-follower-acks-before-advancing.md) | The conductor follower commits an event only after the session acks it | feature | superseded | — | 2026-11-08 |
+| [SPEC-0469](./specs/0469-release-red-hold-when-base-moves.md) | Release the red-base hold once the base moves past the red sha | feature | superseded | — | 2026-12-26 |
 | [SPEC-0516](./specs/0516-new-box-slurm-controller-and-second-node.md) | New box as Slurm controller and big node; the current box joins as a configless slurmd; nw workers bootstrap --slurm | feature | rejected | M9: agentic workflow | 2026-12-23 |
 | [SPEC-0517](./specs/0517-multi-node-job-spool.md) | Multi-node job spool: job dirs and repo caches on a shared /srv/nw, checkouts on node-local scratch | feature | rejected | M9: agentic workflow | 2026-12-23 |
 | [SPEC-0518](./specs/0518-shared-box-slurm-policy.md) | Shared-box policy: a compute partition and human QOS for other heavy work; nw never preempts humans and is capped | feature | rejected | M9: agentic workflow | 2026-12-23 |

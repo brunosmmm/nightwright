@@ -1185,3 +1185,22 @@ def test_a_run_refused_as_busy_keeps_the_running_recheck_start_time(sw, monkeypa
             else:
                 CAD.run(cfg, PROJECT, "tui", project_cfg=pcfg)
     assert RM.read(cfg, PROJECT)["recheck"] == {"sha": sha, "started_at": at}
+
+
+@pytest.mark.parametrize("cadence", [False, True])
+def test_an_outside_commit_during_a_red_episode_makes_the_sentinel_due(sched, cadence):
+    """SPEC-0708: once for the new tip, also for a project whose cadence jobs own the clock."""
+    from nightwright.agentic import redmain as RM
+    sw, ctx, started = sched
+    cfg = sw["cfg"]
+    if cadence:
+        sw["pcfg"]["cadence"] = [{"name": "tui", "cmd": "true", "every_n_merges": 100}]
+    SN._write(SN.state_path(cfg, PROJECT), {**SN.empty_state(), "last_green_at": SN._iso(None)})
+    pool = Q.StepPool()
+    _open_episode(sw)
+    assert Q._sentinel_step(ctx, pool, GATING) is None, "red at the tip itself"
+    git.git(sw["root"], "commit", "-q", "--allow-empty", "-m", "outside the queue")
+    assert Q._sentinel_step(ctx, pool, GATING) == PROJECT
+    pool.sentinel[1].result()
+    RM.on_red(cfg, PROJECT, git.rev_parse(sw["root"]), ["t::a"], root=str(sw["root"]))
+    assert Q._sentinel_step(ctx, pool, GATING) is None and started == [PROJECT]

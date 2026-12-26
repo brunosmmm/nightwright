@@ -55,7 +55,7 @@ class CloseOutcome:
     attempts: int = 0                     # target-capture → merge attempts made
     retry: bool = False                   # CLOSING + redo the worktree phase (never persisted)
     gate_detail: str = ""                 # SPEC-0233: the red re-gate of a merge request, for its park
-    held: str | None = None               # SPEC-0420: the close is held (red base); stays CLOSING
+    held: str | None = None               # SPEC-0420: held (red base), either phase; stays CLOSING
     yielded: dict | None = None           # SPEC-0667: no gate ran (`GateRun.yielded`); stays CLOSING
 
 
@@ -1282,6 +1282,10 @@ def finish_close(cfg, state: dict, project_cfg: dict, prepared: PreparedClose, *
             return moved("branch moved after re-gate")
         if not _gate_binds_merge(gate_run, prepared.head):
             return moved(f"the worker's gate run is not bound to {prepared.head[:10]}")
+        # SPEC-0708: the base may have turned red while this close was gating
+        held = close_hold(cfg, state, project_cfg)
+        if held:
+            return CloseOutcome("CLOSING", held=held, events=events, **extra)
         try:
             merged = git.ff_merge(root, branch)
         except GitError as e:

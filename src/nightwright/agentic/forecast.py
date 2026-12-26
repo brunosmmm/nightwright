@@ -311,7 +311,7 @@ def red_since(cfg, project: str, now):
     """When `project`'s open red-base episode began, None without one. The red-base record says
     so, not the events journal: a clear can be missing from the journal."""
     record = RM.read(cfg, project)
-    if not record or not record.get("open"):
+    if not record or not record.get("open") or record.get("fixed_since"):   # holds no merge
         return None
     return H._parse_ts(record.get("opened_at")) or now
 

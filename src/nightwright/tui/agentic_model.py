@@ -159,6 +159,8 @@ def _wait_label(wf) -> str:
     kind = (wf or {}).get("kind")
     if kind == "gate_slot":
         return "waiting for a gate slot"
+    if kind == "red_base":
+        return "merge held: main is failing"
     if kind == "close_train":
         return "waiting for the close train"
     if kind == "campaign_slot":

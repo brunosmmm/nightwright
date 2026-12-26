@@ -33,6 +33,7 @@ KIND_CAUSE = {
     "campaign_slot": "campaign_slot",
     "gate_slot": "gate_slot",
     "close_train": "merge_held",
+    "red_base": "merge_held",
 }
 
 _DEDUPE_TYPES = ("wait", "transition", "run.start", "gate", "gate_waiting")

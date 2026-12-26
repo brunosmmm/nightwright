@@ -1342,3 +1342,46 @@ def test_a_stale_red_run_is_not_reported_as_deferred(cw, monkeypatch):
     rec = RM.read(cfg, PROJECT)
     assert not rec["open"] and rec["source"] == "sentinel"
     assert [r["sha"] for r in _journal(cfg, "red_stale")] == [old]
+
+
+# ---- SPEC-0708: a commit made outside the queue gets the red job re-run ---------------------
+
+def test_an_outside_commit_during_a_red_episode_runs_the_job_once_per_newest_tip(cw, monkeypatch,
+                                                                                tmp_path):
+    cfg, pcfg, root = cw["cfg"], cw["pcfg"], cw["root"]
+    shas, go = tmp_path / "shas", tmp_path / "go"
+    pcfg["cadence"] = [{"name": "tui", "timeout_s": 90, "every_n_merges": 100, "cmd":
+                        f"git rev-parse HEAD >> {shas}; "
+                        f"while [ ! -e {go} ]; do sleep 0.05; done; false"}]
+    monkeypatch.setattr(Q, "registered_projects", lambda cfg: [PROJECT])
+    monkeypatch.setattr(SN, "projects", lambda cfg: [])
+
+    def commit(msg):
+        git.git(root, "commit", "-q", "--allow-empty", "-m", msg)
+        return git.rev_parse(root)
+    tested = git.rev_parse(root)
+    _set_rows(cfg, tui={"last_run_at": _at(CAD.time.time()), "last_run_sha": tested,
+                        "last_ok": False})
+    ctx, pool = SimpleNamespace(cfg=cfg, stop=threading.Event()), Q.StepPool()
+    try:
+        commit("no episode: the job keeps its schedule")
+        assert Q._sentinel_step(ctx, pool, []) is None
+        RM.on_red(cfg, PROJECT, tested, ["t::a"], root=str(root), source="cadence:tui")
+        first = git.rev_parse(root)
+        assert Q._sentinel_step(ctx, pool, []) == PROJECT
+        assert waits.until(shas.exists)
+        commit("two more")
+        newest = commit("while it runs")
+        assert Q._sentinel_step(ctx, pool, []) is None, "one at a time"
+        go.touch()
+        pool.sentinel[1].result(timeout=30)
+        assert Q._sentinel_step(ctx, pool, []) == PROJECT
+        pool.sentinel[1].result(timeout=30)
+        assert Q._sentinel_step(ctx, pool, []) is None, "red at the tip: the hour's retry"
+        assert list(dict.fromkeys(shas.read_text().split())) == [first, newest]
+        reasons = [r.get("reason") for r in _journal(cfg, "cadence_started")]
+        assert reasons == ["base_moved"] * 2
+    finally:
+        ctx.stop.set()
+        go.touch()
+        pool.end(timeout=5)

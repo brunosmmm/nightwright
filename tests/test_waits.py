@@ -59,7 +59,8 @@ def brief(out):
 def test_causes_and_journey_kinds():
     assert list(WT.CAUSES) == ["dependency", "campaign_slot", "gate_slot", "runner_restart",
                                "merge_held", "parked", "other"]
-    assert set(WT.KIND_CAUSE) == {"dependency", "campaign_slot", "gate_slot", "close_train"}
+    assert set(WT.KIND_CAUSE) == {"dependency", "campaign_slot", "gate_slot", "close_train",
+                                   "red_base"}
     assert set(WT.KIND_CAUSE.values()) <= set(WT.CAUSES)
     assert all(f'"kind": "{k}"' in Path(JY.__file__).read_text() for k in WT.KIND_CAUSE)
     good = {"schema": SC.LEDGER_SCHEMA, "ts": ts(0), "seq": 1, "campaign": "c1", "type": "wait",
