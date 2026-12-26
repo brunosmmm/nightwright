@@ -373,6 +373,15 @@ bordered pills.
   `tests/test_dashboard_roadmap.py`, `tests/test_dashboard_roadmap_actions.py`,
   `tests/test_roadmap_view.py` and `tests/test_roadmap_map.py` pass.
 
+### As shipped, after the rebase on SPEC-0692 (2026-12-26)
+
+- SPEC-0692 landed first with a tag class and color tokens, so, as *Tags and numbers* says, the
+  page uses them and adds none: `pj pj-s<slot + 1>` and `--pj-1` to `--pj-8` replace
+  `ptag p<slot>` and `--proj-0` to `--proj-7` (same colors). A tag without a slot is `pj pj-none`,
+  `--card` on `--fg`.
+- Inside `#road`, `.pj` wraps (SPEC-0692's is `nowrap`), so a long project name never makes the
+  page scroll sideways.
+
 ## Rollout / migration
 
 One change to the static page and the contrast tool; the server document is unchanged, so reverting

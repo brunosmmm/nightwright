@@ -162,13 +162,14 @@ PROJECT_COLORS = (("145a5e", "96dee5"), ("394183", "8296dc"), ("481200", "efc0a6
 
 
 def test_each_project_tag_class_takes_its_slots_color():
-    """SPEC-0690: `p<slot>` is the slot's color, in the mockup's order, with `--card` text."""
+    """SPEC-0690: the roadmap's tag is SPEC-0692's `.pj`: `pj-sN` is slot N-1's color, in the
+    mockup's order, with `--card` text; without a slot the roadmap draws it on `--fg`."""
     root = declared(":root")
-    for slot, (light, dark) in enumerate(PROJECT_COLORS):
-        assert root[f"--proj-{slot}"] == f"light-dark(#{light}, #{dark})", slot
-        assert declared(f".ptag.p{slot}")["background"] == f"var(--proj-{slot})", slot
-    assert declared(".ptag.p-none")["background"] == "var(--fg)"
-    assert declared(".ptag")["color"] == "var(--card)"
+    for slot, (light, dark) in enumerate(PROJECT_COLORS, 1):
+        assert root[f"--pj-{slot}"] == f"light-dark(#{light}, #{dark})", slot
+        assert declared(f".pj-s{slot}")["background"] == f"var(--pj-{slot})", slot
+    assert declared("#road .pj-none")["background"] == "var(--fg)"
+    assert declared(".pj")["color"] == "var(--card)"
 
 
 def test_roadmap_blockers_and_idea_blocks_are_styled():

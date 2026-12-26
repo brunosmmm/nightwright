@@ -1762,7 +1762,7 @@ test("roadmap: parked, running and queued in the selector, the headings and the 
   doc.summary = { ...doc.summary, running: 9, queued: 8, slots: { ...doc.summary.slots, free: 7 } };
   const t = await openMapped("#/roadmap", doc);
   const names = [MT, BW, "not recorded", "jerome"];
-  const tab = (name) => tabs(t).find((a) => words(a, "ptag")[0] === name);
+  const tab = (name) => tabs(t).find((a) => words(a, "pj")[0] === name);
   assert.deepEqual(names.map((n) => (tab(n) ? words(tab(n), "road-tab-count") : [])),
     [["2 parked"], [], ["5 parked"], []]);
   assert.deepEqual(byClass(roadList(t), "road-pick")[0].children.map((o) => o.textContent),
@@ -1880,7 +1880,7 @@ test("roadmap: a project with no block and no card has no heading, and says so w
   const doc = mapped();
   doc.projects.push({ name: "ideas-only", slot: 3, parked: 0, running: 0, queued: 0, items: 0, ideas: 2 });
   const t = await openMapped("#/roadmap", doc);
-  assert.ok(tabs(t).some((a) => words(a, "ptag")[0] === "ideas-only"), "it is in the selector");
+  assert.ok(tabs(t).some((a) => words(a, "pj")[0] === "ideas-only"), "it is in the selector");
   assert.ok(!projectBox(t, "ideas-only"));
   assert.ok(!roadList(t).textContent.includes("Nothing running or queued."));
   await t.go("#/roadmap/ideas-only");

@@ -144,6 +144,8 @@ def test_roadmap_wraps_and_never_scrolls_sideways():
     for selectors, decls in road_rules():
         if selectors == [".road-no"]:           # SPEC-0690: each half of `idea / spec` is unbroken
             assert decls == {"white-space": "nowrap"}
+        elif selectors == ["#road .pj"]:        # SPEC-0690: undoes `.pj`'s nowrap, so a long name wraps
+            assert decls["white-space"] == "normal"
         elif selectors != [".road-scroll"]:
             assert not {"overflow-x", "white-space", "text-overflow"} & set(decls), selectors
 
