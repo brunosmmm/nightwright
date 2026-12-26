@@ -206,6 +206,13 @@ that `nw queue sentinel run --project <P>` runs that source by hand.
 - The affected tests were left to gating, which also serves as the no-regressions check. No
   manual verification (none required).
 
+### Test record (2026-12-26, after review)
+
+- Added tests for the command help and the two conduct-skill rows, for `stop` and `cut` reaching
+  `cadence.run_held`, and for the text line of an interrupted job. No production change.
+- `uv run pytest -q tests/test_agentic_cadence_run.py`: 58 passed.
+  `python3 tools/test_tiers.py --check`: exit 0.
+
 ### As shipped (2026-12-26)
 
 Built as designed. Two review findings that the accepted text does not spell out:

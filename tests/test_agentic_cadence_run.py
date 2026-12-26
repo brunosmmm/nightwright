@@ -928,17 +928,62 @@ def test_sentinel_run_without_confirm_or_with_stop_set_runs_no_job(cw, monkeypat
     assert out["red_episode"] == {"episode": 1, "source": "cadence:tui"}
 
 
-def test_manual_run_interrupted_job_keeps_the_episode(cw, monkeypatch):
+@pytest.mark.parametrize("as_json", [False, True])
+def test_manual_run_interrupted_job_keeps_the_episode(cw, monkeypatch, as_json):
     cfg = cw["cfg"]
     _open_red(cw)
     slots = iter([_slot(None), _slot(None, interrupted=True)])   # close run, then the job
     monkeypatch.setattr(gate_slots, "acquire", lambda *a, **k: next(slots)(*a, **k))
-    r = _manual(cw, monkeypatch, "--json")
+    r = _manual(cw, monkeypatch, *(["--json"] if as_json else []))
     assert r.exit_code == 1, r.output
-    out = json.loads(r.output)
-    assert out["ok"] is True and out["episode_job"]["interrupted"] is True
-    assert out["episode_job"]["ok"] is None and RM.read(cfg, PROJECT)["open"]
-    assert "inflight" not in _row(cfg, "tui")
+    if as_json:
+        out = json.loads(r.output)
+        assert out["ok"] is True and out["episode_job"]["interrupted"] is True
+        assert out["episode_job"]["ok"] is None
+    else:
+        assert ("cadence job tui (episode 1): not finished, episode stays open: interrupted"
+                in r.output), r.output
+    assert RM.read(cfg, PROJECT)["open"] and "inflight" not in _row(cfg, "tui")
+
+
+def test_manual_run_passes_stop_and_cut_to_the_job(cw, monkeypatch):
+    from nightwright.agentic import scoped_signals as SS
+    cfg = cw["cfg"]
+    _open_red(cw)
+    made, got = [], []
+    real = SS.stop_on_signals
+
+    @contextlib.contextmanager
+    def capture():
+        with real() as stop:
+            made.append(stop)
+            yield stop
+
+    def job(*a, **k):
+        got.append(k)
+        return {"ok": False, "sha": "s", "interrupted": False, "error": None, "failing": [],
+                "logs": []}
+    monkeypatch.setattr(SS, "stop_on_signals", capture)
+    monkeypatch.setattr(CAD, "run_held", job)
+    _manual(cw, monkeypatch)
+    (stop,) = made                              # the CLI's one event serves as both
+    assert got[0]["stop"] is stop and got[0]["cut"] is stop
+    stop, cut = threading.Event(), threading.Event()            # distinct: not swapped
+    SN.run(cfg, PROJECT, project_cfg=cw["pcfg"], stop=stop, cut=cut, confirm_episode=True)
+    assert got[1]["stop"] is stop and got[1]["cut"] is cut
+
+
+def test_help_and_conduct_rows_describe_the_cadence_job(cw, monkeypatch):
+    r = _cli(cw["cfg"], monkeypatch, ["queue", "sentinel", "run", "--help"])
+    assert r.exit_code == 0, r.output
+    text = " ".join(r.output.split())                           # click wraps the help
+    assert "When a red episode opened by a cadence job is open, also run that job" in text
+    skill = Path(__file__).resolve().parent.parent / "skills" / "nw-conduct" / "SKILL.md"
+    rows = skill.read_text(encoding="utf-8").splitlines()
+    for rule in ("`red_main_fix_opened`, `red_main_cleared`", "`close_held`"):
+        (row,) = [x for x in rows if x.startswith(f"| {rule} |")]
+        assert "a green run of the episode's source" in row, rule
+        assert "`nw queue sentinel run --project <P>`" in row, rule
 
 
 def test_manual_run_holds_one_lock_across_both_runs(cw, monkeypatch):
