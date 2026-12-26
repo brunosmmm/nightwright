@@ -2,9 +2,10 @@
 id: SPEC-0675
 title: "Tracked post-merge acceptance criteria: optional close with the check pending and a follow-up"
 short_title: "Tracked post-merge checks"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 kind: feature
 source_idea: IDEA-1670
 tags: [agentic, queue, close]
