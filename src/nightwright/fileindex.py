@@ -91,20 +91,33 @@ def db_path():
     return os.path.join(_root, "index", f"files-v{_SCHEMA}-{_stamp()}.sqlite3")
 
 
+def dist_version(name):
+    """The installed version of package `name`, or None. Read from its dist-info directory's name:
+    importing `importlib.metadata` costs more than most lookups the index serves."""
+    import importlib.util
+    try:
+        site = Path(importlib.util.find_spec(name).origin).parent.parent
+        found = [d for d in os.listdir(site)
+                 if d.startswith(name + "-") and d.endswith(".dist-info")]
+        if len(found) == 1:
+            return found[0][len(name) + 1:-len(".dist-info")]
+    except (AttributeError, TypeError, ValueError, OSError):
+        pass
+    from importlib import metadata
+    try:
+        return metadata.version(name)
+    except metadata.PackageNotFoundError:
+        return None
+
+
 _stamp_memo = None
 
 
 def _stamp():
     global _stamp_memo
     if _stamp_memo is None:
-        from importlib import metadata
-
         import yaml
-        try:
-            orgparse = metadata.version("orgparse")
-        except metadata.PackageNotFoundError:
-            orgparse = "none"
-        text = f"{_SOURCE_HASH} orgparse {orgparse} yaml {yaml.__version__}"
+        text = f"{_SOURCE_HASH} orgparse {dist_version('orgparse')} yaml {yaml.__version__}"
         _stamp_memo = hashlib.sha256(text.encode()).hexdigest()[:12]
     return _stamp_memo
 

@@ -364,3 +364,13 @@ def test_values_come_back_equal(value):
 def test_values_that_would_change_are_refused(value):
     with pytest.raises((TypeError, ValueError)):
         FI.encode(value)
+
+
+@pytest.mark.parametrize("name", ["orgparse", "click"])
+def test_dist_version_is_what_the_metadata_says(name):
+    from importlib import metadata
+    assert FI.dist_version(name) == metadata.version(name)
+
+
+def test_dist_version_of_a_missing_package():
+    assert FI.dist_version("nightwright-no-such-package") is None

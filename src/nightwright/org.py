@@ -17,7 +17,6 @@ from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, field, fields, replace
 from glob import glob
-from importlib import metadata
 from pathlib import Path
 
 import orgparse
@@ -26,7 +25,7 @@ from orgparse import node as _orgnode
 from orgparse.node import OrgEnv, parse_comment
 
 from .spec_links import link_value
-from . import topics
+from . import fileindex, topics
 from .topics import KEY_RE
 
 # Property names that override the headline-derived topic key, in precedence order.
@@ -121,10 +120,8 @@ _SOURCE_HASH = _source_hash()
 def _parser_stamp():
     if _SOURCE_HASH is None:
         return None
-    try:
-        return f"{_SOURCE_HASH} orgparse {metadata.version('orgparse')}"
-    except metadata.PackageNotFoundError:
-        return None
+    version = fileindex.dist_version("orgparse")
+    return f"{_SOURCE_HASH} orgparse {version}" if version else None
 
 
 @dataclass(frozen=True)

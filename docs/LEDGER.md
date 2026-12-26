@@ -341,13 +341,13 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
   - [x] [SPEC-0682](./specs/0682-show-an-idea-and-its-spec-together-everywhere.md) Project tag and both numbers on the queue, campaign and ideas terminal surfaces — done
-- **[SPEC-0694](./specs/0694-speed-the-nw-cli-on-large-data.md) — Speed the nw CLI on large data** · accepted · (0/6 done · 6 breakdown open)
-  - [ ] [SPEC-0695](./specs/0695-event-log-reads-bounded-by-what-is-new.md) Event log: append, idle poll and followers read only what is new — accepted
-  - [ ] [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) Ideas and specs commands read each spec and org file once — accepted
-  - [ ] [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) Queue reads: terminal campaign index and incremental evidence caches — accepted
-  - [ ] [SPEC-0698](./specs/0698-nw-startup-loads-only-what-a-command-needs.md) nw startup: lazy imports for short commands, no heavy imports at decoration, nw --version — accepted
-  - [ ] [SPEC-0699](./specs/0699-spec-lint-and-spec-numbering-run-fast.md) Spec lint and numbering: one schema validator, one git batch, no scan under the lock — accepted
-  - [ ] [SPEC-0700](./specs/0700-derived-sqlite-index-for-ideas-and-specs.md) Derived SQLite index for ideas and specs, org and markdown stay the source — accepted
+- **[SPEC-0694](./specs/0694-speed-the-nw-cli-on-large-data.md) — Speed the nw CLI on large data** · accepted · (0/6 done · 6 breakdown open · 1 remainders open)
+  - [ ] [SPEC-0695](./specs/0695-event-log-reads-bounded-by-what-is-new.md) Event log: append, idle poll and followers read only what is new — in-progress
+  - [ ] [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) Ideas and specs commands read each spec and org file once — in-progress
+  - [ ] [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) Queue reads: terminal campaign index and incremental evidence caches — in-progress
+  - [ ] [SPEC-0698](./specs/0698-nw-startup-loads-only-what-a-command-needs.md) nw startup: lazy imports for short commands, no heavy imports at decoration, nw --version — in-progress
+  - [ ] [SPEC-0699](./specs/0699-spec-lint-and-spec-numbering-run-fast.md) Spec lint and numbering: one schema validator, one git batch, no scan under the lock — in-progress
+  - [ ] [SPEC-0700](./specs/0700-derived-sqlite-index-for-ideas-and-specs.md) Derived SQLite index for ideas and specs, org and markdown stay the source — in-progress
 
 ## Active & planned
 
@@ -379,12 +379,12 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0685](./specs/0685-fix-round-tests-the-delta.md) | A fix round tests only what changed since the last green round | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0687](./specs/0687-fast-cli-and-watchers.md) | Fast nw commands and watchers: parse once, read what changed, load on demand | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0694](./specs/0694-speed-the-nw-cli-on-large-data.md) | Speed the nw CLI on large data | epic | accepted | — | 2026-12-26 |
-| [SPEC-0695](./specs/0695-event-log-reads-bounded-by-what-is-new.md) | Event log: append, idle poll and followers read only what is new | feature | accepted | — | 2026-12-26 |
-| [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) | Ideas and specs commands read each spec and org file once | feature | accepted | — | 2026-12-26 |
-| [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | accepted | — | 2026-12-26 |
-| [SPEC-0698](./specs/0698-nw-startup-loads-only-what-a-command-needs.md) | nw startup: lazy imports for short commands, no heavy imports at decoration, nw --version | feature | accepted | — | 2026-12-26 |
-| [SPEC-0699](./specs/0699-spec-lint-and-spec-numbering-run-fast.md) | Spec lint and numbering: one schema validator, one git batch, no scan under the lock | feature | accepted | — | 2026-12-26 |
-| [SPEC-0700](./specs/0700-derived-sqlite-index-for-ideas-and-specs.md) | Derived SQLite index for ideas and specs, org and markdown stay the source | feature | accepted | — | 2026-12-26 |
+| [SPEC-0695](./specs/0695-event-log-reads-bounded-by-what-is-new.md) | Event log: append, idle poll and followers read only what is new | feature | in-progress | — | 2026-12-26 |
+| [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) | Ideas and specs commands read each spec and org file once | feature | in-progress | — | 2026-12-26 |
+| [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
+| [SPEC-0698](./specs/0698-nw-startup-loads-only-what-a-command-needs.md) | nw startup: lazy imports for short commands, no heavy imports at decoration, nw --version | feature | in-progress | — | 2026-12-26 |
+| [SPEC-0699](./specs/0699-spec-lint-and-spec-numbering-run-fast.md) | Spec lint and numbering: one schema validator, one git batch, no scan under the lock | feature | in-progress | — | 2026-12-26 |
+| [SPEC-0700](./specs/0700-derived-sqlite-index-for-ideas-and-specs.md) | Derived SQLite index for ideas and specs, org and markdown stay the source | feature | in-progress | — | 2026-12-26 |
 
 ## Done
 

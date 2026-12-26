@@ -32,7 +32,8 @@ def env(tmp_path):
         f"work_root: {tmp_path}/work\ntranscripts_root: {tmp_path}/transcripts\n"
         f"cursor_transcripts_root: null\norg_files: [{tmp_path}/org]\n"
         f"org_capture_file: {tmp_path}/org/inbox.org\n"
-        f"org_ideas_file: {tmp_path}/org/ideas.org\n")
+        f"org_ideas_file: {tmp_path}/org/ideas.org\nspecs_dir: {tmp_path}/specs\n")
+    (tmp_path / "specs").mkdir()
     (tmp_path / "org").mkdir()
     (tmp_path / "org" / "ideas.org").write_text("#+TODO: IDEA | DROPPED\n* IDEA a synthetic idea\n")
     keep = {k: v for k, v in os.environ.items() if not k.startswith(("NW_", "XDG_"))}
