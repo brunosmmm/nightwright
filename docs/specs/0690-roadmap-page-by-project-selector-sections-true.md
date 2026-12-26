@@ -2,9 +2,10 @@
 id: SPEC-0690
 title: "Roadmap page by project: selector, sections, true waits"
 short_title: "Roadmap page by project"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 milestone: "M9: agentic workflow"
 tags: [dashboard]
 kind: feature
