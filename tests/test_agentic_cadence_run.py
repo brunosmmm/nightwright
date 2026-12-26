@@ -1112,6 +1112,7 @@ def test_a_routine_job_of_the_same_project_is_cut_for_the_awaited_one(cw, monkey
         assert waits.until(started.exists)
         _open_episode(cw, "perf")
         CAD.force(cfg, PROJECT, "perf")
+        CAD.force(cfg, PROJECT, "tui")          # due but for its `inflight`
         before = CAD.state_path(cfg, PROJECT).read_bytes()
         assert Q._awaited_start(ctx, pool)[:2] == (PROJECT, "perf")
         assert CAD.awaited_due(cfg, PROJECT, "tui", project_cfg=pcfg, base_sha="x") is None
@@ -1173,3 +1174,63 @@ def test_cadence_slot_priority(cw, monkeypatch, source, priority):
     monkeypatch.setattr(gate_slots, "acquire", acq)
     CAD.run(cw["cfg"], PROJECT, "tui", project_cfg=cw["pcfg"], now=NOW)
     assert acq.calls[-1][1]["priority"] == priority
+
+
+def test_a_routine_flight_holding_the_lock_is_cut_for_the_same_projects_sentinel(
+        cw, monkeypatch, tmp_path):
+    cfg, pcfg = cw["cfg"], cw["pcfg"]
+    started = tmp_path / "started"
+    pcfg["cadence"] = [{"name": "tui", "cmd": f"echo x >> {started}; sleep 60",
+                        "timeout_s": 90, "every_n_merges": 10}]
+    pcfg["sentinel"] = {"enabled": True, "after_reuses": 3, "max_age_s": 86400}
+    monkeypatch.setattr(Q, "registered_projects", lambda cfg: [PROJECT])
+    sentinel = []
+    monkeypatch.setattr(SN, "run", lambda cfg, p, **kw: sentinel.append(p) or {"ok": True})
+    CAD.force(cfg, PROJECT, "tui")
+    ctx = SimpleNamespace(cfg=cfg, stop=threading.Event())
+    pool = Q.StepPool()
+    try:
+        assert Q._sentinel_step(ctx, pool, []) == PROJECT and pool.sentinel[2] == "tui"
+        assert waits.until(started.exists) and SN.running(cfg, PROJECT)
+        SN._write(SN.state_path(cfg, PROJECT), {**SN.empty_state(), "reuses_since_green": 3})
+        RM.on_red(cfg, PROJECT, git.rev_parse(cw["root"]), ["t::a"], root=str(cw["root"]))
+        assert Q._sentinel_step(ctx, pool, []) is None
+        assert pool.sentinel[1].result(timeout=20)["interrupted"] is True
+        (cut,) = _journal(cfg, "sentinel_cut")
+        assert (cut["job"], cut["for_project"], cut["for_job"]) == ("tui", PROJECT, None)
+        assert Q._sentinel_step(ctx, pool, []) == PROJECT
+        pool.sentinel[1].result()
+        assert sentinel == [PROJECT]
+    finally:
+        ctx.stop.set()
+        pool.end(timeout=5)
+
+
+def test_a_red_awaited_job_still_waits_the_hour_at_an_unmoved_base(scan, monkeypatch):
+    cw, ctx, pool, started = scan
+    cfg = cw["cfg"]
+    monkeypatch.setattr(CAD.time, "time", lambda: NOW)
+    _set_rows(cfg, tui={"last_run_at": _at(NOW), "last_run_sha": git.rev_parse(cw["root"]),
+                        "last_ok": False})
+    _open_episode(cw, "tui")
+    monkeypatch.setattr(CAD.time, "time", lambda: NOW + SN.AWAITED_RETRY_S + 1)
+    assert _tick(ctx, pool) is None and started == []
+    monkeypatch.setattr(CAD.time, "time", lambda: NOW + SN.RETRY_S + 1)
+    assert _tick(ctx, pool) == PROJECT and started == [(PROJECT, "tui", "retry")]
+
+
+def test_an_unwritable_state_keeps_the_preparation_error(cw, monkeypatch):
+    cfg = cw["cfg"]
+
+    def boom(*a):
+        raise git.GitError(["git", "fetch"], 1, "offline")
+
+    def unwritable(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(SN, "_prepare_worktree", boom)
+    monkeypatch.setattr(CAD, "fail_unstarted", unwritable)
+    _open_episode(cw, "tui")
+    with pytest.raises(git.GitError):
+        CAD.run(cfg, PROJECT, "tui", project_cfg=cw["pcfg"])
+    (row,) = _journal(cfg, "cadence_unreadable")
+    assert "disk full" in row["error"]

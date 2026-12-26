@@ -265,6 +265,11 @@ a gate slot" sentence gains the awaited-run exception (start, priority, preempti
 - The affected tests beyond these files were left to gating. No manual verification (none
   required).
 
+After review, runner-level tests were added for the 300 s sentinel retry, the cut of a flight
+holding the awaited sentinel's run lock, an uncut awaited cadence flight, a red awaited cadence
+row and an unwritable state after a preparation failure. `tests/test_agentic_sentinel.py`,
+`tests/test_agentic_cadence_run.py` and `tests/test_test_waits.py`: 160 passed.
+
 ### As shipped (2026-12-26)
 
 As designed. The routine loop and the awaited start share one per-project check

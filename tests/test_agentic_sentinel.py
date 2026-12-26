@@ -4,6 +4,7 @@ import json
 import os
 import signal
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -971,8 +972,8 @@ def test_a_routine_flight_is_cut_for_an_awaited_sentinel(sched, monkeypatch):
     pool.shutdown()
 
 
-@pytest.mark.parametrize("case", ["awaited", "adopted", "not_due", "backed_off", "locked",
-                                  "disabled", None])
+@pytest.mark.parametrize("case", ["awaited", "awaited_cadence", "adopted", "not_due",
+                                  "backed_off", "locked", "disabled", None])
 def test_which_flights_are_cut(sched, case):
     import contextlib
     sw, ctx, started = sched
@@ -981,6 +982,8 @@ def test_which_flights_are_cut(sched, case):
     _open_episode(sw)
     if case == "awaited":
         _open_episode(sw, "aaa")
+    if case == "awaited_cadence":
+        _open_episode(sw, "aaa", source="cadence:tui")
     if case == "not_due":
         SN._write(SN.state_path(cfg, PROJECT), _st())
         cfg["agentic"]["sentinel"] = {"interval_hours": 0}
@@ -990,7 +993,8 @@ def test_which_flights_are_cut(sched, case):
         cfg["agentic"]["red_main"] = {"enabled": False}
     gate = threading.Event()
     pool = Q.StepPool()
-    pool.sentinel = ("aaa", pool.submit(gate.wait))
+    job = ("tui",) if case == "awaited_cadence" else ()       # a cadence flight is a 3-tuple
+    pool.sentinel = ("aaa", pool.submit(gate.wait), *job)
     cut = threading.Event()
     pool.sentinel_cut = None if case == "adopted" else cut
     lock = SN.run_lock(cfg, PROJECT) if case == "locked" else contextlib.nullcontext()
@@ -1047,3 +1051,16 @@ def test_sentinel_slot_priority(sw, monkeypatch, episode, priority):
     monkeypatch.setattr(gate_slots, "acquire", acq)
     SN.run(sw["cfg"], PROJECT, project_cfg=sw["pcfg"])
     assert acq.kw["priority"] == priority
+
+
+@pytest.mark.parametrize("age,starts", [(240, False), (301, True)])
+def test_the_runner_retries_a_raised_awaited_sentinel_after_five_minutes(sched, age, starts):
+    sw, ctx, started = sched
+    cfg = sw["cfg"]
+    _due(cfg)
+    _open_episode(sw)
+    SN._note_run(cfg, PROJECT, sha=git.rev_parse(sw["root"]), ok=None, now=time.time() - age)
+    pool = Q.StepPool()
+    assert Q._sentinel_step(ctx, pool, []) == (PROJECT if starts else None)
+    pool.shutdown()
+    assert started == ([PROJECT] if starts else [])
