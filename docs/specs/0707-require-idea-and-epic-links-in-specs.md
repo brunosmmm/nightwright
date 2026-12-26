@@ -233,6 +233,10 @@ open whose spec lacks a key gets the lint error at its next gate and may add the
 - After the first gate run: `tests/test_completion.py` passed (47) and
   `tests/test_federation_mail.py::test_concurrent_sends_have_distinct_uids`, which that run also
   failed, passed 6 of 6 runs on its own. Nothing was changed for it.
+- After the second gate run: the test in `tests/test_spec_source_idea_links.py` that required
+  SPEC-0458 to have no `source_idea` key now requires `none`, the value the repair wrote. That
+  file, `test_reconcile.py` and 13 files that copy the templates or read real specs passed
+  (112 and 318 tests), as did the two `test_federation_mail.py` tests in that gate's log, unchanged.
 - `python3 tools/spec_lint.py` and `python3 tools/test_tiers.py --check` exit 0.
 - The affected tests were left to gating.
 - Manual: the repair plan had 114 `source_idea` and 303 `parent` changes and skipped 39 `parent`
