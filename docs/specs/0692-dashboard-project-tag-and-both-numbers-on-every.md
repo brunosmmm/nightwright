@@ -279,6 +279,12 @@ wrap at ` / `. Ids inside unchanged prose (`why`, card sentences, titles) may be
   lock, and both files pass (68 tests).
 - After the second gate run: `tests/test_waits.py::test_snapshot_rows` pinned a whole delivered row.
   It now asserts the row's `identity` and compares the rest exactly; the file passes (32 tests).
+- After review: the large card head now wraps like the other heads (with 2 and 4 cards the name had
+  wrapped before the title was shortened), and rows that `fitDock` replaces or trims no longer anchor
+  a preview. Added browser cases with 1, 2 and 4 cards, page-logic cases for every surface, the
+  other wait kinds and the anchors, and identity cases for `waiting`, inbox parks and auto-applied
+  rows and a `waiting_on`-only id. `tests/test_dashboard_page_logic.py` (16), `..._identity.py` (11),
+  the new layout cases, `..._parked.py` and `..._assets.py` pass.
 - Manual: this worktree's snapshot and one campaign document were built over the live data and
   drawn from the shipped scripts in headless Chromium (not through a running server): home at
   1440 in light and dark, the campaign page at 1440 and 390. Tags and names are whole and match

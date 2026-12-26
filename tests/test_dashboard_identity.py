@@ -46,17 +46,19 @@ BLOCKED = ["waiting on BOARDWRIGHT-0002 (accepted)", "waiting on IDEA-001-202612
 
 
 def doc():
-    queued = row("q-1", project="comfort-assistant", waiting_on=["BOARDWRIGHT-0002"],
+    # SPEC-1002 is in `waiting_on` only: no sentence names it
+    queued = row("q-1", project="comfort-assistant", waiting_on=["SPEC-1002", "BOARDWRIGHT-0002"],
                  blocked_by=BLOCKED)
     return {"active": [row("IDEA-001-20261220-aaaa", project="Meta-Tools", spec_id="SPEC-1001")],
             "needs_you": [row("fix-1", project="Meta-Tools")],
             "conductor_handling": [row("merge-1", project="Meta-Tools")],
-            "waiting": {"error": "boom"},
+            "waiting": [row("IDEA-001-20261220-aaaa", project="Meta-Tools")],
             "delivered": [row("far-1", project="elsewhere", host="box", spec_id="SPEC-9")],
             "backlog": {"count": 1, "top": [queued], "rows": [queued]},
             "recent_events": [{"type": "merged", "campaign": "IDEA-001-20261220-aaaa"}, {"type": "lease_stale"}],
-            "inbox": {"escalations": [{"id": "ESC-1", "campaign": "IDEA-001-20261220-aaaa"}], "parks": [],
-                      "auto_applied": []},
+            "inbox": {"escalations": [{"id": "ESC-1", "campaign": "IDEA-001-20261220-aaaa"}],
+                      "parks": [row("fix-1", project="Meta-Tools")],
+                      "auto_applied": [{"id": "ESC-2", "campaign": "merge-1"}]},
             "spec_reviews": [{"spec_id": "SPEC-1001"}],
             "main": {"red": [{"project": "RatosBar", "fix_campaign": None}]}}
 
@@ -74,12 +76,15 @@ def test_rows_refs_and_slots(store):
                                                "idea_id": None, "spec_id": "SPEC-9"}
     assert out["inbox"]["escalations"][0]["identity"] == run
     assert out["recent_events"][0]["identity"] == run and "identity" not in out["recent_events"][1]
-    assert out["waiting"] == {"error": "boom"} and "identity" not in out["main"]["red"][0]
+    assert out["waiting"][0]["identity"] == run and "identity" not in out["main"]["red"][0]
+    assert out["inbox"]["parks"][0]["identity"]["kind"] == "repair"
+    assert out["inbox"]["auto_applied"][0]["identity"]["kind"] == "merge"
+    assert ID.annotate(store.cfg, {"waiting": {"error": "boom"}})["waiting"] == {"error": "boom"}
     queued = out["backlog"]["rows"][0]["identity"]
     assert out["backlog"]["top"][0]["identity"] == queued
     assert queued["idea_id"] == "IDEA-003" and queued["spec_id"] == "none"
-    want = list(dict.fromkeys(["BOARDWRIGHT-0002", *Q.waiting_on_ids(BLOCKED)]))
-    assert list(queued["refs"]) == want == ["BOARDWRIGHT-0002", "IDEA-001-20261220-aaaa"]
+    want = list(dict.fromkeys(["SPEC-1002", "BOARDWRIGHT-0002", *Q.waiting_on_ids(BLOCKED)]))
+    assert list(queued["refs"]) == want == ["SPEC-1002", "BOARDWRIGHT-0002", "IDEA-001-20261220-aaaa"]
     assert queued["refs"]["BOARDWRIGHT-0002"] == {
         "project": "boardwright", "kind": "work", "idea_id": "IDEA-002", "spec_id": "BOARDWRIGHT-0002"}
     assert queued["refs"]["IDEA-001-20261220-aaaa"]["spec_id"] == "SPEC-1001"

@@ -1112,10 +1112,16 @@ setTimeout(function () {
                more: more && !more.hidden ? parseInt(more.textContent, 10) : 0 };
     });
     var more = document.querySelector(".grid .more b");
+    /* a title beside the name with room to give: the name may not have wrapped before it */
+    var split = all(".grid button.it > span:first-child").filter(function (h) {
+      var t = h.querySelector(":scope > .el"), np = h.querySelectorAll(".np");
+      return t && np.length > 1 && t.clientWidth > 5 * parseFloat(getComputedStyle(t).fontSize) + 1 &&
+        Math.abs(np[0].getBoundingClientRect().top - np[1].getBoundingClientRect().top) > 1;
+    }).map(function (h) { return h.textContent.slice(0, 80); });
     var out = document.body.appendChild(document.createElement("pre"));
     out.id = "layout";
-    out.textContent = JSON.stringify({ bad: bad, clipped: clipped, panels: panels,
-      cards: all(".grid button.it").length, folded: more ? parseInt(more.textContent.slice(2), 10) : 0,
+    out.textContent = JSON.stringify({ bad: bad, clipped: clipped, panels: panels, split: split,
+      large: all(".grid button.it.L").length, cards: all(".grid button.it").length, folded: more ? parseInt(more.textContent.slice(2), 10) : 0,
       wide: d.scrollWidth - window.innerWidth, tags: all(".pj").length,
       text: document.body.textContent, title: document.title });
     if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
@@ -1131,6 +1137,7 @@ def named(base, n, queued):
                 "spec_id": spec or f"SPEC-{i:04d}", **more}
     board = ident("boardwright", 8, "BOARDWRIGHT-0002")
     snap = crowded(base, n, 1, queued)
+    snap.update(waiting=[], conductor_handling=[])
     snap["project_slots"] = {"Meta-Tools": 1, "boardwright": 2, "comfort-assistant": 3}
     for i, row in enumerate(snap["active"]):
         row.update(project="comfort-assistant", identity=ident("comfort-assistant", i))
@@ -1145,7 +1152,7 @@ def named(base, n, queued):
 
 
 @pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
-@pytest.mark.parametrize("n,queued", [(3, 3), (9, 16)])
+@pytest.mark.parametrize("n,queued", [(1, 3), (2, 3), (4, 3), (3, 3), (9, 16)])
 def test_tags_and_numbers_are_whole(header_snapshot, tmp_path, width, height, n, queued):
     (tmp_path / "home.html").write_text(page(named(header_snapshot, n, queued), NAMES_MEASURE),
                                         encoding="utf-8")
@@ -1159,6 +1166,9 @@ def test_tags_and_numbers_are_whole(header_snapshot, tmp_path, width, height, n,
     got = measure(frame, max(width, 800))
     text = got.pop("text")
     assert not got["bad"] and not got["clipped"] and got["wide"] <= 0 and got["tags"], got
+    assert not got["split"], got
+    if width > 820 and n in (1, 2, 4):                          # the large cards are drawn
+        assert got["large"] == n, got
     assert "waits for boardwrightIDEA-1608 / BOARDWRIGHT-0002" in text, got
     assert got["cards"] + got["folded"] == n, got
     for panel in got["panels"]:

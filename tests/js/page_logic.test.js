@@ -3970,3 +3970,151 @@ test("SPEC-0692 inbox card and campaign header: tag and name, the link unchanged
   assert.deepEqual(byClass(pv, "nm").map((e) => e.textContent).slice(0, 1), ["IDEA-1630 / SPEC-0655"]);
   assert.equal(byClass(pv, "pj")[0].textContent, "Meta-Tools");
 });
+
+/* every surface of the spec's table, each item with its own numbers so a missing one is seen */
+const SURF = (n, project = "Meta-Tools") => ident(project, `IDEA-${n}`, `SPEC-${n}`);
+const NAME_OF = (n) => `IDEA-${n} / SPEC-${n}`;
+const pairsIn = (node) => ({ tags: byClass(node, "pj").map((e) => e.textContent),
+                             names: byClass(node, "nm").map((e) => e.textContent) });
+
+function surfaces() {
+  const wait = { blocked_by: ["waiting on SPEC-11 (accepted)"], ready: false,
+                 identity: ident("Meta-Tools", "IDEA-15", "SPEC-15", { refs: { "SPEC-11": SURF(11) } }) };
+  const park = item("P", { state: "PARKED", park: { reason: "human" }, identity: SURF(13) });
+  const esc = { ...E1("ESC-1"), identity: SURF(12) };
+  return hsnap({ project_slots: SLOTS,
+    active: [item("A", { spec_id: "SPEC-11", project: "Meta-Tools", identity: SURF(11), gate_hold: { pool: "local", progress: { percent: 5 } } })],
+    waiting: [item("W", { identity: SURF(14) })],
+    needs_you: [park],
+    inbox: { escalations: [esc], parks: [park],
+             auto_applied: [{ ...E1("ESC-9"), campaign: "C-9", auto_answer: "go", identity: SURF(19) }] },
+    backlog: { count: 1, rows: [{ campaign: "Q", position: 1, project: "Meta-Tools", ...wait }] },
+    delivered: [item("D", { state: "MERGED", finished_age_s: 100, cost_usd: 2, identity: SURF(16) })],
+    spec_reviews: [{ spec_id: "SPEC-17", status: "failed", identity: SURF(17) }],
+    main: { red: [{ project: "boardwright", fix_campaign: "A", opened_at: at(60), failing: [] }] },
+    gate_pools: { local: { slots: 2, held: 1 }, workers: [], gate_jobs: [{ job: "j1", project: "comfort-assistant", branch: "b", where: "local" }] },
+    totals: { spend_today_usd: 3 } });
+}
+
+test("SPEC-0692 surfaces: the page, every hover card and every list name the item and its project", async () => {
+  const t = await homePage(surfaces());
+  const body = t.doc.getElementById("h-body");
+  const bar = byClass(body, "need-bar")[0];
+  assert.deepEqual(pairsIn(bar), { tags: ["Meta-Tools"], names: [NAME_OF(12)] });
+  const cards = byClass(body, "it").map((c) => pairsIn(c).names.join());
+  assert.ok(cards.includes(NAME_OF(11)) && cards.includes(NAME_OF(14)), cards.join("|"));
+  byClass(body, "it").forEach((c) => assert.deepEqual(pairsIn(c).tags.length, 1));
+
+  const shown = (key) => { t.app.open(key); return pairsIn(t.doc.getElementById("h-pv")); };
+  const has = (key, tags, names) => {
+    const got = shown(key);
+    names.forEach((n) => assert.ok(got.names.includes(NAME_OF(n)), `${key}: ${NAME_OF(n)} not in ${got.names}`));
+    tags.forEach((p) => assert.ok(got.tags.includes(p), `${key}: ${p} not in ${got.tags}`));
+    /* a wait target of the same project carries no tag */
+    assert.equal(got.tags.length >= got.names.length, key !== "list:q", `${key}: ${got.tags} / ${got.names}`);
+  };
+  has("item:A", ["Meta-Tools"], [11, 15]);                       // its own, and what is queued behind it
+  has("park:P", ["Meta-Tools"], [13]);
+  has("esc:ESC-1", ["Meta-Tools"], [12]);
+  has("q:Q", ["Meta-Tools"], [15, 11]);                          // itself and what it waits on
+  has("done:D", ["Meta-Tools"], [16]);
+  has("main:", ["boardwright", "Meta-Tools"], [11]);             // the red project and its fix
+  has("reviews:", ["Meta-Tools"], [17]);
+  has("list:q", ["Meta-Tools"], [15, 11]);
+  has("list:d", ["Meta-Tools"], [16]);
+  has("list:needs", ["Meta-Tools"], [12, 13]);
+  has("cost:", ["Meta-Tools"], [11, 14, 16]);
+  has("slots:", ["Meta-Tools"], [11]);
+  has("gates:", ["Meta-Tools", "comfort-assistant"], [11]);
+  const gates = shown("gates:");
+  assert.equal(gates.tags.length, gates.names.length + 1);       // the gate job: a tag only
+});
+
+test("SPEC-0692 surfaces: the running 'more' list names each folded card", async () => {
+  const rows = Array.from({ length: 30 }, (_, i) => item(`M${i}`, { identity: SURF(100 + i) }));
+  const t = await homePage(hsnap({ project_slots: SLOTS, active: rows }));
+  t.app.open("list:cards");
+  const got = pairsIn(t.doc.getElementById("h-pv"));
+  assert.ok(got.names.length > 0 && got.names.every((n) => /^IDEA-1\d\d \/ SPEC-1\d\d$/.test(n)), got.names.join());
+  assert.equal(got.tags.length, got.names.length);
+});
+
+test("SPEC-0692 inbox card: tag and name in the head, the link opens the same campaign", async () => {
+  const t = await homePage(surfaces());
+  t.app.open("auto:");
+  const head = byClass(t.doc.getElementById("h-pv"), "head")[0];
+  assert.deepEqual(pairsIn(head), { tags: ["Meta-Tools"], names: [NAME_OF(19)] });
+  const link = byClass(head, "camp")[0];
+  assert.equal(link.textContent, NAME_OF(19));
+  link.click();
+  assert.equal(t.location.hash, "#/c/C-9");
+});
+
+test("SPEC-0692 waits: queued, idea and cross-project targets; another project's id is not it", async () => {
+  const q = (campaign, position, refs, over = {}) => ({ campaign, position, project: "comfort-assistant",
+    ready: false, why: "w", blocked_by: ["waiting on x (y)"],
+    identity: ident("comfort-assistant", `IDEA-${position}`, "none", { refs }), ...over });
+  const elsewhere = ident("boardwright", "IDEA-30", "SPEC-30");
+  const theirs = ident("Meta-Tools", "IDEA-31", "SPEC-30");
+  const ahead = ident("comfort-assistant", "IDEA-1", "none");
+  const byIdea = ident("comfort-assistant", "IDEA-40", "SPEC-40");
+  const body = hsnap({ project_slots: SLOTS, slots: { busy: 0, total: 1 },
+    active: [item("R", { spec_id: "SPEC-30", project: "Meta-Tools", identity: theirs }),
+             item("I", { project: "comfort-assistant", identity: byIdea })],
+    backlog: { count: 6, rows: [
+      q("first", 1, {}, { identity: ahead, blocked_by: [], ready: true }),
+      q("b", 2, { first: ahead }),
+      q("c", 3, { "SPEC-30": elsewhere }),
+      q("d", 4, { "IDEA-40": byIdea }),
+      q("e", 5, {}, { blocked_by: [], ready: true }),
+    ] } });
+  const view = HOME.homeView(body);
+  assert.deepEqual(view.queue.map((x) => [x.kind, x.on, x.say]), [
+    ["next", null, "starts next"],
+    ["queue", "first", "IDEA-1 / no spec yet"],
+    ["why", null, "IDEA-30 / SPEC-30"],                 // R holds SPEC-30 in another project
+    ["run", "I", "IDEA-40 / SPEC-40"],
+    ["slot", null, "a free slot"]]);
+  assert.deepEqual(view.queue.map((x) => x.target && x.target.tag), [null, null, "boardwright", null, null]);
+  const t = await homePage(body);
+  const rows = ["q:first", "q:b", "q:c", "q:e"].map((k) => t.trigger(k).textContent);
+  assert.ok(rows[0].includes("starts next"), rows[0]);
+  assert.ok(rows[1].includes("waits for IDEA-1 / no spec yet"), rows[1]);
+  assert.ok(rows[2].includes("waits for boardwrightIDEA-30 / SPEC-30"), rows[2]);
+  assert.ok(/free slot/.test(rows[3]), rows[3]);
+});
+
+test("SPEC-0692 fitDock: a preview's anchor is on the page after rows are replaced and trimmed", async () => {
+  const oneLine = (e) => e.classList.contains("q") && !e.find((c) => c.classList.contains("tx")).length;
+  const sizes = {
+    clientWidth() { return this.classList.contains("cols") || this.classList.contains("q") ? 300 : 0; },
+    scrollWidth() { return oneLine(this) ? 500 : 300; },
+    clientHeight() { return this.classList.contains("cols") ? 100 : 0; },
+    scrollHeight() { return this.classList.contains("cols") ? this.children.length * 60 : 0; },
+  };
+  Object.keys(sizes).forEach((k) => Object.defineProperty(Element.prototype, k, { get: sizes[k], configurable: true }));
+  try {
+    const rows = Array.from({ length: 30 }, (_, i) => ({ campaign: `Q${i}`, position: i + 1, project: "Meta-Tools",
+      blocked_by: [], ready: true, identity: SURF(200 + i) }));
+    const done = Array.from({ length: 30 }, (_, i) => item(`D${i}`, { state: "MERGED", finished_age_s: i, identity: SURF(300 + i) }));
+    const running = Array.from({ length: 8 }, (_, i) => item(`A${i}`));
+    const t = await homePage(hsnap({ project_slots: SLOTS, active: running, delivered: done,
+                                     backlog: { count: 30, rows } }));
+    const body = t.doc.getElementById("h-body");
+    const drawn = byClass(body, "q");
+    assert.ok(drawn.length && drawn.every((r) => !oneLine(r)), "the two-line path ran");
+    const last = byClass(body, "cols")[0].children.length;
+    assert.ok(last < 30 && !body.find((e) => e.attrs["data-pv"] === `q:Q${last}`).length, "the trim ran");
+    for (const key of ["list:q", "list:d", "q:Q0", "done:D0"]) {
+      t.app.open(key);
+      const on = body.find((e) => e.classList.contains("on"));
+      assert.deepEqual(on.map((e) => e.attrs["data-pv"]), [key], key);
+    }
+    /* a row trimmed off the page, opened from the list, keeps the list's anchor */
+    t.app.open("list:q");
+    byClass(t.doc.getElementById("h-pv"), "ls")[0].find((e) => e.attrs["data-pv"] === `q:Q29`)[0].click();
+    assert.deepEqual(body.find((e) => e.classList.contains("on")).map((e) => e.attrs["data-pv"]), ["list:q"]);
+  } finally {
+    Object.keys(sizes).forEach((k) => delete Element.prototype[k]);
+  }
+});

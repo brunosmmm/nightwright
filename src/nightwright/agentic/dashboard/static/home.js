@@ -568,6 +568,15 @@ function createHome(h) {
     return b;
   }
 
+  /* SPEC-0692: an element `fitDock` takes off the page is no anchor: the next twin is, if any */
+  function unregister(node) {
+    var key = node.getAttribute && node.getAttribute("data-pv");
+    if (!key || !twins[key]) return;
+    twins[key] = twins[key].filter(function (b) { return b !== node; });
+    if (triggers[key] === node) triggers[key] = twins[key][0];
+    if (!twins[key].length) { delete twins[key]; delete triggers[key]; }
+  }
+
   function mark(on) { var a = triggers[pv.key]; if (a) a.classList.toggle("on", on); }
 
   function open(key, pinned) {
@@ -1133,7 +1142,7 @@ function createHome(h) {
                                                      el("span", "mu", c.rounds)]) : null;
       var ended = c.attempts.filter(function (a) { return a.end; });
       return trig(cls, c.key, [
-        el("span", "r", who(c.identity, c.id).concat([plainProject(c, "mu sm nw1"), el("span", "el", c.title),
+        el("span", "r hd", who(c.identity, c.id).concat([plainProject(c, "mu sm nw1"), el("span", "el", c.title),
                          aged("sp mu sm nw1", c.stateAge, "", " in this state")])),
         el("span", "r", [el("span", "st", c.sayLong), words]),
         el("span", "el sm mu", c.hold ? tag : third),
@@ -1214,8 +1223,22 @@ function createHome(h) {
   function sayMore(panel, key, hidden) {
     var head = panel.children[0];
     var old = head.children[head.children.length - 1];
-    if (old && (old.tagName || old.tag || "").toLowerCase() === "button") head.removeChild(old);
+    if (old && (old.tagName || old.tag || "").toLowerCase() === "button") {
+      if (old.textContent === hidden + " more") return;
+      unregister(old);
+      head.removeChild(old);
+    }
     if (hidden) head.appendChild(trig("", key, hidden + " more"));
+  }
+  function dropLast(box) {
+    var last_ = box.children[box.children.length - 1];
+    unregister(last_);
+    box.removeChild(last_);
+  }
+  /* the old rows leave the maps before the new ones are made, so the new ones are the anchors */
+  function redraw(box, items, row) {
+    Array.prototype.forEach.call(box.children, unregister);
+    box.replaceChildren.apply(box, items.map(row));
   }
   function tooTall(box) { return box.scrollHeight > box.clientHeight + 1; }
   function tooWide(box) {
@@ -1232,11 +1255,11 @@ function createHome(h) {
       two = true;
       var rowH = Math.max(40, d.L.rowH);
       if (!isErr(view.snap.backlog) && view.queue.length) {
-        queue.replaceChildren.apply(queue, view.queue.slice(0, d.L.queueShown).map(function (q) { return qRow(q, true); }));
+        redraw(queue, view.queue.slice(0, d.L.queueShown), function (q) { return qRow(q, true); });
         css(queue, "grid-template-rows", rowTracks(d.L.rows, rowH));
       }
       if (!isErr(view.snap.delivered)) {
-        done.replaceChildren.apply(done, view.delivered.slice(0, d.L.doneShown).map(function (x) { return dRow(x, true); }));
+        redraw(done, view.delivered.slice(0, d.L.doneShown), function (x) { return dRow(x, true); });
         css(done, "grid-auto-rows", "minmax(" + rowH + "px,max-content)");
       }
     }
@@ -1245,13 +1268,13 @@ function createHome(h) {
       while (rows > 1 && tooTall(queue)) {
         rows -= 1;
         shown = Math.min(shown, rows * d.L.cols);
-        while (queue.children.length > shown) queue.removeChild(queue.children[queue.children.length - 1]);
+        while (queue.children.length > shown) dropLast(queue);
         css(queue, "grid-template-rows", rowTracks(rows, two ? Math.max(40, d.L.rowH) : d.L.rowH));
       }
       sayMore(d.panels[0], "list:q", view.queue.length - shown);
     }
     if (!isErr(view.snap.delivered) && done.clientHeight) {
-      while (done.children.length > 1 && tooTall(done)) done.removeChild(done.children[done.children.length - 1]);
+      while (done.children.length > 1 && tooTall(done)) dropLast(done);
       sayMore(d.panels[1], "list:d", view.delivered.length - done.children.length);
     }
   }
