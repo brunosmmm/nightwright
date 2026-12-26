@@ -241,6 +241,9 @@ tick retries until `idea_id` is set.
   `tests/test_export_schemes.py`, `tests/test_promote.py`,
   `tests/test_queue_exclusive_regate.py`, `tests/test_agentic_close.py` and
   `tests/test_postmerge_checks.py` — 174 passed; `spec_lint` exit 0.
+- Loop 2: the test fixture's config now sets a sandboxed `specs_dir`.
+  `tests/test_specs_dir.py` and `tests/test_postmerge_checks.py` — 37 passed; `spec_lint` and
+  `test_tiers.py --check` exit 0. The rest of the affected set was left to gating.
 
 ### As shipped (2026-12-26)
 

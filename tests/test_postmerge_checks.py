@@ -92,7 +92,8 @@ def env(tmp_path, monkeypatch):
         agentic.setdefault("auto_decisions", {"accept_postmerge": on})
         (tmp_path / "config" / "config.yaml").write_text(yaml.safe_dump(
             {"agentic": agentic, "org_files": [str(tmp_path / "ideas.org")],
-             "org_ideas_file": str(tmp_path / "ideas.org")}))
+             "org_ideas_file": str(tmp_path / "ideas.org"),
+             "specs_dir": str(tmp_path / "root" / "docs" / "specs")}))
         return load_config()
 
     return configure
