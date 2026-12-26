@@ -14,6 +14,7 @@ from pathlib import Path
 from identity_fixtures import Store
 from fixtures.dashboard_data import (DRILL, LEAN, seed, seed_artifacts, seed_drill, seed_flow,
                                      seed_roadmap)
+from nightwright.agentic import followups as FU
 from nightwright.agentic import roadmap_view as RV
 from nightwright.agentic.dashboard import assets
 from nightwright.agentic.dashboard import campaign as CP
@@ -82,6 +83,36 @@ def mapped_fixture(root):
     return doc
 
 
+def ideas_fixture(root):
+    """SPEC-0706: from the real builder: open ideas without a spec (more than a page, some
+    explored, some follow-ups), a project with only ideas, one with only follow-ups, an idea chain
+    of no epic and one in an epic."""
+    store = Store(root)
+    store.spec("SPEC-0130", title="Alone")
+
+    def idea(iid, **kw):
+        store.idea(iid, **{"project": "Meta-Tools", **kw})
+
+    for n in range(17):
+        idea(f"IDEA-{3001 + n}", created=f"2026-12-{1 + n:02d}", title=f"Noted thought {n + 1}")
+    idea("IDEA-3050", created="2026-11-02", title="Looked into gliders", explored="1")
+    idea("IDEA-3051", created="2026-11-01", state="INCUBATE", title="Incubating kites")
+    for n in range(3):
+        idea(f"IDEA-{3060 + n}", created="2026-11-03", title=f"{FU.MARKER} tidy part {n + 1}")
+    idea("IDEA-3100", title="Chain root")
+    idea("IDEA-3101", after="IDEA-3100", title="Chain middle")
+    idea("IDEA-3102", after="IDEA-3101", title="Chain end")
+    store.epic("SPEC-0120", "existing IDEA-3110", title="Idea epic")
+    idea("IDEA-3110", after="IDEA-3111", title="Only in a breakdown")
+    idea("IDEA-3111", title="Waited for")
+    idea("IDEA-3200", title="Quill one", project="quill")
+    idea("IDEA-3201", title="Quill two", project="quill")
+    idea("IDEA-3300", title=f"{FU.MARKER} vellum", project="vellum")
+    doc = json.loads(ROAD.build(store.cfg).body)
+    assert "map" in doc, "the map failed to build"
+    return doc
+
+
 def test_page_logic_under_node(tmp_path):
     node = shutil.which("node")
     assert node, "node is required to run tests/js/page_logic.test.js (the page's JS logic tests)"
@@ -91,6 +122,7 @@ def test_page_logic_under_node(tmp_path):
     flows = SN.build(seed_flow(tmp_path / "flow")["cfg"])            # SPEC-0610
     roadmap = roadmap_fixture(seed_roadmap(tmp_path / "road")["cfg"])     # SPEC-0635
     roadmap["mapped"] = mapped_fixture(tmp_path / "mapped")               # SPEC-0690
+    roadmap["ideas"] = ideas_fixture(tmp_path / "ideas")                  # SPEC-0706
     fixture.write_text(json.dumps({"roadmap": roadmap,
                                    "snapshot": doc, "flow_snapshot": flows,
                                    "drill": CP.build(seed_drill(tmp_path / "drill")["cfg"], DRILL),
@@ -224,3 +256,15 @@ def test_an_app_js_edit_selects_the_node_driving_tests(source, drivers):
     assert r.returncode == 0, r.stderr
     sel = json.loads(r.stdout)
     assert sel["full"] or set(drivers) <= set(sel["tests"]), sel
+
+
+def test_roadmap_idea_grid_and_card_title_are_clamped():
+    """SPEC-0706: five idea blocks a row, one on a phone, each title two lines; the card's title
+    three."""
+    css = assets.read_asset("/app.css")[0].decode()
+    assert declared(".road-idea .road-title")["-webkit-line-clamp"] == "2"
+    assert declared(".road-tip > .road-tip-title")["-webkit-line-clamp"] == "3"
+    wide, phone = css.split("@media (max-width: 760px) {", 1)
+    assert re.search(r"\.road-idea-grid \{[^}]*grid-template-columns: repeat\(5, minmax\(0, 1fr\)\)", wide)
+    assert ".road-idea-grid { grid-template-columns: minmax(0, 1fr); }" in phone
+    assert declared(".road-idea-grid.hidden")["display"] == "none"

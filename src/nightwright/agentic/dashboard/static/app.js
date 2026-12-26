@@ -261,7 +261,7 @@ function createApp(env) {
   var homeLib = env.home || (typeof window !== "undefined" ? window.nwHome : require("./home.js"));
   var namesLib = env.names || (typeof window !== "undefined" ? window.nwNames : require("./worknames.js"));
   if (env.onResize) env.onResize(function () { onRoadResize(); if (dv.cid && dv.doc) { hideTip(); renderRun(); renderChart(); renderPane(); } });
-  doc.addEventListener("keydown", function (ev) { if (ev && ev.key === "Escape") closePanel(); });
+  doc.addEventListener("keydown", function (ev) { if (ev && ev.key === "Escape") { unhover(); closePanel(); } });
   var st = {
     snap: null, rev: null, conn: "none", code: null, generatedMs: NaN,
     anchor: null, lastOk: null, startedAt: null, visibleSince: null,
@@ -294,6 +294,12 @@ function createApp(env) {
   function put(id, nodes) {
     var host = $(id);
     host.replaceChildren.apply(host, nodes);
+  }
+
+  /* SPEC-0706: the roadmap's card goes where the page says, through CSSOM */
+  function placeAt(node, left, top) {
+    node.style.left = left + "px";
+    node.style.top = top + "px";
   }
 
   function setText(id, text) {
@@ -1125,6 +1131,7 @@ function createApp(env) {
     var view = rd.view, pick = rd.pick;
     rd.pick = null;
     if (!rd.doc || !view) return;
+    unhover();
     view.selected = null;
     var plan = planRoad(rd.doc), e = pick && plan.entries.get(pick);
     if (e) view.open.add(e.button.nwLane);            /* a folded lane would hide the target */
@@ -1200,7 +1207,11 @@ function createApp(env) {
       rd.view = { rows: new Map(), lanes: new Map(), sections: new Map(), order: [], selected: null,
                   open: new Set(), first: el("p", "road-first"), nav: roadNav(), project: null,
                   empty: el("p", "muted", "No unfinished work."), last: el("p", "road-last muted"),
-                  panel: null };
+                  panel: null,
+                  /* SPEC-0706: the idea groups (their search, filter and page), the choices of
+                     their folds and of the idea chains, the hover card and the key */
+                  groups: new Map(), ideasShown: new Set(), ideasHidden: new Set(), chains: new Set(),
+                  bare: null, hover: null, tip: null, patching: false, key: roadKey() };
     }
     return rd.view;
   }
@@ -1393,7 +1404,14 @@ function createApp(env) {
     b.setAttribute("type", "button");
     b.setAttribute("aria-pressed", "false");
     b.nwEntry = e;
+    if (slot === "block") {                       /* SPEC-0706: the light and the card */
+      b.addEventListener("mouseenter", function () { hover(b); });
+      b.addEventListener("focus", function () { hover(b); });
+      b.addEventListener("mouseleave", function () { unhover(b); });
+      b.addEventListener("blur", function () { unhover(b); });
+    }
     b.addEventListener("click", function (ev) {
+      unhover();
       e.from = b;
       if (rd.view.selected === e) select(null);
       else {
@@ -1669,7 +1687,8 @@ function createApp(env) {
   function paintProject(v, plan, lanes) {
     var view = rd.view, section = view.sections.get(v.name);
     if (!section) {
-      section = { box: el("div", "road-group"), head: el("h2", "road-group-head") };
+      section = { box: el("div", "road-group"), head: el("h2", "road-group-head"),
+                  nothing: el("p", "muted", "Nothing running or queued.") };
       view.sections.set(v.name, section);
     }
     var counts = [["running", v.running], ["parked", v.parked], ["queued", v.queued]]
@@ -1682,18 +1701,30 @@ function createApp(env) {
       var made = paint(lane);
       setKids(lane.head, made[0]);
       setKids(lane.body, made[1]);
-      setKids(lane.box, [lane.head, lane.body]);
+      setKids(lane.box, made[0].length ? [lane.head, lane.body] : [lane.body]);
       return lane.box;
     }
     var boxes = v.lanes.map(function (spec) {
       return laneFor(spec.key, function (lane) {
-        var head;
+        /* SPEC-0706: in All projects an idea-only chain is one line, at every width; the line
+           is its fold, so the phone's fold is not on it */
+        var chain = plan.model.project === null && spec.ideaChain;
+        var open = !chain || view.chains.has(spec.key);
+        if (chain) {
+          setCls(lane.box, "road-lane is-open is-chain");
+          if (!open) lane.edges = [];
+        }
+        var head = [];
         if (spec.epics.length) {
-          head = [];
           spec.epics.forEach(function (ep) { head = head.concat(paintEpic(lane, v, ep, plan)); });
-          head.splice(1, 0, lane.fold);
-        } else head = paintPlain(lane, "No epic", plural(spec.ids.length, "item", "items"));
-        return [head, spec.graph ? paintGraph(lane, spec, v, plan) : paintSolo(lane, spec.solo, plan, false)];
+          if (!chain) head.splice(1, 0, lane.fold);
+        } else if (open) {
+          head = paintPlain(lane, "No epic", plural(spec.ids.length, "item", "items"));
+          if (chain) head.splice(1, 1);
+        }
+        var body = !open ? []
+          : spec.graph ? paintGraph(lane, spec, v, plan) : paintSolo(lane, spec.solo, plan, false);
+        return [head, (chain ? [paintChain(lane, spec, open)] : []).concat(body)];
       });
     });
     if (v.quiet.length) {
@@ -1712,11 +1743,272 @@ function createApp(env) {
           .filter(Boolean).join(", ")), paintCards(lane, v.cards, plan)];
       }));
     }
+    if (!boxes.length) boxes.push(section.nothing);
+    if (v.ideas.length) boxes.push(paintIdeas(v.name, v.ideas));
     setKids(section.box, [section.head].concat(boxes));
     return section.box;
   }
+  /* what the reader chose changed: the held document is painted again */
+  function repaintRoad() {
+    if (!rd.doc || !rd.view) return;
+    patchRoad(planRoad(rd.doc));
+    drawLines();
+  }
+  /* SPEC-0706: `N ideas in order`, the fold of an idea-only chain */
+  function paintChain(lane, spec, open) {
+    var c = lane.chain;
+    if (!c) {
+      c = lane.chain = { line: el("p", "road-chain"), words: el("span"), fold: null };
+      c.fold = button("Show", "road-chain-fold", function () {
+        var chains = rd.view.chains;
+        if (chains.has(spec.key)) chains.delete(spec.key);
+        else chains.add(spec.key);
+        var was = rd.view.selected;
+        if (was && c.ids.indexOf(was.key) >= 0) select(null);
+        repaintRoad();
+      });
+      c.line.appendChild(c.words);
+      c.line.appendChild(c.fold);
+    }
+    c.ids = spec.ids;                             /* a refresh may change them */
+    setLine(c.words, plural(spec.ids.length, "idea", "ideas") + " in order");
+    setLine(c.fold, open ? "Hide" : "Show");
+    setAttr(c.fold, "aria-expanded", String(open));
+    return c.line;
+  }
+
+  /* ---- SPEC-0706: ideas without a spec ---- */
+  var IDEA_PAGE = 15, IDEA_PAGE_PHONE = 6;
+  var IDEA_FILTERS = [
+    ["ideas", "Ideas", function (i) { return !i.follow_up; }],
+    ["explored", "Explored", function (i) { return i.explored && !i.follow_up; }],
+    ["follow", "Review follow-ups", function (i) { return i.follow_up; }]];
+  function roadPhone() {
+    var w = env.innerWidth ? env.innerWidth() : 0;
+    return w > 0 && w <= 760;
+  }
+  /* closed in All projects until shown, open in a project's own view until hidden */
+  function ideasOpen(name) {
+    var view = rd.view;
+    return view.model.project === null ? view.ideasShown.has(name) : !view.ideasHidden.has(name);
+  }
+  function ideaGroup(name) {
+    var g = rd.view.groups.get(name);
+    if (g) return g;
+    g = { name: name, box: el("section", "road-ideas"), head: el("div", "road-ideas-head"),
+          count: el("p", "road-counts muted"), body: el("div", "road-ideas-body"),
+          bar: el("div", "road-ideas-bar"), find: el("input", "road-idea-find"),
+          grid: el("ul", "road-idea-grid"), none: el("p", "muted"), foot: el("div", "road-idea-foot"),
+          range: el("span", "muted"), q: "", only: "ideas", page: 0, list: [], sig: null };
+    rd.view.groups.set(name, g);
+    g.fold = button("Show", "road-ideas-fold", function () {
+      var view = rd.view, all = view.model.project === null;
+      var set = all ? view.ideasShown : view.ideasHidden;
+      if (set.has(name)) set.delete(name); else set.add(name);
+      paintIdeas(name, g.list);
+    });
+    [el("h3", "", "Ideas without a spec"), g.count, g.fold].forEach(function (n) { g.head.appendChild(n); });
+    g.find.setAttribute("type", "search");
+    g.find.setAttribute("placeholder", "Find an idea");
+    g.find.setAttribute("aria-label", "Find an idea in " + name);
+    g.find.addEventListener("input", function () {
+      g.q = g.find.value;
+      g.page = 0;
+      paintIdeas(name, g.list);
+    });
+    g.bar.appendChild(g.find);
+    g.tabs = IDEA_FILTERS.map(function (f) {
+      var tab = button("", "road-idea-tab", function () {
+        g.only = f[0];
+        g.page = 0;
+        paintIdeas(name, g.list);
+      });
+      g.bar.appendChild(tab);
+      return tab;
+    });
+    function turn(by, other) {
+      return function () {
+        g.page += by;
+        paintIdeas(name, g.list);
+        /* a button at its end is disabled: the focus would be lost */
+        var mine = by < 0 ? g.newer : g.older;
+        if (mine.disabled && doc.activeElement === mine) other().focus({ preventScroll: true });
+      };
+    }
+    g.newer = button("Newer", "road-idea-step", turn(-1, function () { return g.older; }));
+    g.older = button("Older", "road-idea-step", turn(1, function () { return g.newer; }));
+    [g.newer, g.range, g.older].forEach(function (n) { g.foot.appendChild(n); });
+    [g.bar, g.grid, g.none, g.foot].forEach(function (n) { g.body.appendChild(n); });
+    g.box.appendChild(g.head);
+    g.box.appendChild(g.body);
+    return g;
+  }
+  function ideaItem(i) {
+    if (!i) {                                 /* holds a short last page's height */
+      var gap = el("li", "road-idea is-gap");
+      gap.setAttribute("aria-hidden", "true");
+      return gap;
+    }
+    var li = el("li", "road-idea" + (i.explored ? " is-explored" : ""));
+    li.setAttribute("title", i.title + ". " + (i.explored ? "Explored" : "Just noted") +
+                             (i.updated ? ", last changed " + i.updated : ""));
+    li.appendChild(el("span", "road-id", i.id));
+    li.appendChild(el("span", "road-title", i.title));
+    return li;
+  }
+  function paintIdeas(name, list) {
+    var g = ideaGroup(name), open = ideasOpen(name);
+    g.list = list;
+    setLine(g.count, list.filter(IDEA_FILTERS[0][2]).length + ", no order recorded");
+    setLine(g.fold, open ? "Hide" : "Show");
+    setAttr(g.fold, "aria-expanded", String(open));
+    g.body.classList.toggle("hidden", !open);
+    if (!open) {                                              /* a folded group builds no blocks */
+      setKids(g.grid, []);
+      g.sig = null;
+      return g.box;
+    }
+    var chosen = [];
+    IDEA_FILTERS.forEach(function (f, n) {
+      var found = list.filter(f[2]), tab = g.tabs[n];
+      setLine(tab, f[1] + " " + found.length);
+      setAttr(tab, "aria-pressed", String(g.only === f[0]));
+      tab.disabled = n > 0 && !found.length;
+      if (g.only === f[0]) chosen = found;
+    });
+    var q = g.q.toLowerCase();
+    var hits = !q ? chosen : chosen.filter(function (i) {
+      return i.id.toLowerCase().indexOf(q) >= 0 || i.title.toLowerCase().indexOf(q) >= 0;
+    });
+    var size = g.size = roadPhone() ? IDEA_PAGE_PHONE : IDEA_PAGE;
+    var paged = hits.length > size;
+    g.page = Math.max(0, Math.min(g.page, Math.ceil(hits.length / size) - 1));
+    var from = g.page * size, page = hits.slice(from, from + size);
+    var slots = page.slice();
+    while (paged && slots.length < size) slots.push(null);
+    var sig = JSON.stringify(slots);
+    if (sig !== g.sig) {
+      g.sig = sig;
+      g.grid.replaceChildren.apply(g.grid, slots.map(ideaItem));
+    }
+    setLine(g.none, hits.length ? "" : chosen.length ? "No idea matches." : "No ideas here.");
+    g.grid.classList.toggle("hidden", !hits.length);
+    g.none.classList.toggle("hidden", !!hits.length);
+    g.foot.classList.toggle("hidden", !paged);
+    if (paged) {
+      g.newer.disabled = g.page === 0;
+      g.older.disabled = from + size >= hits.length;
+      setLine(g.range, (from + 1) + " to " + (from + page.length) + " of " + hits.length);
+    }
+    return g.box;
+  }
+  /* the one line for the projects with nothing but ideas */
+  function paintBare(model) {
+    var view = rd.view;
+    if (!view.bare) {
+      view.bare = { box: el("div", "road-bare"), head: el("strong", "", "Nothing running or queued"),
+                    entries: new Map() };
+    }
+    var bare = view.bare;
+    setKids(bare.box, [bare.head].concat(model.bare.map(function (v) {
+      var x = bare.entries.get(v.name);
+      if (!x) {
+        x = { box: el("span", "road-bare-project"), count: el("span", "muted"),
+              tag: button("", "road-bare-tag", function () { env.location.hash = roadHash(v.name); }) };
+        x.box.appendChild(x.tag);
+        x.box.appendChild(x.count);
+        bare.entries.set(v.name, x);
+      }
+      setParts(x.tag, [tag(v)]);
+      var ideas = v.ideas.filter(IDEA_FILTERS[0][2]).length;
+      setLine(x.count, ideas ? plural(ideas, "idea", "ideas")
+        : plural(v.ideas.length, "follow-up", "follow-ups"));
+      return x.box;
+    })));
+    return bare.box;
+  }
+
+  /* ---- SPEC-0706: the key, and the card of the block under the pointer or the focus ---- */
+  function roadKey() {
+    var key = el("p", "road-key muted");
+    [["arrow", "must finish first"], ["run", "running"], ["park", "parked"], ["go", "nothing in its way"],
+     ["new", "not started"], ["idea", "idea"]].forEach(function (k) {
+      var item = el("span", "road-key-item"), swatch = el("i", "road-swatch is-" + k[0]);
+      swatch.setAttribute("aria-hidden", "true");
+      item.appendChild(swatch);
+      item.appendChild(doc.createTextNode(k[1]));
+      key.appendChild(item);
+    });
+    return key;
+  }
+  function hover(b) {
+    var view = rd.view;
+    if (!view || view.patching || view.selected || roadPhone()) return;
+    if (view.hover && view.hover.button === b) return;
+    unhover();
+    view.hover = { entry: b.nwEntry, button: b };
+    $("road-list").appendChild(paintTip());
+    b.setAttribute("aria-describedby", "road-tip");
+    placeTip();
+    paintSelection();
+    drawLines();
+  }
+  /* without `b`, whatever is shown */
+  function unhover(b) {
+    var view = rd.view;
+    if (!view || view.patching || !view.hover || (b && view.hover.button !== b)) return;
+    view.hover.button.removeAttribute("aria-describedby");
+    view.hover = null;
+    var list = $("road-list");
+    if (list.contains(view.tip)) list.removeChild(view.tip);
+    paintSelection();
+    drawLines();
+  }
+  function paintTip() {
+    var view = rd.view, m = view.model, e = view.hover.entry, b = e.block, r = e.data;
+    if (!view.tip) {
+      view.tip = el("div", "road-tip");
+      view.tip.id = "road-tip";
+      view.tip.setAttribute("role", "tooltip");
+    }
+    function named(t, project) {
+      var no = numbers(t).map(function (x) { return typeof x === "string" ? x : x[1]; }).join("");
+      return project !== b.project ? project + " " + no : no;
+    }
+    var waits = b.needs.map(function (id) {
+      var t = m.byId.get(b.project + "\n" + id);
+      return t ? named(t, t.project) : id;
+    }).concat(b.remote_waits.map(function (w) {
+      var t = m.blocks.get(w.key);
+      return t ? named(t, w.project) : w.project + " " + w.ref;
+    })).concat(b.other_waits.map(function (w) { return w.ref; }));
+    var held = b.waiters.map(function (k) { var t = m.blocks.get(k); return named(t, t.project); });
+    if (held.length > 6) held = held.slice(0, 6).concat(["and " + (held.length - 6) + " more"]);
+    var up = b.own && b.own !== b.key ? m.epics.get(b.own) : null;
+    var epic = b.epic === "not recorded" || b.epic === "conflict" ? "epic " + b.epic
+      : up ? "in epic " + up.short_title
+      : b.epic && b.epic !== "none" && b.epic !== b.key ? "in epic " + b.epic.split("/").pop() : "no epic";
+    var lines = [["road-tip-title", r ? r.title || r.id : b.title],
+                 ["road-tip-line", [blockState(b), epic].filter(Boolean).join(", ")],
+                 ["road-tip-line", "Waits for: " + (waits.join(", ") || "nothing")],
+                 ["road-tip-line", "Holds up: " + (held.join(", ") || "nothing")]];
+    setParts(view.tip, lines);
+    return view.tip;
+  }
+  /* below the block, above it when the window has no room below, inside the list's sides */
+  function placeTip() {
+    var view = rd.view, list = $("road-list");
+    var box = list.getBoundingClientRect(), at = view.hover.button.getBoundingClientRect();
+    var own = view.tip.getBoundingClientRect(), h = env.innerHeight ? env.innerHeight() : 0;
+    var left = Math.max(0, Math.min(at.left - box.left, box.right - box.left - own.width));
+    var top = at.bottom - box.top + 8;
+    if (h && at.bottom + 8 + own.height > h) top = at.top - box.top - own.height - 8;
+    placeAt(view.tip, left, top);
+  }
   function patchRoad(plan) {
     var view = rd.view, d = plan.d, s = d.summary, m = plan.model, focus = doc.activeElement;
+    /* a browser blurs what it re-inserts: that is not the reader leaving the block */
+    view.patching = true;
     if (!focus || !$("road-list").contains(focus)) focus = null;
     var held = focus && view.panel && view.panel.box.contains(focus) ? focus : null;
     var scrolls = [];
@@ -1749,13 +2041,14 @@ function createApp(env) {
       paintAct(e);
     });
     paintNav(m);
-    var lanes = new Map(), nodes = [view.first, view.nav.box];
-    if (!m.views.length) {
+    var lanes = new Map(), nodes = [view.first, view.nav.box, view.key];
+    if (!m.views.length && !m.bare.length) {
       if (m.project !== null) setLine(view.empty, "Nothing running or queued.");
       else setLine(view.empty, "No unfinished work.");
       nodes.push(view.empty);
     }
     m.views.forEach(function (v) { nodes.push(paintProject(v, plan, lanes)); });
+    if (m.bare.length) nodes.push(paintBare(m));
     nodes.push(view.last);
     view.lanes = lanes;
     view.order = plan.spots.map(function (x) {
@@ -1764,10 +2057,25 @@ function createApp(env) {
     });
     if (view.selected && plan.entries.get(view.selected.key) !== view.selected) view.selected = null;
     if (view.selected) nodes.push(paintPanel());
+    if (view.hover) nodes.push(view.tip);
     setKids($("road-list"), nodes);
     paintSelection();
     scrolls.forEach(function (x) { if (x[0].scrollLeft !== x[1]) x[0].scrollLeft = x[1]; });
     restoreFocus(focus, held);
+    view.patching = false;
+    keepHover(plan);
+  }
+  /* the card stays while its block is drawn */
+  function keepHover(plan) {
+    var h = rd.view.hover;
+    if (!h) return;
+    if (plan.entries.get(h.entry.key) !== h.entry || !h.entry.block || rd.view.selected ||
+        !$("road-list").contains(h.button)) {
+      unhover();
+      return;
+    }
+    paintTip();
+    placeTip();
   }
   /* the element that had the focus, or what stands for it now */
   function restoreFocus(focus, held) {
@@ -1786,6 +2094,7 @@ function createApp(env) {
 
   /* ---- selection and the panel ---- */
   function select(e) {
+    if (e) unhover();
     var view = rd.view, was = view.selected;
     view.selected = e;
     var anchor = (e || was) && backTo(e || was), before = anchor && anchor.getBoundingClientRect().top;
@@ -1806,7 +2115,9 @@ function createApp(env) {
     var was = rd.view && rd.view.selected;
     if (!was) return;
     select(null);
+    rd.view.patching = true;                    /* a closing, not a visit: no card (SPEC-0706) */
     backTo(was).focus({ preventScroll: true });
+    rd.view.patching = false;
   }
   function paintPanel() {
     var view = rd.view, e = view.selected, m = view.model, b = e.block, ep = e.epic, r = e.data;
@@ -1879,10 +2190,13 @@ function createApp(env) {
     setKids(p.box, [p.close, p.info, e.act]);
     return p.box;
   }
-  /* the chosen one, and for a block (an epic may be one) its whole chain lit, the rest dimmed */
+  /* the chosen one, and for a block (an epic may be one) its whole chain lit, the rest dimmed;
+     with none chosen, the chain of the block under the card, if it is more than the block */
   function paintSelection() {
-    var view = rd.view, e = view.selected, picking = !!e && !!e.block;
-    var lit = picking ? lanesLib.chain(view.specs, e.key) : new Set();
+    var view = rd.view, e = view.selected, at = e || (view.hover && view.hover.entry);
+    var lit = at && at.block ? lanesLib.chain(view.specs, at.key) : new Set();
+    var picking = e ? !!e.block : lit.size > 1;
+    if (!picking) lit = new Set();
     view.rows.forEach(function (o) {
       o.shown.forEach(function (b) {
         setAttr(b, "aria-pressed", String(o === e));
@@ -1975,7 +2289,16 @@ function createApp(env) {
   function onRoadResize() {
     if (!rd.view || rd.framed) return;
     rd.framed = true;                                 /* at most once a frame */
-    env.frame(function () { rd.framed = false; drawLines(); });
+    env.frame(function () {
+      rd.framed = false;
+      if (!rd.view) return;
+      if (roadPhone()) unhover();
+      var size = roadPhone() ? IDEA_PAGE_PHONE : IDEA_PAGE;
+      rd.view.groups.forEach(function (g) {       /* SPEC-0706: the page size crosses 760 px */
+        if (g.size && g.size !== size) paintIdeas(g.name, g.list);
+      });
+      drawLines();
+    });
   }
   /* ---- add to queue / ask to close (SPEC-0637) ---- */
   /* Writes only what changed; an open preview is not rebuilt by a refresh. */

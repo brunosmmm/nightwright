@@ -2,8 +2,9 @@
 /* SPEC-0638, SPEC-0690: what the roadmap shows and where its blocks and lines go. Pure: the
    document of GET /api/roadmap in, blocks and keys out; no DOM.
 
-   model(doc, project): the projects, and per shown project its lanes, "No dependencies" blocks
-   and epic cards. `rows` below are its blocks.
+   model(doc, project): the projects, and per shown project its lanes, "No dependencies" blocks,
+   epic cards and ideas without a spec (SPEC-0706); `bare` are the projects with nothing but
+   ideas, when all are shown. `rows` below are its blocks.
 
    layout(rows, ids, opts): `rows` are all blocks, `ids` the row keys of one lane. Returns
      columns: [[{key} | {gap: n}]]   n indexes `edges`: the line runs flat through that gap
@@ -377,7 +378,16 @@
     return { blocks: blocks, byId: byId };
   }
 
-  function projectsOf(d, blocks, epics) {
+  /* SPEC-0706: an idea-only chain that waits for nothing outside itself */
+  function isIdeaChain(group, linked, byId) {
+    return group.every(function (b) {
+      return b.kind === "idea" && b.section === "idea" && linked.has(b.key) &&
+             !b.remote_waits.length && !b.other_waits.length &&
+             b.needs.every(function (id) { return group.indexOf(byId.get(at(b.project, id))) >= 0; });
+    });
+  }
+
+  function projectsOf(d, blocks, epics, ideas) {
     var list = d.map ? d.projects.slice() : [], have = new Set(list.map(function (p) { return p.name; }));
     var added = new Map();
     function add(name) {
@@ -394,14 +404,15 @@
       if (HEAT.hasOwnProperty(b.section)) p[b.section] += 1;
     });
     epics.forEach(function (e) { add(e.project); });
+    ideas.forEach(function (i) { add(i.project); });
     var extra = Array.from(added.values()).sort(function (a, b) {
       return (d.map ? 0 : b.parked - a.parked || b.items - a.items) || cmp(a.name, b.name);
     });
     return list.concat(extra);
   }
 
-  /* one project's lanes, its "No dependencies" blocks and its epic cards */
-  function projectView(info, m, all, epicRows) {
+  /* one project's lanes, its "No dependencies" blocks, its epic cards and its ideas */
+  function projectView(info, m, all, epicRows, ideas) {
     var mine = Array.from(m.blocks.values()).filter(function (b) { return b.project === info.name; })
       .sort(function (a, b) { return cmp(a.key, b.key); });
     var up = new Map(), linked = new Set(), first = new Map();
@@ -433,6 +444,7 @@
       var ids = group.map(function (b) { return b.key; });
       lanes.push({ key: info.name + "|" + key, epics: epics, ids: ids,
                    graph: graph ? layout(all, ids) : null, solo: graph ? [] : ids,
+                   ideaChain: graph && isIdeaChain(group, linked, m.byId),
                    heat: Math.min.apply(null, group.map(heat)), first: ids.slice().sort(cmp)[0] });
     }
     groups.forEach(function (group) {
@@ -471,7 +483,8 @@
       })
       .sort(function (a, b) { return b.ready - a.ready || cmp(a.epic.id, b.epic.id); });
     return Object.assign({}, info, { lanes: lanes, quiet: alone.sort(byHeat).map(function (b) { return b.key; }),
-                                     cards: cards });
+                                     cards: cards,
+                                     ideas: ideas.filter(function (i) { return i.project === info.name; }) });
   }
 
   function openChildren(epicRows, r) {
@@ -496,11 +509,14 @@
       b.own = epics.has(b.key) ? b.key : epics.has(b.epic) ? b.epic : null;
     });
     var all = Array.from(m.blocks.values());
-    var projects = projectsOf(d, m.blocks, epics);
+    var ideas = (d.map && d.ideas) || [];      /* never blocks, never counted, no wait */
+    var projects = projectsOf(d, m.blocks, epics, ideas);
     var shown = projects.some(function (p) { return p.name === project; }) ? project : null;
     var views = projects.filter(function (p) { return shown === null || p.name === shown; })
-      .map(function (p) { return projectView(p, m, all, epicRows); })
-      .filter(function (v) { return v.lanes.length || v.quiet.length || v.cards.length; });
+      .map(function (p) { return projectView(p, m, all, epicRows, ideas); });
+    function drawn(v) { return v.lanes.length || v.quiet.length || v.cards.length; }
+    var bare = shown !== null ? [] : views.filter(function (v) { return !drawn(v) && v.ideas.length; });
+    views = views.filter(function (v) { return drawn(v) || (shown !== null && v.ideas.length); });
     /* the first line counts what is neither an idea nor an epic */
     var work = all.filter(function (b) {
       return (shown === null || b.project === shown) && b.kind !== "idea" && !epics.has(b.key) &&
@@ -512,7 +528,7 @@
     var closing = [].concat.apply([], views.map(function (v) { return v.cards; }))
       .filter(function (c) { return c.ready; }).length;
     return { rows: rows, epicRows: epicRows, blocks: m.blocks, byId: m.byId, epics: epics,
-             projects: projects, project: shown, views: views, waiting: waiting,
+             projects: projects, project: shown, views: views, bare: bare, waiting: waiting,
              clear: work.length - waiting, closing: closing, unmapped: !d.map };
   }
 

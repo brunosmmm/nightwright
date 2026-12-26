@@ -338,7 +338,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
 - **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (1/1 done · 9 breakdown open · 3 remainders open)
   - [x] [SPEC-0701](./specs/0701-someone-owns-a-person-s-order-until-it-is-live.md) Someone owns a person's order until it is live: the order register and live status — done
-- **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (8/9 done · 10 breakdown open · 7 remainders open)
+- **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (9/9 done · 10 breakdown open · 6 remainders open)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
   - [x] [SPEC-0682](./specs/0682-show-an-idea-and-its-spec-together-everywhere.md) Project tag and both numbers on the queue, campaign and ideas terminal surfaces — done
@@ -347,7 +347,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0691](./specs/0691-roadmap-lane-layout-fewer-crossings-long-chains.md) Roadmap lane layout: fewer crossings, long chains wrapped — done
   - [x] [SPEC-0692](./specs/0692-dashboard-project-tag-and-both-numbers-on-every.md) Dashboard: project tag and both numbers on every item — done
   - [x] [SPEC-0693](./specs/0693-messages-and-remaining-terminal-views-name.md) Messages and remaining terminal views name project, idea and spec — done
-  - [ ] [SPEC-0706](./specs/0706-roadmap-ideas-bounded-group-folded-idea-chains.md) Roadmap ideas: bounded group, folded idea chains, hover card — accepted
+  - [x] [SPEC-0706](./specs/0706-roadmap-ideas-bounded-group-folded-idea-chains.md) Roadmap ideas: bounded group, folded idea chains, hover card — done
 
 ## Active & planned
 
@@ -379,7 +379,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0685](./specs/0685-fix-round-tests-the-delta.md) | A fix round tests only what changed since the last green round | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0687](./specs/0687-fast-cli-and-watchers.md) | Fast nw commands and watchers: parse once, read what changed, load on demand | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0705](./specs/0705-dashboard-content-at-once-and-cheap-builds.md) | Dashboard: content at once after a restart, and a cheap snapshot build | feature | in-progress | — | 2026-12-26 |
-| [SPEC-0706](./specs/0706-roadmap-ideas-bounded-group-folded-idea-chains.md) | Roadmap ideas: bounded group, folded idea chains, hover card | feature | accepted | M9: agentic workflow | 2026-12-26 |
 
 ## Done
 
@@ -1002,6 +1001,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0702](./specs/0702-split-off-parts-of-a-merged-spec-are-never-queued.md) | Split-off parts of a merged spec are filed and queued | feature | done | — | 2026-12-26 |
 | [SPEC-0703](./specs/0703-one-test-file-makes-the-integration-job-take-8.md) | History perf clone: parse each fixture source once and build the 500-campaign data dir once per test run | feature | done (pending post-merge: AC9) | — | 2026-12-26 |
 | [SPEC-0704](./specs/0704-everything-assigned-to-the-human-appears-under-needs-you.md) | Every question waiting on the human is one escalation record: shown under Needs you, answered once, and its asker is woken | feature | done | — | 2026-12-26 |
+| [SPEC-0706](./specs/0706-roadmap-ideas-bounded-group-folded-idea-chains.md) | Roadmap ideas: bounded group, folded idea chains, hover card | feature | done | M9: agentic workflow | 2026-12-26 |
 
 ## Superseded / rejected
 

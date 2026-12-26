@@ -2,7 +2,7 @@
 id: SPEC-0706
 title: "Roadmap ideas: bounded group, folded idea chains, hover card"
 short_title: "Roadmap ideas group and hover card"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -165,25 +165,25 @@ search field follow the roadmap's target size, focus and token rules.
 
 ## Acceptance criteria
 
-- [ ] Each project with open ideas without a spec has the group under its heading (or an entry in the
+- [x] Each project with open ideas without a spec has the group under its heading (or an entry in the
       shared line); it starts folded in All and open in a one-project view, and its head reads
       `Ideas without a spec` and `N, no order recorded`. No page text says "independent" or
       "only ideas".
-- [ ] Search, `Ideas`, `Explored` and `Review follow-ups` select the stated ideas; a follow-up shows
+- [x] Search, `Ideas`, `Explored` and `Review follow-ups` select the stated ideas; a follow-up shows
       under its own filter only, also while searching.
-- [ ] At most 15 blocks show, 6 at 760 px and below; paging reaches every idea, and search text,
+- [x] At most 15 blocks show, 6 at 760 px and below; paging reaches every idea, and search text,
       filter, page and focus survive a refresh.
-- [ ] The open group has the same height with 16 ideas and with 219 plus 171 follow-ups, at 1440 and
+- [x] The open group has the same height with 16 ideas and with 219 plus 171 follow-ups, at 1440 and
       390 px.
-- [ ] Projects with no block and no card share one `Nothing running or queued` line in All, with a
+- [x] Projects with no block and no card share one `Nothing running or queued` line in All, with a
       working tag and count each; the one-project view of one shows its group.
-- [ ] In All, an idea-only chain is one `N ideas in order` line with `Show`, at every width; a chain
+- [x] In All, an idea-only chain is one `N ideas in order` line with `Show`, at every width; a chain
       with a spec, a campaign or an outside wait is not folded, and a one-project view folds none this
       way. An epic lane keeps its head.
-- [ ] Hover and focus on a block light its chain and show the card with the stated lines; leave,
+- [x] Hover and focus on a block light its chain and show the card with the stated lines; leave,
       blur, click and `Escape` remove it; a selection and a narrow screen show none.
-- [ ] The key names the six styles and is one line at 1440 px.
-- [ ] No sideways page scroll at 1440 and 390 px, light and dark, with 0 and with 400 ideas;
+- [x] The key names the six styles and is one line at 1440 px.
+- [x] No sideways page scroll at 1440 and 390 px, light and dark, with 0 and with 400 ideas;
       `tools/dashboard_contrast.py` passes.
 
 ## Test plan
@@ -220,6 +220,38 @@ No new test module; each module below keeps its speed tier.
   window edge, and compare with `roadmap-all.png`, `roadmap-meta-tools.png` and
   `roadmap-hover-dark.png`. Record the result under *As shipped*.
 
+### Test record (2026-12-26)
+
+- `uv run pytest -q` over `tests/test_dashboard_page_logic.py` (runs `tests/js/page_logic.test.js`),
+  `tests/test_dashboard_assets.py`, `tests/test_dashboard_layout.py` (headless Chromium),
+  `tests/test_dashboard_roadmap.py`, `tests/test_dashboard_roadmap_actions.py`,
+  `tests/test_roadmap_view.py` and `tests/test_roadmap_map.py`: 275 passed. The one later change is
+  the font weight of an idea's title; `test_dashboard_assets.py` and the idea and roadmap layout
+  tests were run again after it.
+- `python3 tools/dashboard_contrast.py` and `python3 tools/test_tiers.py --check` exit 0. No new
+  colour pair was needed.
+- The affected-test selection was left to gating.
+
+### As shipped (2026-12-26)
+
+- The ideas fixture is its own document from the real builder (`ideas_fixture`), so the SPEC-0690
+  fixtures keep their counts. One SPEC-0690 page test now opens the idea chain of its fixture
+  before it reads a block of it.
+- A folded or folded-out chain lane has no phone fold button: the chain line is its fold.
+- A card names an epic that is not on the map by its id (`in epic SPEC-NNNN`).
+- Closing the panel returns the focus to the block without showing its card.
+- When the focused `Newer` or `Older` becomes disabled, the focus moves to the other one.
+- `last changed` shows `updated` as the document gives it.
+- Manual verification: instead of a second server, this tree's static page was run in headless
+  Chromium on the documents the running dashboard answered (`GET` only; 45 map items, about 700
+  ideas). Screenshots at 1440 and 390 px, light and dark, showed the open group, the shared line, a
+  shown chain with its line, and the hover card. A script paged, searched and used each filter,
+  opened an ideas-only project from the shared line, and focused every block (19) with its card
+  inside the list's sides; the card, the search text, the page and the focus held across the timed
+  refresh, and `Escape` and blur removed the card. Below-or-above placement is covered by the page
+  test. Against the three captures, the selector and the rules between projects stay as SPEC-0690
+  drew them (non-goals).
+
 ## Rollout / migration
 
 One change to the static page; the server document is unchanged, so reverting restores the SPEC-0690
@@ -231,11 +263,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
