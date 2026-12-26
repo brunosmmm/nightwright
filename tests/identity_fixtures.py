@@ -56,3 +56,10 @@ class Store:
         doc = {"id": cid, "state": state, "created_at": "2026-12-20T00:00:00", **fields}
         (directory / "state.json").write_text(json.dumps(doc))
         return doc
+
+
+def without_names_files(tree: dict) -> dict:
+    """A data-dir listing without what a dashboard build may write (SPEC-0692): the link cache,
+    the colors file and its lock."""
+    own = ("cache", "identity-links.json", "project-colors.json", "project-colors.json.lock")
+    return {k: v for k, v in tree.items() if Path(k).name not in own}

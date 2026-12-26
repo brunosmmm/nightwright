@@ -88,6 +88,7 @@
     var costText = cost === null ? "cost not available" : usd(cost) + (cap === null ? " · no cap" : " of " + usd(cap));
     return {
       label: s ? s.label || doc.campaign : doc.campaign, title: s ? s.title || "" : "",
+      identity: s && s.identity ? s.identity : null, specId: s ? s.spec_id || null : null,
       state: s ? capital(words(s.state).toLowerCase()) : "state not available",
       wall: wall === null ? "time not available" : dur(wall),
       time: time, timeText: timeText, cost: costText,

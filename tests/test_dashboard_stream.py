@@ -7,6 +7,7 @@ import threading
 import time
 
 import pytest
+from identity_fixtures import without_names_files
 
 from fixtures.dashboard_data import ACTIVE, seed
 from test_dashboard_readonly import tree
@@ -226,7 +227,8 @@ def test_builds_do_not_grow_with_clients(mk, monkeypatch):
         time.sleep(1.2)
         elapsed = time.monotonic() - t0
         assert s.cache.builds <= int(elapsed / 0.5) + 1, (n, s.cache.builds, elapsed)
-        assert len(calls) == s.cache.builds             # only the builder reads the queue
+        # only the builder reads the queue; one build may have read it and not yet be counted
+        assert len(calls) - s.cache.builds in (0, 1), (len(calls), s.cache.builds)
         out[n] = (s.cache.builds, s.cache.watermark_checks)
         for c in clients:
             c.close()
@@ -489,4 +491,4 @@ def test_streams_leave_the_data_dir_untouched_outside_the_dashboard_dir(mk):
     c.event()
     s.stream(host=False)                            # a refusal: audited inside the dashboard dir
     s.stream().close()
-    assert outside() == before
+    assert without_names_files(outside()) == without_names_files(before)

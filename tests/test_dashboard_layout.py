@@ -20,7 +20,7 @@ from waits import WAIT_S
 pytestmark = pytest.mark.fast
 
 STATIC = Path(__file__).resolve().parent.parent / "src/nightwright/agentic/dashboard/static"
-SCRIPTS = ("flow.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "home.js", "app.js")
+SCRIPTS = ("flow.js", "worknames.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "home.js", "app.js")
 MEASURE = """
 setTimeout(function () {
   var box = function (e) {
@@ -1071,3 +1071,117 @@ def test_an_opened_items_runs_are_folded_and_stay_open(header_snapshot, campaign
     got, = framed(header_snapshot, tmp_path, stepped_campaign(campaign_doc), FOLD_MEASURE, [[1280, 680]])
     assert got["closed"] and got["summary"] == "Runs and cost" and got["inside"] >= 1, got
     assert got["kept"] and got["idle"], got
+
+
+# ---- SPEC-0692: the project tag and both numbers ------------------------------------------------
+
+NAMES_MEASURE = """
+setTimeout(function () {
+  var bad = [], d = document.documentElement;
+  var within = function (e) {                     /* `e` lies inside every box that clips it */
+    var r = e.getBoundingClientRect();
+    for (var p = e.parentElement; p && p !== document.body; p = p.parentElement) {
+      var s = getComputedStyle(p), b = p.getBoundingClientRect();
+      if (s.overflowX !== "visible" && (r.left < b.left - 1 || r.right > b.right + 1)) return false;
+      if (s.overflowY === "hidden" && (r.top < b.top - 1 || r.bottom > b.bottom + 1)) return false;
+    }
+    return r.width > 0 && r.right <= window.innerWidth + 1;
+  };
+  var check = function (where) {
+    document.querySelectorAll(where + " .pj, " + where + " .np").forEach(function (e) {
+      if (!e.getClientRects().length) return;
+      if (e.getClientRects().length > 1 || e.scrollWidth > e.clientWidth + 1 && e.clientWidth || !within(e))
+        bad.push([where, e.textContent]);
+    });
+  };
+  var all = function (q) { return Array.from(document.querySelectorAll(q)); };
+  var row = document.querySelector(".dock button.q");
+  if (row) row.click();
+  setTimeout(function () {
+    check("body");
+    var clipped = all(".grid button.it").filter(function (c) { return c.scrollHeight > c.clientHeight + 1; })
+      .map(function (c) { return c.textContent.slice(0, 40); });
+    all(".dock .panel button.q").forEach(function (r) {      /* no row is cut off by its panel */
+      var p = r.closest(".panel").getBoundingClientRect();
+      if (r.getClientRects().length && r.getBoundingClientRect().bottom > p.bottom + 1)
+        clipped.push(r.textContent.slice(0, 40));
+    });
+    var panels = all(".dock .panel").map(function (p) {
+      var more = p.querySelector("h2 button");
+      return { rows: p.querySelectorAll("button.q").length,
+               more: more && !more.hidden ? parseInt(more.textContent, 10) : 0 };
+    });
+    var more = document.querySelector(".grid .more b");
+    var out = document.body.appendChild(document.createElement("pre"));
+    out.id = "layout";
+    out.textContent = JSON.stringify({ bad: bad, clipped: clipped, panels: panels,
+      cards: all(".grid button.it").length, folded: more ? parseInt(more.textContent.slice(2), 10) : 0,
+      wide: d.scrollWidth - window.innerWidth, tags: all(".pj").length,
+      text: document.body.textContent, title: document.title });
+    if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+  }, 300);
+}, 600);
+"""
+
+
+def named(base, n, queued):
+    """`crowded` with names: cross-project waits on a `BOARDWRIGHT-0002` item and a needs-you bar."""
+    def ident(project, i, spec=None, **more):
+        return {"project": project, "kind": "work", "idea_id": f"IDEA-{1600 + i}",
+                "spec_id": spec or f"SPEC-{i:04d}", **more}
+    board = ident("boardwright", 8, "BOARDWRIGHT-0002")
+    snap = crowded(base, n, 1, queued)
+    snap["project_slots"] = {"Meta-Tools": 1, "boardwright": 2, "comfort-assistant": 3}
+    for i, row in enumerate(snap["active"]):
+        row.update(project="comfort-assistant", identity=ident("comfort-assistant", i))
+    snap["active"][0].update(project="boardwright", spec_id="BOARDWRIGHT-0002", identity=board)
+    for i, row in enumerate(snap["backlog"]["rows"]):
+        row.update(project="comfort-assistant", ready=False, blocked_by=["waiting on BOARDWRIGHT-0002 (accepted)"],
+                   identity=ident("comfort-assistant", i, refs={"BOARDWRIGHT-0002": board}))
+    for i, row in enumerate(snap["delivered"]):
+        row.update(project="comfort-assistant", identity=ident("comfort-assistant", i))
+    snap["inbox"]["escalations"][0]["identity"] = board
+    return snap
+
+
+@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("n,queued", [(3, 3), (9, 16)])
+def test_tags_and_numbers_are_whole(header_snapshot, tmp_path, width, height, n, queued):
+    (tmp_path / "home.html").write_text(page(named(header_snapshot, n, queued), NAMES_MEASURE),
+                                        encoding="utf-8")
+    frame = tmp_path / "names.html"
+    frame.write_text(
+        '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+        'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+        'p.textContent = e.data; });</script>'
+        f'<iframe src="home.html" style="border:0;width:{width}px;height:{height}px"></iframe></body>',
+        encoding="utf-8")
+    got = measure(frame, max(width, 800))
+    text = got.pop("text")
+    assert not got["bad"] and not got["clipped"] and got["wide"] <= 0 and got["tags"], got
+    assert "waits for boardwrightIDEA-1608 / BOARDWRIGHT-0002" in text, got
+    assert got["cards"] + got["folded"] == n, got
+    for panel in got["panels"]:
+        assert panel["rows"] + panel["more"] == queued, got
+
+
+@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+def test_the_campaign_header_names_the_item_whole(header_snapshot, campaign_doc, tmp_path, width, height):
+    doc = json.loads(json.dumps(campaign_doc))
+    doc["state"].update(title="A very long campaign title " * 6, identity={
+        "project": "comfort-assistant", "kind": "work", "idea_id": "IDEA-1608",
+        "spec_id": "BOARDWRIGHT-0002"})
+    doc["project_slots"] = {"comfort-assistant": 3}
+    (tmp_path / "home.html").write_text(page(header_snapshot, NAMES_MEASURE, drill=doc), encoding="utf-8")
+    frame = tmp_path / "campaign.html"
+    frame.write_text(
+        '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+        'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+        'p.textContent = e.data; });</script>'
+        f'<iframe src="home.html#/c/{doc["campaign"]}" style="border:0;width:{width}px;height:{height}px">'
+        '</iframe></body>', encoding="utf-8")
+    got = measure(frame, max(width, 800))
+    text = got.pop("text")
+    assert not got["bad"] and got["wide"] <= 0, got
+    assert "comfort-assistantIDEA-1608 / BOARDWRIGHT-0002" in text, got
+    assert got["title"] == "IDEA-1608 / BOARDWRIGHT-0002 \u00b7 comfort-assistant \u00b7 nightwright", got

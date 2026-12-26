@@ -171,7 +171,8 @@ def build(cfg, cid, reader=None) -> dict | None:
     except Exception as e:                               # noqa: BLE001
         doc["current_run"], doc["running"] = None, False
         doc["current_run_error"] = _error(e)["error"]
-    return doc
+    from . import identity_doc as ID
+    return ID.annotate(cfg, doc)                        # SPEC-0692
 
 
 class Tailer:

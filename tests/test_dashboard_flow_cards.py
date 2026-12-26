@@ -4,6 +4,7 @@ import datetime as dt
 import json
 
 import pytest
+from identity_fixtures import without_names_files
 
 from fixtures.dashboard_data import ACTIVE, LOOPING, PAUSED, seed_flow
 from test_dashboard_cli import run_nw
@@ -256,7 +257,7 @@ def test_rev_is_stable_and_a_build_writes_nothing(fx):
     assert [r["flow"] for r in _rows(later).values()] == [r["flow"] for r in _rows(a).values()]
     assert [r.get("progress") for r in _rows(later).values()] == \
         [r.get("progress") for r in _rows(a).values()]
-    assert tree(fx["data"]) == before
+    assert without_names_files(tree(fx["data"])) == without_names_files(before)
 
 
 def test_cli_json_has_the_definition_and_the_overlays(fx):

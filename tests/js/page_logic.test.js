@@ -3878,3 +3878,95 @@ test("SPEC-0673 the main page's alarm bar says the data's time", async () => {
   await t.clock.advance(2000, settle);                       // the default answer is a 304
   assert.equal(t.text("h-alarm"), "");
 });
+
+// ---- SPEC-0692: the project tag and both numbers on every item ----------------------------
+
+const NAMES = require(path.join(STATIC, "worknames.js"));
+const ident = (project, idea, spec, more = {}) => ({ project, kind: "work", idea_id: idea, spec_id: spec, ...more });
+const SLOTS = { "Meta-Tools": 1, boardwright: 2, "comfort-assistant": 3 };
+
+test("SPEC-0692 names: the parts are separate and a row without a project reads no project", () => {
+  const doc = new Document([]);
+  assert.equal(NAMES.workName(ident("P", "IDEA-1132", "none")), "IDEA-1132 / no spec yet");
+  assert.equal(NAMES.workName(ident("P", "none", "none", { kind: "repair" }), "revert #4"), "revert #4");
+  const name = NAMES.nameNode(doc, ident("P", "IDEA-1630", "SPEC-0655"));
+  assert.deepEqual(name.children.filter((c) => c.nodeType === 1).map((c) => c.textContent), ["IDEA-1630 /", "SPEC-0655"]);
+  const tag = NAMES.tagNode(doc, "boardwright", SLOTS);
+  assert.ok(tag.classList.contains("pj-s2") && tag.textContent === "boardwright");
+  const none = NAMES.tagNode(doc, "not recorded", SLOTS);
+  assert.equal(none.textContent, "no project");
+  assert.equal(none.classList.toString(), "pj");
+});
+
+test("SPEC-0692 waits: each kind reads from the ref keys, a target of another project tagged", () => {
+  const q = (campaign, position, refs, over = {}) => ({ campaign, position, project: "comfort-assistant",
+    ready: false, why: "spec status is draft", blocked_by: refs ? ["waiting on x (y)"] : ["spec status is draft"],
+    identity: ident("comfort-assistant", "IDEA-9", "none", refs ? { refs } : {}), ...over });
+  const bw = ident("boardwright", "IDEA-2", "BOARDWRIGHT-0002");
+  const own = ident("comfort-assistant", "IDEA-3", "SPEC-3");
+  const view = HOME.homeView(hsnap({
+    active: [item("R", { spec_id: "BOARDWRIGHT-0002", project: "boardwright", identity: bw })],
+    needs_you: [item("Y", { spec_id: "SPEC-3", project: "comfort-assistant", identity: own })],
+    backlog: { count: 4, rows: [q("a", 1, { "BOARDWRIGHT-0002": bw }), q("b", 2, { "SPEC-3": own }),
+                                q("c", 3, { "SPEC-77": ident("comfort-assistant", "not recorded", "SPEC-77") }),
+                                q("d", 4, null)] },
+  }));
+  assert.deepEqual(view.queue.map((x) => [x.kind, x.say]), [["run", "IDEA-2 / BOARDWRIGHT-0002"],
+    ["you", "waits for you"], ["why", "no idea / SPEC-77"], ["why", "spec status is draft"]]);
+  assert.deepEqual(view.queue.map((x) => x.target && x.target.tag), ["boardwright", null, null, null]);
+});
+
+test("SPEC-0692 home: cards, rows and hover cards show the tag and both numbers", async () => {
+  const who = ident("Meta-Tools", "IDEA-1630", "SPEC-0655");
+  const t = await homePage(hsnap({ project_slots: SLOTS,
+    active: [item("A", { project: "Meta-Tools", identity: who })],
+    delivered: [item("D", { state: "MERGED", finished_age_s: 100, identity: who })],
+    backlog: { count: 1, rows: [{ campaign: "Q", position: 1, project: "boardwright", blocked_by: [], ready: true,
+                                  identity: ident("boardwright", "IDEA-2", "none") }] },
+    spec_reviews: [{ spec_id: "SPEC-0655", status: "failed", identity: who }],
+    main: { red: [{ project: "boardwright", fix_campaign: null, opened_at: at(60), failing: [] }] } }));
+  const body = t.doc.getElementById("h-body");
+  assert.deepEqual(byClass(body, "pj").map((e) => e.textContent), ["Meta-Tools", "boardwright", "Meta-Tools"]);
+  assert.deepEqual(byClass(body, "nm").map((e) => e.textContent),
+                   ["IDEA-1630 / SPEC-0655", "IDEA-2 / no spec yet", "IDEA-1630 / SPEC-0655"]);
+  assert.doesNotMatch(body.textContent, /ago|S-A|S-D/);
+});
+
+test("SPEC-0692 home: a row without identity shows what it showed", async () => {
+  const t = await homePage(hsnap({ active: [item("A")] }));
+  const body = t.doc.getElementById("h-body");
+  assert.equal(byClass(body, "pj").length, 0);
+  assert.match(body.textContent, /S-A/);
+});
+
+test("SPEC-0692 tab title: named once the campaign loads, restored on leaving", async () => {
+  for (const [identity, label, want] of [
+    [ident("Meta-Tools", "IDEA-1630", "SPEC-0655"), "SPEC-0655", "IDEA-1630 / SPEC-0655"],
+    [ident("Meta-Tools", "IDEA-1132", "none"), "IDEA-1132", "IDEA-1132 / no spec yet"],
+    [ident("Meta-Tools", "none", "none", { kind: "repair" }), "fixforward:abc#31", "fixforward #31"],
+  ]) {
+    const t = setup({ hash: "#/c/C1" });
+    const doc = { schema: "nw.dashboard.campaign.v1", campaign: "C1", project_slots: SLOTS,
+                  state: { state: "MERGED", label, identity } };
+    const answer = (url) => (url.includes("/api/campaigns/") ? resp(200, doc, {}) : resp(200, snap(), {}));
+    for (let i = 0; i < 8; i++) t.script.push((() => { const at = i; return () => answer(t.calls[at].url); })());
+    t.app.start();
+    assert.equal(t.doc.title, "C1 \u00b7 nightwright");
+    for (let i = 0; i < 4; i++) await settle();
+    assert.equal(t.doc.title, `${want} \u00b7 Meta-Tools \u00b7 nightwright`);
+    t.location.hash = "";
+    t.env.document.title = t.doc.title;
+    t.app.route();
+    assert.equal(t.doc.title, "nightwright");
+  }
+});
+
+test("SPEC-0692 inbox card and campaign header: tag and name, the link unchanged", async () => {
+  const who = ident("Meta-Tools", "IDEA-1630", "SPEC-0655");
+  const t = await homePage(hsnap({ project_slots: SLOTS, inbox: { parks: [], escalations: [
+    { ...E1("ESC-1"), label: "SPEC-0655", identity: who }] } }));
+  t.trigger("esc:ESC-1").click();
+  const pv = t.doc.getElementById("h-pv");
+  assert.deepEqual(byClass(pv, "nm").map((e) => e.textContent).slice(0, 1), ["IDEA-1630 / SPEC-0655"]);
+  assert.equal(byClass(pv, "pj")[0].textContent, "Meta-Tools");
+});

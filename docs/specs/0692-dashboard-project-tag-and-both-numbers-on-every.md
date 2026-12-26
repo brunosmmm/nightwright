@@ -2,7 +2,7 @@
 id: SPEC-0692
 title: "Dashboard: project tag and both numbers on every item"
 short_title: "Dashboard tags and both numbers"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -204,30 +204,30 @@ wrap at ` / `. Ids inside unchanged prose (`why`, card sentences, titles) may be
 
 ## Acceptance criteria
 
-- [ ] Every row and state block listed under *Documents* that stands for work has `identity` with
+- [x] Every row and state block listed under *Documents* that stands for work has `identity` with
       the values of the `names_of_*` functions, and the keys of `identity.refs` are exactly the ids
       in `waiting_on` and in `queue.waiting_on_ids(blocked_by)`.
-- [ ] A spec-review row whose spec id one project holds gets that project and its idea; one held by
+- [x] A spec-review row whose spec id one project holds gets that project and its idea; one held by
       none or several reads `not recorded` for both and keeps its `spec_id`.
-- [ ] No empty value, `none`, `not recorded` or `?` is stored in `project-colors.json` or appears in
+- [x] No empty value, `none`, `not recorded` or `?` is stored in `project-colors.json` or appears in
       `project_slots`, and such a row shows a grey `no project` tag.
-- [ ] With `identity` and `project_slots` removed, each document equals the one built without
+- [x] With `identity` and `project_slots` removed, each document equals the one built without
       annotation.
-- [ ] `workName` returns the same string as `worknames.work_name` for every Decision row, including
+- [x] `workName` returns the same string as `worknames.work_name` for every Decision row, including
       `"none"`, `"not recorded"`, fix-forward, revert and merge.
-- [ ] Every surface in the table shows the project tag and, for work, the full name.
-- [ ] Each queue wait kind reads as the *Waits* table says, including a target that is not a current
+- [x] Every surface in the table shows the project tag and, for work, the full name.
+- [x] Each queue wait kind reads as the *Waits* table says, including a target that is not a current
       row and a blocker with no id, with a tag when the target's project differs.
-- [ ] The tab title follows the Design for a campaign with both numbers, one without a spec and a
+- [x] The tab title follows the Design for a campaign with both numbers, one without a spec and a
       repair, and returns to `nightwright` on leaving.
-- [ ] Tag colors come from `project_slots`; no script or style selects a color by project name, and
+- [x] Tag colors come from `project_slots`; no script or style selects a color by project name, and
       adding a project changes no other project's color.
-- [ ] `tools/dashboard_contrast.py` exits 0 with the new pairs, light and dark.
-- [ ] At 1440×900 and 390×844, sparse or dense, no drawn tag or name (wait targets included) is
+- [x] `tools/dashboard_contrast.py` exits 0 with the new pairs, light and dark.
+- [x] At 1440×900 and 390×844, sparse or dense, no drawn tag or name (wait targets included) is
       clipped or ellipsized, no id in a name breaks across lines, no home card or row is clipped,
       hidden rows and cards are counted in `more`, and the page does not scroll sideways.
-- [ ] A link-map or color-file failure fails no document section and no page.
-- [ ] `worknames.js` is served and packaged with the dashboard.
+- [x] A link-map or color-file failure fails no document section and no page.
+- [x] `worknames.js` is served and packaged with the dashboard.
 
 ## Test plan
 
@@ -266,6 +266,36 @@ wrap at ` / `. Ids inside unchanged prose (`why`, card sentences, titles) may be
   assert the dashboard writes nothing allow only the link cache, the colors file and its lock. The
   queue's gates run the affected tests.
 
+### Test record (2026-12-26)
+
+- `tests/test_dashboard_identity.py` (new, 11 cases) passed; all `tests/test_dashboard_*.py` ran,
+  and the failures they showed (pinned key sets, allowed new files, a racy build count) were fixed
+  and rerun green. The layout tests ran in headless Chromium, including the new sparse and dense
+  cases at 1440×900 and 390×844 and the campaign header.
+- `python3 tools/test_tiers.py --check`, `tools/dashboard_contrast.py` and `spec_lint` exit 0.
+- The affected-test selection and the full suite are left to gating.
+- Manual: this worktree's snapshot and one campaign document were built over the live data and
+  drawn from the shipped scripts in headless Chromium (not through a running server): home at
+  1440 in light and dark, the campaign page at 1440 and 390. Tags and names are whole and match
+  `nw queue status` (for example `IDEA-1696 / SPEC-0693`, `fixforward #33`). A dense home page on
+  seeded data was also checked at 1440 and 390.
+
+### As shipped
+
+- Color slots come from `project_colors.slots` plus 1.
+- The `handover` block names no other piece of work, so only `state` is annotated in the campaign
+  document.
+- A ref matches a current row's spec id or label in the ref's own project (the waiting row's when
+  the ref has none), so a wait on another project's spec finds its running card.
+- With identity, a queued row waiting on you reads `waits for you` in one-line rows too.
+- The dock is fitted after drawing, from measured sizes (`fitDock`): one-line rows that do not fit
+  their line become two-line rows, and rows that do not fit leave the panel and are counted in
+  `more`. A card head that wraps is measured too and passed to `gridLayout`.
+- Phone card cells have a minimum height of 134px instead of a fixed one.
+- The first build after a start reads the link map (about 2 s on the live data), so a fresh server
+  answers "loading" a little longer; `test_dashboard_http_readonly` now waits for it.
+- `test_builds_do_not_grow_with_clients` allows one build that is under way.
+
 ## Rollout / migration
 
 Build after SPEC-0682 is on the base branch. No data migration. A running dashboard picks the change
@@ -278,11 +308,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

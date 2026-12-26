@@ -29,6 +29,7 @@ RUNPAGE_SOURCE = "runpage.js"                               # SPEC-0648
 PAGE_SOURCE = "app.js"                                      # .../dashboard/static/
 FLOW_SOURCE = "flow.js"                                     # SPEC-0610, beside it
 LANES_SOURCE = "lanes.js"                                   # SPEC-0638
+NAMES_SOURCE = "worknames.js"                               # SPEC-0692
 NODE_DRIVERS = ("tests/test_dashboard_page_logic.py", "tests/test_dashboard_page.py")
 
 
@@ -134,6 +135,7 @@ def test_the_full_flow_graph_scrolls_in_its_box_at_full_width():
                                             (LANES_SOURCE, NODE_DRIVERS[:1]),
                                             (RUNPAGE_SOURCE, NODE_DRIVERS[:1]),
                                             ("runpanels.js", NODE_DRIVERS[:1]),
+                                            (NAMES_SOURCE, NODE_DRIVERS[:1]),
                                             ("runitems.js", ("tests/test_dashboard_run_items.py",)),
                                             ("theme.js", ("tests/test_dashboard_theme.py",))])
 def test_an_app_js_edit_selects_the_node_driving_tests(source, drivers):

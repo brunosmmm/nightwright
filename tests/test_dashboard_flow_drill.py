@@ -9,6 +9,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+from identity_fixtures import without_names_files
 from click.testing import CliRunner
 
 from fixtures.dashboard_data import DRILL, seed_drill
@@ -103,7 +104,7 @@ def test_building_writes_nothing(cfg):
                 for p in root.rglob("*")}
     before = tree()
     CP.build(cfg, DRILL)
-    assert tree() == before
+    assert without_names_files(tree()) == without_names_files(before)
 
 
 def test_run_rows_equal_the_history_runs(cfg):

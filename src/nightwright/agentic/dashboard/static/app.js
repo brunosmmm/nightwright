@@ -259,6 +259,7 @@ function createApp(env) {
   /* SPEC-0638: the roadmap's lane layout (lanes.js) */
   var lanesLib = env.lanes || (typeof window !== "undefined" ? window.nwLanes : require("./lanes.js"));
   var homeLib = env.home || (typeof window !== "undefined" ? window.nwHome : require("./home.js"));
+  var namesLib = env.names || (typeof window !== "undefined" ? window.nwNames : require("./worknames.js"));
   if (env.onResize) env.onResize(function () { onRoadResize(); if (dv.cid && dv.doc) { hideTip(); renderRun(); renderChart(); renderPane(); } });
   doc.addEventListener("keydown", function (ev) { if (ev && ev.key === "Escape") closePanel(); });
   var st = {
@@ -415,6 +416,15 @@ function createApp(env) {
 
   /* A campaign link (SPEC-0430): a button that sets the #/c/<cid> route (no href attribute is
      ever written from data, SPEC-0413's guard). */
+  /* SPEC-0692: the short name a merge or a repair keeps as its name */
+  function presentName(identity, label, specId, cid) {
+    return homeLib.shortId({ label: label, kind: identity.kind, spec_id: specId, campaign: cid });
+  }
+  /* the tag and name of one item, from a row's `identity` and its document's `project_slots` */
+  function named(identity, slots, fallback, tag) {
+    return [namesLib.tagNode(doc, identity.project, slots), namesLib.nameNode(doc, identity, fallback, tag)];
+  }
+
   function link(text, cid) {
     return button(text, "camp", function () {
       env.location.hash = "#/c/" + encodeURIComponent(cid);
@@ -618,8 +628,16 @@ function createApp(env) {
     if (!bare) {
       var head = el("div", "head");
       head.appendChild(el("span", "id", e.id));
-      if (e.campaign) head.appendChild(link(labelOf(e), e.campaign));
-      else head.appendChild(el("span", "who", labelOf(e)));
+      var who = null;
+      if (e.identity) {
+        var parts = named(e.identity, (st.snap || {}).project_slots,
+                          presentName(e.identity, e.label, e.spec_id, e.campaign), "span");
+        head.appendChild(parts[0]);
+        who = parts[1];
+      }
+      var at = e.campaign ? link(who ? "" : labelOf(e), e.campaign) : el("span", "who", who ? null : labelOf(e));
+      if (who) at.appendChild(who);
+      head.appendChild(at);
       d.appendChild(head);
     }
     if (auto) d.appendChild(el("p", "auto", "auto-applied: " + (e.auto_answer || "") + " — you may reverse it once"));
@@ -2024,6 +2042,7 @@ function createApp(env) {
     var cid = routeCid();
     showViews(cid);
     if (cid === dv.cid) return;
+    doc.title = cid ? cid + " \u00b7 nightwright" : "nightwright";     /* SPEC-0692 */
     closeTail();
     dv.cid = cid;
     dv.doc = null;
@@ -2106,9 +2125,18 @@ function createApp(env) {
     return fn(v);
   }
 
+  /* SPEC-0692: the tab names the item, once its document says what it is */
+  function tabTitle(s) {
+    if (!s || isErr(s) || !s.identity) return;
+    var name = namesLib.workName(s.identity, presentName(s.identity, s.label, s.spec_id, dv.cid));
+    doc.title = [name, namesLib.has(s.identity.project) ? s.identity.project : "no project", "nightwright"]
+      .join(" \u00b7 ");
+  }
+
   function renderDrill() {
     var d = dv.doc;
     var s0 = d.state;
+    tabTitle(s0);
     var h = parkedNow(d);
     if (h && dv.park !== h.parked_at) {       /* another park: what was typed or said is about the last one */
       dv.park = h.parked_at;
@@ -2292,6 +2320,7 @@ function createApp(env) {
       var keep = check("Keep the worktree on disk", a.keep, function (on) { a.keep = on; });
       keyed("keep", keep.children[0]);
       form.appendChild(keep);
+      identLine(form);
       form.appendChild(submit("Preview", planAct));
     } else {
       form.appendChild(field("textarea", "Message to the conductor", a.text, function (v) { a.text = v; }));
@@ -2299,6 +2328,16 @@ function createApp(env) {
     }
     box.appendChild(form);
     return box;
+  }
+
+  /* SPEC-0692: which item the form acts on */
+  function identLine(form) {
+    var s = dv.doc && dv.doc.state;
+    if (!s || !s.identity) return;
+    var line = el("div", "ident-line");
+    named(s.identity, dv.doc.project_slots, presentName(s.identity, s.label, s.spec_id, dv.cid))
+      .forEach(function (n) { line.appendChild(n); });
+    form.appendChild(line);
   }
 
   /* busy is said, not `disabled`: a disabled button would drop the keyboard focus */
@@ -2338,6 +2377,7 @@ function createApp(env) {
     var f = field("input", "New cost cap in USD (optional" + (cap === null ? ")" : ", now " + formatUsd(cap) + ")"), a.cap, function (v) { a.cap = v; });
     f.children[1].setAttribute("inputmode", "decimal");
     form.appendChild(f);
+    identLine(form);
     form.appendChild(submit("Preview", planAct));
   }
 
@@ -2620,11 +2660,18 @@ function createApp(env) {
     gauge.push(el("span", "ident-of muted", i.of));
     var title = el("span", "ident-title", i.title);
     title.setAttribute("title", i.title);
-    putKeepingFocus("drill-ident", [el("strong", "ident-label", i.label), title, el("span", "ident-state", i.state),
+    var who = [el("strong", "ident-label", i.label)];
+    if (i.identity) {
+      who = named(i.identity, dv.doc && dv.doc.project_slots,
+                  presentName(i.identity, i.label, i.specId, dv.cid), "strong");
+      who[1].classList.add("ident-label");
+      who[1].classList.add("ident-name");
+    }
+    putKeepingFocus("drill-ident", who.concat([title, el("span", "ident-state", i.state),
       identButton("time", "ident-time", i.timeText, "Total time " + i.wall + "; time per stage", [el("b", "", i.wall)]),
       identButton("cost", "ident-cost", i.costDetail, "Cost " + i.cost + "; cost, cap and typical cost", gauge)]
       .concat(i.gaps.length ? [identButton("gaps", "ident-gaps msg err", "ledger incomplete: " + i.gaps.join("; "),
-                                           "ledger incomplete; the gaps", [el("span", "", "ledger incomplete")])] : []));
+                                           "ledger incomplete; the gaps", [el("span", "", "ledger incomplete")])] : [])));
   }
 
   function notesCount(o) {
