@@ -65,6 +65,10 @@ Read the spec's Decision, Design, Acceptance criteria and Test plan, then the di
   `path_traversal`, `secrets`, `subprocess`; any other finding leaves `category` out. A
   `major` or `must_fix` security finding always blocks the campaign.
 
+**Post-merge criteria (SPEC-0675).** When the request says `accept_postmerge` is on, an unticked
+`(post-merge)` box, an unticked Definition of done "Acceptance criteria" box and status
+`in-progress` are not findings.
+
 ## Verdict
 
 Finish with ONE JSON object and nothing after it:

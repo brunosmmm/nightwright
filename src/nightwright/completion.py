@@ -59,6 +59,8 @@ FREE_TEXT_NAMES = frozenset({
     "note",
     "reason",
     "why",
+    "evidence",
+    "criterion",
     "summary",
     "query",
     "since",

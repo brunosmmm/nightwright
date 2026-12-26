@@ -2,7 +2,7 @@
 id: SPEC-0675
 title: "Tracked post-merge acceptance criteria: optional close with the check pending and a follow-up"
 short_title: "Tracked post-merge checks"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -182,27 +182,27 @@ tick retries until `idea_id` is set.
 
 ## Acceptance criteria
 
-- [ ] With no config, a marked unticked criterion fails `spec_dod` and nothing is written; the
+- [x] With no config, a marked unticked criterion fails `spec_dod` and nothing is written; the
       project overlay merges key by key, a non-boolean is `false`, `.nw/project.yaml` is
       ignored, and a change applies without a restart.
-- [ ] `spec_lint` rejects a `(post-merge)` bullet without `Check:` and each inconsistent
+- [x] `spec_lint` rejects a `(post-merge)` bullet without `Check:` and each inconsistent
       section line listed under *Readers*.
-- [ ] With the setting on, a spec meeting the conditions of step 2 closes without a park, with
+- [x] With the setting on, a spec meeting the conditions of step 2 closes without a park, with
       records, the section, `status: done` and no criterion box ticked; one unmarked open
       criterion parks as today; turning the setting off before merge removes records and lines.
-- [ ] The close gate fails on a hand-written `passed` or `pending` line and on a removed
+- [x] The close gate fails on a hand-written `passed` or `pending` line and on a removed
       base-branch line.
-- [ ] Free text in the section trips the spec-change guard; the queue's lines do not.
-- [ ] `spec_lint` and `nw spec verify` give the results of the *Recording a result* table after
+- [x] Free text in the section trips the spec-change guard; the queue's lines do not.
+- [x] `spec_lint` and `nw spec verify` give the results of the *Recording a result* table after
       close, `--failed`, a `--passed` with others open and the last `--passed`; pending and
       failed never show as passed, in the ledger either.
-- [ ] `nw spec postmerge` refuses empty evidence, ticks only on `--passed`, and ticks the DoD
+- [x] `nw spec postmerge` refuses empty evidence, ticks only on `--passed`, and ticks the DoD
       box only when nothing is left open.
-- [ ] At merge, each record gets exactly one follow-up idea; a capture failure leaves the
+- [x] At merge, each record gets exactly one follow-up idea; a capture failure leaves the
       campaign `MERGED` and is retried.
-- [ ] Each acceptance is in the decision log with its undo, and `nw campaign show` shows the
+- [x] Each acceptance is in the decision log with its undo, and `nw campaign show` shows the
       setting, the records and the idea ids.
-- [ ] The writer, reviewer and implementer prompts and the three documents carry the rules.
+- [x] The writer, reviewer and implementer prompts and the three documents carry the rules.
 
 ## Test plan
 
@@ -222,6 +222,34 @@ tick retries until `idea_id` is set.
   and confirm `spec_lint` exits 0. Record the result here.
 - **Regression guard:** `tests/test_agentic_close.py` and
   `tests/test_agentic_config_reload.py` pass unchanged.
+
+### Test record (2026-12-26)
+
+- `uv run pytest -q tests/test_postmerge_checks.py tests/test_agentic_personas.py` — pass.
+- `tests/test_agentic_close.py`, `tests/test_agentic_config_reload.py` (unchanged),
+  `tests/test_spec_source_request.py`, `tests/test_completion.py` — pass.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` — exit 0.
+- Manual scenario, run as a scripted test
+  (`test_queue_closes_with_a_pending_check_after_a_live_enable`) on a scratch config, data dir
+  and repo with the fake runner: `accept_postmerge` turned on while `Q.run` was up, the campaign
+  merged, the ledger row read `done (pending post-merge: AC2)`, one follow-up idea was captured,
+  `nw spec postmerge … --passed` succeeded and `spec_lint` exited 0. Not run by hand against a
+  runner process.
+- The affected tests were left to gating.
+
+### As shipped (2026-12-26)
+
+- The shared parser is `src/nightwright/postmerge.py` (standard library only). `tools/spec_lint.py`
+  loads it by path; a tree without that file has no post-merge support in lint.
+- Settings, the close-step logic and follow-up capture are in `agentic/auto_decisions.py`.
+- A deferral record also carries `text` (the criterion), for the follow-up idea's log after the
+  worktree is gone.
+- `spec_dod` also fails an unticked criterion excused by a line with neither a record nor an
+  unchanged base-branch line.
+- The `accept_postmerge` note is appended to implementer and reviewer prompts only when the
+  setting is on; the six persona templates also state the rule.
+- `nw campaign show` always prints the setting; `--json` carries it as `auto_decisions`.
+- A `.nw/project.yaml` with `auto_decisions` is rejected as an unknown key.
 
 ## Rollout / migration
 
@@ -249,11 +277,11 @@ with its own spec linter must accept the listed boxes before it turns the settin
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

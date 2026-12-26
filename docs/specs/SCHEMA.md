@@ -74,6 +74,26 @@ consistently and the ledger can link to stable anchors:
 Use `[[SPEC-NNNN]]`-style references in prose by linking to the file:
 `[SPEC-0001](./0001-package-refactor-and-xdg-layout.md)`.
 
+## Post-merge checks
+
+A criterion that cannot be observed before merge may be marked
+([SPEC-0675](./0675-optional-configurable-automatic-decisions-for.md)):
+`- [ ] (post-merge) <criterion>. Check: <how to check it>` (`Check:` may be on an indented
+continuation line; lint rejects a marked bullet without it). `AC<n>` is the 1-based position of a
+task bullet in Acceptance criteria.
+
+With `agentic.auto_decisions.accept_postmerge` on, the close step writes a `## Post-merge checks`
+section and sets `done` with the box unticked. Only the queue and `nw spec postmerge` write its
+lines:
+
+- `- AC<n> — pending — <campaign id> — <how to check>`
+- `- AC<n> — passed|failed <YYYY-MM-DD> — <campaign id> — <how to check> — evidence: <text>`
+
+The exception to the done rule: an unticked box passes only if it has the marker and a `pending`
+or `failed` line, and while such a line exists the Definition of done box starting "Acceptance
+criteria" may stay unticked. A `passed` line needs a ticked box, the other two an unticked one.
+Record a result with `nw spec postmerge SPEC-NNNN AC<n> --passed|--failed --evidence "…"`.
+
 ## Split remainders
 
 `## Split remainders` declares scope that was left out of a spec, in a form code can read

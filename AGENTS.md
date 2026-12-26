@@ -76,6 +76,10 @@ Cursor may load from `~/.claude/plugins` even when you are not using Claude Code
 A spec may be set `status: done` only when **all** of these are true:
 
 - [ ] Every item under **Acceptance criteria** is checked and actually true.
+      Exception (SPEC-0675): an unticked `(post-merge)` criterion with a `pending` or `failed` line
+      under `## Post-merge checks`, which also lets the Definition of done "Acceptance criteria"
+      box stay unticked. The queue writes the line when `accept_postmerge` is on; see
+      [`SCHEMA.md`](./docs/specs/SCHEMA.md). A post-merge check is not a Test plan step.
 - [ ] The **Test plan** has been executed: automated tests written and passing, and any
       manual verification performed and noted in the spec. While iterating outside a campaign,
       run only the **affected tests** (`python3 tools/affected_tests.py --run uv run pytest -q`,

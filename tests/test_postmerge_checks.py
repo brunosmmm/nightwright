@@ -1,0 +1,439 @@
+"""SPEC-0675: post-merge acceptance criteria. Temp config dir, data dir and repos; the gates are
+`true`."""
+import hashlib
+import importlib.util
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+from click.testing import CliRunner
+
+from nightwright import org as ORG
+from nightwright import postmerge as PM
+from nightwright import verify as V
+from nightwright.agentic import auto_decisions as AD
+from nightwright.agentic import close as CL
+from nightwright.agentic import decisions as DEC
+from nightwright.agentic import gitops as G
+from nightwright.agentic import project as P
+from nightwright.agentic import store
+from nightwright.cli import cli
+from nightwright.config import load_config
+
+pytestmark = pytest.mark.fast
+
+ROOT = Path(__file__).resolve().parent.parent
+REL = "docs/specs/0001-t.md"
+CID = "SPEC-0001-20261226-abcd"
+SPEC = """---
+id: SPEC-0001
+title: "Feature"
+status: in-progress
+owner: t
+created: 2026-12-26
+---
+
+## Context
+
+c
+
+## Decision
+
+d
+
+## Acceptance criteria
+
+- [x] the file exists
+- [ ] (post-merge) a real merge works.
+      Check: watch the next cadence job
+
+## Test plan
+
+- run the gates
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [x] Test plan executed.
+"""
+
+
+def _git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def _commit(repo, name, text):
+    path = Path(repo) / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", name)
+
+
+def _lint_module():
+    spec = importlib.util.spec_from_file_location("_lint_675", ROOT / "tools/spec_lint.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    for name in ("CONFIG", "DATA", "CACHE"):
+        monkeypatch.setenv(f"NW_{name}_DIR", str(tmp_path / name.lower()))
+    (tmp_path / "config").mkdir()
+
+    def configure(on=False, **agentic):
+        agentic.setdefault("auto_decisions", {"accept_postmerge": on})
+        (tmp_path / "config" / "config.yaml").write_text(yaml.safe_dump(
+            {"agentic": agentic, "org_files": [str(tmp_path / "ideas.org")],
+             "org_ideas_file": str(tmp_path / "ideas.org")}))
+        return load_config()
+
+    return configure
+
+
+def _world(tmp_path, cfg, text=SPEC):
+    root = tmp_path / "root"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    _commit(root, ".nw/project.yaml",
+            "schema: nw.project.v1\nproject: demo\nbase: main\n"
+            "gates:\n  - {name: g, cmd: 'true', timeout_s: 30, required: true}\n"
+            "merge: {policy: merge}\n")
+    wt = tmp_path / "wt"
+    G.worktree_add(root, wt, "nw/c1", "main")
+    _commit(wt, REL, text)
+    state = {"id": CID, "spec_id": "SPEC-0001", "project": "demo", "state": "CLOSING",
+             "repo": {"root": str(root), "base": "main", "branch": "nw/c1", "worktree": str(wt)},
+             "spec": {"rel_path": REL}, "counters": {}, "cost": {}}
+    cdir = store.campaign_dir(cfg, CID)
+    cdir.mkdir(parents=True)
+    accepted = text.replace("status: in-progress", "status: accepted").replace("- [x]", "- [ ]")
+    (cdir / "spec_at_open.md").write_text(accepted)
+    state["spec"]["sha256_at_open"] = hashlib.sha256(accepted.encode()).hexdigest()
+    store.write_state(cfg, CID, state)
+    return root, wt, state
+
+
+def _prepare(cfg, root, state):
+    return CL.prepare_close(cfg, state, P.load_project_config(root / ".nw" / "project.yaml"))
+
+
+# ---- settings -----------------------------------------------------------------------------------
+
+def test_settings_merge_and_reload(env):
+    assert AD.effective(env(), "demo") == ({"accept_postmerge": False}, [])
+    cfg = env(True, project_auto_decisions={"demo": {"accept_postmerge": False}})
+    assert AD.effective(cfg, "demo")[0]["accept_postmerge"] is False
+    assert AD.effective(cfg, "other")[0]["accept_postmerge"] is True
+    cfg = env(True, project_auto_decisions={"demo": {}})
+    assert AD.effective(cfg, "demo")[0]["accept_postmerge"] is True
+    got, problems = AD.effective(env("yes"), "demo")
+    assert got["accept_postmerge"] is False and "not a boolean" in problems[0]
+
+
+# ---- the close step -----------------------------------------------------------------------------
+
+def test_default_off_writes_nothing_and_the_project_file_cannot_turn_it_on(env, tmp_path):
+    cfg = env()
+    root, wt, state = _world(tmp_path, cfg)
+    path = root / ".nw" / "project.yaml"
+    other = tmp_path / "asks.yaml"
+    other.write_text(path.read_text() + "auto_decisions: {accept_postmerge: true}\n")
+    with pytest.raises(ValueError, match="auto_decisions: unknown key"):
+        P.load_project_config(other)
+    head = G.rev_parse(wt)
+    out = _prepare(cfg, root, state).outcome
+    assert out.next_state == "TRIAGING" and out.synthetic_gate["name"] == "spec-dod"
+    assert G.rev_parse(wt) == head and (wt / REL).read_text() == SPEC
+    assert not store.read_state(cfg, CID).get("deferrals")
+
+
+def test_close_records_the_check_once_and_switch_off_removes_it(env, tmp_path):
+    cfg = env(True)
+    root, wt, state = _world(tmp_path, cfg)
+    assert _prepare(cfg, root, state).outcome is None
+    text = (wt / REL).read_text()
+    assert f"- AC2 — pending — {CID} — watch the next cadence job" in text
+    assert text.index("## Post-merge checks") < text.index("## Definition of done")
+    assert "status: done" in text and text.count("- [x]") == SPEC.count("- [x]")
+    [record] = store.read_state(cfg, CID)["deferrals"]
+    assert record["key"] == "AC2" and record["idea_id"] is None
+    [decision] = DEC.read(cfg, campaign=CID)
+    assert decision["by"] == "queue" and decision["rule"] == "close.postmerge"
+    assert "accept_postmerge: false" in decision["rationale"]
+    head = G.rev_parse(wt)
+    assert _prepare(cfg, root, state).outcome is None
+    assert G.rev_parse(wt) == head and len(DEC.read(cfg, campaign=CID)) == 1
+
+    cfg = env(False)
+    out = _prepare(cfg, root, state).outcome
+    assert out.next_state == "TRIAGING"
+    assert "Post-merge checks" not in (wt / REL).read_text()
+    assert store.read_state(cfg, CID)["deferrals"] == []
+
+
+@pytest.mark.parametrize("old,new", [
+    ("- [x] the file exists", "- [x] the file exists\n- [ ] an unmarked one"),
+    ("- [x] the file exists", "- [ ] (post-merge) x. Check: y"),          # nothing ticked
+    ("- [x] Test plan executed.", "- [ ] Test plan executed."),
+    ("status: in-progress", "status: accepted"),
+])
+def test_conditions_not_met_parks_as_today(env, tmp_path, old, new):
+    cfg = env(True)
+    root, wt, state = _world(tmp_path, cfg, SPEC.replace(old, new))
+    store.campaign_dir(cfg, CID).joinpath("spec_at_open.md").unlink()
+    del state["spec"]["sha256_at_open"]
+    assert _prepare(cfg, root, state).outcome.next_state == "TRIAGING"
+    assert "Post-merge checks" not in (wt / REL).read_text()
+    assert not store.read_state(cfg, CID).get("deferrals")
+
+
+@pytest.mark.parametrize("line", ["passed 2026-12-26 — X — y — evidence: made up",
+                                  "pending — X — y"])
+def test_hand_written_line_fails_the_close_gate(env, tmp_path, line):
+    cfg = env(True)
+    text = SPEC + f"\n## Post-merge checks\n\n- AC2 — {line}\n"
+    root, _wt, state = _world(tmp_path, cfg, text)
+    out = _prepare(cfg, root, state).outcome
+    assert out.synthetic_gate["name"] == "spec-dod"
+    assert line in out.synthetic_gate["tail"]
+
+
+def test_removed_base_line_fails_the_close_gate(env, tmp_path):
+    cfg = env(True)
+    line = "- AC2 — failed 2026-12-25 — OLD — watch — evidence: red"
+    root, wt, state = _world(tmp_path, cfg)
+    _commit(root, REL, SPEC + f"\n## Post-merge checks\n\n{line}\n")
+    out = _prepare(cfg, root, state).outcome
+    assert "removed or changed" in out.synthetic_gate["tail"]
+
+
+def test_guard_drops_only_queue_lines():
+    queued = PM.rewrite_section(SPEC, set(), [PM.render_line("AC2", CID, "watch")])
+    assert CL.spec_drift(SPEC, queued) == []
+    assert CL.spec_drift(SPEC, queued.replace("## Definition", "Exempt AC1.\n\n## Definition"))
+    assert CL.spec_drift(SPEC, SPEC + "\n## Post-merge checks\n\nprose\n")
+
+
+# ---- lint, verify, ledger, recording ------------------------------------------------------------
+
+def _closed():
+    return PM.rewrite_section(SPEC.replace("status: in-progress", "status: done"), set(),
+                              [PM.render_line("AC2", CID, "watch")])
+
+
+@pytest.mark.parametrize("text,problem", [
+    (SPEC.replace("\n      Check: watch the next cadence job", ""), "no `Check:`"),
+    (SPEC + "\n## Post-merge checks\n\n- AC2 — later\n", "neither form"),
+    (SPEC + f"\n## Post-merge checks\n\n- AC1 — pending — {CID} — y\n", "names no"),
+    (_closed().replace("- [ ] (post", "- [x] (post"), "box is ticked"),
+    (_closed().replace("— pending —", "— failed 2026-12-26 —").replace(
+        "— watch\n", "— watch — evidence: e\n").replace("- [ ] (post", "- [x] (post"),
+     "box is ticked"),
+    (_closed().replace("— pending —", "— passed 2026-12-26 —").replace(
+        "— watch\n", "— watch — evidence: e\n"), "not ticked"),
+])
+def test_inconsistent_sections_are_rejected(text, problem):
+    assert any(problem in p for p in PM.audit(text)["problems"])
+
+
+def _lint(tmp_path, monkeypatch, text):
+    lint = _lint_module()
+    specs = tmp_path / "specs"
+    specs.mkdir(exist_ok=True)
+    (specs / "0001-t.md").write_text(text)
+    ledger = tmp_path / "LEDGER.md"
+    ledger.write_text(f"{lint.BEGIN}\n{lint.END}\n")
+    monkeypatch.setattr(lint, "SPECS", specs)
+    monkeypatch.setattr(lint, "LEDGER", ledger)
+    lint.write_ledger(lint.load_specs())
+    return lint.validate(lint.load_specs()), ledger.read_text()
+
+
+def _check(tmp_path, monkeypatch, text, warn, suffix):
+    problems, ledger = _lint(tmp_path, monkeypatch, text)
+    assert problems == []
+    audit = V.verify_spec_file(tmp_path / "specs" / "0001-t.md")
+    checks = {c["name"]: c for c in audit["checks"]}
+    assert audit["ok"]
+    if warn:
+        assert checks["postmerge"] == {"name": "postmerge", "status": "warn", "detail": warn}
+        assert f"| done ({suffix}) |" in ledger
+        assert "not checked" in checks["acceptance"]["detail"]
+    else:
+        assert "postmerge" not in checks and "| done |" in ledger
+
+
+def test_result_table(tmp_path, monkeypatch):
+    two = SPEC.replace("## Test plan", "- [ ] (post-merge) another. Check: look\n\n## Test plan")
+    text = PM.rewrite_section(two.replace("status: in-progress", "status: done"), set(),
+                              [PM.render_line(k, CID, "watch") for k in ("AC2", "AC3")])
+
+    def record(text, key, passed):
+        return PM.record_result(text, key, passed=passed, date="2026-12-26", evidence="seen")
+
+    _check(tmp_path, monkeypatch, text, "pending: AC2, AC3", "pending post-merge: AC2, AC3")
+    failed = record(text, "AC2", False)
+    _check(tmp_path, monkeypatch, failed, "pending: AC3; failed: AC2",
+           "pending post-merge: AC3; failed post-merge: AC2")
+    assert failed.count("- [x]") == text.count("- [x]")          # `--failed` ticks nothing
+    one = record(failed, "AC2", True)                            # failed may be passed later
+    _check(tmp_path, monkeypatch, one, "pending: AC3", "pending post-merge: AC3")
+    assert "- [ ] Acceptance criteria all met." in one
+    last = record(one, "AC3", True)
+    _check(tmp_path, monkeypatch, last, None, None)
+    assert "- [x] Acceptance criteria all met." in last
+    with pytest.raises(ValueError):
+        record(last, "AC3", True)
+
+
+def test_cli_postmerge(env, tmp_path, monkeypatch):
+    env()
+    tree = tmp_path / "tree"
+    for rel in ("tools/spec_lint.py", "src/nightwright/postmerge.py", "docs/specs/spec.schema.json"):
+        (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / rel, tree / rel)
+    lint = _lint_module()
+    (tree / "docs/LEDGER.md").write_text(f"{lint.BEGIN}\n{lint.END}\n")
+    (tree / REL).write_text(_closed())
+    _git(tree, "init", "-q")
+    monkeypatch.chdir(tree)
+    args = ["spec", "postmerge", "SPEC-0001", "AC2", "--passed", "--evidence"]
+    refused = CliRunner().invoke(cli, [*args, "  "])
+    assert refused.exit_code != 0 and (tree / REL).read_text() == _closed()
+    done = CliRunner().invoke(cli, [*args, "run 12 merged"])
+    assert done.exit_code == 0, done.output
+    assert "- [x] (post-merge)" in (tree / REL).read_text()
+    r = subprocess.run([sys.executable, "tools/spec_lint.py"], cwd=tree, capture_output=True,
+                       text=True)
+    assert r.returncode == 0, r.stderr
+
+
+# ---- follow-ups and visibility ------------------------------------------------------------------
+
+def _ideas(cfg, marker):
+    ORG.invalidate_tasks_cache()
+    return [t for t in ORG.load_tasks(cfg) if t.is_idea and marker in t.heading]
+
+
+def test_followups_are_captured_once_and_retried(env, tmp_path, monkeypatch):
+    cfg = env(True)
+    root, _wt, state = _world(tmp_path, cfg)
+    assert _prepare(cfg, root, state).outcome is None
+    merged = {**store.read_state(cfg, CID), "state": "MERGED"}
+    store.write_state(cfg, CID, merged)
+
+    from nightwright import org_write as OW
+    real = OW.add_idea
+
+    def boom(*a, **kw):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(OW, "add_idea", boom)
+    AD.settle_followups(cfg)
+    AD.settle_followups(cfg)
+    st = store.read_state(cfg, CID)
+    assert st["state"] == "MERGED" and st["deferrals"][0]["idea_id"] is None
+    findings = store.read_ledger(cfg, CID, types=["finding"])
+    assert [f["severity"] for f in findings] == ["major"]
+
+    monkeypatch.setattr(OW, "add_idea", real)
+    AD.settle_followups(cfg)
+    [idea] = _ideas(cfg, f"[postmerge {CID} AC2]")
+    idea_id = store.read_state(cfg, CID)["deferrals"][0]["idea_id"]
+    assert idea.properties["ID"] == idea_id and not idea.properties.get("SPEC")
+    assert "watch the next cadence job" in Path(cfg["org_ideas_file"]).read_text()
+
+    forgot = store.read_state(cfg, CID)                      # crashed before the id was saved
+    forgot["deferrals"][0]["idea_id"] = None
+    store.write_state(cfg, CID, forgot)
+    AD.settle_followups(cfg)
+    assert len(_ideas(cfg, f"[postmerge {CID} AC2]")) == 1
+    assert store.read_state(cfg, CID)["deferrals"][0]["idea_id"] == idea_id
+
+    shown = CliRunner().invoke(cli, ["campaign", "show", CID])
+    assert shown.exit_code == 0, shown.output
+    assert "accept_postmerge on" in shown.output and idea_id in shown.output
+    js = json.loads(CliRunner().invoke(cli, ["campaign", "show", CID, "--json"]).output)
+    assert js["auto_decisions"]["accept_postmerge"] is True and js["deferrals"][0]["key"] == "AC2"
+
+
+# ---- prompts and documents ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("path", [
+    f"src/nightwright/agentic/personas/{n}.md" for n in (
+        "implementer", "conformance_reviewer", "test_reviewer", "adversarial_reviewer",
+        "spec_writer", "spec_reviewer")] + ["docs/specs/SCHEMA.md", "docs/specs/TEMPLATE.md",
+                                            "AGENTS.md"])
+def test_prompts_and_documents_carry_the_rules(path):
+    assert "(post-merge)" in (ROOT / path).read_text()
+
+
+# ---- through the queue runner -------------------------------------------------------------------
+
+@pytest.mark.integration
+def test_queue_closes_with_a_pending_check_after_a_live_enable(tmp_path, monkeypatch):
+    """`accept_postmerge` is turned on while `nw queue run` is up (real `load_config`, fake
+    runner): the campaign merges with the check pending, the ledger says so, one follow-up idea
+    exists, and recording the result leaves the repo lint-clean."""
+    from test_agentic_e2e import added, make_cfg, make_repo, review, script, write_review
+
+    from nightwright.agentic import queue as Q
+
+    for name in ("CONFIG", "DATA", "CACHE"):
+        monkeypatch.setenv(f"NW_{name}_DIR", str(tmp_path / {"CONFIG": "cfg"}.get(name, name.lower())))
+    rel = "docs/specs/0001-trivial.md"
+    accepted = SPEC.replace("status: in-progress", "status: accepted").replace("- [x]", "- [ ]")
+    built = SPEC
+    repo = make_repo(tmp_path, review=False)
+    for name in ("tools/spec_lint.py", "src/nightwright/postmerge.py", "docs/specs/spec.schema.json"):
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / name, repo / name)
+    lint = _lint_module()
+    (repo / "docs/LEDGER.md").write_text(f"{lint.BEGIN}\n{lint.END}\n")
+    (repo / rel).write_text(accepted)
+    subprocess.run([sys.executable, "tools/spec_lint.py", "--write-ledger"], cwd=repo, check=True,
+                   capture_output=True)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "spec")
+    write_review({"data_dir": str(tmp_path / "data")}, repo / rel, "SPEC-0001")
+    impl = {"persona": "implementer", "cost_usd": 0.1,
+            "edits": [{"path": "feature.txt", "write": "x\n"}, {"path": rel, "write": built}],
+            "verdict": {"status": "done", "summary": "s", "changed_files": ["feature.txt"],
+                        "tests_run": [], "ac_status": [], "blockers": [], "followup_ideas": []}}
+    base = make_cfg(tmp_path, repo, script(tmp_path, [impl, review()]))
+    doc = {k: v for k, v in base.items()
+           if not k.startswith("_") and k not in ("config_dir", "data_dir")}
+    doc["org_files"].append(doc["org_ideas_file"])
+    path = tmp_path / "cfg" / "config.yaml"
+    path.write_text(yaml.safe_dump(doc))
+    cfg = load_config()
+    cid = added(cfg, monkeypatch)
+
+    def enable(*_a, **_kw):
+        if "auto_decisions" not in doc["agentic"]:
+            doc["agentic"]["auto_decisions"] = {"accept_postmerge": True}
+            path.write_text(yaml.safe_dump(doc))
+
+    Q.run(cfg, max_ticks=40, poll_interval_s=0.01, on_tick=enable, config_loader=load_config)
+
+    st = store.read_state(cfg, cid)
+    assert st["state"] == "MERGED", st
+    assert f"- AC2 — pending — {cid} —" in (repo / rel).read_text()
+    assert "done (pending post-merge: AC2)" in (repo / "docs/LEDGER.md").read_text()
+    [record] = st["deferrals"]
+    assert record["idea_id"] and len(_ideas(cfg, f"[postmerge {cid} AC2]")) == 1
+    monkeypatch.chdir(repo)
+    done = CliRunner().invoke(cli, ["spec", "postmerge", "SPEC-0001", "AC2", "--passed",
+                                    "--evidence", "seen"])
+    assert done.exit_code == 0, done.output
+    r = subprocess.run([sys.executable, "tools/spec_lint.py"], cwd=repo, capture_output=True,
+                       text=True)
+    assert r.returncode == 0, r.stderr

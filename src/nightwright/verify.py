@@ -10,6 +10,7 @@ from pathlib import Path
 
 import yaml
 
+from . import postmerge as PM
 from .specmeta import (DECIDED_CHILD, epic_tally, open_remainders, read_spec_map, sections,
                        split_frontmatter)
 from .specs import _find_spec, _is_outbound_spec_id, _specs_dir
@@ -111,6 +112,11 @@ def verify_spec_file(path, *, specs_dir=None, spec_id: str | None = None) -> dic
 
     ac = secs.get("Acceptance criteria", "") or ""
     ac_unchecked, ac_total = _checkbox_counts(ac)
+    # SPEC-0675: a criterion with a pending or failed post-merge check is counted apart
+    post = PM.audit(body or "")
+    deferred = sum(c["top"] for c in post["excused"])
+    ac_unchecked -= deferred
+    apart = f", {deferred} post-merge not checked" if deferred else ""
     if kind == "epic":
         if ac_total == 0 and not ac.strip():
             checks.append(_check(
@@ -123,7 +129,7 @@ def verify_spec_file(path, *, specs_dir=None, spec_id: str | None = None) -> dic
         else:
             checks.append(_check(
                 "acceptance", "pass",
-                f"{ac_total - ac_unchecked}/{ac_total} AC checked"
+                f"{ac_total - deferred - ac_unchecked}/{ac_total} AC checked{apart}"
                 if ac_total else "AC section present"))
     else:
         if not ac.strip():
@@ -139,7 +145,14 @@ def verify_spec_file(path, *, specs_dir=None, spec_id: str | None = None) -> dic
         else:
             checks.append(_check(
                 "acceptance", "pass",
-                f"{ac_total - ac_unchecked}/{ac_total} AC checked"))
+                f"{ac_total - deferred - ac_unchecked}/{ac_total} AC checked{apart}"))
+
+    if post["problems"]:
+        checks.append(_check("postmerge", "fail", "; ".join(post["problems"])))
+    elif post["pending"] or post["failed"]:
+        checks.append(_check("postmerge", "warn", "; ".join(
+            f"{state}: {', '.join(post[state])}"
+            for state in ("pending", "failed") if post[state])))
 
     tp = (secs.get("Test plan", "") or "").strip()
     if not tp:

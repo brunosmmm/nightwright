@@ -16,6 +16,7 @@ from .. import completion as C
 from .. import render as R
 from ..console import console
 from ..report import _dump_json
+from . import auto_decisions as AD
 from . import queue as Q
 from . import campaign_export as CE
 from . import flow as FL
@@ -591,6 +592,8 @@ def attach(campaign_group):
         st["remote_gate"] = Q.remote_gate_view(cfg, st)                # SPEC-0356
         st["cost_by_worker"] = PG.cost_by_worker(                      # SPEC-0345
             store.read_ledger(cfg, campaign, types=["run.end"]))
+        settings, problems = AD.effective(cfg, st.get("project"))       # SPEC-0675
+        st["auto_decisions"] = {**settings, "problems": problems}
         story = None
         if as_json or not raw:
             story = TL.story(store.read_ledger(cfg, campaign), campaign=campaign, state=st,
@@ -661,6 +664,8 @@ def attach(campaign_group):
         for f in fu.get("waived") or []:
             console.print(Text(f"  [waived] {f.get('severity')} {f.get('title')}: "
                                f"{f.get('waive_reason')}"), highlight=False)
+        for line in AD.show_lines(cfg, st):                            # SPEC-0675
+            console.print(Text(f"  {line}"), highlight=False)
         if st.get("park"):
             p = st["park"]
             console.print(f"  [yellow]parked[/] {p.get('reason')}: {p.get('detail', '')}  "

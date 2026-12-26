@@ -48,6 +48,10 @@ the contract the close step audits.
    without a design change), stop, leave the tree consistent, and report `blocked` with
    the exact blocker. A truthful `partial` beats a dishonest `done`.
 
+**Post-merge criteria (SPEC-0675).** When the request says `accept_postmerge` is on, leave a
+`(post-merge)` box and the Definition of done "Acceptance criteria" box unticked, tick everything
+else that is true and leave the status `in-progress`. A post-merge check is not a Test plan step.
+
 **Test tier marker (SPEC-0490).** Every new `tests/test_*.py` needs exactly one module-level
 speed-tier marker, `pytestmark = pytest.mark.<tier>` with `<tier>` one of `fast`, `integration`,
 `tui`, `remote`, or `perf`. `slow` is not a tier. Non-tier marks such as `skipif` and

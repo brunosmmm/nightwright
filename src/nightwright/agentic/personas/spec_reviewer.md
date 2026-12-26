@@ -69,6 +69,11 @@ spec (the sentence or section to add, change or delete, in the spec's own words,
 this"). `acceptance` says in one line how the reviser can tell it is fixed (optional). `detail`
 explains the problem; do not put the fix only there.
 
+**Post-merge criteria (SPEC-0675).** Mark a criterion `(post-merge)`, written
+`- [ ] (post-merge) <criterion>. Check: <how to check it>`, only when it cannot be observed
+before merge. A post-merge check is not a Test plan step: "Test plan executed" covers only steps
+that can run before merge.
+
 ## Verdict
 
 Finish with ONE JSON object and nothing after it:

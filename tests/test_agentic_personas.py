@@ -1376,3 +1376,19 @@ def test_marshal_request_is_read_only_marshal_tier(tmp_path):
     assert '"a.py:1"' in req.prompt and '"tests/t.py::test_a"' in req.prompt
     assert req.json_schema["required"] == ["ac_map"]
     assert req.max_budget_usd == PK.MARSHAL_SETTINGS["max_budget_usd"]
+
+
+@pytest.mark.parametrize("persona,carries", [
+    ("implementer", True), ("conformance_reviewer", True), ("spec_writer", False)])
+def test_build_request_says_when_accept_postmerge_is_on(tmp_path, persona, carries):
+    cfg, st = _cfg(tmp_path), _state(tmp_path)
+
+    def prompt():
+        return PS.build_request(cfg, resolve_profile(cfg), _project_cfg(), st, persona,
+                                run_dir=tmp_path / "runs" / "001").prompt
+
+    mark = "## `accept_postmerge` is on (SPEC-0675)"
+    assert mark not in prompt()
+    cfg["agentic"] = {**(cfg.get("agentic") or {}),
+                      "auto_decisions": {"accept_postmerge": True}}
+    assert (mark in prompt()) is carries

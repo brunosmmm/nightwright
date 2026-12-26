@@ -97,6 +97,12 @@ DEFAULT_CONFIG = {
         # SPEC-0536: the campaign history cache is opt-in; cache=None readers stay pure unless true.
         "history": {"cache": False},
         "profiles": {},
+        # SPEC-0675: optional automatic decisions, default off. `accept_postmerge` lets the close
+        # step accept unticked `(post-merge)` criteria as tracked follow-ups. The project overlay
+        # merges key by key (`{Meta-Tools: {accept_postmerge: true}}`). Only the user config is
+        # read, never `.nw/project.yaml`, and only a literal boolean turns it on.
+        "auto_decisions": {"accept_postmerge": False},
+        "project_auto_decisions": {},
         # SPEC-0552/0553: the leaner campaign loop, one flag per phase, all off by default.
         # `project_lean` overlays per project (`{Meta-Tools: {tiers: true}}`) for A/B. A
         # campaign pins the effective flags at open (`state.lean`) and never re-reads them.

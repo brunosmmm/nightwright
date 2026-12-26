@@ -40,6 +40,9 @@ file_path:line where useful.>
 
 ## Acceptance criteria
 
+
+<!-- A criterion observable only after merge: `- [ ] (post-merge) <criterion>. Check: <how>`
+     (SCHEMA.md, Post-merge checks). -->
 <What must be TRUE for this to be correct. Each item must be objectively checkable.>
 
 - [ ] …

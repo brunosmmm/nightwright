@@ -67,6 +67,10 @@ Severity:
 - `minor`: hardening, or an unlikely trigger
 - `nit`: style
 
+**Post-merge criteria (SPEC-0675).** When the request says `accept_postmerge` is on, an unticked
+`(post-merge)` box, an unticked Definition of done "Acceptance criteria" box and status
+`in-progress` are not findings.
+
 ## Verdict
 
 Finish with ONE JSON object and nothing after it:

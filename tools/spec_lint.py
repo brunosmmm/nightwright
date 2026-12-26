@@ -24,6 +24,7 @@ Checks:
 import argparse
 import collections
 import datetime as dt
+import importlib.util
 import json
 import re
 import sys
@@ -66,6 +67,21 @@ DECIDED_CHILD = DELIVERED_CHILD | {"rejected"}
 _SEP = " — "
 _SPEC_REF_RE = re.compile(r"SPEC-\d{4}")
 _IDEA_REF_RE = re.compile(r"IDEA-\d+")
+
+
+def _load_postmerge():
+    """`nightwright.postmerge`, the parser shared with `nw` (SPEC-0675), loaded by path so this stays
+    standalone. None in a tree without it, which then has no post-merge support."""
+    path = ROOT / "src" / "nightwright" / "postmerge.py"
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("_nw_postmerge", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+PM = _load_postmerge()
 
 
 def _normalize(o):
@@ -353,9 +369,21 @@ def validate(specs):
             err(s, "Test plan section is empty")
         elif s["kind"] in ("feature", "epic") and NA_RE.match(tp):
             err(s, f"kind '{s['kind']}' needs a real Test plan (N/A only for policy/spike)")
+        post = PM.audit(s.get("body", "")) if PM else None
+        for problem in (post or {}).get("problems", ()):
+            err(s, problem)
         if s["status"] == "done":  # 5
+            # SPEC-0675: a pending or failed post-merge check excuses its own box, and the
+            # Definition of done box for the criteria
+            excused = len(post["excused"]) if post else 0
             for sec in ("Acceptance criteria", "Definition of done"):
-                if unchecked_boxes(secs.get(sec, "")):
+                open_boxes = len(unchecked_boxes(secs.get(sec, "")))
+                if sec == "Acceptance criteria":
+                    open_boxes -= excused
+                elif post and (post["pending"] or post["failed"]):
+                    open_boxes -= sum(label.startswith("Acceptance criteria")
+                                      for label in PM.open_dod_boxes(secs.get(sec, "")))
+                if open_boxes > 0:
                     err(s, f"status 'done' but '## {sec}' has unchecked boxes")
         if s["status"] in PLACEHOLDER_STATUSES:  # 10
             hit = first_placeholder(s.get("text", ""))
@@ -457,9 +485,16 @@ def _link(s):
     return f"[{s['id']}](./specs/{s['file']})"
 
 
+def _status_text(s):
+    """The status, naming the post-merge checks a `done` spec still has open (SPEC-0675)."""
+    if PM and s["status"] == "done":
+        return s["status"] + PM.status_suffix(s.get("body", ""))
+    return s["status"]
+
+
 def _row(s):
     fm = s["fm"]
-    return (f"| {_link(s)} | {fm.get('title', '')} | {s['kind']} | {s['status']} | "
+    return (f"| {_link(s)} | {fm.get('title', '')} | {s['kind']} | {_status_text(s)} | "
             f"{fm.get('milestone', '—')} | {fm.get('updated', fm.get('created', ''))} |")
 
 
@@ -500,7 +535,7 @@ def render_block(specs, children=None):
             for c in kids:
                 status = str(c["status"] or "").lower()
                 box = "x" if status in DELIVERED_CHILD else "-" if status == "rejected" else " "
-                lines.append(f"  - [{box}] {_link(c)} {c['fm'].get('title','')} — {c['status']}")
+                lines.append(f"  - [{box}] {_link(c)} {c['fm'].get('title','')} — {_status_text(c)}")
             if not kids:
                 lines.append("  - _(no child specs yet)_")
         lines.append("")

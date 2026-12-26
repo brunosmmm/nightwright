@@ -366,7 +366,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) | Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) | feature | accepted | — | 2026-11-12 |
 | [SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) | Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow | epic | accepted | M9: agentic workflow | 2026-12-21 |
 | [SPEC-0651](./specs/0651-nw-scheduling.md) | nw scheduling: what runs when, why work waits, and a better order | epic | accepted | M9: agentic workflow | 2026-12-25 |
-| [SPEC-0675](./specs/0675-optional-configurable-automatic-decisions-for.md) | Tracked post-merge acceptance criteria: optional close with the check pending and a follow-up | feature | accepted | — | 2026-12-26 |
 | [SPEC-0676](./specs/0676-work-identity.md) | Every item shows its project, epic, idea and spec, from one checked record | epic | accepted | M9: agentic workflow | 2026-12-26 |
 
 ## Done
@@ -970,6 +969,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0671](./specs/0671-forecast-when-each-queued-and-running-campaign.md) | Forecast when each queued and running campaign will land, in the CLI | feature | done | M9: agentic workflow | 2026-12-25 |
 | [SPEC-0672](./specs/0672-run-page-redesign-final-step-parity-with-the.md) | Run page redesign, final step: parity with the approved mockup, checked picture by picture | feature | done | — | 2026-12-26 |
 | [SPEC-0673](./specs/0673-main-page-leftovers-theme-picker-size-full.md) | Main page leftovers: plain theme picker, visible rest of the delivered list, card text only for steps that ran, no old data shown as live | feature | done | — | 2026-12-26 |
+| [SPEC-0675](./specs/0675-optional-configurable-automatic-decisions-for.md) | Tracked post-merge acceptance criteria: optional close with the check pending and a follow-up | feature | done | — | 2026-12-26 |
 | [SPEC-0678](./specs/0678-spec-0229-code-changed-drain-starves-freshly.md) | While a running close already blocks a code-change restart, the runner still starts gates, spec writers and spec reviews, and says why other steps wait | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0679](./specs/0679-a-green-manual-sentinel-run-nw-queue-sentinel-run.md) | A manual sentinel run also runs the cadence job that opened the red episode, so a green base ends it | feature | done | — | 2026-12-26 |
 

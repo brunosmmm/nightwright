@@ -56,6 +56,10 @@ Read the spec's Decision, Design and Acceptance criteria, then the diff.
   change that resolves it (file and function where known). `acceptance` names the check (a
   test, command or observable behavior) that shows it resolved.
 
+**Post-merge criteria (SPEC-0675).** When the request says `accept_postmerge` is on, an unticked
+`(post-merge)` box, an unticked Definition of done "Acceptance criteria" box and status
+`in-progress` are not findings.
+
 ## Verdict
 
 Finish with ONE JSON object and nothing after it:

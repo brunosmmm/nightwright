@@ -2435,6 +2435,53 @@ def spec_verify_cmd(cfg, spec_id, as_json, strict, file_):
         raise SystemExit(1)
 
 
+@spec_group.command("postmerge")
+@click.argument("spec_id", shell_complete=C.complete_spec_id)
+@click.argument("criterion")
+@click.option("--passed/--failed", "passed", default=None, help="the result of the check")
+@click.option("--evidence", required=True, help="what was observed")
+def spec_postmerge_cmd(spec_id, criterion, passed, evidence):
+    """Record the result of a post-merge check (SPEC-0675) on a `pending` or `failed` line of the
+    spec in the current checkout, and regenerate its ledger. Does not commit.
+
+    \b
+    nw spec postmerge SPEC-0117 AC3 --passed --evidence "cadence run 12 merged it"
+    """
+    import datetime as _dt
+    import re as _re
+    from pathlib import Path
+    import subprocess as _sp
+
+    from . import postmerge as PM
+
+    if passed is None:
+        raise click.ClickException("give --passed or --failed")
+    num = _re.fullmatch(r"SPEC-(\d{4})", spec_id)
+    if not num:
+        raise click.ClickException(f"not an internal spec id: {spec_id}")
+    top = _sp.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    if top.returncode != 0:
+        raise click.ClickException("not inside a git checkout")
+    root = Path(top.stdout.strip())
+    hits = sorted((root / "docs" / "specs").glob(f"{num.group(1)}-*.md"))
+    if len(hits) != 1:
+        raise click.ClickException(f"{len(hits)} spec files for {spec_id} under {root}")
+    try:
+        text = PM.record_result(hits[0].read_text(encoding="utf-8"), criterion.upper(),
+                                passed=passed, date=_dt.date.today().isoformat(),
+                                evidence=evidence)
+    except ValueError as e:
+        raise click.ClickException(str(e))
+    hits[0].write_text(text, encoding="utf-8")
+    if (root / "tools" / "spec_lint.py").is_file():
+        r = _sp.run(["python3", "tools/spec_lint.py", "--write-ledger"], cwd=root,
+                    capture_output=True, text=True)
+        if r.returncode != 0:
+            raise click.ClickException("result recorded, but the ledger was not regenerated: "
+                                       + (r.stderr or r.stdout).strip())
+    console.print(f"{spec_id} {criterion.upper()}: {'passed' if passed else 'failed'} recorded")
+
+
 @spec_group.command("reconcile")
 @click.option("--apply", "do_apply", is_flag=True,
               help="write the changes (default: dry run)")

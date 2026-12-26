@@ -24,8 +24,11 @@ from pathlib import Path
 
 import yaml
 
+from .. import postmerge as PM
+from .. import specs as SP
 from ..specmeta import sections, split_frontmatter
 from ..verify import verify_spec_file
+from . import auto_decisions as AD
 from . import cadence as CAD
 from . import gates as G
 from . import gitops as git
@@ -117,8 +120,10 @@ def _run_post_cmds(cmds, cwd, events) -> None:
                 "detail": f"exit {r.returncode}\n{tail}", "files": []}))
 
 
-def spec_dod(worktree, spec_rel_path) -> tuple[bool, dict | None]:
-    """(ok, synthetic_gate). `ok` means the spec in the worktree verifies and is `done`."""
+def spec_dod(worktree, spec_rel_path, *, state=None, base_lines=()) -> tuple[bool, dict | None]:
+    """(ok, synthetic_gate). `ok` means the spec in the worktree verifies and is `done`. An
+    unticked post-merge criterion also needs a record in `state` or a line in `base_lines`
+    (SPEC-0675)."""
     path = Path(worktree) / spec_rel_path
     try:
         audit = verify_spec_file(path, specs_dir=path.parent)
@@ -128,10 +133,16 @@ def spec_dod(worktree, spec_rel_path) -> tuple[bool, dict | None]:
     failing = [f"{c['name']}: {c['detail']}" for c in audit["checks"] if c["status"] == "fail"]
     if audit.get("status") != "done":
         failing.insert(0, f"status: {audit.get('status') or 'missing'} (must be done)")
-    if audit["ok"] and audit.get("status") == "done":
+    unbacked = AD.unbacked(state or {}, path, list(base_lines))
+    failing += unbacked
+    if audit["ok"] and audit.get("status") == "done" and not unbacked:
         return True, None
-    return False, {"name": "spec-dod", "required": True, "ok": False, "exit_code": None,
-                   "timed_out": False, "duration_s": 0.0, "log": "", "tail": "\n".join(failing)}
+    return False, _dod_gate(failing)
+
+
+def _dod_gate(failing: list[str]) -> dict:
+    return {"name": "spec-dod", "required": True, "ok": False, "exit_code": None,
+            "timed_out": False, "duration_s": 0.0, "log": "", "tail": "\n".join(failing)}
 
 
 def split_check(worktree, state: dict) -> list[str]:
@@ -193,7 +204,15 @@ def _normalize_spec(text: str, *, drop: tuple[str, ...] = ()) -> str:
     fm = {k: v for k, v in fm.items() if k not in skip}
     out = ["---", yaml.safe_dump(fm, sort_keys=True, default_flow_style=False).strip(), "---"]
     skip_level = None          # heading level whose section we are skipping
-    for line in body.splitlines():
+    lines = body.splitlines()
+    # SPEC-0675: the queue's post-merge lines, and a section holding nothing else
+    section = PM.section_indexes(lines, PM.HEADING)
+    queued = {i for i in section if PM.parse_line(lines[i])}
+    if queued and all(i in queued or not lines[i].strip() for i in section[1:]):
+        queued.add(section[0])
+    for i, line in enumerate(lines):
+        if i in queued:
+            continue
         m = _HEADING_RE.match(line)
         if m:
             level = len(m.group(1))
@@ -924,6 +943,29 @@ def _reuse_loop_green(cfg, state, project_cfg, gate_cfg, *, policy, root, worktr
     return {**gate_cfg, "gates": [g for g in gate_cfg["gates"] if g["name"] not in reused]}, reused
 
 
+def _postmerge_step(cfg, state: dict, c: dict, rel: str,
+                    events: list) -> tuple[bool, dict | None, list]:
+    """SPEC-0675, before `spec_dod`: validate the spec's post-merge section, then recompute this
+    campaign's records and write them. (ok, synthetic_gate, base-branch lines). Outbound specs
+    are left alone."""
+    worktree = Path(c["worktree"])
+    path = worktree / rel
+    if not path.is_file() or SP._is_outbound_spec_id(state.get("spec_id") or ""):
+        return True, None, []
+    ref = c["base"]
+    remote_ref = f"{c['remote']}/{c['base']}"
+    if c["policy"] != "merge" and git.git(c["root"], "rev-parse", "--verify", "--quiet",
+                                          remote_ref, check=False).returncode == 0:
+        ref = remote_ref
+    base = AD.base_lines(c["root"], ref, rel)
+    problems = AD.section_problems(state, path.read_text(encoding="utf-8"), base)
+    if problems:
+        return False, _dod_gate(problems), base
+    ledger = effective_regenerate(c["mcfg"], worktree).get(IMPLICIT_LEDGER_PATH)
+    AD.recompute(cfg, state, worktree, rel, base, ledger, events)
+    return True, None, base
+
+
 def prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None,
                   stop=None, may_run_local=None) -> PreparedClose:
     """The worktree phase (SPEC-0220): spec guard, spec DoD, snapshot commit, target capture,
@@ -984,8 +1026,10 @@ def prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None,
         if not ok:
             return decided(CloseOutcome("TRIAGING", synthetic_gate=synthetic, events=events))
 
-        # 1. spec DoD in the worktree
-        ok, synthetic = spec_dod(worktree, rel)
+        # 1. post-merge checks (SPEC-0675), then spec DoD in the worktree
+        ok, synthetic, base_open = _postmerge_step(cfg, state, c, rel, events)
+        if ok:
+            ok, synthetic = spec_dod(worktree, rel, state=state, base_lines=base_open)
         if not ok:
             events.append(("finding", {"persona": "close", "severity": "must_fix",
                                        "gate": "spec-dod",

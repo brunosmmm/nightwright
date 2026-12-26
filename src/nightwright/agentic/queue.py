@@ -40,6 +40,7 @@ from .. import specs as SP
 from ..rules import INTERNAL_PROJECT, registered_projects
 from ..spec_scope import idea_project
 from ..specmeta import split_frontmatter
+from . import auto_decisions as AD
 from . import autopark as AP
 from . import backend_preflight as BP
 from . import credentials as CR
@@ -4705,6 +4706,8 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
             if res.followups is not None:           # after the assignment replaced the dict
                 state["close"]["followups"] = res.followups
             _reconcile_closed(cfg, state, events, oc.next_state)
+            if oc.next_state == "MERGED":
+                AD.capture_followups(cfg, state, events)        # SPEC-0675
             _release_idea_link(cfg, state, events)      # SPEC-0292: independent of the reconcile
             if oc.next_state == "MERGED":
                 # SPEC-0294: after the release, so a child can link the idea this campaign held;
@@ -4804,6 +4807,7 @@ def _sweep_write(cfg, cid: str, row: dict, pr: dict | None) -> None:
             close.update(merged_sha=pr["merge_sha"], merged_at=pr["merged_at"], pr_state="MERGED")
             events: list = []
             _reconcile_closed(cfg, st, events, "MERGED")
+            AD.capture_followups(cfg, st, events)       # SPEC-0675
             _release_idea_link(cfg, st, events)         # SPEC-0292
             _queue_split_children(cfg, st, events)      # SPEC-0294: after the release (children link the idea)
             _transition(cfg, st, "MERGED", "pr_merged", by="sweep", extra_events=events)
@@ -8071,6 +8075,10 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
         settle_decision_requests(cfg)
     except Exception as e:           # never let the repair step cost the tick
         journal(cfg, "decision_record_failed", error=str(e))
+    try:
+        AD.settle_followups(cfg)     # SPEC-0675: follow-up ideas a merge could not capture
+    except Exception as e:           # never let the repair step cost the tick
+        journal(cfg, "postmerge_followup_failed", error=str(e))
 
 
 # ---- adoption of runs left open by an earlier runner (SPEC-0225) -------------------------
