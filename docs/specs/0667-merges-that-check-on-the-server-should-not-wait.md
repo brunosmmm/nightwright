@@ -2,10 +2,11 @@
 id: SPEC-0667
 title: Merges that check on the server should not wait for a solo test run on the laptop
 short_title: "Server checks skip the laptop's wait"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-25
+updated: 2026-12-25
 source_idea: IDEA-1654
 tags: [agentic]
 depends_on: [SPEC-0507]
