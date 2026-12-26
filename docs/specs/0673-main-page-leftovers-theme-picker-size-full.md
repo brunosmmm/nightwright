@@ -2,9 +2,10 @@
 id: SPEC-0673
 title: "Main page leftovers: plain theme picker, visible rest of the delivered list, card text only for steps that ran, no old data shown as live"
 short_title: "Main page leftovers"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 kind: feature
 tags: [dashboard]
 depends_on: [SPEC-0672]

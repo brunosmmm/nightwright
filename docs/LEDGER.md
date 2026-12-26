@@ -365,7 +365,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) | Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) | feature | accepted | — | 2026-11-12 |
 | [SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) | Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow | epic | accepted | M9: agentic workflow | 2026-12-21 |
 | [SPEC-0651](./specs/0651-nw-scheduling.md) | nw scheduling: what runs when, why work waits, and a better order | epic | accepted | M9: agentic workflow | 2026-12-25 |
-| [SPEC-0673](./specs/0673-main-page-leftovers-theme-picker-size-full.md) | Main page leftovers: plain theme picker, visible rest of the delivered list, card text only for steps that ran, no old data shown as live | feature | proposed | — | 2026-12-26 |
+| [SPEC-0673](./specs/0673-main-page-leftovers-theme-picker-size-full.md) | Main page leftovers: plain theme picker, visible rest of the delivered list, card text only for steps that ran, no old data shown as live | feature | accepted | — | 2026-12-26 |
 
 ## Done
 
