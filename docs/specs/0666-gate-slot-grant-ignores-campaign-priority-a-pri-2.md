@@ -2,9 +2,10 @@
 id: SPEC-0666
 title: "Gate slots and campaign slots are granted by priority, then wait time"
 short_title: "Grant slots by priority"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-25
+updated: 2026-12-25
 kind: feature
 source_idea: IDEA-761
 tags: [agentic, queue, gates, priority]
