@@ -415,10 +415,8 @@ def _small_corpus(tmp_path):
 
 
 def _entry(cfg, path):
-    """The cache entry of `path`."""
-    import hashlib
-    name = hashlib.sha256(os.fsencode(os.path.realpath(path))).hexdigest() + ".json"
-    return Path(os.environ[ORG.CACHE_DIR_ENV]) / name
+    """The cache entry of `path` (its name carries the parser stamp, SPEC-0696)."""
+    return Path(ORG._cache_entry(os.environ[ORG.CACHE_DIR_ENV], os.path.realpath(path)))
 
 
 def test_disk_cache_parses_only_what_changed(tmp_path, parses):

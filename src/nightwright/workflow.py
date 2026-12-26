@@ -13,7 +13,8 @@ import re
 from pathlib import Path
 
 from .spec_links import link_value
-from .specmeta import epic_tally, open_remainders, read_spec_map, sections, split_frontmatter
+from .specmeta import (epic_tally, list_specs, open_remainders, read_spec, read_spec_map,
+                       sections)
 from .specs import _find_spec, _specs_dir, outbox_dir
 
 # Idea states that mean "still capturing / incubating" (no promote yet).
@@ -51,7 +52,7 @@ def _load_spec_fm(cfg, spec_id: str) -> dict | None:
     if path is None:
         return None
     try:
-        fm, _ = split_frontmatter(Path(path).read_text(encoding="utf-8"))
+        fm, _ = read_spec(path)
         return fm or {}
     except Exception:
         return None
@@ -71,26 +72,26 @@ def _outbound_exported(cfg, outbound_id: str) -> bool:
     return False
 
 
+def _parsed_specs(paths):
+    """`(path, frontmatter)` of each readable spec among `paths`."""
+    for path in paths:
+        try:
+            fm, _ = read_spec(path)
+        except Exception:
+            continue
+        if fm:
+            yield path, fm
+
+
 def _child_specs(cfg, epic_id: str, epic_path: Path) -> list[dict]:
     """Frontmatter dicts for specs with `parent: epic_id` in the epic's namespace."""
     if _is_outbound_id(epic_id):
         paths = sorted(epic_path.parent.glob("*.md"))
     else:
-        specs_dir = _specs_dir(cfg)
-        paths = sorted(specs_dir.glob("[0-9]*.md")) if specs_dir.exists() else []
-    children = []
-    for path in paths:
-        if path.resolve() == epic_path.resolve():
-            continue
-        try:
-            fm, _ = split_frontmatter(path.read_text(encoding="utf-8"))
-        except Exception:
-            continue
-        if not fm:
-            continue
-        if link_value(fm, "parent") == epic_id:
-            children.append(fm)
-    return children
+        paths = list_specs(_specs_dir(cfg))
+    # the path test comes last: resolving costs a syscall per path component
+    return [fm for path, fm in _parsed_specs(paths)
+            if link_value(fm, "parent") == epic_id and path.resolve() != epic_path.resolve()]
 
 
 def _breakdown_checkbox_counts(body: str) -> tuple[int, int]:
@@ -120,7 +121,7 @@ def _epic_needs_extend(cfg, spec_id: str, fm: dict, body: str, path: Path) -> bo
         return True
     if _is_outbound_id(spec_id):
         return False
-    specs = read_spec_map(sorted(_specs_dir(cfg).glob("[0-9]*.md")))
+    specs = read_spec_map(list_specs(_specs_dir(cfg)))
     specs[spec_id] = (fm, body)
     return bool(open_remainders(spec_id, specs))
 
@@ -169,7 +170,7 @@ def next_step_for_idea(cfg, idea) -> str:
         return f"spec {spec_id} missing"
 
     try:
-        fm, body = split_frontmatter(Path(path).read_text(encoding="utf-8"))
+        fm, body = read_spec(path)
         fm = fm or {}
     except Exception:
         if state == "PROMOTED":

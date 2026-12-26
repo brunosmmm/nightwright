@@ -2,9 +2,12 @@
 map `## Heading` -> section text. Lives in the package (not tools/spec_lint.py) so the
 installed `nw` never has to reach into the repo's dev tooling — which pulls in dev-only deps
 like jsonschema — at runtime. `tools/spec_lint.py` keeps its own copies to stay standalone."""
+import os
 import pickle
 import re
+import time
 from functools import lru_cache
+from pathlib import Path
 
 import yaml
 
@@ -48,6 +51,75 @@ def _parsed(front: str) -> bytes:
     itself, so it cannot go stale; pickled so each caller gets a private copy. Errors are not
     cached: they raise again on the next call."""
     return pickle.dumps(load_yaml(front), pickle.HIGHEST_PROTOCOL)
+
+
+# ---- per-process spec repository (SPEC-0696) ------------------------------------------------
+
+# A file or directory changed this recently is read again on the next call: two writes within one
+# timestamp tick could otherwise leave a stale entry (as SPEC-0652 does for org files).
+_MIN_AGE_NS = 100_000_000
+_SPECS: dict = {}       # path -> (stat signature, pickled frontmatter, body)
+_LISTINGS: dict = {}    # directory -> (stat signature, spec paths, {number: first path})
+
+
+def _signature(st):
+    return (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino, st.st_dev)
+
+
+def read_spec(path):
+    """`split_frontmatter` of a spec file, read and parsed again only when its stat signature
+    changes. Each caller gets a private frontmatter. Raises as reading and parsing do; errors are
+    not cached."""
+    key = os.fspath(path)
+    started = time.time_ns()
+    st = os.stat(key)
+    sig = _signature(st)
+    hit = _SPECS.get(key)
+    if hit is None or hit[0] != sig:
+        with open(key, encoding="utf-8") as f:
+            fm, body = split_frontmatter(f.read())
+        hit = (sig, pickle.dumps(fm, pickle.HIGHEST_PROTOCOL), body)
+        if started - st.st_mtime_ns >= _MIN_AGE_NS:
+            _SPECS[key] = hit
+        else:
+            _SPECS.pop(key, None)
+    return pickle.loads(hit[1]), hit[2]
+
+
+def _listing(specs_dir):
+    key = os.fspath(specs_dir)
+    started = time.time_ns()
+    try:
+        st = os.stat(key)
+        sig = _signature(st)
+        hit = _LISTINGS.get(key)
+        if hit is not None and hit[0] == sig:
+            return hit
+        names = os.listdir(key)
+    except OSError:
+        return (None, (), {})
+    paths = tuple(sorted(Path(key) / n for n in names
+                         if n[0] in "0123456789" and n.endswith(".md")))
+    by_number = {}
+    for path in paths:
+        number, dash, _ = path.name.partition("-")
+        if dash:
+            by_number.setdefault(number, path)
+    hit = (sig, paths, by_number)
+    if started - st.st_mtime_ns >= _MIN_AGE_NS:
+        _LISTINGS[key] = hit
+    return hit
+
+
+def list_specs(specs_dir):
+    """The sorted `[0-9]*.md` paths of `specs_dir` (none when it cannot be listed), listed again
+    only when the directory changes."""
+    return _listing(specs_dir)[1]
+
+
+def spec_by_number(specs_dir, number):
+    """The first `<number>-*.md` of `specs_dir`, or None."""
+    return _listing(specs_dir)[2].get(number)
 
 
 def sections(body):
@@ -243,7 +315,7 @@ def read_spec_map(paths) -> dict:
     out = {}
     for path in paths:
         try:
-            fm, body = split_frontmatter(path.read_text(encoding="utf-8"))
+            fm, body = read_spec(path)
         except (OSError, ValueError, yaml.YAMLError):
             continue
         if isinstance(fm, dict) and fm.get("id"):
