@@ -58,7 +58,7 @@ def _speed_up_orgparse() -> None:
     if getattr(_orgnode, "_nw_fast", False):
         return
     _orgnode._nw_fast = True
-    stamps = _orgdate.OrgDate.list_from_str.__func__
+    stamps = getattr(getattr(_orgdate.OrgDate, "list_from_str", None), "__func__", None)
 
     def parse_heading_tags(heading):
         hit = _split_tag_cookie(heading)
@@ -83,9 +83,13 @@ def _speed_up_orgparse() -> None:
             hit = self.env._nw_parents = (nodes, parents)
         return hit[1][self._index]
 
-    _orgnode.parse_heading_tags = parse_heading_tags
-    _orgdate.OrgDate.list_from_str = classmethod(list_from_str)
-    _orgnode.OrgBaseNode._find_parent = _find_parent
+    # each only where orgparse still has it (SPEC-0696)
+    if hasattr(_orgnode, "parse_heading_tags"):
+        _orgnode.parse_heading_tags = parse_heading_tags
+    if stamps is not None:
+        _orgdate.OrgDate.list_from_str = classmethod(list_from_str)
+    if hasattr(_orgnode.OrgBaseNode, "_find_parent"):
+        _orgnode.OrgBaseNode._find_parent = _find_parent
 
 
 _speed_up_orgparse()
@@ -476,6 +480,33 @@ def _write_cache(entry, key, tasks):
                 pass
 
 
+_STAMP_VERSIONS = 3     # cache files kept per org file, one per parser stamp
+
+
+def _cache_entry(cache_dir, real):
+    """`<sha of the path>.<sha of the parser stamp>.json`: installs with different parsers keep
+    their own entries (SPEC-0696)."""
+    stamp = hashlib.sha256(_parser_stamp().encode()).hexdigest()[:12]
+    return os.path.join(cache_dir, f"{hashlib.sha256(os.fsencode(real)).hexdigest()}.{stamp}.json")
+
+
+def _prune_stamps(entry):
+    """Keep `entry` and the newest other versions of the same org file. Errors are ignored."""
+    directory, name = os.path.split(entry)
+    prefix = name.split(".", 1)[0] + "."
+    others = []
+    try:
+        with os.scandir(directory) as found:
+            for other in found:
+                if (other.name != name and other.name.startswith(prefix)
+                        and other.name.endswith(".json")):
+                    others.append((other.stat().st_mtime_ns, other.path))
+        for _mtime, path in sorted(others, reverse=True)[_STAMP_VERSIONS - 1:]:
+            os.unlink(path)
+    except OSError:
+        pass
+
+
 def _parse_file(path, todos, dones, idea_keywords):
     # A file's own #+TODO wins; the seeded env is the fallback for files without one.
     env = OrgEnv(todos=todos, dones=dones, filename=path)
@@ -494,7 +525,7 @@ def _file_tasks(cfg, path, cache_dir):
     key = {"path": real, "configured": path, "stat": identity,
            "todos": list(cfg.get("org_todo_keywords") or ["TODO", "|", "DONE"]),
            "ideas": list(cfg.get("org_idea_keywords") or []), "parser": _parser_stamp()}
-    entry = os.path.join(cache_dir, hashlib.sha256(os.fsencode(real)).hexdigest() + ".json")
+    entry = _cache_entry(cache_dir, real)
     cached = _read_cache(entry, key)
     if cached is not None:
         return cached
@@ -503,6 +534,7 @@ def _file_tasks(cfg, path, cache_dir):
     if ([after.st_size, after.st_mtime_ns, after.st_ctime_ns, after.st_ino] == identity
             and started - before.st_mtime_ns >= _CACHE_MIN_AGE_NS):
         _write_cache(entry, key, tasks)
+        _prune_stamps(entry)
     return tasks
 
 

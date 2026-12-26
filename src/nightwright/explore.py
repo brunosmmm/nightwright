@@ -541,7 +541,7 @@ def open_question_counts(cfg, tasks) -> dict[int, int]:
         path = task.file
         if path not in cache:
             try:
-                cache[path] = open(path).read().splitlines(keepends=True)
+                cache[path] = _file_lines(path)
             except OSError:
                 cache[path] = None
         lines = cache[path]

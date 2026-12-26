@@ -33,7 +33,7 @@ def _dump_json(payload):
     sys.stdout.write("\n")
 
 
-def idea_row(cfg, task) -> dict:
+def idea_row(cfg, task, *, with_next=True) -> dict:
     """Stable agent-facing row for an idea (SPEC-0026 + SPEC-0044 kind).
     Omits empty project/spec/created/updated; always includes resolved `kind`.
     `created`/`updated` are the SPEC-0076 stamps, absent on ideas never backfilled or touched."""
@@ -46,7 +46,7 @@ def idea_row(cfg, task) -> dict:
         "heading": task.heading,
         "tags": sorted(task.tags),
         "kind": idea_kind(task),
-        "next": next_step_for_idea(cfg, task) or "",
+        "next": (next_step_for_idea(cfg, task) or "") if with_next else "",
     }
     proj = task.properties.get("PROJECT") or ""
     if proj:
@@ -155,13 +155,13 @@ def _epic_parent_map(cfg) -> dict:
     source_idea`, so it is *derived* rather than stored — which is why no schema change is needed.
     Single-valued `parent:` is also what makes the result a forest rather than a DAG.
     """
-    from .specmeta import split_frontmatter
+    from .specmeta import list_specs, read_spec
     from .specs import _specs_dir
 
     specs = {}
     try:
-        for path in sorted(_specs_dir(cfg).glob("[0-9]*.md")):
-            fm, _ = split_frontmatter(path.read_text(encoding="utf-8"))
+        for path in list_specs(_specs_dir(cfg)):
+            fm, _ = read_spec(path)
             if (fm or {}).get("id"):
                 specs[fm["id"]] = fm
     except OSError:
@@ -241,7 +241,7 @@ def build_idea_tree(cfg, tasks, *, sort=None, desc=False, matched=None) -> list[
     def node(task, children=()):
         ident = task.properties.get("ID") or task.id
         kids = [node(c) for c in order(children)]
-        return {"id": ident, "task": task, "row": idea_row(cfg, task),
+        return {"id": ident, "task": task, "row": idea_row(cfg, task, with_next=False),
                 "matched": ident in matched, "children": kids,
                 "count": 1 + sum(c["count"] for c in kids)}
 
@@ -423,11 +423,12 @@ def _stale_idea_count(cfg) -> int:
     return stale_idea_count(cfg)
 
 
-def _open_question_idea_count(cfg) -> int:
-    """Ideas whose spec landed but whose questions were never closed (SPEC-0080)."""
-    from .specs import open_question_idea_count
+def _idea_sync_counts(cfg) -> tuple[int, int]:
+    """(stale, ideas with open questions) from one reconcile."""
+    from .specs import idea_sync_counts
 
-    return open_question_idea_count(cfg)
+    return idea_sync_counts(cfg)
+
 
 
 _HUB_INTERNAL_ACTIVE = frozenset({"draft", "proposed", "accepted", "in-progress"})
@@ -515,7 +516,7 @@ def hub_payload(cfg, *, tasks_slice="today", state=None, kind=None, tag=None,
     """Read-only triage union for `nw hub --json` (SPEC-0052 + SPEC-0092 tasks slice).
     Never writes the ledger. SPEC-0096: idea filters on ideas; task filters on today/open."""
     from .specs import _outbound_specs, _specs_dir
-    from .specmeta import split_frontmatter
+    from .specmeta import list_specs, read_spec
 
     ideas = collect_idea_rows(cfg, all_done=False, state=state, kind=kind, tag=tag,
                               project=project, workstream=workstream, priority=priority)
@@ -523,8 +524,8 @@ def hub_payload(cfg, *, tasks_slice="today", state=None, kind=None, tag=None,
     internal = []
     specs_dir = _specs_dir(cfg)
     if specs_dir.exists():
-        for path in sorted(specs_dir.glob("[0-9]*.md")):
-            fm, _ = split_frontmatter(path.read_text(encoding="utf-8"))
+        for path in list_specs(specs_dir):
+            fm, _ = read_spec(path)
             fm = fm or {}
             status = _hub_str(fm.get("status"))
             if status not in _HUB_INTERNAL_ACTIVE:
@@ -558,13 +559,14 @@ def hub_payload(cfg, *, tasks_slice="today", state=None, kind=None, tag=None,
 
     task_kw = dict(state=state, tag=tag, project=project, workstream=workstream,
                    priority=priority)
+    stale, open_questions = _idea_sync_counts(cfg)                 # one plan (SPEC-0696)
     out = {
         "schema": "nw.hub.v1",
         "ideas": ideas,
         "internal": internal,
         "outbound": outbound,
-        "stale_ideas": _stale_idea_count(cfg),      # SPEC-0078
-        "ideas_with_open_questions": _open_question_idea_count(cfg),   # SPEC-0080
+        "stale_ideas": stale,                       # SPEC-0078
+        "ideas_with_open_questions": open_questions,   # SPEC-0080
         "agentic": _hub_agentic(cfg, project=project),                 # SPEC-0292
     }
     from .agentic import federation as FED
@@ -1324,7 +1326,7 @@ def ideas(cfg, *, state=None, all_done=False, as_json=False, kind=None, plain=Fa
         console.print("[dim]flat view: drop --tree · full text: nw idea show <id>[/]",
                       soft_wrap=False)
         return
-    prows = [idea_row(cfg, tk) for tk in rows]
+    prows = [idea_row(cfg, tk, with_next=False) for tk in rows]
     for tk, prow in zip(rows, prows):                       # SPEC-0077: relative age per row
         prow["_age"] = _age(prow.get("updated"), now=dt.datetime.now(cfg.get("_tz")))
         prow["_kind"] = _kind_cell(prow["kind"], plain)          # SPEC-0085

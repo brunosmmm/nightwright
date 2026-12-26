@@ -24,13 +24,14 @@ import json
 import os
 import re
 import subprocess
+from functools import lru_cache
 from pathlib import Path
 
 from .spec_links import is_none, link_value
 from .render import warn
 from . import org_write as W
 from .org_write import resolve_selector
-from .specmeta import sections, split_frontmatter
+from .specmeta import list_specs, read_spec, sections, spec_by_number, split_frontmatter
 
 _HEADLINE_RE = re.compile(r"^(\*+)\s")
 _NUM_RE = re.compile(r"^(\d{4})-")
@@ -51,7 +52,13 @@ def _package_specs_dir():
     """nightwright's own `docs/specs`, located from the installed package via the shared checkout walk
     (SPEC-0166), or None when the package does not run from a checkout."""
     from .rules import discover_nw_checkout
-    root = discover_nw_checkout()
+    return _checkout_specs(discover_nw_checkout)
+
+
+@lru_cache(maxsize=4)
+def _checkout_specs(discover):
+    """One walk per process; keyed by the discovery function so a replaced one is asked."""
+    root = discover()
     return Path(root) / "docs" / "specs" if root else None
 
 
@@ -404,8 +411,8 @@ def known_epics(cfg):
     ids = []
     specs_dir = _specs_dir(cfg)
     if specs_dir.exists():
-        for path in specs_dir.glob("[0-9]*.md"):
-            fm, _ = split_frontmatter(path.read_text())
+        for path in list_specs(specs_dir):
+            fm, _ = read_spec(path)
             fm = fm or {}
             if fm.get("kind") == "epic" and fm.get("id"):
                 ids.append(fm["id"])
@@ -415,7 +422,7 @@ def known_epics(cfg):
             if path.name in ("INDEX.md", "PROVENANCE.md", "README.md"):
                 continue
             try:
-                fm, _ = split_frontmatter(path.read_text(encoding="utf-8"))
+                fm, _ = read_spec(path)
             except OSError:
                 continue
             fm = fm or {}
@@ -428,7 +435,11 @@ def _find_spec(specs_dir, spec_id):
     """Resolve a SPEC-NNNN id to its docs/specs/NNNN-slug.md path under `specs_dir`."""
     specs_dir = Path(specs_dir)
     num = spec_id.split("-", 1)[1] if "-" in spec_id else spec_id
-    matches = sorted(specs_dir.glob(f"{num}-*.md"))
+    if num.isascii() and num.isdigit():
+        found = spec_by_number(specs_dir, num)
+        matches = [found] if found else []
+    else:
+        matches = sorted(specs_dir.glob(f"{num}-*.md"))
     if not matches:
         raise ValueError(f"no spec file found for {spec_id!r} in {specs_dir}")
     return matches[0]
@@ -925,7 +936,7 @@ def _outbound_specs(cfg):
         return out
     for project_dir in sorted(p for p in root.iterdir() if p.is_dir()):
         for path in sorted(project_dir.glob("*.md")):
-            fm, _ = split_frontmatter(path.read_text())
+            fm, _ = read_spec(path)
             fm = fm or {}
             out.append({"project": project_dir.name, "path": path, "fm": fm})
     return out
@@ -1045,10 +1056,10 @@ def _spec_claims(cfg):
     the *filename* number as it does, so a copied file with a stale `id:` cannot borrow another
     spec's status."""
     claims = {}
-    for path in sorted(_specs_dir(cfg).glob("[0-9]*.md")):
+    for path in list_specs(_specs_dir(cfg)):
         m = _NUM_RE.match(path.name)
         try:
-            fm, _body = split_frontmatter(path.read_text(encoding="utf-8"))
+            fm, _body = read_spec(path)
         except (OSError, ValueError):
             continue
         fm = fm if isinstance(fm, dict) else {}
@@ -1523,11 +1534,27 @@ def _write_source_idea(cfg, spec_id, idea_id, ideas=None):
     return path
 
 
+def _open_questions_in(plan) -> int:
+    return sum(1 for _id, _spec, action, _detail in plan if action == "questions-open")
+
+
+def _stale_in(plan) -> int:
+    return len({i for i, _s, action, _d in plan if action in ("advance", "link")})
+
+
+def idea_sync_counts(cfg) -> tuple[int, int]:
+    """`(stale_idea_count, open_question_idea_count)` from one dry-run plan (SPEC-0696)."""
+    try:
+        plan = reconcile_ideas(cfg, apply=False)
+        return _stale_in(plan), _open_questions_in(plan)
+    except Exception:
+        return 0, 0
+
+
 def open_question_idea_count(cfg) -> int:
     """Ideas whose spec is `done` but which still carry open questions (SPEC-0080)."""
     try:
-        return sum(1 for _id, _spec, action, _detail in reconcile_ideas(cfg, apply=False)
-                   if action == "questions-open")
+        return _open_questions_in(reconcile_ideas(cfg, apply=False))
     except Exception:
         return 0
 
@@ -1538,7 +1565,6 @@ def stale_idea_count(cfg) -> int:
     idea with a `link` row and no `advance` row (SPEC-0257), so a link+advance pair counts once.
     Never writes."""
     try:
-        plan = reconcile_ideas(cfg, apply=False)
-        return len({i for i, _s, action, _d in plan if action in ("advance", "link")})
+        return _stale_in(reconcile_ideas(cfg, apply=False))
     except Exception:
         return 0
