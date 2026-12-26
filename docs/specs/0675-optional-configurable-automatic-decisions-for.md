@@ -1,7 +1,7 @@
 ---
 id: SPEC-0675
-title: "Optional automatic decisions for spec_status parks (off / suggest / auto) and tracked post-merge checks"
-short_title: "Auto decisions for spec_status parks"
+title: "Tracked post-merge acceptance criteria: optional close with the check pending and a follow-up"
+short_title: "Tracked post-merge checks"
 status: proposed
 owner: user
 created: 2026-12-26
@@ -14,94 +14,70 @@ tags: [agentic, queue, close]
 
 A campaign whose only open item can be checked only after merge cannot close by itself.
 SPEC-0655 (IDEA-1630) sat parked `spec_status` for more than 17 hours with 12 of 13 criteria
-met: the last one needed a real merge during a real cadence job.
+met: the last one needed a real merge during a real cadence job. The close step runs
+`spec_dod` (`src/nightwright/agentic/close.py:120`), which needs `status: done` and every
+Acceptance criteria box ticked, and `tools/spec_lint.py` rule 5 rejects a `done` spec with an
+unticked box.
 
-Today:
-
-- The close step runs `spec_dod` (`src/nightwright/agentic/close.py:120`), which needs
-  `status: done` and every Acceptance criteria box ticked.
-- When only that fails, the queue parks `spec_status` (SPEC-0468, `agentic/queue.py`); no gate
-  triager runs, and the only resume target is `CLOSING` (`RESUME_ALLOWLIST`).
-- The conductor's `parked.spec_status` row only offers "mark done or waive", a steward may not
-  waive, and a `manual_ac` escalation never times out.
-
-The human wants this resolved automatically, but cautiously, through an optional and
-configurable system.
+IDEA-1670 asks for an optional, configurable system with two parts: marked post-merge checks
+that close as tracked follow-ups, and a judge that decides `spec_status` parks. This spec is
+the first part. The judge is listed under *Split remainders*.
 
 ## Goals / Non-goals
 
 **Goals**
 - With nothing configured, behavior is what it is today.
-- Optionally, a judge run picks the next step for a `spec_status` park: recorded only
-  (`suggest`) or applied by the queue (`auto`).
-- Optionally, a criterion marked as a post-merge check no longer blocks close; it becomes a
+- Optionally, a criterion marked as a post-merge check no longer blocks close. It becomes a
   tracked follow-up and is shown as pending, never as passed.
-- Every automatic decision is listed with how to undo it.
+- Each such acceptance is recorded where the human can see it, with how to undo it.
 
 **Non-goals**
-- Other park reasons.
-- Ticking, attesting or running a post-merge check automatically.
-- Post-merge entries for outbound (`PROJ-NNNN`) specs; the judge may run on them, but `defer`
-  is not offered.
-- Changing how dependents, epics or the roadmap treat a `done` spec that has pending checks.
-- IDEA-1207 (human-waived AC marker), IDEA-1211 (amending a running campaign's spec),
-  IDEA-603 (idle-queue escalation alarm).
+- A park judge in `suggest` mode (second part, see *Split remainders*).
+- Applying judge choices: `auto` mode, apply and undo (third part).
+- Criteria without the marker: they block close as today.
+- Running or attesting a post-merge check automatically.
+- Outbound (`PROJ-NNNN`) specs.
+- Changing how dependents, epics or the roadmap treat a `done` spec with pending checks.
 
 ## Decision
 
-Add two independent, default-off switches to the user config: a `mode` (`off`, `suggest`,
-`auto`) for a new read-only `park_judge` persona that decides `spec_status` parks, and
-`accept_postmerge` for criteria marked `(post-merge)`. An unticked criterion passes the close
-gate only when the queue holds a deferral record for it. The queue writes it into the spec as
-pending, sets up one follow-up idea at merge, and never ticks it. Mechanical checks in code,
-which no configuration turns off, bound what a judge verdict can do.
+Add a default-off setting, `accept_postmerge`. With it on, the close step accepts unticked
+Acceptance criteria that carry the `(post-merge)` marker: it records each one on the campaign,
+writes it into the spec as `pending`, sets the spec `done`, and captures one follow-up idea at
+merge. The queue never ticks a box. A person or agent records the result later with
+`nw spec postmerge`.
 
 ## Design
 
-### Configuration
+### Setting
 
 In `DEFAULT_CONFIG["agentic"]` (`src/nightwright/config.py`):
 
 ```yaml
 agentic:
-  auto_decisions:
-    mode: off                  # off | suggest | auto
-    apply: [defer, implement]  # choices auto may apply: defer, implement, rework
-    tier: deep                 # marshal | judge | deep
-    model: null                # an explicit model id or alias wins over tier
-    max_budget_usd: 1.5        # per judge run
-    accept_postmerge: false
-  project_auto_decisions: {}   # {Meta-Tools: {mode: suggest}}, key-by-key over the above
+  auto_decisions: {accept_postmerge: false}
+  project_auto_decisions: {}      # {Meta-Tools: {accept_postmerge: true}}, key by key
 ```
 
-- New module `agentic/auto_decisions.py`: `effective(cfg, project)` returns the merged settings
-  and a list of problems. A missing key takes the default. An invalid value fails closed:
-  `mode` becomes `off`, `accept_postmerge` `false`, `apply` `[]`, `tier` `deep`, `model`
-  `null`, `max_budget_usd` the default.
-- Only the user config is read. A repo's `.nw/project.yaml` cannot turn this on, because
-  campaign agents can edit it.
-- Settings are read live, not pinned on the campaign. The SPEC-0226 config reload applies a
-  change without a runner restart.
-- `rework` is left out of the default `apply` because it reopens accepted governing text.
-- The `model`/`tier` is resolved through the tier map (`agentic/tiers.py`) whether or not
-  `lean.tiers` is on.
+A new module `agentic/auto_decisions.py` has `effective(cfg, project)`, which returns the
+merged settings and a list of problems; anything but a literal boolean is `false`. Only the
+user config is read, because campaign agents can edit a repo's `.nw/project.yaml`. The
+setting is read live, so the SPEC-0226 reload applies a change without a runner restart.
 
-### Post-merge criteria
+### Marker and section
 
-**Marker.** In Acceptance criteria:
-`- [ ] (post-merge) <criterion>. Check: <how to check it>` (the `Check:` text may be on an
-indented continuation line). `tools/spec_lint.py` rejects a `(post-merge)` bullet without
+In Acceptance criteria:
+`- [ ] (post-merge) <criterion>. Check: <how to check it>` (`Check:` may be on an indented
+continuation line). `spec_lint` rejects a bullet that starts `(post-merge)` and has no
 non-empty `Check:` text. The marker is governing text, so adding it after acceptance trips the
-spec-change guard. The `spec_writer` and `spec_reviewer` prompts gain the rule: mark only what
-cannot be observed before merge. The implementer prompt says: when the effective settings have
-`accept_postmerge`, leave a marked box unticked and still set `done`.
+spec-change guard.
 
-**Keys.** `AC<n>` is the 1-based position of a task bullet in Acceptance criteria.
+`AC<n>` is the 1-based position of a task bullet in Acceptance criteria. A **deferral record**
+in `state.deferrals` is `{key, text_sha256, how_to_check, at, idea_id: null}`; the hash covers
+the whole bullet with its tick normalized.
 
-**Deferral record.** `state.deferrals`: a list of `{key, text_sha256, source: marked|judged,
-how_to_check, reason, at, commit, idea_id: null}`.
-
-**Spec section.** The queue writes, and commits in the campaign worktree:
+The queue renders each record into a section placed before `## Definition of done` (else at
+the end). Newlines in free text are collapsed:
 
 ```markdown
 ## Post-merge checks
@@ -109,204 +85,166 @@ how_to_check, reason, at, commit, idea_id: null}`.
 - AC13 — pending — <campaign id> — <how to check>
 ```
 
-States are `pending`, `passed <date>: <evidence>` and `failed <date>: <evidence>`. When the
-worktree has `tools/spec_lint.py`, the ledger is regenerated in the same commit.
-`_normalize_spec` (`close.py:182`) skips this section, so writing it is not a governing change.
-The section is a display record; the authority is `state.deferrals`.
+A recorded result has the form
+`- AC13 — passed <YYYY-MM-DD> — <campaign id> — <how to check> — evidence: <text>`
+(or `failed`).
 
-**Close gate.** Before `spec_dod`, when `accept_postmerge` is on, the close step creates
-`marked` records if every unticked criterion carries the marker, and writes the section. It
-recomputes `marked` records on every close, so turning the switch off before merge removes
-them and their lines. It does not change `status` on this path.
+### Spec-change guard
 
-`spec_dod` receives `state.deferrals`. It passes when `status` is `done` and every unticked
-criterion has a record whose `text_sha256` matches. It fails on a section line with no matching
-record (a hand-written entry in a campaign worktree), unless that line already exists in the
-open-time spec. While a criterion is pending, the Definition of done box starting
-"Acceptance criteria" may stay unticked; any other unticked box there still blocks.
+`_normalize_spec` (`close.py:182`) drops only lines that exactly match one of the two forms
+above, and the section heading when nothing else is in the section. All other text there stays
+governing.
 
-**Readers.** `verify_spec_file` (`verify.py:89`) and `spec_lint` rule 5 accept an unticked box
-listed `pending` or `failed`, and the same Definition of done exception. `nw spec verify` adds
-a `postmerge` check with status `warn` naming the open keys and says "N/M AC checked, K
-pending". `spec_lint` rejects a `pending` line whose box is ticked, and a `passed` line whose
-box is not. The ledger row's status reads `done (pending post-merge: AC13)`, or
-`done (failed post-merge: AC13)`.
+### Close step
 
-**Follow-up at merge.** When a campaign with records becomes `MERGED` (both the close path and
-the PR sweep, beside `_reconcile_closed`), the queue captures one idea per record in the
-campaign's project with `add_idea`: title
-`Run post-merge check AC<n> of SPEC-NNNN [postmerge <campaign> AC<n>]`, with the criterion and
-`how_to_check` in its log. It does not set `:SPEC:` or claim the spec. It looks for the title
-marker first, so a retry creates no duplicate. A failure never changes `MERGED`: it adds a
-`major` `bookkeeping` finding and the tick retries until `idea_id` is set.
+Before `spec_dod`, in this order:
 
-**Recording the result.** `nw spec postmerge SPEC-NNNN AC<n> (--passed|--failed)
---evidence "…"` edits the spec file (section line; ticks the box on `--passed` only). A person
-or an agent that ran the check calls it; the queue never does. `--evidence` is added to the
-completion free-text names (`completion.py`).
+1. **Validate the section.** Every `- AC<n>` line must be either present unchanged in the spec
+   on the base branch, or equal to the `pending` rendering of one of this campaign's records.
+   Every section line on the base branch must still be present. A failure is a `spec-dod`
+   failure that names the line.
+2. **Recompute the records** from the live setting and spec. Records exist only if all of
+   these hold: `accept_postmerge` is on; status is `in-progress` or `done`; at least one
+   criterion is unticked and every unticked one has the marker; at least one is ticked; every
+   Definition of done box is ticked except the one starting "Acceptance criteria"; and no
+   other DoD check fails. Otherwise this campaign's records and lines are removed. A removal
+   after the queue set `done` leaves `spec_dod` to fail on the unticked box.
+3. **Write.** State first, then the spec: the section, and `status: done` through
+   `set_spec_status`. When the worktree has `tools/spec_lint.py`, the ledger is regenerated in
+   the same commit. Running the step again with no change makes no commit.
 
-### The judge
+`spec_dod` then accepts an unticked criterion only if a record with the same `text_sha256`
+exists, or an unchanged base-branch line lists it as `pending` or `failed`.
 
-**Persona.** `agentic/persona_defs/park_judge.yaml` and `agentic/personas/park_judge.md`:
-read-only, `tier: deep`, schema `park_judge`; added to `persona_registry`, the builtin
-profiles and `flow.py` as those require. Its input is the spec, the open boxes and status, the
-latest reviews and findings, the last gate results and the diff summary.
+### Readers
 
-```json
-{"choice": "defer|implement|rework|escalate", "reason": "…", "scope_or_product": false,
- "boxes": [{"key": "AC13", "observable_before_merge": false, "why": "…", "how_to_check": "…"}],
- "brief": null, "question": null, "options": []}
-```
+`spec_lint` and `verify_spec_file` (`verify.py:89`) share one section parser.
 
-**When it runs.** A tick step for each campaign that is `PARKED` `spec_status`, has
-`mode != off`, has no hold (SPEC-0631) and no open escalation, and has not been judged for this
-cause. The cause key hashes the spec file, the status, the open boxes and the branch head.
-There is one run per cause. An invalid verdict or a failed run is recorded as `error`, is not
-retried, and leaves today's park. A provider usage limit is not a verdict: it follows the
-existing host pause. The run's cost counts toward the campaign; if the campaign cost cap would
-block it, it records `skipped: cost_cap`. The model call runs outside the item lock.
+- An unticked box passes only if it has the marker and a `pending` or `failed` line. While the
+  section has such a line, the Definition of done box starting "Acceptance criteria" may stay
+  unticked.
+- `spec_lint` rejects a `- AC<n>` line that matches neither form or names no marked criterion,
+  a `pending` or `failed` line whose box is ticked, and a `passed` line whose box is not.
+- `nw spec verify` adds a `postmerge` check, status `warn`, naming pending and failed keys,
+  and counts them apart from checked criteria.
+- The ledger row reads `done (pending post-merge: AC13)` or `done (failed post-merge: AC13)`.
 
-The park carries `park.judge = {status: pending|done|error|skipped, mode, cause, choice,
-reason, verdict_run_id}`. `pending` is set in the same write that creates the park when the
-mode is not `off`. A `park_judged` event, delivered to the conductor, reports the result.
+### Recording a result
 
-**Mechanical checks** (in `auto_decisions.py`, applied to every verdict before it is stored):
+`nw spec postmerge SPEC-NNNN AC<n> (--passed|--failed) --evidence "…"` works on a `pending` or
+`failed` line in the current checkout, and regenerates the ledger. `--passed` ticks the box; it
+also ticks the Definition of done "Acceptance criteria" box when no unticked criterion and no
+`pending` or `failed` line remain. `--failed` ticks nothing. Empty evidence is refused. The
+queue never calls this command. `--evidence` joins the completion free-text names
+(`completion.py`).
 
-1. `boxes` must cover exactly the open boxes; otherwise `error`.
-2. `scope_or_product: true` forces `escalate`.
-3. `defer` is allowed only if the only `spec-dod` failures are the status and unticked
-   criteria (plus the Definition of done line above), every open criterion has
-   `observable_before_merge: false` with non-empty `how_to_check`, and at least one criterion
-   is ticked. A criterion that could be met before merge is therefore never deferred: a mixed
-   set must be `implement`.
-4. `implement` and `rework` need a non-empty `brief`.
-
-A verdict that fails 3 or 4 becomes `escalate`, with the failed check as its reason.
-
-**Applying.** `escalate` files an open escalation in both `suggest` and `auto`, with a
-human-only topic (`scope`, `product` or `manual_ac`), so it never times out. For the other
-choices, `suggest` only records. `auto` applies a choice listed in `apply`; an unlisted one
-stays a suggestion.
-
-| Choice | Effect |
+| After | `spec_lint` and `nw spec verify` |
 |---|---|
-| `defer` | add `judged` records, write the section, set `status: done`, commit, resume to `CLOSING`; no box is ticked |
-| `implement` | `pending_brief = {source: "park_judge", fix_brief}`, resume to `IMPLEMENTING` |
-| `rework` | same brief, resume to `SPEC_WRITING` (the path `diverging_rework` uses) |
+| close | pass; verify warns the keys are pending |
+| `--failed` | pass; verify warns the keys are failed |
+| `--passed`, others still open | pass; verify warns about the others |
+| `--passed` on the last one | pass with no `postmerge` warning |
 
-The queue applies `implement` and `rework` at most once each per campaign; a second one stays a
-suggestion. `rework` on a campaign that cannot write specs stays a suggestion. Plain
-`nw queue resume --to IMPLEMENTING` from `spec_status` is still refused; only an applied
-judgement may take that edge. Applying re-reads the cause key under the item lock and refuses a
-stale judgement, so a person who moved the campaign first wins.
+### Follow-up at merge
 
-### CLI, conductor and dashboard
+When a campaign with records becomes `MERGED` (the close path and the PR sweep, beside
+`_reconcile_closed`), the queue captures one idea per record with `add_idea` in the campaign's
+project: title `Run post-merge check AC<n> of SPEC-NNNN [postmerge <campaign> AC<n>]`, with the
+criterion and `how_to_check` in its log. It does not set `:SPEC:` or claim the spec. It first
+searches open and closed ideas for the bracketed marker, so a retry makes no duplicate. A
+capture failure leaves the campaign `MERGED`, adds a `major` `bookkeeping` finding, and the
+tick retries until `idea_id` is set.
 
-- `nw queue apply-judgement <id> [--by who] [--yes]` applies the recorded suggestion (dry run
-  without `--yes`), with the same checks and staleness rule. It works for choices not in
-  `apply`.
-- `nw queue undo-judgement <id> [--yes]`, for a campaign not yet merged: parks it
-  `spec_status` again; for `defer` it also reverts the queue's commit and drops the records.
-  For `implement`/`rework` it does not revert later work and prints those commits. It refuses
-  while a step is running.
-- `nw queue auto-decisions [--project P] [--json]` prints the effective settings and config
-  problems per project, then every automatic decision (applied judge choices, judge
-  escalations and marked-criterion acceptances) with its reason and undo. The undo is
-  `undo-judgement` before merge; after merge, run the check and record it with
-  `nw spec postmerge`, or revert the merge.
-- Each automatic decision is also a `by: queue` record in the decision log (SPEC-0301), rule
-  `parked.spec_status.judge` or `close.postmerge`.
-- `nw campaign show` and the campaign page (`agentic/dashboard/campaign.py`) show the active
-  mode, `accept_postmerge`, the judge's choice and reason, pending checks and follow-up ids.
-- `skills/nw-conduct/SKILL.md`, row `parked.spec_status`: with `park.judge.status: pending`,
-  wait for `park_judged`; with an applied choice or an open escalation, do nothing; with a
-  suggestion, apply it with `apply-judgement` or keep the current handling; with `off`,
-  `error` or `skipped`, handle it as today.
+### Visibility and prompts
+
+- When the close step first creates records, it adds one `by: queue` decision (SPEC-0301),
+  kind `other`, rule `close.postmerge`, after releasing the item lock. The text names the keys
+  and the undo: before merge, set `accept_postmerge: false` and re-run close; after merge, run
+  the check and record it with `nw spec postmerge`, or revert the merge.
+- `nw campaign show` prints the effective setting, any config problems, each record and its
+  follow-up idea id.
+- `spec_writer` and `spec_reviewer`: mark only what cannot be observed before merge.
+- Implementer and reviewers: when `accept_postmerge` is on (the request says so), leave a
+  marked box and the DoD "Acceptance criteria" box unticked, tick everything else that is
+  true, and leave the status `in-progress`; neither is a finding.
+- `docs/specs/SCHEMA.md`, `docs/specs/TEMPLATE.md` and `AGENTS.md` (Definition of Done)
+  describe the marker, the section and the exception.
 
 ## Alternatives considered
 
-- **Always auto-defer marked criteria, no judge** — does not help unmarked cases such as
-  SPEC-0655, and the human asked for an optional system.
-- **Let the conductor or steward waive** — a waiver drops the check; a follow-up keeps it, and
-  a prompt-only rule has no mechanical limit.
-- **Time out the `manual_ac` escalation** — SPEC-0425 keeps it human-only.
+- **Let the conductor or steward waive** — a waiver drops the check; a follow-up keeps it.
 - **Tick the box with a "deferred" note** — it reads as passed.
-- **Per-project switch in `.nw/project.yaml`** — campaign agents could enable it for
-  themselves.
+- **Keep the pending state only in campaign state** — lint, verify and the ledger on the base
+  branch could not see it.
+- **Implementer sets `done` with the box open** — the loop gate's lint would fail before the
+  close step could record it.
 
 ## Acceptance criteria
 
-- [ ] With no `auto_decisions` config, a `spec_status` park starts no judge, has no
-      `park.judge`, and a marked unticked criterion still fails `spec_dod`.
-- [ ] `effective()` merges the project overlay key by key, fails closed on invalid values and
-      ignores `.nw/project.yaml`.
-- [ ] A config change applies on the next tick without a restart.
-- [ ] The judge uses the configured tier or model (default `deep`) and `max_budget_usd`.
-- [ ] One judge run per cause; a new cause runs again; an invalid or failed run is not retried
-      and leaves the park; a usage limit does not use up the run.
-- [ ] `suggest` records choice and reason and moves nothing (an `escalate` still files its
-      escalation).
-- [ ] `auto` applies only choices in `apply`; the others stay suggestions.
-- [ ] `defer` is refused when any open criterion is observable before merge, lacks a
-      `how_to_check`, none is ticked, or `spec-dod` fails for another reason.
-- [ ] `scope_or_product` always yields an open human-only escalation.
-- [ ] No queue path ticks a box.
-- [ ] `implement` and `rework` carry the brief to the right state, at most once each per
-      campaign; plain resume to `IMPLEMENTING` is still refused.
-- [ ] A stale judgement is not applied.
-- [ ] `spec_lint` rejects a `(post-merge)` bullet without `Check:` and an inconsistent
-      `## Post-merge checks` line.
-- [ ] With `accept_postmerge` on, a `done` spec whose only unticked criteria are marked closes
-      without a park; one unmarked open criterion still parks.
-- [ ] A section line with no matching deferral record fails the close gate, and writing the
-      section does not trip the spec-change guard.
-- [ ] `nw spec verify`, `spec_lint` and the ledger show a deferred criterion as pending, never
-      as passed.
-- [ ] At merge each record gets exactly one follow-up idea; a capture failure leaves the
+- [ ] With no config, a marked unticked criterion fails `spec_dod` and nothing is written; the
+      project overlay merges key by key, a non-boolean is `false`, `.nw/project.yaml` is
+      ignored, and a change applies without a restart.
+- [ ] `spec_lint` rejects a `(post-merge)` bullet without `Check:` and each inconsistent
+      section line listed under *Readers*.
+- [ ] With the setting on, a spec meeting the conditions of step 2 closes without a park, with
+      records, the section, `status: done` and no criterion box ticked; one unmarked open
+      criterion parks as today; turning the setting off before merge removes records and lines.
+- [ ] The close gate fails on a hand-written `passed` or `pending` line and on a removed
+      base-branch line.
+- [ ] Free text in the section trips the spec-change guard; the queue's lines do not.
+- [ ] `spec_lint` and `nw spec verify` give the results of the *Recording a result* table after
+      close, `--failed`, a `--passed` with others open and the last `--passed`; pending and
+      failed never show as passed, in the ledger either.
+- [ ] `nw spec postmerge` refuses empty evidence, ticks only on `--passed`, and ticks the DoD
+      box only when nothing is left open.
+- [ ] At merge, each record gets exactly one follow-up idea; a capture failure leaves the
       campaign `MERGED` and is retried.
-- [ ] `nw spec postmerge` ticks only on `--passed`, and requires `--evidence`.
-- [ ] `nw queue auto-decisions` lists every automatic decision with its undo; `campaign show`
-      and the campaign page show the active mode.
-- [ ] `apply-judgement` and `undo-judgement` behave as described, dry run by default.
-- [ ] The `spec_writer`, `spec_reviewer` and implementer prompts and the conductor row carry
-      the rules above.
+- [ ] Each acceptance is in the decision log with its undo, and `nw campaign show` shows the
+      setting, the records and the idea ids.
+- [ ] The writer, reviewer and implementer prompts and the three documents carry the rules.
 
 ## Test plan
 
 - **Automated tests:**
-  - New `tests/test_agentic_park_judge.py` (`pytestmark = pytest.mark.fast`), with the fake
-    runner and a temporary repo: defaults-off parity, settings merge and invalid values, live
-    reload, request model and budget, cause key and single run, errors and usage limit,
-    `suggest`/`auto`/`apply`, each mechanical check, each action and its once-only limit,
-    refused plain resume, stale judgement, apply/undo, the decision listing and `campaign show`.
-  - New `tests/test_postmerge_checks.py` (`pytestmark = pytest.mark.fast`): marker parsing and
-    lint errors, `spec_dod` with and without records (including a forged line), normalization,
-    marked close path, verify and ledger output, follow-up creation, de-duplication and retry,
-    `nw spec postmerge`, and that no path ticks a box.
-  - Extend the existing dashboard campaign-page tests for the mode and judge card, and the
-    prompt/skill text tests for the new rules.
+  - New `tests/test_postmerge_checks.py` (`pytestmark = pytest.mark.fast`), with a temporary
+    repo and data dir: settings merge and live reload, defaults-off parity, marker and section
+    lint, the close step (conditions, idempotence, switch-off), forged and removed lines,
+    guard normalization, the four states of the result table, ledger text, `nw spec postmerge`,
+    follow-up creation, de-duplication and retry, decision record, `campaign show`, and that no
+    queue path ticks a box.
+  - Extend the existing prompt text tests for the new rules.
   - `python3 tools/test_tiers.py --check` exits 0 (when `tools/test_tiers.py` exists).
   - `python3 tools/spec_lint.py` exits 0.
-- **Manual verification:** on a scratch config and data dir with the fake runner, park a
-  campaign `spec_status`; set `mode: suggest` while the runner is up; confirm
-  `nw queue auto-decisions` shows the mode and the suggestion, and
-  `nw queue apply-judgement <id>` prints a dry run. Make one real `park_judge` call with the
-  real runner on such a campaign and confirm the verdict passes the schema; note both here.
-- **Regression guard:** the existing close, park, resume and config-reload tests
-  (`tests/test_agentic_close.py`, `tests/test_agentic_queue_autopark.py`,
-  `tests/test_agentic_config_reload.py`) pass unchanged.
+- **Manual verification:** on a scratch config, data dir and repo with the fake runner, set
+  `accept_postmerge: true` while the runner is up and close a campaign with one marked open
+  criterion. Confirm the ledger row and follow-up idea, run `nw spec postmerge … --passed`,
+  and confirm `spec_lint` exits 0. Record the result here.
+- **Regression guard:** `tests/test_agentic_close.py` and
+  `tests/test_agentic_config_reload.py` pass unchanged.
 
 ## Rollout / migration
 
-1. Ship with both switches off; no state migration (`deferrals` and `park.judge` are absent on
-   existing campaigns, and a campaign already parked is judged on the first tick after the
-   mode is turned on).
-2. The human turns on `suggest` for one project, compares suggestions with what they would have
-   done, then decides on `auto` and `accept_postmerge`.
+Ship with the setting off; no state migration. The human turns it on per project. A project
+with its own spec linter must accept the listed boxes before it turns the setting on.
 
 ## Split remainders
 
-None.
+- Park judge in suggest mode — `auto_decisions` mode (off or suggest), tier, model and budget;
+  a read-only `park_judge` persona (default deep) run once per park cause; mechanical checks on
+  the verdict; recorded suggestion and human-only escalations for scope and product choices;
+  `park_judged` event; `campaign show`, campaign page and `nw queue auto-decisions`. Depends on
+  SPEC-0675.
+  Review notes to carry: "open boxes" means unticked acceptance criteria only; `defer` is
+  refused when no criterion is open (a status-only park) or the latest reviews or gates have
+  an open `must_fix` or `major` finding; code cannot tell whether a criterion is observable
+  before merge, so the spec must say that this is the judge's assertion.
+- Applying park judgements — `auto` mode, the `apply` list, the defer, implement and rework
+  actions, stale check, `apply-judgement`, `undo-judgement`, decision records and the conductor
+  row. Depends on the suggest-mode part.
+  Review notes to carry: every choice, `defer` included, applies at most once per campaign; an
+  undone judgement stops all further auto-apply on that campaign; list the states undo accepts,
+  `HANDED_OFF` included; say whether unmarked criteria may be auto-deferred and how the listing
+  shows the judge's reason.
 
 ## Definition of done
 
@@ -318,5 +256,4 @@ None.
 
 ## Open questions
 
-None. Defaults chosen here (`apply` without `rework`, `max_budget_usd` 1.5, one automatic
-`implement` and `rework` per campaign) are to be tuned from the decision listing.
+None.
