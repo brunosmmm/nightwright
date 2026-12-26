@@ -229,7 +229,10 @@ open whose spec lacks a key gets the lint error at its next gate and may add the
 - Fixtures that are linted got the two keys. Expectations changed with the rule: a request-only
   spec with `source_idea: none` is now rejected, and an unresolved `:EPIC:` writes `parent: none`.
 - `tests/test_agentic_queue.py -k merge_reconcile`: 8 failures, the same 8 on an untouched copy of
-  `HEAD`. Not from this change and not fixed here.
+  `HEAD`. Fixed after the first gate run (see *As shipped*); the file then passed (192).
+- After the first gate run: `tests/test_completion.py` passed (47) and
+  `tests/test_federation_mail.py::test_concurrent_sends_have_distinct_uids`, which that run also
+  failed, passed 6 of 6 runs on its own. Nothing was changed for it.
 - `python3 tools/spec_lint.py` and `python3 tools/test_tiers.py --check` exit 0.
 - The affected tests were left to gating.
 - Manual: the repair plan had 114 `source_idea` and 303 `parent` changes and skipped 39 `parent`
@@ -267,6 +270,14 @@ Differences from the Design and points it left open:
   of the stripped hashes.
 - The internal scaffolder writes `source_request` right after the `source_idea` line.
 - `spec_links.missing_link_keys` holds the rule once for `spec_lint` and `outbox_lint`.
+
+Two fixes outside this spec's scope, made for the gate:
+
+- SPEC-0701's `nw order status|add|drop` had no shell completers, which failed
+  `test_required_shell_complete_names_wired`. `cli_orders.py` now completes `--project`, `--by`
+  and `REF` (new `completion.complete_order_ref`).
+- Eight `test_merge_reconcile_*` tests failed since SPEC-0702 added a merge step that reports the
+  fixture's fake `merged_sha` as unreadable. They now leave that one finding title out.
 
 ## Rollout / migration
 
