@@ -82,6 +82,8 @@ def test_followups_line_distinct_ids_and_counts_only(env):
     assert _plain(AM.load_campaign(cfg, cid).header)[-1] == "follow-ups IDEA-007 IDEA-008"
     _patch(cfg, cid, close={"followups": {"unfiled": [{}], "waived": [{}, {}]}})
     assert _plain(AM.load_campaign(cfg, cid).header)[-1] == "1 unfiled · 2 waived"
+    _patch(cfg, cid, close={"followups": {"waived": [{}], "dropped": [{}, {}]}})     # SPEC-0688
+    assert _plain(AM.load_campaign(cfg, cid).header)[-1] == "1 waived · 2 dropped"
     _patch(cfg, cid, close={"followups": {}})
     assert len(AM.load_campaign(cfg, cid).header) == 3
 
@@ -224,6 +226,19 @@ def test_review_text_derives_pass_score_and_blocking(env):
     assert "Tiny" not in block                      # waived, so not blocking
     assert "conformance_reviewer#3 major" in out.split("advisory:")[1]
     assert "reason: style only" in out.split("waived:")[1]
+
+
+def test_review_text_blocks_only_on_what_the_sort_left(env):                        # SPEC-0688 AC13
+    repo, cfg = env
+    found = [{"severity": "minor", "title": t, "files": ["a.py"]} for t in ("Now", "Later")]
+    review = {"verdict": "pass", "score": 100, "loop": 1, "verdicts": _verdicts(found),
+              "advisory": [], "waived": []}
+    review["verdicts"]["conformance_reviewer"]["verdict"] = "pass"
+    sort = [{"id": f"conformance_reviewer#{i}", "decision": d, "reason": "r", **f}
+            for i, (f, d) in enumerate(zip(found, ("fix_now", "later")))]
+    cid = _campaign(cfg, repo, "SPEC-0001-s", "IMPLEMENTING", last_review={**review, "sort": sort})
+    block = AM.review_text(cfg, _state(cfg, cid)).plain.split("blocking:")[1].split("advisory:")[0]
+    assert "Now" in block and "Later" not in block
 
 
 def test_review_text_falls_back_when_the_profile_does_not_resolve(env):

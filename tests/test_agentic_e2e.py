@@ -438,7 +438,8 @@ def _triage_run(tmp_path, monkeypatch, entries, **kw):
 
 def test_e2e_triage_pass_with_minor_findings_merges(tmp_path, monkeypatch):      # SPEC-0203 (a)
     rv = review("pass", findings=[_finding("minor", "naming"), _finding("nit", "typo")])
-    cfg, cid, st = _triage_run(tmp_path, monkeypatch, [impl_done(), rv])
+    cfg, cid, st = _triage_run(tmp_path, monkeypatch, [impl_done(), rv],
+                               profile={"review": {"triager": False}})     # SPEC-0688 off
     assert st["state"] == "MERGED", st
     lr = st["last_review"]
     assert (lr["verdict"], lr["score"], lr["findings"]) == ("pass", 95, 2)
@@ -450,7 +451,8 @@ def test_e2e_triage_pass_with_minor_findings_merges(tmp_path, monkeypatch):     
 def test_e2e_triage_fix_over_minor_findings_needs_no_loop(tmp_path, monkeypatch):  # (b)
     rv = review("fix", findings=[_finding("minor", "naming")], fix_brief="rename it",
                 ac_assessment=[{"ac": "feature.txt exists", "met": True}])
-    cfg, cid, st = _triage_run(tmp_path, monkeypatch, [impl_done(), rv])
+    cfg, cid, st = _triage_run(tmp_path, monkeypatch, [impl_done(), rv],
+                               profile={"review": {"triager": False}})     # SPEC-0688 off
     assert st["state"] == "MERGED" and st["counters"]["loops"] == 0, st
     assert st["counters"]["runs"] == 2 and st["last_review"]["score"] == 96
 
@@ -778,8 +780,14 @@ def test_e2e_cost_cap_sums_the_test_reviewer_budget(tmp_path, monkeypatch):
 
 def triager_entry(*ids, reason="subjective", **kw):
     """FakeRunner entry: the review triager waives `ids`."""
+    return sort_entry({i: "waive" for i in ids}, reason=reason, **kw)
+
+
+def sort_entry(decisions, reason="why", **kw):
+    """FakeRunner entry: the review triager's `{finding id: decision}` (SPEC-0688)."""
     return dict({"persona": "review_triager", "cost_usd": 0.1, "verdict": {
-        "waive": [{"id": i, "reason": reason} for i in ids], "note": "n"}}, **kw)
+        "sort": [{"id": i, "decision": d, "reason": reason} for i, d in decisions.items()],
+        "note": "n"}}, **kw)
 
 
 def _minors_review(n):
@@ -820,7 +828,7 @@ def test_e2e_triager_waives_minors_and_the_campaign_merges(tmp_path, monkeypatch
     assert ("REVIEWING", "CLOSING", "review_pass") in trans
     assert st["cost"]["by_persona"]["review_triager"] == 0.1
     prompt = (S.runs_dir(cfg, cid) / "003-review_triager" / "prompt.md").read_text()
-    assert "conformance_reviewer#5" in prompt and "waivable" in prompt
+    assert "conformance_reviewer#5" in prompt and "fix_now" in prompt
 
 
 def test_e2e_triager_waives_too_little_so_one_loop_follows(tmp_path, monkeypatch):      # (c)
@@ -875,7 +883,7 @@ def test_e2e_followups_clean_pass_files_nothing(tmp_path, monkeypatch):         
     cfg, cid, st = _triage_run(tmp_path, monkeypatch, [impl_done(), review("pass")])
     assert st["state"] == "MERGED" and _fu_ideas(cfg) == []
     assert st["close"]["followups"] == {"filed": [], "unfiled": [], "waived": [],
-                                        "capped": [], "idea_id": None}
+                                        "capped": [], "dropped": [], "idea_id": None}
     assert "followup" not in ledger_types(cfg, cid)
 
 
@@ -883,7 +891,9 @@ def test_e2e_followups_advisory_findings_become_ideas(tmp_path, monkeypatch):   
     rv = review("pass", findings=[_finding("major", "risky parse"), _finding("minor", "naming"),
                                   _finding("nit", "typo")])
     repo = make_repo(tmp_path, extra_fm="parent: SPEC-0169\n")
-    cfg = make_cfg(tmp_path, repo, script(tmp_path, [impl_done(extra="parent: SPEC-0169\n"), rv]))
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, [
+        impl_done(extra="parent: SPEC-0169\n"), rv,
+        sort_entry({f"{CONF}#1": "later", f"{CONF}#2": "waive"})]))
     cid = added(cfg, monkeypatch)
     r = run_cli(cfg, monkeypatch, ["queue", "run", "--until-idle"])
     assert r.exit_code == 0, r.output
@@ -895,12 +905,14 @@ def test_e2e_followups_advisory_findings_become_ideas(tmp_path, monkeypatch):   
     assert group.project == st["project"]
     from nightwright import explore as EX
     summary = EX.read_idea_enrichment(cfg, group)["summary"].splitlines()
-    assert [ln.split()[4] for ln in summary] == ["major", "minor"]
+    assert [ln.split()[4] for ln in summary] == ["minor", "major"]   # later first
     assert st["close"]["followups"]["idea_id"] == group.properties["ID"]
     assert {f["idea_id"] for f in st["close"]["followups"]["filed"]} == {group.properties["ID"]}
     evs = S.read_ledger(cfg, cid, types=["followup"])
     assert [(e["severity"], e["title"], e["origin"]) for e in evs] == [
-        ("major", "risky parse", "advisory"), ("minor", "naming", "advisory")]
+        ("minor", "naming", "later"), ("major", "risky parse", "advisory")]
+    assert st["close"]["followups"]["dropped"] == [
+        {"severity": "nit", "title": "typo", "origin": "waived", "why": "nits_off"}]
     assert _git(repo, "status", "--porcelain") == ""         # the ideas live outside the repo
     r = run_cli(cfg, monkeypatch, ["campaign", "show", cid])
     assert "follow-up IDEA-" in r.output and "risky parse" in r.output
@@ -912,7 +924,8 @@ def test_e2e_followups_fixed_finding_is_not_filed_but_earlier_advisory_is(tmp_pa
         _finding("must_fix", "wrong text", ac="feature.txt exists"),
         _finding("minor", "naming", files=["feature.txt", "x.py"])], fix_brief="rewrite")
     second = review("pass", findings=[_finding("nit", "typo")])          # a nit: not filed
-    entries = [impl_done(), first, impl_done(content="better\n"), second]
+    entries = [impl_done(), first, impl_done(content="better\n"), second,
+               sort_entry({f"{CONF}#0": "waive"})]
     cfg, cid, st = _triage_run(tmp_path, monkeypatch, entries)                   # AC7 (c)
     assert st["state"] == "MERGED" and st["counters"]["loops"] == 1, st
     [group] = _fu_ideas(cfg)
@@ -926,7 +939,8 @@ def test_e2e_followups_fixed_finding_is_not_filed_but_earlier_advisory_is(tmp_pa
 def test_e2e_followups_close_run_twice_files_each_once(tmp_path, monkeypatch):         # AC7 (d)
     rv = review("pass", findings=[_finding("minor", "naming")])
     repo = make_repo(tmp_path)
-    cfg = make_cfg(tmp_path, repo, script(tmp_path, [impl_done(), rv]))
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, [
+        impl_done(), rv, sort_entry({f"{CONF}#0": "later"})]))
     cid = added(cfg, monkeypatch)
     (repo / "gates" / "lint.sh").write_text("true # edited\n")          # main dirty ⇒ close parks
     r = run_cli(cfg, monkeypatch, ["queue", "run", "--until-idle"])
@@ -949,9 +963,34 @@ def test_e2e_followups_close_run_twice_files_each_once(tmp_path, monkeypatch):  
 def test_e2e_followups_disabled_by_profile_files_nothing(tmp_path, monkeypatch):
     rv = review("pass", findings=[_finding("major", "risky"), _finding("minor", "naming")])
     cfg, cid, st = _triage_run(tmp_path, monkeypatch, [impl_done(), rv],
-                               profile={"review": {"followups": False}})
+                               profile={"review": {"followups": False, "triager": False}})
     assert st["state"] == "MERGED" and _fu_ideas(cfg) == []
     assert st["close"]["followups"]["filed"] == [] and "followup" not in ledger_types(cfg, cid)
+    assert [(d["title"], d["why"]) for d in st["close"]["followups"]["dropped"]] == [
+        ("risky", "followups_off"), ("naming", "followups_off")]           # SPEC-0688: reported
+
+
+def test_e2e_later_is_filed_with_followups_off(tmp_path, monkeypatch):               # SPEC-0688
+    rv = review("pass", findings=[_finding("major", "risky"), _finding("minor", "naming")])
+    entries = [impl_done(), rv, sort_entry({f"{CONF}#1": "later"})]
+    cfg, cid, st = _triage_run(tmp_path, monkeypatch, entries,
+                               profile={"review": {"followups": False}})
+    assert st["state"] == "MERGED" and len(_fu_ideas(cfg)) == 1
+    fu = st["close"]["followups"]
+    assert [f["title"] for f in fu["filed"]] == ["naming"]
+    assert [d["title"] for d in fu["dropped"]] == ["risky"]
+
+
+def test_e2e_fix_now_loops_once_with_only_that_finding(tmp_path, monkeypatch):       # SPEC-0688
+    entries = [impl_done(), _minors_review(3),
+               sort_entry({f"{CONF}#0": "later", f"{CONF}#1": "fix_now", f"{CONF}#2": "waive"}),
+               impl_done(content="better\n"), review("pass")]
+    cfg, cid, st = _triage_run(tmp_path, monkeypatch, entries)
+    assert st["state"] == "MERGED" and st["counters"]["loops"] == 1, st
+    prompt = (S.runs_dir(cfg, cid) / "004-implementer" / "prompt.md").read_text()
+    assert "- [minor] m1 (feature.txt): d" in prompt
+    assert "- [minor] m0" not in prompt and "- [minor] m2" not in prompt
+    assert [f["title"] for f in st["close"]["followups"]["filed"]][0] == "m0"
 
 
 # ---- SPEC-0202: adversarial reviewer in the REVIEWING fan-out ---------------------------------

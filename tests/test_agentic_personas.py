@@ -733,21 +733,22 @@ def test_review_triager_registered_and_template():
     assert "triage_input" in PS.PLACEHOLDERS
     t = p.template
     assert "{{triage_input}}" in t and "{{spec_text}}" in t
-    for word in ("subjective", "out of scope", "not a defect", "reason", "waive"):
-        assert word in t
+    for word in ("fix_now", "later", "waive", "reason", "matter of taste", "outside what the spec"):
+        assert word in t                                            # SPEC-0688
     assert set(PS._PLACEHOLDER_RE.findall(t)) <= set(PS.PLACEHOLDERS)
 
 
 def test_review_triager_schema_keys():
     from nightwright.agentic.runner import _conforms
     S_ = PS.REVIEW_TRIAGER_SCHEMA
-    assert S_["required"] == ["waive", "note"] and set(S_["properties"]) == {"waive", "note"}
-    assert S_["properties"]["waive"]["items"]["required"] == ["id", "reason"]
-    ok = {"waive": [{"id": "conformance_reviewer#0", "reason": "taste"}], "note": "n"}
-    assert _conforms(ok, S_) and _conforms({"waive": [], "note": ""}, S_)
-    assert not _conforms({"waive": []}, S_) and not _conforms({"note": "n"}, S_)
-    assert not _conforms({"waive": [{"id": "x"}], "note": "n"}, S_)
-    assert not _conforms({"waive": [{"reason": "r"}], "note": "n"}, S_)
+    assert S_["required"] == ["sort", "note"] and set(S_["properties"]) == {"sort", "note"}
+    assert S_["properties"]["sort"]["items"]["required"] == ["id", "decision", "reason"]
+    one = {"id": "conformance_reviewer#0", "decision": "waive", "reason": "taste"}
+    assert _conforms({"sort": [one], "note": "n"}, S_) and _conforms({"sort": [], "note": ""}, S_)
+    assert not _conforms({"sort": []}, S_) and not _conforms({"note": "n"}, S_)
+    for key in one:
+        assert not _conforms({"sort": [{k: v for k, v in one.items() if k != key}], "note": "n"}, S_)
+    assert not _conforms({"sort": [{**one, "decision": "maybe"}], "note": "n"}, S_)
 
 
 def test_build_request_review_triager(tmp_path):

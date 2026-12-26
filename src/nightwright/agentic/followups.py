@@ -4,7 +4,9 @@ At the close step the advisory and waived findings of a campaign that passed rev
 idempotently and without ever blocking the merge, as ONE grouped idea per campaign: a checklist
 with one `nwfu:<key12>` line per finding, found again through the heading marker
 `nwfug:<campaign id>`. A finding's `key` (stable across loops: spec id + normalized title +
-cited files) is what carry-over, the `followup` ledger event and the checklist line use. Pure
+cited files) is what carry-over, the `followup` ledger event and the checklist line use. A
+finding the review triager sorted `later` is always filed, whatever `review.followups`,
+`followup_nits` and `followups_max` say (SPEC-0688). Pure
 helpers here; `queue._merge_carry` and `queue._do_close` call them. `group_legacy` is the
 one-off migration of the old one-idea-per-finding singles."""
 from __future__ import annotations
@@ -52,7 +54,7 @@ def finding_key(spec_id, title, files) -> str:
 
 
 def make_entry(spec_id, finding: dict, origin: str) -> dict:
-    """The working entry of one `last_review.advisory` / `waived` finding."""
+    """The working entry of one `last_review.advisory` / `waived` / `later` finding."""
     files = list(finding.get("files") or [])
     entry = {"key": finding_key(spec_id, finding.get("title"), files),
              "personas": list(finding.get("personas") or []),
@@ -62,12 +64,17 @@ def make_entry(spec_id, finding: dict, origin: str) -> dict:
              "origin": origin}
     if origin == "waived":
         entry["waive_reason"] = finding.get("reason")
+    if origin == "later":                                   # SPEC-0688
+        entry["later_reason"] = finding.get("reason") or None
+        if finding.get("unsorted"):
+            entry["unsorted"] = True
     return entry
 
 
 def merge_entry(entries: list, new: dict) -> None:
     """Add `new` to `entries` (a list de-duplicated by key). On a collision the highest
-    severity wins, `personas` are unioned and `waived` wins over `advisory`."""
+    severity wins, `personas` are unioned and a decision (`waived`, `later`) wins over
+    `advisory`; of two decisions the newer one wins (SPEC-0688)."""
     for e in entries:
         if e["key"] != new["key"]:
             continue
@@ -77,18 +84,23 @@ def merge_entry(entries: list, new: dict) -> None:
         if _RANK.get(new["severity"], 9) < _RANK.get(e["severity"], 9):
             e.update(severity=new["severity"], detail=new.get("detail"), ac=new.get("ac"),
                      category=new.get("category"))
-        if new["origin"] == "waived" and e["origin"] != "waived":
-            e.update(origin="waived", waive_reason=new.get("waive_reason"))
+        if new["origin"] != "advisory":
+            for k in ("waive_reason", "later_reason", "unsorted"):
+                e.pop(k, None)
+            e.update({k: new[k] for k in ("origin", "waive_reason", "later_reason", "unsorted")
+                      if k in new})
         return
     entries.append(dict(new, personas=list(new.get("personas") or [])))
 
 
 def considered(spec_id, carry, review: dict) -> list:
-    """The carry ∪ the final review's advisory ∪ waived findings, de-duplicated by key."""
+    """The carry ∪ the final review's advisory ∪ waived ∪ later findings, de-duplicated by
+    key."""
     out: list = []
     for e in carry or []:
         merge_entry(out, e)
-    for origin, items in (("advisory", review.get("advisory")), ("waived", review.get("waived"))):
+    for origin in ("advisory", "waived", "later"):
+        items = review.get(origin)
         for f in items or []:
             merge_entry(out, make_entry(spec_id, f, origin))
     return out
@@ -219,6 +231,22 @@ def _open_group(cfg, marker: str) -> tuple:
     return None, None
 
 
+def _dropped(items: list, enabled: bool, nits: bool) -> list:
+    """The findings that the profile keeps out of the idea (SPEC-0688), each with the reason:
+    `followups_off` or `nits_off`. Never a `later` finding."""
+    return [{"severity": e["severity"], "title": e["title"], "origin": e["origin"],
+             "why": "nits_off" if enabled else "followups_off"}
+            for e in items if e["origin"] != "later"
+            and (not enabled or (e["severity"] == "nit" and not nits))]
+
+
+def _later_unfiled(items: list, events: list) -> None:
+    """One `note` naming the `later` findings that a failed write left out of the idea."""
+    names = [e["title"] for e in items if e["origin"] == "later"]
+    if names:
+        events.append(_note(f"sorted later but not filed ({len(names)}): " + "; ".join(names)))
+
+
 def _note(text: str):
     return ("note", {"text": text, "author": "queue"})
 
@@ -226,15 +254,17 @@ def _note(text: str):
 def file_followups(cfg, state: dict, profile: dict) -> tuple[list, dict]:
     """File the follow-up idea of the campaign about to close. Returns `(events, summary)`:
     the `followup` / `note` events for `StepResult.events_before` and the
-    `{filed, unfiled, waived, capped, idea_id}` summary for `StepResult.followups`. Never
-    raises: any failure becomes a `note` event and the affected findings are `unfiled`."""
+    `{filed, unfiled, waived, capped, dropped, idea_id}` summary for `StepResult.followups`.
+    Never raises: any failure becomes a `note` event and the affected findings are `unfiled`."""
     events: list = []
-    summary: dict = {"filed": [], "unfiled": [], "waived": [], "capped": [], "idea_id": None}
+    summary: dict = {"filed": [], "unfiled": [], "waived": [], "capped": [], "dropped": [],
+                     "idea_id": None}
     pending: list = []                                      # findings still to be handled
     try:
         _file(cfg, state, profile or {}, events, summary, pending)
     except Exception as e:                                  # the filer never blocks a merge
         events.append(_note(f"follow-ups: filer failed: {e!r}"))
+        _later_unfiled(pending, events)
         for item in pending:                                # not reported anywhere yet
             summary["unfiled"].append({"severity": item["severity"], "title": item["title"],
                                        "error": repr(e)})
@@ -255,7 +285,8 @@ def file_out_of_scope(cfg, state: dict, profile: dict, entries: list) -> tuple[l
     loop, another open group) is not filed again, and the close skips it (its `followup`
     event is on the ledger)."""
     events: list = []
-    summary: dict = {"filed": [], "unfiled": [], "waived": [], "capped": [], "idea_id": None}
+    summary: dict = {"filed": [], "unfiled": [], "waived": [], "capped": [], "dropped": [],
+                     "idea_id": None}
     pending: list = []
     try:
         _file(cfg, state, profile or {}, events, summary, pending, items=entries)
@@ -275,12 +306,12 @@ def _file(cfg, state, profile, events, summary, pending, items=None) -> None:
         summary["waived"] = [{"severity": e["severity"], "title": e["title"],
                               "waive_reason": e.get("waive_reason")}
                              for e in items if e["origin"] == "waived"]
-    if not enabled:
-        return
+    summary["dropped"] = _dropped(items, enabled, nits)
     wanted = FILED_SEVERITIES + (("nit",) if nits else ())
-    items = sorted((e for e in items if e["severity"] in wanted),
-                   key=lambda e: (_RANK.get(e["severity"], 9), e["origin"] != "advisory",
-                                  e["title"]))
+    items = sorted((e for e in items if e["origin"] == "later"          # SPEC-0688: always
+                    or (enabled and e["severity"] in wanted)),
+                   key=lambda e: (e["origin"] != "later", _RANK.get(e["severity"], 9),
+                                  e["origin"] != "advisory", e["title"]))
     if not items:
         return
     pending.extend(items)                                   # the outer guard reports leftovers
@@ -329,9 +360,15 @@ def _file(cfg, state, profile, events, summary, pending, items=None) -> None:
         cap = followup_cap(profile)                         # 4: sort and cap
         kept, capped = left, []
         if cap > 0:
-            lines_before = sum(1 for k in own_keys if k not in recovered_keys)
-            room = max(0, cap - lines_before - len(recovered))
-            kept, capped = left[:room], left[room:]
+            # SPEC-0688: a `later` finding is never capped and takes no room
+            free = {e["key"][:12] for e in items if e["origin"] == "later"} | {
+                k[:12] for k, e in known.items() if e.get("origin") == "later"}
+            lines_before = sum(1 for k in own_keys if k not in recovered_keys and k not in free)
+            room = max(0, cap - lines_before
+                       - sum(1 for e in recovered if e["origin"] != "later"))
+            late = [e for e in left if e["origin"] == "later"]
+            rest = [e for e in left if e["origin"] != "later"]
+            kept, capped = late + rest[:room], rest[room:]
         for e in capped:
             pending.remove(e)
             summary["capped"].append({"severity": e["severity"], "title": e["title"]})
@@ -360,6 +397,7 @@ def _file(cfg, state, profile, events, summary, pending, items=None) -> None:
                 EX.retitle_idea(cfg, group, title)
         except Exception as err:                            # 6: merge goes on
             events.append(_note(f"follow-ups not filed: {err!r}"))
+            _later_unfiled(kept, events)
             for e in kept:
                 pending.remove(e)
                 summary["unfiled"].append({"severity": e["severity"], "title": e["title"],

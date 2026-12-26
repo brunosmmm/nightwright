@@ -565,6 +565,25 @@ class Renderer:
         head.append(label, style=style)
         return head
 
+    def _sort_lines(self, obj: dict, nest: str) -> list[Text] | None:
+        """A spoken review triager verdict (`sort`, SPEC-0688), as a card instead of JSON."""
+        items = obj.get("sort")
+        if not isinstance(items, list) or not items or not all(
+                isinstance(i, dict) and i.get("decision") in ("fix_now", "later", "waive")
+                for i in items):
+            return None
+        said = [i["decision"] for i in items]
+        out = [self._card_head(nest, f"{said.count('fix_now')} fix now · {said.count('later')} later"
+                                     f" · {said.count('waive')} waived",
+                               "bold yellow" if "fix_now" in said else "bold green")]
+        for item in items:
+            label = {"fix_now": "fix now", "waive": "waived"}.get(item["decision"], "later")
+            reason = _one_line(item.get("reason") or "")
+            out.append(Text(f"{nest}    {label} · {item.get('id') or '?'}"
+                            + (f" — {reason}" if reason else ""),
+                            style="" if item["decision"] == "fix_now" else "dim"))
+        return out
+
     def _triage_lines(self, obj: dict, nest: str) -> list[Text] | None:
         """A spoken gate-triage object (`disposition`), as a card instead of JSON."""
         disp = obj.get("disposition")
@@ -662,7 +681,8 @@ class Renderer:
             except ValueError:
                 obj = None
             if isinstance(obj, dict):
-                card = (self._review_lines(obj, nest) or self._triage_lines(obj, nest)
+                card = (self._review_lines(obj, nest) or self._sort_lines(obj, nest)
+                        or self._triage_lines(obj, nest)
                         or self._status_lines(obj, nest))
                 if card:
                     return card

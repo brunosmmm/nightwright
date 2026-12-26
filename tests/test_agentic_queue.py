@@ -738,6 +738,13 @@ def _tv(*ids, reason="subjective", note="n"):
     return {"waive": [{"id": i, "reason": reason} for i in ids], "note": note}
 
 
+def _sv(*, fix=(), later=(), waive=(), reason="why", note="n"):
+    """A triager verdict (SPEC-0688): the finding indexes of `RV` per decision."""
+    return {"sort": [{"id": f"{RV}#{i}", "decision": d, "reason": reason}
+                     for d, ids in (("fix_now", fix), ("later", later), ("waive", waive))
+                     for i in ids], "note": note}
+
+
 def _reviewing(cfg, cid, **over):
     st = S.read_state(cfg, cid)
     st.update(state="REVIEWING", **over)
@@ -786,7 +793,7 @@ def test_triager_is_skipped_for_pass_must_fix_and_synthetic(opened):
     cfg, cid, ctx = opened
     fix = {"verdict": "fix", "score": 40, "fix_brief": "x", "ac_assessment": [],
            "findings": _minors(6)["findings"] + [{"severity": "must_fix", "title": "bad"}]}
-    for v, to in ((_minors(2), "CLOSING"), (fix, "IMPLEMENTING"),
+    for v, to in ((_minors(0), "CLOSING"), (fix, "IMPLEMENTING"),
                   ({"verdict": "fix", "score": 1, "fix_brief": "x", "findings": [],
                     "ac_assessment": []}, "IMPLEMENTING")):
         _reviewing(cfg, cid)
@@ -860,7 +867,10 @@ def test_bad_triager_run_leaves_the_deterministic_outcome(opened, rr_kw, why):
     assert st["state"] == "IMPLEMENTING" and st["counters"]["loops"] == 1
     assert st["counters"]["review_retries"] == 0 and "review_retries_by_persona" not in \
         st["counters"]
-    assert any(why in n and "deterministic" in n for n in _notes(cfg, cid))
+    assert any(why in n and n.endswith("; the unsorted findings stay in the score")
+               for n in _notes(cfg, cid))
+    assert "sort" not in lr and not lr.get("later")                # SPEC-0688: nothing was sorted
+    assert len(st["pending_brief"]["must_fix"]) == 6
     if rr.cost_usd is None:
         assert st["cost"]["by_persona"].get(TG, 0.0) == 0.0
         assert st["cost"]["total_usd"] == before
@@ -956,6 +966,152 @@ def test_prepare_run_gives_the_triager_its_input(opened):
     assert "(none)" in req.prompt                  # previous verdicts blanked
 
 
+# ---- SPEC-0688: the triager sorts every minor and nit ------------------------------------------
+
+def test_a_pass_with_a_minor_goes_to_the_triager_and_later_items_leave_the_score(opened):
+    cfg, cid, ctx, st = _pending(opened, 2)                       # score 92: a pass, yet sorted
+    row, st = _triager_in(ctx, cfg, cid, _rr(_sv(later=(0,), waive=(1,))))
+    assert (row["to"], row["reason"]) == ("CLOSING", "review_pass")
+    lr = st["last_review"]
+    assert (lr["verdict"], lr["score"]) == ("pass", 100)
+    assert [a["title"] for a in lr["advisory"]] == ["m0"]
+    assert [(d["id"], d["decision"]) for d in lr["sort"]] == [
+        (f"{RV}#0", "later"), (f"{RV}#1", "waive")]
+    assert [f["title"] for f in lr["later"]] == ["m0"]
+    assert [w["title"] for w in lr["waived"]] == ["m1"]
+    assert "triager sorted 2 findings: 0 fix now, 1 later, 1 waived" in _notes(cfg, cid)
+    [ev] = S.read_ledger(cfg, cid, types=["triage"])
+    assert ev["score_before"] == 92 and ev["unsorted"] == [] and ev["fix_now"] == []
+    assert [(f["id"], f["title"], f["key"]) for f in ev["later"]] == [
+        (f"{RV}#0", "m0", FU.finding_key("SPEC-0001", "m0", ["a.py"]))]
+
+
+def test_enough_later_decisions_turn_a_score_fix_into_a_pass(opened):
+    cfg, cid, ctx, st = _pending(opened, 8)                       # 68 unsorted
+    row, st = _triager_in(ctx, cfg, cid, _rr(_sv(later=range(8))))
+    assert row["reason"] == "review_pass" and st["last_review"]["score"] == 100
+    assert st["counters"]["loops"] == 0 and len(st["last_review"]["later"]) == 8
+
+
+def test_one_fix_now_item_sends_only_itself_to_the_implementer(opened):
+    cfg, cid, ctx, st = _pending(opened, 4)
+    row, st = _triager_in(ctx, cfg, cid, _rr(_sv(fix=(2,), later=(0, 1), waive=(3,))))
+    assert (row["to"], row["reason"]) == ("IMPLEMENTING", "review_fix")
+    lr = st["last_review"]
+    assert (lr["verdict"], lr["score"]) == ("fix", 100) and st["counters"]["loops"] == 1
+    assert [f["title"] for f in st["pending_brief"]["must_fix"]] == ["m2"]
+    assert "review score 100/80 fix (1 fix now)" in _notes(cfg, cid)
+    assert {(e["title"], e["origin"]) for e in st["review_carry"]} == {
+        ("m0", "later"), ("m1", "later"), ("m3", "waived")}
+    out = S.read_ledger(cfg, cid, types=["review_outcome"])[-1]
+    assert (out["fix_now"], out["later"], out["unsorted"]) == (1, 2, 0)
+
+
+def test_a_partial_sort_keeps_the_rest_in_the_score(opened):
+    cfg, cid, ctx, st = _pending(opened, 7)                       # 72 unsorted
+    row, st = _triager_in(ctx, cfg, cid, _rr(_sv(later=(0,))))
+    lr = st["last_review"]
+    assert row["reason"] == "review_fix" and lr["score"] == 76    # six unsorted minors
+    assert [f["title"] for f in st["pending_brief"]["must_fix"]] == [f"m{i}" for i in range(1, 7)]
+    assert "triager sorted 1 finding: 0 fix now, 1 later, 0 waived, 6 unsorted" in \
+        _notes(cfg, cid)
+    [ev] = S.read_ledger(cfg, cid, types=["triage"])
+    assert [f["title"] for f in ev["unsorted"]] == [f"m{i}" for i in range(1, 7)]
+
+
+def test_an_unsorted_finding_of_a_passing_review_is_kept_for_the_follow_up(opened):
+    cfg, cid, ctx, st = _pending(opened, 3)
+    row, st = _triager_in(ctx, cfg, cid, _rr(_sv(later=(0,))))
+    assert row["reason"] == "review_pass" and st["last_review"]["score"] == 92
+    assert [(f["title"], bool(f.get("unsorted"))) for f in st["last_review"]["later"]] == [
+        ("m0", False), ("m1", True), ("m2", True)]
+
+
+def test_a_failed_sort_of_a_passing_review_still_passes_with_the_same_score(opened):
+    cfg, cid, ctx, st = _pending(opened, 2)
+    row, st = _triager_in(ctx, cfg, cid, _rr(None, ok=False, exit_code=1))
+    lr = st["last_review"]
+    assert (row["reason"], lr["score"], lr["waived"]) == ("review_pass", 92, [])
+    assert [a["title"] for a in lr["advisory"]] == ["m0", "m1"]
+    assert not S.read_ledger(cfg, cid, types=["triage"])
+
+
+def test_the_cost_cap_leaves_a_passing_review_unsorted(opened):
+    cfg, cid, ctx = opened
+    _reviewing(cfg, cid)
+    st = S.read_state(cfg, cid)
+    st["cost"].update(total_usd=9.6, cap_usd=10.0)
+    S.write_state(cfg, cid, st)
+    row, st = _review_in(ctx, cfg, cid, _minors(2))
+    lr = st["last_review"]
+    assert (row["reason"], lr["triage"], lr["score"]) == ("review_pass", "skipped", 92)
+    assert "triager skipped: cost cap" in _notes(cfg, cid)
+    assert "later" not in S.read_ledger(cfg, cid, types=["review_outcome"])[-1]
+
+
+def test_fix_now_past_the_loop_limit_parks(opened):
+    cfg, cid, ctx = opened
+    st = S.read_state(cfg, cid)
+    _reviewing(cfg, cid, counters=dict(st["counters"], loops=3))
+    row, st = _review_in(ctx, cfg, cid, _minors(2))
+    assert row["reason"] == "review_triage"
+    row, st = _triager_in(ctx, cfg, cid, _rr(_sv(fix=(0,), later=(1,))))
+    assert st["state"] == "PARKED" and st["park"]["reason"] == "loop_exhausted"
+    assert "m1" in [e["title"] for e in st["review_carry"]]
+
+
+def test_a_stored_sort_survives_a_later_evaluation_and_is_not_asked_again(opened):
+    cfg, cid, ctx, _ = _pending(opened, 8)
+    _, st = _triager_in(ctx, cfg, cid, _rr(_sv(later=range(8))))
+    _reviewing(cfg, cid)
+    row, st = _review_in(ctx, cfg, cid, _minors(8))
+    assert (row["reason"], st["last_review"]["score"]) == ("review_pass", 100)
+    assert len(st["last_review"]["later"]) == 8 and len(st["last_review"]["sort"]) == 8
+
+
+def test_a_review_triaged_before_the_upgrade_routes_as_it_did(opened):
+    """`triage: done` with plain waivers and no `sort`: ids apply, nothing is sorted again."""
+    cfg, cid, ctx = opened
+    old = [{"id": f"{RV}#{i}", "personas": [RV], "severity": "minor", "title": f"m{i}",
+            "detail": "d", "files": ["a.py"], "ac": None, "category": None, "reason": "r"}
+           for i in range(3)]
+    _reviewing(cfg, cid, last_review={"triage": "done", "triager_run": "003-x", "waived": old})
+    row, st = _review_in(ctx, cfg, cid, _minors(6))
+    assert (row["reason"], st["last_review"]["score"]) == ("review_pass", 88)
+    assert len(st["last_review"]["waived"]) == 3
+
+
+def test_a_triager_run_started_before_the_upgrade_is_accepted(opened):
+    """The run's verdict has the old shape, which today's schema refuses (`verdict_ok` false)."""
+    cfg, cid, ctx, _ = _pending(opened)
+    row, st = _triager_in(ctx, cfg, cid, _rr(_tv(f"{RV}#0", f"{RV}#1", f"{RV}#2"), ok=False))
+    assert row["reason"] == "review_pass" and st["last_review"]["score"] == 88
+    assert {d["decision"] for d in st["last_review"]["sort"]} == {"waive"}
+
+
+def test_deep_close_keeps_the_sort_by_key_and_reused_ids_hit_nothing(opened):
+    cfg, cid, ctx, _ = _pending(opened, 3)
+    _, st = _triager_in(ctx, cfg, cid, _rr(_sv(later=(0,), waive=(1,))))
+    adv = "adversarial_reviewer"
+    lr = st["last_review"]
+    lr["verdicts"][adv] = {"verdict": "pass", "findings": []}
+    lr["waived"].append({"id": f"{adv}#0", "personas": [adv], "severity": "nit", "title": "old",
+                         "detail": "d", "files": ["b.py"], "reason": "r"})      # no sort entry
+    done = []
+    out = Q._start_deep_close(st, st["counters"], [], lambda to, why: done.append((to, why)))
+    assert out is None and done == [("REVIEWING", "deep_close_pass")]
+    assert {(e["title"], e["origin"]) for e in st["review_carry"]} == {
+        ("m0", "later"), ("m1", "waived"), ("m2", "later"), ("old", "waived")}
+    assert st["last_review"]["triage"] is None and adv not in st["last_review"]["verdicts"]
+    # the new adversarial verdict reuses the id `#0` for another finding
+    fresh = {"verdict": "pass", "findings": [
+        {"severity": "minor", "title": "new one", "detail": "d", "files": ["c.py"]}]}
+    ids, sort = Q._stored_sort(st)
+    tri = Q.triage_reviews({RV: _minors(3), adv: fresh}, ctx.profile(st), ids, sorted_=sort)
+    assert {f["title"] for f in tri["unsorted"]} == {"m2", "new one"}
+    assert [f["title"] for f in tri["later"]] == ["m0"]
+
+
 # ---- SPEC-0207: follow-up ideas ---------------------------------------------------------------
 
 from nightwright import org as ORG                                          # noqa: E402
@@ -1009,6 +1165,8 @@ def test_loop_exhausted_park_also_carries(opened):
 def test_pass_does_not_touch_the_carry(opened):
     cfg, cid, ctx = opened
     row, st = _review_apply(ctx, cfg, cid, _fu_review("pass", {"severity": "minor", "title": "n"}))
+    assert (row["to"], row["reason"]) == ("REVIEWING", "review_triage")        # SPEC-0688
+    row, st = _triager_in(ctx, cfg, cid, _rr(None, ok=False, exit_code=1))
     assert row["to"] == "CLOSING" and "review_carry" not in st
     assert st["last_review"]["advisory"][0]["title"] == "n"
 
@@ -1057,7 +1215,9 @@ def test_close_files_followups_and_state_close_keeps_them(opened, monkeypatch): 
                                 "idea_id": group.properties["ID"],
                                 "ids": [group.properties["ID"]],        # distinct, not per finding
                                 "items": fu["filed"], "unfiled_items": [],
-                                "waived": fu["waived"]}
+                                "waived": fu["waived"],
+                                "dropped": [{"severity": "nit", "title": "waived nit",
+                                             "origin": "waived", "why": "nits_off"}]}
     payload = json.loads(json.dumps(Q.TickReport(steps=[row], idle=False).payload()))
     emitted = payload["steps"][0]["followups"]                      # survives nw.queue.tick.v1
     assert emitted["items"][0]["title"] == "advisory one" and emitted["items"][0]["severity"] == "major"
@@ -1779,14 +1939,15 @@ def test_review_with_human_overrides_routes_to_closing_with_a_note(opened):
     assert st["human_overrides"]["waive"][0]["id"] == f"{RV}#0"      # on-disk value kept
 
 
-def test_accept_waivers_ignores_a_human_waived_id(opened):
+def test_accept_sort_ignores_a_human_waived_id(opened):
     cfg, cid, ctx = opened
     _reviewing(cfg, cid)
     _human_override(cfg, cid, waive=[{"id": f"{RV}#0", "title": "m0", "files": ["a.py"],
                                       "severity": "minor", "synthetic": False, "ac": None}])
     st = S.read_state(cfg, cid)
     st["last_review"] = {"verdicts": {RV: dict(_minors(2), loop=0, run="002-x")}}
-    got, ignored = Q._accept_waivers(st, ctx.profile(st), [{"id": f"{RV}#0", "reason": "r"}])
+    got, ignored = Q._accept_sort(st, ctx.profile(st), [
+        {"id": f"{RV}#0", "decision": "waive", "reason": "r"}])
     assert got == [] and ignored == [(f"{RV}#0", "not a finding of this review")]
 
 

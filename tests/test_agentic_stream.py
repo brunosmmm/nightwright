@@ -373,6 +373,15 @@ def test_a_spoken_gate_triage_renders_as_a_card_not_json():
     assert flaky[0].plain == "  ▸ retry_gate · low · flaky"
 
 
+def test_a_spoken_review_sort_renders_as_a_card_not_json():                          # SPEC-0688 AC13
+    lines = TL.Renderer().feed(_assistant_text(json.dumps({"sort": [
+        {"id": "test_reviewer#0", "decision": "fix_now", "reason": "it breaks"},
+        {"id": "test_reviewer#1", "decision": "later", "reason": ""}], "note": "n"})))
+    assert [t.plain for t in lines] == [
+        "  ▸ 1 fix now · 1 later · 0 waived", "    fix now · test_reviewer#0 — it breaks",
+        "    later · test_reviewer#1"]
+
+
 def test_a_spoken_implementer_result_renders_as_a_card_not_json():
     blob = json.dumps({
         "status": "done",

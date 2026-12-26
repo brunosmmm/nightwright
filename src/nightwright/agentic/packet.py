@@ -40,6 +40,7 @@ _DIFF_PROMPT_MAX_LINES = 1500
 _HUNKS_MAX = 400
 _TESTS_MAX = 200
 _EVIDENCE_MAX = 400
+LATER_EVIDENCE = "triager: later, filed at close"                   # SPEC-0688
 _VIEW_MAX_CHARS = 40_000         # SPEC-0626: the packet as inlined into reviewer prompts
 _AC_HEAD_RE = re.compile(r"^##\s+Acceptance criteria\s*$", re.IGNORECASE)
 _BOX_RE = re.compile(r"^\s*[-*]\s+\[[ xX]\]\s+(.*)$")
@@ -125,6 +126,9 @@ def remember_verdicts(state) -> None:
     state["packet_prev"] = {"loop": loop,
                             "verdicts": copy.deepcopy(verdicts),
                             "waived": copy.deepcopy(lr.get("waived") or [])}
+    later = [d for d in lr.get("sort") or [] if isinstance(d, dict) and d.get("decision") == "later"]
+    if later:                                       # SPEC-0688
+        state["packet_prev"]["later"] = copy.deepcopy(later)
     from . import collator as CO
     out = CO.out_findings(state)                    # SPEC-0555: empty unless it scoped any out
     if out:
@@ -253,14 +257,15 @@ def _waiver_hit(spec_id, item, waivers) -> dict | None:
 
 
 def prior_findings(spec_id, prev: list, verdicts: dict, prev_loop: int, human_waived=(),
-                   triager_waived=(), out_of_scope=()) -> list:
+                   triager_waived=(), out_of_scope=(), later=()) -> list:
     """Pure: every finding of the earlier loops, keyed by the stable follow-up key
     (`followups.finding_key`). `prev` = the previous packet's list; `verdicts` = the previous
     loop's stored verdicts (`state.packet_prev`), whose `prior_status` entries move a reviewer's
     own earlier findings to `fixed` / `open` and whose new findings are added as `open` (a
     demoted one is `advisory`). Human waivers and the triager's waivers make a finding
     `waived`; so does a finding the collator scoped out (SPEC-0555, `out_of_scope`: it is a
-    follow-up idea now, so the reviewer does not carry it into the next loop)."""
+    follow-up idea now, so the reviewer does not carry it into the next loop), and a finding the
+    triager sorted `later` (SPEC-0688: the close files it). One it left unsorted stays `open`."""
     out = [dict(f) for f in prev or [] if isinstance(f, dict) and f.get("id")]
     by_id = {f["id"]: f for f in out}
     for persona, v in (verdicts or {}).items():
@@ -302,6 +307,10 @@ def prior_findings(spec_id, prev: list, verdicts: dict, prev_loop: int, human_wa
                 _key(spec_id, o) == f["id"] for o in out_of_scope if isinstance(o, dict)):
             f["status"] = "waived"
             f["evidence"] = "out of scope: filed as a follow-up idea"
+        if later and f.get("status") != "waived" and any(
+                _key(spec_id, d) == f["id"] for d in later if isinstance(d, dict)):
+            f["status"] = "waived"
+            f["evidence"] = LATER_EVIDENCE
     return out
 
 
@@ -340,7 +349,8 @@ def build(cfg, state) -> dict:
         state.get("spec_id"), (prev_doc or {}).get("findings") or [],
         pp.get("verdicts") if pp.get("loop") == loop - 2 else {}, loop - 1, hw,
         pp.get("waived") if pp.get("loop") == loop - 2 else (),
-        pp.get("out_of_scope") if pp.get("loop") == loop - 2 else ()) if loop > 1 else []
+        pp.get("out_of_scope") if pp.get("loop") == loop - 2 else (),
+        pp.get("later") if pp.get("loop") == loop - 2 else ()) if loop > 1 else []
     gates = gates_of(cfg, state)
     doc = {
         "schema": SCHEMA_ID, "campaign": state["id"], "spec_id": state.get("spec_id"),

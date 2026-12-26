@@ -878,8 +878,26 @@ def human_overrides_of(state: dict) -> tuple:
     return waive, attest
 
 
+SORT_DECISIONS = ("fix_now", "later", "waive")          # SPEC-0688, most cautious first
+
+
+def _sort_by_key(sorted_) -> dict:
+    """`{finding key: stored decision}` of the review triager's sort (SPEC-0688). Keyed by title
+    and files, never by id: after a deep close `adversarial_reviewer#0` can name another finding.
+    Two decisions with one key: the most cautious applies."""
+    out: dict = {}
+    for d in sorted_ or ():
+        if not isinstance(d, dict) or d.get("decision") not in SORT_DECISIONS:
+            continue
+        key = FU.finding_key("", d.get("title"), d.get("files"))
+        if key not in out or SORT_DECISIONS.index(d["decision"]) \
+                < SORT_DECISIONS.index(out[key]["decision"]):
+            out[key] = d
+    return out
+
+
 def triage_reviews(verdicts: dict, profile: dict, waived=(), human_waived=(),
-                   attested=()) -> dict:
+                   attested=(), sorted_=()) -> dict:
     """Pure (SPEC-0203): score and route the reviewers' verdicts `{persona: verdict}` (valid
     verdicts, in profile order) into `{outcome, score, score_only, blocking, advisory,
     waivable_weight, fixing, synthetic}`.
@@ -902,7 +920,13 @@ def triage_reviews(verdicts: dict, profile: dict, waived=(), human_waived=(),
     from any reviewer, is never delta-demoted, scoped out or given SPEC-0468's relief, and
     forces `fix` whatever its reviewer's verdict and the score; its records carry
     `security_block: true` and the result lists their ids under `security_block` (present only
-    when non-empty). Only a human waiver removes it."""
+    when non-empty). Only a human waiver removes it.
+
+    SPEC-0688: `sorted_` = the review triager's stored decisions, applied to surviving
+    `minor`/`nit` findings by key. A sorted finding leaves the score, an unsorted one stays in
+    it: `waive` removes it, `fix_now` makes the outcome `fix` at any score, `later` is only
+    advisory. The result also lists `fix_now`, `later` and `unsorted` (records), `sorted` (any
+    decision applied) and `hard` (a `fix` that no sort can change)."""
     pass_score, weights = review_params(profile)
     personas = list(verdicts)
     own = {}                      # persona -> its finding records, in order
@@ -1011,6 +1035,16 @@ def triage_reviews(verdicts: dict, profile: dict, waived=(), human_waived=(),
     human_ids = [m["id"] for m in merged if human_gone(m)]
     gone |= {id(m) for m in merged if human_gone(m)}
     surviving = [m for m in merged if id(m) not in gone]
+    # SPEC-0688: the triager's sort, `minor`/`nit` only
+    by_sort = _sort_by_key(sorted_)
+    decided = {}                              # id(record) -> its decision
+    for m in surviving if by_sort else ():
+        if m["severity"] in ("minor", "nit") and not m["synthetic"]:
+            d = by_sort.get(FU.finding_key("", m["title"], m["files"]))
+            if d is not None:
+                decided[id(m)] = d
+    surviving = [m for m in surviving
+                 if (decided.get(id(m)) or {}).get("decision") != "waive"]
     # SPEC-0468: an adversarial major does not block once conformance passed with no
     # must-fix and no unmet AC. It stays advisory so the close files it as a follow-up.
     # SPEC-0597: never a security major.
@@ -1030,18 +1064,23 @@ def triage_reviews(verdicts: dict, profile: dict, waived=(), human_waived=(),
     fixing = [p for p in personas if wants_fix[p] and any(
         m["severity"] in ("major", "must_fix") for m in surviving if p in m["personas"])]
     # 4/5: score and outcome
-    score = max(0, 100 - sum(weights[m["severity"]] for m in surviving))
+    scored = [m for m in surviving if id(m) not in decided]
+    fix_now = [m for m in surviving if (decided.get(id(m)) or {}).get("decision") == "fix_now"]
+    later = [m for m in surviving if (decided.get(id(m)) or {}).get("decision") == "later"]
+    unsorted = [m for m in scored if m["severity"] in ("minor", "nit")]
+    score = max(0, 100 - sum(weights[m["severity"]] for m in scored))
     must = any(m["severity"] == "must_fix" for m in surviving)
     # SPEC-0597: a surviving security major blocks whatever the verdict and the score say
     security = [m for m in surviving if m.get("security_block")]
     hard = must or bool(fixing) or unmet or bool(security)
-    outcome = "fix" if hard or score < pass_score else "pass"
-    score_only = outcome == "fix" and not hard
+    outcome = "fix" if hard or fix_now or score < pass_score else "pass"
+    score_only = not hard and score < pass_score
     # 6: blocking and advisory
     if outcome == "pass":
         blocking = []
-    elif score_only:
-        blocking = sorted(surviving, key=lambda m: -weights[m["severity"]])
+    elif not hard:              # SPEC-0688: never a `later` finding
+        blocking = sorted((m for m in surviving if m in fix_now or (score_only and m in scored)),
+                          key=lambda m: -weights[m["severity"]])
     else:
         blocking = [m for m in surviving if m["severity"] in ("must_fix", "major")]
     basis_demoted = [m for m in basis_demoted if not human_gone(m)]
@@ -1051,6 +1090,8 @@ def triage_reviews(verdicts: dict, profile: dict, waived=(), human_waived=(),
                        **({"basis_outside_delta": True} if m.get("basis_outside_delta") else {}),
                        **({"security_block": True} if m.get("security_block") else {})}
                       for m in ms]
+    why = lambda ms: [dict(f, reason=decided[id(m)].get("reason") or "")
+                      for f, m in zip(out(ms), ms)]
     extra = {"basis_demoted": [m["id"] for m in basis_demoted]} if basis_demoted else {}
     outside = [m["id"] for m in blocking + advisory if m.get("basis_outside_delta")]
     if outside:                                                         # SPEC-0596
@@ -1064,7 +1105,9 @@ def triage_reviews(verdicts: dict, profile: dict, waived=(), human_waived=(),
             "waivable_weight": sum(weights[m["severity"]] for m in surviving
                                    if m["severity"] in ("minor", "nit")),
             "fixing": fixing, "synthetic": [m["id"] for m in surviving if m["synthetic"]],
-            "human_waived": human_ids, "attested": attest_hit}
+            "human_waived": human_ids, "attested": attest_hit, "hard": hard,
+            "sorted": bool(decided), "fix_now": why(fix_now), "later": why(later),
+            "unsorted": out(unsorted)}
 
 
 def _bullet(f: dict) -> str:
@@ -1084,7 +1127,8 @@ def review_brief(verdicts: dict, tri: dict, pass_score) -> dict:
     tail += [_bullet(f) for f in blocking]
     # SPEC-0555: once the collation scoped a finding out, the reviewers' free-text briefs may
     # describe out-of-scope work; the brief is then the in-scope findings only (verbatim)
-    scoped_out = bool(tri.get("out_of_scope"))
+    # SPEC-0688: the same once the triager sorted them, or the text would name `later` findings
+    scoped_out = bool(tri.get("out_of_scope")) or bool(tri.get("sorted") and not tri["hard"])
     if len(verdicts) == 1:
         persona = next(iter(verdicts))
         brief = verdicts[persona].get("fix_brief") if not scoped_out else ""
@@ -1125,17 +1169,14 @@ def _retries_used(counters: dict, persona: str, n_reviewers: int) -> int:
 
 
 def needs_triager(result: dict, profile: dict) -> bool:
-    """Pure (SPEC-0206): could the review triager change the outcome of `triage_reviews`
-    `result`? Only a score-only `fix` that waiving every waivable finding would lift to the pass
-    score, with `review.triager` on."""
-    if not triager_enabled(profile) or result.get("outcome") != "fix" \
-            or not result.get("score_only"):
-        return False
-    return result["score"] + result["waivable_weight"] >= review_params(profile)[0]
+    """Pure (SPEC-0206, SPEC-0688): does the review triager have findings to sort? With
+    `review.triager` on, whenever nothing blocks (`hard`) and unsorted `minor`/`nit` findings
+    survive, whatever the score."""
+    return bool(triager_enabled(profile) and not result["hard"] and result["unsorted"])
 
 
 def decide_reviews(state: dict, profile: dict, valid: dict, failed=(), waived=(),
-                   human_waived=(), attested=()) -> Step:
+                   human_waived=(), attested=(), sorted_=()) -> Step:
     """Pure: the transition the reviewers' verdicts imply (SPEC-0187, SPEC-0201).
 
     `valid` = ordered `{persona: verdict}` of every reviewer with a valid current-loop
@@ -1143,7 +1184,7 @@ def decide_reviews(state: dict, profile: dict, valid: dict, failed=(), waived=()
     - a reviewer without a valid verdict is *missing*: no routing while any is missing;
       each missing one gets one retry (`Step("none", reason="review_retry", missing=…)`);
       if any is out of retries ⇒ PARKED(review_escalated) naming those (`escalated`);
-    - all valid: `triage_reviews` (with the `waived` ids, SPEC-0206); `pass` ⇒ CLOSING; `fix` ⇒ loops += 1, beyond `loop_max`
+    - all valid: `triage_reviews` (with the `waived` ids and the triager's sort); `pass` ⇒ CLOSING; `fix` ⇒ loops += 1, beyond `loop_max`
       ⇒ loop_exhausted, else back to IMPLEMENTING. `combined` carries the triage,
       the pass score and (on `fix`) the brief.
     The caller mutates the counters."""
@@ -1161,7 +1202,7 @@ def decide_reviews(state: dict, profile: dict, valid: dict, failed=(), waived=()
                         detail=f"{who} returned no usable verdict twice", resume_to="REVIEWING")
         return Step("none", reason="review_retry", missing=missing)
     valid = {p: valid[p] for p in reviewers}
-    tri = triage_reviews(valid, profile, waived, human_waived, attested)
+    tri = triage_reviews(valid, profile, waived, human_waived, attested, sorted_)
     pass_score = review_params(profile)[0]
     combined = {"triage": tri, "pass_score": pass_score, "brief": None}
     if tri["outcome"] == "pass":
@@ -1922,7 +1963,8 @@ def _begin_review(state: dict) -> None:
     PK.remember_verdicts(state)                     # SPEC-0554: no-op unless pinned
     PK.forget(state)                                # SPEC-0554: each entry builds its packet
     lr = state.get("last_review") if isinstance(state.get("last_review"), dict) else {}
-    for k in ("verdicts", "triage", "triager_run", "waived", "collation"):   # SPEC-0555
+    for k in ("verdicts", "triage", "triager_run", "waived", "sort", "later",
+              "collation"):                         # SPEC-0688, SPEC-0555
         lr.pop(k, None)
     lr["entry_run"] = counters["runs"]
     state["last_review"] = lr
@@ -2996,9 +3038,10 @@ def _previous_runs(cfg, state: dict, persona: str) -> list:
     """The `run.end` events shown to `persona` as previous verdicts (tail 2). A reviewer never
     sees the runs of its own review pass-through (run number > `last_review.entry_run`)."""
     entry = (state.get("last_review") or {}).get("entry_run")
-    if persona == "implementer" and CO.scoped_out(state):
+    if persona == "implementer" and (CO.scoped_out(state)
+                                     or (state.get("last_review") or {}).get("sort")):
         # SPEC-0555: the review reaches the implementer as the in-scope brief only; the review
-        # runs' free-text summaries may describe out-of-scope work
+        # runs' free-text summaries may describe out-of-scope work (SPEC-0688: or `later` findings)
         group = CO.review_group(state)
         ends = [e for e in store.read_ledger(cfg, state["id"], types=["run.end"])
                 if e.get("persona") not in group]
@@ -3010,19 +3053,35 @@ def _previous_runs(cfg, state: dict, persona: str) -> list:
     return ends[-2:]
 
 
+def _stored_sort(state: dict) -> tuple:
+    """`(waived ids, sort)` of `last_review` for `triage_reviews` (SPEC-0688). A waiver that is
+    part of the sort applies by finding key only; the ids left are the ones the conductor waived
+    (SPEC-0540) or a review stored before the sort existed."""
+    lr = state.get("last_review") if isinstance(state.get("last_review"), dict) else {}
+    sort = [d for d in lr.get("sort") or [] if isinstance(d, dict)]
+    by_key = {k for k, d in _sort_by_key(sort).items() if d["decision"] == "waive"}
+    ids = [w["id"] for w in lr.get("waived") or [] if isinstance(w, dict)
+           and FU.finding_key("", w.get("title"), w.get("files")) not in by_key]
+    return ids, sort
+
+
+def _stored_triage(state: dict, profile: dict, verdicts: dict) -> dict:
+    """`verdicts` triaged with the stored waivers, sort and human overrides."""
+    ids, sort = _stored_sort(state)
+    return triage_reviews(verdicts, profile, ids, *human_overrides_of(state), sort)
+
+
 def _triage_input(state: dict, profile: dict) -> str:
-    """The `triage_input` prompt value of the review triager (SPEC-0206): the score, the
-    reviewers' verdict and brief, and the waivable (surviving `minor`/`nit`) findings."""
+    """The `triage_input` prompt value of the review triager (SPEC-0206, SPEC-0688): the score,
+    the reviewers' verdict and brief, and the findings to sort."""
     valid = _scoped_verdicts(state, profile)
-    hw, at = human_overrides_of(state)
-    tri = triage_reviews(valid, profile, human_waived=hw, attested=at)
+    tri = _stored_triage(state, profile, valid)
     keys = ("id", "personas", "severity", "title", "detail", "files")
     return json.dumps({
         "score": tri["score"], "pass_score": review_params(profile)[0],
         "reviewer_verdicts": {p: {"verdict": v.get("verdict"), "fix_brief": v.get("fix_brief")}
                               for p, v in valid.items()},
-        "waivable": [{k: f[k] for k in keys} for f in tri["blocking"] + tri["advisory"]
-                     if f["severity"] in ("minor", "nit")],
+        "findings": [{k: f[k] for k in keys} for f in tri["unsorted"]],
     }, indent=2, sort_keys=True)
 
 
@@ -4684,7 +4743,8 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
                                 "idea_id": fu.get("idea_id"),
                                 "ids": list(dict.fromkeys(f["idea_id"] for f in fu["filed"])),
                                 "items": list(fu["filed"]), "unfiled_items": list(fu["unfiled"]),
-                                "waived": list(fu["waived"])}
+                                "waived": list(fu["waived"]),
+                                "dropped": list(fu.get("dropped") or [])}
         if res.error:
             return finish("PARKED", "open_failed", park={
                 "reason": "open_failed", "detail": f"close step failed: {res.error}",
@@ -5815,30 +5875,65 @@ def _store_verdicts(state: dict, profile: dict, counters: dict, results, enf=Non
     return stored
 
 
-def _accept_waivers(state: dict, profile: dict, items) -> tuple:
-    """`(accepted, ignored)` for the triager's `waive` list (SPEC-0206): accepted = waived
-    findings `{id, personas, severity, title, detail, files, ac, category, reason}`; ignored =
-    `[(id, why)]`. Only a surviving `minor`/`nit` finding with a non-empty reason, once."""
-    hw, at = human_overrides_of(state)
-    tri = triage_reviews(_scoped_verdicts(state, profile), profile, human_waived=hw, attested=at)
+def _sort_items(verdict) -> list | None:
+    """The decisions of a review triager verdict, or None when it has none. The shape before
+    SPEC-0688 (`waive` and no `sort`) counts as `waive` decisions."""
+    if not isinstance(verdict, dict):
+        return None
+    if "sort" in verdict:
+        return verdict["sort"] if isinstance(verdict["sort"], list) else None
+    if isinstance(verdict.get("waive"), list):
+        return [dict(w, decision="waive") if isinstance(w, dict) else w for w in verdict["waive"]]
+    return None
+
+
+def _old_triager_verdict(rr) -> bool:
+    """A run that ended well with the verdict shape before SPEC-0688, which the schema of today
+    refuses: it was started before the upgrade."""
+    v = rr.verdict
+    return (not rr.is_error and not rr.timed_out and isinstance(v, dict) and "sort" not in v
+            and isinstance(v.get("waive"), list) and isinstance(v.get("note"), str))
+
+
+def _accept_sort(state: dict, profile: dict, items) -> tuple:
+    """`(accepted, ignored)` for the triager's decisions (SPEC-0206, SPEC-0688): accepted =
+    `{id, key, personas, severity, title, detail, files, ac, category, decision, reason}` in
+    finding order; ignored = `[(id, why)]`. Only an offered finding (a surviving, unsorted
+    `minor`/`nit`), a known decision, and a reason for a waiver. An id given twice, or two
+    findings with one key, take the most cautious decision."""
+    tri = _stored_triage(state, profile, _scoped_verdicts(state, profile))
     found = {f["id"]: f for f in tri["blocking"] + tri["advisory"]}
-    accepted, ignored, seen = [], [], set()
+    offered = {f["id"]: f for f in tri["unsorted"]}
+    rank = SORT_DECISIONS.index
+    chosen, ignored = {}, []
     for item in items:
-        fid = item.get("id") if isinstance(item, dict) else None
-        reason = item.get("reason") if isinstance(item, dict) else None
+        item = item if isinstance(item, dict) else {}
+        fid, decision, reason = item.get("id"), item.get("decision"), item.get("reason")
+        reason = reason.strip() if isinstance(reason, str) else ""
         if not isinstance(fid, str) or fid not in found:
             ignored.append((fid, "not a finding of this review"))
         elif fid in tri["synthetic"]:
-            ignored.append((fid, "synthetic findings cannot be waived"))
+            ignored.append((fid, "synthetic findings cannot be sorted"))
         elif found[fid]["severity"] not in ("minor", "nit"):
-            ignored.append((fid, f"{found[fid]['severity']} findings cannot be waived"))
-        elif not isinstance(reason, str) or not reason.strip():
+            ignored.append((fid, f"{found[fid]['severity']} findings cannot be sorted"))
+        elif fid not in offered:
+            ignored.append((fid, "not offered for sorting"))
+        elif decision not in SORT_DECISIONS:
+            ignored.append((fid, f"unknown decision {decision!r}"))
+        elif decision == "waive" and not reason:
             ignored.append((fid, "empty reason"))
-        elif fid in seen:
+        elif fid in chosen:
             ignored.append((fid, "duplicate"))
+            if rank(decision) < rank(chosen[fid][0]):
+                chosen[fid] = (decision, reason)
         else:
-            seen.add(fid)
-            accepted.append(dict(found[fid], reason=reason.strip()))
+            chosen[fid] = (decision, reason)
+    accepted = [{**f, "key": FU.finding_key(state.get("spec_id"), f["title"], f["files"]),
+                 "decision": chosen[fid][0], "reason": chosen[fid][1]}
+                for fid, f in offered.items() if fid in chosen]
+    best = _sort_by_key(accepted)
+    for d in accepted:
+        d["decision"] = best[FU.finding_key("", d["title"], d["files"])]["decision"]
     return accepted, ignored
 
 
@@ -5870,11 +5965,11 @@ def _gate_triage_event(cfg, cid: str, state: dict, run_id, verdict, decision) ->
 
 
 def _apply_triager(ctx, state, profile, counters, res, row, events):
-    """Record the review triager's run and accept its waivers (SPEC-0206). The result never
+    """Record the review triager's run and accept its sort (SPEC-0206, SPEC-0688). The result never
     enters `last_review.verdicts` nor the reviewers' retry logic: a failed, malformed or
     timed-out run only adds a note, and `triage` becomes `done` so it runs once per loop.
     Returns the report row when the run was interrupted (state unchanged: `triage` stays
-    `pending`), else None — the caller then routes the review with the accepted waivers."""
+    `pending`), else None — the caller then routes the review with the accepted decisions."""
     cfg, cid = ctx.cfg, state["id"]
     r = res.reviews[0]
     events += r.events_before
@@ -5893,38 +5988,69 @@ def _apply_triager(ctx, state, profile, counters, res, row, events):
                 _write_snapshot(cfg, cid, state)
             row["to"], row["reason"] = res.from_state, "interrupted"
             return row
-    verdict = rr.verdict if rr is not None and rr.verdict_ok else None
-    if not isinstance(verdict, dict) or not isinstance(verdict.get("waive"), list):
+    items = _sort_items(rr.verdict) if rr is not None and (
+        rr.verdict_ok or _old_triager_verdict(rr)) else None
+    if items is None:
         why = (f"review triager run not started: {r.error}" if rr is None else
                "review triager timed out" if rr.timed_out else
                "review triager run failed" if rr.is_error else
                "review triager returned a malformed verdict")
-        events.append(("note", {"text": f"{why}; the deterministic review outcome stands",
+        events.append(("note", {"text": f"{why}; the unsorted findings stay in the score",
                                 "author": "queue"}))
-        accepted = []
-    else:
-        accepted, ignored = _accept_waivers(state, profile, verdict["waive"])
-        events.append(("triage", {      # SPEC-0408: the applied verdict, with stable finding keys
-            "persona": "review_triager", "run_id": r.run_id, "kind": "review",
-            "disposition": "waive" if accepted else "none",
-            "waive": [{"id": w["id"],
-                       "key": FU.finding_key(state.get("spec_id"), w.get("title"), w.get("files")),
-                       "severity": w.get("severity"), "title": w.get("title"),
-                       "reason": w["reason"]} for w in accepted],
-            "ignored": [{"id": fid, "why": why} for fid, why in ignored]}))
-        for fid, why in ignored:
-            events.append(("note", {"text": f"triager ignored {fid}: {why}", "author": "queue"}))
-        for w in accepted:
-            events.append(("note", {"text": f"waived {w['id']}: {w['reason']}",
-                                    "author": "queue"}))
-    lr.update(triage="done", waived=accepted, triager_run=r.run_id)
+        lr.update(triage="done", waived=lr.get("waived") or [], triager_run=r.run_id)
+        return None
+    before = _stored_triage(state, profile, _scoped_verdicts(state, profile))
+    accepted, ignored = _accept_sort(state, profile, items)
+    taken = {d["id"] for d in accepted}
+    left = [f for f in before["unsorted"] if f["id"] not in taken]
+    by = {k: [d for d in accepted if d["decision"] == k] for k in SORT_DECISIONS}
+    spec_id = state.get("spec_id")
+    slim = lambda d: {"id": d["id"], "key": d["key"], "severity": d["severity"],
+                      "title": d["title"], "reason": d["reason"]}
+    events.append(("triage", {      # SPEC-0408: the applied verdict, with stable finding keys
+        "persona": "review_triager", "run_id": r.run_id, "kind": "review",
+        "disposition": "waive" if by["waive"] else "none",
+        "waive": [slim(d) for d in by["waive"]],
+        "fix_now": [slim(d) for d in by["fix_now"]], "later": [slim(d) for d in by["later"]],
+        "unsorted": [{"id": f["id"], "key": FU.finding_key(spec_id, f["title"], f["files"]),
+                      "severity": f["severity"], "title": f["title"]} for f in left],
+        "score_before": before["score"],
+        "ignored": [{"id": fid, "why": why} for fid, why in ignored]}))
+    n = len(accepted)
+    events.append(("note", {"text": f"triager sorted {n} finding{'' if n == 1 else 's'}: "
+                                    f"{len(by['fix_now'])} fix now, {len(by['later'])} later, "
+                                    f"{len(by['waive'])} waived"
+                                    + (f", {len(left)} unsorted" if left else ""),
+                            "author": "queue"}))
+    for fid, why in ignored:
+        events.append(("note", {"text": f"triager ignored {fid}: {why}", "author": "queue"}))
+    for w in by["waive"]:
+        events.append(("note", {"text": f"waived {w['id']}: {w['reason']}", "author": "queue"}))
+    # a deep close (SPEC-0553) sorts a second time: the earlier decisions stay
+    lr.update(triage="done", triager_run=r.run_id, sort=(lr.get("sort") or []) + accepted,
+              waived=(lr.get("waived") or []) + [
+                  {k: v for k, v in d.items() if k not in ("key", "decision")}
+                  for d in by["waive"]])
     return None
 
 
 def _carry_source(state: dict, tri: dict) -> dict:
-    """The `{blocking, advisory, waived}` of a review, for `_merge_carry`."""
+    """The `{blocking, advisory, waived, later}` of a review, for `_merge_carry`."""
+    lr = state.get("last_review") or {}
     return {"blocking": tri["blocking"], "advisory": tri["advisory"],
-            "waived": (state.get("last_review") or {}).get("waived") or []}
+            "waived": lr.get("waived") or [], "later": lr.get("later") or []}
+
+
+def _later_findings(tri: dict, profile: dict) -> list:
+    """The findings of a review that the close must file (SPEC-0688): the ones sorted `later`
+    and, with the triager on, the unsorted ones a review that nothing blocks leaves out of the
+    brief (`unsorted: true`). Without the triager, and in a hard `fix`, those stay advisory."""
+    out = list(tri["later"])
+    if triager_enabled(profile) and not tri["hard"]:
+        blocking = {f["id"] for f in tri["blocking"]}
+        out += [dict(f, reason="", unsorted=True) for f in tri["unsorted"]
+                if f["id"] not in blocking]
+    return out
 
 
 def _finish_fix(ctx, state, events, finish, kind, reason):
@@ -5990,10 +6116,10 @@ def _file_divergence_escalation(cfg, cid, detail, verdict) -> None:
 
 
 def _merge_carry(state: dict, review: dict) -> None:
-    """SPEC-0207: on a `fix` outcome merge the review's `advisory` and `waived` findings into
-    `state["review_carry"]` (de-duplicated by key, so re-merging the same review adds nothing)
+    """SPEC-0207: on a `fix` outcome merge the review's `advisory`, `waived` and `later` findings
+    into `state["review_carry"]` (de-duplicated by key, so re-merging the same review adds nothing)
     and drop every key that is blocking in this review (the implementer is told to fix it).
-    `review` = `{blocking, advisory, waived}` of the triage."""
+    `review` = `{blocking, advisory, waived, later}` of the triage."""
     spec_id = state.get("spec_id")
     blocking = {FU.finding_key(spec_id, f.get("title"), f.get("files"))
                 for f in review.get("blocking") or []}
@@ -6106,6 +6232,14 @@ def _start_deep_close(state: dict, counters: dict, events: list, finish):
     re-runs that reviewer alone, at tier deep (`tiers.persona_tier`). Its verdict then routes
     like any review: a fix is a normal review fix (it counts against `loop_max`)."""
     lr = state.get("last_review") if isinstance(state.get("last_review"), dict) else {}
+    # SPEC-0688: the dropped verdict's findings reach the follow-up idea through the carry. The
+    # decisions stay, by key; waivers stored without a sort would else hit the new verdict's ids
+    _merge_carry(state, {"blocking": [], "advisory": lr.get("advisory"),
+                         "waived": lr.get("waived"), "later": lr.get("later")})
+    known = _sort_by_key(lr.get("sort"))
+    lr["sort"] = list(lr.get("sort") or []) + [
+        dict(w, decision="waive") for w in lr.get("waived") or [] if isinstance(w, dict)
+        and FU.finding_key("", w.get("title"), w.get("files")) not in known]
     verdicts = dict(lr.get("verdicts") or {})
     verdicts.pop(TR.DEEP_PERSONA, None)
     lr["verdicts"] = verdicts
@@ -6145,9 +6279,9 @@ def _route_reviews(ctx, state, profile, counters, row, events, finish):
             return started
         valid = _apply_collation(state, valid)
     lr = state.get("last_review") or {}
+    ids, sort = _stored_sort(state)
     decision = decide_reviews(state, profile, valid, [p for p in reviewers if p not in valid],
-                              [w["id"] for w in lr.get("waived") or [] if isinstance(w, dict)],
-                              *human_overrides_of(state))
+                              ids, *human_overrides_of(state), sort)
     if decision.kind == "none":                          # missing verdicts, retry allowed
         by = counters.setdefault("review_retries_by_persona", {})
         for p in decision.missing:
@@ -6169,6 +6303,10 @@ def _route_reviews(ctx, state, profile, counters, row, events, finish):
             verdict=tri["outcome"], score=tri["score"], findings=len(surviving),
             must_fix=sum(1 for f in surviving if f["severity"] == "must_fix"),
             waived=lr.get("waived") or [], advisory=tri["advisory"], loop=counters["loops"])
+        lr["later"] = _later_findings(tri, profile)
+        if not lr["later"]:
+            del lr["later"]
+        only_now = bool(tri["fix_now"]) and not tri["hard"] and not tri["score_only"]
         events.append(("review_outcome", {                  # SPEC-0422: the score history
             "loop": counters["loops"], "score": tri["score"], "pass_score": c["pass_score"],
             "outcome": tri["outcome"],
@@ -6177,9 +6315,13 @@ def _route_reviews(ctx, state, profile, counters, row, events, finish):
             **({"demoted": len(tri.get("basis_demoted") or []),
                 "outside_delta": len(tri.get("basis_outside_delta") or [])}
                if PK.on(state) else {}),
-            **({"out_of_scope": len(tri.get("out_of_scope") or [])} if CO.on(state) else {})}))
+            **({"out_of_scope": len(tri.get("out_of_scope") or [])} if CO.on(state) else {}),
+            **({k: len(tri[k]) for k in ("fix_now", "later", "unsorted")}     # SPEC-0688
+               if lr.get("triage") == "done" else {})}))
         events.append(("note", {"text": f"review score {tri['score']}/{c['pass_score']} "
-                                        f"{tri['outcome']}", "author": "queue"}))
+                                        f"{tri['outcome']}"
+                                        + (f" ({len(tri['fix_now'])} fix now)" if only_now else ""),
+                                "author": "queue"}))
         if tri["human_waived"] or tri["attested"]:
             events.append(("note", {"text": f"human override: waived {len(tri['human_waived'])}, "
                                             f"attested {len(tri['attested'])}",
@@ -8678,7 +8820,9 @@ def _collation_done(ctx, state, profile, valid, verdict, run_id, events) -> None
         events.append(("note", {"text": f"out of scope: {n_out} finding(s); follow-ups filed "
                                         f"{len(summary['filed'])}, capped "
                                         f"{len(summary['capped'])}, unfiled "
-                                        f"{len(summary['unfiled'])}", "author": "queue"}))
+                                        f"{len(summary['unfiled'])}"
+                                        + (f", dropped {len(summary['dropped'])} by the profile"
+                                           if summary["dropped"] else ""), "author": "queue"}))
 
 
 def _apply_collator(ctx, state, profile, counters, res, row, events, finish):
@@ -12775,11 +12919,9 @@ def _conformance_waive_resume_allowed(state: dict) -> bool:
 
 def _waive_triage(state: dict, profile: dict) -> dict:
     """The stored review triaged as `_route_reviews` does it: the applied collation's scopes
-    (SPEC-0555), the stored waivers and the human overrides."""
+    (SPEC-0555), the stored waivers and sort (SPEC-0688) and the human overrides."""
     lr = state.get("last_review") or {}
-    return triage_reviews(_apply_collation(state, lr.get("verdicts") or {}), profile,
-                          [w["id"] for w in lr.get("waived") or [] if isinstance(w, dict)],
-                          *human_overrides_of(state))
+    return _stored_triage(state, profile, _apply_collation(state, lr.get("verdicts") or {}))
 
 
 def classify_advisory_park(state: dict, profile: dict, spec_review=None) -> dict:
@@ -12804,6 +12946,8 @@ def classify_advisory_park(state: dict, profile: dict, spec_review=None) -> dict
         # (SPEC-0468) and a finding outside the review delta (SPEC-0554) stay advisory
         demoted = set(tri.get("basis_demoted") or ())
         demoted |= {f["id"] for f in tri["advisory"] if f["severity"] == "major"}
+        # SPEC-0688: a finding sorted `later` stays `later`; the close files it
+        demoted |= {f["id"] for f in tri["later"]}
         left_advisory = [f for f in tri["advisory"] if f["id"] in demoted]
         waived = [f for f in blocking + tri["advisory"]
                   if f["id"] not in demoted and f["severity"] in ("minor", "nit")]
@@ -13185,7 +13329,7 @@ def _apply_waive_advisory(cfg, campaign, *, by, busy, slots, landed) -> dict:
                 # Entering REVIEWING clears `last_review` (`_begin_review`), so the findings go
                 # to the carry the close files follow-ups from; every reviewer runs again.
                 _merge_carry(st, {"blocking": [], "advisory": lr["advisory"],
-                                  "waived": lr["waived"]})
+                                  "waived": lr["waived"], "later": lr.get("later")})
                 st["deep_close"] = {"status": "pending", "loop": loop_n}
                 # that review sees the waiver commit, not the gated one; the next gate drops this
                 st["last_gate"] = {**(st.get("last_gate") or {}),

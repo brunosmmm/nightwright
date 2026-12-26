@@ -195,11 +195,13 @@ DIVERGENCE_TRIAGER_SCHEMA = {
 
 REVIEW_TRIAGER_SCHEMA = {
     "type": "object",
-    "required": ["waive", "note"],
+    "required": ["sort", "note"],
     "properties": {
-        "waive": {"type": "array", "items": {
-            "type": "object", "required": ["id", "reason"],
-            "properties": {"id": {"type": "string"}, "reason": {"type": "string"}}}},
+        "sort": {"type": "array", "items": {
+            "type": "object", "required": ["id", "decision", "reason"],
+            "properties": {"id": {"type": "string"},
+                           "decision": {"type": "string", "enum": ["fix_now", "later", "waive"]},
+                           "reason": {"type": "string"}}}},
         "note": {"type": "string"},
     },
 }

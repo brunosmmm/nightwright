@@ -241,10 +241,12 @@ def minors(n, persona=A):
      {"review": {"pass_score": 85, "weights": BAL["review"]["weights"], "triager": True}}, True),
     ("just below the boundary",
      {A: v("pass", f("major"), *[f("minor", f"m{i}") for i in range(6)])},
-     {"review": {"pass_score": 86, "weights": BAL["review"]["weights"], "triager": True}}, False),
+     {"review": {"pass_score": 86, "weights": BAL["review"]["weights"], "triager": True}}, True),
     ("triager off", {A: minors(6)}, {"review": dict(ON["review"], triager=False)}, False),
     ("hand-built profile without the key", {A: minors(6)}, BAL, False),
-    ("a pass", {A: minors(2)}, ON, False),
+    ("a pass with minors", {A: minors(2)}, ON, True),
+    ("a clean pass", {A: v("pass")}, ON, False),
+    ("only majors", {A: v("pass", f("major", "x"), f("major", "y"))}, ON, False),
     ("a must_fix", {A: v("pass", f("must_fix"), *[f("minor", f"m{i}") for i in range(6)])},
      ON, False),
     ("a surviving fix verdict", {A: v("fix", f("major"), *[f("minor", f"m{i}") for i in range(6)])},
@@ -253,7 +255,15 @@ def minors(n, persona=A):
     ("an unmet AC", {A: v("pass", *[f("minor", f"m{i}") for i in range(6)], ac=[("AC one", False)])},
      ON, False),
     ("a hopeless score", {A: v("pass", *[f("major", f"j{i}") for i in range(5)],
-                              *[f("minor", f"m{i}") for i in range(3)])}, ON, False),
+                              *[f("minor", f"m{i}") for i in range(3)])}, ON, True),
+    ("two non-blocking majors that alone score 70",
+     {A: v("pass", f("major", "x"), f("major", "y"), f("minor", "m"))}, ON, True),
+    ("a security major", {A: v("pass", f("major", "leak", category="security"),
+                              f("minor", "m"))}, ON, False),
+    ("only an out-of-scope minor",
+     {A: v("pass", f("minor", "m", scope="out", tie="none"))}, ON, False),
+    ("only a demoted major",
+     {A: v("pass"), "adversarial_reviewer": v("fix", f("major", "x"))}, ON, False),
 ])
 def test_needs_triager_truth_table(label, verdicts, profile, want):
     assert need(verdicts, profile) is want, label
@@ -268,50 +278,230 @@ def _state(verdicts, profile, **lr):
 PROF2 = dict(ON, reviewers=[A, B])
 
 
-def test_accept_waivers_validates_ids_reasons_and_severities():
+def test_accept_sort_validates_ids_decisions_reasons_and_severities():       # AC5
     vs = {A: v("pass", f("minor", "taste"), f("nit", "typo"), f("major", "real"),
-               f("must_fix", "broken")), B: v("fix", brief="x")}
+               f("must_fix", "broken"), f("minor", "bug"), f("nit", "odd")),
+          B: v("fix", brief="x")}
     state = _state(vs, PROF2)
-    got, ignored = Q._accept_waivers(state, PROF2, [
-        {"id": f"{A}#0", "reason": " subjective "},       # minor: accepted, reason stripped
-        {"id": f"{A}#1", "reason": "tiny"},               # nit: accepted
-        {"id": f"{A}#1", "reason": "again"},              # duplicate
-        {"id": f"{A}#2", "reason": "meh"},                # major
-        {"id": f"{A}#3", "reason": "meh"},                # must_fix
-        {"id": f"{B}#fix", "reason": "meh"},              # synthetic
-        {"id": "nobody#9", "reason": "meh"},              # unknown
-        {"id": f"{A}#0"},                                 # no reason
-        {"reason": "no id"}, "junk", {"id": 3, "reason": "x"}])
-    assert [(w["id"], w["severity"], w["title"], w["reason"]) for w in got] == [
-        (f"{A}#0", "minor", "taste", "subjective"), (f"{A}#1", "nit", "typo", "tiny")]
-    assert set(got[0]) == {"id", "personas", "severity", "title", "detail", "files", "ac",
-                           "category", "reason"}
+    w = lambda i, reason, p=A: {"id": f"{p}#{i}", "decision": "waive", "reason": reason}
+    got, ignored = Q._accept_sort(state, PROF2, [
+        w(0, " subjective "),                             # minor: accepted, reason stripped
+        w(1, "tiny"),                                     # nit: accepted
+        w(1, "again"),                                    # duplicate
+        w(2, "meh"), w(3, "meh"),                         # major, must_fix
+        w("fix", "meh", B),                               # synthetic
+        w(9, "meh", "nobody"),                            # unknown
+        {"id": f"{A}#0", "decision": "waive"},            # no reason
+        {"id": f"{A}#4", "decision": "later", "reason": ""},        # a reason is for waivers
+        {"id": f"{A}#5", "decision": "maybe", "reason": "r"},       # not a decision
+        {"reason": "no id"}, "junk", {"id": 3, "decision": "waive", "reason": "x"}])
+    assert [(d["id"], d["severity"], d["title"], d["decision"], d["reason"]) for d in got] == [
+        (f"{A}#0", "minor", "taste", "waive", "subjective"),
+        (f"{A}#1", "nit", "typo", "waive", "tiny"), (f"{A}#4", "minor", "bug", "later", "")]
+    assert set(got[0]) == {"id", "key", "personas", "severity", "title", "detail", "files", "ac",
+                           "category", "decision", "reason"}
     assert ignored == [
-        (f"{A}#1", "duplicate"), (f"{A}#2", "major findings cannot be waived"),
-        (f"{A}#3", "must_fix findings cannot be waived"),
-        (f"{B}#fix", "synthetic findings cannot be waived"),
+        (f"{A}#1", "duplicate"), (f"{A}#2", "major findings cannot be sorted"),
+        (f"{A}#3", "must_fix findings cannot be sorted"),
+        (f"{B}#fix", "synthetic findings cannot be sorted"),
         ("nobody#9", "not a finding of this review"), (f"{A}#0", "empty reason"),
+        (f"{A}#5", "unknown decision 'maybe'"),
         (None, "not a finding of this review"), (None, "not a finding of this review"),
         (3, "not a finding of this review")]
 
 
-def test_accept_waivers_rejects_empty_reason_on_a_fresh_id():
+def test_accept_sort_rejects_a_waiver_without_a_reason():
     state = _state({A: minors(2)}, ON)
-    got, ignored = Q._accept_waivers(state, ON, [{"id": f"{A}#0", "reason": "  "},
-                                                 {"id": f"{A}#1", "reason": None}])
+    got, ignored = Q._accept_sort(state, ON, [
+        {"id": f"{A}#0", "decision": "waive", "reason": "  "},
+        {"id": f"{A}#1", "decision": "waive", "reason": None}])
     assert got == [] and ignored == [(f"{A}#0", "empty reason"), (f"{A}#1", "empty reason")]
+
+
+@pytest.mark.parametrize("first,second,want", [
+    ("waive", "later", "later"), ("later", "waive", "later"),
+    ("waive", "fix_now", "fix_now"), ("fix_now", "later", "fix_now")])
+def test_a_duplicate_takes_the_most_cautious_decision(first, second, want):
+    items = [{"id": f"{A}#0", "decision": d, "reason": d} for d in (first, second)]
+    got, ignored = Q._accept_sort(_state({A: minors(1)}, ON), ON, items)
+    assert [(d["decision"], d["reason"]) for d in got] == [(want, want)]
+    assert ignored == [(f"{A}#0", "duplicate")]
+
+
+def test_two_findings_with_one_key_take_the_most_cautious_decision():
+    # no files: the scorer does not merge them, but their key is the same
+    vs = {A: v("pass", f("minor", "same")), B: v("pass", f("minor", "Same"))}
+    got, _ = Q._accept_sort(_state(vs, PROF2), PROF2, [
+        {"id": f"{A}#0", "decision": "waive", "reason": "r"},
+        {"id": f"{B}#0", "decision": "later", "reason": "r"}])
+    assert [d["decision"] for d in got] == ["later", "later"]
+
+
+def test_an_already_sorted_finding_is_not_offered_again():
+    state = _state({A: minors(2)}, ON)
+    state["last_review"]["sort"], _ = Q._accept_sort(
+        state, ON, [{"id": f"{A}#0", "decision": "later", "reason": "r"}])
+    assert [x["id"] for x in json.loads(Q._triage_input(state, ON))["findings"]] == [f"{A}#1"]
+    got, ignored = Q._accept_sort(state, ON, [{"id": f"{A}#0", "decision": "waive", "reason": "r"}])
+    assert got == [] and ignored == [(f"{A}#0", "not offered for sorting")]
 
 
 def test_waivers_rerun_triage_reviews():
     vs = {A: minors(8)}
     assert tri(vs, ON)["score"] == 68
-    got, _ = Q._accept_waivers(_state(vs, ON), ON, [{"id": f"{A}#{i}", "reason": "r"}
-                                                    for i in range(3)])
-    out = tri(vs, ON, [w["id"] for w in got])
-    assert (out["outcome"], out["score"]) == ("pass", 80)
+    got, _ = Q._accept_sort(_state(vs, ON), ON, [
+        {"id": f"{A}#{i}", "decision": "waive", "reason": "r"} for i in range(3)])
+    for out in (tri(vs, ON, [w["id"] for w in got]), Q.triage_reviews(vs, ON, sorted_=got)):
+        assert (out["outcome"], out["score"]) == ("pass", 80)
     out = tri(vs, ON, [f"{A}#0", f"{A}#1"])                       # too few
     assert (out["outcome"], out["score"], out["score_only"]) == ("fix", 76, True)
     assert len(out["blocking"]) == 6
+
+
+# ---- SPEC-0688: the triager sorts every minor and nit ------------------------------------------
+
+def sort_of(decisions, verdicts, profile=PROF2):
+    """The accepted sort for `{id: decision}`."""
+    prof = dict(profile, reviewers=list(verdicts))
+    got, ignored = Q._accept_sort(_state(verdicts, prof), prof, [
+        {"id": i, "decision": d, "reason": f"because {d}"} for i, d in decisions.items()])
+    assert ignored == []
+    return got
+
+
+def srt(verdicts, decisions, profile=ON):
+    return Q.triage_reviews(verdicts, profile, sorted_=sort_of(decisions, verdicts))
+
+
+MIX = {A: v("pass", f("minor", "a"), f("nit", "b"), f("minor", "c"), brief="reviewer text")}
+MAJ2 = {A: v("pass", f("major", "x"), f("major", "y"), f("minor", "a"))}
+SEVEN = {A: minors(7)}
+
+
+@pytest.mark.parametrize("label,verdicts,decisions,want", [
+    # (outcome, score, blocking titles, later titles, unsorted titles)
+    ("one fix_now", MIX, {f"{A}#0": "fix_now", f"{A}#1": "later", f"{A}#2": "waive"},
+     ("fix", 100, ["a"], ["b"], [])),
+    ("no fix_now, all sorted", MIX, {f"{A}#0": "later", f"{A}#1": "later", f"{A}#2": "waive"},
+     ("pass", 100, [], ["a", "b"], [])),
+    ("a fix_now nit is enough", MIX, {f"{A}#1": "fix_now"},
+     ("fix", 92, ["b"], [], ["a", "c"])),
+    ("a partial sort that passes", MIX, {f"{A}#0": "later"}, ("pass", 95, [], ["a"], ["b", "c"])),
+    ("a partial sort below the pass score", SEVEN, {f"{A}#0": "later"},
+     ("fix", 76, [f"{A} m{i}" for i in range(1, 7)], [f"{A} m0"],
+      [f"{A} m{i}" for i in range(1, 7)])),
+    ("majors alone below the pass score", MAJ2, {f"{A}#2": "later"},
+     ("fix", 70, ["x", "y"], ["a"], [])),
+    ("majors and a fix_now", MAJ2, {f"{A}#2": "fix_now"}, ("fix", 70, ["x", "y", "a"], [], [])),
+])
+def test_routing_table_with_a_sort(label, verdicts, decisions, want):        # AC2, AC3
+    out = srt(verdicts, decisions)
+    titles = lambda k: [x["title"] for x in out[k]]
+    assert (out["outcome"], out["score"], titles("blocking"), titles("later"),
+            titles("unsorted")) == want, label
+    assert out["sorted"] is True and not {x["id"] for x in out["later"]} & {
+        x["id"] for x in out["blocking"]}
+
+
+def test_a_fix_now_brief_has_only_the_fix_now_findings():                    # AC2
+    out = srt(MIX, {f"{A}#0": "fix_now", f"{A}#1": "later"})
+    brief = Q.review_brief(MIX, out, 80)
+    assert brief == {"fix_brief": "- [minor] a", "must_fix": [
+        {"ac": None, "title": "a", "detail": None, "files": []}]}
+    two = {**MIX, B: v("pass", f("minor", "z"), brief="other text")}
+    out = srt(two, {f"{A}#0": "fix_now", f"{A}#1": "later", f"{A}#2": "later", f"{B}#0": "waive"})
+    brief = Q.review_brief(two, out, 80)
+    assert brief["fix_brief"] == "- [minor] a" and brief["personas"] == [A]
+    assert [m["title"] for m in brief["must_fix"]] == ["a"]
+
+
+def test_a_low_score_brief_keeps_the_score_line_and_leaves_later_out():
+    brief = Q.review_brief(SEVEN, srt(SEVEN, {f"{A}#0": "later"}), 80)
+    assert brief["fix_brief"].startswith("Review score 76 is below the pass score 80")
+    assert f"{A} m0" not in brief["fix_brief"] and f"{A} m6" in brief["fix_brief"]
+
+
+HARD = {
+    "must_fix": {A: v("pass", f("must_fix", "x"), f("minor", "m"))},
+    "surviving fix": {A: v("fix", f("major", "x"), f("minor", "m"))},
+    "unmet AC": {A: v("pass", f("minor", "m"), ac=[("AC one", False)])},
+    "security major": {A: v("pass", f("major", "x", category="security"), f("minor", "m"))},
+}
+
+
+@pytest.mark.parametrize("label", list(HARD))
+def test_a_sort_never_weakens_a_hard_finding(label):
+    vs = HARD[label]
+    plain = tri(vs, ON)
+    i = next(n for n, x in enumerate(vs[A]["findings"]) if x["severity"] == "minor")
+    sort = [{"title": "m", "files": [], "severity": "minor", "decision": d, "reason": "r"}
+            for d in ("later",)]
+    out = Q.triage_reviews(vs, ON, sorted_=sort)
+    assert plain["outcome"] == out["outcome"] == "fix" and out["hard"] is True, (label, i)
+    assert out["blocking"] == plain["blocking"]
+
+
+@pytest.mark.parametrize("sev", ["major", "must_fix"])
+def test_a_sort_entry_never_touches_a_higher_severity_with_its_key(sev):
+    vs = {A: v("pass", f(sev, "x"))}
+    sort = [{"title": "x", "files": [], "severity": "minor", "decision": "waive", "reason": "r"}]
+    assert Q.triage_reviews(vs, ON, sorted_=sort) == Q.triage_reviews(vs, ON)
+
+
+def test_an_empty_sort_equals_no_sort():                                     # AC4
+    for vs in (*HARD.values(), MIX, MAJ2, SEVEN):
+        assert Q.triage_reviews(vs, ON, sorted_=[]) == Q.triage_reviews(vs, ON)
+
+
+def _places(verdicts, decisions, profile):
+    """Where each minor/nit id of a sorted review ends up."""
+    prof = dict(profile, reviewers=list(verdicts))
+    sort = sort_of(decisions, verdicts, prof)
+    out = Q.triage_reviews(verdicts, prof, sorted_=sort)
+    return out, {"brief": {x["id"] for x in out["blocking"]},
+                 "later": {x["id"] for x in Q._later_findings(out, prof)},
+                 "waived": {d["id"] for d in sort if d["decision"] == "waive"},
+                 "advisory": {x["id"] for x in out["advisory"]},
+                 "scored": {x["id"] for x in out["unsorted"]}}
+
+
+@pytest.mark.parametrize("extra", [(), (("major", "x"),), (("major", "x"), ("major", "y"))])
+def test_no_finding_ever_vanishes(extra):
+    """Every surviving minor/nit is fixed (the brief), filed (`later`), or waived with a reason,
+    in exactly one of them, for every sort, full or partial. An unsorted one also still scores."""
+    import itertools
+    base = [f("minor", "a", files=["a.py"]), f("nit", "b"), f("minor", "c")]
+    vs = {A: v("pass", *base[:2], *[f(s, t) for s, t in extra]), B: v("pass", base[2])}
+    ids = [f"{A}#0", f"{A}#1", f"{B}#0"]
+    for combo in itertools.product((None, *Q.SORT_DECISIONS), repeat=3):
+        out, at = _places(vs, {i: d for i, d in zip(ids, combo) if d}, ON)
+        for i, d in zip(ids, combo):
+            hits = [k for k in ("brief", "later", "waived") if i in at[k]]
+            assert len(hits) == 1, (combo, i, hits)
+            assert (i in at["scored"]) == (d is None), (combo, i)
+            if d:
+                assert hits == [{"fix_now": "brief", "later": "later", "waive": "waived"}[d]]
+        weight = sum({"minor": 4, "nit": 1}[x["severity"]] for x in out["unsorted"])
+        assert out["score"] == 100 - weight - 15 * len(extra)
+
+
+def test_a_hard_fix_keeps_the_minors_advisory():
+    vs = HARD["surviving fix"]
+    out = tri(vs, ON)
+    assert [x["title"] for x in out["advisory"]] == ["m"]
+    assert Q._later_findings(out, ON) == []        # filed as advisory, under the usual limits
+
+
+@pytest.mark.parametrize("vs", [MIX, MAJ2, SEVEN, *HARD.values()])
+def test_without_the_triager_nothing_changes(vs):
+    off = {"review": dict(ON["review"], triager=False), "reviewers": [A]}
+    out = tri(vs, off)
+    assert not Q.needs_triager(out, off) and Q._later_findings(out, off) == []
+    decision = Q.decide_reviews({"counters": {"loops": 0}}, off, vs)
+    assert decision.combined["triage"]["later"] == [] == decision.combined["triage"]["fix_now"]
+    # the brief keeps the reviewer's text and every blocking finding
+    if out["outcome"] == "fix" and not out["score_only"] and (vs[A]["fix_brief"] or "").strip():
+        assert decision.combined["brief"]["fix_brief"] == vs[A]["fix_brief"]
 
 
 def test_triage_input_renders_score_verdicts_and_waivable_findings():
@@ -325,25 +515,27 @@ def test_triage_input_renders_score_verdicts_and_waivable_findings():
     assert (data["score"], data["pass_score"]) == (100 - 15 - 4 * 5 - 2, 80)
     assert data["reviewer_verdicts"] == {A: {"verdict": "pass", "fix_brief": "ok"},
                                          B: {"verdict": "pass", "fix_brief": ""}}
-    ids = [w["id"] for w in data["waivable"]]
-    assert f"{A}#1" not in ids and len(ids) == 7                 # the major is not waivable
-    first = next(w for w in data["waivable"] if w["id"] == f"{A}#0")
+    ids = [w["id"] for w in data["findings"]]
+    assert f"{A}#1" not in ids and len(ids) == 7                 # the major is not sortable
+    first = next(w for w in data["findings"] if w["id"] == f"{A}#0")
     assert first == {"id": f"{A}#0", "personas": [A], "severity": "minor", "title": "taste",
                      "detail": "d1", "files": ["a.py"]}
-    assert all(w["severity"] in ("minor", "nit") for w in data["waivable"])
-    assert Q._triage_input(_state(vs, PROF2, waived=[{"id": f"{A}#0"}]), PROF2) == text
+    assert all(w["severity"] in ("minor", "nit") for w in data["findings"])
+    # a waived finding (SPEC-0540) is no longer offered
+    left = json.loads(Q._triage_input(_state(vs, PROF2, waived=[{"id": f"{A}#0"}]), PROF2))
+    assert [w["id"] for w in left["findings"]] == ids[1:]
 
 
 def test_triage_input_leaves_out_human_waived_findings_and_counts_the_score_without_them():
     vs = {A: v("pass", f("minor", "taste", files=["a.py"]), f("nit", "typo", files=["b.py"]))}
     state = _state(vs, PROF2)
     before = json.loads(Q._triage_input(state, PROF2))
-    assert [w["id"] for w in before["waivable"]] == [f"{A}#0", f"{A}#1"]
+    assert [w["id"] for w in before["findings"]] == [f"{A}#0", f"{A}#1"]
     state["human_overrides"] = {"waive": [{"id": f"{A}#0", "title": "taste", "files": ["a.py"],
                                            "severity": "minor", "synthetic": False}],
                                 "attest": []}
     after = json.loads(Q._triage_input(state, PROF2))
-    assert [w["title"] for w in after["waivable"]] == ["typo"]
+    assert [w["title"] for w in after["findings"]] == ["typo"]
     assert after["score"] > before["score"]
 
 
@@ -509,7 +701,88 @@ def test_nits_only_with_the_flag_and_nothing_when_disabled(tmp_path):
     assert [f["severity"] for f in file_now(cfg, st, nits)["filed"]] == ["minor", "nit"]
     assert "(2 findings)" in group_of(cfg).heading
     assert FU.file_followups(cfg, dict(st, id="other"), {"review": {"followups": False}}) == (
-        [], {"filed": [], "unfiled": [], "waived": [], "capped": [], "idea_id": None})
+        [], {"filed": [], "unfiled": [], "waived": [], "capped": [], "idea_id": None,
+             "dropped": [{"severity": s, "title": t, "origin": "advisory", "why": "followups_off"}
+                         for s, t in (("nit", "tiny"), ("minor", "small"))]})
+
+
+# ---- SPEC-0688: the findings sorted `later` -----------------------------------------------------
+
+def later_state(tmp_path, later, **kw):
+    st = fu_state(tmp_path, **kw)
+    st["last_review"]["later"] = list(later)
+    return st
+
+
+TWELVE = [adv("nit" if i % 3 == 0 else "minor", f"later {i:02d}", files=[f"l{i}.py"],
+              reason="not now") for i in range(12)]
+
+
+@pytest.mark.parametrize("followups", [True, False])
+def test_every_later_finding_is_filed_whatever_the_limits(tmp_path, followups):         # AC6
+    cfg = fu_cfg(tmp_path)
+    prof = {"review": {"followups": followups, "followups_nits": False, "followups_max": 2}}
+    out = file_now(cfg, later_state(tmp_path, TWELVE), prof)
+    assert sorted(x["title"] for x in out["filed"]) == [x["title"] for x in TWELVE]
+    assert (out["capped"], out["unfiled"], out["dropped"]) == ([], [], [])
+    text = body(cfg, group_of(cfg))
+    assert all(x["title"] in text for x in TWELVE) and "(12 findings)" in group_of(cfg).heading
+    assert {e["origin"] for e in S.read_ledger(cfg, CID, types=["followup"])} == {"later"}
+
+
+def test_later_lines_take_no_room_from_the_cap(tmp_path):                                # AC7
+    cfg = fu_cfg(tmp_path)
+    prof = {"review": {"followups": True, "followups_nits": False, "followups_max": 2}}
+    advisory = [adv("major", f"adv {i}", files=[f"a{i}.py"]) for i in range(3)] + [
+        adv("nit", "tiny", files=["t.py"])]
+    out = file_now(cfg, later_state(tmp_path, TWELVE[:4], advisory=advisory), prof)
+    assert [x["title"] for x in out["filed"] if x["origin"] == "advisory"] == ["adv 0", "adv 1"]
+    assert out["capped"] == [{"severity": "major", "title": "adv 2"}]
+    assert out["dropped"] == [{"severity": "nit", "title": "tiny", "origin": "advisory",
+                               "why": "nits_off"}]
+    again = file_now(cfg, later_state(tmp_path, TWELVE[:4], advisory=advisory), prof)
+    assert len(again["filed"]) == 6 and len(again["capped"]) == 1       # the room stays the same
+    assert len(ideas(cfg)) == 1
+
+
+def test_a_failed_write_names_every_later_finding(tmp_path, monkeypatch):                # AC8
+    cfg = fu_cfg(tmp_path)
+    monkeypatch.setattr(OW, "add_idea", lambda *a, **k: (_ for _ in ()).throw(OSError("full")))
+    out = file_now(cfg, later_state(tmp_path, TWELVE), capped_profile(2))
+    titles = [x["title"] for x in TWELVE]
+    assert sorted(u["title"] for u in out["unfiled"]) == titles
+    [note] = [n["text"] for n in S.read_ledger(cfg, CID, types=["note"])
+              if "not filed (12)" in n["text"]]
+    assert all(t in note for t in titles)
+
+
+def test_a_filer_crash_still_names_every_later_finding(tmp_path, monkeypatch):           # AC8
+    cfg = fu_cfg(tmp_path)
+    monkeypatch.setattr(FU, "open_group_keys", lambda *a, **k: 1 / 0)
+    out = file_now(cfg, later_state(tmp_path, TWELVE))
+    assert len(out["unfiled"]) == 12
+    assert any("not filed (12)" in n["text"] for n in S.read_ledger(cfg, CID, types=["note"]))
+
+
+def test_a_rerun_after_a_crash_files_later_findings_once(tmp_path):
+    cfg = fu_cfg(tmp_path)
+    st = later_state(tmp_path, TWELVE)
+    file_now(cfg, st, capped_profile(2), record=False)                 # the events were lost
+    out = file_now(cfg, st, capped_profile(2))
+    assert len(out["filed"]) == 12 and out["capped"] == [] and len(ideas(cfg)) == 1
+    assert body(cfg, group_of(cfg)).count("later 05") == 1
+
+
+@pytest.mark.parametrize("old,new", [("waived", "later"), ("later", "waived")])
+def test_merge_entry_the_newer_decision_wins(old, new):
+    entries = [FU.make_entry(SPEC, adv("minor", "x", reason="first", unsorted=True), old)]
+    FU.merge_entry(entries, FU.make_entry(SPEC, adv("minor", "x", reason="second"), new))
+    [e] = entries
+    assert e["origin"] == new and "unsorted" not in e
+    assert e.get("waive_reason") == ("second" if new == "waived" else None)
+    assert e.get("later_reason") == ("second" if new == "later" else None)
+    FU.merge_entry(entries, FU.make_entry(SPEC, adv("minor", "x"), "advisory"))
+    assert e["origin"] == new                       # advisory never replaces a decision
 
 
 def test_no_parent_means_no_epic(tmp_path):
@@ -986,12 +1259,12 @@ def test_no_overrides_leave_the_result_unchanged():
     assert Q.triage_reviews(vs, BAL)["attested"] == []
 
 
-def test_accept_waivers_does_not_offer_a_human_waived_finding():
+def test_accept_sort_does_not_offer_a_human_waived_finding():
     state = _state({A: minors(2)}, ON)
     state["human_overrides"] = {"waive": [hw(f"{A}#0", f"{A} m0", severity="minor")],
                                 "attest": []}
-    got, ignored = Q._accept_waivers(state, ON, [{"id": f"{A}#0", "reason": "r"},
-                                                 {"id": f"{A}#1", "reason": "r"}])
+    got, ignored = Q._accept_sort(state, ON, [{"id": f"{A}#0", "decision": "waive", "reason": "r"},
+                                              {"id": f"{A}#1", "decision": "waive", "reason": "r"}])
     assert [w["id"] for w in got] == [f"{A}#1"]
     assert ignored == [(f"{A}#0", "not a finding of this review")]
 
@@ -1107,7 +1380,8 @@ def test_outside_delta_major_merged_and_human_waived():
 def test_flag_off_triage_result_shape_unchanged():
     out = tri({A: v("fix", f("must_fix", "x"))})
     assert list(out) == ["outcome", "score", "score_only", "blocking", "advisory",
-                         "waivable_weight", "fixing", "synthetic", "human_waived", "attested"]
+                         "waivable_weight", "fixing", "synthetic", "human_waived", "attested",
+                         "hard", "sorted", "fix_now", "later", "unsorted"]       # SPEC-0688
 
 
 # ---- SPEC-0555: scoring on the in-scope set ------------------------------------------------

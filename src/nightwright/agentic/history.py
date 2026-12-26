@@ -678,8 +678,14 @@ def _ledger_records(cfg, cid, state, events, runs, gaps):
     triages = [e for e in events if e.get("type") == "triage"]
     followups = {e.get("key"): e for e in events if e.get("type") == "followup"}
     waived = {}
+    later = set()                                                      # SPEC-0688
     inferred_waivers = set()
     for event in triages:
+        sorted_later = event.get("later")
+        for item in sorted_later if isinstance(sorted_later, list) else []:
+            if isinstance(item, dict) and item.get("key"):
+                later.add(item["key"])
+                waived.pop(item["key"], None)
         items = event.get("waive")
         if not isinstance(items, list):
             gaps.append(f"triage {event.get('seq')}: waive malformed")
@@ -782,13 +788,13 @@ def _ledger_records(cfg, cid, state, events, runs, gaps):
             rec["links"]["followup_idea"] = followups[key].get("idea_id")
             rec["linked_by"] = max((rec["linked_by"], "inferred"),
                                    key=lambda value: _LINK_RANK[value])
-        elif key in carry:
+        elif key in carry or key in later:
             rec["status"] = "carried"
         else:
             origin_index = round_index.get(rec.get("_round"), rec.get("_event_index", -1))
-            later = [(index, event) for index, event in run_ends
-                     if index > origin_index and event.get("persona") == rec.get("agent")]
-            latest = max(later, default=(None, None), key=lambda item: item[0])
+            reruns = [(index, event) for index, event in run_ends
+                      if index > origin_index and event.get("persona") == rec.get("agent")]
+            latest = max(reruns, default=(None, None), key=lambda item: item[0])
             latest_key = ("run", latest[1].get("run_id")) if latest[1] else None
             raised_latest = any(
                 other.get("agent") == rec.get("agent") and other.get("_round") == latest_key
@@ -807,8 +813,8 @@ def _ledger_records(cfg, cid, state, events, runs, gaps):
         path = store.runs_dir(cfg, cid) / run["run_id"] / "run.json"
         value = _json(path) or {}
         verdict = value.get("verdict")
-        if isinstance(verdict, dict) and isinstance(verdict.get("waive"), list) \
-                and verdict["waive"]:
+        if isinstance(verdict, dict) and any(
+                isinstance(verdict.get(k), list) and verdict[k] for k in ("waive", "sort")):
             out.append(_base_record("run", f"{cid}:{run['run_id']}", "triage",
                                     {**value, "ts": run.get("started_at")}, campaign=cid))
     return out

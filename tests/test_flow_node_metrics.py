@@ -463,3 +463,19 @@ def test_a_gate_ending_after_the_park_stays_work():
     time = _overlay(_state("PARKED"), ledger, now=47)["time"]
     assert (time["work_s"], time["parked_s"], time["wall_s"]) == (180, 1800, 1020)
     assert time["wall_s"] == time["work_s"] + time["wait_s"] + time["pending_s"]
+
+
+def test_a_later_item_of_a_packet_is_not_a_waived_finding(tmp_path):                 # SPEC-0688 AC13
+    from nightwright.agentic.packet import LATER_EVIDENCE
+    cfg = {"data_dir": str(tmp_path)}
+    cdir = S.campaign_dir(cfg, "c1")
+    cdir.mkdir(parents=True)
+    (cdir / "packet-loop-2.json").write_text(json.dumps({"findings": [
+        {"id": _key("later"), "status": "waived", "evidence": LATER_EVIDENCE},
+        {"id": _key("old"), "status": "waived", "evidence": "triager waiver: taste"}]}),
+        encoding="utf-8")
+    doc = FLR.campaign_overlay(cfg, "c1", _state("PARKED", spec_id="SPEC-1"),
+                               [_finding("later"), _finding("old")],
+                               now=T0 + dt.timedelta(minutes=5))
+    status = {g["title"]: g["status"] for g in doc["findings"]}
+    assert status["old"] == "waived" and status["later"] != "waived"

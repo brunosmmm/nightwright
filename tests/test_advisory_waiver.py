@@ -1985,3 +1985,20 @@ def test_plain_resume_json_has_no_waiver_field(waiver_world):
     r = CliRunner().invoke(cli, ["queue", "resume", cid, "--yes", "--json"], env=_ENV(cfg))
     assert r.exit_code == 0, r.output
     assert "decision_written" not in r.stdout
+
+
+def test_a_park_with_a_triager_sort_waives_only_what_blocks():                      # SPEC-0688 AC9
+    minors = [_f("minor", f"n{i}") for i in range(4)]
+    sort = [{"id": f"{TEST}#{i}", "title": f"n{i}", "files": ["a.py"], "severity": "minor",
+             "decision": d, "reason": "r"} for i, d in enumerate(("fix_now", "later", "waive"))]
+    st = {"park": {"reason": "loop_exhausted",
+                   "detail": "3/3 implement loops used; the conformance review still asks for "
+                             "fixes: n0"},
+          "last_review": {"verdicts": {CONF: _rv("pass"), TEST: _rv("pass", *minors),
+                                       ADV: _rv("pass")}, "waived": [], "sort": sort}}
+    before = json.dumps(st, sort_keys=True)
+    out = Q.classify_advisory_park(st, PROFILE)
+    assert out["kind"] == "waive" and out["target"] == "CLOSING"
+    waived = {f["title"] for f in out["waived"]}
+    assert "n0" in waived and not waived & {"n1", "n2"}      # `later` stays later
+    assert json.dumps(st, sort_keys=True) == before

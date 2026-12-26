@@ -13,6 +13,7 @@ from . import flow as FL
 from . import followups
 from . import history as H
 from . import journey as JY
+from . import packet as PK
 from . import persona_defs as PD
 from . import store
 from .profiles import resolve_profile
@@ -50,7 +51,8 @@ def _waived_reports(cfg, cid) -> list:
         try:
             items = json.loads(path.read_text(encoding="utf-8")).get("findings") or []
             out += [(i.get("id"), None, None, "waived") for i in items
-                    if i.get("status") == "waived"]
+                    if i.get("status") == "waived"
+                    and i.get("evidence") != PK.LATER_EVIDENCE]        # SPEC-0688: not waived
         except (OSError, ValueError, AttributeError, TypeError):
             continue
     return out

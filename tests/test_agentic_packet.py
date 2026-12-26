@@ -352,3 +352,25 @@ def test_note_inlines_the_view_and_keeps_braces_literal():
         assert "/data/x.json" not in out and "there is no packet\nfile to open" in out
         assert "diff.path" not in out and "gate logs" not in out
         assert "any file in the worktree" in out
+
+
+def test_a_later_finding_is_waived_in_the_next_loops_packet(world):                 # SPEC-0688 AC12
+    cfg, st, repo = world
+    st["packet"] = PK.build(cfg, st)
+    found = [{"severity": "minor", "title": t, "files": ["feature.txt"]}
+             for t in ("fix me", "do it later", "nobody sorted")]
+    sort = [{"id": f"conformance_reviewer#{i}", "title": f["title"], "files": f["files"],
+             "severity": "minor", "decision": d, "reason": "r"}
+            for i, (f, d) in enumerate(zip(found, ("fix_now", "later")))]
+    st["last_review"] = {"verdicts": {"conformance_reviewer": {"loop": 0, "findings": found}},
+                         "waived": [], "sort": sort}
+    st["counters"]["loops"] = 1
+    PK.remember_verdicts(st)
+    assert [d["title"] for d in st["packet_prev"]["later"]] == ["do it later"]
+    _commit(repo, "feature.txt", "better\n", "fix")
+    PK.build(cfg, st)
+    doc = json.loads((S.campaign_dir(cfg, st["id"]) / "packet-loop-2.json").read_text())
+    assert PK.validate(doc) == []
+    assert {f["title"]: (f["status"], f["evidence"]) for f in doc["findings"]} == {
+        "fix me": ("open", ""), "nobody sorted": ("open", ""),
+        "do it later": ("waived", "triager: later, filed at close")}

@@ -161,7 +161,8 @@ EVENT_KEYS: dict[str, tuple[str, ...]] = {
     "followup": ("persona", "severity", "title", "key", "idea_id", "origin"),
     "human_decision": ("escalation", "kind"),                  # SPEC-0235
     # SPEC-0408: one applied triager verdict. Review triager: `waive` = [{id, key, severity,
-    # title, reason}], `ignored` = [{id, why}]. Gate triager: `waive` = [{gate, key, reason}],
+    # title, reason}], `ignored` = [{id, why}]; SPEC-0688 adds `fix_now` and `later` (as `waive`),
+    # `unsorted` = [{id, key, severity, title}] and `score_before`. Gate triager: `waive` = [{gate, key, reason}],
     # `routed_to` (decide_triage's step kind), `confidence`, `suspected_flaky`, `fix_keys`.
     "triage": ("persona", "run_id", "kind", "disposition", "waive"),
     # SPEC-0420: the close is held while the project's base is red (once per episode)

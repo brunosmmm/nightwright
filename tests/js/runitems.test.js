@@ -224,7 +224,7 @@ test("steps that did not run say their sentence", () => {
   const text = (id, round) => view(box(id, round), doc).text;
   assert.ok(text("gate_triage", 1).includes("Runs when a gate fails, to work out why. No triage is recorded for this round."));
   assert.ok(text("gate_triage", 2).includes("Runs when a gate fails, to work out why. No gate failed in this round."));
-  assert.ok(text("review_triage", 1).includes("The triager can waive findings the spec does not ask for. It had nothing to waive in this round."));
+  assert.ok(text("review_triage", 1).includes("The triager sorts small findings into fix now, later and waived. It had nothing to sort in this round."));
   assert.ok(text("divergence", 1).includes("Steps in when fix rounds keep raising new problems instead of settling. It was not needed here."));
   assert.ok(text("spec_review", 1).includes("No spec review is recorded for this campaign."));     // a writer ran
   assert.ok(!text("spec_review", 1).includes("The spec was accepted before this campaign started."));
