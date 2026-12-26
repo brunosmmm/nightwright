@@ -3284,7 +3284,7 @@ test("SPEC-0662 the three reviewers read by their short names in the drawing, th
   THREE.forEach((p, k) => {
     box(p).click();
     assert.deepEqual(runsOf(t), [NAMED[k]]);                // the reviewer item's run row
-    for (const n of NAMED) assert.ok(paneText(t).includes(n + "verdict pass"), paneText(t));   // the loop's rows
+    assert.ok(paneText(t).includes(NAMED[k] + ", round 1"), paneText(t));   // SPEC-0657's heading
     assert.ok(!/_reviewer|conformance reviewer|test reviewer|adversarial reviewer/.test(paneText(t)), paneText(t));
   });
   byKey(t, "drill-pane", "f:k1").click();                   // the finding's row, then its item

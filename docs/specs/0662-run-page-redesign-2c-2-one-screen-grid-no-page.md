@@ -288,6 +288,9 @@ without edits.
   `$x of $y` before its gauge (both SPEC-0648); no hint in the time panel's header (not in this
   spec); item and box texts (SPEC-0648, SPEC-0658); line colours follow section 6 (the mockup has
   Triage to Merged grey).
+- Rebased onto SPEC-0657 and SPEC-0661. The home page no longer shows `#legend` (SPEC-0661), so
+  only the roadmap and "Across all campaigns" views keep it. The reviewer naming rule also covers
+  SPEC-0657's opened items (`runitems.js`), whose focusable tiles and criteria are 44 px on phones.
 
 ## Rollout / migration
 
