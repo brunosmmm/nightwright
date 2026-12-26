@@ -654,6 +654,12 @@ def _lock_of(cfg, entry):
     return nullcontext()
 
 
+def _chained(entries) -> bool:
+    """No one else edited the file between the repair's writes to it: each write started from what
+    the one before left (its `after`, or its `before` when that write never reached the disk)."""
+    return all(b["before"] in (a["after"], a["before"]) for a, b in zip(entries, entries[1:]))
+
+
 def restore(cfg, backup_dir, *, write=False) -> dict:
     """Put back every file of a backup that nobody edited since: `{restore, edited}`, the paths
     (to be) restored and those left alone. ValueError for a directory that is not a backup."""
@@ -676,7 +682,7 @@ def restore(cfg, backup_dir, *, write=False) -> dict:
                 if current == first["before"]:
                     out["restore"].append(name)
                     continue
-                if current not in {e["after"] for e in entries}:
+                if current not in {e["after"] for e in entries} or not _chained(entries):
                     out["edited"].append(name)
                     continue
                 before = (backup_dir / first["copy"]).read_bytes()

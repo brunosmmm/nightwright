@@ -244,6 +244,9 @@ specs are left for the remainder, which commits them together with the lint rule
   tests/test_identity.py tests/test_docs_two_pillars.py`: all passed. The affected tests were left
   to gating.
 - `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
+- After review, tests were added to `tests/test_links_repair.py` (text output, `--only` per kind,
+  records changed between plan and write, a file edited between two writes, recorded `none`,
+  campaign-time date rule, unreadable sources, restore errors): 36 passed.
 - Manual, `uv run nw links repair --json` on the real data (plan only, 34 s, no unreadable source):
   - Campaigns: 152 would be filled (108 from both sources, 44 from the spec only, 0 from `:SPEC:`
     only), 15 have no source, 0 conflicts. This equals the later reading in Context
@@ -272,7 +275,9 @@ specs are left for the remainder, which commits them together with the lint rule
   that does not merely repeat a `:SPEC:` claim. A `reused_id` campaign is counted under `none`.
 - A configured internal specs directory that does not exist also counts as an unreadable source.
 - The manifest has one entry per write, so a file written twice has two; `restore` groups them by
-  path.
+  path. A file that someone else edited between two of those writes is listed as edited since and
+  left alone.
+- An unreadable project directory inside the outbox also counts as an unreadable source.
 - The post-merge repair has not run. `accept_postmerge` is off for this campaign, so that criterion
   is unticked and the status stays `in-progress`.
 

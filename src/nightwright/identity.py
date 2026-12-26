@@ -207,6 +207,12 @@ class Index:
             outbox = outbox_dir(self.cfg)
         except (KeyError, TypeError):
             outbox = None
+        for sub in Path(outbox).glob("*/") if outbox else []:
+            try:                                    # `glob` skips an unreadable project silently
+                if sub.is_dir():
+                    os.listdir(sub)
+            except OSError:
+                self._flag(sub)
         for path in self._scan(outbox, "*/*.md") if outbox else []:
             if m := _OUTBOUND_NAME_RE.match(path.name):
                 fm, body = self._read(path)

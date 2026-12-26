@@ -339,3 +339,186 @@ def test_breakdown_line_that_fails_the_date_rule_blocks_none(store):
     why = skipped(doc)
     assert why[("SPEC-0001", "parent")] == why[("IDEA-001", ":EPIC:")] == "reused_id"
     assert ("SPEC-0001", "parent") not in changed(doc)
+
+
+def test_text_output_lists_every_change_and_skip(store):
+    store.spec("SPEC-0001")
+    store.idea("IDEA-001", spec="SPEC-0001")
+    store.spec("SPEC-0002")
+    store.idea("IDEA-002", spec="SPEC-0002")
+    store.idea("IDEA-003", spec="SPEC-0002")
+    doc, out = plan(), run("repair").output.splitlines()
+    assert doc["changes"] and any(s["candidates"] for s in doc["skipped"])
+    for c in doc["changes"]:
+        assert any(line.startswith("change  ") and f"  {c['id']}  {c['field']} = {c['value']}  "
+                   f"{c['path']}" in line for line in out), c
+    for s in doc["skipped"]:
+        named = f"  [{', '.join(s['candidates'])}]" if s["candidates"] else ""
+        assert f"skip  {s['kind']}  {s['project']}  {s['id']}  {s['field']}  " \
+               f"{s['reason']}{named}" in out, s
+
+
+@pytest.mark.parametrize("only", ["internal", "outbox", "ideas", "campaigns"])
+def test_only_holds_back_every_other_kind(store, only):
+    everything(store)
+    files = {"internal": set(store.specs.glob("*.md")),
+             "outbox": set(board_outbox(store).glob("*.md")),
+             "ideas": {store.org / "ideas.org"},
+             "campaigns": {store.root / "data/agentic/campaigns/c-6/state.json"}}
+    before = snapshot(store)
+    assert apply("--only", only)["failed"] == []
+    after = snapshot(store)
+    written = {p for p in before if before[p] != after[p]}
+    assert written and written <= files[only]
+
+
+@pytest.mark.parametrize("meanwhile", ["live", "idea.id", "PROJECT", "EPIC"])
+def test_apply_refuses_a_record_that_changed_since_the_plan(store, meanwhile):
+    everything(store)
+    planned = LR.Plan(store.cfg)
+    ideas = store.org / "ideas.org"
+    state = store.root / "data/agentic/campaigns/c-6/state.json"
+    if meanwhile in ("live", "idea.id"):
+        doc = json.loads(state.read_text())
+        doc.update({"state": "IMPLEMENTING"} if meanwhile == "live"
+                   else {"idea": {"id": "IDEA-099"}})
+        state.write_text(json.dumps(doc))
+        target, ident, field = state, "c-6", "idea.id"
+    else:
+        ident = "IDEA-006" if meanwhile == "PROJECT" else "IDEA-001"
+        field = f":{meanwhile}:"
+        ideas.write_text(ideas.read_text().replace(
+            f":ID: {ident}\n", f":ID: {ident}\n:{meanwhile}: theirs\n"))
+        target = ideas
+    theirs = target.read_text()
+    _backup, failed = LR.apply(planned)
+    assert (ident, field) in {(f["id"], f["field"]) for f in failed}
+    if target == state:
+        assert target.read_text() == theirs
+    else:                                   # the other ideas are still written
+        assert f":{meanwhile}: theirs\n" in target.read_text()
+        assert target.read_text().count(f":{meanwhile}: theirs") == 1
+
+
+def test_restore_leaves_a_file_edited_between_two_writes(store, monkeypatch):
+    everything(store)
+    ideas = store.org / "ideas.org"
+    real, writes = LR.OW.set_property, []
+
+    def set_then_capture(*args, **kw):
+        real(*args, **kw)
+        if not writes:
+            ideas.write_text(ideas.read_text() + "* IDEA captured meanwhile\n")
+        writes.append(1)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(LR.OW, "set_property", set_then_capture)
+        doc = apply()
+    assert doc["failed"] == [] and len(writes) > 1
+    kept = ideas.read_bytes()
+    result = run("restore", doc["backup"], "--yes")
+    assert result.exit_code == 1 and f"edited since, left  {ideas}" in result.output
+    assert ideas.read_bytes() == kept and b"captured meanwhile" in kept
+
+
+def test_a_write_that_never_landed_does_not_break_the_chain(store, monkeypatch):
+    everything(store)
+    before = snapshot(store)
+    real, calls = LR.OW.set_property, []
+
+    def fail_first_and_third(*args, **kw):
+        calls.append(1)
+        if len(calls) in (1, 3):
+            raise OSError("disk full")
+        real(*args, **kw)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(LR.OW, "set_property", fail_first_and_third)
+        result = run("repair", "--json", "--yes")
+    assert result.exit_code == 1 and len(calls) > 3
+    assert run("restore", json.loads(result.output)["backup"], "--yes").exit_code == 0
+    assert {p: b for p, b in snapshot(store).items() if p in before} == before
+
+
+def test_restore_refuses_what_is_not_a_backup_or_is_damaged(store):
+    everything(store)
+    result = run("restore", str(store.specs), "--yes")
+    assert result.exit_code == 1 and "manifest.json" in result.output
+    backup = apply()["backup"]
+    written = snapshot(store)
+    for copy in os.listdir(backup):
+        if copy != "manifest.json":
+            (store.root / "data" / "link-repair" / os.path.basename(backup) / copy).write_text("x")
+    result = run("restore", backup, "--yes")
+    assert result.exit_code == 1 and "damaged" in result.output
+    assert snapshot(store) == written
+
+
+def test_idea_created_after_the_campaign_is_a_reused_id(store):
+    store.spec("SPEC-0001", parent="none")
+    store.idea("IDEA-001", created="2026-12-20")            # 10:00; the campaign is at 00:00
+    campaign(store, "c-1", "SPEC-0001", idea={"id": "IDEA-001"})
+    doc = plan()
+    assert skipped(doc)[("SPEC-0001", "source_idea")] == "reused_id"
+    assert skipped(doc)[("IDEA-001", ":PROJECT:")] == "reused_id"
+    assert doc["changes"] == []
+
+
+def test_recorded_no_idea_against_a_claim_is_a_conflict(store):
+    store.spec("SPEC-0001", source_idea="none", parent="none")
+    store.idea("IDEA-001", spec="SPEC-0001")
+    campaign(store, "c-1", "SPEC-0001")
+    store.spec("BOARDWRIGHT-0001", where=board_outbox(store), source_idea="none", parent="none")
+    store.spec("BOARDWRIGHT-0001", where=store.board / "docs" / "specs", parent="none")
+    store.idea("IDEA-002", spec="BOARDWRIGHT-0001")
+    doc = plan("--include-checkouts")
+    assert skipped(doc)[("c-1", "idea.id")] == "conflict"
+    assert skipped(doc)[("BOARDWRIGHT-0001", "source_idea")] == "conflict"
+    assert not {("c-1", "idea.id"), ("BOARDWRIGHT-0001", "source_idea")} & set(changed(doc))
+
+
+def test_recorded_no_epic(store):
+    store.spec("SPEC-0001", source_idea="IDEA-001", parent="none")
+    store.spec("SPEC-0002", source_idea="IDEA-001")
+    store.idea("IDEA-001", project="Meta-Tools")
+    store.spec("SPEC-0003", source_idea="IDEA-002")
+    store.idea("IDEA-002", project="Meta-Tools", epic="none")
+    store.epic("SPEC-0100", "existing IDEA-003", source_idea="none")
+    store.spec("SPEC-0004", source_idea="IDEA-003")
+    store.idea("IDEA-003", project="Meta-Tools", epic="none")
+    doc = plan()
+    got, why = changed(doc), skipped(doc)
+    assert got[("SPEC-0002", "parent")] == got[("SPEC-0003", "parent")] == "none"
+    assert ("IDEA-001", ":EPIC:") not in got and ("IDEA-001", ":EPIC:") not in why
+    assert why[("SPEC-0004", "parent")] == "conflict" and ("SPEC-0004", "parent") not in got
+
+
+def test_two_projects_for_one_idea_are_a_conflict(store):
+    store.spec("SPEC-0001", source_idea="IDEA-001", parent="none")
+    store.spec("BOARDWRIGHT-0001", where=board_outbox(store), source_idea="IDEA-001",
+               parent="none")
+    store.idea("IDEA-001")
+    doc = plan()
+    assert skipped(doc)[("IDEA-001", ":PROJECT:")] == "conflict"
+    assert ("IDEA-001", ":PROJECT:") not in changed(doc)
+
+
+def test_an_unreadable_source_is_named(store, monkeypatch):
+    store.idea("IDEA-001")
+    bad = store.spec("SPEC-0002")
+    bad.write_text("---\nid: [unclosed\n---\n")
+    project = board_outbox(store)
+    project.mkdir()
+    real = os.listdir
+
+    def listdir(path="."):
+        if str(path) == str(project):
+            raise PermissionError(path)
+        return real(path)
+
+    monkeypatch.setattr("nightwright.identity.os.listdir", listdir)
+    assert {str(bad), str(project)} <= set(plan()["unreadable"])
+    result = run("repair", "--yes")
+    assert result.exit_code == 1
+    assert f"unreadable source: {bad}" in result.output
+    assert f"unreadable source: {project}" in result.output
