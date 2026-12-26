@@ -18,6 +18,7 @@ from pathlib import Path
 import orgparse
 from orgparse.node import OrgEnv
 
+from ..spec_links import link_value
 from .. import explore as EX
 from .. import org as ORG
 from .. import org_write as OW
@@ -161,7 +162,7 @@ def parent_epic(state: dict) -> str | None:
         fm, _ = split_frontmatter(Path(root, rel).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return (fm or {}).get("parent") or None
+    return link_value(fm, "parent")
 
 
 def group_title(token: str, spec_id, n: int) -> str:

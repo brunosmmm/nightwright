@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from .spec_links import link_value
 from .specmeta import epic_tally, open_remainders, read_spec_map, sections, split_frontmatter
 from .specs import _find_spec, _specs_dir, outbox_dir
 
@@ -87,7 +88,7 @@ def _child_specs(cfg, epic_id: str, epic_path: Path) -> list[dict]:
             continue
         if not fm:
             continue
-        if str(fm.get("parent") or "").strip() == epic_id:
+        if link_value(fm, "parent") == epic_id:
             children.append(fm)
     return children
 

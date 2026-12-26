@@ -23,6 +23,7 @@ from pathlib import Path
 import orgparse
 from orgparse.node import OrgEnv, parse_comment
 
+from .spec_links import link_value
 from . import topics
 from .topics import KEY_RE
 
@@ -236,7 +237,7 @@ def _node_to_task(node, file, idea_keywords, inherited_tags, category):
         line=node.linenumber,
         topic_key=_topic_key(heading, props),
         is_idea=bool(state) and state in idea_keywords,
-        epic=props.get("EPIC"),
+        epic=link_value(props, "EPIC"),
         clock=_node_clock(node),
     )
 

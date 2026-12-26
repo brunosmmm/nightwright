@@ -36,6 +36,7 @@ from pathlib import Path
 
 import yaml
 
+from ..spec_links import link_value
 from .. import specs as SP
 from ..rules import INTERNAL_PROJECT, registered_projects
 from ..spec_scope import idea_project
@@ -1640,11 +1641,12 @@ def _spec_after_met(cfg, state: dict, spec_id: str) -> tuple[bool, str, bool]:
     return False, why, live
 
 
-def after_met(cfg, state: dict, ref) -> tuple[bool, str]:
+def after_met(cfg, state: dict, ref, *, idea_task=None) -> tuple[bool, str]:
     """SPEC-0423: `(met, why)` for one `after` prerequisite (`ref` is an `after` entry or a bare
     id). `why` is the full `blocked_by` text when unmet, "" when met. An ordinary wait starts
     `waiting on <id> (` (the quiet stream holds it while the prerequisite has a live campaign);
-    an unknown ref or an abandoned prerequisite is a different text, which wakes the conductor."""
+    an unknown ref or an abandoned prerequisite is a different text, which wakes the conductor.
+    `idea_task` replaces the org lookup for a caller that already holds the ideas (SPEC-0677)."""
     entry = ref if isinstance(ref, dict) else {
         "ref": str(ref), "kind": "idea" if _IDEA_ID_RE.match(str(ref)) else "spec"}
     rid, kind = entry["ref"], entry.get("kind") or "spec"
@@ -1684,7 +1686,7 @@ def after_met(cfg, state: dict, ref) -> tuple[bool, str]:
                 return False, f"waiting on {spec} (after: {rid} -> {why})"
             return False, (f"waiting on {rid} (after: campaign {newest['id']} "
                            f"is {newest.get('state')})")
-        task = _idea_task(cfg, rid)
+        task = (idea_task or _idea_task)(cfg, rid)
         if task is None:
             return False, f"after {rid}: idea not found"
         spec = (task.properties.get("SPEC") or "").strip()
@@ -3267,13 +3269,13 @@ def _prepare_split_part(ctx: _Ctx, state: dict, worktree: Path) -> tuple:
         deps = [parts[k - 1]["spec_id"]]
     expected = {"id": SW.spec_id_of(number), "status": "accepted", "kind": "feature",
                 "supersedes": [sp["original"]], "depends_on": deps}
-    if ofm.get("parent"):
-        expected["parent"] = str(ofm["parent"])
+    if link_value(ofm, "parent"):
+        expected["parent"] = link_value(ofm, "parent")
     return "split", number, path, {
         "expected_fm": expected,
         "split": {"k": k + 1, "n": len(parts), "original": sp["original"],
                   "parts": [{"title": p["title"], "scope": p["scope"]} for p in parts],
-                  "source_idea": ofm.get("source_idea")}}
+                  "source_idea": link_value(ofm, "source_idea")}}
 
 
 def _read_text(path) -> str | None:
@@ -4947,7 +4949,7 @@ def _reconcile_project_spec(cfg, state: dict, events: list, spec_id: str, outcom
                 f"{(state.get('spec') or {}).get('rel_path')} at the merged sha, origin or head")
         return
     status = str(fm.get("status") or "").strip().lower()
-    want_id = (str(fm.get("source_idea") or "").strip()
+    want_id = (link_value(fm, "source_idea")
                or str((state.get("idea_link") or {}).get("id") or "").strip()
                or ("" if _is_request_only(state)             # SPEC-0541: `REQ-…` is no idea id
                    else str((state.get("idea") or {}).get("id") or "").strip())).upper()
@@ -10505,7 +10507,7 @@ def unqueued_view(cfg, project=None, statuses=None) -> dict:
             continue
         if project and proj != project:
             continue
-        idea = str(fm.get("source_idea") or "") or None
+        idea = link_value(fm, "source_idea")
         group = by_spec.get(sid, []) + (by_idea.get(idea, []) if idea else [])
         queued, prev = status_of(group)
         if queued:
@@ -11317,7 +11319,7 @@ def plan_add(cfg, spec_id, *, project=None, profile=None, base=None, force=False
         "review_sha256": (review_doc or {}).get("spec_sha256"),
         "profile_sources": list(prof.get("sources") or ()),             # SPEC-0238
         "profile_sha256": profile_sha256(prof),                         # SPEC-0397
-        "spec_fm": {"source_idea": str(fm.get("source_idea") or ""),    # SPEC-0292
+        "spec_fm": {"source_idea": link_value(fm, "source_idea") or "",    # SPEC-0292
                     "created": str(fm.get("created") or "")},
         "split": split, "split_origin": origin["id"] if origin else None,
         **_campaign_runner_pin(runner),
@@ -11741,7 +11743,7 @@ def apply_add_idea(cfg, plan: dict, *, by="human") -> dict:
         if agreed:
             idea["source_request"] = agreed.req_id
             idea["summary"] = agreed.summary
-        idea["epic"] = task.properties.get("EPIC")
+        idea["epic"] = link_value(task.properties, "EPIC")
         idea["state_before"] = task.state
         state = {
             "schema": "nw.campaign.v1", "id": plan["campaign"], "kind": "idea",
@@ -11843,7 +11845,7 @@ def expand_epic(cfg, epic_id) -> tuple[list[str], list[dict]]:
             fm, _ = split_frontmatter(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if not isinstance(fm, dict) or _canon_id(fm.get("parent") or "") != epic_id:
+        if not isinstance(fm, dict) or _canon_id(link_value(fm, "parent") or "") != epic_id:
             continue
         sid, status = _canon_id(fm.get("id") or ""), str(fm.get("status") or "")
         if not sid:
@@ -11858,7 +11860,7 @@ def expand_epic(cfg, epic_id) -> tuple[list[str], list[dict]]:
         else:
             ids.append(sid)
     for task in _ideas(cfg):
-        if _canon_id(task.properties.get("EPIC") or "") != epic_id:
+        if _canon_id(link_value(task.properties, "EPIC") or "") != epic_id:
             continue
         iid = _canon_id(task.properties.get("ID") or "") or task.id
         spec = (task.properties.get("SPEC") or "").strip()
@@ -13196,7 +13198,7 @@ def _reset_spec_write(cfg, st: dict) -> None:
         from .. import explore as EX
         from .. import idea_link as IL
         fresh = EX.idea_show_payload(cfg, task)
-        fresh["epic"] = task.properties.get("EPIC")
+        fresh["epic"] = link_value(task.properties, "EPIC")
         fresh["state_before"] = old.get("state_before")
         if (task.properties.get("REQ") or "").strip():
             try:

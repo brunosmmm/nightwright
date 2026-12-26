@@ -6,6 +6,8 @@ import re
 
 import yaml
 
+from .spec_links import link_value
+
 # an epic child is delivered, and it is decided when delivered or rejected (SPEC-0644)
 DELIVERED_CHILD = frozenset({"done", "superseded"})
 DECIDED_CHILD = DELIVERED_CHILD | {"rejected"}
@@ -151,9 +153,9 @@ def open_remainders(spec_id, specs, body_of=None):
         for old in _id_list(fm.get("supersedes")):
             successors.setdefault(old, set()).add(sid)
         successors.setdefault(sid, set()).update(_id_list(fm.get("superseded_by")))
-        if fm.get("source_idea"):
-            by_idea.setdefault(str(fm["source_idea"]).strip().upper(), []).append(sid)
-        if str(fm.get("parent") or "").strip() == spec_id:
+        if idea := link_value(fm, "source_idea"):
+            by_idea.setdefault(idea.upper(), []).append(sid)
+        if link_value(fm, "parent") == spec_id:
             children.append(sid)
     parsed = {}
 

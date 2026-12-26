@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from .spec_links import link_value
 from .rules import INTERNAL_PROJECT
 
 SPEC_DIR_REL = "docs/specs"      # the fixed per-repo convention (spec_review.py, campaign spec paths)
@@ -52,7 +53,7 @@ def owns_idea(cfg, task, spec_id=None, claims=None) -> bool:
     except (ValueError, KeyError, OSError):
         return False
     fm = fm or {}
-    return (str(fm.get("source_idea") or "").strip() == idea_id
+    return (link_value(fm, "source_idea") == idea_id
             and _idea_predates_spec(task, _as_date(fm.get("created")))[0])
 
 

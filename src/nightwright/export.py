@@ -19,6 +19,7 @@ from pathlib import Path
 
 import yaml
 
+from .spec_links import link_value
 from .render import warn
 from . import export_schemes as ES
 from . import org_write as OW
@@ -165,7 +166,7 @@ def resolve_scheme(target_cfg, scheme_name):
 
 def _advance_source_idea_exported(cfg, fm):
     """SPECCED → EXPORTED when export succeeds (SPEC-0041). No-op if no source_idea."""
-    source_idea = (fm.get("source_idea") or "").strip()
+    source_idea = link_value(fm, "source_idea")
     if not source_idea:
         return
     try:
@@ -317,7 +318,7 @@ def pull_clock(cfg, outbound_id, *, to=None):
     source_path = _find_outbound_spec(cfg, outbound_id)
     fm, _ = split_frontmatter(source_path.read_text())
     fm = fm or {}
-    source_idea = (fm.get("source_idea") or "").strip()
+    source_idea = link_value(fm, "source_idea")
     if not source_idea:
         raise ValueError(f"{outbound_id}: no source_idea — nothing to reconcile onto")
 
@@ -355,7 +356,7 @@ def _resolve_source_idea(cfg, spec_id):
     source_path = resolve_spec_path(cfg, spec_id)
     fm, _ = split_frontmatter(source_path.read_text())
     fm = fm or {}
-    selector = (fm.get("source_idea") or "").strip()
+    selector = link_value(fm, "source_idea")
     if selector:
         return selector
 

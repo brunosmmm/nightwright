@@ -56,8 +56,8 @@
     },
     "parent": {
       "type": "string",
-      "pattern": "^SPEC-[0-9]{4}$",
-      "description": "The epic (kind: epic) this spec is a child of."
+      "pattern": "^(SPEC-[0-9]{4}|none)$",
+      "description": "The epic (kind: epic) this spec is a child of, or `none` (decided: no epic)."
     },
     "tags": {
       "type": "array",

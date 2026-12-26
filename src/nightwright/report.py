@@ -14,6 +14,7 @@ from rich.panel import Panel
 from rich.prompt import Prompt
 from rich.table import Table
 
+from .spec_links import link_value
 from .aggregate import assemble, build
 from .console import console
 from .dates import parse_date, week_days
@@ -51,7 +52,7 @@ def idea_row(cfg, task) -> dict:
     spec = task.properties.get("SPEC") or ""
     if spec:
         row["spec"] = spec
-    epic = (task.properties.get("EPIC") or "").strip()      # SPEC-0116
+    epic = link_value(task.properties, "EPIC") or ""         # SPEC-0116
     if epic:
         row["epic"] = epic
     for key, prop in (("created", "CREATED"), ("updated", "UPDATED")):
@@ -174,7 +175,7 @@ def _epic_parent_map(cfg) -> dict:
 
     out = {}
     for ident, spec in spec_of_idea.items():
-        parent_spec = (specs.get(spec) or {}).get("parent")
+        parent_spec = link_value(specs.get(spec), "parent")
         parent_idea = idea_of_spec.get(_hub_str(parent_spec)) if parent_spec else None
         if parent_idea and parent_idea != ident:
             out[ident] = parent_idea
@@ -227,7 +228,7 @@ def build_idea_tree(cfg, tasks, *, sort=None, desc=False, matched=None) -> list[
         instead, having never measured `:EPIC:`; that derivation is kept as a fallback so the
         idea→idea nesting it produces does not regress.
         """
-        stored = (task.properties.get("EPIC") or "").strip()
+        stored = link_value(task.properties, "EPIC") or ""
         if stored:
             return stored
         return parent_of.get(task.properties.get("ID") or task.id)
@@ -534,7 +535,7 @@ def hub_payload(cfg, *, tasks_slice="today", state=None, kind=None, tag=None,
                 "milestone": _hub_str(fm.get("milestone")),
                 "updated": _hub_str(fm.get("updated") or fm.get("created")),
             }
-            parent = fm.get("parent")
+            parent = link_value(fm, "parent")
             if parent:
                 row["parent"] = _hub_str(parent)
             internal.append(row)

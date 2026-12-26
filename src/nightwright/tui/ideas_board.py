@@ -14,6 +14,7 @@ from __future__ import annotations
 import datetime as dt
 from dataclasses import dataclass, field
 
+from ..spec_links import link_value
 from .ideas_queue import CampaignIndex, load_campaign_index
 
 ALL = "\x00all"
@@ -72,9 +73,9 @@ def _info(fm: dict, *, outbound: bool, exported: bool = False) -> SpecInfo:
     return SpecInfo(
         id=_s(fm.get("id")), status=_s(fm.get("status")).lower(),
         kind=_s(fm.get("kind")) or "feature", title=_s(fm.get("title")),
-        parent=_s(fm.get("parent")), created=_as_date(fm.get("created")),
+        parent=_s(link_value(fm, "parent")), created=_as_date(fm.get("created")),
         updated=_as_date(fm.get("updated") or fm.get("created")),
-        superseded_by=_s(fm.get("superseded_by")), source_idea=_s(fm.get("source_idea")),
+        superseded_by=_s(fm.get("superseded_by")), source_idea=_s(link_value(fm, "source_idea")),
         outbound=outbound, exported=exported)
 
 

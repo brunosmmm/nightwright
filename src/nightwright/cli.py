@@ -16,6 +16,7 @@
   ingest-meetings / refresh-meetings
 Run with no command for a today + this-week dashboard.
 """
+import collections
 import datetime as dt
 import json
 import re
@@ -868,8 +869,10 @@ def idea_epic_cmd(cfg, selector, epic):
 @click.option("--set", "set_", default=None,
               help="replace the whole list (space/comma separated); empty string clears")
 @click.option("--clear", is_flag=True, help="delete the idea's :AFTER: property")
+@click.option("--none", "none", is_flag=True,
+              help="record that the idea has no prerequisites (:AFTER: none, SPEC-0677)")
 @click.pass_obj
-def idea_after_cmd(cfg, selector, add, remove, set_, clear):
+def idea_after_cmd(cfg, selector, add, remove, set_, clear, none):
     """Set an idea's `:AFTER:` prerequisites (SPEC-0562): the queue orders or holds the idea's
     campaign behind each one (SPEC-0423). Malformed ids, self-references and cycles are refused;
     unknown ids warn but still write (SPEC-0018).
@@ -879,23 +882,67 @@ def idea_after_cmd(cfg, selector, add, remove, set_, clear):
     nw idea after IDEA-1051 --add SPEC-0423 --remove IDEA-900
     nw idea after IDEA-1051 --set "IDEA-987 IDEA-990"
     nw idea after IDEA-1051 --clear
+    nw idea after IDEA-1051 --none
     """
+    if none and (add or remove or clear or set_ is not None):
+        raise click.UsageError("--none cannot be combined with --add/--remove/--set/--clear")
     if set_ is not None and clear:
         raise click.UsageError("--set and --clear are exclusive")
     replacing = set_ is not None or clear
     if replacing and (add or remove):
         raise click.UsageError("--set/--clear cannot be combined with --add/--remove")
-    if not replacing and not (add or remove):
-        raise click.UsageError("pass --add, --remove, --set or --clear")
+    if not replacing and not (add or remove or none):
+        raise click.UsageError("pass --add, --remove, --set, --clear or --none")
     try:
         path, refs = set_idea_after(cfg, selector, add=add, remove=remove,
-                                    replace="" if clear else set_)
+                                    replace="" if clear else set_, none=none)
     except ValueError as e:
         raise click.ClickException(str(e)) from e
-    shown = " ".join(refs) or "(none)"
+    shown = " ".join(refs) or ("none" if none else "(none)")
     console.print(f"[green]✓[/] after ← {selector}  [white]{shown}[/]  [dim]{path}[/]")
     console.print("[dim]already-queued campaigns keep their own list; "
                   "see: nw queue after <campaign> --add[/]")
+
+
+@cli.group("links")
+def links_group():
+    """The links between project, epic, idea, spec and waits (SPEC-0677)."""
+
+
+@links_group.command("check")
+@click.option("--project", default=None, shell_complete=C.complete_project,
+              help="only findings of this project")
+@click.option("--json", "as_json", is_flag=True, help="print the nw.links.v1 document")
+@click.option("--strict", is_flag=True, help="exit 1 when there is any finding")
+@click.pass_obj
+def links_check_cmd(cfg, project, as_json, strict):
+    """List every broken link over all projects' specs and open ideas. Read-only."""
+    from .identity import Index
+    from .rules import registered_projects
+
+    index = Index(cfg)
+    if project and project not in {*registered_projects(cfg), *(p for p, _ in index.specs)}:
+        raise click.ClickException(f"unknown project {project!r}")
+    report = index.check()
+    if project:
+        report["findings"] = [f for f in report["findings"] if f["project"] == project]
+        report["summary"]["findings"] = len(report["findings"])     # the other counts stay global
+    if as_json:
+        R._dump_json(report)
+    else:
+        def line(text):     # no markup or wrapping: paths and ids print as they are
+            console.print(text, markup=False, highlight=False, soft_wrap=True)
+
+        for f in report["findings"]:
+            detail = f"  {f['detail']}" if f["detail"] else ""
+            line(f"{f['code']}  {f['project']}  {f['id']}  {f['source']}{detail}")
+        counts = collections.Counter(f["code"] for f in report["findings"])
+        by_code = ", ".join(f"{code} {n}" for code, n in sorted(counts.items()))
+        line(f"{len(report['findings'])} broken link(s){': ' + by_code if by_code else ''}; "
+             f"{report['summary']['waits_not_recorded']} of {report['summary']['items']} "
+             "item(s) have no recorded waits")
+    if strict and report["findings"]:
+        raise SystemExit(1)
 
 
 @idea_group.command("tags")

@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 from dataclasses import dataclass, field
 
+from ..spec_links import link_value
 from .. import report as R
 
 # States on the done side of `org_idea_keywords`' `|` are "non-active". The desk never
@@ -97,7 +98,7 @@ def _row_for(cfg, task, *, now, score=None, snippet="", open_questions=None) -> 
         priority=task.priority or "",
         kind=idea_kind(task),
         project=task.properties.get("PROJECT") or "",
-        epic=(task.properties.get("EPIC") or "").strip(),      # SPEC-0116
+        epic=link_value(task.properties, "EPIC") or "",        # SPEC-0116
         age=R._age(task.properties.get("UPDATED"), now=now),
         heading=task.heading or "",
         is_done=task.is_done,

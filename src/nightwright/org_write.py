@@ -16,6 +16,7 @@ import threading
 import orgparse
 from orgparse.node import OrgEnv
 
+from .spec_links import NONE
 from .render import warn
 from .dates import parse_date
 from .org import (_header_lines, _iter_org_paths, _org_lines, _split_keywords, filter_tasks,
@@ -851,7 +852,7 @@ def _warn_unknown_associations(cfg, *, project=None, epic=None):
         if project not in known:
             warn(f"  ! unknown project {project!r}; known projects: "
                  f"{', '.join(known) or '(none mapped yet)'}")
-    if epic:
+    if epic and epic.lower() != NONE:
         from .specs import known_epics
         known = known_epics(cfg)
         if epic not in known:
@@ -1256,6 +1257,7 @@ def set_idea_epic(cfg, selector, epic):
     value = (epic or "").strip()
     if not value:
         return clear_property(cfg, task, "EPIC")
+    value = NONE if value.lower() == NONE else value                        # SPEC-0677
     _warn_unknown_associations(cfg, epic=value)
     return set_property(cfg, task, "EPIC", value)
 
@@ -1335,7 +1337,7 @@ def _warn_unknown_after(cfg, refs):
         warn(f"  ! unknown prerequisite {ref!r}: no idea or spec with that id")
 
 
-def set_idea_after(cfg, selector, *, add=(), remove=(), replace=None):
+def set_idea_after(cfg, selector, *, add=(), remove=(), replace=None, none=False):
     """Add/remove/replace the ids in an idea's `:AFTER:` (SPEC-0562); returns `(path, refs)`.
 
     Malformed ids, a self-reference and a cycle among ideas' `:AFTER:` edges raise ValueError
@@ -1346,6 +1348,12 @@ def set_idea_after(cfg, selector, *, add=(), remove=(), replace=None):
         raise ValueError(f"{selector!r} is not an idea")
     stored = (task.properties.get("AFTER") or "").strip()
     current = _canon_refs(stored)
+    if none:                                    # SPEC-0677: decided, no prerequisites
+        if stored.lower() == NONE:
+            return task.file, []
+        return set_property(cfg, task, "AFTER", NONE), []
+    if stored.lower() == NONE and replace is None and not add:
+        return task.file, []                    # nothing to remove; the decision stays
     if replace is not None:
         wanted = _dedupe(_after_ref(r) for r in parse_ref_list(replace))
         refs = wanted

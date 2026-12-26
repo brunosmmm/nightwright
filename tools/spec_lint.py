@@ -33,6 +33,16 @@ from pathlib import Path
 import yaml
 import jsonschema
 
+# SPEC-0677: the link-field reader, loaded by path so the linter stays standalone
+_LINKS = Path(__file__).resolve().parent.parent / "src/nightwright/spec_links.py"
+if _LINKS.is_file():
+    _spec = importlib.util.spec_from_file_location("nw_spec_links", _LINKS)
+    _module = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_module)
+    link_value = _module.link_value
+else:                                       # a copy of the linter outside the checkout
+    from nightwright.spec_links import link_value
+
 ROOT = Path(__file__).resolve().parent.parent
 SPECS = ROOT / "docs" / "specs"
 SCHEMA = SPECS / "spec.schema.json"
@@ -243,9 +253,9 @@ def open_remainders(spec_id, specs, body_of=None):
         for old in _id_list(fm.get("supersedes")):
             successors.setdefault(old, set()).add(sid)
         successors.setdefault(sid, set()).update(_id_list(fm.get("superseded_by")))
-        if fm.get("source_idea"):
-            by_idea.setdefault(str(fm["source_idea"]).strip().upper(), []).append(sid)
-        if str(fm.get("parent") or "").strip() == spec_id:
+        if idea := link_value(fm, "source_idea"):
+            by_idea.setdefault(idea.upper(), []).append(sid)
+        if link_value(fm, "parent") == spec_id:
             children.append(sid)
     parsed = {}
 
@@ -342,7 +352,7 @@ def validate(specs):
     by_id = {s["id"]: s for s in specs if s["id"]}
     children = {}
     for s in specs:
-        p = s["fm"].get("parent")
+        p = link_value(s["fm"], "parent")
         if p:
             children.setdefault(p, []).append(s)
     problems = []
@@ -393,12 +403,12 @@ def validate(specs):
         refs = list(fm.get("supersedes", []) or []) + list(fm.get("depends_on", []) or [])
         if fm.get("superseded_by"):
             refs.append(fm["superseded_by"])
-        if fm.get("parent"):
-            refs.append(fm["parent"])
+        if link_value(fm, "parent"):
+            refs.append(link_value(fm, "parent"))
         for r in refs:  # 6
             if r not in ids:
                 err(s, f"references unknown spec {r}")
-        parent = fm.get("parent")  # 7
+        parent = link_value(fm, "parent")  # 7
         if parent and parent in by_id and by_id[parent]["kind"] != "epic":
             err(s, f"parent {parent} is not kind 'epic'")
         if s["kind"] == "epic" and s["status"] == "done":  # 8
@@ -465,7 +475,7 @@ def check_source_idea_promotion(specs):
                   if t.is_idea and t.properties.get("ID")}
     problems = []
     for s in specs:
-        source_idea = s["fm"].get("source_idea")
+        source_idea = link_value(s["fm"], "source_idea")
         if not source_idea or s["status"] != "done":
             continue
         idea = ideas_by_id.get(source_idea)
@@ -508,8 +518,8 @@ def render_block(specs, children=None):
     if children is None:
         children = {}
         for s in specs:
-            if s["fm"].get("parent"):
-                children.setdefault(s["fm"]["parent"], []).append(s)
+            if link_value(s["fm"], "parent"):
+                children.setdefault(link_value(s["fm"], "parent"), []).append(s)
     by_num = sorted(specs, key=lambda s: s["num"] or "")
     epics = [s for s in by_num if s["kind"] == "epic"]
 

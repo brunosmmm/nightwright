@@ -13,6 +13,7 @@ import posixpath
 import re
 from pathlib import Path
 
+from ..spec_links import link_value
 from ..specmeta import first_placeholder, sections, split_frontmatter
 from . import gitops as git
 
@@ -128,10 +129,10 @@ def _front_matter_problems(fm, spec_id, idea, must_depend_on=()) -> list:
     if fm.get("status") != "proposed":
         out.append(f"front matter: status must be proposed, got {fm.get('status')!r}")
     if (idea or {}).get("request_only"):                # SPEC-0541: no org idea behind it
-        if "source_idea" in fm:
+        if link_value(fm, "source_idea"):
             out.append("front matter: source_idea must be absent (the campaign comes from a "
                        f"request alone), got {fm.get('source_idea')!r}")
-    elif fm.get("source_idea") != (idea or {}).get("id"):
+    elif link_value(fm, "source_idea") != (idea or {}).get("id"):
         out.append(f"front matter: source_idea must be {(idea or {}).get('id')!r}, "
                    f"got {fm.get('source_idea')!r}")
     req = (idea or {}).get("source_request")
@@ -147,10 +148,10 @@ def _front_matter_problems(fm, spec_id, idea, must_depend_on=()) -> list:
     if fm.get("kind", "feature") != "feature":
         out.append(f"front matter: kind must be absent or feature, got {fm.get('kind')!r}")
     epic = ((idea or {}).get("epic") or "").strip() or None
-    if epic and fm.get("parent") != epic:
+    if epic and link_value(fm, "parent") != epic:
         out.append(f"front matter: parent must be {epic} (the idea's :EPIC:), "
                    f"got {fm.get('parent')!r}")
-    elif not epic and "parent" in fm:
+    elif not epic and link_value(fm, "parent"):
         out.append(f"front matter: parent must be absent (the idea has no :EPIC:), "
                    f"got {fm.get('parent')!r}")
     deps = fm.get("depends_on") or []
@@ -191,8 +192,8 @@ def _split_problems(fm, expected) -> list:
         got = [got] if isinstance(got, str) else list(got)
         if got != list(expected[k]):
             out.append(f"front matter: {k} must be {list(expected[k])!r}, got {fm.get(k)!r}")
-    if fm.get("parent") != expected.get("parent"):
-        want = repr(expected["parent"]) if expected.get("parent") else "absent"
+    if link_value(fm, "parent") != link_value(expected, "parent"):
+        want = repr(expected["parent"]) if link_value(expected, "parent") else "absent"
         out.append(f"front matter: parent must be {want}, got {fm.get('parent')!r}")
     return out
 
@@ -369,7 +370,7 @@ def epic_context(worktree, epic) -> str:
             continue
         if fm.get("id") == epic and fm.get("kind") == "epic":
             epic_text = (fm.get("title"), text)
-        elif fm.get("parent") == epic:
+        elif link_value(fm, "parent") == epic:
             children.append(f"- {fm.get('id')}: {fm.get('title')}")
     if epic_text is None:
         raise ValueError(f":EPIC: {epic} is not an epic spec")
@@ -431,9 +432,10 @@ def write_rules(mode, spec_write, idea, brief) -> str:
               "`owner: user`", "`title`", "`created` (today, YYYY-MM-DD)",
               f"`supersedes: {json.dumps(efm['supersedes'])}`",
               f"`depends_on: {json.dumps(efm['depends_on'])}`"]
-        fm.append(f"`parent: {efm['parent']}`" if efm.get("parent") else "no `parent` key")
-        if sp.get("source_idea"):
-            fm.append(f"`source_idea: {sp['source_idea']}`")
+        parent = link_value(efm, "parent")
+        fm.append(f"`parent: {parent}`" if parent else "no `parent` key")
+        if link_value(sp, "source_idea"):
+            fm.append(f"`source_idea: {link_value(sp, 'source_idea')}`")
         others = "\n".join(f"- part {i}: {o['title']} — {o['scope']}"
                            for i, o in enumerate(sp["parts"], 1) if i != sp["k"])
         return (f"Split mode: create exactly `{path}`: part {sp['k']} of {sp['n']} of the spec "

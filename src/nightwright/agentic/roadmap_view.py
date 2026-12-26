@@ -7,13 +7,14 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from types import SimpleNamespace
 
 import yaml
 
 from .. import org as ORG
 from .. import specs as SP
+from ..identity import idea_heads
 from ..rules import INTERNAL_PROJECT
+from ..spec_links import link_value
 from ..spec_scope import is_internal_idea
 from ..specmeta import DECIDED_CHILD, epic_tally, open_remainders, split_frontmatter
 from . import forecast as FC
@@ -40,17 +41,15 @@ _FENCE_RE = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$")
 _BOX_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+\[([ xX~-])\]")    # `~` / `-`: partly done
 _BLOCK_RE = re.compile(r"^---\n(.*?)\n---\n", re.S)
 _ID = r"[A-Z]+-\d+"
+_LINK = rf"{_ID}|none"                                        # SPEC-0677
 _PLAIN_FIELDS = {key: re.compile(rf"[ \t]+({value})[ \t]*") for key, value in
-                 (("id", _ID), ("status", r"[a-z-]+"), ("parent", _ID), ("source_idea", _ID),
+                 (("id", _ID), ("status", r"[a-z-]+"), ("parent", _LINK), ("source_idea", _LINK),
                   ("superseded_by", _ID),
                   ("supersedes", rf'\[(?:"?{_ID}"?(?:,[ \t]*"?{_ID}"?)*)?\]'))}
 UNREADABLE = "_unreadable"                                  # marks `_salvage`d front matter
 _SALVAGE_RE = re.compile(r"^(id|title|status|kind|parent|source_idea):[ \t]*(.*?)[ \t]*$", re.M)
 # where `short_title` cuts a title: these, or a hyphen with spaces round it (SPEC-0638)
 _CUT_RE = re.compile(r"[:;,(\[\u2014\u2013]|\s-\s")
-_STARS_RE = re.compile(r"^\*+[ \t]")
-_HEADING_RE = re.compile(r"^\*+[ \t]+([^\s*]+)(?=\s|$)")
-_PROPERTY_RE = re.compile(r"^:([^:\s]+):\s*(.*)$")
 
 
 def ticked_not_closed(body: str) -> bool:
@@ -227,30 +226,6 @@ def _campaign_fields(cfg, st: dict, backlog: dict) -> tuple[dict, dict]:
              "after": rv.get("after") or [], "hold": Q.hold_line(st)}, rv)
 
 
-def _idea_heads(text: str, states: set):
-    """The idea headings of one org file as `.state` / `.properties`: all `idea_is_open` and
-    `is_internal_idea` read. orgparse takes ~10 s over the real corpus; this takes milliseconds."""
-    head, drawer = None, False
-    for line in text.splitlines():
-        if _STARS_RE.match(line):
-            m = _HEADING_RE.match(line)
-            if head:
-                yield head
-            head = (SimpleNamespace(state=m.group(1), properties={})
-                    if m and m.group(1) in states else None)
-            drawer = False
-        elif head:
-            word = line.strip()
-            if word.upper() == ":PROPERTIES:":
-                drawer = True
-            elif word.upper() == ":END:":
-                drawer = False
-            elif drawer and (prop := _PROPERTY_RE.match(word)):
-                head.properties[prop.group(1).upper()] = prop.group(2)
-    if head:
-        yield head
-
-
 def _open_ideas(cfg) -> int | None:
     """Open internal ideas over the org corpus; None when the ideas file (or another org source)
     is missing or cannot be read, never a false 0."""
@@ -268,7 +243,7 @@ def _open_ideas(cfg) -> int | None:
             Path(os.path.expanduser(str(path))).read_text(encoding="utf-8")
         for source in ORG._iter_org_paths(cfg):
             text = Path(source).read_text(encoding="utf-8")
-            count += sum(1 for t in _idea_heads(text, states)
+            count += sum(1 for t in idea_heads(text, states)
                          if Q.idea_is_open(t) and is_internal_idea(t))
     except (OSError, ValueError):
         return None
@@ -286,8 +261,8 @@ def _collect(cfg, specs_dir, specs: dict, campaigns: list) -> tuple[dict, dict, 
             listed[sid] = fm
     claims: dict = {}
     for sid, fm in listed.items():
-        if fm.get("source_idea"):
-            claims.setdefault(Q._canon_id(str(fm["source_idea"])), []).append(sid)
+        if idea := link_value(fm, "source_idea"):
+            claims.setdefault(Q._canon_id(idea), []).append(sid)
 
     def owner(st):
         if (st.get("project") or INTERNAL_PROJECT) != INTERNAL_PROJECT:
@@ -375,7 +350,7 @@ def _parents(specs_dir, specs: dict, rows: dict, spec_keys: set) -> None:
     (`_closed_fields`), so that one file is read in full."""
     titles: dict = {}
     for sid in spec_keys:
-        parent = str(specs[sid][0].get("parent") or "")
+        parent = link_value(specs[sid][0], "parent") or ""
         if not parent:
             continue
         if parent not in titles:
@@ -554,7 +529,7 @@ def _build(cfg) -> dict:
     for sid in spec_keys:
         if rows[sid]["kind"] == "epic":
             kids = [(k, str(fm.get("status") or "")) for k, (fm, _) in specs.items()
-                    if str(fm.get("parent") or "") == sid]
+                    if link_value(fm, "parent") == sid]
             tally = epic_tally(s for _, s in kids)
             open_scope = len(open_remainders(sid, specs, body_of))
             parts[sid] = rows[sid]["parts"] = {

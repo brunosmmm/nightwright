@@ -1,0 +1,611 @@
+"""SPEC-0677: one resolver for a piece of work's project, epic, idea, spec, waits and kind.
+
+`Index(cfg)` loads internal, outbox, project and live-campaign specs, campaign states and idea
+headings once per command and answers from memory, keyed by (project, id). Unknown values are
+explicit: `"none"` (decided) or `"not recorded"` (missing). It only reads, and an unreadable
+source never raises. Idea ids in records are local output only (SPEC-0535)."""
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+from types import SimpleNamespace
+
+import yaml
+
+from . import org as ORG
+from .org_write import _normalize_selector, parse_after_refs
+from .rules import INTERNAL_PROJECT, registered_projects, resolve_research_context
+from .spec_links import NONE, is_none, link_value, raw_value
+from .spec_scope import SPEC_DIR_REL, campaign_spec_path, idea_project
+from .specmeta import sections
+from .specs import (_as_date, _bullet_items, _idea_created, _idea_predates_spec, _pick_idea,
+                    _specs_dir, outbox_dir, parse_breakdown_existing)
+
+UNKNOWN = "not recorded"
+CONFLICT = "conflict"
+LINKS_SCHEMA = "nw.links.v1"
+_BLOCK_RE = re.compile(r"^---\n(.*?)\n---\n(.*)$", re.S)
+_INTERNAL_NAME_RE = re.compile(r"^(\d{4})-.*\.md$")
+_OUTBOUND_NAME_RE = re.compile(r"^([A-Z][A-Z0-9]*-\d{4})-.*\.md$")
+_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]*-\d+$")
+_IDEA_RE = re.compile(r"^IDEA-\d+$")
+_STARS_RE = re.compile(r"^\*+[ \t]")
+_HEADING_RE = re.compile(r"^\*+[ \t]+([^\s*]+)(?=\s|$)")
+_PROPERTY_RE = re.compile(r"^:([^:\s]+):\s*(.*)$")
+_DEFAULT_IDEA_KEYWORDS = ("IDEA", "INCUBATE", "SPECCED", "|", "PROMOTED", "EXPORTED", "SHIPPED",
+                          "DROPPED")
+_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def idea_heads(text: str, states: set):
+    """The idea headings of one org file as `.state` / `.id` / `.properties` (`:ID:`, `:CREATED:`
+    and the rest of the drawer). orgparse takes ~10 s over the real corpus; this takes
+    milliseconds."""
+    head, drawer = None, False
+    for line in text.splitlines():
+        if _STARS_RE.match(line):
+            m = _HEADING_RE.match(line)
+            if head:
+                yield head
+            head = (SimpleNamespace(state=m.group(1), id=None, properties={})
+                    if m and m.group(1) in states else None)
+            drawer = False
+        elif head:
+            word = line.strip()
+            if word.upper() == ":PROPERTIES:":
+                drawer = True
+            elif word.upper() == ":END:":
+                drawer = False
+            elif drawer and (prop := _PROPERTY_RE.match(word)):
+                key = prop.group(1).upper()
+                head.properties[key] = prop.group(2)
+                if key == "ID":
+                    head.id = prop.group(2).strip()
+    if head:
+        yield head
+
+
+def _canon(raw) -> str:
+    """Upper-cased, idea ids padded like selectors; anything that is not an id is only stripped."""
+    value = str(raw or "").strip()
+    return _normalize_selector(value.upper()) if _ID_RE.match(value) else value
+
+
+def _read_spec(path: Path):
+    """`(front matter, body)`; `(None, text)` without a front matter block, `({}, "")` when the
+    file cannot be read or parsed."""
+    try:
+        text = path.read_text(encoding="utf-8")
+        m = _BLOCK_RE.match(text)
+        if not m:
+            return None, text
+        fm = yaml.load(m.group(1), Loader=_LOADER)
+        return (fm if isinstance(fm, dict) else {}), m.group(2)
+    except (OSError, ValueError, yaml.YAMLError, RecursionError):
+        return {}, ""
+
+
+def _newest(ideas):
+    """The idea an id means today, when several headings carry it."""
+    return max(ideas, key=lambda t: (_idea_created(t) is not None, _idea_created(t) or 0))
+
+
+def _record(*, project=UNKNOWN, kind="work", epic=UNKNOWN, epic_project=UNKNOWN, idea_id=UNKNOWN,
+            spec_id=UNKNOWN, waits=UNKNOWN, conflicts=()):
+    return {"project": project, "kind": kind, "epic": epic, "epic_project": epic_project,
+            "idea_id": idea_id, "spec_id": spec_id, "waits": waits, "conflicts": list(conflicts)}
+
+
+@dataclass(eq=False)
+class _Spec:
+    project: str
+    id: str
+    fm: dict
+    body: str
+    path: Path
+    outbox: bool = False        # its `parent` was copied from `:EPIC:`
+
+    @property
+    def key(self):
+        return self.project, self.id
+
+
+class Index:
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.specs: dict = {}                       # (project, id) -> _Spec
+        self.campaigns: list = []                   # newest first
+        self.ideas: dict = defaultdict(list)        # id -> headings (several after an id reuse)
+        self.unreadable = False
+        self._met: dict = {}
+        self._load_specs()
+        self._load_campaigns()
+        self._load_ideas()
+        self.by_sid: dict = defaultdict(list)       # id -> projects holding it
+        for project, sid in self.specs:
+            self.by_sid[sid].append(project)
+        self._link_ideas()
+        self._link_breakdowns()
+
+    # ---- loading ----------------------------------------------------------------------------
+
+    def _add(self, project, sid, path, fm, body, *, outbox=False):
+        old = self.specs.get((project, sid))
+        if old is not None:             # the repo copy wins; keys it does not carry stay
+            fm, outbox = {**old.fm, **fm}, old.outbox
+        self.specs[(project, sid)] = _Spec(project, sid, fm, body, path, outbox)
+
+    def _scan(self, directory, pattern="*.md"):
+        try:
+            return [p for p in sorted(Path(directory).glob(pattern))
+                    if not p.name.endswith(".contract.md")]
+        except OSError:
+            self.unreadable = True
+            return []
+
+    def _load_specs(self):
+        internal = _specs_dir(self.cfg)
+        for path in self._scan(internal):
+            if m := _INTERNAL_NAME_RE.match(path.name):
+                fm, body = _read_spec(path)
+                self._add(INTERNAL_PROJECT, f"SPEC-{m.group(1)}", path, fm or {}, body)
+        try:
+            outbox = outbox_dir(self.cfg)
+        except (KeyError, TypeError):
+            outbox = None
+        for path in self._scan(outbox, "*/*.md") if outbox else []:
+            if m := _OUTBOUND_NAME_RE.match(path.name):
+                fm, body = _read_spec(path)
+                self._add(path.parent.name, m.group(1), path, fm or {}, body, outbox=True)
+        try:
+            projects = registered_projects(self.cfg)
+        except (OSError, ValueError, KeyError, yaml.YAMLError):
+            projects, self.unreadable = [], True
+        for project in projects:
+            if project != INTERNAL_PROJECT:
+                self._load_project(project, internal)
+
+    def _load_project(self, project, internal):
+        try:
+            ctx = resolve_research_context(self.cfg, project)
+        except (OSError, ValueError, KeyError):
+            return
+        if not ctx.get("root"):
+            return
+        for rel in dict.fromkeys((SPEC_DIR_REL, ctx.get("spec_dir") or SPEC_DIR_REL)):
+            directory = Path(ctx["root"]) / rel
+            if directory.resolve() == Path(internal).resolve():
+                continue
+            for path in self._scan(directory):
+                numbered = _INTERNAL_NAME_RE.match(path.name)
+                outbound = _OUTBOUND_NAME_RE.match(path.name)
+                if not (numbered or outbound):
+                    continue
+                fm, body = _read_spec(path)
+                if fm is not None:          # no front matter: not a spec of this system
+                    sid = outbound.group(1) if outbound else f"SPEC-{numbered.group(1)}"
+                    self._add(project, sid, path, fm, body)
+
+    def _load_campaigns(self):
+        from .agentic import queue as Q, store
+        try:
+            self.campaigns = store.list_campaigns(self.cfg, include_terminal=True)
+        except (OSError, ValueError, KeyError):
+            self.unreadable = True
+        for st in self.campaigns:                   # a spec that is only on a live branch
+            key = st.get("project") or INTERNAL_PROJECT, st.get("spec_id")
+            if st.get("state") in Q.TERMINAL_STATES or not key[1] or key in self.specs:
+                continue
+            try:
+                path = campaign_spec_path(self.cfg, st)
+            except (OSError, ValueError):
+                continue
+            fm, body = _read_spec(path)
+            self._add(*key, path, fm or {}, body)
+
+    def _load_ideas(self):
+        todo, done = ORG._split_keywords(list(self.cfg.get("org_idea_keywords")
+                                              or _DEFAULT_IDEA_KEYWORDS))
+        states, self.closed = {*todo, *done}, set(done)
+        try:
+            paths = list(ORG._iter_org_paths(self.cfg))
+        except OSError:
+            paths, self.unreadable = [], True
+        for path in paths:
+            try:
+                text = Path(path).read_text(encoding="utf-8")
+            except (OSError, ValueError):
+                self.unreadable = True
+                continue
+            for head in idea_heads(text, states):
+                if head.id:
+                    head.file = str(path)
+                    self.ideas[_canon(head.id)].append(head)
+
+    # ---- links ------------------------------------------------------------------------------
+
+    def _all_ideas(self):
+        return (t for carriers in self.ideas.values() for t in carriers)
+
+    def _find_key(self, sid, project):
+        """The key of spec `sid` seen from `project`: a bare `SPEC-NNNN` resolves there only
+        (SPEC-0327), a `PROJ-NNNN` id across projects."""
+        if (project, sid) in self.specs:
+            return project, sid
+        owners = self.by_sid.get(sid) or []
+        if sid.startswith("SPEC-") or not owners:
+            return None
+        return owners[0], sid
+
+    def _idea_spec_key(self, task):
+        """The key the idea's `:SPEC:` names, or None."""
+        value = link_value(task.properties, "SPEC")
+        return self._find_key(_canon(value.split()[0]), idea_project(task)) if value else None
+
+    def _spec_idea(self, spec, by_req, by_spec):
+        """`(idea_id, idea heading or None, why)`; `why` says why the id is `not recorded`."""
+        fm, created = spec.fm, _as_date(spec.fm.get("created"))
+        if is_none(fm, "source_idea"):
+            return NONE, None, None
+        named = link_value(fm, "source_idea")
+        req = link_value(fm, "source_request")
+        cands = self.ideas.get(_canon(named), []) if named else by_req.get(req, []) if req else []
+        if cands:
+            task, bad = _pick_idea(cands, created)
+            if task is not None:
+                return _canon(task.id), task, None
+            return UNKNOWN, None, "mismatch" if bad[0] == "flag-mismatch" else "unresolved"
+        if named:
+            return UNKNOWN, None, "unresolved"
+        claimants = by_spec.get(spec.key, [])
+        valid = [t for t in claimants if _idea_predates_spec(t, created)[0]]
+        if len(valid) == 1:
+            return _canon(valid[0].id), valid[0], None
+        return UNKNOWN, None, "mismatch" if claimants and not valid else "missing"
+
+    def _link_ideas(self):
+        by_req, by_spec = defaultdict(list), defaultdict(list)
+        for task in self._all_ideas():
+            if req := link_value(task.properties, "REQ"):
+                by_req[req].append(task)
+            if key := self._idea_spec_key(task):
+                by_spec[key].append(task)
+        self.spec_idea = {key: self._spec_idea(spec, by_req, by_spec)
+                          for key, spec in self.specs.items()}
+        self.idea_specs = defaultdict(list)         # id(heading) -> spec keys
+        for key, (_iid, task, _why) in self.spec_idea.items():
+            if task is not None:
+                self.idea_specs[id(task)].append(key)
+        for key, claimants in by_spec.items():
+            created = _as_date(self.specs[key].fm.get("created"))
+            for task in claimants:
+                if key not in self.idea_specs[id(task)] \
+                        and _idea_predates_spec(task, created)[0]:
+                    self.idea_specs[id(task)].append(key)
+
+    def _is_epic(self, key):
+        return key in self.specs and self.specs[key].fm.get("kind") == "epic"
+
+    def _link_breakdowns(self):
+        self.breakdowns = defaultdict(list)         # id(heading) -> epic specs naming it
+        self._listed = {}                           # id(heading) -> heading
+        for spec in self.specs.values():
+            if not self._is_epic(spec.key):
+                continue
+            text = sections(spec.body or "").get("Breakdown / sub-specs", "")
+            for item in _bullet_items(text):
+                iid = parse_breakdown_existing(item)
+                carriers = self.ideas.get(_canon(iid), []) if iid else []
+                if len(carriers) > 1:
+                    picked = _pick_idea(carriers, _as_date(spec.fm.get("created")))[0]
+                    carriers = [picked] if picked is not None else []
+                for task in carriers:
+                    if spec not in self.breakdowns[id(task)]:
+                        self.breakdowns[id(task)].append(spec)
+                        self._listed[id(task)] = task
+
+    # ---- epic -------------------------------------------------------------------------------
+
+    def _epic_ref(self, raw, project, source, *, idea_rule):
+        if str(raw).strip().lower() == NONE:
+            return {"value": NONE, "project": NONE, "source": source}
+        sid = _canon(raw)
+        if sid.startswith("SPEC-"):
+            if idea_rule and not self._is_epic((project, sid)):
+                project = INTERNAL_PROJECT
+        else:
+            owners = self.by_sid.get(sid) or []
+            project = project if project in owners else owners[0] if owners else UNKNOWN
+        return {"value": sid, "project": project, "source": source}
+
+    def _epic_sources(self, spec, task):
+        out = []
+        if spec is not None and raw_value(spec.fm, "parent"):
+            home = idea_project(task) if spec.outbox and task is not None else spec.project
+            out.append(self._epic_ref(raw_value(spec.fm, "parent"), home, "parent",
+                                      idea_rule=spec.outbox))
+        if task is not None:
+            out += [{"value": e.id, "project": e.project, "source": f"breakdown {e.id}"}
+                    for e in self.breakdowns.get(id(task), [])]
+            if epic := raw_value(task.properties, "EPIC"):
+                out.append(self._epic_ref(epic, idea_project(task), ":EPIC:", idea_rule=True))
+        return out
+
+    def _epic(self, sources, *, is_epic_spec=False) -> dict:
+        found = {(s["project"], s["value"]) for s in sources}
+        if not found:
+            value = NONE if is_epic_spec else UNKNOWN
+            return {"epic": value, "epic_project": value}
+        if len(found) > 1:
+            return {"epic": CONFLICT, "epic_project": CONFLICT,
+                    "conflicts": [{"field": "epic", "values": sources}]}
+        project, value = found.pop()
+        if value == NONE:
+            return {"epic": NONE, "epic_project": NONE}
+        if not self._is_epic((project, value)):
+            return {"epic": UNKNOWN, "epic_project": UNKNOWN}
+        return {"epic": value, "epic_project": project}
+
+    # ---- waits ------------------------------------------------------------------------------
+
+    def _spec_met(self, spec) -> bool:
+        from .agentic import queue as Q
+        try:
+            if Q.dependency_met(spec.path.parent, spec.id, spec.fm, set())[0]:
+                return True
+        except (OSError, ValueError, KeyError, yaml.YAMLError):
+            return False
+        if spec.id.startswith("SPEC-"):
+            return False
+        hits = [st for st in self.campaigns if st.get("spec_id") == spec.id
+                and (st.get("project") or INTERNAL_PROJECT) == spec.project]
+        return bool(hits) and hits[0].get("state") == "MERGED"      # an outbound PR (SPEC-0347)
+
+    def _idea_met(self, task) -> bool:
+        from .agentic import queue as Q
+        project, key = idea_project(task), self._idea_spec_key(task)
+        if key:
+            directory = self.specs[key].path.parent
+        elif project == INTERNAL_PROJECT:
+            directory = Path(_specs_dir(self.cfg))
+        else:
+            root = resolve_research_context(self.cfg, project).get("root")
+            directory = Path(root or outbox_dir(self.cfg) / project) / (SPEC_DIR_REL if root else "")
+        # `after_met` looks for specs next to the waiter's own spec file
+        state = {"project": project, "spec": {"rel_path": str(directory.resolve() / "waiter.md")}}
+        try:
+            return Q.after_met(self.cfg, state, {"ref": _canon(task.id), "kind": "idea"},
+                               idea_task=lambda _cfg, _id: task)[0]
+        except (OSError, ValueError, KeyError, yaml.YAMLError):
+            return False
+
+    def _idea_spec_id(self, task) -> str:
+        keys = self.idea_specs.get(id(task)) or []
+        if keys:
+            named = self._idea_spec_key(task)
+            return (named if named in keys else keys[-1])[1]
+        return UNKNOWN if link_value(task.properties, "SPEC") else NONE
+
+    def _wait(self, raw, kind, project) -> dict:
+        ref = _canon(raw)
+        kind = kind or ("idea" if _IDEA_RE.match(ref) else
+                        "spec" if _ID_RE.match(ref) else "campaign")
+        entry = {"ref": ref, "ref_kind": kind, "project": UNKNOWN, "idea_id": UNKNOWN,
+                 "spec_id": UNKNOWN, "met": None}
+        if kind == "spec":
+            key = self._find_key(ref, project)
+            if key:
+                if ("spec", key) not in self._met:
+                    self._met["spec", key] = self._spec_met(self.specs[key])
+                entry.update(project=key[0], spec_id=key[1], idea_id=self.spec_idea[key][0],
+                             met=self._met["spec", key])
+        elif kind == "idea":
+            carriers = self.ideas.get(ref)
+            if carriers:
+                task = _newest(carriers)
+                if ("idea", ref) not in self._met:
+                    self._met["idea", ref] = self._idea_met(task)
+                entry.update(project=link_value(task.properties, "PROJECT") or UNKNOWN,
+                             idea_id=ref, spec_id=self._idea_spec_id(task),
+                             met=self._met["idea", ref])
+        else:
+            st = next((s for s in self.campaigns if s.get("id") == ref), None)
+            if st is not None:
+                entry.update(project=st.get("project") or INTERNAL_PROJECT,
+                             idea_id=(st.get("idea") or {}).get("id") or NONE,
+                             spec_id=st.get("spec_id") or NONE, met=st.get("state") == "MERGED")
+        return entry
+
+    def _waits(self, project, *, spec=None, task=None, states=()):
+        from .agentic import queue as Q
+        refs, decided_none = [], False
+        if spec is not None and "depends_on" in spec.fm:
+            raw = spec.fm["depends_on"]
+            decided_none = raw == []
+            refs += [(d, None) for d in (raw if isinstance(raw, list) else [raw]) if d]
+        for st in states:
+            refs += [(e["ref"], e.get("kind")) for e in Q.after_entries(st)]
+        if task is not None:
+            decided_none = decided_none or is_none(task.properties, "AFTER")
+            refs += [(r, None) for r in parse_after_refs(task.properties.get("AFTER"))]
+        out = {}
+        for raw, kind in refs:
+            entry = self._wait(raw, kind, project)
+            out.setdefault((entry["ref_kind"], entry["project"], entry["ref"]), entry)
+        return list(out.values()) or (NONE if decided_none else UNKNOWN)
+
+    # ---- records ----------------------------------------------------------------------------
+
+    def _live(self, match):
+        from .agentic import queue as Q
+        return [st for st in self.campaigns
+                if st.get("state") not in Q.TERMINAL_STATES and match(st)]
+
+    def _spec_record(self, spec, *, states=None, asking=None) -> dict:
+        """`asking`: the idea that claims the spec, when the spec itself settles on no idea."""
+        idea_id, task, _why = self.spec_idea[spec.key]
+        if asking is not None and asking is not task:
+            idea_id, task = _canon(asking.id), asking
+        if states is None:
+            states = self._live(lambda st: st.get("spec_id") == spec.id
+                                and (st.get("project") or INTERNAL_PROJECT) == spec.project)
+        return _record(project=spec.project, idea_id=idea_id, spec_id=spec.id,
+                       waits=self._waits(spec.project, spec=spec, task=task, states=states),
+                       **self._epic(self._epic_sources(spec, task),
+                                    is_epic_spec=spec.fm.get("kind") == "epic"))
+
+    def _idea_record(self, task, *, states=None) -> dict:
+        """The record of an idea that has no spec of its own to show."""
+        iid = _canon(task.id)
+        if states is None:
+            states = self._live(lambda st: st.get("kind") == "idea"
+                                and _canon((st.get("idea") or {}).get("id")) == iid)
+        return _record(project=link_value(task.properties, "PROJECT") or UNKNOWN, idea_id=iid,
+                       spec_id=UNKNOWN if link_value(task.properties, "SPEC") else NONE,
+                       waits=self._waits(idea_project(task), task=task, states=states),
+                       **self._epic(self._epic_sources(None, task)))
+
+    def of_spec(self, project, spec_id) -> dict:
+        spec = self.specs.get((project, _canon(spec_id)))
+        return self._spec_record(spec) if spec else _record(project=project or UNKNOWN)
+
+    def of_idea(self, idea_id) -> list[dict]:
+        """One record per spec of the idea, else one for the idea; [] for an unknown id."""
+        carriers = self.ideas.get(_canon(idea_id))
+        if not carriers:
+            return [_record(idea_id=_canon(idea_id))] if self.unreadable else []
+        task = _newest(carriers)
+        records = [self._spec_record(self.specs[k], asking=task)
+                   for k in self.idea_specs.get(id(task)) or []]
+        return records or [self._idea_record(task)]
+
+    def of_campaign(self, state) -> dict:
+        from .agentic import redmain as RM
+        kind, spec_id = state.get("kind"), state.get("spec_id")
+        iid = (state.get("idea") or {}).get("id")
+        project = state.get("project") or INTERNAL_PROJECT
+        if kind == "merge" or (kind == "split" and not spec_id and not iid):
+            kind = "merge"
+        elif kind in RM.RED_KINDS:
+            kind = "repair"
+        else:
+            kind = "work"
+        if kind != "work":
+            return _record(project=project, kind=kind, epic=NONE, epic_project=NONE, idea_id=NONE,
+                           spec_id=NONE, waits=self._waits(project, states=[state]))
+        spec = self.specs.get((project, spec_id))
+        if spec is not None:
+            return self._spec_record(spec, states=[state])
+        carriers = self.ideas.get(_canon(iid)) if iid else None
+        if carriers:
+            record = self._idea_record(_newest(carriers), states=[state])
+        else:
+            record = _record(waits=self._waits(project, states=[state]))
+        record.update(project=project, spec_id=UNKNOWN if spec_id else NONE)
+        return record
+
+    def _read_once(self):
+        """One read of each dependency spec file and campaign list over a bulk call."""
+        from .agentic import queue as Q
+        return Q.read_once(reuse_parsed=True)
+
+    def epic_members(self, project, epic_id) -> list[dict]:
+        """`[{record, state}]` for each spec, and each idea with no spec, naming the epic."""
+        with self._read_once():
+            return self._members(project, epic_id)
+
+    def _members(self, project, epic_id) -> list[dict]:
+        target = (project, _canon(epic_id))
+
+        def names(spec, task):
+            return any((s["project"], s["value"]) == target
+                       for s in self._epic_sources(spec, task))
+
+        out = []
+        for key, spec in self.specs.items():
+            if names(spec, self.spec_idea[key][1]):
+                status = str(spec.fm.get("status") or "")
+                state = ("finished" if status == "done" else
+                         "dropped" if status in ("rejected", "superseded") else "open")
+                out.append({"record": self._spec_record(spec), "state": state})
+        for task in self._all_ideas():
+            if not self.idea_specs.get(id(task)) and names(None, task):
+                state = {"PROMOTED": "finished", "DROPPED": "dropped"}.get(task.state, "open")
+                out.append({"record": self._idea_record(task), "state": state})
+        return out
+
+    # ---- broken links -----------------------------------------------------------------------
+
+    def check(self) -> dict:
+        """The `nw.links.v1` document: every broken link over all specs and open ideas."""
+        with self._read_once():
+            return self._check()
+
+    def _check(self) -> dict:
+        findings, items, waits_unknown = [], 0, 0
+
+        def add(code, project, ident, source, detail=""):
+            findings.append({"code": code, "project": project, "id": ident,
+                             "source": str(source), "detail": detail})
+
+        def common(rec, ident, source, sources):
+            if rec["project"] == UNKNOWN:
+                add("missing_project", rec["project"], ident, source)
+            if rec["epic"] == CONFLICT:
+                named = ", ".join(f"{s['source']} = {s['value']} ({s['project']})"
+                                  for s in sources)
+                add("conflicting_epic", rec["project"], ident, source,
+                    f"{named}; set `parent` or `:EPIC:`, or remove the Breakdown line")
+            elif rec["epic"] == UNKNOWN:
+                if sources:
+                    add("unresolved_epic", rec["project"], ident, sources[0]["source"],
+                        f"{sources[0]['value']} names no known epic")
+                else:
+                    add("missing_epic", rec["project"], ident, source)
+            for wait in rec["waits"] if isinstance(rec["waits"], list) else []:
+                if wait["met"] is None:
+                    add("unresolved_wait", rec["project"], ident, source,
+                        f"{wait['ref']} names nothing")
+
+        for key, spec in self.specs.items():
+            rec, (_iid, task, why) = self._spec_record(spec), self.spec_idea[key]
+            items += 1
+            waits_unknown += rec["waits"] == UNKNOWN
+            common(rec, spec.id, spec.path, self._epic_sources(spec, task))
+            if rec["idea_id"] == UNKNOWN:
+                code = {"mismatch": "reused_id_mismatch", "unresolved": "unresolved_idea"}.get(
+                    why, "missing_idea")
+                add(code, spec.project, spec.id, spec.path,
+                    link_value(spec.fm, "source_idea") or "")
+        for task in self._all_ideas():
+            if task.state in self.closed:
+                continue
+            iid, keys = _canon(task.id), self.idea_specs.get(id(task)) or []
+            project = link_value(task.properties, "PROJECT") or UNKNOWN
+            named = link_value(task.properties, "SPEC")
+            if named and (key := self._idea_spec_key(task)) is None:
+                if not any(k[1] == _canon(named.split()[0]) for k in keys):
+                    add("unresolved_spec", project, iid, task.file, f":SPEC: {named}")
+            elif named and key not in keys:
+                add("reused_id_mismatch", project, iid, task.file, f":SPEC: {named}")
+            if keys:
+                continue                    # its specs' records carry its links
+            rec = self._idea_record(task)
+            items += 1
+            waits_unknown += rec["waits"] == UNKNOWN
+            common(rec, iid, task.file, self._epic_sources(None, task))
+        reported = {(f["project"], f["id"]) for f in findings if f["code"] == "conflicting_epic"}
+        for ident, epics in self.breakdowns.items():
+            task = self._listed.get(ident)
+            if len(epics) < 2 or task is None:
+                continue
+            project = link_value(task.properties, "PROJECT") or UNKNOWN
+            ids = {(project, _canon(task.id)), *self.idea_specs.get(ident, ())}
+            if not ids & reported:
+                add("conflicting_epic", project, _canon(task.id), task.file,
+                    f"listed by {', '.join(e.id for e in epics)}; remove the Breakdown line")
+        return {"schema": LINKS_SCHEMA, "findings": findings,
+                "summary": {"items": items, "findings": len(findings),
+                            "waits_not_recorded": waits_unknown}}

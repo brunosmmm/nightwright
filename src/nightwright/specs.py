@@ -26,6 +26,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from .spec_links import is_none, link_value
 from .render import warn
 from . import org_write as W
 from .org_write import resolve_selector
@@ -282,7 +283,7 @@ def _build_scaffold_text(cfg, task, rec, specs_dir, epic, title, agreed):
     extra = [f"created: {created}", f"source_idea: {task.id}"]
     if agreed:
         extra.append(f"source_request: {agreed.req_id}")
-    idea_epic = task.properties.get("EPIC")
+    idea_epic = link_value(task.properties, "EPIC")
     if idea_epic:
         if idea_epic in known_epics(cfg):
             extra.append(f"parent: {idea_epic}")
@@ -459,7 +460,7 @@ def generate_from_spec(cfg, spec_id, *, file=None, key=None):
     path, added = W.generate_tasks(cfg, {"id": spec_id, "title": title}, items,
                                    file=file, key=key)
 
-    source_idea = fm.get("source_idea")
+    source_idea = link_value(fm, "source_idea")
     if source_idea:
         idea = resolve_selector(cfg, source_idea)
         W.set_state(cfg, idea, "PROMOTED")
@@ -826,7 +827,7 @@ def seed_ideas_from_epic(cfg, epic_id, *, state="INCUBATE", tags=()):
 
     default_project = (fm.get("target_project") or "").strip() or None
     epic_tasks = [t for t in load_tasks(cfg)
-                  if t.is_idea and (t.properties.get("EPIC") or "").strip() == epic_id]
+                  if t.is_idea and link_value(t.properties, "EPIC") == epic_id]
     # heading key -> idea id; a heading carrying the dependency annotation still matches
     existing = {_strip_deps_annot(t.heading or "").casefold().strip():
                 (t.properties.get("ID") or "").strip() for t in epic_tasks}
@@ -1051,7 +1052,7 @@ def _spec_claims(cfg):
         except (OSError, ValueError):
             continue
         fm = fm if isinstance(fm, dict) else {}
-        idea_id = str(fm.get("source_idea") or "").strip()
+        idea_id = link_value(fm, "source_idea")
         if idea_id and m:
             claims.setdefault(idea_id, []).append(
                 (f"SPEC-{m.group(1)}", str(fm.get("status") or "").lower(),
@@ -1121,7 +1122,7 @@ def source_idea_task(cfg, spec_fm):
     from .org import filter_tasks, invalidate_tasks_cache, load_tasks
 
     invalidate_tasks_cache()        # a link written within one mtime tick must be seen (held-by rule)
-    want = str((spec_fm or {}).get("source_idea") or "").strip().upper()
+    want = (link_value(spec_fm, "source_idea") or "").upper()
     if not want:
         return None, "no source_idea"
     cands = [t for t in filter_tasks(load_tasks(cfg), is_idea=True)
@@ -1192,7 +1193,7 @@ def plan_spec_link(cfg, idea_id, spec_id):
     task, bad = _pick_idea(cands, _as_date(fm.get("created")))
     if bad is not None:
         raise ValueError(f"{bad[0]}: {bad[1]}")
-    named = str(fm.get("source_idea") or "").strip()
+    named = link_value(fm, "source_idea")
     if named and named != idea_id:
         raise ValueError(f"{spec_id} names {named} as its source_idea")
     current = (task.properties.get("SPEC") or "").strip()
@@ -1389,7 +1390,7 @@ def reconcile_ideas(cfg, *, apply=False, spec_ids=None, backlinks=True):
                 plan.append((idea_id, spec_id, "questions-open",
                              f"spec is done but {n_open} question(s) still open"))
 
-        if not str(fm.get("source_idea") or "").strip():
+        if not link_value(fm, "source_idea") and not is_none(fm, "source_idea"):
             sole = _sole_claimant(ideas, spec_id, project=INTERNAL_PROJECT, cfg=cfg, claims=claims)
             if sole is not None and not _is_outbound_id(spec_id) and not is_internal_idea(sole):
                 sole = None             # the write pass refuses a foreign idea: same guard here
@@ -1489,7 +1490,7 @@ def _write_source_idea(cfg, spec_id, idea_id, ideas=None):
     path = Path(path)
     text = path.read_text(encoding="utf-8")
     fm, _body = split_frontmatter(text)
-    if str((fm or {}).get("source_idea") or "").strip():
+    if link_value(fm, "source_idea") or is_none(fm, "source_idea"):
         return None
     if not _is_outbound_id(spec_id):
         # SPEC-0327: a bare id is wt's own spec, so only an internal idea created on or before it

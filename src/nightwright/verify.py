@@ -11,6 +11,7 @@ from pathlib import Path
 import yaml
 
 from . import postmerge as PM
+from .spec_links import link_value
 from .specmeta import (DECIDED_CHILD, epic_tally, open_remainders, read_spec_map, sections,
                        split_frontmatter)
 from .specs import _find_spec, _is_outbound_spec_id, _specs_dir
@@ -39,7 +40,7 @@ def _child_frontmatters(specs_dir: Path, parent_id: str) -> list[dict]:
             continue
         if not fm:
             continue
-        if str(fm.get("parent") or "").strip() == parent_id:
+        if link_value(fm, "parent") == parent_id:
             children.append(fm)
     return children
 

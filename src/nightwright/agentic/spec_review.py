@@ -19,6 +19,7 @@ from pathlib import Path
 
 import yaml
 
+from ..spec_links import link_value
 from .. import specs as SP
 from ..specmeta import split_frontmatter
 from . import personas as PS
@@ -566,7 +567,7 @@ def run_spec_review(cfg, spec_path, spec_id, *, profile=None, idea_text=None,
     root = spec_root(cfg, path)
     if idea_text is None:
         fm, _ = split_frontmatter(path.read_text(encoding="utf-8"))
-        idea_text = _idea_text(cfg, (fm or {}).get("source_idea"))
+        idea_text = _idea_text(cfg, link_value(fm, "source_idea"))
     schema_root = None
     if _in_outbox(cfg, path):          # SPEC-0243: the target's schema, else nightwright's (the portable format)
         schema_root = root if (root / "docs" / "specs" / "SCHEMA.md").is_file() \

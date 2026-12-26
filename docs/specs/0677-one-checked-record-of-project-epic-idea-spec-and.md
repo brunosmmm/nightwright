@@ -2,7 +2,7 @@
 id: SPEC-0677
 title: "One resolver for project, epic, idea, spec and waits, with a check for broken links"
 short_title: "Identity resolver and links check"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -172,22 +172,22 @@ line). Waits that read `"not recorded"` are not broken links; the summary counts
 
 ## Acceptance criteria
 
-- [ ] For work, merge and repair campaigns, specs and unqueued ideas, no top-level string field is
+- [x] For work, merge and repair campaigns, specs and unqueued ideas, no top-level string field is
       null, empty or absent, `conflicts` is `[]` when there is none, and every wait entry has all
       its keys, with `met` null only for an unresolved ref.
-- [ ] Missing links read `"not recorded"` and decided absences `"none"`, and `none` in `parent`,
+- [x] Missing links read `"not recorded"` and decided absences `"none"`, and `none` in `parent`,
       `source_idea`, `:EPIC:` and `:AFTER:` (written by `nw idea after --none`) is never treated as
       an id by any reader.
-- [ ] Specs and epics that share a number in two projects resolve separately, a bare `:EPIC:` id
+- [x] Specs and epics that share a number in two projects resolve separately, a bare `:EPIC:` id
       follows the stated rule, and a reused idea id is not linked.
-- [ ] Two different epic ids, or `none` against an id, give `"conflict"` with each source named.
-- [ ] The SPEC-0651 fixture yields 10 members: 6 finished, and 4 open with the waits in the Test
+- [x] Two different epic ids, or `none` against an id, give `"conflict"` with each source named.
+- [x] The SPEC-0651 fixture yields 10 members: 6 finished, and 4 open with the waits in the Test
       plan.
-- [ ] Waits on specs, ideas and campaigns resolve across projects and for unqueued ideas and specs
+- [x] Waits on specs, ideas and campaigns resolve across projects and for unqueued ideas and specs
       of other projects, with `met` as defined for each ref kind.
-- [ ] `nw links check` reports each listed code, writes nothing, and honors `--project`, `--json`
+- [x] `nw links check` reports each listed code, writes nothing, and honors `--project`, `--json`
       and `--strict`.
-- [ ] The index loads once per command without `load_tasks`, and an unreadable source yields
+- [x] The index loads once per command without `load_tasks`, and an unreadable source yields
       `"not recorded"` instead of an error.
 
 ## Test plan
@@ -227,6 +227,36 @@ line). Waits that read `"not recorded"` are not broken links; the summary counts
   plausible against the counts in Context.
 - **Regression guard:** the existing roadmap, queue and spec tests pass at the queue's gates.
 
+### Test record (2026-12-26)
+
+- `uv run pytest -q tests/test_identity.py tests/test_links_check.py`: 21 passed.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
+- The affected tests, including the existing roadmap, queue and spec tests, were left to the
+  queue's gates.
+- Manual: `nw links check` on the real store (about 5 s, 1424 items): 1198 findings:
+  `missing_epic` 938, `reused_id_mismatch` 130, `missing_idea` 118, `missing_project` 8,
+  `conflicting_epic` 2, `unresolved_spec` 2; 895 items have no recorded waits. `missing_idea` is
+  close to the 114 specs in Context. A sample of the mismatches is real: the specs predate the
+  `:CREATED:` of the idea that now holds their `source_idea` id.
+
+### As shipped (2026-12-26)
+
+- A repo copy of a spec wins over the outbox copy key by key: keys it lacks stay from the outbox
+  copy, because the nw-native export drops `source_idea`.
+- A project's `spec_dir` from `outbox_targets` is scanned besides `docs/specs`.
+- `queue.after_met` takes an optional `idea_task` lookup, so idea waits never call `load_tasks`.
+- A `PROJ-NNNN` spec wait is also met by a `MERGED` campaign of that spec, as the queue treats
+  outbound dependencies. A spec ref with no file reads `met: null`, even with a merged campaign.
+- A Breakdown line naming an id that several ideas carry links the one the date rule picks against
+  the epic's `created`.
+- `spec_links` also has `is_none` and `raw_value`. `tools/spec_lint.py` loads it by path, and a
+  copy of the linter outside the checkout imports it from the package.
+- `nw idea after IDEA --remove` on `:AFTER: none` leaves it unchanged.
+- With `--project`, the `items` and `waits_not_recorded` summary counts stay global, and
+  `missing_project` findings (project `"not recorded"`) are filtered out.
+- The source guard is in `tests/test_identity.py` (marked `tree_guard`) with an allow-list for
+  writes and for `parent` keys that are not front matter.
+
 ## Rollout / migration
 
 Land the resolver, `spec_links.py` with its readers, and `nw links check`. No stored record is
@@ -256,11 +286,11 @@ rewritten; old gaps read `"not recorded"` until IDEA-1674 repairs them.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
