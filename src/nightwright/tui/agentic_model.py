@@ -783,7 +783,7 @@ def _event_text(ev) -> str:
 
 def load_events(cfg, after_id=0, limit=EVENT_LIMIT) -> list[EventRow]:
     rows = []
-    for ev in EV.read_since(cfg, after_id)[-limit:]:
+    for ev in EV.read_since(cfg, after_id, last=limit):
         try:
             rows.append(EventRow(
                 id=ev["id"], ts=str(ev.get("ts") or ""), type=str(ev.get("type") or ""),
@@ -847,9 +847,11 @@ def _ping_lines(data) -> list[tuple]:
         out.append(("stuck", item.get("campaign"), item.get("stuck_s")))
     for item in _entries(data, "ready_not_admitted"):
         out.append(("ready_not_admitted", item.get("campaign"), item.get("ready_for_s")))
-    for item in _entries(data, "parked"):
-        if item.get("owner") == "conductor" and not item.get("decided"):
-            out.append(("parked", item.get("campaign"), item.get("parked_for_s")))
+    parked = EV.compact_ping(data).get("parked")            # SPEC-0695: the log holds both shapes
+    ages = parked.get("parked_for_s") if isinstance(parked, dict) else None
+    ages = ages if isinstance(ages, list) else []
+    for i, cid in enumerate(EV.ping_ids(data, "parked")):
+        out.append(("parked", cid, ages[i] if i < len(ages) else None))
     return out
 
 

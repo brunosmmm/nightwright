@@ -57,6 +57,7 @@ def _org_task_cache_dir(monkeypatch, tmp_path_factory):
     """SPEC-0652: `load_tasks` caches parsed files under the cache dir. No test (or subprocess of
     one) may read or write the user's cache."""
     monkeypatch.setenv("NW_ORG_CACHE_DIR", str(tmp_path_factory.mktemp("org-tasks")))
+    monkeypatch.setenv("NW_CACHE_DIR", str(tmp_path_factory.mktemp("nw-cache")))     # SPEC-0695
 
 
 @pytest.fixture(autouse=True)

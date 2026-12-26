@@ -10,17 +10,22 @@ cannot report its own hang. Other producers (the mailbox) call `append()` direct
 Watchdog conditions fire once when they appear and again only after they cleared."""
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import fcntl
+import hashlib
 import json
 import math
 import os
+import re
 import sys
 import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from .. import jsonl_tail as JT
+from .. import paths
 from ..export import _atomic_write
 from . import codewatch as CW
 from . import gate_slots
@@ -240,26 +245,85 @@ def _safe(name: str) -> str:
     return "".join(c if c.isalnum() or c in "-_." else "_" for c in name)
 
 
+LOCK_DEADLINE_S = 120.0      # SPEC-0695: how long to wait for `events.lock`; holds are short
+
+
+class EventsLocked(TimeoutError):
+    """`events.lock` stayed held past the deadline (SPEC-0695). An `OSError`, so the producers
+    whose events are informational go on without one."""
+
+
+def _lock_note(fd) -> str:
+    """`pid N (command)` as the live holder wrote it into the lock file, else "an unknown
+    process" (a holder running older code writes nothing)."""
+    try:
+        pid, _, command = os.pread(fd, 400, 0).decode("utf-8", "replace").strip().partition(" ")
+        if gate_slots._pid_alive(int(pid)):
+            return f"pid {pid} ({command})" if command else f"pid {pid}"
+    except (OSError, ValueError):
+        pass
+    return "an unknown process"
+
+
+def _flock_deadline(fd, path: Path, limit: float) -> None:
+    end, pause = time.monotonic() + limit, 0.005
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if time.monotonic() >= end:
+                raise EventsLocked(f"{path} is still held by {_lock_note(fd)} after "
+                                   f"{limit:g}s") from None
+        time.sleep(pause)
+        pause = min(pause * 1.5, 0.1)
+
+
 @contextmanager
 def _locked(path: Path):
+    """Hold the flock on `path`. The wait for `events.lock` is bounded (SPEC-0695) and its holder
+    is recorded in the file; other lock files are waited for as before."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    events = path.name == "events.lock"
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    held = False
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        if events:
+            _flock_deadline(fd, path, LOCK_DEADLINE_S)
+        else:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        held = True
+        if events:
+            _note_holder(fd, f"{os.getpid()} {' '.join(sys.argv[:3])[:200]}\n")
         yield
     finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
+        if held:
+            if events:
+                _note_holder(fd, "")
+            fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
+
+
+def _note_holder(fd, text: str) -> None:
+    try:
+        os.ftruncate(fd, 0)
+        os.pwrite(fd, text.encode("utf-8", "replace"), 0)
+    except OSError:                                 # a full disk: the lock itself still holds
+        pass
 
 
 # ---- append / read ------------------------------------------------------------------------
 
-# Line index of an events log, per process (SPEC-0687): the log only grows and reaches
-# tens of MB, and a follower reads it every poll. path -> {sig, end, last, rows}, where `rows`
-# holds (start, stop, id, type) for each complete event line and `last` is (start, bytes) of the
-# newest complete line, checked before new lines are added after it.
+# Line index of the END of an events log, per process (SPEC-0687, SPEC-0695): the log only grows
+# and reaches tens of MB, and ids only rise, so a reader needs the lines after its cursor and no
+# more. path -> {sig, begin, end, last, rows, partial}: `rows` holds (start, stop, id, type) for
+# the event lines in the bytes [begin, end); `begin` moves toward 0 when a reader asks for older
+# ids. `last` is (start, bytes) of the newest complete line, checked before new lines are added.
 _INDEX: dict = {}
 _INDEX_LOCK = threading.Lock()
+# The start of a line as `_append_locked` writes it: enough to index the line without parsing it.
+_HEAD = re.compile(rb'\{"schema": "nw\.event\.v1", "id": (\d{1,18}), "ts": "[^"\\]*", '
+                   rb'"type": "([A-Za-z0-9_.-]+)", ')
 
 
 def _event_line(raw: bytes) -> dict | None:
@@ -268,41 +332,110 @@ def _event_line(raw: bytes) -> dict | None:
         rec = json.loads(raw.decode("utf-8").strip() or "null")
     except (ValueError, RecursionError):        # includes a line that is not UTF-8
         return None
-    return rec if isinstance(rec, dict) and isinstance(rec.get("id"), int) else None
+    return rec if isinstance(rec, dict) and type(rec.get("id")) is int else None
 
 
-def _index_rows(path: Path, f) -> list:
-    """The index rows of the open log `f`, parsing only the lines added since the last call.
-    A file that shrank, was replaced, or no longer holds the last indexed line at its offset is
-    indexed again from the start."""
+def _lines_before(f, stop: int):
+    """`(start, line)` of the complete lines in the bytes before `stop` (a line start), newest
+    first, read in growing chunks."""
+    pos, line_end, held, step = stop, stop, [], 65536
+    while pos > 0:
+        size = min(step, pos)
+        step = min(step * 2, 1 << 22)
+        pos -= size
+        f.seek(pos)
+        data = f.read(size)
+        hi = search = len(data)
+        while (i := data.rfind(b"\n", 0, search)) >= 0:
+            start = pos + i + 1
+            if start < line_end:
+                yield start, data[i + 1:hi] + b"".join(reversed(held))
+                held = []
+                line_end = start
+            hi, search = i + 1, i
+        held.append(data[:hi])
+    if line_end > 0:
+        yield 0, b"".join(reversed(held))
+
+
+def _after_last_newline(f, size: int) -> int:
+    pos = size
+    while pos > 0:
+        step = min(65536, pos)
+        pos -= step
+        f.seek(pos)
+        i = f.read(step).rfind(b"\n")
+        if i >= 0:
+            return pos + i + 1
+    return 0
+
+
+def _index_forward(hit: dict | None, f, st, sig) -> dict:
+    """The index entry brought up to the file's end: new lines are added to a still valid entry;
+    a file that shrank, was replaced, or no longer holds the last indexed line at its offset
+    starts an empty entry at the end."""
+    if hit is not None and hit["sig"][:2] == sig[:2] and st.st_size >= hit["end"]:
+        f.seek(hit["last"][0])
+        if f.read(len(hit["last"][1])) == hit["last"][1]:
+            pos, last, added, partial = hit["end"], hit["last"], [], None
+            f.seek(pos)
+            for raw in f:
+                if not raw.endswith(b"\n"):
+                    partial = (pos, raw)            # a line still being written: not kept
+                    break
+                rec = _event_line(raw)
+                if rec is not None:
+                    added.append((pos, pos + len(raw), rec["id"], rec.get("type")))
+                last = (pos, raw)
+                pos += len(raw)
+            return {"sig": sig, "begin": hit["begin"], "end": pos, "last": last,
+                    "rows": hit["rows"] + added if added else hit["rows"], "partial": partial}
+    end = _after_last_newline(f, st.st_size)
+    f.seek(end)
+    tail = f.read()
+    return {"sig": sig, "begin": end, "end": end, "last": (0, b""), "rows": [],
+            "partial": (end, tail) if tail else None}
+
+
+def _index_back(hit: dict, f, after_id: int | None, count: int) -> dict:
+    """The entry extended toward the start of the file until it holds every id after `after_id`
+    (ids rise by one, so `after_id + 1` is the oldest wanted), or (None) `count` events."""
+    def enough(oldest, n) -> bool:
+        return bool(n) and (n >= count if after_id is None else oldest[2] <= after_id + 1)
+    rows, begin, last = hit["rows"], hit["begin"], hit["last"]
+    if begin == 0 or enough(rows[0] if rows else None, len(rows)):
+        return hit
+    older = []
+    for start, raw in _lines_before(f, begin):
+        begin = start
+        if not last[1]:
+            last = (start, raw)
+        # the newest event is parsed in full, so a damaged line never gives the last id
+        head = _HEAD.match(raw) if (rows or older) and raw.endswith(b"}\n") else None
+        if head:
+            row = (start, start + len(raw), int(head[1]), head[2].decode("ascii"))
+        else:
+            rec = _event_line(raw)
+            if rec is None:
+                continue
+            row = (start, start + len(raw), rec["id"], rec.get("type"))
+        older.append(row)
+        if enough(row, len(rows) + len(older)):
+            break
+    older.reverse()
+    return {**hit, "begin": begin, "last": last, "rows": older + rows}
+
+
+def _index_rows(path: Path, f, after_id: int | None = None, count: int = 1) -> list:
+    """Index rows of the open log `f`, oldest first: at least every event after `after_id`, or
+    (None) at least the newest `count`. Reads only lines this process has not seen."""
     st = os.fstat(f.fileno())
     sig = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
     with _INDEX_LOCK:
         hit = _INDEX.get(str(path))
         if hit is None or hit["sig"] != sig:
-            start, last = 0, (0, b"")
-            rows: list = []
-            if hit is not None and hit["sig"][:2] == sig[:2] and st.st_size >= hit["end"]:
-                f.seek(hit["last"][0])
-                if f.read(len(hit["last"][1])) == hit["last"][1]:
-                    start, last, rows = hit["end"], hit["last"], hit["rows"]
-            f.seek(start)
-            added, partial = [], None
-            pos = start
-            for raw in f:
-                stop = pos + len(raw)
-                rec = _event_line(raw) if raw.endswith(b"\n") else None
-                if raw.endswith(b"\n"):
-                    if rec is not None:
-                        added.append((pos, stop, rec["id"], rec.get("type")))
-                    last = (pos, raw)
-                    start = stop
-                else:
-                    partial = (pos, raw)        # a line still being written: not kept
-                pos = stop
-            rows = rows + added if added else rows
-            hit = {"sig": sig, "end": start, "last": last, "rows": rows, "partial": partial}
-            _INDEX[str(path)] = hit
+            hit = _index_forward(hit, f, st, sig)
+        hit = _INDEX[str(path)] = _index_back(hit, f, after_id, count)
         rows, partial = hit["rows"], hit["partial"]
     if partial is not None:
         rec = _event_line(partial[1])
@@ -360,8 +493,11 @@ def _append_locked(cfg, type_, *, campaign=None, spec_id=None, project=None, by,
         if origin is not None:
             rec["origin"] = origin
     line = (json.dumps(rec, ensure_ascii=False) + "\n").encode("utf-8")
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o644)
     try:
+        size = os.fstat(fd).st_size
+        if size and os.pread(fd, 1, size - 1) != b"\n":
+            line = b"\n" + line          # SPEC-0695: never glue an event to a torn last line
         os.write(fd, line)
     finally:
         os.close(fd)
@@ -377,64 +513,71 @@ def append(cfg, type_, *, campaign=None, spec_id=None, project=None, by="nw", da
                               ts=ts)
 
 
+def _row_event(f, row) -> dict | None:
+    if f.tell() != row[0]:
+        f.seek(row[0])
+    return _event_line(f.read(row[1] - row[0]))
+
+
 def read_id(cfg, event_id) -> dict | None:
-    """The event with this exact id, or None. Ids are append-only, so the scan stops at the
-    first id greater than `event_id` and does not build the rest of the suffix."""
+    """The event with this exact id, or None. Ids only rise, so nothing older is read."""
     if type(event_id) is not int or event_id < 1:
         return None
     path = events_path(cfg)
     if not path.is_file():
         return None
-    with open(path, encoding="utf-8") as f:
-        for raw in f:
-            raw = raw.strip()
-            if not raw:
-                continue
-            try:
-                rec = json.loads(raw)
-            except ValueError:
-                continue
-            if not isinstance(rec, dict) or type(rec.get("id")) is not int:
-                continue
-            if rec["id"] == event_id:
-                return rec
-            if rec["id"] > event_id:
-                return None
+    with open(path, "rb") as f:
+        for row in _index_rows(path, f, event_id - 1):
+            if row[2] == event_id:
+                rec = _row_event(f, row)
+                if rec is not None:
+                    return rec
     return None
 
 
 def _events_of_types(path: Path, types) -> list[dict]:
-    """Every event line of those types in file order, read through the index. A line this
+    """Every event line of those types in file order; only those lines are parsed. A line this
     cannot read is skipped."""
-    out = []
     with open(path, "rb") as f:
-        for start, stop, _eid, type_ in _index_rows(path, f):
-            if type_ in types:
-                f.seek(start)
-                rec = _event_line(f.read(stop - start))
-                if rec is not None:
-                    out.append(rec)
-    return out
+        found = [_row_event(f, row) for row in _index_rows(path, f, 0) if row[3] in types]
+    return [rec for rec in found if rec is not None]
 
 
-def read_since(cfg, after_id=0, *, types=None) -> list[dict]:
+def count_since(cfg, after_id=0) -> int:
+    """How many events come after `after_id`, without parsing them."""
+    path = events_path(cfg)
+    if not path.is_file():
+        return 0
+    with open(path, "rb") as f:
+        return sum(1 for row in _index_rows(path, f, after_id) if row[2] > after_id)
+
+
+def read_since(cfg, after_id=0, *, types=None, last=None) -> list[dict]:
+    """The events after `after_id`, oldest first; only those of `types` when given. `last` keeps
+    the newest `last` of them and (without `types`) reads no older ones."""
     path = events_path(cfg)
     if not path.is_file():
         return []
     wanted = set(types) if types else None
     out = []
     with open(path, "rb") as f:
-        for start, stop, eid, type_ in _index_rows(path, f):
-            if eid <= after_id:
+        if last and not wanted:
+            want = last
+            while True:
+                rows = _index_rows(path, f, None, want)
+                more = len(rows) >= want and rows[0][2] > after_id
+                out = [rec for row in rows[-want:] if row[2] > after_id
+                       and (rec := _row_event(f, row)) is not None]
+                if len(out) >= last or not more:
+                    return out[-last:]
+                want *= 2                       # some lines were damaged: look further back
+        for row in _index_rows(path, f, after_id):
+            if row[2] <= after_id or (wanted and row[3] not in wanted):
                 continue
-            if wanted and type_ not in wanted:
-                continue
-            if f.tell() != start:
-                f.seek(start)
-            rec = _event_line(f.read(stop - start))
+            rec = _row_event(f, row)
             if rec is not None:
                 out.append(rec)
-    return out
+    return out[-last:] if last else out
 
 
 # ---- projection from ledgers -------------------------------------------------------------
@@ -518,26 +661,78 @@ def _project_ledger_event(ev: dict, st: dict, sett: dict, warned: bool):
 
 
 def _load_projector(cfg) -> dict:
-    p = _projector_path(cfg)
-    if p.is_file():
-        try:
-            return json.loads(p.read_text(encoding="utf-8"))
-        except ValueError:
-            pass
-    return {"seen": {}, "warned": [], "conditions": {}}
-
-
-# campaign dir -> (ledger stat signature, highest seq read): a follower reads a ledger again only
-# when it changed (SPEC-0687).
-_LEDGER_READ: dict = {}
-
-
-def _file_sig(path):
     try:
-        st = os.stat(path)
+        proj = json.loads(_projector_path(cfg).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        proj = None
+    proj = proj if isinstance(proj, dict) else {}
+    for key, kind in (("seen", dict), ("warned", list), ("conditions", dict), ("ledgers", dict)):
+        if not isinstance(proj.get(key), kind):
+            proj[key] = kind()
+    if type(proj.get("log_id")) is not int:
+        proj["log_id"] = 0
+    return proj
+
+
+def _file_sig(path) -> list | None:
+    try:
+        return _stat_sig(os.stat(path))
     except OSError:
         return None
-    return st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size
+
+
+def _stat_sig(st) -> list:
+    return [st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size]
+
+
+def _read_ledger_new(path, saved) -> tuple[list[dict], dict, bool]:
+    """SPEC-0695: `(records, position, restarted)` of a ledger. With the position a previous call
+    returned, only the bytes after it are read; a replaced or shorter file, or no position, reads
+    from the start (`restarted`). A last line without its newline is returned but not passed, so
+    it is seen again. The signature is taken before the read: a later append shows as a change."""
+    try:
+        f = open(path, "rb")
+    except FileNotFoundError:
+        return [], {"sig": None, "offset": 0, "tail": ""}, True
+    with f:
+        sig, start = _stat_sig(os.fstat(f.fileno())), 0
+        if isinstance(saved, dict) and isinstance(saved.get("sig"), list) and len(saved["sig"]) == 5 \
+                and JT.unchanged(f, {"dev": saved["sig"][0], "ino": saved["sig"][1],
+                                     "offset": saved.get("offset"), "tail": saved.get("tail")}):
+            start = saved["offset"]
+        recs, end = [], start
+        for rec, end in JT.read_from(f, start):
+            recs.append(rec)
+        f.seek(end)
+        try:
+            rec = json.loads(f.read().rpartition(b"\n")[2] or b"null")
+        except (ValueError, RecursionError):
+            rec = None
+        if isinstance(rec, dict):
+            recs.append(rec)
+        mark = JT.checkpoint(f, end) or {"tail": ""}
+    return recs, {"sig": sig, "offset": end, "tail": mark["tail"]}, start == 0
+
+
+def _logged_since(cfg, after_id: int) -> set:
+    """`(campaign, ledger seq)` of the projected events after `after_id`: what a sync that died
+    before it saved its state had already appended."""
+    path = events_path(cfg)
+    if not path.is_file():
+        return set()
+    if _last_id(path) < after_id:                   # the log was replaced or truncated
+        after_id = 0
+    out = set()
+    with open(path, "rb") as f:
+        for row in _index_rows(path, f, after_id):
+            if row[2] <= after_id or row[3] == "conductor_ping":
+                continue
+            rec = _row_event(f, row) or {}
+            source = rec.get("source")
+            if isinstance(source, dict) and rec.get("host") is None \
+                    and isinstance(source.get("ledger_seq"), int):
+                out.add((rec.get("campaign"), source["ledger_seq"]))
+    return out
 
 
 def _project(cfg, proj: dict, sett: dict) -> list[dict]:
@@ -546,34 +741,46 @@ def _project(cfg, proj: dict, sett: dict) -> list[dict]:
     if not root.is_dir():
         return out
     base = os.fspath(root)
-    for cid in sorted(os.listdir(base)):
+    ledgers, logged = proj.setdefault("ledgers", {}), None
+    names = sorted(os.listdir(base))
+    for cid in set(ledgers).difference(names):
+        del ledgers[cid]
+    for cid in names:
         d = os.path.join(base, cid)
         if not os.path.isfile(os.path.join(d, "state.json")):
             continue
         seen = int(proj["seen"].get(cid, 0))
-        sig = _file_sig(os.path.join(d, "ledger.jsonl"))
-        read = _LEDGER_READ.get(d)
-        if read is not None and read[0] == sig and seen >= read[1]:
+        ledger = os.path.join(d, "ledger.jsonl")
+        read = ledgers.get(cid)
+        if not isinstance(read, dict) or type(read.get("seq")) is not int or seen < read["seq"]:
+            read = None                     # never read, or the projector lost what it had seen
+        elif read.get("sig") == _file_sig(ledger):
             continue                        # unchanged since read, all of it projected
-        ledger = store.read_ledger(cfg, cid)
-        _LEDGER_READ[d] = (sig, max((int(e.get("seq") or 0) for e in ledger), default=0))
-        new = [e for e in ledger if int(e.get("seq") or 0) > seen]
+        recs, position, restarted = _read_ledger_new(ledger, read)
+        position["seq"] = max([0 if restarted else read["seq"],
+                               *(int(e.get("seq") or 0) for e in recs)])
+        new = [e for e in recs if int(e.get("seq") or 0) > seen]
         if not new:
+            ledgers[cid] = position
             continue
         try:
             st = store.read_state(cfg, cid)
         except ValueError:
             continue
+        if logged is None:
+            logged = _logged_since(cfg, proj["log_id"]) if "log_id" in proj else set()
+        ledgers[cid] = position
         for ev in new:
             hit = _project_ledger_event(ev, st, sett, cid in proj["warned"])
             if hit:
                 type_, data = hit
                 if type_ == "cost_warning":
                     proj["warned"].append(cid)
-                out.append(_append_locked(
-                    cfg, type_, campaign=cid, spec_id=st.get("spec_id"), label=_label_kw(st).get("label"),
-                    project=st.get("project"), by=ev.get("by") or "tick", data=data,
-                    source={"ledger_seq": ev.get("seq")}))
+                if (cid, ev.get("seq")) not in logged:
+                    out.append(_append_locked(
+                        cfg, type_, campaign=cid, spec_id=st.get("spec_id"),
+                        label=_label_kw(st).get("label"), project=st.get("project"),
+                        by=ev.get("by") or "tick", data=data, source={"ledger_seq": ev.get("seq")}))
             proj["seen"][cid] = max(int(proj["seen"].get(cid, 0)), int(ev.get("seq") or 0))
     return out
 
@@ -592,25 +799,113 @@ def _age_s(ts, now) -> float | None:
     return max(0.0, (now - t).total_seconds())
 
 
+# What the watchdog needs from a campaign's ledger, folded once per new entry (SPEC-0695): a poll
+# reads no ledger that did not change. Kept per process and, for the campaigns of the last
+# watchdog run, in a disposable cache file. ledger path -> {sig, offset, tail, facts}.
+_FACTS: dict = {}
+_FACTS_LOADED: set = set()
+_FACTS_LOCK = threading.RLock()
+
+
+def _facts_path(cfg) -> Path:
+    """The file name carries the version of the `_fold` output."""
+    key = hashlib.sha256(os.path.abspath(store.agentic_dir(cfg)).encode()).hexdigest()[:16]
+    return Path(paths.cache_dir()) / f"ledger-facts-v1-{key}.json"
+
+
+def _fold(facts: dict, recs) -> dict:
+    """Fold ledger entries in file order. Folding an entry twice changes nothing."""
+    for ev in recs:
+        t = ev.get("type")
+        if t != "wait":                             # SPEC-0664: a `wait` entry is not activity
+            facts["active"] = {"ts": ev.get("ts")}
+        if t == "run.start":
+            if ev.get("run_id") not in facts["ended"]:
+                ids = [e.get("run_id") for e in facts["open"]]
+                if ev.get("run_id") in ids:
+                    facts["open"][ids.index(ev.get("run_id"))] = ev
+                else:
+                    facts["open"].append(ev)
+        elif t == "run.end":
+            facts["ended"].append(ev.get("run_id"))
+            facts["open"] = [e for e in facts["open"] if e.get("run_id") != ev.get("run_id")]
+        elif t == "transition":
+            facts["entered"][str(ev.get("to"))] = ev.get("ts")
+        elif t == "park" or (t == "note" and not ev.get("provenance")):
+            facts[t] = {k: ev[k] for k in ("type", "seq", "ts", "text", "author", "by") if k in ev}
+        if t in ("run.end", "gate"):
+            facts["latest"][t] = ev.get("ts")
+    return facts
+
+
+def _load_facts(cfg) -> None:
+    path = _facts_path(cfg)
+    if str(path) in _FACTS_LOADED:
+        return
+    _FACTS_LOADED.add(str(path))
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        blank = _blank_facts()
+        for key, entry in doc.items():
+            if set(entry) == {"sig", "offset", "tail", "facts"} and all(
+                    isinstance(entry["facts"].get(k), type(v)) for k, v in blank.items()):
+                _FACTS.setdefault(key, entry)
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
+
+
+def _blank_facts() -> dict:
+    return {"open": [], "ended": [], "entered": {}, "latest": {}}
+
+
+def _save_facts(cfg, cids) -> None:
+    """Write the entries of these campaigns when they differ from the file's."""
+    with _FACTS_LOCK:
+        keys = {str(store._ledger_path(cfg, cid)) for cid in cids}
+        base = str(store.campaigns_dir(cfg)) + os.sep
+        for key in [k for k in _FACTS if k.startswith(base) and k not in keys]:
+            del _FACTS[key]
+        text = json.dumps({k: _FACTS[k] for k in sorted(keys) if k in _FACTS})
+        path = _facts_path(cfg)
+        try:
+            if not path.is_file() or path.read_text(encoding="utf-8") != text:
+                _atomic_write(path, text)
+        except (OSError, ValueError):
+            pass
+
+
+def _ledger_facts(cfg, cid) -> dict:
+    path = str(store._ledger_path(cfg, cid))
+    with _FACTS_LOCK:
+        _load_facts(cfg)
+        hit = _FACTS.get(path)
+        if hit is None or hit["sig"] != _file_sig(path):
+            recs, position, restarted = _read_ledger_new(path, hit)
+            facts = _blank_facts() if restarted else copy.deepcopy(hit["facts"])
+            hit = _FACTS[path] = {**position, "facts": _fold(facts, recs)}
+        return hit["facts"]
+
+
+def park_entries(cfg, cid) -> list[dict]:
+    """The newest `park` and the newest `note` that is not an edit's provenance (SPEC-0669), as
+    ledger entries: what `queue.park_view` decides from."""
+    facts = _ledger_facts(cfg, cid)
+    return [dict(facts[t]) for t in ("park", "note") if t in facts]
+
+
 def _open_run(cfg, cid) -> dict | None:
     """The last `run.start` with no later `run.end` for the same run id."""
-    starts, ended = {}, set()
-    for ev in store.read_ledger(cfg, cid, types=["run.start", "run.end"]):
-        if ev["type"] == "run.start":
-            starts[ev.get("run_id")] = ev
-        else:
-            ended.add(ev.get("run_id"))
-    open_runs = [e for rid, e in starts.items() if rid not in ended]
-    return open_runs[-1] if open_runs else None
+    runs = _ledger_facts(cfg, cid)["open"]
+    return dict(runs[-1]) if runs else None
 
 
 # ---- ping digest and long-item checks (SPEC-0212) -----------------------------------------------
 
 def _since_state(cfg, st: dict, now) -> float | None:
     """Seconds since the campaign entered its current state (last `transition` into it)."""
-    for ev in reversed(store.read_ledger(cfg, st["id"], types=["transition"])):
-        if ev.get("to") == st.get("state"):
-            return _age_s(ev.get("ts"), now)
+    entered = _ledger_facts(cfg, st["id"])["entered"]
+    if str(st.get("state")) in entered:
+        return _age_s(entered[str(st.get("state"))], now)
     return _age_s(st.get("updated_at") or st.get("created_at"), now)
 
 
@@ -634,10 +929,10 @@ def blocked_items(cfg, now, sett, *, after=None) -> list[dict]:
 _PERSONA_STATES = ("SPEC_WRITING", "IMPLEMENTING", "REVIEWING", "TRIAGING", "DIVERGENCE_TRIAGE")
 
 
-def _latest_age(cfg, cid, types, now) -> float | None:
-    """Age of the newest ledger event of one of `types`, else None."""
-    last = store.read_ledger(cfg, cid, types=types)[-1:]
-    return _age_s(last[0].get("ts"), now) if last else None
+def _latest_age(cfg, cid, type_, now) -> float | None:
+    """Age of the newest ledger event of that type (`run.end` or `gate`), else None."""
+    latest = _ledger_facts(cfg, cid)["latest"]
+    return _age_s(latest[type_], now) if type_ in latest else None
 
 
 def waits_in_close_train(st: dict, closing_ids: set) -> bool:
@@ -676,7 +971,7 @@ def stuck_items(cfg, now, sett) -> list[dict]:
             if run:                                  # in flight: `run_overdue` owns it
                 continue
             clock = since_state
-            ended = _latest_age(cfg, cid, ["run.end"], now)
+            ended = _latest_age(cfg, cid, "run.end", now)
             if ended is not None:
                 clock = min(clock, ended)
         elif state in ("GATING", "CLOSING"):
@@ -690,7 +985,7 @@ def stuck_items(cfg, now, sett) -> list[dict]:
             if waits_in_close_train(st, closing_ids):
                 continue
             ages = [since_state, _age_s(closing.get("head_since"), now),
-                    _latest_age(cfg, cid, ["gate"], now)]
+                    _latest_age(cfg, cid, "gate", now)]
             clock = min(a for a in ages if a is not None)
             limit = max(limit, sett["gate_budget_s"])
             # SPEC-0309: a finished slot wait is not stuck time. While the gate runs the wait
@@ -946,21 +1241,71 @@ def ping_digest(cfg, now=None) -> dict:
             "runner": runner_silence(cfg, now, sett), "counts": counts}
 
 
-def _ping(cfg, proj: dict, now) -> list[dict]:
-    """Append a `conductor_ping` when the interval since the persisted `last_ping` has passed.
-    The first ever call only seeds the clock."""
+PING_IDS_MAX = 50            # SPEC-0695: ids a stored ping lists per kind
+
+
+def compact_ping(data: dict) -> dict:
+    """A ping as it is stored (SPEC-0695): `revise_pending` and `parked` as counts and at most
+    `PING_IDS_MAX` ids instead of full rows; the rest is one `nw` read away. `parked` lists the
+    undecided parks of the conductor, the ones a reader acts on, with their ages. `rest` is a
+    hash of the ids left out, so a change among them still shows. Accepts both shapes (the log
+    holds both); anything unreadable in a hand-edited record is dropped."""
+    out = dict(data)
+    for kind, id_key in (("revise_pending", "spec_id"), ("parked", "campaign")):
+        rows = data.get(kind)
+        if not isinstance(rows, list):
+            if kind in out and not isinstance(rows, dict):
+                del out[kind]
+            continue
+        rows = [r for r in rows if isinstance(r, dict)]
+        shown = rows if kind == "revise_pending" else [
+            r for r in rows if r.get("owner") == "conductor" and not r.get("decided")]
+        ids = [str(r.get(id_key)) for r in shown]
+        doc = {"count": len(rows), "ids": ids[:PING_IDS_MAX]}
+        if kind == "parked":
+            doc["undecided"] = len(ids)
+            doc["parked_for_s"] = [r.get("parked_for_s") for r in shown[:PING_IDS_MAX]]
+        if len(ids) > PING_IDS_MAX:
+            doc["rest"] = hashlib.sha256("\n".join(sorted(ids[PING_IDS_MAX:])).encode()) \
+                .hexdigest()[:12]
+        out[kind] = doc
+    return out
+
+
+def ping_ids(data: dict, kind: str) -> list[str]:
+    """The ids a ping of either shape lists under `revise_pending` or `parked` (undecided parks of
+    the conductor), then one `+N more (hash)` item when it lists only the first ones."""
+    doc = compact_ping(data).get(kind)
+    ids = doc.get("ids") if isinstance(doc, dict) else None
+    ids = [str(i) for i in ids] if isinstance(ids, list) else []
+    if ids and doc.get("rest"):
+        total = doc.get("undecided" if kind == "parked" else "count")
+        more = total - len(ids) if isinstance(total, int) else "?"
+        ids.append(f"+{more} more ({doc['rest']})")
+    return ids
+
+
+def _ping_due(cfg, proj: dict, now) -> bool | None:
+    """Whether a ping is due; None when the clock was never started."""
     interval = float(settings(cfg)["ping_interval_s"])
     if interval <= 0:
-        return []
-    now = now or dt.datetime.now().astimezone()
+        return False
     last = _age_s(proj.get("last_ping"), now)
-    if last is None:
+    return None if last is None else last >= interval
+
+
+def _ping(cfg, proj: dict, now, digest) -> list[dict]:
+    """Append a `conductor_ping` when the interval since the persisted `last_ping` has passed.
+    The first ever call only seeds the clock. `digest` was read before the lock; without one
+    (the ping became due since) the next sync sends it."""
+    now = now or dt.datetime.now().astimezone()
+    due = _ping_due(cfg, proj, now)
+    if due is None:
         proj["last_ping"] = store.now_iso(now)
-        return []
-    if last < interval:
+    if not due or digest is None:
         return []
     proj["last_ping"] = store.now_iso(now)
-    ev = _append_locked(cfg, "conductor_ping", by="watchdog", data=ping_digest(cfg, now))
+    ev = _append_locked(cfg, "conductor_ping", by="watchdog", data=compact_ping(digest))
     proj["last_ping_id"] = ev["id"]
     return [ev]
 
@@ -1059,7 +1404,7 @@ def note_conductor_liveness(cfg, proj: dict, now=None) -> list[dict]:
 
 def watchdog_checks(cfg, now=None) -> list[tuple]:
     """Current problem conditions as `(key, type, campaign, data)`. Pure over the store, the
-    ledgers and the runner lease; no writes."""
+    ledgers and the runner lease; writes nothing but the ledger facts cache."""
     from .queue import ACTIVE_STATES, park_view, slots_for  # local: queue imports a lot
     now = now or dt.datetime.now().astimezone()
     sett = settings(cfg)
@@ -1127,10 +1472,8 @@ def watchdog_checks(cfg, now=None) -> list[tuple]:
         if PG.held_by(cfg, r, now, holds,                # SPEC-0345: the dispatch gate holds it
                       cap_mute_max_s=PG.CAP_MUTE_MAX_S):
             continue
-        tail = [e for e in store.read_ledger(cfg, cid, tail=50)     # SPEC-0664: a `wait` entry
-                if e.get("type") != "wait"][-1:] or [       # is not activity
-                e for e in store.read_ledger(cfg, cid) if e.get("type") != "wait"][-1:]
-        silent = _age_s(tail[-1].get("ts"), now) if tail else _age_s(r.get("updated_at"), now)
+        last = _ledger_facts(cfg, cid).get("active")
+        silent = _age_s(last["ts"], now) if last else _age_s(r.get("updated_at"), now)
         if r.get("state") == "CLOSING":              # a campaign that just became head
             head_age = _age_s((r.get("closing") or {}).get("head_since"), now)
             if head_age is not None:
@@ -1181,40 +1524,104 @@ def watchdog_checks(cfg, now=None) -> list[tuple]:
     pressure = temp_pressure(cfg)                                            # SPEC-0253
     if pressure:
         out.append((f"temp_pressure:{pressure['path']}", "temp_pressure", None, pressure))
+    _save_facts(cfg, [r["id"] for r in rows])
     return out
 
 
-def _watch(cfg, proj: dict, now=None) -> list[dict]:
-    current = {key: (type_, cid, data) for key, type_, cid, data in watchdog_checks(cfg, now)}
-    out = []
-    for key, (type_, cid, data) in current.items():
-        if key in proj["conditions"]:
-            continue
-        st = {}
-        if cid:
-            try:
-                st = store.read_state(cfg, cid)
-            except ValueError:
-                st = {}
-        out.append(_append_locked(cfg, type_, campaign=cid, spec_id=st.get("spec_id"),
-                                  label=_label_kw(st).get("label") if st else None,
-                                  project=st.get("project"), by="watchdog", data=data))
-    proj["conditions"] = {key: True for key in current}
+def _campaign_sigs(cfg) -> dict:
+    root = os.fspath(store.campaigns_dir(cfg))
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return {}
+    return {cid: _campaign_sig(cfg, cid) for cid in names}
+
+
+def _campaign_sig(cfg, cid) -> tuple:
+    d = os.path.join(os.fspath(store.campaigns_dir(cfg)), cid)
+    return _file_sig(os.path.join(d, "state.json")), _file_sig(os.path.join(d, "ledger.jsonl"))
+
+
+def _lease_sig(cfg, now) -> tuple:
+    lease = L.lease_status(cfg, now=now)
+    return lease.get("pid"), bool(lease.get("held")), bool(lease.get("stale"))
+
+
+def _look(cfg, now) -> dict:
+    """The expensive watchdog read, made before the lock (SPEC-0695), with what `_watch` needs to
+    tell whether it still holds."""
+    return {"campaigns": _campaign_sigs(cfg), "lease": _lease_sig(cfg, now),
+            "checks": watchdog_checks(cfg, now)}
+
+
+def _watch(cfg, proj: dict, now, seen: dict, look: dict) -> list[dict]:
+    """Fire the conditions of `look` that are new, under the lock. `seen` is the projector state
+    from before the look: when another sync has changed the conditions since, this look may be
+    the older one and is dropped, or a condition would fire twice. A new condition whose campaign
+    (or runner lease) moved after the look waits for the next sync."""
+    if (proj["conditions"], proj.get("watch_gen")) != (seen["conditions"], seen.get("watch_gen")):
+        return []
+    out, current, lease = [], {}, None
+    for key, type_, cid, data in look["checks"]:
+        if key not in proj["conditions"] and key not in current:
+            if cid:
+                if _campaign_sig(cfg, cid) != look["campaigns"].get(cid):
+                    continue
+            else:
+                lease = lease or _lease_sig(cfg, now)
+                if lease != look["lease"]:
+                    continue
+            st = {}
+            if cid:
+                try:
+                    st = store.read_state(cfg, cid)
+                except ValueError:
+                    st = {}
+            out.append(_append_locked(cfg, type_, campaign=cid, spec_id=st.get("spec_id"),
+                                      label=_label_kw(st).get("label") if st else None,
+                                      project=st.get("project"), by="watchdog", data=data))
+        current[key] = True
+    if current != proj["conditions"]:
+        proj["conditions"] = current
+        proj["watch_gen"] = int(proj.get("watch_gen") or 0) + 1
     return out
+
+
+def _save_projector(cfg, proj: dict, before: dict) -> None:
+    """Save the state after the appends. An unchanged one only gets a new mtime, which says when
+    the stream was last synced."""
+    path = _projector_path(cfg)
+    if proj == before:
+        try:
+            os.utime(path)
+            return
+        except OSError:
+            pass
+    proj["log_id"] = _last_id(events_path(cfg))
+    _atomic_write(path, json.dumps(proj) + "\n")
 
 
 def sync(cfg, now=None, ping=False) -> list[dict]:
     """Project new ledger entries and run the watchdog; exactly once across concurrent
-    callers (serialized by `events.lock`). Returns the events appended by this call."""
+    callers (serialized by `events.lock`). Returns the events appended by this call. The
+    watchdog's and the ping's reads happen before the lock is taken (SPEC-0695). Raises
+    `EventsLocked` when the lock stays held; nothing is lost, the next sync catches up."""
     sett = settings(cfg)
+    seen = _load_projector(cfg)
+    look = _look(cfg, now)
+    digest = None
+    if ping:
+        at_ = now or dt.datetime.now().astimezone()
+        digest = ping_digest(cfg, at_) if _ping_due(cfg, seen, at_) else None
     with _locked(_lock_path(cfg)):
         proj = _load_projector(cfg)
+        before = copy.deepcopy(proj)
         out = _project(cfg, proj, sett)
-        out += _watch(cfg, proj, now)
+        out += _watch(cfg, proj, now, seen, look)
         if ping:                                  # SPEC-0212: only followers ping
-            out += _ping(cfg, proj, now)
+            out += _ping(cfg, proj, now, digest)
             out += note_conductor_liveness(cfg, proj, now)     # SPEC-0485
-        _atomic_write(_projector_path(cfg), json.dumps(proj, indent=2) + "\n")
+        _save_projector(cfg, proj, before)
     if ping:                                      # SPEC-0232: remind outside the events lock
         from . import escalations as ESC
         try:
@@ -1229,6 +1636,17 @@ def sync(cfg, now=None, ping=False) -> list[dict]:
             pass
         _maybe_sweep_prs(cfg, now)
     return out
+
+
+def _sync_or_wait(cfg) -> bool:
+    """A follower's sync: a lock held past the deadline is reported on stderr and tried again on
+    the next poll (SPEC-0695)."""
+    try:
+        sync(cfg, ping=True)
+        return True
+    except EventsLocked as e:
+        print(f"nw queue events: {e}; retrying", file=sys.stderr, flush=True)
+        return False
 
 
 def _maybe_sweep_prs(cfg, now=None) -> None:
@@ -1450,7 +1868,7 @@ def followers(cfg, now=None, *, last_id=None, lag_from_last_id=False) -> list[di
         elif lag_from_last_id:
             lag = None if last_id is None else max(0, last_id - after)
         else:
-            lag = len(read_since(cfg, after))
+            lag = count_since(cfg, after)
         pid = reader_holder(cfg, reader)
         age = _age_s(rec.get("ts"), now)
         rows.append({"reader": reader, "kind": "mailbox" if mailbox else "events",
@@ -1490,7 +1908,7 @@ def summary_line(ev: dict) -> str:
                 f"parked={c.get('parked', 0)}(undecided {c.get('undecided_parks', 0)}) "
                 f"stuck={len(d.get('stuck') or [])} waiting={c.get('waiting', 0)} "
                 f"ready_not_admitted={len(d.get('ready_not_admitted') or [])} "
-                f"revise_pending={len(d.get('revise_pending') or [])} "
+                f"revise_pending={(compact_ping(d).get('revise_pending') or {}).get('count', 0)} "
                 f"active={c.get('active', 0)} queued={c.get('queued', 0)}")
     return f"#{evid} {ev['type']} {who} {bits}".strip()
 
@@ -1562,7 +1980,7 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
         watcher = CW.Watcher(CW.code_checkout() if code_root is CW.AUTO else code_root,
                              settings(cfg)["code_check_s"] if code_check_s is None
                              else code_check_s)
-        sync(cfg, ping=True)
+        _sync_or_wait(cfg)
         if not (cursors_dir(cfg) / f"{_safe(reader)}.json").is_file() and not from_start:
             # a brand-new reader starts at "now": history is for `nw queue events`, not alerts
             cursor_set(cfg, reader, _last_id(events_path(cfg)))
@@ -1587,7 +2005,7 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
         while True:
             if _parent_gone(parent_pid):
                 return printed
-            sync(cfg, ping=True)
+            _sync_or_wait(cfg)
             after = cursor_get(cfg, reader)
             ctx = QT.Ctx(cfg, reader, now=clock(), digest=digest) if quiet else None
             if quiet:

@@ -9990,7 +9990,8 @@ def park_view(cfg, state: dict, now, sett) -> dict:
     reason = park.get("reason")
     held = hold_of(state)
     owner = "human" if held and _holder(held) == "human" else park_owner(reason)
-    led = store.read_ledger(cfg, state["id"], types=["park", "note"])
+    from .events import park_entries                       # SPEC-0695: folded, not re-read
+    led = park_entries(cfg, state["id"])
     last = next((e for e in reversed(led) if e.get("type") == "park"), None)
     park_seq = (last or {}).get("seq") or 0
     parked_at = (last or {}).get("ts") or park.get("since")

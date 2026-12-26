@@ -18,7 +18,10 @@ from .cli_queue import _dur
 
 def conduct_status(cfg, *, recent=10) -> dict:
     """`nw.conduct.status.v1`: what a freshly woken conductor needs, from facts on disk."""
-    E.sync(cfg)
+    try:
+        E.sync(cfg)
+    except E.EventsLocked as e:                     # SPEC-0695: report what is on disk
+        click.echo(f"warning: {e}", err=True)
     payload = Q.queue_payload(cfg)
     items = payload["items"]
     try:
@@ -49,7 +52,7 @@ def conduct_status(cfg, *, recent=10) -> dict:
                     "updated_age_s": i["updated_age_s"]}
                    for i in items if i["state"] in Q.ACTIVE_STATES],
         "unanswered_mail": unanswered,
-        "recent_events": E.read_since(cfg, 0)[-recent:],
+        "recent_events": E.read_since(cfg, 0, last=recent),
         "herdr_watch": _herdr_watch_status(cfg),             # SPEC-0365
         "launch": _launch_freshness(cfg),                    # SPEC-0424
         "dashboard": _dashboard_status(cfg),                 # SPEC-0427
@@ -159,8 +162,12 @@ def attach(queue_group):
                 if sup is not None:
                     sup.stop()
             return
-        E.sync(cfg)
-        evs = E.read_since(cfg, since or 0, types=list(types) or None)
+        try:
+            E.sync(cfg)
+        except E.EventsLocked as e:                 # SPEC-0695
+            raise click.ClickException(str(e))
+        evs = E.read_since(cfg, since or 0, types=list(types) or None,
+                           last=None if campaign else tail)
         if campaign:
             evs = [e for e in evs if e.get("campaign") == campaign]
         if tail:
