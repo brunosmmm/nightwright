@@ -1,7 +1,7 @@
 ---
 id: SPEC-0701
-title: "Someone owns a person's order until it is live: late orders wake the conductor, which must act"
-short_title: "Orders tracked until live"
+title: "Someone owns a person's order until it is live: the order register and live status"
+short_title: "Order register and live status"
 status: proposed
 owner: user
 created: 2026-12-26
@@ -9,7 +9,7 @@ parent: SPEC-0651
 milestone: "M9: agentic workflow"
 tags: [agentic, queue, scheduling, conductor]
 source_idea: IDEA-1703
-depends_on: [SPEC-0664, SPEC-0665, SPEC-0669, SPEC-0671]
+depends_on: [SPEC-0665, SPEC-0669]
 ---
 
 ## Context
@@ -28,262 +28,216 @@ park waiting for the human that nobody reported for an hour.
 
 `--for-human` (SPEC-0669) is only kept when a wait or a priority is given with it
 (`agentic/queue.py`, `_stamp_provenance`), so a plain `nw queue add --for-human` leaves no trace.
-Forecasts (SPEC-0671) are computed and not recorded.
+Nothing records what a person ordered, what its parts are, or whether it is live.
+
+IDEA-1703 is delivered in four specs. This is the first: the record the others build on. The other
+three are listed under Split remainders.
 
 ## Goals / Non-goals
 
 **Goals**
-- Every order from a person is tracked until all its parts, split-off parts included, are live.
+- Every order from a person is recorded and tracked until all its parts, split-off parts included,
+  are live, not merely merged.
+- One piece of work is in one open order.
 - Each order has one owner.
-- A late order raises one event naming one reason, and the conductor must record what it did.
-- A failing test or a slow stage that repeats becomes queued work.
-- The human is told, without asking, when an order is late and when it is live.
 
-**Non-goals**
-- Weakening a gate, merging past a red base, or raising a cost cap.
-- Changing a wait, a priority or a setting that a person set.
-- Reordering the queue on its own (IDEA-1631) or showing orders on the dashboard.
-- Recording and checking forecast history beyond the one first forecast of each order.
+**Non-goals** (each is a split remainder below)
+- Deciding that an order is late, the `order_late` and `order_live` events, and the replay of
+  2026-12-26.
+- The conductor's actions, the skill rows, and the lines sent to the human.
+- Filing repeated test failures and doubled stage times as work.
+
+Also out of scope: showing orders on the dashboard, and changing any gate, merge hold, cost cap,
+wait or priority.
 
 ## Decision
 
-nw keeps an **order register**. A new module computes, for each open order, its parts and whether
-each is progressing. An order that stalls for 15 minutes, or passes its first forecast, raises one
-`order_late` event with one reason. The event always wakes the conductor, which acts from a fixed
-reason table and records the action. "The queue owns it" is accepted once, for 15 minutes. The
-queue itself files repeated failures as work and sends the human the late and live lines.
+nw keeps an **order register**. A new module opens an order for what a person asked for, computes
+its parts and whether each is live, and names one owner. `nw order` shows and edits the register.
+This spec raises no event and takes no action on the queue.
 
 ## Design
 
-### 1. Orders
+### 1. Register
 
 New module `agentic/orders.py`. Register: `<data_dir>/agentic/orders.json` (`nw.orders.v1`),
 written atomically under its own lock. An order has `ref`, `project`, `source`
-(`for_human` | `epic` | `manual`), `opened_at`, `why`, `first_forecast`, `fired`, `actions`,
-`links` (remainder title to idea), `live_at` and `dropped`.
+(`for_human` | `epic` | `manual`), `opened_at`, `why`, `live_at` and `dropped`.
+
+`orders.refresh(cfg, now)` opens orders, recomputes parts and sets `live_at`. It runs from the
+runner tick and at the start of every `nw order` command. A failure is logged and never breaks the
+runner. The first refresh after an install opens orders from the current state and opens none that
+is already live.
+
+### 2. Opening, joining and closing
 
 Orders open in three ways:
 - **`--for-human`.** Every queue command that takes the flag (add, add from an idea, batch add,
   merge, after, prioritize) also sets `state["ordered"] = {by, at, why}` on the campaign, whatever
-  else it was given. The order's `ref` is the campaign's idea id, else its spec id, else its
-  campaign id. Split children inherit `ordered`.
+  else it was given. Split children inherit `ordered`.
 - **Approved epics.** Every `kind: epic` spec with status `accepted` or `in-progress` in a project
-  the queue serves is an order. Accepting the epic is the approval, so no agent has to remember to
-  register it.
+  the queue serves is an order, with the epic's id as `ref`. Accepting the epic is the approval, so
+  no agent has to remember to register it.
 - **`nw order add REF --why TEXT`** for anything else the human asks for.
 
-`nw order drop REF --why TEXT` closes an order the human no longer wants. `nw order status
-[REF] [--project P] [--json]` prints each open order with owner, parts, reason and last action.
+**Joining.** A campaign or `REF` joins an open order, and opens none, when its idea, spec or split
+origin is already that order or a part of it (an epic child, a Breakdown line or a remainder).
+Otherwise it opens an order with `ref` = idea id, else spec id, else campaign id. An epic's
+`source_idea` names the epic's own order. When an open order's ref becomes a part of an epic order
+(the epic was accepted later), it is folded into the epic order and removed.
 
-**Parts** are recomputed on every evaluation:
+**Closing.** `live_at` closes an order. So do `nw order drop REF --why TEXT`, for an order the human
+no longer wants, and an epic becoming `superseded` or `rejected`. A later `--for-human` command or
+`nw order add` on a closed ref reopens it. Opening epics automatically never reopens one.
+
+### 3. Parts
+
+Parts are recomputed on every refresh:
 - the order's campaigns, including split children;
 - its specs, and for an epic every `parent:` child that is not rejected;
 - every open split remainder, found with `specmeta.open_remainders` (SPEC-0665);
 - for an epic, every unticked *Breakdown / sub-specs* line: the idea or spec it names, or an
   unfiled part when it names none.
 
-`dropped:` and `deferred:` lines are not parts.
+`dropped:` and `deferred:` lines are not parts. One idea and its spec and campaign are one part.
 
-**Live.** A part is merged when its campaign is `DONE` with a merged commit (a hand-off only once
-reconciled as merged), or, without a campaign, when its spec is `done`. A merged part is live,
-except when its project's checkout is the dashboard server's `code_root`. Then it is live only if
-the server in `server.json` is running and either the merged commit is an ancestor of its
-`code_sha` or the commit changed nothing under `src/`. Without a `code_sha`, the server must have
-started after the merge. An order is live when all its parts are.
+**Which campaign counts.**
+- A spec with status `done` is merged, whatever its older campaigns say.
+- Otherwise a part is judged by its newest campaign that is not abandoned. An older failed or
+  abandoned campaign is ignored.
+- With only abandoned campaigns, it is a part with no campaign. This never drops the order; only
+  `nw order drop` does. The part records `abandoned_by`.
+- A `DONE` split campaign is replaced by its child parts. A `DONE` campaign that merged no product
+  and has no children (a spec written or reviewed only) does not make its part merged; the part is
+  judged as one with no campaign.
 
-**Owner.** `steward:<Project>` while a steward follower is armed for the project, else
-`conductor`. It is computed at each evaluation and carried in the event. The conductor runs the
-queue actions in both cases. An armed steward also gets the order's lines by mail, relays them to
-the human and asks the human its questions.
+A part's `state` is `unfiled`, `not_queued`, `queued`, `active`, `parked`, `merged` (merged and not
+live) or `live`.
 
-### 2. Progress and lateness
+### 4. Live
 
-A part **progresses** when either is true:
-- a persona run or gate job of its campaign is running and not overdue (the `run_overdue` limit);
-- within `stall_s` (900) it reached a milestone: a state transition other than into `PARKED` or
-  `WAITING`, a run that finished without error, a passed gate, a merge, or being filed or queued.
+A part is merged when its campaign is `DONE` with a merged commit (a hand-off only once reconciled
+as merged), or when its spec is `done`. A merged part is live, except in the **dashboard's
+project**: the one whose checkout holds `src/nightwright/agentic/dashboard/`. There it is live only
+when one of these holds:
+- the merge changed nothing under `src/`;
+- the server in `server.json` is running and the merged commit is an ancestor of its `code_sha`;
+- the server is running without a `code_sha` and started after the merge.
 
-A campaign whose last two failed gates share a failing test id does not progress by this rule,
-whatever is running, unless a gate has passed since.
+A stopped server or a missing `server.json` leaves such a part `merged`. A part that is `done` by
+spec status with no known merged commit is judged by the time the status reached the base branch
+against the server's `started_at`. An order is live when it has at least one part and all its parts
+are live.
 
-A part that waits on a dependency it **needs** takes the blocker's verdict: not late while the
-blocker progresses, else late with the blocker's reason and the blocker as `subject`. A wait is
-needed when the blocker is in the spec's `depends_on` closure, or the wait came from the idea's
-`:AFTER:`. Parts with no campaign (unfiled, or filed and not queued) are considered only when no
-queued part of the order progresses, so later steps of an epic are not reported early.
+### 5. Owner and CLI
 
-An order is late on a part that has not progressed for `stall_s`. It is also late when `now`
-passes `first_forecast`, even if it is progressing. `first_forecast` is the latest `high` landing
-time over the queued parts from `forecast.build`, stored the first time every queued part has one
-and never changed. An order with no forecast has only the stall trigger.
+**Owner.** `steward:<Project>` while that steward's mailbox follower holds its reader lock
+(`events.reader_holder(cfg, "mailbox:steward:<Project>")`), else `conductor`. It is computed when
+read, not stored.
 
-**Reasons.** The first that matches wins. `cause` is always a key of `waits.CAUSES` (the epic's one
-list of wait causes); `reason` refines it and adds no second list of wait causes.
+`nw order status [REF] [--project P] [--json]` prints each open order with its owner, age and parts
+with their states. `REF` also finds a closed order, and the order that holds a part. The JSON is
+`nw.order.status.v1`. `nw order add` and `nw order drop` are the other two commands.
 
-| `reason` | Matches when | `cause` | Conductor action |
-|---|---|---|---|
-| `waiting_human` | open escalation, or a park only a person can clear | `parked` | ask at once through `steward:<P>`, or `nw queue escalate` without one |
-| `unfiled_remainder` | a part with no idea or spec | `other` | `nw order file`, queue it, land the rewritten line |
-| `not_queued` | a filed part with no campaign | `other` | `nw queue add … --for-human` |
-| `red_main` | the project has an open red episode and the part is closing or held | `merge_held` | check `nw queue sentinel status`; if the fix is stuck or failing on another test, dispatch a sub-agent to fix that test on a branch and `nw queue merge <branch> --fixes-red` |
-| `merge_held` | held by the close train | `merge_held` | find the holder; resolve its park or failed run |
-| `repeat_test` | the same test id in its last two failed gates | `other` | run the test on the base; if it fails there, dispatch a sub-agent to fix it and `nw queue merge <branch>`; else leave it to the fix loop and say so |
-| `runner_restart` | the runner is draining or dead | `runner_restart` | `nw queue runner status`; restart a dead runner; name what a drain waits on |
-| `unneeded_wait` | waits on an item it does not need | `dependency` | `nw queue after <id> --remove <blocker>`; if a person set the wait (`provenance.locked`), ask |
-| `no_slot` | waits for a campaign or gate slot | `campaign_slot` or `gate_slot` | `nw queue prioritize` if no person set the priority, else ask |
-| `parked` | any other park | `parked` | decide the park by its existing row |
-| `past_forecast` | past `first_forecast` and no row above matches | the largest wait cause of `waits.totals`, else `other` | name the slow part and stage; file it if a stage is slow |
-| `stalled` | none of the above | `other` | read the campaign ledger and runner journal; act or ask |
+### 6. Settings
 
-### 3. Events
-
-`orders.tick(cfg, now)` runs from the runner tick and from `events.sync`, so a dead runner is
-still seen. It is idempotent under the register lock. A failure in it is logged and never breaks
-the runner or a follower.
-
-- `order_late`: `order`, `owner`, `reason`, `cause`, `part`, `subject` (episode number, blocker,
-  test id or park), `since`, `action` (from the table), and optionally `after_wait`. It fires once
-  per `(order, part, reason, subject)`. When several parts of one order are late for the same
-  `(reason, subject)`, one event lists them.
-- `order_live`: `order`, `owner`, `took_s`. It fires once.
-
-In `agentic/quiet.py`, `order_late` is `wake` and is never held in a digest; `order_live` is
-`hold`. The first evaluation after an install opens orders from the current state with their
-clocks starting then, and opens none that is already live.
-
-### 4. Acting
-
-`nw order act REF --reason R --did TEXT` records an action on a fired lateness.
-`nw order act REF --reason R --queue-owns` records that the queue is handling it. It is accepted
-only for `red_main`, `merge_held` and `runner_restart`, once per `(order, part, reason,
-subject)`, and lasts `stall_s`. A second one exits 1. If the part has not progressed when it
-expires, `order_late` fires again with `after_wait: true`. A fired lateness with no recorded
-action after `stall_s`, whose part is still late, is listed in `conductor_ping` as
-`order_unanswered`, and the ping wakes the conductor.
-
-`nw order file REF "<title>"` handles an unfiled part: it creates the idea (with the marker lookup
-of `agentic/followups.py`, so it is filed once), records the link in the register, and prints the
-rewritten remainder or Breakdown line. The conductor queues the idea with `--for-human` and lands
-the line as a docs-only merge. The close step's rules on editing remainder lines are unchanged.
-
-`skills/nw-conduct/SKILL.md` gets rows for `order_late` (the table above) and `order_live`. Its
-`red_main`, `red_main_fix_opened` and `close_held` rows say that they need no action only until an
-`order_late` names them. `skills/nw-steward/SKILL.md` gets the owner's duties: relay the lines,
-ask the human, and report the answer.
-
-### 5. Repeats become work
-
-On each tick, per project:
-- **Test:** the same test id failed a gate in 2 different campaigns within 7 days.
-- **Stage:** the median time of a stage over the last 7 days is at least twice that of the 7 days
-  before, with at least 5 samples in each, using the stage samples of `agentic/forecast.py`.
-
-nw creates one `bug` idea with the evidence (campaign ids, gate times, or both medians) and queues
-it through the normal idea add, at default priority. A marker (test id, or stage and project)
-prevents a second filing while that idea is open. At most 3 are filed per project per day. A
-refused queue add leaves the idea filed and reports a `note` event with the refusal.
-
-### 6. Telling the human
-
-One line per lateness, `<ref> late: <reason>, <part/subject>; <action>`, and one per live order,
-`<ref> is live (<duration>)`. The late line is sent when the first `nw order act` is recorded, with
-that action; after 300 s with none, it is sent with `conductor has not acted`. The queue sends
-each line once through the desktop notifier escalations use (`notify.auto_argv` / `run_argv`) and
-mails it to an armed steward. A failed notification is kept on the order and shown by
-`nw order status`.
-
-### 7. Settings
-
-`agentic.orders`: `enabled` (true), `stall_s` (900), `file_repeats` (true). With `enabled: false`
-no order event, line or filing happens. No order command changes a gate, a merge hold, a cost cap,
-or a value a person set.
+`agentic.orders.enabled` (default true). With `false`, `refresh` does nothing and no order opens;
+`ordered` is still recorded on campaigns, and `nw order` says that tracking is off.
 
 ## Alternatives considered
 
-- **Stricter conductor rules only** — the conductor already had the facts and recorded
-  `no_action`; without an event naming the order nothing forces a second look.
-- **A separate watching agent** — a third session with the same blind spot; the facts are in the
-  ledgers and code can read them.
 - **Register epics by hand** — relies on the memory that failed; an accepted epic is already the
   approval.
-- **A second cause list** — the epic forbids it; `reason` refines `waits.CAUSES`.
+- **Count merged as live** — the case the idea names is a merged page that the running server did
+  not serve.
+- **One spec for the whole idea** — too large for one campaign.
 
 ## Acceptance criteria
 
-- [ ] `--for-human` on each command listed in section 1 opens or joins an order, also with no wait
-      and no priority given; split children stay in it.
-- [ ] An `accepted` or `in-progress` epic is an order; `nw order add` and `drop` open and close
-      one; `nw order status` shows owner, parts, reason and last action in text and JSON.
-- [ ] Open split remainders and unticked Breakdown lines are parts, and `dropped:` and `deferred:`
-      lines are not.
-- [ ] A merged part of the dashboard's project is not live until the running server serves it, and
-      is live at once when the merge changed nothing under `src/`; other projects' parts are live
-      when merged.
-- [ ] The owner is the armed steward, else the conductor.
-- [ ] Each reason of the section 2 table is produced by its case with the stated `cause`, once per
-      `(order, part, reason, subject)`.
-- [ ] A part with a running, not overdue run or a milestone in the last 15 minutes raises nothing
-      before the forecast passes, nor does a part behind a needed blocker that progresses.
-- [ ] An order past its first forecast is late even while progressing, and the first forecast is
-      never overwritten.
-- [ ] `order_late` wakes a quiet conductor stream and is never folded into a digest.
-- [ ] `--queue-owns` is accepted once for the three named reasons, refused otherwise, and an
-      expiry without progress raises `order_late` again with `after_wait`.
-- [ ] A late part with no recorded action after 15 minutes appears in `conductor_ping` and wakes
-      the conductor.
-- [ ] `nw order file` creates one idea for a remainder, however often it is run, and prints the
-      rewritten line.
-- [ ] A test failing in 2 campaigns and a doubled stage median each file and queue one bug with
-      evidence; no second one while it is open, and at most 3 per project per day.
-- [ ] The human gets one late line with reason and action per lateness and one line when the order
-      is live, with or without a conductor running.
-- [ ] With `agentic.orders.enabled: false` nothing is raised, sent or filed; no order command
-      changes a gate, a merge hold, a cost cap or a person's wait or priority.
-- [ ] The conductor skill has a row for every reason, and the steward skill states the owner's
-      duties.
-- [ ] A replay of the 2026-12-26 ledgers (IDEA-1673 to IDEA-1697, red episode 33) raises
-      `order_late` for each cause present that day, once, with the right reason.
-- [ ] (post-merge) A driven conductor session records an action for every `order_late` it receives.
-      Check: run `/nw-conduct` for one working day, then `nw order status --json` shows no fired
-      lateness without an action.
+- [ ] `--for-human` on each command of section 2 opens or joins an order, also with no wait and no
+      priority given, and split children stay in it.
+- [ ] Every `accepted` or `in-progress` epic is an order; `nw order add` and `drop` open and close
+      one; a dropped or live epic order is not reopened automatically.
+- [ ] Queuing an epic child with `--for-human` leaves exactly one open order containing it, also
+      when the child was queued before the epic was accepted.
+- [ ] Split children, open split remainders and unticked Breakdown lines are parts; `dropped:` and
+      `deferred:` lines are not.
+- [ ] Abandoned-then-requeued, abandoned-only, spec-`done`, split and no-product campaigns give the
+      part state section 3 states.
+- [ ] A merged part of the dashboard's project is `merged` while the server is stopped or does not
+      serve it, and `live` once it does or when the merge changed nothing under `src/`; other
+      projects' parts are live when merged; an order is live only when all its parts are.
+- [ ] `nw order status` shows owner (the armed steward, else the conductor), age, parts and states
+      in text and JSON.
+- [ ] With `agentic.orders.enabled: false` no order opens; a failing refresh does not stop the
+      runner tick; no order command changes a gate, merge hold, cost cap, wait or priority.
 
 ## Test plan
 
-- **Automated tests:**
-  - `tests/test_orders.py`, with the one module-level marker `pytestmark = pytest.mark.fast`:
-    order opening and dropping; parts from split children, remainders and Breakdown lines; the live
-    rule with a stale, current, absent and `code_sha`-less server record; owner; one case per
-    reason, including its precedence over the next; progressing cases that stay silent (running
-    run, recent milestone, needed blocker progressing, later epic step); forecast trigger;
-    fire-once; `--queue-owns` limits and expiry; `order_unanswered`; quiet classification; idea
-    filing and its dedup and daily cap (both repeat rules); human lines with a fake notifier;
-    disabled setting; `nw order` CLI output; a skill-table test that every reason has a row.
-  - `tests/test_orders_replay_integration.py`, with `pytestmark = pytest.mark.integration`: a
-    trimmed fixture under `tests/fixtures/orders_2026_12_26/` taken from the live ledgers, events
-    and red record (no personal data; a case whose ledger is gone is rebuilt from the Context
-    above). `orders.tick` is stepped minute by minute. It asserts the exact list of
-    `(minute, order, reason)` events, including the red-main hold, the chain of three needless
-    waits, the unfiled roadmap remainder, the repeating tests and the unreported human park, and
-    that nothing fires for work that was progressing. A scripted conductor then runs each event's
-    table command against the fixture queue and records it.
-  - Existing tests of the queue's `--for-human` provenance, `quiet.RULES` with its skill mirror,
-    and event types are extended for the new key and types.
-  - `python3 tools/test_tiers.py --check` exits 0.
-- **Manual verification:** queue one small idea with `--for-human` and an `--after` it does not
-  need; after 15 minutes check the `order_late` event, the desktop line and `nw order status`;
-  remove the wait, let it merge, and check the live line only appears once the server serves it.
+- **Automated tests:** `tests/test_orders.py`, with the one module-level marker
+  `pytestmark = pytest.mark.fast`:
+  - opening by each `--for-human` command, epics, `add`, `drop`, reopening, and no order for work
+    already live at the first refresh;
+  - joining and folding: one open order per part;
+  - parts from split children, remainders and Breakdown lines;
+  - each case of "which campaign counts";
+  - the live rule with a stale, current, stopped, absent and `code_sha`-less server record, a
+    merge with no `src/` change, and another project;
+  - owner with and without a steward follower; CLI text and JSON; the disabled setting; a refresh
+    that raises inside the runner tick.
+
+  Existing tests of the `--for-human` provenance are extended for `state["ordered"]`.
+  `python3 tools/test_tiers.py --check` exits 0.
+- **Manual verification:** against a temporary data dir, queue one idea with `--for-human`, run
+  `nw order status`, and check the order, its owner and its part state.
 - **Regression guard:** the affected tests at the queue's close gate; `python3 tools/spec_lint.py`.
 
 ## Rollout / migration
 
-1. Land the register, evaluation, events and CLI together with the skill rows; no data migration,
-   and campaigns without `ordered` are not orders unless their epic is.
-2. Restart the runner and re-arm the conductor and steward followers.
-3. Read the first tick's epic orders; drop any the human no longer wants.
+1. Land the module, the `ordered` key and the CLI. No data migration: campaigns without `ordered`
+   open no order of their own.
+2. Restart the runner.
+3. Read `nw order status`; drop any epic order the human no longer wants.
 
 ## Split remainders
 
-None.
+- Late orders raise order_late — Depends on SPEC-0701. A part progresses while a run or gate is
+  running and not overdue, or within 15 minutes of a milestone, and not when its last two failed
+  gates share a test. A part behind a needed blocker takes the blocker's verdict. An order is late
+  on 15 minutes without progress or past its first forecast (stored once). One `order_late` event
+  with `reason` and a `cause` from `waits.CAUSES`, never held in a digest, and one `order_live`,
+  raised from the runner tick and `events.sync`. Reasons, first match wins: `waiting_human`
+  (also a part abandoned by a person), `unfiled_remainder`, `not_queued`, `red_main`, `not_served`
+  (merged and the dashboard server is stopped or does not serve the commit; cause `other`; subject
+  the merged sha; action: check `nw dashboard status`, restart the server, ask the human if that
+  fails or the checkout is not on the commit), `merge_held`, `repeat_test`, `runner_restart`,
+  `unneeded_wait`, `no_slot`, `parked`, `past_forecast`, `stalled`. A part with no campaign is late
+  only when every part in its spec's `depends_on` is merged, one per order at a time (lowest spec
+  id, then Breakdown order). Epic orders found at the first refresh after install are reported once
+  and raise no `not_queued` or `unfiled_remainder` until confirmed with `nw order add`. It fires
+  once per (order, part, reason, subject) while the lateness lasts; progress clears it, so a new
+  stall fires again; `past_forecast` fires once per part. A replay of 2026-12-26 raises exactly
+  `red_main` (episode 33), `repeat_test` (each of the two unreliable tests), `unneeded_wait` (the
+  three queued steps), `unfiled_remainder` (the roadmap page, IDEA-1699) and `waiting_human` (the
+  unreported park), naming the order ref of each, and nothing for progressing parts; the fixture is
+  hand-built from these facts when the ledgers cannot be read. The weeks of gates using 3 of 112
+  cpus are not detected.
+- The conductor acts on late orders and the human is told — Depends on the late orders part.
+  `nw order act` records each action; `--queue-owns` is accepted once, for 15 minutes, only for
+  `red_main`, `merge_held` and `runner_restart`, then `order_late` fires again. A lateness with no
+  action appears in `conductor_ping` and wakes the conductor. `nw order file` files an unfiled part
+  once. The conductor skill gets one action per reason (a stuck red-base fix: a sub-agent fixes the
+  test and `nw queue merge <branch> --fixes-red`), its `red_main`, `red_main_fix_opened` and
+  `close_held` rows yield to `order_late`, and the steward skill states the owner's duties. The
+  queue sends the human one line when an order is late, with reason and action, and one when it is
+  live, by desktop notifier and steward mail, with or without a conductor. It never weakens a gate,
+  merges past a red main, raises a cost cap or changes a person's setting. Post-merge check: a
+  driven conductor session records an action for every `order_late`.
+- Repeated test failures and doubled stage times file bugs — Independent of the order register. The
+  same test failing in 2 campaigns within 7 days, or a stage whose 7-day median is at least twice
+  the previous 7 days' (5 samples each), files one bug idea with the evidence and queues it at
+  default priority; deduplicated by marker, at most 3 per project per day, switched by
+  `agentic.orders.file_repeats`.
 
 ## Definition of done
 
