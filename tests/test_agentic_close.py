@@ -416,7 +416,7 @@ def test_verify_spec_file_matches_verify_spec(tmp_path):
     assert via_path["ok"] and via_path["status"] == "done" and via_path["id"] == "SPEC-0001"
     no_dir = V.verify_spec_file(path)
     assert no_dir["ok"] and [c["status"] for c in no_dir["checks"]
-                              if c["name"].startswith("epic_")] == ["skip", "skip"]
+                              if c["name"].startswith("epic_")] == ["skip", "skip", "skip"]
     with pytest.raises(ValueError, match="not found"):
         V.verify_spec_file(specs / "missing.md")
 

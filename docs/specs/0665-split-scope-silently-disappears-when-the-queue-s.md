@@ -184,6 +184,8 @@ rules.
 - Manual: `python3 tools/spec_lint.py --write-ledger` then `python3 tools/spec_lint.py`: exit 0;
   SPEC-0400 rolls up as `(10/10 done · 5 breakdown open)`.
 - The affected tests were left to the queue's gates.
+- After the first gate: `tests/test_agentic_close.py` now expects the third skipped epic check
+  (`epic_remainders`); `uv run pytest -q -n 0 tests/test_agentic_close.py`: 55 passed.
 
 ### As shipped (2026-12-25)
 
