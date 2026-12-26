@@ -2,9 +2,10 @@
 id: SPEC-0706
 title: "Roadmap ideas: bounded group, folded idea chains, hover card"
 short_title: "Roadmap ideas group and hover card"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 milestone: "M9: agentic workflow"
 tags: [dashboard]
 kind: feature

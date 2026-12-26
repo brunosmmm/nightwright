@@ -347,7 +347,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0691](./specs/0691-roadmap-lane-layout-fewer-crossings-long-chains.md) Roadmap lane layout: fewer crossings, long chains wrapped — done
   - [x] [SPEC-0692](./specs/0692-dashboard-project-tag-and-both-numbers-on-every.md) Dashboard: project tag and both numbers on every item — done
   - [x] [SPEC-0693](./specs/0693-messages-and-remaining-terminal-views-name.md) Messages and remaining terminal views name project, idea and spec — done
-  - [ ] [SPEC-0706](./specs/0706-roadmap-ideas-bounded-group-folded-idea-chains.md) Roadmap ideas: bounded group, folded idea chains, hover card — proposed
+  - [ ] [SPEC-0706](./specs/0706-roadmap-ideas-bounded-group-folded-idea-chains.md) Roadmap ideas: bounded group, folded idea chains, hover card — accepted
 
 ## Active & planned
 
@@ -379,7 +379,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0685](./specs/0685-fix-round-tests-the-delta.md) | A fix round tests only what changed since the last green round | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0687](./specs/0687-fast-cli-and-watchers.md) | Fast nw commands and watchers: parse once, read what changed, load on demand | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0705](./specs/0705-dashboard-content-at-once-and-cheap-builds.md) | Dashboard: content at once after a restart, and a cheap snapshot build | feature | in-progress | — | 2026-12-26 |
-| [SPEC-0706](./specs/0706-roadmap-ideas-bounded-group-folded-idea-chains.md) | Roadmap ideas: bounded group, folded idea chains, hover card | feature | proposed | M9: agentic workflow | 2026-12-26 |
+| [SPEC-0706](./specs/0706-roadmap-ideas-bounded-group-folded-idea-chains.md) | Roadmap ideas: bounded group, folded idea chains, hover card | feature | accepted | M9: agentic workflow | 2026-12-26 |
 
 ## Done
 
