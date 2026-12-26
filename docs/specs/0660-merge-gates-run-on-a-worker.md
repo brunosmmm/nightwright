@@ -2,7 +2,7 @@
 id: SPEC-0660
 title: "Merge gates run on a worker box, bound to the exact commit that merges"
 short_title: "Merge gates on the worker box"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -58,18 +58,27 @@ rules:
 
 ## Acceptance criteria
 
-- [ ] A merge close gates a job bound to the commit it merges; with a worker, its `gate` event has
+- [x] A merge close gates a job bound to the commit it merges; with a worker, its `gate` event has
       `worker` and `bound: true`.
-- [ ] A worker run that is unbound or bound to another commit never merges.
-- [ ] A worker on another build runs a bound job; one that echoes no build id does not count.
-- [ ] `close_on_worker: false` keeps the gates on the coordinator.
-- [ ] On the live queue a close gates on the worker.
+- [x] A worker run that is unbound or bound to another commit never merges.
+- [x] A worker on another build runs a bound job; one that echoes no build id does not count.
+- [x] `close_on_worker: false` keeps the gates on the coordinator.
+- [x] On the live queue a close gates on the worker.
 
 ## Test plan
 
 - **Automated tests:** `tests/test_agentic_close.py`, `tests/test_remote_gates.py`,
   `tests/test_remote_workers_integration.py`, plus the worker and placement test files.
 - **Manual verification:** update the worker, then read the next live close's `gate` event.
+
+**Results (2026-12-25).** `test_agentic_close.py` 55 passed; `test_remote_gates.py` 18 passed (the
+bound, stale, echo, build, header, lease and golden cases); `test_remote_workers_integration.py` 24
+passed; `test_worker.py` and `test_gates_placement_reason.py` 130 passed; the worker job, infra
+error, retry and lease files 136 passed. The full suite was not run.
+
+**Live.** Close gates on `morais-server`, all green with `bound: true`: IDEA-1606 (19:08, 146 s),
+IDEA-1635 (19:21, 441 s), IDEA-1646 (19:27, 244 s), red-main fix 30 (20:00, 871 s) and IDEA-1645
+(20:05, 215 s).
 
 ## Rollout / migration
 
@@ -78,11 +87,11 @@ from another build, which costs a cooldown and a coordinator run.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; live check noted.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; live check noted.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated.
 
 ## Open questions
 
