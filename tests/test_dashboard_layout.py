@@ -888,7 +888,7 @@ def test_a_resize_redraws_to_the_hosts(header_snapshot, campaign_doc, tmp_path):
         assert got["draw"]["height"] - got["draw"]["svg"] in (0, 1)
         assert got["chart"]["height"] - got["chart"]["svg"] in (0, 1) and got["chart"]["width"] - got["chart"]["drawn"] in (0, 1)
     assert big["draw"]["svg"] > first["draw"]["svg"] == again["draw"]["svg"]
-    assert phone["draw"]["svg"] == 340 and phone["chart"]["svg"] == 300
+    assert phone["draw"]["svg"] == 290 and phone["chart"]["svg"] == 300
 
 
 PHONE = ONE_SCREEN + """
@@ -935,7 +935,7 @@ def test_a_phone_is_one_column_of_44_px_targets(header_snapshot, campaign_doc, t
     assert got["scroll"] <= got["view"] and got["after"]["scroll"] <= got["after"]["view"]
     assert got["ident"]["bottom"] <= got["flow"]["top"] and got["flow"]["bottom"] <= got["time"]["top"]
     assert got["time"]["bottom"] <= got["pane"]["top"]
-    assert got["draw"]["svg"] == 340 and got["draw"]["inner"] > got["draw"]["width"]
+    assert got["draw"]["svg"] == 290 and got["draw"]["inner"] > got["draw"]["width"]
     assert got["hint"]["display"] == "none"
     small = [t for t in got["targets"] if t["width"] < 43.5 or t["height"] < 43.5]
     assert got["targets"] and not small, small
@@ -1036,3 +1036,38 @@ def test_the_live_page_matches_the_pinned_boxes(header_snapshot, campaign_doc, t
     got, = framed(header_snapshot, tmp_path, screen_campaign(campaign_doc, which),
                   GEOMETRY.replace("__SELECT__", json.dumps(LIVE_BOXES)), [list(size)])
     assert_pinned(got, size)
+
+
+FOLD_MEASURE = """
+window.onerror = function (m) { window.parent.postMessage(JSON.stringify({ error: String(m) }), "*"); };
+setTimeout(function () {
+  var one = function (s) { return document.querySelector(s); };
+  var tap = function (e) { e.dispatchEvent(new MouseEvent("click", { bubbles: true })); };
+  var open = function (id) {
+    tap(one('#drill-draw [data-box="' + id + '"]'));
+    return one("#drill-pane details.it-more");
+  };
+  var fold = open("implement");
+  var got = { closed: !fold.open, summary: fold.querySelector("summary").textContent,
+              inside: fold.children.length - 1 };
+  fold.open = true;
+  setTimeout(function () {                        /* `toggle` is dispatched later */
+    tap(one("#drill-pane .pane-back"));
+    got.kept = open("implement").open;
+    tap(one("#drill-pane .pane-back"));
+    var none = open("divergence");                /* a step that never ran has no runs to fold */
+    got.idle = !none;
+    var out = document.body.appendChild(document.createElement("pre"));
+    out.id = "layout";
+    out.textContent = JSON.stringify(got);
+    if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+  }, 100);
+}, 500);
+"""
+
+
+def test_an_opened_items_runs_are_folded_and_stay_open(header_snapshot, campaign_doc, tmp_path):
+    """SPEC-0672: the runs and their cost sit closed under the view, kept open once opened."""
+    got, = framed(header_snapshot, tmp_path, stepped_campaign(campaign_doc), FOLD_MEASURE, [[1280, 680]])
+    assert got["closed"] and got["summary"] == "Runs and cost" and got["inside"] >= 1, got
+    assert got["kept"] and got["idle"], got

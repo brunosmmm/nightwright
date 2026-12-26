@@ -535,3 +535,12 @@ test("the Collator's merged and out counts share a line when they fit", () => {
     .boxes.filter((b) => b.id === "collator")[0].lines;
   assert.deepEqual(lines, ["8 in, 5 kept", "2 merged, 1 out"]);
 });
+
+test("previews: a gate triage of the final checks is timed under Closing", () => {
+  const d = document_([{ review: "pass", close: true }]), at = (m) => `2026-12-25T10:${String(m).padStart(2, "0")}:00Z`;
+  d.facts.visits = [["gate", 0, 1], ["close", 1, 3], ["gate", 3, 7]].map(([phase, a, b]) =>
+    ({ phase, round: 1, start: at(a), end: at(b), runs: [] }));
+  const got = Object.fromEntries(RUN.runModel(d, null).identity.time.map((r) => [r.name, r.seconds]));
+  assert.equal(got.Gates, 60);
+  assert.equal(got.Closing, 360);
+});

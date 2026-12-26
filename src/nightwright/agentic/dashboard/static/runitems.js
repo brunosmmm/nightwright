@@ -10,7 +10,7 @@
   var panels = web ? window.nwPanels : require("./runpanels.js");
 
   var OUTCOME = { done: ["✓ done", "ok"], partial: ["◐ partly done", null], blocked: ["✗ blocked", "fail"] };
-  var COVER = { covered: ["✓", "covered"], partial: ["◐", "partly"], none: ["✗", "not"] };
+  var COVER = { covered: ["✓", "covered"], partial: ["◐", "partly"], none: ["◐", "not"] };
   var NOT_RUN = {
     gate_triage: "Runs when a gate fails, to work out why.",
     gate_clean: "No gate failed in this round.",
@@ -870,8 +870,9 @@
         var box = el("div", "it-acs");
         b.acs.forEach(function (a) {
           var short_ = a.icon + " " + a.n, label = "Criterion " + a.n + ", " + a.word;
-          var t = a.text ? swap("ac:" + a.n, "it-ac is-" + a.word, short_, short_ + " " + a.text) :
-            el("span", "it-ac is-" + a.word, short_);
+          var look = "it-ac is-" + (a.word === "not" ? "partly" : a.word);   /* the mockup's one "not fully" look */
+          var t = a.text ? swap("ac:" + a.n, look, short_, short_ + " " + a.text) :
+            el("span", look, short_);
           if (!a.text) {                                     /* focusable all the same */
             t.setAttribute("tabindex", "0");
             t.nwKey = "ac:" + a.n;

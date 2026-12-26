@@ -66,6 +66,8 @@
     var facts = good(doc.facts) ? doc.facts : null;
     var medians = good(doc.flow_medians) ? doc.flow_medians : null;
     var visits = facts ? list(facts.visits) : [];
+    var late = closingGates(visits);                       /* summed as the time chart draws them */
+    visits = visits.map(function (v) { return late.indexOf(v) < 0 ? v : Object.assign({}, v, { phase: "close" }); });
     function rows(table) {
       return table.map(function (p) {
         var mine = visits.filter(function (v) { return v.phase === p[0]; });
@@ -165,6 +167,17 @@
       (review.failed_on_score ? " · all reviewers passed" : "") };
   }
 
+  /* a gate triage of the final checks is closing work, not another run of the gates */
+  function closingGates(visits) {
+    var shut = false, found = [];
+    visits.forEach(function (v) {
+      if (v.phase === "close") shut = true;
+      else if (v.phase === "implement" || v.phase === "review") shut = false;   /* back to building */
+      else if (shut && v.phase === "gate") found.push(v);
+    });
+    return found;
+  }
+
   function box(id, node, title, lines, more) {
     var out = { id: id, node: node, title: title, lines: lines, off: false, bad: false, now: false,
                 time: null, marks: [] };
@@ -214,12 +227,7 @@
     var anyPacket = packet || (good(doc.artifacts) ?
       list(doc.artifacts.loops).map(function (l) { return l.packet; }).filter(Boolean).pop() : null);
     /* a gate triage of the final checks is closing work, not another run of the gates */
-    var shut = false, triaging = [];
-    visits.forEach(function (v) {
-      if (v.phase === "close") shut = true;
-      else if (v.phase === "implement" || v.phase === "review") shut = false;   /* back to building */
-      else if (shut && v.phase === "gate") triaging.push(v);
-    });
+    var triaging = closingGates(visits);
     var implement = phase("implement"), closing = phase("close");
     var gating = phase("gate").filter(function (v) { return triaging.indexOf(v) < 0; });
     var boxes = out.boxes;
@@ -228,7 +236,7 @@
     boxes.push(box("spec", "spec_write", "Spec",
       [drafts ? count(drafts, "draft") : "given",
        anyPacket ? count(list(anyPacket.acs).length, "criterion", "criteria") : ""],
-      { time: round === 1 && spec.length ? seconds(spec) : null }));
+      { time: round === 1 && spec.length ? seconds(spec) : null, wall: seconds(spec) }));
 
     var impl = last(runsAt(implement, "implement"));
     if (implement.length) {
@@ -339,7 +347,7 @@
     }
 
     /* SPEC-0650: the runs behind each box, for the pane */
-    var mine = { spec: runsAt(spec, "spec_write"), spec_review: specRuns, implement: runsAt(implement, "implement"),
+    var mine = { spec: runsAt(spec, "spec_write").concat(runsAt(spec, "spec_review")), spec_review: specRuns, implement: runsAt(implement, "implement"),
                  gates: runsAt(gating, "gate_run"), close: runsAt(closing, "close"),
                  packet: runsAt(visits, "review_packet"), collator: runsAt(visits, "collator"),
                  gate_triage: runsAt(visits, "gate_triage"), review_triage: runsAt(visits, "review_triage"),
@@ -418,7 +426,7 @@
     /* SPEC-0672: the mockup's measures. SPEC-0662: never below a smallest height; a phone's is fixed */
     var extra = 48 * Math.max(0, reviewers.length - 3);
     var W = Math.max(1200, opts.width || 0);
-    var H = opts.narrow ? 340 + extra : Math.max(250 + extra, opts.height || 0);
+    var H = opts.narrow ? 290 + extra : Math.max(250 + extra, opts.height || 0);
     var nw = Math.min(116, W * 0.08), rw = Math.min(222, W * 0.168);
     var gap = (W - 28 - nw * 7 - rw) / 7;
     var X = [], x = 14, i;
@@ -427,7 +435,7 @@
     var small = opts.narrow ? 44 : Math.max(39, Math.min(50, (H - 292) * 0.1 + 40));
     var low = mid + nh / 2 + 10;
     var svg = el("svg", "run-graph", { viewBox: "0 0 " + W + " " + H, width: W, height: H });
-    svg.appendChild(el("rect", "run-frame", { x: X[3] - 12, y: 4, width: X[6] + nw - X[3] + 24, height: bottom - 4, rx: 8 }));
+    svg.appendChild(el("rect", "run-frame", { x: X[3] - 12, y: 4, width: X[6] + nw - X[3] + 24, height: bottom, rx: 8 }));
     svg.appendChild(el("text", "run-title", { x: X[3], y: 20 }, "Review"));
 
     var free = bottom - top - 16, rows = reviewers.length;

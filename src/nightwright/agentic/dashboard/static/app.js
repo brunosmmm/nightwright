@@ -3009,10 +3009,11 @@ function createApp(env) {
       var m = runLib.runModel(d, it.round);
       var b = m.ok && m.boxes.filter(function (x) { return x.id === it.id; })[0];
       if (b) {
-                        
         itemLive(above, d, entry, b.now);
-        if (b.runs.length || !(b.off || b.idle)) itemRuns(below, b.runs);   /* never ran: nothing to fold */
-        itemCost(below, d, b);
+        if (b.runs.length || !(b.off || b.idle)) {       /* never ran: nothing to fold */
+          itemRuns(below, b.runs);
+          itemCost(below, d, b);
+        }
       }
     } else if (it.type === "bar") {
       var bar = panelsLib.chartModel(d).bars.filter(function (x) { return x.key === it.key; })[0];
@@ -3116,15 +3117,18 @@ function createApp(env) {
         var x = (r.reviewers || []).filter(function (y) { return y.persona === bx.persona; })[0];
         return x && typeof x.score === "number" ? x.score : null;
       }).filter(function (s) { return s !== null; });
-      return [name + at_, bx.lines[0], bx.runs.length ? took + ", " + spentOn(bx.runs) : "",
+      var now = (((d.facts && d.facts.rounds || [])[(n || 1) - 1] || {}).reviewers || [])
+        .filter(function (y) { return y.persona === bx.persona; })[0];
+      return [name + at_, now && typeof now.score === "number" ? "Score " + now.score + ", " + now.verdict : bx.lines[0],
+              bx.runs.length ? took + ", " + spentOn(bx.runs) : "",
               every.length ? "Every round: " + every.join(", ") : ""];
     }
-    if (bx.id === "spec") return ["Spec", bx.runs.length ? took + ", " + spentOn(bx.runs) : "Written before this campaign"];
+    if (bx.id === "spec") return ["Spec", bx.runs.length ? runLib.dur(bx.wall) + ", " + spentOn(bx.runs) : "Written before this campaign"];
     if (bx.id === "implement" && !bx.off) {
       return [name + at_, runLib.dur(bx.time) + ", " + spentOn(bx.runs), bx.lines[1] || ""];
     }
     if (bx.id === "gates" && !bx.off) return [name + at_, (bx.bad ? "Failed after " : "Passed in ") + runLib.dur(bx.time)];
-    if (bx.id === "close" && !bx.off) return [bx.title, runLib.dur(bx.time) + " of final checks, rebase and merge"];
+    if (bx.id === "close" && !bx.off) return ["Closing", runLib.dur(bx.time) + " of final checks, rebase and merge"];
     if (bx.id === "packet" && p) {
       var prior = p.prior || {};
       return ["Review packet, " + (p.mode || "round " + n), "What every reviewer is given",
@@ -3179,7 +3183,9 @@ function createApp(env) {
     if (b) {
       var said = (d.facts.lines || d.facts.steps || []).filter(function (s) {
         var t = Date.parse(s.ts);
-        return b.visits.some(function (v) { return t >= Date.parse(v.start) && t <= Date.parse(v.end); });
+        /* the accepted spec is the spec bar's line, though the next bar starts at that second */
+        return (s.kind !== "spec_accepted" || b.stage === "Spec") &&
+          b.visits.some(function (v) { return t >= Date.parse(v.start) && t <= Date.parse(v.end); });
       }).slice(-3).map(function (s) {
         var line = s.line || s.text;                 /* the event's own words, as the mockup's preview */
         return line.length > 130 ? line.slice(0, 130) + "…" : line;

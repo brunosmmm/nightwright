@@ -119,7 +119,7 @@
       if (t === null) return;
       var line = list(facts.steps).filter(function (s) { return s.seq === p.seq; })[0];
       out.diamonds.push({ key: "park:" + p.ts + ":" + p.seq, x: x(t), time: when(t, long), by: "", kind: "park",
-                          text: line ? line.text : ["Parked:", run.words(p.reason || ""), p.detail || ""].join(" ").trim() });
+                          text: line ? line.line || line.text : ["Parked:", run.words(p.reason || ""), p.detail || ""].join(" ").trim() });
     });
     out.diamonds.sort(function (a, b) { return a.x - b.x; });
 

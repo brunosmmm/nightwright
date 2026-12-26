@@ -309,3 +309,4 @@ def test_lines_quote_the_runs_too_cleaned():
     assert any("Implementer" in x["line"] for x in got)
     assert any("seen it" in x["line"] for x in got)
     assert not any(ord(c) < 32 for x in got for c in x["line"])
+    assert all(x["kind"] not in ("event", "bookkeeping") for x in got)

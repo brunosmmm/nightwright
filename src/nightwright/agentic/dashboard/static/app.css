@@ -1010,7 +1010,7 @@ body.is-run .tc-band.is-on .tc-band-box { fill: var(--c-time-2); }
 body.is-run .tc .tc-label { fill: var(--muted); }
 body.is-run .pane-cell { width: 20px; font-size: 12px; }
 body.is-run .pane-cell.is-bar { height: 3px; background: var(--muted); }
-body.is-run .pane-cell.is-check { color: var(--c-ok); font-weight: 700; }
+body.is-run .pane-cell.is-check { color: var(--c-ok); font-size: 14px; font-weight: 700; line-height: 1; }
 body.is-run .time-hint { font-size: 14px; margin-left: 2px; }
 @media not all and (max-width: 820px) {
   @media (max-height: 780px) { body.is-run #drill .pane-row { min-height: 27px; } }
@@ -1026,7 +1026,7 @@ body.is-run .it-col b.it-ok { color: var(--muted); }
 body.is-run .it-col.is-cur b.it-ok { color: var(--fg); }
 body.is-run .item-body .it-gauge b.it-ok, body.is-run .item-body .it-gauge b.it-fail { color: var(--fg); font-size: 20px; }
 body.is-run #drill .item-body .pane-row { padding: 0 1px; }
-body.is-run .item-body .it-check { color: var(--ok); }
+body.is-run .item-body .it-check { color: var(--c-ok); }
 body.is-run .item-body .it-all { font-size: 12.5px; }
 body.is-run .item-body .it-title .pane-sev { margin-top: 6px; }
 @media not all and (max-width: 820px) { body.is-run .item-body .it-why summary { min-height: 0; } }
@@ -1098,10 +1098,14 @@ body.is-run .it-part.is-ok { background: var(--c-ok); color: var(--card); border
   body.is-run #drill-ident > .ident-title::after { content: "\A"; white-space: pre; }
   body.is-run #drill-ident > .ident-cost { gap: 0; }
   body.is-run main { padding: 0 14px 12px; }
-  body.is-run .ident-line { margin: 0; padding: 4px 0; }
+  body.is-run .ident-line { margin: 0; padding: 0 0 5px; line-height: 1.35; }
+  body.is-run #drill button.run-round { padding: 3px 9px; font-size: 14px; }
   body.is-run #drill .card { padding: 0 0 8px; margin: 0 0 10px; }      /* the heads pad themselves */
   body.is-run .status { flex-wrap: nowrap; column-gap: 9px; }
   body.is-run .status::after, body.is-run .status .navlink[href="#/roadmap"] { display: none; }
 }
-/* SPEC-0672: the mockup's dark time bars */
-body.is-run .tc-bar:not(.is-parked):not(.is-bad) .tc-fill { fill: light-dark(#8fb8f1, #2f5f9e); }
+/* SPEC-0672: the mockup's dark time colour, for bars, carried lines and box tracks */
+body.is-run .tc-bar:not(.is-parked):not(.is-bad) .tc-fill, body.is-run .run-time { fill: light-dark(#8fb8f1, #2f5f9e); }
+body.is-run .run-line.is-carried { stroke: light-dark(#8fb8f1, #2f5f9e); }
+body.is-run .it-fill { background: light-dark(#8fb8f1, #2f5f9e); }
+body.is-run #drill-state > .handover, body.is-run #drill-state > .msg { padding: 8px 12px 0; }   /* the panel has no padding of its own */

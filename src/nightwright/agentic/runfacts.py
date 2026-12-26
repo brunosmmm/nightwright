@@ -192,13 +192,15 @@ def _short_line(text) -> str:
 
 
 def _lines(events) -> list:
-    """Every line of the story, runs included, cleaned: what a time bar's preview quotes."""
+    """The story's lines, runs included, cleaned: what a time bar's preview quotes. Raw dumps of
+    events the story has no words for are left out."""
     stamps = {e["seq"]: e.get("ts") for e in events if isinstance(e.get("seq"), int)}
     out = []
     for _, _, line in TL.iter_lines(TL.story(events)):
         seqs, text = line.get("seqs") or [], _clean(line.get("text"))
-        if text and seqs and seqs[0] in stamps:
-            out.append({"ts": stamps[seqs[0]], "line": text})
+        kind = line.get("kind")
+        if text and seqs and seqs[0] in stamps and kind not in ("event", "bookkeeping"):
+            out.append({"ts": stamps[seqs[0]], "kind": kind, "line": text})
     return out
 
 
