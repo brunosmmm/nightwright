@@ -43,6 +43,9 @@ GATEJOB-5091, 24 cpus and 16G on the worker, 2026-12-26: 4687 passed, 3 skipped,
 branch's own, so it is smaller than IDEA-1673's; the 16 and 32 cpu figures above are the like for like
 comparison. `tests/test_gate_resources.py` now expects the new request.
 
+Corrected the same day: the memory request is 12G, not 16G. The worker has 62G, so four gates at 16G
+did not fit and the fourth would wait. Measured use at 24 cpus is about 4G.
+
 ## Definition of done
 
 - [x] Acceptance criteria met and the test plan executed.

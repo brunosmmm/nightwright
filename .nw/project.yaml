@@ -46,7 +46,7 @@ gates:
     timeout_s: 2400
     # SPEC-0504: the job's request (SPEC-0501's low-load estimate, -n 2 + controller)
     # SPEC-0684: 24 of the box's 112 cpus, so four concurrent campaigns still fit
-    resources: {cpus: 24, mem: 16G}
+    resources: {cpus: 24, mem: 12G}
     required: true
     retries: 2
   # SPEC-0350: per-gate path sensitivity. At the close re-gate a gate with `paths` runs only when
@@ -110,7 +110,7 @@ gates:
     # SPEC-0490: the fast tier needs 1671 (1.5 x GATEJOB-1341's 1113.8 s); the sentinel runs
     # every tier through this gate (NW_ALL_TIERS), so the all-tier limit stays.
     timeout_s: 2400
-    resources: {cpus: 24, mem: 16G}   # SPEC-0684 (was 5, SPEC-0504)
+    resources: {cpus: 24, mem: 12G}   # SPEC-0684 (was 5, SPEC-0504)
     required: true
     # SPEC-0289: a failing run re-runs its failing ids, then the selection once more, before triage.
     retries: 2

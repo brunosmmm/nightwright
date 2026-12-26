@@ -110,8 +110,8 @@ def test_the_dogfood_config_declares_resources():
     root = Path(__file__).resolve().parents[1]
     cfg = P.load_project_config(root / ".nw" / "project.yaml")
     by = {g["name"]: g.get("resources") for g in cfg["gates"]}
-    assert by["pytest-affected"] == {"cpus": 24, "mem": "16G"}   # SPEC-0684
-    assert by["pytest"] == {"cpus": 24, "mem": "16G"}
+    assert by["pytest-affected"] == {"cpus": 24, "mem": "12G"}   # SPEC-0684
+    assert by["pytest"] == {"cpus": 24, "mem": "12G"}
     assert by["docs-tests"] == {"cpus": 3, "mem": "3G"}
 
 
