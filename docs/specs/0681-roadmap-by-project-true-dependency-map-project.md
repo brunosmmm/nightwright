@@ -1,7 +1,7 @@
 ---
 id: SPEC-0681
-title: "Roadmap by project: true dependency map, project selector and a bounded ideas group"
-short_title: "Roadmap by project"
+title: "Roadmap map document: every project's items, waits, epics, ideas and color slots"
+short_title: "Roadmap map document"
 status: proposed
 owner: user
 created: 2026-12-26
@@ -15,43 +15,47 @@ depends_on: [SPEC-0677]
 
 ## Context
 
-The roadmap page (`#/roadmap`, [SPEC-0638](./0638-roadmap-page-replace-the-list-with-project-lanes.md))
-calls epics "projects", draws a wait only between specs of one project, reads only Meta-Tools specs
-(`agentic/roadmap_view.py`), and shows ideas as one count. So real waits have no arrow, and an epic
-such as SPEC-0651 does not show its items.
+IDEA-1675 rebuilds the roadmap page by project, with every real wait and a bounded ideas group. The
+document behind the page (`GET /api/roadmap`, `agentic/roadmap_view.py`) cannot feed it: it reads
+only Meta-Tools specs, matches waits inside one project, ignores the waits and epics recorded on
+ideas, and gives ideas as one count. So real waits are lost and an epic such as SPEC-0651 does not
+show its items.
 
 [SPEC-0677](./0677-one-checked-record-of-project-epic-idea-spec-and.md) added one resolver
-(`src/nightwright/identity.py`, `identity.Index`) for project, epic, idea, spec and waits. This spec
-rebuilds the page on it. The approved look is in
-[docs/design/project-identity](../design/project-identity/README.md): `patch.py` and the
-`roadmap-*.png` captures. They are references for the look, not code to ship.
+(`src/nightwright/identity.py`, `identity.Index`) for project, epic, idea, spec and waits. IDEA-1675
+is too large for one campaign. This spec is its first part: the data the new page reads. The other
+parts are listed under *Split remainders*.
 
 ## Goals / Non-goals
 
 **Goals**
-- The page shows every project's unfinished specs and every real wait between open items.
-- One project can be chosen, and the choice survives reload and Back.
-- The page stays short however many ideas exist.
+- The roadmap document holds every project's unfinished items, their unmet waits, their epics, the
+  open ideas and the projects, all resolved through `identity.Index`.
+- No unmet recorded wait is left out of it.
+- Each project has a stored color slot.
 
 **Non-goals**
-- The main page and campaign page, the terminal (`nw queue roadmap` text) and messages (IDEA-1669).
+- Any change to the page, its CSS or `tools/dashboard_contrast.py`.
+- The page by project: selector and route, sections and lanes, project tags, arrows, cross-project
+  links, the block panel, epic cards (second part, *Split remainders*).
+- Lane layout: fewer crossings and wrapped long chains (third part).
+- The ideas group, idea-chain fold, hover card and key (fourth part).
+- The terminal (`nw queue roadmap` text), main page, campaign page and messages (IDEA-1669).
 - Repairing old records (IDEA-1674). Missing links read as the resolver reports them.
-- Deciding the order of any project's ideas, or a new mechanism for prerequisites or epics.
-- Adding queue actions for ideas or for other projects' specs.
+- A new mechanism for prerequisites or epics, or new queue actions.
 
 ## Decision
 
-`GET /api/roadmap` gains a map built from `identity.Index`: the items of every project, their waits,
-the epics, the open ideas and the projects. The page draws that map in one section per project, with
-a project selector, arrows for real waits, and a paged "Ideas without a spec" group. Existing keys of
-the document keep their values, so the CLI text and the row actions of SPEC-0637 do not change.
+`nw.dashboard.roadmap.v1` gains the keys `projects`, `map` and `ideas`, built from `identity.Index`.
+Its existing keys keep their values, so the page, the CLI text and the row actions of SPEC-0637 do
+not change.
 
 ## Design
 
-### Document (fields added to `nw.dashboard.roadmap.v1`)
+### Added keys
 
-A new module `agentic/roadmap_map.py` builds the added keys. `roadmap_view.build` calls it inside its
-`Q.read_once`, with one `identity.Index` per build. `summary` and `sections` are unchanged.
+A new module `agentic/roadmap_map.py` builds them. `roadmap_view.build` calls it inside its
+`Q.read_once`, with one `identity.Index` per build.
 
 ```
 "projects": [{"name", "slot", "parked", "running", "queued", "items", "ideas"}]
@@ -60,198 +64,178 @@ A new module `agentic/roadmap_map.py` builds the added keys. `roadmap_view.build
              "title", "short_title", "epic", "section", "state", "started", "holds",
              "needs": [id], "remote_waits": [{"ref", "project", "key"}],
              "other_waits": [{"ref", "why"}], "row"}],
-  "epics": [{"key", "project", "id", "title", "short_title", "finished", "dropped", "total"}]}
+  "epics": [{"key", "project", "id", "title", "short_title", "finished", "dropped", "total", "row"}]}
 "ideas": [{"id", "project", "title", "explored", "follow_up", "updated"}]
 ```
 
+No string is null or empty, except `updated`.
+
+### Items
+
 - **Items** are: every unfinished spec (`draft`, `proposed`, `accepted`, `in-progress`, or unreadable
-  and not clearly closed) of every project; every live campaign with no listed spec; and every open
-  idea with no spec that has a campaign or an unmet wait linking it to or from another item. An open
-  idea is one that is not `PROMOTED`, `EXPORTED`, `SHIPPED` or `DROPPED`. `key` is `project/id`,
-  where `id` is the spec id, else the idea id, else the campaign id.
-- A campaign and its spec or idea are one item. `row` is the key of the matching row in `sections`,
-  or null; `state` is the live campaign's state or `"none"`.
-- **Epic specs** are not items unless they have a live campaign or an unmet wait links them.
-- **Waits** come from the record's `waits`; an entry with `met: true` draws nothing. A wait whose
-  target is an item of the same project goes to `needs`. A target item of another project goes to
-  `remote_waits`. Everything else (unresolved, dropped or rejected target, or no item) goes to
-  `other_waits` with `why` in `"not found"`, `"dropped"`, `"not on the map"`. No unmet wait is left
-  out. A wait on an idea with several specs points at each of its unfinished specs.
-- **`section`** follows `roadmap_view._section` for specs (any unmet wait is `blocked`); an idea with
-  no campaign is `idea`.
-- **`holds`** is the number of items that wait on this one, directly or not, across projects.
-- **`epic`** is the epic's key, or `"none"`, `"not recorded"` or `"conflict"`. `map.epics` counts come
-  from `Index.epic_members`, so members recorded on either side are counted.
-- **`ideas`** are the open ideas with no spec that are not items. `identity.idea_heads` also yields
-  the heading text. `title` is cut at 160 characters. `explored` is true when `:EXPLORED:` is 1 or
-  more (`explore.explored_count`) or the state is `INCUBATE`. `follow_up` is true when the heading
-  starts with a follow-up marker of `agentic/followups.py` (`nwfu:`, `nwfug:`, `wtfu:`, `wtfug:`).
-  `updated` is `:UPDATED:`, else `:CREATED:`, else `""`. Newest first, ties by id descending.
-- **No project**: an idea or campaign whose project reads `"not recorded"` is listed under
-  `"not recorded"`, which the page words "No project".
+  and not clearly closed) of every project, `SPEC-0000` left out; every live campaign that is not
+  part of a spec or idea item; and every open idea with no spec that has a live campaign, has an
+  unmet wait of its own, or is the target of an unmet wait of another item or open idea. An open idea
+  is one that is not `PROMOTED`, `EXPORTED`, `SHIPPED` or `DROPPED`.
+- `key` is `project/id`, where `id` is the spec id, else the idea id, else the campaign id.
+- A spec or idea and its live campaign are one item (`Q._pick_campaign` among several). `state` is
+  that campaign's state or `"none"`.
+- `row` is the `key` of the matching row in `sections`, or `"none"`.
+- `title` is the spec title, the idea heading (cut at 160 characters) or the campaign row's title.
+- **Epic specs** are not items unless they have a live campaign or an unmet wait joins them to an
+  item.
+- **`section`** follows `roadmap_view._section`, with `blocked` true when the item has any unmet wait;
+  an idea with no campaign is `idea`. It can differ from the row's `section`, which is unchanged.
+  `started` follows `roadmap_view._started`.
 
-### Project colors
+### Waits
 
-`src/nightwright/project_colors.py` stores `{name: slot}` in `<data_dir>/project-colors.json`, eight
-slots. A project seen for the first time gets the lowest unused slot (the internal project first,
-then by name among those new in one build), or the least used one when all are taken. A stored slot is
-never reassigned, so a human may edit the file. The write is atomic and happens only when a new
-project appears; if the file cannot be read or written, the build still succeeds. If IDEA-1669 has
-already landed a stored project color slot, the roadmap reads that one and this store is not added.
+Waits come from the record's `waits`; an entry with `met: true` gives nothing. Every other entry goes
+to exactly one bucket:
 
-`app.css` declares the light and dark colors of the eight slots, in the order listed in the design
-README, and `tools/dashboard_contrast.py` checks them. A tag is a real text element with the full
-project name (11.5px/17px, weight 600, padding 0 6px, radius 4px), never CSS generated content.
+- `needs`: the target is an item of the same project (its `id`).
+- `remote_waits`: the target is an item of another project (its `project` and `key`).
+- `other_waits`: there is no target item. `why` is `"not found"` (unresolved ref), `"dropped"` (a
+  rejected or superseded spec, or a dropped idea) or `"not on the map"` (anything else).
 
-### Page: selector and route
+A wait on an idea with several specs points at each of its unfinished specs. All waits are listed: no
+transitive reduction, and members of a cycle list each other.
 
-- A row of links: "All projects", then each project with its parked count when not zero, ordered by
-  parked, then items, then ideas, then name. At 760px and narrower it is a native `select`.
-- The address is `#/roadmap` or `#/roadmap/<encoded name>`. A change of project repaints from the
-  last document without a new fetch. Reload and Back keep the choice. The header link goes to
-  `#/roadmap`. An unknown name shows All projects with the line `No project called <name>`.
+`holds` is the number of items that wait on this one through `needs` or `remote_waits`, directly or
+not, across projects. An item never counts itself, so cycles end.
 
-### Page: sections
+### Epics
 
-One section per project, headed by its tag and `N running, M parked, K queued` (zero parts left out)
-or "nothing running". The heading is sticky below the top bar on desktop, static on a phone. In a
-one-project view only that section shows, and tags equal to the heading's are left out. Within a
-section, in this order:
+- An item's `epic` is the epic's `key`, or `"none"`, `"not recorded"` or `"conflict"`.
+- `map.epics` lists every unfinished epic spec of every project and every epic that an item names.
+- Its counts come from `Index.epic_members`, so members recorded on either side are counted, ideas
+  included. As in `roadmap_view._progress`, `total` leaves out dropped members, which `dropped`
+  counts apart.
+- `row` is the key of the epic's row in `sections`, or `"none"` (an epic of another project). The
+  row keeps its `parts` counts, which cover `parent:` children only and may differ.
 
-1. **Epic chains.** One lane per epic that has a drawn wait or a `remote_waits` / `other_waits`
-   entry. Epics joined by a wait share one lane, whose head lists each with its progress
-   (`n of m finished`) and whose blocks name their epic, so waits between epics are arrows.
-2. **"No epic" chains**, for linked items with no known epic.
-3. **"No dependencies"**: items that wait for nothing and hold nothing up, including those of epics
-   with no chain (with the note `Epic <name>, n of m`).
-4. **"Epics to close"**, folded: the unfinished epics with no item, with the SPEC-0639 card words.
-5. **"Ideas without a spec"**.
+### Ideas
 
-The page says "epic" wherever it said "project" for an epic.
+`ideas` holds the open ideas with no spec that are not items. `identity.idea_heads` also yields the
+heading text. `title` is cut at 160 characters. `explored` is true when `:EXPLORED:` is 1 or more
+(`explore.explored_count`) or the state is `INCUBATE`. `follow_up` is true when the heading starts
+with a follow-up marker of `agentic/followups.py` (`nwfu:`, `nwfug:`, `wtfu:`, `wtfug:`). `updated`
+is `:UPDATED:`, else `:CREATED:`, else `""`. Newest first, ties by id descending.
 
-In All projects, projects with no item share one final line headed "Nothing running or queued", each
-entry its tag and open-idea count, linking to its view. The page never says "only ideas". Selected
-alone, such a project shows its heading with "nothing running or queued" and its ideas.
+Idea ids and titles here are local output only (SPEC-0535).
 
-### Page: blocks, arrows and layout
+### Projects
 
-- A block reads `IDEA-n / SPEC-n`, `IDEA-n / no spec yet` or `no idea / SPEC-n`; each side is
-  `white-space: nowrap`, so a line breaks only at ` / `. Campaigns with no idea or spec keep their
-  own names. Titles are at most two lines.
-- Ideas have their own quiet style (dotted grey border). Abandoned (`stopped`) items are never green.
-- Every `needs` link has an arrow. An item with `holds >= 1` and no unmet wait is a blocker: heavier
-  border, heavier arrows out of it, and "Holds up N".
-- A `remote_waits` entry is a small link on the waiting block, with the other project's tag and the
-  item's numbers, to `#/roadmap/<that project>`; following it lights the target. `other_waits` read
-  `Waits for <ref> (<why>)`.
-- **Long chains.** A lane with five or more columns puts its head above the graph, which then has the
-  full width. Columns are at least 160px. When they do not fit, `lanes.js` wraps them into bands, and
-  a line between bands runs through the gap between the bands to its target. At 760px and narrower,
-  columns stack as in the mockup. Nothing is clipped and the page never scrolls sideways.
-- **Fewer crossings.** `lanes.layout` orders each column by barycenter sweeps (four down and up),
-  keeps the order with the fewest crossings, the current order included, and breaks ties by the
-  current rule (holds, then id), so the result is the same on every build.
-- **Idea chains in All.** A connected chain made only of ideas is left out of the lanes; each project
-  shows one line, `N ideas in order` with Show. With one project selected they are open.
-- **Hover and keyboard focus** light the whole chain, cross-project links included, and show one card:
-  title, state, epic, "Waits for", "Holds up". No card while a block is selected, none at 760px and
-  narrower; Escape, leave and blur remove it. Click keeps the SPEC-0636/0637 panel; a block with no
-  `row` shows no action.
-- **Key**, one line: must finish first, running, parked, nothing in its way, not started, idea.
+`projects` lists every project with an item or an idea, ordered by parked, then items, then ideas
+(each descending), then name. `parked`, `running` and `queued` count its items by `section`; `items`
+and `ideas` count its entries in `map.items` and `ideas`. An item or idea whose project reads
+`"not recorded"` is listed under the name `"not recorded"`.
 
-### Page: "Ideas without a spec"
+### Color slots
 
-Heading with the count of ideas that are not follow-ups, and the words "no order recorded". The page
-never calls these ideas independent. Folded in All, open when one project is selected. It holds a
-search box (id and title, ignoring case, within the chosen filter), filters "Ideas n" (default,
-follow-ups left out), "Explored n" (no follow-ups) and "Review follow-ups n" (only when there are
-some), at most 15 small blocks (6 at 760px and narrower), and "Newer" / "Older" with
-`a to b of n`. Only the shown page of blocks is in the DOM. An empty result reads "No idea matches."
-Filter, search and page survive a refresh of the document.
+`src/nightwright/project_colors.py` stores `{name: slot}` in `<data_dir>/project-colors.json`, slots
+0 to 7. A project seen for the first time gets the lowest unused slot (the internal project first,
+then by name among those new in one build), or the least used one when all are taken. A stored slot
+is never reassigned, so a human may edit the file. `"not recorded"` gets no stored slot and reads
+`"none"`. The write is atomic and happens only when a new project appears; if the file cannot be read
+or written, the build still succeeds, and an unreadable file is not overwritten. This is the one
+write a roadmap build makes; the docstring of `agentic/dashboard/roadmap.py` says so. If IDEA-1669
+has already landed a stored project color slot, `projects[].slot` is read from it and this module is
+not added.
 
 ## Alternatives considered
 
 - **Extend `sections` with ideas and other projects, as the mockup does**: it changes the CLI text
-  and the SPEC-0637 rows. A separate `map` leaves both alone.
-- **One graph drawn across project sections**: long lines across a tall page cannot be followed; a
-  tagged link can.
-- **Overlay arrows between separate epic lanes**: lines would cross lane heads; merging the joined
-  epics reuses the column layout.
+  and the SPEC-0637 rows. Separate keys leave both alone.
+- **Let the page join rows, ideas and records itself**: the parent epic requires one resolver and no
+  screen joining ids.
 - **Colors from the project name or list position**: a color would change or collide when projects
   are added.
 
 ## Acceptance criteria
 
-- [ ] The roadmap document has `projects`, `map` and `ideas` as described, and `summary` and
-      `sections` are what they were before for the same data.
-- [ ] Unfinished specs of Meta-Tools, outbox and project repos appear as items.
+- [ ] The roadmap document has `projects`, `map` and `ideas` as described, `summary` and `sections`
+      are what they were before for the same data, and two builds give identical bytes.
+- [ ] Unfinished specs of Meta-Tools, outbox and project repos, live campaigns and open ideas joined
+      by a wait appear as items, one per piece of work.
 - [ ] Every unmet recorded wait of an item is in exactly one of `needs`, `remote_waits` or
-      `other_waits` and is visible on the page; waits of ideas, to and from specs and campaigns,
-      included.
+      `other_waits`, waits of ideas to and from specs and campaigns included, and `holds` counts
+      dependents across projects and through cycles.
 - [ ] An epic's counts and items include members recorded on either side (SPEC-0651 fixture: 10
-      members, 6 finished), and a wait between two epics of one project is an arrow.
-- [ ] Each project has one stored color slot that does not change when a project is added; its tag is
-      real text and passes the contrast check in light and dark.
-- [ ] The selector lists All projects then each project with its parked count; `#/roadmap/<name>`
-      survives reload and Back, the header link returns to All, and at 390px it is a `select`.
-- [ ] Sections and their groups appear in the stated order, headings are sticky on desktop only, and
-      the page calls epics "epic".
-- [ ] A cross-project wait is a tagged link that reaches the other item.
-- [ ] Blockers have heavier arrows and "Holds up N"; idea blocks have the quiet style; abandoned
-      items are not green; titles are at most two lines; "no spec yet" never breaks inside a word.
-- [ ] A chain of 9 columns is wholly visible at 1440px, wrapped, with a line for each wait.
-- [ ] The column ordering has no more crossings than the previous order, and none for a two-column
-      graph that can be drawn without them.
-- [ ] In All, an idea-only chain is one `N ideas in order` line with Show; in its project view it is
-      open.
-- [ ] Hover and keyboard focus light the chain and show the card, under the stated conditions, and the
-      one-line key is present.
-- [ ] The ideas group is folded in All and open in a project view, says "no order recorded", holds at
-      most 15 blocks (6 at 390px), pages, searches, filters by Explored, and shows follow-ups only
-      under their own filter.
-- [ ] With 219 ideas and 171 follow-ups, the open group's height equals its height with 16 ideas.
-- [ ] Projects with no item share the "Nothing running or queued" line, and "only ideas" appears
-      nowhere.
-- [ ] At 1440px and 390px, light and dark, with 2 and 8 projects and 0 and 400 ideas, the page does
-      not scroll sideways.
+      members, 6 finished), and each epic has its `row` or `"none"`.
+- [ ] `ideas` holds exactly the open ideas with no spec that are not items, with `explored`,
+      `follow_up` and order as described.
+- [ ] `projects` has the stated counts and order, with `"not recorded"` for items and ideas with no
+      project.
+- [ ] Each named project has a stored color slot that does not change when a project is added, and an
+      unreadable or unwritable slot file does not fail the build.
 
 ## Test plan
 
-- **`tests/test_roadmap_map.py`** (new, `pytestmark = pytest.mark.fast`): a fixture built on
-  `tests/identity_fixtures.py` with two projects, an outbox and a repo spec, a cross-project wait, a
-  cross-epic wait, the SPEC-0651 members, idea waits to and from specs and campaigns, unresolved and
-  dropped targets, follow-up and explored ideas, and an idea with no project. Asserts the items,
-  wait buckets, `holds`, epic counts, `ideas` fields and order, `projects` counts, unchanged
-  `summary` / `sections`, identical bytes on two builds, and color slots (stable, ninth project,
-  unwritable file).
-- **`tests/test_dashboard_roadmap_layout.py`** (new, `pytestmark = pytest.mark.fast`): headless
-  Chromium in the way of `tests/test_dashboard_layout.py`, skipped without Chromium. At 1440 and
-  390px, light and dark, with 2 and 8 projects, 0 and 400 ideas and a cross-project wait: no sideways
-  scroll, selector form, sticky headings, a 9-column chain inside the viewport, "no spec yet" on
-  unbroken words, two-line titles, at most 15 / 6 idea blocks and equal group height for 16 and 390
-  ideas.
-- **`tests/js/page_logic.test.js`** (run by `tests/test_dashboard_page_logic.py`): update the roadmap
-  tests and add: route per project and unknown name, group order, merged epic lane, remote link,
-  blocker and abandoned classes, idea-chain fold, hover and focus card and Escape, filters, search,
-  paging and state kept across a refresh, the "Nothing running or queued" line, and `lanes.layout`
-  crossing counts and band wrapping.
-- **`tests/test_dashboard_roadmap.py`** and **`tests/test_roadmap_view.py`**: still pass; the endpoint
-  still equals the CLI document.
-- **Tiers and contrast:** `python3 tools/test_tiers.py --check` exits 0, and
-  `python3 tools/dashboard_contrast.py` exits 0.
-- **Manual verification:** open the dashboard served from this branch against the live data; compare
-  All projects, Meta-Tools, boardwright, jerome and the phone width with the captures, follow one
-  cross-project link if present, and check that boardwright's crossings are fewer than in
-  `roadmap-boardwright.png`. Record the result under *As shipped*.
+- **`tests/test_roadmap_map.py`** (new, `pytestmark = pytest.mark.fast`), on a fixture built on
+  `tests/identity_fixtures.py` with two projects, an outbox and a repo spec, and the SPEC-0651
+  members:
+  - items: each kind, one item for a spec or idea with its campaign, `row`, `section`, keys;
+  - waits: cross-project, cross-epic, idea to and from specs and campaigns, a no-epic item waiting on
+    an epic item, an item held only by another project, a transitive wait, a cycle, unresolved and
+    dropped targets, and `holds`;
+  - epics: an outbox epic (`row` is `"none"`) and an internal epic with a member that is only an
+    idea on its Breakdown (map counts include it, the row's `parts` do not);
+  - ideas: follow-up, explored, no project, order; `projects` counts and order;
+  - color slots: stable after a new project, ninth project, unreadable and unwritable file;
+  - unchanged `summary` and `sections`, identical bytes on two builds.
+- **Regression:** `tests/test_dashboard_roadmap.py`, `tests/test_roadmap_view.py`,
+  `tests/test_identity.py` and `tests/test_dashboard_page_logic.py` pass; the endpoint still equals
+  the CLI document.
+- **Tiers:** `python3 tools/test_tiers.py --check` exits 0.
+- **Manual verification:** run `uv run nw queue roadmap --json` on the live data; check that
+  SPEC-0651 has its members, that each project with unfinished work is in `projects`, and that
+  `project-colors.json` has one slot per named project. Record the result under *As shipped*.
 
 ## Rollout / migration
 
-Read-only page change. `project-colors.json` is created on the first build. Reverting the change
-restores the old page; the file is then unused. A running dashboard picks up the page on restart.
+The change only adds keys, which the current page ignores. `project-colors.json` is created on the
+first build. Reverting removes the keys; the file is then unused.
 
 ## Split remainders
 
-None.
+- Roadmap page by project (selector, sections, blocks and waits) — needs this spec. Parent
+  SPEC-0676, source IDEA-1675; look as in docs/design/project-identity.
+  Criteria: every unmet wait is visible and a wait between epics is an arrow; tags are real text in
+  the slot colors and pass contrast in light and dark; selector (All projects, parked counts,
+  `#/roadmap/<name>` across reload and Back, native select at 390px); section order, sticky desktop
+  headings, epics called "epic"; a cross-project wait is a tagged link; blocker arrows and "Holds up
+  N", quiet idea blocks, abandoned not green, two-line titles, "no spec yet" never broken in a word;
+  a panel for every block; no sideways scroll at 1440 and 390px, light and dark, with 2 and 8
+  projects.
+  Lanes: a lane is a set of items of one project joined by `needs`, together with every other item
+  of the epics in it; a lane holding any epic item is an epic lane (its head lists those epics, and
+  blocks with no epic read `no epic`), else a "No epic" chain. An item with no `needs` link either
+  way, no `remote_waits`, no `other_waits` and `holds` 0 goes to "No dependencies"; any other item
+  with no `needs` link goes to its epic lane if it has a known epic, else to "No epic". Test a
+  no-epic item waiting on an epic item and an item held only by another project.
+  Panel: a block with a `row` opens the panel as today, with the item's waits where they differ from
+  the row's; a block without one shows its numbers, full title, state words from `section`, "Waits
+  for" (needs, remote_waits, other_waits), "Holds up" (from the other items' waits) and "Part of:
+  <epic>", with no marks, campaign link or action.
+  Epic cards: a card for an epic with a `row` uses the SPEC-0639 words, counts and action of that
+  row; any other reads `n of m finished` (plus `, r dropped`) from `map.epics`, or `No parts yet`
+  when m is 0, with no action. Lane heads use `map.epics` counts. Test an outbox epic and an internal
+  epic with a Breakdown-only idea member.
+- Roadmap lane layout (fewer crossings and wrapped long chains) — `lanes.js`; before or after the
+  page. Every `needs` link is drawn, or implied by drawn lines or cycle membership, as in SPEC-0638,
+  and a block in a cycle reads `In a cycle with <ids>`. A 9-column chain is wholly visible at 1440px,
+  wrapped, with every wait drawn or implied by drawn lines. Column ordering never has more crossings
+  than the previous order, and has none for these two-column fixtures: two interleaved chains, a
+  fan-out with a fan-in, and the boardwright graph reduced to two columns. Test a transitive wait and
+  a cycle.
+- Roadmap ideas (bounded group, idea-chain fold and hover card) — needs the page. "Ideas without a
+  spec": folded in All, open for one project, "no order recorded", never called independent; search,
+  Ideas and Explored filters, follow-ups only under their own filter; at most 15 blocks (6 on a
+  phone) with paging; same height for 16 ideas and for 219 plus 171 follow-ups; no sideways scroll
+  with 0 and 400 ideas. Projects with no item share one "Nothing running or queued" line, never
+  "only ideas". In All, an idea-only chain is one `N ideas in order` line with Show. Hover and focus
+  light the chain and show a small card; a one-line key.
 
 ## Definition of done
 
