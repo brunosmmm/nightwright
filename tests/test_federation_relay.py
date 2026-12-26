@@ -501,7 +501,6 @@ def _render(payload, width):
 
 
 def test_status_all_hosts_filters(tmp_path, monkeypatch):
-    monkeypatch.setattr(Q, "_age", lambda *a, **k: 0)   # payloads are compared: no live ages
     hub = _status_cfg(tmp_path)
     store.create_campaign(hub, {"id": "LOC-1", "kind": "implement", "state": "IMPLEMENTING",
                                 "spec_id": "SPEC-0001", "project": "P", "priority": 3,

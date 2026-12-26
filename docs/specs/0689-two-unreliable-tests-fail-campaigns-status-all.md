@@ -191,6 +191,14 @@ boundary stays pinned by the view test.
   spans the pid read and the replace or unlink. It failed with `_write_locked`, and then
   `remove_server_record`, changed to release the lock in between; `test_dashboard_lifecycle.py`
   passes on the shipped code.
+- After a rebase, `test_status_all_hosts_filters` failed (`age_s` 0): the base had gained a
+  `Q._age` patch returning 0 at the top of the test (`c872f11f`, SPEC-0682), which the frozen
+  clock then wrapped. The patch was removed. GATEJOB-5100 then ran the two target tests 50 times
+  in a row under CPU load on `morais-server`: `50 of 50 green`, exit 0.
+- The test files listed above then gave 184 passed, 2 skipped, 1 failed:
+  `test_server_writes_nothing_outside_its_directory` finds `project-colors.json` and its lock in
+  the data dir. It fails the same way with this spec's product changes reverted to the base
+  (`d1921480`), and is not fixed here.
 
 ### As shipped (2026-12-26)
 
