@@ -3235,6 +3235,22 @@ function reviewDoc(rounds) {
   return d;
 }
 
+test("SPEC-0672 a reviewer's preview shows the shown round's score, also after a round without a review", DRILL_SKIP, async () => {
+  const d = reviewDoc([{ kept: 1 }, { kept: 1 }, { kept: 1 }]);
+  d.facts.rounds.shift();                                   /* round 1 failed its gates: no review */
+  d.facts.rounds.forEach((r, k) => r.reviewers.forEach((x) => { x.score = [71, 93][k]; }));
+  const t = await openDrill(d);
+  const says = () => {
+    const node = runBox(t, "rev:" + THREE[0]);
+    node.fire("mouseenter");
+    return t.doc.getElementById("drill-tip").children.map((e) => e.textContent);
+  };
+  assert.equal(says()[1], "Score 93, pass");
+  byKey(t, "drill-rounds", "round:2").fire("click");
+  assert.equal(says()[0], "Conformance reviewer, round 2");
+  assert.equal(says()[1], "Score 71, pass");
+});
+
 test("SPEC-0662 the three reviewers read by their short names in the drawing, the pane and previews", DRILL_SKIP, async () => {
   const t = await openDrill(reviewDoc([{ kept: 3 }]));
   const box = (p) => runBox(t, "rev:" + p);

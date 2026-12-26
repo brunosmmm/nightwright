@@ -3117,7 +3117,7 @@ function createApp(env) {
         var x = (r.reviewers || []).filter(function (y) { return y.persona === bx.persona; })[0];
         return x && typeof x.score === "number" ? x.score : null;
       }).filter(function (s) { return s !== null; });
-      var now = (((d.facts && d.facts.rounds || [])[(n || 1) - 1] || {}).reviewers || [])
+      var now = ((runLib.reviewOf(d.facts, n) || {}).reviewers || [])
         .filter(function (y) { return y.persona === bx.persona; })[0];
       return [name + at_, now && typeof now.score === "number" ? "Score " + now.score + ", " + now.verdict : bx.lines[0],
               bx.runs.length ? took + ", " + spentOn(bx.runs) : "",

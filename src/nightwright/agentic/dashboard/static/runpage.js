@@ -508,10 +508,14 @@
       svg.appendChild(el("path", "run-arrow", { d: "M" + (back - 7) + " " + (foot + 10) + "h14l-7 -8z" }));
       chip((out + back) / 2, lane, "↩ " + model.regate.text, "run-regate-text");
     }
-    if (model.letThrough) {      /* the mockup's chip, below the line into Closing */
-      var into = X[7] - gap / 2, below = mid + nh / 2 + 18;
-      path("run-leader", "M" + into + " " + mid + "V" + (below - 10), 1);
-      chip(X[7] - 6 - (model.letThrough.length * 6.6 + 12) / 2, below, model.letThrough, "run-through-text");
+    if (model.letThrough) {      /* clear of every box: above Closing, on a stem like Divergence's */
+      var said = model.letThrough.split(" · "), high = said.length * 15 + 7, over = mid - nh / 2 - 10 - high;
+      var cx = X[7] + nw / 2, half = Math.min(nw / 2 + 13, gap - 16 + nw / 2, 72);
+      path("run-line run-leader", "M" + cx + " " + (over + high) + "V" + (mid - nh / 2), 1.5);
+      svg.appendChild(el("rect", "run-chip", { x: cx - half, y: over, width: half * 2, height: high, rx: 9 }));
+      said.forEach(function (t, k) {
+        svg.appendChild(el("text", "run-through-text", { x: cx, y: over + 15 + k * 15, "text-anchor": "middle" }, t));
+      });
     }
 
     function node(b, left, y, width, height) {
@@ -533,7 +537,13 @@
       var y = b.id === "divergence" ? above : sub ? low : mid - nh / 2;
       var g = node(b, left, y, nw, sub ? small : nh);
       text(g, "run-title", left + 10, y + (sub ? 16 : 21), b.title);
-      text(g, sub ? "run-muted" : "run-text", left + 10, y + (sub ? 31 : 42), b.lines[0] || "");
+      var said = b.lines[0] || "", passed = !sub && said.indexOf("✓ ") === 0;
+      var row = el("text", sub ? "run-muted" : "run-text", { x: left + 10, y: y + (sub ? 31 : 42) }, passed ? undefined : said);
+      if (passed) {              /* the tick is green, its word is not */
+        row.appendChild(el("tspan", "run-tick", {}, "✓"));
+        row.appendChild(el("tspan", "", {}, said.slice(1)));
+      }
+      g.appendChild(row);
       if (!sub && b.lines[1]) text(g, "run-muted", left + 10, y + 60, b.lines[1]);
       if (!sub && b.lines[2]) text(g, "run-muted", left + 10, y + 76, b.lines[2]);
       if (!sub && b.time !== null && most > 0) {

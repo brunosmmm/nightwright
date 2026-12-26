@@ -398,19 +398,29 @@ test("drawn: the current box, the steps not reached and the three mark kinds", (
     ["is-minor", "circle"], ["is-nit", "circle"]]);
 });
 
-test("drawn: the red line back, and the let-through label on the line into Closing", () => {
+test("drawn: the red line back, and the let-through label above Closing, clear of every box", () => {
   const d = document_([{ review: "fail", close: "failed" }, { review: null }]);
   const svg = draw(d, 1);
   assert.equal(cls(svg, "run-back").length, 1);
   assert.equal(cls(svg, "run-back-text")[0].textContent, "↩ final checks failed");
-  const label = cls(svg, "run-through-text")[0];
-  assert.equal(label.textContent, "scored 72, needs 80 · let through");
-  const closing = Number(cls(boxIn(svg, "close"), "run-box")[0].getAttribute("x"));
-  const leader = cls(svg, "run-leader")[0].getAttribute("d").match(/^M([\d.]+) /);
-  assert.ok(Number(leader[1]) < closing && Number(leader[1]) > closing - 60, leader[1]);
-  assert.ok(Number(label.getAttribute("y")) > 180 && Number(label.getAttribute("x")) < closing + 60);
+  const said = cls(svg, "run-through-text");
+  assert.deepEqual(said.map((t) => t.textContent), ["scored 72, needs 80", "let through"]);
+  const num = (e, k) => Number(e.getAttribute(k));
+  const closing = cls(boxIn(svg, "close"), "run-box")[0], frame = cls(svg, "run-frame")[0];
+  const chip = cls(svg, "run-chip").find((r) => num(r, "y") + num(r, "height") < num(closing, "y"));
+  assert.ok(chip, "above Closing");
+  assert.ok(num(chip, "x") > num(frame, "x") + num(frame, "width"), "right of the Review frame");
+  assert.ok(num(chip, "x") + num(chip, "width") <= num(svg, "width"), "inside the drawing");
+  assert.ok(said.every((t) => num(t, "y") > num(chip, "y") && num(t, "y") < num(chip, "y") + num(chip, "height")));
   const last = draw(d, 2);
   assert.equal(cls(last, "run-back").length + cls(last, "run-through-text").length, 0);
+});
+
+test("drawn: the tick of a passed gate is a part of its own, so it can be green", () => {
+  const svg = draw(document_([{ review: "pass", close: true }]), 1);
+  const ticks = cls(boxIn(svg, "gates"), "run-tick");
+  assert.deepEqual(ticks.map((t) => t.textContent), ["✓"]);
+  assert.ok(boxIn(svg, "gates").textContent.includes("✓ passed"));
 });
 
 test("sent back: a passed review without a closing visit; no score part without the scores", () => {

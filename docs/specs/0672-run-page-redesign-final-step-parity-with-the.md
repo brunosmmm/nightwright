@@ -2,11 +2,11 @@
 id: SPEC-0672
 title: "Run page redesign, final step: parity with the approved mockup, checked picture by picture"
 short_title: "Run page: parity with the mockup"
-status: in-progress
+status: done
 owner: user
 kind: feature
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-26
 source_idea: IDEA-1634
 tags: [dashboard]
 depends_on: [SPEC-0658, SPEC-0657, SPEC-0662]
@@ -218,24 +218,24 @@ The live page matches each number within 2 px. A header banner is outside this t
 
 ## Acceptance criteria
 
-- [ ] `tests/js/parity_shots.js` produces the pairs of section 1 (three campaigns, three sizes,
+- [x] `tests/js/parity_shots.js` produces the pairs of section 1 (three campaigns, three sizes,
   light and dark, every round, every item kind, hover previews, highlighted finding) with no
   unexplained `missing` state.
-- [ ] The test record has the final table with every difference seen, each `fix` or `keep`, and
+- [x] The test record has the final table with every difference seen, each `fix` or `keep`, and
   every `keep` names live data, accessibility or a dated human decision.
-- [ ] The pairs taken after the fixes were all looked at, and they show no difference that is not
+- [x] The pairs taken after the fixes were all looked at, and they show no difference that is not
   a `keep` row.
-- [ ] Every `fix` row of section 3 is true on the live page.
-- [ ] At 1280x680 and 1440x900 the boxes of section 5 match within 2 px.
-- [ ] The run facts only gain fields; each new text field is free of control characters and ANSI
+- [x] Every `fix` row of section 3 is true on the live page.
+- [x] At 1280x680 and 1440x900 the boxes of section 5 match within 2 px.
+- [x] The run facts only gain fields; each new text field is free of control characters and ANSI
   escapes, and the page script neither parses event text nor uses `innerHTML` for campaign text.
-- [ ] At 1280x680 and larger there is no page scroll and nothing overflows sideways, for a
+- [x] At 1280x680 and larger there is no page scroll and nothing overflows sideways, for a
   running, a parked, a merged campaign and one with more than 20 findings, also with a long item
   open.
-- [ ] At 390x844 there is no sideways page overflow, the `Campaigns` link is reachable and every
+- [x] At 390x844 there is no sideways page overflow, the `Campaigns` link is reachable and every
   target in `#drill` is at least 44 px high and wide.
-- [ ] The page logs no CSP violation or console error in any captured state, in either theme.
-- [ ] The home, roadmap and "Across all campaigns" views look as before.
+- [x] The page logs no CSP violation or console error in any captured state, in either theme.
+- [x] The home, roadmap and "Across all campaigns" views look as before.
 
 ## Test plan
 
@@ -290,22 +290,25 @@ Expected: both pages look the same apart from the `keep` rows.
 The affected tests pass at the queue's close gate; the home, roadmap and aggregate tests pass
 without edits.
 
-### Test record (2026-12-25)
+### Test record (2026-12-26)
 
 **Ran and passed**
 
-- `uv run pytest -q tests/test_run_facts.py tests/test_dashboard_page.py tests/test_dashboard_layout.py tests/test_dashboard_assets.py`; the layout tests ran in Chromium (no skip), including the section 5 boxes on the mockup and on four fixtures at both sizes.
-- `node --test tests/js/*.test.js` for runpage, runpanels, runitems and page_logic.
-- `python3 tools/test_tiers.py --check`.
-- `node tests/js/parity_shots.js` against this worktree's `make_server` on a loopback port (`nw dashboard` has no serve or port option), with the real ledger.
+- `NW_CHROMIUM=... uv run pytest -q` on `test_dashboard_layout.py`, `test_dashboard_tokens.py`, `test_dashboard_assets.py`, `test_dashboard_page.py`, `test_run_facts.py` and `test_dashboard_page_logic.py`: 169 passed, 1 skipped (the manual stub at `test_dashboard_page.py:205`), 1 failed. The failure was the list of allowed uses of the amber token, which lacked the hovered decision; with that entry added, `test_dashboard_tokens.py` and `test_dashboard_assets.py` pass (75). The layout tests ran in Chromium, they did not skip.
+- `node --test` on `runpage`, `runpanels` and `runitems`: 82 passed. `page_logic` ran through its pytest wrapper.
+- `node tests/js/parity_shots.js` in `NW_SHOTS_ONLY` chunks, against this worktree's `make_server` on a loopback port with the real ledger (`nw dashboard` has no serve or port option).
 
-**Pairs looked at** (1440x900 light): SPEC-0643 rounds 1 and 4, SPEC-0646 round 1; after the fixes SPEC-0643 round 4 and its opened Spec, Implement, Gates, Closing, Spec review, Gate triage, reviewer, finding, packet and Closing bar.
+**Pairs looked at:** all 252 of the matrix, as contact sheets with the mockup left and the page right. At 1440x900 and 1280x680, light and dark: SPEC-0643 rounds 1 to 4, SPEC-0520 rounds 1 and 2, SPEC-0646 round 1, the highlighted finding of each, every opened item (finding, spec, spec review, implement, gates, gate triage, packet, reviewer, collator, triage, divergence, closing, decision, and the bars of spec, implement, gates, review, closing and parked) and every hover preview. At 390x844, light and dark: the same rounds and opened items; hover is not taken there. The last small style fixes (split bar colour, decision hover, the count under the criteria) were made after that; the packet, collator, spec and decision views they touch were taken again, and a sample in both themes and at all three sizes was looked at.
 
-Also looked at: SPEC-0643 round 4 at 1280x680 dark and 390x844 light; home, roadmap and Across all campaigns at 1440x900 light, before against after (only live data differs).
+**`missing`:** only the bar views at 390 px. Bars are not controls there: a whole row is the 44 px target (accessibility).
 
-**Script runs:** the full matrix hit a 10-minute limit after 237 pairs; a subset run (1280x680 dark, 390x844 light, other views; 79 pairs) finished with no console error or CSP violation, and `missing` only for the five bar views at 390 px, where the bars are not controls (44 px rows open them: accessibility).
+**Console:** no CSP violation or script error. Six captures logged a 503 "too many streams" because three capture runs shared one server; taken alone, those states logged nothing.
 
-**Not done:** most pairs after the fixes were not looked at (SPEC-0520, hover previews, highlight, divergence, triage, collator, decision and most bar views), the other views' dark and 390 px pictures were not compared, and the manual hover/click pass and running/parked checks by hand were not made. The table below is therefore complete only for what was looked at.
+**By hand** (scripted mouse and keyboard, in Chromium), on parked IDEA-1630 (27 findings), parked IDEA-1634 (33), merged IDEA-1606 (37) and parked BOARDWRIGHT-0002 (95 findings, 6 rounds): at 1280x680 no page scroll or sideways overflow with any box or finding open; every box opens; back returns to the list; the preview shows and hides; a hovered mark lights its row; round 1 can be chosen; the parked card and its time chart swap. BOARDWRIGHT-0002's last round has no marks to hover. At 390x844 no sideways overflow, `Campaigns` visible, no target in `#drill` under 44 px.
+
+**Running campaign:** none was running, so a real one was not checked. Instead: the layout tests' running fixture, and two copies of this campaign's ledger cut off during implementation and during review, served from a separate data folder. Same checks, same result. Their "timed out" labels come from later run files in the copied folder.
+
+**Other views:** home, roadmap and "Across all campaigns", main against this branch, at 1440x900 and 390x844 in dark, and 1440x900 in light on an earlier build of this branch: the same.
 
 | Difference (live against mockup) | Decision | Reason |
 |---|---|---|
@@ -331,7 +334,7 @@ Also looked at: SPEC-0643 round 4 at 1280x680 dark and 390x844 light; home, road
 | Time axis has 30 minute ticks below the Decisions row, not the mockup's ticks above it | fix | mockup |
 | Time rows, bar heights and which bars carry a label differ | fix | mockup |
 | Spec bars lie left of the Round 1 band | fix | mockup |
-| Durations differ by about a minute (`1h 33m` against `1h 34m`) | keep if the ledger values differ; fix if rounding or summing differs | live data |
+| Durations differ by about a minute (`1h 33m` against `1h 34m`) | fix: it was rounding; the page now reads `1h 34m` | mockup |
 | Findings rows have separator lines and larger text; group labels are larger and lack the comma (`Still open 6`) | fix | mockup |
 | `All events` link in the Findings header | keep | live data: the only way to the event log, which the mockup's data lacks |
 | Every view: tile labels `time`, `cost`, `result`, `verdict`, `outcome`, `score` | fix: each view's labels as the mockup's (`working`, `spent`, `reviewing`, `with waiting` and so on) | mockup |
@@ -359,27 +362,47 @@ Also looked at: SPEC-0643 round 4 at 1280x680 dark and 390x844 light; home, road
 | Decision: opens a view of its own | fix at 821 px and up: hover and focus show the mockup's tooltip, activating opens nothing. Keep the view at 820 px and below | mockup; accessibility (no hover on touch) |
 | Time chart: visits of one stage were separate bars, the initial queue was drawn, a gate triage of the final checks sat on the Gates row | fix | mockup |
 | Gates box, view and "with waiting" counted the triage of the final checks | fix | mockup |
-| Durations in home, roadmap and aggregate still cut down | keep | not the campaign page (Non-goals) |
 | Opened item: larger body type, darker tracks, small severity marks, outlined split bar, life line without dots, plain Suggested fix | fix | mockup |
 | Opened item: finding status not bold; code in backticks shown raw in steps | fix | mockup |
 | Opened time bar: from-to and persona lines above the tiles | fix: removed | mockup |
 | Opened item: the runs and their cost under the view | keep, folded under "Runs and cost" | live data: the way to a run's record, which the static mockup lacks |
-| At 390 px the time chart is drawn 900 px wide and swipes; the mockup fits it to the screen | fix, NOT DONE | mockup (SPEC-0650 tests pin the swiping chart) |
-| At 390 px the campaign id sits on its own line above the title; header links wrap to a second row | fix, NOT DONE | mockup |
+| At 390 px the time chart is drawn 900 px wide and swipes; the mockup fits it to the screen | fix: it fits the screen | mockup |
+| At 390 px the campaign id sits on its own line above the title; header links wrap to a second row | fix: the id runs into the title and the header is one row | mockup |
 | At 390 px the identity title was cut off | fix: it wraps | mockup |
 | Send-back label: "all reviewers passed" after the score when the score alone failed | keep | live data: the mockup's rounds lack the case |
+| At 390 px the mockup hides both header links; the page keeps `Campaigns` and hides `Roadmap` | keep | accessibility: with the `←` link gone it is the only way back, and AC8 requires it; `Roadmap` is one tap further, on the main page |
+| At 390 px the time rows are 44 px high, and round buttons, criteria, rows and `Show all` are larger | keep | accessibility: 44 px targets |
+| At 390 px opening an item scrolls to it and moves the focus there | keep | accessibility |
+| At 390 px the cost goes to its own line beside a long state word | keep | live data: the mockup only has short ones |
+| Focus outline on `← Findings` after opening an item | keep | accessibility |
+| An opened item's red and green bars drawn blue (regression of this branch) | fix | mockup |
+| A reviewer's preview showed another round's score after a round without a review (regression of this branch) | fix | mockup |
+| Let-through chip covered the line and ran past the box | fix: two lines above Closing on a short stem | live data for the fact, mockup for the style |
+| Passed gate's tick not green; regate line too strong | fix | mockup |
+| Identity figures not at the right edge; cost gap | fix | mockup |
+| Opened item: gaps between tiles, headings, steps, icons and bars; step line; the count under the criteria | fix | mockup |
+| Split bar darker than the mockup's in dark | fix | mockup |
+| Hovered decision not amber, on a grey square | fix | mockup |
+| Decision marks: the page has one more at the same minute, so the first hovered one can differ | keep | live data |
+| Parked preview adds why it parked; time preview adds queued and parked time; typical cost differs | keep | live data |
+| Collator view: order of two findings | keep | live data |
+| SPEC-0520 round 2 says `done` under Implement | keep | live data |
+| Parked card larger than the page's type; bar hint shown while the card covers the chart | fix | the mockup's type |
+| `No findings recorded.` touched the pane's edge | fix | the mockup's spacing |
 | Failed-reload text and "ledger incomplete", "Notes" on the identity line and flow header | keep | live data |
 
 ## Rollout / migration
 
 No data migration; the run facts gain fields only. Restarting the dashboard service picks up the page.
 
-### As shipped (2026-12-25)
+### As shipped (2026-12-26)
 
 - The run facts gain `steps` (the story's lines, shortened and cleaned, built server-side) and `commits[].title`. The initial queue wait is left off the time chart and a later wait joins the bar before it.
 - A step list is left out of the Implement view unless it has a note, finding, park or resume.
 - A gate triage that ran after closing is counted with Closing, not Gates.
 - An opened item's runs and cost are folded under "Runs and cost".
+- The let-through chip is two lines above Closing. On phones the header keeps `Campaigns` and drops `Roadmap`.
+- The final pass (picture check, two regressions, spacing and colours) was finished by hand on this branch after the campaign parked at its loop limit, agreed with the project steward.
 
 ## Split remainders
 
@@ -387,11 +410,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] `### As shipped` records what shipped where it differs from this spec.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] `### As shipped` records what shipped where it differs from this spec.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

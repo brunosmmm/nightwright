@@ -210,6 +210,13 @@ def test_timeout_unreached_no_data_and_finding_marks():
     assert declared(".findings .is-resolved")["opacity"] == "0.65"
 
 
+def test_the_run_page_bar_colour_leaves_failed_and_passed_bars_alone():
+    """SPEC-0672: the page's blue must not outrank the red and green of an opened item's bars."""
+    blue = [s for selectors, decls in rules() for s in selectors
+            if s.startswith("body.is-run .it-fill") and "background" in decls]
+    assert blue and all(":not(.is-ok)" in s and ":not(.is-fail)" in s for s in blue), blue
+
+
 def test_wait_and_fail_are_used_only_where_stated():
     assert {s for s in users_of("--c-wait") if not s.startswith("body.home")} == {
         ".dot.amber", ".swatch-wait",
@@ -224,7 +231,8 @@ def test_wait_and_fail_are_used_only_where_stated():
         ".item-body .it-step.is-there", ".item-body .it-ac.is-partly",        # SPEC-0657
         ".it-steps li.is-warn .it-icon",
         "body.is-run .item-body .it-step.is-there",           # SPEC-0672: the campaign page's look
-        "body.is-run .item-body .it-step.is-there::before"}
+        "body.is-run .item-body .it-step.is-there::before",
+        "body.is-run .tc-mark:hover .tc-diamond"}             # SPEC-0672: the mockup's hovered decision
     assert {s for s in users_of("--c-fail") if not s.startswith("body.home")} == {".pane-sev.is-hi", ".tc-bar.is-bad .tc-fill",     # SPEC-0650
                                     ".dot.red", "progress.crit", ".live.is-offline", ".msg.err",
                                     ".tone-bad", ".tl-kid.tone-bad",
