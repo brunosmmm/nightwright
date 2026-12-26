@@ -3,9 +3,12 @@ campaign leaves the park, the notifier and the reminders. Nothing real is notifi
 notifier and `shutil.which` are monkeypatched."""
 import datetime as dt
 import json
+import threading
 
 import pytest
 
+import waits
+from identity_fixtures import Store
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import events as E
 from nightwright.agentic import lease as L
@@ -692,12 +695,14 @@ def test_text_answer_by_steward_and_pinned_notes(tmp_path):
     _parked(cfg)
     _esc(cfg)
     long = "line one\n  line two " + "x" * 300
-    plan, rec = _answer(cfg, text=long, note="n" * 250, by="steward:Meta-Tools")
+    plan, rec = _answer(cfg, text=long, note="n" * 250, by="steward:Meta-Tools",
+                        human_said="ship it")
     assert rec["answered_by"] == "steward:Meta-Tools"
     one = " ".join(long.split())[:200] + "…"
     assert plan["summary"] == f"text: {one} — note: {'n' * 200}…"
     assert [n["text"] for n in S.read_ledger(cfg, CID, types=["note"])][-1] == (
-        f"steward:Meta-Tools: ESC-0001 {plan['summary']}")
+        f"steward:Meta-Tools: ESC-0001 {plan['summary']}; the human said: \"ship it\" "
+        "(relayed by steward:Meta-Tools)")
 
 
 def test_override_stores_overrides_and_wakes_once(tmp_path):
@@ -1448,3 +1453,207 @@ def test_unmet_acs_ignores_the_escalations_own_half_written_overrides(tmp_path, 
     plan = ESC.plan_answer(cfg, "ESC-0001", attest=[AC4], reason="r")
     assert plan["answer"]["attest"] == [AC4]
     assert ESC.unmet_acs(cfg, {"profile": "balanced"}) == []
+
+
+# ---- SPEC-0704: every question for the human is one record -----------------------------------
+
+STEWARD = "steward:Meta-Tools"
+
+
+@pytest.fixture
+def subj(tmp_path):
+    """Two known projects and two ideas; IDEA-7 cites a spec that is not in this checkout."""
+    store = Store(tmp_path / "w")
+    store.cfg.update(agentic={"lease_ttl_s": 120}, org_files=[str(store.org / "ideas.org")],
+                     outbox_targets={
+        "Meta-Tools": {"repo_path": str(tmp_path)}, "Other": {"repo_path": str(tmp_path)}})
+    (store.org / "ideas.org").write_text("#+TODO: IDEA INCUBATE SPECCED | PROMOTED DROPPED\n")
+    store.idea("IDEA-7", project="Meta-Tools", spec="SPEC-0688")
+    store.idea("IDEA-8", project="Other")
+    store.idea("IDEA-9")
+    return store.cfg
+
+
+def _ask(cfg, question="Accept the draft?", frm=STEWARD, **kw):
+    return ESC.apply_escalate(cfg, ESC.plan_escalate(cfg, None, question=question, frm=frm, **kw))
+
+
+def _about(rec):
+    return rec["project"], rec["idea_id"], rec["spec_id"]
+
+
+def test_a_question_without_a_campaign_names_its_subject(subj):
+    rec = _ask(subj, idea="idea-7")
+    assert _about(rec) == ("Meta-Tools", "IDEA-7", "SPEC-0688")
+    assert (rec["topic"], rec["askers"], rec["campaign"]) == ("scope", [STEWARD], None)
+    assert _about(_ask(subj, "And this?", spec="SPEC-0999")) == ("Meta-Tools", None, "SPEC-0999")
+    assert _about(_ask(subj, "Only the project?")) == ("Meta-Tools", None, None)
+    assert _about(_ask(subj, "Ask Other?", frm="conductor", idea="IDEA-8")) == \
+        ("Other", "IDEA-8", None)
+    assert S.list_campaigns(subj) == []
+
+
+@pytest.mark.parametrize("kw, message", [
+    ({"project": "Other"}, "cannot ask about Other"),
+    ({"idea": "IDEA-8"}, "belongs to Other"),
+    ({"idea": "IDEA-404"}, "unknown idea"),
+    ({"spec": "not a spec"}, "not a spec id"),
+    ({"project": "Nope"}, "unknown project"),
+    ({"topic": "recovery"}, "can time out"),
+    ({"topic": "judgment"}, "can time out"),
+    ({"frm": "conductor", "idea": "IDEA-9"}, "has no project"),
+    ({"frm": "conductor", "spec": "SPEC-0999"}, "has no project"),
+])
+def test_a_wrong_subject_is_refused(subj, kw, message):
+    with pytest.raises(ValueError, match=message):
+        _ask(subj, **kw)
+    assert ESC.list_all(subj) == []
+
+
+def test_a_parked_campaign_on_the_subject_wants_defer(subj):
+    cid = _camp(subj, "PARKED", idea={"id": "IDEA-7", "heading": "h"}, spec_id="SPEC-0688",
+                park={"reason": "loop_exhausted", "since": S.now_iso()})
+    for kw in ({"idea": "IDEA-7"}, {"spec": "SPEC-0688"}):
+        with pytest.raises(ValueError, match=f"nw queue escalate {cid} --defer"):
+            _ask(subj, **kw)
+    with pytest.raises(ValueError, match="without a campaign"):
+        ESC.plan_escalate(subj, cid, question="q", idea="IDEA-7")
+
+
+def test_the_same_question_is_one_record(subj, calls):
+    first = _ask(subj, idea="IDEA-7")
+    mails, notes = len(M.read_inbox(subj, "human")), len(calls)
+    again = _ask(subj, "  accept THE\n draft? ", spec="SPEC-0688", frm="conductor",
+                 project="Meta-Tools", topic="scope")
+    assert again["existing"] is True and again["id"] == first["id"]
+    assert ESC.read(subj, first["id"])["askers"] == [STEWARD, "conductor"]
+    assert (len(M.read_inbox(subj, "human")), len(calls)) == (mails, notes)
+    with pytest.raises(ValueError, match="ESC-0001 already asks about.*--another"):
+        _ask(subj, "Something else?", idea="IDEA-7")
+    assert _ask(subj, "Something else?", idea="IDEA-7", another=True)["id"] == "ESC-0002"
+    assert _ask(subj, "A plain one?")["id"] == "ESC-0003"          # no subject: text only
+    assert _ask(subj, "Another plain one?")["id"] == "ESC-0004"
+    assert _ask(subj, "a plain  one?")["id"] == "ESC-0003"
+
+
+def test_the_same_question_on_a_campaign_is_one_record(tmp_path, calls):
+    cfg = _cfg(tmp_path)
+    _parked(cfg)
+    _esc(cfg)
+    before = len(calls), len(M.read_inbox(cfg, "human"))
+    again = _esc(cfg, question="Ship  IT?")
+    assert (again["id"], again["existing"]) == ("ESC-0001", True)
+    assert (len(calls), len(M.read_inbox(cfg, "human"))) == before
+    with pytest.raises(ValueError, match="already has an open escalation"):
+        _esc(cfg, question="something else?")
+
+
+def test_a_question_that_may_time_out_joins_no_human_only_one(subj):
+    first = _ask(subj, "Retry?", frm="conductor", topic="recovery")
+    second = _ask(subj, "Retry?", frm="conductor", topic="scope")
+    assert first["id"] != second["id"] and not second.get("existing")
+
+
+def test_two_calls_at_once_open_one_record(subj, calls):
+    plans = [ESC.plan_escalate(subj, None, question="Both?", frm=STEWARD, idea="IDEA-7")
+             for _ in range(2)]
+    assert [p["existing"] for p in plans] == [None, None]
+    gate, out = threading.Barrier(2), []
+
+    def go(plan):
+        gate.wait(waits.WAIT_S)
+        out.append(ESC.apply_escalate(subj, plan))
+
+    threads = [threading.Thread(target=go, args=(p,)) for p in plans]
+    for t in threads:
+        t.start()
+    for t in threads:
+        waits.join(t, waits.WAIT_S)
+    assert [r["id"] for r in out] == ["ESC-0001"] * 2 and len(ESC.list_all(subj)) == 1
+    assert sorted(bool(r.get("existing")) for r in out) == [False, True]
+    assert len(M.read_inbox(subj, "human")) == 1 and len(calls) == 1
+
+
+def test_a_record_closed_since_the_plan_is_not_joined(subj):
+    _ask(subj, idea="IDEA-7")
+    plan = ESC.plan_escalate(subj, None, question="Accept the draft?", frm=STEWARD, idea="IDEA-7")
+    ESC.withdraw(subj, "ESC-0001", by=STEWARD, reason="moot")
+    with pytest.raises(ValueError, match="changed since the plan"):
+        ESC.apply_escalate(subj, plan)
+
+
+def _events(cfg, kind):
+    path = S.agentic_dir(cfg) / "events.jsonl"
+    rows = [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
+    return [r for r in rows if r["type"] == kind]
+
+
+def test_an_answer_mails_the_steward_that_asked(subj):
+    _ask(subj, idea="IDEA-7")
+    plan, rec = _answer(subj, text="Accept it", by="human")
+    assert plan["actor"] == "the Meta-Tools steward" and "mail_error" not in rec
+    (mail,) = M.read_inbox(subj, STEWARD)
+    assert mail["kind"] == "info" and mail["re"] is None
+    for part in ("ESC-0001", "IDEA-7", "Accept the draft?", "Accept it"):
+        assert part in mail["text"]
+    (ev,) = _events(subj, "escalation_answered")
+    assert ev["data"]["askers"] == [STEWARD]
+    with pytest.raises(ValueError):
+        _answer(subj, text="again")
+    assert len(M.read_inbox(subj, STEWARD)) == 1
+
+
+def test_the_answerer_is_not_mailed_and_a_withdrawal_mails(subj):
+    _ask(subj, idea="IDEA-7")
+    _answer(subj, text="ok", by=STEWARD, human_said="ok")
+    assert M.read_inbox(subj, STEWARD) == []
+    _ask(subj, "Another?")
+    ESC.withdraw(subj, "ESC-0002", by="conductor", reason="moot")
+    (mail,) = M.read_inbox(subj, STEWARD)
+    assert "ESC-0002" in mail["text"] and "moot" in mail["text"]
+
+
+def test_a_failed_mail_leaves_the_record_answered(subj, monkeypatch):
+    _ask(subj, idea="IDEA-7")
+
+    def broken(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(M, "send", broken)
+    _, rec = _answer(subj, text="ok")
+    assert rec["mail_error"] == f"{STEWARD}: disk full"
+    stored = ESC.read(subj, "ESC-0001")
+    assert stored["status"] == "answered" and "mail_error" not in stored
+
+
+@pytest.mark.parametrize("topic", [None, *ESC.TOPICS])
+@pytest.mark.parametrize("kind", [None, "cost", "deferral", "red_main", "worker_lost"])
+def test_human_only_over_every_topic_and_kind(topic, kind):
+    auto = kind != "cost" and (topic in ESC.AUTO_TOPICS or (
+        topic is None and kind in ESC.RECOVERY_KINDS))
+    assert ESC.human_only({"topic": topic, "kind": kind}) is not auto
+
+
+def test_only_the_human_s_words_answer_a_human_only_record(subj):
+    _ask(subj, idea="IDEA-7")
+    for kw in ({"by": "conductor"}, {"by": STEWARD}, {"by": STEWARD, "human_said": "  "},
+               {"by": "human", "relayed_by": "agent:session"}):
+        with pytest.raises(ValueError, match="only the human answers ESC-0001.*--human-said"):
+            _answer(subj, text="ok", **kw)
+    with pytest.raises(ValueError, match="belongs to Meta-Tools"):
+        _answer(subj, text="ok", by="steward:Other", human_said="ok")
+    assert ESC.read(subj, "ESC-0001")["status"] == "open"
+    _, rec = _answer(subj, text="ok", by="conductor", human_said="yes, do it")
+    assert (rec["answered_by"], rec["answer"]["human_said"]) == ("conductor", "yes, do it")
+    _ask(subj, "Next?")
+    _, rec = _answer(subj, "ESC-0002", text="ok", by="human", human_said="fine",
+                     relayed_by="agent:session")
+    assert (rec["answered_by"], rec["answer"]["relayed_by"]) == ("human", "agent:session")
+
+
+def test_a_recovery_record_needs_no_human_words(tmp_path):
+    cfg = _cfg(tmp_path)
+    _parked(cfg)
+    _esc(cfg, topic="recovery")
+    _, rec = _answer(cfg, choose="1", by="conductor")
+    assert rec["answered_by"] == "conductor" and "human_said" not in rec["answer"]

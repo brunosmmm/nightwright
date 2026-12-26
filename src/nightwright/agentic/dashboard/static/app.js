@@ -2460,7 +2460,7 @@ function createApp(env) {
     }
     if (h.question) return "Waiting on you" + since + ". It asks: " + h.question.text.split("\n")[0] + " Answer " + h.question.id + " under Needs you on the home page.";
     if (h.owner === "human") return "Waiting on you" + since + ".";
-    if (h.waits_on === "you") return "Waiting on you" + since + ". The conductor chose to leave it parked, so nothing moves until you act.";
+    if (h.waits_on === "steward") return "Parked" + since + ". It is with the project's steward, and you can still act here.";
     return "Parked" + since + ". It is with the conductor, and you can still act here.";
   }
 

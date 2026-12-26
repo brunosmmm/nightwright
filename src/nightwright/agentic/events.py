@@ -85,7 +85,7 @@ EVENT_TYPES = {
     "escalation": ("escalation_id", "question", "options"),
     "escalation_withdrawn": ("escalation_id", "reason"),
     # SPEC-0235
-    "escalation_answered": ("escalation_id", "kind", "summary"),
+    "escalation_answered": ("escalation_id", "kind", "summary"),   # + EVENT_OPTIONAL
     # SPEC-0425: an eligible escalation went unanswered past its due time
     "escalation_timeout": ("escalation_id", "recommendation", "topic"),
     # SPEC-0253
@@ -123,6 +123,7 @@ EVENT_TYPES = {
 # type -> {optional data key: accepted type(s)}
 EVENT_OPTIONAL = {
     "code_changed": {"diff_failed": bool},       # SPEC-0262: HEAD moved, `git diff` failed
+    "escalation_answered": {"askers": list},     # SPEC-0704: who asked, so who may act on it
 }
 
 # transient run failures: account limits, overload, network-ish API errors.

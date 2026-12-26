@@ -4,7 +4,7 @@ import json
 import pytest
 from click.testing import CliRunner
 
-from test_agentic_escalations import CID, _camp, _cfg, _parked, calls  # noqa: F401 (autouse)
+from test_agentic_escalations import CID, _camp, _cfg, _parked, calls, subj  # noqa: F401
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import mailbox as M
 from nightwright.agentic import store as S
@@ -36,7 +36,12 @@ def test_escalate_dry_run_then_yes(tmp_path, monkeypatch):
     d = json.loads(r.output)
     assert d["written"] is True and d["escalation"]["id"] == "ESC-0001"
     assert S.read_state(cfg, CID)["park"]["reason"] == "human_decision"
-    r = run(cfg, monkeypatch, *ESCALATE, "--yes")
+    r = run(cfg, monkeypatch, *ESCALATE, "--yes")          # SPEC-0704: the same question
+    assert r.exit_code == 0 and "ESC-0001 already asks this" in r.output
+    assert len(ESC.list_all(cfg)) == 1 and len(M.read_inbox(cfg, "human")) == 1
+    other = ["another question?" if a == ESCALATE[ESCALATE.index("--question") + 1] else a
+             for a in ESCALATE]
+    r = run(cfg, monkeypatch, *other, "--yes")
     assert r.exit_code != 0 and "ESC-0001" in r.output
 
 
@@ -201,3 +206,96 @@ def test_answer_reports_failed_wake_event(tmp_path, monkeypatch):
     assert d["written"] is True and d["event_error"] == "events log unwritable"
     rec = ESC.read(cfg, "ESC-0001")
     assert rec["status"] == "answered" and "event_error" not in rec
+
+
+# ---- SPEC-0704 -------------------------------------------------------------------------------
+
+STEWARD = "steward:Meta-Tools"
+ASK = ["queue", "escalate", "--question", "Accept the draft?", "--from", STEWARD, "--yes"]
+ANSWER = ["escalations", "answer", "ESC-0001", "--text", "ok", "--yes"]
+
+
+@pytest.fixture
+def quiet_env(monkeypatch):
+    for k in ("NW_MAILBOX_ADDR", "CLAUDE_CODE_SESSION_ID", "CLAUDECODE"):
+        monkeypatch.delenv(k, raising=False)
+
+
+def test_escalate_a_subject_without_a_campaign(subj, monkeypatch, quiet_env):
+    r = run(subj, monkeypatch, *ASK, "--idea", "IDEA-7", "--json")
+    assert r.exit_code == 0, r.output
+    rec = ESC.read(subj, "ESC-0001")
+    assert (rec["project"], rec["idea_id"], rec["spec_id"], rec["topic"]) == \
+        ("Meta-Tools", "IDEA-7", "SPEC-0688", "scope")
+    r = run(subj, monkeypatch, *ASK, "--spec", "SPEC-0688")
+    assert r.exit_code == 0 and "ESC-0001 already asks this" in r.output
+    other = [a if a != "Accept the draft?" else "Which color?" for a in ASK]
+    r = run(subj, monkeypatch, *other, "--idea", "IDEA-7")
+    assert r.exit_code != 0 and "--another" in r.output
+    r = run(subj, monkeypatch, *other, "--idea", "IDEA-7", "--another")
+    assert r.exit_code == 0 and "ESC-0002 opened" in r.output
+    for args in (["show", "ESC-0001"], ["list"]):                      # named as in SPEC-0693
+        out = run(subj, monkeypatch, "escalations", *args).output
+        assert "Meta-Tools" in out and "IDEA-7 / SPEC-0688" in out
+        assert ("about: " in out) == (args[0] == "show")
+
+
+def test_an_idea_without_a_spec_says_so(subj, monkeypatch, quiet_env):
+    rec = ESC.apply_escalate(subj, ESC.plan_escalate(
+        subj, None, question="Which?", idea="IDEA-8", frm="conductor"))
+    assert ESC.subject(subj, rec) == "Other IDEA-8 / no spec yet"
+    out = run(subj, monkeypatch, "escalations", "show", "ESC-0001").output
+    assert "about: " in out and "IDEA-8 / no spec yet" in out
+
+
+def test_escalate_subject_refusals(subj, monkeypatch, quiet_env):
+    for extra in (["--project", "Other"], ["--idea", "IDEA-8"], ["--topic", "judgment"]):
+        assert run(subj, monkeypatch, *ASK, *extra).exit_code != 0
+    _parked(subj)
+    r = run(subj, monkeypatch, *ASK, CID, "--idea", "IDEA-7")
+    assert r.exit_code != 0 and "without a campaign" in r.output
+    assert ESC.list_all(subj) == []
+
+
+def _session(cfg, sid, reader):
+    p = S.agentic_dir(cfg) / "conductor" / "sessions.jsonl"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"session_id": sid, "reader": reader}) + "\n")
+
+
+@pytest.mark.parametrize("env, by, relayed", [
+    ({"NW_MAILBOX_ADDR": STEWARD}, STEWARD, None),
+    ({"CLAUDE_CODE_SESSION_ID": "s1", "CLAUDECODE": "1"}, "conductor", None),
+    ({"CLAUDECODE": "1"}, "human", "agent:session"),
+])
+def test_an_agent_session_relays_the_human_s_words(subj, monkeypatch, quiet_env, env, by,
+                                                   relayed):
+    run(subj, monkeypatch, *ASK, "--idea", "IDEA-7")
+    _session(subj, "s1", "conductor")
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    r = run(subj, monkeypatch, *ANSWER)
+    assert r.exit_code != 0 and "--human-said" in r.output
+    r = run(subj, monkeypatch, *ANSWER, "--by", "human")
+    assert r.exit_code != 0 and "--human-said" in r.output
+    if by != "human":
+        r = run(subj, monkeypatch, *ANSWER, "--by", "human", "--human-said", "yes, accept")
+        assert r.exit_code != 0 and f"--by {by}" in r.output
+    assert ESC.read(subj, "ESC-0001")["status"] == "open"
+    r = run(subj, monkeypatch, *ANSWER, "--human-said", "yes, accept")
+    assert r.exit_code == 0, r.output
+    assert "the Meta-Tools steward applies it" in r.output
+    rec = ESC.read(subj, "ESC-0001")
+    assert (rec["answered_by"], rec["answer"]["human_said"], rec["answer"].get("relayed_by")) == \
+        (by, "yes, accept", relayed)
+    r = run(subj, monkeypatch, "escalations", "show", "ESC-0001")
+    assert "yes, accept" in r.output and f"relayed by {relayed or by}" in r.output
+
+
+def test_outside_an_agent_session_the_human_answers(subj, monkeypatch, quiet_env):
+    run(subj, monkeypatch, *ASK, "--idea", "IDEA-7")
+    r = run(subj, monkeypatch, *ANSWER)
+    assert r.exit_code == 0, r.output
+    rec = ESC.read(subj, "ESC-0001")
+    assert rec["answered_by"] == "human" and "human_said" not in rec["answer"]
+    assert run(subj, monkeypatch, *ANSWER).exit_code != 0            # a second answer

@@ -3906,7 +3906,7 @@ test("SPEC-0672 the campaign page has no Legend button", DRILL_SKIP, async () =>
 
 test("SPEC-0662 the parked card has its actions, no title and no gauge", DRILL_SKIP, async () => {
   const d = parkDoc("boom: it broke", []);
-  d.handover = { parked_at: "2026-09-23T10:00:00+00:00", owner: "conductor", waits_on: "you", rounds: [], loops: 3,
+  d.handover = { parked_at: "2026-09-23T10:00:00+00:00", owner: "conductor", waits_on: "conductor", rounds: [], loops: 3,
     loop_max: 3, estimated_usd: 0, resume_to: "IMPLEMENTING", modes: ["continue"], last_review: [], question: null,
     resume_at: null, word: null, decision: null, hold: null };
   const t = await openDrill(d);

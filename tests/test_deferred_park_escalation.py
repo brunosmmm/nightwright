@@ -310,7 +310,8 @@ def test_skills_name_the_defer_command():
     assert "--from steward:<P> --yes" in steward
     text = " ".join(steward.split())
     assert "**first** (this queue write is yours" in text
-    assert "nw escalations answer <id> --choose <n> --by steward:<P> --yes" in text
+    assert ('nw escalations answer <id> --choose <n> --human-said "…" --by steward:<P> --yes'
+            in text)                                          # SPEC-0704
     assert '"Human away" leaves that record open' in text
     assert "answered only with the human's own words" in text
     assert "nw queue escalate <campaign> --defer" in conduct

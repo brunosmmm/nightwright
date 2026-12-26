@@ -15,7 +15,7 @@ from .. import store
 
 FINDING_TEXT_MAX = 300
 FINDING_KEYS = ("id", "personas", "severity", "title", "detail", "files", "synthetic")
-SUMMARY_KEYS = ("id", "created", "by", "kind", "campaign", "spec_id", "project")
+SUMMARY_KEYS = ("id", "created", "by", "askers", "kind", "campaign", "idea_id", "spec_id", "project")
 EFFECTS = {
     "choose": "The conductor does what the chosen option says (resume, abandon, prioritize or "
               "raise the cap) and tells you in one line.",
@@ -24,13 +24,17 @@ EFFECTS = {
     "override": "The conductor resumes the campaign to REVIEWING; reviewers are told not to "
                 "re-raise the waived findings or the attested ACs.",
 }
+# SPEC-0704: a question without a campaign that a steward asked; `{who}` is `escalations.actor`
+EFFECTS_STEWARD = {
+    "choose": "{who} does what the chosen option says and tells you in one line.",
+    "text": "{who} acts on your text; if the text is not actionable, it asks again with a new "
+            "question.",
+}
 EFFECTS_WORKER_LOST = ("The queue applies this answer itself (SPEC-0342); the conductor is not "
                        "involved.")
 HOST_FIX = {
     "main_not_on_base": "On the host: move any work off the current branch of `<root>`, switch "
                         "it back to its base branch, then `nw queue resume <cid>`.",
-    "awaiting_conductor": "Answered; the conductor applies it on its next wake "
-                          "(`nw conduct-status` on the host if it does not).",
     "needs_decision": "No open question; the conductor re-escalates or resumes it "
                       "(`nw campaign log <cid> --tail 20` on the host).",
     None: "On the host: `nw campaign log <cid> --tail 20`.",
@@ -123,10 +127,17 @@ def forms_of(options, has_campaign: bool, findings, unmet) -> list[str]:
     return out
 
 
-def effects_of(kind, forms, reverses: bool = False) -> dict:
-    pre = REVERSE_PREFIX if reverses else ""
-    if kind == "worker_lost":
+def effects_of(rec: dict, forms, reverses: bool = False) -> dict:
+    """What each form of answer to `rec` leads to, naming who acts on it."""
+    who = ESC.actor(rec)
+    who = who[0].upper() + who[1:]
+    if rec.get("kind") == "worker_lost":
+        pre = REVERSE_PREFIX if reverses else ""
         return {f: pre + EFFECTS_WORKER_LOST for f in forms}
+    if who != "The conductor":
+        pre = REVERSE_PREFIX.replace("the conductor", "the" + who[3:]) if reverses else ""
+        return {f: pre + EFFECTS_STEWARD[f].replace("{who}", who) for f in forms}
+    pre = REVERSE_PREFIX if reverses else ""
     return {f: pre + EFFECTS[f] for f in forms}
 
 
@@ -157,7 +168,7 @@ def _entry(cfg, rec: dict, rows: dict) -> dict:
                 "spec_title": _spec_title(st, rows.get(cid)), "park": _park_of(st),
                 "answerable": answerable, "pending": pending, "why_not": why_not,
                 "forms": forms, "findings": findings, "unmet_acs": unmet,
-                "effects": effects_of(rec.get("kind"), forms)}
+                "effects": effects_of(rec, forms)}
     except Exception as e:                          # noqa: BLE001 - one entry, not the inbox
         return {**base, "error": _error(e), "answerable": False}
 
@@ -186,7 +197,7 @@ def auto_applied_entries(cfg, rows: dict, now=None) -> list[dict]:
         e = _entry(cfg, rec, rows)
         if "error" not in e:
             e.update(answerable=True, pending=False, why_not=None,
-                     effects=effects_of(rec.get("kind"), e["forms"], reverses=True))
+                     effects=effects_of(rec, e["forms"], reverses=True))
         e.update(reversible=True, auto_answer=ESC.answer_summary(rec),
                  answered_at=rec.get("answered_at"))
         out.append(e)
@@ -210,18 +221,8 @@ def _root(cfg, cid) -> str:
 
 def park_entries(cfg, needs_you: list[dict]) -> list[dict]:
     """The `needs_you` rows whose campaign has no open escalation, each plus `inbox_state` and
-    `fix`. One `list_all(cfg)` per call gives both the open set and the latest record per
-    campaign."""
-    open_cids, latest = set(), {}
-    for r in ESC.list_all(cfg):
-        cid = r.get("campaign")
-        if not cid:
-            continue
-        if r.get("status") == "open":
-            open_cids.add(cid)
-        key = (str(r.get("created") or ""), str(r.get("id") or ""))
-        if cid not in latest or key > latest[cid][0]:
-            latest[cid] = (key, r)
+    `fix`. An answered park is not among them: `dashboard_payload` gives it to the conductor."""
+    open_cids = {r.get("campaign") for r in ESC.list_all(cfg) if r.get("status") == "open"} - {None}
     out = []
     for row in needs_you:
         cid = row.get("campaign")
@@ -229,8 +230,7 @@ def park_entries(cfg, needs_you: list[dict]) -> list[dict]:
             continue
         reason = (row.get("park") or {}).get("reason")
         if reason == "human_decision":
-            last = latest.get(cid, (None, {}))[1]
-            state = "awaiting_conductor" if last.get("status") == "answered" else "needs_decision"
+            state = "needs_decision"
             fix = HOST_FIX[state]
         else:
             state = "needs_host"

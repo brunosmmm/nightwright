@@ -135,7 +135,7 @@ def test_text_inbox_lines_carry_forms_why_not_error_and_fix():
                                                            "detail": "see: "},
               "inbox_state": "needs_host", "fix": "On the host: fix C1"},
              {"campaign": "C2", "label": None, "park": {"reason": "human_decision"},
-              "inbox_state": "awaiting_conductor", "fix": "Answered."}]
+              "inbox_state": "needs_decision", "fix": "No open question."}]
     lines = text_lines(_doc(parks=parks, escalations=[
         {"id": "ESC-0009", "campaign": None, "question": "go?", "answerable": True,
          "forms": ["choose", "text"]},
@@ -147,7 +147,7 @@ def test_text_inbox_lines_carry_forms_why_not_error_and_fix():
     assert "ESC-0010 C3 wait? (not parked yet)" in lines
     assert "ESC-0011 C4 bad? (error: ValueError: torn)" in lines
     assert "C1 main_dirty needs_host: On the host: fix C1" in lines
-    assert "C2 human_decision awaiting_conductor: Answered." in lines
+    assert "C2 human_decision needs_decision: No open question." in lines
     assert "nothing needs you" not in lines
 
 
@@ -164,8 +164,7 @@ def test_inbox_fixture_text_and_json_forms(tmp_path):
     assert any(ln.startswith("ESC-0005 SPEC-0915-20261103-eeee Corrupt one? (error: "
                              "JSONDecodeError: ") for ln in lines)
     assert not any(ln.startswith(f"{I_DIRTY} ") for ln in lines)   # SPEC-0547: conductor-owned
-    assert any(ln.startswith(f"{I_ANS} human_decision awaiting_conductor: Answered;")
-               for ln in lines)
+    assert not any(ln.startswith(f"{I_ANS} human_decision") for ln in lines)   # SPEC-0704
     r = run_nw(fx, "--json")
     assert r.returncode == 0, r.stderr
     doc = json.loads(r.stdout)

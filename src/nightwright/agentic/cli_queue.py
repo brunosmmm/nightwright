@@ -2662,19 +2662,29 @@ def attach(queue_group):
     @click.option("--defer", is_flag=True,
                   help="defer a PARKED campaign to the human (SPEC-0630): human-only, default "
                        "options unless --option is given")
+    @click.option("--project", default=None,
+                  help="without CAMPAIGN: the project it is about (a steward's own by default)")
+    @click.option("--idea", default=None,
+                  help="without CAMPAIGN: the idea it is about (gives the project and the spec)")
+    @click.option("--spec", default=None, help="without CAMPAIGN: the spec it is about")
+    @click.option("--another", is_flag=True,
+                  help="open a second question on the same idea or spec (SPEC-0704)")
     @click.option("--yes", "do_write", is_flag=True, help="apply (default is dry-run)")
     @click.option("--json", "as_json", is_flag=True, help="emit nw.queue.escalate.v1 JSON")
     @click.pass_obj
     def queue_escalate(cfg, campaign, question, options, recommend, facts, topic, frm, defer,
-                       do_write, as_json):
+                       project, idea, spec, another, do_write, as_json):
         """Escalate a decision to the human (SPEC-0232): an ESC record, the campaign parked as
         `human_decision`, mail to `human` and a desktop notification. Without CAMPAIGN the
-        escalation is about the runner or the queue as a whole and parks nothing."""
+        escalation parks nothing: it is about --project, --idea or --spec, or about the runner or
+        the queue as a whole. An open record that already asks the same question is returned
+        instead of a second one (SPEC-0704)."""
         from . import escalations as ESC
         try:
             plan = ESC.plan_escalate(cfg, campaign, question=question, options=options,
                                      recommend=recommend, facts=facts, frm=frm, topic=topic,
-                                     defer=defer)
+                                     defer=defer, project=project, idea=idea, spec=spec,
+                                     another=another)
             rec = ESC.apply_escalate(cfg, plan) if do_write else None
         except (ValueError, OSError) as e:
             raise click.ClickException(str(e))
@@ -2684,8 +2694,12 @@ def attach(queue_group):
             return
         shown = {**plan, "options": "; ".join(f"{o['n']}. {o['label']}" for o in plan["options"]),
                  "park": plan["park"] and f"{plan['park']['mode']} → human_decision"}
+        if not shown.get("another"):
+            shown.pop("another", None)
         _print_plan("escalate" + (f" {campaign}" if campaign else ""), shown)
-        console.print(f"[green]✓[/] {rec['id']} opened" if do_write else _NOT_WRITTEN)
+        console.print(_NOT_WRITTEN if not do_write else
+                      f"[green]✓[/] {rec['id']} already asks this; nothing was sent again"
+                      if rec.get("existing") else f"[green]✓[/] {rec['id']} opened")
 
     @queue_group.command("resume")
     @click.argument("campaign", shell_complete=C.complete_campaign_id)

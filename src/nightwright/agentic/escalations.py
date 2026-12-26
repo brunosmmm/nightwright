@@ -83,6 +83,12 @@ def eligible(rec: dict) -> bool:
     return eligibility(rec)[0]
 
 
+def human_only(rec: dict) -> bool:
+    """SPEC-0704: only the human answers this record. Every topic outside `AUTO_TOPICS` counts,
+    a missing or unknown one included; a topic-less `RECOVERY_KINDS` record is `recovery`."""
+    return rec.get("kind") in HUMAN_ONLY_KINDS or topic_of(rec) not in AUTO_TOPICS
+
+
 def _auto_block(cfg, rec: dict, created: dt.datetime) -> dict:
     ok, why = eligibility(rec)
     after = auto_apply_after_s(cfg)
@@ -220,12 +226,30 @@ def _open_records(cfg, campaign) -> list[dict]:
     return [r for r in list_all(cfg, "open") if r.get("campaign") == campaign]
 
 
+def names_open_question(cfg, text) -> bool:
+    """Does `text` name an open question for the human without a campaign (one about a checkout,
+    which several parked campaigns wait for)?"""
+    named = set(re.findall(r"\bESC-\d+\b", text or ""))
+    return any(r["id"] in named and not r.get("campaign") and human_only(r)
+               for r in list_all(cfg, "open"))
+
+
 def open_for(cfg, campaign) -> dict | None:
     """The live open escalation of `campaign`, or None. A record whose campaign left the
     `human_decision` park by another route does not count."""
     for rec in _open_records(cfg, campaign):
         if _live(cfg, rec):
             return rec
+    return None
+
+
+def latest_for(cfg, campaign) -> dict | None:
+    """The newest record of `campaign`, whatever its status."""
+    for n in reversed(_ids(cfg)):
+        with contextlib.suppress(ValueError):
+            rec = read(cfg, f"ESC-{n:04d}")
+            if rec.get("campaign") == campaign:
+                return rec
     return None
 
 
@@ -242,9 +266,17 @@ def _mutate(cfg, esc_id, fn) -> dict:
     return rec
 
 
-def _create(cfg, fields: dict) -> dict:
-    """Allocate the next id and write the `open` record, both under the escalations lock."""
+def _create(cfg, fields: dict, plan: dict | None = None) -> dict:
+    """Allocate the next id and write the `open` record, both under the escalations lock. With
+    the `plan` of a question without a campaign, an open record of the same question is joined
+    instead (SPEC-0704), so two concurrent calls create one record."""
     with E._locked(_lock_path(cfg)):
+        if plan is not None:
+            same = _match(cfg, plan)
+            if same:
+                return _join(cfg, same["id"], plan["by"])
+            if plan.get("existing"):
+                raise ValueError(f"{plan['existing']} changed since the plan; re-run")
         ids = _ids(cfg)
         esc_id = f"ESC-{(ids[-1] if ids else 0) + 1:04d}"
         now = dt.datetime.now().astimezone()
@@ -254,6 +286,125 @@ def _create(cfg, fields: dict) -> dict:
         rec["auto"] = _auto_block(cfg, rec, now)
         _write(cfg, rec)
     return rec
+
+
+# ---- who asked, about what (SPEC-0704) -------------------------------------------------------
+
+def is_steward(addr) -> bool:
+    return str(addr or "").startswith(M._STEWARD)
+
+
+def askers(rec: dict) -> list[str]:
+    """Everyone who asked this question; an older record has only `by`."""
+    got = rec.get("askers")
+    if isinstance(got, list) and got:
+        return [str(a) for a in got]
+    return [rec["by"]] if rec.get("by") else []
+
+
+def actor(rec: dict) -> str:
+    """Who applies the answer, for a sentence: the conductor, or the steward that asked a
+    question without a campaign."""
+    first = next(iter(askers(rec)), "")
+    if not rec.get("campaign") and is_steward(first):
+        return f"the {first[len(M._STEWARD):]} steward"
+    return "the conductor"
+
+
+def subject(cfg, rec: dict) -> str:
+    """The campaign id with its work name, or the project with its idea and spec, named as in
+    every message (SPEC-0693); only the project without either, "" for a record about nothing."""
+    if rec.get("campaign"):
+        return _campaign_ref(cfg, rec)
+    return WN.plain_name(_names(cfg, rec)) if _has_work(rec) else rec.get("project") or ""
+
+
+def _same_text(a, b) -> bool:
+    return " ".join(str(a or "").split()).casefold() == " ".join(str(b or "").split()).casefold()
+
+
+def _joinable(rec: dict, new: dict) -> bool:
+    """The same question, and both or neither for the human only: a human-only question must not
+    time out with the other, nor a recovery wait for the human."""
+    return _same_text(rec.get("question"), new["question"]) and human_only(rec) == human_only(new)
+
+
+def _match(cfg, plan: dict) -> dict | None:
+    """The open record of the same question without a campaign, or None. Another question on the
+    same idea or spec raises: it is usually a rewording (`another` allows it)."""
+    keys = [k for k in ("idea_id", "spec_id") if plan.get(k)]
+    other = None
+    for rec in reversed(list_all(cfg, "open")):
+        if rec.get("campaign") or rec.get("project") != plan["project"]:
+            continue
+        if keys:
+            if not any(rec.get(k) == plan[k] for k in keys):
+                continue
+        elif rec.get("idea_id") or rec.get("spec_id"):
+            continue
+        if _joinable(rec, plan):
+            return rec
+        other = other or rec
+    if other and keys and not plan.get("another"):
+        raise ValueError(f"{other['id']} already asks about {subject(cfg, other)}: "
+                         f"{_cut(other.get('question') or '', 120)!r}; use that record, or pass "
+                         f"--another when this is a separate question")
+    return None
+
+
+def _join(cfg, esc_id, frm) -> dict:
+    """Add `frm` to the askers of an open record (the escalations lock is held)."""
+    rec = read(cfg, esc_id)
+    if rec.get("status") != "open":
+        raise ValueError(f"{esc_id} changed since the plan; re-run")
+    if frm not in askers(rec):
+        rec["askers"] = [*askers(rec), frm]
+        _write(cfg, rec)
+    return {**rec, "existing": True}
+
+
+def _subject(cfg, frm, project, idea, spec) -> dict:
+    """The checked `project`, `idea_id` and `spec_id` of a question without a campaign. The spec
+    is checked for its form only: a draft may live in another checkout."""
+    from . import queue as Q
+    own = frm[len(M._STEWARD):] if is_steward(frm) else None
+    if project:
+        try:
+            project = M.validate_address(cfg, f"{M._STEWARD}{project}")[len(M._STEWARD):]
+        except ValueError as e:
+            raise ValueError(str(e).replace("unknown steward project", "unknown project"))
+    if own and project and project != own:
+        raise ValueError(f"{frm} cannot ask about {project}, only about {own}")
+    project = project or own
+    if idea:
+        task = Q._idea_task(cfg, idea.strip())
+        if task is None:
+            raise ValueError(f"unknown idea {idea}")
+        idea = Q._canon_id((task.properties.get("ID") or "").strip() or idea)
+        theirs = (task.properties.get("PROJECT") or "").strip() or None
+        if theirs and project and theirs.casefold() != project.casefold():
+            raise ValueError(f"{idea} belongs to {theirs}, not {project}")
+        project = project or theirs
+        spec = spec or (task.properties.get("SPEC") or "").strip() or None
+    if spec:
+        spec = Q._canon_id(spec)
+        if not Q._is_dep_id(spec):
+            raise ValueError(f"--spec {spec!r} is not a spec id (SPEC-NNNN or PROJ-NNNN)")
+    if (idea or spec) and not project:
+        raise ValueError(f"{idea or spec} has no project; pass --project")
+    if idea or spec:
+        for st in store.list_campaigns(cfg):
+            if st.get("state") != "PARKED":
+                continue
+            if (idea and Q._canon_id(Q._idea_id_of(st) or "") == idea) or (
+                    spec and st.get("spec_id") == spec and st.get("project") == project):
+                raise ValueError(f"{st['id']} is parked on {idea or spec}; hand it to the human "
+                                 f"with: {defer_command(st['id'])}")
+    return {"project": project, "idea_id": idea or None, "spec_id": spec or None}
+
+
+def defer_command(cid) -> str:
+    return f"nw queue escalate {cid} --defer --question \"<question>\" --yes"
 
 
 # ---- escalate --------------------------------------------------------------------------------
@@ -313,13 +464,16 @@ def _deferral(cfg, st: dict, given: list) -> tuple[list[dict], list[str]]:
 
 
 def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=(),
-                  frm=None, kind=None, topic=None, defer=False) -> dict:
+                  frm=None, kind=None, topic=None, defer=False, project=None, idea=None,
+                  spec=None, another=False) -> dict:
     """Validate and describe an escalation (pure: writes nothing). `kind` (SPEC-0342) says
     what a record is about (`worker_lost`); None for an ordinary question. `topic` (SPEC-0425)
     is one of `TOPICS`; a recommended escalation needs one (a `RECOVERY_KINDS` kind counts as
     `recovery`), so whether it may time out is always a deliberate choice. `defer` (SPEC-0630)
     defers a PARKED campaign to the human: a human-only record of kind `deferral`, with default
-    options when none are given."""
+    options when none are given. A question without a campaign names its subject with `project`,
+    `idea` and `spec`; the plan's `existing` is the id of an open record that already asks the
+    same question, and `another` allows a second one on the same idea or spec (SPEC-0704)."""
     from . import queue as Q
     frm = M.validate_address(cfg, frm or os.environ.get("NW_MAILBOX_ADDR") or "conductor")
     question = (question or "").strip()
@@ -337,6 +491,13 @@ def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=
         topic, kind = topic or "scope", "deferral"
     if recommend is not None and (opts or not defer):
         _check_recommend(recommend, opts)
+    if campaign and (project or idea or spec):
+        raise ValueError("--project, --idea and --spec are for a question without a campaign")
+    if not campaign and is_steward(frm):
+        if topic in AUTO_TOPICS:
+            raise ValueError(f"a steward's question without a campaign is the human's: --topic "
+                             f"{topic} can time out; use one of {', '.join(HUMAN_ONLY_TOPICS)}")
+        topic = topic or "scope"
     if topic is not None and topic not in TOPICS:
         raise ValueError(f"--topic {topic!r} is not a topic ({', '.join(TOPICS)})")
     if recommend is not None and topic is None and kind not in RECOVERY_KINDS:
@@ -346,8 +507,11 @@ def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=
     plan = {"campaign": campaign, "spec_id": None, "project": None, "state": None,
             "park_reason_now": None, "by": frm, "question": question, "options": opts,
             "recommendation": recommend, "facts": facts, "park": None, "kind": kind,
-            "topic": topic}
+            "topic": topic, "idea_id": None, "existing": None, "another": bool(another)}
     if not campaign:
+        plan.update(_subject(cfg, frm, project, idea, spec))
+        same = _match(cfg, plan)
+        plan["existing"] = same["id"] if same else None
         return plan
     st = store.read_state(cfg, campaign)           # ValueError when unknown
     s = st.get("state")
@@ -355,12 +519,16 @@ def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=
         raise ValueError(f"{campaign} is {s}; nothing to escalate")
     if defer and s != "PARKED":
         raise ValueError(f"{campaign} is {s}, not PARKED; --defer defers a parked campaign")
+    plan.update(spec_id=st.get("spec_id"), project=st.get("project"), state=s,
+                idea_id=Q._idea_id_of(st))
     other = open_for(cfg, campaign)
+    if other and _joinable(other, plan):
+        plan["existing"] = other["id"]
+        return plan
     if other:
         how = (f"use that record (nw escalations show {other['id']})" if defer else
                f"withdraw it first (nw escalations withdraw {other['id']})")
         raise ValueError(f"{campaign} already has an open escalation, {other['id']}; {how}")
-    plan.update(spec_id=st.get("spec_id"), project=st.get("project"), state=s)
     if s == "PARKED":
         park = st.get("park") or {}
         reason = park.get("reason")
@@ -397,7 +565,9 @@ def _revalidate(cfg, plan: dict, st: dict) -> None:
 
 
 def apply_escalate(cfg, plan: dict) -> dict:
-    """Write the record, park the campaign, then announce (event, mail, notification). The
+    """Write the record, park the campaign, then announce (event, mail, notification). A record
+    that already asks the same question is returned with `existing: True` instead, without a second
+    announcement (SPEC-0704). The
     record is removed again when the park fails, so no orphan `open` record blocks a retry."""
     from . import queue as Q
     cid = plan["campaign"]
@@ -405,12 +575,21 @@ def apply_escalate(cfg, plan: dict) -> dict:
               "project": plan["project"], "question": plan["question"],
               "options": plan["options"], "recommendation": plan["recommendation"],
               "facts": plan["facts"], "park": plan["park"], "kind": plan.get("kind"),
-              "topic": plan.get("topic")}
+              "topic": plan.get("topic"), "idea_id": plan.get("idea_id"),
+              "askers": [plan["by"]]}
     if not cid:
-        rec = _create(cfg, fields)
+        rec = _create(cfg, fields, plan)
+        if rec.get("existing"):
+            return rec
     else:
         with store.item_lock(cfg, cid):
             st = store.read_state(cfg, cid)
+            now_open = open_for(cfg, cid)
+            if now_open and _joinable(now_open, plan):
+                with E._locked(_lock_path(cfg)):
+                    return _join(cfg, now_open["id"], plan["by"])
+            if plan.get("existing"):
+                raise ValueError(f"{cid} changed since the plan; re-run")
             _revalidate(cfg, plan, st)
             for stale in _open_records(cfg, cid):      # not live: open_for found none
                 _withdraw_stale(cfg, stale["id"])
@@ -441,7 +620,10 @@ def apply_escalate(cfg, plan: dict) -> dict:
 
 
 def _names(cfg, rec: dict) -> dict:
-    """SPEC-0693: the names of an escalation's work, by its campaign or its own project/spec."""
+    """SPEC-0693: the names of an escalation's work, by its campaign or its own project, idea
+    and spec."""
+    if not rec.get("campaign") and _has_work(rec):
+        return WN.record_names(cfg, rec)
     return WN.message_names(cfg, campaign=rec.get("campaign"), project=rec.get("project"),
                             spec_id=rec.get("spec_id"))
 
@@ -688,9 +870,12 @@ def _check_auto(cfg, rec: dict, by: str, now) -> int:
 
 
 def plan_answer(cfg, esc_id, *, choose=None, text=None, waive=(), attest=(), reason=None,
-                note=None, by=None, auto=False, now=None) -> dict:
+                note=None, by=None, auto=False, now=None, human_said=None,
+                relayed_by=None) -> dict:
     """Validate and describe an answer (pure: writes nothing). Exactly one form: `choose`, `text`
-    or an override (`waive` / `attest` with `reason`). `auto` (SPEC-0425) takes no form: it
+    or an override (`waive` / `attest` with `reason`). `human_said` holds the human's own words
+    when an agent relays the answer; a human-only record needs them from the conductor, a steward
+    and any other agent session (`relayed_by`, SPEC-0704). `auto` (SPEC-0425) takes no form: it
     chooses the recommendation of a due, eligible record, by the conductor only. A human or
     steward answer to an `answered` record whose answer was auto-applied reverses it."""
     waive, attest = list(waive or ()), list(attest or ())
@@ -731,12 +916,14 @@ def plan_answer(cfg, esc_id, *, choose=None, text=None, waive=(), attest=(), rea
                           " (an auto-applied answer is reversed by the human or a steward)"))
     if rec.get("campaign") and not reverses:   # a reversal: the campaign has moved on
         _check_parked(esc_id, _campaign_state(cfg, rec["campaign"]))
+    said = _check_relay(rec, by, human_said, relayed_by)
     kind = forms[0]
     answer = {"kind": kind, "choice": None, "label": None, "text": None, "waive": [],
-              "attest": [], "reason": None, "note": (note or "").strip() or None}
+              "attest": [], "reason": None, "note": (note or "").strip() or None,
+              **said}
     plan = {"id": esc_id, "campaign": rec.get("campaign"), "by": by,
             "question": rec["question"], "options": rec.get("options") or [],
-            "answer": answer, "override": None,
+            "answer": answer, "override": None, "actor": actor(rec),
             "reverses": dict(rec["answer"]) if reverses else None}
     if kind == "choose":
         opts = rec.get("options") or []
@@ -769,6 +956,30 @@ def plan_answer(cfg, esc_id, *, choose=None, text=None, waive=(), attest=(), rea
         plan["override"] = ov
     plan["summary"] = summarize(answer)
     return plan
+
+
+def _check_relay(rec: dict, by: str, human_said, relayed_by) -> dict:
+    """The relay fields of an answer; ValueError when an agent answers a human-only record
+    without the human's words, or a steward answers one of another project (SPEC-0704)."""
+    said = " ".join(str(human_said or "").split())
+    if human_only(rec):
+        if is_steward(by) and by not in askers(rec) and \
+                by[len(M._STEWARD):] != rec.get("project"):
+            raise ValueError(f"{by} cannot answer {rec['id']}: it belongs to "
+                             f"{rec.get('project') or 'no project'}")
+        if (by != "human" or relayed_by) and not said:
+            raise ValueError(f"only the human answers {rec['id']}; to relay the human's answer, "
+                             f"quote it: --human-said \"<the human's words>\"")
+    return {**({"human_said": said} if said else {}),
+            **({"relayed_by": relayed_by} if said and relayed_by else {})}
+
+
+def relay_note(answer: dict, by=None) -> str:
+    """`the human said: "…" (relayed by …)`, or "" for an answer the human gave directly."""
+    if not answer.get("human_said"):
+        return ""
+    return (f"the human said: \"{_cut(answer['human_said'], _NOTE_TEXT_CHARS)}\" "
+            f"(relayed by {answer.get('relayed_by') or by})")
 
 
 def _reversible(rec: dict, by: str) -> bool:
@@ -810,7 +1021,8 @@ def apply_answer(cfg, plan: dict) -> dict:
     `escalation_answered`. Lock order: the campaign's `item_lock`, then the escalations lock,
     held across the whole read-check-write; `open` is re-checked inside it. A failure before the
     record closes leaves it open to retry (ledger events may repeat). A failed wake-up append is
-    returned as `event_error` (not persisted). Never moves the campaign."""
+    returned as `event_error` (not persisted), a failed mail to an asker as `mail_error`
+    (SPEC-0704). Never moves the campaign."""
     esc_id, cid, by, answer = plan["id"], plan["campaign"], plan["by"], plan["answer"]
     reverses = plan.get("reverses")
     # a reversal (SPEC-0425) does not need the park: the campaign moved on after the auto answer
@@ -834,7 +1046,8 @@ def apply_answer(cfg, plan: dict) -> dict:
                 raise ValueError(f"{esc_id} is no longer eligible for an auto answer")
             # the record closes last: a failure before it leaves the escalation open to retry
             if known:
-                summary = plan["summary"]
+                relay = relay_note(answer, by)
+                summary = plan["summary"] + (f"; {relay}" if relay else "")
                 store.append_event(cfg, cid, "human_decision",
                                    {"escalation": esc_id, **answer}, by=by)
                 store.append_event(cfg, cid, "note", {"text": f"{by}: {esc_id} {summary}",
@@ -871,7 +1084,7 @@ def apply_answer(cfg, plan: dict) -> dict:
             rec.update(status="answered", answer=answer, answered_by=by, answered_at=now)
             _write(cfg, rec)
     data = {"escalation_id": esc_id, "kind": answer["kind"], "summary": plan["summary"],
-            "answer": answer}
+            "answer": answer, "askers": askers(rec)}
     if answer.get("auto"):
         data["auto"] = True
     if reverses:
@@ -884,7 +1097,37 @@ def apply_answer(cfg, plan: dict) -> dict:
         ev_err = str(e)
     if answer.get("auto"):
         rec = _announce_auto(cfg, rec)
-    return {**rec, "event_error": ev_err} if ev_err else rec   # the error is never persisted
+    verb = "auto-applied" if answer.get("auto") else "answer reversed" if reverses else "answered"
+    then = ("The conductor applies it." if actor(rec) == "the conductor"
+            else "No campaign: the steward that asked applies it.")
+    mail_err = _mail_askers(cfg, rec, by, f"{verb} by {by}: {plan['summary']}", then)
+    # the errors are never persisted
+    return {**rec, **({"event_error": ev_err} if ev_err else {}),
+            **({"mail_error": mail_err} if mail_err else {})}
+
+
+def _mail_askers(cfg, rec: dict, by, outcome: str, then: str) -> str | None:
+    """Tell every steward that asked, except `by`, how its question closed (SPEC-0704). Never
+    raises: the record is closed already. Returns the error text, or None."""
+    about = subject(cfg, rec)
+    head = f"{rec['id']}{f' ({about})' if about else ''}"
+    errors = []
+    for to in askers(rec):
+        if not is_steward(to) or to == by:
+            continue
+        try:
+            M.send(cfg, to=to, frm=_mail_from(cfg, by), kind="info", campaign=rec.get("campaign"),
+                   needs_reply=False, text=f"{head} {outcome}\n{rec.get('question')}\n{then}")
+        except (ValueError, OSError) as e:
+            errors.append(f"{to}: {e}")
+    return "; ".join(errors)[:300] or None
+
+
+def _mail_from(cfg, by) -> str:
+    try:
+        return M.validate_address(cfg, by)
+    except ValueError:                    # `tick`, `nw`: not a mailbox address
+        return "conductor"
 
 
 def _announce_auto(cfg, rec: dict) -> dict:
@@ -897,8 +1140,8 @@ def _announce_auto(cfg, rec: dict) -> dict:
     text = (f"{rec['id']}: no answer in {mins} min; applied option {a.get('choice')} "
             f"({a.get('label')}). To reverse: nw escalations answer {rec['id']} --choose {alt}"
             f" --yes\n{rec.get('question')}")
-    if rec.get("campaign"):
-        text += f"\n{_campaign_ref(cfg, rec)}"
+    if _has_work(rec):
+        text += f"\n{subject(cfg, rec)}"
     mail_id, err = None, None
     try:
         mail_id = M.send(cfg, to="human", frm="conductor", kind="info",
@@ -921,7 +1164,7 @@ def _run_notify(argv):
 
 
 def _has_work(rec: dict) -> bool:
-    return bool(rec.get("campaign") or rec.get("spec_id"))
+    return bool(rec.get("campaign") or rec.get("spec_id") or rec.get("idea_id"))
 
 
 def _work_values(cfg, rec: dict) -> dict:
@@ -1135,10 +1378,7 @@ def withdraw(cfg, esc_id, reason, by, *, clear_request=True) -> dict:
                 store.append_event(cfg, cid, "note", {
                     "text": f"escalation {esc_id} withdrawn: {reason}{more}", "author": by},
                     by=by)
-    try:
-        frm = M.validate_address(cfg, by)
-    except ValueError:                    # `tick`, `nw`: not a mailbox address
-        frm = "conductor"
+    frm = _mail_from(cfg, by)
     with contextlib.suppress(ValueError, OSError):
         E.append(cfg, "escalation_withdrawn", campaign=cid, spec_id=rec.get("spec_id"),
                  project=rec.get("project"), by=by,
@@ -1146,8 +1386,9 @@ def withdraw(cfg, esc_id, reason, by, *, clear_request=True) -> dict:
     with contextlib.suppress(ValueError, OSError):
         M.send(cfg, to="human", frm=frm, kind="info", campaign=cid,
                text=f"{esc_id} withdrawn by {by}: {reason}"
-                    + (f"\n{_campaign_ref(cfg, rec)}" if cid else ""))
-    return rec
+                    + (f"\n{subject(cfg, rec)}" if _has_work(rec) else ""))
+    mail_err = _mail_askers(cfg, rec, by, f"withdrawn by {by}: {reason}", "Nothing to apply.")
+    return {**rec, "mail_error": mail_err} if mail_err else rec
 
 
 def plan_withdraw(cfg, esc_id, *, reason, by) -> dict:

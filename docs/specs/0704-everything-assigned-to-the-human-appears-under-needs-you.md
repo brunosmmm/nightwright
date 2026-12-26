@@ -2,7 +2,7 @@
 id: SPEC-0704
 title: "Every question waiting on the human is one escalation record: shown under Needs you, answered once, and its asker is woken"
 short_title: "Human questions always on the dashboard"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
 tags: [agentic, dashboard, escalations, steward, conductor]
@@ -99,18 +99,21 @@ project question (neither).
 ### 2. The same question twice is one record
 
 Two questions are the same when their campaign, project, idea and spec are equal and their texts
-are equal after case folding and collapsing whitespace.
+are equal after case folding and collapsing whitespace. They also have to be of the same class: a
+human-only question never joins a `recovery` or `judgment` record, which the conductor may answer
+itself, and the reverse.
 
 - **Same question:** the command returns the open record with `existing: true`, exits 0, and sends
   no second mail or notification. A new asker is appended to `askers`. This also replaces the
   "already has an open escalation" error for a campaign when the text is the same.
-- **Different text, same idea or spec, no campaign:** refused, naming the open record, since it is
+- **Different text, no campaign, sharing the idea or the spec:** refused, naming the open record, since it is
   usually a rewording. `--another` opens a second record for a question that really is separate.
 - **Different text, same campaign:** refused as today.
 - **No idea and no spec:** only the text is compared, so unrelated questions are not blocked.
 
 `plan_escalate` reports the match. `apply_escalate` checks again under the escalations lock before
-it allocates an id, so two concurrent calls create one record. The queue's own callers
+it allocates an id, so two concurrent calls create one record. If the matched record closed in the
+meantime, it refuses with "changed since the plan" and the caller runs the command again. The queue's own callers
 (`backend_preflight`, `credentials`, `sentinel`, `workers`, `runner_unit`, `redmain`) pass no
 subject and keep their own checks. Only an identical open question now returns the existing record.
 
@@ -123,7 +126,10 @@ hide a hand-over:
   when the campaign, given or inferred, is PARKED and owned by the conductor. Without it the
   command is refused with nothing written, and the message prints the `--defer` command for the
   case where the human decides.
-- `--waits-on human` is refused unless the campaign has an open escalation, with the same message.
+- `--waits-on human` is refused unless the campaign has an open escalation, its park is already the
+  human's, or the rationale names an open human-only record without a campaign (the `main_dirty`
+  row's, which several campaigns wait for). The refusal has the same message. Without a campaign it is refused and names
+  `nw queue escalate --idea`. `--waits-on` with another kind is a usage error.
 - The value is stored as `waits_on` in the decision record and in the ledger note's `decision`.
 - The check lives in the command. `decisions.record` accepts the field but does not demand it, so
   the queue's own `wait` records and `nw queue park --kind wait` are unaffected.
@@ -141,7 +147,7 @@ can answer, which is why the wait must say whom it is for.
 ### 4. An answer wakes whoever asked
 
 After the record closes, `apply_answer` still appends `escalation_answered`, now with `askers` in
-its data. It then mails each `steward:<P>` in `askers`, except the one that gave the answer:
+its data (an optional key, so older events still validate). It then mails each `steward:<P>` in `askers`, except the one that gave the answer:
 `kind: info`, no reply needed, with the ESC id, the subject, the question and the answer's summary.
 The steward's Monitor on `nw mailbox follow` wakes it. A failed mail never reopens the record; it is
 returned as `mail_error`, next to `event_error`. An auto-applied answer, a reversal and a withdrawal
@@ -150,9 +156,21 @@ mail the askers in the same way.
 Who acts on the answer:
 
 - With a campaign: the conductor, as today. The steward's mail is for information.
-- Without a campaign, asked by a steward: that steward. The conductor's `escalation_answered` row
-  says to do nothing for it.
-- Without a campaign, asked by the conductor or the queue: the conductor, as today.
+- Without a campaign, first asked by a steward: that steward. The conductor's `escalation_answered`
+  row checks this first, from `data.askers`, and does nothing, whatever the topic: a steward may
+  ask a `human_checkout` question about something else than a dirty main checkout.
+- Without a campaign, first asked by the conductor or the queue: the conductor, as today. With topic
+  `human_checkout` it is a `main_dirty` answer (`parked.main_dirty` step 5).
+
+A `main_dirty` record is never first asked by a steward: only the conductor's rows open one, now with
+an explicit `--from conductor`, and it cannot join a steward's record, which always has a project.
+In the other direction, steps 2b and 3 of that row skip a record that a steward asked first, even
+when its facts name the same root.
+
+The subject is named as SPEC-0693 names work, `<project> IDEA-n / SPEC-n`, with the campaign id
+before it when there is one. This holds for the asker's mail, the `--another` refusal, the
+withdrawal and auto-applied mails, the notification, `nw escalations list` and the `about:` line of
+`nw escalations show`.
 
 `inbox.effects_of` and the `answer` command's closing line name the right one ("the Meta-Tools
 steward applies it").
@@ -161,16 +179,18 @@ steward applies it").
 
 `escalations.human_only(rec)` is true for every record except those whose topic is in `AUTO_TOPICS`
 or whose kind is in `RECOVERY_KINDS`; kind `cost` is always human-only. A record with no topic
-therefore counts as the human's.
+therefore counts as the human's. An explicit human-only topic wins over a recovery kind.
 
 For such a record:
 
 - `--by conductor` and `--by steward:<P>` need `--human-said "<the human's words>"`. The words are
   stored as `answer.human_said`, and `answered_by` stays the agent's address, so a relayed answer
-  never looks like one the human typed. A steward can answer only for its own project.
+  never looks like one the human typed. A steward can answer only for its own project, or a record
+  without a project that it asked itself.
 - `--by` defaults to `$NW_MAILBOX_ADDR`, then to the reader the session is registered for (the
   lookup `note_actor` uses, SPEC-0425), then to `human`. Where the first two name the conductor or a
-  steward, an explicit `--by human` is refused.
+  steward, an explicit `--by human` is refused. On `recovery` and `judgment` records the default
+  stays `human` and nothing is refused, as before.
 - In any other agent session (`CLAUDECODE=1`), the answer stays `human` but also needs
   `--human-said`, and stores `answer.relayed_by: "agent:session"`.
 - `nw escalations show` and the campaign's ledger note print the quoted words and who relayed them.
@@ -203,7 +223,8 @@ opens a new escalation and the row returns. `park_entries` then no longer needs 
   steward:<P> --yes` at once. When the mail says it was answered on the dashboard, act on it and do
   not ask again. Withdraw a question that no longer applies. "Human away … decide it yourself" does
   not apply to any human-only record.
-- **nw-conduct:** a `wait` on a parked campaign takes `--waits-on`; a steward reply that defers to
+- **nw-conduct:** a `wait` on a parked campaign takes `--waits-on` (`human` in `parked.main_dirty`
+  step 3); a steward reply that defers to
   the human without an ESC id means `--defer`; the `escalation_answered` row covers records
   without a campaign; a relayed answer needs `--human-said`.
 - **nw-orient:** one line with the rule: a question for the human that is not an ESC record does
@@ -212,7 +233,9 @@ opens a new escalation and the row returns. `park_entries` then no longer needs 
 ### Files
 
 `src/nightwright/agentic/`: `escalations.py`, `decisions.py`, `cli_queue.py`, `cli_escalations.py`,
-`cli_conductor.py`, `cli_campaign.py` (share the session lookup), `events.py`; `dashboard/`: `inbox.py`, `identity_doc.py`, `parked.py`, `static/app.js`; `queue.py` (`dashboard_payload`).
+`cli_conductor.py`, `events.py`, `queue.py` (`answered_park`, `dashboard_payload`); `dashboard/`:
+`inbox.py`, `answers.py`, `identity_doc.py`, `parked.py`, `static/app.js`; `worknames.py`
+(`record_names`).
 Skills: `skills/nw-steward`, `skills/nw-conduct`, `skills/nw-orient`.
 
 ## Alternatives considered
@@ -229,36 +252,36 @@ Skills: `skills/nw-steward`, `skills/nw-conduct`, `skills/nw-orient`.
 
 ## Acceptance criteria
 
-- [ ] AC1: `nw queue escalate --idea IDEA-N --question … --from steward:P --yes` opens a record with
+- [x] AC1: `nw queue escalate --idea IDEA-N --question … --from steward:P --yes` opens a record with
       the project, idea and spec, and topic `scope`; it changes no campaign. `--spec` works for a
       spec that is not in this checkout.
-- [ ] AC2: A steward is refused another project's subject and the topics `recovery` and `judgment`.
+- [x] AC2: A steward is refused another project's subject and the topics `recovery` and `judgment`.
       A subject with a PARKED campaign is refused with a message naming `--defer`. The subject
       options together with CAMPAIGN are refused.
-- [ ] AC3: The record of AC1 is in the snapshot's `inbox.escalations` with its project, idea and spec
+- [x] AC3: The record of AC1 is in the snapshot's `inbox.escalations` with its project, idea and spec
       identity, including when only the idea is known, and it can be answered on the dashboard.
-- [ ] AC4: Asking the same question again returns the same id with exit 0 and sends no second mail or
+- [x] AC4: Asking the same question again returns the same id with exit 0 and sends no second mail or
       notification, with and without a campaign. Two concurrent calls create one record. A
       different question on the same idea or spec is refused unless `--another` is given.
-- [ ] AC5: On a PARKED campaign the conductor owns, `nw queue decision --kind wait` without
+- [x] AC5: On a PARKED campaign the conductor owns, `nw queue decision --kind wait` without
       `--waits-on`, or with `--waits-on human` and no open escalation, exits non-zero, writes
       nothing and names the `--defer` command.
-- [ ] AC6: After `--defer`, the campaign is in `needs_you` and its escalation in the inbox. For every
+- [x] AC6: After `--defer`, the campaign is in `needs_you` and its escalation in the inbox. For every
       park, the drilldown says "you" exactly when the home page's owner is the human.
-- [ ] AC7: An answer from the dashboard and one from the CLI both remove the item from the inbox,
+- [x] AC7: An answer from the dashboard and one from the CLI both remove the item from the inbox,
       append one `escalation_answered`, and mail each steward that asked, except the answerer. A
       second answer is refused. An answered `human_decision` park moves from `needs_you` to
       `conductor_handling` before it is resumed, and is back in `needs_you` if it parks again as
       `human_decision` after that answer. A failed mail leaves the record answered and is reported.
-- [ ] AC8: On a human-only record, `--by conductor`, `--by steward:P` and any answer from an agent
+- [x] AC8: On a human-only record, `--by conductor`, `--by steward:P` and any answer from an agent
       session are refused without `--human-said`. With it, `answered_by` is the agent's address (or
       `human` with `relayed_by` for an unregistered session) and the words are stored and shown. A
       steward cannot answer for another project, and `--by human` is refused in a conductor's or
       steward's session.
-- [ ] AC9: No human-only record, with or without a campaign, is ever due for or accepts `--auto`.
+- [x] AC9: No human-only record, with or without a campaign, is ever due for or accepts `--auto`.
       `recovery` / `judgment` timeouts and reversals, and the dashboard's token, CSRF and identity
       checks, behave as before.
-- [ ] AC10: The three skills state the rules of Design 7, and `tests/test_skills.py` checks for them.
+- [x] AC10: The three skills state the rules of Design 7, and `tests/test_skills.py` checks for them.
 
 ## Test plan
 
@@ -290,8 +313,25 @@ Skills: `skills/nw-steward`, `skills/nw-conduct`, `skills/nw-orient`.
   check "Needs you", the preview, the answer form and the drilldown in a browser. Use no real queue
   state.
 - **Regression guard:** the existing escalation, timeout, dashboard answer, hold and decision tests
-  pass. Only two groups change: the SPEC-0629 tests that assert "you" for a conductor's `wait`, and
-  the inbox, server and CLI tests that assert `awaiting_conductor`.
+  pass. Changed on purpose: the SPEC-0629 tests that assert "you" for a conductor's `wait`; the
+  inbox, server and CLI tests that assert `awaiting_conductor`; the escalation tests for a repeated
+  question and for an agent's answer; one inferred `wait` in `tests/test_agentic_decisions.py`; and
+  the skill text checked by `tests/test_deferred_park_escalation.py`.
+
+### Results (2026-12-26)
+
+- The files above and the related escalation, decision, event, dashboard and skill tests pass. Three
+  cases of `test_an_app_js_edit_selects_the_node_driving_tests` hit their 60 s limit while three
+  test runs shared the machine; they passed on a rerun (23 to 32 s each).
+- IDEA-1674 reproduction: on the base the `wait` succeeded, `needs_you` and the inbox were empty,
+  and the drilldown said "you" with the conductor as owner. With the change the `wait` was refused
+  and named `--defer`; that opened the record and put the campaign under `needs_you`. The steward's
+  answer was refused without `--human-said`, accepted with it, and appended one event.
+- No-campaign reproduction: a `--spec` and an `--idea` question appeared with their identity. The one
+  answered through the dashboard API left one mail to the steward; the one the steward relayed
+  through the CLI left none to it. The inbox was then empty.
+- Browser (headless Chromium, temporary data): the count, list, preview, answer form, confirmation
+  and drilldown were correct, with no layout change.
 
 ## Clock Log
 
@@ -312,11 +352,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

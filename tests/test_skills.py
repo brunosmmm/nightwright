@@ -705,3 +705,36 @@ def test_launch_stale_skill_rows():                                  # SPEC-0424
     steward = (REPO_SKILLS_DIR / "nw-steward" / "SKILL.md").read_text(encoding="utf-8")
     assert "Stale launch notice" in steward and "dontAsk" in steward
     assert "../.nw-worktrees/<P>/<name>" in steward
+
+
+def _skill(name):
+    return " ".join((REPO_SKILLS_DIR / name / "SKILL.md").read_text(encoding="utf-8").split())
+
+
+def test_a_question_for_the_human_is_a_record_spec_0704():
+    steward, conduct, orient = map(_skill, ("nw-steward", "nw-conduct", "nw-orient"))
+    assert "**Asking the human (SPEC-0704):**" in steward
+    for text in ("accepting a draft spec, a direct lane", "nw queue escalate --idea <IDEA-n>",
+                 "--from steward:<P> --yes", "--human-said", "**at once**", "do not ask again",
+                 "nw escalations withdraw <id>", "has no human-only record"):
+        assert text in steward, text
+    for text in ("--waits-on steward|conductor|queue|human", "`data.askers`",
+                 "nw queue escalate <cid> --defer", "--human-said"):
+        assert text in conduct, text
+    row = _conduct_row("escalation_answered")
+    steward_first = row.index("The first of `data.askers` is a `steward:<P>`: do nothing, whatever")
+    assert steward_first < row.index("`topic: human_checkout`") < row.index("step 5, nothing else")
+    assert "carries no topic" not in row
+    (dirty,) = [r for r in _conduct_rows() if r.startswith("| `parked.main_dirty` |")]
+    assert "nw queue escalate --from conductor --topic human_checkout" in dirty
+    assert "not asked first by a `steward:<P>`" in dirty
+    assert "not one whose first asker, `askers[0]` or else `by`, is a `steward:<P>`" in dirty
+    assert "--kind wait --waits-on human --rule parked.main_dirty" in dirty
+    assert "that is not an `ESC-NNNN` record does not exist (SPEC-0704)" in orient
+    assert "--human-said" in orient
+
+
+def test_every_relayed_answer_in_the_skills_quotes_the_human_spec_0704():
+    for name in ("nw-steward", "nw-conduct", "nw-orient"):
+        for m in re.finditer(r"`nw escalations answer [^`]*`", _skill(name)):
+            assert "--auto" in m[0] or "--human-said" in m[0] or "--by" not in m[0], m[0]

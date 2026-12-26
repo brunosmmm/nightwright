@@ -128,6 +128,9 @@ PARK_OWNERS = {"main_not_on_base": "human", "human_decision": "human",
                "restart": "human"}            # SPEC-0375: only a crashed restart leaves one
 
 
+ANSWERED_WHY = "Answered; the conductor applies it"      # SPEC-0704
+
+
 def park_owner(reason) -> str:
     return PARK_OWNERS.get(reason or "", "conductor")
 
@@ -10028,7 +10031,8 @@ def park_view(cfg, state: dict, now, sett) -> dict:
     park = state.get("park") or {}
     reason = park.get("reason")
     held = hold_of(state)
-    owner = "human" if held and _holder(held) == "human" else park_owner(reason)
+    human_hold = bool(held) and _holder(held) == "human"
+    owner = "human" if human_hold else park_owner(reason)
     led = store.read_ledger(cfg, state["id"], types=["park", "note"])
     last = next((e for e in reversed(led) if e.get("type") == "park"), None)
     park_seq = (last or {}).get("seq") or 0
@@ -10038,11 +10042,30 @@ def park_view(cfg, state: dict, now, sett) -> dict:
                  and not e.get("provenance")), None)       # SPEC-0669: an edit, not a decision
     decision = ({"text": note.get("text"), "ts": note.get("ts"),
                  "by": note.get("author") or note.get("by")} if note else None)
-    decided = decision is not None or reason == "human"
+    answered = None if human_hold else answered_park(cfg, state, parked_at)
+    if answered:
+        owner = "conductor"
+    decided = decision is not None or reason == "human" or bool(answered)
     parked_for = _age(parked_at, now) or 0
     overdue = owner == "conductor" and not decided and parked_for > sett["park_decide_s"]
     return {"owner": owner, "decision": decision, "decided": decided, "overdue": overdue,
-            "parked_at": parked_at, "park_seq": park_seq, "parked_for_s": parked_for}
+            "parked_at": parked_at, "park_seq": park_seq, "parked_for_s": parked_for,
+            **({"answered": answered} if answered else {})}
+
+
+def answered_park(cfg, state: dict, parked_at=None) -> str | None:
+    """SPEC-0704: the id of the campaign's latest escalation when the human answered it after the
+    campaign parked `human_decision`: nothing is left for the human, the conductor applies it.
+    None otherwise, so a campaign parked again after an old answer is the human's again."""
+    park = state.get("park") or {}
+    if state.get("state") != "PARKED" or park.get("reason") != "human_decision":
+        return None
+    from . import escalations as ESC
+    rec = ESC.latest_for(cfg, state["id"])
+    if rec is None or rec.get("status") != "answered":
+        return None
+    at, since = DEC.parse_ts(rec.get("answered_at")), DEC.parse_ts(parked_at or park.get("since"))
+    return rec["id"] if at and (since is None or at >= since) else None
 
 
 _PARK_VIEW_KEYS = ("owner", "decision", "decided", "overdue", "parked_at")
@@ -10095,7 +10118,8 @@ def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=
         park = r.get("park")
         if r.get("state") == "PARKED":
             view = park_view(cfg, r, now, sett)
-            park = {**(park or {}), **{k: view[k] for k in _PARK_VIEW_KEYS}}
+            park = {**(park or {}), **{k: view[k] for k in _PARK_VIEW_KEYS},
+                    **({"answered": view["answered"]} if view.get("answered") else {})}
         spec_evs = (store.read_ledger(cfg, r["id"], types=["spec_review"])
                     if r.get("kind") == "idea"
                     and (terminal_spec_round or r.get("state") not in TERMINAL_STATES) else [])
@@ -11132,7 +11156,8 @@ def dashboard_payload(cfg, *, project=None, recent=5, recent_hours=24, now=None)
             row = {**it, "spec_title": title, "park": park or None,
                    "park_age_s": _age(parked_at, now), "last_verdict": _verdict_summary(st),
                    "state_since": parked_at,   # SPEC-0410
-                   "why": JY.why(st, ledger, loops=it["loops"])}
+                   "why": ANSWERED_WHY if park.get("answered")
+                   else JY.why(st, ledger, loops=it["loops"])}
             (needs_you if park.get("owner") == "human" else conductor).append(row)
             if state == "PARKED":
                 continue

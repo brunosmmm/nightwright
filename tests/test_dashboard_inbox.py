@@ -1,4 +1,5 @@
 """SPEC-0403: the decisions inbox of `nw.dashboard.v1`, built over the seeded inbox fixture."""
+import datetime as dt
 import re
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from nightwright.agentic.dashboard import snapshot as SN
 
 pytestmark = pytest.mark.fast
 
-ENTRY_KEYS = {"id", "created", "by", "kind", "question", "question_text", "options",
+ENTRY_KEYS = {"id", "created", "by", "askers", "idea_id", "kind", "question", "question_text", "options",
               "recommendation", "facts", "campaign", "spec_id", "spec_title", "project", "park",
               "answerable", "pending", "why_not", "forms", "findings", "unmet_acs", "effects"}
 SKILL = Path(__file__).resolve().parents[1] / "skills" / "nw-conduct" / "SKILL.md"
@@ -148,9 +149,11 @@ def test_parks_are_needs_you_rows_without_an_open_escalation(fx, inbox):
     dp = Q.dashboard_payload(fx["cfg"])
     rows = {r["campaign"]: r for r in dp["needs_you"]}
     parks = {p["campaign"]: p for p in inbox["parks"]}
-    assert set(rows) == {I_DEC, I_OFF, I_ANS, I_WD}      # SPEC-0547: I_DIRTY is the conductor's
-    assert set(parks) == {I_OFF, I_ANS, I_WD}                      # I_DEC has ESC-0001
-    assert I_DIRTY in {r["campaign"] for r in dp["conductor_handling"]}
+    assert set(rows) == {I_DEC, I_OFF, I_WD}      # SPEC-0547: I_DIRTY is the conductor's
+    assert set(parks) == {I_OFF, I_WD}                             # I_DEC has ESC-0001
+    handling = {r["campaign"]: r for r in dp["conductor_handling"]}
+    assert I_DIRTY in handling
+    assert handling[I_ANS]["why"] == Q.ANSWERED_WHY       # SPEC-0704: answered, not the human's
     assert "main_dirty" not in IB.HOST_FIX
     for cid, p in parks.items():
         assert set(p) == set(rows[cid]) | {"inbox_state", "fix", "identity"}
@@ -159,8 +162,6 @@ def test_parks_are_needs_you_rows_without_an_open_escalation(fx, inbox):
     assert parks[I_OFF]["fix"] == (
         "On the host: move any work off the current branch of `the project repo`, switch it "
         f"back to its base branch, then `nw queue resume {I_OFF}`.")
-    assert parks[I_ANS]["inbox_state"] == "awaiting_conductor"
-    assert parks[I_ANS]["fix"] == IB.HOST_FIX["awaiting_conductor"]
     # latest by created: the withdrawn ESC-0009, not the older answered ESC-0008
     assert parks[I_WD]["inbox_state"] == "needs_decision"
     assert parks[I_WD]["fix"] == IB.HOST_FIX["needs_decision"].replace("<cid>", I_WD)
@@ -261,3 +262,41 @@ def test_campaignless_human_checkout_is_visible_until_withdrawn(tmp_path, monkey
     assert listed() == [] and in_inbox() == []
     st = S.read_state(cfg, I_DIRTY)                     # a main_dirty campaign stays parked
     assert st["state"] == "PARKED" and st["park"]["reason"] == "main_dirty"
+
+
+# ---- SPEC-0704 -------------------------------------------------------------------------------
+
+def test_a_steward_s_question_is_in_the_inbox_with_its_identity(fx):
+    cfg = fx["cfg"]
+    for kw in ({"spec": "SPEC-0688"}, {"question": "Only the project?"}):
+        ESC.apply_escalate(cfg, ESC.plan_escalate(
+            cfg, None, frm="steward:Meta-Tools", **{"question": "Accept the draft?", **kw}))
+    ESC._create(cfg, {"by": "steward:Meta-Tools", "campaign": None, "project": "Meta-Tools",
+                      "idea_id": "IDEA-7", "question": "Only the idea?", "options": []})
+    snap = SN.build(cfg)
+    rows = {e["question"]: e for e in snap["inbox"]["escalations"]}
+    draft, plain, idea = (rows[q] for q in ("Accept the draft?", "Only the project?",
+                                            "Only the idea?"))
+    assert (draft["project"], draft["spec_id"], draft["askers"]) == \
+        ("Meta-Tools", "SPEC-0688", ["steward:Meta-Tools"])
+    assert draft["answerable"] and draft["effects"]["text"].startswith("The Meta-Tools steward")
+    assert plain["project"] == "Meta-Tools" and plain["idea_id"] is None
+    assert idea["idea_id"] == "IDEA-7" and "IDEA-7" in str(idea["identity"])
+
+
+def test_an_answered_park_is_the_conductor_s_until_it_parks_again(fx):
+    cfg = fx["cfg"]
+
+    def where():
+        dp = Q.dashboard_payload(cfg)
+        return [k for k in ("needs_you", "conductor_handling")
+                if I_DEC in {r["campaign"] for r in dp[k]}]
+
+    assert where() == ["needs_you"]
+    ESC.apply_answer(cfg, ESC.plan_answer(cfg, "ESC-0001", text="go", by="human"))
+    assert where() == ["conductor_handling"]
+    st = S.read_state(cfg, I_DEC)
+    later = dt.datetime.now().astimezone() + dt.timedelta(minutes=5)
+    st["park"]["since"] = later.isoformat(timespec="seconds")
+    S.write_state(cfg, I_DEC, st)
+    assert where() == ["needs_you"]
