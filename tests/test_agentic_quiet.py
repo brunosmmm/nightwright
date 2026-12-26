@@ -1059,6 +1059,7 @@ def _hold_drain(cfg, clock, lease, monkeypatch):
                                                        lease["v"]))
     E.cursor_set(cfg, "conductor", 0)
     E.append(cfg, "runner_draining", data={"reason": "r", "draining_s": 61, "ready": 0,
+                                           "restart_wait": "", "deferred": [],
                                            "slots": 1, "waiting_on": [{"campaign": "a",
                                                                        "timeout_s": 100}]})
 
@@ -1410,6 +1411,7 @@ def test_replay_does_not_track_or_wake_old_drain(tmp_path, monkeypatch):
                                                        lease["v"]))
     _printed_digest(cfg, clock)
     E.append(cfg, "runner_draining", data={"reason": "r", "draining_s": 61, "ready": 0,
+                                           "restart_wait": "", "deferred": [],
                                            "slots": 1, "waiting_on": [{"campaign": "a",
                                                                        "timeout_s": 100}]})
     clock.advance(5000)                                   # far past the drain's bound

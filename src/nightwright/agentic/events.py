@@ -65,7 +65,8 @@ EVENT_TYPES = {
     "state_stuck": ("state", "stuck_s"),
     "ready_not_admitted": ("ready_for_s", "active", "slots"),
     # SPEC-0224
-    "runner_draining": ("reason", "draining_s", "waiting_on", "ready"),
+    "runner_draining": ("reason", "draining_s", "waiting_on", "ready", "restart_wait",
+                        "deferred"),
     # SPEC-0226
     "runner_config_invalid": ("scope", "path", "error"),
     # SPEC-0231: synthetic follower line (never appended to events.jsonl)
@@ -1022,13 +1023,15 @@ def watchdog_checks(cfg, now=None) -> list[tuple]:
     if isinstance(draining, dict) and draining.get("since"):
         drained = _age_s(draining["since"], now) or 0
         if drained > float(sett["drain_grace_s"]):
-            from .queue import backlog_readiness, read_once
+            from .queue import backlog_readiness, read_once, restart_wait_text
             with read_once():                               # SPEC-0663
                 ready = sum(1 for q in queued if backlog_readiness(cfg, q)[0])
             out.append((f"runner_draining:{lease.get('pid')}:{draining['since']}",
                         "runner_draining", None,
                         {"reason": draining.get("reason"), "draining_s": round(drained),
                          "waiting_on": list(draining.get("waiting_on") or []),
+                         "restart_wait": restart_wait_text(draining.get("blockers")),
+                         "deferred": list(draining.get("deferred") or []),
                          "ready": ready, "slots": slots_for(cfg)}))
     for path, entry in sorted((lease.get("config_errors") or {}).items()):     # SPEC-0226
         out.append((f"runner_config_invalid:{path}:{entry.get('mtime_ns')}",

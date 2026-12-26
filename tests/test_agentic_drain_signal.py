@@ -211,7 +211,7 @@ def test_watchdog_runner_draining_after_grace(tmp_path, monkeypatch):
     finally:
         lease.release()
     assert cid and E.EVENT_TYPES["runner_draining"] == ("reason", "draining_s", "waiting_on",
-                                                        "ready")
+                                                        "ready", "restart_wait", "deferred")
     assert E.settings(cfg)["drain_grace_s"] == 60
 
 

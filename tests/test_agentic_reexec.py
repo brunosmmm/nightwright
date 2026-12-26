@@ -1,5 +1,8 @@
 """SPEC-0194: the runner follows merged code (re-exec between ticks, lease handed over) and a
 bad project config parks as `config_invalid`, then recovers by itself."""
+import contextlib
+import datetime as dt
+import io
 import json
 import os
 import signal
@@ -8,11 +11,16 @@ import sys
 import textwrap
 import threading
 import time
+from types import SimpleNamespace
+
+from rich.console import Console
 
 import waits
 from test_agentic_e2e import (_git, _write, added, impl_done, make_cfg, make_repo, review,
                               run_cli, script)
+from nightwright.agentic import events as E
 from nightwright.agentic import gate_slots
+from nightwright.agentic.cli_queue import _queue_table
 from nightwright.agentic import lease as L
 from nightwright.agentic import queue as Q
 from nightwright.agentic import remote_gates as RG
@@ -406,3 +414,344 @@ def test_a_remote_run_waiting_for_its_slot_is_cut_at_once(tmp_path, monkeypatch,
             cut.set()
             pool.end(timeout=5.0)
     assert [r["kind"] for r in Q.read_journal(cfg)] == ["reexec_held", "sentinel_cut"]
+
+
+# ---- SPEC-0678: gates, spec writers and spec reviews start while an older step holds the exec --
+
+_PERSONAS = {"implement": "implementer", "resolve": "resolver", "write_spec": "spec_writer",
+             "spec_review": "spec_reviewer"}
+_STATES = {"gate": "GATING", "close": "CLOSING", "resolve": "CLOSING", "write_spec": "SPEC_WRITING",
+           "spec_review": "SPEC_REVIEW", "finalize_split": "SPEC_WRITING",
+           "implement": "IMPLEMENTING"}
+
+
+class _Detachable:
+    detachable = True
+
+
+class _Drain:
+    """A real `StepPool` and real ticks over planted campaigns: `plan[cid]` is the step kind the
+    tick plans for `cid`, and every step worker is a stub held on the campaign's event."""
+
+    def __init__(self, tmp_path, monkeypatch):
+        self.repo = make_repo(tmp_path)
+        self.cfg = make_cfg(tmp_path, self.repo, script(tmp_path, []), profile={"slots": 20})
+        self.cfg["agentic"].setdefault("gates", {})["slots"] = 4
+        self.plan, self.events, self.began = {}, {}, []
+        self.ended: set = set()
+        self.runner = None
+        self.pool = Q.StepPool()
+        self.report = None
+        monkeypatch.setattr(Q, "plan_step", self._plan_step)
+        monkeypatch.setattr(Q._Ctx, "project",
+                            lambda ctx, st: {"_root": str(self.repo), "gates": []})
+        monkeypatch.setattr(Q, "_prepare_run", lambda ctx, st, persona, step=None: (
+            "001-" + str(persona), SimpleNamespace(timeout_s=60, run_dir=None), 0.0))
+        monkeypatch.setattr(Q, "_spec_review_precheck", lambda ctx, st, step: None)
+        monkeypatch.setattr(Q.PG.Gate, "admit", lambda gate, st, step: step)
+        monkeypatch.setattr(Q.PG.Gate, "backend_fault", lambda *a, **k: None)
+        monkeypatch.setattr(Q, "_hold_local_backend_before_prepare", lambda *a: False)
+        for name in ("_do_gate", "_do_prepare_close", "_do_resolve", "_do_write_spec",
+                     "_do_spec_review", "_do_finalize_split", "_do_persona"):
+            monkeypatch.setattr(Q, name, self._worker)
+        monkeypatch.setattr(Q, "_apply", lambda ctx, st, res: {"campaign": st["id"]})
+
+    def add(self, cid, kind, *, project="demo"):
+        S.write_state(self.cfg, cid, {
+            "id": cid, "project": project, "kind": "spec", "spec_id": cid,
+            "state": _STATES[kind], "created_at": S.now_iso(), "counters": {}, "cost": {},
+            "repo": {"root": str(self.repo / cid)}, "spec": {}})
+        self.plan[cid] = kind
+        self.events[cid] = threading.Event()
+
+    def _plan_step(self, state, *a, **k):
+        kind = self.plan.get(state["id"])
+        return Q.Step(kind, persona=_PERSONAS.get(kind)) if kind else Q.Step("none")
+
+    def _worker(self, ctx, st, *a):
+        cid = st["id"]
+        self.began.append(cid)
+        assert self.events[cid].wait(waits.WAIT_S), f"never released {cid}"
+        self.ended.add(cid)
+        return Q.StepResult(cid, Q.Step("none"), st["state"])
+
+    def tick(self, draining=True):
+        self.report = Q.tick(self.cfg, pool=self.pool, draining=draining,
+                             runner=self.runner)
+        return sorted(r["campaign"] for r in self.report.started)
+
+    def finish(self, *cids):
+        """Release the steps of `cids` and plan nothing more for them."""
+        for cid in cids:
+            self.plan.pop(cid, None)
+            self.events[cid].set()
+        assert waits.until(lambda: all(f.done() for cid in cids if cid in self.pool.flights
+                                       for _s, f, _h in self.pool.flights[cid].tasks))
+
+    def begin(self, cid, kind):
+        """Start `kind` for `cid` before the drain, then record the restart set."""
+        self.add(cid, kind)
+        assert self.tick(draining=False) == [cid]
+        return self.pool.mark_restart_set()
+
+    def close(self):
+        for ev in self.events.values():
+            ev.set()
+        self.pool.end(timeout=5.0)
+
+
+@pytest.fixture
+def drain(tmp_path, monkeypatch):
+    d = _Drain(tmp_path, monkeypatch)
+    yield d
+    d.close()
+
+
+def test_drain_window_starts_gate_write_spec_and_spec_review_while_close_runs(drain):
+    assert drain.begin("C-close", "close") == [{"campaign": "C-close", "kind": "close"}]
+    drain.add("C-gate", "gate", project="other")
+    drain.add("C-write", "write_spec")
+    drain.add("C-review", "spec_review")
+    assert drain.tick() == ["C-gate", "C-review", "C-write"]
+    assert drain.report.restart_deferred == []
+
+
+@pytest.mark.parametrize("kind", ["resolve", "gate", "write_spec", "spec_review",
+                                  "finalize_split"])
+def test_drain_window_opens_for_resolve_local_gate_and_spec_review(drain, kind):
+    assert drain.begin("C-old", kind) == [{"campaign": "C-old", "kind": kind}]
+    drain.add("C-new", "write_spec")
+    assert drain.tick() == ["C-new"]
+
+
+def test_drain_window_closes_when_restart_set_ends(drain):
+    drain.begin("C-close", "close")
+    drain.add("C-gate", "gate")
+    assert drain.tick() == ["C-gate"]
+    assert [c for c, _f in drain.pool.restart_set] == ["C-close"]     # AC5: never joins
+    drain.finish("C-close")
+    later = {"C-gate2": "gate", "C-write": "write_spec", "C-review": "spec_review"}
+    for cid, kind in later.items():
+        drain.add(cid, kind)
+    assert drain.tick() == []
+    assert sorted(drain.report.restart_deferred) == sorted(later)
+    assert "C-gate" in drain.pool.flights and drain.pool.restart_set == []
+
+
+def test_drain_window_not_reopened_by_a_gate_back_from_remote(drain, monkeypatch):
+    drain.begin("C-old", "gate")                        # still submitting at drain start
+    monkeypatch.setitem(RG._ATTACHED, "C-old", threading.Event())
+    drain.add("C-write", "write_spec")
+    assert drain.tick() == []                           # attached: nothing holds the exec
+    monkeypatch.delitem(RG._ATTACHED, "C-old")          # it falls back to local
+    assert drain.tick() == [] and drain.report.restart_deferred == ["C-write"]
+
+
+def test_drain_no_spec_review_after_window_shuts(drain):
+    drain.begin("C-close", "close")
+    drain.add("C-gate", "gate")
+    drain.add("C-write", "write_spec")
+    assert drain.tick() == ["C-gate", "C-write"]
+    drain.finish("C-close", "C-write")
+    drain.add("C-write", "spec_review")                 # the written spec now wants a review
+    assert drain.tick() == []
+    assert drain.report.restart_deferred == ["C-write"]
+    assert "C-gate" in drain.pool.flights
+
+
+def test_drain_window_stays_shut_for_cadence_run_and_attached_gate(drain, monkeypatch):
+    drain.runner = _Detachable()
+    drain.add("C-impl", "implement")
+    drain.add("C-att", "gate")
+    assert drain.tick(draining=False) == ["C-att", "C-impl"]
+    monkeypatch.setitem(RG._ATTACHED, "C-att", threading.Event())
+    release = threading.Event()
+    drain.pool.sentinel = ("demo", drain.pool.submit(release.wait), "tui")
+    try:
+        assert drain.pool.mark_restart_set() == []
+        for cid, kind in {"C-gate": "gate", "C-write": "write_spec",
+                          "C-review": "spec_review"}.items():
+            drain.add(cid, kind)
+        assert drain.tick() == []
+        assert sorted(drain.report.restart_deferred) == ["C-gate", "C-review", "C-write"]
+    finally:
+        release.set()
+
+
+@pytest.mark.parametrize("detachable", [False, True])
+def test_drain_window_keeps_close_resolve_finalize_split_deferred(drain, detachable):
+    if detachable:
+        drain.runner = _Detachable()
+    drain.begin("C-close", "close")
+    held = {"C-close2": "close", "C-resolve": "resolve", "C-split": "finalize_split"}
+    for cid, kind in {**held, "C-impl": "implement"}.items():
+        drain.add(cid, kind)
+    assert drain.tick() == (["C-impl"] if detachable else [])
+    assert sorted(drain.report.restart_deferred) == sorted(
+        held if detachable else [*held, "C-impl"])
+
+
+@pytest.mark.parametrize("case", ["free", "full", "flight", "flight_holds_slot", "second",
+                                  "waiter"])
+def test_drain_window_gate_needs_free_slot(drain, monkeypatch, case):
+    drain.cfg["agentic"]["gates"]["slots"] = 2 if case == "flight_holds_slot" else 1
+    drain.begin("C-close", "close")
+    if case in ("flight", "flight_holds_slot"):
+        drain.begin("C-running", "gate")
+        drain.pool.mark_restart_set()
+    drain.add("C-gate", "gate")
+    drain.add("C-write", "write_spec")
+    if case == "second":
+        drain.add("C-gate2", "gate")
+    if case == "waiter":
+        real = gate_slots.occupancy
+        monkeypatch.setattr(gate_slots, "occupancy",
+                            lambda cfg: {**real(cfg), "waiting": [{"campaign": "x"}]})
+    holder = {"full": "other", "flight_holds_slot": "C-running"}.get(case)
+    with (gate_slots.acquire(drain.cfg, holder) if holder else contextlib.nullcontext()):
+        started = drain.tick()
+    gates = [c for c in started if c.startswith("C-gate")]
+    # `flight_holds_slot`: the running flight's held row counts once, so one of 2 slots is free
+    assert len(gates) == (1 if case in ("free", "second", "flight_holds_slot") else 0)
+    assert "C-write" in started                     # never held by the gate slots
+    n = 2 if case == "second" else 1
+    assert len(drain.report.restart_deferred) == n - len(gates)
+
+
+def _committing_tick(monkeypatch, root, drain, after):
+    """`Q.run`'s ticks use the fixture's runner; `after(n, report, pool)` runs after tick n."""
+    real_tick = Q.tick
+    n = iter(range(1, 100000))
+
+    def tick(*a, **k):
+        report = real_tick(*a, **k)
+        after(next(n), report, k["pool"])
+        return report
+
+    monkeypatch.setattr(Q, "tick", tick)
+
+
+def test_drain_waits_for_window_steps_then_execs(drain, monkeypatch, tmp_path):
+    root = _code_repo(tmp_path)
+    window = {"C-gate": "gate", "C-write": "write_spec", "C-review": "spec_review"}
+    drain.add("C-close", "close")
+    seen = {"execs": [], "lease": [], "sets": []}
+    release = list(window)
+
+    def after(n, report, pool):
+        started = sorted(r["campaign"] for r in report.started)
+        if n == 1:
+            assert started == ["C-close"]
+            _commit(root, "src/nightwright/x.py", "A = 9\n", "code")
+            for cid, kind in window.items():
+                drain.add(cid, kind)
+        elif n == 2:
+            assert started == sorted(window)
+            _commit(root, "src/nightwright/x.py", "A = 10\n", "code again")     # AC5
+        elif n == 3:
+            seen["sets"].append([c for c, _f in pool.restart_set])
+            drain.add("C-late", "gate")
+            drain.finish("C-close")
+        elif n > 4:
+            lease = L.read_lease(drain.cfg)["draining"]
+            seen["lease"].append(lease)
+            seen["sets"].append([c for c, _f in pool.restart_set])
+            assert started == [] and not seen["execs"]
+            if release and n % 2:
+                drain.finish(release.pop())
+
+    _committing_tick(monkeypatch, root, drain, after)
+    monkeypatch.setattr(Q, "_EXEC", lambda *a: seen["execs"].append(set(drain.ended)))
+    Q.run(drain.cfg, max_ticks=500, poll_interval_s=0, reexec=True, code_root=root)
+    assert seen["execs"] == [{"C-close", *window}]
+    assert seen["sets"][0] == ["C-close"] and all(s == [] for s in seen["sets"][1:])
+    assert any(d["deferred"] == ["C-late"] and d["blockers"] for d in seen["lease"])
+    draining, = [r for r in Q.read_journal(drain.cfg) if r["kind"] == "draining"]
+    assert draining["restart_set"] == [{"campaign": "C-close", "kind": "close"}]
+    assert Q.read_journal(drain.cfg)[-1]["reason"] == "code_changed"
+
+
+def test_drain_window_stop_signal_no_exec(drain, monkeypatch, tmp_path):
+    root = _code_repo(tmp_path)
+    drain.add("C-close", "close")
+    ended, execs = [], []
+
+    def after(n, report, pool):
+        if n == 1:
+            _commit(root, "src/nightwright/x.py", "A = 9\n", "code")
+            drain.add("C-gate", "gate")
+        elif n == 2:
+            assert [r["campaign"] for r in report.started] == ["C-gate"]
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    def terminate():
+        ended.append(sorted(drain.pool.flights) or True)
+        drain.finish("C-close", "C-gate")
+
+    _committing_tick(monkeypatch, root, drain, after)
+    monkeypatch.setattr(Q, "_terminate_children", terminate)
+    monkeypatch.setattr(Q, "_EXEC", lambda *a: execs.append(a))
+    Q.run(drain.cfg, max_ticks=500, poll_interval_s=0, reexec=True, code_root=root)
+    assert execs == [] and len(ended) == 1 and drain.ended == {"C-close", "C-gate"}
+    stop = Q.read_journal(drain.cfg)[-1]
+    assert stop["kind"] == "stop" and stop["reason"] == "signal"
+    assert not L.is_held(drain.cfg)
+
+
+def test_restart_wait_in_queue_list(drain):
+    drain.add("C-wait", "write_spec")
+    drain.add("C-free", "implement")
+    text = "waiting for the runner restart, blocked by the close of C-close"
+
+    def rows():
+        payload = Q.queue_payload(drain.cfg)
+        return payload, {i["campaign"]: i.get("restart_wait") for i in payload["items"]}
+
+    assert rows()[1] == {"C-wait": None, "C-free": None}
+    lease = L.acquire(drain.cfg, ["t"])
+    try:
+        assert rows()[1] == {"C-wait": None, "C-free": None}
+        info = {"reason": "code_changed", "since": S.now_iso(), "waiting_on": [],
+                "blockers": [{"campaign": "C-close", "kind": "close"}], "deferred": ["C-wait"]}
+        lease.update_info(draining=info)
+        payload, got = rows()
+        assert got == {"C-wait": text, "C-free": None}
+        out = io.StringIO()
+        Console(file=out, width=300).print(_queue_table(payload, width=300))
+        assert f"⧗ {text}" in out.getvalue()
+        lease.update_info(draining={**info, "reason": "signal"})
+        assert rows()[1]["C-wait"] is None
+    finally:
+        lease.release()
+    assert rows()[1]["C-wait"] is None
+
+    assert Q.restart_wait_text([]) == "waiting for the runner restart"
+    assert Q.restart_wait_text([{"campaign": "A", "kind": "close"},
+                                {"campaign": "B", "kind": "gate"}]) == \
+        "waiting for the runner restart, blocked by the close of A, the gate of B"
+    pool, release = drain.pool, threading.Event()
+    try:
+        for job, want in ((None, "the sentinel run of demo"), ("tui", "the cadence run of demo (tui)")):
+            fut = pool.submit(release.wait)
+            pool.sentinel = ("demo", fut) if job is None else ("demo", fut, job)
+            assert Q.restart_wait_text(Q._restart_blockers(pool)).endswith(f"blocked by {want}")
+    finally:
+        release.set()
+
+
+def test_runner_draining_event_carries_restart_wait(tmp_path):
+    cfg = make_cfg(tmp_path, make_repo(tmp_path), script(tmp_path, []))
+    lease = L.acquire(cfg, ["t"])
+    try:
+        since = dt.datetime.now().astimezone() - dt.timedelta(seconds=600)
+        lease.update_info(draining={
+            "reason": "code_changed", "since": since.isoformat(timespec="seconds"),
+            "waiting_on": [], "blockers": [{"campaign": "C-close", "kind": "close"}],
+            "deferred": ["C-wait"]})
+        data, = [c[3] for c in E.watchdog_checks(cfg) if c[1] == "runner_draining"]
+    finally:
+        lease.release()
+    assert data["restart_wait"] == \
+        "waiting for the runner restart, blocked by the close of C-close"
+    assert data["deferred"] == ["C-wait"]
+    E.validate("runner_draining", data)

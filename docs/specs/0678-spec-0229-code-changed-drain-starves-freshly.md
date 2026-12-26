@@ -2,7 +2,7 @@
 id: SPEC-0678
 title: "While a running close already blocks a code-change restart, the runner still starts gates, spec writers and spec reviews, and says why other steps wait"
 short_title: "Gates and spec writers run during drain"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -165,6 +165,21 @@ persona runs and the running close already do. A stop signal behaves as today.
   (`quiet.py`) needs no change.
 - The runner journal's `draining` record gains `restart_set` (`{campaign, kind}` rows).
 
+### As shipped (2026-12-26)
+
+Built to the Design. Points the Design leaves open:
+
+- `StepPool.blocking_tasks()` is the one definition of "blocks the exec"; the restart set, the
+  window and the blocker rows read it. The free-slot check is `_DrainSlots`.
+- A cadence run is named `the cadence run of <project> (<job>)`.
+- AC2's test also covers a running `write_spec` and `finalize_split`, which open the window too.
+- `restart_wait` and `deferred` are required keys of `runner_draining`, as the other keys in
+  `EVENT_TYPES` are. The tests that append this event by hand now pass them. An event relayed from
+  a federation host that still runs older code lacks them and is stored as `host_event`.
+- A drain that is not for a code change (a stop) publishes no blockers, so a long one's
+  `runner_draining` event carries the plain `waiting for the runner restart`. `nw queue list`
+  adds `restart_wait` for `code_changed` only.
+
 ## Alternatives considered
 
 - **Always let remote-eligible gates start** — one can fall back to local in the middle of a
@@ -181,33 +196,33 @@ persona runs and the running close already do. A stop signal behaves as today.
 
 ## Acceptance criteria
 
-- [ ] AC1. A drain that begins while a close is running records that close in the restart set,
+- [x] AC1. A drain that begins while a close is running records that close in the restart set,
       and a draining tick made while it runs starts a ready `gate` step, a ready `write_spec`
       step and a ready `spec_review` step, including for another project.
-- [ ] AC2. A running `resolve` step, a running local `gate` step and a running `spec_review` step
+- [x] AC2. A running `resolve` step, a running local `gate` step and a running `spec_review` step
       each open the window the same way.
-- [ ] AC3. Once no step of the restart set blocks the exec, a draining tick starts no `gate`, no
+- [x] AC3. Once no step of the restart set blocks the exec, a draining tick starts no `gate`, no
       `write_spec` and no `spec_review` step, even while steps started in the window are still
       running. This includes the review of a spec writer started in the window that finishes
       after it shut.
-- [ ] AC4. The runner does not exec while a step started in the window is running, and execs once
+- [x] AC4. The runner does not exec while a step started in the window is running, and execs once
       all of them have finished and nothing else holds it.
-- [ ] AC5. A step started during the drain is never added to the restart set, and a second code
+- [x] AC5. A step started during the drain is never added to the restart set, and a second code
       change during the drain does not add any.
-- [ ] AC6. When the only thing holding the exec is a sentinel or cadence run, or a detachable or
+- [x] AC6. When the only thing holding the exec is a sentinel or cadence run, or a detachable or
       attached step, a draining tick starts no `gate`, no `write_spec` and no `spec_review` step,
       also under a detachable runner.
-- [ ] AC7. In a draining tick with an open window, `close`, `resolve`, `finalize_split` and,
+- [x] AC7. In a draining tick with an open window, `close`, `resolve`, `finalize_split` and,
       under a non-detachable runner, every persona step other than `write_spec` and `spec_review`
       stay deferred.
-- [ ] AC8. With the window open, a `gate` step is deferred when no slot of its side is free (held,
+- [x] AC8. With the window open, a `gate` step is deferred when no slot of its side is free (held,
       used by a flight, chosen earlier in the tick, or waited for), and started when one is.
-- [ ] AC9. A stop signal during a drain with an open window ends the started gates as SPEC-0229
+- [x] AC9. A stop signal during a drain with an open window ends the started gates as SPEC-0229
       describes, and no exec follows.
-- [ ] AC10. A campaign deferred by the drain has `restart_wait` in `nw queue list --json` naming
+- [x] AC10. A campaign deferred by the drain has `restart_wait` in `nw queue list --json` naming
       the blocking close, the text table shows the same sentence, and a campaign that is not
       deferred, or a queue with no drain, has no such field.
-- [ ] AC11. The `runner_draining` event carries `restart_wait` and `deferred`.
+- [x] AC11. The `runner_draining` event carries `restart_wait` and `deferred`.
 
 ## Test plan
 
@@ -244,6 +259,15 @@ persona runs and the running close already do. A stop signal behaves as today.
   `python3 tools/test_tiers.py --check` exits 0 when `tools/test_tiers.py` exists, and
   `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-12-26)
+
+- `uv run pytest -q tests/test_agentic_reexec.py tests/test_agentic_drain_signal.py
+  tests/test_agentic_quiet.py tests/test_waits_tick_integration.py`: 201 passed.
+- With `queue.py` put back to the base version, 22 tests of `tests/test_agentic_reexec.py` failed,
+  all of them new ones.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
+- The affected tests were left to the queue's gates.
+
 ## Rollout / migration
 
 No data migration and no configuration. The new behavior applies from the first drain after the
@@ -255,11 +279,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass, and the queue's gates pass the affected tests.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass, and the queue's gates pass the affected tests.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

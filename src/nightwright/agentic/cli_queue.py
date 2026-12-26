@@ -116,6 +116,8 @@ def _list_title(it: dict) -> Text:
 def _blocked_cell(it: dict) -> Text:
     """`✓ ready`, or `⧗` + what the item waits on: the dependency ids parsed from `blocked_by`
     (SPEC-0356 `waiting_on`), other blockers (status, branch, idea) verbatim."""
+    if it.get("restart_wait"):                          # SPEC-0678
+        return Text("⧗ " + it["restart_wait"], style="red")
     blocked = it.get("blocked_by") or []
     if not blocked:
         return Text("✓ ready", style="green") if (it.get("backlog") or {}).get("ready") else Text()

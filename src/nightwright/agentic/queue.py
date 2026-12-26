@@ -6216,6 +6216,7 @@ class TickReport:
     abandoned: list = field(default_factory=list)   # SPEC-0229: spawning / collect tasks left
     admission_paused: str | None = None             # SPEC-0253: why this tick admitted nothing
     blocked: dict | None = None                     # SPEC-0268: ready items waiting on full slots
+    restart_deferred: list = field(default_factory=list)  # SPEC-0678: held by the drain
 
     def payload(self) -> dict:
         out = {"schema": "nw.queue.tick.v1", "steps": self.steps, "admitted": self.admitted,
@@ -6272,9 +6273,39 @@ class StepPool:
         self.sentinel = None                       # SPEC-0359: (project, future) in flight
         self.sentinel_cut = None                   # SPEC-0633: that run's cut Event
         self.sentinel_held = None                  # SPEC-0633: the future journaled `reexec_held`
+        self.restart_set: list = []                # SPEC-0678: (campaign id, future) pairs
 
     def hooks(self, run_dir=None, phase: str = "spawning") -> RunHooks:
         return RunHooks(self.lock, run_dir, phase, self)
+
+    def blocking_tasks(self) -> list:
+        """SPEC-0678: `(campaign id, Step, future)` of the tasks that block the exec: in-process
+        (hook-less) and not done, a gate attached to its remote job excepted."""
+        from . import remote_gates as RG
+        with self.lock:
+            return [(cid, step, fut) for cid, fl in self.flights.items()
+                    for step, fut, hk in fl.tasks
+                    if hk is None and not fut.done()
+                    and not (step.kind == "gate" and RG.attached(cid))]
+
+    def mark_restart_set(self) -> list:
+        """SPEC-0678, once when a drain begins: record what blocks the exec already."""
+        self.restart_set = [(cid, fut) for cid, _step, fut in self.blocking_tasks()]
+        return self.restart_blockers()
+
+    def restart_blockers(self) -> list:
+        """SPEC-0678: the `{campaign, kind}` rows of the restart set entries that still block
+        the exec."""
+        members = {fut for _cid, fut in self.restart_set}
+        return [{"campaign": cid, "kind": step.kind}
+                for cid, step, fut in self.blocking_tasks() if fut in members]
+
+    def restart_window_open(self) -> bool:
+        """SPEC-0678: whether a step of the restart set still blocks the exec. An entry that no
+        longer does is dropped for good, so the set only shrinks."""
+        blocking = {fut for _cid, _step, fut in self.blocking_tasks()}
+        self.restart_set = [(cid, fut) for cid, fut in self.restart_set if fut in blocking]
+        return bool(self.restart_set)
 
     def try_detach_all(self) -> list | None:
         """Atomically detach every remaining persona run, so the loop can exec. None when any
@@ -6747,6 +6778,66 @@ def _gate_starts(ctx: _Ctx, pool: StepPool, busy: list, admitted_ids: set, flyin
         rest = [c for c in candidates if c["id"] not in expired]
         out |= set(expired) | set(select_gate_starts(rest, n, False))
     return out
+
+
+_DRAIN_WINDOW_KINDS = ("gate", "write_spec", "spec_review")     # SPEC-0678: may start
+
+
+class _DrainSlots:
+    """SPEC-0678: whether a gate started in a draining tick finds a gate slot free at once, so
+    it does not queue behind the step that holds the exec. A prediction, per side."""
+
+    def __init__(self, ctx: _Ctx, pool: StepPool):
+        self.ctx, self.pool = ctx, pool
+        self.chosen: list = []                      # (campaign, side) picked earlier this tick
+
+    def take(self, st: dict, pcfg: dict) -> bool:
+        cfg = self.ctx.cfg
+        side = _side_of(self.ctx, self.pool, st, "gate", pcfg)
+        occ = gate_slots.occupancy(cfg)
+        if occ.get("waiting"):
+            return False
+        if side == "local":
+            capacity, held = occ["slots"], list(occ["held"])
+        else:
+            pools = [(w, n) for w, n in workers.gate_pools(cfg) if w is not workers.LOCAL]
+            capacity = sum(n for _w, n in pools)
+            workers_occ = occ.get("workers") or {}
+            held = [r for w, _n in pools for r in (workers_occ.get(w) or {}).get("held") or []]
+        # every held row is one user; a flight or a choice adds one unless its row is there
+        holders = {r.get("campaign") for r in held}
+        others = {cid for cid, _ex, s in _gate_flights(self.ctx, self.pool) if s == side}
+        others |= {cid for cid, s in self.chosen if s == side}
+        if len(held) + len(others - holders) >= capacity:
+            return False
+        self.chosen.append((st["id"], side))
+        return True
+
+
+def restart_wait_text(blockers: list) -> str:
+    """SPEC-0678: why a campaign deferred by the drain waits, from `{campaign, kind}` rows."""
+    words = {"resolve": "conflict resolve", "write_spec": "spec writer",
+             "spec_review": "spec review", "finalize_split": "split finalize",
+             "sentinel": "sentinel run", "cadence": "cadence run"}
+    text = "waiting for the runner restart"
+    if not blockers:
+        return text
+    parts = [f"the {words.get(b['kind'], b['kind'])} of {b['campaign']}" for b in blockers]
+    return f"{text}, blocked by {', '.join(parts)}"
+
+
+def _restart_blockers(pool: StepPool) -> list:
+    """SPEC-0678: what blocks the restart now, as `{campaign, kind}`: the restart set; else any
+    blocking task; else a sentinel or cadence run that is not attached to a remote job."""
+    from . import remote_gates as RG
+    rows = pool.restart_blockers() or [{"campaign": cid, "kind": step.kind}
+                                       for cid, step, _f in pool.blocking_tasks()]
+    fl = pool.sentinel
+    if rows or not _sentinel_busy(pool) or RG.attached(_sentinel_id(fl)):
+        return rows
+    if len(fl) > 2:                             # SPEC-0493: a cadence job
+        return [{"campaign": f"{fl[0]} ({fl[2]})", "kind": "cadence"}]
+    return [{"campaign": fl[0], "kind": "sentinel"}]
 
 
 def _flight_list(ids: list) -> str:
@@ -7638,6 +7729,15 @@ def _auto_resume_step(cfg, flying, *, busy_count, slots, report) -> list:
     return resumed
 
 
+def _defer_for_restart(report: TickReport, found: dict, holder_rows: dict, st: dict) -> None:
+    """The bookkeeping of a step the drain leaves for after the restart (SPEC-0268, SPEC-0664,
+    SPEC-0678)."""
+    if st["id"] in holder_rows:
+        holder_rows[st["id"]]["deferred"] = True
+    _match_wait(found, st, "runner_restart", "draining")
+    report.restart_deferred.append(st["id"])
+
+
 def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, own: bool,
           draining: bool = False):
     if not pool.adopted:
@@ -7646,6 +7746,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     _harvest(pool, report)            # finished steps first: their slots are free this tick
     ctx.progress()
     flying = pool.ids()
+    window = draining and pool.restart_window_open()             # SPEC-0678: asked once a tick
     for st in store.list_campaigns(cfg):          # SPEC-0253: residue of a killed runner
         ctx.progress()
         store.sweep_campaign_tmp(cfg, st["id"])
@@ -7798,6 +7899,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     pgate = PG.Gate(cfg, [s["id"] for s in busy] + sorted(flying - {s["id"] for s in busy}))
     ctx._slot_reservations = pgate._slot_reservations
     ctx._pgate = pgate
+    drain_slots = _DrainSlots(ctx, pool)
     for st in busy:
         ctx.progress()
         if st.get("state") not in ACTIVE_STATES or st["id"] in admitted_ids \
@@ -7832,12 +7934,13 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             ctx.progress()
             report.steps.append(_apply(ctx, st, _do_open(ctx, st)))
             continue
-        if draining and (step.kind in ("gate", "close", "resolve", "write_spec", "finalize_split")
-                         or not getattr(ctx.runner, "detachable", False)):
-            if st["id"] in holder_rows:
-                holder_rows[st["id"]]["deferred"] = True        # SPEC-0268
-            _match_wait(found, st, "runner_restart", "draining")
-            continue                 # SPEC-0229: a draining tick starts no in-process work
+        if draining and (step.kind in ("gate", "close", "resolve", "write_spec", "spec_review",
+                                       "finalize_split")
+                         or not getattr(ctx.runner, "detachable", False)) \
+                and not (window and step.kind in _DRAIN_WINDOW_KINDS):
+            # SPEC-0229 / SPEC-0678: no in-process work, except in the window
+            _defer_for_restart(report, found, holder_rows, st)
+            continue
         if step.kind == "close" and any(exclusive_held.values()) and _close_regates(st, pcfg):
             held = exclusive_held[_side_of(ctx, pool, st, "close", pcfg)]
             if held:
@@ -7867,6 +7970,9 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
         if step.kind == "gate" and st["id"] not in gate_starts:
             _note_gate_deferred(ctx, pool, st, busy)   # SPEC-0311: retried on a later tick
             _match_wait(found, st, "gate_slot", "exclusive")
+            continue
+        if step.kind == "gate" and draining and not drain_slots.take(st, pcfg):
+            _defer_for_restart(report, found, holder_rows, st)     # SPEC-0678: no free slot
             continue
         if step.kind in ("gate", "finalize_split"):
             pending_agent.append((st, step, None, None, 0.0, None))
@@ -9490,7 +9596,9 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
     With `reexec` (SPEC-0194), when a commit to the nightwright checkout (`code_root`, default the one
     this package is imported from) changes nightwright's code, the loop keeps ticking in *draining*
     mode (SPEC-0229: it admits and opens, plans detachable persona steps only, starts no gate,
-    close or FakeRunner step) and re-executes the same command, keeping its lease, at the first
+    close or FakeRunner step; SPEC-0678: while a step that blocked the exec when the drain began
+    still does, gate, spec writer and spec review steps start too) and re-executes the same
+    command, keeping its lease, at the first
     0.2 s check where nothing blocks: persona runs in `wait` are detached, in-process work
     done. A sentinel or cadence run in flight holds the exec (SPEC-0633, `_exec_held`).
     `stop` is journaled with reason `code_changed`.
@@ -9557,9 +9665,13 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
             if on_tick:
                 on_tick(report)
 
+        drain_deferred: list = []                         # SPEC-0678: of the last draining tick
+
         def drain_info():
             lease.update_info(draining={"reason": "code_changed", "since": drain_since,
-                                        "waiting_on": _waiting_on(cfg, pool)})
+                                        "waiting_on": _waiting_on(cfg, pool),
+                                        "blockers": _restart_blockers(pool),
+                                        "deferred": drain_deferred})
 
         pool.runner_since = journal(cfg, "start", argv=list(argv or ["nw", "queue", "run"]),
                                     interval_s=interval, code_sha=started_sha).get("ts")
@@ -9594,6 +9706,9 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
                 tick_started = time.monotonic()
                 report = tick(cfg, stop=stop, runner=runner, pool=pool, lease=lease,
                               draining=draining)
+                if draining:                              # SPEC-0678: every draining tick
+                    drain_deferred = sorted(report.restart_deferred)
+                    drain_info()
                 tick_s = time.monotonic() - tick_started
                 ticks += 1
                 lease.heartbeat()
@@ -9640,7 +9755,8 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
                             # exec once nothing blocks it
                             draining, drain_since = True, store.now_iso()
                             drain_t0 = time.monotonic()
-                            journal(cfg, "draining", ticks=ticks, **restart)
+                            journal(cfg, "draining", ticks=ticks,
+                                    restart_set=pool.mark_restart_set(), **restart)
                             drain_info()
                     else:
                         code_sha = head or code_sha   # docs-only commits: keep running
@@ -9869,7 +9985,14 @@ def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=
         if hold_line(r):                              # SPEC-0631: who asked to hold it
             items[-1]["hold"] = hold_line(r)
     rl = PG.read_rate_limit(cfg)
-    return {"schema": "nw.queue.v1", "lease": L.lease_status(cfg),
+    lease = L.lease_status(cfg)
+    drain = lease.get("draining") or {}
+    if drain.get("reason") == "code_changed":           # SPEC-0678: `draining` is None unless held
+        deferred, text = set(drain.get("deferred") or []), restart_wait_text(drain.get("blockers"))
+        for item in items:
+            if item["campaign"] in deferred:
+                item["restart_wait"] = text
+    return {"schema": "nw.queue.v1", "lease": lease,
             "slots": {"total": slots, "busy": busy}, "items": items,
             "personas": {"max_personas": PG.max_personas(cfg),                # SPEC-0345
                          "rate_limit": {"until": rl["until"], "backoff_s": rl["backoff_s"],
