@@ -43,6 +43,17 @@ if _LINKS.is_file():
 else:                                       # a copy of the linter outside the checkout
     from nightwright.spec_links import link_value
 
+# SPEC-0699: the libyaml-backed `safe_load`, loaded by path like the link reader. A copy of the
+# linter outside the checkout keeps PyYAML's own.
+_YAMLIO = Path(__file__).resolve().parent.parent / "src/nightwright/yamlio.py"
+if _YAMLIO.is_file():
+    _spec = importlib.util.spec_from_file_location("nw_yamlio", _YAMLIO)
+    _module = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_module)
+    safe_load = _module.safe_load
+else:
+    safe_load = yaml.safe_load
+
 ROOT = Path(__file__).resolve().parent.parent
 SPECS = ROOT / "docs" / "specs"
 SCHEMA = SPECS / "spec.schema.json"
@@ -109,7 +120,7 @@ def split_frontmatter(text):
     m = re.match(r"^---\n(.*?)\n---\n(.*)$", text, re.S)
     if not m:
         return None, text
-    return yaml.safe_load(m.group(1)), m.group(2)
+    return safe_load(m.group(1)), m.group(2)
 
 
 def sections(body):
@@ -346,8 +357,15 @@ def load_specs():
     return specs
 
 
+def schema_validator(schema):
+    """One validator for the whole run: `jsonschema.validate` rechecks the schema on every call."""
+    cls = jsonschema.validators.validator_for(schema)
+    cls.check_schema(schema)
+    return cls(schema)
+
+
 def validate(specs):
-    schema = json.loads(SCHEMA.read_text())
+    validator = schema_validator(json.loads(SCHEMA.read_text()))
     ids = {s["id"] for s in specs if s["id"]}
     by_id = {s["id"]: s for s in specs if s["id"]}
     children = {}
@@ -365,9 +383,9 @@ def validate(specs):
             err(s, "no YAML frontmatter block")
             continue
         fm, secs = s["fm"], s["sections"]
-        try:  # 1
-            jsonschema.validate(_normalize(fm), schema)
-        except jsonschema.ValidationError as e:
+        # 1: the error `jsonschema.validate` would raise
+        e = jsonschema.exceptions.best_match(validator.iter_errors(_normalize(fm)))
+        if e is not None:
             err(s, f"schema: {e.message}")
         if s["num"] and s["id"] != f"SPEC-{s['num']}":  # 2
             err(s, f"id {s['id']!r} does not match filename number {s['num']}")
