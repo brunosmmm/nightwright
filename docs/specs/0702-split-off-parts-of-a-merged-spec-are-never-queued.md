@@ -2,10 +2,11 @@
 id: SPEC-0702
 title: "Split-off parts of a merged spec are filed and queued"
 short_title: "Queue split-off parts on merge"
-status: proposed
+status: accepted
 source_idea: IDEA-1699
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 kind: feature
 tags: [process, specs, queue]
 depends_on: [SPEC-0665, SPEC-0423]
