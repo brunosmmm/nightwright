@@ -14,6 +14,7 @@ from nightwright.agentic import quiet as QT
 from nightwright.agentic import spec_review as SR
 from nightwright.agentic import store as S
 
+from test_agentic_e2e import make_cfg, make_repo, script
 from test_agentic_idea_campaign import add_idea_campaign, capture, env  # noqa: F401
 
 pytestmark = pytest.mark.fast
@@ -1378,3 +1379,318 @@ def test_oversized_spec_at_open_snapshot_is_rewritten_on_adopt(env, monkeypatch)
     wt_spec = Path(after["repo"]["worktree"]) / after["spec"]["rel_path"]
     assert after["spec"]["sha256_at_open"] == SR.spec_sha256(wt_spec)
     assert snap.stat().st_size <= Q.MAX_WORKTREE_SPEC_BYTES
+
+
+# ---- SPEC-0668: an existing checkout is rebased onto the current base at open ----------------
+
+LEDGER_REL = "gen.txt"
+REGEN_CMD = "cat src.d/* > gen.txt"
+
+
+def _commit(where, files, msg="change"):
+    for rel, text in files.items():
+        p = Path(where) / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        git.git(where, "add", "--", rel)
+    git.git(where, "commit", "-q", "-m", msg)
+    return git.rev_parse(where)
+
+
+def _stale(cfg, repo, monkeypatch, name, *extra):
+    """A queued campaign with a worktree holding a committed accepted spec."""
+    cid = add_idea_campaign(cfg, monkeypatch, capture(cfg, name), *extra)
+    st = _prep_worktree(cfg, repo, cid, ACCEPTED)
+    wt = Path(st["repo"]["worktree"])
+    git.git(wt, "add", "-A")
+    git.git(wt, "commit", "-q", "-m", "spec")
+    return st
+
+
+def _count_setup(monkeypatch, *, fail_first=False):
+    calls = []
+
+    def setup(pcfg, worktree):
+        calls.append(worktree)
+        if fail_first and len(calls) == 1:
+            raise git.GitError(["uv sync"], 1, "uv sync exited 1")
+
+    monkeypatch.setattr(Q, "_run_worktree_setup", setup)
+    monkeypatch.setattr(git, "worktree_add",
+                        lambda *a, **k: pytest.fail("worktree_add should not run"))
+    return calls
+
+
+def _reopen(cfg, cid):
+    st = _state(cfg, cid)
+    st.pop("park", None)
+    S.write_state(cfg, cid, st)
+    Q._transition(cfg, _state(cfg, cid), "OPENING", "test_admit")
+    st = _state(cfg, cid)
+    ctx = Q._Ctx(cfg)
+    res = Q._do_open(ctx, st)
+    row = Q._apply(ctx, st, res)
+    return row, _state(cfg, cid)
+
+
+def _rebase_findings(cfg, cid):
+    return [e for e in S.read_ledger(cfg, cid, types=("finding",)) if e.get("gate") == "rebase"]
+
+
+def _assert_open_failed(row, after, *needles):
+    assert row["to"] == "PARKED" and row["reason"] == "open_failed"
+    assert after["park"]["resume_to"] == "QUEUED"
+    for needle in needles:
+        assert needle in after["park"]["detail"]
+
+
+def _set_regenerate(repo, cmd):
+    """Commit `merge.regenerate` for `gen.txt` in the project config (replacing an earlier one)."""
+    cfg_file = Path(repo) / ".nw" / "project.yaml"
+    lines = [ln for ln in cfg_file.read_text().splitlines(True)
+             if ln != "  regenerate:\n" and LEDGER_REL not in ln]
+    lines.insert(lines.index("merge:\n") + 1,
+                 f"  regenerate:\n    - {{path: {LEDGER_REL}, cmd: '{cmd}'}}\n")
+    cfg_file.write_text("".join(lines))
+    git.git(repo, "add", "-A")
+    git.git(repo, "commit", "-q", "-m", "regen config")
+
+
+def test_open_rebases_behind_branch(env, monkeypatch):
+    cfg, repo = env
+    st = _stale(cfg, repo, monkeypatch, "behind")
+    cid, wt = st["id"], Path(st["repo"]["worktree"])
+    st["review_heads"] = {"1": git.rev_parse(wt)}
+    S.write_state(cfg, cid, st)
+    before = git.rev_parse(wt)
+    _commit(repo, {"dep.py": "x = 1\n"}, "dependency")
+    setup_calls = _count_setup(monkeypatch)
+
+    row, after = _reopen(cfg, cid)
+
+    assert (after["state"], row["reason"]) == ("IMPLEMENTING", "resumed_worktree")
+    main = git.rev_parse(repo, "main")
+    head = git.rev_parse(wt)
+    assert git.is_ancestor(repo, main, st["repo"]["branch"])
+    assert (wt / "dep.py").is_file() and (wt / "docs/specs/0999-x.md").is_file()
+    assert git.git(wt, "log", "--format=%s", f"{main}..HEAD").stdout.split() == ["spec"]
+    assert setup_calls == [wt]
+    assert after["repo"]["base_sha_at_open"] == main and after["repo"]["head"] == head
+    assert not after.get("review_heads")
+    [finding] = _rebase_findings(cfg, cid)
+    assert finding["severity"] == "info" and finding["persona"] == "queue"
+    assert "1 commit(s) behind" in finding["detail"]
+    assert before in finding["detail"] and head in finding["detail"]
+
+
+def test_open_after_dependency_merged_has_its_files(env, monkeypatch):
+    cfg, repo = env
+    dep = add_idea_campaign(cfg, monkeypatch, capture(cfg, "prerequisite"))
+    st = _stale(cfg, repo, monkeypatch, "dependent", "--after", dep)
+    cid, wt = st["id"], Path(st["repo"]["worktree"])
+    assert not Q.backlog_readiness(cfg, _state(cfg, cid))[0]
+
+    _commit(repo, {"dep.py": "x = 1\n"}, "dependency")
+    prerequisite = _state(cfg, dep)
+    prerequisite["state"] = "MERGED"
+    S.write_state(cfg, dep, prerequisite)
+    ready, blocked = Q.backlog_readiness(cfg, _state(cfg, cid))
+    assert ready, blocked
+    _count_setup(monkeypatch)
+
+    report = Q.tick(cfg)
+
+    assert report.admitted == 1
+    assert [s["campaign"] for s in report.steps if s["action"] == "open"] == [cid]
+    assert (wt / "dep.py").is_file()
+    notes = [e["text"] for e in S.read_ledger(cfg, cid, types=("note",))]
+    assert "resumed into existing worktree → IMPLEMENTING" in notes
+
+
+def _pr_env(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path, policy="pr", with_origin=True)
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    return cfg, repo
+
+
+def test_open_rebases_onto_fetched_remote_base_under_pr(tmp_path, monkeypatch):
+    cfg, repo = _pr_env(tmp_path, monkeypatch)
+    st = _stale(cfg, repo, monkeypatch, "pr behind")
+    wt = Path(st["repo"]["worktree"])
+    local = git.rev_parse(repo, "main")
+    other = tmp_path / "other"
+    git.git(repo, "clone", "-q", "-b", "main", str(tmp_path / "origin.git"), str(other))
+    remote_head = _commit(other, {"dep.py": "x = 1\n"}, "dependency")
+    git.git(other, "push", "-q", "origin", "main")
+    _count_setup(monkeypatch)
+
+    _row, after = _reopen(cfg, st["id"])
+
+    assert after["state"] == "IMPLEMENTING"
+    assert (wt / "dep.py").is_file()
+    assert git.is_ancestor(repo, remote_head, st["repo"]["branch"])
+    assert after["repo"]["base_sha_at_open"] == remote_head
+    assert git.rev_parse(repo, "main") == local
+
+
+def test_open_failed_fetch_on_resume_parks(tmp_path, monkeypatch):
+    cfg, repo = _pr_env(tmp_path, monkeypatch)
+    st = _stale(cfg, repo, monkeypatch, "fetch fails")
+    wt = Path(st["repo"]["worktree"])
+    before = git.rev_parse(wt)
+    git.git(repo, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    _count_setup(monkeypatch)
+
+    row, after = _reopen(cfg, st["id"])
+
+    _assert_open_failed(row, after, "cannot fetch origin/main", "gone.git")
+    assert git.rev_parse(wt) == before
+
+
+def test_open_rebase_conflict_parks_and_leaves_branch(env, monkeypatch):
+    cfg, repo = env
+    st = _stale(cfg, repo, monkeypatch, "conflict")
+    wt = Path(st["repo"]["worktree"])
+    before = _commit(wt, {"both.txt": "campaign\n"})
+    _commit(repo, {"both.txt": "main\n"})
+    _count_setup(monkeypatch)
+
+    row, after = _reopen(cfg, st["id"])
+
+    _assert_open_failed(row, after, "both.txt", str(wt), "main")
+    assert git.rev_parse(wt) == before
+    assert not git.rebase_in_progress(wt)
+    assert not _rebase_findings(cfg, st["id"])
+
+
+def test_open_dirty_behind_branch_parks(env, monkeypatch):
+    cfg, repo = env
+    st = _stale(cfg, repo, monkeypatch, "dirty")
+    wt = Path(st["repo"]["worktree"])
+    before = git.rev_parse(wt)
+    (wt / "pyproject.toml").write_text("uncommitted\n")
+    _commit(repo, {"dep.py": "x = 1\n"})
+    _count_setup(monkeypatch)
+
+    row, after = _reopen(cfg, st["id"])
+
+    _assert_open_failed(row, after, "pyproject.toml")
+    assert git.rev_parse(wt) == before
+    assert (wt / "pyproject.toml").read_text() == "uncommitted\n"
+
+
+def test_open_untracked_file_in_the_way_parks(env, monkeypatch):
+    cfg, repo = env
+    st = _stale(cfg, repo, monkeypatch, "untracked")
+    wt = Path(st["repo"]["worktree"])
+    before = git.rev_parse(wt)
+    (wt / "dep.py").write_text("mine\n")
+    _commit(repo, {"dep.py": "x = 1\n"})
+    _count_setup(monkeypatch)
+
+    row, after = _reopen(cfg, st["id"])
+
+    _assert_open_failed(row, after, "untracked working tree files", "dep.py")
+    assert git.rev_parse(wt) == before and not git.rebase_in_progress(wt)
+    assert (wt / "dep.py").read_text() == "mine\n"
+
+
+def test_open_regenerates_a_conflicted_generated_file(env, monkeypatch):
+    cfg, repo = env
+    _set_regenerate(repo, REGEN_CMD)
+    st = _stale(cfg, repo, monkeypatch, "regen conflict")
+    wt = Path(st["repo"]["worktree"])
+    _commit(wt, {"src.d/b": "b\n", LEDGER_REL: "b\n"})
+    _commit(repo, {"src.d/a": "a\n", LEDGER_REL: "a\n"})
+    _count_setup(monkeypatch)
+
+    _row, after = _reopen(cfg, st["id"])
+
+    assert after["state"] == "IMPLEMENTING", after.get("park")
+    assert (wt / LEDGER_REL).read_text() == "a\nb\n"
+    assert git.is_clean(wt)
+
+
+@pytest.mark.parametrize("failing", [False, True])
+def test_open_commits_a_stale_generated_file(env, monkeypatch, failing):
+    cfg, repo = env
+    _set_regenerate(repo, "exit 3" if failing else REGEN_CMD)
+    st = _stale(cfg, repo, monkeypatch, "regen stale")
+    cid, wt = st["id"], Path(st["repo"]["worktree"])
+    _commit(wt, {"src.d/b": "b\n", LEDGER_REL: "b\n"})
+    _commit(repo, {"src.d/a": "a\n"})       # no conflict: gen.txt stays stale after the rebase
+    setup_calls = _count_setup(monkeypatch)
+
+    row, after = _reopen(cfg, cid)
+
+    if failing:
+        _assert_open_failed(row, after, "regenerate failed")
+        assert not after["repo"]["base_sha_at_open"]
+        assert len(_rebase_findings(cfg, cid)) == 1     # recorded although the open failed
+        _set_regenerate(repo, REGEN_CMD)
+        # the config commit moved main, so the second open rebases again and regenerates
+        row, after = _reopen(cfg, cid)
+        assert len(setup_calls) == 2
+    assert after["state"] == "IMPLEMENTING", after.get("park")
+    assert (wt / LEDGER_REL).read_text() == "a\nb\n"
+    assert git.is_clean(wt)
+    subject = git.git(wt, "log", "-1", "--format=%s").stdout.strip()
+    assert subject == f"nw({cid}): regenerate generated files after rebase"
+
+
+def test_open_retries_a_failed_regeneration_on_a_current_branch(env, monkeypatch):
+    cfg, repo = env
+    # fails until the marker exists: the config, and so the base, does not move between opens
+    marker = Path(repo).parent / "regen-ok"
+    _set_regenerate(repo, f"test -f {marker} && {REGEN_CMD}")
+    st = _stale(cfg, repo, monkeypatch, "regen retry")
+    cid, wt = st["id"], Path(st["repo"]["worktree"])
+    _commit(wt, {"src.d/b": "b\n", LEDGER_REL: "b\n"})
+    _commit(repo, {"src.d/a": "a\n"})
+    setup_calls = _count_setup(monkeypatch)
+
+    row, after = _reopen(cfg, cid)
+    _assert_open_failed(row, after, "regenerate failed")
+    rebased = git.rev_parse(wt)
+    marker.touch()
+    _row, after = _reopen(cfg, cid)
+
+    assert after["state"] == "IMPLEMENTING", after.get("park")
+    assert len(setup_calls) == 2
+    assert (wt / LEDGER_REL).read_text() == "a\nb\n"
+    assert git.rev_parse(wt, "HEAD~1") == rebased
+    assert after["repo"]["base_sha_at_open"] == git.rev_parse(repo, "main")
+    assert len(_rebase_findings(cfg, cid)) == 1
+
+
+def test_open_leaves_a_rebase_in_progress(env, monkeypatch):
+    cfg, repo = env
+    st = _stale(cfg, repo, monkeypatch, "mid rebase")
+    wt = Path(st["repo"]["worktree"])
+    _commit(wt, {"both.txt": "campaign\n"})
+    _commit(repo, {"both.txt": "main\n"})
+    assert git.git(wt, "rebase", "main", check=False).returncode != 0
+    head = git.rev_parse(wt)
+    _count_setup(monkeypatch)
+
+    row, after = _reopen(cfg, st["id"])
+
+    _assert_open_failed(row, after, str(wt), "git rebase --abort", "resume")
+    assert git.rebase_in_progress(wt) and git.rev_parse(wt) == head
+
+
+def test_open_runs_setup_again_after_it_failed(env, monkeypatch):
+    cfg, repo = env
+    st = _stale(cfg, repo, monkeypatch, "setup retry")
+    _commit(repo, {"dep.py": "x = 1\n"})
+    setup_calls = _count_setup(monkeypatch, fail_first=True)
+
+    row, after = _reopen(cfg, st["id"])
+    _assert_open_failed(row, after, "uv sync exited 1")
+    assert not after["repo"]["base_sha_at_open"]
+    _row, after = _reopen(cfg, st["id"])
+
+    assert after["state"] == "IMPLEMENTING"
+    assert len(setup_calls) == 2
+    assert after["repo"]["base_sha_at_open"] == git.rev_parse(repo, "main")

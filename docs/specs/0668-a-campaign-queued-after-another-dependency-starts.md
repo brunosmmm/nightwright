@@ -2,7 +2,7 @@
 id: SPEC-0668
 title: A campaign that reopens its existing checkout rebases it onto the current base before the next step
 short_title: "Rebase a waiting campaign on release"
-status: accepted
+status: done
 kind: feature
 owner: user
 source_idea: IDEA-1173
@@ -117,26 +117,26 @@ branch kept. No new park reason, state, config key or ledger event type.
 
 ## Acceptance criteria
 
-- [ ] AC1: Opening an existing checkout whose branch lacks the start ref leaves the branch
+- [x] AC1: Opening an existing checkout whose branch lacks the start ref leaves the branch
       containing it, keeps the campaign's commits, and resumes to the state SPEC-0463 gives.
-- [ ] AC2: A campaign blocked by `after` on another campaign, once that one is MERGED, is
+- [x] AC2: A campaign blocked by `after` on another campaign, once that one is MERGED, is
       admitted and opened with the merged files present in its worktree.
-- [ ] AC3: Under the `pr` policy the branch is rebased onto the fetched `<remote>/<base>`, and the
+- [x] AC3: Under the `pr` policy the branch is rebased onto the fetched `<remote>/<base>`, and the
       local base branch is not changed.
-- [ ] AC4: A branch that already contains the start ref is not rewritten, and setup does not run
+- [x] AC4: A branch that already contains the start ref is not rewritten, and setup does not run
       when `base_sha_at_open` equals the fork point.
-- [ ] AC5: After a rebase, setup runs, `base_sha_at_open` is the start ref's sha and an info
+- [x] AC5: After a rebase, setup runs, `base_sha_at_open` is the start ref's sha and an info
       finding records the behind count and the old and new heads.
-- [ ] AC6: A rebase conflict parks `open_failed` with `resume_to: QUEUED`, names the conflicted
+- [x] AC6: A rebase conflict parks `open_failed` with `resume_to: QUEUED`, names the conflicted
       paths, and leaves HEAD unchanged with no rebase in progress.
-- [ ] AC7: Uncommitted tracked changes on a behind branch park `open_failed`, name the paths, and
+- [x] AC7: Uncommitted tracked changes on a behind branch park `open_failed`, name the paths, and
       leave the changes and HEAD as they were.
-- [ ] AC8: A conflict only in a declared generated file is regenerated and the open succeeds; a
+- [x] AC8: A conflict only in a declared generated file is regenerated and the open succeeds; a
       generated file left stale by the rebase is committed; a failing regenerate command parks
       `open_failed`, and the next open runs the regeneration again.
-- [ ] AC9: A rebase already in progress in the planned worktree parks `open_failed` with the
+- [x] AC9: A rebase already in progress in the planned worktree parks `open_failed` with the
       recovery text and is not aborted.
-- [ ] AC10: A setup failure after a rebase parks, and the next open runs setup again.
+- [x] AC10: A setup failure after a rebase parks, and the next open runs setup again.
 
 ## Test plan
 
@@ -163,6 +163,29 @@ branch kept. No new park reason, state, config key or ledger event type.
 - **Regression guard:** the other SPEC-0463 resume tests and the fresh-open tests in the same
   module pass unchanged.
 
+### Test record (2026-12-25)
+
+- `uv run pytest -q tests/test_queue_conflict_resolve.py`: 91 passed (the new SPEC-0668 tests and
+  the unchanged SPEC-0463 resume and fresh-open tests).
+- `python3 tools/test_tiers.py --check`: exit 0.
+- `python3 tools/spec_lint.py`: exit 0.
+- The affected tests and the no-regressions check were left to the queue's gates.
+
+### As shipped (2026-12-25)
+
+- The logic is `_refresh_resumed_checkout` in `queue.py`, as designed in steps 2 to 5; step 1 is
+  in `_do_open_unwrapped`.
+- Step 1 also requires `.git` in the planned worktree, so a plain directory there cannot report a
+  rebase of an enclosing checkout.
+- Added to the Design (spec review): `state.review_heads` is emptied, so the next lean review
+  packet is `full` and not a delta from a head on the old base. It happens in step 5, whenever
+  setup reruns, so it also covers a hand rebase after a conflict and a runner killed after the
+  rebase. It is emptied rather than removed because `_apply` copies only the keys present.
+- Added to AC6 and the Test plan (spec review): a failed fetch on resume and an untracked file in
+  the way of the rebase park `open_failed` with git's output and leave HEAD unchanged.
+- A runner killed between the rebase and the apply of the open step runs setup and regeneration
+  again at the next open, but the rebase finding of that step is lost.
+
 ## Rollout / migration
 
 No data migration and no config. Takes effect when the runner is restarted on the new code.
@@ -174,11 +197,11 @@ Campaigns already queued with a stale checkout are rebased at their next open.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass at the queue's gates.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass at the queue's gates.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

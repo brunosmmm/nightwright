@@ -2658,17 +2658,18 @@ def _do_open_unwrapped(ctx: _Ctx, state: dict) -> StepResult:
         branch = repo["branch"]
         kind = state.get("kind")
         if kind not in ("merge", "split", "revert", *RM.RED_KINDS):
+            # SPEC-0668: mid-rebase the worktree is detached, so the lookup below misses it.
+            # Not aborted: it may be a hand resolution.
+            if (worktree / ".git").exists() and git.rebase_in_progress(worktree):
+                res.error = (f"a rebase is in progress in {worktree}: finish it or run "
+                             "`git rebase --abort` there, then resume")
+                return res
             elsewhere = git.worktree_for_branch(root, branch)
             if elsewhere is not None and elsewhere == worktree.resolve():
-                if not repo.get("base_sha_at_open"):
-                    base_sha = git.rev_parse(root, _open_start(root, pcfg, base))
-                    try:
-                        _run_worktree_setup(pcfg, worktree)
-                    except (GitError, ValueError, OSError) as e:
-                        res.error = getattr(e, "tail", None) or str(e)
-                        res.config_error = isinstance(e, ProjectConfigError)
-                        return res
-                    repo["base_sha_at_open"] = base_sha
+                res.error = _refresh_resumed_checkout(root, worktree, branch, pcfg, base,
+                                                      state, res)
+                if res.error:
+                    return res
                 repo["head"] = git.rev_parse(worktree)
                 if kind not in RM.RED_KINDS and not has_no_spec(state):
                     spec = state.setdefault("spec", {})
@@ -2833,6 +2834,52 @@ def _open_start(root: Path, pcfg: dict, base: str) -> str:
                        f"(the branch must start from the remote, not the local {base}): "
                        f"{(e.tail or '').strip()}") from e
     return f"{remote}/{base}"
+
+
+def _refresh_resumed_checkout(root: Path, worktree: Path, branch: str, pcfg: dict, base: str,
+                              state: dict, res: StepResult) -> str | None:
+    """SPEC-0668: bring an existing checkout up to date before its next step. A branch that
+    lacks the start ref (`_open_start`) is rebased onto it; then, when the fork point is not
+    the recorded `base_sha_at_open`, setup and regeneration run, and the sha is recorded only
+    once both succeed, so a failed or interrupted one runs again at the next open. Returns
+    None, or why the open fails; git and setup failures raise."""
+    repo = state["repo"]
+    start = _open_start(root, pcfg, base)
+    target_sha = git.rev_parse(root, start)
+    mcfg = pcfg.get("merge") or {}
+    if not git.is_ancestor(root, target_sha, branch):
+        dirty = sorted(git.status_porcelain_paths(worktree, untracked=False))
+        if dirty:
+            return (f"{branch} is behind {start} and {worktree} has uncommitted changes to "
+                    f"tracked files: {', '.join(dirty)}. Commit or discard them, then resume.")
+        before = git.rev_parse(worktree)
+        behind = git.ahead_behind(worktree, target_sha)[1]
+        rebased = git.rebase(worktree, target_sha,
+                             regenerate=CL.effective_regenerate(mcfg, worktree))
+        if not rebased.ok:
+            return (f"rebase of {branch} onto {start} ({target_sha[:12]}) conflicts in "
+                    f"{', '.join(rebased.conflicts)}. Rebase in {worktree}, then resume.")
+        res.events_before.append(("finding", {
+            "persona": "queue", "severity": "info", "gate": "rebase",
+            "title": f"campaign branch rebased onto {start} at open",
+            "detail": f"{start} is {target_sha}; the branch was {behind} commit(s) behind; "
+                      f"head {before} -> {rebased.head}",
+            "files": []}))
+        repo["base_sha_at_open"] = None        # an older open may have recorded `target_sha`
+    fork = git.merge_base(worktree, "HEAD", target_sha)
+    if repo.get("base_sha_at_open") == fork:
+        return None
+    if "review_heads" in state:
+        # a delta from a head reviewed on the old base would show upstream commits as the
+        # campaign's: the next packet is full. Emptied, not popped: `_apply` copies present keys
+        state["review_heads"] = {}
+    _run_worktree_setup(pcfg, worktree)
+    problem = CL._regenerate_after_rebase(worktree, CL.effective_regenerate(mcfg, worktree),
+                                          res.events_before, state["id"])
+    if problem:
+        return problem
+    repo["base_sha_at_open"] = fork
+    return None
 
 
 def _run_worktree_setup(pcfg: dict, worktree: Path) -> bool:
