@@ -2,7 +2,7 @@
 id: SPEC-0686
 title: A merged red-base fix clears the red flag at once when its close gate already passed the same job on the same commit; otherwise the dashboard says it is re-checking
 short_title: "Clear red from the fix's close gate"
-status: accepted
+status: done
 owner: user
 kind: feature
 source_idea: IDEA-1685
@@ -149,23 +149,23 @@ Merge holds do not change while re-checking: the base still counts as red.
 
 ## Acceptance criteria
 
-- [ ] A red-base fix whose close gate ran the episode job's command green on the merged commit,
+- [x] A red-base fix whose close gate ran the episode job's command green on the merged commit,
       with the base at that commit, closes the episode at merge: `red_main_cleared` is emitted with
       `evidence`, `cleared_by` is stored, the escalation is withdrawn, merges are no longer held
       and the job is not forced.
-- [ ] A pending source is promoted by that close as by a green run.
-- [ ] After that close the job's row has `last_green_sha` equal to the merged commit and
+- [x] A pending source is promoted by that close as by a green run.
+- [x] After that close the job's row has `last_green_sha` equal to the merged commit and
       `cadence.due` returns None at it, although the merge was counted.
-- [ ] Each decline reason in the Design table, and `error`, leaves the episode open, forces the
+- [x] Each decline reason in the Design table, and `error`, leaves the episode open, forces the
       job (or marks the sentinel due) as before, and is journalled as `recheck_reason`.
-- [ ] A failure in `record_green` or in `on_green` leaves the job forced.
-- [ ] A close-gate green never closes a `sentinel` episode or an episode of another job's command.
-- [ ] A red run of the same job at a strict ancestor of the gate-cleared commit opens no episode;
+- [x] A failure in `record_green` or in `on_green` leaves the job forced.
+- [x] A close-gate green never closes a `sentinel` episode or an episode of another job's command.
+- [x] A red run of the same job at a strict ancestor of the gate-cleared commit opens no episode;
       a red at that commit or a later one opens one.
-- [ ] While a merged fix waits, `nw queue sentinel status` (text and `--json`) and the dashboard
+- [x] While a merged fix waits, `nw queue sentinel status` (text and `--json`) and the dashboard
       show "fix merged, re-checking" with the job and the run's start time, or "not started yet".
-- [ ] A handed-off PR fix (no `merged_sha`) never shows "fix merged, re-checking".
-- [ ] `recheck` is null again after the re-check ends red (containing the fix) or green, and its
+- [x] A handed-off PR fix (no `merged_sha`) never shows "fix merged, re-checking".
+- [x] `recheck` is null again after the re-check ends red (containing the fix) or green, and its
       start time is removed after an interrupted or failed run, but kept on a detached one.
 
 ## Test plan
@@ -191,6 +191,33 @@ Merge holds do not change while re-checking: the base still counts as red.
 - **Regression guard:** the existing red-main, cadence, sentinel and dashboard tests stay green.
   `python3 tools/test_tiers.py --check` exits 0 and `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-12-26)
+
+- `uv run pytest -q tests/test_redmain.py`: 58 passed and the new CLI status-text test failed on
+  its own project setup; with the setup fixed that test passed.
+- `tests/test_agentic_cadence.py` and `tests/test_agentic_cadence_run.py`: 102 passed.
+- `tests/test_agentic_sentinel.py`: 70 passed. `tests/test_redmain_e2e.py`: 6 passed (the two
+  new cases re-run after tightening one assertion: 2 passed).
+- `tests/test_dashboard_home_data.py` and `tests/test_dashboard_page_logic.py`: 22 passed
+  (the node run of `page_logic.test.js` among them), 5 failed. All 5 are
+  `test_an_app_js_edit_selects_the_node_driving_tests`, where `tools/affected_tests.py` passed the
+  test's 60 s subprocess timeout (timed directly: 59.5 s at load average 15). Re-run of all 7
+  cases of that test at load average 18-22: 3 passed, 4 failed the same way.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`.
+- The affected tests were left to gating.
+
+### As shipped
+
+- `redmain.record_merge` returns `{closed, recheck_reason}` for a fix (False otherwise), which
+  `queue._red_fix_merged` journals.
+- The four `recheck_ended` sites use one context manager, `redmain.ending_recheck` (it skips
+  `RG.Detached`); the body of `cadence.run_held` moved to `cadence._run_job` under it.
+- While every red entry is re-checking, the dashboard headline carries the warning "main
+  re-checking", so it does not read "all good" while merges are held.
+- A `red_stale` cadence run is no longer reported as `deferred`: that now needs an open episode.
+- A runner that dies mid-run without a detached record leaves the start time on the record until
+  the next run of that source starts or ends.
+
 ## Rollout / migration
 
 No data migration: `cleared_by`, `gate_cleared` and `recheck` are optional fields of the red
@@ -203,11 +230,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -543,3 +543,241 @@ def test_red_keeps_due_reason_when_any_merged_fix_is_missing(w):
     RM.on_red(cfg, PROJECT, first, ["t::a"], root=str(root), now=NOW)
     assert RM.due_reason(cfg, PROJECT) == "fix merged (F1)"
     assert [f["outcome"] for f in RM.read(cfg, PROJECT)["fixes"]] == ["failed", "merged"]
+
+
+# ---- SPEC-0686: close from the fix's close gate; "fix merged, re-checking" -------------------
+
+FIX = {"id": "FIX-1", "project": PROJECT, "kind": "fixforward"}
+CMD = "run-tui"
+
+
+def _job_cfg(root, **kw):
+    return {"_root": str(root), "merge": {"base": "main"},
+            "cadence": [{"name": "tui", "cmd": CMD, "every_n_merges": 1}], **kw}
+
+
+def _result(name="tui", ok=True, cmd=CMD, **kw):
+    kw = {"timed_out": False, "interrupted": False, **kw}
+    return G.GateResult(name=name, required=True, ok=ok, exit_code=0 if ok else 1,
+                        duration_s=650.0, log=f"gates/003-{name}.log", tail="", cmd=cmd, **kw)
+
+
+def _run(head, results=None, **kw):
+    return G.GateRun(3, True, tuple(results if results is not None else [_result()]),
+                     "2026-11-04T12:00:00+00:00", 650.0, head=head, **kw)
+
+
+def _red(cfg, root, source="cadence:tui"):
+    sha = git.rev_parse(root)
+    RM.on_red(cfg, PROJECT, sha, ["t::tui"], root=str(root), now=NOW, source=source)
+    return sha
+
+
+def _next(root, msg="fix"):
+    _git(root, "commit", "-q", "--allow-empty", "-m", msg)
+    return git.rev_parse(root)
+
+
+def _raising(*a, **kw):
+    raise OSError("disk")
+
+
+@pytest.mark.parametrize("case,reason", [
+    ("passing", None), ("not_cadence", "not_cadence"), ("no_job", "no_job"),
+    ("no_run", "no_gate_run"), ("interrupted_run", "no_gate_run"),
+    ("other_head", "other_commit"), ("base_moved", "base_moved"),
+    ("other_cmd", "no_matching_gate"), ("reused", "no_matching_gate"),
+    ("cwd", "no_matching_gate"), ("red", "gate_not_green"), ("timed_out", "gate_not_green"),
+    ("killed", "gate_not_green"), ("error", "error")])
+def test_close_gate_evidence_and_decline_reasons(w, monkeypatch, case, reason):
+    cfg, root = w["cfg"], w["root"]
+    source = "sentinel" if case == "not_cadence" else "cadence:tui"
+    _red(cfg, root, source)
+    merged = _next(root)
+    pcfg = _job_cfg(root)
+    run = _run(merged)
+    if case == "no_job":
+        pcfg["cadence"] = [{"name": "perf", "cmd": CMD}]
+    elif case == "no_run":
+        run = None
+    elif case == "interrupted_run":
+        run = _run(merged, interrupted=True)
+    elif case == "other_head":
+        run = _run("a" * 40)
+    elif case == "base_moved":
+        _next(root, "later")
+    elif case == "other_cmd":
+        run = _run(merged, [_result(cmd=CMD + " -k x")])
+    elif case == "reused":
+        run = _run(merged, reused=("tui",))
+    elif case == "cwd":
+        pcfg["gates"] = [{"name": "tui", "cmd": CMD, "cwd": "sub"}]
+    elif case == "red":
+        run = _run(merged, [_result(ok=False)])
+    elif case == "timed_out":
+        run = _run(merged, [_result(timed_out=True)])
+    elif case == "killed":
+        run = _run(merged, [_result(interrupted=True)])
+    elif case == "error":
+        monkeypatch.setattr(RM.git, "rev_parse", _raising)
+    got = RM.record_merge(cfg, FIX, merged, gate_run=run, project_cfg=pcfg, now=NOW + 60)
+    assert got == {"closed": reason is None, "recheck_reason": reason}
+    rec = RM.read(cfg, PROJECT)
+    assert rec["fixes"][0]["outcome"] == "merged"
+    assert rec["open"] is (reason is not None)
+    if reason is None:
+        assert rec["cleared_by"] == {
+            "kind": "close_gate", "campaign": "FIX-1", "gate_seq": 3, "gate": "tui", "cmd": CMD,
+            "sha": merged, "worker": None, "log": "gates/003-tui.log", "duration_s": 650.0}
+        (ev,) = E.read_since(cfg, 0, types=["red_main_cleared"])
+        assert ev["data"]["evidence"] == rec["cleared_by"]
+        assert rec["gate_cleared"] == {"cadence:tui": merged}
+        assert "close gate tui #3 of FIX-1" in rec["history"][-1]["what"]
+        row = _cad_row(cfg, "tui")
+        assert row["last_green_sha"] == merged and not row["forced"]
+    elif case == "not_cadence":
+        assert rec["due_reason"] == "fix merged (FIX-1)"
+    else:
+        assert _cad_row(cfg, "tui")["forced"] is True
+
+
+def test_the_queue_journals_why_the_fix_is_rechecked(w):
+    cfg, root = w["cfg"], w["root"]
+    from nightwright.agentic import queue as Q
+    _red(cfg, root, "sentinel")
+    Q._red_fix_merged(cfg, FIX, {"merged_sha": _next(root)})
+    (row,) = [r for r in Q.read_journal(cfg) if r.get("kind") == "red_main_fix_merged"]
+    assert row["closed"] is False and row["recheck_reason"] == "not_cadence"
+
+
+@pytest.mark.parametrize("pending", ["sentinel", "cadence:perf"])
+def test_a_close_from_the_gate_withdraws_escalation_and_promotes_the_pending_red(w, pending):
+    cfg, root = w["cfg"], w["root"]
+    sha = _red(cfg, root)
+    own = _legacy(cfg, project="x-other")
+    RM.set_escalation(cfg, PROJECT, own["id"])
+    RM.on_red(cfg, PROJECT, sha, ["t::p"], root=str(root), now=NOW, source=pending)
+    merged = _next(root)
+    got = RM.record_merge(cfg, FIX, merged, gate_run=_run(merged), project_cfg=_job_cfg(root))
+    assert got["closed"]
+    assert ESC.read(cfg, own["id"])["status"] == "withdrawn"
+    rec = RM.read(cfg, PROJECT)
+    assert rec["open"] and rec["episode"] == 2 and rec["source"] == pending
+    assert rec["gate_cleared"] == {"cadence:tui": merged}, "carried to the promoted episode"
+    if pending == "sentinel":
+        assert rec["due_reason"] == "deferred sentinel red"
+    else:
+        assert _cad_row(cfg, "perf")["forced"] is True
+    assert not _cad_row(cfg, "tui")["forced"]
+
+
+def test_on_green_for_an_episode_that_is_not_the_open_one_does_nothing(w):
+    cfg, root = w["cfg"], w["root"]
+    sha = _red(cfg, root)
+    before = RM.read(cfg, PROJECT)
+    assert RM.on_green(cfg, PROJECT, sha, source="cadence:tui", episode=7,
+                       evidence={"gate": "tui"}) is None
+    assert RM.read(cfg, PROJECT) == before
+
+
+@pytest.mark.parametrize("broken", ["record_green", "on_green", "stale_episode"])
+def test_a_failed_close_from_the_gate_forces_the_job(w, monkeypatch, broken):
+    cfg, root = w["cfg"], w["root"]
+    from nightwright.agentic import cadence as CAD
+    _red(cfg, root)
+    merged = _next(root)
+    if broken == "record_green":
+        monkeypatch.setattr(CAD, "record_green", _raising)
+    elif broken == "on_green":
+        monkeypatch.setattr(RM, "on_green", _raising)
+    else:
+        monkeypatch.setattr(RM, "on_green", lambda *a, **kw: None)
+    got = RM.record_merge(cfg, FIX, merged, gate_run=_run(merged), project_cfg=_job_cfg(root))
+    assert got == {"closed": False, "recheck_reason": "error"}
+    assert RM.is_red(cfg, PROJECT) and _cad_row(cfg, "tui")["forced"] is True
+
+
+def test_a_late_red_of_older_code_opens_no_episode(w):
+    cfg, root = w["cfg"], w["root"]
+    from nightwright.agentic import queue as Q
+    old = _red(cfg, root)
+    merged = _next(root)
+    RM.record_merge(cfg, FIX, merged, gate_run=_run(merged), project_cfg=_job_cfg(root))
+    events = len(_red_events(cfg))
+
+    def red(sha):
+        return RM.on_red(cfg, PROJECT, sha, ["t::tui"], root=str(root), source="cadence:tui")
+
+    assert red(old)["open"] is False
+    assert len(_red_events(cfg)) == events
+    (row,) = [r for r in Q.read_journal(cfg) if r.get("kind") == "red_stale"]
+    assert row["sha"] == old and row["gate_cleared"] == merged
+    later = _next(root, "later")
+    for n, sha in enumerate((merged, later, "b" * 40), start=2):     # same, later, unknown
+        rec = red(sha)
+        assert rec["open"] and rec["episode"] == n
+        assert rec["gate_cleared"] == {"cadence:tui": merged}
+        RM.clear(cfg, PROJECT)
+
+
+def test_recheck_names_the_job_and_the_start_of_the_run(w):
+    cfg, root = w["cfg"], w["root"]
+    old = _red(cfg, root)
+    assert RM.recheck(RM.read(cfg, PROJECT)) is None, "no merged fix"
+    merged = _next(root)
+    RM.record_merge(cfg, FIX, merged, project_cfg=_job_cfg(root))     # no gate run
+    waiting = {"job": "tui", "sha": None, "started_at": None}
+    assert RM.status(cfg, PROJECT)["recheck"] == waiting
+    at = "2026-11-04T12:01:00+00:00"
+
+    def start(source, sha):
+        RM.recheck_started(cfg, PROJECT, source, sha, at, root=str(root))
+        return RM.status(cfg, PROJECT)["recheck"]
+
+    assert start("cadence:tui", old) == waiting, "the run lacks the fix"
+    assert start("sentinel", merged) == waiting, "not the episode's source"
+    assert start("cadence:tui", merged) == {"job": "tui", "sha": merged, "started_at": at}
+    RM.recheck_ended(cfg, PROJECT, "sentinel")
+    assert RM.read(cfg, PROJECT)["recheck"]["started_at"] == at
+    RM.recheck_ended(cfg, PROJECT, "cadence:tui")
+    assert "recheck" not in RM.read(cfg, PROJECT)
+    assert RM.status(cfg, PROJECT)["recheck"] == waiting
+    RM.on_red(cfg, PROJECT, merged, ["t::tui"], root=str(root), source="cadence:tui")
+    assert RM.status(cfg, PROJECT)["recheck"] is None, "the fix failed: plain red"
+
+
+def test_recheck_is_none_for_a_handed_off_fix_an_unfinished_one_and_a_closed_episode():
+    rec = {"open": True, "source": "sentinel",
+           "fixes": [{"campaign": "F", "outcome": "merged", "why": "handed off (PR)"}]}
+    assert RM.recheck(rec) is None and RM.recheck(None) is None
+    rec["fixes"][0]["merged_sha"] = "a" * 40
+    assert RM.recheck(rec) == {"job": "sentinel", "sha": None, "started_at": None}
+    assert RM.recheck({**rec, "open": False}) is None
+    rec["fixes"].append({"campaign": "G", "outcome": None})
+    assert RM.recheck(rec) is None
+
+
+def test_sentinel_status_text_says_fix_merged_re_checking(w, monkeypatch):
+    from click.testing import CliRunner
+
+    from nightwright.cli import cli
+    cfg, root = w["cfg"], w["root"]
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    monkeypatch.setattr("nightwright.agentic.project.project_config",
+                        lambda cfg, project: _job_cfg(root))
+
+    def text():
+        res = CliRunner().invoke(cli, ["queue", "sentinel", "status", "--project", PROJECT])
+        assert res.exit_code == 0, res.output
+        return res.output
+
+    _red(cfg, root)
+    assert "OPEN" in text() and "re-check" not in text()
+    merged = _next(root)
+    RM.record_merge(cfg, FIX, merged, project_cfg=_job_cfg(root))
+    out = text()
+    assert "FIX MERGED, RE-CHECKING" in out and "OPEN" not in out
+    assert "re-check: cadence job tui, not started yet" in out
+    RM.recheck_started(cfg, PROJECT, "cadence:tui", merged, "2026-11-04T12:01:00+00:00",
+                       root=str(root))
+    assert "re-check: cadence job tui, started 2026-11-04T12:01:00+00:00" in text()

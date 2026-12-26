@@ -256,3 +256,44 @@ def test_fixes_red_merge_is_full_suite_unheld_and_refused_when_green(tmp_path, m
     assert not _types(cfg, cid, "close_held")
     assert [f["kind"] for f in RM.read(cfg, PROJ)["fixes"]] == ["merge"]
     assert _sentinel(cfg)["ok"] and not RM.is_red(cfg, PROJ)
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_cadence_fix_closes_the_episode_from_its_close_gate(tmp_path, monkeypatch, moved):
+    """SPEC-0686: the fix's close gate ran the job green on the merged commit, so no second job
+    run is needed; a base that moved past that commit forces the job."""
+    from nightwright.agentic import cadence as CAD
+    repo = _repo(tmp_path)
+    cfg = _cfg(tmp_path, repo, [_impl([{"path": "mod.py", "write": GOOD}])])
+    job = "cadence:\n  - {name: heavy, cmd: \"grep -q 'return 1' mod.py\", every_n_merges: 100}\n"
+    yaml = YAML + job
+    if moved:                           # a post-merge commit leaves the gated sha behind
+        yaml = yaml.replace("  base: main\nagents:",
+                            "  base: main\n  post_cmds: ['git commit -q --allow-empty -m on']\n"
+                            "agents:")
+    _commit_main(repo, ".nw/project.yaml", yaml, "add the heavy job")
+    _commit_main(repo, "mod.py", BAD, "break main directly")
+    pcfg = P.project_config(cfg, PROJ)
+    assert CAD.run(cfg, PROJ, "heavy", project_cfg=pcfg)["ok"] is False
+    assert RM.source_of(RM.read(cfg, PROJ)) == "cadence:heavy"
+    run_cli(cfg, monkeypatch, ["queue", "tick", "--json"])
+    (fix,) = _kind(cfg, "fixforward")
+    _tick_until(cfg, lambda: _state(cfg, fix["id"])["state"] == "MERGED", monkeypatch)
+    merged = _state(cfg, fix["id"])["close"]["merged_sha"]
+    (row,) = [r for r in Q.read_journal(cfg) if r.get("kind") == "red_main_fix_merged"]
+    job_row = json.loads(CAD.state_path(cfg, PROJ).read_text())["jobs"]["heavy"]
+    if moved:
+        assert row["closed"] is False and row["recheck_reason"] == "base_moved"
+        assert RM.is_red(cfg, PROJ)
+        assert job_row["forced"] is True
+        assert RM.read(cfg, PROJ).get("cleared_by") is None
+        return
+    assert row["closed"] is True and "recheck_reason" not in row
+    assert not RM.is_red(cfg, PROJ)
+    assert RM.read(cfg, PROJ)["cleared_by"]["gate"] == "heavy"
+    assert job_row["last_green_sha"] == merged and not job_row["forced"]
+    assert CAD.due(pcfg["cadence"][0], job_row, merged, 0) is None
+    Q.tick(cfg)
+    assert len(E.read_since(cfg, 0, types=["cadence"])) == 1, "no second job run"
+    (ev,) = E.read_since(cfg, 0, types=["red_main_cleared"])
+    assert ev["data"]["evidence"]["sha"] == merged

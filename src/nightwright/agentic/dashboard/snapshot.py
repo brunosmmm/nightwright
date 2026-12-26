@@ -289,7 +289,8 @@ def _main_red(cfg) -> dict:
         fixes = [f.get("campaign") for f in rec.get("fixes") or [] if not f.get("outcome")]
         out.append({"project": p.parent.name, "opened_at": rec.get("opened_at"),
                     "fix_campaign": fixes[-1] if fixes else None,
-                    "failing": list(rec.get("failing") or [])})
+                    "failing": list(rec.get("failing") or []),
+                    "recheck": RM.recheck(rec)})            # SPEC-0686
     return {"red": out}
 
 

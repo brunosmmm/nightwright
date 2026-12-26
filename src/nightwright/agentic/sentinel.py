@@ -586,11 +586,13 @@ def run(cfg, project, *, project_cfg=None, stop=None, now=None, cut=None, durabl
     (SPEC-0655, the runner's runs) records a remote job for the next runner to adopt.
     `confirm_episode` (SPEC-0679, the manual run) then runs the cadence job of an open cadence
     red episode under the same lock and adds `episode_job` and `red_episode` to the result."""
+    from . import redmain as RM
     with run_lock(cfg, project):
         tested = {}
-        out = _noted(cfg, project, tested, stop, now, lambda: _run_locked(
-            cfg, project, project_cfg=project_cfg, stop=stop, now=now, cut=cut,
-            hooks=_hooks or {}, tested=tested, durable=durable))
+        with RM.ending_recheck(cfg, project, RM.SENTINEL):      # SPEC-0686
+            out = _noted(cfg, project, tested, stop, now, lambda: _run_locked(
+                cfg, project, project_cfg=project_cfg, stop=stop, now=now, cut=cut,
+                hooks=_hooks or {}, tested=tested, durable=durable))
         if confirm_episode:
             out["episode_job"] = _episode_job(cfg, project, out["interrupted"],
                                               project_cfg=project_cfg, stop=stop, now=now,
@@ -682,9 +684,11 @@ def adoptee(cfg, rec: dict) -> tuple[dict, str]:
 def adopt(cfg, rec: dict, *, stop=None, now=None) -> dict:
     """SPEC-0655: finish the sentinel run of a `standalone` record as `run` would have. A job
     that is lost (or unreachable, late, ...) is a failed run: `ok` None with `error`."""
+    from . import redmain as RM
     from . import remote_gates as RG
     project = rec.get("project")
-    with run_lock(cfg, project, adopting=rec["job_id"]):
+    with run_lock(cfg, project, adopting=rec["job_id"]), \
+            RM.ending_recheck(cfg, project, RM.SENTINEL):
         pcfg, root = adoptee(cfg, rec)
         sha, logs = rec["sha"], Path(rec["logs_dir"])
 
@@ -712,6 +716,7 @@ def _run_locked(cfg, project, *, project_cfg, stop, now, cut, hooks, tested,
     wt = worktree_path(cfg, project)
     sha = _prepare_worktree(root, wt, _base(pcfg), pcfg)
     tested["sha"] = sha
+    RM.recheck_started(cfg, project, RM.SENTINEL, sha, started_at, root=root)
     if "after_reset" in hooks:
         hooks["after_reset"](sha)
     owner = f"sentinel-{E._safe(str(project))}"

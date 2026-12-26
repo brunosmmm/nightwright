@@ -97,7 +97,10 @@ function troubleModel(snap, conn, needs) {
   var bad = [], warn = [];
   if (dead) bad.push("runner down");
   if (conductorDown) bad.push("conductor down");
-  if (red.length) bad.push("main red");
+  /* SPEC-0686: every red waits for the re-check of a merged fix */
+  var rechecking = red.length > 0 && red.every(function (r) { return !!r.recheck; });
+  if (red.length && !rechecking) bad.push("main red");
+  if (rechecking) warn.push("main re-checking");
   if (needs) warn.push(needs + " need you");
   if (runner && runner.draining) warn.push("draining");
   if (runner && runner.runner_code && runner.runner_code.stale) warn.push("stale code");
@@ -106,7 +109,7 @@ function troubleModel(snap, conn, needs) {
   return { dot: lost ? "g" : bad.length ? "r" : warn.length ? "w" : "ok",
            msg: lost ? (lost === "denied" ? "no access" : lost) : bad.concat(warn).join(", ") || "all good",
            lost: lost, loading: false, dead: dead, staleLease: !!(lease && lease.held && lease.stale),
-           red: red, conductorDown: conductorDown, stewardDown: stewardDown, errors: errors };
+           red: red, rechecking: rechecking, conductorDown: conductorDown, stewardDown: stewardDown, errors: errors };
 }
 
 /* ---- cards ---- */
@@ -694,6 +697,13 @@ function createHome(h) {
     return { health: health, runner: r, lease: (r && r.lease) || {},
              beat: since(r && r.last_heartbeat_at, view.genMs) };
   }
+  /* SPEC-0686: the job that re-checks a merged fix, and how long it has run */
+  function recheckLine(r) {
+    var k = r.recheck, what = k.job === "sentinel" ? "sentinel" : "cadence job " + k.job;
+    return k.started_at ?
+      aged("", since(k.started_at, view.genMs), what + ", started ", " ago", spelled) :
+      el("b", "", what + ", not started yet");
+  }
   function redSince() {
     var ages = view.trouble.red.map(function (r) { return since(r.opened_at, view.genMs); })
       .filter(function (a) { return a !== null; });
@@ -862,14 +872,17 @@ function createHome(h) {
       var red = view.trouble.red, oldest = redSince();
       if (isErr(view.snap.main)) return [h3("Main: unavailable"), foot()];
       if (!red.length) return [h3("Main is green"), el("div", "mu", "Nothing holds the merges."), foot()];
-      var out = [add(h3(null, "bd"), aged("", oldest, "Main has been red for ", "", spelled)),
-                 el("div", "", "Nothing merges until it is green. Items keep building, testing and reviewing.")];
+      var waits = view.trouble.rechecking;
+      var out = [waits ? h3("Fix merged, re-checking") :
+                 add(h3(null, "bd"), aged("", oldest, "Main has been red for ", "", spelled)),
+                 el("div", "", "Nothing merges until " + (waits ? "the re-check passes" : "it is green") +
+                    ". Items keep building, testing and reviewing.")];
       var link = null;
       red.forEach(function (r) {
         var fix = view.cards.filter(function (c) { return c.campaign === r.fix_campaign; })[0];
         out.push(h4("The fix, " + r.project), fix ?
                  el("div", "r", [steps(fix), el("b", "", fix.say), fix.backs ? el("span", "rp", "\u21a9 " + fix.backs) : null]) :
-                 el("b", "", r.fix_campaign || "Not running yet"));
+                 r.recheck ? recheckLine(r) : el("b", "", r.fix_campaign || "Not running yet"));
         if (r.fix_campaign && !link) link = campaignLink(r.fix_campaign, "Open the failing check");
       });
       return out.concat(foot(link));
@@ -946,6 +959,7 @@ function createHome(h) {
     var t = view.trouble, snap = view.snap, facts = [el("h1", "", [view.running + " ", el("span", "", view.rest.trim())])];
     function fact(key, bad, kids) { facts.push(trig("fact" + (bad ? " " + bad : ""), key, kids)); }
     if (isErr(snap.main)) fact("main:", "", "main unavailable");
+    else if (t.rechecking) fact("main:", "warn", el("b", "", "main: fix merged, re-checking"));
     else if (t.red.length) fact("main:", "bad", [el("b", "", "\u25a0 main red"), aged("", redSince())]);
     else fact("main:", "", [el("span", "gd", "\u2713"), " main green"]);
     if (isErr((snap.health || {}).runner)) fact("runner:", "", "runner unavailable");

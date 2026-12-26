@@ -345,3 +345,19 @@ def test_status_next_strings(cfg):
     CAD.finish(cfg, "demo", "full", True, "A", None, now=T0)
     r = CAD.status_rows(cfg, "demo", project_cfg=pc2, base_sha="A", now=T0 + 1)[0]
     assert r["due"] is None and r["next"] == "when the base moves" and r["last_ok"] is True
+
+
+def test_record_green_reads_as_a_green_run_at_the_sha(cfg):
+    pc = _prime(cfg, every_n_merges=1)
+    CAD.begin(cfg, "demo", "full", "A", now=T0 + 1)          # a run still in flight
+    inflight = _state(cfg)["jobs"]["full"]["inflight"]
+    CAD.record_merge(cfg, "demo", "m1", ["a.py"], project_cfg=pc, now=T0 + 2)
+    CAD.force(cfg, "demo", "full")
+    CAD.record_green(cfg, "demo", "full", "m1", now=T0 + 3)
+    row = _state(cfg)["jobs"]["full"]
+    assert row["last_run_sha"] == row["last_green_sha"] == "m1"
+    assert row["last_run_at"] == row["last_green_at"] and row["last_run_at"]
+    assert row["last_ok"] is True and row["last_error"] is None and row["forced"] is False
+    assert row["merges_since"] == 0 and row["paths_hit"] == []
+    assert row["inflight"] == inflight
+    assert CAD.due(pc["cadence"][0], row, "m1", T0 + 4) is None

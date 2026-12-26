@@ -2906,9 +2906,15 @@ def attach(queue_group):
                           + (f" (sentinel due: {out['due_reason']})" if out["due_reason"] else ""),
                           highlight=False)
             return
-        console.print(f"{project}: red episode {ep['episode']} "
-                      + ("[red]OPEN[/]" if ep["open"] else "[green]closed[/]")
-                      + f"  age {out.get('age_s')} s  runs {ep.get('runs')}", highlight=False)
+        re = out["recheck"]                                        # SPEC-0686
+        word = "[green]closed[/]" if not ep["open"] \
+            else "[yellow]FIX MERGED, RE-CHECKING[/]" if re else "[red]OPEN[/]"
+        console.print(f"{project}: red episode {ep['episode']} {word}"
+                      f"  age {out.get('age_s')} s  runs {ep.get('runs')}", highlight=False)
+        if re:
+            what = "sentinel" if re["job"] == RM.SENTINEL else f"cadence job {re['job']}"
+            when = f"started {re['started_at']}" if re["started_at"] else "not started yet"
+            console.print(f"  re-check: {what}, {when}", highlight=False)
         console.print("  failing: " + (", ".join(ep.get("failing")[:10]) or "-"), highlight=False)
         console.print("  merges: " + (", ".join(m["campaign"] for m in ep.get("merges") or [])
                                       or "-"), highlight=False)

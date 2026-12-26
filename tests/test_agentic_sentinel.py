@@ -1,4 +1,5 @@
 """SPEC-0359 §4-5: the full-suite sentinel on the base branch and its `gate_reuse.json` state."""
+import contextlib
 import datetime as dt
 import json
 import os
@@ -18,9 +19,12 @@ from nightwright.agentic import close as CL
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import events as E
 from nightwright.agentic import gate_slots
+from nightwright.agentic import gates as G
 from nightwright.agentic import gitops as git
 from nightwright.agentic import project as P
 from nightwright.agentic import queue as Q
+from nightwright.agentic import redmain as RM
+from nightwright.agentic import remote_gates as RG
 from nightwright.agentic import sentinel as SN
 from nightwright.agentic import store
 from nightwright.cli import cli
@@ -1064,3 +1068,84 @@ def test_the_runner_retries_a_raised_awaited_sentinel_after_five_minutes(sched, 
     assert Q._sentinel_step(ctx, pool, []) == (PROJECT if starts else None)
     pool.shutdown()
     assert started == ([PROJECT] if starts else [])
+
+
+# ---- SPEC-0686: the start time of a re-check -----------------------------------------------
+
+def _recheck_world(sw, monkeypatch, source):
+    """red_main on, an open episode of `source` with a fix merged at HEAD."""
+    cfg = sw["cfg"]
+    cfg["agentic"] = {"escalations": {"notify": "none"}}
+    pcfg = {**sw["pcfg"], "cadence": [{"name": "tui", "cmd": "true", "every_n_merges": 1}]}
+    monkeypatch.setattr(P, "project_config", lambda c, p: pcfg)
+    sha = git.rev_parse(sw["root"])
+    RM.on_red(cfg, PROJECT, sha, ["t::a"], root=str(sw["root"]), source=source)
+    RM.record_merge(cfg, {"id": "FIX-1", "project": PROJECT, "kind": "fixforward"}, sha,
+                    project_cfg=pcfg)
+    return cfg, pcfg, sha
+
+
+def _gate_result(monkeypatch, ending, during, cfg):
+    def run(gate, *a, **k):
+        during.append(RM.status(cfg, PROJECT)["recheck"])
+        if ending == "raise":
+            raise RuntimeError("boom")
+        ok = ending == "green"
+        return G.GateResult(name=gate["name"], required=True, ok=ok, exit_code=0 if ok else 1,
+                            timed_out=False, duration_s=1.0, log="001-x.log", tail="",
+                            interrupted=ending == "interrupt")
+    monkeypatch.setattr(G, "run_gate_with_retries", run)
+
+
+@pytest.mark.parametrize("ending", ["green", "red", "interrupt", "failure", "raise", "detached"])
+def test_a_sentinel_recheck_records_its_start_and_removes_it_unless_detached(sw, monkeypatch,
+                                                                             ending):
+    cfg, pcfg, sha = _recheck_world(sw, monkeypatch, RM.SENTINEL)
+    during = []
+    _gate_result(monkeypatch, ending, during, cfg)
+    if ending in ("failure", "detached"):
+        monkeypatch.setattr(SN, "_placement", lambda *a: ([("box", 6)], None, {"id": "s"}))
+
+        @contextlib.contextmanager
+        def acquire(cfg, owner, **kw):
+            yield SimpleNamespace(pool="box", interrupted=False)
+
+        def detached(*a, **k):
+            during.append(RM.status(cfg, PROJECT)["recheck"])
+            if ending == "detached":
+                raise RG.Detached()
+            raise RG.RemoteFailure("run", "boom")
+        monkeypatch.setattr(gate_slots, "acquire", acquire)
+        monkeypatch.setattr(RG, "run_detached", detached)
+    if ending in ("failure", "raise", "detached"):
+        with pytest.raises((RuntimeError, RG.Detached)):
+            SN.run(cfg, PROJECT, project_cfg=pcfg)
+    else:
+        SN.run(cfg, PROJECT, project_cfg=pcfg)
+    (seen,) = during
+    assert seen["job"] == "sentinel" and seen["sha"] == sha and seen["started_at"]
+    rec = RM.read(cfg, PROJECT)
+    assert ("recheck" in rec) is (ending == "detached")
+    if ending in ("green", "red"):
+        assert RM.recheck(rec) is None
+
+
+@pytest.mark.parametrize("ending", ["interrupt", "raise"])
+def test_a_confirm_episode_job_run_removes_its_start_time(sw, monkeypatch, ending):
+    cfg, pcfg, sha = _recheck_world(sw, monkeypatch, "cadence:tui")
+    during = []
+
+    def run(gate, *a, **k):
+        if gate["name"] == "tui":
+            during.append(RM.status(cfg, PROJECT)["recheck"])
+            if ending == "raise":
+                raise RuntimeError("boom")
+        return G.GateResult(name=gate["name"], required=True, ok=True, exit_code=0,
+                            timed_out=False, duration_s=1.0, log="001-x.log", tail="",
+                            interrupted=ending == "interrupt" and gate["name"] == "tui")
+    monkeypatch.setattr(G, "run_gate_with_retries", run)
+    out = SN.run(cfg, PROJECT, project_cfg=pcfg, confirm_episode=True)
+    assert out["episode_job"]["ok"] is None
+    assert during[0]["started_at"] and during[0]["sha"] == sha
+    rec = RM.read(cfg, PROJECT)
+    assert rec["open"] and "recheck" not in rec

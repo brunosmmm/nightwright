@@ -344,6 +344,17 @@ def force(cfg, project, job, *, now=None) -> None:
         _write(cfg, project, doc)
 
 
+def record_green(cfg, project, job, sha, *, now=None) -> None:
+    """SPEC-0686: a close gate passed the job's command at `sha`: the row reads as a green run
+    there, so the job is not due at it. `inflight` is left alone. OSError propagates."""
+    with locked(cfg, project):
+        doc = _load_locked(cfg, project)
+        _row(doc, job, now).update(
+            merges_since=0, paths_hit=[], forced=False, last_run_sha=sha, last_green_sha=sha,
+            last_run_at=_iso(now), last_green_at=_iso(now), last_ok=True, last_error=None)
+        _write(cfg, project, doc)
+
+
 # ---- the run (SPEC-0493) -------------------------------------------------------------------
 
 FAILING_EVENT_MAX = 50
@@ -415,9 +426,11 @@ def run(cfg, project, job, *, project_cfg=None, stop=None, now=None, reason=None
 def adopt(cfg, rec: dict, *, stop=None, now=None) -> dict:
     """SPEC-0655: finish the cadence run of a `standalone` record as `run` would have; its
     `inflight` row is the one `run` wrote."""
+    from . import redmain as RM
     from . import remote_gates as RG
     project = rec.get("project")
-    with SN.run_lock(cfg, project, adopting=rec["job_id"]):
+    with SN.run_lock(cfg, project, adopting=rec["job_id"]), \
+            RM.ending_recheck(cfg, project, f"{RM.CADENCE_PREFIX}{rec.get('job')}"):
         pcfg, root = SN.adoptee(cfg, rec)
         job, sha, logs = rec["job"], rec["sha"], Path(rec["logs_dir"])
         age = time.time() - (RJ.epoch(rec["started_at"]) or time.time())
@@ -457,6 +470,13 @@ def run_held(cfg, project, job, *, project_cfg, stop, now, reason, cut, durable)
     """`run` for a caller that already holds the project's run lock (SPEC-0679); takes no lock
     of its own."""
     from . import redmain as RM
+    with RM.ending_recheck(cfg, project, f"{RM.CADENCE_PREFIX}{job}"):     # SPEC-0686
+        return _run_job(cfg, project, job, project_cfg=project_cfg, stop=stop, now=now,
+                        reason=reason, cut=cut, durable=durable)
+
+
+def _run_job(cfg, project, job, *, project_cfg, stop, now, reason, cut, durable) -> dict:
+    from . import redmain as RM
     from . import remote_gates as RG
     pcfg = project_cfg or P.project_config(cfg, project)
     spec = _find_job(pcfg, job)
@@ -476,6 +496,7 @@ def run_held(cfg, project, job, *, project_cfg, stop, now, reason, cut, durable)
         raise
     begin(cfg, project, job, sha, now=now)
     started, started_at = time.monotonic(), store.now_iso()
+    RM.recheck_started(cfg, project, f"{RM.CADENCE_PREFIX}{job}", sha, started_at, root=root)
     out = {"project": project, "job": job, "ok": None, "sha": sha, "interrupted": False,
            "error": None, "deferred": False, "reason": reason, "failing": [], "logs": []}
     owner = campaign_id(project, job)
@@ -572,7 +593,7 @@ def _finished(cfg, out, results, interrupted, failure, logs, root, base, started
                             if r.required and not r.ok and r.log]
                 rec = RM.on_red(cfg, project, sha, list(out["failing"]), root=root, base=base,
                                 logs=red_logs, now=now, source=source)
-                out["deferred"] = RM.source_of(rec) != source
+                out["deferred"] = bool(rec.get("open")) and RM.source_of(rec) != source
         except (OSError, ValueError) as e:      # best effort: the run result stands
             SN._journal(cfg, project, f"redmain.{'on_green' if out['ok'] else 'on_red'} "
                                       f"failed ({source}): {e}")

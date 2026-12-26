@@ -3007,6 +3007,34 @@ test("home strip and dock: heading, facts, checks per machine, rows and more lin
     "55%", "gate job 7"]) assert.ok(w.text("h-pv").includes(words), words + " in " + w.text("h-pv"));
 });
 
+test("SPEC-0686 fix merged, re-checking: strip, headline and Main panel", async () => {
+  const waiting = { job: "integration", sha: "a".repeat(40), started_at: at(300) };
+  const idle = { job: "sentinel", sha: null, started_at: null };
+  const red = (recheck, project = "P") => ({ project, opened_at: at(2520), fix_campaign: null, recheck });
+  const model = (rows) => HOME.troubleModel(hsnap({ main: { red: rows } }), "ok");
+  assert.deepEqual([model([red(waiting)]).dot, model([red(waiting)]).msg], ["w", "main re-checking"]);
+  assert.deepEqual([model([red(waiting), red(null, "Z")]).dot, model([red(waiting), red(null, "Z")]).msg], ["r", "main red"]);
+  assert.equal(model([red(null)]).msg, "main red");
+  const page = async (rows) => {
+    const t = await homePage(hsnap({ main: { red: rows } }));
+    t.trigger("main:", "h-strip").click();
+    return { strip: t.text("h-strip"), panel: t.text("h-pv") };
+  };
+  const all = await page([red(waiting), red(idle, "Z")]);
+  assert.ok(all.strip.includes("main: fix merged, re-checking"), all.strip);
+  assert.ok(!all.strip.includes("main red"), all.strip);
+  for (const words of ["Fix merged, re-checking", "Nothing merges until the re-check passes", "cadence job integration, started 5 minutes ago",
+    "sentinel, not started yet"]) assert.ok(all.panel.includes(words), words + " in " + all.panel);
+  assert.ok(!all.panel.includes("Main has been red") && !all.panel.includes("Not running yet"), all.panel);
+  const mixed = await page([red(waiting), red(null, "Z")]);
+  assert.ok(mixed.strip.includes("main red") && !mixed.strip.includes("re-checking"), mixed.strip);
+  for (const words of ["Main has been red for", "cadence job integration, started 5 minutes ago", "Not running yet"]) {
+    assert.ok(mixed.panel.includes(words), words + " in " + mixed.panel);
+  }
+  const plain = await page([red(null)]);
+  assert.ok(plain.strip.includes("main red") && !plain.panel.includes("re-check"), plain.panel);
+});
+
 test("home previews: slots, today, main, queue rows, delivered, park and needs list", async () => {
   const fix = item("F", { kind: "fixforward", progress: prog() });
   const t = await homePage(hsnap({ active: [item("A", { spec_id: "SPEC-1" }), fix], slots: { busy: 2, total: 4 },

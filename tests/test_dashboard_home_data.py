@@ -82,6 +82,15 @@ def test_red_episodes_open_and_closed(cfg):
     assert SN.build(cfg, now=NOW)["main"]["red"][0]["fix_campaign"] is None
 
 
+def test_red_entries_carry_recheck(cfg):
+    _red(cfg, "Meta-Tools", fixes=[{"campaign": "FIX-1", "outcome": None}])
+    assert SN.build(cfg, now=NOW)["main"]["red"][0]["recheck"] is None
+    _red(cfg, "Meta-Tools", fixes=[{"campaign": "FIX-1", "outcome": "merged",
+                                    "merged_sha": "a" * 40}])
+    assert SN.build(cfg, now=NOW)["main"]["red"][0]["recheck"] == {
+        "job": "sentinel", "sha": None, "started_at": None}
+
+
 def test_rev_ignores_the_heartbeat_and_not_the_lease_being_held(cfg, monkeypatch):
     _lease(cfg, _iso(NOW, 5))
     one = SN.build(cfg, now=NOW)

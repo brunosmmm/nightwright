@@ -1234,3 +1234,51 @@ def test_an_unwritable_state_keeps_the_preparation_error(cw, monkeypatch):
         CAD.run(cfg, PROJECT, "tui", project_cfg=cw["pcfg"])
     (row,) = _journal(cfg, "cadence_unreadable")
     assert "disk full" in row["error"]
+
+
+# ---- SPEC-0686: the start time of a re-check -----------------------------------------------
+
+@pytest.mark.parametrize("ending", ["green", "red", "interrupt", "failure", "raise", "detached"])
+def test_a_recheck_run_records_its_start_and_removes_it_unless_detached(cw, monkeypatch, ending):
+    cfg = cw["cfg"]
+    sha = git.rev_parse(cw["root"])
+    _open_red(cw)
+    RM.record_merge(cfg, {"id": "FIX-1", "project": PROJECT, "kind": "fixforward"}, sha,
+                    project_cfg=cw["pcfg"])
+    assert RM.status(cfg, PROJECT)["recheck"] == {"job": "tui", "sha": None, "started_at": None}
+    during = []
+
+    def result():
+        during.append(RM.status(cfg, PROJECT)["recheck"])
+        if ending == "failure":
+            raise RG.RemoteFailure("run", "boom")
+        if ending == "raise":
+            raise RuntimeError("boom")
+        if ending == "detached":
+            raise RG.Detached()
+        ok = ending == "green"
+        return G.GateResult(name="tui", required=True, ok=ok, exit_code=0 if ok else 1,
+                            timed_out=False, duration_s=1.0, log="001-tui.log", tail="",
+                            interrupted=ending == "interrupt")
+
+    if ending in ("failure", "detached"):
+        _worker(monkeypatch)
+        monkeypatch.setattr(RG, "header_refusal", lambda *a: None)
+        monkeypatch.setattr(gate_slots, "acquire", _slot("box"))
+        monkeypatch.setattr(RG, "run_detached", lambda *a, **k: result())
+    else:
+        monkeypatch.setattr(G, "run_gate_with_retries", lambda *a, **k: result())
+    if ending == "detached":
+        with pytest.raises(RG.Detached):
+            CAD.run(cfg, PROJECT, "tui", project_cfg=cw["pcfg"])
+    else:
+        CAD.run(cfg, PROJECT, "tui", project_cfg=cw["pcfg"])
+    (seen,) = during
+    assert seen["job"] == "tui" and seen["sha"] == sha and seen["started_at"]
+    rec = RM.read(cfg, PROJECT)
+    assert ("recheck" in rec) is (ending == "detached")
+    if ending in ("green", "red"):
+        assert RM.recheck(rec) is None
+    else:
+        assert RM.recheck(rec)["started_at"] == (seen["started_at"] if ending == "detached"
+                                                 else None)

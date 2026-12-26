@@ -4719,7 +4719,7 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
             state["park"] = None
             out = finish(oc.next_state, "closed")
             if oc.next_state == "MERGED":
-                _red_fix_merged(cfg, state, oc.close)               # SPEC-0420
+                _red_fix_merged(cfg, state, oc.close, oc.gate_run)  # SPEC-0420
             return out
         if oc.next_state == "TRIAGING" and state.get("kind") in ("merge", "split", "revert"):
             # SPEC-0233: no gate triager for a merge request (SPEC-0290: nor a split campaign);
@@ -7419,11 +7419,14 @@ def _apply_close_held(cfg, state: dict, held: str, events: list, finish) -> dict
     return row
 
 
-def _red_fix_merged(cfg, state: dict, close: dict | None) -> None:
+def _red_fix_merged(cfg, state: dict, close: dict | None, gate_run=None) -> None:
     try:
-        if RM.record_merge(cfg, state, (close or {}).get("merged_sha")):
+        got = RM.record_merge(cfg, state, (close or {}).get("merged_sha"), gate_run=gate_run)
+        if got:
+            why = {} if got["closed"] else {"recheck_reason": got["recheck_reason"]}
             journal(cfg, "red_main_fix_merged", campaign=state["id"],
-                    project=state.get("project"), merged_sha=(close or {}).get("merged_sha"))
+                    project=state.get("project"), merged_sha=(close or {}).get("merged_sha"),
+                    closed=got["closed"], **why)
     except (OSError, ValueError) as e:
         journal(cfg, "red_main_failed", campaign=state["id"], error=str(e)[:500])
 

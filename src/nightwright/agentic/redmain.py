@@ -348,13 +348,22 @@ def on_red(cfg, project, sha, failing, *, root=None, base=None, logs=(), now=Non
     A red of another source while an episode is open changes neither its source nor its failing
     ids: it journals `cadence_deferred` and is kept as the pending triple (`pending_source`,
     `pending_failing`, `pending_sha`; the first pending source wins, a repeat of it refreshes
-    it), promoted by the episode's own green (`on_green`)."""
+    it), promoted by the episode's own green (`on_green`).
+
+    SPEC-0686: a red at a strict ancestor of the commit a close gate proved green for `source`
+    (`gate_cleared`) is a late result of older code: history and a `red_stale` journal line."""
     source = str(source or SENTINEL)
     failing = [str(f) for f in failing or ()][:FAILING_MAX]
-    opened = changed = deferred = False
+    opened = changed = deferred = stale = False
     with locked(cfg, project):
         rec = {**_blank(), **(_load(cfg, project) or {})}
-        if rec.get("open") and source_of(rec) != source:
+        cleared = (rec.get("gate_cleared") or {}).get(source)
+        if cleared and sha != cleared and _is_ancestor(root, sha, cleared) is True:
+            _hist(rec, f"{source} red at {str(sha)[:10]} ignored: older than {str(cleared)[:10]}, "
+                       "which a close gate passed", now)
+            _save(cfg, project, rec)
+            stale = True
+        elif rec.get("open") and source_of(rec) != source:
             ps = rec.get("pending_source")
             if not ps or ps == source:
                 rec.update(pending_source=source, pending_failing=failing, pending_sha=sha)
@@ -364,6 +373,8 @@ def on_red(cfg, project, sha, failing, *, root=None, base=None, logs=(), now=Non
         elif not rec.get("open"):
             keep = {} if source == SENTINEL else \
                 {k: rec[k] for k in ("due_reason", "due_at") if rec.get(k)}
+            if rec.get("gate_cleared"):
+                keep["gate_cleared"] = rec["gate_cleared"]
             green = _green_of(cfg, project, source, root)
             prev = int(rec.get("episode") or 0)
             rec = {**_blank(), **keep, "episode": prev + 1, "open": True, "opened_at": _iso(now),
@@ -401,6 +412,14 @@ def on_red(cfg, project, sha, failing, *, root=None, base=None, logs=(), now=Non
             changed = rec["fingerprint"] != old
             _hist(rec, f"red again at {str(sha)[:10]}", now)
             _save(cfg, project, rec)
+    if stale:
+        try:
+            from .queue import journal
+            journal(cfg, "red_stale", project=project, source=source, sha=sha,
+                    gate_cleared=cleared)
+        except Exception:
+            pass
+        return rec
     if deferred:
         _journal_deferred(cfg, project, source, rec, sha)
         return rec
@@ -424,7 +443,7 @@ def _promote(cfg, project, rec: dict, now) -> dict:
     source = str(rec.get("pending_source"))
     failing = [str(f) for f in rec.get("pending_failing") or ()][:FAILING_MAX]
     sha = rec.get("pending_sha")
-    keep = {k: rec[k] for k in ("due_reason", "due_at") if rec.get(k)}
+    keep = {k: rec[k] for k in ("due_reason", "due_at", "gate_cleared") if rec.get(k)}
     new = {**_blank(), **keep, "episode": int(rec.get("episode") or 0) + 1, "open": True,
            "opened_at": _iso(now), "source": source, "first_red_sha": sha, "last_red_sha": sha,
            "last_green_sha": _green_of(cfg, project, source), "failing": failing,
@@ -438,19 +457,26 @@ def _promote(cfg, project, rec: dict, now) -> dict:
     return new
 
 
-def on_green(cfg, project, sha, *, now=None, source=SENTINEL) -> dict | None:
+def on_green(cfg, project, sha, *, now=None, source=SENTINEL, episode=None,
+             evidence=None) -> dict | None:
     """A green run of `source` at `sha`. The episode's own source closes it (`red_main_cleared`),
     withdraws its escalation and (sentinel) every open legacy "Sentinel red on <project>"
     escalation; a pending red of another source becomes the next episode in the same write
     (SPEC-0493). A green of another source never closes the episode: the pending source's green
     clears the pending triple, any other writes nothing. The fix campaigns a close made moot are
-    abandoned by the next tick (`sweep_moot`), which runs on the main thread."""
+    abandoned by the next tick (`sweep_moot`), which runs on the main thread.
+
+    SPEC-0686: with `episode`, nothing happens unless that episode is still the open one.
+    `evidence` (a close-gate run that stands for the source's green) is stored as `cleared_by`
+    on the closed episode and sent on the event, and `gate_cleared` remembers the sha."""
     source = str(source or SENTINEL)
     closed = promoted = None
     with locked(cfg, project):
         rec = _load(cfg, project)
         if rec is not None:
             rec = {**_blank(), **rec}
+            if episode is not None and not (rec.get("open") and rec.get("episode") == episode):
+                return None
             if rec.get("open") and source_of(rec) != source:
                 if rec.get("pending_source") == source:
                     _clear_pending(rec)
@@ -464,7 +490,13 @@ def on_green(cfg, project, sha, *, now=None, source=SENTINEL) -> dict | None:
             if rec.get("open"):
                 rec.update(open=False, closed_at=_iso(now))
                 rec.pop("awaiting_refresh", None)
-                _hist(rec, f"closed: green at {str(sha)[:10]}", now)
+                by = ""
+                if evidence:
+                    rec["cleared_by"] = evidence
+                    rec["gate_cleared"] = {**(rec.get("gate_cleared") or {}), source: sha}
+                    by = (f" (close gate {evidence.get('gate')} #{evidence.get('gate_seq')} of "
+                          f"{evidence.get('campaign')})")
+                _hist(rec, f"closed: green at {str(sha)[:10]}{by}", now)
                 closed = dict(rec)
                 if rec.get("pending_source"):
                     promoted = _promote(cfg, project, rec, now)
@@ -479,7 +511,8 @@ def on_green(cfg, project, sha, *, now=None, source=SENTINEL) -> dict | None:
             "episode": closed["episode"], "sha": sha, "source": source,
             "duration_s": max(0, int(_now(now) - opened)),
             "fixes": [{"campaign": f.get("campaign"), "kind": f.get("kind"),
-                       "outcome": f.get("outcome")} for f in closed.get("fixes") or []]})
+                       "outcome": f.get("outcome")} for f in closed.get("fixes") or []],
+            **({"evidence": evidence} if evidence else {})})
         for fx in closed.get("fixes") or []:
             if fx.get("kind") == "revert" and fx.get("outcome") == "merged":
                 _mail_reverted(cfg, project, closed, fx)
@@ -835,11 +868,52 @@ def open_revert(cfg, project, *, now=None) -> dict:
     return _open(cfg, project, "revert", now=now, extra=extra)
 
 
-def record_merge(cfg, state: dict, merged_sha, *, now=None) -> bool:
+def _close_evidence(cfg, project, rec, cid, merged_sha, gate_run,
+                    project_cfg) -> tuple[dict | None, str | None]:
+    """SPEC-0686: `(evidence, None)` when the close gate run that merged fix campaign `cid` ran
+    the episode's cadence job command, green, on the commit that is now the base, else
+    `(None, decline reason)`."""
+    job = cadence_job(source_of(rec))
+    if not job:
+        return None, "not_cadence"
+    try:
+        from . import project as P
+        from . import sentinel as SN
+        pcfg = project_cfg or P.project_config(cfg, project)
+        spec = next((j for j in pcfg.get("cadence") or []
+                     if isinstance(j, dict) and j.get("name") == job), None)
+        if spec is None:
+            return None, "no_job"
+        if gate_run is None or gate_run.interrupted:
+            return None, "no_gate_run"
+        if not merged_sha or gate_run.head != merged_sha:
+            return None, "other_commit"
+        root = pcfg.get("_root") or str(P.project_root(cfg, project))
+        if git.rev_parse(root, SN._base(pcfg)) != merged_sha:
+            return None, "base_moved"
+        nested = {g.get("name") for g in pcfg.get("gates") or [] if (g.get("cwd") or ".") != "."}
+        found = [r for r in gate_run.results if r.cmd == spec.get("cmd")
+                 and r.name not in nested and r.name not in gate_run.reused]
+        if not found:
+            return None, "no_matching_gate"
+        hit = next((r for r in found if r.ok and not r.timed_out and not r.interrupted), None)
+        if hit is None:
+            return None, "gate_not_green"
+        return {"kind": "close_gate", "campaign": cid, "gate_seq": gate_run.seq, "gate": hit.name,
+                "cmd": hit.cmd, "sha": merged_sha, "worker": gate_run.worker, "log": hit.log,
+                "duration_s": hit.duration_s}, None
+    except Exception:           # never into the tick: the job is simply re-run
+        return None, "error"
+
+
+def record_merge(cfg, state: dict, merged_sha, *, gate_run=None, project_cfg=None,
+                 now=None) -> dict | bool:
     """A campaign merged: a fix of the open episode (`fixforward`, `revert`, `--fixes-red` merge)
-    gets `outcome: merged` (a `--fixes-red` merge is appended to `fixes` as `kind: merge`), and
-    the sentinel is marked due so the green confirmation runs on the next idle tick. True when it
-    was a fix."""
+    gets `outcome: merged` (a `--fixes-red` merge is appended to `fixes` as `kind: merge`).
+    SPEC-0686: when `gate_run` (the close's) proves the episode's cadence job green at
+    `merged_sha`, the episode closes here; otherwise the job is forced, or the sentinel marked
+    due, so the green confirmation runs on the next idle tick. False when it was no fix, else
+    `{closed, recheck_reason}`."""
     project = state.get("project")
     if not project or not enabled(cfg):
         return False
@@ -857,7 +931,12 @@ def record_merge(cfg, state: dict, merged_sha, *, now=None) -> bool:
             rec["fixes"].append(hit)
         hit.update(outcome="merged", merged_sha=merged_sha)
         job = cadence_job(source_of(rec))
-        if job:                                     # SPEC-0493: the job is the confirmation
+        evidence, reason = _close_evidence(cfg, project, rec, state["id"], merged_sha, gate_run,
+                                           project_cfg)
+        if evidence:
+            _hist(rec, f"{state['id']} merged {str(merged_sha)[:10]}; its close gate passed "
+                       f"cadence job {job}", now)
+        elif job:                                   # SPEC-0493: the job is the confirmation
             _hist(rec, f"{state['id']} merged {str(merged_sha)[:10]}; cadence job {job} forced",
                   now)
         else:
@@ -865,9 +944,91 @@ def record_merge(cfg, state: dict, merged_sha, *, now=None) -> bool:
             rec["due_at"] = _iso(now)
             _hist(rec, f"{state['id']} merged {str(merged_sha)[:10]}; sentinel due", now)
         _save(cfg, project, rec)
-    if job:
+    closed = False
+    if evidence:
+        try:
+            from . import cadence as CAD
+            CAD.record_green(cfg, project, job, merged_sha, now=now)
+            closed = on_green(cfg, project, merged_sha, now=now, source=source_of(rec),
+                              episode=rec["episode"], evidence=evidence) is not None
+        except Exception as e:
+            try:
+                from .queue import journal
+                journal(cfg, "red_main_failed", project=project, campaign=state["id"],
+                        error=f"close from the close gate failed: {e}"[:500])
+            except Exception:
+                pass
+        if not closed:
+            reason = "error"
+    if job and not closed:
         _force(cfg, project, job)
-    return True
+    return {"closed": closed, "recheck_reason": reason}
+
+
+# ---- "fix merged, re-checking" (SPEC-0686) --------------------------------------------------
+
+def _merged_fixes(rec: dict) -> list[dict]:
+    """The fixes that are in the base (a handed-off PR fix has no `merged_sha`)."""
+    return [f for f in rec.get("fixes") or []
+            if f.get("outcome") == "merged" and f.get("merged_sha")]
+
+
+def recheck(rec: dict | None) -> dict | None:
+    """`{job, sha, started_at}` while a merged fix of the open episode waits for its re-check and
+    no other fix is unfinished, else None. `sha` and `started_at` are None until a run that
+    contains the fix has started (pure)."""
+    if not rec or not rec.get("open") or not _merged_fixes(rec) \
+            or any(f.get("outcome") is None for f in rec.get("fixes") or []):
+        return None
+    run = rec.get("recheck") or {}
+    return {"job": cadence_job(source_of(rec)) or SENTINEL, "sha": run.get("sha"),
+            "started_at": run.get("started_at")}
+
+
+def recheck_started(cfg, project, source, sha, started_at, *, root) -> None:
+    """A run of `source` started at `sha`: record it on the open episode of that source when
+    `sha` contains a merged fix. Best effort."""
+    try:
+        if not enabled(cfg) or not path(cfg, project).exists():
+            return
+        with locked(cfg, project):
+            rec = _load(cfg, project)
+            if rec is None or not rec.get("open") or source_of(rec) != source:
+                return
+            if any(_is_ancestor(root, f["merged_sha"], sha) is True for f in _merged_fixes(rec)):
+                rec["recheck"] = {"sha": sha, "started_at": started_at}
+                _save(cfg, project, rec)
+    except Exception:
+        pass
+
+
+def recheck_ended(cfg, project, source) -> None:
+    """The run of `source` is over, by whatever route: drop its start time. Best effort."""
+    try:
+        if not path(cfg, project).exists():
+            return
+        with locked(cfg, project):
+            rec = _load(cfg, project)
+            if rec is not None and "recheck" in rec and source_of(rec) == source:
+                del rec["recheck"]
+                _save(cfg, project, rec)
+    except Exception:
+        pass
+
+
+@contextmanager
+def ending_recheck(cfg, project, source):
+    """`recheck_ended` however the run inside ends, except detached: that run is still going."""
+    from . import remote_gates as RG
+    try:
+        yield
+    except RG.Detached:
+        raise
+    except BaseException:
+        recheck_ended(cfg, project, source)
+        raise
+    else:
+        recheck_ended(cfg, project, source)
 
 
 def set_localized(cfg, project, result: dict, *, now=None) -> dict | None:
@@ -994,7 +1155,7 @@ def status(cfg, project, *, now=None) -> dict:
     """`nw queue sentinel status` (`nw.queue.red.v1`)."""
     rec = read(cfg, project)
     out = {"schema": STATUS_SCHEMA, "project": project, "enabled": enabled(cfg),
-           "due_reason": due_reason(cfg, project), "episode": rec}
+           "due_reason": due_reason(cfg, project), "episode": rec, "recheck": recheck(rec)}
     if rec:
         start = _ts(rec.get("opened_at"))
         end = _ts(rec.get("closed_at")) if not rec.get("open") else _now(now)
