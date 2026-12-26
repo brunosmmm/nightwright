@@ -500,7 +500,7 @@ def _finished(cfg, out, results, interrupted, failure, logs, root, base, started
         flaky = list(dict.fromkeys(i for r in results for i in r.flaky or ()))
         if flaky:
             try:
-                FL.record(cfg, project, flaky, campaign=owner, source="rerun")
+                FL.record(cfg, project, flaky, campaign=campaign_id(project, job), source="rerun")
             except (OSError, ValueError, TypeError, AttributeError) as e:    # best effort
                 SN._journal(cfg, project, f"could not record flaky tests ({job}): {e}")
     if out["ok"] is not None and RM.enabled(cfg):

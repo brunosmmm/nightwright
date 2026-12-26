@@ -13,11 +13,13 @@ import pytest
 import waits
 from remote_support import _short_runtime_dir  # noqa: F401 -- autouse
 from remote_support import CID, _git
+from test_agentic_cadence_run import FLAKY_ID, PY_FAIL, PY_PASS, _scripted
 from test_agentic_reexec import _code_repo, _commit
 from test_remote_gates_detached import Box
 
 from nightwright.agentic import cadence as CAD
 from nightwright.agentic import events as E
+from nightwright.agentic import flaky as FL
 from nightwright.agentic import gate_slots
 from nightwright.agentic import project as P
 from nightwright.agentic import queue as Q
@@ -567,3 +569,20 @@ def test_the_record_of_a_killed_runner_is_adopted_once(runs, kind, state):
     assert done["ok"] is True and not runs.records()
     assert len(runs.state_events()) == 1 and [c[0] for c in runs.red_calls] == ["green"]
     assert runs.box.verbs().count("submit") == 1 and "cancel" not in runs.box.verbs()
+
+
+def test_an_adopted_green_cadence_run_records_its_flaky_ids(runs, tmp_path):
+    runs.kind = "cadence"
+    first = (f"echo x >> {runs.started}; while [ ! -e {runs.release} ]; do sleep 0.1; done; "
+             f"{PY_FAIL}")
+    job, calls = _scripted(tmp_path, [first, PY_PASS, PY_PASS])
+    runs.pcfg["cadence"] = [{**job, "every_hours": 24, "timeout_s": 3600}]
+    rec = runs.detach()
+    runs.release.touch()
+    out = runs.adopt()
+    assert out["ok"] is True and calls() == 3 and not runs.records()
+    entry = json.loads(FL.path(runs.cfg).read_text())["projects"]["demo"][FLAKY_ID]
+    assert entry["campaigns"] == [CAD.campaign_id("demo", "tui")]
+    assert runs.red_calls == [("green", rec["sha"], "cadence:tui")]
+    event, = runs.state_events()
+    assert event["data"]["ok"] is True and event["data"]["flaky"] == [FLAKY_ID]

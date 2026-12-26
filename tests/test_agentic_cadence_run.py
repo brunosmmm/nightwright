@@ -209,7 +209,7 @@ def test_remote_flaky_result_is_recorded(cw, monkeypatch):
     monkeypatch.setattr(RG, "header_refusal", lambda *a: None)
     monkeypatch.setattr(gate_slots, "acquire", _slot("box"))
 
-    def detached(worker, pcfg, state, c, seq, logs, stop=None):
+    def detached(worker, pcfg, state, c, seq, logs, stop=None, durable=None):
         res = G.GateResult(name="tui", required=True, ok=True, exit_code=0, timed_out=False,
                            duration_s=1.0, log="001-tui.log", tail="",
                            flaky=(FLAKY_ID, FLAKY_ID))
