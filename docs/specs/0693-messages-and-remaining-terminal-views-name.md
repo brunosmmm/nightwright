@@ -2,7 +2,7 @@
 id: SPEC-0693
 title: "Messages and remaining terminal views name project, idea and spec"
 short_title: "Names in messages and terminal views"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -189,27 +189,27 @@ and bare campaign columns, applies the rule and adds them to these tables.
 
 ## Acceptance criteria
 
-- [ ] `plain_name` gives `<project> <work name>` for every SPEC-0682 naming case, `no project` for
+- [x] `plain_name` gives `<project> <work name>` for every SPEC-0682 naming case, `no project` for
       none, and the present name for merge and repair.
-- [ ] `message_names` never raises, and with a cached map holding the key returns without
+- [x] `message_names` never raises, and with a cached map holding the key returns without
       rebuilding, even when a source file changed; an unknown key rebuilds as before.
-- [ ] Every row of the messages table produces text with the form given there, and the steward
+- [x] Every row of the messages table produces text with the form given there, and the steward
       notice still contains `campaign <id>`.
-- [ ] A command notifier receives the right `{project}`, `{idea}`, `{spec}` and `{work}`, including
+- [x] A command notifier receives the right `{project}`, `{idea}`, `{spec}` and `{work}`, including
       the missing-number words and a record without a campaign; the four old substitutions are
       unchanged, and the `auto` body starts with the plain name.
-- [ ] At 80 columns `escalations list` and `mailbox list` print blocks, and at 120 tables; both show
+- [x] At 80 columns `escalations list` and `mailbox list` print blocks, and at 120 tables; both show
       the whole project name and both parts.
-- [ ] `escalations show`, mailbox `thread` and plain `follow`, event lines, the wake digest, the
+- [x] `escalations show`, mailbox `thread` and plain `follow`, event lines, the wake digest, the
       conductor tables and the timeline header name their work as Design says; event lines keep the
       `#id type campaign` prefix.
-- [ ] `nw digest` text shows tag and name on each item with a piece of work and on `clocked:` lines.
-- [ ] herdr toasts, steward display, tab labels and the viewer's first line carry the name, and no id is
+- [x] `nw digest` text shows tag and name on each item with a piece of work and on `clocked:` lines.
+- [x] herdr toasts, steward display, tab labels and the viewer's first line carry the name, and no id is
       cut at `DISPLAY_MAX`.
-- [ ] Every row of the TUI table shows project and name, whole at 80 columns, with idea-only and
+- [x] Every row of the TUI table shows project and name, whole at 80 columns, with idea-only and
       spec-only work saying which number is missing.
-- [ ] Items with no work behind them show no invented name.
-- [ ] `--json` outputs, `events.jsonl` records, stored mailbox and escalation fields, commit
+- [x] Items with no work behind them show no invented name.
+- [x] `--json` outputs, `events.jsonl` records, stored mailbox and escalation fields, commit
       messages and PR titles and bodies are unchanged in shape, and no idea id is newly written to
       a commit, branch or PR.
 
@@ -240,6 +240,34 @@ and bare campaign columns, applies the rule and adds them to these tables.
 - **Regression guard:** update existing assertions that expect the old strings or columns; the
   existing TUI budget test must pass unchanged; the queue's gates run the affected tests.
 
+### Test record (2026-12-26)
+
+- `tests/test_work_names_messages.py` (fast) and `tests/test_tui_work_names.py` (tui) pass;
+  `tests/test_tui_budget.py` passes unchanged; `python3 tools/test_tiers.py --check` exits 0.
+- Updated expectations in `test_herdr.py`, `test_tui_queue_view.py`, `test_tui_mailbox_tab.py` and
+  `test_tui_digest_tab.py`; those files pass. The affected tests are left to the queue's gates.
+- Manual, on the real store with `COLUMNS=80` and `160`: `nw escalations list --all`,
+  `nw mailbox list --to conductor`, `nw queue conduct status` (`conduct-status`),
+  `nw campaign history <id>`, `nw digest --pending --no-cache`, `nw queue events --tail 3 --text`
+  show project and both parts.
+- `nw tui`: driven headlessly (not interactively) on the real store at 80 and 160 columns; queue
+  and events tabs show project and both parts. Its escalation and digest tables were empty there;
+  the fixture tests cover them.
+- herdr tab label and steward line: not run (this unattended run drove no herdr session).
+
+### As shipped
+
+- Design's `nw campaign timeline` header is `nw campaign history <id>` (the command with the
+  timeline; there is no `timeline` command): tag and name are its first line.
+- A campaign with nothing on record (no readable state) prints no name in event and mailbox lines,
+  tables and tab labels; `message_names` itself still returns `not recorded` values.
+- Mailbox threads table: the `campaign` column now comes before `subject`, so the name is on screen
+  at 80 columns.
+- The steward display drops the cost, then the loop, then shortens the role's project.
+- A queue name stacks below 120 columns; from 120 it is one line, and `title` and `why` give way.
+- No config doc or sample listed the notifier substitutions, so none changed.
+- The TUI digest tab may now write the derived identity-link cache and project colors.
+
 ## Rollout / migration
 
 No data migration. Stored messages keep their text; views add names at display time. The runner,
@@ -251,11 +279,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -14,12 +14,14 @@ import json
 import os
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from rich.text import Text
 
+from .. import identity as I
 from .. import render as RD
+from .. import worknames as WN
 from ..agentic import escalations as ESC
 from ..agentic import events as EV
 from ..agentic import history as H
@@ -73,6 +75,43 @@ class QueueRow:
     state_since: str | None = None
     time_text: str = ""
     sort_key: tuple = field(default=(), compare=False)
+    names: dict = field(default_factory=dict, compare=False)    # SPEC-0693: ready, with `tag`
+
+
+def work_names(cfg):
+    """SPEC-0693: `(campaign id, project) -> ready names` for paint code, once per campaign over
+    one link map: {} without work behind it, only the tag for a record with only a project."""
+    namer: list = []                # made on first use: a load with no campaign reads nothing
+    done: dict = {}
+
+    def names(cid, project=None) -> dict:
+        if cid not in done:
+            found = {}
+            if cid and store.campaign_state(cfg, cid) is not None:
+                if not namer:
+                    namer.append(WN.Namer(cfg))
+                n = namer[0].campaign(cid)
+                found = {**n, "tag": WN.project_tag(n.get("project"), cfg=cfg)}
+            done[cid] = found
+        if done[cid] or not project:
+            return done[cid]
+        return {"tag": WN.project_tag(project, cfg=cfg)}
+
+    return names
+
+
+def _named_rows(cfg, payload, rows: list) -> list:
+    """The queue rows with their names, from the payload items (no state read)."""
+    links = I.link_map(cfg)
+    items = {it["campaign"]: it for source in _SOURCES for it in payload.get(source) or []}
+    out = []
+    for row in rows:
+        it = items.get(row.campaign) if row.kind == "campaign" else None
+        if it is not None:
+            n = {**I.names_of_campaign(links, WN._row_state(it)), "label": it.get("label")}
+            row = replace(row, names={**n, "tag": WN.project_tag(n.get("project"), cfg=cfg)})
+        out.append(row)
+    return out
 
 
 def allowed_actions(state, park_requested=False) -> tuple:
@@ -282,7 +321,8 @@ def header_line(payload, followers) -> str:
 
 def load_queue(cfg, *, project=None) -> tuple[list[QueueRow], str]:
     payload = Q.dashboard_payload(cfg, project=project, recent=20)
-    return rows_from_payload(payload), header_line(payload, EV.followers(cfg))
+    return (_named_rows(cfg, payload, rows_from_payload(payload)),
+            header_line(payload, EV.followers(cfg)))
 
 
 def _stat(path):
@@ -406,11 +446,13 @@ def header_lines(cfg, state) -> list:
     cost = state.get("cost") or {}
     counters = state.get("counters") or {}
     repo = state.get("repo") or {}
-    ident = state.get("spec_id") or (state.get("idea") or {}).get("id") or Q.campaign_label(state)
+    names = work_names(cfg)(state.get("id"))
     title = Q._spec_title(state) or ""
     l1 = Text()
     l1.append(str(state.get("id")), style="bold")
-    l1.append(f"  {state.get('state')}  spec {ident} {title}  project {state.get('project') or '-'}")
+    l1.append(f"  {state.get('state')}  ")
+    l1.append_text(WN.tag_and_name(names) if names else Text(str(Q.campaign_label(state))))
+    l1.append(f"  {title}")
     try:
         loop_max = PR.resolve_profile(cfg, state.get("profile"),
                                       project_root=repo.get("root")).get("loop_max")
@@ -725,6 +767,7 @@ class EventRow:
     text: str
     style: str
     data: dict = field(default_factory=dict, compare=False)
+    names: dict = field(default_factory=dict, compare=False)
 
 
 @dataclass(frozen=True)
@@ -783,13 +826,15 @@ def _event_text(ev) -> str:
 
 def load_events(cfg, after_id=0, limit=EVENT_LIMIT) -> list[EventRow]:
     rows = []
+    names = work_names(cfg)
     for ev in EV.read_since(cfg, after_id)[-limit:]:
         try:
             rows.append(EventRow(
                 id=ev["id"], ts=str(ev.get("ts") or ""), type=str(ev.get("type") or ""),
                 campaign=str(ev.get("campaign") or ""), text=_event_text(ev),
                 style=event_style(ev.get("type"), ev.get("data")),
-                data=ev.get("data") if isinstance(ev.get("data"), dict) else {}))
+                data=ev.get("data") if isinstance(ev.get("data"), dict) else {},
+                names=names(str(ev.get("campaign") or ""))))
         except Exception:                   # a malformed record (even a missing key) is skipped
             continue
     return rows
@@ -819,6 +864,7 @@ class ConditionRow:
     campaign: str
     text: str
     style: str
+    names: dict = field(default_factory=dict, compare=False)
 
 
 def _kv(data) -> str:
@@ -827,8 +873,9 @@ def _kv(data) -> str:
 
 def load_conditions(cfg) -> list[ConditionRow]:
     """The watchdog conditions true now (`events.watchdog_checks`, pure), runner-level first."""
+    names = work_names(cfg)
     rows = [ConditionRow(type_, cid or "", _kv(data),
-                         "red" if type_ in ALERT_TYPES else "yellow")
+                         "red" if type_ in ALERT_TYPES else "yellow", names(cid))
             for _key, type_, cid, data in EV.watchdog_checks(cfg)]
     return sorted(rows, key=lambda r: (bool(r.campaign), r.type, r.campaign))
 
@@ -953,6 +1000,7 @@ class ThreadRow:
     last_ts: str | None
     unanswered: bool
     reply_to: dict
+    names: dict = field(default_factory=dict, compare=False)
 
 
 @dataclass
@@ -1033,6 +1081,7 @@ def _peer(thread, addr) -> str:
 
 
 def load_threads(cfg, addr, msgs=None) -> list[ThreadRow]:
+    names = work_names(cfg)
     msgs = snapshot(cfg) if msgs is None else msgs
     by_id = {m["id"]: m for m in msgs}
     replied = replied_ids(msgs)
@@ -1045,10 +1094,11 @@ def load_threads(cfg, addr, msgs=None) -> list[ThreadRow]:
         thread = thread_of(msgs, root_id)
         mine = [m for m in thread if m.get("to") == addr]
         root = by_id[root_id]
+        cid = next((m["campaign"] for m in thread if m.get("campaign")), None)
         rows.append(ThreadRow(
             root_id=root_id, subject=_first_line(root.get("text"))[:SUBJECT_W],
             peer=_peer(thread, addr),
-            campaign=next((m["campaign"] for m in thread if m.get("campaign")), None),
+            campaign=cid, names=names(cid),
             count=len(thread), last_ts=_latest(thread).get("ts"),
             unanswered=any(_needs_reply(m, replied) for m in mine),
             reply_to=_latest(mine) if mine else root))
@@ -1079,7 +1129,7 @@ def load_mailbox(cfg, inbox=None) -> MailboxSnapshot:
 _ESC_MAIL_RE = re.compile(r"nw escalations show (ESC-\d{4,})")
 
 
-def thread_text(cfg, root_id, msgs=None) -> Text:
+def thread_text(cfg, root_id, msgs=None, names=None) -> Text:
     msgs = snapshot(cfg) if msgs is None else msgs
     replied = replied_ids(msgs)
     t = Text()
@@ -1088,6 +1138,9 @@ def thread_text(cfg, root_id, msgs=None) -> Text:
                  f"{m.get('kind')}", style="bold")
         if m.get("campaign"):
             t.append(f"  [{m['campaign']}]", style="dim")
+            if found := (names or {}).get(m["campaign"]):
+                t.append("\n    ")
+                t.append_text(WN.tag_and_name(found))
         if _needs_reply(m, replied):
             t.append("  needs reply", style="yellow")
         t.append("\n")
@@ -1146,6 +1199,17 @@ def answers_notice(msgs, re) -> str:
     return ""
 
 
+def campaign_choices(cfg) -> dict:
+    """SPEC-0693: the send picker's `label -> campaign id`, each label with project and name."""
+    links = I.link_map(cfg)
+    out = {}
+    for c in store.list_campaigns(cfg):
+        n = {**I.names_of_campaign(links, c),
+             "label": Q.campaign_label(c) if c.get("kind") else None}
+        out[f"{c['id']}  {WN.plain_name(n)}"] = c["id"]
+    return out
+
+
 def send_plan(cfg, *, to, kind, text, campaign=None, re=None) -> dict:
     """Validate a human message without writing it."""
     to = MB.validate_address(cfg, to)
@@ -1176,6 +1240,7 @@ class EscRow:
     recommendation: int | None
     age_s: float | None
     options_n: int
+    names: dict = field(default_factory=dict, compare=False)
 
 
 def load_escalations(cfg) -> list[EscRow]:
@@ -1183,27 +1248,36 @@ def load_escalations(cfg) -> list[EscRow]:
     recs = ESC.list_all(cfg)
     recs.sort(key=lambda r: r.get("created") or "", reverse=True)
     recs.sort(key=lambda r: r.get("status") != "open")          # stable
-    return [esc_row(r) for r in recs if r.get("id")]
+    names = work_names(cfg)
+    return [esc_row(r, names(r.get("campaign"), r.get("project"))) for r in recs if r.get("id")]
 
 
-def esc_row(r: dict) -> EscRow:
+def esc_row(r: dict, names: dict | None = None) -> EscRow:
     """The `EscRow` of one escalation record (`escalations.read` / `list_all`)."""
     return EscRow(id=r["id"], status=str(r.get("status") or "?"), campaign=r.get("campaign"),
                   spec_id=r.get("spec_id"), question=_first_line(r.get("question"))[:SUBJECT_W],
                   recommendation=r.get("recommendation"), age_s=age_s(r.get("created")),
-                  options_n=len(r.get("options") or []))
+                  options_n=len(r.get("options") or []), names=names or {})
 
 
-def _esc_campaign_line(cfg, t: Text, rec) -> None:
+def _esc_campaign_line(cfg, t: Text, rec, names=None) -> None:
     cid = rec.get("campaign")
+    if names is None:
+        names = work_names(cfg)(cid, rec.get("project"))
     if not cid:
         t.append("no campaign\n", style="dim")
+        if names:
+            t.append_text(WN.tag_and_name(names))
+            t.append("\n")
         return
     try:
         state = store.read_state(cfg, cid).get("state") or "?"
     except (ValueError, OSError):
         state = "(campaign gone)"
-    t.append(f"campaign {cid}  {rec.get('spec_id') or '-'}  {state}\n")
+    t.append(f"campaign {cid}  {state}\n")
+    if names:
+        t.append_text(WN.tag_and_name(names))
+        t.append("\n")
 
 
 def _override_block(cfg, t: Text, rec) -> None:
@@ -1221,11 +1295,11 @@ def _override_block(cfg, t: Text, rec) -> None:
         t.append(f"  +{len(findings) - FINDINGS_SHOWN} more\n", style="dim")
 
 
-def escalation_text(cfg, rec) -> Text:
+def escalation_text(cfg, rec, names=None) -> Text:
     t = Text()
     t.append(f"{rec.get('id')}  {rec.get('status')}  {rec.get('created') or '-'}  "
              f"{rec.get('by') or '-'}\n", style="bold")
-    _esc_campaign_line(cfg, t, rec)
+    _esc_campaign_line(cfg, t, rec, names)
     t.append(f"\n{rec.get('question') or ''}\n\n")
     for o in rec.get("options") or []:
         mark = " (recommended)" if o.get("n") == rec.get("recommendation") else ""
@@ -1636,6 +1710,7 @@ class DetailView:
     review: Text
     events_by_seq: dict = field(default_factory=dict)
     records_by_id: dict = field(default_factory=dict)
+    names: dict = field(default_factory=dict)
 
 
 def entry_from_timeline_row(row: dict, events_by_seq: dict) -> TimelineEntry | None:
@@ -1699,4 +1774,5 @@ def load_detail(cfg, cid) -> DetailView:
         timeline=timeline,
         actions=allowed_actions(state.get("state"), bool(state.get("park_requested"))),
         signature=signature, state=state, review=review_text(cfg, state),
-        events_by_seq=events_by_seq, records_by_id=records_by_id)
+        events_by_seq=events_by_seq, records_by_id=records_by_id,
+        names=work_names(cfg)(cid))

@@ -14,6 +14,7 @@ import os
 import sys
 import time
 
+from .. import worknames as WN
 from . import conductor_cost as CC
 from . import events as E
 from . import herdr as H
@@ -56,7 +57,7 @@ def conductor_display(snap, cost="") -> str:
                      f"{snap['undecided']} undecided" if snap.get("undecided") else ""])
 
 
-def steward_display(snap, project) -> str:
+def steward_display(snap, project, names=None) -> str:
     """`claude · steward:P · SPEC-0353 loop 16 · $40.95/$115`, `… · 2 active · $x/$y` or
     `… · idle`, from P's items in an active state."""
     mine = [i for i in snap["items"] if i.get("project") == project
@@ -68,6 +69,8 @@ def steward_display(snap, project) -> str:
     spend = _money(sum(float(i.get("cost_usd") or 0) for i in mine))
     cost = (f"{spend}/{_money(sum(float(c) for c in caps))}"
             if all(c is not None for c in caps) else spend)
+    if len(mine) == 1 and names is not None and mine[0].get("campaign"):
+        return _named_display(role, mine[0], WN.resolve(names, mine[0]["campaign"]), cost)
     if len(mine) == 1:
         it = mine[0]
         label = _cut(it.get("label") or it.get("spec_id") or it.get("campaign") or "?", PART_MAX)
@@ -78,19 +81,37 @@ def steward_display(snap, project) -> str:
     return _display([role, what, cost])
 
 
+def _named_display(role, it, names, cost) -> str:
+    """SPEC-0693: `claude · steward:P · IDEA-n / SPEC-n loop 2 · $x/$y`. The name is never cut:
+    past `DISPLAY_MAX` the cost goes first, then the loop, then the role's project shortens."""
+    work = WN.work_name(names, fallback=str(names.get("label") or it.get("label") or ""))
+    loop = str(it.get("loops") or "").split("/", 1)[0]
+    looped = f"{work} loop {loop}" if loop else work
+    for parts in ([role, looped, cost], [role, looped], [role, work]):
+        line = SEP.join([AGENT, *parts])
+        if len(line) <= DISPLAY_MAX:
+            return line
+    room = DISPLAY_MAX - len(SEP.join([AGENT, "", work]))
+    return SEP.join([AGENT, _cut(role, max(room, 1)), work])
+
+
 def _pane_workspace(pane_id) -> str | None:
     """herdr 0.9.5 pane ids are workspace-scoped (`w7:p2` lives in `w7`)."""
     ws, sep, rest = str(pane_id or "").partition(":")
     return ws if sep and ws and rest else None
 
 
-def notification_for(ev) -> tuple[str, str, str] | None:
+def notification_for(ev, names=None) -> tuple[str, str, str] | None:
     """`(title, body, sound)` for an event that should notify, else None.
 
     Sound is always ``none`` (SPEC-0479). Herdr still shows the toast."""
     from .queue import park_owner
     t, d = ev.get("type"), ev.get("data") or {}
     who = ev.get("spec_id") or ev.get("campaign") or ""
+    if found := WN.resolve(names, ev.get("campaign")):
+        who = WN.plain_name(found)
+        if all(found.get(k) in WN._NO_VALUE for k in ("idea_id", "spec_id")):
+            who = f"{who} {ev['campaign']}"
     if t == "escalation":
         return "nw: needs you", f"{who} {d.get('question') or ''}".strip(), "none"
     if t == "run_failed" and d.get("transient") is False:
@@ -258,7 +279,8 @@ class Watcher:
                         conductor_display(snap, self.conductor_cost((cond or {}).get("session_id")))))
         for project, p in stewards:
             if p["pane_id"] != cond_pane:
-                out.append(("pane", p["pane_id"], {}, steward_display(snap, project)))
+                out.append(("pane", p["pane_id"], {},
+                            steward_display(snap, project, WN.Cached(self.cfg))))
         return out
 
     # ---- actions -------------------------------------------------------------------------
@@ -289,8 +311,9 @@ class Watcher:
         except Exception:
             pass
         sent = 0
+        names = WN.Cached(self.cfg)                                 # SPEC-0693: once per poll
         for ev in E.read_since(self.cfg, E.cursor_get(self.cfg, READER)):
-            note = notification_for(ev)
+            note = notification_for(ev, names)
             if note is not None:
                 self.client.call(H.notify_args(*note))
                 sent += 1

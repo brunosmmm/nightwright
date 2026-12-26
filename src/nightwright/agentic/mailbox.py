@@ -15,6 +15,7 @@ import time
 import uuid
 from pathlib import Path
 
+from .. import worknames as WN
 from . import codewatch as CW
 from . import events as E
 from . import store
@@ -230,8 +231,10 @@ def thread(cfg, msg_id) -> list[dict]:
     return out
 
 
-def summary_line(m: dict) -> str:
+def summary_line(m: dict, names=None) -> str:
     camp = f" [{m['campaign']}]" if m.get("campaign") else ""
+    if found := WN.resolve(names, m.get("campaign")):
+        camp += f" ({WN.plain_name(found)})"
     re = f" re={m['re']}" if m.get("re") else ""
     return f"{m['id']} {m['kind']} from={m['from']}{camp}{re}: {m['text']}".replace("\n", " ")
 
@@ -258,10 +261,13 @@ def follow(cfg, addr, *, as_json=True, poll_s=2, out=None, max_events=None, stop
         cpath = E.cursors_dir(cfg) / f"{E._safe(reader)}.json"
         if not cpath.is_file():
             E.cursor_set(cfg, reader, 0 if from_start else _last_seq(_inbox_path(cfg, addr)))
+        namer = None if as_json else WN.Cached(cfg)
         while True:
+            if namer is not None:
+                namer.clear()
             after = E.cursor_get(cfg, reader)
             for m in read_inbox(cfg, addr, after):
-                out.write((json.dumps(m, ensure_ascii=False) if as_json else summary_line(m))
+                out.write((json.dumps(m, ensure_ascii=False) if as_json else summary_line(m, namer))
                           + "\n")
                 out.flush()
                 E.cursor_set(cfg, reader, m["seq"])

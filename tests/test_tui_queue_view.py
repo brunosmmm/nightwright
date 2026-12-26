@@ -342,7 +342,8 @@ def test_layout_at_wide_and_narrow_sizes_clips_why_before_title(tmp_path):
             wide = [c.plain for c in t.get_row_at(first)]
             assert wide[2] == "T" * 30                              # title fits: not clipped
             assert 12 <= len(wide[7]) < 200 and wide[7].endswith("…")   # why clipped
-            assert len(wide[1]) <= 30 and len(wide[3]) <= 26        # fixed-width columns
+            assert "SPEC-0001" in wide[1] and "…" not in wide[1]    # SPEC-0693: never clipped
+            assert len(wide[3]) <= 26                               # fixed-width column
             hdr = [c.plain for c in t.get_row_at(0)]
             assert hdr[1] == f"{rows[0].group} ({rows[0].count})" and hdr[0] == "" and hdr[7] == ""
             await pilot.resize_terminal(110, 30)

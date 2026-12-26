@@ -603,13 +603,13 @@ class Digest:
         age = E._age_s(self.pending["since"], now)
         return age is not None and age >= float(interval)
 
-    def line(self, *, as_json=True) -> str:
+    def line(self, *, as_json=True, names=None) -> str:
         data = {k: v for k, v in self.pending.items()}
         E.validate("conductor_digest", data)
         ev = {"schema": E.SCHEMA, "id": None, "ts": store.now_iso(), "type": "conductor_digest",
               "campaign": None, "spec_id": None, "project": None, "by": "follower",
               "data": data}
-        return (json.dumps(ev, ensure_ascii=False) if as_json else E.summary_line(ev)) + "\n"
+        return (json.dumps(ev, ensure_ascii=False) if as_json else E.summary_line(ev, names)) + "\n"
 
     def clear(self) -> None:
         """Reset the pending fields only; remember the last id printed."""

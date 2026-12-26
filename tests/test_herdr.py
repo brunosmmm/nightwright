@@ -280,9 +280,9 @@ def test_push_targets_only_nw_panes_and_workspaces(fake, tmp_path):
         assert "--token" not in md[key] and "--clear-token" not in md[key]
     assert _opt(md[("pane", "pane-cond")], "--display-agent") == "claude · conductor · 1 undecided"
     stew = _opt(md[("pane", "pane-stew")], "--display-agent")
-    assert stew.startswith("claude · steward:Meta-Tools · SPEC-0901 loop 2") and stew.endswith(" · $1.20/$5")
+    assert stew.startswith("claude · steward:Meta-Tools · no idea / SPEC-0901 loop 2")              # SPEC-0693: cost gave way
     assert _opt(md[("pane", "pane-other")], "--display-agent") == \
-        "claude · steward:Other · SPEC-0950 loop 4 · $7.50/$20"
+        "claude · steward:Other · no idea / SPEC-0950 loop 4 · $7.50/$20"
     # conductor's workspace: queue totals
     ws = _tokens(md[("workspace", "ws-a")])
     assert ws == {"nw_queue": "2 active · 1 queued · 1 parked", "nw_attn": "1 undecided",
@@ -746,7 +746,7 @@ def test_one_running_run_gets_its_own_named_tab(fake, tmp_path):
     _rp_watcher(cfg, now).run(once=True)
     calls = fake.calls()
     assert _cmds(calls, "tab", "create") == [["tab", "create", "--workspace", "w7", "--label",
-                                              "SPEC-0901 nw doctor", "--cwd",
+                                              "Meta-Tools no idea / SPEC-0901 nw doctor", "--cwd",
                                               os.path.expanduser("~"), "--env",
                                               "fish_history=", "--env", "HISTFILE=/dev/null",
                                               "--no-focus"]]
@@ -771,7 +771,7 @@ def test_one_running_run_gets_its_own_named_tab(fake, tmp_path):
     assert saved["schema"] == "nw.herdr.run_panes.v2"
     rec = saved["sessions"][""]["panes"][cid]
     assert rec["pane_id"] == pane and rec["tab_id"] == "w7:t1"
-    assert rec["tab_label"] == "SPEC-0901 nw doctor"
+    assert rec["tab_label"] == "Meta-Tools no idea / SPEC-0901 nw doctor"
 
 
 def test_typed_command_runs_the_campaign_viewer(tmp_path):
@@ -871,8 +871,8 @@ def test_second_campaign_gets_a_second_tab_never_a_split(fake, tmp_path):
     calls = fake.calls()
     creates = _cmds(calls, "tab", "create")
     assert [c[3] for c in creates] == ["ws-self"] * 3
-    assert sorted(_opt(c, "--label") for c in creates) == ["SPEC-0901 same", "SPEC-0902 other",
-                                                           "SPEC-0903"]
+    assert sorted(_opt(c, "--label") for c in creates) == ["Meta-Tools no idea / SPEC-0901 same", "Meta-Tools no idea / SPEC-0902 other",
+                                                           "Meta-Tools no idea / SPEC-0903"]
     assert all("--no-focus" in c for c in creates) and not _cmds(calls, "pane", "split")
     st = _fstate(tmp_path)
     assert sorted(len(t["panes"]) for t in st["tabs"].values()) == [1, 1, 1]
@@ -888,8 +888,8 @@ def test_two_campaigns_with_the_same_label_get_distinct_tabs(fake, tmp_path):
         _spec_at_open(cfg, cid, "nw doctor: x")
     _rp_watcher(cfg, [1000.0]).run(once=True)
     labels = [_opt(c, "--label") for c in _cmds(fake.calls(), "tab", "create")]
-    assert sorted(labels) == ["SPEC-0901 nw doctor", "SPEC-0901 nw doctor bbbb"] or \
-        sorted(labels) == ["SPEC-0901 nw doctor", "SPEC-0901 nw doctor aaaa"]
+    assert sorted(labels) == ["Meta-Tools no idea / SPEC-0901 nw doctor", "Meta-Tools no idea / SPEC-0901 nw doctor bbbb"] or \
+        sorted(labels) == ["Meta-Tools no idea / SPEC-0901 nw doctor", "Meta-Tools no idea / SPEC-0901 nw doctor aaaa"]
     assert len(set(labels)) == 2
 
 
@@ -996,7 +996,7 @@ def test_overflow_caps_at_six_tabs_and_evicts_lingering_first(fake, tmp_path):
         rp = w.run_panes
         newest = max(rp.panes, key=lambda c: rp.panes[c]["order"])
         (waiting,) = set(cids) - set(rp.panes)
-        assert st["tabs"][rp.panes[newest]["tab_id"]]["label"] == f"{newest[:9]} (+1)"
+        assert st["tabs"][rp.panes[newest]["tab_id"]]["label"] == f"Meta-Tools no idea / {newest[:9]} (+1)"
         assert sum(t["label"].endswith("(+1)") for t in st["tabs"].values()) == 1
         first = next(iter(rp.panes))
         _end(rds[first])                                      # its run ends: lingers
@@ -1005,7 +1005,7 @@ def test_overflow_caps_at_six_tabs_and_evicts_lingering_first(fake, tmp_path):
     st = _fstate(tmp_path)
     assert len(st["panes"]) == 6
     assert sorted(t["label"] for t in st["tabs"].values()) == sorted(
-        c[:9] for c in cids if c != first)
+        f"Meta-Tools no idea / {c[:9]}" for c in cids if c != first)
     labels = {p["label"] for p in st["panes"].values()}
     assert f"nw-run:{first}" not in labels and f"nw-run:{waiting}" in labels
 
@@ -1088,7 +1088,7 @@ def test_migration_closes_old_shared_tab_panes_and_opens_own_tabs(fake, tmp_path
     st = _fstate(tmp_path)
     assert tab not in st["tabs"] and human in st["panes"]       # shared tab gone, human's kept
     (create,) = _cmds(after, "tab", "create")
-    assert _opt(create, "--label") == "SPEC-0901 nw doctor"
+    assert _opt(create, "--label") == "Meta-Tools no idea / SPEC-0901 nw doctor"
     saved = json.loads(RPN.state_path(cfg).read_text())
     assert saved["schema"] == RPN.SCHEMA
     assert set(saved["sessions"][""]["panes"]) == {a}

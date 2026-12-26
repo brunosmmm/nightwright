@@ -327,7 +327,7 @@ def digest_cmd(cfg, date, week, last, by, pending, as_json, prose, refresh, proj
         if as_json:
             R._dump_json(payload)
         else:
-            console.print(D.render(payload), markup=False, highlight=False)
+            console.print(D.render(payload, D.work_namer(cfg)), markup=False, highlight=False)
         return
     stray = [f for f, on in (("--json", as_json), ("--prose", prose), ("--refresh", refresh),
                              ("--project", project), ("--no-cache", no_cache)) if on]

@@ -11,6 +11,7 @@ import json
 import math
 import time
 
+from ... import worknames as WN
 from .. import escalations as ESC
 from .. import followups
 from .. import mailbox as MB
@@ -331,7 +332,8 @@ def apply(cfg, cid, body, identity, csrf, now: float | None = None) -> dict:
     state = (after or {}).get("state")
     done = "Resumed" if form == "resume" else "Abandoned"
     detail = f" ({f['mode']}, to {p['to']})" if form == "resume" else ""
-    _, err = _mail(cfg, cid, f"The human {done.lower()} {cid} from the dashboard{detail}. "
+    _, err = _mail(cfg, cid, f"The human {done.lower()} {WN.campaign_ref(cfg, cid)} from the "
+                             f"dashboard{detail}. "
                              "Already applied; nothing to do.", "info")
     out = {"summary": done, "state": state}
     if err:

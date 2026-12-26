@@ -16,6 +16,8 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from .. import worknames as WN
+
 from nightwright.agentic.history import PHASE_OF
 
 __all__ = (
@@ -210,7 +212,7 @@ def _card(title: str, body: list, width: int, border: str = CARD_BORDER,
 
 # --- banner -----------------------------------------------------------------------------
 
-def _banner(history, state, title, width) -> Panel:
+def _banner(history, state, title, width, names=None) -> Panel:
     h = history.get("header") or {}
     ref = history.get("generated_at")
     inner = max(10, width - 4)
@@ -218,6 +220,9 @@ def _banner(history, state, title, width) -> Panel:
     ident = h.get("spec_id") or h.get("idea_id") or h.get("campaign") or "?"
     name = title or (h.get("title") if h.get("title") != ident else "") or ""
     head = Text(ident, style="bold")
+    if names:                                   # SPEC-0693: tag and name lead
+        head = WN.tag_and_name(names)
+        head.stylize("bold")
     if name:
         head.append(f" · {name}", style="bold")
     tag = Text(text, style=f"bold {colour}")
@@ -624,7 +629,9 @@ def _layout(width: int) -> int:
 class Overview:
     """Rich renderable: banner + cards, laid out for the width it is rendered at."""
 
-    def __init__(self, history: dict, *, state: dict | None = None, title: str | None = None):
+    def __init__(self, history: dict, *, state: dict | None = None, title: str | None = None,
+                 names: dict | None = None):
+        self.names = names
         self.history = _clean(history)
         self.state = state if isinstance(state, dict) else {}
         self.title = title
@@ -646,7 +653,7 @@ class Overview:
         def findings(w):
             return _safe(_findings_card, "findings", w, h, w)
 
-        out = [_safe(_banner, "overview", width, h, self.state, self.title, width)]
+        out = [_safe(_banner, "overview", width, h, self.state, self.title, width, self.names)]
         if cols == 3:
             w1 = (width - 2) * 38 // 100
             w2 = (width - 2) * 34 // 100
@@ -700,4 +707,5 @@ def overview(detail) -> Overview:
         title = Q._spec_title(state) if state else None
     except Exception:
         title = None
-    return Overview(getattr(detail, "history", None) or {}, state=state, title=title)
+    return Overview(getattr(detail, "history", None) or {}, state=state, title=title,
+                    names=getattr(detail, "names", None))

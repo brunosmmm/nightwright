@@ -23,6 +23,7 @@ import subprocess
 from contextlib import contextmanager
 from pathlib import Path
 
+from .. import worknames as WN
 from ..export import _atomic_write
 from . import events as E
 from . import gitops as git
@@ -494,8 +495,9 @@ def on_green(cfg, project, sha, *, now=None, source=SENTINEL, episode=None,
                 if evidence:
                     rec["cleared_by"] = evidence
                     rec["gate_cleared"] = {**(rec.get("gate_cleared") or {}), source: sha}
+                    cleared = evidence.get("campaign")
                     by = (f" (close gate {evidence.get('gate')} #{evidence.get('gate_seq')} of "
-                          f"{evidence.get('campaign')})")
+                          f"{WN.campaign_ref(cfg, cleared, project=project) if cleared else cleared})")
                 _hist(rec, f"closed: green at {str(sha)[:10]}{by}", now)
                 closed = dict(rec)
                 if rec.get("pending_source"):
@@ -547,11 +549,14 @@ def _force(cfg, project, job) -> None:
 def _mail_reverted(cfg, project, rec, fx) -> None:
     from . import mailbox as M
     c = rec.get("culprit") or {}
-    what = c.get("spec_id") or c.get("campaign") or "?"
+    cid, fid = c.get("campaign"), fx.get("campaign")
+    what = (WN.campaign_ref(cfg, cid, project=project, spec_id=c.get("spec_id")) if cid
+            else c.get("spec_id") or "?")
+    by = WN.campaign_ref(cfg, fid, project=project) if fid else fid
     try:
         M.send(cfg, to="conductor", frm="conductor", kind="info", campaign=fx.get("campaign"),
-               text=f"{what} reverted by {fx.get('campaign')} (red episode {rec.get('episode')} "
-                    f"of {project}, campaign {c.get('campaign')}); re-queue it")
+               text=f"{what} reverted by {by} (red episode {rec.get('episode')} "
+                    f"of {project}, campaign {cid}); re-queue it")
     except (ValueError, OSError):
         pass
 
@@ -771,14 +776,18 @@ def brief(cfg, rec: dict, *, root=None, project=None) -> str:
                                check=False).stdout.strip()
             except (git.GitError, OSError):
                 stat = ""
-        lines.append(f"- {m.get('campaign')} ({m.get('spec_id') or m.get('kind') or '-'}): "
+        ref = (WN.campaign_ref(cfg, m["campaign"], project=project, spec_id=m.get("spec_id"))
+               if m.get("campaign") else m.get("spec_id") or m.get("kind") or "-")
+        lines.append(f"- {ref}: "
                      f"{str(m.get('target_sha') or '?')[:10]}..{str(m.get('merged_sha'))[:10]}")
         lines += [f"    {s}" for s in stat.splitlines()[-15:]]
     if not merges:
         lines.append("- none recorded (the failure may come from a direct commit on the base)")
     if rec.get("culprit"):
-        lines += ["", f"Localized culprit: {rec['culprit'].get('campaign')} "
-                      f"({rec['culprit'].get('spec_id') or '-'})"]
+        c = rec["culprit"]
+        ref = (WN.campaign_ref(cfg, c["campaign"], project=project, spec_id=c.get("spec_id"))
+               if c.get("campaign") else c.get("spec_id") or "-")
+        lines += ["", f"Localized culprit: {ref}"]
     n = sett["brief_log_lines"]
     for p in rec.get("logs") or []:
         try:
@@ -1065,10 +1074,12 @@ def escalation_plan(cfg, project, rec: dict, why: str) -> dict:
     target = c.get("campaign") or (merges[-1]["campaign"] if merges else "the newest suspect")
     question = (f"Red base on {project} (episode {rec.get('episode')}, since "
                 f"{rec.get('opened_at')}): {why}. Non-fix merges are held until it is green.")
+    def ref(cid, **kw):
+        return WN.campaign_ref(cfg, cid, project=project, **kw) if cid else cid
+
     facts = [f"failing: {', '.join((rec.get('failing') or [])[:20]) or '?'}",
-             f"culprit: {c.get('campaign') or 'not localized'}"
-             + (f" ({c.get('spec_id')})" if c.get("spec_id") else "")]
-    facts += [f"fix {f.get('campaign')} ({f.get('kind')}): {f.get('outcome') or 'open'}"
+             f"culprit: {ref(c.get('campaign'), spec_id=c.get('spec_id')) or 'not localized'}"]
+    facts += [f"fix {ref(f.get('campaign'))} ({f.get('kind')}): {f.get('outcome') or 'open'}"
               + (f" - {f['why']}" if f.get("why") else "") for f in rec.get("fixes") or []]
     kw = {}
     if "topic" in inspect.signature(ESC.plan_escalate).parameters:

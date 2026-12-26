@@ -18,9 +18,9 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import DataTable, Static
 
 from .. import report as R
+from .. import worknames as WN
 from ..agentic import escalations as ESC
 from ..agentic import mailbox as MB
-from ..agentic import store
 from ..agentic.cli_queue import _ago
 from . import agentic_model as AM
 from .campaign_detail import OpenCampaign
@@ -30,6 +30,16 @@ from .escalation_flow import answer_escalation
 POLL_S = 2.0
 NO_CAMPAIGN = "(none)"
 REPLY_KINDS = ["answer", "info", "request", "question"]
+
+
+def _work_cell(r, stacked: bool, empty: str) -> Text:
+    """SPEC-0693: tag and name, then the campaign id; never clipped."""
+    out = WN.tag_and_name(r.names, stacked=stacked)
+    if r.campaign:
+        if out:
+            out.append("\n")
+        out.append(str(r.campaign), style="dim")
+    return out if out else Text(empty)
 
 
 class _MailboxTable(DataTable):
@@ -164,7 +174,7 @@ class MailboxView(Horizontal):
 
     def on_mount(self) -> None:
         self.inboxes_table.add_columns("address", "open/total")
-        self.threads_table.add_columns("!", "peer", "subject", "campaign", "n", "last")
+        self.threads_table.add_columns("!", "peer", "campaign", "subject", "n", "last")
         self.esc_table.add_columns("status", "id", "campaign", "question", "age")
         self._timer = self.set_interval(POLL_S, self._poll, pause=True)
 
@@ -267,12 +277,13 @@ class MailboxView(Horizontal):
     def paint_escalations(self) -> None:
         table = self.esc_table
         table.clear()
+        stacked = self.app.size.width < WN.STACK_BELOW
         question_w = max(20, (table.size.width or 100) - 50)
         for r in self.escalations:
             table.add_row(Text(r.status, style="bold yellow" if r.status == "open" else "dim"),
-                          Text(r.id), Text(R._clip(str(r.campaign or "-"), 24), style="dim"),
+                          Text(r.id), _work_cell(r, stacked, "-"),
                           Text(R._clip(str(r.question), question_w)),
-                          Text(_ago(r.age_s), style="dim"), key=r.id)
+                          Text(_ago(r.age_s), style="dim"), key=r.id, height=None)
         ids = [r.id for r in self.escalations]
         if self.esc_id not in ids:
             self.esc_id = ids[0] if ids else None
@@ -283,14 +294,17 @@ class MailboxView(Horizontal):
     def paint_threads(self) -> None:
         table = self.threads_table
         table.clear()
-        subject_w = max(20, (table.size.width or 100) - 40)
+        stacked = self.app.size.width < WN.STACK_BELOW
+        # SPEC-0693: below 120 the subject gives way, so the name stays on screen
+        subject_w = (max(10, (table.size.width or 80) - 56) if stacked
+                     else max(20, (table.size.width or 100) - 56))
         for r in self.threads:
             age = AM.age_s(r.last_ts)
             table.add_row(Text("!", style="bold yellow") if r.unanswered else "",
-                          Text(R._clip(str(r.peer), 22)),     # Text: no markup parsing of
-                          Text(R._clip(str(r.subject), subject_w)),   # agent-written cells
-                          Text(R._clip(str(r.campaign or ""), 24), style="dim"), str(r.count),
-                          Text(_ago(age), style="dim"), key=r.root_id)
+                          Text(R._clip(str(r.peer), 14 if stacked else 22)),  # Text: no
+                          _work_cell(r, stacked, ""),             # markup parsing of
+                          Text(R._clip(str(r.subject), subject_w)), str(r.count),  # agent text
+                          Text(_ago(age), style="dim"), key=r.root_id, height=None)
         roots = [r.root_id for r in self.threads]
         if self.root not in roots:
             self.root = roots[0] if roots else None
@@ -303,7 +317,8 @@ class MailboxView(Horizontal):
             self.pane_text = self._escalation_pane()
             self.query_one("#mb-thread", Static).update(self.pane_text)
             return
-        self.pane_text = (AM.thread_text(self.cfg, self.root, self.msgs)
+        ready = {r.campaign: r.names for r in self.threads if r.root_id == self.root}
+        self.pane_text = (AM.thread_text(self.cfg, self.root, self.msgs, ready)
                           if self.root else Text("(no conversations in this inbox)", style="dim"))
         self.query_one("#mb-thread", Static).update(self.pane_text)
 
@@ -311,7 +326,8 @@ class MailboxView(Horizontal):
         if self.esc_id is None:
             return Text("(no escalations)", style="dim")
         try:
-            return AM.escalation_text(self.cfg, ESC.read(self.cfg, self.esc_id))
+            ready = next((r.names for r in self.escalations if r.id == self.esc_id), None)
+            return AM.escalation_text(self.cfg, ESC.read(self.cfg, self.esc_id), ready)
         except ValueError as e:
             return Text(f"{self.esc_id}: {e}", style="red")
 
@@ -437,8 +453,7 @@ class MailboxView(Horizontal):
         kind = await self.app.push_screen_wait(ChoiceScreen("kind", list(MB.KINDS), "request"))
         if kind is None:
             return
-        labels = {f"{c['id']}  {c.get('spec_id') or ''}".rstrip(): c["id"]
-                  for c in store.list_campaigns(cfg)}
+        labels = await asyncio.to_thread(AM.campaign_choices, cfg)
         pick = await self.app.push_screen_wait(
             ChoiceScreen("campaign", [NO_CAMPAIGN, *labels], NO_CAMPAIGN))
         if pick is None:
@@ -448,7 +463,7 @@ class MailboxView(Horizontal):
         if text is None:
             return
         plan = AM.send_plan(cfg, to=to, kind=kind, text=text, campaign=campaign)
-        title = f"send {kind} to {plan['to']}" + (f" [{campaign}]" if campaign else "") + "?"
+        title = f"send {kind} to {plan['to']}" + (f" [{pick}]" if campaign else "") + "?"
         if await self.app.push_screen_wait(ChoiceScreen(title, ["send", "cancel"])) != "send":
             return
         rec = await asyncio.to_thread(AM.send_apply, cfg, plan)

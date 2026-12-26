@@ -21,6 +21,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from .. import worknames as WN
 from ..export import _atomic_write
 from . import codewatch as CW
 from . import gate_slots
@@ -1460,8 +1461,9 @@ def followers(cfg, now=None, *, last_id=None, lag_from_last_id=False) -> list[di
     return sorted(rows, key=lambda r: (r["kind"], r["reader"]))
 
 
-def summary_line(ev: dict) -> str:
-    """One-line human form (still one line per event, Monitor-friendly)."""
+def summary_line(ev: dict, names=None) -> str:
+    """One-line human form (still one line per event, Monitor-friendly). `names` (SPEC-0693) is
+    the campaign's names dict, or a function of a campaign id that returns it."""
     bits = " ".join(f"{k}={v}" for k, v in (ev.get("data") or {}).items()
                     if v not in (None, "", []))
     who = ev.get("campaign") or "-"
@@ -1474,7 +1476,10 @@ def summary_line(ev: dict) -> str:
     if ev.get("type") == "conductor_digest":
         d = ev.get("data") or {}
         held = " ".join(f"{t}:{n}" for t, n in (d.get("held") or {}).items())
-        merged = ",".join(str(m.get("label") or m.get("campaign")) for m in d.get("merged") or [])
+        merged = [(m, WN.resolve(names, m.get("campaign"))) for m in d.get("merged") or []]
+        merged = ("; " if names is not None else ",").join(
+            WN.plain_name(n) if n else str(m.get("label") or m.get("campaign"))
+            for m, n in merged)
         return (f"digest #{d.get('first_id')}..#{d.get('last_id')} held={held or '-'} "
                 f"merged={merged or '-'}"
                 f"{' ping_items=' + str(len(d['ping_items'])) if d.get('ping_items') else ''}")
@@ -1492,6 +1497,8 @@ def summary_line(ev: dict) -> str:
                 f"ready_not_admitted={len(d.get('ready_not_admitted') or [])} "
                 f"revise_pending={len(d.get('revise_pending') or [])} "
                 f"active={c.get('active', 0)} queued={c.get('queued', 0)}")
+    if found := WN.resolve(names, ev.get("campaign")):
+        who = f"{who} ({WN.plain_name(found)})"
     return f"#{evid} {ev['type']} {who} {bits}".strip()
 
 
@@ -1582,12 +1589,15 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
         if ack is not None:
             commit_ack(cfg, reader, ack)
         parent_pid = os.getppid()
+        namer = None if as_json else WN.Cached(cfg)
         slept_replay = False
         printed_through = 0          # ids this process has already printed (SPEC-0481)
         while True:
             if _parent_gone(parent_pid):
                 return printed
             sync(cfg, ping=True)
+            if namer is not None:
+                namer.clear()
             after = cursor_get(cfg, reader)
             ctx = QT.Ctx(cfg, reader, now=clock(), digest=digest) if quiet else None
             if quiet:
@@ -1617,7 +1627,7 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
                         if _sleep_while_parent(replay_s, parent_pid):
                             return printed
                     slept_replay = True
-                out.write((json.dumps(ev, ensure_ascii=False) if as_json else summary_line(ev))
+                out.write((json.dumps(ev, ensure_ascii=False) if as_json else summary_line(ev, namer))
                           + "\n")
                 out.flush()
                 if quiet:
@@ -1644,7 +1654,7 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
                        else ()):
                 # a held drain or silent/stuck campaign that outlived its window; the digest is
                 # saved before the print
-                out.write((json.dumps(ev, ensure_ascii=False) if as_json else summary_line(ev))
+                out.write((json.dumps(ev, ensure_ascii=False) if as_json else summary_line(ev, namer))
                           + "\n")
                 out.flush()
                 QT.record_delivery(cfg, reader, ev, "wake")
@@ -1657,7 +1667,7 @@ def follow(cfg, reader, *, as_json=True, poll_s=None, types=None, out=None, max_
                     ctx.digest.clear()
                     ctx.digest.save()
                 else:
-                    line = ctx.digest.line(as_json=as_json)
+                    line = ctx.digest.line(as_json=as_json, names=namer)
                     ctx.digest.clear()
                     ctx.digest.save()
                     out.write(line)

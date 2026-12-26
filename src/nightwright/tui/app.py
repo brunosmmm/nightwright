@@ -19,6 +19,7 @@ from textual.widgets import (DataTable, Footer, Header, Input, Label, OptionList
 from textual.widgets.option_list import Option
 
 from .. import report as R
+from .. import worknames as WN
 from . import ideas_board as B
 from . import ideas_queue as IQ
 from . import model as M
@@ -430,6 +431,7 @@ class IdeaDesk(App):
         self.project = project or B.ALL
         self.show_dropped = bool(all_done)      # `--all` opens with DROPPED revealed
         self._board = B.Board()
+        self._tags: dict = {}                       # SPEC-0693: project key -> colored tag
         self._pairs: list[tuple[M.DeskRow, object]] = []
         self._hits: list[M.DeskRow] = []
         self._rail_keys: list[str] = []
@@ -724,8 +726,9 @@ class IdeaDesk(App):
             label.append(a.when.strftime("%Y-%m-%d") + "  ", style="dim")
             label.append(f"{a.text:<20.20} ", style=style[a.kind])
             label.append(f"{a.item.id:<10}", style="dim")
-            label.append(R._clip(a.item.row.heading, 60) + "  ")
-            label.append(B.project_label(a.item.project_key), style="green dim")
+            label.append(f"{a.item.spec_label or 'no spec yet'} ", style="dim")
+            label.append_text(self._project_tag(a.item))
+            label.append(" " + R._clip(a.item.row.heading, 60))
             feed.add_leaf(label, data=a.item.id)
 
     def _paint_buckets(self, tree) -> None:
@@ -735,7 +738,7 @@ class IdeaDesk(App):
             node = tree.root.add(head, data=("bucket", bucket),
                                  expand=self._expanded.get(bucket, True),
                                  allow_expand=bool(items))
-            spec_w = min(34, max((len(i.spec_label) for i in items), default=0))
+            spec_w = max((len(i.spec_label or "no spec yet") for i in items), default=0)
             for item in items:
                 node.add_leaf(self._item_label(item, spec_w), data=item.id)
 
@@ -746,21 +749,32 @@ class IdeaDesk(App):
         text = Text()
         text.append("◕ " if row.clock_open else "  ", style="cyan")
         text.append(f"{row.id:<10}", style="dim")
+        # SPEC-0693: the spec, or that there is none, beside the id; the tag across projects
+        status = item.link.status if item.link else ""
+        text.append(f"{item.spec_label or 'no spec yet':<{spec_w}} ",
+                    style=_STATUS_STYLE.get(status,
+                                            "red" if not item.link and item.spec_label else "dim"))
+        if self.project == B.ALL:
+            text.append_text(self._project_tag(item))
+            text.append(" ")
         text.append(f"{(row.state or '·'):<10} ", style=row.state_style or "")
         if item.bucket == B.OPEN:
             text.append(f"[#{row.priority}] " if row.priority else "     ", style="bold")
             text.append(f"{row.open_questions}q " if row.open_questions else "   ",
                         style="yellow")
         else:
-            status = item.link.status if item.link else ""
-            text.append(f"{item.spec_label:<{spec_w}.{spec_w}} ",
-                        style=_STATUS_STYLE.get(status, "red" if not item.link else ""))
             if item.rollup_label:
                 text.append(f"{item.rollup_label} ", style="magenta")
             if item.bucket == B.BUILT and item.built_at is not None:
                 text.append(item.built_at.strftime("%Y-%m-%d") + " ", style="dim")
         text.append(row.heading or "", style="dim" if item.bucket == B.DROPPED else "")
         return text
+
+    def _project_tag(self, item) -> Text:
+        key = item.project_key
+        if key not in self._tags:
+            self._tags[key] = WN.project_tag(None if key == B.NO_PROJECT else key, cfg=self.cfg)
+        return self._tags[key]
 
     def _paint_hits(self, tree) -> None:
         hits = [h for h in self._hits if h.id in self._board.by_id]
@@ -770,9 +784,11 @@ class IdeaDesk(App):
             item = self._board.by_id[row.id]
             label = Text()
             label.append(f"{row.id:<10}", style="dim")
+            label.append(f"{item.spec_label or 'no spec yet'} ", style="dim")
             label.append(f"{B.BUCKET_LABELS[item.bucket]:<10}",
                          style=_BUCKET_STYLE[item.bucket])
-            label.append(f"{B.project_label(item.project_key):<18.18}", style="green")
+            label.append_text(self._project_tag(item))
+            label.append(" ")
             label.append_text(self._marked(row.heading or ""))
             node.add_leaf(label, data=row.id)
 

@@ -14,6 +14,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from rich.text import Text
+
 SCHEMA = "nw.digest.v1"
 DEFAULTS = {"stale_days": 14}
 PROSE_DEFAULTS = {"command": ["claude", "-p"], "max_age_s": 86400, "timeout_s": 120}
@@ -314,7 +316,37 @@ def _age_text(s) -> str:
     return f"{s}s"
 
 
-def render(payload) -> str:
+def work_namer(cfg):
+    """SPEC-0693: `ref -> ready names` (with `tag`), {} for an item with no work behind it."""
+    from . import worknames as WN
+    namer = WN.Namer(cfg)
+
+    def names(ref: dict) -> dict:
+        from .agentic import store
+        if (cid := ref.get("campaign")) and store.campaign_state(cfg, cid) is not None:
+            found = namer.campaign(cid)
+        elif sid := ref.get("spec_id"):
+            found = namer.spec(None, sid)
+        elif iid := ref.get("idea"):
+            found = namer.idea(iid)[0]
+        elif eid := ref.get("escalation"):
+            from .agentic import escalations as ESC
+            try:
+                project = ESC.read(cfg, eid).get("project")
+            except (OSError, ValueError):
+                return {}
+            return {"tag": WN.project_tag(project, cfg=cfg)} if project else {}
+        else:
+            return {}
+        return {**found, "tag": WN.project_tag(found.get("project"), cfg=cfg)}
+
+    return names
+
+
+def render(payload, names=None):
+    """The digest as text; with `names` (`work_namer`) a `rich.Text` whose items and `clocked:`
+    lines carry tag and name."""
+    from .worknames import tag_and_name
     out = []
     for title, key in (("Needs you", "needs_you"), ("FYI", "fyi")):
         rows = payload[key]
@@ -322,7 +354,9 @@ def render(payload) -> str:
             continue
         out.append(f"{title} ({len(rows)})")
         for i in rows:
-            out.append(f"  - {i['title']}  [{_age_text(i['age_s'])}]")
+            line = f"{i['title']}  [{_age_text(i['age_s'])}]"
+            found = tag_and_name(names(i.get("ref") or {})) if names else None
+            out.append(Text.assemble("  - ", found, "  ", line) if found else f"  - {line}")
             out.append(f"      {i['detail']}")
             out.append(f"      $ {i['command']}")
         out.append("")
@@ -332,10 +366,16 @@ def render(payload) -> str:
     if na:
         out.append(f"Next: {na['command']}")
     for c in payload.get("clocked") or []:
-        out.append(f"clocked: {c['spec_id']} {c['hours']:.2f}h")
+        found = tag_and_name(names({"spec_id": c["spec_id"]})) if names else None
+        out.append(Text.assemble("clocked: ", found, f" {c['hours']:.2f}h") if found
+                   else f"clocked: {c['spec_id']} {c['hours']:.2f}h")
     pr = payload.get("prose")
     if pr:
         out += ["", pr["text"] + ("  (stale)" if pr.get("stale") else "")]
     for e in payload.get("errors") or []:
         out.append(f"! {e['source']}: {e['error']}")
-    return "\n".join(out).rstrip()
+    if names is None:
+        return "\n".join(out).rstrip()
+    text = Text("\n").join(Text(x) if isinstance(x, str) else x for x in out)
+    text.rstrip()
+    return text

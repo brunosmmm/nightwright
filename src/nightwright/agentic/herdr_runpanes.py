@@ -21,6 +21,7 @@ import sys
 import time
 from pathlib import Path
 
+from .. import worknames as WN
 from . import conductor_cost as CC
 from . import herdr as H
 from . import runproc as RP
@@ -109,8 +110,11 @@ def title_of(cfg, cid, item=None) -> str:
         return ""
 
 
-def tab_label(label, title) -> str:
-    """`SPEC-0349 nw doctor`; the label alone without a title."""
+def tab_label(label, title, names=None) -> str:
+    """`SPEC-0349 nw doctor`; the label alone without a title. With `names` (SPEC-0693) the
+    plain name replaces the label; only the title is shortened."""
+    if names:
+        label = WN.plain_name(names)
     short = short_title(title)
     return f"{label} {short}" if short else str(label)
 
@@ -308,7 +312,8 @@ class RunPanes:
 
     def _create(self, cid, run, item, workspace) -> bool:
         label = item.get("label") or item.get("spec_id") or cid
-        tlabel = self._unique_label(tab_label(label, title_of(self.cfg, cid, item)), cid)
+        names = WN.resolve(WN.Cached(self.cfg), cid)
+        tlabel = self._unique_label(tab_label(label, title_of(self.cfg, cid, item), names), cid)
         res = self.client.call_json(H.tab_create_args(workspace, tlabel, self._cwd(item))) or {}
         pane = (res.get("root_pane") or {}).get("pane_id")
         tab = (res.get("tab") or {}).get("tab_id")

@@ -16,6 +16,7 @@ from textual.message import Message
 from textual.widgets import DataTable, Static
 
 from .. import report as R
+from .. import worknames as WN
 from . import agentic_model as AM
 
 POLL_S = 2.0
@@ -226,6 +227,11 @@ class QueueView(QueueActions, Vertical):
         table.clear()
         data = [r for r in self.rows if r.kind == "campaign"]
         avail = max(2 * _MIN_WHY, (table.size.width or 100) - _FIXED_COST)
+        stacked = self.app.size.width < WN.STACK_BELOW
+        idents = {r.campaign: self._ident(r, stacked) for r in data}
+        # SPEC-0693: a name is never clipped; a wider column takes from `title` and `why`
+        wider = max((max(map(len, t.plain.split("\n"))) for t in idents.values()), default=0)
+        avail = max(2 * _MIN_WHY, avail - max(0, wider - _ID_W))
         title_w = max(10, min(max((len(r.title) for r in data), default=0), avail - _MIN_WHY))
         why_w = max(_MIN_WHY, avail - title_w)          # `why` is clipped first, then `title`
         for r in self.rows:
@@ -237,17 +243,29 @@ class QueueView(QueueActions, Vertical):
                 table.add_row(Text(""), Text(""), Text(r.title, style="dim"), *[Text("")] * 5,
                               key="#empty")
             else:
-                table.add_row(*self._cells(r, title_w, why_w), key=f"{r.group}|{r.campaign}")
+                table.add_row(*self._cells(r, title_w, why_w, idents[r.campaign]),
+                              key=f"{r.group}|{r.campaign}", height=None)
         if self.rows:
             table.move_cursor(row=self._restore_index(previous))
         self.query_one("#queue-status", Static).update(f"[dim]{escape(self.header)}[/]")
 
     @staticmethod
-    def _cells(r, title_w, why_w) -> list:
+    def _ident(r, stacked: bool) -> Text:
+        """The `campaign / spec` cell: tag, name, short campaign id (SPEC-0693)."""
         campaign = r.campaign
-        if r.spec and campaign.startswith(r.spec + "-"):
-            campaign = campaign[len(r.spec) + 1:]
-        ident = f"{r.spec} {campaign}".strip()
+        for prefix in (r.spec, r.names.get("spec_id"), r.names.get("idea_id")):
+            if prefix and campaign.startswith(f"{prefix}-"):
+                campaign = campaign[len(str(prefix)) + 1:]
+                break
+        if not r.names:
+            return Text(R._clip(f"{r.spec} {campaign}".strip(), _ID_W))
+        out = WN.tag_and_name(r.names, stacked=stacked)
+        out.append(("\n" if stacked else " ") + campaign)
+        return out
+
+    @staticmethod
+    def _cells(r, title_w, why_w, ident=None) -> list:
+        ident = QueueView._ident(r, False) if ident is None else ident
         state = f"{r.state} {r.activity}".strip()
         cost = f"${r.cost_usd or 0:.2f}"
         try:
@@ -256,7 +274,7 @@ class QueueView(QueueActions, Vertical):
             over = False
         if r.group != "delivered":
             cost = f"{cost} {AM.cost_bar(r.cost_usd, r.cap_usd)}".strip()
-        return [Text(r.pri), Text(R._clip(ident, _ID_W)), Text(R._clip(r.title, title_w)),
+        return [Text(r.pri), ident, Text(R._clip(r.title, title_w)),
                 Text(R._clip(state, _STATE_W)), Text(r.loops),
                 Text(cost, style="bold red" if over else ""), Text(r.time_text, style="dim"),
                 Text(R._clip(r.why, why_w), style="dim")]

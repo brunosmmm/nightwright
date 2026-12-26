@@ -17,6 +17,7 @@ import re
 import subprocess
 
 from .. import notify as _notify_mod
+from .. import worknames as WN
 from ..export import _atomic_write
 from . import events as E
 from . import mailbox as M
@@ -34,7 +35,7 @@ RECOVERY_KINDS = frozenset({"red_main", "worker_lost"})   # topic-less: counts a
 HUMAN_ONLY_KINDS = frozenset({"cost"})                    # whatever the topic says (SPEC-0422)
 NOTIFY_TIMEOUT_S = _notify_mod.NOTIFY_TIMEOUT_S      # alias; the sender owns it
 _ID_RE = re.compile(r"^ESC-(\d{4,})$")
-_SUBST_RE = re.compile(r"\{(id|campaign|question|recommendation)\}")
+_SUBST_RE = re.compile(r"\{(id|campaign|question|recommendation|project|idea|spec|work)\}")
 
 
 def settings(cfg) -> dict:
@@ -437,6 +438,16 @@ def apply_escalate(cfg, plan: dict) -> dict:
                     _path(cfg, rec["id"]).unlink()
                 raise
     return _announce(cfg, rec)
+
+
+def _names(cfg, rec: dict) -> dict:
+    """SPEC-0693: the names of an escalation's work, by its campaign or its own project/spec."""
+    return WN.message_names(cfg, campaign=rec.get("campaign"), project=rec.get("project"),
+                            spec_id=rec.get("spec_id"))
+
+
+def _campaign_ref(cfg, rec: dict) -> str:
+    return f"{rec['campaign']} ({WN.plain_name(_names(cfg, rec))})"
 
 
 def _mail_text(rec: dict) -> str:
@@ -886,6 +897,8 @@ def _announce_auto(cfg, rec: dict) -> dict:
     text = (f"{rec['id']}: no answer in {mins} min; applied option {a.get('choice')} "
             f"({a.get('label')}). To reverse: nw escalations answer {rec['id']} --choose {alt}"
             f" --yes\n{rec.get('question')}")
+    if rec.get("campaign"):
+        text += f"\n{_campaign_ref(cfg, rec)}"
     mail_id, err = None, None
     try:
         mail_id = M.send(cfg, to="human", frm="conductor", kind="info",
@@ -907,18 +920,42 @@ def _run_notify(argv):
     return subprocess.run(argv, capture_output=True, text=True, timeout=NOTIFY_TIMEOUT_S)
 
 
+def _has_work(rec: dict) -> bool:
+    return bool(rec.get("campaign") or rec.get("spec_id"))
+
+
+def _work_values(cfg, rec: dict) -> dict:
+    """SPEC-0693: `{project}`, `{idea}`, `{spec}` and `{work}`; a missing number says so."""
+    names = _names(cfg, rec) if _has_work(rec) else {"project": rec.get("project")}
+    if not rec.get("campaign"):                 # the record's own project, never a default
+        names = {**names, "project": rec.get("project")}
+
+    def value(key, missing):
+        v = names.get(key)
+        return missing if v in WN._NO_VALUE else str(v)
+
+    work = (WN.work_name(names, fallback=str(names.get("label") or names.get("kind") or ""))
+            if _has_work(rec) else "")
+    return {"project": value("project", "no project"), "idea": value("idea_id", "no idea"),
+            "spec": value("spec_id", "no spec yet"), "work": work}
+
+
 def _notify_argv(cfg, rec: dict, title: str) -> tuple[str, list | None, str | None]:
     """`(via, argv, error)`; `argv` None when nothing is to run."""
     mode = settings(cfg)["notify"]
     if mode == "none":
         return "none", None, None
     if mode == "auto":
-        return _notify_mod.auto_argv(title, rec["question"], urgency="critical")
+        body = rec["question"]
+        if _has_work(rec):
+            body = f"{WN.plain_name(_names(cfg, rec))}: {body}"
+        return _notify_mod.auto_argv(title, body, urgency="critical")
     if isinstance(mode, list) and mode and all(isinstance(a, str) for a in mode):
         vals = {"id": rec["id"], "campaign": rec.get("campaign") or "",
                 "question": rec["question"],
                 "recommendation": "" if rec.get("recommendation") is None
-                else str(rec["recommendation"])}
+                else str(rec["recommendation"]),
+                **_work_values(cfg, rec)}
         return "command", [_SUBST_RE.sub(lambda m: vals[m.group(1)], a) for a in mode], None
     return "none", None, f"bad agentic.escalations.notify: {mode!r}"
 
@@ -1107,7 +1144,8 @@ def withdraw(cfg, esc_id, reason, by, *, clear_request=True) -> dict:
                  data={"escalation_id": esc_id, "reason": reason})
     with contextlib.suppress(ValueError, OSError):
         M.send(cfg, to="human", frm=frm, kind="info", campaign=cid,
-               text=f"{esc_id} withdrawn by {by}: {reason}")
+               text=f"{esc_id} withdrawn by {by}: {reason}"
+                    + (f"\n{_campaign_ref(cfg, rec)}" if cid else ""))
     return rec
 
 
