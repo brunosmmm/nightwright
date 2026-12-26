@@ -5,6 +5,8 @@ import pytest
 
 from nightwright import jsonl_tail as J
 
+pytestmark = pytest.mark.fast
+
 
 def _write(path, *lines, tail=b""):
     path.write_bytes(b"".join(json.dumps(x).encode() + b"\n" for x in lines) + tail)

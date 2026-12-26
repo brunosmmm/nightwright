@@ -1646,7 +1646,8 @@ def _sync_or_wait(cfg) -> bool:
         sync(cfg, ping=True)
         return True
     except EventsLocked as e:
-        print(f"nw queue events: {e}; retrying", file=sys.stderr, flush=True)
+        from ..render import warn
+        warn(f"nw queue events: {e}; retrying")
         return False
 
 

@@ -5,6 +5,8 @@ import yaml
 
 from nightwright import specmeta, yamlio
 
+pytestmark = pytest.mark.fast
+
 TEXTS = ["a: 1\nb: [x, y]\nc: 2026-12-26\n", "", "- yes\n- ~\n", "a:\tb\n", "x: " + "[" * 100 + "]" * 100]
 
 

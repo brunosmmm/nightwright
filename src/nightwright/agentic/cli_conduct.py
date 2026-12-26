@@ -22,7 +22,8 @@ def conduct_status(cfg, *, recent=10) -> dict:
     try:
         E.sync(cfg)
     except E.EventsLocked as e:                     # SPEC-0695: report what is on disk
-        click.echo(f"warning: {e}", err=True)
+        from ..render import warn
+        warn(f"warning: {e}")
     payload = Q.queue_payload(cfg)
     items = payload["items"]
     try:

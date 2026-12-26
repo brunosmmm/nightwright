@@ -16,6 +16,8 @@ from nightwright import specmeta as SM
 from nightwright import specs as S
 from nightwright.cli import cli
 
+pytestmark = pytest.mark.fast
+
 EPICS = 3
 
 

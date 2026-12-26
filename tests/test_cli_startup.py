@@ -12,6 +12,8 @@ from click.testing import CliRunner
 from nightwright import __version__
 from nightwright import cli as CLI
 
+pytestmark = pytest.mark.integration
+
 LAZY = hasattr(sys, "set_lazy_imports")
 needs_lazy = pytest.mark.skipif(not LAZY, reason="lazy imports need Python 3.15")
 

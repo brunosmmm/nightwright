@@ -20,6 +20,8 @@ from nightwright import org_write as OW
 from nightwright import specmeta as SM
 from nightwright.cli import cli
 
+pytestmark = pytest.mark.integration
+
 OLD = (1_600_000_000 * 10**9,) * 2
 COMMANDS = [("hub", "--json"), ("next",), ("next", "--json"), ("ideas",), ("ideas", "--json"),
             ("idea", "search", "words", "--json"), ("idea", "show", "IDEA-002", "--json")]
