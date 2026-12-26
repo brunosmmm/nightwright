@@ -3341,6 +3341,82 @@ test("SPEC-0672: a diamond at desktop width leaves the opened item and its way b
   chart().find((e) => e.classList.contains("tc-mark") && e.attrs.tabindex !== undefined)[0].click();
   assert.equal(t.app.drill().stack.length, 1);
   assert.equal(opened(t).type, "bar");
-  pressEscape(t);
+  byKey(t, "drill-pane", "back").click();                   // the way back still works
   assert.equal(t.app.drill().stack.length, 0);
+});
+
+/* SPEC-0672: every kind of preview in the mockup's words, on hand-made values */
+function previewDoc() {
+  const d = reviewDoc([{ kept: 2 }, { kept: 1, triage: true }]);
+  const ms = (iso, plus = 0) => new Date(Date.parse(iso) + plus * 1000).toISOString();
+  const V = d.facts.visits, find = (phase, n) => V.find((v) => v.phase === phase && v.round === n);
+  const run = (id, more) => Object.assign(d.runs.find((r) => r.run === id), more);
+  V.unshift({ phase: "spec", round: 1, start: ms(new Date(GEN).toISOString()), end: ms(new Date(GEN).toISOString(), 60), runs: ["sw", "sr"] });
+  for (const [id, node] of [["sw", "spec_write"], ["sr", "spec_review"], ["gt", "gate_triage"]]) {
+    d.flow.run_nodes[id] = node;
+    d.runs.push({ run: id, status: "done", verdict_status: "approve", duration_s: 60, cost_usd: 0.25 });
+  }
+  for (const n of [1, 2]) {
+    const built = find("implement", n);
+    V.splice(V.indexOf(built) + 1, 0, { phase: "gate", round: n, start: built.end, end: ms(built.end, 60), runs: n === 1 ? ["gt"] : [] });
+    d.facts.gates.push({ ts: ms(built.end, 30), ok: n === 2, checks: [] });
+    run("i" + n, { duration_s: 60, cost_usd: 1.5, timed_out: n === 2 });
+  }
+  run("rt2", { duration_s: 60, cost_usd: 0.5 });
+  d.artifacts.loops[0].packet.prior = { open: 3, fixed: 2, waived: 1 };
+  d.artifacts.loops[0].collation = { raised: 7, in_scope: 2, merged: 4, out_of_scope: 1, out: [] };
+  const built = find("implement", 1);
+  d.facts.lines = [
+    { ts: built.start, kind: "spec_accepted", text: "the spec was accepted" },
+    ...["first", "second", "third"].map((t, k) => ({ ts: ms(built.start, 1 + k), kind: "note", text: t })),
+    { ts: ms(built.start, 9), kind: "note", text: "unused", line: "y".repeat(131) }];
+  return d;
+}
+const tipOf = (t, node) => {
+  node.fire("mouseenter");
+  const said = t.doc.getElementById("drill-tip").children.map((e) => e.textContent);
+  node.fire("mouseleave");
+  return said;
+};
+
+test("SPEC-0672 previews: the mockup's words for each box", DRILL_SKIP, async () => {
+  const t = await openDrill(previewDoc());
+  const rounds = {
+    1: [["spec", ["Spec", /^1m, \$0\.50$/]],
+        ["implement", ["Implement, round 1", "1m, $1.50", "done"]],
+        ["gates", ["Gates, round 1", "Failed after 1m"]],
+        ["packet", [/^Review packet, /, "What every reviewer is given", "Earlier findings: 3 open, 2 fixed, 1 waived"]],
+        ["collator", [/, round 1$/, "7 findings came in", "4 merged as duplicates", "1 out of scope", "2 kept"]],
+        ["gate_triage", [/, round 1$/, "The final checks failed, so it worked out why", "1m, $0.25"]],
+        ["review_triage", ["Review triage, round 1", "The triager had nothing to waive, so findings passed straight on"]],
+        ["divergence", ["Divergence check", "Steps in when fix rounds keep raising new problems. It did not here"]],
+        ["close", ["Closing", "1m of final checks, rebase and merge"]]],
+    2: [["gates", ["Gates, round 2", "Passed in 1m"]],
+        ["gate_triage", ["Gate triage", "Runs when a gate fails. No gate failed in this round"]],
+        ["review_triage", ["Review triage, round 2", /, each with a reason$/]]],
+  };
+  for (const [n, rows] of Object.entries(rounds)) {
+    roundsOf(t)[n - 1].click();
+    for (const [id, want] of rows) {
+      const said = tipOf(t, byKey(t, "drill-draw", "box:" + id));
+      assert.equal(said.length, want.length, id + ": " + said.join(" | "));
+      want.forEach((w, k) => (w instanceof RegExp ? assert.match(said[k], w, id) : assert.equal(said[k], w, id)));
+    }
+  }
+});
+
+test("SPEC-0672 previews: a finding's second line in the list and on a mark; a bar's event lines", DRILL_SKIP, async () => {
+  const t = await openDrill(previewDoc());
+  assert.deepEqual(tipOf(t, byKey(t, "drill-pane", "f:k1")), ["one finding", "major, " + NAMED.join(", ")]);
+  roundsOf(t)[0].click();
+  const mark = flowCardOf(t).find((e) => e.attrs["data-k"] === "mark:test_reviewer:k1")[0];
+  assert.deepEqual(tipOf(t, mark), ["one finding", "major, open"]);
+  const bar = (start) => tipOf(t, barsOf(t).find((b) => b.attrs["data-k"].startsWith(start)));
+  const built = bar("visit:1:implement:");
+  assert.equal(built[0], "Implement, round 1");
+  assert.match(built[1], / to .*, 1m$/);
+  assert.deepEqual(built.slice(2), ["second", "third", "y".repeat(130) + "…"]);    // last three, cut at 130
+  const spec = bar("visit:1:spec:");
+  assert.ok(spec.includes("the spec was accepted") && !built.includes("the spec was accepted"), spec.join(" | "));
+  assert.ok(bar("visit:2:implement:").includes("Timed out"));
 });

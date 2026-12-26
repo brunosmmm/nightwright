@@ -40,12 +40,13 @@
     out.ok = true;
     /* SPEC-0672: segments as the mockup's: the wait for a slot before the first stage is left
        out, a later wait belongs to the bar before it, and visits of one stage in a row are one */
-    var visits = [];
+    var visits = [], late = run.closingGates(list(facts.visits));
+    function closing(v) { return late.indexOf((v.of || [v])[0]) >= 0; }
     list(facts.visits).forEach(function (v) {
       if (at(v.start) === null || at(v.end) === null) return;
       var prev = visits[visits.length - 1], wait = v.phase === "queue" || v.phase === "waiting";
       if (!prev) { if (!wait) visits.push(v); return; }
-      if (wait || (prev.phase === v.phase && prev.round === v.round)) {
+      if (wait || (prev.phase === v.phase && prev.round === v.round && closing(prev) === closing(v))) {
         visits[visits.length - 1] = { phase: prev.phase, state: v.state, round: prev.round, start: prev.start,
           end: v.end, open: v.open, runs: list(prev.runs).concat(list(v.runs)), of: (prev.of || [prev]).concat([v]) };
       } else visits.push(v);
@@ -77,7 +78,7 @@
     visits.forEach(function (v, i) {
       var known = ROWS.some(function (r) { return r[0] === v.phase; });
       /* a gate triage of the final checks stays on the Closing row */
-      if (known && !(v.phase === "gate" && stage === "close")) stage = v.phase;
+      if (known) stage = closing(v) ? "close" : v.phase;
       /* and so does the park the final checks waited out, as the mockup draws it */
       if (v.phase === "parked" && visits[i + 1] && visits[i + 1].phase === "close") stage = "close";
       var mine = list(v.runs).map(function (id) { return runs[id] || { run: id }; });

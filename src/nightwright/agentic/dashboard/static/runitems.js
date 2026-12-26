@@ -31,10 +31,6 @@
     });
   }
   function latest(items, field) { var s = byTime(items, field); return s.length ? s[s.length - 1] : null; }
-  function cost(runs) {
-    var known = runs.map(function (r) { return num(r.cost_usd); }).filter(function (c) { return c !== null; });
-    return known.length ? "$" + sum(known).toFixed(2) : "cost not recorded";
-  }
   function words(s) { return run.words(s); }
   function capital(s) { return String(s).charAt(0).toUpperCase() + String(s).slice(1); }
   var SAID = { approve: "✓ approved", revise: "↩ asked for changes", fix: "↩ asked for a fix" };
@@ -812,7 +808,7 @@
         });
         return [box];
       },
-      bars: function (b) {
+      bars: function (b, at) {
         if (b.columns) {
           var cols = el("div", "it-cols");
           b.rows.forEach(function (r) {
@@ -838,7 +834,7 @@
               el("span", "it-value", r.text));
           out.push(line);
           if (r.error) {
-            var error = key(el("pre", "it-error", r.error), "error:" + r.name + ":" + out.length);
+            var error = key(el("pre", "it-error", r.error), "error:" + at + ":" + r.name + ":" + out.length);
             error.setAttribute("tabindex", "0");          /* it scrolls */
             out.push(error);
           }
@@ -927,10 +923,10 @@
     }
     var body = el("div", "pane-scroll item-body");
     if (!m.blocks.length) body.appendChild(el("p", "muted", "not available"));
-    m.blocks.forEach(function (b) {
+    m.blocks.forEach(function (b, i) {
       /* the fix, done-when and waiver blocks write their own heading */
       if (b.h) body.appendChild(el("h3", "it-block", b.h));
-      make[b.t](b).forEach(function (e) { body.appendChild(e); });
+      make[b.t](b, i).forEach(function (e) { body.appendChild(e); });
     });
     return [head, body];
   }

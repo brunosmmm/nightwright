@@ -151,3 +151,14 @@ test("stage placement: no initial queue, one stage is one bar, the final park an
   assert.equal(P.chartModel(d).start, Date.parse(ts(5)));
   assert.equal(bars[0].visits.length, 2);
 });
+
+test("SPEC-0672 a real run of the gates after the final checks' park is a Gates bar again", () => {
+  const d = doc([visit("close", 1, 0, 10), visit("gate", 1, 10, 20, { state: "TRIAGING" }),
+    visit("parked", 1, 20, 30), visit("gate", 1, 30, 40, { state: "GATING" })]);
+  assert.deepEqual(P.chartModel(d).bars.map((b) => [b.row, b.phase]),
+                   [["close", "close"], ["close", "gate"], ["close", "parked"], ["gate", "gate"]]);
+  // with no park between, the triage and the run after it are still two bars
+  const next = doc([visit("close", 1, 0, 10), visit("gate", 1, 10, 20, { state: "TRIAGING" }),
+    visit("gate", 1, 20, 30, { state: "GATING" })]);
+  assert.deepEqual(P.chartModel(next).bars.map((b) => b.row), ["close", "close", "gate"]);
+});

@@ -531,3 +531,12 @@ test("what followed a hunk header heads its hunk", () => {
   assert.deepEqual(view({ type: "finding", key: "a" }, doc).by("it-gap").map((e) => e.textContent),
     ["⋯ def build():", "⋯"]);
 });
+
+test("SPEC-0672 the same failing check of two gate runs keeps two keys", () => {
+  const doc = fixture();
+  doc.facts.gates.push(gate(33, false, [check("lint", "fail", "boom")]), gate(34, false, [check("lint", "fail", "boom")]));
+  const v = view(box("close", 2), doc);
+  const keys = v.by("it-error").map((e) => e.attrs["data-k"] || e.nwKey);
+  assert.equal(keys.length, 2);
+  assert.equal(new Set(keys).size, 2, keys.join());
+});

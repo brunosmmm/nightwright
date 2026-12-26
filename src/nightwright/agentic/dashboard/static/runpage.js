@@ -167,12 +167,13 @@
       (review.failed_on_score ? " · all reviewers passed" : "") };
   }
 
-  /* a gate triage of the final checks is closing work, not another run of the gates */
+  /* a gate triage of the final checks is closing work, not another run of the gates; a visit in
+     GATING is a real run of them again (a retry, or a resume after closing time's park) */
   function closingGates(visits) {
     var shut = false, found = [];
     visits.forEach(function (v) {
       if (v.phase === "close") shut = true;
-      else if (v.phase === "implement" || v.phase === "review") shut = false;   /* back to building */
+      else if (v.phase === "implement" || v.phase === "review" || v.state === "GATING") shut = false;
       else if (shut && v.phase === "gate") found.push(v);
     });
     return found;
@@ -585,7 +586,7 @@
   }
 
   var api = { runModel: runModel, drawFlow: drawFlow, reviewOf: reviewOf, artifactsOf: artifactsOf, lineWidth: lineWidth, good: good, kind: kind, words: words,
-              isWaived: isWaived, dur: dur, personaName: personaName, runsById: runsById, roundNumbers: roundNumbers, STAGES: STAGES,
+              isWaived: isWaived, dur: dur, personaName: personaName, runsById: runsById, roundNumbers: roundNumbers, closingGates: closingGates, STAGES: STAGES,
               BUILD: BUILD, REVIEW_NODES: REVIEW_NODES };
   if (typeof window !== "undefined") window.nwRun = api;
   else module.exports = api;

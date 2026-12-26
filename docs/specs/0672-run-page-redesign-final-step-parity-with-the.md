@@ -372,6 +372,7 @@ without edits.
 | Send-back label: "all reviewers passed" after the score when the score alone failed | keep | live data: the mockup's rounds lack the case |
 | At 390 px the mockup hides both header links; the page keeps `Campaigns` and hides `Roadmap` | keep | accessibility: with the `←` link gone it is the only way back, and AC8 requires it; `Roadmap` is one tap further, on the main page |
 | At 390 px the time rows are 44 px high, and round buttons, criteria, rows and `Show all` are larger | keep | accessibility: 44 px targets |
+| At 390 px the time bar views cannot be opened (`missing` in the capture): a whole time row is the target, not a bar | keep | accessibility: the row is the 44 px target |
 | At 390 px opening an item scrolls to it and moves the focus there | keep | accessibility |
 | At 390 px the cost goes to its own line beside a long state word | keep | live data: the mockup only has short ones |
 | Focus outline on `← Findings` after opening an item | keep | accessibility |
@@ -397,12 +398,18 @@ No data migration; the run facts gain fields only. Restarting the dashboard serv
 
 ### As shipped (2026-12-26)
 
-- The run facts gain `steps` (the story's lines, shortened and cleaned, built server-side) and `commits[].title`. The initial queue wait is left off the time chart and a later wait joins the bar before it.
+- The run facts gain `steps` (the story's lines, shortened and cleaned, built server-side), `steps[].line` (a step's own event words, cleaned), `lines` (the cleaned story lines, runs included; the time-bar preview reads them) and `commits[].title`. The initial queue wait is left off the time chart and a later wait joins the bar before it.
 - A step list is left out of the Implement view unless it has a note, finding, park or resume.
-- A gate triage that ran after closing is counted with Closing, not Gates.
+- A gate triage that ran after closing is counted with Closing, not Gates. A later real run of the gates (a `GATING` visit: a retry, or a resume after closing time's park) is counted with Gates again.
 - An opened item's runs and cost are folded under "Runs and cost".
 - The let-through chip is two lines above Closing. On phones the header keeps `Campaigns` and drops `Roadmap`.
 - The final pass (picture check, two regressions, spacing and colours) was finished by hand on this branch after the campaign parked at its loop limit, agreed with the project steward.
+
+### Test record (2026-12-26, review fixes)
+
+- `node --test` on `runpage`, `runpanels` and `runitems` passed with the new cases: a real gate run after closing, and two error blocks of one failing check.
+- The new `page_logic` cases (the wording of each preview kind, the desktop diamond click with an item open) passed under `node --test` on the real snapshot fixture.
+- The affected tests were left to gating. The screenshot pairs were not taken again: the three compared campaigns have no gate run after closing, and the other changes alter no picture.
 
 ## Split remainders
 

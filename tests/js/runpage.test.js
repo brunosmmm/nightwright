@@ -287,6 +287,13 @@ test("the current step without a recorded run is marked, not faint, and reads no
   assert.deepEqual([box.lines, box.now, box.off], [["not yet"], true, false]);
 });
 
+test("SPEC-0672 closing work ends at a real run of the gates", () => {
+  const visit = (phase, state) => ({ phase, state });
+  const visits = [visit("close", "CLOSING"), visit("gate", "TRIAGING"), visit("parked", "PARKED"),
+    visit("gate", "GATING"), visit("gate", "TRIAGING"), visit("close", "CLOSING"), visit("gate", "TRIAGING")];
+  assert.deepEqual(RUN.closingGates(visits), [visits[1], visits[6]]);
+});
+
 test("closing then gate triage, by the order of visits", () => {
   const regate = (state = "IMPLEMENTING", round = 1, rounds = [{ review: "fail", close: true }]) => {
     const d = document_(rounds);
