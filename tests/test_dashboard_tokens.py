@@ -224,6 +224,7 @@ def test_wait_and_fail_are_used_only_where_stated():
         ".owner-human .flow-frame", ".owner-conductor .flow-frame", ".is-waiting .flow-frame",
         ".handover .park-move.is-you",                       # SPEC-0629: it waits for the human
         "#road-list button.is-parked",                       # SPEC-0638
+        ".road-swatch.is-park",  # SPEC-0706: the key's parked swatch
         ".say-wait", ".tk-box.is-held", ".tk-step.is-parked", ".tk-step.is-waiting",  # SPEC-0640
         ".tk-step.is-parked i", ".tk-step.is-waiting i",
         ".run-mark.is-minor .run-sev",                       # SPEC-0648: a finding's mark

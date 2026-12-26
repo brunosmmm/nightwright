@@ -232,6 +232,13 @@ No new test module; each module below keeps its speed tier.
   colour pair was needed.
 - The affected-test selection was left to gating.
 
+### Test record (2026-12-26, after the first gate)
+
+- The gate's `tests/test_dashboard_tokens.py` allows `--c-wait` only on named selectors. The key's
+  parked swatch (`.road-swatch.is-park`) uses it as the parked block does, so it was added to that
+  list; the CSS is unchanged. `uv run pytest -q tests/test_dashboard_tokens.py`: 30 passed.
+- That gate stopped at its first failure; the rest of the affected tests are left to gating.
+
 ### As shipped (2026-12-26)
 
 - The ideas fixture is its own document from the real builder (`ideas_fixture`), so the SPEC-0690
