@@ -1,0 +1,253 @@
+---
+id: SPEC-0672
+title: "Run page redesign, final step: parity with the approved mockup, checked picture by picture"
+short_title: "Run page: parity with the mockup"
+status: proposed
+owner: user
+kind: feature
+created: 2026-12-25
+source_idea: IDEA-1634
+tags: [dashboard]
+depends_on: [SPEC-0658, SPEC-0657, SPEC-0662]
+---
+
+## Context
+
+The human approved `docs/design/run-page-mockup.html` as the look of the campaign page
+(`#/c/<cid>`). The redesign steps
+([SPEC-0647](./0647-run-page-redesign-1-3-one-line-dashboard-header.md),
+[SPEC-0648](./0648-run-page-redesign-2-3-one-screen-campaign-page.md),
+[SPEC-0649](./0649-run-page-dataflow-drawing-corrections-line-widths.md),
+[SPEC-0650](./0650-run-page-redesign-2b-time-chart-and-findings-pane.md),
+[SPEC-0657](./0657-run-page-redesign-3-3-designed-detail-pane-for.md),
+[SPEC-0658](./0658-run-page-redesign-2c-one-screen-layout-without.md),
+[SPEC-0662](./0662-run-page-redesign-2c-2-one-screen-grid-no-page.md)) each met their own text,
+and the page still does not look like the mockup. The human, 2026-12-25: "we NEED to get it to
+parity with the mock".
+
+The mockup holds real data of SPEC-0643 (four rounds), SPEC-0520 (two rounds) and SPEC-0646 (one
+round, waivers), so both pages can be shown on the same campaigns.
+
+One pair was compared while writing this spec (SPEC-0643, round 4, 1440x900, light). It already
+differs in the identity line, the panel positions, the flow header, several boxes and lines, the
+time chart and the findings list (table in Design section 3).
+
+## Goals / Non-goals
+
+**Goals**
+- Someone who sees the mockup and the live page side by side, on the same campaign, sees the same
+  page: layout, spacing, size, type, colour, wording, content and behaviour.
+- Every difference is listed with `fix` or `keep` and a reason, and the pictures are taken again
+  after the fixes.
+- A layout test stops the panels from drifting away from the design again.
+
+**Non-goals**
+- Changes to the mockup file.
+- The home, roadmap and "Across all campaigns" views, the API, the ledger, queue behaviour and the
+  CSP.
+- Committing screenshots to the repository.
+- A layout without page scroll below 821 px width or below 620 px height.
+
+## Decision
+
+The mockup is the reference for the campaign page and wins over every earlier spec of this
+redesign. A difference is `keep` only when the live data or accessibility forces it, or a later
+decision of the human does; everything else is fixed. Parity is judged by looking at screenshot
+pairs, taken by a committed capture script before and after the fixes. Passing unit tests are not
+evidence of parity.
+
+## Design
+
+Paths are under `src/nightwright/agentic/dashboard/static/` unless they start with `docs/` or
+`tests/`. New style and layout rules stay scoped to `body.is-run`.
+
+### 1. Capture script
+
+`tests/js/parity_shots.js` (node, headless Chromium over the DevTools protocol, no new
+dependency, like `tests/js/browser_drive.js`):
+
+`node tests/js/parity_shots.js <chromium> <dashboard url> <out dir>`
+
+- It opens `docs/design/run-page-mockup.html` and the live page on the same campaign and writes a
+  pair `<campaign>-<state>-<size>-<theme>-{mock,live}.png`, plus `index.html` showing each pair
+  side by side.
+- Campaigns: SPEC-0643 (`IDEA-1596-20261223-1caa`), SPEC-0520 (`SPEC-0520-20261223-299f`),
+  SPEC-0646 (`IDEA-1602-20261225-75f9`). The mockup picks them with its `#pick` select.
+- Sizes 1440x900, 1280x680 and 390x844 (device metrics override), each in light and dark.
+- States: every round of each campaign; one opened item of every kind the mockup can open (the
+  distinct prefixes of its `data-k` values, its time bars and decisions, and its identity-line
+  items); a hover preview of every such kind; and a highlighted finding.
+- It waits until the live page has drawn (`#drill svg text`), not for a fixed time: the first
+  load of a campaign can take many seconds. A state it cannot reach on either page is printed as
+  `missing` and listed in the table as a difference.
+- It only reads: it submits no form and presses no action button.
+- The output directory is outside the repository.
+
+The live page is served by this worktree's code (`uv run nw dashboard` on a free loopback port),
+never by the service already running from the main checkout. If a campaign above no longer
+exists, use the newest campaign of the same spec id and record it.
+
+### 2. The comparison
+
+1. Take the pairs before changing any page code.
+2. Open and look at every pair. Extend the table of section 3 with every difference found, in
+   layout, spacing, size, type, colour, wording, content and behaviour, each marked `fix` or
+   `keep` with its reason. Behaviour (hover, click, highlight, what replaces what) is compared by
+   reading the mockup's script beside the page's and trying both.
+3. Fix every `fix` row. Where the mockup's script or CSS has a formula, size or wording, use it.
+4. Take all pairs again and look at them. A new or remaining difference gets a row and is fixed or
+   justified.
+
+The final table (columns: difference, fix or keep, reason) and the list of pairs looked at go
+under `### Test record` in the Test plan, the only place besides `### As shipped` where the
+implementer may add text to this spec. It contains the rows of section 3 as well as the new ones.
+
+`keep` reasons are only: **live data** (the mockup is static or lacks the fact), **accessibility**,
+or a named **human decision** later than the mockup. A rule of an earlier spec is not a reason.
+
+### 3. Differences already known
+
+| Difference (live against mockup) | Decision | Reason |
+|---|---|---|
+| Identity line with its margins is about 61 px high, not 39 px; panels start about 22 px low | fix | mockup |
+| Side margins are 10 px, not 14 px; bottom margin is not 12 px | fix | mockup |
+| `←` before the campaign id | fix: remove | the header's `Campaigns` link does this |
+| Campaign id is bold and large, not small and muted; state and total time are not bold | fix | mockup |
+| Cost reads `$2.87 of $15.00` then the gauge, not bold `$2.87`, gauge, `of $15` | fix | mockup |
+| `updated HH:MM:SS` on the identity line | fix: show only the failed-reload text | the header's `live` badge covers a healthy page |
+| Header links are bold; the theme select is a bordered box | fix on the campaign page | mockup; the picker itself stays (SPEC-0646) |
+| Header status text (`1 parked` against `all good`) | keep | live data |
+| `Mockup data:` picker is absent | keep | live data |
+| `Round` label before the round buttons | fix: remove the visible label, keep the accessible names | mockup |
+| `Legend` button and its pane item | fix: remove | the mockup has none; the marks keep their previews and accessible names |
+| Panel titles are muted, not the text colour | fix | mockup |
+| Side steps and Divergence are about 40 px high, not the mockup's `sh` (39 to 50 px) | fix | mockup |
+| Triage not run: dashed `not needed`, not the mockup's idle box `no waivers` / `all passed on` | fix | mockup |
+| Triage to Merged line is blue, not grey; every line's colour follows the mockup's `flow()` | fix | mockup |
+| Merged box says `checks ok`, not `final checks ok` | fix | mockup |
+| Send-back line is thin, label lacks `↩` and `once` | fix (the count is the real one) | mockup |
+| Chip `scored 64, needs 80 · let through` below the line into Merged | keep the fact, fix position and style to the mockup's chip | live data |
+| Time header lacks `hover a bar for what happened, click it for the runs` | fix | mockup |
+| Time axis has 30 minute ticks below the Decisions row, not the mockup's ticks above it | fix | mockup |
+| Time rows, bar heights and which bars carry a label differ | fix | mockup |
+| Spec bars lie left of the Round 1 band | fix | mockup |
+| Durations differ by about a minute (`1h 33m` against `1h 34m`) | keep if the ledger values differ; fix if rounding or summing differs | live data |
+| Findings rows have separator lines and larger text; group labels are larger and lack the comma (`Still open 6`) | fix | mockup |
+| `All events` link in the Findings header | keep | live data: the only way to the event log, which the mockup's data lacks |
+
+States the mockup cannot show (running, parked with its decision card, `ledger incomplete`,
+`Notes`, a failed reload, live output) stay, as live data, in the mockup's type, colour and
+spacing. The 44 px phone targets and the focus outline stay, as accessibility.
+
+This changes these earlier rules: SPEC-0662's `←` link, `Legend` button and line-colour rule,
+and SPEC-0648's `Round` label and cost text. `#legend` stays hidden on the campaign page, and the
+other views keep theirs.
+
+### 4. Pinned geometry
+
+Measured in the mockup (`x, y, width, height` in px, viewport coordinates):
+
+| Box | 1440x900 | 1280x680 |
+|---|---|---|
+| header | 0, 0, 1440, 44 | 0, 0, 1280, 44 |
+| identity line | 0, 44, 1440, 39 | 0, 44, 1280, 39 |
+| flow panel | 14, 83, 1412, 387 | 14, 83, 1252, 292 |
+| time panel | 14, 480, 840, 408 | 14, 386, 743, 282 |
+| findings pane | 864, 480, 562, 408 | 767, 386, 499, 282 |
+| flow header row | height 38 | height 38 |
+
+The live page matches each number within 2 px. A header banner is outside this table.
+
+## Alternatives considered
+
+- **Automated pixel comparison** — the live data differs from the mockup's in places, so it would
+  fail on noise or need a tolerance that hides real differences.
+- **Serve the mockup's markup as the page** — it has no live reload, actions, parked state or CSP
+  safety (inline script and `style`).
+- **Another round of feature rules without pictures** — that is how the earlier steps passed and
+  the page still differed.
+
+## Acceptance criteria
+
+- [ ] `tests/js/parity_shots.js` produces the pairs of section 1 (three campaigns, three sizes,
+  light and dark, every round, every item kind, hover previews, highlighted finding) with no
+  unexplained `missing` state.
+- [ ] The test record has the final table with every difference seen, each `fix` or `keep`, and
+  every `keep` names live data, accessibility or a dated human decision.
+- [ ] The pairs taken after the fixes were all looked at, and they show no difference that is not
+  a `keep` row.
+- [ ] Every `fix` row of section 3 is true on the live page.
+- [ ] At 1280x680 and 1440x900 the boxes of section 4 match within 2 px.
+- [ ] At 1280x680 and larger there is no page scroll and nothing overflows sideways, for a
+  running, a parked, a merged campaign and one with more than 20 findings, also with a long item
+  open.
+- [ ] At 390x844 there is no sideways page overflow, the `Campaigns` link is reachable and every
+  target in `#drill` is at least 44 px high and wide.
+- [ ] The page logs no CSP violation or console error in any captured state, in either theme.
+- [ ] The home, roadmap and "Across all campaigns" views look as before.
+
+## Test plan
+
+No new `tests/test_*.py` module. The existing ones are extended and keep their speed-tier markers
+(`tests/test_dashboard_layout.py` is `pytestmark = pytest.mark.fast`).
+`python3 tools/test_tiers.py --check` exits 0.
+
+**Automated tests**
+
+- `tests/test_dashboard_layout.py`, headless Chromium:
+  - the boxes of section 4 at 1280x680 and 1440x900, within 2 px, for the merged four-round, the
+    running, the parked and the more-than-20-findings fixtures;
+  - the same numbers measured on `docs/design/run-page-mockup.html` itself, so the table cannot
+    drift from the mockup;
+  - no page scroll or sideways overflow for those four at both sizes, also with a long item open;
+    at 390x844 no sideways overflow and the 44 px targets;
+  - existing assertions about `←`, `Legend`, the identity line height, gaps and margins updated
+    to this spec.
+- `tests/js/page_logic.test.js`, `runpage.test.js` and `runpanels.test.js` (and `runitems.test.js`
+  if an item changes): identity line without `←`, with the cost order and no `updated` text on a
+  successful load; no `Legend` button; Triage idle wording; line classes; send-back and Merged
+  wording; time-panel hint; group labels. Each further `fix` row that changes page logic gets an
+  assertion here.
+- `tests/test_dashboard_assets.py`: the CSP and colour checks pass; the back-link assertion is
+  updated.
+
+The layout tests skip without a Chromium. They must be seen to run, not skip, before `done`: set
+`NW_CHROMIUM` if it is not found (a Playwright copy is under `~/.cache/ms-playwright`).
+
+**Manual verification**
+
+1. Serve the worktree's page on a free loopback port with `uv run nw dashboard`.
+2. Run `node tests/js/parity_shots.js <chromium> <url> <out dir>`; open every pair and fill the
+   table (section 2). Fix, run it again, look again.
+3. On the live page try hover, click, highlight, round switching and both themes beside the
+   mockup, and watch the console for CSP and script errors.
+4. Check a running campaign, a parked one (card and chart) and one with more than 20 findings at
+   1280x680 and 390x844.
+5. Write the final table and the pairs looked at under `### Test record`.
+
+Expected: both pages look the same apart from the `keep` rows.
+
+**Regression guard**
+
+The affected tests pass at the queue's close gate; the home, roadmap and aggregate tests pass
+without edits.
+
+## Rollout / migration
+
+No data migration and no API change. Restarting the dashboard service picks up the page.
+
+## Split remainders
+
+None.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass; manual steps performed.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
