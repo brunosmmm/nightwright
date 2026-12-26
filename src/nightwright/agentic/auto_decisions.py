@@ -6,7 +6,10 @@ deferral record in `state.deferrals` (`{key, text, text_sha256, how_to_check, at
 and a `pending` line in the spec. Nothing here ever ticks a box."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
+
+import yaml
 
 from .. import postmerge as PM
 from ..specmeta import sections, split_frontmatter
@@ -22,7 +25,10 @@ A criterion marked `(post-merge)` can only be checked after merge. Leave its box
 leave the Definition of done "Acceptance criteria" box unticked; tick everything else that is
 true and leave the spec status `in-progress`. None of these is a finding, and the close step
 records the pending checks and sets `done`. A post-merge check is not a Test plan step: "Test
-plan executed" covers only the steps that can run before merge."""
+plan executed" covers only the steps that can run before merge.
+
+A reviewer reports such a criterion in `ac_assessment` as not met (never as met), raises no
+finding for it and does not answer `fix` on its account."""
 
 
 def effective(cfg, project) -> tuple[dict, list[str]]:
@@ -52,6 +58,53 @@ def effective(cfg, project) -> tuple[dict, list[str]]:
     return out, problems
 
 
+# ---- review -----------------------------------------------------------------------------------
+
+def _plain(text) -> str:
+    return PM.one_line(text).replace(PM.MARKER, "").replace("`", "").strip(" .").lower()
+
+
+def _names(entry_ac, criteria: list[dict]) -> list[dict]:
+    """The criteria an `ac_assessment` entry's `ac` names: by its `AC<n>` key, else by text
+    (equal, or one contains the other with length >= 8)."""
+    key = re.match(r"\s*AC[\s-]?(\d+)\b", str(entry_ac or ""), re.I)
+    if key:
+        return [c for c in criteria if c["n"] == int(key.group(1))]
+    a, out = _plain(entry_ac), []
+    for c in criteria:
+        for b in (_plain(c["text"]), _plain(c["text"].split("Check:")[0])):
+            if a and b and (a == b or (a in b and len(a) >= 8) or (b in a and len(b) >= 8)):
+                out.append(c)
+                break
+    return out
+
+
+def mark_postmerge(cfg, state: dict, assessment):
+    """A reviewer's `ac_assessment` with `post_merge: true` on each unmet entry that names only
+    criteria the close may accept unticked, so that it makes no finding. `met` stays false.
+    The key is the queue's alone: a reviewer's own is dropped."""
+    if not isinstance(assessment, list):
+        return assessment
+    out = [{k: v for k, v in e.items() if k != "post_merge"} if isinstance(e, dict) else e
+           for e in assessment]
+    if not effective(cfg, state.get("project"))[0]["accept_postmerge"]:
+        return out
+    worktree = (state.get("repo") or {}).get("worktree")
+    rel = (state.get("spec") or {}).get("rel_path")
+    if not worktree or not rel:
+        return out
+    try:
+        criteria = PM.criteria(_body((Path(worktree) / rel).read_text(encoding="utf-8")))
+    except (OSError, ValueError, yaml.YAMLError):
+        return out
+    for e in out:
+        if isinstance(e, dict) and e.get("met") is False:
+            named = _names(e.get("ac"), criteria)
+            if named and all(c["marked"] and c["how"] and not c["ticked"] for c in named):
+                e["post_merge"] = True
+    return out
+
+
 # ---- close step -------------------------------------------------------------------------------
 
 def _body(text: str) -> str:
@@ -62,9 +115,20 @@ def _render(record: dict, campaign: str) -> str:
     return PM.render_line(record["key"], campaign, record["how_to_check"])
 
 
-def base_lines(root, ref: str, rel: str) -> list[str]:
-    """The post-merge lines of the spec on the base branch; none when it is not there."""
-    r = git.git(root, "show", f"{ref}:{rel}", check=False)
+def base_lines(worktree, ref: str, rel: str) -> list[str]:
+    """The post-merge lines the branch inherited: those of the spec at `merge-base(HEAD, ref)`
+    (at `ref` when there is none), under its old name when the branch renamed it. A newer base
+    line is the rebase's to deliver. None when the spec is not there."""
+    mb = git.git(worktree, "merge-base", "HEAD", ref, check=False)
+    if mb.returncode == 0 and mb.stdout.strip():
+        ref = mb.stdout.strip()
+    renames = git.git(worktree, "diff", "-M", "--name-status", "--diff-filter=R", ref, "HEAD",
+                      "--", "docs/specs/", check=False)
+    for line in renames.stdout.splitlines() if renames.returncode == 0 else ():
+        parts = line.split("\t")
+        if len(parts) == 3 and parts[2] == rel:
+            rel = parts[1]
+    r = git.git(worktree, "show", f"{ref}:{rel}", check=False)
     return PM.ac_lines(r.stdout) if r.returncode == 0 else []
 
 
@@ -131,6 +195,9 @@ def recompute(cfg, state: dict, worktree, rel: str, base: list[str], ledger_cmd:
                for c in accepted if c["key"] not in covered]
     if records != old:
         _save(cfg, state, records)
+    # logged before the spec write and the commit, so that neither failing can lose it
+    _log_accepted(cfg, cid, [r for r in records if (r["key"], r["text_sha256"]) not in known],
+                  events)
     want = [_render(r, cid) for r in records]
     drop = {_render(r, cid) for r in old} - set(base) - set(want)
     have = set(PM.ac_lines(text))
@@ -143,19 +210,25 @@ def recompute(cfg, state: dict, worktree, rel: str, base: list[str], ledger_cmd:
         set_spec_status(path, "done")
     if path.read_text(encoding="utf-8") != text:
         _commit(worktree, rel, cid, ledger_cmd, events)
-    if records and not old:                         # no item lock held: `record` takes its own
-        keys = ", ".join(r["key"] for r in records)
-        try:
-            DEC.record(cfg, campaign=cid, by="queue", kind="other", rule="close.postmerge",
-                       action=f"accept {keys} as post-merge checks",
-                       rationale=f"accept_postmerge: {keys} left pending. Undo: before merge, set "
-                                 "accept_postmerge: false and re-run close; after merge, run the "
-                                 "check and record it with `nw spec postmerge`, or revert the "
-                                 "merge.")
-        except (ValueError, OSError) as e:
-            events.append(("finding", {
-                "persona": "close", "severity": "major", "gate": "bookkeeping",
-                "title": "post-merge decision not recorded", "detail": str(e), "files": []}))
+
+
+def _log_accepted(cfg, cid: str, new: list[dict], events: list) -> None:
+    """One `by: queue` decision for the newly accepted records. No item lock may be held:
+    `record` takes its own."""
+    if not new:
+        return
+    keys = ", ".join(r["key"] for r in new)
+    try:
+        DEC.record(cfg, campaign=cid, by="queue", kind="other", rule="close.postmerge",
+                   action=f"accept {keys} as post-merge checks",
+                   rationale=f"accept_postmerge: {keys} left pending. Undo: before merge, set "
+                             "accept_postmerge: false and re-run close; after merge, run the "
+                             "check and record it with `nw spec postmerge`, or revert the "
+                             "merge.")
+    except (ValueError, OSError) as e:
+        events.append(("finding", {
+            "persona": "close", "severity": "major", "gate": "bookkeeping",
+            "title": "post-merge decision not recorded", "detail": str(e), "files": []}))
 
 
 def _commit(worktree, rel: str, cid: str, ledger_cmd: str | None, events: list) -> None:
@@ -232,17 +305,24 @@ def capture_followups(cfg, state: dict, events: list) -> None:
     _save(cfg, state, records)
 
 
-def settle_followups(cfg) -> None:
-    """The tick's retry: MERGED campaigns that still have a record without an idea."""
+def settle_followups(cfg) -> list[tuple[str, str]]:
+    """The tick's retry: MERGED campaigns that still have a record without an idea. One
+    campaign's error never stops the others; returns `(campaign, error)` pairs."""
+    errors: list = []
     for st in store.list_campaigns(cfg, include_terminal=True, state="MERGED"):
         if all(r.get("idea_id") for r in st.get("deferrals") or []):
             continue
-        with store.item_lock(cfg, st["id"]):
-            st = store.read_state(cfg, st["id"])
-            events: list = []
-            capture_followups(cfg, st, events)
-            for etype, payload in events:
-                store.append_event(cfg, st["id"], etype, payload)
+        cid = st["id"]
+        try:
+            with store.item_lock(cfg, cid):
+                st = store.read_state(cfg, cid)
+                events: list = []
+                capture_followups(cfg, st, events)
+                for etype, payload in events:
+                    store.append_event(cfg, cid, etype, payload)
+        except Exception as e:                  # noqa: BLE001 — the others still get theirs
+            errors.append((cid, f"{type(e).__name__}: {e}"))
+    return errors
 
 
 def show_lines(cfg, state: dict) -> list[str]:

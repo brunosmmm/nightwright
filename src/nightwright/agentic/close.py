@@ -957,7 +957,7 @@ def _postmerge_step(cfg, state: dict, c: dict, rel: str,
     if c["policy"] != "merge" and git.git(c["root"], "rev-parse", "--verify", "--quiet",
                                           remote_ref, check=False).returncode == 0:
         ref = remote_ref
-    base = AD.base_lines(c["root"], ref, rel)
+    base = AD.base_lines(worktree, ref, rel)
     problems = AD.section_problems(state, path.read_text(encoding="utf-8"), base)
     if problems:
         return False, _dod_gate(problems), base

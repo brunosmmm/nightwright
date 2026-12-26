@@ -163,6 +163,7 @@ def unmet_acs(verdicts: dict) -> list:
     for v in (verdicts or {}).values():
         for e in (v or {}).get("ac_assessment") or []:
             if isinstance(e, dict) and e.get("met") is False and e.get("ac") \
+                    and not e.get("post_merge") \
                     and e["ac"] not in out:
                 out.append(e["ac"])
     return out

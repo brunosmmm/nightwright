@@ -244,6 +244,10 @@ tick retries until `idea_id` is set.
 - Loop 2: the test fixture's config now sets a sandboxed `specs_dir`.
   `tests/test_specs_dir.py` and `tests/test_postmerge_checks.py` — 37 passed; `spec_lint` and
   `test_tiers.py --check` exit 0. The rest of the affected set was left to gating.
+- Loop 3, after review: `tests/test_postmerge_checks.py`, `tests/test_specs_dir.py`,
+  `tests/test_agentic_close.py`, `tests/test_agentic_personas.py` and
+  `tests/test_agentic_config_reload.py` — pass; `spec_lint` and `test_tiers.py --check` exit 0.
+  The affected tests were left to gating.
 
 ### As shipped (2026-12-26)
 
@@ -258,6 +262,14 @@ tick retries until `idea_id` is set.
   setting is on; the six persona templates also state the rule.
 - `nw campaign show` always prints the setting; `--json` carries it as `auto_decisions`.
 - A `.nw/project.yaml` with `auto_decisions` is rejected as an unknown key.
+- A reviewer's unmet `ac_assessment` entry that names only unticked, marked criteria with
+  `Check:` text makes no finding while the setting is on. The queue flags it `post_merge` when
+  it stores the verdict; `met` stays false.
+- The close gate's "base branch" lines are those at `merge-base(HEAD, base)`, under the spec's
+  old name when the branch renamed it, so a result recorded on base after the fork arrives with
+  the rebase instead of failing the gate.
+- A decision is recorded for every newly accepted (key, text hash), before the spec is written
+  and committed.
 
 ## Rollout / migration
 

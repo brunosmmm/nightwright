@@ -518,6 +518,7 @@ def _review_findings(cfg, st: dict, overridden: bool = True) -> tuple[list, list
     for v in valid.values():
         for e in v.get("ac_assessment") or []:
             if isinstance(e, dict) and e.get("met") is False and e.get("ac") \
+                    and not e.get("post_merge") \
                     and e["ac"] not in unmet:
                 unmet.append(e["ac"])
     return tri["blocking"] + tri["advisory"], unmet, set(tri["synthetic"])

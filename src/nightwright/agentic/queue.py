@@ -956,7 +956,8 @@ def triage_reviews(verdicts: dict, profile: dict, waived=(), human_waived=(),
                          "title": brief or f"{p} returned fix without findings", "detail": None,
                          "files": [], "ac": None, "category": None, "synthetic": True})
         for j, entry in enumerate(v.get("ac_assessment") or []):
-            if not isinstance(entry, dict) or entry.get("met") is not False:
+            if not isinstance(entry, dict) or entry.get("met") is not False \
+                    or entry.get("post_merge"):        # SPEC-0675: unmet until after merge
                 continue
             hit = next((a for a in attest_all if _exact(a, entry.get("ac"))), None)
             if hit is not None:
@@ -5738,7 +5739,8 @@ def _synthetic_failure(error: str) -> RunResult:
                      verdict_ok=False, result_text=error, raw_path=None)
 
 
-def _store_verdicts(state: dict, profile: dict, counters: dict, results, enf=None) -> bool:
+def _store_verdicts(state: dict, profile: dict, counters: dict, results, enf=None,
+                    cfg=None) -> bool:
     """Merge this pass's valid verdicts into `last_review.verdicts` (overwriting a retried
     reviewer's entry) and refresh `run` / `runs` / `loop`. True when any verdict was stored.
     SPEC-0554: `enf` (a delta-mode packet's `packet.enforcement`) makes the stored findings
@@ -5757,7 +5759,7 @@ def _store_verdicts(state: dict, profile: dict, counters: dict, results, enf=Non
                  "fix_brief": v.get("fix_brief"),
                  "findings": [f for f in v.get("findings") or [] if isinstance(f, dict)]}
         if "ac_assessment" in v:
-            entry["ac_assessment"] = v["ac_assessment"]
+            entry["ac_assessment"] = AD.mark_postmerge(cfg, state, v["ac_assessment"])
         if "coverage_assessment" in v:
             entry["coverage_assessment"] = v["coverage_assessment"]
         if enf is not None:
@@ -6009,7 +6011,7 @@ def _apply_reviews(ctx, state, profile, counters, res, row, events, finish):
         # valid verdict (one reviewer: state unchanged, as SPEC-0187).
         if multi:
             _store_verdicts(state, profile, counters, res.reviews,
-                            PK.enforcement(cfg, state) if PK.on(state) else None)
+                            PK.enforcement(cfg, state) if PK.on(state) else None, cfg)
         with store.item_lock(cfg, cid):
             for etype, payload in events:
                 store.append_event(cfg, cid, etype, payload)
@@ -6021,7 +6023,7 @@ def _apply_reviews(ctx, state, profile, counters, res, row, events, finish):
             "reason": "config_invalid", "detail": f"project config: {bad.error}",
             "resume_to": "REVIEWING"})
     _store_verdicts(state, profile, counters, res.reviews,
-                    PK.enforcement(cfg, state) if PK.on(state) else None)       # SPEC-0554
+                    PK.enforcement(cfg, state) if PK.on(state) else None, cfg)  # SPEC-0554
     _note_deep_close(state, profile, res, events)                      # SPEC-0553
     if res.step.held:
         # SPEC-0345: the persona cap held part of the fan-out; no routing until every reviewer
@@ -8076,7 +8078,8 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     except Exception as e:           # never let the repair step cost the tick
         journal(cfg, "decision_record_failed", error=str(e))
     try:
-        AD.settle_followups(cfg)     # SPEC-0675: follow-up ideas a merge could not capture
+        for cid, error in AD.settle_followups(cfg):   # SPEC-0675: ideas a merge missed
+            journal(cfg, "postmerge_followup_failed", campaign=cid, error=error)
     except Exception as e:           # never let the repair step cost the tick
         journal(cfg, "postmerge_followup_failed", error=str(e))
 
