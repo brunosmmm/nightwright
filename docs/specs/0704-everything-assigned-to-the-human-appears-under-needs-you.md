@@ -2,7 +2,7 @@
 id: SPEC-0704
 title: "Every question waiting on the human is one escalation record: shown under Needs you, answered once, and its asker is woken"
 short_title: "Human questions always on the dashboard"
-status: draft
+status: accepted
 owner: user
 created: 2026-12-26
 tags: [agentic, dashboard, escalations, steward, conductor]
