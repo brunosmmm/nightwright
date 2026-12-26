@@ -6,6 +6,7 @@ import os
 import click
 from rich.table import Table
 
+from . import cli_constants as K
 from .. import completion as C
 from .. import render as R
 from ..console import console
@@ -39,7 +40,7 @@ def mailbox_group():
                    "(with hosts enrolled: human@<host> | steward:<Project>@<host>)")
 @click.option("--from", "frm", default=None, shell_complete=complete_address,
               help="sender (default: $NW_MAILBOX_ADDR)")
-@click.option("--kind", type=click.Choice(M.KINDS), default="info", show_default=True)
+@click.option("--kind", type=click.Choice(K.MAILBOX_KINDS), default="info", show_default=True)
 @click.option("--campaign", default=None, shell_complete=C.complete_campaign_id,
               help="campaign this message is about")
 @click.option("--no-campaign", is_flag=True,

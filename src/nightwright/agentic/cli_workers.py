@@ -6,6 +6,7 @@ import click
 from rich.table import Table
 from rich.text import Text
 
+from . import cli_constants as K
 from ..console import console
 from ..render import err_console, warn
 from ..report import _dump_json
@@ -79,7 +80,7 @@ def _update(cfg, fn):
 @click.option("--ssh", "dest", required=True, help="ssh destination, e.g. me@box")
 @click.option("--kinds", default=None, metavar="KIND[,KIND]",
               help="job kinds the worker takes: gate, persona (default gate)")
-@click.option("--slots", type=click.IntRange(WK.MIN_SLOTS, WK.MAX_SLOTS), default=1,
+@click.option("--slots", type=click.IntRange(K.WORKER_MIN_SLOTS, K.WORKER_MAX_SLOTS), default=1,
               show_default=True, help="gate slots on the worker")
 @click.option("--nw", "nw_cmd", default="nw", show_default=True,
               help="first word of the remote command: `nw` or a path ending in /nw, as a forced "
@@ -141,7 +142,7 @@ def _kinds(kinds: str) -> list[str]:
 @click.argument("name")
 @click.option("--ssh", "dest", required=True, metavar="USER@HOST",
               help="the dedicated worker account, never root, e.g. nw@box")
-@click.option("--slots", type=click.IntRange(WK.MIN_SLOTS, WK.MAX_SLOTS), default=1,
+@click.option("--slots", type=click.IntRange(K.WORKER_MIN_SLOTS, K.WORKER_MAX_SLOTS), default=1,
               show_default=True, help="gate slots on the worker")
 @click.option("--install-key", is_flag=True,
               help="append the forced-command line for the worker key (agentic.workers.key) "
@@ -360,7 +361,7 @@ def workers_check(cfg, name, as_json, auth, slurm=False):
 
 @workers_group.command("set")
 @click.argument("name")
-@click.option("--slots", type=click.IntRange(WK.MIN_SLOTS, WK.MAX_SLOTS), default=None,
+@click.option("--slots", type=click.IntRange(K.WORKER_MIN_SLOTS, K.WORKER_MAX_SLOTS), default=None,
               help="gate slots on the worker; raising applies on the next tick, lowering "
                    "lets held slots drain (SPEC-0390)")
 @click.option("--kinds", default=None, metavar="KIND[,KIND]",

@@ -13,6 +13,7 @@ import sys
 
 import click
 
+from . import cli_constants as K
 from ..console import console
 from ..report import _dump_json
 from . import gate_jobs as J
@@ -85,7 +86,7 @@ def _report(cfg, rec: dict, as_json: bool, reused: bool = False) -> int:
               help="worktree to gate (default: cwd); HEAD, or a stash commit of a dirty tree")
 @click.option("--branch", default=None, help="gate this branch's tip instead of a worktree")
 @click.option("--base", default=None, help="base ref for NW_BASE (default: merge.base)")
-@click.option("--tier", default="loop", type=click.Choice(J.TIERS), show_default=True,
+@click.option("--tier", default="loop", type=click.Choice(K.GATE_TIERS), show_default=True,
               help="which project gates run")
 @click.option("--cmd", "cmds", multiple=True,
               help="ad-hoc gate command (repeatable; replaces the project gates)")
@@ -168,7 +169,7 @@ def gate_run(cfg, project, worktree, branch, base, tier, cmds, cpus, mem, licens
 
 @gate_group.command("_exec", hidden=True)
 @click.argument("job_id")
-@click.option("--wait-s", type=float, default=J.DEFAULT_WAIT_S)
+@click.option("--wait-s", type=float, default=K.GATE_DEFAULT_WAIT_S)
 @click.pass_obj
 @_in_session("gate")
 def gate_exec(cfg, job_id, wait_s):

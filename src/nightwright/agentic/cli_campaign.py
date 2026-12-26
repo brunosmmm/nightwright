@@ -12,6 +12,7 @@ import click
 from rich.table import Table
 from rich.text import Text
 
+from . import cli_constants as K
 from .. import completion as C
 from .. import render as R
 from .. import worknames as WN
@@ -1034,7 +1035,7 @@ def attach(campaign_group):
         console.print(f"[green]✓[/] note #{rec['seq']} ← {campaign}")
 
     @campaign_group.command("export")
-    @click.option("--format", "fmt", type=click.Choice(CE.FORMATS), default="jsonl",
+    @click.option("--format", "fmt", type=click.Choice(K.EXPORT_FORMATS), default="jsonl",
                   show_default=True, help="jsonl and csv always; parquet needs pyarrow")
     @click.option("--out", "out", type=click.Path(file_okay=False), default=None,
                   help="export directory (must not exist or be empty); default "
@@ -1043,7 +1044,7 @@ def attach(campaign_group):
     @click.option("--since", type=click.DateTime(["%Y-%m-%d"]), default=None,
                   help="only campaigns created on or after YYYY-MM-DD (configured timezone)")
     @click.option("--terminal-only", is_flag=True, help="only MERGED / HANDED_OFF / ABANDONED")
-    @click.option("--table", type=click.Choice(CE.TABLES), default=None,
+    @click.option("--table", type=click.Choice(K.EXPORT_TABLES), default=None,
                   help="with --stdout: the one table to print")
     @click.option("--stdout", "to_stdout", is_flag=True,
                   help="print --table as jsonl or csv instead of writing files")
@@ -1105,7 +1106,7 @@ def attach(campaign_group):
 
     @campaign_group.command("prompt", hidden=True)
     @click.argument("campaign", shell_complete=C.complete_campaign_id)
-    @click.argument("persona", type=click.Choice(sorted(_persona_names())))
+    @click.argument("persona", type=click.Choice(K.PERSONA_NAMES))
     @click.pass_obj
     def campaign_prompt(cfg, campaign, persona):
         """Print the prompt a persona would get for this campaign, without running it
@@ -1134,8 +1135,3 @@ def attach(campaign_group):
         sys.stdout.write(PS.build_prompt(persona, ctx))
 
     return campaign_group
-
-
-def _persona_names():
-    from .personas import PERSONAS
-    return list(PERSONAS)

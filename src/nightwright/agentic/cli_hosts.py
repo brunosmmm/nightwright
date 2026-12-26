@@ -47,9 +47,11 @@ def _update(cfg, fn):
         raise click.ClickException(str(e))
 
 
-_MAX_CAMPAIGNS = F.MAX_CAMPAIGNS
-_clean_str = F.clean_str                    # SPEC-0530: shared with the relay's status cache
-_clean_campaigns = F.clean_campaigns
+def __getattr__(name):
+    """`_MAX_CAMPAIGNS` on demand: binding it here would import federation at startup."""
+    if name == "_MAX_CAMPAIGNS":
+        return F.MAX_CAMPAIGNS
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 @hosts_group.command("add")
@@ -203,8 +205,8 @@ def hosts_check(cfg):
             click.echo(f"{name} unreachable: bad status document")
             exit_code = 1
             continue
-        projects = [p for p in map(_clean_str, raw_projects) if p]
-        campaigns = _clean_campaigns(doc.get("campaigns"))
+        projects = [p for p in map(F.clean_str, raw_projects) if p]
+        campaigns = F.clean_campaigns(doc.get("campaigns"))
 
         def store_cache(recs_):
             for r in recs_:

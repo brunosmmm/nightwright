@@ -2,7 +2,7 @@
 id: SPEC-0698
 title: "nw startup: lazy imports for short commands, no heavy imports at decoration, nw --version"
 short_title: "Faster nw startup"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-26
 source_idea: none
@@ -65,6 +65,39 @@ file name; Python 3.12 keeps working.
 6. Keep the names tests patch (`cli.load_config`, 34 uses) and keep `.commands` complete
    (`completion.py:607`, `cli.py:509`).
 
+### As shipped
+
+- Lazy mode is an allowlist (`cli._is_short_lived`): `--help`, `--version`, the bare dashboard and
+  completion, the short top-level commands, and named subcommands of `campaign`, `escalations`,
+  `hosts`, `mailbox`, `queue`, `spec` and `workers`. `--follow`/`-f`, `review --fix`,
+  `digest --prose`, `doctor` and anything not listed stay eager. A new short command is eager
+  until it is added.
+- The GC is disabled for the `nw` entry whatever the mode, then frozen and re-enabled at the end
+  of `cli.py`. A failed import ends the process, so there is no separate restore path (a `try`
+  would also make the imports inside it eager).
+- Decorator constants are in `agentic/cli_constants.py`. The persona tables are built by
+  `personas._tables()` behind a module `__getattr__`. Persona and config YAML already used
+  `yamlio.safe_load` (through `specmeta.load_yaml`), so nothing changed there.
+- Lazy mode breaks an import made only for its side effect: `nw spec schemes` printed nothing
+  because the built-in export schemes never registered. `export_schemes/__init__.py` now uses the
+  names. The eager-versus-lazy output comparison in `tests/test_cli_startup.py` guards this; add
+  new short commands to its `READ_ONLY` list.
+- `NwRootGroup` re-raises click's exit exceptions before naming `org_write`'s exception.
+- On 3.12 `--help` of an agentic group still imports the queue and so parses the personas.
+- `queue --help` still imports every `cli_*.py` module (no LazyGroup: help is under 350 ms).
+
+### Measured (CPU ms, median, load average about 19, base `nwperf/base` against this change)
+
+| command | before | after |
+| --- | --- | --- |
+| `--help` | 1059 | 285 |
+| `idea --help` | 570 | 279 |
+| `queue --help` | 1156 | 352 |
+| `queue list --help` | 1160 | 345 |
+| `projects config` | 1226 | 478 |
+| `workers list` | 1177 | 474 |
+| `--version` | exit 2 | 212 |
+
 ## Alternatives considered
 
 - **LazyGroup everywhere** - large change to command registration for what lazy mode gives.
@@ -72,14 +105,14 @@ file name; Python 3.12 keeps working.
 
 ## Acceptance criteria
 
-- [ ] Every command's `--help` works in lazy mode, checked in one subprocess.
-- [ ] A set of real read-only commands runs in lazy mode against a synthetic data dir.
-- [ ] On 3.15, `nw --help` does not load `nightwright.agentic.queue`.
-- [ ] Long-running commands and `--follow` run eager; importing `nightwright.cli` leaves the lazy
+- [x] Every command's `--help` works in lazy mode, checked in one subprocess.
+- [x] A set of real read-only commands runs in lazy mode against a synthetic data dir.
+- [x] On 3.15, `nw --help` does not load `nightwright.agentic.queue`.
+- [x] Long-running commands and `--follow` run eager; importing `nightwright.cli` leaves the lazy
       mode unchanged.
-- [ ] `nw --version` exits 0 and prints the version.
-- [ ] Moved constants equal the originals; no persona YAML is parsed on `--help`.
-- [ ] Python 3.12 behaves as before.
+- [x] `nw --version` exits 0 and prints the version.
+- [x] Moved constants equal the originals; no persona YAML is parsed on `--help`.
+- [x] Python 3.12 behaves as before.
 
 ## Test plan
 
@@ -89,6 +122,11 @@ file name; Python 3.12 keeps working.
 - **Manual verification:** `python -X importtime` and CPU time of `nw --help` and `nw idea --help`
   before and after; a shell completion smoke check.
 - **Regression guard:** existing CLI, completion, config and persona tests.
+
+**Run:** `tests/test_cli_startup.py` 46 passed on 3.15; 44 passed, 2 skipped on 3.12. CLI,
+completion, persona, doctor, export, mailbox, workers, conductor and federation test files
+passed. Manual: the CPU table above, `python -X importtime`, and a bash completion smoke check
+(`nw queue <TAB>`, `nw mailbox send --kind <TAB>`).
 
 ## Rollout / migration
 
