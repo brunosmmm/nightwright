@@ -2,9 +2,10 @@
 id: SPEC-0693
 title: "Messages and remaining terminal views name project, idea and spec"
 short_title: "Names in messages and terminal views"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 milestone: "M9: agentic workflow"
 tags: [cli, tui]
 kind: feature
