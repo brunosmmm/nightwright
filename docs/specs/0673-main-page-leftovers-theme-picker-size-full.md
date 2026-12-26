@@ -94,7 +94,8 @@ header's number, the cause is in the data path, not the height cap: fix that too
   entered (the `visited` set it already computes, without `None`).
 - `tests_passed`: walk the transitions in `seq` order, keeping the previous `to` state and ignoring
   `WAITING`. It becomes true on a transition to `REVIEWING` or `CLOSING` whose previous state is
-  `GATING`, and false again on a transition to `IMPLEMENTING`. A park between the gate and the next step
+  `GATING`, and false again on a transition to `IMPLEMENTING`, `GATING` or `TRIAGING` (new code, a new
+  test run, or a failed gate, including the close step's). A park between the gate and the next step
   therefore does not count as a pass.
 
 `cardModel`'s `why` for a card that is neither waiting nor held on a red main:
@@ -128,8 +129,12 @@ limit. `get()` is unchanged.
 - `isStale()` measures from the last successful check whenever there has been one. The `visibleSince`
   grace applies only before the first successful check.
 - A page that holds a document and whose last successful check is over `STALE_S` old reads `stale` also
-  while the server answers "loading": greyed content and the existing banner
-  `No update for <N> s: data as of <time>.`
+  while the server answers "loading": greyed content, plus the data's time. On the main page `#banner`
+  is hidden (`body.home #banner` in `static/app.css`), so the alarm bar (`alarm()` in `static/home.js`)
+  reads `‖ No new data for <age>. What you see is old: data as of <time>.`; `app.js` passes the
+  server-clock time of the last successful check (`asOfMs()`, formatted as in the banner) to
+  `home.update`. Every other page keeps the `#banner` text `No update for <N> s: data as of <time>.`
+  Before the first successful check there is no data time, and the alarm bar leaves that part out.
 - Becoming visible redraws the connection state at once, before the poll answers. The next successful
   check (200, 304 or stream data) clears it.
 
@@ -160,7 +165,7 @@ A newly opened page has no document and shows the existing loading state until t
 - [ ] A card for a campaign parked before any step ran says "No step has run yet", not "The tests
   passed".
 - [ ] "The tests passed" appears only when the ledger shows a gate run followed by review or close with
-  no later build; "Review passed with N", "The build is ready" and "The spec was accepted" appear only
+  no later build, gate run or failed gate; "Review passed with N", "The build is ready" and "The spec was accepted" appear only
   under the conditions of the Design table.
 - [ ] A card whose `progress` is unavailable shows no claim about steps.
 - [ ] After more than the hold limit without a request and a refresh slower than the peek wait,
@@ -168,7 +173,7 @@ A newly opened page has no document and shows the existing loading state until t
   finishes they answer the new one.
 - [ ] A refresh that keeps failing on an over-limit document answers with the error, not "loading".
 - [ ] A tab shown again more than 60 s after its last successful check is greyed with the data's time
-  before any answer arrives, stays so while the server says "loading", and clears on the next
+  (on the main page visible in the alarm bar, elsewhere in the banner) before any answer arrives, stays so while the server says "loading", and clears on the next
   successful check.
 - [ ] Screenshots of the live page and the mockup were compared at 1440x900, 1280x680 and 390x844,
   light and dark, and no difference in these four points remains.
@@ -183,10 +188,12 @@ A newly opened page has no document and shows the existing loading state until t
     hidden-row count function (all fit, rows below, scrolled to the bottom, singular text); the card
     text table, including `at: null` with empty `ran`, a `progress` error, `close` without
     `tests_passed`, and a passed review; stale state on return to a visible tab with an old `lastOk`,
-    through a 503 "loading" answer, cleared by a 200 and by a 304.
+    through a 503 "loading" answer, cleared by a 200 and by a 304; on the main page the alarm bar's text,
+    including the data time.
   - `tests/test_dashboard_attempts.py`: `ran` and `tests_passed` for a park before any step, a normal
-    run, a failed gate, a park at the gate then resumed, a gate pass followed by a wait, and a new build
-    after a pass.
+    run, a failed gate, a park at the gate then resumed, a gate pass followed by a wait, a new build
+    after a pass, and a failed close gate after a pass, parked with `resume_to: CLOSING`, which gives
+    `tests_passed` false.
   - `tests/test_dashboard_snapshot.py`: `peek()` with an injected clock and a blocked builder, under and
     over the hold limit, after the builder finishes, and with a failing builder; `get()` unchanged.
   - Existing assertions that expect the old picker box, the visible-again grace or the exact `progress`
@@ -197,8 +204,8 @@ A newly opened page has no document and shows the existing loading state until t
      compare the header picker, the open delivered preview and the cards. Look at the roadmap header at
      the same sizes.
   3. Open the delivered preview, count the `.ls` buttons against the header, scroll to the bottom.
-  4. Leave a tab hidden for more than a minute, stop the server, show the tab: it must be greyed with
-     the data's time. Start the server again: it clears.
+  4. Leave a tab hidden for more than a minute, stop the server, show the tab: it must be greyed, and on
+     the main page the data's time must be visible in the alarm bar. Start the server again: it clears.
 - **Regression guard:** the affected tests pass at the queue's close gate; `python3 tools/spec_lint.py`
   exits 0.
 
