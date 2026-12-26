@@ -11,6 +11,7 @@ from test_agentic_e2e import make_cfg, run_cli
 from nightwright.agentic import forecast as FC
 from nightwright.agentic import history as H
 from nightwright.agentic import lease as L
+from nightwright.agentic import queue as Q
 from nightwright.agentic import roadmap_view as RV
 from nightwright.agentic import store as S
 from nightwright.agentic import waits as WT
@@ -61,7 +62,8 @@ def camp(cfg, cid, state, ledger=(), *, created=-60, project="P", spec="0001", *
     st = {"id": cid, "kind": "implement", "spec_id": f"ID-{cid}", "project": project,
           "state": state, "created_at": ts(created), "priority": 3,
           "repo": {"root": cfg.get("repo", ""), "base": "main", "branch": f"nw/{cid}"},
-          "spec": {"rel_path": f"docs/specs/{spec}-s.md"}, **extra}
+          "spec": spec if isinstance(spec, dict) else {"rel_path": f"docs/specs/{spec}-s.md"},
+          **extra}
     d = S.campaign_dir(cfg, cid)
     d.mkdir(parents=True, exist_ok=True)
     (d / "state.json").write_text(json.dumps(st))
@@ -204,7 +206,8 @@ def test_sample_selection_window_and_cache(cfg, monkeypatch):
     assert len(got) == 37
     window = FC.select(got, "P", False)
     assert len(window) == FC.WINDOW
-    assert max(s["stages"]["build"]["s"] for s in window) <= 60 * 60
+    # `w` (60 minutes, a day old) and a0..a28: the older a29..a34 (30 to 35 minutes) are out
+    assert sorted(x["stages"]["build"]["s"] / 60 for x in window) == [*range(1, 30), 60]
     assert [s["had_spec"] for s in FC.select(got, "P", True)] == [True]
     assert [s["project"] for s in FC.select(got, "O", False)] == ["O"]
     entries = json.loads(FC.samples_path(cfg).read_text())["campaigns"]
@@ -420,6 +423,85 @@ def test_proposed_spec_counts_review_time(cfg, runner):
     assert mins(build(cfg)["c"]["low"]) == 15 + 100
 
 
+# ---- sample kinds, slot holders, blockers ---------------------------------------------------
+
+def test_idea_campaigns_are_samples_and_are_forecast(cfg, runner):
+    for i in range(5):
+        past(cfg, f"idea{i}", day=i + 1, writing=30, kind="idea")
+        past(cfg, f"plain{i}", day=i + 1, build=500)
+    Path(cfg["org_ideas_file"]).write_text(
+        "#+TODO: IDEA | DROPPED\n* IDEA An idea\n:PROPERTIES:\n:ID: IDEA-900\n:END:\n")
+    queued(cfg, "new", kind="idea", spec_id=None, spec={}, idea={"id": "IDEA-900"})
+    got = build(cfg)["new"]
+    assert reason(got) is None and got["samples"] == 5
+    assert mins(got["low"]) == mins(got["high"]) == 30 + 100
+
+
+def test_a_past_spec_writing_visit_selects_the_writing_samples(cfg, runner):
+    for i in range(5):
+        past(cfg, f"w{i}", day=i + 1, writing=30, build=100)
+        past(cfg, f"plain{i}", day=i + 1, build=20)
+    camp(cfg, "c", "IMPLEMENTING", [move(-30, "QUEUED", "SPEC_WRITING"),
+                                    move(-10, "SPEC_WRITING", "IMPLEMENTING")], created=-30)
+    got = build(cfg)["c"]
+    assert got["samples"] == 5
+    assert mins(got["low"]) == mins(got["high"]) == 90 + 40
+
+
+@pytest.mark.parametrize("state, since, kind, why, starts", [
+    ("IMPLEMENTING", -900, "implement", "beyond_history", 40),     # the median of later stages
+    ("CLOSING", 0, "merge", "kind_not_forecast", 10)])
+def test_a_holder_without_a_time_still_occupies_its_slot(cfg, runner, state, since, kind, why,
+                                                         starts):
+    history(cfg)
+    running(cfg, "hold", state, since=since, kind=kind)
+    queued(cfg, "next")
+    got = build(cfg)
+    assert reason(got["hold"]) == why and reason(got["next"]) is None
+    assert mins(got["next"]["low"]) == mins(got["next"]["high"]) == starts + 100
+
+
+def test_blockers_named_by_spec_id_and_idea_id(cfg, runner):
+    history(cfg)
+    (Path(cfg["repo"]) / "docs" / "specs" / "0007-s.md").write_text(
+        "---\nid: SPEC-0007\ntitle: S7\nstatus: accepted\n---\n")
+    running(cfg, "byspec", spec_id="SPEC-0007", spec="0007")
+    running(cfg, "byidea", kind="idea", spec_id=None, idea={"id": "IDEA-901"},
+            spec={"id": "SPEC-0009"})
+    queued(cfg, "d1", after=[{"ref": "SPEC-0007", "kind": "spec"}])
+    queued(cfg, "d2", after=[{"ref": "IDEA-901", "kind": "idea"}])
+    for cid, ref in (("d1", "SPEC-0007"), ("d2", "IDEA-901")):
+        assert Q.waiting_on_ids(Q.backlog_readiness(cfg, S.read_state(cfg, cid))[1]) == [ref]
+    got = build(cfg)
+    assert all(reason(f) is None for f in got.values()), got
+    assert mins(got["d1"]["low"]) == 90 + 100 and mins(got["d2"]["low"]) == 90 + 200
+
+
+def test_unreadable_ledger_of_a_live_campaign(cfg, runner):
+    history(cfg)
+    history(cfg, 5, project="O", build=500)        # occupancy is over all projects
+    running(cfg, "bad")
+    queued(cfg, "next")
+    ledger = S.campaign_dir(cfg, "bad") / "ledger.jsonl"
+    ledger.unlink()
+    ledger.mkdir()                                  # reading it raises OSError
+    got = build(cfg)
+    assert reason(got["bad"]) == "ledger_unreadable"
+    assert reason(got["next"]) is None
+    assert (mins(got["next"]["low"]), mins(got["next"]["high"])) == (100 + 100, 540 + 100)
+    rows = {r["campaign"]: r for r in FC.report(cfg, now=at(0))["campaigns"]}
+    assert rows["bad"]["current"] is None
+
+
+def test_stale_lease_is_no_runner(cfg, runner):
+    history(cfg)
+    running(cfg, "run")
+    runner.heartbeat(dt.datetime.now().astimezone() - dt.timedelta(hours=1))
+    status = L.lease_status(cfg)
+    assert status["held"] and status["stale"]
+    assert reason(build(cfg)["run"]) == "runner_not_running"
+
+
 # ---- red main -------------------------------------------------------------------------------
 
 def test_red_main_holds_a_long_closing_campaign(cfg, runner):
@@ -448,6 +530,14 @@ def test_red_main_episode_fallbacks(cfg):
     assert FC.red_wait({"P": mine + [opened], "O": other}, "P", now) == pytest.approx(
         ((140 - 50) * 60, (260 - 50) * 60))
     assert FC.red_wait({"P": mine + [opened]}, "P", now) is False
+
+    # no longer than the 50 minutes elapsed, the last one exactly as long: never counted
+    short = [(at(-300), at(-290), 5), (at(-280), at(-270), 6), (at(-240), at(-190), 7)]
+    long = mine + other
+    want = pytest.approx(((140 - 50) * 60, (260 - 50) * 60))
+    assert FC.red_wait({"P": short + long + [opened]}, "P", now) == want
+    assert FC.red_wait({"P": short + mine + [opened], "O": other}, "P", now) == want
+    assert FC.red_wait({"P": short + other + [opened]}, "P", now) is False
 
 
 def test_main_red_beyond_history(cfg, runner):
@@ -492,6 +582,23 @@ def test_cli_forecast(cfg, runner, monkeypatch):
     bad = run_cli(cfg, monkeypatch, ["queue", "forecast", "--project", "nope"])
     assert bad.exit_code != 0 and "unknown project" in bad.output
     assert tree(cfg) == before
+
+
+def test_cli_forecast_orders_by_low_and_says_main_is_red(cfg, runner, monkeypatch):
+    history(cfg)
+    running(cfg, "aa", since=0)                             # about 100 minutes to go
+    running(cfg, "zz", "CLOSING", since=0)                  # about 10
+
+    def lines():
+        text = run_cli(cfg, monkeypatch, ["queue", "forecast"])
+        assert text.exit_code == 0, text.output
+        return text.output.splitlines()
+
+    green = lines()
+    assert [line.split()[0] for line in green] == ["zz", "aa"]
+    assert not any("main branch red" in line for line in green)
+    red(cfg, ("P", -3000, -2700), ("P", -2000, -1700), ("P", -1000, -700), ("P", -200, None))
+    assert all(line.endswith("main branch red") for line in lines())
 
 
 def test_cli_roadmap(cfg, runner, monkeypatch):

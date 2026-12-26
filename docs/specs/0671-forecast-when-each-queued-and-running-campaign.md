@@ -233,7 +233,8 @@ Text goes through Rich (SPEC-0185 guard).
 
 ### Test record (2026-12-25)
 
-- `uv run pytest -q tests/test_forecast.py tests/test_roadmap_view.py`: 95 passed.
+- `uv run pytest -q tests/test_forecast.py tests/test_roadmap_view.py`: 103 passed, after the tests
+  the review asked for were added.
 - `tests/test_waits.py`, `tests/test_waits_tick_integration.py`, `tests/test_dashboard_roadmap.py`,
   `tests/test_rich_output_guard.py`, `tests/test_agentic_queue_cli.py`: passed.
 - `python3 tools/test_tiers.py --check`: exit 0.
