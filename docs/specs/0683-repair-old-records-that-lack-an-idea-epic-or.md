@@ -2,7 +2,7 @@
 id: SPEC-0683
 title: "Repair old records that lack an idea, epic or project link"
 short_title: "Repair old links"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -193,24 +193,24 @@ specs are left for the remainder, which commits them together with the lint rule
 
 ## Acceptance criteria
 
-- [ ] Without `--yes`, `repair` and `restore` change no file, and `repair` prints every change and
+- [x] Without `--yes`, `repair` and `restore` change no file, and `repair` prints every change and
       every skip with its reason, as text and as `nw.links.repair.v1` JSON.
-- [ ] Each link fills from each of its sources, including a Breakdown line naming the spec id.
+- [x] Each link fills from each of its sources, including a Breakdown line naming the spec id.
       `none` is written only when no source names anything. A conflict, a date-rule failure with no
       other value (including a spec whose only claimant fails the rule) and an unexpressible epic
       write nothing.
-- [ ] Members recorded only as `parent`, only as `:EPIC:` or only in a Breakdown (by idea or by
+- [x] Members recorded only as `parent`, only as `:EPIC:` or only in a Breakdown (by idea or by
       spec id) get `parent` and `:EPIC:`; of two specs of one idea where one has `parent`, the other
       gets the same epic, never `none`; no spec body changes.
-- [ ] A spec edit changes only the two link lines; an idea write keeps `:UPDATED:`; a campaign
+- [x] A spec edit changes only the two link lines; an idea write keeps `:UPDATED:`; a campaign
       write keeps `updated_at` and every other field.
-- [ ] No record of a live campaign is written, including a branch-only spec and the base or outbox
+- [x] No record of a live campaign is written, including a branch-only spec and the base or outbox
       copy of its spec. Other projects' checkouts are written only with `--include-checkouts`, and
       `--only` limits writes to the named kinds.
-- [ ] A second `--yes` run changes nothing and creates no backup.
-- [ ] With an unreadable source, a registered project with a missing root, or no ideas, `--yes`
+- [x] A second `--yes` run changes nothing and creates no backup.
+- [x] With an unreadable source, a registered project with a missing root, or no ideas, `--yes`
       exits 1 and writes nothing.
-- [ ] `restore --yes` returns every unchanged file to its exact earlier bytes, also after an
+- [x] `restore --yes` returns every unchanged file to its exact earlier bytes, also after an
       interrupted run, and leaves and reports a file edited since, with exit 1.
 - [ ] (post-merge) The real outbox, idea and campaign records are repaired. Check: run
       `nw links repair --only outbox,ideas,campaigns --yes`, then the same plan shows no changes.
@@ -238,6 +238,44 @@ specs are left for the remainder, which commits them together with the lint rule
 - **Regression guard:** the existing `tests/test_identity.py`, `tests/test_links_check.py`, spec
   and queue tests pass at the queue's gates.
 
+### Test record (2026-12-26)
+
+- `uv run pytest -q tests/test_links_repair.py tests/test_completion.py tests/test_links_check.py
+  tests/test_identity.py tests/test_docs_two_pillars.py`: all passed. The affected tests were left
+  to gating.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
+- Manual, `uv run nw links repair --json` on the real data (plan only, 34 s, no unreadable source):
+  - Campaigns: 152 would be filled (108 from both sources, 44 from the spec only, 0 from `:SPEC:`
+    only), 15 have no source, 0 conflicts. This equals the later reading in Context
+    (167 = 108 + 44 + 15). It differs from 134 / 116 / 62 / 50 / 4 / 18 because that is an earlier,
+    smaller store (468 campaigns, now 475 or more).
+  - Internal specs: 114 missing `source_idea`, all planned (112 `none`, 2 ids), equal to the 114
+    in Context. 337 missing `parent`, equal to Context: 298 planned and 39 `reused_id`.
+  - Ideas: 56 without `:PROJECT:`, equal to Context: 37 planned and 19 `no_source`.
+  - Also planned: 39 `:EPIC:` values, 1 outbox `source_idea` and 19 outbox `parent`. 52
+    `source_idea` and 34 `parent` values in other projects' checkouts are skipped.
+- A second plan on the real data with the first plan's 660 changes applied in memory only (nothing
+  written) has 0 changes.
+
+### As shipped (2026-12-26)
+
+- The 39 internal specs skipped as `reused_id` for `parent` name a `source_idea` whose id was later
+  reused by an idea that records `:EPIC:`. The date rule blocks `none` for them, so they are left
+  for the split remainder to fill by hand.
+- A spec `source_idea` taken from a campaign's `idea.id` must pass both the campaign-time rule and
+  the spec-date rule, so no written value reads back as `reused_id_mismatch`.
+- In the plan, `kind` is `internal`, `outbox`, `checkout`, `idea` or `campaign`. `checkout` follows
+  `--only outbox` and is written only with `--include-checkouts`.
+- A spec file with no usable front matter is listed as `unexpressible`.
+- Ideas that share a spec because of a `source_idea` conflict are decided as one epic group.
+- A campaign idea link counted as `spec` or `both` uses the spec's recorded value, or a planned one
+  that does not merely repeat a `:SPEC:` claim. A `reused_id` campaign is counted under `none`.
+- A configured internal specs directory that does not exist also counts as an unreadable source.
+- The manifest has one entry per write, so a file written twice has two; `restore` groups them by
+  path.
+- The post-merge repair has not run. `accept_postmerge` is off for this campaign, so that criterion
+  is unticked and the status stays `in-progress`.
+
 ## Rollout / migration
 
 Land the command, then run it on the real store as in *Applying it*. Undo with `nw links restore`.
@@ -259,10 +297,10 @@ Land the command, then run it on the real store as in *Applying it*. Undo with `
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

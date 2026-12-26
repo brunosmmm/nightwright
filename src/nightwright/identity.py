@@ -114,6 +114,13 @@ def _campaign_kind(state) -> str:
     return "repair" if kind in RM.RED_KINDS else "work"
 
 
+@dataclass(frozen=True)
+class _Copy:
+    path: Path
+    fm: dict                    # this file's own front matter; {} without a usable one
+    where: str                  # internal | outbox | checkout | worktree
+
+
 @dataclass(eq=False)
 class _Spec:
     project: str
@@ -123,6 +130,7 @@ class _Spec:
     path: Path
     outbox: bool = False        # its `parent` was copied from `:EPIC:`
     branch_only: bool = False   # only in a live campaign's worktree: not delivered until merged
+    copies: tuple = ()          # every file read for it, as `_Copy` (SPEC-0683 repairs each)
 
     @property
     def key(self):
@@ -136,6 +144,7 @@ class Index:
         self.campaigns: list = []                   # newest first
         self.ideas: dict = defaultdict(list)        # id -> headings (several after an id reuse)
         self.unreadable = False
+        self.unreadable_sources: list = []          # which ones, for `nw links repair`
         self._met: dict = {}
         self._load_specs()
         self._load_campaigns()
@@ -148,38 +157,52 @@ class Index:
 
     # ---- loading ----------------------------------------------------------------------------
 
+    def _flag(self, source):
+        """A source could not be read."""
+        self.unreadable = True
+        if str(source) not in self.unreadable_sources:
+            self.unreadable_sources.append(str(source))
+
     def _read(self, path):
         """`_read_spec`, flagging a file that cannot be read or parsed."""
         fm, body = _read_spec(path)
         if fm == {} and not body:
-            self.unreadable = True
+            self._flag(path)
         return fm, body
 
-    def _add(self, project, sid, path, fm, body, *, outbox=False):
+    def _add(self, project, sid, path, fm, body, *, where="checkout"):
         old = self.specs.get((project, sid))
+        outbox = where == "outbox"
         if old is not None and not fm and not body:
             return                      # an unreadable repo copy does not replace the outbox one
+        copies = (*old.copies, _Copy(path, fm, where)) if old else (_Copy(path, fm, where),)
         if old is not None:             # the repo copy wins; keys it does not carry stay
             fm, outbox = {**old.fm, **fm}, old.outbox
-        self.specs[(project, sid)] = _Spec(project, sid, fm, body, path, outbox)
+        self.specs[(project, sid)] = _Spec(project, sid, fm, body, path, outbox, copies=copies)
 
     def _scan(self, directory, pattern="*.md"):
         try:
+            if Path(directory).exists():
+                os.listdir(directory)       # `glob` swallows a permission error
             return [p for p in sorted(Path(directory).glob(pattern))
                     if not p.name.endswith(".contract.md")]
         except OSError:
-            self.unreadable = True
+            self._flag(directory)
             return []
 
     def _load_specs(self):
         try:
             internal = _specs_dir(self.cfg)
         except ValueError:
-            internal, self.unreadable = None, True
+            internal = None
+            self._flag("internal specs directory")
+        if internal and not Path(internal).is_dir():
+            self._flag(internal)
         for path in self._scan(internal) if internal else []:
             if m := _INTERNAL_NAME_RE.match(path.name):
                 fm, body = self._read(path)
-                self._add(INTERNAL_PROJECT, f"SPEC-{m.group(1)}", path, fm or {}, body)
+                self._add(INTERNAL_PROJECT, f"SPEC-{m.group(1)}", path, fm or {}, body,
+                          where="internal")
         try:
             outbox = outbox_dir(self.cfg)
         except (KeyError, TypeError):
@@ -187,11 +210,12 @@ class Index:
         for path in self._scan(outbox, "*/*.md") if outbox else []:
             if m := _OUTBOUND_NAME_RE.match(path.name):
                 fm, body = self._read(path)
-                self._add(path.parent.name, m.group(1), path, fm or {}, body, outbox=True)
+                self._add(path.parent.name, m.group(1), path, fm or {}, body, where="outbox")
         try:
             self.registered = registered_projects(self.cfg)
         except (OSError, ValueError, KeyError, yaml.YAMLError):
-            self.registered, self.unreadable = [], True
+            self.registered = []
+            self._flag("project registry")
         for project in self.registered:
             if project != INTERNAL_PROJECT:
                 self._load_project(project, internal)
@@ -200,8 +224,12 @@ class Index:
         try:
             ctx = resolve_research_context(self.cfg, project)
         except (OSError, ValueError, KeyError):
+            self._flag(f"project {project}: context")
             return
         if not ctx.get("root"):
+            return
+        if not Path(ctx["root"]).is_dir():
+            self._flag(f"project {project}: root {ctx['root']}")
             return
         for rel in dict.fromkeys((SPEC_DIR_REL, ctx.get("spec_dir") or SPEC_DIR_REL)):
             directory = Path(ctx["root"]) / rel
@@ -222,7 +250,8 @@ class Index:
         try:
             self.campaigns = store.list_campaigns(self.cfg, include_terminal=True)
         except (OSError, ValueError, KeyError):
-            self.unreadable = True
+            self._flag("campaign states")
+        self._check_states(store)
         for st in self.campaigns:                   # a spec that is only on a live branch
             key = st.get("project") or INTERNAL_PROJECT, st.get("spec_id")
             if st.get("state") in Q.TERMINAL_STATES or not key[1] or key in self.specs:
@@ -232,9 +261,23 @@ class Index:
             except (OSError, ValueError):
                 continue
             fm, body = self._read(path)
-            self._add(*key, path, fm or {}, body)
+            self._add(*key, path, fm or {}, body, where="worktree")
             worktree = (st.get("repo") or {}).get("worktree")
             self.specs[key].branch_only = bool(worktree) and path.is_relative_to(worktree)
+
+    def _check_states(self, store):
+        """`list_campaigns` drops a corrupt `state.json` silently; flag it."""
+        loaded = {st.get("id") for st in self.campaigns}
+        try:
+            paths = list(store.campaigns_dir(self.cfg).glob("*/state.json"))
+        except (OSError, ValueError, KeyError):
+            return self._flag("campaign states")
+        for path in paths:
+            if path.parent.name not in loaded:
+                try:
+                    json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    self._flag(path)
 
     def _load_ideas(self):
         todo, done = ORG._split_keywords(list(self.cfg.get("org_idea_keywords")
@@ -243,12 +286,13 @@ class Index:
         try:
             paths = list(ORG._iter_org_paths(self.cfg))
         except OSError:
-            paths, self.unreadable = [], True
+            paths = []
+            self._flag("org files")
         for path in paths:
             try:
                 text = Path(path).read_text(encoding="utf-8")
             except (OSError, ValueError):
-                self.unreadable = True
+                self._flag(path)
                 continue
             for head in idea_heads(text, states):
                 if head.id:
@@ -323,6 +367,7 @@ class Index:
                 by_req[req].append(task)
             if key := self._idea_spec_key(task):
                 by_spec[key].append(task)
+        self.claimants, self.by_req = by_spec, by_req   # also read by `nw links repair`
         self.spec_idea = {key: self._spec_idea(spec, by_req, by_spec)
                           for key, spec in self.specs.items()}
         self.idea_specs = defaultdict(list)         # id(heading) -> spec keys
@@ -696,7 +741,7 @@ class _Sources(Index):
 
     def __init__(self, cfg):
         self.cfg, self.specs, self.campaigns = cfg, {}, []
-        self.unreadable, self.paths = False, []
+        self.unreadable, self.unreadable_sources, self.paths = False, [], []
         self._load_specs()
         self._load_campaigns()
 

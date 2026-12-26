@@ -943,6 +943,83 @@ def links_check_cmd(cfg, project, as_json, strict):
     if strict and report["findings"]:
         raise SystemExit(1)
 
+@links_group.command("repair")
+@click.option("--only", default=None, shell_complete=C.complete_links_only,
+              help="comma list of internal,outbox,ideas,campaigns: what may be written")
+@click.option("--include-checkouts", is_flag=True,
+              help="also write specs in other projects' checkouts (with `outbox`)")
+@click.option("--json", "as_json", is_flag=True, help="print the nw.links.repair.v1 document")
+@click.option("--yes", is_flag=True, help="write the plan (default: only print it)")
+@click.pass_obj
+def links_repair_cmd(cfg, only, include_checkouts, as_json, yes):
+    """Fill the idea, epic and project links old records lack. Prints a plan; writes with --yes."""
+    from . import links_repair as LR
+
+    kinds = LR.ONLY if only is None else [k.strip() for k in only.split(",") if k.strip()]
+    if not kinds or set(kinds) - set(LR.ONLY):
+        raise click.BadParameter(f"choose from {', '.join(LR.ONLY)}", param_hint="'--only'")
+    plan = LR.Plan(cfg, only=kinds, include_checkouts=include_checkouts)
+    doc = plan.document()
+    refused = yes and bool(plan.unreadable)
+    if yes and not refused:
+        backup, failed = LR.apply(plan)
+        doc.update(backup=str(backup) if backup else None, failed=failed)
+    if as_json:
+        R._dump_json(doc)
+    else:
+        def line(text):
+            console.print(text, markup=False, highlight=False, soft_wrap=True)
+
+        for c in doc["changes"]:
+            line(f"change  {c['kind']}  {c['project']}  {c['id']}  {c['field']} = {c['value']}  "
+                 f"{c['path']}  [{'; '.join(c['sources'])}]")
+        for s in doc["skipped"]:
+            named = f"  [{', '.join(s['candidates'])}]" if s["candidates"] else ""
+            line(f"skip  {s['kind']}  {s['project']}  {s['id']}  {s['field']}  "
+                 f"{s['reason']}{named}")
+        for label in ("changes", "skipped"):
+            for kind, fields in sorted(doc["summary"][label].items()):
+                by_field = ", ".join(f"{f} {n}" for f, n in sorted(fields.items()))
+                line(f"{label}  {kind}: {by_field}")
+        counts = doc["summary"]["campaign_idea"]
+        line("campaign idea links: " + ", ".join(f"{k} {n}" for k, n in counts.items()))
+        for source in doc["unreadable"]:
+            line(f"unreadable source: {source}")
+        for f in doc.get("failed", []):
+            line(f"FAILED  {f['id']}  {f['field']}  {f['path']}: {f['error']}")
+        line(f"{len(doc['changes'])} change(s), {len(doc['skipped'])} skipped")
+        if doc.get("backup"):
+            line(f"backup: {doc['backup']}")
+        if not yes:
+            line("plan only: nothing written (--yes writes)")
+    if refused:
+        raise click.ClickException("nothing written; a source could not be read: "
+                                   + "; ".join(plan.unreadable))
+    if doc.get("failed"):
+        raise click.exceptions.Exit(1)
+
+
+@links_group.command("restore")
+@click.argument("backup_dir", type=click.Path(exists=True, file_okay=False))
+@click.option("--yes", is_flag=True, help="restore the files (default: only list them)")
+@click.pass_obj
+def links_restore_cmd(cfg, backup_dir, yes):
+    """Put back the files a `links repair --yes` run changed, from BACKUP_DIR."""
+    from . import links_repair as LR
+
+    try:
+        result = LR.restore(cfg, backup_dir, write=yes)
+    except (ValueError, KeyError) as e:
+        raise click.ClickException(str(e)) from e
+    verb = "restored" if yes else "would restore"
+    for label, paths in ((verb, result["restore"]), ("edited since, left", result["edited"])):
+        for path in paths:
+            console.print(f"{label}  {path}", markup=False, highlight=False, soft_wrap=True)
+    console.print(f"{len(result['restore'])} {verb}, {len(result['edited'])} left alone",
+                  markup=False, highlight=False)
+    if result["edited"]:
+        raise click.exceptions.Exit(1)
+
 
 @idea_group.command("tags")
 @click.argument("selector", shell_complete=C.complete_idea_id)

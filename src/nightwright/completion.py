@@ -565,6 +565,17 @@ def complete_emit(ctx, param, incomplete):
 
 
 @_soft
+def complete_links_only(ctx, param, incomplete):
+    """The next kind of `nw links repair --only`'s comma list."""
+    from .links_repair import ONLY
+
+    head, _, last = incomplete.rpartition(",")
+    done = head.split(",") if head else []
+    return _items([",".join([*done, k]) for k in ONLY if k not in done and k.startswith(last)],
+                  incomplete)
+
+
+@_soft
 def complete_outbox_target(ctx, param, incomplete):
     cfg = _cfg_from_ctx(ctx)
     keys = sorted((cfg.get("outbox_targets") or {}).keys())
