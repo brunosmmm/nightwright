@@ -2,9 +2,10 @@
 id: SPEC-0682
 title: "Project tag and both numbers on the queue, campaign and ideas terminal surfaces"
 short_title: "Names in queue, campaign and ideas"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 milestone: "M9: agentic workflow"
 tags: [cli]
 kind: feature
