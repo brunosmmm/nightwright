@@ -235,6 +235,31 @@ def test_fix_rounds_left():
         assert got_of(*START, counters={"loops": loops})["fix_rounds_left"] == left
 
 
+PASSED = (*START, "REVIEWING")
+
+
+@pytest.mark.parametrize("steps,over,passed", [
+    (("OPENING", ("PARKED", "human")), {}, False),
+    (PASSED, {}, True),
+    ((*START, "CLOSING"), {}, True),                                  # no review step
+    ((*START, "TRIAGING"), {}, False),                                # a failed gate
+    ((*START, ("PARKED", "human"), "REVIEWING"), {}, False),          # not from the gate
+    ((*START, "WAITING", "REVIEWING"), {}, True),
+    ((*PASSED, "fix:44", "IMPLEMENTING"), {}, False),
+    ((*PASSED, "GATING"), {}, False),
+    ((*PASSED, "CLOSING", "TRIAGING", ("PARKED", "human")),
+     {"park": {"resume_to": "CLOSING"}}, False),
+])
+def test_tests_passed(steps, over, passed):
+    assert got_of(*steps, **over)["tests_passed"] is passed
+
+
+def test_ran_names_the_stages_entered():
+    assert got_of("OPENING", ("PARKED", "human"))["ran"] == []
+    assert got_of(*PASSED)["ran"] == ["spec", "build", "tests", "review"]
+    assert AT.progress({"state": "IMPLEMENTING"}, [])["ran"] == ["build"]
+
+
 @pytest.mark.parametrize("profile,pass_score", [("balanced", 80), ("frugal", 70), ("thorough", 90)])
 def test_pass_score_follows_the_campaigns_profile(tmp_path, profile, pass_score):
     cfg = seed_flow(tmp_path)["cfg"]

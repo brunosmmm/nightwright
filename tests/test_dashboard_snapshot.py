@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 
 import pytest
 
@@ -21,6 +22,7 @@ from nightwright.agentic import schemas as SC
 from nightwright.agentic import store as S
 from nightwright.agentic.dashboard import settings
 from nightwright.agentic.dashboard import snapshot as SN
+from waits import WAIT_S
 
 pytestmark = pytest.mark.fast
 
@@ -481,3 +483,82 @@ def test_build_without_a_data_dir_raises(tmp_path):
     with pytest.raises(FileNotFoundError, match="does not exist"):
         SN.build({"data_dir": str(tmp_path / "missing"), "agentic": {}})
     assert not (tmp_path / "missing").exists()
+
+
+# ---- SPEC-0673: an old document is never served as current --------------------------------
+
+class Held:
+    """A cache with hand-moved clocks and a builder that can block or fail."""
+
+    def __init__(self):
+        self.t, self.w, self.fail, self.built = 1000.0, 5000.0, None, 0
+        self.open = threading.Event()
+        self.open.set()
+        self.cache = SN.SnapshotCache({}, clock=lambda: self.t, wall=lambda: self.w,
+                                      builder=self.build, refresh_s=5, max_stale_s=40,
+                                      watermark_fn=lambda cfg: "same")
+
+    def build(self, cfg):
+        assert self.open.wait(WAIT_S)
+        if self.fail:
+            raise self.fail
+        self.built += 1
+        return {"rev": str(self.built)}
+
+    def pass_time(self, s):
+        self.t += s
+        self.w += s
+
+    def settle(self):
+        self.cache._refresh.thread.join(WAIT_S)
+
+
+@pytest.mark.parametrize("suspended", [False, True])
+def test_peek_never_serves_a_document_over_the_hold_limit(suspended):
+    h = Held()
+    assert h.cache.peek()["rev"] == "1"
+    h.open.clear()
+    h.pass_time(80)                                          # the limit: max(60, 2 * 40)
+    assert h.cache.peek(wait_s=0)["rev"] == "1"
+    if suspended:
+        h.w += 3600                                          # the monotonic clock stood still
+    else:
+        h.pass_time(1)
+    for _ in range(2):
+        with pytest.raises(SN.Loading):
+            h.cache.peek(wait_s=0)
+    h.open.set()
+    h.settle()
+    assert h.cache.peek()["rev"] == "2"
+
+
+def test_peek_rebuilds_a_document_only_the_wall_clock_calls_old():
+    h = Held()
+    h.cache.peek()
+    h.w += 3600                                              # nothing is due by the monotonic one
+    assert h.cache.peek(wait_s=WAIT_S)["rev"] == "2"
+
+
+def test_peek_over_the_hold_limit_raises_the_builders_error():
+    h = Held()
+    h.cache.peek()
+    h.fail = RuntimeError("broken")
+    h.pass_time(100)
+    with pytest.raises(RuntimeError):
+        h.cache.peek(wait_s=WAIT_S)
+    h.open.clear()
+    h.pass_time(10)
+    with pytest.raises(RuntimeError):                        # not "loading" while it retries
+        h.cache.peek(wait_s=0)
+    h.fail = None
+    h.open.set()
+    h.settle()
+    assert h.cache.peek()["rev"] == "2"
+
+
+def test_get_returns_an_old_document_while_another_thread_builds():
+    h = Held()
+    h.cache.get()
+    h.pass_time(3600)
+    with h.cache._lock:
+        assert h.cache.get()["rev"] == "1"

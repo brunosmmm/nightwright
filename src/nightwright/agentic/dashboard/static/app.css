@@ -92,9 +92,11 @@ body {
 .live:hover + .tip, .live:focus-visible + .tip { display: block; }
 .live:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 #banner { margin: 0 0 0.5rem; }
-#theme { min-height: 44px; font: inherit; color: var(--muted); background: var(--bg);
-         border: 1px solid var(--line); border-radius: 0.5rem; padding: 0 0.5rem; }
-#theme:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+/* SPEC-0673: plain header text with the native caret; the 44 px touch target is invisible, and
+   the focus outline stays inside it */
+#theme { min-height: 44px; font: inherit; color: var(--muted); background: none; border: 0;
+         border-radius: 0.5rem; padding: 0 0.5rem; }
+#theme:focus-visible { outline: 2px solid var(--fg); outline-offset: -2px; }
 
 .card {
   max-width: 100%;
@@ -899,6 +901,10 @@ body.home #h-pv.pin .hint { display: none; }
 body.home #h-pv .ls { display: grid; gap: 3px; max-height: 46vh; overflow: auto; }
 body.home #h-pv .ls button { width: 100%; padding: 5px 6px; border-radius: 5px; display: flex; gap: 8px; align-items: center; }
 body.home #h-pv .ls button:hover { background: var(--bg); }
+/* SPEC-0673: keeps its height at the bottom of an overflowing list, so the preview does not jump */
+body.home #h-pv .ls-more { font-size: 12px; line-height: 17px; min-height: 17px; color: var(--muted); margin-top: 4px; }
+body.home #h-pv .ls-more.end { visibility: hidden; }
+body.home #h-pv .ls-more.none { display: none; }
 body.home #h-pv .kv { display: grid; grid-template-columns: auto 1fr auto; gap: 6px 10px; align-items: center; }
 /* the answer forms, drawn by app.js */
 body.home #h-pv .options { display: grid; gap: 4px; }
@@ -949,7 +955,6 @@ body.is-run #drill-updated { font-size: 0.85rem; }
 body.is-run #drill-updated:empty { display: none; }
 body.is-run #drill-notes { margin-left: 0; }
 body.is-run .top .navlink { font-weight: 400; color: inherit; }
-body.is-run .top select#theme { border: 0; background: none; color: var(--muted); }
 body.is-run .top option { background: var(--card); color: var(--fg); }
 body.is-run .top, body.is-run .top select#theme, body.is-run #drill .ident-cost { font-size: 14px; }
 body.is-run #drill .card h2 { color: var(--fg); font-size: 14px; font-weight: 700; margin: 0; }

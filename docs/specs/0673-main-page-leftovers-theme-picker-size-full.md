@@ -2,7 +2,7 @@
 id: SPEC-0673
 title: "Main page leftovers: plain theme picker, visible rest of the delivered list, card text only for steps that ran, no old data shown as live"
 short_title: "Main page leftovers"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -156,27 +156,27 @@ A newly opened page has no document and shows the existing loading state until t
 
 ## Acceptance criteria
 
-- [ ] On the main page, the roadmap and the campaign page the theme select has no border and no
+- [x] On the main page, the roadmap and the campaign page the theme select has no border and no
   background, muted text and a visible caret; its touch target is still at least 44 px high, and its
   focus outline stays inside the header bar.
-- [ ] With 23 delivered items, the delivered preview's title says 23, its list holds 23 rows, and all 23
+- [x] With 23 delivered items, the delivered preview's title says 23, its list holds 23 rows, and all 23
   can be reached by scrolling inside the panel.
-- [ ] While rows are below the visible part of any preview list, a line says how many; it updates on
+- [x] While rows are below the visible part of any preview list, a line says how many; it updates on
   scroll and is absent at the bottom and when all rows fit.
-- [ ] A card for a campaign parked before any step ran says "No step has run yet", not "The tests
+- [x] A card for a campaign parked before any step ran says "No step has run yet", not "The tests
   passed".
-- [ ] "The tests passed" appears only when the ledger shows a gate run followed by review or close with
+- [x] "The tests passed" appears only when the ledger shows a gate run followed by review or close with
   no later build, gate run or failed gate; "Review passed with N", "The build is ready" and "The spec was accepted" appear only
   under the conditions of the Design table.
-- [ ] A card whose `progress` is unavailable shows no claim about steps.
-- [ ] After more than the hold limit without a request and a refresh slower than the peek wait,
+- [x] A card whose `progress` is unavailable shows no claim about steps.
+- [x] After more than the hold limit without a request and a refresh slower than the peek wait,
   `/api/snapshot` and the stream answer 503 `loading: true`, never the old document; once the refresh
   finishes they answer the new one.
-- [ ] A refresh that keeps failing on an over-limit document answers with the error, not "loading".
-- [ ] A tab shown again more than 60 s after its last successful check is greyed with the data's time
+- [x] A refresh that keeps failing on an over-limit document answers with the error, not "loading".
+- [x] A tab shown again more than 60 s after its last successful check is greyed with the data's time
   (on the main page visible in the alarm bar, elsewhere in the banner) before any answer arrives, stays so while the server says "loading", and clears on the next
   successful check.
-- [ ] Screenshots of the live page and the mockup were compared at 1440x900, 1280x680 and 390x844,
+- [x] Screenshots of the live page and the mockup were compared at 1440x900, 1280x680 and 390x844,
   light and dark, and no difference in these four points remains.
 
 ## Test plan
@@ -210,6 +210,36 @@ A newly opened page has no document and shows the existing loading state until t
 - **Regression guard:** the affected tests pass at the queue's close gate; `python3 tools/spec_lint.py`
   exits 0.
 
+### Test record (2026-12-26)
+
+- Passed: `uv run pytest -q` on `tests/test_dashboard_theme.py`, `test_dashboard_assets.py`,
+  `test_dashboard_page_logic.py` (runs `tests/js/page_logic.test.js`), `test_dashboard_attempts.py`,
+  `test_dashboard_snapshot.py`, `test_dashboard_cache.py`, `test_dashboard_layout.py`,
+  `test_dashboard_page.py`, `test_dashboard_stream.py`, `test_dashboard_server.py`,
+  `test_dashboard_roadmap.py`, `test_dashboard_readonly.py` and `test_dashboard_flow_cards.py`;
+  `python3 tools/test_tiers.py --check`. The affected tests were left to gating.
+- Manual (the worktree's dashboard on a loopback port over the real queue data, headless
+  Chromium; `make_server` rather than `nw serve`, so the running service's `server.json` was not
+  touched):
+  - Live page and mockup compared at 1440x900, 1280x680 and 390x844, light and dark; roadmap
+    header at the same sizes. Picker on the main and campaign pages: no border, transparent, muted,
+    native caret, 44 px high, focus outline at -2 px.
+  - Delivered preview: title 32, 32 rows (the finished total was 32 too, so no data was cut), "19
+    more below" at 900 px and "23" at 680 px, nothing at the bottom, panel inside the viewport. The
+    phone layout lists the delivered items on the page and had no "more" button.
+  - Tab marked hidden (by overriding `visibilityState`), server stopped for 65 s, tab shown: greyed,
+    alarm bar with the data's time; server started again: cleared.
+
+### As shipped (2026-12-26)
+
+- The roadmap cache is a `SnapshotCache`, so the hold limit applies to `/api/roadmap` too; the
+  page already handles its `loading` answer.
+- `peek()` also rebuilds a document that only the wall clock calls too old (after a suspend
+  nothing is due by the monotonic clock, and `get()` would not rebuild it).
+- `.ls-more` has a `min-height`: with no text at the bottom the line had no height and the preview
+  shrank by it.
+- The SPEC-0663 page test of a held snapshot under "loading" now expects `stale` after 60 s.
+
 ## Clock Log
 
 ## Rollout / migration
@@ -222,11 +252,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

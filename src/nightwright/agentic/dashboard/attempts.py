@@ -104,6 +104,22 @@ def _at(state: dict, working):
     return _STAGE_OF.get(st)
 
 
+def _tests_passed(moves: list) -> bool:
+    """SPEC-0673: whether a gate run led on to review or close, with no later build, gate run
+    or failed gate. A wait between the two is not a step."""
+    passed, previous = False, None
+    for ev in sorted(moves, key=_seq):
+        to = ev.get("to")
+        if to == "WAITING":
+            continue
+        if to in ("REVIEWING", "CLOSING") and previous == "GATING":
+            passed = True
+        elif to in ("IMPLEMENTING", "GATING", "TRIAGING"):
+            passed = False
+        previous = to
+    return passed
+
+
 def progress(state: dict, ledger: list, *, loop_max=None, pass_score=None) -> dict:
     """The snapshot's `progress` of one campaign. `loop_max` and `pass_score` are its resolved
     profile's, None when that could not be resolved. Holds no age or clock."""
@@ -125,4 +141,6 @@ def progress(state: dict, ledger: list, *, loop_max=None, pass_score=None) -> di
         "at": _at(state, working),
         "park_reason": (state.get("park") or {}).get("reason") if parked else None,
         "attempts": attempts,
+        "ran": [s for s in STAGES if s in visited],
+        "tests_passed": _tests_passed(moves),
     }

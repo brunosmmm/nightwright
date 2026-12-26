@@ -756,18 +756,21 @@ function createApp(env) {
     Object.keys(gone).filter(isGone).forEach(function (id) { hidden_[id] = true; });
     st.shown.lost = lostConn();
     home.update(st.snap, { conn: st.shown.lost === "none" ? "ok" : st.shown.lost, gone: hidden_,
-                           sinceMs: st.lastOk === null ? st.startedAt : st.lastOk });
+                           sinceMs: st.lastOk === null ? st.startedAt : st.lastOk,
+                           asOf: st.lastOk === null ? null : clockS(asOfMs()) });
   }
 
   /* ---- connection chrome: dot, reason, banner ---- */
 
+  /* SPEC-0673: a held document ages from its last check, also while the server says "loading";
+     the grace of becoming visible is only for a page that was never answered */
   function isStale() {
-    if (st.conn !== "ok" && st.conn !== "none") return false;
-    var ref = Math.max(st.lastOk === null ? st.startedAt : st.lastOk, st.visibleSince || 0);
+    if (st.conn !== "ok" && st.conn !== "none" && !(st.conn === "loading" && st.snap)) return false;
+    var ref = st.lastOk === null ? Math.max(st.startedAt, st.visibleSince || 0) : st.lastOk;
     return env.now() - ref > STALE_S * 1000;
   }
 
-  function connState() { return st.conn === "ok" && isStale() ? "stale" : st.conn; }
+  function connState() { return (st.conn === "ok" || st.conn === "loading") && isStale() ? "stale" : st.conn; }
 
   function chrome() {
     var cs = st.conn === "none" && isStale() ? "stale" : connState();
@@ -3484,6 +3487,7 @@ function createApp(env) {
     if (dv.cid) { dv.tail.run = dv.tail.ended ? dv.tail.run : null; loadDrill(); }
     loadRoad();
     st.visibleSince = env.now();
+    chrome();                                /* SPEC-0673: old content is marked before any answer */
     clearPoll();
     var p = poll();
     armTick();

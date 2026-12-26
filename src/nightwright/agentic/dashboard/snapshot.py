@@ -390,10 +390,12 @@ def build(cfg, now=None) -> dict:
 # ---- cache -------------------------------------------------------------------------------
 
 PEEK_WAIT_S = 1.0                           # what a request waits for a refresh (SPEC-0659)
+HOLD_MIN_S = 60                             # SPEC-0673: the floor of `peek()`'s hold limit
 
 
 class Loading(Exception):
-    """There is no document yet and `warm()` is building it (SPEC-0663)."""
+    """There is no document yet and `warm()` is building it (SPEC-0663), or the one there is is
+    too old to serve while a refresh runs (SPEC-0673)."""
 
 
 class SnapshotCache:
@@ -405,10 +407,11 @@ class SnapshotCache:
     it."""
 
     def __init__(self, cfg, clock=time.monotonic, builder=build, *, refresh_s=None,
-                 max_stale_s=None, watermark_fn=watermark):
+                 max_stale_s=None, watermark_fn=watermark, wall=time.time):
         sett = settings(cfg)
         self.cfg = cfg
         self.clock = clock
+        self.wall = wall
         self.builder = builder
         self.watermark_fn = watermark_fn
         self.refresh_s = sett["refresh_s"] if refresh_s is None else refresh_s
@@ -419,6 +422,7 @@ class SnapshotCache:
         self._cached = None
         self._wm = None
         self._built_at = None
+        self._built_wall = None
         self._last_check = None
         self._expired = False
         self._refresh_lock = threading.Lock()
@@ -445,6 +449,7 @@ class SnapshotCache:
         # age counts from the end of the build: a build slower than `max_stale_s` must not be
         # expired on arrival, or every waiting request rebuilds in turn and none is served
         self._built_at = self._last_check = self.clock()
+        self._built_wall = self.wall()
 
     def expire(self) -> None:
         """SPEC-0434: the next `get()` checks the watermark now (after a dashboard write).
@@ -505,12 +510,19 @@ class SnapshotCache:
         return (self._expired or t - self._built_at >= self.max_stale_s
                 or t - self._last_check >= self.refresh_s)
 
+    def _too_old(self) -> bool:
+        """SPEC-0673: over the hold limit since the build. The wall clock counts a suspend,
+        which the monotonic one does not."""
+        age = max(self.clock() - self._built_at, self.wall() - self._built_wall)
+        return age > max(HOLD_MIN_S, 2 * self.max_stale_s)
+
     def peek(self, wait_s: float = PEEK_WAIT_S):
         """`get()` for a request (SPEC-0659): a refresh that is due runs on its own thread, and
         the caller waits at most `wait_s` for it before taking the previous snapshot. A quick
         refresh is therefore as fresh as `get()`, and one that fails within the wait raises.
         Only the first snapshot is waited for in full, and not while `warm()` is building it:
-        that raises `Loading` at once (SPEC-0663)."""
+        that raises `Loading` at once (SPEC-0663). A snapshot over the hold limit is never
+        returned (SPEC-0673): `Loading` while it is being refreshed, or the refresh's error."""
         if self._cached is None:
             if self._warming:
                 raise Loading("building the first document")
@@ -518,20 +530,29 @@ class SnapshotCache:
         with self._refresh_lock:
             job = self._refresh
             if job is None or not job.thread.is_alive():
-                if not self._due():
+                old = self._too_old()
+                if not (old or self._due()):
                     return self._cached
-                job = self._refresh = _Refresh(self)
+                if old:     # rebuild it, even when only the wall clock says it is old
+                    self._built_at = min(self._built_at, self.clock() - self.max_stale_s)
+                job = self._refresh = _Refresh(self, job.error if job else None)
         job.thread.join(wait_s)
         if job.error is not None and not job.thread.is_alive():
             raise job.error
+        if self._too_old():
+            # a builder that keeps failing must not read as "loading" for ever
+            if job.prior is not None:
+                raise job.prior
+            raise Loading("refreshing an old document")
         return self._cached
 
 
 class _Refresh:
-    """One `get()` on a daemon thread; `error` is what it raised."""
+    """One `get()` on a daemon thread; `error` is what it raised, `prior` what the refresh
+    before it raised."""
 
-    def __init__(self, cache):
-        self.error = None
+    def __init__(self, cache, prior=None):
+        self.error, self.prior = None, prior
         self.thread = threading.Thread(target=self._run, args=(cache,), daemon=True,
                                        name="nw-dashboard-refresh")
         self.thread.start()

@@ -440,7 +440,7 @@ const att = (n, end = null, score = null, toFix = null) => ({ n, end, score, to_
 const back = (n, score = 50, toFix = 2) => att(n, "review", score, toFix);
 const ALL = ["spec", "build", "tests", "review", "close", "delivered"];
 const prog = (over = {}) => ({ stages: ALL, spec_rounds: 1, pass_score: 80, fix_rounds_left: 2,
-  at: "build", park_reason: null, attempts: [att(1)], ...over });
+  at: "build", park_reason: null, attempts: [att(1)], ran: ["spec", "build"], tests_passed: false, ...over });
 
 function flowRow(campaign, over = {}) {
   return { campaign, spec_id: "SPEC-1", label: "SPEC-1", state: "IMPLEMENTING", why: "why " + campaign,
@@ -2624,8 +2624,9 @@ test("SPEC-0663: an older snapshot stays on screen as loading, also with the str
   await settle();
   for (let i = 0; i < 40; i += 1) {                          // past the stale bound
     await t.clock.advance(2000, settle);
-    assert.equal(chip(t), "loading", `after ${i}`);
-    assert.equal(banner(t), "");
+    const old = (i + 1) * 2 > 60;                            // SPEC-0673: then it reads stale
+    assert.equal(chip(t), old ? "stale" : "loading", `after ${i}`);
+    assert.equal(/^No update for /.test(banner(t)), old, banner(t));
   }
   assert.ok(t.text("h-strip").includes("today $3.50"), t.text("h-strip"));
   assert.ok(t.calls.some((c) => c.url.startsWith("/api/stream")), "the stream was tried");
@@ -2950,7 +2951,7 @@ test("home strip and dock: heading, facts, checks per machine, rows and more lin
   t.trigger("list:q").click();
   assert.ok(t.text("h-pv").includes("The whole queue") && t.text("h-pv").includes("Queued 90"));
   t.trigger("list:d").click();
-  assert.ok(t.text("h-pv").includes("Delivered in the last 24 hours") && t.text("h-pv").includes("Done 30"));
+  assert.ok(t.text("h-pv").includes("30 delivered in the last 24 hours") && t.text("h-pv").includes("Done 30"));
 
   const pools = { local: { slots: 2, held: 2 }, workers: [worker("w1"), worker("w2", { slots: 4, held: 4 }),
     worker("off", { enabled: false }), worker("hot", { cooldown: true, enabled: false })],
@@ -3419,4 +3420,119 @@ test("SPEC-0672 previews: a finding's second line in the list and on a mark; a b
   const spec = bar("visit:1:spec:");
   assert.ok(spec.includes("the spec was accepted") && !built.includes("the spec was accepted"), spec.join(" | "));
   assert.ok(bar("visit:2:implement:").includes("Timed out"));
+});
+
+test("SPEC-0673 card text: a step is named only when it ran or passed", () => {
+  const why = (over, row = {}) => card({ progress: prog({ attempts: [], ...over }), ...row }).why;
+  assert.equal(why({ at: null, ran: [] }), "No step has run yet");
+  assert.equal(why({ at: null, ran: ["spec"] }), "");
+  assert.equal(why({ at: "build", ran: ["spec", "build"] }), "The spec was accepted");
+  assert.equal(why({ at: "build", ran: ["build"] }), "");
+  assert.equal(why({ at: "tests", ran: ["build", "tests"] }), "The build is ready");
+  assert.equal(why({ at: "tests", ran: ["tests"] }), "");
+  assert.equal(why({ at: "review", tests_passed: true }), "The tests passed");
+  assert.equal(why({ at: "review" }), "");
+  assert.equal(why({ at: "close" }), "");
+  assert.equal(why({ at: "close", tests_passed: true }), "The tests passed");
+  const passed = [att(1, null, 88)];
+  assert.equal(why({ at: "close", ran: ["build", "review", "close"], attempts: passed }), "Review passed with 88");
+  assert.equal(why({ at: "close", ran: ["build", "close"], attempts: passed }), "");
+  assert.equal(why({ at: "close", ran: ["review"], attempts: [att(1, "closing", 88)] }), "");
+  for (const progress of [{ error: "RuntimeError: boom" }, null]) assert.equal(card({ progress }).why, "");
+});
+
+test("SPEC-0673 medium card with no text: the queued count stands alone", async () => {
+  const mute = (id) => item(id, { spec_id: `SPEC-${id}`, progress: prog({ at: "review", attempts: [] }) });
+  const rows = ["1", "2", "3", "4", "5", "6", "7", "8"].map(mute);
+  const q = (n) => ({ campaign: `Q${n}`, position: n, label: `SPEC-9${n}`, spec_id: `SPEC-9${n}`, project: "P",
+    blocked_by: ["SPEC-1"], ready: false, why: "x" });
+  const t = await homePage(hsnap({ active: rows, backlog: { rows: [q(1), q(2)] } }), 1440);
+  const lines = t.cls("h-body", "it").map((c) => c.find((e) => e.classList.contains("full") && e.classList.contains("mu"))[0])
+    .filter(Boolean).map((e) => e.textContent);
+  assert.equal(lines.length, 8, "medium cards");
+  assert.deepEqual(lines.filter(Boolean), ["2 queued behind it"]);
+});
+
+test("SPEC-0673 delivered preview: the title counts its rows and every item is a row", async () => {
+  const t = await homePage(hsnap({ delivered: Array.from({ length: 23 }, (_, i) => drow(i + 1)) }));
+  t.trigger("list:d").click();
+  assert.ok(t.text("h-pv").includes("23 delivered in the last 24 hours"), t.text("h-pv"));
+  assert.equal(t.cls("h-pv", "ls")[0].children.length, 23);
+});
+
+test("SPEC-0673 preview list: how many rows are below, on opening and on scroll", async () => {
+  assert.equal(HOME.rowsBelow([30, 60, 90], 0, 90), 0, "all fit");
+  assert.equal(HOME.rowsBelow([30, 60, 90, 120], 0, 60), 2);
+  assert.equal(HOME.rowsBelow([30, 60, 90, 120], 60, 60), 0, "at the bottom");
+  const t = await homePage(hsnap({ delivered: Array.from({ length: 23 }, (_, i) => drow(i + 1)) }));
+  const proto = Object.getPrototypeOf(t.doc.getElementById("h-pv"));
+  let height = 390;
+  Object.defineProperty(proto, "clientHeight", { configurable: true, get() { return height; } });
+  t.doc.layout = (e) => {
+    const list = e.parentNode && e.parentNode.classList.contains("ls") ? e.parentNode : null;
+    const bottom = list ? (list.children.indexOf(e) + 1) * 30 - (list.scrollTop || 0) : 0;
+    return { top: 0, bottom, left: 0, right: 0, width: 0, height: 0 };
+  };
+  try {
+    t.trigger("list:d").click();
+    const ls = () => t.cls("h-pv", "ls")[0];
+    const line = () => t.cls("h-pv", "ls-more")[0];
+    assert.equal(line().textContent, "10 more below, scroll to see them");
+    assert.ok(!line().classList.contains("none") && !line().classList.contains("end"));
+    ls().scrollTop = 270;
+    ls().fire("scroll");
+    assert.equal(line().textContent, "1 more below, scroll to see it");
+    ls().scrollTop = 300;
+    ls().fire("scroll");
+    assert.equal(line().textContent, "");
+    assert.ok(line().classList.contains("end") && !line().classList.contains("none"), "keeps its height");
+    height = 690;                                            // every row fits
+    ls().scrollTop = 0;
+    ls().fire("scroll");
+    assert.ok(line().classList.contains("none"));
+  } finally {
+    delete proto.clientHeight;
+  }
+});
+
+test("SPEC-0673 a tab shown again is marked old until a check succeeds", async () => {
+  const banner = (t) => (t.doc.getElementById("banner").classList.contains("hidden") ? "" : t.text("banner"));
+  const greyed = (t) => t.doc.getElementById("main").classList.contains("greyed");
+  const loading = () => resp(503, { loading: true });
+  for (const answer of [ok(snap({ rev: "r2" }), GEN + 130000), () => resp(304, null, { date: GEN + 130000 })]) {
+    const t = setup();
+    t.script.push(ok(snap(), GEN + 5000));
+    t.app.start();
+    await t.app.idle();
+    t.doc.setHidden(true);
+    await t.clock.advance(120000, settle);
+    let release;
+    t.script.push(() => new Promise((r) => { release = r; }));
+    t.doc.setHidden(false);
+    const old = `No update for 120 s: data as of ${hms(GEN + 5000)}.`;
+    assert.equal(banner(t), old, "before any answer");
+    assert.ok(greyed(t));
+    release(loading());
+    await settle();
+    assert.equal(banner(t), old, "still, while loading");
+    assert.ok(greyed(t));
+    t.script.push(answer);
+    await t.clock.advance(2000, settle);
+    assert.equal(banner(t), "");
+    assert.ok(!greyed(t));
+  }
+});
+
+test("SPEC-0673 the main page's alarm bar says the data's time", async () => {
+  const t = await homePage(hsnap({ active: [item("A")] }));
+  t.doc.setHidden(true);
+  await t.clock.advance(120000, settle);
+  t.script.push(() => resp(503, { loading: true }));
+  t.doc.setHidden(false);
+  const want = `\u2016 No new data for 2m.What you see is old: data as of ${hms(GEN + 5000)}.Retry`;
+  assert.equal(t.text("h-alarm"), want);
+  await settle();
+  assert.equal(t.text("h-alarm"), want);
+  await t.clock.advance(2000, settle);                       // the default answer is a 304
+  assert.equal(t.text("h-alarm"), "");
 });

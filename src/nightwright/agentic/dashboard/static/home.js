@@ -141,20 +141,24 @@ function cardModel(row, kind, ctx) {
       held ? "Held, main is red" : nth ? nth + ", " + verb : head;
   }
 
+  /* SPEC-0673: a step is named only on the evidence that it ran or passed; else nothing is said */
   var last = ended[ended.length - 1], why;
+  var ran = list(p.ran), passed = p.tests_passed === true ? "The tests passed" : "";
+  var known = !!row.progress && !isErr(row.progress);
   if (waitText) why = waitText;
   else if (held) why = "Merges wait for a green main";
   else if (at === "spec") why = row.state === "SPEC_REVIEW" ? "The first draft is written" : "The idea was just picked up";
   else if (at === "build") {
-    why = !last ? "The spec was accepted" : last.end === "review" ?
+    why = !last ? (ran.indexOf("spec") >= 0 ? "The spec was accepted" : "") : last.end === "review" ?
       "Review scored " + last.score + " of " + (p.pass_score || 80) + ", " + last.to_fix + " to fix" :
       last.end === "tests" ? "The tests failed" : "The closing check failed";
-  } else if (at === "tests") why = "The build is ready";
-  else if (at === "review") why = "The tests passed";
-  else {
-    var score = att.length ? att[att.length - 1].score : null;
-    why = score ? "Review passed with " + score : "The tests passed";
-  }
+  } else if (at === "tests") why = ran.indexOf("build") >= 0 ? "The build is ready" : "";
+  else if (at === "review") why = passed;
+  else if (at) {
+    var tried = att[att.length - 1];
+    why = ran.indexOf("review") >= 0 && tried && !tried.end && num(tried.score) !== null ?
+      "Review passed with " + tried.score : passed;
+  } else why = known && !ran.length ? "No step has run yet" : "";
 
   var n = ended.length;
   var words = n ? "Sent back " + (n === 1 ? "once" : n + " times") + (flat ? ", not getting better" : "") :
@@ -313,6 +317,11 @@ function dockLayout(H, width, queued, delivered, phone) {
 }
 
 /* ---- previews ---- */
+
+/* SPEC-0673: how many rows end below a list's visible bottom; `bottoms` are offsets in its content */
+function rowsBelow(bottoms, scrollTop, height) {
+  return bottoms.filter(function (b) { return b - scrollTop > height + 1; }).length;
+}
 
 /* what the preview `key` shows, or `{gone: true}` when its item left the page */
 function previewModel(key, view) {
@@ -570,6 +579,26 @@ function createHome(h) {
     css(box, "top", y + "px");
   }
 
+  /* SPEC-0673: the line under a preview list; it keeps its height while the list overflows */
+  function sayBelow(ls, line) {
+    if (!ls.getBoundingClientRect) return;
+    var scrolled = ls.scrollTop || 0;
+    var top = ls.getBoundingClientRect().top - scrolled;
+    var bottoms = Array.prototype.map.call(ls.children, function (b) { return b.getBoundingClientRect().bottom - top; });
+    var k = rowsBelow(bottoms, scrolled, ls.clientHeight);
+    line.textContent = k ? k + " more below, scroll to see " + (k === 1 ? "it" : "them") : "";
+    line.classList.toggle("none", !rowsBelow(bottoms, 0, ls.clientHeight));
+    line.classList.toggle("end", !k);
+  }
+  /* once the preview is shown (so it has a layout) and before it is placed */
+  function sayAllBelow(box) {
+    var ls = null;
+    walk(box, function (n) {
+      if (n.classList.contains("ls")) ls = n;
+      else if (ls && n.classList.contains("ls-more")) sayBelow(ls, n);
+    });
+  }
+
   function tagOf(n) { return (n.tagName || n.tag).toLowerCase(); }
   /* the answer form a node is in: the auto preview draws several with the same labels */
   function escOf(n) {
@@ -625,6 +654,7 @@ function createHome(h) {
       });
       box.scrollTop = scroll;
     }
+    sayAllBelow(box);
   }
 
   function goto(hash) { return function () { close(false); h.navigate(hash); }; }
@@ -867,7 +897,7 @@ function createHome(h) {
                                   el("span", "sm nw1 " + (q.kind === "you" ? "wt" : "mu"), q.say)]);
         });
       } else if (m.arg === "d") {
-        title = "Delivered in the last 24 hours";
+        title = view.delivered.length + " delivered in the last 24 hours";
         rows = view.delivered.map(function (d) {
           return trig("", "done:" + d.campaign, [outcome(d), el("span", "el grow", titleOf(d))]);
         });
@@ -883,7 +913,9 @@ function createHome(h) {
         title = folded.length + " more running";
         rows = folded.map(function (c) { return trig("", c.key, itemRow(c)); });
       }
-      return [h3(title), el("div", "ls", rows), foot()];
+      var ls = el("div", "ls", rows), more = el("div", "ls-more none");
+      ls.addEventListener("scroll", function () { sayBelow(ls, more); });
+      return [h3(title), ls, more, foot()];
     }
   };
 
@@ -951,7 +983,7 @@ function createHome(h) {
         var from = last.sinceMs;
         add(bar, [live(el("b"), function (n) {
           n.textContent = "\u2016 No new data for " + dur((env.now() - from) / 1000) + ".";
-        }), el("span", "", "What you see is old.")]);
+        }), el("span", "", "What you see is old" + (last.asOf ? ": data as of " + last.asOf : "") + ".")]);
       }
       add(bar, btn("", "Retry", function () { h.retry(); }));
       return bar;
@@ -1031,7 +1063,8 @@ function createHome(h) {
       el("span", "el full", c.title),
       el("span", "r", [el("span", "st el", c.say), el("span", "sp sm nw1", [sent, " ", c.hold ? tag :
         c.left === null ? null : el("span", "mu", counted(c.left, "fix", "fixes") + " left")])]),
-      d === "M" ? el("span", "el sm mu full", third + (c.behind.length ? ", " + c.behind.length + " queued behind it" : "")) : null,
+      d === "M" ? el("span", "el sm mu full", [third, c.behind.length ? c.behind.length + " queued behind it" : ""]
+        .filter(Boolean).join(", ")) : null,
       el("span", "r sm", [el("span", "el", c.now.who), el("span", "sp"), nowGauge(c.now, "t"), nowText(c.now, "mu nw1")]),
       el("span", "r sm", [steps(c), el("span", "sp"), el("b", "", usd(c.cost)), el("span", "mu nw1", capText(c))])]);
   }
@@ -1176,7 +1209,7 @@ function createHome(h) {
   }
 
   return {
-    /* opts: {conn, gone: {id: true}, sinceMs} */
+    /* opts: {conn, gone: {id: true}, sinceMs, asOf: the last check's clock time or null} */
     update: function (snap, opts) {
       last = opts;
       last.lost = opts.conn === "stale" ? "stale" : opts.conn === "error" ? "offline" : opts.conn === "denied" ? "denied" : null;
@@ -1193,7 +1226,7 @@ function createHome(h) {
 
 var api = { homeView: homeView, gridLayout: gridLayout, dockLayout: dockLayout, cardModel: cardModel,
   queueWaits: queueWaits, foldCalm: foldCalm, troubleModel: troubleModel, previewModel: previewModel,
-  createHome: createHome, dur: dur };
+  createHome: createHome, dur: dur, rowsBelow: rowsBelow };
 if (typeof window !== "undefined") window.nwHome = api;
 else module.exports = api;
 })();

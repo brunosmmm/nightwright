@@ -352,9 +352,15 @@ def test_theme_picker_is_labelled_tall_muted_and_focusable():
         ("auto", "Auto"), ("light", "Light"), ("dark", "Dark")]
     d = declared("#theme")
     assert (d["min-height"], d["font"], d["color"], d["background"], d["border"]) == (
-        "44px", "inherit", "var(--muted)", "var(--bg)", "1px solid var(--line)")
+        "44px", "inherit", "var(--muted)", "none", "0")
+    assert "appearance" not in d, "the native caret stays"
     assert declared("#theme:focus-visible") == {"outline": "2px solid var(--fg)",
-                                                "outline-offset": "2px"}
+                                                "outline-offset": "-2px"}
+    for selectors, decls in css_rules():                 # SPEC-0673: no page puts a box back
+        if any("#theme" in part for part in selectors):
+            assert not {k for k in decls if k.startswith("border") and k != "border-radius"
+                        and decls[k] != "0"}, selectors
+            assert decls.get("background", "none") == "none", selectors
 
 
 def test_roadmap_blocks_have_a_grey_outline_and_new_ones_stay_dashed():
