@@ -2,9 +2,10 @@
 id: SPEC-0670
 title: "Run the final merge checks on the server, not the laptop: merge record, named check and docs (rest of SPEC-0600 part 2)"
 short_title: "Merge record names the gating box"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-25
+updated: 2026-12-25
 kind: feature
 milestone: "M9: agentic workflow"
 tags: [agentic, remote, workers, gates]
