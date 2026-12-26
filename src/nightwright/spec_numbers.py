@@ -27,10 +27,12 @@ _SPEC_ID_RE = re.compile(r"^(?:SPEC-)?(\d+)$", re.I)
 
 # ---- key + scan ----------------------------------------------------------------------------
 
-def _git(cwd, *args):
-    """stdout of `git -C cwd args`, or None when git fails or is missing."""
+def _git(cwd, *args, stdin=None):
+    """stdout of `git -C cwd args`, or None when git fails or is missing. With `stdin` (bytes)
+    the output is bytes too."""
     try:
-        r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+        r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True,
+                           input=stdin, text=stdin is None)
     except OSError:
         return None
     return r.stdout if r.returncode == 0 else None
@@ -89,12 +91,56 @@ def _short_ref(ref):
     return ref.split("/", 2)[2]
 
 
-def _ref_files(top, rel_dir, sha, cache):
-    """Filenames under `rel_dir` at commit `sha`; one `git ls-tree` per distinct commit."""
-    if sha not in cache:
-        listing = _git(top, "ls-tree", "-z", "--name-only", sha, "--", f"{rel_dir}/") or ""
-        cache[sha] = [os.path.basename(n) for n in listing.split("\0") if n]
-    return cache[sha]
+def _tree_names(data, hash_len):
+    """Entry names of a raw git tree object (`<mode> <name>\\0<binary id>` repeated)."""
+    names, i = [], 0
+    while i < len(data):
+        nul = data.index(b"\0", i)
+        names.append(data[data.index(b" ", i) + 1:nul].decode("utf-8", "surrogateescape"))
+        i = nul + 1 + hash_len
+    return names
+
+
+def _batch_trees(top, rel_dir, shas):
+    """`{sha: names under rel_dir}` for as many of `shas` as one `git cat-file --batch` answers.
+    A commit without the directory (missing, or not a tree) lists as empty."""
+    path = "" if rel_dir == "." else rel_dir
+    if not shas or "\n" in path:           # a newline would split the batch request
+        return {}
+    request = "".join(f"{sha}:{path}\n" for sha in shas).encode("utf-8", "surrogateescape")
+    out = _git(top, "cat-file", "--batch", stdin=request) or b""
+    found, parsed, i = {}, {}, 0
+    for sha in shas:
+        end = out.find(b"\n", i)
+        if end < 0:
+            break                           # cut off: the rest is read one by one
+        header, i = out[i:end], end + 1
+        if header.endswith(b" missing"):
+            found[sha] = []
+            continue
+        fields = header.split()
+        if len(fields) != 3 or not fields[2].isdigit():
+            break
+        oid, kind, size = fields[0], fields[1], int(fields[2])
+        if i + size >= len(out):
+            break
+        if oid not in parsed:               # most commits share the directory's tree
+            parsed[oid] = (_tree_names(out[i:i + size], len(oid) // 2)
+                           if kind == b"tree" else [])
+        found[sha] = parsed[oid]
+        i += size + 1
+    return found
+
+
+def _read_trees(top, rel_dir, shas, cache):
+    """Fill `cache` (commit sha -> filenames under `rel_dir`) for `shas`: one git process for all
+    of them, and one `git ls-tree` each only for any the batch did not answer."""
+    todo = [sha for sha in dict.fromkeys(shas) if sha not in cache]
+    cache.update(_batch_trees(top, rel_dir, todo))
+    for sha in todo:
+        if sha not in cache:
+            listing = _git(top, "ls-tree", "-z", "--name-only", sha, "--", f"{rel_dir}/") or ""
+            cache[sha] = [os.path.basename(n) for n in listing.split("\0") if n]
 
 
 class _RefScan:
@@ -108,15 +154,18 @@ class _RefScan:
     @property
     def files(self):
         if self._files is None:
-            self._files = [(ref, _ref_files(self._top, self._rel_dir, sha, self.cache))
-                           for ref, sha in _scan_refs(self._top)]
+            refs = _scan_refs(self._top)
+            _read_trees(self._top, self._rel_dir, [sha for _, sha in refs], self.cache)
+            self._files = [(ref, self.cache[sha]) for ref, sha in refs]
         return self._files
 
+    def refresh(self):
+        """Forget the ref list, keeping what each commit holds: the next use reads only commits
+        not seen before."""
+        self._files = None
+
     def numbers(self):
-        nums = set()
-        for _, names in self.files:
-            nums |= _numbers(names)
-        return nums
+        return _numbers({name for _, names in self.files for name in names})
 
 
 def _worktree_paths(top):
@@ -231,10 +280,25 @@ def _prune(cfg, records, key, scan):
 
 # ---- public API ----------------------------------------------------------------------------
 
+def _prefetch(scan):
+    """SPEC-0699: read the refs before taking the lock. The caller then holds it only for the ref
+    list and the commits that appeared since."""
+    if scan is not None:
+        scan.files
+        scan.refresh()
+
+
+def _prefetch_for_prune(cfg, key, scan):
+    """`_prefetch` only when `_prune` will need the refs. The unlocked read is whole (`_save`
+    replaces the store atomically)."""
+    if scan is not None and any(r["key"] == key for r in _load(cfg)):
+        _prefetch(scan)
+
 def allocate(cfg, *, by, note=None, campaign=None, specs_dir=None) -> dict:
     """Reserve and return the next free spec number as a reservation record."""
     specs_dir, key, top, rel_dir = _resolve(cfg, specs_dir)
     scan = _RefScan(top, rel_dir) if top else None
+    _prefetch(scan)
     with _locked(cfg):
         records, changed = _prune(cfg, _load(cfg), key, scan)
         if campaign:
@@ -260,6 +324,7 @@ def list_reservations(cfg, *, specs_dir=None, all_keys=False) -> list:
     """Live reservations for the key (every key with `all_keys`), ordered by number."""
     _, key, top, rel_dir = _resolve(cfg, specs_dir)
     scan = _RefScan(top, rel_dir) if top else None
+    _prefetch_for_prune(cfg, key, scan)
     with _locked(cfg):
         records, changed = _prune(cfg, _load(cfg), key, scan)
         if changed:
@@ -280,6 +345,7 @@ def release(cfg, number, *, specs_dir=None) -> dict:
     n = parse_number(number)
     _, key, top, rel_dir = _resolve(cfg, specs_dir)
     scan = _RefScan(top, rel_dir) if top else None
+    _prefetch_for_prune(cfg, key, scan)
     with _locked(cfg):
         records, _ = _prune(cfg, _load(cfg), key, scan)
         hit = next((r for r in records if r["key"] == key and r["number"] == n), None)
@@ -340,7 +406,8 @@ def collisions(cfg, *, specs_dir=None, tree=None, campaign=None) -> list:
     if upstream:
         fork = (_git(tree, "merge-base", "HEAD", "@{upstream}") or "").strip()
         if fork:
-            base_names = set(_ref_files(top, rel_dir, fork, scan.cache))
+            _read_trees(top, rel_dir, [fork], scan.cache)
+            base_names = set(scan.cache[fork])
     out = []
     for p in sorted(Path(tree, rel_dir).glob("*.md")):
         m = _NUM_RE.match(p.name)
