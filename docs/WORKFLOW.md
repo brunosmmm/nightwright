@@ -449,6 +449,14 @@ a cooldown, since a link too slow for the bundle fails the same way on the next 
 `nw queue gates <campaign> --worker <name>` forces one worker (its cooldown ignored);
 `--local` never uses one. `nw workers off <name>` returns gates to local at any time.
 
+**Merge gates (SPEC-0660).** With a worker registered, a close that merges locally runs its
+final gates on a worker, bound to the commit that merges; the rebase, merge and push stay on
+the coordinator. The gates run on the coordinator when a bound job cannot be placed or its
+result does not match, with the reason in the `gate` event's `placement.reason`.
+`agentic.workers.close_on_worker: false` keeps merge gates on the coordinator (default on).
+The `merged` event's `gate_worker` names the box (empty means the coordinator); its
+`gate_head` is the commit the close gate run ran on (SPEC-0670).
+
 **Re-attach and adoption (SPEC-0341).** A remote job is `nw worker submit` followed by
 `attach --from <n>`. A worker whose cached `info` (written by `nw workers check` / `add`)
 lacks the `async` feature is sent nothing (`check` warns about it): a campaign gate runs

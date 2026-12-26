@@ -76,8 +76,11 @@ _REVIEW_OUTCOME = {
 def with_kept_fields(golden: dict) -> dict:
     """The fixture recorded at `1f0311c4^`, plus the stable fields the ledger gained after that
     commit and that the comparison keeps: `nw_sha` and `profile_sha256` on `open` (masked),
-    `head` and `tree` on each `gate` (masked), and the `review_outcome` before the review
-    note. `seq` is renumbered. Anything else that differs still fails the comparison."""
+    `head` and `tree` on each `gate` (masked), the `review_outcome` before the review
+    note, and SPEC-0670's `gate_head` (masked) and `gate_worker` on the merge `close` event and
+    `final.close`. `seq` is renumbered. Anything else that differs still fails the
+    comparison."""
+    merge_gate = {"gate_head": "<SHA>", "gate_worker": None}
     events = []
     for e in golden["events"]:
         e = dict(e)
@@ -90,10 +93,15 @@ def with_kept_fields(golden: dict) -> dict:
             e["results"] = [{**r, "resources": "<X>"} for r in e.get("results") or []]
         if e.get("type") == "note" and not any(x.get("type") == "review_outcome" for x in events):
             events.append(dict(_REVIEW_OUTCOME))
+        if e.get("type") == "close" and e.get("mode") == "merge":
+            e.update(merge_gate)
         events.append(e)
     for i, e in enumerate(events, 1):
         e["seq"] = i
-    return {"events": events, "files": golden["files"], "final": golden["final"]}
+    final = dict(golden["final"])
+    if (final.get("close") or {}).get("mode") == "merge":
+        final["close"] = {**final["close"], **merge_gate}
+    return {"events": events, "files": golden["files"], "final": final}
 
 
 def _without_resources(p: Path) -> str:

@@ -399,7 +399,8 @@ def _project_ledger_event(ev: dict, st: dict, sett: dict, warned: bool):
         if frm == "WAITING":
             return "admitted", {"from": "WAITING", "to": to}
         if to == "MERGED":
-            return "merged", {"merged_sha": (st.get("close") or {}).get("merged_sha")}
+            close = st.get("close") or {}
+            return "merged", {k: close.get(k) for k in ("merged_sha", "gate_head", "gate_worker")}
         if to == "HANDED_OFF":
             return "handed_off", {"pr_url": (st.get("close") or {}).get("pr_url")}
         if to == "ABANDONED":

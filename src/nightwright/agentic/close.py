@@ -1158,6 +1158,14 @@ def _record_cadence_merge(cfg, state, project_cfg, root, target_sha, merged, eve
                                    "files": []}))
 
 
+def _gate_binds_merge(gate_run, head: str) -> bool:
+    """SPEC-0660/0670: may this gate run stand for merging `head`? No run (docs-only merge) and a
+    coordinator run may; a worker's run only when it is bound to `head`."""
+    if gate_run is None or not gate_run.worker:
+        return True
+    return bool(gate_run.bound and gate_run.head == head)
+
+
 def finish_close(cfg, state: dict, project_cfg: dict, prepared: PreparedClose, *, attempts=1,
                  max_attempts=MAX_CLOSE_ATTEMPTS, _hooks=None) -> CloseOutcome:
     """The finish phase (SPEC-0220), on the main thread: the only part that writes the main
@@ -1195,8 +1203,7 @@ def finish_close(cfg, state: dict, project_cfg: dict, prepared: PreparedClose, *
         # the merged tree must be the gated tree
         if git.rev_parse(worktree) != prepared.head or git.rev_parse(root, branch) != prepared.head:
             return moved("branch moved after re-gate")
-        if gate_run is not None and gate_run.worker and not (
-                gate_run.bound and gate_run.head == prepared.head):     # SPEC-0660
+        if not _gate_binds_merge(gate_run, prepared.head):
             return moved(f"the worker's gate run is not bound to {prepared.head[:10]}")
         try:
             merged = git.ff_merge(root, branch)
@@ -1215,7 +1222,9 @@ def finish_close(cfg, state: dict, project_cfg: dict, prepared: PreparedClose, *
                                            "gate": "push", "title": "push after merge failed",
                                            "detail": e.tail, "files": []}))
         close = {"mode": "merge", "merged_sha": merged, "pr_url": None, "gates_seq": seq,
-                 "target_sha": target_sha}
+                 "target_sha": target_sha,       # SPEC-0670: what the final gates ran on, and where
+                 "gate_head": gate_run.head if gate_run else None,
+                 "gate_worker": (gate_run.worker or None) if gate_run else None}
         merge_request = _is_merge_request(state)
         if merge_request and (state.get("merge") or {}).get("docs_only"):
             close["docs_only"] = True                # SPEC-0234: merged without gates

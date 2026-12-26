@@ -320,6 +320,9 @@ def test_the_merge_happens_on_the_coordinator_after_the_close_regate(tmp_path, m
     # the head the re-gate ran on is the one the coordinator fast-forwarded main to
     assert st["close"]["merged_sha"] == _git(c.repo, "rev-parse", "main")
     assert regate[0]["head"] == st["close"]["merged_sha"]
+    # SPEC-0670: the merge record names that box and commit
+    assert close["gate_worker"] == regate[0]["worker"]
+    assert close["gate_head"] == close["merged_sha"]
     # no worker ever wrote a ref of the coordinator's repo, nor holds the merge: its caches
     # have no `main` branch at the merged sha
     for r in c.remotes:

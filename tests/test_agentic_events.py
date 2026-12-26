@@ -104,15 +104,20 @@ def test_projection_maps_ledger_events_exactly_once(tmp_path):
                if e["by"] != "watchdog")
 
 
-def test_merged_event_carries_sha(tmp_path):
+@pytest.mark.parametrize("extra", [{"gate_head": "deadbeef", "gate_worker": "box"}, {}],
+                         ids=["with-gate-fields", "older-record"])
+def test_merged_event_carries_sha(tmp_path, extra):
     cfg = _cfg(tmp_path)
     cid = _campaign(cfg, state="CLOSING")
-    _set_state(cfg, cid, state="MERGED", close={"mode": "merge", "merged_sha": "deadbeef"})
+    _set_state(cfg, cid, state="MERGED",
+               close={"mode": "merge", "merged_sha": "deadbeef", **extra})
     _ev(cfg, cid, "transition", {"from": "CLOSING", "to": "MERGED",
                                                 "reason": "closed"})
     E.sync(cfg)
     merged = [e for e in E.read_since(cfg, 0) if e["type"] == "merged"]
-    assert merged and merged[0]["data"]["merged_sha"] == "deadbeef"
+    assert merged and merged[0]["data"] == {"merged_sha": "deadbeef", "gate_head": None,
+                                            "gate_worker": None, **extra}
+    E.validate("merged", {"merged_sha": "deadbeef"})     # SPEC-0670: the new keys are optional
 
 
 # ---- watchdog -----------------------------------------------------------------------------

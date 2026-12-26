@@ -2,7 +2,7 @@
 id: SPEC-0670
 title: "Run the final merge checks on the server, not the laptop: merge record, named check and docs (rest of SPEC-0600 part 2)"
 short_title: "Merge record names the gating box"
-status: accepted
+status: done
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -116,6 +116,14 @@ next to the dispatch paragraph in `docs/WORKFLOW.md`, state that:
 - `agentic.workers.close_on_worker: false` keeps merge gates on the coordinator (default on);
 - the `merged` event's `gate_worker` names the box (empty means the coordinator).
 
+### As shipped (2026-12-25)
+
+Built as designed, with two clarifications from the spec review:
+
+- When the close record has `reused` (SPEC-0359), `gate_head` and `gate_worker` describe the
+  close gate run; the gates listed in `reused` were not run again in it.
+- The draft-pr close is tested for the absence of both keys, as the pr close is.
+
 ## Alternatives considered
 
 - **Close IDEA-1641 as already done by SPEC-0660.** The merge fields and the docs it asks for
@@ -128,21 +136,21 @@ next to the dispatch paragraph in `docs/WORKFLOW.md`, state that:
 
 ## Acceptance criteria
 
-- [ ] `close._gate_binds_merge` returns true for no gate run, for a coordinator run, and for a
+- [x] `close._gate_binds_merge` returns true for no gate run, for a coordinator run, and for a
       bound worker run whose `head` is the given commit; false for an unbound worker run and
       for a bound one with another `head`. `finish_close` uses it, and a false result never
       merges.
-- [ ] A merge close whose accepted gate run came from a worker has `gate_worker` equal to that
+- [x] A merge close whose accepted gate run came from a worker has `gate_worker` equal to that
       worker and `gate_head == merged_sha` in both `state["close"]` and the `close` event.
-- [ ] A merge close gated on the coordinator has `gate_worker` `None` and
+- [x] A merge close gated on the coordinator has `gate_worker` `None` and
       `gate_head == merged_sha`; a docs-only merge has both `None`.
-- [ ] A pr or draft-pr close record has neither key.
-- [ ] The `merged` queue event carries `merged_sha`, `gate_head` and `gate_worker` from the close
+- [x] A pr or draft-pr close record has neither key.
+- [x] The `merged` queue event carries `merged_sha`, `gate_head` and `gate_worker` from the close
       record, with `None` for a record that lacks them; an event with only `merged_sha` still
       validates.
-- [ ] Both documents named in Design 4 state the four points listed there, including the
+- [x] Both documents named in Design 4 state the four points listed there, including the
       literal setting name `agentic.workers.close_on_worker`.
-- [ ] Gate placement is unchanged: the SPEC-0660 close tests and the bound-job tests pass
+- [x] Gate placement is unchanged: the SPEC-0660 close tests and the bound-job tests pass
       without changes to their existing assertions; the no-workers golden passes with
       `no_workers_golden.json` unchanged (byte-identical); the only golden-helper change is
       that `with_kept_fields` adds `gate_head` and `gate_worker` to the merge close record; and
@@ -173,6 +181,18 @@ next to the dispatch paragraph in `docs/WORKFLOW.md`, state that:
   and the docs tests (`tests/test_docs_product_guides.py`, `tests/test_gate_docs.py`) pass;
   `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-12-25)
+
+- `uv run pytest -q -n auto tests/test_agentic_close.py tests/test_agentic_events.py
+  tests/test_docs_product_guides.py tests/test_gate_docs.py`: 114 passed.
+- `uv run pytest -q -n auto tests/test_remote_workers_integration.py
+  tests/test_remote_gates.py`: 155 passed (includes both no-workers golden tests;
+  `no_workers_golden.json` is unchanged).
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
+- Manual: read the "Merge gates" text in `docs/product/guides/agentic-workflow.md` and
+  `docs/WORKFLOW.md` against Design 4; both state the four points.
+- The affected-test selection was left to gating (SPEC-0645).
+
 ## Rollout / migration
 
 No migration. The fields are additive and take effect for merges closed by a runner on the new
@@ -185,11 +205,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected automated tests pass; manual step performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected automated tests pass; manual step performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

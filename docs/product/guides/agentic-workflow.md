@@ -221,6 +221,15 @@ nw workers check                                      # probe over SSH
 nw workers drain box                                  # no new gates; disabled once idle
 ```
 
+### Merge gates
+
+With a worker registered, a close that merges locally runs its final gates on a worker, bound
+to the commit that merges. The rebase, merge and push stay on the coordinator. The gates run
+on the coordinator instead when a bound job cannot be placed or its result does not match; the
+reason is in the `gate` event's `placement.reason`. To keep merge gates on the coordinator, set
+`agentic.workers.close_on_worker: false` (it is on by default). The `merged` event's
+`gate_worker` names the box that ran them; empty means the coordinator.
+
 Queue dispatch of gates and persona runs is implemented. What is not built is federation:
 a project host running its own queue, with one conductor talking to it over a networked
 mailbox. `nw gate` runs a project's gates on a worker with no campaign. Standalone jobs and

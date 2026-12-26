@@ -318,6 +318,35 @@ def test_a_merge_close_gates_a_job_bound_to_the_merged_commit(world, monkeypatch
     assert out.next_state == "MERGED" and seen == [(False, out.close["merged_sha"])]
 
 
+@pytest.mark.parametrize("run, binds", [
+    (None, True),
+    ({"worker": None}, True),
+    ({"worker": "box", "bound": True, "head": "a" * 40}, True),
+    ({"worker": "box", "bound": False, "head": "a" * 40}, False),
+    ({"worker": "box", "bound": True, "head": "0" * 40}, False),
+], ids=["no-gates", "coordinator", "bound", "unbound", "other-head"])
+def test_gate_binds_merge(run, binds):
+    """SPEC-0670: which gate runs may stand for the merged commit."""
+    gate_run = None if run is None else GT.GateRun(
+        seq=1, ok=True, results=(), started_at="", duration_s=0.0, **run)
+    assert CL._gate_binds_merge(gate_run, "a" * 40) is binds
+
+
+def test_a_coordinator_gated_merge_records_the_head_and_no_worker(world):
+    out = CL.close_campaign(world["cfg"], world["state"], _pcfg(world))
+    assert out.next_state == "MERGED", out
+    for close in (out.close, _events(out, "close")[0]):
+        assert close["gate_head"] == close["merged_sha"] and close["gate_worker"] is None
+
+
+def test_a_worker_gated_merge_records_the_worker(world, monkeypatch):
+    _spy_run_all(monkeypatch, lambda r: CL.replace(r, worker="box", bound=True))
+    out = CL.close_campaign(world["cfg"], world["state"], _pcfg(world))
+    assert out.next_state == "MERGED", out
+    for close in (out.close, _events(out, "close")[0]):
+        assert close["gate_head"] == close["merged_sha"] and close["gate_worker"] == "box"
+
+
 def test_close_on_worker_false_keeps_the_merge_gates_local(world, monkeypatch):
     world["cfg"].setdefault("agentic", {})["workers"] = {"close_on_worker": False}
     seen = _spy_run_all(monkeypatch)
@@ -359,6 +388,7 @@ def test_pr_policy_hands_off_with_body(world, monkeypatch):
     assert out.next_state == "HANDED_OFF", out
     assert out.close == {"mode": "pr", "merged_sha": None, "pr_url": "https://example.test/pr/7",
                          "gates_seq": 1, "target_sha": out.close["target_sha"]}
+    assert not {"gate_head", "gate_worker"} & set(out.close)          # SPEC-0670: merge only
     args = log.read_text()
     assert "--base main --head nw/c1" in args and "--label nw-agentic" in args
     assert "--draft" not in args
@@ -380,6 +410,7 @@ def test_draft_pr_passes_draft_flag(world, monkeypatch):
     pcfg = _pcfg(world, policy="draft-pr")
     out = CL.close_campaign(world["cfg"], world["state"], pcfg)
     assert out.next_state == "HANDED_OFF" and out.close["mode"] == "draft-pr"
+    assert not {"gate_head", "gate_worker"} & set(out.close)
     assert "--draft" in log.read_text()
     assert world["nw"].exists()                                      # on_merge: PR keeps worktree
 
@@ -545,6 +576,7 @@ def test_docs_only_merge_request_merges_with_no_gate(world):
     assert _events(out, "gate") == [] and out.gate_run is None
     close = _events(out, "close")[0]
     assert close["gates_seq"] is None and close["docs_only"] is True
+    assert close["gate_head"] is None and close["gate_worker"] is None
 
 
 def test_docs_only_violation_parks_before_ff_merge(world, monkeypatch):
