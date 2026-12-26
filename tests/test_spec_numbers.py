@@ -1,4 +1,5 @@
 """Spec-number allocator (SPEC-0208): worktree/branch-aware reservations under a flock."""
+import contextlib
 import fcntl
 import json
 import multiprocessing as mp
@@ -632,39 +633,39 @@ def _count_git(monkeypatch):
     """Count `SN._git` calls by subcommand."""
     real, calls = SN._git, []
 
-    def counted(cwd, *args):
+    def counted(cwd, *args, **kw):
         calls.append(args[0])
-        return real(cwd, *args)
+        return real(cwd, *args, **kw)
     monkeypatch.setattr(SN, "_git", counted)
     return calls
 
 
-def test_allocate_runs_one_ls_tree_per_distinct_commit(tmp_path, cfg, repo, monkeypatch):
+def test_allocate_reads_every_ref_commit_in_one_batch(tmp_path, cfg, repo, monkeypatch):
     _with_origin(tmp_path, repo)                      # origin/main shares main's commit
     _git(repo, "branch", "same", "main")              # a second local ref at that commit
     _commit_on(repo, "b1", "0002-b.md")               # one ref at a different commit
     SN.allocate(cfg, by="t", campaign="C0", specs_dir=_sd(repo))      # a record to prune
     calls = _count_git(monkeypatch)
     assert SN.allocate(cfg, by="t", specs_dir=_sd(repo))["number"] == 4
-    assert calls.count("for-each-ref") == 1
-    assert calls.count("ls-tree") == 2                # main/same/origin/main + b1
+    assert calls.count("for-each-ref") == 2           # before the lock, and again under it
+    assert calls.count("cat-file") == 1 and "ls-tree" not in calls
 
 
-def test_prune_without_records_runs_no_ls_tree(tmp_path, cfg, repo, monkeypatch):
+def test_prune_without_records_reads_no_tree(tmp_path, cfg, repo, monkeypatch):
     _with_origin(tmp_path, repo)
     sd = _sd(repo)
     calls = _count_git(monkeypatch)
     assert SN.list_reservations(cfg, specs_dir=sd) == []
     with pytest.raises(ValueError):
         SN.release(cfg, 5, specs_dir=sd)
-    assert "ls-tree" not in calls and "for-each-ref" not in calls
+    assert "cat-file" not in calls and "for-each-ref" not in calls
     rec = SN.allocate(cfg, by="t", specs_dir=sd)
     calls.clear()
     assert [r["number"] for r in SN.list_reservations(cfg, specs_dir=sd)] == [rec["number"]]
-    assert calls.count("for-each-ref") == 1 and calls.count("ls-tree") == 1
+    assert calls.count("for-each-ref") == 2 and calls.count("cat-file") == 1
     calls.clear()
     assert SN.release(cfg, rec["number"], specs_dir=sd)["number"] == rec["number"]
-    assert calls.count("for-each-ref") == 1 and calls.count("ls-tree") == 1
+    assert calls.count("for-each-ref") == 2 and calls.count("cat-file") == 1
     assert SN.list_reservations(cfg, specs_dir=sd) == []
 
 
@@ -834,3 +835,84 @@ def test_own_refs_ambiguous_short_name(tmp_path, cfg, repo):
     assert SN._own_refs(str(repo)) == ("main", "origin/main")
     _rename(sd, "0001-x.md", "0001-renamed.md")
     assert SN.collisions(cfg, specs_dir=sd) == []
+
+
+# ---- SPEC-0699: one git batch, no ref scan under the lock ------------------------------------
+
+def _head(repo, ref="HEAD"):
+    return SN._git(repo, "rev-parse", ref).strip()
+
+
+def test_scan_git_processes_do_not_grow_with_the_number_of_commits(tmp_path, cfg, repo,
+                                                                   monkeypatch):
+    calls = _count_git(monkeypatch)
+    counts = []
+    for i, num in enumerate((2, 3, 4, 5, 6, 7), 1):
+        _commit_on(repo, f"b{i}", f"{num:04d}-b.md")
+        if i in (2, 6):
+            calls.clear()
+            assert SN.number_taken(cfg, num, specs_dir=_sd(repo)) == [f"b{i}"]
+            counts.append(sorted(calls))
+    assert counts[0] == counts[1] and counts[0].count("cat-file") == 1
+
+
+def test_batch_listing_equals_ls_tree_for_nested_missing_and_odd_paths(tmp_path, repo):
+    empty = _head(repo)                                 # no a/b/specs at this commit
+    for name in ("a/b/specs/0009-n.md", "a/b/specs/sub/0010-s.md", "a/b/specs/0011 \u00e9.md"):
+        p = repo / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("x\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "nested")
+    nested = _head(repo)
+    absent = "0" * 40
+    for rel in ("a/b/specs", "docs/specs", "a/b/specs/0009-n.md", "a/nope", "."):
+        got = SN._batch_trees(str(repo), rel, [empty, absent, nested])
+        for sha in (empty, absent, nested):
+            listing = SN._git(repo, "ls-tree", "-z", "--name-only", sha, "--",
+                              f"{rel}/") or ""
+            assert got[sha] == [os.path.basename(n) for n in listing.split("\0") if n], (rel, sha)
+    assert sorted(got[nested]) == ["a", "docs"]
+    assert sorted(SN._batch_trees(str(repo), "a/b/specs", [nested])[nested]) == [
+        "0009-n.md", "0011 \u00e9.md", "sub"]
+
+
+def test_failed_batch_falls_back_to_ls_tree(cfg, repo, monkeypatch):
+    _commit_on(repo, "b1", "0007-b.md")
+    real = SN._git
+    monkeypatch.setattr(SN, "_git", lambda cwd, *a, **kw: None if a[0] == "cat-file"
+                        else real(cwd, *a, **kw))
+    assert SN.allocate(cfg, by="t", specs_dir=_sd(repo))["number"] == 8
+
+
+def test_lock_holder_reads_only_refs_that_moved(cfg, repo, monkeypatch):
+    real_git, real_locked = SN._git, SN._locked
+    held, under_lock, move = [False], [], [False]
+
+    def git(cwd, *args, **kw):
+        if held[0] and args[0] in ("cat-file", "ls-tree"):
+            under_lock.append(kw.get("stdin"))
+        return real_git(cwd, *args, **kw)
+
+    @contextlib.contextmanager
+    def locked(c):
+        if move[0]:                                     # a commit lands after the pre-scan
+            _commit_on(repo, "late", "0040-late.md")
+        with real_locked(c):
+            held[0] = True
+            try:
+                yield
+            finally:
+                held[0] = False
+
+    monkeypatch.setattr(SN, "_git", git)
+    monkeypatch.setattr(SN, "_locked", locked)
+    _commit_on(repo, "b1", "0002-b.md")
+    sd = _sd(repo)
+    n = SN.allocate(cfg, by="t", specs_dir=sd)["number"]
+    SN.list_reservations(cfg, specs_dir=sd)
+    SN.release(cfg, n, specs_dir=sd)
+    assert under_lock == []
+    move[0] = True
+    assert SN.allocate(cfg, by="t", specs_dir=sd)["number"] == 41
+    assert under_lock == [f"{_head(repo, 'late')}:docs/specs\n".encode()]
