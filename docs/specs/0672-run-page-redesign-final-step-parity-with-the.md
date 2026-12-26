@@ -43,8 +43,9 @@ time chart and the findings list (table in Design section 3).
 
 **Non-goals**
 - Changes to the mockup file.
-- The home, roadmap and "Across all campaigns" views, the API, the ledger, queue behaviour and the
-  CSP.
+- The home, roadmap and "Across all campaigns" views, the ledger, queue behaviour and the CSP.
+- Changing or removing existing API fields. Additive, read-only, cleaned fields in the run facts
+  that a `fix` row needs are in scope.
 - Committing screenshots to the repository.
 - A layout without page scroll below 821 px width or below 620 px height.
 
@@ -90,9 +91,10 @@ exists, use the newest campaign of the same spec id and record it.
 ### 2. The comparison
 
 1. Take the pairs before changing any page code.
-2. Open and look at every pair. Extend the table of section 3 with every difference found, in
-   layout, spacing, size, type, colour, wording, content and behaviour, each marked `fix` or
-   `keep` with its reason. Behaviour (hover, click, highlight, what replaces what) is compared by
+2. Open and look at every pair. Write the table under `### Test record` in the Test plan: copy
+   the rows of section 3 and add a row for every other difference found, in layout, spacing,
+   size, type, colour, wording, content and behaviour, each marked `fix` or `keep` with its
+   reason. Section 3 itself is not edited. Behaviour (hover, click, highlight, what replaces what) is compared by
    reading the mockup's script beside the page's and trying both.
 3. Fix every `fix` row. Where the mockup's script or CSS has a formula, size or wording, use it.
 4. Take all pairs again and look at them. A new or remaining difference gets a row and is fixed or
@@ -102,8 +104,10 @@ The final table (columns: difference, fix or keep, reason) and the list of pairs
 under `### Test record` in the Test plan, the only place besides `### As shipped` where the
 implementer may add text to this spec. It contains the rows of section 3 as well as the new ones.
 
-`keep` reasons are only: **live data** (the mockup is static or lacks the fact), **accessibility**,
-or a named **human decision** later than the mockup. A rule of an earlier spec is not a reason.
+`keep` reasons are only: **live data** (the mockup is static or lacks the fact, or the ledger does
+not record it), **accessibility**, or a named **human decision** later than the mockup. A rule of
+an earlier spec is not a reason. A fact that is only in event text is recorded: the server may
+parse it (section 4), so that alone is not a reason to keep.
 
 ### 3. Differences already known
 
@@ -135,6 +139,38 @@ or a named **human decision** later than the mockup. A rule of an earlier spec i
 | Findings rows have separator lines and larger text; group labels are larger and lack the comma (`Still open 6`) | fix | mockup |
 | `All events` link in the Findings header | keep | live data: the only way to the event log, which the mockup's data lacks |
 
+#### Opened-item views
+
+The differences recorded in SPEC-0657, "Differences left from the mockup", are rows of this table.
+Where a row says "the mockup's", its script (`stage`, `finding`, `side`) gives the exact words and
+order.
+
+| Difference (live against mockup) | Decision | Reason |
+|---|---|---|
+| Every view: tile labels `time`, `cost`, `result`, `verdict`, `outcome`, `score` | fix: each view's labels as the mockup's (`working`, `spent`, `reviewing`, `with waiting` and so on) | mockup |
+| Every view: times are cut down (`2m`) | fix: round as the mockup's `dur`; the time is that of the shown visits, waiting included where the mockup includes it | mockup |
+| Spec: cost, drafts and bars of the `spec_writer` runs only; `From the spec review` | fix: cost and agent bars include the spec reviewer's run, drafts still count writer runs; `The spec review raised` | mockup |
+| Implement: whole commit subjects, 7-character sha | fix: 8 characters; subject without the `nw(…):` and `implementer run N —` prefixes and the co-author trailer, `work saved` when empty | mockup |
+| Implement: a steps list, commits listed again in it | fix: commits under `Commit` / `Commits`; steps only for what the mockup's `steps` shows, never for runs or commits already listed | mockup |
+| Implement: SPEC-0520 shows the cost and `done` its ledger has, not `cost not recorded` | keep | live data |
+| `cost not recorded` in agent bars, the mockup's `cost unknown` | fix: the mockup's words in each place (`cost unknown` in agent bars, `cost not recorded` under the big Implement tile) | mockup |
+| Timeout note names no time limit | fix: the mockup's sentence, the minutes being the timed-out run's duration | mockup |
+| Closing: heading `Merged`; `Final checks` | fix: `Closing`; `Final checks after the rebase` | mockup |
+| Closing: steps built from structured facts, not the event lines | fix: the mockup's wording, from cleaned text served by the run facts | mockup |
+| Closing: SPEC-0646 has finished; the mockup drew it running | keep | live data |
+| Earlier gate runs under `Earlier runs` | fix: one check block per gate run, headed as the mockup's, no `Earlier runs` heading | mockup |
+| Error text of a failed check; a list of several triages or spec reviews of one view | keep, shown only when they exist | live data: the mockup's data has neither |
+| Collator: a heading over the score gauge | fix: remove | mockup |
+| Spec review, none: `No spec review is recorded for this campaign.` | fix: `The spec was accepted before this campaign started.` when no `spec_writer` ran; otherwise keep the present sentence | mockup; live data for the second case, where the mockup's sentence would be false |
+| Gate triage: `Routed to …`, then parks, resumes and closes from fields | fix: no `Routed to` line; `What happened` as the mockup's, with the conductor's note text | mockup |
+| Triage: heading `Waived against left standing`; rows in the pane's order | fix: no heading over the bar, `Waived, and why` over the rows, rows in the order of the triage's `waive` list, each reason under its row | mockup |
+| Divergence: heading `Divergence, round N` | fix: `Divergence check`; what it decided and its signals stay when it ran | mockup; live data |
+| Reviewer: `Test reviewer, round N` | fix: `Tests reviewer, round N` | mockup |
+| Finding: `‹ 3 of 14 ›`; `nit · test reviewer · open` | fix: `3 of 14 ‹ ›`; `nit, from Tests, open` | mockup |
+| Review bar: a heading over the gauge; score per round as bars | fix: no heading; score per round as columns | mockup |
+| Parked bar: from and to; park and resume built from their fields | fix: the mockup's tiles and shortened event text, served cleaned; a park not yet resumed says so instead of `then resumed` | mockup; live data for the unresumed case |
+| Decision: opens a view of its own | fix at 821 px and up: hover and focus show the mockup's tooltip, activating opens nothing. Keep the view at 820 px and below | mockup; accessibility (no hover on touch) |
+
 States the mockup cannot show (running, parked with its decision card, `ledger incomplete`,
 `Notes`, a failed reload, live output) stay, as live data, in the mockup's type, colour and
 spacing. The 44 px phone targets and the focus outline stay, as accessibility.
@@ -143,7 +179,19 @@ This changes these earlier rules: SPEC-0662's `←` link, `Legend` button and li
 and SPEC-0648's `Round` label and cost text. `#legend` stays hidden on the campaign page, and the
 other views keep theirs.
 
-### 4. Pinned geometry
+### 4. Run facts
+
+The fix rows above may need facts the page does not get today, such as a commit subject without its
+prefixes or the shortened text of a park, resume, finding or note event. They are **additive**,
+read-only fields in the run facts (`src/nightwright/agentic/runfacts.py`, `facts`), with control characters and ANSI escapes removed. No existing field changes and
+nothing is written to the ledger. The server does the parsing of event text, with the patterns of
+the mockup's `steps` and `commit`; text that no pattern matches is served as it is.
+
+Two constraints of SPEC-0657 stay, as constraints of this spec: campaign text is inserted only as
+text nodes, never `innerHTML`, and the page never parses event text. The mockup's script does both;
+only what it shows is copied, not how.
+
+### 5. Pinned geometry
 
 Measured in the mockup (`x, y, width, height` in px, viewport coordinates):
 
@@ -177,7 +225,9 @@ The live page matches each number within 2 px. A header banner is outside this t
 - [ ] The pairs taken after the fixes were all looked at, and they show no difference that is not
   a `keep` row.
 - [ ] Every `fix` row of section 3 is true on the live page.
-- [ ] At 1280x680 and 1440x900 the boxes of section 4 match within 2 px.
+- [ ] At 1280x680 and 1440x900 the boxes of section 5 match within 2 px.
+- [ ] The run facts only gain fields; each new text field is free of control characters and ANSI
+  escapes, and the page script neither parses event text nor uses `innerHTML` for campaign text.
 - [ ] At 1280x680 and larger there is no page scroll and nothing overflows sideways, for a
   running, a parked, a merged campaign and one with more than 20 findings, also with a long item
   open.
@@ -195,7 +245,7 @@ No new `tests/test_*.py` module. The existing ones are extended and keep their s
 **Automated tests**
 
 - `tests/test_dashboard_layout.py`, headless Chromium:
-  - the boxes of section 4 at 1280x680 and 1440x900, within 2 px, for the merged four-round, the
+  - the boxes of section 5 at 1280x680 and 1440x900, within 2 px, for the merged four-round, the
     running, the parked and the more-than-20-findings fixtures;
   - the same numbers measured on `docs/design/run-page-mockup.html` itself, so the table cannot
     drift from the mockup;
@@ -208,6 +258,13 @@ No new `tests/test_*.py` module. The existing ones are extended and keep their s
   successful load; no `Legend` button; Triage idle wording; line classes; send-back and Merged
   wording; time-panel hint; group labels. Each further `fix` row that changes page logic gets an
   assertion here.
+- `tests/test_run_facts.py`: every new run-facts field, built from hand-made ledgers: the prefix
+  and trailer removed from a commit subject, the shortened park, resume, finding and note texts,
+  unmatched text passed through, control characters and ANSI escapes removed, existing fields
+  unchanged.
+- `tests/js/runitems.test.js` also covers the opened-item rows of section 3: tile labels, rounded
+  times, headings, sha length, finding sub-line and nav order, and no decision view at desktop
+  width.
 - `tests/test_dashboard_assets.py`: the CSP and colour checks pass; the back-link assertion is
   updated.
 
@@ -234,7 +291,7 @@ without edits.
 
 ## Rollout / migration
 
-No data migration and no API change. Restarting the dashboard service picks up the page.
+No data migration; the run facts gain fields only. Restarting the dashboard service picks up the page.
 
 ## Split remainders
 
@@ -245,7 +302,7 @@ None.
 - [ ] Acceptance criteria all met.
 - [ ] Test plan executed; automated tests pass; manual steps performed.
 - [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
+- [ ] `### As shipped` records what shipped where it differs from this spec.
 - [ ] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
