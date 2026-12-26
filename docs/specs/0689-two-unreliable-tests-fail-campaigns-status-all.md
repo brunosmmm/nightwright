@@ -187,6 +187,10 @@ boundary stays pinned by the view test.
   with two writes; it passes with the change.
 - `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
 - The affected tests were left to gating.
+- After review, `test_server_record_changes_hold_the_lock` also asserts that one hold of the lock
+  spans the pid read and the replace or unlink. It failed with `_write_locked`, and then
+  `remove_server_record`, changed to release the lock in between; `test_dashboard_lifecycle.py`
+  passes on the shipped code.
 
 ### As shipped (2026-12-26)
 

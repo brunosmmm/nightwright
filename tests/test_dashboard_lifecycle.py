@@ -1,6 +1,7 @@
 """SPEC-0404: the dashboard server lifecycle: `server.json`, liveness, code-change exit 0, the
 `code_check_s` setting and the import graph. Real subprocesses for the process-level cases."""
 import ast
+import contextlib
 import fcntl
 import json
 import os
@@ -498,19 +499,39 @@ def test_server_record_changes_hold_the_lock(fx, monkeypatch):
             probe("unlink")
         return unlink(path, *args, **kwargs)
 
+    record_lock, depth = LC._record_lock, [0]
+
+    @contextlib.contextmanager
+    def traced_lock(c):
+        """Marks the outermost hold only: the helper is reentrant."""
+        with record_lock(c):
+            if not depth[0]:
+                seen.append("lock")
+            depth[0] += 1
+            try:
+                yield
+            finally:
+                depth[0] -= 1
+                if not depth[0]:
+                    seen.append("unlock")
+
+    monkeypatch.setattr(LC, "_record_lock", traced_lock)
     monkeypatch.setattr(LC, "read_server_record", probed_read)
     monkeypatch.setattr(os, "replace", probed_replace)
     monkeypatch.setattr(Path, "unlink", probed_unlink)
 
     rec = LC.build_record(None, code_watch=False, code_sha=None, bind="127.0.0.1:0")
     refresher = LC.RecordRefresher(cfg, rec, lambda: 1, min_s=0)
+    # one "lock" ... "unlock" pair around both steps: a release between the pid read and the
+    # change would let another server write a record that is then lost
+    changed = ["lock", "read", "replace", "unlock"]
     for name, op, expected in (
-            ("write", lambda: LC.write_server_record(cfg, rec), ["replace"]),
-            ("tick", refresher.tick, ["read", "replace"]),
-            ("update", lambda: refresher.update(bind="x"), ["read", "replace"]),
-            ("set_listener", lambda: refresher.set_listener({"name": "local"}),
-             ["read", "replace"]),
-            ("remove", lambda: LC.remove_server_record(cfg), ["read", "unlink"])):
+            ("write", lambda: LC.write_server_record(cfg, rec), ["lock", "replace", "unlock"]),
+            ("tick", refresher.tick, changed),
+            ("update", lambda: refresher.update(bind="x"), changed),
+            ("set_listener", lambda: refresher.set_listener({"name": "local"}), changed),
+            ("remove", lambda: LC.remove_server_record(cfg),
+             ["lock", "read", "unlink", "unlock"])):
         seen.clear()
         op()
         assert seen == expected, name
