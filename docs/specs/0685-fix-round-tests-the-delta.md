@@ -97,6 +97,8 @@ the rebased tree.
   `tests/test_affected_tests.py` (the base), `tests/test_agentic_close_reuse.py` (reuse with a proven
   and with a broken chain) and `tests/test_remote_gates.py` (a loopback worker that knows the key, and
   an older one).
+- GATEJOB-5093: the affected fast tier and the guards passed on the worker in 162 s, whole-branch
+  selection (the worker's build does not know the key yet).
 - Open: the manual check on the real worker, once it runs a build with this change. The first
   acceptance criterion waits for it.
 
