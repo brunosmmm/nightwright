@@ -341,7 +341,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
   - [x] [SPEC-0682](./specs/0682-show-an-idea-and-its-spec-together-everywhere.md) Project tag and both numbers on the queue, campaign and ideas terminal surfaces — done
-  - [ ] [SPEC-0691](./specs/0691-roadmap-lane-layout-fewer-crossings-long-chains.md) Roadmap lane layout: fewer crossings, long chains wrapped — proposed
+  - [ ] [SPEC-0691](./specs/0691-roadmap-lane-layout-fewer-crossings-long-chains.md) Roadmap lane layout: fewer crossings, long chains wrapped — accepted
 
 ## Active & planned
 
@@ -372,7 +372,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0676](./specs/0676-work-identity.md) | Every item shows its project, epic, idea and spec, from one checked record | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0685](./specs/0685-fix-round-tests-the-delta.md) | A fix round tests only what changed since the last green round | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0687](./specs/0687-fast-cli-and-watchers.md) | Fast nw commands and watchers: parse once, read what changed, load on demand | feature | in-progress | — | 2026-12-26 |
-| [SPEC-0691](./specs/0691-roadmap-lane-layout-fewer-crossings-long-chains.md) | Roadmap lane layout: fewer crossings, long chains wrapped | feature | proposed | M9: agentic workflow | 2026-12-26 |
+| [SPEC-0691](./specs/0691-roadmap-lane-layout-fewer-crossings-long-chains.md) | Roadmap lane layout: fewer crossings, long chains wrapped | feature | accepted | M9: agentic workflow | 2026-12-26 |
 
 ## Done
 

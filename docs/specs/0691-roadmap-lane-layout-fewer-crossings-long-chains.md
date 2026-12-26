@@ -2,9 +2,10 @@
 id: SPEC-0691
 title: "Roadmap lane layout: fewer crossings, long chains wrapped"
 short_title: "Lanes: fewer crossings, wrapped chains"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 kind: feature
 milestone: "M9: agentic workflow"
 tags: [agentic, dashboard, observability]
