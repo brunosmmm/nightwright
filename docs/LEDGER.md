@@ -339,7 +339,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - _(no child specs yet)_
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (1/2 done · 4 breakdown open · 6 remainders open)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
-  - [ ] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — proposed
+  - [ ] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — accepted
 
 ## Active & planned
 
@@ -368,7 +368,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) | Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow | epic | accepted | M9: agentic workflow | 2026-12-21 |
 | [SPEC-0651](./specs/0651-nw-scheduling.md) | nw scheduling: what runs when, why work waits, and a better order | epic | accepted | M9: agentic workflow | 2026-12-25 |
 | [SPEC-0676](./specs/0676-work-identity.md) | Every item shows its project, epic, idea and spec, from one checked record | epic | accepted | M9: agentic workflow | 2026-12-26 |
-| [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) | Roadmap map document: every project's items, waits, epics, ideas and color slots | feature | proposed | M9: agentic workflow | 2026-12-26 |
+| [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) | Roadmap map document: every project's items, waits, epics, ideas and color slots | feature | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0685](./specs/0685-fix-round-tests-the-delta.md) | A fix round tests only what changed since the last green round | feature | accepted | — | 2026-12-26 |
 
 ## Done

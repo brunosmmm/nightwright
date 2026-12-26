@@ -2,9 +2,10 @@
 id: SPEC-0681
 title: "Roadmap map document: every project's items, waits, epics, ideas and color slots"
 short_title: "Roadmap map document"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 milestone: "M9: agentic workflow"
 tags: [dashboard]
 kind: feature
