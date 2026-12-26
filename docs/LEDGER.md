@@ -206,7 +206,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0435](./specs/0435-cursor-agent-backend-for-the-agentic-queue.md) Cursor-agent backend for the agentic queue — done
   - [x] [SPEC-0483](./specs/0483-runner-under-a-systemd-user-unit.md) The queue runner runs under a systemd user unit and resolves its own credentials — done
   - [x] [SPEC-0487](./specs/0487-cli-persona-runs-execute-in-the-runner.md) CLI persona runs execute in the runner, which holds the credentials — done
-  - [ ] [SPEC-0688](./specs/0688-triager-sorts-every-minor-finding.md) Review triager sorts every minor finding: fix now, later or waive — accepted
+  - [ ] [SPEC-0688](./specs/0688-triager-sorts-every-minor-finding.md) Review triager sorts every minor finding: fix now, later or waive — in-progress
 - **[SPEC-0298](./specs/0298-agentic-mvp-cheap-durable-quiet-conductor.md) — Agentic MVP: a cheap, durable, quiet conductor on a second project** · done · (16/16 done)
   - [x] [SPEC-0299](./specs/0299-conductor-cost-measurement.md) Conductor cost measurement: session registry, `wt queue conductor-cost`, conductor share in the export — done
   - [x] [SPEC-0300](./specs/0300-quiet-conductor-follower-digest.md) Quiet conductor: the conductor follower holds informational events, prints a digest, and counts wakeups — done
@@ -377,7 +377,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0676](./specs/0676-work-identity.md) | Every item shows its project, epic, idea and spec, from one checked record | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0685](./specs/0685-fix-round-tests-the-delta.md) | A fix round tests only what changed since the last green round | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0687](./specs/0687-fast-cli-and-watchers.md) | Fast nw commands and watchers: parse once, read what changed, load on demand | feature | in-progress | — | 2026-12-26 |
-| [SPEC-0688](./specs/0688-triager-sorts-every-minor-finding.md) | Review triager sorts every minor finding: fix now, later or waive | feature | accepted | M9: agentic workflow | 2026-12-26 |
+| [SPEC-0688](./specs/0688-triager-sorts-every-minor-finding.md) | Review triager sorts every minor finding: fix now, later or waive | feature | in-progress | M9: agentic workflow | 2026-12-26 |
 
 ## Done
 

@@ -2,7 +2,7 @@
 id: SPEC-0688
 title: "Review triager sorts every minor finding: fix now, later or waive"
 short_title: "Triager sorts minor findings"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
