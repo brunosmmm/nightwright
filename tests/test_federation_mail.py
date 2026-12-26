@@ -153,6 +153,9 @@ def test_concurrent_sends_have_distinct_uids(tmp_path, monkeypatch):
     uids = [o["msg_uid"] for o in lines]
     assert len(lines) == 40 and len(set(uids)) == 40
     assert all(len(u) == 32 and u == u.lower() and int(u, 16) >= 0 for u in uids)
+    # the host fsyncs per message: on a loaded box a 40-message POST can pass both client timeouts
+    monkeypatch.setattr(F, "POOL_WAIT_S", 60.0)
+    monkeypatch.setattr(F.HubClient, "READ_TIMEOUT", 60)
     F.relay_mail(hub)
     got = _inbox(host, "human")
     assert sorted(m["msg_uid"] for m in got) == sorted(uids)
@@ -908,6 +911,13 @@ def test_a_task_that_finishes_during_an_earlier_apply_is_not_applied(tmp_path, m
             assert finished.wait(waits.WAIT_S)
         return real_apply(cfg, name, *a)
 
+    real_wait = F.cf.wait
+
+    def wait(fs, **kw):         # A (B is held) finishes before the bounded wait, however slow the box
+        real_wait(fs, timeout=waits.WAIT_S, return_when=F.cf.FIRST_COMPLETED)
+        return real_wait(fs, **kw)
+
+    monkeypatch.setattr(F.cf, "wait", wait)
     monkeypatch.setattr(F, "POOL_WAIT_S", 0.05)
     monkeypatch.setattr(F, "_mail_task", task)
     monkeypatch.setattr(F, "_apply_post", apply)
@@ -915,6 +925,7 @@ def test_a_task_that_finishes_during_an_earlier_apply_is_not_applied(tmp_path, m
     assert len(_acks(hub, "box")) == 1 and _acks(hub, "box2") == []
     assert _cursor(hub, "box2")["mail_offset"] == 0 and len(_inbox(host2, "human")) == 1
     assert [m for m in _inbox(hub, "conductor")] == []
+    monkeypatch.setattr(F.cf, "wait", real_wait)
     monkeypatch.setattr(F, "POOL_WAIT_S", 2.5)
     monkeypatch.setattr(F, "_mail_task", real_task)
     F.relay_mail(hub)

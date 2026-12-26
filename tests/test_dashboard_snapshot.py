@@ -83,7 +83,11 @@ def test_build_has_every_section_and_matches_the_payload(fx):
 
 def test_one_failing_builder_is_one_error_section(fx, monkeypatch):
     cfg = fx["cfg"]
-    good = SN.build(cfg)
+    # one clock for both builds: the parks' ages are whole seconds, and some rows call `_age`
+    # without the build's `now`
+    now, real_age = dt.datetime.now().astimezone(), Q._age
+    monkeypatch.setattr(Q, "_age", lambda ts, at=None: real_age(ts, at or now))
+    good = SN.build(cfg, now=now)
 
     real = ESC.list_all
 
@@ -94,7 +98,7 @@ def test_one_failing_builder_is_one_error_section(fx, monkeypatch):
             raise OSError("disk on fire")
         return real(cfg_, status)
     monkeypatch.setattr(ESC, "list_all", boom)
-    doc = SN.build(cfg)
+    doc = SN.build(cfg, now=now)
     check_schema(doc)
     assert doc["inbox"]["escalations"] == {"error": "OSError: disk on fire"}
     assert doc["inbox"]["parks"] == good["inbox"]["parks"]
