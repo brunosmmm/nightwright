@@ -2,9 +2,10 @@
 id: SPEC-0671
 title: "Forecast when each queued and running campaign will land, in the CLI"
 short_title: "Landing forecast"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-25
+updated: 2026-12-25
 kind: feature
 milestone: "M9: agentic workflow"
 tags: [agentic, queue, scheduling]
