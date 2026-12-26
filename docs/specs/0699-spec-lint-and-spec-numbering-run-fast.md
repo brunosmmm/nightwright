@@ -2,7 +2,7 @@
 id: SPEC-0699
 title: "Spec lint and numbering: one schema validator, one git batch, no scan under the lock"
 short_title: "Faster spec lint and reserve"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-26
 source_idea: none
@@ -45,15 +45,32 @@ unchanged unless stated; a corrupt, missing, locked or old-version cache falls b
 files and never fails the command; writes are atomic; the schema or parser version is in the cache
 file name; Python 3.12 keeps working.
 
-- **Validator:** check the schema once, reuse one validator, and report the same message and the
-  same chosen error (`jsonschema.exceptions.best_match`, as `validate` does). `CSafeLoader` when
-  available; the tool runs with plain `python3`, so it stays standalone (no `nightwright` import).
-- **Refs:** one `git cat-file --batch` (0.13 s measured) reads the trees for every commit, walking
-  nested tree paths of the specs directory and treating a missing object as an empty listing, as a
-  failed `ls-tree` does today.
-- **Lock:** scan before taking the lock; under it re-read reservations and the ref list and scan
-  again only the refs that moved and the worktree numbers, then pick the number.
-- **Test loop:** a deadline, and exit when its directory is gone.
+- **Validator:** `schema_validator` checks the schema once per `validate` run and the one validator
+  is reused; the reported error is `jsonschema.exceptions.best_match`, as `validate` picks it.
+- **YAML:** frontmatter goes through `nightwright.yamlio.safe_load` (libyaml with the pure loader
+  as fallback), loaded by path like the link reader so the tool stays standalone; a copy of the
+  linter outside the checkout uses `yaml.safe_load`.
+- **Refs:** one `git cat-file --batch` asks for `<commit>:<specs dir>` for every uncached commit, so
+  git walks nested paths itself; each distinct tree object is parsed once. A missing object or a
+  non-tree lists as empty, as `ls-tree` did. A commit the batch did not answer (git failed, output
+  cut off, a newline in the directory name) is read by its own `ls-tree`, so a failed batch never
+  hides used numbers.
+- **Lock:** `reserve` reads the refs before taking the lock; `reservations` and `release` do so only
+  when the store holds a record for the key. Under the lock the ref list is re-read and only commits
+  not seen yet are read; worktree numbers are read under the lock as before. This costs one extra
+  `for-each-ref`.
+- **Test loop:** the gate exits 1 when its directory is gone or after `2 * NW_TEST_WAIT_S` of ticks.
+
+## Measured
+
+This repository (675 specs, 192 distinct ref commits), busy machine, CPU = user + sys:
+
+| what | before | after |
+|------|--------|-------|
+| `python3 tools/spec_lint.py` | 31.9 s | 8.5 s |
+| `nw spec check-numbers` (with `uv run`) | 5.4 s | 2.4 s |
+| ref scan alone | 1.66 s, 193 git processes | 0.21 s, 2 git processes |
+| ref list re-read under the lock, nothing moved | (full scan) | 0.02 s, 1 git process |
 
 ## Alternatives considered
 
@@ -61,12 +78,12 @@ file name; Python 3.12 keeps working.
 
 ## Acceptance criteria
 
-- [ ] A lint run checks the schema once; messages and error choice equal the previous code.
-- [ ] A scan of N ref commits starts a constant number of git processes, independent of N.
-- [ ] Concurrent reservers in a temp repository get distinct numbers.
-- [ ] No ref scan of unchanged refs runs while the lock is held.
-- [ ] `spec_lint` and `check-numbers` output and exit status equal the previous code on this repo.
-- [ ] The test gate loop ends on its own when the test dies.
+- [x] A lint run checks the schema once; messages and error choice equal the previous code.
+- [x] A scan of N ref commits starts a constant number of git processes, independent of N.
+- [x] Concurrent reservers in a temp repository get distinct numbers.
+- [x] No ref scan of unchanged refs runs while the lock is held.
+- [x] `spec_lint` and `check-numbers` output and exit status equal the previous code on this repo.
+- [x] The test gate loop ends on its own when the test dies.
 
 ## Test plan
 
@@ -76,6 +93,12 @@ file name; Python 3.12 keeps working.
 - **Manual verification:** run old and new `spec_lint` and `nw spec check-numbers` on this repo and
   diff. Do not reserve real numbers for testing.
 - **Regression guard:** existing spec_lint, spec_numbers and remote job record tests.
+
+Executed: `test_spec_lint_validator.py` (new), the SPEC-0699 cases in `test_spec_numbers.py`
+(concurrent reserve is the existing `test_concurrent_allocate_distinct`), the gate-loop case in
+`test_remote_job_records.py`, and the spec_lint, remote job record and spec tests: all pass. The
+`ls-tree` process counts in two SPEC-0583 tests now count the batch. Old and new output of
+`spec_lint` and `check-numbers` (exit 1 before and after) were identical on this repository.
 
 ## Rollout / migration
 
@@ -87,10 +110,10 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
 - [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
+- [x] Spec body updated to match what shipped.
 - [ ] `docs/LEDGER.md` updated.
 
 ## Open questions
