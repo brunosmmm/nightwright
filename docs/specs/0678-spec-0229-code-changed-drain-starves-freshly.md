@@ -1,6 +1,6 @@
 ---
 id: SPEC-0678
-title: "While a running close already blocks a code-change restart, the runner still starts gates and spec writers, and says why other steps wait"
+title: "While a running close already blocks a code-change restart, the runner still starts gates, spec writers and spec reviews, and says why other steps wait"
 short_title: "Gates and spec writers run during drain"
 status: proposed
 owner: user
@@ -23,6 +23,10 @@ them from postponing the restart. It also holds them back while the restart cann
 because an older in-process step is still running. A freshly admitted campaign then sits in
 `SPEC_WRITING` with no run, and nothing shows why.
 
+`spec_review` also runs in the runner's process (`_submit` gives it no hooks), but the SPEC-0229
+list leaves it out, so under a detachable runner any draining tick can start one, and it then
+holds the exec until it ends.
+
 [SPEC-0655](./0655-a-runner-restart-after-a-merge-does-not-wait-for.md) removes the most common
 blocker (14 of the 18 long drains from 2026-12-22 to 2026-12-25 ended on a cadence test job).
 What remains is a running close, which ended the other 4, after 192, 318, 480 and 1281 s. On
@@ -32,14 +36,15 @@ gates run locally only, waited 21 minutes for a close it had nothing to do with.
 ## Goals / Non-goals
 
 **Goals**
-- While a step that already blocked the exec when the drain began is still running, `gate` and
-  `write_spec` steps start for any project.
+- While a step that already blocked the exec when the drain began is still running, `gate`,
+  `write_spec` and `spec_review` steps start for any project.
 - Steps started during a drain cannot postpone the restart without end.
 - A campaign that waits for the restart shows why, in `nw queue list` and in the
   `runner_draining` event.
 
 **Non-goals**
-- Starting `close`, `resolve`, `finalize_split` or non-detachable persona runs during a drain.
+- Starting `close`, `resolve`, `finalize_split` or other non-detachable persona runs (any but
+  `write_spec` and `spec_review`) during a drain.
 - Letting a close survive a restart, or making closes shorter (IDEA-1640).
 - Making `write_spec` detachable.
 - Cutting or rerunning a step that is already running.
@@ -52,14 +57,17 @@ This amends the *Draining ticks* rule of
 
 1. When a drain begins, the runner records the in-process steps that already block the exec: the
    **restart set**.
-2. While at least one step of that set still blocks the exec, a draining tick may start `gate` and
-   `write_spec` steps for any project, under the normal slot limits. A gate starts only when a
-   gate slot is free for it at once.
-3. When no step of the set blocks the exec any more, nothing more starts. The runner waits for
-   what it started, then execs.
+2. While at least one step of that set still blocks the exec, a draining tick may start `gate`,
+   `write_spec` and `spec_review` steps for any project, under the normal slot limits. A gate
+   starts only when a gate slot is free for it at once.
+3. When no step of the set blocks the exec any more, no `gate`, `write_spec` or `spec_review`
+   step starts. Detachable persona runs start as SPEC-0229 describes. The runner waits for the
+   in-process steps it started, then execs. For `spec_review` this is new: today it starts in any
+   draining tick.
 4. The set only shrinks. Steps started during the drain never join it, and a later merge during
    the same drain does not record a new one.
-5. `close`, `resolve`, `finalize_split` and non-detachable persona runs stay deferred.
+5. `close`, `resolve`, `finalize_split` and, under a non-detachable runner, every persona run
+   other than `write_spec` and `spec_review` stay deferred.
 6. A campaign deferred by the drain shows what blocks the restart, for example
    `waiting for the runner restart, blocked by the close of X`.
 
@@ -71,11 +79,12 @@ All names are in `src/nightwright/agentic/queue.py` unless said otherwise.
 
 - A flight task **blocks the exec** when it is hook-less (in-process), its future is not done,
   and it is not a `gate` step attached to a remote job (`remote_gates.attached(campaign)`). That
-  covers `close`, `resolve`, local or not-yet-attached `gate`, `write_spec` and `finalize_split`.
-  `write_spec` and `finalize_split` are included beside the idea's closes, resolves and local
-  gates because they block the exec in the same way.
-- Persona tasks (with hooks) never belong to the set: in `spawning` / `collect` they block for
-  seconds only. A sentinel or cadence run is not a flight, so it never belongs to it.
+  covers `close`, `resolve`, local or not-yet-attached `gate`, `write_spec`, `spec_review` and
+  `finalize_split`. `write_spec`, `spec_review` and `finalize_split` are included beside the
+  idea's closes, resolves and local gates because they block the exec in the same way.
+- Persona tasks with hooks never belong to the set: in `spawning` / `collect` they block for
+  seconds only. `spec_review` runs a persona without hooks, so it is not one of them.
+  A sentinel or cadence run is not a flight, so it never belongs to it.
 - `StepPool` gains `restart_set: list` of `(campaign_id, future)`, empty by default.
   `pool.mark_restart_set()` fills it with every blocking task. `run()` calls it once, where it
   sets `draining = True`. A later merge in the same drain updates `restart` as today and does not
@@ -89,11 +98,16 @@ All names are in `src/nightwright/agentic/queue.py` unless said otherwise.
 ### Draining tick
 
 `_tick` asks `restart_window_open()` once, after its harvest and before planning. The SPEC-0229
-skip becomes: in a draining tick, a `gate`, `close`, `resolve`, `write_spec` or `finalize_split`
-step, or any step under a non-detachable runner, is deferred **unless** the window is open and
-the step is `gate` or `write_spec`. A step that passes goes through every normal check (gate
-ordering and exclusive re-gates of SPEC-0311 / SPEC-0507, the dispatch gate of SPEC-0345, rate
-limit, persona cap, backend holds).
+skip becomes: in a draining tick, a `gate`, `close`, `resolve`, `write_spec`, `spec_review` or
+`finalize_split` step, or any step under a non-detachable runner, is deferred **unless** the
+window is open and the step is `gate`, `write_spec` or `spec_review`. A step that passes goes
+through every normal check that applies to its kind (gate ordering and exclusive re-gates of
+SPEC-0311 / SPEC-0507, the dispatch gate of SPEC-0345, rate limit, persona cap, backend holds).
+With the window shut a deferred `spec_review` also skips `_spec_review_precheck`; the new
+process runs both.
+
+A campaign whose `write_spec` finishes while the window is open may start its `spec_review` in a
+later tick. One that finishes after the window has shut starts its review after the restart.
 
 **Free gate slot.** Gate slots are host-wide (SPEC-0309), and a gate that finds none waits inside
 its thread, which would block the exec behind the close and serialize the started gates. So in a
@@ -114,9 +128,11 @@ This is a prediction. A standalone gate job that takes the slot in between, or a
 that falls back to local, can still make a started gate wait. It is then an ordinary started
 step: waited for, and bounded by its own timeouts.
 
-**Cost.** Steps started in the window run side by side, so the added delay of the exec is at most
-about the longest of them (local gates since 2026-12-22: median 101 s, max 532 s; spec-writer
-runs since 2026-12-10: median 127 s, max 543 s). An attached remote gate adds nothing, because it
+**Cost.** Steps started in the window run side by side (a campaign has one at a time) and none of
+these three kinds starts after it shuts, so the added delay of the exec is at most about the
+longest of them (local gates since 2026-12-22: median 101 s, max 532 s; spec-writer runs since
+2026-12-10: median 127 s, max 543 s; spec-review runs are not measured and are bounded by their
+run timeout). An attached remote gate adds nothing, because it
 detaches at the exec. The started steps run the old in-memory code after main has moved, as
 persona runs and the running close already do. A stop signal behaves as today.
 
@@ -131,8 +147,8 @@ persona runs and the running close already do. A stop signal behaves as today.
 - One function, `restart_wait_text(blockers)`, renders them:
   `waiting for the runner restart, blocked by the close of <campaign>`. Several blockers are
   joined with `, ` (`…, blocked by the close of A, the gate of B`). The kind words are `close`,
-  `conflict resolve`, `gate`, `spec writer`, `split finalize`, `sentinel run` (of the project)
-  and `cadence run` (of the project and job). With no blocker the text is
+  `conflict resolve`, `gate`, `spec writer`, `spec review`, `split finalize`, `sentinel run` (of
+  the project) and `cadence run` (of the project and job). With no blocker the text is
   `waiting for the runner restart`.
 - The lease `draining` object gains `blockers` and `deferred`, next to `reason`, `since` and
   `waiting_on`. `run()` publishes it after every draining tick and, as today, when a flight ends.
@@ -165,20 +181,24 @@ persona runs and the running close already do. A stop signal behaves as today.
 ## Acceptance criteria
 
 - [ ] AC1. A drain that begins while a close is running records that close in the restart set,
-      and a draining tick made while it runs starts a ready `gate` step and a ready `write_spec`
-      step, including for another project.
-- [ ] AC2. A running `resolve` step and a running local `gate` step each open the window the same
-      way.
-- [ ] AC3. Once no step of the restart set blocks the exec, a draining tick starts no `gate` and
-      no `write_spec` step, even while steps started in the window are still running.
+      and a draining tick made while it runs starts a ready `gate` step, a ready `write_spec`
+      step and a ready `spec_review` step, including for another project.
+- [ ] AC2. A running `resolve` step, a running local `gate` step and a running `spec_review` step
+      each open the window the same way.
+- [ ] AC3. Once no step of the restart set blocks the exec, a draining tick starts no `gate`, no
+      `write_spec` and no `spec_review` step, even while steps started in the window are still
+      running. This includes the review of a spec writer started in the window that finishes
+      after it shut.
 - [ ] AC4. The runner does not exec while a step started in the window is running, and execs once
       all of them have finished and nothing else holds it.
 - [ ] AC5. A step started during the drain is never added to the restart set, and a second code
       change during the drain does not add any.
 - [ ] AC6. When the only thing holding the exec is a sentinel or cadence run, or a detachable or
-      attached step, a draining tick starts no `gate` and no `write_spec` step.
-- [ ] AC7. In a draining tick with an open window, `close`, `resolve`, `finalize_split` and
-      non-detachable persona steps stay deferred.
+      attached step, a draining tick starts no `gate`, no `write_spec` and no `spec_review` step,
+      also under a detachable runner.
+- [ ] AC7. In a draining tick with an open window, `close`, `resolve`, `finalize_split` and,
+      under a non-detachable runner, every persona step other than `write_spec` and `spec_review`
+      stay deferred.
 - [ ] AC8. With the window open, a `gate` step is deferred when no slot of its side is free (held,
       used by a flight, chosen earlier in the tick, or waited for), and started when one is.
 - [ ] AC9. A stop signal during a drain with an open window ends the started gates as SPEC-0229
@@ -194,14 +214,18 @@ persona runs and the running close already do. A stop signal behaves as today.
   marker `pytestmark = pytest.mark.fast`; add no second tier. The tests use a real `StepPool`
   with stubbed step workers held on `threading.Event`s, wait with `tests/waits.py`, and never
   sleep a fixed time before a positive assertion.
-  - `test_drain_window_starts_gate_and_write_spec_while_original_close_runs` (AC1), with the
+  - `test_drain_window_starts_gate_write_spec_and_spec_review_while_close_runs` (AC1), with the
     gate in a second project.
-  - `test_drain_window_opens_for_resolve_and_local_gate`, parametrized (AC2).
+  - `test_drain_window_opens_for_resolve_local_gate_and_spec_review`, parametrized (AC2).
   - `test_drain_window_closes_when_restart_set_ends` (AC3, AC5): a started gate is still running
-    and does not let another gate or spec writer start.
+    and does not let another gate, spec writer or spec review start.
+  - `test_drain_no_spec_review_after_window_shuts` (AC3): a spec writer started in the window
+    finishes after the original close ended, while a started gate still runs; the next draining
+    tick starts no `spec_review`.
   - `test_drain_waits_for_window_steps_then_execs`, through `Q.run` with `_EXEC` replaced (AC4),
     with a second code commit during the drain (AC5).
-  - `test_drain_window_stays_shut_for_cadence_run_and_attached_gate` (AC6).
+  - `test_drain_window_stays_shut_for_cadence_run_and_attached_gate` (AC6), with a detachable
+    runner and a ready `spec_review`.
   - `test_drain_window_keeps_close_resolve_finalize_split_deferred` (AC7).
   - `test_drain_window_gate_needs_free_slot`, parametrized over a free slot, a full local pool,
     a second gate in the same tick and a live waiter (AC8).
@@ -214,7 +238,8 @@ persona runs and the running close already do. A stop signal behaves as today.
   the tests above drive the same code paths.
 - **Regression guard:** the existing tests of `tests/test_agentic_reexec.py` and
   `tests/test_agentic_drain_signal.py` pass; one that asserted that no gate starts while an
-  original in-process step runs is updated to the new rule, not removed.
+  original in-process step runs, or that a `spec_review` starts in a draining tick with the
+  window shut, is updated to the new rule, not removed.
   `python3 tools/test_tiers.py --check` exits 0 when `tools/test_tiers.py` exists, and
   `python3 tools/spec_lint.py` exits 0.
 
