@@ -193,6 +193,12 @@ Built as designed, with two clarifications from the spec review:
   `docs/WORKFLOW.md` against Design 4; both state the four points.
 - The affected-test selection was left to gating (SPEC-0645).
 
+### Test record (2026-12-25, after review)
+
+- Added to `tests/test_gate_docs.py` a check of the merge-gate paragraph in both documents, and
+  to `tests/test_agentic_close.py` a merge whose worker run fell back (`gate_worker` `None`).
+- `uv run pytest -q -n auto tests/test_gate_docs.py tests/test_agentic_close.py`: passed.
+
 ## Rollout / migration
 
 No migration. The fields are additive and take effect for merges closed by a runner on the new

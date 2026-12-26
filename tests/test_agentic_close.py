@@ -347,6 +347,15 @@ def test_a_worker_gated_merge_records_the_worker(world, monkeypatch):
         assert close["gate_head"] == close["merged_sha"] and close["gate_worker"] == "box"
 
 
+def test_a_merge_whose_worker_run_fell_back_records_no_worker(world, monkeypatch):
+    """SPEC-0670: the box that was tried stays in the gate's `placement`, not on the record."""
+    fell_back = GT.local_placement("transport", "dropped", worker="box")
+    _spy_run_all(monkeypatch, lambda r: CL.replace(r, placement=fell_back))
+    out = CL.close_campaign(world["cfg"], world["state"], _pcfg(world))
+    assert out.next_state == "MERGED", out
+    assert out.close["gate_worker"] is None and out.close["gate_head"] == out.close["merged_sha"]
+
+
 def test_close_on_worker_false_keeps_the_merge_gates_local(world, monkeypatch):
     world["cfg"].setdefault("agentic", {})["workers"] = {"close_on_worker": False}
     seen = _spy_run_all(monkeypatch)

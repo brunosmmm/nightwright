@@ -35,6 +35,23 @@ def test_agents_md_exempts_campaign_implementer_from_affected_selection():
             "there either (SPEC-0645).") in t
 
 
+@pytest.mark.parametrize("doc, heading", [
+    ("docs/WORKFLOW.md", "**Merge gates (SPEC-0660).**"),
+    ("docs/product/guides/agentic-workflow.md", "### Merge gates\n\n"),
+], ids=["workflow", "guide"])
+def test_merge_gate_docs_name_the_worker_switch(doc, heading):
+    """SPEC-0670: the merge-gate paragraph, not the rest of the file, states the four points."""
+    text = (ROOT / doc).read_text(encoding="utf-8")
+    assert heading in text
+    para = " ".join(text.split(heading, 1)[1].split("\n\n", 1)[0].split())
+    for needle in ("runs its final gates on a worker, bound to the commit that merges",
+                   "rebase, merge and push stay on the coordinator",
+                   "`placement.reason`",
+                   "`agentic.workers.close_on_worker: false`",
+                   "`gate_worker` names the box"):
+        assert needle in para, needle
+
+
 def test_cli_help_lists_gate_and_exit_codes():
     r = CliRunner().invoke(cli, ["--help"])
     assert any(ln.strip().startswith("gate ") for ln in r.output.splitlines())
