@@ -126,6 +126,10 @@ A server started on the copy, stopped and started again answered `/api/snapshot`
 to 17 s. The interpreter needs 1.2 to 1.5 s before it listens. The documents of old and new code
 were equal, apart from the clock-derived keys that `rev` ignores too.
 
+`tests/test_dashboard_lifecycle.py::test_server_run_writes_only_under_the_dashboard_dir` stopped the
+server before its first build ended, and failed once builds were quick enough to finish. It now waits
+for the build and allows what SPEC-0692 lets one write: the link cache and new color slots.
+
 Limits:
 - A spec, org or idea file that changed costs 1.7 to 2.2 cpu-s for that one build, over the
   targets: the link map of SPEC-0682 is rebuilt whole. An incremental map is a change of its own.
