@@ -185,6 +185,12 @@ human's reason, when relaying a human's ordering request.
 - `python3 tools/test_tiers.py --check`: exit 0.
 - The affected tests were left to gating.
 
+### Test record (2026-12-25, after the gate)
+
+- `uv run pytest -q tests/test_guard_registry.py tests/test_order_provenance.py`: 53 passed.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- The affected tests were left to gating, including those the failed gate run did not reach.
+
 ### As shipped
 
 - The regression guard did not hold literally. Eight assertions in `tests/test_idea_ordering*.py`
@@ -204,6 +210,8 @@ human's reason, when relaying a human's ordering request.
 - `nw queue after` refuses a ref given to both `--add` and `--remove`.
 - `apply_after` plans the edit again under the campaign lock, so a concurrent edit is not
   overwritten. `plan_after` returns the request as `edit` for this.
+- `tests/test_order_provenance.py` is also marked `tree_guard` (SPEC-0421), because its lock-rule
+  test scans `src`.
 
 ## Rollout / migration
 

@@ -17,7 +17,7 @@ from nightwright.cli import cli
 
 from test_agentic_e2e import SPEC_ACCEPTED, _git, _write, make_cfg, make_repo, script, write_review
 
-pytestmark = pytest.mark.fast
+pytestmark = [pytest.mark.fast, pytest.mark.tree_guard]
 
 SKILLS = Path(__file__).resolve().parents[1] / "skills"
 SRC = Path(__file__).resolve().parents[1] / "src" / "nightwright"
