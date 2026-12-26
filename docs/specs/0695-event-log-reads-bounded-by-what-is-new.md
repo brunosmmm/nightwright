@@ -2,7 +2,7 @@
 id: SPEC-0695
 title: "Event log: append, idle poll and followers read only what is new"
 short_title: "Event log reads only new data"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-26
 source_idea: none
@@ -56,28 +56,50 @@ unchanged unless stated; a corrupt, missing, locked or old-version cache falls b
 files and never fails the command; writes are atomic; the schema or parser version is in the cache
 file name; Python 3.12 keeps working.
 
-- **Last id:** `jsonl_tail.last_record` with an `accept` for an integer `id`; a truncated or
-  malformed last line is skipped and the backwards read degrades to a full scan.
-- **`read_since`:** ids are monotonic, so seek backwards until an id at or below `after_id`, or
-  resume from a saved byte offset (`read_from`). `checkpoint` / `unchanged` detect a replaced or
-  truncated file and restart from 0. The SPEC-0687 index may be replaced or kept for repeat
-  reads, but must not force a full parse on first use. `federation_rows` and `read_id` likewise:
-  a fresh process must not parse the whole log to answer them (cache the extracted rows by file
-  checkpoint in the cache dir if the backwards read cannot bound it).
-- **Projection:** the projector state stores, per campaign, the ledger's signature, size and
-  offset next to `seen`. Only grown ledgers are read, from the offset. A changed identity or a
-  shrunk file reads from 0 and `seen` (ledger `seq`) filters. State is saved after the appends;
-  a crash in between must not append a second event, so on recovery events already in the log
-  tail with the same `(campaign, source.ledger_seq)` are skipped.
-- **Watchdog:** do the expensive reads before taking the lock, then re-check under the lock what
-  exactly-once needs (`conditions`, and any state that a concurrent sync may have moved). If that
-  cannot be made safe, keep it under the lock and make its reads incremental.
-- **Ping:** `data` stores counts and ids for `revise_pending` and `parked`, with a bounded id list
-  and the true count. `quiet.py`, the TUI panel and `herdr_watch` accept old and new shapes (the
-  log holds both).
-- **Lock:** non-blocking retry with a deadline long enough never to trip in normal use (default
-  120 s), then a clear error naming the holder where known (the holder writes pid and command
-  into the lock file). The runner and followers catch it and retry; they do not exit.
+- **Reading the log:** the SPEC-0687 per-process index now covers only the *end* of the log. It
+  starts empty at the end and is extended backwards until it holds the id after the reader's
+  cursor (ids rise by one), so an append and an idle poll parse one line in a fresh process. The
+  newest event is parsed in full, so a damaged line never gives the last id; older lines are
+  indexed from their fixed start (`{"schema", "id", "ts", "type"`) with a regex and parsed only
+  when returned. A replaced or shrunk file starts the index again. The backwards read lives in
+  `events.py`, not in `jsonl_tail.last_record`, because it has to stop at an id and keep rows.
+- **`federation_rows`, typed reads, `read_id`, follower lag:** same index. `federation_rows` and
+  typed reads from id 0 read the file's bytes but parse only the lines of those types
+  (3.1 s -> 0.3-0.6 s CPU), so no disk cache of extracted rows was added. `read_since(last=N)` reads
+  only the newest N (TUI event table, `queue events --tail`, conduct-status).
+- **Append:** when the log does not end in a newline (a torn write), the new event starts on its
+  own line instead of being glued to the fragment.
+- **Projection:** the projector file stores per campaign `{sig, offset, tail, seq}` under
+  `ledgers`, next to `seen`. An unchanged signature skips the ledger; a grown one is read from the
+  offset; a changed identity, a shorter file or a failed tail hash reads from 0 and `seen`
+  filters. `log_id` is the last event id at the last save: the first new entry of a sync reads the
+  events after it and skips the `(campaign, source.ledger_seq)` pairs already there. A missing or
+  corrupt projector file therefore no longer projects history a second time. The file is written
+  only when it changed; otherwise its mtime is refreshed (the TUI shows it as "stream synced").
+- **Watchdog:** `watchdog_checks` runs before the lock. Under the lock the look is dropped when
+  another sync changed `conditions` since (`watch_gen` counts changes), and a new condition whose
+  campaign files, or runner lease for runner conditions, moved after the look waits for the next
+  sync. Its ledger reads are folded facts (open run, entry time per state, last `gate` /
+  `run.end` / non-`wait` entry, last park and note), read from the saved offset and kept in
+  `<cache dir>/ledger-facts-v1-<data dir hash>.json`; a broken cache file is ignored.
+  `queue.park_view` uses the same facts.
+  A crash between firing a *watchdog* event and the save can still repeat that one event, as
+  before: such an event carries no ledger seq to recognize it by.
+- **Ping:** the digest is also read before the lock. `ping_digest` keeps its full rows for callers
+  in the process; `compact_ping` shapes what is stored: `revise_pending: {count, ids}` and
+  `parked: {count, undecided, ids, parked_for_s}`, at most 50 ids each, plus `rest`, a hash of the
+  ids left out. `parked.ids` are the undecided parks of the conductor, the only ones a consumer
+  acts on. `quiet.py`, the TUI panel and `summary_line` normalize both shapes through it, so they
+  answer alike; past 50 ids both show `+N more (hash)`, which changes when a hidden id changes.
+  `herdr_watch` uses only `ping_digest(...)["counts"]`, which did not change. The conductor skill
+  names the new shape.
+- **Lock:** `_locked` bounds the wait for `events.lock` only (`LOCK_DEADLINE_S` = 120 s, retries
+  of 5 to 100 ms); the other lock files that use the helper wait as before. The holder writes
+  `pid command` into the file and clears it on release. `EventsLocked` is a `TimeoutError`, thus
+  an `OSError`. A follower prints one line on stderr and tries again at the next poll. The
+  runner's producers already catch `OSError`: the runner goes on. Projected events lose nothing
+  (the next sync catches up), but a directly appended informational event (`gate_job`, `cadence`,
+  `sentinel`, ...) is dropped after the 120 s rather than retried.
 
 ## Alternatives considered
 
@@ -86,17 +108,18 @@ file name; Python 3.12 keeps working.
 
 ## Acceptance criteria
 
-- [ ] An append on a log of N events parses a bounded number of lines, independent of N.
-- [ ] An idle poll in a fresh process parses no more than a bounded number of event lines and
+- [x] An append on a log of N events parses a bounded number of lines, independent of N.
+- [x] An idle poll in a fresh process parses no more than a bounded number of event lines and
       reads zero unchanged ledgers; a poll after one ledger grew reads only that ledger's new bytes.
-- [ ] A truncated or malformed log tail does not repeat or lower an id.
-- [ ] Truncating or replacing the log or a ledger is detected and nothing is projected twice or
+- [x] A truncated or malformed log tail does not repeat or lower an id.
+- [x] Truncating or replacing the log or a ledger is detected and nothing is projected twice or
       lost, including a crash between append and state save.
-- [ ] A new `conductor_ping` has no full `revise_pending` / `parked` rows and a bounded id list;
+- [x] A new `conductor_ping` has no full `revise_pending` / `parked` rows and a bounded id list;
       consumers give the same result for old and new shapes.
 - [ ] A held lock past the deadline raises an error naming the holder; a follower and the runner
-      retry and survive.
-- [ ] No expensive watchdog read happens under the lock, or those reads are incremental, and each
+      retry and survive. (Open: the runner survives but does not
+      retry a directly appended event, see Lock.)
+- [x] No expensive watchdog read happens under the lock, or those reads are incremental, and each
       watchdog condition still fires once.
 
 ## Test plan
@@ -108,6 +131,13 @@ file name; Python 3.12 keeps working.
 - **Manual verification:** on a synthetic copy of the agentic directory only (`nw queue events`
   writes state); compare CPU per append and per idle poll.
 - **Regression guard:** the same event stream from the same ledgers, old code against new.
+
+**Executed 2026-12-26.** `tests/test_events_incremental.py` holds the new cases; conftest gives each
+test its own `NW_CACHE_DIR`. On a synthetic copy of 60 campaigns, old and new code produced the same
+761 events (without `ts`). With an 81 MB synthetic log an append in a fresh process went from 1.378 s
+to 0.001 s CPU, a fresh `sync` from 0.779 s to 0.455 s and a repeat from 0.078 s to 0.030 s.
+Read-only on the real 93 MB log, fresh index: `_last_id` and an idle `read_since` 3.15 s to under
+0.001 s.
 
 ## Rollout / migration
 
