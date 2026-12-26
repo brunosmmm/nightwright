@@ -122,7 +122,8 @@ def test_serving_writes_nothing(s):
 
     def tree():
         return {str(p): hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else ""
-                for p in root.rglob("*")}
+                for p in root.rglob("*")             # SPEC-0681: the color slots and their lock
+                if not p.name.startswith("project-colors.json")}
     before = tree()
     for query in ("", "?project=other"):
         assert get(s, query)[0] == 200

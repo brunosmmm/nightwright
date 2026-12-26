@@ -1952,7 +1952,7 @@ def attach(queue_group):
         what blocks it, waiting rows under their blocker. Read-only."""
         from . import roadmap_view as RV
         try:
-            doc = RV.build(cfg)
+            doc = RV.build(cfg, with_map=as_json)       # the text does not show the map
         except ValueError as e:
             raise click.ClickException(str(e))
         if as_json:

@@ -1,9 +1,11 @@
 """`nw.dashboard.roadmap.v1` (SPEC-0632): every unfinished internal spec and every live campaign,
-grouped by what can start and what blocks it, each waiting row nested under one blocker. Read-only;
-admission and delivery are `queue`'s own rules. Each row's `action` (SPEC-0637) says what the
+grouped by what can start and what blocks it, each waiting row nested under one blocker. Read-only
+but for `roadmap_map`'s project color slots (SPEC-0681); admission and delivery are `queue`'s own
+rules. Each row's `action` (SPEC-0637) says what the
 dashboard may offer on it. Queue side: never imports the dashboard."""
 from __future__ import annotations
 
+import logging
 import os
 import re
 from pathlib import Path
@@ -21,6 +23,8 @@ from . import forecast as FC
 from . import mailbox as MB
 from . import queue as Q
 from . import store
+
+log = logging.getLogger(__name__)
 
 SCHEMA = "nw.dashboard.roadmap.v1"
 UNFINISHED = ("draft", "proposed", "accepted", "in-progress")
@@ -460,13 +464,15 @@ def _actions(cfg, rows) -> None:
             row["action"] = {"kind": "add"}
 
 
-def build(cfg) -> dict:
-    """The roadmap document. Raises ValueError without an internal specs directory."""
+def build(cfg, *, with_map: bool = True) -> dict:
+    """The roadmap document. Raises ValueError without an internal specs directory. `with_map`
+    adds the `projects`, `map` and `ideas` keys (SPEC-0681); a caller that reads only `summary`
+    and `sections` leaves them out, and so does a map that fails to build."""
     with Q.read_once(reuse_parsed=True):
-        return _build(cfg)
+        return _build(cfg, with_map)
 
 
-def _build(cfg) -> dict:
+def _build(cfg, with_map: bool = True) -> dict:
     specs_dir = SP._specs_dir(cfg)
     paths: dict = {}
     specs = _read_specs(specs_dir, paths)
@@ -554,7 +560,7 @@ def _build(cfg) -> dict:
     states = [s.get("state") for s in campaigns]
     total = Q.slots_for(cfg)
     busy = sum(s in Q.SLOT_STATES for s in states)
-    return {
+    doc = {
         "schema": SCHEMA,
         "summary": {
             "running": sum(s in Q.ACTIVE_STATES for s in states),
@@ -566,6 +572,13 @@ def _build(cfg) -> dict:
         },
         "sections": [{"key": k, "title": t, "rows": found[k]} for k, t in SECTIONS if k in found],
     }
+    if with_map:
+        from . import roadmap_map                       # it imports this module
+        try:
+            doc.update(roadmap_map.build(cfg, rows))
+        except (Exception, SystemExit):                 # noqa: BLE001 - the sections still serve
+            log.warning("the roadmap map could not be built", exc_info=True)
+    return doc
 
 
 def _text_row(row: dict, nested: bool, forecasts: dict) -> str:

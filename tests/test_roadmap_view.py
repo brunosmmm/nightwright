@@ -9,6 +9,7 @@ from click.testing import CliRunner
 
 from fixtures.dashboard_data import _campaign, make_cfg
 from nightwright import org as ORG
+from nightwright import project_colors as PC
 from nightwright.agentic import forecast as FC
 from nightwright.agentic import mailbox as MB
 from nightwright.agentic import queue as Q
@@ -283,6 +284,8 @@ def test_cli_text_and_json_write_nothing(cfg, tmp_path, monkeypatch):
     assert json.loads(raw.output)["schema"] == "nw.dashboard.roadmap.v1"
     after = _snapshot(tmp_path)
     after.pop(FC.samples_path(cfg), None)      # SPEC-0671: the forecast's one cache file
+    for name in (PC.FILE, f"{PC.FILE}.lock"):  # SPEC-0681: the map's one write, and its lock
+        after.pop(Path(cfg["data_dir"]) / name)
     assert after == before
     lines = text.output.splitlines()
     free = Q.slots_for(cfg)

@@ -33,6 +33,8 @@ _ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]*-\d+$")
 _IDEA_RE = re.compile(r"^IDEA-\d+$")
 _STARS_RE = re.compile(r"^\*+[ \t]")
 _HEADING_RE = re.compile(r"^\*+[ \t]+([^\s*]+)(?=\s|$)")
+_PRIORITY_RE = re.compile(r"^\[#[A-Z0-9]\]\s*")
+_TAGS_RE = re.compile(r"(?:^|[ \t]+):[\w@#%:]+:$")
 _PROPERTY_RE = re.compile(r"^:([^:\s]+):\s*(.*)$")
 _DEFAULT_IDEA_KEYWORDS = ("IDEA", "INCUBATE", "SPECCED", "|", "PROMOTED", "EXPORTED", "SHIPPED",
                           "DROPPED")
@@ -40,8 +42,8 @@ _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 def idea_heads(text: str, states: set):
-    """The idea headings of one org file as `.state` / `.id` / `.properties` (`:ID:`, `:CREATED:`
-    and the rest of the drawer). orgparse takes ~10 s over the real corpus; this takes
+    """The idea headings of one org file as `.state` / `.id` / `.title` (the heading text without
+    priority cookie and tags) / `.properties` (`:ID:`, `:CREATED:` and the rest of the drawer). orgparse takes ~10 s over the real corpus; this takes
     milliseconds."""
     head, drawer = None, False
     for line in text.splitlines():
@@ -49,7 +51,9 @@ def idea_heads(text: str, states: set):
             m = _HEADING_RE.match(line)
             if head:
                 yield head
-            head = (SimpleNamespace(state=m.group(1), id=None, properties={})
+            head = (SimpleNamespace(state=m.group(1), id=None, properties={},
+                                    title=_TAGS_RE.sub("", _PRIORITY_RE.sub(
+                                        "", line[m.end():].strip())).strip())
                     if m and m.group(1) in states else None)
             drawer = False
         elif head:

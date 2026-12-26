@@ -2,7 +2,7 @@
 id: SPEC-0681
 title: "Roadmap map document: every project's items, waits, epics, ideas and color slots"
 short_title: "Roadmap map document"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -155,20 +155,20 @@ not added.
 
 ## Acceptance criteria
 
-- [ ] The roadmap document has `projects`, `map` and `ideas` as described, `summary` and `sections`
+- [x] The roadmap document has `projects`, `map` and `ideas` as described, `summary` and `sections`
       are what they were before for the same data, and two builds give identical bytes.
-- [ ] Unfinished specs of Meta-Tools, outbox and project repos, live campaigns and open ideas joined
+- [x] Unfinished specs of Meta-Tools, outbox and project repos, live campaigns and open ideas joined
       by a wait appear as items, one per piece of work.
-- [ ] Every unmet recorded wait of an item is in exactly one of `needs`, `remote_waits` or
+- [x] Every unmet recorded wait of an item is in exactly one of `needs`, `remote_waits` or
       `other_waits`, waits of ideas to and from specs and campaigns included, and `holds` counts
       dependents across projects and through cycles.
-- [ ] An epic's counts and items include members recorded on either side (SPEC-0651 fixture: 10
+- [x] An epic's counts and items include members recorded on either side (SPEC-0651 fixture: 10
       members, 6 finished), and each epic has its `row` or `"none"`.
-- [ ] `ideas` holds exactly the open ideas with no spec that are not items, with `explored`,
+- [x] `ideas` holds exactly the open ideas with no spec that are not items, with `explored`,
       `follow_up` and order as described.
-- [ ] `projects` has the stated counts and order, with `"not recorded"` for items and ideas with no
+- [x] `projects` has the stated counts and order, with `"not recorded"` for items and ideas with no
       project.
-- [ ] Each named project has a stored color slot that does not change when a project is added, and an
+- [x] Each named project has a stored color slot that does not change when a project is added, and an
       unreadable or unwritable slot file does not fail the build.
 
 ## Test plan
@@ -192,6 +192,45 @@ not added.
 - **Manual verification:** run `uv run nw queue roadmap --json` on the live data; check that
   SPEC-0651 has its members, that each project with unfinished work is in `projects`, and that
   `project-colors.json` has one slot per named project. Record the result under *As shipped*.
+
+### Test record (2026-12-26)
+
+- `uv run pytest tests/test_roadmap_map.py tests/test_dashboard_roadmap.py tests/test_roadmap_view.py
+  tests/test_identity.py tests/test_dashboard_page_logic.py -q`: 150 passed. After the last change
+  (salvage only unreadable front matter, one more test) `tests/test_roadmap_map.py`: 18 passed.
+- `python3 tools/test_tiers.py --check`: exit 0. The affected-test selection was left to gating.
+- Manual, `uv run nw queue roadmap --json` on the live data: the three keys are present; no
+  duplicate item keys and no `needs` or `remote_waits` pointing outside `map.items`. Meta-Tools,
+  jerome and boardwright (the projects with unfinished work) are in `projects`, with
+  comfort-assistant, RatosBar, pwrctl (ideas only) and "not recorded". SPEC-0651 reads 7 of 7
+  finished, the same members `Index.epic_members` returns today (the 10/6 case is the test
+  fixture). `project-colors.json` has a slot for each of the six named projects.
+
+### As shipped (2026-12-26)
+
+Built as designed in `agentic/roadmap_map.py` and `project_colors.py`, with these differences and
+choices:
+
+- **Slot file format.** SPEC-0682 (IDEA-1669), not landed when this was built, keeps the same
+  `project-colors.json`, and the live data dir already held it. A flat `{name: 0..7}` file could
+  not be stored there, and each feature would have read the other's file as damaged. So the file is
+  `{"schema": "nw.projectcolors.v1", "slots": {name: 1..8}}`, written under
+  `project-colors.json.lock`; `projects[].slot` is the stored value minus 1 (0 to 7). The live file
+  also holds names that are not projects (`a`, `b`, `P`, `O`, `other`); they were left in it. A
+  file this build creates does not carry SPEC-0682's seed order.
+- **Who builds the map.** The endpoint and `nw queue roadmap --json`. The text listing and the row
+  actions call `build(cfg, with_map=False)`, so they neither pay for it nor write.
+- **Failure.** If the map cannot be built, `summary` and `sections` are served without the three
+  keys and a warning is logged. Saying so on the page belongs to the page part.
+- **Writes-nothing tests.** The two that guard the endpoint and the CLI now allow the slot file and
+  its lock.
+- **Waits.** A wait between two epics puts both on the map. An epic whose only waits are unresolved
+  or dropped is not an item (the Design's join rule). A wait on an ended campaign points at the item
+  holding its work, if there is one. An open idea whose `:SPEC:` claims another idea's spec counts
+  as having that spec, and its waits are on that item.
+- **Unreadable specs** read `blocked`, as in `sections`.
+- **Cost.** On the live data the map adds about 3 to 5 s to a build (no libyaml on this machine, so
+  `identity.Index` spends most of it parsing front matter).
 
 ## Rollout / migration
 
@@ -240,11 +279,11 @@ first build. Reverting removes the keys; the file is then unused.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

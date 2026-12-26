@@ -1,8 +1,9 @@
 """The queue roadmap (SPEC-0635): `GET /api/roadmap`, the `nw.dashboard.roadmap.v1` document of
 `nw queue roadmap --json`, cached like the snapshot in one `SnapshotCache`, so it shares the
 snapshot's watermark, `refresh_s` and `max_stale_s` behaviour. `max_stale_s` picks up spec-file
-and ideas-file edits, which the watermark does not see. Lazy and read-only. Not imported by any
-queue-side module."""
+and ideas-file edits, which the watermark does not see. Lazy and read-only, with one write: a build
+stores the color slot of a project it sees for the first time in `<data_dir>/project-colors.json`,
+under its lock file (SPEC-0681). Not imported by any queue-side module."""
 from __future__ import annotations
 
 import hashlib

@@ -43,12 +43,12 @@ class Store:
         body = "## Breakdown / sub-specs\n\n" + "".join(f"- [ ] {i}\n" for i in items)
         return self.spec(sid, kind="epic", body=body, **kw)
 
-    def idea(self, iid, *, state="IDEA", created="2026-12-01", **props):
+    def idea(self, iid, *, state="IDEA", created="2026-12-01", title=None, **props):
         props = {"ID": iid, "CREATED": f"[{created} Tue 10:00]",
                  **{k.upper(): v for k, v in props.items()}}
         drawer = "".join(f":{k}: {v}\n" for k, v in props.items())
         with open(self.org / "ideas.org", "a") as fh:
-            fh.write(f"* {state} {iid}\n:PROPERTIES:\n{drawer}:END:\n")
+            fh.write(f"* {state} {title or iid}\n:PROPERTIES:\n{drawer}:END:\n")
 
     def campaign(self, cid, *, state="QUEUED", **fields):
         directory = self.root / "data" / "agentic" / "campaigns" / cid

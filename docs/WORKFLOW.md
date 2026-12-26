@@ -169,6 +169,11 @@ per unfinished internal spec, epics included, plus every live campaign without o
 sections Running, Parked, Queued, Can start, Started but nobody working on it, Stopped earlier,
 Needs acceptance, Blocked, Projects to close and Open projects. A waiting row sits under the
 dependency that frees the most (`Frees N`); its other blockers are `also needs`. Read-only.
+The JSON document also carries `projects`, `map` and `ideas` (SPEC-0681): every project's
+unfinished items with their unmet waits (`needs`, `remote_waits`, `other_waits`, and `holds`, how
+many items wait on each) and epics, the open ideas with no spec that are not items, and each
+project's color slot (0 to 7). Building them writes one file when a project is first seen,
+`<data_dir>/project-colors.json`; a stored slot never changes unless you edit that file.
 The dashboard's `#/roadmap` view (SPEC-0638, `GET /api/roadmap`) shows the same rows as project
 lanes: one lane per open epic with a progress bar, its open specs as blocks in dependency columns
 with lines between direct dependencies, then `Not in a project` and `Ready to close`. A block says

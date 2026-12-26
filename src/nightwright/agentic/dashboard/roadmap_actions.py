@@ -43,7 +43,7 @@ def _refused(reason: str) -> ANS.Refusal:
 
 def _row(cfg, spec_id) -> dict | None:
     """The spec's row in a roadmap built now, never the cached one."""
-    todo = [r for s in RV.build(cfg)["sections"] for r in s["rows"]]
+    todo = [r for s in RV.build(cfg, with_map=False)["sections"] for r in s["rows"]]
     while todo:
         row = todo.pop()
         if row["id"] == spec_id and row["spec_status"] is not None:
