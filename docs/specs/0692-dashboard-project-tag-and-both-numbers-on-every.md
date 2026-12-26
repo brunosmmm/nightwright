@@ -2,9 +2,10 @@
 id: SPEC-0692
 title: "Dashboard: project tag and both numbers on every item"
 short_title: "Dashboard tags and both numbers"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 milestone: "M9: agentic workflow"
 tags: [dashboard]
 kind: feature
