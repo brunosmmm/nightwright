@@ -2,7 +2,7 @@
 `slots` is this module's only reader and writer of it. The file is the one SPEC-0682 keeps,
 `{"schema": "nw.projectcolors.v1", "slots": {name: 1..8}}`, under the same lock; `slots` answers
 0 to 7. A stored slot is never reassigned, so a human may edit the file; a file that cannot be
-read is left as it is."""
+read is left as it is, and a rewrite keeps the keys this module does not know."""
 from __future__ import annotations
 
 import json
@@ -18,13 +18,13 @@ STORED = range(1, 9)
 
 
 def _read(path: Path) -> dict | None:
-    """The stored slots; {} without a file, None for one that cannot be read."""
+    """The stored document; one with no slots without a file, None for one that cannot be read."""
     try:
-        got = json.loads(path.read_text(encoding="utf-8"))["slots"]
-        if all(type(v) is int and v in STORED for v in got.values()):
-            return got
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        if all(type(v) is int and v in STORED for v in doc["slots"].values()):
+            return doc
     except FileNotFoundError:
-        return {}
+        return {"slots": {}}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         pass
     return None
@@ -44,17 +44,17 @@ def slots(cfg, names) -> dict[str, int]:
     """`{name: slot 0..7}` for `names`; the file is written only when a new project appears. Never
     raises for a file that cannot be read or written."""
     path = Path(cfg["data_dir"]) / FILE
-    stored = _read(path)
-    if stored is not None and set(names) - set(stored):
+    doc = _read(path)
+    if doc is not None and set(names) - set(doc["slots"]):
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             with store._flocked(path.with_name(FILE + ".lock")):
-                stored = _read(path)                    # another writer may have got there
-                if stored is not None and _assign(stored, names):
-                    doc = {"schema": SCHEMA, "slots": stored}
+                doc = _read(path)                       # another writer may have got there
+                if doc is not None and _assign(doc["slots"], names):
+                    doc["schema"] = SCHEMA
                     _atomic_write(path, json.dumps(doc, indent=1) + "\n", encoding="utf-8")
         except OSError:
             pass
-    stored = dict(stored or {})
+    stored = dict(doc["slots"]) if doc else {}
     _assign(stored, names)                              # for what could not be stored
     return {name: stored[name] - 1 for name in names}

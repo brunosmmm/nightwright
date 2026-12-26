@@ -594,7 +594,8 @@ class Index:
         for key, spec in self.specs.items():
             if names(spec, self.spec_idea[key][1]):
                 status = str(spec.fm.get("status") or "")
-                state = ("finished" if status == "done" else
+                state = ("open" if spec.branch_only else          # not delivered until merged
+                         "finished" if status == "done" else
                          "dropped" if status in ("rejected", "superseded") else "open")
                 out.append({"record": self._spec_record(spec), "state": state})
                 listed.add(key)

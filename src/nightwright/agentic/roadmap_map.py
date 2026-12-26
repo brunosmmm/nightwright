@@ -37,8 +37,9 @@ class _Map:
             self.status[key] = str(fm.get("status") or ""), fm
         self.unfinished = {key for key, (status, fm) in self.status.items()
                            if key[1] != "SPEC-0000"
-                           and (status not in RV.CLOSED if fm.get(RV.UNREADABLE)
-                                else status in RV.UNFINISHED)}
+                           and (idx.specs[key].branch_only           # its `done` is not merged
+                                or (status not in RV.CLOSED if fm.get(RV.UNREADABLE)
+                                    else status in RV.UNFINISHED))}
         self.tasks = {iid: ID._newest(carriers) for iid, carriers in idx.ideas.items()}
         self.open_ideas = {iid: t for iid, t in self.tasks.items()
                            if t.state not in IDEA_CLOSED and not self.specs_of(t)}
@@ -88,19 +89,21 @@ class _Map:
         return [idx.of_campaign(st) for st in live]
 
     def targets(self, wait: dict, candidates: set) -> tuple[list, str]:
-        """The pieces an unmet wait points at, else `([], why)`."""
+        """The pieces an unmet wait points at, else `([], why)`. Any piece that can be on the map
+        is in `candidates`, work that is there only through its live campaign included."""
         if wait["met"] is None:
             return [], "not found"
         if wait["ref_kind"] == "spec":
             key = wait["project"], wait["spec_id"]
-            if key in self.unfinished:
+            if ("spec", *key) in candidates:
                 return [("spec", *key)], ""
             dropped = self.status[key][0] in SPEC_DROPPED
         elif wait["ref_kind"] == "idea":
             task = self.tasks[wait["ref"]]
             keys = self.specs_of(task)
-            found = ([("spec", *k) for k in keys if k in self.unfinished] if keys
-                     else [("idea", wait["ref"])] if wait["ref"] in self.open_ideas else [])
+            found = [("spec", *k) for k in keys if ("spec", *k) in candidates]
+            if not found and ("idea", wait["ref"]) in candidates:
+                found = [("idea", wait["ref"])]
             if found:
                 return found, ""
             dropped = task.state == "DROPPED" or bool(keys) and all(
@@ -187,12 +190,12 @@ def _items(m: _Map, rows: dict) -> list[dict]:
                  for w in r["waits"] if not w["met"]}
         for wait in unmet.values():
             targets, why = m.targets(wait, candidates)
-            if len(targets) > 1:                # an idea with several specs: not on itself
-                targets = [t for t in targets if t != piece] or targets
+            if piece in targets:                # no item waits on itself
+                targets = [t for t in targets if t != piece]
+                why = "" if targets else "not on the map"
             found.setdefault(piece, []).append((wait, targets, why))
             for target in targets:
-                if target != piece:
-                    joined |= {piece, target}
+                joined |= {piece, target}
     on_map = set(m.live) | joined
     on_map |= {p for p in specs if not _is_epic(m, p)}
     on_map |= {p for p in ideas if p in found}

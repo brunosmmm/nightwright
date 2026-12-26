@@ -312,6 +312,125 @@ def test_cli_json_has_the_map_and_text_does_not_build_it(store, monkeypatch):
     assert json.loads(out.output)["map"]["items"]
 
 
+def test_waits_on_work_that_is_on_the_map_only_through_its_campaign(store):
+    tree = store.root / "worktree"
+    store.spec("SPEC-0001", where=tree / "docs" / "specs", status="done", source_idea="IDEA-1001",
+               parent="SPEC-0100")
+    store.epic("SPEC-0100")
+    store.idea("IDEA-1001")
+    camp(store, "c-branch", "SPEC-0001", state="GATING",
+         repo={"root": str(store.repo), "worktree": str(tree), "base": "main", "branch": "nw/x"},
+         spec={"rel_path": "docs/specs/0001-s.md", "internal": True})
+    store.spec("SPEC-0002", depends_on=["SPEC-0001"])
+    store.idea("IDEA-1003", project=BW, after="IDEA-1001")
+    store.idea("IDEA-1004", state="DROPPED")                # closed, with a live campaign
+    idea_camp(store, "c-closed", "IDEA-1004", state="IMPLEMENTING")
+    store.spec("SPEC-0003", source_idea="IDEA-1005")
+    store.idea("IDEA-1005", after="IDEA-1004")
+
+    doc = build(store)
+    got = items(doc)
+    branch = got[f"{MT}/SPEC-0001"]
+    assert (branch["kind"], branch["section"], branch["holds"]) == ("spec", "running", 2)
+    assert (got[f"{MT}/SPEC-0002"]["needs"], got[f"{MT}/SPEC-0002"]["other_waits"]) == (
+        ["SPEC-0001"], [])
+    other = got[f"{BW}/IDEA-1003"]
+    assert [w["key"] for w in other["remote_waits"]] == [f"{MT}/SPEC-0001"]
+    assert other["other_waits"] == []
+    assert got[f"{MT}/SPEC-0003"]["needs"] == ["IDEA-1004"]
+    epic = by_key(doc["map"]["epics"])[f"{MT}/SPEC-0100"]
+    assert (epic["finished"], epic["total"]) == (0, 1)      # not finished until merged
+
+
+def test_an_idea_campaign_joins_the_item_of_its_one_spec(store):
+    store.spec("SPEC-0001", source_idea="IDEA-1001")
+    store.idea("IDEA-1001", state="SPECCED", spec="SPEC-0001")
+    store.spec("SPEC-0002")
+    idea_camp(store, "c-idea", "IDEA-1001", state="IMPLEMENTING",
+              after=[{"ref": "SPEC-0002", "kind": "spec"}])
+    doc = build(store)
+    got = items(doc)
+    assert sorted(got) == [f"{MT}/SPEC-0001", f"{MT}/SPEC-0002"]
+    one = got[f"{MT}/SPEC-0001"]
+    assert (one["kind"], one["state"], one["needs"]) == ("spec", "IMPLEMENTING", ["SPEC-0002"])
+    assert rows(doc)[one["row"]]["campaign"] == "c-idea"
+
+
+def test_several_campaigns_of_one_spec_and_a_wait_on_itself(store):
+    store.spec("SPEC-0001", depends_on=["SPEC-0001"])
+    store.spec("SPEC-0002")
+    store.spec("SPEC-0003")
+    camp(store, "c-gone", "SPEC-0001", state="ABANDONED")
+    camp(store, "c-old", "SPEC-0001", state="PARKED", after=[{"ref": "SPEC-0002", "kind": "spec"}])
+    camp(store, "c-new", "SPEC-0001", state="IMPLEMENTING", created_at="2026-12-21T00:00:00",
+         after=[{"ref": "SPEC-0003", "kind": "spec"}, {"ref": "c-gone", "kind": "campaign"}])
+    got = items(build(store))
+    one = got[f"{MT}/SPEC-0001"]
+    assert (one["state"], one["needs"], one["holds"]) == (
+        "IMPLEMENTING", ["SPEC-0002", "SPEC-0003"], 0)
+    assert one["other_waits"] == [{"ref": "SPEC-0001", "why": "not on the map"},
+                                  {"ref": "c-gone", "why": "not on the map"}]
+
+
+def test_a_second_idea_that_claims_a_spec_puts_its_waits_on_it(store):
+    store.epic("SPEC-0100", status="done")
+    store.spec("SPEC-0001", source_idea="IDEA-1001", parent="SPEC-0100")
+    store.idea("IDEA-1001")
+    store.idea("IDEA-1002", state="SPECCED", spec="SPEC-0001", after="IDEA-1003")
+    store.idea("IDEA-1003")
+    doc = build(store)
+    got = items(doc)
+    assert sorted(got) == [f"{MT}/SPEC-0001", "not recorded/IDEA-1003"]
+    assert [w["key"] for w in got[f"{MT}/SPEC-0001"]["remote_waits"]] == [
+        "not recorded/IDEA-1003"]
+    assert doc["ideas"] == []
+    # a finished epic is listed because an item names it
+    assert by_key(doc["map"]["epics"])[f"{MT}/SPEC-0100"]["row"] == "none"
+
+
+def test_projects_order_and_counts(store):
+    for name, count in (("zulu", 1), ("yankee", 3), ("xray", 1), ("whiskey", 1), ("bravo", 1),
+                        ("alpha", 1)):
+        for n in range(1, count + 1):
+            store.spec(f"{name.upper()}-000{n}", where=store.outbox / name)
+    camp(store, "c-park", "ZULU-0001", state="PARKED", project="zulu")
+    camp(store, "c-run", "YANKEE-0001", state="IMPLEMENTING", project="yankee")
+    camp(store, "c-queue", "YANKEE-0002", project="yankee")
+    camp(store, "c-wait", "YANKEE-0003", state="WAITING", project="yankee")
+    for n, name in ((1001, "xray"), (1002, "xray"), (1003, "whiskey")):
+        store.idea(f"IDEA-{n}", project=name)
+    store.idea("IDEA-1004", after="IDEA-1005")              # two items with no project
+    store.idea("IDEA-1005")
+    got = build(store)["projects"]
+    assert [p["name"] for p in got] == ["zulu", "yankee", "not recorded", "xray", "whiskey",
+                                        "alpha", "bravo"]
+    counts = {p["name"]: (p["parked"], p["running"], p["queued"], p["items"], p["ideas"])
+              for p in got}
+    assert counts["zulu"] == (1, 0, 0, 1, 0)
+    assert counts["yankee"] == (0, 1, 2, 3, 0)
+    assert counts["not recorded"] == (0, 0, 0, 2, 0)
+    assert counts["xray"] == (0, 0, 0, 1, 2)
+
+
+def test_the_slot_file_is_written_only_for_a_new_project(store, monkeypatch):
+    path = slot_file(store)
+    path.write_text(json.dumps({"slots": {MT: 1}, "note": "mine"}))
+    PC.slots(store.cfg, [MT, BW])
+    assert json.loads(path.read_text()) == {
+        "schema": "nw.projectcolors.v1", "slots": {MT: 1, BW: 2}, "note": "mine"}
+    real = PC.store._flocked
+
+    def another_writer_first(lock):
+        path.write_text(json.dumps({"slots": {MT: 1, BW: 2, "new": 7}}))
+        return real(lock)
+
+    monkeypatch.setattr(PC.store, "_flocked", another_writer_first)
+    assert PC.slots(store.cfg, ["new"]) == {"new": 6}       # kept, not assigned again
+    monkeypatch.setattr(PC, "_atomic_write", lambda *a, **k: pytest.fail("written"))
+    monkeypatch.setattr(PC.store, "_flocked", lambda *a: pytest.fail("locked"))
+    assert PC.slots(store.cfg, [MT, "new"]) == {MT: 0, "new": 6}
+
+
 def test_an_existing_spec_0682_file_is_read_and_extended(store):
     path = slot_file(store)
     path.write_text(json.dumps({"schema": "nw.projectcolors.v1", "slots": {BW: 2, "x": 8}}))
@@ -321,7 +440,8 @@ def test_an_existing_spec_0682_file_is_read_and_extended(store):
 
 def test_a_slot_is_kept_and_the_ninth_project_shares_the_least_used(store):
     cfg = store.cfg
-    assert PC.slots(cfg, ["beta", MT, "alpha"]) == {MT: 0, "alpha": 1, "beta": 2}
+    # `Alpha` sorts before `Meta-Tools`: the internal project still comes first
+    assert PC.slots(cfg, ["beta", MT, "Alpha"]) == {MT: 0, "Alpha": 1, "beta": 2}
     assert PC.slots(cfg, ["aaa", "beta"]) == {"aaa": 3, "beta": 2}
     path = slot_file(store)
     doc = json.loads(path.read_text())

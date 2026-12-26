@@ -206,6 +206,13 @@ not added.
   finished, the same members `Index.epic_members` returns today (the 10/6 case is the test
   fixture). `project-colors.json` has a slot for each of the six named projects.
 
+After the review fixes (waits on live-campaign work, self-waits, branch-only specs, slot file
+keys, more tests): `tests/test_roadmap_map.py`, `test_dashboard_roadmap.py`, `test_roadmap_view.py`
+and `test_identity.py`: 142 passed. `test_dashboard_page_logic.py`: 14 of 15 passed, and the
+fifteenth passed run alone; with the machine's load near 20 on 8 cores, its cases that run the
+affected-test selector under a 60 s limit timed out. The tier check exits 0; the live run has no
+self-wait and no wait pointing outside `map.items`.
+
 ### As shipped (2026-12-26)
 
 Built as designed in `agentic/roadmap_map.py` and `project_colors.py`, with these differences and
@@ -217,7 +224,8 @@ choices:
   `{"schema": "nw.projectcolors.v1", "slots": {name: 1..8}}`, written under
   `project-colors.json.lock`; `projects[].slot` is the stored value minus 1 (0 to 7). The live file
   also holds names that are not projects (`a`, `b`, `P`, `O`, `other`); they were left in it. A
-  file this build creates does not carry SPEC-0682's seed order.
+  file this build creates does not carry SPEC-0682's seed order. A rewrite keeps unknown top-level
+  keys.
 - **Who builds the map.** The endpoint and `nw queue roadmap --json`. The text listing and the row
   actions call `build(cfg, with_map=False)`, so they neither pay for it nor write.
 - **Failure.** If the map cannot be built, `summary` and `sections` are served without the three
@@ -227,7 +235,12 @@ choices:
 - **Waits.** A wait between two epics puts both on the map. An epic whose only waits are unresolved
   or dropped is not an item (the Design's join rule). A wait on an ended campaign points at the item
   holding its work, if there is one. An open idea whose `:SPEC:` claims another idea's spec counts
-  as having that spec, and its waits are on that item.
+  as having that spec, and its waits are on that item. A wait also points at work that is on the
+  map only through its live campaign (a closed idea, say). No item waits on itself: such a wait
+  (its own earlier campaign, or a spec that depends on itself) reads `not on the map`.
+- **Specs only on a campaign branch.** They count as unfinished whatever their status there, since
+  they are not delivered until merged: a `spec` item, and `open` in `Index.epic_members` (a change
+  to `identity.py`; only the map calls it), so an epic does not count them as finished.
 - **Unreadable specs** read `blocked`, as in `sections`.
 - **Cost.** On the live data the map adds about 3 to 5 s to a build (no libyaml on this machine, so
   `identity.Index` spends most of it parsing front matter).
