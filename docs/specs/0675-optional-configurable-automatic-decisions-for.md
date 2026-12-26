@@ -248,6 +248,9 @@ tick retries until `idea_id` is set.
   `tests/test_agentic_close.py`, `tests/test_agentic_personas.py` and
   `tests/test_agentic_config_reload.py` — pass; `spec_lint` and `test_tiers.py --check` exit 0.
   The affected tests were left to gating.
+- Loop 4, tests only: one case per guard of `mark_postmerge` (ticked, unmarked, no `Check:`,
+  text naming an unmarked criterion too). `tests/test_postmerge_checks.py` and
+  `tests/test_specs_dir.py` — 58 passed; `spec_lint` and `test_tiers.py --check` exit 0.
 
 ### As shipped (2026-12-26)
 

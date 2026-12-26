@@ -487,6 +487,13 @@ def test_the_pr_sweep_captures_the_followup(env, tmp_path):
 
 # ---- the review loop ----------------------------------------------------------------------------
 
+# one guard of `mark_postmerge` each: the named criterion fails only that one
+_TICKED = SPEC.replace("- [ ] (post-merge)", "- [x] (post-merge)")
+_UNMARKED = SPEC.replace("- [x] the file exists", "- [ ] the file exists. Check: list it")
+_NO_CHECK = SPEC.replace("\n      Check: watch the next cadence job", "")
+_TWO_NAMED = SPEC.replace("## Test plan", "- [ ] a real merge works in staging. Check: try it\n\n## Test plan")
+
+
 @pytest.mark.parametrize("on,entry,finding", [
     (True, "AC2", False),
     (True, "AC2: a real merge works", False),
@@ -496,8 +503,22 @@ def test_the_pr_sweep_captures_the_followup(env, tmp_path):
     (True, "the file exists", True),
 ])
 def test_an_unmet_post_merge_criterion_makes_no_finding(env, tmp_path, on, entry, finding):
-    cfg = env(on)
-    _root, _wt, st = _world(tmp_path, cfg)
+    _check_unmet(env(on), tmp_path, SPEC, entry, finding)
+
+
+@pytest.mark.parametrize("text,entry", [
+    (_TICKED, "AC2"),                                    # marked with `Check:`, box ticked
+    (_UNMARKED, "AC1"),                                  # unticked, not marked
+    (_NO_CHECK, "AC2"),                                  # marked and unticked, no `Check:`
+    (_TWO_NAMED, "a real merge works"),                  # also names an unmarked criterion
+], ids=["ticked", "unmarked", "no-check", "also-unmarked"])
+def test_each_guard_alone_keeps_the_finding(env, tmp_path, text, entry):
+    _check_unmet(env(True), tmp_path, text, entry, True)
+
+
+def _check_unmet(cfg, tmp_path, text, entry, finding):
+    """One reviewer's unmet `entry` against the spec `text`, stored as the queue stores it."""
+    _root, _wt, st = _world(tmp_path, cfg, text)
     verdict = {"verdict": "pass", "score": 100, "findings": [],
                "ac_assessment": [{"ac": entry, "met": False, "evidence": "", "post_merge": True}]}
     profile = resolve_profile(cfg)
