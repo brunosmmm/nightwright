@@ -2,9 +2,10 @@
 id: SPEC-0683
 title: "Repair old records that lack an idea, epic or project link"
 short_title: "Repair old links"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 milestone: "M9: agentic workflow"
 tags: [cli, specs, ideas]
 kind: feature
