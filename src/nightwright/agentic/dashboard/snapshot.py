@@ -535,7 +535,9 @@ class SnapshotCache:
                     return self._cached
                 if old:     # rebuild it, even when only the wall clock says it is old
                     self._built_at = min(self._built_at, self.clock() - self.max_stale_s)
-                job = self._refresh = _Refresh(self, job.error if job else None)
+                # an error older than the last successful build says nothing about now
+                prior = job.error if job and job.builds == self.builds else None
+                job = self._refresh = _Refresh(self, prior)
         job.thread.join(wait_s)
         if job.error is not None and not job.thread.is_alive():
             raise job.error
@@ -549,10 +551,10 @@ class SnapshotCache:
 
 class _Refresh:
     """One `get()` on a daemon thread; `error` is what it raised, `prior` what the refresh
-    before it raised."""
+    before it raised, `builds` the cache's build count when it started."""
 
     def __init__(self, cache, prior=None):
-        self.error, self.prior = None, prior
+        self.error, self.prior, self.builds = None, prior, cache.builds
         self.thread = threading.Thread(target=self._run, args=(cache,), daemon=True,
                                        name="nw-dashboard-refresh")
         self.thread.start()
@@ -560,5 +562,6 @@ class _Refresh:
     def _run(self, cache):
         try:
             cache.get()
-        except Exception as e:                      # noqa: BLE001 - the waiting request raises it
-            self.error = e
+        except (Exception, SystemExit) as e:        # noqa: BLE001 - the waiting request raises it
+            # a SystemExit (as `warm()` expects) is raised as an error the request handles
+            self.error = e if isinstance(e, Exception) else RuntimeError(f"the build exited: {e}")

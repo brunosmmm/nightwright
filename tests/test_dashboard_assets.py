@@ -357,10 +357,21 @@ def test_theme_picker_is_labelled_tall_muted_and_focusable():
     assert declared("#theme:focus-visible") == {"outline": "2px solid var(--fg)",
                                                 "outline-offset": "-2px"}
     for selectors, decls in css_rules():                 # SPEC-0673: no page puts a box back
-        if any("#theme" in part for part in selectors):
+        if any("#theme" in part and not part.endswith(" option") for part in selectors):
             assert not {k for k in decls if k.startswith("border") and k != "border-radius"
                         and decls[k] != "0"}, selectors
             assert decls.get("background", "none") == "none", selectors
+    assert declared("#theme option") == {"background": "var(--card)", "color": "var(--fg)"}
+    assert [s for s, _ in css_rules() if any(p.endswith(" option") and ("#theme" in p or ".top" in p)
+                                             for p in s)] == [["#theme option"]]
+
+
+def test_the_more_below_line_is_hidden_as_its_classes_say():
+    """SPEC-0673: `.none` takes no space, `.end` keeps the line's height."""
+    line = "body.home #h-pv .ls-more"
+    assert declared(f"{line}.none") == {"display": "none"}
+    assert declared(f"{line}.end") == {"visibility": "hidden"}
+    assert declared(line)["min-height"] == declared(line)["line-height"]
 
 
 def test_roadmap_blocks_have_a_grey_outline_and_new_ones_stay_dashed():

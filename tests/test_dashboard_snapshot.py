@@ -490,12 +490,12 @@ def test_build_without_a_data_dir_raises(tmp_path):
 class Held:
     """A cache with hand-moved clocks and a builder that can block or fail."""
 
-    def __init__(self):
+    def __init__(self, max_stale_s=40):
         self.t, self.w, self.fail, self.built = 1000.0, 5000.0, None, 0
         self.open = threading.Event()
         self.open.set()
         self.cache = SN.SnapshotCache({}, clock=lambda: self.t, wall=lambda: self.w,
-                                      builder=self.build, refresh_s=5, max_stale_s=40,
+                                      builder=self.build, refresh_s=5, max_stale_s=max_stale_s,
                                       watermark_fn=lambda cfg: "same")
 
     def build(self, cfg):
@@ -562,3 +562,48 @@ def test_get_returns_an_old_document_while_another_thread_builds():
     h.pass_time(3600)
     with h.cache._lock:
         assert h.cache.get()["rev"] == "1"
+
+
+def test_the_hold_limit_is_never_under_a_minute():
+    h = Held(max_stale_s=5)
+    h.cache.peek()
+    h.open.clear()
+    h.pass_time(60)                                          # far over 2 * max_stale_s
+    assert h.cache.peek(wait_s=0)["rev"] == "1"
+    h.pass_time(1)
+    with pytest.raises(SN.Loading):
+        h.cache.peek(wait_s=0)
+    h.open.set()
+    h.settle()
+
+
+def test_an_error_before_a_successful_build_is_not_raised_again():
+    h = Held()
+    h.cache.peek()
+    h.fail = RuntimeError("broken")
+    h.pass_time(50)
+    with pytest.raises(RuntimeError):
+        h.cache.peek(wait_s=WAIT_S)
+    h.fail = None
+    assert h.cache.get()["rev"] == "2"                       # the stream's or warm-up's build
+    h.pass_time(100)
+    h.open.clear()
+    for _ in range(2):
+        with pytest.raises(SN.Loading):
+            h.cache.peek(wait_s=0)
+    h.open.set()
+    h.settle()
+
+
+def test_a_build_that_exits_is_raised_as_an_error():
+    h = Held()
+    h.cache.peek()
+    h.fail = SystemExit(1)
+    h.pass_time(100)
+    with pytest.raises(RuntimeError, match="the build exited"):
+        h.cache.peek(wait_s=WAIT_S)
+    h.open.clear()
+    with pytest.raises(RuntimeError):                        # not "loading" while it retries
+        h.cache.peek(wait_s=0)
+    h.open.set()
+    h.settle()

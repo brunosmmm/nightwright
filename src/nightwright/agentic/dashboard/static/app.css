@@ -97,6 +97,7 @@ body {
 #theme { min-height: 44px; font: inherit; color: var(--muted); background: none; border: 0;
          border-radius: 0.5rem; padding: 0 0.5rem; }
 #theme:focus-visible { outline: 2px solid var(--fg); outline-offset: -2px; }
+#theme option { background: var(--card); color: var(--fg); }   /* the open list, on every page */
 
 .card {
   max-width: 100%;
@@ -955,7 +956,6 @@ body.is-run #drill-updated { font-size: 0.85rem; }
 body.is-run #drill-updated:empty { display: none; }
 body.is-run #drill-notes { margin-left: 0; }
 body.is-run .top .navlink { font-weight: 400; color: inherit; }
-body.is-run .top option { background: var(--card); color: var(--fg); }
 body.is-run .top, body.is-run .top select#theme, body.is-run #drill .ident-cost { font-size: 14px; }
 body.is-run #drill .card h2 { color: var(--fg); font-size: 14px; font-weight: 700; margin: 0; }
 body.is-run #drill .run-head { gap: 6px; padding: 8px 12px 0; margin: 0; }

@@ -1370,6 +1370,49 @@ const leanDoc = () => JSON.parse(fs.readFileSync(process.env.NW_DASH_FIXTURE, "u
 // the artifact labels sit centred under their source node, clear of everything (SPEC-0615)
 // ---- SPEC-0617: the drilldown refreshes itself -----------------------------------------
 
+test("SPEC-0673 preview list: the queue, needs-you and running lists say it too", async () => {
+  const q = (n) => ({ campaign: `Q${n}`, position: n, label: `SPEC-9${n}`, spec_id: `SPEC-9${n}`, project: "P",
+    blocked_by: [], ready: true, why: "x" });
+  const bodies = {
+    "list:q": hsnap({ backlog: { rows: Array.from({ length: 90 }, (_, i) => q(i + 1)) } }),
+    "list:needs": hsnap({ inbox: { escalations: Array.from({ length: 20 }, (_, i) => E1("e" + i)), parks: [] } }),
+    "list:cards": hsnap({ active: Array.from({ length: 40 }, (_, i) => item("N" + i, { hold: "h" })) }),
+  };
+  for (const [key, body] of Object.entries(bodies)) {
+    const t = await homePage(body);
+    const proto = Object.getPrototypeOf(t.doc.getElementById("h-pv"));
+    Object.defineProperty(proto, "clientHeight", { configurable: true, get: () => 90 });
+    t.doc.layout = (e) => {
+      const list = e.parentNode && e.parentNode.classList.contains("ls") ? e.parentNode : null;
+      return { top: 0, bottom: list ? (list.children.indexOf(e) + 1) * 30 : 0, left: 0, right: 0, width: 0, height: 0 };
+    };
+    try {
+      t.trigger(key).click();
+      const rows = t.cls("h-pv", "ls")[0].children.length;
+      assert.ok(rows > 3, `${key}: ${rows} rows`);
+      assert.equal(t.cls("h-pv", "ls-more")[0].textContent, `${rows - 3} more below, scroll to see them`, key);
+    } finally {
+      delete proto.clientHeight;
+    }
+  }
+});
+
+test("SPEC-0673 before the first answer: a shown tab has its grace, and no data time is named", async () => {
+  const banner = (t) => (t.doc.getElementById("banner").classList.contains("hidden") ? "" : t.text("banner"));
+  const t = setup({ visible: false });
+  t.script.push(() => new Promise(() => {}));
+  t.app.start();
+  await t.clock.advance(120000, settle);
+  t.doc.setHidden(false);
+  assert.equal(banner(t), "", "not stale yet");
+  assert.equal(t.text("h-alarm"), "");
+  const failed = setup();
+  failed.script.push(() => resp(500, {}));
+  failed.app.start();
+  await failed.app.idle();
+  assert.equal(failed.text("h-alarm"), "\u2016 No new data for 0s.What you see is old.Retry");
+});
+
 const copy = (v) => JSON.parse(JSON.stringify(v));
 
 // an open drilldown whose answers the test controls: `current` is the document, `campaign(url)`
@@ -3486,7 +3529,15 @@ test("SPEC-0673 preview list: how many rows are below, on opening and on scroll"
     ls().fire("scroll");
     assert.equal(line().textContent, "");
     assert.ok(line().classList.contains("end") && !line().classList.contains("none"), "keeps its height");
-    height = 690;                                            // every row fits
+    ls().scrollTop = 270;                                    // a new document: the list is rebuilt
+    ls().fire("scroll");
+    const before = ls();
+    t.script.push(ok(hsnap({ rev: "r2", delivered: Array.from({ length: 24 }, (_, i) => drow(i + 1)) }), GEN + 20000));
+    await t.clock.advance(15000, settle);
+    assert.notEqual(ls(), before);
+    assert.equal(ls().scrollTop, 270, "the position is kept");
+    assert.equal(line().textContent, "2 more below, scroll to see them", "counted at that position");
+    height = 2000;                                           // every row fits
     ls().scrollTop = 0;
     ls().fire("scroll");
     assert.ok(line().classList.contains("none"));

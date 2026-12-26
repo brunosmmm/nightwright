@@ -230,6 +230,14 @@ A newly opened page has no document and shows the existing loading state until t
   - Tab marked hidden (by overriding `visibilityState`), server stopped for 65 s, tab shown: greyed,
     alarm bar with the data's time; server started again: cleared.
 
+After the review (same day): tests added for the 60 s floor of the hold limit, an error older
+than a later build, a build that exits, the list line on a re-render and in the other three
+lists, its hiding rules, clearing through the stream and the page before its first answer.
+Passed: `test_dashboard_snapshot.py`, `test_dashboard_assets.py`, `test_dashboard_page_logic.py`,
+`test_dashboard_live.py`, `test_dashboard_page.py`, `test_dashboard_cache.py`,
+`test_dashboard_attempts.py`. `test_one_failing_builder_is_one_error_section` (a `build()` test
+this change does not touch) failed once beside other modules and passed in six runs of its file.
+
 ### As shipped (2026-12-26)
 
 - The roadmap cache is a `SnapshotCache`, so the hold limit applies to `/api/roadmap` too; the
@@ -239,6 +247,10 @@ A newly opened page has no document and shows the existing loading state until t
 - `.ls-more` has a `min-height`: with no text at the bottom the line had no height and the preview
   shrank by it.
 - The SPEC-0663 page test of a held snapshot under "loading" now expects `stale` after 60 s.
+- A refresh error older than the last successful build (by the stream or the warm-up) is not
+  raised again; a build that ends in `SystemExit` is raised as an error.
+- The theme list's option colours moved from the campaign page's rule to `#theme option`, so the
+  open list looks the same on every page.
 
 ## Clock Log
 

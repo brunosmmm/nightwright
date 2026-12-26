@@ -394,3 +394,22 @@ test("SPEC-0434: the header stamps the data time and the chip is truthful", asyn
   await t.clock.advance(1000, settle);
   assert.equal(t.text("live"), "live");
 });
+
+test("SPEC-0673: stream data clears a tab marked old", async () => {
+  const t = setup();
+  t.app.start();
+  await settle();
+  t.doc.setHidden(true);
+  await t.clock.advance(120000, settle);
+  t.poll.fail = true;                                       // only the stream answers
+  t.doc.setHidden(false);
+  assert.ok(t.text("h-alarm").includes("data as of "), t.text("h-alarm"));
+  await settle();
+  assert.equal(t.streams.length, 2);                        // reopened after the failed poll
+  t.streams[1].push(wireOf(snap("r2", 3)));
+  await settle();
+  await t.clock.advance(1000, settle);
+  assert.equal(t.today(), "today $3.00");
+  assert.equal(t.text("h-alarm"), "");
+  assert.ok(!t.doc.getElementById("main").classList.contains("greyed"));
+});
