@@ -394,7 +394,10 @@ def test_manual_watcher_is_not_doubled_nor_killed(tmp_path, fake):
         if f is not None:
             _kill(f)
             for pid in _watchers(f.pid):
-                os.kill(pid, signal.SIGKILL)
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:      # it exited by itself after it was listed
+                    pass
 
 
 @pytest.mark.parametrize("case", ["no_herdr_env", "auto_off", "steward"])
