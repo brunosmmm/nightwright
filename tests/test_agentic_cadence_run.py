@@ -4,7 +4,9 @@
 import contextlib
 import datetime as dt
 import json
+import os
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1017,3 +1019,157 @@ def test_manual_run_holds_one_lock_across_both_runs(cw, monkeypatch):
     r = _manual(cw, monkeypatch)
     assert r.exit_code == 0, r.output
     assert log == ["acquire", "job", "job done", "release"] and running == [True]
+
+
+# ---- SPEC-0680: a job a red episode waits on is not starved --------------------------------
+
+def _open_episode(cw, job):
+    RM.on_red(cw["cfg"], PROJECT, git.rev_parse(cw["root"]), ["t::a"], root=str(cw["root"]),
+              source=f"cadence:{job}")
+
+
+def _waiter(cfg):
+    marker = gate_slots.slots_dir(cfg) / "waiting-X.json"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps({"campaign": "X", "pid": os.getpid(), "since": "now"}))
+
+
+def _at(t):
+    return dt.datetime.fromtimestamp(t, dt.timezone.utc).isoformat()
+
+
+def test_awaited_job_starts_past_waiters_and_an_earlier_forced_job(scan):
+    cw, ctx, pool, started = scan
+    cfg = cw["cfg"]
+    CAD.force(cfg, PROJECT, "tui")
+    CAD.force(cfg, PROJECT, "perf")
+    _waiter(cfg)
+    assert _tick(ctx, pool) is None                         # no open episode
+    _open_episode(cw, "perf")
+    cfg["agentic"]["red_main"] = {"enabled": False}
+    assert _tick(ctx, pool, [{"id": "G1", "state": "GATING"}]) is None and started == []
+    cfg["agentic"]["red_main"] = {"enabled": True}
+    assert _tick(ctx, pool, [{"id": "G1", "state": "GATING"}]) == PROJECT
+    assert started == [(PROJECT, "perf", "forced")]
+    (ev,) = _journal(cfg, "cadence_started")
+    assert ev["awaited"] is True
+    assert CAD.pick(cfg, PROJECT, project_cfg=cw["pcfg"], only="perf")[0] == "perf"
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_failed_awaited_job_is_retried_after_five_minutes(scan, monkeypatch, moved):
+    cw, ctx, pool, started = scan
+    cfg = cw["cfg"]
+    sha = "a" * 40 if moved else git.rev_parse(cw["root"])
+    head = git.rev_parse(cw["root"])
+    monkeypatch.setattr(CAD.time, "time", lambda: NOW)
+    _set_rows(cfg, tui={"last_run_at": _at(NOW - 100), "last_run_sha": sha, "last_ok": None,
+                        "merges_since": 12, "seeded_at": _at(NOW - 100 * H)})
+    _open_episode(cw, "tui")
+    assert _tick(ctx, pool) is None and started == []
+    row = next(r for r in CAD.status_rows(cfg, PROJECT, project_cfg=cw["pcfg"], base_sha=head,
+                                          now=NOW) if r["name"] == "tui")
+    assert row["due"] is None
+    assert CAD._ts(row["next"].removeprefix("at ")) == NOW - 100 + SN.AWAITED_RETRY_S
+    monkeypatch.setattr(CAD.time, "time", lambda: NOW + 201)
+    assert _tick(ctx, pool) == PROJECT and started == [(PROJECT, "tui", "retry")]
+    monkeypatch.setattr(CAD.time, "time", lambda: NOW)
+    CAD.force(cfg, PROJECT, "tui")                          # a fix merge: at once
+    assert _tick(ctx, pool) == PROJECT and started[-1] == (PROJECT, "tui", "forced")
+
+
+def test_a_crash_left_awaited_job_waits_five_minutes_from_the_reconcile(scan, monkeypatch):
+    cw, ctx, pool, started = scan
+    cfg = cw["cfg"]
+    sha = git.rev_parse(cw["root"])
+    monkeypatch.setattr(CAD.time, "time", lambda: NOW)
+    _set_rows(cfg, tui={"inflight": {"merges": 0, "paths": [], "sha": sha, "forced": True}})
+    _open_episode(cw, "tui")
+    _waiter(cfg)
+    assert _tick(ctx, pool) is None
+    row = _row(cfg, "tui")
+    assert "inflight" not in row and row["last_ok"] is None and row["last_run_at"]
+    monkeypatch.setattr(CAD.time, "time", lambda: NOW + 299)
+    assert _tick(ctx, pool) is None and started == []
+    monkeypatch.setattr(CAD.time, "time", lambda: NOW + 301)
+    assert _tick(ctx, pool) == PROJECT and started == [(PROJECT, "tui", "retry")]
+
+
+def test_a_routine_job_of_the_same_project_is_cut_for_the_awaited_one(cw, monkeypatch,
+                                                                      tmp_path):
+    cfg, pcfg = cw["cfg"], cw["pcfg"]
+    started = tmp_path / "started"
+    pcfg["cadence"] = [{"name": "tui", "cmd": f"echo x >> {started}; sleep 60",
+                        "timeout_s": 90, "every_n_merges": 10},
+                       _job("perf", every_n_merges=10)]
+    monkeypatch.setattr(Q, "registered_projects", lambda cfg: [PROJECT])
+    monkeypatch.setattr(SN, "projects", lambda cfg: [])
+    CAD.force(cfg, PROJECT, "tui")
+    ctx = SimpleNamespace(cfg=cfg, stop=threading.Event())
+    pool = Q.StepPool()
+    try:
+        assert Q._sentinel_step(ctx, pool, []) == PROJECT
+        assert waits.until(started.exists)
+        _open_episode(cw, "perf")
+        CAD.force(cfg, PROJECT, "perf")
+        before = CAD.state_path(cfg, PROJECT).read_bytes()
+        assert Q._awaited_start(ctx, pool)[:2] == (PROJECT, "perf")
+        assert CAD.awaited_due(cfg, PROJECT, "tui", project_cfg=pcfg, base_sha="x") is None
+        assert CAD.state_path(cfg, PROJECT).read_bytes() == before
+        assert "inflight" in _row(cfg, "tui")
+        assert Q._sentinel_step(ctx, pool, []) is None
+        assert pool.sentinel[1].result(timeout=20)["interrupted"] is True
+        (cut,) = _journal(cfg, "sentinel_cut")
+        assert (cut["job"], cut["for_project"], cut["for_job"]) == ("tui", PROJECT, "perf")
+        assert _row(cfg, "tui")["forced"] is True and "inflight" not in _row(cfg, "tui")
+        assert Q._sentinel_step(ctx, pool, []) == PROJECT and pool.sentinel[2] == "perf"
+        assert pool.sentinel[1].result(timeout=30)["ok"] is True
+    finally:
+        ctx.stop.set()
+        pool.end(timeout=5)
+
+
+def test_an_awaited_job_that_fails_to_prepare_is_recorded_and_held(cw, monkeypatch):
+    cfg, pcfg = cw["cfg"], cw["pcfg"]
+    monkeypatch.setattr(Q, "registered_projects", lambda cfg: [PROJECT])
+    monkeypatch.setattr(SN, "projects", lambda cfg: [])
+    clock = time.time                   # the run stamps its row from the real clock
+
+    def boom(*a):
+        raise git.GitError(["git", "fetch"], 1, "offline")
+    monkeypatch.setattr(SN, "_prepare_worktree", boom)
+    _open_episode(cw, "tui")
+    CAD.force(cfg, PROJECT, "tui")
+    stopped = threading.Event()
+    stopped.set()
+    with pytest.raises(git.GitError):
+        CAD.run(cfg, PROJECT, "tui", project_cfg=pcfg, stop=stopped)
+    assert _row(cfg, "tui")["forced"] is True and _row(cfg, "tui")["last_run_at"] is None
+
+    ctx = SimpleNamespace(cfg=cfg, stop=threading.Event())
+    pool = Q.StepPool()
+    gate = threading.Event()
+    try:
+        assert _tick(ctx, pool) == PROJECT
+        row = _row(cfg, "tui")
+        assert row["forced"] is False and row["last_ok"] is None and "offline" in row["last_error"]
+        assert row["last_run_at"] and row["last_run_sha"] is None
+        assert _tick(ctx, pool) is None
+        cut = pool.sentinel_cut = threading.Event()
+        pool.sentinel = ("aaa", pool.submit(gate.wait))     # a routine flight
+        assert Q._sentinel_step(ctx, pool, []) is None and not cut.is_set()
+        monkeypatch.setattr(CAD.time, "time", lambda: clock() + 301)
+        assert Q._sentinel_step(ctx, pool, []) is None and cut.is_set()
+    finally:
+        gate.set()
+        pool.shutdown()
+
+
+@pytest.mark.parametrize("source,priority", [(None, None), ("tui", 1), ("perf", None)])
+def test_cadence_slot_priority(cw, monkeypatch, source, priority):
+    if source:
+        _open_episode(cw, source)
+    acq = _slot(None, interrupted=True)
+    monkeypatch.setattr(gate_slots, "acquire", acq)
+    CAD.run(cw["cfg"], PROJECT, "tui", project_cfg=cw["pcfg"], now=NOW)
+    assert acq.calls[-1][1]["priority"] == priority

@@ -34,7 +34,8 @@ evaluated. A reuse appends `gate.reused` (with its evidence), a decline `gate.re
 A reused close that **merges** is counted in `<agentic>/projects/<project>/gate_reuse.json`
 (`reuses_since_green`, `suspects`); nothing else moves the counter. The **sentinel** is due after
 `sentinel.after_reuses` (3) such merges, or one and no green sentinel within
-`sentinel.max_age_s` (86400 s). When it is due and no campaign waits for a gate slot, the queue
+`sentinel.max_age_s` (86400 s). When it is due and no campaign waits for a gate slot (a run that a red
+episode waits on starts anyway, see below), the queue
 runner runs the project's close gates (no `paths` skip, no reuse) on the base HEAD in a detached
 worktree `<agentic>/sentinel/<project>`, under a normal gate slot. Green settles the suspects the
 tested sha contains; red sets `force_full_close` (every close of the project runs full), names
@@ -55,6 +56,21 @@ base) stays too and is named as `orphans` on the event. A git error (an unresolv
 `merge.base`) is journaled as `sentinel_failed` and never stops the runner. The worktree's
 `worktrees.setup` is rerun until it has succeeded once (`<project>.setup.json`), and again when
 the setup commands change.
+
+**Runs a red episode waits on.** While an open red episode waits on a run (the sentinel, or the
+cadence job that opened it), the runner starts that run when it is due, before any routine run and
+even while campaigns wait for a gate slot. The run waits for its slot at priority 1, and a routine
+sentinel or cadence run in flight is cut for it (`sentinel_cut` names both; the cut run stays due).
+A run of it that failed or crashed is retried after 300 s instead of an hour:
+
+- a sentinel run that raised is held only at an unmoved base, and one lost to a runner death is
+  not held;
+- a cadence job is held whatever its schedule or the base say, unless it is forced (a fix merge).
+  A failure while its worktree is prepared counts as a failed run.
+
+A red result at an unmoved base still waits the hour. While the awaited run keeps failing, each
+retry cuts the routine run in the slot, so routine runs longer than 300 s may not finish until it
+succeeds or the episode closes. An adopted run is never cut.
 
 **Affected-only close and the clock sentinel.** nightwright's own close-tier
 `pytest` gate runs `tools/affected_tests.py... --run uv run pytest`, the tests the branch affects

@@ -367,7 +367,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) | Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow | epic | accepted | M9: agentic workflow | 2026-12-21 |
 | [SPEC-0651](./specs/0651-nw-scheduling.md) | nw scheduling: what runs when, why work waits, and a better order | epic | accepted | M9: agentic workflow | 2026-12-25 |
 | [SPEC-0676](./specs/0676-work-identity.md) | Every item shows its project, epic, idea and spec, from one checked record | epic | accepted | M9: agentic workflow | 2026-12-26 |
-| [SPEC-0680](./specs/0680-sentinel-runs-are-starved-and-restarted-by-merge.md) | A sentinel or cadence run that a red episode waits on is not starved: it starts despite waiting campaigns, ranks first for a gate slot and is retried soon after a failure | feature | accepted | — | 2026-12-26 |
 
 ## Done
 
@@ -974,6 +973,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) | One resolver for project, epic, idea, spec and waits, with a check for broken links | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0678](./specs/0678-spec-0229-code-changed-drain-starves-freshly.md) | While a running close already blocks a code-change restart, the runner still starts gates, spec writers and spec reviews, and says why other steps wait | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0679](./specs/0679-a-green-manual-sentinel-run-nw-queue-sentinel-run.md) | A manual sentinel run also runs the cadence job that opened the red episode, so a green base ends it | feature | done | — | 2026-12-26 |
+| [SPEC-0680](./specs/0680-sentinel-runs-are-starved-and-restarted-by-merge.md) | A sentinel or cadence run that a red episode waits on is not starved: it starts despite waiting campaigns, ranks first for a gate slot and is retried soon after a failure | feature | done | — | 2026-12-26 |
 
 ## Superseded / rejected
 

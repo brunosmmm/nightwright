@@ -889,3 +889,161 @@ def test_cut_during_worktree_setup_starts_no_gate(real_sched, tmp_path):
     go.touch()
     assert pool.sentinel[1].result(timeout=30)["interrupted"] is True
     assert not gate_started.exists()
+
+
+# ---- SPEC-0680: a run a red episode waits on is not starved --------------------------------
+
+def _open_episode(sw, project=PROJECT, source="sentinel"):
+    from nightwright.agentic import redmain as RM
+    _red_main_on(sw)
+    RM.on_red(sw["cfg"], project, git.rev_parse(sw["root"]), ["t::a"], root=str(sw["root"]),
+              source=source)
+
+
+def _waiter(cfg):
+    marker = gate_slots.slots_dir(cfg) / "waiting-X.json"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps({"campaign": "X", "pid": os.getpid(), "since": "now"}))
+
+
+def _jrows(cfg, kind):
+    return [r for r in Q.read_journal(cfg) if r.get("kind") == kind]
+
+
+GATING = [{"id": "G1", "state": "GATING"}]
+
+
+@pytest.mark.parametrize("busy,waiter", [([], True), (GATING, False)])
+def test_awaited_sentinel_starts_past_waiting_campaigns(sched, busy, waiter):
+    sw, ctx, started = sched
+    _due(sw["cfg"])
+    if waiter:
+        _waiter(sw["cfg"])
+    pool = Q.StepPool()
+    assert Q._sentinel_step(ctx, pool, busy) is None            # no open episode
+    _open_episode(sw)
+    assert Q._sentinel_step(ctx, pool, busy) == PROJECT
+    pool.sentinel[1].result()
+    assert started == [PROJECT]
+    (ev,) = _jrows(sw["cfg"], "sentinel_started")
+    assert ev["awaited"] is True
+    pool.shutdown()
+
+
+def test_awaited_sentinel_starts_before_a_due_routine_run(sched, monkeypatch):
+    sw, ctx, started = sched
+    _due(sw["cfg"])
+    monkeypatch.setattr(SN, "projects", lambda cfg: ["aaa", PROJECT])     # "aaa": due on the clock
+    pool = Q.StepPool()
+    assert Q._sentinel_step(ctx, pool, []) == "aaa"
+    pool.sentinel[1].result()
+    _open_episode(sw)
+    assert Q._sentinel_step(ctx, pool, []) == PROJECT
+    pool.sentinel[1].result()
+    first, second = _jrows(sw["cfg"], "sentinel_started")
+    assert "awaited" not in first and second["awaited"] is True
+    pool.shutdown()
+
+
+def test_a_routine_flight_is_cut_for_an_awaited_sentinel(sched, monkeypatch):
+    sw, ctx, started = sched
+    cfg = sw["cfg"]
+    _due(cfg)
+
+    def run(cfg, project, *, stop=None, **kw):
+        started.append(project)
+        cut = project == "aaa" and waits.until(stop.is_set)
+        return {"ok": not cut, "interrupted": cut}
+    monkeypatch.setattr(SN, "run", run)
+    monkeypatch.setattr(SN, "projects", lambda cfg: ["aaa", PROJECT])
+    pool = Q.StepPool()
+    assert Q._sentinel_step(ctx, pool, []) == "aaa"
+    _waiter(cfg)
+    _open_episode(sw)
+    assert Q._sentinel_step(ctx, pool, []) is None
+    assert pool.sentinel[1].result()["interrupted"] is True
+    (cut,) = _jrows(cfg, "sentinel_cut")
+    assert (cut["project"], cut["job"], cut["for_project"], cut["for_job"]) \
+        == ("aaa", None, PROJECT, None)
+    assert Q._sentinel_step(ctx, pool, []) == PROJECT
+    pool.sentinel[1].result()
+    assert started == ["aaa", PROJECT]
+    pool.shutdown()
+
+
+@pytest.mark.parametrize("case", ["awaited", "adopted", "not_due", "backed_off", "locked",
+                                  "disabled", None])
+def test_which_flights_are_cut(sched, case):
+    import contextlib
+    sw, ctx, started = sched
+    cfg = sw["cfg"]
+    _due(cfg)
+    _open_episode(sw)
+    if case == "awaited":
+        _open_episode(sw, "aaa")
+    if case == "not_due":
+        SN._write(SN.state_path(cfg, PROJECT), _st())
+        cfg["agentic"]["sentinel"] = {"interval_hours": 0}
+    if case == "backed_off":
+        SN._note_run(cfg, PROJECT, sha=git.rev_parse(sw["root"]), ok=False)
+    if case == "disabled":
+        cfg["agentic"]["red_main"] = {"enabled": False}
+    gate = threading.Event()
+    pool = Q.StepPool()
+    pool.sentinel = ("aaa", pool.submit(gate.wait))
+    cut = threading.Event()
+    pool.sentinel_cut = None if case == "adopted" else cut
+    lock = SN.run_lock(cfg, PROJECT) if case == "locked" else contextlib.nullcontext()
+    try:
+        with lock:
+            assert Q._sentinel_step(ctx, pool, []) is None
+        assert cut.is_set() == (case is None)
+        assert len(_jrows(cfg, "sentinel_cut")) == (case is None)
+        assert started == []
+    finally:
+        gate.set()
+        pool.shutdown()
+
+
+def test_red_main_disabled_leaves_the_start_order(sched):
+    sw, ctx, started = sched
+    _due(sw["cfg"])
+    _waiter(sw["cfg"])
+    _open_episode(sw)
+    sw["cfg"]["agentic"]["red_main"] = {"enabled": False}
+    assert Q._sentinel_step(ctx, Q.StepPool(), []) is None and started == []
+
+
+@pytest.mark.parametrize("ok,sha,base,held", [
+    (None, "a" * 40, "a" * 40, True),       # raised, unmoved base
+    (None, None, "a" * 40, True),           # raised before the sha was known
+    (None, "a" * 40, "b" * 40, False),      # moved base: at once
+    (False, "a" * 40, "a" * 40, None),      # red: the hour
+    (True, "a" * 40, "a" * 40, None)])      # green: until the base moves
+def test_awaited_backoff(world, ok, sha, base, held):
+    cfg = world["cfg"]
+    SN._note_run(cfg, PROJECT, sha=sha, ok=ok, now=NOW)
+    early = SN.backoff(cfg, PROJECT, base, now=NOW + 299, awaited=True)
+    late = SN.backoff(cfg, PROJECT, base, now=NOW + 301, awaited=True)
+    if held is None:
+        assert early == SN.backoff(cfg, PROJECT, base, now=NOW + 299) and early
+        assert late == SN.backoff(cfg, PROJECT, base, now=NOW + 301) and late
+    else:
+        assert bool(early) is held and late is None
+        if held:
+            assert SN._iso(NOW + SN.AWAITED_RETRY_S) in early
+            assert SN.backoff(cfg, PROJECT, base, now=NOW + 301)        # not awaited: the hour
+
+
+def test_awaited_backoff_without_a_record(world):
+    assert SN.backoff(world["cfg"], PROJECT, "a" * 40, now=NOW, awaited=True) is None
+
+
+@pytest.mark.parametrize("episode,priority", [(False, None), (True, 1)])
+def test_sentinel_slot_priority(sw, monkeypatch, episode, priority):
+    if episode:
+        _open_episode(sw)
+    acq = _fake_slot(None)
+    monkeypatch.setattr(gate_slots, "acquire", acq)
+    SN.run(sw["cfg"], PROJECT, project_cfg=sw["pcfg"])
+    assert acq.kw["priority"] == priority

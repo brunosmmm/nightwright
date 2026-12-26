@@ -713,3 +713,13 @@ def test_a_failed_marker_rewrite_does_not_end_the_wait(cfg, monkeypatch):
         assert until(lambda: len(writes) > 2)
     join(t)
     assert got == [0] and GS.waiting(one, "w") is None
+
+
+# ---- SPEC-0680: the priority override ------------------------------------------------------
+
+def test_a_priority_override_outranks_an_earlier_default_waiter(cfg):
+    one = _one(cfg)
+    _marker(one, "earlier", priority=3)
+    assert _try_once(one, "me").interrupted             # the default: behind the earlier one
+    assert _try_once(one, "me", priority=None).interrupted
+    assert not _try_once(one, "me", priority=1).interrupted

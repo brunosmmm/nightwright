@@ -44,6 +44,7 @@ from . import store
 STATE_FILE = "gate_reuse.json"
 UNREADABLE = f"{STATE_FILE} unreadable"
 RETRY_S = 3600          # a red / failed run at an unmoved base is retried after this long
+AWAITED_RETRY_S = 300   # SPEC-0680: the same for a failed run a red episode waits on
 DEFAULT_INTERVAL_HOURS = 6.0    # SPEC-0379: `agentic.sentinel.interval_hours` when unset
 _KEYS = ("reuses_since_green", "last_green_sha", "last_green_at", "due_since",
          "force_full_close", "suspects")
@@ -507,10 +508,12 @@ def _note_run(cfg, project, *, sha, ok, error=None, now=None) -> None:
         pass
 
 
-def backoff(cfg, project, base_sha, *, now=None) -> str | None:
+def backoff(cfg, project, base_sha, *, now=None, awaited=False) -> str | None:
     """Why the runner must not start a run of `project` at base `base_sha` now, or None. A run
     is pointless at the sha the last one tested when it was green or its red was cleared; a
-    red or failed one is retried there only after `RETRY_S`. A moved base always runs."""
+    red or failed one is retried there only after `RETRY_S`. A moved base always runs.
+    SPEC-0680: with `awaited` (a red episode waits on the run) a failed one (`ok` None) is
+    retried after `AWAITED_RETRY_S`."""
     last = last_run(cfg, project)
     if not last:
         return None
@@ -523,10 +526,11 @@ def backoff(cfg, project, base_sha, *, now=None) -> str | None:
     if sha and last.get("cleared"):
         return f"red at {at} was cleared; waiting for the base to move"
     t = _ts(last.get("at"))
-    if t is not None and _now(now) - t < RETRY_S:
+    wait = AWAITED_RETRY_S if awaited and last.get("ok") is None else RETRY_S
+    if t is not None and _now(now) - t < wait:
         what = "red" if last.get("ok") is False else "failed"
         return (f"{what} at {at}; retry after "
-                f"{_iso(t + RETRY_S)} or when the base moves")
+                f"{_iso(t + wait)} or when the base moves")
     return None
 
 
@@ -725,7 +729,9 @@ def _run_locked(cfg, project, *, project_cfg, stop, now, cut, hooks, tested,
     results, interrupted = [], False
     pools, repool, state = _placement(cfg, project, pcfg, wt, seq)
     slot_waiting(cut, pools is not None)
-    with gate_slots.acquire(cfg, owner, stop=stop, pools=pools, repool=repool) as hold:
+    priority = 1 if RM.waits_on(cfg, project, RM.SENTINEL) else None     # SPEC-0680
+    with gate_slots.acquire(cfg, owner, stop=stop, pools=pools, repool=repool,
+                            priority=priority) as hold:
         slot_waiting(cut, False)
         if hold.interrupted:
             interrupted = True

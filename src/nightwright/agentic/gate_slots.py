@@ -330,7 +330,7 @@ def _repooled(cfg, repool, current: list) -> list:
 @contextmanager
 def acquire(cfg, campaign_id, *, stop=None, poll_s=None, on_wait=None,
             wait_event_s=None, pools=None, skip=None, repool=None,
-            holder=None) -> Iterator[SlotHold]:
+            holder=None, priority: int | None = None) -> Iterator[SlotHold]:
     """Hold one slot for the `with` body. `pools` is an ordered list of `(pool_name, n_slots)`
     (`pool_name` a worker name, `None` for local; default local only): each poll tries them in
     order and takes the first free slot, so earlier pools are preferred; the pool list is
@@ -346,7 +346,8 @@ def acquire(cfg, campaign_id, *, stop=None, poll_s=None, on_wait=None,
     list (a worker that went into cooldown, was disabled or drained leaves it; with none left
     the local pool comes in), so a waiter is never stranded on a pool that no longer takes
     gates. An exception, an empty list or a bad pool name keeps the current list. SPEC-0381:
-    `holder` (`{job, by, project, branch}`) is written into the hold file and the waiter marker."""
+    `holder` (`{job, by, project, branch}`) is written into the hold file and the waiter marker.
+    SPEC-0680: `priority` overrides the rank `gate_priority` would give."""
     from . import gates as G                    # lazy: gates imports this module
     poll_s = POLL_S if poll_s is None else poll_s
     wait_event_s = WAIT_EVENT_S if wait_event_s is None else wait_event_s
@@ -359,7 +360,8 @@ def acquire(cfg, campaign_id, *, stop=None, poll_s=None, on_wait=None,
     t0 = time.monotonic()
     queued_at = time.time()
     since = now_iso()
-    priority = gate_priority(cfg, campaign_id, holder)
+    if priority is None:
+        priority = gate_priority(cfg, campaign_id, holder)
     me = (priority, queued_at, str(campaign_id), os.getpid())
     marker = _waiter_path(cfg, campaign_id)
     marked = False

@@ -2,7 +2,7 @@
 id: SPEC-0680
 title: "A sentinel or cadence run that a red episode waits on is not starved: it starts despite waiting campaigns, ranks first for a gate slot and is retried soon after a failure"
 short_title: "Red-waited runs are not starved"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -196,37 +196,37 @@ a gate slot" sentence gains the awaited-run exception (start, priority, preempti
 
 ## Acceptance criteria
 
-- [ ] With an open `sentinel` episode and a due sentinel, the runner starts the run while a
+- [x] With an open `sentinel` episode and a due sentinel, the runner starts the run while a
       gate-slot waiter exists and while a `GATING` campaign has no gate step in flight; with no
       open episode it starts none then.
-- [ ] The same holds for the due job of an open `cadence:<job>` episode, even when an earlier
+- [x] The same holds for the due job of an open `cadence:<job>` episode, even when an earlier
       job in the list is also due or forced.
-- [ ] The awaited run starts before a due routine run, and its `*_started` event has
+- [x] The awaited run starts before a due routine run, and its `*_started` event has
       `awaited: true`.
-- [ ] An awaited run's waiter has priority 1 and takes a freed slot ahead of an earlier
+- [x] An awaited run's waiter has priority 1 and takes a freed slot ahead of an earlier
       default-priority waiter; a routine run keeps the default priority.
-- [ ] A routine flight (sentinel or cadence, same or another project) is cut when an awaited run
+- [x] A routine flight (sentinel or cadence, same or another project) is cut when an awaited run
       could start, `sentinel_cut` names both, a cut cadence job keeps `forced`, and the awaited
       run starts after the harvest.
-- [ ] No flight is cut when it is itself awaited or adopted, or when no awaited run could start
+- [x] No flight is cut when it is itself awaited or adopted, or when no awaited run could start
       (not due, backed off, run lock held by another process).
-- [ ] The preemption check leaves the cadence state file of the flight's project unchanged, the
+- [x] The preemption check leaves the cadence state file of the flight's project unchanged, the
       flight's `inflight` included.
-- [ ] An awaited sentinel run that raised is not restarted before 300 s at an unmoved or
+- [x] An awaited sentinel run that raised is not restarted before 300 s at an unmoved or
       unrecorded base and is restarted after it; at a moved base it restarts at once; a runner
       death adds no hold.
-- [ ] An awaited cadence job whose last run failed or crashed (crash: from the time `reconcile`
+- [x] An awaited cadence job whose last run failed or crashed (crash: from the time `reconcile`
       records it) is not restarted before 300 s, at an unmoved or moved base and with a schedule
       trigger due, and is restarted with reason `retry` after it; with `forced` set it restarts
       at once.
-- [ ] An awaited cadence run that raises during worktree preparation records `last_run_at`,
+- [x] An awaited cadence run that raises during worktree preparation records `last_run_at`,
       `last_ok` None and `last_error` and clears `forced`; it is not restarted, and cuts no
       routine flight, before 300 s. With its stop set, nothing is recorded.
-- [ ] A red result at an unmoved base still waits `RETRY_S`, and a non-awaited run keeps
+- [x] A red result at an unmoved base still waits `RETRY_S`, and a non-awaited run keeps
       today's timing.
-- [ ] With `agentic.red_main.enabled` false, start order, priority, preemption and retry are as
+- [x] With `agentic.red_main.enabled` false, start order, priority, preemption and retry are as
       before this spec.
-- [ ] The product page describes the awaited-run exception.
+- [x] The product page describes the awaited-run exception.
 
 ## Test plan
 
@@ -256,6 +256,22 @@ a gate slot" sentence gains the awaited-run exception (start, priority, preempti
 - **Manual verification:** none required. On the next natural red episode, `nw queue events`
   should show `awaited: true` on the run's start.
 
+### Test record (2026-12-26)
+
+- `uv run pytest -q` over `tests/test_agentic_sentinel.py`, `tests/test_agentic_cadence_run.py`,
+  `tests/test_gate_slots.py`, `tests/test_redmain.py`, `tests/test_agentic_reexec.py`,
+  `tests/test_agentic_waiting.py` and `tests/test_remote_standalone_adopt.py`: 310 passed.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
+- The affected tests beyond these files were left to gating. No manual verification (none
+  required).
+
+### As shipped (2026-12-26)
+
+As designed. The routine loop and the awaited start share one per-project check
+(`queue._sentinel_due`), so both journal the same `sentinel_deferred` reason for an awaited
+source. The record of a failure before `begin` is `cadence.fail_unstarted`; if writing it fails,
+that is journaled as `cadence_unreadable` and the preparation error is still the one raised.
+
 ## Rollout / migration
 
 No data migration and no config key. The behavior applies once the runner re-execs on the merged
@@ -267,11 +283,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

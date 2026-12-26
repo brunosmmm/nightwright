@@ -219,6 +219,44 @@ def due(job, st, base_sha, now) -> str | None:
     return None
 
 
+def _due_awaited(job, st, base_sha, now) -> str | None:
+    """SPEC-0680: `due` for a job a red episode waits on. After a run that failed or crashed
+    (`last_run_at` set, `last_ok` None) a forced job (a fix merge) is due at once, and any
+    other after `AWAITED_RETRY_S` (`retry`), whatever its schedule or the base say."""
+    if st.get("last_run_at") is None or st.get("last_ok") is not None:
+        return due(job, st, base_sha, now)
+    if st.get("forced"):
+        return "forced"
+    ran = _ts(st.get("last_run_at"))
+    return "retry" if ran is None or now - ran >= SN.AWAITED_RETRY_S else None
+
+
+def awaited_due(cfg, project, job, *, project_cfg, base_sha, now=None) -> str | None:
+    """SPEC-0680: why the awaited job named `job` is due, or None. Writes nothing (no seeding,
+    no `reconcile`), for a project whose run is in flight; None while the job's row has
+    `inflight`. OSError propagates."""
+    spec = next((j for j in _jobs(cfg, project, project_cfg)
+                 if isinstance(j, dict) and j.get("name") == job), None)
+    if spec is None:
+        return None
+    now = time.time() if now is None else now
+    doc = _read_doc(state_path(cfg, project))
+    row = (doc or {}).get("jobs", {}).get(job) or initial_row(now)
+    if "inflight" in row:
+        return None
+    return _due_awaited(spec, row, base_sha, now)
+
+
+def fail_unstarted(cfg, project, job, error, *, now=None) -> None:
+    """SPEC-0680: an awaited run that raised before `begin` is a failed finish: `last_run_at`,
+    `last_ok` None, `last_error`, `forced` cleared; counters and green fields untouched."""
+    with locked(cfg, project):
+        doc = _load_locked(cfg, project)
+        _row(doc, job, now).update(last_run_at=_iso(now), last_ok=None, last_error=error,
+                                   forced=False)
+        _write(cfg, project, doc)
+
+
 def _consume(row, error, ok, sha, now) -> None:
     inf = row.pop("inflight", None) or {}
     row["merges_since"] = max(0, int(row.get("merges_since") or 0) - int(inf.get("merges") or 0))
@@ -311,11 +349,14 @@ def force(cfg, project, job, *, now=None) -> None:
 FAILING_EVENT_MAX = 50
 
 
-def pick(cfg, project, *, project_cfg=None, base_sha=None, now=None):
+def pick(cfg, project, *, project_cfg=None, base_sha=None, now=None, only=None):
     """The runner scan for one project (SPEC-0493): seed the rows (`ensure`), consume a
     crash-left `inflight` (`reconcile`), then `(job_name, reason)` for the job to start, or
     None. A forced job wins (ties: list order); otherwise the due job with the oldest
-    `last_run_at or seeded_at` (ties: list order). OSError propagates."""
+    `last_run_at or seeded_at` (ties: list order). OSError propagates. SPEC-0680: `only`
+    restricts it to that job; that job, and any job a red episode waits on, follows
+    `_due_awaited`."""
+    from . import redmain as RM
     jobs = [j for j in _jobs(cfg, project, project_cfg) if isinstance(j, dict) and j.get("name")]
     if not jobs:
         return None
@@ -325,8 +366,12 @@ def pick(cfg, project, *, project_cfg=None, base_sha=None, now=None):
     doc = _read_doc(state_path(cfg, project)) or _fresh()
     best = None
     for i, j in enumerate(jobs):
+        if only is not None and j["name"] != only:
+            continue
         row = doc["jobs"].get(j["name"]) or initial_row(now)
-        why = due(j, row, base_sha, now)
+        awaited = only is not None or RM.waits_on(cfg, project,
+                                                  f"{RM.CADENCE_PREFIX}{j['name']}")
+        why = (_due_awaited if awaited else due)(j, row, base_sha, now)
         if why is None:
             continue
         if why == "forced":
@@ -418,7 +463,17 @@ def run_held(cfg, project, job, *, project_cfg, stop, now, reason, cut, durable)
     root = pcfg.get("_root") or str(P.project_root(cfg, project))
     base = SN._base(pcfg)
     wt = SN.worktree_path(cfg, project)
-    sha = SN._prepare_worktree(root, wt, base, pcfg)
+    source = f"{RM.CADENCE_PREFIX}{job}"
+    try:
+        sha = SN._prepare_worktree(root, wt, base, pcfg)
+    except Exception as e:
+        # SPEC-0680: unrecorded, a forced awaited job would be restarted on every tick
+        if not (stop is not None and stop.is_set()) and RM.waits_on(cfg, project, source):
+            try:
+                fail_unstarted(cfg, project, job, f"{type(e).__name__}: {e}"[:500], now=now)
+            except OSError as err:          # the preparation error is the one to raise
+                _journal(cfg, project, error=str(err))
+        raise
     begin(cfg, project, job, sha, now=now)
     started, started_at = time.monotonic(), store.now_iso()
     out = {"project": project, "job": job, "ok": None, "sha": sha, "interrupted": False,
@@ -445,12 +500,14 @@ def run_held(cfg, project, job, *, project_cfg, stop, now, reason, cut, durable)
         ph = {"spec_id": None, "campaign": owner, "worktree": str(wt), "base": base}
         results, interrupted, failure = [], False, None
         SN.slot_waiting(cut, pools is not None)
-        with gate_slots.acquire(cfg, owner, stop=stop, pools=pools, repool=repool) as hold:
+        priority = 1 if RM.waits_on(cfg, project, source) else None      # SPEC-0680
+        with gate_slots.acquire(cfg, owner, stop=stop, pools=pools, repool=repool,
+                                priority=priority) as hold:
             SN.slot_waiting(cut, False)
             if hold.interrupted:
                 interrupted = True
             elif hold.pool is not None:
-                if RM.waits_on(cfg, project, f"{RM.CADENCE_PREFIX}{job}"):     # SPEC-0633
+                if RM.waits_on(cfg, project, source):                          # SPEC-0633
                     state["job_class"] = "campaign"
                 try:
                     rec = {"project": project, "job": job, "sha": sha, "reason": reason,
@@ -540,9 +597,13 @@ def _event(cfg, out, started, flaky=()) -> None:
 
 # ---- status ------------------------------------------------------------------------------------
 
-def _next(job, row, base_sha, now, reason) -> str | None:
+def _next(job, row, base_sha, now, reason, awaited=False) -> str | None:
     if reason is not None:
         return None
+    ran = _ts(row.get("last_run_at"))
+    if awaited and row.get("last_ok") is None and ran is not None:     # SPEC-0680
+        return "at " + store.now_iso(
+            dt.datetime.fromtimestamp(ran + SN.AWAITED_RETRY_S).astimezone())
     if row.get("last_ok") is True and row.get("last_run_sha") == base_sha:
         return "when the base moves"
     merges = int(row.get("merges_since") or 0)
@@ -558,7 +619,6 @@ def _next(job, row, base_sha, now, reason) -> str | None:
     since = _ts(row.get("last_run_at") or row.get("seeded_at"))
     if h is not None and since is not None:
         waits.append(since + h * 3600)
-    ran = _ts(row.get("last_run_at"))
     if row.get("last_run_sha") is not None and row.get("last_run_sha") == base_sha and ran is not None:
         waits.append(ran + SN.RETRY_S)           # red or failed: the retry backoff
     if waits:
@@ -569,6 +629,7 @@ def _next(job, row, base_sha, now, reason) -> str | None:
 def status_rows(cfg, project, *, project_cfg=None, base_sha=None, now=None) -> list[dict]:
     """One dict per configured job (keys `STATUS_KEYS`). Read-only: never seeds, never creates
     the file; a missing job row or file reads as unseeded."""
+    from . import redmain as RM
     jobs = _jobs(cfg, project, project_cfg)
     try:
         doc = _read_doc(state_path(cfg, project))
@@ -588,11 +649,12 @@ def status_rows(cfg, project, *, project_cfg=None, base_sha=None, now=None) -> l
                  "last_run_sha": None, "last_ok": None, "due": None, "next": "not seeded",
                  "running": running}
         else:
-            reason = due(j, row, base_sha, t)
+            awaited = RM.waits_on(cfg, project, f"{RM.CADENCE_PREFIX}{j['name']}")   # SPEC-0680
+            reason = (_due_awaited if awaited else due)(j, row, base_sha, t)
             r = {**base, "merges_since": row.get("merges_since", 0),
                  "paths_hit": list(row.get("paths_hit") or []),
                  "last_run_at": row.get("last_run_at"), "last_run_sha": row.get("last_run_sha"),
                  "last_ok": row.get("last_ok"), "due": reason,
-                 "next": _next(j, row, base_sha, t, reason), "running": running}
+                 "next": _next(j, row, base_sha, t, reason, awaited), "running": running}
         out.append({k: r[k] for k in STATUS_KEYS})
     return out

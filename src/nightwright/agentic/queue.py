@@ -7058,6 +7058,113 @@ def _exec_held(cfg, pool: StepPool, drain_started: float) -> bool:
     return True
 
 
+def _sentinel_due(ctx: _Ctx, pool: StepPool, project: str, *, own=False) -> dict | None:
+    """The config of `project` when its sentinel run could start now (SPEC-0359 §4), else None;
+    a failure or a backoff is journaled once per reason. `own` (SPEC-0680): the run lock is
+    held by the runner's own flight, so it is not probed."""
+    cfg = ctx.cfg
+    try:
+        pcfg = P.project_config(cfg, project)
+        due = SN.check_due(cfg, project, root=pcfg.get("_root"), project_cfg=pcfg)
+        if not due and (SN.interval_hours(cfg) <= 0 or not P.gates_for(pcfg, "close")
+                        or pcfg.get("cadence")):
+            return None                     # the clock is off / nothing to run / cadence owns it
+        if not own and SN.running(cfg, project):
+            return None                                     # a CLI run holds the lock
+        # an unresolvable base (renamed branch, re-cloned repo) is a failure, not a run
+        base_sha = git.rev_parse(pcfg.get("_root") or P.project_root(cfg, project),
+                                 SN._base(pcfg))
+        if not due and not SN.time_due(cfg, project, base_sha, root=pcfg.get("_root"),
+                                       project_cfg=pcfg):
+            return None
+        why = SN.backoff(cfg, project, base_sha,
+                         awaited=RM.waits_on(cfg, project, RM.SENTINEL))
+    except (GitError, ValueError, OSError) as e:            # never out of the tick
+        err = " ".join(str(e).split())[:500]
+        key = ("sentinel", project, err)
+        if key not in pool.deferred_noted:                  # once per reason, not per tick
+            pool.deferred_noted.add(key)
+            journal(cfg, "sentinel_failed", project=project, error=err)
+        return None
+    if why:
+        key = ("sentinel_backoff", project, why)
+        if key not in pool.deferred_noted:                  # once per reason, not per tick
+            pool.deferred_noted.add(key)
+            journal(cfg, "sentinel_deferred", project=project, reason=why)
+        return None
+    return pcfg
+
+
+def _sentinel_start(ctx: _Ctx, pool: StepPool, project: str, pcfg: dict, **extra) -> str:
+    """Take `pool.sentinel` for a sentinel run of `project` and journal it (`extra` with it)."""
+    cfg = ctx.cfg
+    cut = pool.sentinel_cut = threading.Event()
+    stop = _RunStop(ctx.stop, cut)
+    pool.sentinel = (project, pool.submit(
+        lambda: SN.run(cfg, project, project_cfg=pcfg, stop=stop, cut=cut, durable=True)))
+    journal(cfg, "sentinel_started", project=project, **extra)
+    return project
+
+
+def _awaited_start(ctx: _Ctx, pool: StepPool) -> tuple | None:
+    """SPEC-0680: the first run a red episode waits on that could start now, as
+    `(project, job, project_cfg, reason)` (`job` and `reason` None for a sentinel), else None.
+    Starts nothing. With a run in flight, its project's run lock is not probed and its cadence
+    state is only read (`pick` would consume the flight's `inflight` as a crash)."""
+    cfg = ctx.cfg
+    flying = pool.sentinel[0] if pool.sentinel is not None else None
+    for project in SN.projects(cfg):
+        if not RM.waits_on(cfg, project, RM.SENTINEL):
+            continue
+        pcfg = _sentinel_due(ctx, pool, project, own=project == flying)
+        if pcfg is not None:
+            return project, None, pcfg, None
+    if not RM.enabled(cfg):
+        return None
+    for project in registered_projects(cfg):
+        try:
+            rec = RM.read(cfg, project)
+            job = RM.cadence_job(RM.source_of(rec)) if rec and rec.get("open") else None
+            if job is None or not P.config_path(P.project_root(cfg, project)).is_file():
+                continue
+        except (ValueError, OSError):
+            continue
+        try:
+            pcfg = P.project_config(cfg, project)
+            if not pcfg.get("cadence") or (project != flying and SN.running(cfg, project)):
+                continue
+            base_sha = git.rev_parse(pcfg.get("_root") or P.project_root(cfg, project),
+                                     SN._base(pcfg))
+            if project == flying:
+                why = CAD.awaited_due(cfg, project, job, project_cfg=pcfg, base_sha=base_sha)
+            else:
+                hit = CAD.pick(cfg, project, project_cfg=pcfg, base_sha=base_sha, only=job)
+                why = hit[1] if hit else None
+        except (GitError, ValueError, OSError) as e:        # never out of the tick
+            _cadence_scan_failed(cfg, pool, project, e)
+            continue
+        if why is not None:
+            return project, job, pcfg, why
+    return None
+
+
+def _sentinel_preempt(ctx: _Ctx, pool: StepPool) -> None:
+    """SPEC-0680: cut the routine run in `pool.sentinel` when an awaited run could start. An
+    adopted run has no cut Event and is left alone."""
+    cfg, fl, cut = ctx.cfg, pool.sentinel, pool.sentinel_cut
+    if ctx.stop.is_set() or cut is None or cut.is_set():
+        return
+    project, job = fl[0], fl[2] if len(fl) > 2 else None
+    if RM.waits_on(cfg, project, f"{RM.CADENCE_PREFIX}{job}" if job is not None
+                   else RM.SENTINEL):
+        return
+    hit = _awaited_start(ctx, pool)
+    if hit is None:
+        return
+    cut.set()
+    journal(cfg, "sentinel_cut", project=project, job=job, for_project=hit[0], for_job=hit[1])
+
+
 def _sentinel_step(ctx: _Ctx, pool: StepPool, busy: list) -> str | None:
     """SPEC-0359 §4: start one due sentinel on a worker thread, only when no campaign waits for
     a gate slot (a live waiter marker, or a GATING campaign whose gate step did not start) and
@@ -7071,16 +7178,25 @@ def _sentinel_step(ctx: _Ctx, pool: StepPool, busy: list) -> str | None:
     SPEC-0493: a project with `cadence:` skips `SN.time_due` (its cadence jobs cover the clock);
     when no sentinel run started, `_cadence_scan` may start one cadence job on the same
     `pool.sentinel` slot (a 3-tuple `(project, future, job)`), harvested here as
-    `cadence_done` / `cadence_failed`."""
+    `cadence_done` / `cadence_failed`.
+
+    SPEC-0680: a due sentinel or cadence run that an open red episode waits on starts first,
+    whatever campaigns wait for a gate slot, and a routine run in flight is cut for it."""
     cfg = ctx.cfg
     _sentinel_harvest(cfg, pool)
     if pool.sentinel is not None:
+        _sentinel_preempt(ctx, pool)
         return None
     if ctx.stop.is_set():
         return None
     from . import remote_jobs as RJ
     if recs := RJ.standalone(cfg):      # SPEC-0655: its job runs already, so before any wait
         return _sentinel_adopt(ctx, pool, recs[0])
+    if hit := _awaited_start(ctx, pool):
+        project, job, pcfg, why = hit
+        if job is None:
+            return _sentinel_start(ctx, pool, project, pcfg, awaited=True)
+        return _cadence_start(ctx, pool, project, job, pcfg, why, awaited=True)
     candidates = SN.projects(cfg)
     flying = pool.ids()
     if any(s.get("state") == "GATING" and s["id"] not in flying for s in busy):
@@ -7088,40 +7204,9 @@ def _sentinel_step(ctx: _Ctx, pool: StepPool, busy: list) -> str | None:
     if gate_slots.occupancy(cfg).get("waiting"):
         return None
     for project in candidates:
-        try:
-            pcfg = P.project_config(cfg, project)
-            due = SN.check_due(cfg, project, root=pcfg.get("_root"), project_cfg=pcfg)
-            if not due and (SN.interval_hours(cfg) <= 0 or not P.gates_for(pcfg, "close")
-                            or pcfg.get("cadence")):
-                continue                    # the clock is off / nothing to run / cadence owns it
-            if SN.running(cfg, project):
-                continue                                    # a CLI run holds the lock
-            # an unresolvable base (renamed branch, re-cloned repo) is a failure, not a run
-            base_sha = git.rev_parse(pcfg.get("_root") or P.project_root(cfg, project),
-                                     SN._base(pcfg))
-            if not due and not SN.time_due(cfg, project, base_sha, root=pcfg.get("_root"),
-                                           project_cfg=pcfg):
-                continue
-            why = SN.backoff(cfg, project, base_sha)
-        except (GitError, ValueError, OSError) as e:         # never out of the tick
-            err = " ".join(str(e).split())[:500]
-            key = ("sentinel", project, err)
-            if key not in pool.deferred_noted:              # once per reason, not per tick
-                pool.deferred_noted.add(key)
-                journal(cfg, "sentinel_failed", project=project, error=err)
-            continue
-        if why:
-            key = ("sentinel_backoff", project, why)
-            if key not in pool.deferred_noted:              # once per reason, not per tick
-                pool.deferred_noted.add(key)
-                journal(cfg, "sentinel_deferred", project=project, reason=why)
-            continue
-        cut = pool.sentinel_cut = threading.Event()
-        stop = _RunStop(ctx.stop, cut)
-        pool.sentinel = (project, pool.submit(
-            lambda: SN.run(cfg, project, project_cfg=pcfg, stop=stop, cut=cut, durable=True)))
-        journal(cfg, "sentinel_started", project=project)
-        return project
+        pcfg = _sentinel_due(ctx, pool, project)
+        if pcfg is not None:
+            return _sentinel_start(ctx, pool, project, pcfg)
     return _cadence_scan(ctx, pool)
 
 
@@ -7166,6 +7251,28 @@ def _cadence_projects(cfg) -> list:
     return out
 
 
+def _cadence_scan_failed(cfg, pool: StepPool, project: str, e: Exception) -> None:
+    """A load or base-sha failure of a cadence scan: journaled once per reason, not per tick."""
+    err = " ".join(str(e).split())[:500]
+    key = ("cadence", project, err)
+    if key not in pool.deferred_noted:
+        pool.deferred_noted.add(key)
+        journal(cfg, "cadence_failed", project=project, error=err)
+
+
+def _cadence_start(ctx: _Ctx, pool: StepPool, project: str, job: str, pcfg: dict, why: str,
+                   **extra) -> str:
+    """Take `pool.sentinel` for a run of cadence job `job` and journal it (`extra` with it)."""
+    cfg = ctx.cfg
+    cut = pool.sentinel_cut = threading.Event()
+    stop = _RunStop(ctx.stop, cut)
+    pool.sentinel = (project, pool.submit(
+        lambda: CAD.run(cfg, project, job, project_cfg=pcfg, stop=stop, reason=why,
+                        cut=cut, durable=True)), job)
+    journal(cfg, "cadence_started", project=project, job=job, reason=why, **extra)
+    return project
+
+
 def _cadence_scan(ctx: _Ctx, pool: StepPool) -> str | None:
     """SPEC-0493: start at most one due cadence job, on the first registered project (in order)
     that has one; `CAD.pick` seeds and reconciles the rows before the due check. Called only
@@ -7187,22 +7294,12 @@ def _cadence_scan(ctx: _Ctx, pool: StepPool) -> str | None:
                                      SN._base(pcfg))
             hit = CAD.pick(cfg, project, project_cfg=pcfg, base_sha=base_sha)
         except (GitError, ValueError, OSError) as e:         # never out of the tick
-            err = " ".join(str(e).split())[:500]
-            key = ("cadence", project, err)
-            if key not in pool.deferred_noted:              # once per reason, not per tick
-                pool.deferred_noted.add(key)
-                journal(cfg, "cadence_failed", project=project, error=err)
+            _cadence_scan_failed(cfg, pool, project, e)
             continue
         if hit is None:
             continue
         job, why = hit
-        cut = pool.sentinel_cut = threading.Event()
-        stop = _RunStop(ctx.stop, cut)
-        pool.sentinel = (project, pool.submit(
-            lambda: CAD.run(cfg, project, job, project_cfg=pcfg, stop=stop, reason=why,
-                            cut=cut, durable=True)), job)
-        journal(cfg, "cadence_started", project=project, job=job, reason=why)
-        return project
+        return _cadence_start(ctx, pool, project, job, pcfg, why)
     return None
 
 
