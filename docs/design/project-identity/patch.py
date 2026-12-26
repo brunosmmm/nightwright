@@ -110,7 +110,7 @@ sub('app.js',
   }
   function roadKey() {
     var key = el("p", "road-key muted");
-    [["k-arrow", "must finish first"], ["k-run", "running"], ["k-park", "parked"], ["k-go", "nothing in its way"], ["k-new", "not started"]].forEach(function (k) {
+    [["k-arrow", "must finish first"], ["k-run", "running"], ["k-park", "parked"], ["k-go", "nothing in its way"], ["k-new", "not started"], ["k-idea", "idea"]].forEach(function (k) {
       var s = el("span"); s.appendChild(el("i", k[0])); s.appendChild(doc.createTextNode(k[1])); key.appendChild(s);
     });
     return key;
@@ -150,7 +150,7 @@ sub('app.js',
  ('paintBlock(e, r, plan.model.held, inLane, sources);\n','paintBlock(e, r, plan.model.held, inLane, sources, spec.notes && spec.notes.get(key));\n'),
  ('function paintBlock(e, r, held, inLane, sources) {','function paintBlock(e, r, held, inLane, sources, note) {'),
  ('    if (n >= 2) parts.push(["road-holds", "Holds up " + n]);','    if (note) parts.push(["road-mark", note]);\n    if (n >= 1 && !inTheWay(r)) parts.push(["road-holds", "Holds up " + n]);'),
- ('tone(r, !inTheWay(r) && !liveState(r)) +\n           (n ? " road-h" + Math.min(n, 6) : ""));','tone(r, !inTheWay(r) && !liveState(r) && r.section !== "stopped") + (n && !inTheWay(r) ? " is-blocker" : ""));'),
+ ('tone(r, !inTheWay(r) && !liveState(r)) +\n           (n ? " road-h" + Math.min(n, 6) : ""));','tone(r, !inTheWay(r) && !liveState(r) && r.section !== "stopped" && r.section !== "idea") + (r.section === "idea" ? " is-idea" : "") + (n && !inTheWay(r) ? " is-blocker" : ""));'),
  ('    e.button.setAttribute("aria-pressed", "false");\n    e.button.addEventListener("click", function (ev) {\n      if (rd.view.selected === e) select(null);','''    e.button.setAttribute("aria-pressed", "false");
     function peek(on) {
       if (!rd.view || rd.view.selected || !e.data || e.data.kind === "epic") return;
@@ -181,7 +181,12 @@ sub('app.js',
  ('" " + (y2 + 4), lit]);','" " + (y2 + 4), lit, hot]);'),
  ('      if (p[1]) path.classList.add("is-lit");','      if (p[1]) path.classList.add("is-lit");\n      if (p[2]) path.classList.add("is-hot");'),
  ('setCls(lane.box, "road-lane" + (open','setCls(lane.box, "road-lane" + (/^alone:/.test(key) ? " road-alone" : /^closing:/.test(key) ? " road-closing" : /^ideas:/.test(key) ? " road-closing road-ideas" : "") + (open'))
+sub('app.js',('var specs = rows.filter(function (r) { return r.kind !== "epic"; });','var specs = rows.filter(function (r) { return r.kind !== "epic"; });\n    var built = specs.filter(function (r) { return r.section !== "idea"; });'),
+ ('var clear = specs.filter(','var clear = built.filter('),('var waiting = m.specs.length - m.clear;','var waiting = m.specs.filter(function (r) { return r.section !== "idea"; }).length - m.clear;'),
+ ('  function stateWords(r) {','  function stateWords(r) {\n    if (r.section === "idea") return "Idea";'))
 css='''
+#road-list button.is-idea { background: var(--bg); border: 1.5px dotted var(--grey); }
+.road-key .k-idea { background: var(--bg); border-style: dotted; }
 /* MOCKUP */
 .pj, [class*="pj-"] { --pj: var(--grey); }
 .pj-metatools { --pj: light-dark(#145a5e, #96dee5) !important; }

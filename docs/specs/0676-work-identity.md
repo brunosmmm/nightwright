@@ -40,6 +40,8 @@ resolver. The approved look and its rules are in
 - **One resolver** gives project, epic, idea, spec, waits and kind. No screen joins ids by itself.
 - **The key is (project, id).** Spec numbers repeat across projects.
 - **Unknown is explicit**: "none" or "not recorded", never blank.
+- **Ideas keep their existing links**, `:AFTER:` (SPEC-0562) and `:EPIC:` (SPEC-0307). The record and the
+  roadmap read them; no second mechanism is added.
 - **JSON documents gain fields only.**
 - **Private idea ids** stay out of commits, branches and PR titles (SPEC-0535).
 

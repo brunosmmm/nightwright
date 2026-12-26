@@ -8,6 +8,7 @@ for p in glob.glob(R+'docs/specs/*.md'):
     if i and s: SI[i[1]]=s[1]
 SI.update({'SPEC-0655':'IDEA-1630','SPEC-0674':'IDEA-1669','BOARDWRIGHT-0002':'IDEA-1608'})
 GOOD={}
+LINKS=json.load(open(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))+'/links.json'))
 _L=json.load(open(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))+'/ideas.json'));_L=_L if isinstance(_L,list) else next(v for v in _L.values() if isinstance(v,list))
 def clean(h):
     m=re.match(r'nwfug:\S+ \[(\S+?)\] (.*)',h);return (m[2][:1].upper()+m[2][1:]+' for '+m[1]) if m else h
@@ -32,6 +33,17 @@ def road(d):
         i=r['id'] if r['id'].startswith('IDEA') else idea({**r,'spec_id':r['id']})
         if r.get('campaign') and i: byidea[i]=r
         r['pair']=r['id'] if r['id']==i or not i else i+' / '+r['id']
+    # ideas that already record `:AFTER:` links: on the map when either end is still open
+    openi={i['id']:i for i in d['ideas']}
+    link={i:[x for x in LINKS.get(i,{}).get('after',[]) if x in openi or x in byidea] for i in openi}
+    on={i for i in openi if link[i]}|{x for v in link.values() for x in v if x in openi}
+    epics={r['id'] for r in rows if r['kind']=='epic'}
+    for i in sorted(on):
+        o=openi[i];e=LINKS.get(i,{}).get('epic')
+        r={'id':i,'title':o['title'],'short_title':o['title'],'spec_status':None,'kind':'idea','project':o['project'],'campaign':None,'state':None,'park_reason':None,'blocked_by':[],'after':link[i],'also_needs':[],'cycle':[],'frees':0,'ticked_not_closed':False,'parts':None,'note':None,'hold':None,'key':o['project']+'/'+i,'needs':[],'frees_ids':[],'parent':{'id':e,'title':None} if e in epics else None,'children':[],'action':None,'section':'idea','started':False,'progress':None,'pair':i}
+        byidea[i]=r;rows.append(r)
+    d['sections'].append({'key':'idea','title':'Ideas','rows':[r for r in rows if r['section']=='idea']})
+    d['ideas']=[i for i in d['ideas'] if i['id'] not in on]
     for r in rows:
         for a in r['after']:
             t=byidea.get(a)
