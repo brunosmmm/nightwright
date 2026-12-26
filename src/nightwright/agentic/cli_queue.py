@@ -2662,7 +2662,7 @@ def attach(queue_group):
     @click.option("--defer", is_flag=True,
                   help="defer a PARKED campaign to the human (SPEC-0630): human-only, default "
                        "options unless --option is given")
-    @click.option("--project", default=None,
+    @click.option("--project", default=None, shell_complete=C.complete_project,
                   help="without CAMPAIGN: the project it is about (a steward's own by default)")
     @click.option("--idea", default=None,
                   help="without CAMPAIGN: the idea it is about (gives the project and the spec)")
