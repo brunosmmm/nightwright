@@ -376,7 +376,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0676](./specs/0676-work-identity.md) | Every item shows its project, epic, idea and spec, from one checked record | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0685](./specs/0685-fix-round-tests-the-delta.md) | A fix round tests only what changed since the last green round | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0687](./specs/0687-fast-cli-and-watchers.md) | Fast nw commands and watchers: parse once, read what changed, load on demand | feature | in-progress | — | 2026-12-26 |
-| [SPEC-0703](./specs/0703-one-test-file-makes-the-integration-job-take-8.md) | History perf clone: parse each fixture source once and build the 500-campaign data dir once per test run | feature | in-progress | — | 2026-12-26 |
 
 ## Done
 
@@ -996,6 +995,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0693](./specs/0693-messages-and-remaining-terminal-views-name.md) | Messages and remaining terminal views name project, idea and spec | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0701](./specs/0701-someone-owns-a-person-s-order-until-it-is-live.md) | Someone owns a person's order until it is live: the order register and live status | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0702](./specs/0702-split-off-parts-of-a-merged-spec-are-never-queued.md) | Split-off parts of a merged spec are filed and queued | feature | done | — | 2026-12-26 |
+| [SPEC-0703](./specs/0703-one-test-file-makes-the-integration-job-take-8.md) | History perf clone: parse each fixture source once and build the 500-campaign data dir once per test run | feature | done (pending post-merge: AC9) | — | 2026-12-26 |
 
 ## Superseded / rejected
 

@@ -2,7 +2,7 @@
 id: SPEC-0703
 title: "History perf clone: parse each fixture source once and build the 500-campaign data dir once per test run"
 short_title: "Faster history perf clone"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -225,6 +225,10 @@ the `scaled_data` fixture.
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC9 — pending — IDEA-1711-20261226-8dc3 — read the duration of the first `integration` sentinel job on main that includes this change.
 
 ## Definition of done
 
