@@ -3149,9 +3149,71 @@ def refresh_cmd(cfg, date, week, days):
 
 
 # SPEC-0169: agentic workflow groups (`nw queue`, `nw campaign`, `nw projects config|init`).
-from .agentic.cli import register as _register_agentic  # noqa: E402
+# Imported only when a command that is not defined above is looked up (SPEC-0687): the agentic
+# modules are about half of the startup time, and `nw idea ...` never needs them.
+class _LazyCommands(dict):
+    """A click group's command table that runs `load` before answering about a missing name,
+    or about all names."""
 
-_register_agentic(cli, projects_group)
+    def __init__(self, present, load):
+        super().__init__(present)
+        self._load = load
+
+    def get(self, name, default=None):
+        if not dict.__contains__(self, name):
+            self._load()
+        return dict.get(self, name, default)
+
+    def __getitem__(self, name):
+        if not dict.__contains__(self, name):
+            self._load()
+        return dict.__getitem__(self, name)
+
+    def __contains__(self, name):
+        if not dict.__contains__(self, name):
+            self._load()
+        return dict.__contains__(self, name)
+
+    def __iter__(self):
+        self._load()
+        return dict.__iter__(self)
+
+    def __len__(self):
+        self._load()
+        return dict.__len__(self)
+
+    def keys(self):
+        self._load()
+        return dict.keys(self)
+
+    def values(self):
+        self._load()
+        return dict.values(self)
+
+    def items(self):
+        self._load()
+        return dict.items(self)
+
+
+_agentic_registered = False
+
+
+def _load_agentic():
+    global _agentic_registered
+    if _agentic_registered:
+        return
+    _agentic_registered = True
+    try:
+        from .agentic.cli import register
+
+        register(cli, projects_group)
+    except BaseException:
+        _agentic_registered = False
+        raise
+
+
+cli.commands = _LazyCommands(cli.commands, _load_agentic)
+projects_group.commands = _LazyCommands(projects_group.commands, _load_agentic)
 
 # SPEC-0473: public backlog on the orphan nw-backlog branch.
 from .backlog import backlog as backlog_group  # noqa: E402

@@ -1426,7 +1426,7 @@ def set_idea_priority(cfg, selector, priority):
     return task.file
 
 
-# Org tags allow letters, digits, `_`, `@` and `-` (same set `nightwright.org._RE_HEADING_TAGS` parses).
+# Org tags allow letters, digits, `_`, `@` and `-` (same set `nightwright.org._heading_and_tags` parses).
 _TAG_RE = re.compile(r"^[\w@-]+$")
 _TAG_BLOCK_RE = re.compile(r"\s*:([\w@:-]+):\s*$")
 

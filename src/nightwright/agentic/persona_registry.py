@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
+from ..specmeta import load_yaml
 
 SCHEMA = "nw.persona.v1"
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -326,7 +327,7 @@ def _read_dir(directory, layer, origin_of, known) -> list:
                             f"{NAME_RE.pattern}"]
         else:
             try:
-                doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+                doc = load_yaml(path.read_text(encoding="utf-8"))
             except (yaml.YAMLError, OSError, UnicodeDecodeError) as e:
                 entry.errors = [f"{origin}: {' '.join(str(e).split())}"]
                 entries.append(entry)

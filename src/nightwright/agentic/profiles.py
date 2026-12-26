@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
+from ..specmeta import load_yaml
 
 # Canonical reviewer order (SPEC-0205, SPEC-0202): a profile's default `reviewers` list follows it.
 REVIEWER_ORDER = ("conformance_reviewer", "test_reviewer", "adversarial_reviewer")
@@ -234,7 +235,7 @@ def _read_dir_uncached(directory, origin_of) -> dict:
                                          f"{NAME_RE.pattern}"])
             continue
         try:
-            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+            doc = load_yaml(path.read_text(encoding="utf-8"))
         except (yaml.YAMLError, OSError, UnicodeDecodeError) as e:
             defs[name] = Def(origin, {}, [f"{origin}: {' '.join(str(e).split())}"])
             continue

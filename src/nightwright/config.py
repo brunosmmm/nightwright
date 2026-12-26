@@ -11,6 +11,7 @@ except ImportError:
     sys.exit(1)
 
 from . import paths
+from .specmeta import load_yaml
 
 DEFAULT_CONFIG = {
     "transcripts_root": "~/.claude/projects",
@@ -122,7 +123,7 @@ def _load_yaml(path, default):
     if not os.path.exists(path):
         return default
     with open(path) as f:
-        return yaml.safe_load(f) or default
+        return load_yaml(f) or default
 
 
 def load_config():

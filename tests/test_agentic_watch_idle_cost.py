@@ -49,6 +49,8 @@ def test_profile_yaml_parsed_once_until_it_changes(tmp_path, monkeypatch):
     calls = []
     real = PR.yaml.safe_load
     monkeypatch.setattr(PR.yaml, "safe_load", lambda *a, **k: calls.append(1) or real(*a, **k))
+    loads = PR.load_yaml
+    monkeypatch.setattr(PR, "load_yaml", lambda s: calls.append(1) or loads(s))
     for _ in range(3):
         assert PR.resolve_profile(cfg, "mine")["description"] == "one"
     assert calls == []                                   # nothing re-parsed while unchanged

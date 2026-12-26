@@ -2,7 +2,9 @@
 map `## Heading` -> section text. Lives in the package (not tools/spec_lint.py) so the
 installed `nw` never has to reach into the repo's dev tooling — which pulls in dev-only deps
 like jsonschema — at runtime. `tools/spec_lint.py` keeps its own copies to stay standalone."""
+import pickle
 import re
+from functools import lru_cache
 
 import yaml
 
@@ -18,6 +20,10 @@ _SPEC_REF_RE = re.compile(r"SPEC-\d{4}")
 _IDEA_REF_RE = re.compile(r"IDEA-\d+")
 _FENCE_LINE_RE = re.compile(r"^\s*(```|~~~)")
 _INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
+_C_MAX_FLOW = 64
+_CACHE_MAX_CHARS = 65536
+# A line that opens with a long run of indentation / block indicators (each can nest a level).
+_DEEP_PREFIX_RE = re.compile(r"(?m)^[ \-?:]{64}")
 _PLACEHOLDER_RES = (
     (re.compile(r"^<The chosen approach"), "a line starting '<The chosen approach'"),
     (re.compile(r"^\s*-\s*…\s*$"), "a bullet that is only '- …'"),
@@ -31,7 +37,44 @@ def split_frontmatter(text):
     m = re.match(r"^---\n(.*?)\n---\n(.*)$", text, re.S)
     if not m:
         return None, text
-    return yaml.safe_load(m.group(1)), m.group(2)
+    front = m.group(1)
+    if len(front) > _CACHE_MAX_CHARS:
+        return load_yaml(front), m.group(2)
+    return pickle.loads(_parsed(front)), m.group(2)
+
+
+@lru_cache(maxsize=4096)
+def _parsed(front: str) -> bytes:
+    """One parse per distinct frontmatter text per process (SPEC-{N}). Keyed by the text
+    itself, so it cannot go stale; pickled so each caller gets a private copy. Errors are not
+    cached: they raise again on the next call."""
+    return pickle.dumps(load_yaml(front), pickle.HIGHEST_PROTOCOL)
+
+
+def _c_loader_safe(text: str) -> bool:
+    """True when libyaml gives the same answer as the pure Python loader without risk. libyaml's
+    composer recurses in C with no depth check (deep nesting kills the process), so only text
+    whose nesting is bounded (few flow brackets, shallow indentation) goes to it. Tabs are accepted by libyaml where PyYAML rejects them."""
+    return ("\t" not in text
+            and text.count("[") + text.count("{") <= _C_MAX_FLOW
+            and _DEEP_PREFIX_RE.search(text) is None)
+
+
+def load_yaml(source):
+    """`yaml.safe_load(text)`, through libyaml when that is available and safe (~10x faster).
+    `source` is a string or a file. Any libyaml error is re-run through the pure Python loader,
+    so errors are unchanged."""
+    stream = source if hasattr(source, "read") else None
+    text = stream.read() if stream is not None else source
+    loader = getattr(yaml, "CSafeLoader", None)
+    if loader is not None and _c_loader_safe(text):
+        try:
+            return yaml.load(text, Loader=loader)
+        except yaml.YAMLError:
+            pass
+    if stream is not None:
+        stream.seek(0)                  # errors then name the file, as before
+    return yaml.safe_load(source)
 
 
 def sections(body):

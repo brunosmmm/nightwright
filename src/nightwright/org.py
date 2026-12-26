@@ -21,6 +21,8 @@ from importlib import metadata
 from pathlib import Path
 
 import orgparse
+from orgparse import date as _orgdate
+from orgparse import node as _orgnode
 from orgparse.node import OrgEnv, parse_comment
 
 from .spec_links import link_value
@@ -34,7 +36,60 @@ _EMACSD = os.path.expanduser("~/.emacs.d")
 # Org tags allow letters, numbers, `_`, `@`, and `-` (Emacs). orgparse's RE_HEADING_TAGS is
 # historically `[\w@:]+` only — hyphenated tags like :session-triage: stay stuck in the
 # heading (SPEC-0038). Re-parse with a hyphen-aware cookie at the end of the headline.
-_RE_HEADING_TAGS = re.compile(r"(.*?)\s*:([\w@:-]+):\s*$")
+def _split_tag_cookie(heading: str, extra: str = ""):
+    r"""(text, tag string) exactly as the pattern `(.*?)\s*:([\w@:]+):\s*$` (plus `extra` tag
+    characters) splits a one-line heading, or None on no match. In linear time: the pattern
+    itself backtracks quadratically, several ms for each long heading."""
+    t = heading.rstrip()
+    if not t.endswith(":"):
+        return None
+    chars = "_@:" + extra
+    i = len(t)
+    while i and (t[i - 1].isalnum() or t[i - 1] in chars):
+        i -= 1
+    c = t.find(":", i)
+    if c < 0 or len(t) - c < 3:
+        return None
+    return t[:c].rstrip(), t[c + 1:-1]
+
+
+def _speed_up_orgparse() -> None:
+    """Three orgparse hot spots on large files, each with the same answers (SPEC-0687)."""
+    if getattr(_orgnode, "_nw_fast", False):
+        return
+    _orgnode._nw_fast = True
+    stamps = _orgdate.OrgDate.list_from_str.__func__
+
+    def parse_heading_tags(heading):
+        hit = _split_tag_cookie(heading)
+        return (heading, []) if hit is None else (hit[0], hit[1].split(":"))
+
+    def list_from_str(cls, string):
+        if "<" not in string and "[" not in string:     # every timestamp opens with one
+            return []
+        return stamps(cls, string)
+
+    def _find_parent(self):
+        # orgparse walks back over every earlier node on each call (quadratic per file).
+        nodes = self.env._nodes
+        hit = getattr(self.env, "_nw_parents", None)
+        if hit is None or hit[0] is not nodes:
+            parents, stack = [], []
+            for node in nodes:
+                while stack and stack[-1].level >= node.level:
+                    stack.pop()
+                parents.append(stack[-1] if stack else None)
+                stack.append(node)
+            hit = self.env._nw_parents = (nodes, parents)
+        return hit[1][self._index]
+
+    _orgnode.parse_heading_tags = parse_heading_tags
+    _orgdate.OrgDate.list_from_str = classmethod(list_from_str)
+    _orgnode.OrgBaseNode._find_parent = _find_parent
+
+
+_speed_up_orgparse()
+
 
 _HEADING_RE = re.compile(r"^\*+ ")
 _TODO_COMMENTS = frozenset({"TODO", "SEQ_TODO", "TYP_TODO"})
@@ -194,10 +249,10 @@ def _heading_and_tags(heading, parsed_tags=()) -> tuple[str, frozenset]:
     """
     heading = heading or ""
     tags = set(parsed_tags or ())
-    m = _RE_HEADING_TAGS.search(heading)
-    if m:
-        heading = m.group(1)
-        tags.update(t for t in m.group(2).split(":") if t)
+    hit = _split_tag_cookie(heading, "-")
+    if hit is not None:
+        heading = hit[0]
+        tags.update(t for t in hit[1].split(":") if t)
     return heading, frozenset(tags)
 
 

@@ -239,10 +239,27 @@ def _ensure_skeleton(lines, content_start, body_end):
     return lines, body_end + len(block)
 
 
+_LINES_CACHE: dict = {}      # path -> (stat signature, lines)
+
+
+def _file_lines(path) -> tuple:
+    """`splitlines(keepends=True)` of an org file, re-read only when its stat signature changes:
+    a walk over many ideas of one large archive reads it once (SPEC-{N}). Read-only callers
+    only: writers read the file themselves."""
+    st = os.stat(path)
+    sig = (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
+    hit = _LINES_CACHE.get(path)
+    if hit is None or hit[0] != sig:
+        with open(path) as fh:
+            hit = (sig, tuple(fh.read().splitlines(keepends=True)))
+        _LINES_CACHE[path] = hit
+    return hit[1]
+
+
 def idea_summary_text(cfg, task, *, strict: bool = False) -> str:
     """Return Summary body text (stripped), or '' if missing/empty."""
     try:
-        lines = open(task.file).read().splitlines(keepends=True)
+        lines = _file_lines(task.file)
         _, body_start, body_end = _idea_span(lines, task)
         content_start = _skip_meta(lines, body_start, body_end)
         sections = _find_sections(lines, content_start, body_end)
@@ -262,7 +279,7 @@ def read_idea_enrichment(cfg, task, *, lines=None) -> dict:
     `lines` (SPEC-0495): the file's `splitlines(keepends=True)` already in hand, so a caller
     walking many ideas of one file reads it once instead of once per idea."""
     if lines is None:
-        lines = open(task.file).read().splitlines(keepends=True)
+        lines = _file_lines(task.file)
     _, body_start, body_end = _idea_span(lines, task)
     content_start = _skip_meta(lines, body_start, body_end)
     sections = _find_sections(lines, content_start, body_end)
