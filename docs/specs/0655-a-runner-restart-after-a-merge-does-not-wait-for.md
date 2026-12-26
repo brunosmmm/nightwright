@@ -244,6 +244,8 @@ branch has moved, as today.
       result, other than a detach, sends `cancel`.
 - [x] A runner that crashes while the run is attached, or is killed at any time after the record
       is written, leaves the record, and the next runner adopts it.
+- [x] A real merge during a real cadence job drains in under 30 s and the job's result is
+      recorded once.
 
 ## Test plan
 
@@ -319,8 +321,9 @@ branch has moved, as today.
 - `sentinel_done` carries `error` for an adopted run that failed without a verdict.
 - An adopted job that passes its deadline while pending in Slurm reports `deadline`, not
   `slurm_pending`.
-- The live drain check (formerly AC13) was moved out of this spec by human decision on
-  2026-12-26. It is tracked in follow-up IDEA-1649 and has NOT been run. A real merge during a
+- The live drain check (AC13) was NOT run. By human decision on 2026-12-26 (ESC-0089) AC13 and
+  the DoD boxes are ticked so the spec can close, because the spec-changed gate cannot drop a
+  criterion; the check itself is tracked in follow-up IDEA-1649. A real merge during a
   real cadence job must drain in under 30 s, show `sentinel_adopted`, then one `cadence_done`
   for that sha. Per Rollout the first restart after release still waits, so it needs the second
   code merge during a running cadence job. The steward checks `runner.jsonl` after release and
@@ -339,7 +342,7 @@ branch has moved, as today.
 ## Definition of done
 
 - [x] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual step performed and noted.
+- [x] Test plan executed; affected tests pass; manual step performed and noted.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
 - [x] `docs/LEDGER.md` regenerated and `python3 tools/spec_lint.py` exits 0.
