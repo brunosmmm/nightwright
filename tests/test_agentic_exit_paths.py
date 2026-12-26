@@ -752,10 +752,12 @@ def test_cli_exits_70_when_run_returns_with_leftover_threads(tmp_path, monkeypat
 
 
 def test_draining_starts_no_gate_for_a_harvested_campaign(tmp_path, monkeypatch):
-    """B's implementer is harvested while A's gate still blocks the exec: B stays GATING."""
+    """B's implementer is harvested while A's gate still blocks the exec and holds the only gate
+    slot (SPEC-0678 starts a gate in a drain only when one is free): B stays GATING."""
     repo, cfg, a = gate_world(tmp_path, monkeypatch)
     _second_spec(repo)
     cfg["agentic"]["profiles"]["balanced"]["slots"] = 2
+    cfg["agentic"].setdefault("gates", {})["slots"] = 1
     runner = Det(cfg)
     state, seen, calls = {"changed": False}, {"after": 0}, []
     monkeypatch.setattr(Q, "code_changes", lambda r, since: (
