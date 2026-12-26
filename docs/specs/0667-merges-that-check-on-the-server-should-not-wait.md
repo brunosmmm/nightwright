@@ -2,7 +2,7 @@
 id: SPEC-0667
 title: Merges that check on the server should not wait for a solo test run on the laptop
 short_title: "Server checks skip the laptop's wait"
-status: accepted
+status: done
 owner: user
 kind: feature
 created: 2026-12-25
@@ -163,29 +163,29 @@ window is small and exclusivity is advisory (SPEC-0523), so no further locking i
 
 ## Acceptance criteria
 
-- [ ] With a local exclusive re-gate pending, and again with one running, a `remote` loop gate and
+- [x] With a local exclusive re-gate pending, and again with one running, a `remote` loop gate and
   a `remote` re-gating close start in the same tick.
-- [ ] A local exclusive re-gate starts while remote gates or closes are in flight and no local
+- [x] A local exclusive re-gate starts while remote gates or closes are in flight and no local
   one is.
-- [ ] With a remote exclusive re-gate pending or running, local gates and closes start as if it
+- [x] With a remote exclusive re-gate pending or running, local gates and closes start as if it
   were not there, and remote ones are held as today.
-- [ ] A step whose project sets `remote_gates: false`, or with a gate that sets `remote: false`,
+- [x] A step whose project sets `remote_gates: false`, or with a gate that sets `remote: false`,
   or with an untracked file in its worktree, or with every worker cooled down, draining or off,
   is held and counted as today.
-- [ ] A remote loop gate that falls back while a local exclusive re-gate is pending or running
+- [x] A remote loop gate that falls back while a local exclusive re-gate is pending or running
   runs no local gate then, stays `GATING` with `gate_local` set, spends no counter and writes no
   `gate` event; it runs locally after the exclusive one, with the fall-back reason in `placement`.
-- [ ] The same holds for a remote close: it stays `CLOSING`, spends no close attempt, and its
+- [x] The same holds for a remote close: it stays `CLOSING`, spends no close attempt, and its
   next close gates locally.
-- [ ] With nothing exclusive on the local side, a fall-back runs locally at once, and a local
+- [x] With nothing exclusive on the local side, a fall-back runs locally at once, and a local
   exclusive re-gate that becomes pending afterwards waits for it. This holds also when the flight
   was already older than `_gate_hold_s` at the fall-back: the bound then counts from the
   fall-back.
-- [ ] A remote exclusive re-gate that falls back starts on the laptop only once no local gate step
+- [x] A remote exclusive re-gate that falls back starts on the laptop only once no local gate step
   is in flight, and its marker's `entered_at` is renewed.
-- [ ] Every path from a remote admission to a local run consults `may_run_local`; a step admitted
+- [x] Every path from a remote admission to a local run consults `may_run_local`; a step admitted
   as `local` never yields.
-- [ ] A yielded run leaves no live job record and no held gate slot.
+- [x] A yielded run leaves no live job record and no held gate slot.
 
 ## Test plan
 
@@ -218,6 +218,30 @@ window is small and exclusivity is advisory (SPEC-0523), so no further locking i
   pending while a Meta-Tools campaign closes, its ledger shows the close `gate` event from the
   worker with no "close re-gate waits for exclusive re-gate(s)" note.
 
+### Test record (2026-12-25)
+
+- `uv run pytest -q -n 0 tests/test_queue_exclusive_regate.py`: 32 passed (the existing tests of
+  the module unchanged, plus the SPEC-0667 cases listed above).
+- `python3 tools/test_tiers.py --check`: exit 0.
+- `python3 tools/spec_lint.py`: exit 0.
+- The affected tests were left to gating. No manual verification is required.
+
+### As shipped (2026-12-25)
+
+- `_exclusive_held` takes a `side` argument (default `local`) and returns that side's ids; the
+  tick calls it once per side.
+- `_gate_side` reads the project config only for the rules that need it, so the worker check
+  (rule 4) is made before the `close_on_worker` part of rule 3. The result is the same.
+- A campaign with a gate or close step in flight takes that flight's side; the prediction is
+  used only for campaigns with none.
+- A limit on the first goal: a remote close queued after a local close of the same repository
+  still waits for it, behind the close train.
+- The run after a yield keeps only the fall-back reason and detail in its `placement`; `worker`
+  and `stage` are not carried.
+- A yielded result that lands while the runner is stopping is discarded like any other gate or
+  close result.
+- `gate_fallback_yielded` is registered in `schemas.RUNNER_KINDS`.
+
 ## Rollout / migration
 
 No data migration: `gate_local`, `closing.gate_local` and `GateRun.yielded` are optional, and
@@ -226,11 +250,11 @@ change on its normal restart.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

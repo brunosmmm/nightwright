@@ -17,6 +17,7 @@ import signal
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
@@ -102,6 +103,7 @@ class GateRun:
     wait_reason: str | None = None  # SPEC-0510: why a Slurm worker job waited (its pending reason)
     build_id: str | None = None     # SPEC-0600: the build a commit-bound run ran on (verified)
     bound: bool = False             # SPEC-0600: the run was a commit-bound job, verified on `done`
+    yielded: dict | None = None     # SPEC-0667: no gate ran; the local `placement` it would have had
 
 
 LOCAL_REASONS = ("requested_local", "ineligible", "no_placeable_worker", "transport", "tree",
@@ -896,7 +898,8 @@ def run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
             worker: str | None = None, local: bool = False,
             adopt: dict | None = None, lost: dict | None = None,
             local_reason: str | None = None, local_detail: str | None = None,
-            bind_commit: str | None = None) -> GateRun:
+            bind_commit: str | None = None,
+            may_run_local: Callable[[], bool] | None = None) -> GateRun:
     """Run every gate of `project_cfg` in the campaign's worktree; logs land at
     `gates/<seq:03>-<name>.log` under the campaign dir. `ok` = every *required* gate ok.
     The returned `GateRun.seq` is the seq actually used (higher than `seq` if it was taken).
@@ -915,7 +918,9 @@ def run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
     whose next attempt a crash never wrote (`seq` is its seq): the run continues from it.
     SPEC-0600: `bind_commit` makes a remote run a commit-bound job: it runs on exactly that
     commit, and is accepted only if the worker echoes that commit and its tree; anything else is a coordinator run with a
-    placement reason (`close_unbound`, `build_mismatch`, `no_retry_pool`, ...). A local run (`local=True`) is just local."""
+    placement reason (`close_unbound`, `build_mismatch`, `no_retry_pool`, ...). A local run (`local=True`) is just local.
+    SPEC-0667: `may_run_local` is passed for a step admitted as remote; it is asked before the
+    run goes local, and on False no gate runs: the `GateRun` is `interrupted` with `yielded`."""
     cid = campaign_state["id"]
     project_cfg = {**project_cfg, "gates": P.gates_for(project_cfg, tier)}
     job = cadence_job_of(project_cfg, campaign_state) if tier == "close" else None
@@ -936,7 +941,8 @@ def run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
         owner = f"gate-{seq:03d}"
         store.child_tmp(cfg, cid, owner, create=True)
     retry = dict(project_cfg=project_cfg, campaign_state=campaign_state, cfg=cfg, cid=cid,
-                 worktree=worktree, seq=seq, stop=stop, tier=tier, announce=announce)
+                 worktree=worktree, seq=seq, stop=stop, tier=tier, announce=announce,
+                 may_run_local=may_run_local)
     try:                                        # SPEC-0253: only the owner removes its dir
         pools = skip = repool = None
         if adopt is not None or lost is not None:
@@ -956,7 +962,8 @@ def run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
                              announce, waited, head=head, tree=tree,
                              why=local_placement("adopt_fell_back",
                                                  "the adopted job neither finished nor was lost",
-                                                 worker=adopt.get("worker")))
+                                                 worker=adopt.get("worker")),
+                             may_run_local=may_run_local)
         why_pools: dict = {}
         if not local:
             from . import remote_gates as RG    # lazy: remote_gates imports this module
@@ -986,6 +993,8 @@ def run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
                 else:
                     why = local_placement("no_placeable_worker",
                                           "every remote worker is cooled down, drained or off")
+                if may_run_local is not None and not may_run_local():      # SPEC-0667
+                    return _yielded(seq, why, hold.waited_s)
                 run = _run_all_held(project_cfg, campaign_state, cfg, cid, worktree, seq, stop,
                                     tier)
                 return replace(run, slot_wait_s=hold.waited_s, head=head, tree=tree,
@@ -1001,13 +1010,14 @@ def run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
             render.warn(RG.rejection_notice(cfg, hold.pool, out.failure))
         return _fallback(project_cfg, campaign_state, cfg, cid, worktree, seq, stop, tier,
                          announce, waited, head=head, tree=tree,
-                         why=failure_placement(out.failure, hold.pool))
+                         why=failure_placement(out.failure, hold.pool),
+                         may_run_local=may_run_local)
     finally:
         store.clear_child_tmp(cfg, cid, owner)
 
 
 def _retry(lost, waited, *, project_cfg, campaign_state, cfg, cid, worktree, seq, stop, tier,
-           announce, head, tree) -> GateRun:
+           announce, head, tree, may_run_local=None) -> GateRun:
     """SPEC-0520: a lost job's next attempt is the local run (the remote slot is already
     released). The record is set `local` first, so a crash during the run never starts from
     it again."""
@@ -1017,19 +1027,31 @@ def _retry(lost, waited, *, project_cfg, campaign_state, cfg, cid, worktree, seq
     return _fallback(project_cfg, campaign_state, cfg, cid, worktree, seq, stop, tier, announce,
                      waited, head=head, tree=tree,
                      why=local_placement("no_retry_pool", "a lost remote job is not retried "
-                                         "remotely", worker=lost.get("worker")))
+                                         "remotely", worker=lost.get("worker")),
+                     may_run_local=may_run_local)
 
 
 def _fallback(project_cfg, campaign_state, cfg, cid, worktree, seq, stop, tier, announce,
-              waited, *, head=None, tree=None, why: dict) -> GateRun:
-    """SPEC-0338 fallback: the remote slot is released; a local one, under the same claim."""
+              waited, *, head=None, tree=None, why: dict, may_run_local=None) -> GateRun:
+    """SPEC-0338 fallback: the remote slot is released; a local one, under the same claim.
+    SPEC-0667: `may_run_local` is asked before taking the slot and again once it is held."""
+    if may_run_local is not None and not may_run_local():
+        return _yielded(seq, why, waited)
     with gate_slots.acquire(cfg, cid, stop=stop, on_wait=announce) as fb:
         waited = round(waited + fb.waited_s, 1)
         if fb.interrupted:
             return GateRun(seq, False, (), store.now_iso(), 0.0, interrupted=True,
                            slot_wait_s=waited)
+        if may_run_local is not None and not may_run_local():
+            return _yielded(seq, why, waited)
         run = _run_all_held(project_cfg, campaign_state, cfg, cid, worktree, seq, stop, tier)
     return replace(run, slot_wait_s=waited, head=head, tree=tree, placement=why)
+
+
+def _yielded(seq, why: dict, waited) -> GateRun:
+    """SPEC-0667: a fall-back that may not run locally now: nothing ran."""
+    return GateRun(seq, False, (), store.now_iso(), 0.0, interrupted=True, slot_wait_s=waited,
+                   yielded=why)
 
 
 def _run_all_held(project_cfg, campaign_state, cfg, cid, worktree, seq, stop, tier) -> GateRun:

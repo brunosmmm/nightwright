@@ -2206,6 +2206,11 @@ class _Ctx:
         self._profiles: dict = {}
         self._projects: dict = {}
         self._progress_mono: float | None = None
+        # SPEC-0667: predicted sides `(campaign, step kind)`; the fall-back check of each step
+        # submitted as remote; the exclusive re-gates a yielded step then waits for
+        self.sides: dict = {}
+        self.may_run_local: dict = {}
+        self.yield_blockers: dict = {}
 
     def progress(self) -> None:
         """SPEC-0313: stamp `progress_at` in the lease info — the loop is alive inside a long
@@ -4009,11 +4014,13 @@ def _do_gate(ctx: _Ctx, state: dict) -> StepResult:
             else G.next_gate_seq(ctx.cfg, state["id"])
         # SPEC-0515: after a node failure re-gate failed the same way, one run is local
         local = state.get("gate_local") if live is None and lost is None else None
+        may = ctx.may_run_local.get(state["id"])          # SPEC-0667
         res.gate_run = G.run_all(pcfg, state, ctx.cfg, seq=seq, stop=ctx.stop,
                                  tier="loop", adopt=live, lost=lost,     # SPEC-0328
                                  local=bool(local),
                                  local_reason=(local or {}).get("reason"),
-                                 local_detail=(local or {}).get("detail"))
+                                 local_detail=(local or {}).get("detail"),
+                                 **({} if may is None else {"may_run_local": may}))
     except (ValueError, OSError) as e:
         res.error = str(e)
     return res
@@ -4063,7 +4070,9 @@ def _do_prepare_close(ctx: _Ctx, state: dict) -> StepResult:
     if state.get("kind") not in ("merge", "split", *RM.RED_KINDS):  # SPEC-0233/0290/0420
         res.events_before, res.followups = FU.file_followups(ctx.cfg, state, ctx.profile(state))
     try:
-        res.prepared = CL.prepare_close(ctx.cfg, state, ctx.project(state), stop=ctx.stop)
+        may = ctx.may_run_local.get(state["id"])          # SPEC-0667
+        res.prepared = CL.prepare_close(ctx.cfg, state, ctx.project(state), stop=ctx.stop,
+                                        **({} if may is None else {"may_run_local": may}))
     except (GitError, ValueError, OSError) as e:
         res.error = getattr(e, "tail", None) or str(e)
     except Exception as e:                      # nothing may drop the filer's events
@@ -4484,6 +4493,13 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
             # transition, no counters; the next runner re-gates from scratch
             row["to"], row["reason"] = "GATING", "interrupted"
             return row
+        if run is not None and run.yielded:              # SPEC-0667: not a gate result
+            state["gate_local"] = run.yielded
+            exclusive = bool(gate_exclusive(state))
+            if exclusive:                                # the wait bound counts from here
+                state["gate_exclusive"] = {"entered_at": store.now_iso()}
+            _note_yield(ctx, cid, "gate", run.yielded, exclusive, events)
+            return finish("GATING", "gate_yielded")
         counters["gate_runs"] += 1
         payload = G.as_payload(run)
         if run.event_uid:                   # SPEC-0341: a replayed job's `gate` lands once
@@ -4571,6 +4587,13 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
             and res.prepared.outcome is not None else None
         if held and not res.error:                       # SPEC-0420: no attempt, no park
             return _apply_close_held(cfg, state, held, events, finish)
+        yielded = res.prepared.outcome.yielded if res.prepared is not None \
+            and res.prepared.outcome is not None else None
+        if yielded and not res.error:                    # SPEC-0667: no attempt, no park
+            state["closing"] = {**(state.get("closing") or {}), "gate_local": yielded}
+            _absorb_close_events(state, counters, events, res.prepared.outcome.events)
+            _note_yield(ctx, cid, "close", yielded, False, events)
+            return finish("CLOSING", "gate_yielded")
         counters["close_attempts"] += 1
         if res.followups is not None:
             fu = res.followups                      # counts and ids, plus the detail lists
@@ -4589,8 +4612,13 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
             oc = res.prepared.outcome
         absorbed = list(oc.events) if oc is not None else list(res.prepared.events)
         # SPEC-0359: a red full close gate pins that gate to full runs for this campaign
-        CL.note_close_gates(state, oc.gate_run if oc is not None
-                            else (res.prepared.gate_run if res.prepared is not None else None))
+        close_run = oc.gate_run if oc is not None \
+            else (res.prepared.gate_run if res.prepared is not None else None)
+        CL.note_close_gates(state, close_run)
+        if close_run is not None and not close_run.interrupted \
+                and (state.get("closing") or {}).get("gate_local"):
+            # SPEC-0667: one completed local run only; a redo may go to a worker again
+            state["closing"] = {k: v for k, v in state["closing"].items() if k != "gate_local"}
         if oc is None:
             # finish phase (main thread): a park / abandon / resume made during the worktree
             # phase wins over a merge that has not happened yet
@@ -6160,6 +6188,8 @@ class _Flight:
     group: object = None
     started_at: str = field(default_factory=lambda: store.now_iso())
     runs: list = field(default_factory=list)        # [(run_id, timeout_s)] of its persona runs
+    side: str = "local"                             # SPEC-0667: of a gate / close step
+    local_since: str | None = None                  # SPEC-0667: when it fell back to local
 
     def done(self) -> bool:
         return all(f.done() for _, f, _h in self.tasks)
@@ -6181,6 +6211,7 @@ class StepPool:
         self.forced: dict = {}                     # SPEC-0229: campaign -> run ids force-detached
         self.detach_all = False                    # SPEC-0229: set by the stop / crash sweep
         self.deferred_noted: set = set()           # SPEC-0311: exclusive re-gates already journaled
+        self.local_blocked: dict = {}              # SPEC-0667: step kind -> blocking re-gates
         self.runner_since: str | None = None       # SPEC-0664: the runner's `start`; None one-shot
         self.sentinel = None                       # SPEC-0359: (project, future) in flight
         self.sentinel_cut = None                   # SPEC-0633: that run's cut Event
@@ -6414,6 +6445,8 @@ def _submit(ctx: _Ctx, pool: StepPool, report: TickReport, pending_agent: list,
             rows[st["id"]] = {"campaign": st["id"], "action": step.kind,
                               "state": st.get("state"), "run_ids": []}
             report.started.append(rows[st["id"]])
+        if step.kind in ("gate", "close"):
+            _place(ctx, pool, fl, st, step.kind)          # SPEC-0667: before the thread starts
         if step.kind == "gate":
             fl.tasks.append((step, pool.submit(_do_gate, ctx, st), None))
         elif step.kind == "finalize_split":
@@ -6459,16 +6492,107 @@ def _gate_hold_s(pcfg) -> float:
     return max(outs + [float(P.GATE_DEFAULTS["timeout_s"])]) + GATE_HOLD_SLACK_S
 
 
+def _gate_side(ctx: _Ctx, state: dict, step_kind: str, pcfg: dict | None = None) -> str:
+    """SPEC-0667: `local` or `remote`, where the `gate` or `close` step of `state` is predicted to
+    run. No side effects; computed once per campaign and step kind per tick (`ctx.sides`). A
+    wrong `remote` is covered by `gates.run_all`'s `may_run_local`."""
+    key = (state["id"], step_kind)
+    if key not in ctx.sides:
+        try:
+            ctx.sides[key] = _predict_side(ctx, state, step_kind, pcfg)
+        except (ValueError, OSError):
+            ctx.sides[key] = "local"
+    return ctx.sides[key]
+
+
+def _predict_side(ctx: _Ctx, state: dict, step_kind: str, pcfg: dict | None) -> str:
+    """The first match wins (SPEC-0667 Design). `pcfg` is read only when a rule needs it."""
+    cfg, cid = ctx.cfg, state["id"]
+    if step_kind == "gate":
+        if RJ.live_gate(cfg, cid) is not None:          # to be adopted
+            return "remote"
+        if (RJ.newest_gate(cfg, cid) or {}).get("state") == "lost" or state.get("gate_local"):
+            return "local"
+    elif (state.get("closing") or {}).get("gate_local"):
+        return "local"
+    pools = {name for name, _slots in workers.gate_pools(cfg) if name is not workers.LOCAL}
+    if not any(w["name"] in pools and RJ.has_async(w) for w in workers.load(cfg)):
+        return "local"
+    pcfg = pcfg or ctx.project(state)
+    if step_kind == "close" and (pcfg.get("merge") or {}).get("policy", "merge") == "merge" \
+            and not workers.close_on_worker(cfg):
+        return "local"
+    worktree = (state.get("repo") or {}).get("worktree")
+    if not worktree:
+        return "local"
+    from . import remote_gates as RG
+    tier = "loop" if step_kind == "gate" else "close"
+    why = RG.ineligible({**pcfg, "gates": P.gates_for(pcfg, tier)}, worktree)
+    return "remote" if why is None else "local"
+
+
+def _side_of(ctx: _Ctx, pool: StepPool, st: dict, step_kind: str, pcfg: dict | None = None) -> str:
+    """SPEC-0667: the side of a campaign's gate / close step: its flight's when one is in
+    flight, else the prediction."""
+    fl = pool.flights.get(st["id"])
+    if fl is not None and any(step.kind in ("gate", "close") for step, _f, _h in fl.tasks):
+        return fl.side
+    return _gate_side(ctx, st, step_kind, pcfg)
+
+
+def _place(ctx: _Ctx, pool: StepPool, fl: _Flight, st: dict, step_kind: str) -> None:
+    """SPEC-0667: give the flight about to run a gate / close step its side; only a step
+    admitted as remote gets a fall-back check."""
+    fl.side = _side_of(ctx, pool, st, step_kind)
+    ctx.may_run_local.pop(st["id"], None)
+    if fl.side == "remote":
+        ctx.may_run_local[st["id"]] = _fallback_check(ctx, pool, st, step_kind)
+
+
+def _fallback_check(ctx: _Ctx, pool: StepPool, state: dict, step_kind: str):
+    """SPEC-0667: `run_all`'s `may_run_local` for a remote-admitted step (worker thread). True
+    moves the flight to the local side, so a later exclusive re-gate counts it."""
+    cid = state["id"]
+
+    def may_run_local() -> bool:
+        with pool.lock:
+            blockers = list(pool.local_blocked.get(step_kind) or [])
+            if gate_exclusive(state) or blockers:     # an exclusive one always goes back
+                ctx.yield_blockers[cid] = blockers
+                return False
+            fl = pool.flights.get(cid)
+            if fl is not None and fl.side != "local":
+                fl.side, fl.local_since = "local", store.now_iso()
+            return True
+    return may_run_local
+
+
+def _note_yield(ctx: _Ctx, cid: str, step_kind: str, placement: dict, exclusive: bool,
+                events: list) -> None:
+    """SPEC-0667: one campaign note and one journal record per yielded fall-back."""
+    blockers = ctx.yield_blockers.pop(cid, [])
+    then = "re-gates alone" if exclusive \
+        else f"waits for exclusive re-gate(s) {_flight_list(blockers)}"
+    reason = placement.get("reason")
+    events.append(("note", {"text": f"remote gate fell back ({reason}); the local run {then}",
+                            "author": "queue"}))
+    journal(ctx.cfg, "gate_fallback_yielded", campaign=cid, step=step_kind, reason=reason,
+            exclusive=exclusive, waits_for=blockers)
+
+
 def _flight_age_s(fl, now) -> float | None:
     import datetime as dt
     try:
-        return (now - dt.datetime.fromisoformat(fl.started_at)).total_seconds()
+        # SPEC-0667: a fallen-back step's hold bound counts from the fall-back
+        since = fl.local_since or fl.started_at
+        return (now - dt.datetime.fromisoformat(since)).total_seconds()
     except (TypeError, ValueError):
         return None
 
 
 def _gate_flights(ctx: _Ctx, pool: StepPool, now=None) -> list:
-    """`(campaign id, exclusive)` of each gate step in flight (SPEC-0311). A `close` whose
+    """`(campaign id, exclusive, side)` of each gate step in flight (SPEC-0311, SPEC-0667).
+    A `close` whose
     project re-gates counts as a gate step: it runs the same full suite. SPEC-0522: a step in
     flight longer than `_gate_hold_s` no longer counts (it keeps running but holds no other
     gate start); `gate_hold_expired` is journaled once per flight. SPEC-0523: a gate step is
@@ -6512,47 +6636,54 @@ def _gate_flights(ctx: _Ctx, pool: StepPool, now=None) -> list:
                         journal(ctx.cfg, "gate_exclusive_lapsed", campaign=fl.state.get("id"),
                                 age_s=None if held_s == math.inf else round(held_s),
                                 bound_s=excl_max)
-            out.append((fl.state["id"], exclusive))
+            out.append((fl.state["id"], exclusive, fl.side))
     return out
 
 
-def _gates_in_flight(ctx: _Ctx, pool: StepPool, now=None) -> tuple[int, bool]:
-    """(gate steps in flight, whether one is exclusive) (SPEC-0311)."""
-    flights = _gate_flights(ctx, pool, now)
-    return len(flights), any(ex for _cid, ex in flights)
+def _gates_in_flight(ctx: _Ctx, pool: StepPool, now=None, side=None) -> tuple[int, bool]:
+    """(gate steps in flight, whether one is exclusive) (SPEC-0311), of `side` only when given
+    (SPEC-0667)."""
+    flights = [ex for _cid, ex, s in _gate_flights(ctx, pool, now) if side in (None, s)]
+    return len(flights), any(flights)
 
 
 def _gate_starts(ctx: _Ctx, pool: StepPool, busy: list, admitted_ids: set, flying: set) -> set:
     """Ids of the GATING campaigns allowed to start their gate step this tick (SPEC-0311).
     SPEC-0507: an exclusive marker pending longer than `exclusive_wait_max_s` is cleared (with a
     ledger note) and its gate starts now as a normal one, unless an exclusive gate is running."""
-    candidates = [s for s in busy if s.get("state") == "GATING" and s["id"] not in admitted_ids
-                  and s["id"] not in flying]
-    n, exclusive = _gates_in_flight(ctx, pool)
-    if exclusive:
-        return set()
+    sides: dict = {}                          # SPEC-0667: the rules apply to each side apart
+    for s in busy:
+        if s.get("state") == "GATING" and s["id"] not in admitted_ids and s["id"] not in flying:
+            sides.setdefault(_side_of(ctx, pool, s, "gate"), []).append(s)
     import datetime as dt
     now = dt.datetime.now().astimezone()
     wait_max = exclusive_wait_max_s(ctx.cfg)
-    expired = []
-    for cid in expired_exclusives(candidates, now, wait_max):
-        st = next(c for c in candidates if c["id"] == cid)
-        if _expire_exclusive(ctx, pool, st, now, wait_max):
-            expired.append(cid)
-    rest = [c for c in candidates if c["id"] not in expired]
-    return set(expired) | set(select_gate_starts(rest, n, False))
+    out: set = set()
+    for side, candidates in sides.items():
+        n, exclusive = _gates_in_flight(ctx, pool, side=side)
+        if exclusive:
+            continue
+        expired = []
+        for cid in expired_exclusives(candidates, now, wait_max):
+            st = next(c for c in candidates if c["id"] == cid)
+            if _expire_exclusive(ctx, pool, st, now, wait_max, side):
+                expired.append(cid)
+        rest = [c for c in candidates if c["id"] not in expired]
+        out |= set(expired) | set(select_gate_starts(rest, n, False))
+    return out
 
 
 def _flight_list(ids: list) -> str:
     return ", ".join(ids) if ids else "none"
 
 
-def _expire_exclusive(ctx: _Ctx, pool: StepPool, st: dict, now, wait_max: int) -> bool:
+def _expire_exclusive(ctx: _Ctx, pool: StepPool, st: dict, now, wait_max: int,
+                      side: str = "local") -> bool:
     """Clear a too-old exclusive marker on disk and in `st`, with a ledger note (SPEC-0507).
     False when the campaign moved on meanwhile (the marker on disk is not this one)."""
     cfg, cid, marker = ctx.cfg, st["id"], gate_exclusive(st)
     waited = exclusive_waited_s(st, now)
-    flights = [f for f, _ex in _gate_flights(ctx, pool)]
+    flights = [f for f, _ex, s in _gate_flights(ctx, pool) if s == side]
     if not store.campaign_dir(cfg, cid).is_dir():
         return False
     with store.item_lock(cfg, cid):
@@ -6576,12 +6707,26 @@ def _expire_exclusive(ctx: _Ctx, pool: StepPool, st: dict, now, wait_max: int) -
     return True
 
 
-def _exclusive_held(ctx: _Ctx, pool: StepPool, busy: list) -> list:
-    """Ids of the exclusive re-gates pending or running (SPEC-0507), oldest first: while any,
-    a close that re-gates does not start either."""
-    held = [s for s in busy if s.get("state") == "GATING" and gate_exclusive(s)]
-    running = {cid for cid, ex in _gate_flights(ctx, pool) if ex}
+def _exclusive_held(ctx: _Ctx, pool: StepPool, busy: list, side: str = "local") -> list:
+    """Ids of the exclusive re-gates of `side` pending or running (SPEC-0507, SPEC-0667), oldest
+    first: while any, a close of that side that re-gates does not start either."""
+    held = [s for s in busy if s.get("state") == "GATING" and gate_exclusive(s)
+            and _side_of(ctx, pool, s, "gate") == side]
+    running = {cid for cid, ex, s in _gate_flights(ctx, pool) if ex and s == side}
     return sorted({s["id"] for s in held} | running)
+
+
+def _local_gate_blockers(ctx: _Ctx, pool: StepPool, busy: list) -> list:
+    """SPEC-0667: the local exclusive re-gates that block a local gate start: running, or
+    pending and not lapsed."""
+    import datetime as dt
+    now = dt.datetime.now().astimezone()
+    wait_max = exclusive_wait_max_s(ctx.cfg)
+    running = {cid for cid, ex, side in _gate_flights(ctx, pool) if ex and side == "local"}
+    pending = {s["id"] for s in busy if s.get("state") == "GATING" and gate_exclusive(s)
+               and s["id"] not in pool.flights and exclusive_waited_s(s, now) <= wait_max
+               and _side_of(ctx, pool, s, "gate") == "local"}
+    return sorted(running | pending)
 
 
 def _note_gate_deferred(ctx: _Ctx, pool: StepPool, st: dict, busy: list = ()) -> None:
@@ -6600,10 +6745,11 @@ def _note_gate_deferred(ctx: _Ctx, pool: StepPool, st: dict, busy: list = ()) ->
     if marker.get("noted"):
         return
     cfg, cid = ctx.cfg, st["id"]
-    flights = [f for f, _ex in _gate_flights(ctx, pool)]
+    side = _side_of(ctx, pool, st, "gate")                  # SPEC-0667: name its side only
+    flights = [f for f, _ex, s in _gate_flights(ctx, pool) if s == side]
     ahead = [s["id"] for s in sorted(busy, key=_exclusive_key)
              if s["id"] != cid and s.get("state") == "GATING" and gate_exclusive(s)
-             and _exclusive_key(s) < _exclusive_key(st)]
+             and _exclusive_key(s) < _exclusive_key(st) and _side_of(ctx, pool, s, "gate") == side]
     text = (f"exclusive re-gate waiting: {len(flights)} gate step(s) in flight "
             f"({_flight_list(flights)})")
     if ahead:
@@ -7525,7 +7671,12 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     trains = close_train(members.values(), set(close_roots))
     train_pos = {cid: (ids[0], i) for ids in trains.values() for i, cid in enumerate(ids)}
     gate_starts = _gate_starts(ctx, pool, busy, admitted_ids, flying)
-    exclusive_held = _exclusive_held(ctx, pool, busy)       # SPEC-0507: closes yield to them
+    exclusive_held = {side: _exclusive_held(ctx, pool, busy, side)   # SPEC-0507: closes yield
+                      for side in ("local", "remote")}                # SPEC-0667: per side
+    local_blocked = {"gate": _local_gate_blockers(ctx, pool, busy),
+                     "close": exclusive_held["local"]}
+    with pool.lock:                         # SPEC-0667: what a fall-back reads before it runs
+        pool.local_blocked = local_blocked
     # SPEC-0345: the dispatch gate. Its live count also reads the campaigns with a step in
     # flight that are not active any more (a human parked one mid-run): the run still runs.
     pgate = PG.Gate(cfg, [s["id"] for s in busy] + sorted(flying - {s["id"] for s in busy}))
@@ -7571,10 +7722,12 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
                 holder_rows[st["id"]]["deferred"] = True        # SPEC-0268
             _match_wait(found, st, "runner_restart", "draining")
             continue                 # SPEC-0229: a draining tick starts no in-process work
-        if step.kind == "close" and exclusive_held and _close_regates(st, pcfg):
-            _note_close_deferred(ctx, pool, st, exclusive_held)      # SPEC-0507
-            _match_wait(found, st, "gate_slot", "exclusive")
-            continue
+        if step.kind == "close" and any(exclusive_held.values()) and _close_regates(st, pcfg):
+            held = exclusive_held[_side_of(ctx, pool, st, "close", pcfg)]
+            if held:
+                _note_close_deferred(ctx, pool, st, held)      # SPEC-0507
+                _match_wait(found, st, "gate_slot", "exclusive")
+                continue
         if step.kind == "close":
             head_id, position = train_pos.get(st["id"], (None, 0))
             if head_id is None:      # not a train member: never close beside a running close
@@ -7677,12 +7830,14 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
         ctx.progress()
         while not ctx.stop.is_set():
             pool.flights[st["id"]] = fl = _Flight(st, ctx)
+            _place(ctx, pool, fl, st, "close")                    # SPEC-0667
             fl.tasks.append((Step("close"), pool.submit(_do_prepare_close, ctx, st), None))
             pool.wait_all()
             _harvest(pool, report)
             if report.steps[-1].get("reason") != "base_moved":
                 break
             st = store.read_state(cfg, st["id"])
+            ctx.sides.pop((st["id"], "close"), None)      # SPEC-0667: the redo predicts anew
     if not ctx.stop.is_set():                    # SPEC-0664; a stopping tick plans nothing
         _record_waits(cfg, pool, report, found)
     _record_auto_waits(cfg)          # SPEC-0302: parks written this tick, outside any item lock

@@ -51,6 +51,7 @@ class CloseOutcome:
     retry: bool = False                   # CLOSING + redo the worktree phase (never persisted)
     gate_detail: str = ""                 # SPEC-0233: the red re-gate of a merge request, for its park
     held: str | None = None               # SPEC-0420: the close is held (red base); stays CLOSING
+    yielded: dict | None = None           # SPEC-0667: no gate ran (`GateRun.yielded`); stays CLOSING
 
 
 @dataclass(frozen=True)
@@ -924,7 +925,7 @@ def _reuse_loop_green(cfg, state, project_cfg, gate_cfg, *, policy, root, worktr
 
 
 def prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None,
-                  stop=None) -> PreparedClose:
+                  stop=None, may_run_local=None) -> PreparedClose:
     """The worktree phase (SPEC-0220): spec guard, spec DoD, snapshot commit, target capture,
     rebase (with regenerate resolution) and the re-gate. Its only side effects are in the
     campaign worktree and branch (and `fetch` into shared refs), so it may run on a worker
@@ -1090,9 +1091,16 @@ def prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None,
     # exact commit that merges (SPEC-0600); anything else falls back to a coordinator run.
     # pr / draft-pr push and open a PR instead of merging, so their jobs need no binding.
     merges = policy == "merge"
+    # SPEC-0667: after a yielded fall-back the next close gates locally and keeps the reason
+    fallen = (state.get("closing") or {}).get("gate_local")
+    extra = {} if may_run_local is None else {"may_run_local": may_run_local}
+    if fallen:
+        extra.update(local_reason=fallen.get("reason"), local_detail=fallen.get("detail"))
     gate_run = G.run_all(gate_cfg, state, cfg, seq=seq, stop=stop, tier="close",
-                         local=merges and not WK.close_on_worker(cfg),
-                         bind_commit=head if merges else None)
+                         local=bool(fallen) or (merges and not WK.close_on_worker(cfg)),
+                         bind_commit=head if merges else None, **extra)
+    if gate_run.yielded:                        # SPEC-0667: no gate ran, nothing to record
+        return decided(CloseOutcome("CLOSING", yielded=gate_run.yielded, events=events))
     if reused:
         gate_run = replace(gate_run, reused=tuple(reused))
     seq = gate_run.seq                          # run_all moves on when the seq's tmp dir is taken

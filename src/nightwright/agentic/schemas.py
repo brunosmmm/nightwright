@@ -188,6 +188,7 @@ RUNNER_KINDS = {"start": ("pid", "argv", "interval_s"),
                 "close_deferred_for_exclusive": ("campaign", "exclusive"),       # SPEC-0507
                 "gate_hold_expired": ("campaign", "step", "age_s", "bound_s", "exclusive"),  # SPEC-0522
                 "gate_exclusive_lapsed": ("campaign", "age_s", "bound_s"),       # SPEC-0523
+                "gate_fallback_yielded": ("campaign", "step", "reason"),          # SPEC-0667
                 "restart": ("id", "phase")}                       # SPEC-0375
 
 
