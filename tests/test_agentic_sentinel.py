@@ -15,6 +15,7 @@ import waits
 
 from test_agentic_close import _commit, _git_env, _pcfg, world  # noqa: F401
 from test_agentic_close_reuse import _declined, rw  # noqa: F401
+from nightwright.agentic import cadence as CAD
 from nightwright.agentic import close as CL
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import events as E
@@ -1149,3 +1150,38 @@ def test_a_confirm_episode_job_run_removes_its_start_time(sw, monkeypatch, endin
     assert during[0]["started_at"] and during[0]["sha"] == sha
     rec = RM.read(cfg, PROJECT)
     assert rec["open"] and "recheck" not in rec
+
+
+@pytest.mark.parametrize("ending", ["failure", "interrupt"])
+def test_an_adopted_sentinel_recheck_removes_its_start_time(sw, monkeypatch, tmp_path, ending):
+    cfg, pcfg, sha = _recheck_world(sw, monkeypatch, RM.SENTINEL)
+    at = "2026-11-09T12:01:00+00:00"
+    RM.recheck_started(cfg, PROJECT, RM.SENTINEL, sha, at, root=str(sw["root"]))
+    assert "recheck" in RM.read(cfg, PROJECT)
+    rec = {"campaign": SN.run_id(PROJECT), "job_id": "j1", "worker": "box", "project": PROJECT,
+           "job": None, "sha": sha, "seq_or_run": 1, "reason": None,
+           "logs_dir": str(tmp_path / "logs"), "gate_defs": pcfg["gates"], "started_at": at}
+
+    def adopted(*a, **k):
+        if ending == "failure":
+            raise RG.RemoteFailure("lost", "gone")
+        return G.GateRun(1, False, (), "", 0.0, interrupted=True)
+    monkeypatch.setattr(RG, "adopt_standalone", adopted)
+    out = SN.adopt(cfg, rec)
+    assert not out["ok"] and out["interrupted"] is (ending == "interrupt")
+    red = RM.read(cfg, PROJECT)
+    assert red["open"] and "recheck" not in red
+
+
+@pytest.mark.parametrize("source", [RM.SENTINEL, "cadence:tui"])
+def test_a_run_refused_as_busy_keeps_the_running_recheck_start_time(sw, monkeypatch, source):
+    cfg, pcfg, sha = _recheck_world(sw, monkeypatch, source)
+    at = "2026-11-09T12:01:00+00:00"
+    RM.recheck_started(cfg, PROJECT, source, sha, at, root=str(sw["root"]))
+    with SN.run_lock(cfg, PROJECT):                     # the run that wrote it is still going
+        with pytest.raises(SN.Busy):
+            if source == RM.SENTINEL:
+                SN.run(cfg, PROJECT, project_cfg=pcfg)
+            else:
+                CAD.run(cfg, PROJECT, "tui", project_cfg=pcfg)
+    assert RM.read(cfg, PROJECT)["recheck"] == {"sha": sha, "started_at": at}

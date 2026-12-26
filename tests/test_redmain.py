@@ -669,6 +669,9 @@ def test_a_close_from_the_gate_withdraws_escalation_and_promotes_the_pending_red
     else:
         assert _cad_row(cfg, "perf")["forced"] is True
     assert not _cad_row(cfg, "tui")["forced"]
+    # a late red of older code, with the promoted episode open: history only
+    late = RM.on_red(cfg, PROJECT, sha, ["t::late"], root=str(root), source="cadence:tui")
+    assert "pending_source" not in late and late["failing"] == ["t::p"]
 
 
 def test_on_green_for_an_episode_that_is_not_the_open_one_does_nothing(w):
@@ -695,6 +698,10 @@ def test_a_failed_close_from_the_gate_forces_the_job(w, monkeypatch, broken):
     got = RM.record_merge(cfg, FIX, merged, gate_run=_run(merged), project_cfg=_job_cfg(root))
     assert got == {"closed": False, "recheck_reason": "error"}
     assert RM.is_red(cfg, PROJECT) and _cad_row(cfg, "tui")["forced"] is True
+    if broken != "stale_episode":
+        from nightwright.agentic import queue as Q
+        (row,) = [r for r in Q.read_journal(cfg) if r.get("kind") == "red_main_failed"]
+        assert row["campaign"] == "FIX-1" and "close from the close gate failed" in row["error"]
 
 
 def test_a_late_red_of_older_code_opens_no_episode(w):

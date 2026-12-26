@@ -1282,3 +1282,63 @@ def test_a_recheck_run_records_its_start_and_removes_it_unless_detached(cw, monk
     else:
         assert RM.recheck(rec)["started_at"] == (seen["started_at"] if ending == "detached"
                                                  else None)
+
+
+def _recheck_started(cw):
+    """An open cadence:tui episode with a fix merged at HEAD and a re-check recorded as started."""
+    cfg = cw["cfg"]
+    sha = git.rev_parse(cw["root"])
+    _open_red(cw)
+    RM.record_merge(cfg, {"id": "FIX-1", "project": PROJECT, "kind": "fixforward"}, sha,
+                    project_cfg=cw["pcfg"])
+    RM.recheck_started(cfg, PROJECT, "cadence:tui", sha, "2026-11-09T12:01:00+00:00",
+                       root=str(cw["root"]))
+    assert "recheck" in RM.read(cfg, PROJECT)
+    return sha
+
+
+@pytest.mark.parametrize("ending", ["failure", "interrupt"])
+def test_an_adopted_recheck_run_removes_its_start_time(cw, monkeypatch, tmp_path, ending):
+    cfg = cw["cfg"]
+    sha = _recheck_started(cw)
+    rec = {"campaign": CAD.campaign_id(PROJECT, "tui"), "job_id": "j1", "worker": "box",
+           "project": PROJECT, "job": "tui", "sha": sha, "seq_or_run": 1, "reason": None,
+           "logs_dir": str(tmp_path / "logs"), "gate_defs": [P.cadence_gate(_job("tui"))],
+           "started_at": "2026-11-09T12:01:00+00:00"}
+
+    def adopted(*a, **k):
+        if ending == "failure":
+            raise RG.RemoteFailure("lost", "gone")
+        return G.GateRun(1, False, (), "", 0.0, interrupted=True)
+    monkeypatch.setattr(RG, "adopt_standalone", adopted)
+    out = CAD.adopt(cfg, rec)
+    assert out["ok"] is None and out["interrupted"] is (ending == "interrupt")
+    red = RM.read(cfg, PROJECT)
+    assert red["open"] and "recheck" not in red
+
+
+def test_a_stale_red_run_is_not_reported_as_deferred(cw, monkeypatch):
+    """The merge closes the episode while the run of older code is still going, and a later
+    episode of another source is the record by the time it ends red."""
+    cfg, root = cw["cfg"], cw["root"]
+    old = git.rev_parse(root)
+    _open_red(cw)
+
+    def run(gate, *a, **k):
+        merged = _commit(root, "fix.txt", "fixed\n", "fix")
+        green = G.GateResult(name="tui", required=True, ok=True, exit_code=0, timed_out=False,
+                             duration_s=1.0, log="gates/001-tui.log", tail="", cmd=gate["cmd"])
+        got = RM.record_merge(
+            cfg, {"id": "FIX-1", "project": PROJECT, "kind": "fixforward"}, merged,
+            gate_run=G.GateRun(1, True, (green,), "", 1.0, head=merged), project_cfg=cw["pcfg"])
+        assert got["closed"], got
+        RM.on_red(cfg, PROJECT, merged, ["t::b"], root=str(root))
+        RM.clear(cfg, PROJECT)
+        return G.GateResult(name="tui", required=True, ok=False, exit_code=1, timed_out=False,
+                            duration_s=1.0, log="001-tui.log", tail="")
+    monkeypatch.setattr(G, "run_gate_with_retries", run)
+    out = CAD.run(cfg, PROJECT, "tui", project_cfg=cw["pcfg"])
+    assert out["sha"] == old and out["ok"] is False and out["deferred"] is False
+    rec = RM.read(cfg, PROJECT)
+    assert not rec["open"] and rec["source"] == "sentinel"
+    assert [r["sha"] for r in _journal(cfg, "red_stale")] == [old]

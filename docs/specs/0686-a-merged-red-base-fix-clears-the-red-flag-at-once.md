@@ -206,6 +206,16 @@ Merge holds do not change while re-checking: the base still counts as red.
 - `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`.
 - The affected tests were left to gating.
 
+### Test record (2026-12-26, after review)
+
+- Added cases for adopted re-check runs that fail or are interrupted, a run refused as `Busy`,
+  a stale red cadence run's `deferred`, the `red_main_failed` journal line and a stale red under
+  a promoted episode.
+- `uv run pytest -q tests/test_redmain.py tests/test_agentic_cadence_run.py
+  tests/test_agentic_sentinel.py`: 200 passed. `python3 tools/test_tiers.py --check` exits 0.
+- With each covered behavior broken in turn (no wrap in either `adopt`, the wrap outside the run
+  lock in either `run`, no open-episode guard on `deferred`), a new case failed.
+
 ### As shipped
 
 - `redmain.record_merge` returns `{closed, recheck_reason}` for a fix (False otherwise), which
@@ -214,7 +224,8 @@ Merge holds do not change while re-checking: the base still counts as red.
   `RG.Detached`); the body of `cadence.run_held` moved to `cadence._run_job` under it.
 - While every red entry is re-checking, the dashboard headline carries the warning "main
   re-checking", so it does not read "all good" while merges are held.
-- A `red_stale` cadence run is no longer reported as `deferred`: that now needs an open episode.
+- A `red_stale` cadence run is not reported as `deferred` while no episode is open. It still is
+  while an episode of another source is open, although nothing is kept as pending.
 - A runner that dies mid-run without a detached record leaves the start time on the record until
   the next run of that source starts or ends.
 
