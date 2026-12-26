@@ -1,0 +1,107 @@
+---
+id: SPEC-0694
+title: "Speed the nw CLI on large data"
+short_title: "nw CLI speed"
+status: accepted
+owner: user
+created: 2026-12-26
+source_idea: none
+tags: [performance, cli]
+kind: epic
+depends_on: [SPEC-0687]
+---
+
+## Context
+
+On the real data set (93 MB of events, 476 campaigns, 88 MB of ledgers, about 700 spec files, 87
+org files) common `nw` commands cost seconds of CPU: startup about 1 s, `hub` 42.7 s,
+`ideas` 23 s, an event append 3 s, `spec_lint` 25 s. [SPEC-0687](./0687-fast-cli-and-watchers.md)
+removed part of it and left targets unmet. The rest spans several independent areas, so it is one
+epic with six children, built directly rather than through the queue.
+
+## Goals / Non-goals
+
+**Goals**
+- Each command costs what it needs: no repeated parses, no full reads for new data.
+- Same output as before.
+
+**Non-goals**
+- SQLite or any cache as the source of truth; a daemon; moving queue data.
+- Compacting or pruning real data.
+
+**Narrowing earlier non-goals.** [SPEC-0652](./0652-nw-idea-commands-take-about-20-s-each-every-call.md)
+ruled out replacing or patching orgparse, any database or index, and work on import and startup
+time. It was right for that change (fast named-idea commands). Measurements show that what remains
+is exactly there: orgparse's heading pattern backtracks, every command pays startup, and even the
+fixed file path loads hub data in 646 ms against 53 ms from an index. This epic therefore narrows
+those three non-goals: startup (SPEC-0698), a derived, disposable index (SPEC-0700) and in-place
+wrapping of orgparse functions with identical results (SPEC-0696; SPEC-0687 already began it). It
+also narrows SPEC-0687's non-goal of no cache on disk between commands (SPEC-0697, SPEC-0700), with
+stale data ruled out by validation on read. SPEC-0652 and SPEC-0687 are left unchanged.
+
+## Decision
+
+Keep the file formats as the source of truth. Read only what is new or changed, parse once, import
+on demand, and finally index ideas and specs.
+
+## Architecture / cross-cutting design
+
+- `nightwright.yamlio.safe_load`: `CSafeLoader` when available and safe (bounded nesting, no tabs),
+  `SafeLoader` otherwise; same results and `yaml.YAMLError` messages. `specmeta.load_yaml` is it.
+- `nightwright.jsonl_tail`: `last_record(path, accept=)` backwards from the end, tolerating a
+  truncated or malformed tail; `read_from(path, offset)` yielding `(record, end_offset)` for
+  complete lines; `checkpoint(path, offset)` / `unchanged(path, mark)` detecting replacement,
+  truncation and rewrite of an append-only file. Records are JSON objects.
+- Caches and indexes are disposable: corrupt, missing, locked or old-version ones fall back to the
+  source files and never fail a command; writes are atomic; the schema or parser version is in the
+  file name so different installs coexist.
+- Long-lived processes revalidate by stat. Python 3.12 keeps working.
+
+Both helpers and their tests (`tests/test_yamlio.py`, `tests/test_jsonl_tail.py`) ship with these
+specs, before the children.
+
+## Breakdown / sub-specs
+
+- [ ] SPEC-0695 - event log, followers and conductor pings
+- [ ] SPEC-0696 - ideas and specs reads
+- [ ] SPEC-0697 - queue side reads
+- [ ] SPEC-0698 - startup
+- [ ] SPEC-0699 - spec lint and numbering
+- [ ] SPEC-0700 - derived SQLite index (after the other five are merged)
+
+Sequencing: the first five own separate files and go in parallel; SPEC-0700 follows their merge.
+
+## Acceptance criteria
+
+- [ ] Every child is done.
+- [ ] JSON output of the measured commands equals the previous code's on the same data, times that
+      move by nature aside.
+- [ ] CPU time per measured command, before and after, is recorded in this spec.
+
+## Test plan
+
+- **Integration/e2e tests:** on one data set, capture JSON of `hub`, `next`, `ideas`, idea search,
+  `queue status`, forecast, roadmap and gate stats before and after; they must be equal, timestamps
+  and ages aside.
+- **Manual verification:** measure CPU per command (also `--help`, an event append and an idle poll
+  on a synthetic copy, `spec_lint`, `spec reserve` scan) before and after, alternating, and record
+  the table here. Never run state-writing commands on the live data dir.
+
+## Rollout / sequencing
+
+Helpers, then SPEC-0695 to SPEC-0699 merged, then SPEC-0700. Each child is useful alone.
+
+## Split remainders
+
+None.
+
+## Definition of done
+
+- [ ] All child specs `done`, `superseded` or `rejected`, not all rejected.
+- [ ] Integration test plan executed.
+- [ ] Acceptance criteria met; epic body reflects what shipped.
+- [ ] `docs/LEDGER.md` regenerated.
+
+## Open questions
+
+None.
