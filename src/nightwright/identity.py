@@ -17,12 +17,13 @@ from types import SimpleNamespace
 
 import yaml
 
+from . import fileindex
 from . import org as ORG
 from .org_write import PERSONA_ENV, _normalize_selector, parse_after_refs
 from .rules import INTERNAL_PROJECT, registered_projects, resolve_research_context
 from .spec_links import NONE, is_none, link_value, raw_value
 from .spec_scope import SPEC_DIR_REL, campaign_spec_path, idea_project
-from .specmeta import sections
+from .specmeta import read_spec, sections
 from .specs import (_as_date, _bullet_items, _idea_created, _idea_predates_spec, _pick_idea,
                     _specs_dir, outbox_dir, parse_breakdown_existing)
 
@@ -84,6 +85,12 @@ def _read_spec(path: Path):
     """`(front matter, body)`; `(None, text)` without a front matter block, `({}, "")` when the
     file cannot be read or parsed."""
     try:
+        fm, body = read_spec(path)
+        if isinstance(fm, dict):
+            return fm, body
+    except (OSError, ValueError, yaml.YAMLError, RecursionError):
+        pass
+    try:                                # no front matter, or one only this loader takes
         text = path.read_text(encoding="utf-8")
         m = _BLOCK_RE.match(text)
         if not m:
@@ -246,11 +253,16 @@ class Index:
             paths, self.unreadable = [], True
         for path in paths:
             try:
-                text = Path(path).read_text(encoding="utf-8")
+                heads = fileindex.cached(
+                    "heads", path, json.dumps(sorted(states)),
+                    lambda: [[h.state, h.id, h.title, h.properties] for h in idea_heads(
+                        Path(path).read_text(encoding="utf-8"), states)])
             except (OSError, ValueError):
                 self.unreadable = True
                 continue
-            for head in idea_heads(text, states):
+            for state, iid, title, properties in heads:
+                head = SimpleNamespace(state=state, id=iid, title=title,
+                                       properties=dict(properties))
                 if head.id:
                     head.file = str(path)
                     self.ideas[_canon(head.id)].append(head)
@@ -772,7 +784,13 @@ def link_map(cfg) -> dict:
         except (OSError, ValueError, KeyError, TypeError):
             pass
         if links is None:
-            links = _build_links(cfg)
+            # the JSON file has one slot; checkouts with other specs find their own here (SPEC-0700)
+            where = str(cfg.get("specs_dir") or _specs_dir(cfg)), str(data_dir)
+            links = fileindex.get("links", *where, signature)
+            fresh = links is None
+            if fresh:
+                links = _build_links(cfg)
+                fileindex.put("links", *where, signature, links)
         if fresh and os.environ.get(PERSONA_ENV) != "1":   # SPEC-0272: a persona run only reads
             tmp = cache.with_name(f"{cache.name}.{os.getpid()}.tmp")
             try:

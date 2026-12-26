@@ -32,8 +32,9 @@ def _spec(specs, n, **fm):
     return path
 
 
-@pytest.fixture
-def world(tmp_path, monkeypatch):
+@pytest.fixture(params=["1", "0"], ids=["index", "files"])       # SPEC-0700
+def world(tmp_path, monkeypatch, request):
+    monkeypatch.setenv("NW_INDEX", request.param)
     specs = tmp_path / "specs"
     specs.mkdir()
     ideas = ["#+TODO: IDEA INCUBATE SPECCED | PROMOTED DROPPED\n"]

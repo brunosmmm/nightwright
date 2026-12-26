@@ -10,7 +10,7 @@ except ImportError:
     print("pyyaml required: pip install pyyaml", file=sys.stderr)
     sys.exit(1)
 
-from . import paths
+from . import fileindex, paths
 from .specmeta import load_yaml
 
 DEFAULT_CONFIG = {
@@ -144,4 +144,5 @@ def load_config():
     cfg["config_dir"] = config_dir
     cfg["data_dir"] = paths.data_dir()
     cfg["cache_dir"] = paths.cache_dir()
+    fileindex.use(cfg["cache_dir"])                 # SPEC-0700
     return cfg

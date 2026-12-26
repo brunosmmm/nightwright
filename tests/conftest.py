@@ -58,6 +58,9 @@ def _org_task_cache_dir(monkeypatch, tmp_path_factory):
     one) may read or write the user's cache."""
     monkeypatch.setenv("NW_ORG_CACHE_DIR", str(tmp_path_factory.mktemp("org-tasks")))
     monkeypatch.setenv("NW_CACHE_DIR", str(tmp_path_factory.mktemp("nw-cache")))     # SPEC-0695
+    yield
+    from nightwright import fileindex
+    fileindex.use(None)                             # SPEC-0700: loading a config turned it on
 
 
 @pytest.fixture(autouse=True)

@@ -4,9 +4,12 @@ headline. Mutates org only — never promotes (no :SPEC: / SPECCED).
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import re
+import time
 
+from . import fileindex
 from .org_write import (_HEADLINE_RE, _atomic_backup_write, _locate_headline, org_writer,
                         resolve_selector, set_state, file_keywords, _inactive_stamp, set_property, ensure_idea_keyword,
                         stamp_updated, parse_inactive_stamp, _INACTIVE_STAMP_RE, not_an_idea_message)
@@ -259,18 +262,29 @@ def _file_lines(path) -> tuple:
 def idea_summary_text(cfg, task, *, strict: bool = False) -> str:
     """Return Summary body text (stripped), or '' if missing/empty."""
     try:
-        lines = _file_lines(task.file)
-        _, body_start, body_end = _idea_span(lines, task)
-        content_start = _skip_meta(lines, body_start, body_end)
-        sections = _find_sections(lines, content_start, body_end)
-        if SECTION_SUMMARY not in sections:
-            return ""
-        _, b0, b1 = sections[SECTION_SUMMARY]
-        return "".join(lines[b0:b1]).strip()
+        return read_idea_enrichment(cfg, task)["summary"]
     except Exception:
         if strict:
             raise
         return ""
+
+
+_ENRICHED: dict = {}         # path -> (index signature, {idea key: texts}) (SPEC-0700)
+
+
+def _enriched(path) -> tuple:
+    """`(signature, texts by idea)` of an org file: what the index holds, plus what this process
+    adds. Texts are found by line, state, id and heading, so an idea read before the file changed
+    is looked up in the file, which reports the drift."""
+    started = time.time_ns()
+    st = os.stat(path)
+    sig = fileindex.signature(st)
+    hit = _ENRICHED.get(path)
+    if hit is None or hit[0] != sig:
+        hit = (sig, fileindex.get("enrichment", path, "", sig) or {})
+        if fileindex.settled(st, started):
+            _ENRICHED[path] = hit
+    return hit
 
 
 def read_idea_enrichment(cfg, task, *, lines=None) -> dict:
@@ -278,6 +292,18 @@ def read_idea_enrichment(cfg, task, *, lines=None) -> dict:
 
     `lines` (SPEC-0495): the file's `splitlines(keepends=True)` already in hand, so a caller
     walking many ideas of one file reads it once instead of once per idea."""
+    if lines is None and fileindex.db_path() is not None:
+        sig, texts = _enriched(task.file)
+        key = json.dumps([task.line, task.level, task.state, (task.properties or {}).get("ID"),
+                          task.heading])
+        if key not in texts:
+            out = read_idea_enrichment(cfg, task, lines=_file_lines(task.file))
+            if fileindex.signature(os.stat(task.file)) != sig:
+                return out
+            texts[key] = [out["summary"], out["questions"], out["log"]]
+            if task.file in _ENRICHED:
+                fileindex.put("enrichment", task.file, "", sig, texts)
+        return dict(zip(("summary", "questions", "log"), texts[key]))
     if lines is None:
         lines = _file_lines(task.file)
     _, body_start, body_end = _idea_span(lines, task)
@@ -530,23 +556,10 @@ def open_question_count(cfg, task, *, lines=None) -> int:
 
 
 def open_question_counts(cfg, tasks) -> dict[int, int]:
-    """`{id(task): open question count}` for many ideas, reading each org file once (SPEC-0495).
-
-    Same parser and same failure rule as `open_question_count` (an unreadable idea counts 0);
-    only the file reads are shared. Keyed by `id(task)` because idea ids can repeat across
-    rotated files."""
-    cache: dict[str, list | None] = {}
-    out: dict[int, int] = {}
-    for task in tasks:
-        path = task.file
-        if path not in cache:
-            try:
-                cache[path] = _file_lines(path)
-            except OSError:
-                cache[path] = None
-        lines = cache[path]
-        out[id(task)] = 0 if lines is None else open_question_count(cfg, task, lines=lines)
-    return out
+    """`{id(task): open question count}` for many ideas, reading each org file at most once
+    (SPEC-0495; `read_idea_enrichment` shares the reads). An unreadable idea counts 0. Keyed by
+    `id(task)` because idea ids can repeat across rotated files."""
+    return {id(task): open_question_count(cfg, task) for task in tasks}
 
 
 def normalize_idea_questions(cfg, selector=None) -> list[tuple[str, int]]:

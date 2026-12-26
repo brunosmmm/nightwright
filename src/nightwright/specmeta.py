@@ -11,6 +11,7 @@ from pathlib import Path
 
 import yaml
 
+from . import fileindex
 from .spec_links import link_value
 from .yamlio import c_loader_safe as _c_loader_safe  # noqa: F401
 from .yamlio import safe_load as load_yaml
@@ -58,7 +59,7 @@ def _parsed(front: str) -> bytes:
 # A file or directory changed this recently is read again on the next call: two writes within one
 # timestamp tick could otherwise leave a stale entry (as SPEC-0652 does for org files).
 _MIN_AGE_NS = 100_000_000
-_SPECS: dict = {}       # path -> (stat signature, pickled frontmatter, body)
+_SPECS: dict = {}       # path -> (stat signature, pickled frontmatter, body, parent id)
 _LISTINGS: dict = {}    # directory -> (stat signature, spec paths, {number: first path})
 
 
@@ -66,24 +67,42 @@ def _signature(st):
     return (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino, st.st_dev)
 
 
-def read_spec(path):
-    """`split_frontmatter` of a spec file, read and parsed again only when its stat signature
-    changes. Each caller gets a private frontmatter. Raises as reading and parsing do; errors are
-    not cached."""
+def _spec_entry(path):
     key = os.fspath(path)
     started = time.time_ns()
     st = os.stat(key)
     sig = _signature(st)
     hit = _SPECS.get(key)
     if hit is None or hit[0] != sig:
-        with open(key, encoding="utf-8") as f:
-            fm, body = split_frontmatter(f.read())
-        hit = (sig, pickle.dumps(fm, pickle.HIGHEST_PROTOCOL), body)
+        index_sig = fileindex.signature(st)
+        stored = fileindex.get("spec", key, "", index_sig)          # SPEC-0700
+        if stored is not None:
+            fm, body = stored
+        else:
+            with open(key, encoding="utf-8") as f:
+                fm, body = split_frontmatter(f.read())
+        hit = (sig, pickle.dumps(fm, pickle.HIGHEST_PROTOCOL), body,
+               link_value(fm, "parent") if isinstance(fm, dict) else None)
         if started - st.st_mtime_ns >= _MIN_AGE_NS:
             _SPECS[key] = hit
+            if stored is None and _signature(os.stat(key)) == sig:
+                fileindex.put("spec", key, "", index_sig, [fm, body])
         else:
             _SPECS.pop(key, None)
+    return hit
+
+
+def read_spec(path):
+    """`split_frontmatter` of a spec file, read and parsed again only when its stat signature
+    changes. Each caller gets a private frontmatter. Raises as reading and parsing do; errors are
+    not cached."""
+    hit = _spec_entry(path)
     return pickle.loads(hit[1]), hit[2]
+
+
+def spec_parent(path):
+    """The id a spec file's `parent:` names, or None. Same cache and errors as `read_spec`."""
+    return _spec_entry(path)[3]
 
 
 def _listing(specs_dir):

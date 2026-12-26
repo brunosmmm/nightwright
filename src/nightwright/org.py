@@ -362,11 +362,19 @@ def _keyword_sets(cfg):
 def find_tasks_by_id(cfg, task_id) -> list[Task]:
     """The tasks whose `:ID:` is `task_id`, without parsing the corpus (SPEC-0652): a text search
     of every org file, then orgparse over only the file's header lines plus each top-level subtree
-    that holds a matching `:ID:` line. Reads the disk every time and uses neither cache."""
+    that holds a matching `:ID:` line. A file whose disk cache entry is current is answered from
+    that entry instead (SPEC-0700)."""
     todos, dones, idea_keywords = _keyword_sets(cfg)
     id_line = re.compile(rf"^\s*:ID:\s*{re.escape(task_id)}\s*$")
     found = []
+    cache_dir = _disk_cache_dir(cfg)
     for path in _iter_org_paths(cfg):
+        if cache_dir is not None:
+            entry, key = _cache_slot(cfg, path, cache_dir, os.stat(path))
+            known = _read_cache(entry, key, only_id=task_id)
+            if known is not None:
+                found.extend(known)
+                continue
         with open(path, encoding="utf-8") as f:
             text = f.read()
         if task_id not in text:
@@ -447,14 +455,16 @@ def _decode_task(record):
     return Task(**record)
 
 
-def _read_cache(entry, key):
-    """The entry's tasks when it holds `key`, else None (absent, stale or damaged)."""
+def _read_cache(entry, key, only_id=None):
+    """The entry's tasks when it holds `key`, else None (absent, stale or damaged). With
+    `only_id`, only the tasks whose `:ID:` it is."""
     try:
         with open(entry, encoding="utf-8") as f:
             data = json.load(f)
         if data["key"] != key:
             return None
-        return [_decode_task(record) for record in data["tasks"]]
+        return [_decode_task(record) for record in data["tasks"]
+                if only_id is None or record["properties"].get("ID") == only_id]
     except Exception:           # whatever is wrong with an entry, the file gets parsed again
         return None
 
@@ -513,6 +523,16 @@ def _parse_file(path, todos, dones, idea_keywords):
     return _tasks_from_root(orgparse.load(path, env=env), path, idea_keywords)
 
 
+def _cache_slot(cfg, path, cache_dir, st):
+    """`(entry path, key)` of the org file at `path` whose stat is `st`."""
+    real = os.path.realpath(path)
+    key = {"path": real, "configured": path,
+           "stat": [st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino],
+           "todos": list(cfg.get("org_todo_keywords") or ["TODO", "|", "DONE"]),
+           "ideas": list(cfg.get("org_idea_keywords") or []), "parser": _parser_stamp()}
+    return _cache_entry(cache_dir, real), key
+
+
 def _file_tasks(cfg, path, cache_dir):
     """One file's tasks, from its disk cache entry when nothing that shapes them changed."""
     todos, dones, idea_keywords = _keyword_sets(cfg)
@@ -520,12 +540,8 @@ def _file_tasks(cfg, path, cache_dir):
         return _parse_file(path, todos, dones, idea_keywords)
     started = time.time_ns()
     before = os.stat(path)
-    real = os.path.realpath(path)
-    identity = [before.st_size, before.st_mtime_ns, before.st_ctime_ns, before.st_ino]
-    key = {"path": real, "configured": path, "stat": identity,
-           "todos": list(cfg.get("org_todo_keywords") or ["TODO", "|", "DONE"]),
-           "ideas": list(cfg.get("org_idea_keywords") or []), "parser": _parser_stamp()}
-    entry = _cache_entry(cache_dir, real)
+    entry, key = _cache_slot(cfg, path, cache_dir, before)
+    identity = key["stat"]
     cached = _read_cache(entry, key)
     if cached is not None:
         return cached
