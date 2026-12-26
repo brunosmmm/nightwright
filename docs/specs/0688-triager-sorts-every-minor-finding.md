@@ -2,7 +2,7 @@
 id: SPEC-0688
 title: "Review triager sorts every minor finding: fix now, later or waive"
 short_title: "Triager sorts minor findings"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -416,8 +416,8 @@ renders for the `balanced` profile: model `sonnet` (served by `claude-sonnet-5-6
 **Test runs (2026-12-26).** On the worker box: the changed test files and the persona, flow and run
 item files, 1238 passed and 1 skipped (GATEJOB-5111); `tests/test_dashboard_page_logic.py`, 16
 passed (GATEJOB-5107). On the loaded local host one page logic case exceeded its 60 s limit; it
-passed there when run alone. The affected selection has not been run, so "No regressions" stays open
-and the spec stays `in-progress` until it passes.
+passed there when run alone. The close gates ran on the worker box at `165b186a` and passed: 6379
+tests passed and 75 skipped, plus 260 docs tests and spec-lint (GATEJOB-5115).
 
 ## Rollout / migration
 
@@ -439,9 +439,9 @@ None.
 
 - [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
+- [x] No regressions.
 - [x] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
