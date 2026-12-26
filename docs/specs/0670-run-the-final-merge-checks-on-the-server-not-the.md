@@ -141,8 +141,10 @@ next to the dispatch paragraph in `docs/WORKFLOW.md`, state that:
       validates.
 - [ ] Both documents named in Design 4 state the four points listed there, including the
       literal setting name `agentic.workers.close_on_worker`.
-- [ ] Gate placement is unchanged: the SPEC-0660 close tests, the bound-job tests and the
-      no-workers golden pass without changes to their existing assertions, and
+- [ ] Gate placement is unchanged: the SPEC-0660 close tests and the bound-job tests pass
+      without changes to their existing assertions; the no-workers golden passes with
+      `no_workers_golden.json` unchanged (byte-identical); the only golden-helper change is
+      that `with_kept_fields` adds `gate_head` and `gate_worker` to the merge close record; and
       `python3 tools/spec_lint.py` exits 0.
 
 ## Test plan
@@ -158,6 +160,11 @@ next to the dispatch paragraph in `docs/WORKFLOW.md`, state that:
   - `tests/test_remote_workers_integration.py`: in the case that already asserts the re-gate ran
     on a worker (SPEC-0660), also assert `close.gate_worker` equals that event's `worker` and
     `close.gate_head == close.merged_sha`.
+  - `tests/remote_workers_golden.py`: `with_kept_fields` adds the two new keys to the golden's
+    merge `close` event and to `final.close` (`gate_head: "<SHA>"`, `gate_worker: null`), so
+    the no-workers comparison still checks their values.
+    `tests/data/remote_workers/no_workers_golden.json` is not edited or re-recorded: it must
+    keep matching the pinned pre-epic commit.
   - When `tools/test_tiers.py` exists, `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** read the two edited documents against Design 4. The live check
   IDEA-1641 asks for is the table in Context; no further live merge is needed to close.
