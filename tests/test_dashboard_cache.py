@@ -462,3 +462,20 @@ def test_a_queue_view_loads_the_org_ideas_once(fx, monkeypatch, view, queued):
     else:
         getattr(Q, view)(fx["cfg"])
     assert len(loads) == 1
+
+
+def test_a_warning_that_cannot_be_written_does_not_end_the_warm_up(monkeypatch):
+    """SPEC-0663: Rich exits on a broken stderr; no cache may stay warming."""
+    c, road, _clock, order, release, blocked = _with_roadmap()
+
+    def boom(cfg):
+        raise ValueError("no snapshot")
+
+    def dead(msg):
+        raise SystemExit(1)
+    monkeypatch.setattr(SN, "warn", dead)
+    c.builder, road.builder = boom, blocked("roadmap")
+    release.set()
+    c.warm()
+    assert until(lambda: road.builds == 1 and not road._warming)
+    assert order == ["roadmap"] and not c._warming

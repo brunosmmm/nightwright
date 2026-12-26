@@ -1373,7 +1373,8 @@ def _read_frontmatter_text(path) -> dict | None:
 
 def _reused_frontmatter(path) -> dict | None:
     """SPEC-0663: `_load_frontmatter_text`, kept until the file's `(mtime_ns, size, inode)`
-    moves. The signature is taken before the read; a missing file is not stored."""
+    moves. The signature is taken before the read. Only a successful parse is stored: a read can
+    fail for a passing reason (EMFILE, EIO, permissions) that moves no part of the signature."""
     try:
         info = os.stat(path)
     except (OSError, ValueError):
@@ -1381,7 +1382,11 @@ def _reused_frontmatter(path) -> dict | None:
     sig = (info.st_mtime_ns, info.st_size, info.st_ino)
     kept = _PARSED_FRONTMATTER.get(str(path))
     if kept is None or kept[0] != sig:
-        kept = _PARSED_FRONTMATTER[str(path)] = (sig, _load_frontmatter_text(path))
+        fm = _load_frontmatter_text(path)
+        if fm is None:
+            _PARSED_FRONTMATTER.pop(str(path), None)
+            return None
+        kept = _PARSED_FRONTMATTER[str(path)] = (sig, fm)
     return copy.deepcopy(kept[1])
 
 

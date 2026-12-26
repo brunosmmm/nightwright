@@ -193,10 +193,23 @@ call keeps the outer memo.
   `tests/test_dashboard_imports.py`: 42 passed. The gate stopped at its first failure, so the
   rest of the affected selection is left to the next gate run.
 
+### Test record (2026-12-25, after the review)
+
+- Added: a failed read that is not kept; a kept parse against a missing, deleted, replaced and
+  same-size-edited file; a warm-up whose warning cannot be written; a `503` with an unreadable
+  body; a loading answer under a live stream. The `warm()` once test now runs the whole command.
+- `tests/test_dashboard_cache.py`, `test_dashboard_roadmap.py`, `test_dashboard_serve_cli.py`,
+  `test_dashboard_page_logic.py`, `test_dashboard_live.py` and `test_rich_output_guard.py`
+  passed. `python3 tools/test_tiers.py --check`: clean.
+
 ### As shipped (2026-12-25)
 
 - Built to the Design. The page retries a loading answer after `LOADING_MS` (2 s). An older
   snapshot shown as "loading" is greyed like any other one that is not current.
+- Differs from the Design's "keeps each result": only a successful parse is kept. A read can fail
+  for a passing reason that moves no part of the signature, and a kept failure would hide the
+  spec until it was edited. A spec file that does not parse is therefore read again on each build.
+- A warm-up warning that cannot be written (a dead stderr) is dropped, and the warm-up goes on.
 - `queue.plan_add`, reached from `action_blocker` for accepted unqueued rows, still lists the
   campaigns itself. It is shared with the writers and is unchanged.
 - Existing tests that start a real server now wait for the first snapshot
@@ -226,6 +239,12 @@ loading answer as a failed poll until it is reloaded.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
 - [x] `docs/LEDGER.md` updated (status + date).
+
+### Test record (Definition of done: one manual step still owed)
+
+The tick on "manual steps performed" covers only the step that can run before the merge, the
+`roadmap_view.build` timing. **The after-merge check has not been run and is still owed:** open
+the page during the restart, and time `/api/roadmap` and `nw queue status`.
 
 ## Open questions
 

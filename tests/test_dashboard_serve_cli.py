@@ -15,6 +15,7 @@ from click.testing import CliRunner
 
 from fixtures.dashboard_data import seed
 from nightwright.agentic.cli_worker import serve_cmd
+from nightwright.agentic.dashboard import lifecycle as LC
 from nightwright.agentic.dashboard.snapshot import SnapshotCache
 from test_dashboard_cli import nw_argv, nw_env
 from waits import until
@@ -249,18 +250,20 @@ def test_signal_handlers_are_installed_before_server_json_is_written(fx, monkeyp
 
 
 def test_serve_dashboard_warms_the_cache_once(tmp_path, monkeypatch):
-    """SPEC-0663: after the bind and before serving. In process: the fake `warm` ends the
-    command, so no signal handler is installed here."""
-    calls = []
+    """SPEC-0663: one call over the whole life of the command. In process: the signal handlers
+    are collected, not installed, and the first record refresh raises SIGTERM's."""
+    calls, handlers = [], {}
 
-    class Warmed(Exception):
-        pass
+    class Refresher:
+        def __init__(self, *args):
+            pass
 
-    def warm(cache):
-        calls.append(cache)
-        raise Warmed
-    monkeypatch.setattr(SnapshotCache, "warm", warm)
-    r = CliRunner().invoke(serve_cmd, ["--dashboard", "--bind", "127.0.0.1:0"],
+        def tick(self):
+            handlers[signal.SIGTERM]()
+    monkeypatch.setattr(signal, "signal", handlers.__setitem__)
+    monkeypatch.setattr(LC, "RecordRefresher", Refresher)
+    monkeypatch.setattr(SnapshotCache, "warm", lambda cache: calls.append(cache))
+    r = CliRunner().invoke(serve_cmd, ["--dashboard", "--bind", "127.0.0.1:0", "--no-code-watch"],
                            obj=seed(tmp_path)["cfg"])
-    assert isinstance(r.exception, Warmed), r.output
+    assert r.exit_code == 0 and "dashboard on" in r.output, r.output
     assert len(calls) == 1 and calls[0].roadmap is not None and calls[0].builds == 0

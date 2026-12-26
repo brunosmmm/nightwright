@@ -3,6 +3,7 @@ seeded roadmap fixture."""
 import datetime as dt
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -204,3 +205,51 @@ def test_campaign_listings_do_not_grow_with_the_waiting_rows(tmp_path, monkeypat
         assert rows(doc)[f"SPEC-{959 + waiting:04d}"]["needs"] == ["SPEC-0931"]
         assert doc == RV._build(cfg)                    # outside a view: every lookup lists
     assert counts[0] == counts[1], counts
+
+
+def viewed(path):
+    with Q.read_once(reuse_parsed=True):
+        return Q._read_frontmatter_text(path)
+
+
+def test_a_failed_read_is_not_kept(tmp_path, monkeypatch):
+    """SPEC-0663: a passing fault moves no signature, so the next view reads the file again."""
+    spec = tmp_path / "0001-a.md"
+    spec.write_text("---\nstatus: draft\n---\n")
+    real, faults = Q._load_frontmatter_text, [None]
+    monkeypatch.setattr(Q, "_load_frontmatter_text",
+                        lambda path: faults.pop() if faults else real(path))
+    assert viewed(spec) is None
+    assert viewed(spec) == {"status": "draft"}
+
+
+def test_a_kept_parse_follows_the_file(tmp_path):
+    """SPEC-0663: a missing or deleted file, and a move of each part of the signature alone."""
+    spec, other = tmp_path / "0001-a.md", tmp_path / "other.md"
+
+    def text(status):
+        return f"---\nstatus: {status}\n---\n"
+    assert viewed(spec) is None
+    spec.write_text(text("aaaa"))
+    assert viewed(spec) == {"status": "aaaa"}
+    first = spec.stat()
+
+    spec.write_text(text("bbbb"))                       # mtime only: same size and inode
+    os.utime(spec, ns=(first.st_atime_ns, first.st_mtime_ns + 1_000_000_000))
+    assert viewed(spec) == {"status": "bbbb"}
+    second = spec.stat()
+    assert (second.st_size, second.st_ino) == (first.st_size, first.st_ino)
+
+    other.write_text(text("cccc"))                      # inode only: an atomic replace
+    os.utime(other, ns=(second.st_atime_ns, second.st_mtime_ns))
+    os.replace(other, spec)
+    third = spec.stat()
+    assert (third.st_size, third.st_mtime_ns) == (second.st_size, second.st_mtime_ns)
+    assert third.st_ino != second.st_ino and viewed(spec) == {"status": "cccc"}
+
+    spec.write_text(text("ddddd"))                      # size only
+    os.utime(spec, ns=(third.st_atime_ns, third.st_mtime_ns))
+    assert viewed(spec) == {"status": "ddddd"}
+
+    spec.unlink()
+    assert viewed(spec) is None

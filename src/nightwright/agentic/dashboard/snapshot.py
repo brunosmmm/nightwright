@@ -455,7 +455,10 @@ class SnapshotCache:
                 try:
                     cache.get()
                 except (Exception, SystemExit) as e:    # noqa: BLE001 - the next still builds
-                    warn(f"nw serve: dashboard warm-up failed: {type(e).__name__}: {e}")
+                    try:
+                        warn(f"nw serve: dashboard warm-up failed: {type(e).__name__}: {e}")
+                    except (Exception, SystemExit):     # noqa: BLE001 - a dead stderr (Rich
+                        pass                            # exits on it) must not end the warm-up
                 finally:
                     cache._warming = False
 

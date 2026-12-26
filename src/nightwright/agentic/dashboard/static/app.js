@@ -1356,10 +1356,8 @@ function createApp(env) {
     var r;
     try {
       r = await bounded("/api/snapshot", { cache: "no-store", credentials: "same-origin", headers: headers() },
-                        READ_MS, function (res) {
-                          if (res.status === 200) return readJson(res);
-                          /* SPEC-0663: a 503 may say "loading"; any other body changes nothing */
-                          return res.status === 503 ? Promise.resolve(readJson(res)).catch(function () { return null; }) : null;
+                        READ_MS, function (res) {   /* SPEC-0663: a 503 may say "loading" */
+                          return res.status === 200 || res.status === 503 ? readJson(res) : null;
                         });
     } catch (e) {
       failed();

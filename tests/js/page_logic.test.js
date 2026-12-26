@@ -3142,3 +3142,34 @@ test("SPEC-0663: the roadmap says it is loading, retries after 2 s and recovers"
   await t.wait(2000);
   assert.equal(roadMsg(t), "");
 });
+
+test("SPEC-0663: a 503 whose body does not parse is a failed poll", async () => {
+  const t = setup();
+  t.script.push(() => ({ ...resp(503), json: async () => { throw new SyntaxError("not JSON"); } }));
+  t.app.start();
+  await t.app.idle();
+  assert.equal(chip(t), "offline");
+  await t.clock.advance(2000, settle);
+  assert.equal(t.calls.length, 1);
+});
+
+test("SPEC-0663: an open stream outranks a loading poll answer", async () => {
+  const t = setup();
+  t.env.live = true;
+  t.env.abort = () => new AbortController();
+  let answer = () => resp(200, snap(), { date: httpDate(t.clock.now()), etag: '"r1"' });
+  const open = { status: 200, headers: { get: () => null },
+                 body: { getReader: () => ({ read: () => new Promise(() => {}) }) } };
+  const route = () => (t.calls[t.calls.length - 1].url.startsWith("/api/stream") ? open : answer());
+  for (let i = 0; i < 20; i += 1) t.script.push(route);
+  t.app.start();
+  await t.app.idle();
+  await settle();
+  assert.equal(t.text("live"), "live");
+  const before = chip(t);
+  answer = loading;
+  await t.app.poll();
+  await settle();
+  assert.equal(chip(t), before);
+  assert.equal(t.text("live"), "live");
+});
