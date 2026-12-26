@@ -1712,11 +1712,16 @@ function createApp(env) {
             own.running + " running, " + (own.queued ? own.queued + " queued" : "nothing queued") + ", " +
             plural(s.slots.free, "free slot", "free slots") + ".");
     setLine(view.last, s.finished + " finished \u00b7 open ideas: " + (s.ideas === null ? "unknown" : s.ideas));
-    view.rows = plan.entries;
+    /* a row the project filter hides keeps its entry: a request in flight, its preview, its result */
+    var kept = new Map(plan.entries);
+    view.rows.forEach(function (e, key) {
+      if (!kept.has(key) && (m.blocks.has(key) || m.epics.has(key))) kept.set(key, e);
+    });
+    view.rows = kept;
     view.model = m;
     view.project = m.project;
     view.specs = Array.from(m.blocks.values());
-    plan.entries.forEach(function (e, key) {
+    kept.forEach(function (e, key) {
       e.key = key;
       e.block = m.blocks.get(key) || null;
       e.epic = m.epics.get(key) || null;
@@ -2002,10 +2007,10 @@ function createApp(env) {
     var active = doc.activeElement;
     var held = active && e.act.contains(active) ? active.nwKey : null;
     var anchor = roadAnchor(null);
-    var before = anchor && anchor.button.getBoundingClientRect().top;
+    var before = anchor && anchor.getBoundingClientRect().top;
     paintAct(e);
     if (anchor && env.scrollBy) {
-      var after = anchor.button.getBoundingClientRect().top;
+      var after = anchor.getBoundingClientRect().top;
       if (after !== before) env.scrollBy(0, after - before);
     }
     var key = to || held, hit = key && rd.view && rd.view.selected === e && findKey(e.act, key);

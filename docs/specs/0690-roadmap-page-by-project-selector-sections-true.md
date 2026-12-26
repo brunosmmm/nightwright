@@ -338,6 +338,25 @@ bordered pills.
   of the removed SPEC-0612 diagram's names, which a guard test keeps out.
 - The affected-test selection was left to gating.
 
+### As shipped, after review (2026-12-26)
+
+- The queue actions threw a `TypeError` whenever a roadmap button was on screen: `repaintAct` still
+  read the anchor as an entry. Fixed. The node tests had passed because no action test gave the
+  blocks a box, so there was no anchor.
+- A row that the project filter hides keeps its entry while it is in the model, so a project switch
+  during a plan or an apply keeps the busy state, the preview and the result.
+
+### Test record (2026-12-26, after review)
+
+- Added node tests: an action's plan, Cancel and Confirm with blocks on the screen, and a project
+  switch during a request (both failed before the fix); parked, running and queued in the selector,
+  the headings and the first line; the words for missing and conflicting numbers and epics; the
+  state words and green of blocks without a row and of waiting drafts; a cross-project link opens
+  the target's lane.
+- `tests/test_dashboard_page_logic.py`, `tests/test_dashboard_roadmap.py`,
+  `tests/test_dashboard_roadmap_actions.py`, `tests/test_roadmap_view.py` and
+  `tests/test_roadmap_map.py` pass.
+
 ## Rollout / migration
 
 One change to the static page and the contrast tool; the server document is unchanged, so reverting

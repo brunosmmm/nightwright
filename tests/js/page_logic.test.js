@@ -1693,6 +1693,7 @@ test("roadmap: the route picks the project, without a fetch", ROAD_SKIP, async (
   assert.equal(t.location.hash, "#/roadmap/boardwright");
   assert.equal(target.attrs["aria-pressed"], "true");
   assert.ok(t.doc.activeElement === target && panelOf(t), "selected and focused");
+  assert.ok(laneWith(t, "BOARDWRIGHT-0004").classList.contains("is-open"), "a folded lane is opened");
   assert.equal(roadCalls(t).length, n, "no fetch");
 });
 
@@ -1701,6 +1702,140 @@ test("roadmap: a document without a map says what is missing", ROAD_SKIP, async 
   assert.equal(roadMsg(t),
     "Some projects, waits and counts are missing: the project map could not be built.");
   assert.ok(blockNo(t, "SPEC-0130"));
+});
+
+/* a browser gives every block a box, so the reading position has an anchor during an action */
+function onScreenBoxes(t) {
+  t.doc.innerHeight = 600;
+  t.doc.layout = (e) => {
+    if (e === inId(t, "topbar")) return { top: 0, bottom: 50 };
+    const i = roadBlocks(t).indexOf(e);
+    return i < 0 ? null : { top: 50 + i * 50 - t.doc.scrollY, bottom: 100 + i * 50 - t.doc.scrollY };
+  };
+}
+
+test("roadmap actions: plan, Cancel and Confirm work with a block on the screen", ROAD_SKIP, async () => {
+  const t = await actRoad();
+  onScreenBoxes(t);
+  await press(t, "A", "Add to queue");
+  assert.equal(posts(t)[0].url, "/api/roadmap/A/plan");
+  assert.ok(actText(t, "A").includes(PLAN.summary));
+  await press(t, "A", "Cancel");
+  assert.deepEqual(actButtons(t, "A").map((b) => b.textContent), ["Add to queue"]);
+  await press(t, "A", "Add to queue");
+  await press(t, "A", "Confirm");
+  assert.equal(posts(t)[posts(t).length - 1].url, "/api/roadmap/A/apply");
+  assert.ok(actText(t, "A").startsWith("Added to queue as A-20261223-0001"));
+});
+
+test("roadmap actions: a project switch during a request keeps its result", ROAD_SKIP, async () => {
+  const t = await actRoad((t) => [mkRow(t, "A", ADD), mkRow(t, "O", { project: "other" })]);
+  onScreenBoxes(t);
+  let release;
+  const held = () => new Promise((r) => { release = r; });
+  t.reply = held;
+  await press(t, "A", "Add to queue");                        // the plan is in flight
+  await t.go("#/roadmap/other");
+  release(resp(200, PLAN));
+  await settled(t);
+  await t.go("#/roadmap");
+  assert.ok(actText(t, "A").includes(PLAN.summary), "the preview is there");
+  t.reply = held;
+  await press(t, "A", "Confirm");                             // the apply is in flight
+  await t.go("#/roadmap/other");
+  await redraw(t, t.body);                                    // a refresh while it is hidden
+  await t.go("#/roadmap");
+  assert.ok(actButtons(t, "A").every((b) => b.attrs["aria-disabled"] === "true"), "not offered again");
+  await t.go("#/roadmap/other");
+  release(resp(200, { summary: "ok", campaign: "A-20261223-0001" }));
+  await settled(t);
+  await t.go("#/roadmap");
+  assert.ok(actText(t, "A").startsWith("Added to queue as A-20261223-0001"));
+});
+
+/* ---- SPEC-0690: counts, number words and state words ---- */
+test("roadmap: parked, running and queued in the selector, the headings and the first line",
+     ROAD_SKIP, async () => {
+  const doc = mapped();
+  const counts = { [MT]: [2, 1, 3], [BW]: [0, 4, 0], "not recorded": [5, 0, 0], jerome: [0, 0, 0] };
+  doc.projects.forEach((p) => { [p.parked, p.running, p.queued] = counts[p.name]; });
+  doc.summary = { ...doc.summary, running: 9, queued: 8, slots: { ...doc.summary.slots, free: 7 } };
+  const t = await openMapped("#/roadmap", doc);
+  const names = [MT, BW, "not recorded", "jerome"];
+  const tab = (name) => tabs(t).find((a) => words(a, "ptag")[0] === name);
+  assert.deepEqual(names.map((n) => (tab(n) ? words(tab(n), "road-tab-count") : [])),
+    [["2 parked"], [], ["5 parked"], []]);
+  assert.deepEqual(byClass(roadList(t), "road-pick")[0].children.map((o) => o.textContent),
+    ["All projects", "Meta-Tools, 2 parked, 1 running", "boardwright, 4 running", "not recorded, 5 parked",
+     "jerome"]);
+  const heading = (name) => words(projectBox(t, name), "road-group-counts");
+  assert.deepEqual(names.map(heading),
+    [["1 running, 2 parked, 3 queued"], ["4 running"], ["5 parked"], ["nothing running"]]);
+  const first = () => roadList(t).children[0].textContent.split("ready to close. ")[1];
+  assert.equal(first(), "9 running, 8 queued, 7 free slots.");
+  await t.go("#/roadmap/Meta-Tools");
+  assert.equal(first(), "1 running, 3 queued, 7 free slots.");
+  await t.go("#/roadmap/boardwright");
+  assert.equal(first(), "4 running, nothing queued, 7 free slots.");
+});
+
+test("roadmap: the words for missing and conflicting numbers and epics", ROAD_SKIP, async () => {
+  const doc = mapped();
+  const set = (id, over) => Object.assign(doc.map.items.find((i) => i.id === id), over);
+  set("SPEC-0101", { idea_id: "none", spec_id: "conflict" });
+  set("SPEC-0103", { idea_id: "conflict", spec_id: "not recorded" });
+  set("SPEC-0130", { kind: "campaign", idea_id: "none", spec_id: "none", id: "c-alone" });
+  set("BOARDWRIGHT-0001", { epic: "conflict" });
+  const t = await openMapped("#/roadmap", doc);
+  const all = roadBlocks(t).map((b) => words(b, "road-id")[0]);
+  for (const want of ["no idea / spec conflict", "idea conflict / spec not recorded", "c-alone"]) {
+    assert.ok(all.includes(want), `${want}: ${all.join("; ")}`);
+  }
+  assert.deepEqual(words(blockNo(t, "BOARDWRIGHT-0001"), "road-epic"), ["epic conflict"]);
+});
+
+test("roadmap: the state words and green of blocks without a row", ROAD_SKIP, async () => {
+  const table = [                       // [item, the state words, the colour class]
+    [{ section: "parked", state: "PARKED", started: true }, ["Parked"], "is-parked"],
+    [{ section: "queued", state: "QUEUED" }, ["Queued"], "is-queued"],
+    [{ section: "running", state: "IMPLEMENTING", started: true }, ["Running: implementing"], "is-running"],
+    [{ section: "stopped", started: true }, ["Stopped earlier"]],
+    [{ section: "can_start" }, ["Can start"], "is-go"],
+    [{ section: "can_start", kind: "campaign" }, ["Can start"]],
+    [{ section: "needs_acceptance" }, ["Needs acceptance"]],
+    [{ section: "idea", kind: "idea" }, ["Idea"], "is-idea"],
+    [{ section: "blocked" }, ["Not started"]],
+    [{ section: "blocked", started: true }, ["Started, nobody on it"]],
+    [{ section: "unattended", started: true }, ["Started, nobody on it"]],
+    [{ section: "open_projects" }, []],
+    [{ section: "can_start", other_waits: [{ ref: "x", why: "not found" }] }, ["Not started"]],
+    [{ section: "can_start", started: true, other_waits: [{ ref: "x", why: "not found" }] },
+      ["Started, nobody on it"]],
+  ];
+  const full = mapped();
+  const items = table.map(([over], i) => ({ key: `${MT}/S${i}`, project: MT, id: `S${i}`, kind: "spec",
+    idea_id: "none", spec_id: `S${i}`, title: `t${i}`, short_title: `t${i}`, epic: "none", state: "none",
+    started: false, row: "none", needs: [], remote_waits: [], other_waits: [], ...over }));
+  const t = await openMapped("#/roadmap", { ...full, sections: [], map: { items, epics: [] } });
+  table.forEach(([, want, cls], i) => {
+    const b = blockNo(t, `/ S${i}`);
+    assert.deepEqual(words(b, "road-state"), want, `S${i}`);
+    for (const c of ["is-go", "is-running", "is-parked", "is-queued", "is-idea"]) {
+      assert.equal(b.classList.contains(c), c === cls, `S${i} ${c}`);
+    }
+  });
+});
+
+test("roadmap: a waiting draft keeps `needs acceptance` when the row would read Blocked",
+     ROAD_SKIP, async () => {
+  for (const [started, want] of [[false, "Not started, needs acceptance"],
+                                 [true, "Started, nobody on it, needs acceptance"]]) {
+    const doc = mapped();
+    const row = flatRows(doc.sections.flatMap((s) => s.rows)).find((r) => r.id === "SPEC-0101");
+    Object.assign(row, { needs: [], section: "blocked", spec_status: "draft", started });
+    const t = await openMapped("#/roadmap", doc);
+    assert.deepEqual(words(blockNo(t, "SPEC-0101"), "road-state"), [want]);
+  }
 });
 
 /* ---- SPEC-0638: the lane layout (lanes.js) ---- */
