@@ -1264,6 +1264,9 @@ def _esc_campaign_line(cfg, t: Text, rec, names=None) -> None:
     cid = rec.get("campaign")
     if names is None:
         names = work_names(cfg)(cid, rec.get("project"))
+    if cid and "kind" not in names and rec.get("spec_id"):    # campaign gone: the record's spec
+        n = WN.message_names(cfg, project=rec.get("project"), spec_id=rec.get("spec_id"))
+        names = {**n, "tag": WN.project_tag(n.get("project"), cfg=cfg)}
     if not cid:
         t.append("no campaign\n", style="dim")
         if names:

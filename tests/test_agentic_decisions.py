@@ -314,7 +314,8 @@ def test_cli_text_inference_stamps_and_notes(cfg, run):
     mk(cfg, CA)
     r = _dec(run, f"waiting on {CA} to land")
     assert r.exit_code == 0, r.output
-    assert f"on {CA} (campaign inferred from text)" in r.output
+    assert (f"on {CA} (P no idea / SPEC-{CA}) "          # SPEC-0693: with the name
+            "(campaign inferred from text)") in r.output
     rec = D.read(cfg)[0]
     assert rec["campaign"] == CA and rec["spec_id"] == f"SPEC-{CA}"
     assert rec["campaign_from"] == "text"
@@ -363,7 +364,8 @@ def test_cli_digit_leading_outbound_campaign_is_stamped(cfg, run):
     mk(cfg, cid)
     r = _dec(run, f"waiting on {cid} to land")
     assert r.exit_code == 0, r.output
-    assert f"on {cid} (campaign inferred from text)" in r.output
+    assert (f"on {cid} (P no idea / SPEC-{cid}) "          # SPEC-0693: with the name
+            "(campaign inferred from text)") in r.output
     rec = D.read(cfg)[0]
     assert rec["campaign"] == cid and rec["campaign_from"] == "text"
     assert [e for e in S.read_ledger(cfg, cid) if e["type"] == "note"]

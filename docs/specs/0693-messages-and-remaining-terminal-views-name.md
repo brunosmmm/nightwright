@@ -254,6 +254,9 @@ and bare campaign columns, applies the rule and adds them to these tables.
   and events tabs show project and both parts. Its escalation and digest tables were empty there;
   the fixture tests cover them.
 - herdr tab label and steward line: not run (this unattended run drove no herdr session).
+- Loop 1: updated the old expectations in `test_agentic_decisions.py` (the confirmation line) and
+  `test_tui_escalations_model.py` (the answer view); both pass. The affected-test selection was
+  not run here; it is left to the queue's gates.
 
 ### As shipped
 
@@ -266,6 +269,7 @@ and bare campaign columns, applies the rule and adds them to these tables.
 - The steward display drops the cost, then the loop, then shortens the role's project.
 - A queue name stacks below 120 columns; from 120 it is one line, and `title` and `why` give way.
 - No config doc or sample listed the notifier substitutions, so none changed.
+- The escalation answer view names a campaign that is gone by the record's project and spec.
 - The TUI digest tab may now write the derived identity-link cache and project colors.
 
 ## Rollout / migration
