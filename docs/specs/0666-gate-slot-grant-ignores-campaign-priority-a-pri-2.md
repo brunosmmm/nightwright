@@ -2,7 +2,7 @@
 id: SPEC-0666
 title: "Gate slots and campaign slots are granted by priority, then wait time"
 short_title: "Grant slots by priority"
-status: accepted
+status: done
 owner: user
 created: 2026-12-25
 updated: 2026-12-25
@@ -149,25 +149,25 @@ In the tick, steps "0b" and "1" become one:
 
 ## Acceptance criteria
 
-- [ ] With one slot held, a priority-2 waiter that started first and a priority-1 waiter that
+- [x] With one slot held, a priority-2 waiter that started first and a priority-1 waiter that
       started later: on release the priority-1 waiter gets the slot.
-- [ ] Two waiters of equal priority are served in the order their waits started.
-- [ ] A first attempt does not take a free slot a better-ranked live waiter would take; a
+- [x] Two waiters of equal priority are served in the order their waits started.
+- [x] A first attempt does not take a free slot a better-ranked live waiter would take; a
       better-priority newcomer does take it ahead of a worse-ranked waiter.
-- [ ] With two free slots, the two best-ranked waiters each get one.
-- [ ] A better-ranked waiter that cannot use a pool (not listed, or passed over by `skip`) does
+- [x] With two free slots, the two best-ranked waiters each get one.
+- [x] A better-ranked waiter that cannot use a pool (not listed, or passed over by `skip`) does
       not stop another from taking that pool's slot. Standalone gate jobs are excepted: they
       still defer to any live campaign or sentinel waiter.
-- [ ] A marker with a dead pid, a stale `seen` or no `seen` reserves no slot.
-- [ ] `gate_priority` returns the values of the Design table, and a failing state read gives 3.
-- [ ] `nw queue gate-slots` lists waiters in rank order with their priority, in text and JSON.
-- [ ] With one free campaign slot, a ready `QUEUED` priority-1 campaign is admitted ahead of a
+- [x] A marker with a dead pid, a stale `seen` or no `seen` reserves no slot.
+- [x] `gate_priority` returns the values of the Design table, and a failing state read gives 3.
+- [x] `nw queue gate-slots` lists waiters in rank order with their priority, in text and JSON.
+- [x] With one free campaign slot, a ready `QUEUED` priority-1 campaign is admitted ahead of a
       `WAITING` priority-2 one; at equal priority the `WAITING` one continues first.
-- [ ] Of two `WAITING` campaigns of equal priority, the one whose `waiting.since` is earlier
+- [x] Of two `WAITING` campaigns of equal priority, the one whose `waiting.since` is earlier
       continues first, even if it was created later.
-- [ ] A ready campaign that is blocked, park-requested or paused by temp pressure does not keep
+- [x] A ready campaign that is blocked, park-requested or paused by temp pressure does not keep
       a `WAITING` campaign from a free slot.
-- [ ] One tick grants no more campaign slots than were free, also when an open fails.
+- [x] One tick grants no more campaign slots than were free, also when an open fails.
 
 ## Test plan
 
@@ -189,6 +189,38 @@ In the tick, steps "0b" and "1" become one:
   `tests/test_no_local_gate_overflow.py` pass; `python3 tools/test_tiers.py --check` exits 0
   when `tools/test_tiers.py` exists; `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-12-25)
+
+- `uv run pytest -q -n 4 tests/test_gate_slots.py tests/test_cli_gate_slots.py
+  tests/test_agentic_waiting.py tests/test_backlog.py tests/test_gate_jobs.py
+  tests/test_no_local_gate_overflow.py tests/test_campaign_hold.py
+  tests/test_workers_set_slots.py`: 343 passed. The affected tests were left to gating.
+- Manual: scratch data dir, `agentic.gates.slots: 1`, slot held, a priority-2 then a priority-1
+  waiter started. `nw queue gate-slots` listed priority 1 first; after the release priority 1
+  held the slot and priority 2 still waited.
+- `python3 tools/test_tiers.py --check` (no new test module) and `python3 tools/spec_lint.py`
+  exit 0.
+
+### As shipped (2026-12-25)
+
+- A `WAITING` campaign that continues into `GATING` uses up no free slot, because `GATING` holds
+  none (SPEC-0394): a backlog item can still be admitted in the same tick. It still needs a free
+  slot to be continued, as before.
+- The tick and `slot_order` cases are in `tests/test_agentic_waiting.py`, the SPEC-0200 tick
+  module. `tests/test_backlog.py` covers the public `nw-backlog` branch (SPEC-0473).
+- The waiter marker is written (failed attempt) or removed (successful one) before `grant.lock`
+  is released. A rewrite leaves alone a marker that another process's wait of the same owner
+  wrote over, as removal already did. A failed rewrite does not end the wait; the marker goes
+  stale.
+- `gate_priority(cfg, owner, holder=None)`: `acquire` passes its `holder`, which is how a
+  standalone job is recognised.
+- `occupancy()["waiting"]` lists ranking markers first, in rank order, then the live markers that
+  do not rank (stale or without the new fields), by `since`.
+- Wait time is counted per `acquire` call: a fallback or retry that calls it again starts a new
+  wait.
+- `nw queue prioritize` also accepts `WAITING` campaigns. Reading the priority once stays safe:
+  none of the states it changes is waiting for a gate slot.
+
 ## Rollout / migration
 
 No data migration. Ordering applies between processes running the new code, so restart the
@@ -196,8 +228,8 @@ runner after landing. Until then an old process can still overtake, as today.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass at the close gate; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass at the close gate; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated (status + date).

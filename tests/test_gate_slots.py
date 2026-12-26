@@ -485,3 +485,155 @@ def test_run_all_stopped_in_the_wait_starts_no_gate(world):
     run = box["run"]
     assert run.interrupted and run.results == () and not marker.exists()
     assert GS.waiting(cfg, CID) is None
+
+
+# ---- SPEC-0666: slots are granted by priority, then wait time --------------------------------
+
+def _priority_state(cfg, cid, priority):
+    S.write_state(cfg, cid, {"id": cid, "priority": priority})
+
+
+def _marker(cfg, cid, priority=1, queued_at=None, pools=(None,), slots=(1,), **over):
+    """Publish another waiter's marker (alive: this process's pid)."""
+    d = GS.slots_dir(cfg)
+    d.mkdir(parents=True, exist_ok=True)
+    rec = {"campaign": cid, "pid": os.getpid(), "since": "2026-12-25T10:00:00+00:00",
+           "priority": priority, "queued_at": time.time() - 60 if queued_at is None else queued_at,
+           "pools": list(pools), "slots": list(slots), "seen": time.time(), "fresh_s": 600,
+           **over}
+    (d / f"waiting-{cid}.json").write_text(json.dumps(rec))
+    return rec
+
+
+def _try_once(cfg, cid, **kw):
+    """One attempt: the stop is already set, so a waiter gives up after it."""
+    stop = threading.Event()
+    stop.set()
+    with GS.acquire(cfg, cid, stop=stop, poll_s=0.01, **kw) as hold:
+        return hold
+
+
+def _one(cfg):
+    return {**cfg, "agentic": {"gates": {"slots": 1}}}
+
+
+@pytest.mark.parametrize("first,second,order", [
+    (2, 1, ["b", "a"]),         # priority beats the longer wait
+    (2, 2, ["a", "b"]),         # among equals, the order the waits started
+])
+def test_a_released_slot_goes_by_priority_then_wait_time(cfg, first, second, order):
+    one = _one(cfg)
+    _priority_state(one, "a", first)
+    _priority_state(one, "b", second)
+    got = []
+
+    def waiter(cid):
+        with GS.acquire(one, cid, poll_s=0.02):
+            got.append(cid)
+
+    threads = [threading.Thread(target=waiter, args=(cid,)) for cid in ("a", "b")]
+    with GS.acquire(one, "holder", poll_s=0.02):
+        for t, cid in zip(threads, ("a", "b")):
+            t.start()
+            assert until(lambda: GS.waiting(one, cid) is not None)
+        assert [w["campaign"] for w in GS.occupancy(one)["waiting"]] == order
+    for t in threads:
+        join(t)
+    assert got == order
+
+
+def test_the_waiter_marker_says_what_it_can_take(cfg):
+    one = _one(cfg)
+    _priority_state(one, "w", 2)
+    stop = threading.Event()
+
+    def waiter():
+        with GS.acquire(one, "w", stop=stop, poll_s=0.02,
+                        pools=[("box", 1), ("off", 2), (None, 1)], skip=lambda p: p == "off"):
+            pass
+
+    with GS.acquire(one, "h1", pools=[("box", 1)]), GS.acquire(one, "h2"):
+        t = threading.Thread(target=waiter)
+        t.start()
+        assert until(lambda: GS.waiting(one, "w") is not None)
+        rec = GS.waiting(one, "w")
+        assert (rec["priority"], rec["pools"], rec["slots"], rec["fresh_s"]) \
+            == (2, ["box", None], [1, 1], 10)
+        assert rec["queued_at"] <= rec["seen"]
+        assert until(lambda: (GS.waiting(one, "w") or rec)["seen"] > rec["seen"])
+        assert GS.waiting(one, "w")["queued_at"] == rec["queued_at"]
+        stop.set()
+        join(t)
+    assert GS.waiting(one, "w") is None
+
+
+def test_a_newcomer_yields_to_a_better_waiter_and_overtakes_a_worse_one(cfg):
+    one = _one(cfg)
+    _priority_state(one, "me", 2)
+    _marker(one, "better", priority=1)
+    assert _try_once(one, "me").interrupted             # the free slot is left to it
+    _marker(one, "better", priority=2)                  # equal priority, waiting longer
+    assert _try_once(one, "me").interrupted
+    _marker(one, "better", priority=3)
+    assert _try_once(one, "me").slot == 0
+
+
+def test_two_free_slots_serve_the_two_best_waiters(cfg):
+    _priority_state(cfg, "c", 3)
+    _priority_state(cfg, "b", 2)
+    _marker(cfg, "a", priority=1, slots=(2,))
+    assert _try_once(cfg, "b").slot == 1                # slot 0 is a's
+    _marker(cfg, "b", priority=2, slots=(2,))
+    assert _try_once(cfg, "c").interrupted              # both slots are spoken for
+
+
+def test_a_better_waiter_reserves_only_in_its_own_pools(cfg):
+    one = _one(cfg)
+    _marker(one, "better", pools=["box"], slots=[1])
+    assert _try_once(one, "me").slot == 0               # it cannot use the local pool
+    assert _try_once(one, "me", pools=[("box", 1)]).interrupted
+    _marker(one, "better", pools=[], slots=[])          # every pool passed over by `skip`
+    assert _try_once(one, "me", pools=[("box", 1)]).pool == "box"
+
+
+@pytest.mark.parametrize("over", [
+    {"pid": "dead"},
+    {"seen": 0.0},                          # stale
+    {"seen": None},                         # an older process's marker
+    {"priority": "1"},
+])
+def test_a_marker_that_does_not_rank_reserves_nothing(cfg, over):
+    one = _one(cfg)
+    if over.get("pid") == "dead":
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead.wait(60)
+        over = {"pid": dead.pid}
+    _marker(one, "better", **over)
+    assert _try_once(one, "me").slot == 0
+
+
+def test_occupancy_lists_ranking_markers_first_then_the_rest_by_since(cfg):
+    _marker(cfg, "old-format", seen=None, priority=None, since="2026-12-25T09:00:00+00:00")
+    _marker(cfg, "stale", seen=0.0, priority=1, since="2026-12-25T08:00:00+00:00")
+    _marker(cfg, "low", priority=3)
+    _marker(cfg, "high", priority=1)
+    assert [(w["campaign"], w["priority"]) for w in GS.occupancy(cfg)["waiting"]] == [
+        ("high", 1), ("low", 3), ("stale", 1), ("old-format", None)]
+
+
+def test_gate_priority(cfg, monkeypatch):
+    _priority_state(cfg, "c1", 1)
+    _priority_state(cfg, "c5", 5)
+    _priority_state(cfg, "bad", 9)
+    S.write_state(cfg, "none", {"id": "none"})
+    assert [GS.gate_priority(cfg, c) for c in ("c1", "c5", "bad", "none")] == [1, 5, 3, 3]
+    assert GS.gate_priority(cfg, "redmain-Meta-Tools") == 1
+    assert GS.gate_priority(cfg, "GATEJOB-0001", {"job": "GATEJOB-0001", "by": "a"}) == 6
+    for other in ("sentinel-x", "remote:c1", "missing"):
+        assert GS.gate_priority(cfg, other) == 3
+
+    def boom(*a):
+        raise OSError("unreadable")
+
+    monkeypatch.setattr(GS, "read_state", boom)
+    assert GS.gate_priority(cfg, "c1") == 3

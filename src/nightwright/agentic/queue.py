@@ -1222,6 +1222,19 @@ def pick_admissions(backlog, busy: int, slots: int, readiness) -> list:
     return picks
 
 
+def slot_order(waiting, queued) -> list:
+    """Pure (SPEC-0666): the order the tick hands free slots out in, over `WAITING` campaigns and
+    ready `QUEUED` ones: highest priority first; among equals `WAITING` first, longest waiting
+    first, then `QUEUED`, oldest first."""
+    def key(st, backlog: int) -> tuple:
+        priority, created, cid = admission_key(st)
+        since = None if backlog else (st.get("waiting") or {}).get("since")
+        return (priority, backlog, since or created, cid)
+
+    rows = [(key(st, 0), st) for st in waiting] + [(key(st, 1), st) for st in queued]
+    return [st for _key, st in sorted(rows, key=lambda row: row[0])]
+
+
 def has_no_spec(st: dict) -> bool:
     """SPEC-0209: an idea campaign whose spec is not written yet. Keys on `kind` first: spec
     campaigns created earlier carry no `spec.id` and keep their old behaviour."""
@@ -7423,29 +7436,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
         elif st["state"] == "QUEUED":
             queued.append(st)
 
-    # 0b. started campaigns waiting for a slot go first (SPEC-0200): they continue where they
-    #     stopped — no re-open — so their branch does not go stale behind new work
-    waiting = sorted((s for s in items if s.get("state") == "WAITING"), key=admission_key)
-    for st in waiting:
-        ctx.progress()
-        if not admit or ctx.stop.is_set() or n_busy() >= slots:
-            break
-        if st.get("park_requested") or st["id"] in flying:
-            continue
-        to = (st.get("waiting") or {}).get("resume_to") or "IMPLEMENTING"
-        with store.item_lock(cfg, st["id"]):
-            if _moved_since(cfg, st):
-                continue
-            st.pop("waiting", None)
-            _transition(cfg, st, to, "slot_free")
-        report.steps.append({"campaign": st["id"], "from": "WAITING", "to": to,
-                             "action": "continue", "reason": "slot_free",
-                             "run_id": None, "cost_usd": None})
-        busy.append(st)
-
     resolve_dependency_conflicts(cfg, queued)
-
-    # 1. admission + opening (serial); an item admitted now waits for the next tick
     ready = {}
     with read_once():                       # SPEC-0656: one org load, not one per queued idea
         for st in queued:
@@ -7456,23 +7447,51 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
                 _match_wait(found, st, "dependency", WT.blockers_detail(ready[st["id"]][1]))
             if hold_of(st):
                 _match_wait(found, st, "parked", hold_of(st).get("reason"))
+
+    # 1. hand out the free slots (serial), by priority across the started campaigns waiting for
+    #    one and the ready backlog (SPEC-0666). A WAITING one goes first within its priority and
+    #    continues where it stopped — no re-open — so its branch does not go stale behind new
+    #    work (SPEC-0200); an item admitted now waits for the next tick
     admitted_ids = set()
-    if admit and not ctx.stop.is_set() and events_temp_pressure(cfg):
+    admit_new = admit and not ctx.stop.is_set()
+    if admit_new and events_temp_pressure(cfg):
         report.admission_paused = "temp_pressure"     # in-flight campaigns carry on (SPEC-0253)
-        admit = False
-    if admit and not ctx.stop.is_set():
-        for st in pick_admissions([s for s in queued if s["id"] not in flying], n_busy(),
-                                  slots, lambda s: ready[s["id"]]):
-            ctx.progress()
+        admit_new = False                             # WAITING campaigns still continue
+    candidates = []
+    if admit_new:           # every ready item, park requests left out: the walk counts the slots
+        backlog = [s for s in queued if s["id"] not in flying]
+        candidates = pick_admissions(backlog, 0, len(backlog), lambda s: ready[s["id"]])
+    waiting = [s for s in items if s.get("state") == "WAITING"]
+    free = slots - n_busy()
+    for st in slot_order(waiting, candidates):
+        ctx.progress()
+        if not admit or ctx.stop.is_set() or free <= 0:
+            break
+        if st.get("state") == "WAITING":
+            if st.get("park_requested") or st["id"] in flying:
+                continue
+            to = (st.get("waiting") or {}).get("resume_to") or "IMPLEMENTING"
             with store.item_lock(cfg, st["id"]):
                 if _moved_since(cfg, st):
                     continue
-                _transition(cfg, st, "OPENING", "admitted")
-            report.admitted += 1
-            admitted_ids.add(st["id"])
-            report.steps.append(_apply(ctx, st, _do_open(ctx, st)))
-            if st.get("state") in ACTIVE_STATES:
-                busy.append(st)
+                st.pop("waiting", None)
+                _transition(cfg, st, to, "slot_free")
+            free -= to in SLOT_STATES           # GATING holds no slot (SPEC-0394)
+            report.steps.append({"campaign": st["id"], "from": "WAITING", "to": to,
+                                 "action": "continue", "reason": "slot_free",
+                                 "run_id": None, "cost_usd": None})
+            busy.append(st)
+            continue
+        with store.item_lock(cfg, st["id"]):
+            if _moved_since(cfg, st):
+                continue
+            _transition(cfg, st, "OPENING", "admitted")
+        free -= 1                               # spent even when the open fails
+        report.admitted += 1
+        admitted_ids.add(st["id"])
+        report.steps.append(_apply(ctx, st, _do_open(ctx, st)))
+        if st.get("state") in ACTIVE_STATES:
+            busy.append(st)
     waiting_ready = sorted(s["id"] for s in queued if s["id"] not in admitted_ids
                            and s["id"] not in flying and ready[s["id"]][0]
                            and not s.get("park_requested"))
@@ -7484,7 +7503,8 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
                     _match_wait(found, st, "other", "temp_pressure")
                 else:
                     _match_wait(found, st, "campaign_slot")
-    if admit and waiting_ready and n_busy() >= slots:       # SPEC-0268: say why they wait
+    if admit and not report.admission_paused and waiting_ready \
+            and n_busy() >= slots:                              # SPEC-0268: say why they wait
         state_of = {s["id"]: s.get("state") for s in store.list_campaigns(cfg)}   # flights may be parked
         holder_rows = {cid: {"campaign": cid, "state": state_of.get(cid), "deferred": False}
                        for cid in sorted({s["id"] for s in busy} | flying)}

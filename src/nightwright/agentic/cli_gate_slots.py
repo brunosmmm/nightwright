@@ -63,18 +63,18 @@ def attach(queue_group):
             console.print("[dim]no holders, no waiters[/]")
             return
         t = Table(title="Gate slots")
-        for col in ("role", "slot", "campaign", "pid", "for", "progress"):
+        for col in ("role", "pri", "slot", "campaign", "pid", "for", "progress"):
             t.add_column(col)
         for h in occ["held"]:
-            t.add_row("holds", str(h["slot"]), str(h["campaign"]), str(h["pid"]),
+            t.add_row("holds", "—", str(h["slot"]), str(h["campaign"]), str(h["pid"]),
                       _dur(_age(h["since"])), GPG.label(h.get("progress")))
         for name, wv in (occ.get("workers") or {}).items():
             for h in wv["held"]:                # SPEC-0381: standalone gate jobs on workers
                 if h.get("job"):
-                    t.add_row("holds", f"{name}:{h['slot']}", _job_label(h), str(h["pid"]),
+                    t.add_row("holds", "—", f"{name}:{h['slot']}", _job_label(h), str(h["pid"]),
                               _dur(_age(h["since"])), GPG.label(h.get("progress")))
-        for w in occ["waiting"]:
-            t.add_row("waits", "—", _job_label(w) if w.get("job") else str(w["campaign"]),
+        for w in occ["waiting"]:                # SPEC-0666: in grant order
+            t.add_row("waits", "—" if w["priority"] is None else str(w["priority"]), "—", _job_label(w) if w.get("job") else str(w["campaign"]),
                       str(w["pid"]), _dur(_age(w["since"])), "")
         console.print(t)
 

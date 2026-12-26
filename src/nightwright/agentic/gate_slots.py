@@ -7,7 +7,12 @@ stuck detector must not count against the gate that follows it). A campaign bloc
 `waiting-<campaign>.json`, the one on-disk signal the stuck and silent detectors read.
 
 SPEC-0337: `acquire` can wait on an ordered list of pools. The local pool is `slot-<n>.lock`
-here; worker `W`'s is `w-<W>/slot-<n>.lock`. A pool is named by its worker, `None` for local."""
+here; worker `W`'s is `w-<W>/slot-<n>.lock`. A pool is named by its worker, `None` for local.
+
+SPEC-0666: slots are granted in rank order `(priority, start of wait, owner, pid)`. Every attempt
+runs under the host-wide `grant.lock` and leaves for each better-ranked waiter the slot that
+waiter would take, as its marker says (`priority`, `queued_at`, `pools`, `slots`, `seen`,
+`fresh_s`)."""
 from __future__ import annotations
 
 import fcntl
@@ -21,13 +26,15 @@ from pathlib import Path
 from typing import Iterator
 
 from ..export import _atomic_write
-from .store import agentic_dir, now_iso
+from .store import agentic_dir, now_iso, read_state
 
 DEFAULT_SLOTS = 2
 MAX_SLOTS = 16
 POLL_S = 1.0
 _POOL_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
 WAIT_EVENT_S = 30.0         # a wait longer than this appends one `gate_waiting` ledger entry
+JOB_PRIORITY = 6            # SPEC-0666: a standalone gate job ranks after every campaign
+FRESH_MIN_S = 10.0          # SPEC-0666: a marker not rewritten for this long reserves no slot
 
 
 @dataclass
@@ -93,21 +100,111 @@ def _holder(holder) -> dict:
             if isinstance(holder, dict) and holder.get(k) is not None}
 
 
-def _try_take(cfg, pools: list, campaign_id, t0: float, skip=None, holder=None):
+def gate_priority(cfg, owner, holder=None) -> int:
+    """SPEC-0666: the rank priority of a wait, 1 best: a campaign's `priority`; 1 for
+    `redmain-<project>` (a red main blocks landing); `JOB_PRIORITY` for a standalone gate job
+    (`holder` has `job`); the default for any other owner. A failing state read gives the
+    default: ranking never aborts a gate."""
+    from . import queue as Q                    # lazy: queue imports this module
+    if _holder(holder).get("job"):
+        return JOB_PRIORITY
+    if str(owner).startswith("redmain-"):
+        return 1
+    try:
+        return Q._priority(read_state(cfg, owner))
+    except Exception:
+        return Q.PRIORITY_DEFAULT
+
+
+def _markers(cfg) -> Iterator[tuple[Path, dict]]:
+    """Every readable waiter marker, dead writers' included."""
+    for p in sorted(slots_dir(cfg).glob("waiting-*.json")):
+        rec = _read_json(p)
+        if rec:
+            yield p, rec
+
+
+def _ranks(rec: dict, now: float) -> bool:
+    """SPEC-0666: whether a marker takes part in the ranking: a live pid, rewritten within its
+    `fresh_s`, and every field present (an older process's marker has no `seen`)."""
+    def num(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+    pools, slots = rec.get("pools"), rec.get("slots")
+    return (_pid_alive(rec.get("pid")) and rec.get("campaign") is not None
+            and rec.get("since") is not None
+            and all(num(rec.get(k)) for k in ("priority", "queued_at", "seen", "fresh_s"))
+            and now - rec["seen"] <= rec["fresh_s"]
+            and isinstance(pools, list) and isinstance(slots, list) and len(pools) == len(slots)
+            and all(p is None or (isinstance(p, str) and _POOL_NAME.fullmatch(p)) for p in pools)
+            and all(isinstance(n, int) and num(n) for n in slots))
+
+
+def _rank_key(rec: dict) -> tuple:
+    return (rec["priority"], rec["queued_at"], str(rec["campaign"]), rec["pid"])
+
+
+def _lock_slot(cfg, pool: str | None, n: int) -> int | None:
+    """The fd holding the flock of one slot, or None while another holds it."""
+    d = pool_dir(cfg, pool)
+    d.mkdir(parents=True, exist_ok=True)
+    fd = os.open(d / f"slot-{n}.lock", os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def _reserved(cfg, me: tuple, own: Path) -> set:
+    """SPEC-0666: the `(pool, n)` slots this attempt must leave alone: for each waiter ranked
+    ahead of `me`, in rank order, the first free, unreserved slot of its pools (and the busy
+    ones passed on the way, so one freed mid-attempt is not overtaken). `own` is this waiter's
+    marker, never its competitor."""
+    now = time.time()
+    better = sorted((rec for p, rec in _markers(cfg)
+                     if p != own and _ranks(rec, now) and _rank_key(rec) < me), key=_rank_key)
+    blocked: set = set()
+    for rec in better:
+        for slot in ((pool, n) for pool, n_slots in zip(rec["pools"], rec["slots"])
+                     for n in range(n_slots)):
+            if slot in blocked:
+                continue
+            blocked.add(slot)
+            fd = _lock_slot(cfg, *slot)
+            if fd is not None:                  # free: reserved for this waiter
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                os.close(fd)
+                break
+    return blocked
+
+
+@contextmanager
+def _grant_lock(cfg) -> Iterator[None]:
+    """SPEC-0666: the host-wide lock around one attempt (probe and take; never across a sleep)."""
+    fd = os.open(slots_dir(cfg) / "grant.lock", os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _try_take(cfg, pools: list, campaign_id, t0: float, skip=None, holder=None,
+              blocked=frozenset()):
     """Take the first free slot of the first pool that has one: `(slot, fd, waited_s, pool)`,
     else None. The hold file records the wait that ended in it (`waited_s`, seconds since
-    `t0`). SPEC-0343: a non-local pool for which `skip(pool)` is true is passed over."""
+    `t0`). SPEC-0343: a non-local pool for which `skip(pool)` is true is passed over.
+    SPEC-0666: so is a `(pool, n)` slot in `blocked`."""
     for pool, n_slots in pools:
         if pool is not None and skip is not None and skip(pool):
             continue
-        d = pool_dir(cfg, pool)
-        d.mkdir(parents=True, exist_ok=True)
         for n in range(n_slots):
-            fd = os.open(d / f"slot-{n}.lock", os.O_RDWR | os.O_CREAT, 0o644)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:
-                os.close(fd)
+            if (pool, n) in blocked:
+                continue
+            fd = _lock_slot(cfg, pool, n)
+            if fd is None:
                 continue
             waited_s = round(time.monotonic() - t0, 1)
             info = {"campaign": campaign_id, "pid": os.getpid(), "since": now_iso(),
@@ -162,20 +259,22 @@ def held(cfg, pool) -> list[dict]:
 
 
 def occupancy(cfg) -> dict:
-    """`{slots, held: [{slot, campaign, pid, since}], waiting: [{campaign, pid, since}]}`. A
-    slot is held when its flock is (a probe takes and drops it); a waiter whose pid is gone is
-    left out. SPEC-0337: with a worker registered it adds `workers: {W: {slots, held}}`; the
+    """`{slots, held: [{slot, campaign, pid, since}], waiting: [{campaign, pid, since,
+    priority}]}`. A slot is held when its flock is (a probe takes and drops it); a waiter whose
+    pid is gone is left out. SPEC-0666: `waiting` is in grant order, then by `since` the live
+    markers that do not rank; `priority` is null for a marker without one. SPEC-0337: with a worker registered it adds `workers: {W: {slots, held}}`; the
     other keys are the local pool's, as before."""
     from . import workers as WK
     d = slots_dir(cfg)
     held, waiting = [], []
     if d.is_dir():
         held = _probe_held(d)
-        for p in sorted(d.glob("waiting-*.json")):
-            rec = _read_json(p)
-            if rec and _pid_alive(rec.get("pid")):
-                waiting.append({**{k: rec.get(k) for k in ("campaign", "pid", "since")},
-                                **{k: rec[k] for k in HOLDER_KEYS if k in rec}})
+        now = time.time()
+        live = sorted((rec for _p, rec in _markers(cfg) if _pid_alive(rec.get("pid"))),
+                      key=lambda r: (0, _rank_key(r)) if _ranks(r, now)
+                      else (1, (str(r.get("since")),)))
+        waiting = [{**{k: rec.get(k) for k in ("campaign", "pid", "since", "priority")},
+                    **{k: rec[k] for k in HOLDER_KEYS if k in rec}} for rec in live]
     out = {"slots": settings(cfg)["slots"], "held": held, "waiting": waiting}
     registered = WK.load(cfg)
     if registered:
@@ -235,9 +334,10 @@ def acquire(cfg, campaign_id, *, stop=None, poll_s=None, on_wait=None,
     """Hold one slot for the `with` body. `pools` is an ordered list of `(pool_name, n_slots)`
     (`pool_name` a worker name, `None` for local; default local only): each poll tries them in
     order and takes the first free slot, so earlier pools are preferred; the pool list is
-    fixed for the wait unless `repool` is given. `SlotHold.pool` says which one it got. While none is free, poll every
-    `poll_s` with the
-    waiter marker published; a stop (`stop` set, or the gates' sticky stop) ends the wait and
+    fixed for the wait unless `repool` is given. `SlotHold.pool` says which one it got.
+    SPEC-0666: every attempt, the first included, leaves the slots better-ranked waiters would
+    take (`gate_priority`, then the time this call started waiting). While none can be taken,
+    poll every `poll_s` with the waiter marker published and rewritten; a stop (`stop` set, or the gates' sticky stop) ends the wait and
     yields a hold with `interrupted=True` and no slot. `on_wait(occupancy, waited_s)` is
     called once when the wait passes `wait_event_s` (default `WAIT_EVENT_S`; SPEC-0336's worker
     reads it from its environment). SPEC-0343: `skip(pool) -> bool`, evaluated before each try of
@@ -257,31 +357,62 @@ def acquire(cfg, campaign_id, *, stop=None, poll_s=None, on_wait=None,
     for pool, _n in pools:
         pool_dir(cfg, pool)                     # reject a bad name before anything is held
     t0 = time.monotonic()
-    taken = _try_take(cfg, pools, campaign_id, t0, skip, holder)
-    if taken is None:
-        marker = _waiter_path(cfg, campaign_id)
-        _atomic_write(marker, json.dumps({"campaign": campaign_id, "pid": os.getpid(),
-                                          "since": now_iso(), **_holder(holder)}) + "\n")
-        announced = False
-        try:
-            while taken is None:
-                if G._stop_requested(stop):
-                    break
-                waited = time.monotonic() - t0
-                if on_wait is not None and not announced and waited > wait_event_s:
-                    announced = True
-                    try:
-                        on_wait(occupancy(cfg), round(waited, 1))
-                    except Exception:           # informational: never abort the gate run
-                        pass
-                if stop is not None:
-                    stop.wait(poll_s)
-                else:
-                    time.sleep(poll_s)
-                if repool is not None:
-                    pools = _repooled(cfg, repool, pools)
-                taken = _try_take(cfg, pools, campaign_id, t0, skip, holder)
-        finally:
+    queued_at = time.time()
+    since = now_iso()
+    priority = gate_priority(cfg, campaign_id, holder)
+    me = (priority, queued_at, str(campaign_id), os.getpid())
+    marker = _waiter_path(cfg, campaign_id)
+    marked = False
+
+    def attempt():
+        nonlocal marked
+        usable = [(p, n) for p, n in pools if p is None or skip is None or not skip(p)]
+        with _grant_lock(cfg):
+            got = _try_take(cfg, usable, campaign_id, t0, holder=holder,
+                            blocked=_reserved(cfg, me, marker))
+            if got is not None:
+                if marked:
+                    _drop_marker(marker)
+                return got
+            if marked:
+                rec = _read_json(marker)        # another wait's (see `_drop_marker`): leave it
+                if rec is not None and rec.get("pid") != os.getpid():
+                    return None
+            body = {"campaign": campaign_id, "pid": os.getpid(), "since": since,
+                    **_holder(holder), "priority": priority, "queued_at": queued_at,
+                    "pools": [p for p, _n in usable], "slots": [n for _p, n in usable],
+                    "seen": time.time(), "fresh_s": max(FRESH_MIN_S, 5 * poll_s)}
+            try:
+                _atomic_write(marker, json.dumps(body) + "\n")
+            except OSError:
+                if not marked:
+                    raise
+            marked = True                       # a failed rewrite only lets the marker go stale
+        return None
+
+    taken = None
+    announced = False
+    try:
+        taken = attempt()
+        while taken is None:
+            if G._stop_requested(stop):
+                break
+            waited = time.monotonic() - t0
+            if on_wait is not None and not announced and waited > wait_event_s:
+                announced = True
+                try:
+                    on_wait(occupancy(cfg), round(waited, 1))
+                except Exception:               # informational: never abort the gate run
+                    pass
+            if stop is not None:
+                stop.wait(poll_s)
+            else:
+                time.sleep(poll_s)
+            if repool is not None:
+                pools = _repooled(cfg, repool, pools)
+            taken = attempt()
+    finally:
+        if taken is None and marked:
             _drop_marker(marker)
     if taken is None:
         yield SlotHold(None, round(time.monotonic() - t0, 1), interrupted=True)

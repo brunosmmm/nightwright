@@ -149,3 +149,81 @@ def test_events_listing_and_dashboard_show_waiting(two, monkeypatch):
     admitted = [ev for ev in E.read_since(cfg, 0) if ev["type"] == "admitted"
                 and ev["campaign"] == b]
     assert admitted and admitted[-1]["data"].get("from") == "WAITING"
+
+
+# ---- SPEC-0666: free slots go by priority across WAITING and ready QUEUED -----------------------
+
+def _item(cid, state="QUEUED", priority=3, created="2026-12-20T10:00:00", since=None):
+    st = {"id": cid, "state": state, "priority": priority, "created_at": created}
+    if since:
+        st["waiting"] = {"since": since}
+    return st
+
+
+def test_slot_order_is_priority_then_waiting_then_wait_time():
+    waiting = [
+        _item("w-new", "WAITING", created="2026-12-01", since="2026-12-25T12:00:00"),
+        _item("w-old", "WAITING", created="2026-12-02", since="2026-12-25T11:00:00"),
+        _item("w-no-since", "WAITING", created="2026-12-03"),     # falls back to created_at
+        _item("w-low", "WAITING", priority=4, since="2026-12-01T00:00:00"),
+    ]
+    queued = [_item("q-new", created="2026-12-21"), _item("q-old", created="2026-11-01"),
+              _item("q-high", priority=1)]
+    assert [s["id"] for s in Q.slot_order(waiting, queued)] == [
+        "q-high", "w-no-since", "w-old", "w-new", "q-old", "q-new", "w-low"]
+
+
+def _waiting(cfg, cid, priority, since=None):
+    _set(cfg, cid, state="WAITING", priority=priority,
+         waiting={"resume_to": "IMPLEMENTING", "since": since or S.now_iso(), "reason": "resumed"})
+
+
+def _admissions(cfg, cid):
+    return [e for e in S.read_ledger(cfg, cid, types=["transition"]) if e["to"] == "OPENING"]
+
+
+@pytest.mark.parametrize("queued_priority,admitted", [(1, True), (2, False)])
+def test_the_free_slot_goes_by_priority_and_waiting_wins_a_tie(two, queued_priority, admitted):
+    cfg, a, b = two
+    _set(cfg, a, priority=queued_priority)
+    _waiting(cfg, b, 2)
+    Q.tick(cfg)
+    assert bool(_admissions(cfg, a)) is admitted
+    assert (S.read_state(cfg, b)["state"] == "WAITING") is admitted
+
+
+def test_the_longer_wait_continues_first_even_if_created_later(two):
+    cfg, a, b = two                                     # b was created after a
+    _waiting(cfg, a, 3, since="2026-12-25T12:00:00+00:00")
+    _waiting(cfg, b, 3, since="2026-12-25T11:00:00+00:00")
+    Q.tick(cfg)
+    assert S.read_state(cfg, b)["state"] != "WAITING"
+    assert S.read_state(cfg, a)["state"] == "WAITING"
+
+
+@pytest.mark.parametrize("why", ["blocked", "park_requested", "temp_pressure"])
+def test_an_item_that_cannot_be_admitted_keeps_no_slot_from_waiting(two, monkeypatch, why):
+    cfg, a, b = two
+    _set(cfg, a, priority=1)
+    _waiting(cfg, b, 2)
+    if why == "blocked":
+        monkeypatch.setattr(Q, "backlog_readiness", lambda cfg, st: (False, ["SPEC-9999"]))
+    elif why == "park_requested":
+        _set(cfg, a, park_requested={"reason": "human", "detail": "x", "by": "human"})
+    else:
+        monkeypatch.setattr(Q, "events_temp_pressure", lambda cfg: "hot")
+    report = Q.tick(cfg)
+    assert S.read_state(cfg, b)["state"] != "WAITING" and not _admissions(cfg, a)
+    assert report.admission_paused == ("temp_pressure" if why == "temp_pressure" else None)
+
+
+def test_a_failed_open_still_uses_the_slot(two, monkeypatch):
+    cfg, a, b = two
+    _set(cfg, a, priority=1)
+    _waiting(cfg, b, 2)
+    monkeypatch.setattr(Q, "_do_open", lambda ctx, st: Q.StepResult(
+        st["id"], Q.Step("open"), "OPENING", error="boom"))
+    report = Q.tick(cfg)
+    assert report.admitted == 1 and _admissions(cfg, a)
+    assert S.read_state(cfg, a)["state"] != "OPENING"       # the open failed
+    assert S.read_state(cfg, b)["state"] == "WAITING"
