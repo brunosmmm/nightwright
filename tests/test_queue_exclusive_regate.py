@@ -571,8 +571,9 @@ def _yield_then_run(opened, monkeypatch, name, state, **over):
     """A remote step that falls back beside a running local exclusive re-gate, then runs."""
     cfg, ids, clone = _clones(opened)
     _worker(cfg)
-    monkeypatch.setattr(RG, "run", lambda *a, **kw: RG.Outcome(
-        None, 0.0, RG.RemoteFailure("connect", "down")))
+    calls = []                                    # one per run sent to the worker
+    monkeypatch.setattr(RG, "run", lambda *a, **kw: (calls.append(a[0]), RG.Outcome(
+        None, 0.0, RG.RemoteFailure("connect", "down")))[1])
     journaled = []
     real = Q.journal
     monkeypatch.setattr(Q, "journal", lambda c, k, **kw: (journaled.append(k), real(c, k, **kw)))
@@ -587,7 +588,7 @@ def _yield_then_run(opened, monkeypatch, name, state, **over):
             pool.flights[cid].tasks[0][1].result(30)
             Q._harvest(pool, Q.TickReport())
 
-    return cfg, cid, pool, step, journaled
+    return cfg, cid, pool, step, journaled, calls
 
 
 def _gate_events(cfg, cid):
@@ -595,7 +596,7 @@ def _gate_events(cfg, cid):
 
 
 def test_loop_gate_yields_then_runs_locally(opened, monkeypatch):
-    cfg, cid, pool, step, journaled = _yield_then_run(opened, monkeypatch, "G", "GATING")
+    cfg, cid, pool, step, journaled, calls = _yield_then_run(opened, monkeypatch, "G", "GATING")
     before = S.read_state(cfg, cid)["counters"]
     try:
         step()
@@ -604,13 +605,14 @@ def test_loop_gate_yields_then_runs_locally(opened, monkeypatch):
         assert st["counters"] == before and not _gate_events(cfg, cid)
         assert _notes(cfg, cid) == ["remote gate fell back (transport); the local run waits for "
                                     "exclusive re-gate(s) R"]
-        assert journaled.count("gate_fallback_yielded") == 1
+        assert journaled.count("gate_fallback_yielded") == 1 and calls == ["box"]
         step()
         assert cid not in pool.flights and not _gate_events(cfg, cid)    # held, no spin
         del pool.flights["R"]
         step()
         (event,) = _gate_events(cfg, cid)
         assert event["placement"]["reason"] == "transport"
+        assert calls == ["box"]                     # the second run never tried the worker
         assert not S.read_state(cfg, cid).get("gate_local")
     finally:
         pool.shutdown()
@@ -624,18 +626,19 @@ def test_close_yields_then_gates_locally(opened, monkeypatch):
     orig = Q._Ctx.project                          # a close gate that passes on this tree
     monkeypatch.setattr(Q._Ctx, "project", lambda self, st: {
         **orig(self, st), "gates": [{"name": "t", "cmd": "true", "required": True}]})
-    cfg, cid, pool, step, journaled = _yield_then_run(opened, monkeypatch, "K", "CLOSING")
+    cfg, cid, pool, step, journaled, calls = _yield_then_run(opened, monkeypatch, "K", "CLOSING")
     try:
         step()
         st = S.read_state(cfg, cid)
         assert st["state"] == "CLOSING" and st["closing"]["gate_local"]["reason"] == "transport"
         assert not st["counters"].get("close_attempts") and not _gate_events(cfg, cid)
         assert any("remote gate fell back (transport)" in t for t in _notes(cfg, cid))
-        assert journaled.count("gate_fallback_yielded") == 1
+        assert journaled.count("gate_fallback_yielded") == 1 and calls == ["box"]
         del pool.flights["R"]
         step()
         (event,) = _gate_events(cfg, cid)
         assert event["placement"]["reason"] == "transport"
+        assert calls == ["box"]                     # the second close never tried the worker
         st = S.read_state(cfg, cid)                 # the base moved: the redo may go to a worker
         assert st["state"] == "CLOSING" and "gate_local" not in st["closing"]
     finally:
@@ -644,7 +647,7 @@ def test_close_yields_then_gates_locally(opened, monkeypatch):
 
 def test_remote_exclusive_fallback_regates_alone(opened, monkeypatch):
     old = _ago(60)
-    cfg, cid, pool, step, _journaled = _yield_then_run(
+    cfg, cid, pool, step, _journaled, _calls = _yield_then_run(
         opened, monkeypatch, "X", "GATING", gate_exclusive={"entered_at": old})
     del pool.flights["R"]
     _flight(pool, Q._Ctx(cfg), "L", "local")                 # a normal local gate step

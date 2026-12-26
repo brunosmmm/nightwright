@@ -224,6 +224,10 @@ window is small and exclusivity is advisory (SPEC-0523), so no further locking i
   the module unchanged, plus the SPEC-0667 cases listed above).
 - `python3 tools/test_tiers.py --check`: exit 0.
 - `python3 tools/spec_lint.py`: exit 0.
+- Review follow-up: the two yield-then-run tests now count the runs sent to the worker, so the
+  run after a yield is proven local. Checked by reverting `local=bool(fallen) or ...` in
+  `close.py` (the close test fails) and forcing `local=False` in `_do_gate` (the loop test
+  fails); both restored.
 - The affected tests were left to gating. No manual verification is required.
 
 ### As shipped (2026-12-25)
