@@ -2,9 +2,10 @@
 id: SPEC-0707
 title: "Require idea and epic links in specs"
 short_title: "Require spec links"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 milestone: "M9: agentic workflow"
 tags: [cli, specs, ideas]
 kind: feature
