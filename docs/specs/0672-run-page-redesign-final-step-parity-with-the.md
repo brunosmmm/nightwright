@@ -2,10 +2,11 @@
 id: SPEC-0672
 title: "Run page redesign, final step: parity with the approved mockup, checked picture by picture"
 short_title: "Run page: parity with the mockup"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-25
+updated: 2026-12-25
 source_idea: IDEA-1634
 tags: [dashboard]
 depends_on: [SPEC-0658, SPEC-0657, SPEC-0662]
