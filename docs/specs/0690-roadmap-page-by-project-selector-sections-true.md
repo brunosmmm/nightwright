@@ -58,10 +58,15 @@ items and epic cards. It does no DOM work, so node tests call it directly.
 
 - **Blocks** are `map.items`. A non-epic row that no item's `row` names, and, in a document without
   `map`, every non-epic row, becomes a block made from the row: `needs` matched to rows of its project
-  (others become `other_waits` with `why` `not on the map`), `holds` from the `frees_ids` that are
-  spec rows, `epic` from `parent`. So no row is lost.
+  (others become `other_waits` with `why` `not on the map`), `epic` from `parent`. So no row is lost.
+- **Projects** of the model are `projects[]`, followed, by name, by every project of a `map.epics`
+  entry that `projects[]` lacks (an epic whose parts are all finished has no item), with slot `none`
+  and zero counts. These have headings and selector entries like the others.
+- **Waiters** of a block are the blocks of any project that wait on it through `needs` or
+  `remote_waits`, directly or not, never itself (so cycles end). The model sets `holds` to their
+  number, over the whole document, which equals `item.holds` when no block is made from a row.
 - **Epics** are `map.epics`; without `map`, the epic rows with counts from `parts`.
-- `lanes.holds` returns `item.holds`. `layout` and `chain` take blocks.
+- `lanes.holds` returns each block's `holds`. `layout` and `chain` take blocks.
 - A block that is itself an epic (its key is in `map.epics`) belongs to that epic.
 - An item **has a known epic** when `epic` is a key of `map.epics`, or it is an epic itself.
 
@@ -86,10 +91,17 @@ A lane holding any item with a known epic is an **epic lane**: its head lists th
 blocks without one read `no epic` (`epic not recorded` or `epic conflict` when the item says so). Any
 other lane is titled `No epic`. A quiet item with a known epic reads `Epic <short title>`.
 
-Each epic of `map.epics` is shown exactly once: in one lane head, else as a card under **Epics to
-close** in its own project.
+An epic's items may lie in several projects. Each project lists the epic in at most one lane head, the
+lane holding that project's items of it. The epic's own project shows it exactly once: in a lane head
+there, else as a card under **Epics to close**, even when another project's lane head lists it. Head
+and card counts are the global `map.epics` counts.
 
-**Order.** Projects in `projects` order. Under a project heading: lanes, then No dependencies, then
+So an internal epic with a boardwright child is, in All projects and in the Meta-Tools view, in one
+Meta-Tools lane head or card. When boardwright has a lane with its items, that lane head lists it too,
+in All projects and in the boardwright view. When boardwright's items of it are all quiet, the
+boardwright view names it only on those blocks (`Epic <short title>`).
+
+**Order.** Projects in the model's order. Under a project heading: lanes, then No dependencies, then
 Epics to close. Lanes are ordered by their hottest item (`parked`, then `running`, then `queued`,
 then the rest), then by size (larger first), then by first key. No dependencies uses the same heat
 order, then key.
@@ -100,7 +112,7 @@ block and no card has no heading. A selected project with neither reads `Nothing
 
 ### Selector and route
 
-- `All projects` and one entry per `projects[]`, in that order. Above 760 px they are links, with
+- `All projects` and one entry per project of the model, in that order. Above 760 px they are links, with
   `aria-current="page"` on the shown one and `N parked` when N is above 0. At most 760 px wide they
   are one native `<select>` whose option text is the name plus the non-zero parked and running counts.
 - The route is `#/roadmap` or `#/roadmap/<encodeURIComponent(name)>`, so reload and Back keep the
@@ -123,7 +135,8 @@ groups, with `epic` for `project`; a card without a row counts as not ready.
   for slot `none`): 11.5px/17px, weight 600, padding `0 6px`, radius 4px, first in its identity line,
   never cut. It is on headings, selector links, cross-project links and the panel. It is left out under
   a heading with the same tag and in a one-project view (except selector entries and cross-project
-  links). The text `project` mark on blocks and panel is removed.
+  links). A lane-head name and a panel for another project's epic carry its tag in every view, since
+  spec numbers repeat across projects. The text `project` mark on blocks and panel is removed.
 - `app.css` `:root` gets `--proj-0` to `--proj-7` as `light-dark()` pairs, in the order of the
   mockup README's eight colors, with `--card` as tag text. `tools/dashboard_contrast.py` checks all
   eight and the neutral tag, both schemes, at 4.5:1, plus the text of the idea block. If SPEC-0682
@@ -142,6 +155,10 @@ epic words above and the written waits.
   one has no marks and reads from `section`: `Parked`, `Queued`, `Running: <state>`, `Stopped earlier`,
   `Can start`, `Needs acceptance`, `Idea`; `blocked` reads `Not started`, or `Started, nobody on it`
   when `started`; `unattended` reads `Started, nobody on it`; `open_projects` and `to_close` have none.
+  When the item has any entry in `needs`, `remote_waits` or `other_waits`, the block is never green,
+  and where the row's words would be `Can start` or `Blocked` it reads `Not started` (or `Started,
+  nobody on it` when `started`), keeping `, needs acceptance` for a draft or proposed spec. The row
+  misses waits across projects and on ideas, so the item decides.
 - **Waits:** a `needs` link is an arrow between blocks, also between two epic blocks. A `needs` entry
   that no drawn line shows or implies (cycle members) is written `Waits for <numbers>`; at most 760 px
   every one is written. Each `other_waits` entry is written `Waits for <ref> (<why>)`.
@@ -151,15 +168,16 @@ epic words above and the written waits.
 - **Blockers:** a block with `holds` of 1 or more and no unmet wait of its own has a thicker border,
   reads `Holds up N` (N is `holds`), and its outgoing lines are heavy `--fg` lines with arrows. Other
   lines are `--grey`. Other blocks do not read `Holds up`, and the `road-hN` height steps go.
-- **Look:** SPEC-0638's, except that a block in section `stopped` (abandoned) or `idea` is never green,
+- **Look:** SPEC-0638's, except that a block with a wait (above) or in section `stopped` (abandoned)
+  or `idea` is never green, a spec block without a row is green only in section `can_start`,
   and an idea block is quiet: `--bg`, dotted grey border.
 
 ### Lane heads and cards
 
 - A lane head shows, per epic, its short title, `n of m finished` (plus `, r dropped`, or `No parts
-  yet` when m is 0) and the two-part bar, all from `map.epics`. An epic with a row is also a button
-  that opens its panel, with SPEC-0638's epic state words and marks. An epic with an open child epic
-  still says `Also waits for`.
+  yet` when m is 0) and the two-part bar, all from `map.epics`. Every epic in a head is a button that
+  opens its panel; one with a row also shows SPEC-0638's epic state words and marks. An epic with an
+  open child epic still says `Also waits for`.
 - A card for an epic with a row uses SPEC-0639's words, counts and action of that row. Any other
   card reads `n of m finished` (plus `, r dropped`), or `No parts yet` when m is 0, with no action.
 
@@ -167,13 +185,23 @@ epic words above and the written waits.
 
 Every block, lane-head epic and card opens the one panel.
 
-- **With a row:** the panel as today. When the item's waits (`needs`, `remote_waits`, `other_waits`)
-  differ from the row's `needs`, its `Waits for` line lists the item's; `Holds up` likewise lists the
-  items that wait on it when they differ from `frees_ids`.
-- **Without a row:** numbers, full `title`, state words from `section`, `Waits for` (all three
-  buckets, else `Nothing in its way`), `Holds up` (the items whose `needs` or `remote_waits` point at
-  it) and `Part of: <epic>`. No marks, campaign link or action. An epic without a row shows numbers,
-  title, its count words and no action.
+`Holds up` lists every item that waits on this one through `needs` or `remote_waits`, directly or not
+(the block's waiters, the same set `holds` counts), each with its numbers, and with its project tag
+when it is in another project. This holds with and without a row, in place of the row's `frees_ids`.
+
+- **With a row:** the panel as today, except `Holds up`. When the item's waits (`needs`,
+  `remote_waits`, `other_waits`) differ from the row's `needs`, its `Waits for` line lists the item's.
+- **Block without a row:** numbers, full `title`, state words from `section`, `Waits for` (all three
+  buckets, else `Nothing in its way`), `Holds up` and `Part of: <epic>`. No marks, campaign link or
+  action.
+- **Epic without a row:** the numbers of its item when it is one, else its `id` alone, then its title,
+  the project tag (where the tag rules show it) and its count words, with no action. When it is also a
+  block, the panel adds the block's `Waits for`, `Holds up` and `Part of`.
+
+An epic can be shown more than once: as a block (it has a live campaign or a wait), as a name in lane
+heads and as a card. Those buttons share one selection and one action area: all read `aria-pressed`,
+any of them opens or closes the same panel, and Close or `Escape` returns focus to the one that was
+activated (the block if that one is gone, else the first that remains).
 
 Selection state is keyed by block or epic key, with the existing campaign fallback through the row
 when a key changes. Lane keys for folding are the project plus the lane's sorted epic keys, or the
@@ -204,16 +232,22 @@ scrolls inside itself. Text enters through `textContent`; no `innerHTML`, `style
       reads `no epic`), an item held only by another project (not in No dependencies) and a quiet item.
 - [ ] Projects, lanes, No dependencies and Epics to close are in the stated order, headings are
       sticky above 760 px, and the page's words call epics "epic".
-- [ ] The selector offers All projects and each project with parked counts; `#/roadmap/<name>`
-      survives reload and Back; at 390 px it is a native select.
+- [ ] The selector offers All projects and each project with parked counts, a project that has only
+      an epic card included; `#/roadmap/<name>` survives reload and Back; at 390 px it is a native
+      select.
 - [ ] Tags are real text in the stored slot's color and `tools/dashboard_contrast.py` passes for all
       of them in light and dark.
 - [ ] Numbers read `idea / spec` with the stated words, and `no spec yet` is never broken inside.
 - [ ] Blockers have heavy arrows and `Holds up N`; idea blocks are quiet; an abandoned or idea block
-      is not green; titles take at most two lines.
-- [ ] Every block, lane-head epic and card opens the panel, with and without a row, as described.
-- [ ] Each epic of `map.epics` is shown once, with row words and action or `map.epics` counts,
-      including an outbox epic and an internal epic with a Breakdown-only idea member.
+      is not green; no block that shows a wait is green or reads `Can start`; titles take at most two
+      lines.
+- [ ] Every block, lane-head epic and card opens the panel, with and without a row, as described; the
+      panel's `Holds up` lists N entries for a block reading `Holds up N`; the buttons of an epic
+      shown more than once share pressed state, panel and action area.
+- [ ] Each epic of `map.epics` is shown exactly once in its own project (lane head or card) and in the
+      lane head of every other project with a lane of its items, with row words and action or
+      `map.epics` counts, including an outbox epic and an internal epic with a Breakdown-only idea
+      member.
 - [ ] A document without `map` still shows every row and says what is missing.
 - [ ] No sideways page scroll at 1440 and 390 px, light and dark, with 2 and with 8 projects.
 
@@ -221,12 +255,20 @@ scrolls inside itself. Text enters through `textContent`; no `innerHTML`, `style
 
 - **`tests/js/page_logic.test.js`** (run by `tests/test_dashboard_page_logic.py`, which keeps its
   tier). The fixture it builds from the real builder gains two projects, a cross-project wait, a wait
-  between two epics, an outbox epic and an internal epic with a Breakdown-only idea member.
+  between two epics, an outbox epic, an internal epic with a Breakdown-only idea member, an internal
+  epic with an outbox child in a second project, and an epic in a project that has no item and no
+  idea.
   - model: every item and row once; the five lane rules with the no-epic item, the remotely held item
-    and a quiet item; order; each epic once; a document without `map`; a row no item names;
+    and a quiet item; order; each epic once in its own project, and the cross-project epic in the
+    second project's lane head, in All and in both one-project views; the epic-only project's card and
+    selector entry; a document without `map`; a row no item names;
   - page: headings, tags and their omission, numbers and their words, written waits and the
-    cross-project link, blockers, classes for idea and stopped blocks;
-  - panel with a row (waits differing and equal) and without one; cards with and without a row;
+    cross-project link, blockers, classes for idea and stopped blocks; a row with empty `needs` whose
+    item has a remote wait (not green, `Not started`);
+  - panel with a row (waits differing and equal) and without one, for a block and for an epic;
+    `Holds up` on a three-item chain, with and without a row; cards with and without a row;
+  - a wait between two epics: both buttons of an epic pressed, one panel and action area, focus back
+    on the activated button;
   - route: All, a project, an unknown name, a project switch without a fetch, the select's change,
     a hash set before the first load;
   - the existing roadmap and lanes tests are updated for the new words and block shape; the
