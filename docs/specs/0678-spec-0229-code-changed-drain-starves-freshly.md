@@ -2,9 +2,10 @@
 id: SPEC-0678
 title: "While a running close already blocks a code-change restart, the runner still starts gates, spec writers and spec reviews, and says why other steps wait"
 short_title: "Gates and spec writers run during drain"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 kind: feature
 milestone: "M9: agentic workflow"
 tags: [agentic, queue, scheduling, gates]
