@@ -512,11 +512,12 @@ def _serve_dashboard(cfg, bind, tls_cert, tls_key, *, code_root=None,
                                        csrf=srv.csrf, recheck_s=DS.tailnet_recheck_s(cfg))
             listeners = [DS.listener_entry("local", srv, auth="local"), sup.listener()]
         # the watcher's own baseline, so the record and the comparison cannot disagree
+        # one write: a second one could overwrite a record another server wrote in between
         rec = DS.write_server_json(cfg, srv, code_watch=watch is not None,
                                    code_sha=None if watch is None else watch.sha,
-                                   bind=spec, listeners=listeners)
-        if watch is not None:                       # SPEC-0427: status compares against it
-            rec = LC.write_server_record(cfg, {**rec, "code_root": str(watch.root)})
+                                   bind=spec, listeners=listeners,
+                                   # SPEC-0427: status compares against it
+                                   code_root=None if watch is None else watch.root)
         click.echo(f"nw serve: dashboard on {rec['url']} ("
                    + ("loopback, no login" if srv.mode == "local" else
                       "tailnet, tailscale whois identity gate") + ")", err=True)

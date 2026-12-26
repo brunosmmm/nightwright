@@ -12,7 +12,8 @@ import pytest
 
 pytestmark = pytest.mark.fast
 
-ALLOWED = {"audit.jsonl", "audit.jsonl.1", "server.json", "secret"}  # secret: SPEC-0434
+ALLOWED = {"audit.jsonl", "audit.jsonl.1", "server.json", "server.lock",
+           "secret"}  # secret: SPEC-0434; server.lock: SPEC-0689
 
 
 def outside(data):

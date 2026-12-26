@@ -20,7 +20,8 @@ from nightwright.agentic.dashboard import server as DS
 pytestmark = pytest.mark.fast
 
 ROOT = Path(__file__).resolve().parent.parent
-ALLOWED_DASH_FILES = {"audit.jsonl", "audit.jsonl.1", "server.json", "secret"}  # secret: SPEC-0434
+ALLOWED_DASH_FILES = {"audit.jsonl", "audit.jsonl.1", "server.json", "server.lock",
+                      "secret"}  # secret: SPEC-0434; server.lock: SPEC-0689
 CSRF_META = re.compile(rb'<meta name="nw-csrf" content="([^"]*)">')
 
 

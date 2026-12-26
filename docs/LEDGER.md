@@ -371,7 +371,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0676](./specs/0676-work-identity.md) | Every item shows its project, epic, idea and spec, from one checked record | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0685](./specs/0685-fix-round-tests-the-delta.md) | A fix round tests only what changed since the last green round | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0687](./specs/0687-fast-cli-and-watchers.md) | Fast nw commands and watchers: parse once, read what changed, load on demand | feature | in-progress | — | 2026-12-26 |
-| [SPEC-0689](./specs/0689-two-unreliable-tests-fail-campaigns-status-all.md) | Two unreliable tests fail campaigns: status all hosts, stale server.json | feature | accepted | — | 2026-12-26 |
 
 ## Done
 
@@ -983,6 +982,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0682](./specs/0682-show-an-idea-and-its-spec-together-everywhere.md) | Project tag and both numbers on the queue, campaign and ideas terminal surfaces | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0684](./specs/0684-gate-runs-use-24-cpus.md) | Gate test runs use 24 cpus | feature | done | — | 2026-12-26 |
 | [SPEC-0686](./specs/0686-a-merged-red-base-fix-clears-the-red-flag-at-once.md) | A merged red-base fix clears the red flag at once when its close gate already passed the same job on the same commit; otherwise the dashboard says it is re-checking | feature | done | — | 2026-12-26 |
+| [SPEC-0689](./specs/0689-two-unreliable-tests-fail-campaigns-status-all.md) | Two unreliable tests fail campaigns: status all hosts, stale server.json | feature | done | — | 2026-12-26 |
 
 ## Superseded / rejected
 

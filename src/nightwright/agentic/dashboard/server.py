@@ -727,11 +727,11 @@ remove_server_json = LC.remove_server_record
 
 
 def write_server_json(cfg, server: DashboardServer, *, code_watch=False, code_sha=None,
-                      bind=None, listeners=None) -> dict:
+                      bind=None, listeners=None, code_root=None) -> dict:
     host, port = server.server_address[:2]
     if listeners is None:
         listeners = [listener_entry("local" if server.mode == "local" else "tailnet", server,
                                     auth=server.mode)]
     return LC.write_server_record(cfg, LC.build_record(
         server, code_watch=code_watch, code_sha=code_sha, bind=bind or f"{host}:{port}",
-        listeners=listeners))
+        listeners=listeners, code_root=code_root))

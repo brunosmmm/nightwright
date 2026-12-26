@@ -2,7 +2,7 @@
 id: SPEC-0689
 title: "Two unreliable tests fail campaigns: status all hosts, stale server.json"
 short_title: "Two flaky tests: status, server.json"
-status: accepted
+status: done
 owner: user
 kind: feature
 parent: none
@@ -121,19 +121,19 @@ boundary stays pinned by the view test.
 
 ## Acceptance criteria
 
-- [ ] With the code watch on, `_serve_dashboard` writes `server.json` exactly once before it
+- [x] With the code watch on, `_serve_dashboard` writes `server.json` exactly once before it
       starts serving, and that record has `code_root`; with the watch off it also writes once and
       the record has no `code_root` key.
-- [ ] `write_server_record`, the `RecordRefresher` writes (`tick`, `update`, `set_listener`) and
+- [x] `write_server_record`, the `RecordRefresher` writes (`tick`, `update`, `set_listener`) and
       `remove_server_record` hold an exclusive `flock` on `agentic/dashboard/server.lock` when
       they replace or delete `server.json`, and the last two also while they read the pid.
-- [ ] `test_stale_server_json_is_replaced_and_foreign_one_is_kept` passes with its assertions
+- [x] `test_stale_server_json_is_replaced_and_foreign_one_is_kept` passes with its assertions
       unchanged.
-- [ ] `test_status_all_hosts_filters` computes queue item ages from a frozen clock, still compares
+- [x] `test_status_all_hosts_filters` computes queue item ages from a frozen clock, still compares
       the whole payloads including `age_s` and `updated_age_s`, and seeds its fresh host cache at
       least 300 s below `STALE_S`.
-- [ ] Neither test gained a retry, rerun marker, added sleep or weakened assertion.
-- [ ] Both tests pass 50 runs in a row under CPU load on a worker box.
+- [x] Neither test gained a retry, rerun marker, added sleep or weakened assertion.
+- [x] Both tests pass 50 runs in a row under CPU load on a worker box.
 
 ## Test plan
 
@@ -177,6 +177,24 @@ boundary stays pinned by the view test.
   `tests/test_dashboard_server.py`, which write or read `server.json`. The queue's gates cover the
   rest of the affected tests.
 
+### Test record (2026-12-26)
+
+- `uv run pytest -q` on `tests/test_dashboard_lifecycle.py`, `test_dashboard_serve_cli.py`,
+  `test_federation_relay.py`, `test_dashboard_server_assets.py`, `test_dashboard_http_readonly.py`,
+  `test_dashboard_service.py`, `test_dashboard_dual_listen.py`, `test_dashboard_tailnet_server.py`
+  and `test_dashboard_server.py`: 185 passed, 2 skipped.
+- With the old `cli_worker.py` put back, `test_startup_writes_server_json_once[code_watch]` failed
+  with two writes; it passes with the change.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
+- The affected tests were left to gating.
+
+### As shipped (2026-12-26)
+
+- Built as designed. `server.lock` was also added to the allowed dashboard files in
+  `tests/test_dashboard_http_readonly.py`, which lists the directory too.
+- Manual verification: GATEJOB-5099 ran the two tests 50 times in a row under CPU load on the
+  worker `morais-server`: `50 of 50 green`, exit 0.
+
 ## Rollout / migration
 
 No data moves. A running dashboard service restarts onto the new code by itself and creates
@@ -189,11 +207,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

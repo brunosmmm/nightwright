@@ -506,9 +506,15 @@ def test_status_all_hosts_filters(tmp_path, monkeypatch):
     store.create_campaign(hub, {"id": "LOC-1", "kind": "implement", "state": "IMPLEMENTING",
                                 "spec_id": "SPEC-0001", "project": "P", "priority": 3,
                                 "cost": {"total_usd": 1.0, "cap_usd": 10.0}, "park": None})
+    # one clock for every item age: the payloads below are built at different moments and are
+    # compared whole (SPEC-0689)
+    frozen = dt.datetime.now().astimezone() + dt.timedelta(seconds=120)
+    real_age = Q._age
+    monkeypatch.setattr(Q, "_age", lambda ts, now=None: real_age(ts, now or frozen))
     plain = _run_status(hub, monkeypatch, "--json")
     assert plain.exit_code == 0, plain.output
     assert json.loads(plain.output) == Q.queue_payload(hub)
+    assert json.loads(plain.output)["items"][0]["age_s"] >= 120      # the frozen clock is in use
     assert [i["campaign"] for i in json.loads(plain.output)["items"]] == ["LOC-1"]
     assert not any("host" in i or "stale" in i for i in json.loads(plain.output)["items"])
     assert "host" not in _render(json.loads(plain.output), 120).splitlines()[1]
@@ -518,7 +524,7 @@ def test_status_all_hosts_filters(tmp_path, monkeypatch):
     camps = [_camp("C1", "RUNNING"), _camp("C2", "RUNNING"), _camp("C3", "PARKED"),
              _camp("C4", "RUNNING", project="Q")]
     now = dt.datetime.now().astimezone()
-    _seed_cache(hub, "box", 590, camps, now=now)        # 600 / 601 are pinned in the view test
+    _seed_cache(hub, "box", 300, camps, now=now)        # 600 / 601 are pinned in the view test
     assert json.loads(_run_status(hub, monkeypatch, "--json").output) == json.loads(plain.output)
     out = json.loads(_run_status(hub, monkeypatch, "--all-hosts", "--json").output)
     assert out["schema"] == "nw.queue.v1"
@@ -534,7 +540,7 @@ def test_status_all_hosts_filters(tmp_path, monkeypatch):
     assert [r["campaign"] for r in by_p["items"]] == ["LOC-1", "C1", "C2", "C3"]
     by_s = json.loads(_run_status(hub, monkeypatch, "--all-hosts", "--json", "--state", "PARKED").output)
     assert [r["campaign"] for r in by_s["items"] if r["host"]] == ["C3"]
-    _seed_cache(hub, "box", 590, camps, now=now)
+    _seed_cache(hub, "box", 300, camps, now=now)
     text = _run_status(hub, monkeypatch, "--all-hosts").output
     assert "box" in text and "stale" not in text
     _seed_cache(hub, "box", 640, camps, now=now)

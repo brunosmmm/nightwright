@@ -1,6 +1,7 @@
 """SPEC-0404: the dashboard server lifecycle: `server.json`, liveness, code-change exit 0, the
 `code_check_s` setting and the import graph. Real subprocesses for the process-level cases."""
 import ast
+import fcntl
 import json
 import os
 import shutil
@@ -423,3 +424,95 @@ def test_server_run_writes_only_under_the_dashboard_dir(fx, repo):
     finally:
         stop(proc)
     assert snap() == before
+
+
+# ---- one startup write, and the record lock (SPEC-0689) ------------------------------------
+
+@pytest.mark.parametrize("watched", [True, False], ids=["code_watch", "no_code_watch"])
+def test_startup_writes_server_json_once(fx, repo, monkeypatch, watched):
+    """A second startup write would overwrite a record another server wrote after the first."""
+    from nightwright.agentic import cli_worker
+    writes, write = [], LC.write_server_record
+
+    def recording_write(cfg, rec):
+        writes.append(dict(rec))
+        return write(cfg, rec)
+
+    class Stop(Exception):
+        pass
+
+    def stop_serving(*args, **kwargs):
+        raise Stop
+
+    monkeypatch.setattr(LC, "write_server_record", recording_write)
+    monkeypatch.setattr(LC, "RecordRefresher", stop_serving)
+    old = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+    try:
+        with pytest.raises(Stop):
+            cli_worker._serve_dashboard(fx["cfg"], "127.0.0.1:0", None, None, code_root=repo,
+                                        no_code_watch=not watched)
+    finally:
+        signal.signal(signal.SIGTERM, old[0])
+        signal.signal(signal.SIGINT, old[1])
+    assert len(writes) == 1, writes
+    assert writes[0]["code_watch"] is watched
+    if watched:
+        assert writes[0]["code_root"] == str(repo)
+    else:
+        assert "code_root" not in writes[0]
+
+
+def test_server_record_changes_hold_the_lock(fx, monkeypatch):
+    cfg = fx["cfg"]
+    sj = LC.server_json_path(cfg)
+    lock = sj.with_name("server.lock")
+
+    def try_lock():
+        """A new open file description, so it conflicts with a holder in this process too."""
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+
+    seen = []
+
+    def probe(kind):
+        with pytest.raises(BlockingIOError):
+            try_lock()
+        seen.append(kind)
+
+    read, replace, unlink = LC.read_server_record, os.replace, Path.unlink
+
+    def probed_read(c):
+        probe("read")
+        return read(c)
+
+    def probed_replace(src, dst, *args, **kwargs):
+        if Path(dst) == sj:
+            probe("replace")
+        return replace(src, dst, *args, **kwargs)
+
+    def probed_unlink(path, *args, **kwargs):
+        if path == sj:
+            probe("unlink")
+        return unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(LC, "read_server_record", probed_read)
+    monkeypatch.setattr(os, "replace", probed_replace)
+    monkeypatch.setattr(Path, "unlink", probed_unlink)
+
+    rec = LC.build_record(None, code_watch=False, code_sha=None, bind="127.0.0.1:0")
+    refresher = LC.RecordRefresher(cfg, rec, lambda: 1, min_s=0)
+    for name, op, expected in (
+            ("write", lambda: LC.write_server_record(cfg, rec), ["replace"]),
+            ("tick", refresher.tick, ["read", "replace"]),
+            ("update", lambda: refresher.update(bind="x"), ["read", "replace"]),
+            ("set_listener", lambda: refresher.set_listener({"name": "local"}),
+             ["read", "replace"]),
+            ("remove", lambda: LC.remove_server_record(cfg), ["read", "unlink"])):
+        seen.clear()
+        op()
+        assert seen == expected, name
+        try_lock()                                          # released again
+    assert not sj.exists()

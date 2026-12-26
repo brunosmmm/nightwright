@@ -1,7 +1,8 @@
 """Dashboard server lifecycle (SPEC-0404): the `server.json` runtime record, its liveness reader,
 the code-change watcher thread and the `agentic.dashboard.code_check_s` setting. Pure logic;
-`server.py` / `cli_worker._serve_dashboard` only call it. Writes only `server.json` under
-`agentic/dashboard/`. Imports no queue module except `codewatch` and `store`.
+`server.py` / `cli_worker._serve_dashboard` only call it. Writes only `server.json` and its
+empty, permanent lock file `server.lock` under `agentic/dashboard/`. Imports no queue module
+except `codewatch` and `store`.
 
 SPEC-0427 adds the service side: the `nw-dashboard.service` systemd user unit text, the
 systemctl / loginctl probes and the `nw.dashboard.status.v1` document (`status`, `brief`). Every
@@ -38,6 +39,13 @@ def read_path(cfg) -> Path:
 def server_json_path(cfg) -> Path:
     """The writer's path: creates the 0700 `agentic/dashboard/` directory."""
     return dashboard_dir(cfg) / "server.json"
+
+
+def _record_lock(cfg):
+    """Exclusive `flock` on `server.lock`, held over every write and every check-then-write or
+    check-then-delete of `server.json`, so one server process cannot lose another's record
+    (SPEC-0689). Reentrant within a process. Readers take no lock: the rename is atomic."""
+    return store._flocked(server_json_path(cfg).with_name("server.lock"))
 
 
 def start_ticks(pid) -> int | None:
@@ -85,21 +93,23 @@ def write_server_record(cfg, rec: dict) -> dict:
     """Atomic (temp file in the same directory + rename), 0600: no reader sees a partial file."""
     p = server_json_path(cfg)
     tmp = p.with_name(f".server.json.{os.getpid()}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.fchmod(fd, 0o600)
-        os.write(fd, (json.dumps(rec) + "\n").encode("utf-8"))
-    finally:
-        os.close(fd)
-    os.replace(tmp, p)
+    with _record_lock(cfg):
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            os.write(fd, (json.dumps(rec) + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+        os.replace(tmp, p)
     return rec
 
 
 def remove_server_record(cfg) -> None:
     """Delete `server.json` only when it names this process."""
-    rec = read_server_record(cfg)
-    if rec is not None and rec.get("pid") == os.getpid():
-        read_path(cfg).unlink(missing_ok=True)
+    with _record_lock(cfg):
+        rec = read_server_record(cfg)
+        if rec is not None and rec.get("pid") == os.getpid():
+            read_path(cfg).unlink(missing_ok=True)
 
 
 def code_check_s(cfg) -> float:
@@ -152,10 +162,11 @@ def code_changed_line(change: dict) -> str:
 
 
 def build_record(server, *, code_watch: bool, code_sha: str | None, bind: str,
-                 listeners=None) -> dict:
+                 listeners=None, code_root=None) -> dict:
     """The `server.json` document for a bound `DashboardServer` (the primary listener), or for
     `server=None`: a tailnet-only server still waiting for an address (SPEC-0432; `url`,
-    `host` and `port` are null). `listeners` is SPEC-0432's per-listener list."""
+    `host` and `port` are null). `listeners` is SPEC-0432's per-listener list; `code_root` is
+    the watched checkout, a key only when there is a code watch (SPEC-0427)."""
     now = store.now_iso()
     rec = {"schema": SCHEMA, "pid": os.getpid(), "ticks": start_ticks(os.getpid()),
            "url": None, "host": None, "port": None, "bind": bind,
@@ -163,6 +174,8 @@ def build_record(server, *, code_watch: bool, code_sha: str | None, bind: str,
            "code_watch": code_watch, "clients": 0, "updated_at": now,
            "auth": getattr(server, "mode", "whois" if server is None else "local"),
            "listeners": list(listeners or [])}
+    if code_root is not None:
+        rec["code_root"] = str(code_root)
     if server is not None:
         host, port = server.server_address[:2]
         h = f"[{host}]" if ":" in host else host
@@ -183,11 +196,13 @@ class RecordRefresher:
         self._lock = threading.Lock()           # `update` runs on the tailnet watch thread
 
     def _write_locked(self) -> bool:
-        cur = read_server_record(self.cfg)
-        if cur is None or cur.get("pid") != os.getpid():        # taken over or removed: leave it
-            return False
-        self.rec["updated_at"] = store.now_iso()
-        write_server_record(self.cfg, self.rec)
+        """The caller holds `self._lock`, always taken before the file lock."""
+        with _record_lock(self.cfg):
+            cur = read_server_record(self.cfg)
+            if cur is None or cur.get("pid") != os.getpid():    # taken over or removed: leave it
+                return False
+            self.rec["updated_at"] = store.now_iso()
+            write_server_record(self.cfg, self.rec)
         self.last_write = self.clock()
         self.writes += 1
         return True
