@@ -174,6 +174,17 @@ human's reason, when relaying a human's ordering request.
   The idea path is covered by the automated tests.
 - The affected tests were left to gating.
 
+### Test record (2026-12-25, after review)
+
+- `uv run pytest -q tests/test_order_provenance.py`: 44 passed. Added: spec adds (single and
+  batch, with and without `--priority`), split children by spec id, the `--fixes-red` and red-base
+  fix priorities, a source scan for lock decisions outside `provenance.py`, a met wait, repeats on
+  legacy state, and the three review fixes below.
+- `uv run pytest -q -n 4` on `test_idea_ordering`, `test_idea_ordering_e2e`,
+  `test_agentic_queue_cli`, `test_agentic_split_queue` and `test_agentic_queue_merge`: 179 passed.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- The affected tests were left to gating.
+
 ### As shipped
 
 - The regression guard did not hold literally. Eight assertions in `tests/test_idea_ordering*.py`
@@ -188,6 +199,11 @@ human's reason, when relaying a human's ordering request.
   false.
 - `PRIORITY_DEFAULT` now lives in `provenance.py`; `queue.py` imports it.
 - A dashboard add needed no change: it gives no wait and no priority, so `priority_set` is null.
+- The `after` edit and prioritize notes carry `provenance: true`, and `park_view` skips such notes:
+  an edit is not a decision on a park.
+- `nw queue after` refuses a ref given to both `--add` and `--remove`.
+- `apply_after` plans the edit again under the campaign lock, so a concurrent edit is not
+  overwritten. `plan_after` returns the request as `edit` for this.
 
 ## Rollout / migration
 

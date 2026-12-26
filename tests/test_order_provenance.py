@@ -1,5 +1,7 @@
 """SPEC-0669: who set each `after` wait and priority, why, and what an automatic writer may not
 change. Uses the SPEC-0176 end-to-end harness (temp repo + temp org)."""
+import ast
+import datetime as dt
 import json
 from pathlib import Path
 
@@ -9,14 +11,16 @@ from click.testing import CliRunner
 from nightwright import org_write as OW
 from nightwright.agentic import provenance as PV
 from nightwright.agentic import queue as Q
+from nightwright.agentic import redmain as RM
 from nightwright.agentic import store as S
 from nightwright.cli import cli
 
-from test_agentic_e2e import make_cfg, make_repo, script
+from test_agentic_e2e import SPEC_ACCEPTED, _git, _write, make_cfg, make_repo, script, write_review
 
 pytestmark = pytest.mark.fast
 
 SKILLS = Path(__file__).resolve().parents[1] / "skills"
+SRC = Path(__file__).resolve().parents[1] / "src" / "nightwright"
 
 
 @pytest.fixture
@@ -33,6 +37,24 @@ def nw(*args):
     r = CliRunner().invoke(cli, ["queue", *args])
     assert r.exit_code == 0, r.output
     return r.output
+
+
+def repo_of(cfg):
+    return Path(Q.P.project_config(cfg, "Meta-Tools")["_root"])
+
+
+def spec_campaign(cfg, spec_id):
+    (st,) = S.list_campaigns(cfg, spec_id=spec_id)
+    return st
+
+
+def second_spec(cfg):
+    repo = repo_of(cfg)
+    path = _write(repo, "docs/specs/0002-second.md",
+                  SPEC_ACCEPTED.format(id="SPEC-0002", extra=""))
+    write_review(cfg, path, "SPEC-0002")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "second spec")
 
 
 def campaign(cfg, idea):
@@ -85,6 +107,61 @@ def test_batch_add_records_provenance(env):
         st = campaign(cfg, idea)
         assert who(entry(st, a)) == ("conductor", "w", True)
         assert who(st["priority_set"]) == ("conductor", "w", True)
+
+
+def test_spec_add_records_waits_and_given_priority(env):
+    cfg, (a, _, _, _) = env
+    queue(cfg, a)
+    nw("add", "SPEC-0001", "--after", a, "--priority", "2", "--by", "conductor", "--why", "w",
+       "--for-human", "--yes")
+    st = spec_campaign(cfg, "SPEC-0001")
+    e = entry(st, a)
+    assert who(e) == ("conductor", "w", True) and e["source"] == "option" and e["at"]
+    assert who(st["priority_set"]) == ("conductor", "w", True) and st["priority_set"]["at"]
+
+
+@pytest.mark.parametrize("given", [False, True])
+def test_batch_spec_add(env, given):
+    cfg, (a, _, _, _) = env
+    second_spec(cfg)
+    queue(cfg, a)
+    nw("add", "SPEC-0001", "SPEC-0002", "--after", a, *(["--priority", "2"] if given else []),
+       "--by", "conductor", "--why", "w", "--for-human", "--yes")
+    for spec_id in ("SPEC-0001", "SPEC-0002"):
+        st = spec_campaign(cfg, spec_id)
+        assert who(entry(st, a)) == ("conductor", "w", True)
+        if given:
+            assert who(st["priority_set"]) == ("conductor", "w", True)
+        else:
+            assert "priority_set" in st and st["priority_set"] is None
+            assert not PV.priority_locked(st)
+
+
+def test_spec_add_without_priority_stores_null(env):
+    cfg, _ = env
+    nw("add", "SPEC-0001", "--yes")
+    st = spec_campaign(cfg, "SPEC-0001")
+    assert "priority_set" in st and st["priority_set"] is None
+    assert not PV.priority_locked(st)
+
+
+def test_queue_chosen_priorities_are_not_locked(env, tmp_path):
+    """`--fixes-red` and the red-base fix campaigns choose priority 1 themselves."""
+    from test_agentic_queue_merge import branch_wt
+    cfg, _ = env
+    cfg["agentic"]["escalations"] = {"notify": "none"}
+    repo = repo_of(cfg)
+    RM.on_red(cfg, "Meta-Tools", Q.git.rev_parse(repo), ["tests/t.py::test_a"], root=str(repo),
+              now=dt.datetime.now().timestamp())
+    fix = RM.open_fixforward(cfg, "Meta-Tools")
+    branch_wt(tmp_path, repo, "fix/red")
+    nw("merge", "fix/red", "--project", "Meta-Tools", "--fixes-red", "--priority", "4",
+       "--why", "w", "--for-human", "--yes")
+    (merge,) = [s for s in S.list_campaigns(cfg) if s["kind"] == "merge"]
+    for st in (S.read_state(cfg, fix["id"]), merge):
+        assert st["priority"] == 1
+        assert "priority_set" in st and st["priority_set"] is None
+        assert not PV.priority_locked(st)
 
 
 def test_batch_add_without_priority(env):
@@ -190,23 +267,13 @@ def test_prioritize_and_repeat(env):
     {"priority": 3, "priority_set": None},
     {"priority": 1},                                   # queued before SPEC-0669
 ])
-def test_split_child_takes_the_parents_priority_provenance(env, monkeypatch, parent):
-    cfg, (a, _, _, _) = env
-    seen = {}
-
-    def fake_plan(cfg_, ids, **kw):
-        seen.update(kw)
-        return {"items": []}
-
-    with monkeypatch.context() as m:
-        m.setattr(Q, "plan_add_batch", fake_plan)
-        m.setattr(Q, "apply_add_batch", lambda *a, **k: None)
-        Q._queue_split_children(cfg, {"kind": "split", "split": {"parts": []},
-                                      "project": "Meta-Tools", **parent}, [])
-    batch = Q.plan_add_batch(cfg, [a], priority=seen["priority"],
-                             priority_from=seen["priority_from"])
-    Q.apply_add_batch(cfg, batch, by="queue")
-    st = campaign(cfg, a)
+def test_split_child_takes_the_parents_priority_provenance(env, parent):
+    cfg, _ = env
+    events = []
+    Q._queue_split_children(cfg, {"id": "SPLIT-1", "kind": "split", "project": "Meta-Tools",
+                                  "split": {"parts": [{"spec_id": "SPEC-0001"}]}, **parent},
+                            events)
+    st = spec_campaign(cfg, "SPEC-0001")
     assert st["priority"] == parent["priority"]
     assert ("priority_set" in st) == ("priority_set" in parent)
     assert st.get("priority_set") == parent.get("priority_set")
@@ -257,6 +324,121 @@ def test_edit_locked_waits():
     assert not PV.edit_locked(me, other, "add_wait")
     with pytest.raises(ValueError):
         PV.edit_locked(me, other, "reorder")
+
+
+def test_prioritize_and_after_edit_do_not_decide_a_park(env):
+    cfg, (a, b, _, _) = env
+    queue(cfg, a)
+    cid = queue(cfg, b)["id"]
+    Q.apply_park(cfg, Q.plan_park(cfg, cid, "look at this"))
+    st = S.read_state(cfg, cid)                             # a park the conductor owns
+    S.write_state(cfg, cid, dict(st, park={"reason": "gates_failed"}, park_requested=None))
+
+    def view():
+        later = dt.datetime.now().astimezone() + dt.timedelta(days=1)
+        return Q.park_view(cfg, S.read_state(cfg, cid), later, {"park_decide_s": 60})
+
+    nw("prioritize", cid, "1", "--yes")
+    nw("after", cid, "--add", a, "--yes")
+    v = view()
+    assert not v["decided"] and v["overdue"] and v["decision"] is None
+    S.append_event(cfg, cid, "note", {"text": "wait for the fix", "author": "conductor"})
+    nw("prioritize", cid, "1", "--yes")
+    v = view()
+    assert v["decided"] and v["decision"]["text"] == "wait for the fix"
+
+
+@pytest.mark.parametrize("by", ["human", "conductor"])
+def test_after_refuses_removing_and_adding_one_ref(env, by):
+    cfg, (a, b, _, _) = env
+    queue(cfg, a)
+    cid = queue(cfg, b, "--after", a)["id"]
+    before = S.read_state(cfg, cid)
+    r = CliRunner().invoke(cli, ["queue", "after", cid, "--remove", a.lower(), "--add", a,
+                                 "--by", by, "--yes"])
+    assert r.exit_code != 0 and "not both" in r.output, r.output
+    assert S.read_state(cfg, cid) == before
+
+
+def test_apply_after_keeps_an_edit_made_since_the_plan(env):
+    cfg, (a, b, c, d) = env
+    for idea in (a, c, d):
+        queue(cfg, idea)
+    cid = queue(cfg, b, "--after", a)["id"]
+    stale = Q.plan_after(cfg, cid, add=[c], by="conductor")
+    Q.apply_after(cfg, Q.plan_after(cfg, cid, add=[d], remove=[a]))
+    Q.apply_after(cfg, stale)
+    st = S.read_state(cfg, cid)
+    assert [e["ref"] for e in Q.after_entries(st)] == [d, c]
+    assert [r["ref"] for r in st["after_removed"]] == [a]
+
+
+def test_legacy_state_keeps_its_lock_on_a_repeat(env):
+    cfg, (a, b, _, _) = env
+    queue(cfg, a)
+    cid = queue(cfg, b, "--after", a, "--priority", "2")["id"]
+    old = S.read_state(cfg, cid)
+    del old["priority_set"]
+    old["after"] = [{"ref": a, "kind": "idea"}]
+    S.write_state(cfg, cid, old)
+    nw("prioritize", cid, "2", "--by", "conductor", "--yes")
+    nw("after", cid, "--add", a, "--by", "conductor", "--yes")
+    st = S.read_state(cfg, cid)
+    assert "priority_set" not in st and st["after"] == old["after"]
+    assert PV.priority_locked(st) and PV.edit_locked(st, a, "remove_wait")
+
+
+def test_met_wait_is_met_for_old_and_new_entries(env):
+    cfg, (a, b, _, _) = env
+    first = queue(cfg, a)["id"]
+    new = queue(cfg, b, "--after", a)
+    S.write_state(cfg, first, dict(S.read_state(cfg, first), state="MERGED"))
+    old = {**new, "after": [{"ref": a, "kind": "idea"}]}
+    for st in (old, new):
+        assert Q.after_met(cfg, st, Q.after_entries(st)[0]) == (True, "")
+
+
+def lock_decisions(tree):
+    """Line numbers where a module reads a record's `for_human` other than to pass it on, or
+    compares something with the `:AFTER:` source."""
+    passed = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.keyword) and node.arg == "for_human":
+            passed.update(ast.walk(node.value))
+        if isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values):
+                if isinstance(key, ast.Constant) and key.value == "for_human":
+                    passed.update(ast.walk(value))
+
+    def is_source(node):
+        return (isinstance(node, ast.Constant) and node.value == PV.SOURCE_IDEA_AFTER
+                or isinstance(node, ast.Name) and node.id == "SOURCE_IDEA_AFTER"
+                or isinstance(node, ast.Attribute) and node.attr == "SOURCE_IDEA_AFTER")
+
+    def reads_for_human(node):
+        if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
+            key = node.slice
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+              and node.func.attr == "get" and node.args):
+            key = node.args[0]
+        else:
+            return False
+        return isinstance(key, ast.Constant) and key.value == "for_human"
+
+    return sorted(
+        node.lineno for node in ast.walk(tree)
+        if reads_for_human(node) and node not in passed
+        or isinstance(node, ast.Compare) and any(map(is_source, ast.walk(node))))
+
+
+def test_only_provenance_decides_locks():
+    found = {str(p.relative_to(SRC)): lines for p in sorted(SRC.rglob("*.py"))
+             if p != SRC / "agentic" / "provenance.py"
+             and (lines := lock_decisions(ast.parse(p.read_text(encoding="utf-8"))))}
+    assert found == {}
+    for bad in ('if rec.get("for_human"): pass', 'x = rec["for_human"] or False',
+                'x = e.get("source") == "idea_after"', 'x = s in (PV.SOURCE_IDEA_AFTER,)'):
+        assert lock_decisions(ast.parse(bad)), bad
 
 
 def test_backlog_json_shows_provenance(env):

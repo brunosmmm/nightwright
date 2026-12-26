@@ -9710,7 +9710,8 @@ def park_view(cfg, state: dict, now, sett) -> dict:
     park_seq = (last or {}).get("seq") or 0
     parked_at = (last or {}).get("ts") or park.get("since")
     note = next((e for e in reversed(led)
-                 if e.get("type") == "note" and (e.get("seq") or 0) > park_seq), None)
+                 if e.get("type") == "note" and (e.get("seq") or 0) > park_seq
+                 and not e.get("provenance")), None)       # SPEC-0669: an edit, not a decision
     decision = ({"text": note.get("text"), "ts": note.get("ts"),
                  "by": note.get("author") or note.get("by")} if note else None)
     decided = decision is not None or reason == "human"
@@ -11942,6 +11943,9 @@ def plan_after(cfg, campaign, *, add=(), remove=(), by="human", why=None,
     missing = [r for r in remove or () if not any(e["ref"] in (r, _canon_id(r)) for e in cur)]
     if missing:
         raise ValueError(f"{campaign} does not wait after {', '.join(missing)}")
+    both = [e["ref"] for e in new if e["ref"] in drop]
+    if both:        # SPEC-0669: it would swap a person's wait for the actor's own
+        raise ValueError(f"{', '.join(both)}: give --add or --remove, not both")
     rec = PV.record(by, at=store.now_iso(), why=why, for_human=for_human)
     after = [e for e in cur if e["ref"] not in drop]
     gone = {e["ref"]: {"ref": e["ref"], **rec} for e in cur if e["ref"] in drop}
@@ -11956,7 +11960,9 @@ def plan_after(cfg, campaign, *, add=(), remove=(), by="human", why=None,
             after[at] = {**after[at], **rec,
                          "source": after[at].get("source") or PV.SOURCE_OPTION}
     return {"campaign": campaign, "state": st.get("state"), "from": cur, "to": after,
-            "after_removed": removed, "by": by, **({"why": why} if why else {})}
+            "after_removed": removed, "by": by, **({"why": why} if why else {}),
+            "edit": {"add": list(add or ()), "remove": list(remove or ()), "why": why,
+                     "for_human": bool(for_human)}}
 
 
 def _actor_why(by, why) -> str:
@@ -11967,10 +11973,10 @@ def _actor_why(by, why) -> str:
 def apply_after(cfg, plan: dict) -> dict:
     cid = plan["campaign"]
     with store.item_lock(cfg, cid):
+        # planned again under the lock (it re-checks the state), so that an edit made since the
+        # dry run keeps its entries and removal records
+        plan = plan_after(cfg, cid, by=plan.get("by") or "human", **plan["edit"])
         st = store.read_state(cfg, cid)
-        if st.get("state") not in ("QUEUED", "PARKED"):
-            raise ValueError(f"{cid} is {st.get('state')}; only QUEUED or PARKED campaigns can "
-                             f"change their `after`")
         for key, value in (("after", plan["to"]), ("after_removed", plan.get("after_removed"))):
             if value:
                 st[key] = list(value)
@@ -11981,7 +11987,8 @@ def apply_after(cfg, plan: dict) -> dict:
         text = ("after: " + (", ".join(f"{e['ref']} ({e['kind']})" for e in plan["to"])
                              or "(none)") + _actor_why(by, plan.get("why")))
         return _transition(cfg, st, st["state"], "after edited", by=by,
-                           extra_events=[("note", {"text": text, "author": by})])
+                           extra_events=[("note", {"text": text, "author": by,
+                                                   "provenance": True})])
 
 
 def plan_backend(cfg, campaign, runner, *, by="human") -> dict:
@@ -12119,7 +12126,8 @@ def apply_prioritize(cfg, plan: dict) -> dict:
         note = f"priority: {old} → {plan['to']}" + _actor_why(by, plan.get("why"))
         return _transition(cfg, st, st["state"], "prioritized", by=by,
                            extra_events=[("priority", {"from": old, "to": plan["to"]}),
-                                         ("note", {"text": note, "author": by})])
+                                         ("note", {"text": note, "author": by,
+                                                   "provenance": True})])
 
 
 def _refuse_pending_escalation(cfg, st: dict) -> None:
