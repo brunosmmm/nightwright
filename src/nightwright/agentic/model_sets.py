@@ -11,6 +11,7 @@ from pathlib import Path
 
 import yaml
 
+from .. import yamlio
 from . import cursor_map as CM
 from .personas import PERSONAS
 
@@ -24,7 +25,7 @@ _PERSONA_KEYS = frozenset({"runner", "model"})
 def _read_file(path: Path) -> tuple[dict, list[str]]:
     origin = str(path)
     try:
-        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        doc = yamlio.safe_load(path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError, UnicodeDecodeError) as e:
         return {}, [f"{origin}: {' '.join(str(e).split())}"]
     return (doc if isinstance(doc, dict) else {}), _problems(doc, origin)

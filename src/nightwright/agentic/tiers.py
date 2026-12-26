@@ -31,6 +31,7 @@ from pathlib import Path
 
 import yaml
 
+from .. import yamlio
 from .persona_registry import TIERS
 from .profiles import EFFORTS, MODEL_ALIASES, MODEL_RE, deep_merge
 
@@ -210,7 +211,7 @@ def _read_file(path: Path, *, origin, required: bool) -> dict:
             raise ValueError(f"{origin}: missing {path}")
         return {}
     try:
-        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        doc = yamlio.safe_load(path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as e:
         raise ValueError(f"{origin}: not valid YAML ({' '.join(str(e).split())})") from e
     problems = validate_tier_map_doc(doc, origin=origin, in_file=True)
