@@ -171,6 +171,8 @@ branch kept. No new park reason, state, config key or ledger event type.
 - `python3 tools/spec_lint.py`: exit 0.
 - After the gate failed on the SPEC-0399 source guard: `uv run pytest -q
   tests/test_agentic_close_regenerate.py tests/test_queue_conflict_resolve.py` passed.
+- After review, added a resume of a current branch with an uncommitted tracked change (AC4):
+  `uv run pytest -q tests/test_queue_conflict_resolve.py`: 92 passed.
 - The affected tests and the no-regressions check were left to the queue's gates.
 
 ### As shipped (2026-12-25)

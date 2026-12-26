@@ -1580,6 +1580,26 @@ def test_open_dirty_behind_branch_parks(env, monkeypatch):
     assert (wt / "pyproject.toml").read_text() == "uncommitted\n"
 
 
+def test_open_dirty_current_branch_resumes_untouched(env, monkeypatch):
+    cfg, repo = env
+    st = _stale(cfg, repo, monkeypatch, "dirty current")
+    cid, wt = st["id"], Path(st["repo"]["worktree"])
+    st["review_heads"] = {"1": git.rev_parse(wt)}
+    S.write_state(cfg, cid, st)
+    before = git.rev_parse(wt)
+    (wt / "pyproject.toml").write_text("uncommitted\n")
+    setup_calls = _count_setup(monkeypatch)
+
+    row, after = _reopen(cfg, cid)
+
+    assert (after["state"], row["reason"]) == ("IMPLEMENTING", "resumed_worktree")
+    assert git.rev_parse(wt) == before
+    assert (wt / "pyproject.toml").read_text() == "uncommitted\n"
+    assert not setup_calls
+    assert not _rebase_findings(cfg, cid)
+    assert after["review_heads"] == {"1": before}
+
+
 def test_open_untracked_file_in_the_way_parks(env, monkeypatch):
     cfg, repo = env
     st = _stale(cfg, repo, monkeypatch, "untracked")
