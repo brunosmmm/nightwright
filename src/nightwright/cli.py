@@ -918,10 +918,9 @@ def links_group():
 def links_check_cmd(cfg, project, as_json, strict):
     """List every broken link over all projects' specs and open ideas. Read-only."""
     from .identity import Index
-    from .rules import registered_projects
 
     index = Index(cfg)
-    if project and project not in {*registered_projects(cfg), *(p for p, _ in index.specs)}:
+    if project and project not in index.projects():
         raise click.ClickException(f"unknown project {project!r}")
     report = index.check()
     if project:

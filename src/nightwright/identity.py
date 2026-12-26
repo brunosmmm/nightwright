@@ -141,8 +141,17 @@ class Index:
 
     # ---- loading ----------------------------------------------------------------------------
 
+    def _read(self, path):
+        """`_read_spec`, flagging a file that cannot be read or parsed."""
+        fm, body = _read_spec(path)
+        if fm == {} and not body:
+            self.unreadable = True
+        return fm, body
+
     def _add(self, project, sid, path, fm, body, *, outbox=False):
         old = self.specs.get((project, sid))
+        if old is not None and not fm and not body:
+            return                      # an unreadable repo copy does not replace the outbox one
         if old is not None:             # the repo copy wins; keys it does not carry stay
             fm, outbox = {**old.fm, **fm}, old.outbox
         self.specs[(project, sid)] = _Spec(project, sid, fm, body, path, outbox)
@@ -156,10 +165,13 @@ class Index:
             return []
 
     def _load_specs(self):
-        internal = _specs_dir(self.cfg)
-        for path in self._scan(internal):
+        try:
+            internal = _specs_dir(self.cfg)
+        except ValueError:
+            internal, self.unreadable = None, True
+        for path in self._scan(internal) if internal else []:
             if m := _INTERNAL_NAME_RE.match(path.name):
-                fm, body = _read_spec(path)
+                fm, body = self._read(path)
                 self._add(INTERNAL_PROJECT, f"SPEC-{m.group(1)}", path, fm or {}, body)
         try:
             outbox = outbox_dir(self.cfg)
@@ -167,13 +179,13 @@ class Index:
             outbox = None
         for path in self._scan(outbox, "*/*.md") if outbox else []:
             if m := _OUTBOUND_NAME_RE.match(path.name):
-                fm, body = _read_spec(path)
+                fm, body = self._read(path)
                 self._add(path.parent.name, m.group(1), path, fm or {}, body, outbox=True)
         try:
-            projects = registered_projects(self.cfg)
+            self.registered = registered_projects(self.cfg)
         except (OSError, ValueError, KeyError, yaml.YAMLError):
-            projects, self.unreadable = [], True
-        for project in projects:
+            self.registered, self.unreadable = [], True
+        for project in self.registered:
             if project != INTERNAL_PROJECT:
                 self._load_project(project, internal)
 
@@ -186,14 +198,14 @@ class Index:
             return
         for rel in dict.fromkeys((SPEC_DIR_REL, ctx.get("spec_dir") or SPEC_DIR_REL)):
             directory = Path(ctx["root"]) / rel
-            if directory.resolve() == Path(internal).resolve():
+            if internal and directory.resolve() == Path(internal).resolve():
                 continue
             for path in self._scan(directory):
                 numbered = _INTERNAL_NAME_RE.match(path.name)
                 outbound = _OUTBOUND_NAME_RE.match(path.name)
                 if not (numbered or outbound):
                     continue
-                fm, body = _read_spec(path)
+                fm, body = self._read(path)
                 if fm is not None:          # no front matter: not a spec of this system
                     sid = outbound.group(1) if outbound else f"SPEC-{numbered.group(1)}"
                     self._add(project, sid, path, fm, body)
@@ -212,7 +224,7 @@ class Index:
                 path = campaign_spec_path(self.cfg, st)
             except (OSError, ValueError):
                 continue
-            fm, body = _read_spec(path)
+            fm, body = self._read(path)
             self._add(*key, path, fm or {}, body)
             worktree = (st.get("repo") or {}).get("worktree")
             self.specs[key].branch_only = bool(worktree) and path.is_relative_to(worktree)
@@ -236,6 +248,11 @@ class Index:
                     head.file = str(path)
                     self.ideas[_canon(head.id)].append(head)
 
+    def projects(self) -> set:
+        """Every project that is registered, holds a spec or is named by an idea."""
+        named = (link_value(t.properties, "PROJECT") for t in self._all_ideas())
+        return {*self.registered, *(p for p, _ in self.specs), *filter(None, named)}
+
     # ---- links ------------------------------------------------------------------------------
 
     def _all_ideas(self):
@@ -254,7 +271,22 @@ class Index:
     def _idea_spec_key(self, task):
         """The key the idea's `:SPEC:` names, or None."""
         value = link_value(task.properties, "SPEC")
-        return self._find_key(_canon(value.split()[0]), idea_project(task)) if value else None
+        if not value:
+            return None
+        sid = _canon(value.split()[0])
+        # SPEC-0327: an idea with a foreign `:PROJECT:` is wt's when wt's spec names it back
+        own = self.specs.get((INTERNAL_PROJECT, sid)) if sid.startswith("SPEC-") else None
+        if own is not None and _canon(link_value(own.fm, "source_idea")) == _canon(task.id) \
+                and _idea_predates_spec(task, _as_date(own.fm.get("created")))[0]:
+            return own.key
+        return self._find_key(sid, idea_project(task))
+
+    def _claimed(self, task):
+        """The key of the spec the idea's `:SPEC:` validly claims (date rule), or None."""
+        key = self._idea_spec_key(task)
+        if key and _idea_predates_spec(task, _as_date(self.specs[key].fm.get("created")))[0]:
+            return key
+        return None
 
     def _spec_idea(self, spec, by_req, by_spec):
         """`(idea_id, idea heading or None, why)`; `why` says why the id is `not recorded`."""
@@ -371,7 +403,7 @@ class Index:
         try:
             if Q.dependency_met(spec.path.parent, spec.id, spec.fm, set())[0]:
                 return True
-        except (OSError, ValueError, KeyError, yaml.YAMLError):
+        except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError):
             return False
         # an outbound PR (SPEC-0347)
         return not spec.id.startswith("SPEC-") and self._merged(spec)
@@ -385,19 +417,21 @@ class Index:
     def _idea_met(self, task) -> bool:
         from .agentic import queue as Q
         project, key = idea_project(task), self._idea_spec_key(task)
-        if key and not self.specs[key].branch_only:
-            directory = self.specs[key].path.parent
-        elif project == INTERNAL_PROJECT:
-            directory = Path(_specs_dir(self.cfg))
-        else:
-            root = resolve_research_context(self.cfg, project).get("root")
-            directory = Path(root or outbox_dir(self.cfg) / project) / (SPEC_DIR_REL if root else "")
-        # `after_met` looks for specs next to the waiter's own spec file
-        state = {"project": project, "spec": {"rel_path": str(directory.resolve() / "waiter.md")}}
         try:
+            if key and not self.specs[key].branch_only:
+                directory = self.specs[key].path.parent
+            elif project == INTERNAL_PROJECT:
+                directory = Path(_specs_dir(self.cfg))
+            else:
+                root = resolve_research_context(self.cfg, project).get("root")
+                directory = (Path(root) / SPEC_DIR_REL if root
+                             else outbox_dir(self.cfg) / project)
+            # `after_met` looks for specs next to the waiter's own spec file
+            state = {"project": project,
+                     "spec": {"rel_path": str(directory.resolve() / "waiter.md")}}
             return Q.after_met(self.cfg, state, {"ref": _canon(task.id), "kind": "idea"},
                                idea_task=lambda _cfg, _id: task)[0]
-        except (OSError, ValueError, KeyError, yaml.YAMLError):
+        except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError):
             return False
 
     def _idea_spec_id(self, task) -> str:
@@ -552,15 +586,17 @@ class Index:
             return any((s["project"], s["value"]) == target
                        for s in self._epic_sources(spec, task))
 
-        out = []
+        out, listed = [], set()
         for key, spec in self.specs.items():
             if names(spec, self.spec_idea[key][1]):
                 status = str(spec.fm.get("status") or "")
                 state = ("finished" if status == "done" else
                          "dropped" if status in ("rejected", "superseded") else "open")
                 out.append({"record": self._spec_record(spec), "state": state})
+                listed.add(key)
         for task in self._all_ideas():
-            if not self.idea_specs.get(id(task)) and names(None, task):
+            if not self.idea_specs.get(id(task)) and names(None, task) \
+                    and self._claimed(task) not in listed:      # its work is already counted
                 state = {"PROMOTED": "finished", "DROPPED": "dropped"}.get(task.state, "open")
                 out.append({"record": self._idea_record(task), "state": state})
         return out

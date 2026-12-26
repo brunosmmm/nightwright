@@ -74,6 +74,20 @@ def test_project_strict_and_text(store):
     assert run("--project", "nope").exit_code == 1
 
 
+def test_idea_claim_that_fails_the_date_rule(store):
+    store.spec("SPEC-0001", source_idea="none", parent="none", created="2026-01-01")
+    store.idea("IDEA-001", state="SPECCED", spec="SPEC-0001", project="Meta-Tools", epic="none")
+    findings = json.loads(run("--json").output)["findings"]
+    assert [(f["code"], f["id"]) for f in findings] == [("reused_id_mismatch", "IDEA-001")]
+
+
+def test_project_named_only_by_an_idea(store):
+    store.idea("IDEA-001", project="elsewhere")
+    result = run("--project", "elsewhere", "--json")
+    assert result.exit_code == 0, result.output
+    assert [f["id"] for f in json.loads(result.output)["findings"]] == ["IDEA-001"]
+
+
 def test_strict_is_clean_without_findings(store):
     store.spec("SPEC-0001", source_idea="none", parent="none")
     result = run("--strict")

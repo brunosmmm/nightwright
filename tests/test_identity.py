@@ -45,12 +45,15 @@ def check_shape(record):
 def test_each_kind_and_record_shape(store):
     store.spec("SPEC-0001", parent="none", source_idea="none", depends_on=[])
     idx = index(store)
+    after = [{"ref": "SPEC-0001", "kind": "spec"}]
     for state, kind in (({"kind": "merge"}, "merge"), ({"kind": "split"}, "merge"),
                         ({"kind": "revert"}, "repair"), ({"kind": "fixforward"}, "repair"),
                         ({"kind": "spec", "spec_id": "SPEC-0001"}, "work")):
-        record = idx.of_campaign({"id": "c", "state": "QUEUED", **state})
+        record = idx.of_campaign({"id": "c", "state": "QUEUED", "after": after, **state})
         check_shape(record)
         assert record["kind"] == kind and record["project"] == "Meta-Tools"
+        [wait] = record["waits"]
+        assert (wait["ref"], wait["met"]) == ("SPEC-0001", False)
         if kind != "work":
             assert [record[k] for k in ("epic", "idea_id", "spec_id")] == ["none"] * 3
     record = idx.of_spec("Meta-Tools", "SPEC-0001")
@@ -118,14 +121,25 @@ def test_reused_idea_id_is_not_linked_and_several_specs(store):
     assert idx.of_spec("Meta-Tools", "SPEC-0005")["idea_id"] == "IDEA-004"
 
 
-@pytest.mark.parametrize("parent,epic,listed", [
-    ("SPEC-0001", "SPEC-0002", False),
-    ("none", "SPEC-0001", False),
-    ("none", None, True),
-    ("SPEC-0001", "none", False),
-    (None, "none", True),
+def _parent(value):
+    return ("parent", value, "none" if value == "none" else "Meta-Tools")
+
+
+def _epic_prop(value):
+    return (":EPIC:", value, "none" if value == "none" else "Meta-Tools")
+
+
+BREAKDOWN = ("breakdown SPEC-0001", "SPEC-0001", "Meta-Tools")
+
+
+@pytest.mark.parametrize("parent,epic,listed,sources", [
+    ("SPEC-0001", "SPEC-0002", False, [_parent("SPEC-0001"), _epic_prop("SPEC-0002")]),
+    ("none", "SPEC-0001", False, [_parent("none"), _epic_prop("SPEC-0001")]),
+    ("none", None, True, [_parent("none"), BREAKDOWN]),
+    ("SPEC-0001", "none", False, [_parent("SPEC-0001"), _epic_prop("none")]),
+    (None, "none", True, [BREAKDOWN, _epic_prop("none")]),
 ])
-def test_epic_conflicts_name_each_source(store, parent, epic, listed):
+def test_epic_conflicts_name_each_source(store, parent, epic, listed, sources):
     store.epic("SPEC-0001", *(["existing IDEA-001"] if listed else []))
     store.epic("SPEC-0002")
     store.spec("SPEC-0003", source_idea="IDEA-001", **({"parent": parent} if parent else {}))
@@ -133,8 +147,8 @@ def test_epic_conflicts_name_each_source(store, parent, epic, listed):
     record = index(store).of_spec("Meta-Tools", "SPEC-0003")
     assert (record["epic"], record["epic_project"]) == ("conflict", "conflict")
     [conflict] = record["conflicts"]
-    assert conflict["field"] == "epic" and len(conflict["values"]) == 2
-    assert all(v["value"] and v["project"] and v["source"] for v in conflict["values"])
+    assert conflict["field"] == "epic"
+    assert [(v["source"], v["value"], v["project"]) for v in conflict["values"]] == sources
 
 
 def test_waits_met_for_each_ref_kind(store):
@@ -220,6 +234,10 @@ def test_branch_only_done_spec_is_not_met_until_merged(store):
     assert wait["met"] is False
     [wait] = idx.of_idea("IDEA-002")[0]["waits"]
     assert wait["met"] is False
+    store.campaign("merged", state="MERGED", kind="spec", spec_id="SPEC-0005",
+                   created_at="2026-12-21T00:00:00")
+    [wait] = index(store).of_spec("Meta-Tools", "SPEC-0006")["waits"]
+    assert wait["met"] is True
 
 
 def test_idea_campaign_keeps_an_unresolved_spec(store):
@@ -249,6 +267,78 @@ def test_spec_claim_never_overrides_the_specs_own_idea(store):
     found = {(f["code"], f["id"]) for f in idx.check()["findings"]}
     assert ("unresolved_epic", "IDEA-001") in found         # the claimant's own links are checked
     assert not any(code == "reused_id_mismatch" for code, _ in found)
+
+
+def test_bare_parent_resolves_by_where_the_spec_lives(store):
+    repo = store.board / "docs" / "specs"
+    store.epic("SPEC-0001")
+    store.epic("SPEC-0002")
+    store.epic("SPEC-0001", where=repo)
+    store.idea("IDEA-001", project="boardwright")
+    store.spec("BOARDWRIGHT-0001", where=store.outbox / "boardwright", parent="SPEC-0001",
+               source_idea="IDEA-001")
+    store.spec("SPEC-0005", where=repo, parent="SPEC-0001")
+    store.spec("SPEC-0006", where=repo, parent="SPEC-0002")     # only Meta-Tools has it
+    idx = index(store)
+    for sid in ("BOARDWRIGHT-0001", "SPEC-0005"):
+        record = idx.of_spec("boardwright", sid)
+        assert (record["epic"], record["epic_project"]) == ("SPEC-0001", "boardwright")
+    assert idx.of_spec("boardwright", "SPEC-0006")["epic"] == NR
+
+
+def test_breakdown_line_with_a_reused_id_links_by_the_date_rule(store):
+    store.epic("SPEC-0001", "existing IDEA-001")
+    store.idea("IDEA-001", state="PROMOTED", created="2026-12-01")
+    store.idea("IDEA-001", created="2027-01-05")                # the id, reused after the epic
+    [member] = index(store).epic_members("Meta-Tools", "SPEC-0001")
+    assert member["state"] == "finished"
+
+
+def test_bare_spec_claimed_back_by_the_internal_spec(store):
+    store.spec("SPEC-0001", source_idea="IDEA-001")
+    store.spec("SPEC-0001", where=store.board / "docs" / "specs")
+    store.idea("IDEA-001", state="SPECCED", project="boardwright", spec="SPEC-0001")
+    idx = index(store)
+    [record] = idx.of_idea("IDEA-001")
+    assert (record["project"], record["spec_id"]) == ("Meta-Tools", "SPEC-0001")
+    assert idx.of_spec("boardwright", "SPEC-0001")["idea_id"] == NR
+
+
+def test_secondary_claimant_is_not_a_second_member(store):
+    store.epic("SPEC-0001")
+    store.spec("SPEC-0002", source_idea="IDEA-001", parent="SPEC-0001")
+    store.spec("SPEC-0003", source_idea="IDEA-001", parent="none")
+    store.idea("IDEA-001")
+    store.idea("IDEA-002", state="PROMOTED", spec="SPEC-0002", epic="SPEC-0001")
+    store.idea("IDEA-003", spec="SPEC-0003", epic="SPEC-0001")  # its spec is not in the epic
+    members = index(store).epic_members("Meta-Tools", "SPEC-0001")
+    assert [(m["record"]["idea_id"], m["record"]["spec_id"]) for m in members] == [
+        ("IDEA-001", "SPEC-0002"), ("IDEA-003", NR)]
+
+
+def test_bad_sources_never_raise(store, monkeypatch):
+    store.spec("SPEC-0001", status="superseded")
+    store.spec("SPEC-0002", supersedes=5)
+    store.spec("SPEC-0003", depends_on=["SPEC-0001"])
+    store.spec("BOARDWRIGHT-0001", where=store.outbox / "boardwright", source_idea="IDEA-001")
+    store.idea("IDEA-001", project="boardwright")
+    assert not index(store).unreadable
+    copy = store.spec("BOARDWRIGHT-0001", where=store.board / "docs" / "specs")
+    copy.write_text("---\nid: [unclosed\n---\n")
+    idx = index(store)
+    assert idx.unreadable
+    assert idx.of_spec("boardwright", "BOARDWRIGHT-0001")["idea_id"] == "IDEA-001"
+    [wait] = idx.of_spec("Meta-Tools", "SPEC-0003")["waits"]
+    assert wait["met"] is False
+    idx.check()
+
+    def missing(_cfg):
+        raise ValueError("no specs directory")
+
+    monkeypatch.setattr(ID, "_specs_dir", missing)
+    idx = index(store)
+    assert idx.unreadable and idx.of_spec("Meta-Tools", "SPEC-0003")["spec_id"] == NR
+    idx.check()
 
 
 def test_dropped_members(store):
