@@ -99,23 +99,29 @@ With `confirm_episode` the result dict has two more keys, which `--json`
 
 - `episode_job`: null when no job was needed, else `{episode, job, ok, sha, interrupted,
   error, failing, logs}`, where `episode` is the number of the episode the job was run for.
-- `red_episode`: null when no episode is open at the end, else `{episode, source}`.
+- `red_episode`: null when no episode is open at the end, else `{episode, source}`. It is read
+  when the command ends, on every path, including those that stop at step 2 or 3.
+  `red_episode` is null when `agentic.red_main.enabled` is false.
 
 The text output (`cli_queue.py`, `queue_sentinel_run`) adds one line for `episode_job`, naming
 the job and the episode number:
 
 | Job result | Line says |
 |---|---|
-| green, that episode closed | episode closed, held merges are released |
+| green, that episode closed | episode closed; "held merges are released" only when `red_episode` is null |
+| green, but that episode is still open (the close was not written) | episode stays open; see the `red_main_failed` journal entry |
 | red | episode stays open, with the failing ids |
 | not finished or interrupted | episode stays open, with the error or "interrupted" |
 | job not configured | episode stays open; `nw queue sentinel clear --project P` |
 
-If `red_episode` names an episode other than the one in `episode_job`, one more line says that
-it is open, with its source.
+If `red_episode` is not null and `episode_job` is null or names another episode, one more line
+says that the episode is open, with its source.
 
-Exit code: 0 only when the close run is green and `episode_job` is either null or has `ok`
-True. Otherwise 1.
+Exit code: with `confirm_episode`, exit 0 only when the close run is green, `episode_job` is
+either null or has `ok` True, and `red_episode` is null. Otherwise 1. A green run can leave an
+episode open in two ways: `on_green` promoted a pending red of another source, or the close was
+not written (`redmain.on_green` raised `OSError` or `ValueError`, which `cadence._finished` and
+`sentinel.settle` only journal as `red_main_failed`).
 
 The command's help says that it also runs the cadence job of an open cadence episode.
 
@@ -139,7 +145,7 @@ that `nw queue sentinel run --project <P>` runs that source by hand.
 
 ## Acceptance criteria
 
-- [ ] With an open `cadence:<job>` episode, a green close run and a green job,
+- [ ] With an open `cadence:<job>` episode, no pending red, a green close run and a green job,
       `nw queue sentinel run` closes the episode, appends `red_main_cleared` (with
       `source: cadence:<job>` and the tested sha) and a `cadence` event with `reason: manual`,
       withdraws the episode's escalation, and exits 0.
@@ -148,6 +154,8 @@ that `nw queue sentinel run --project <P>` runs that source by hand.
       the close run's result in the output, and the command exits 1.
 - [ ] A red close run with a green job closes the cadence episode, opens the deferred sentinel
       episode, reports it in `red_episode`, and exits 1.
+- [ ] If any red episode is open when the command ends (one promoted by the job's green, or one
+      whose close failed to write), the output names it and the command exits 1.
 - [ ] A green close run that closes a sentinel episode runs no job when nothing is pending, and
       runs the promoted job when a `cadence:<job>` red was pending.
 - [ ] No job runs when the close run was interrupted, when `agentic.red_main.enabled` is false,
@@ -168,6 +176,12 @@ that `nw queue sentinel run --project <P>` runs that source by hand.
     close result still printed, exit 1;
   - red close gates with a green job: cadence episode closed, sentinel episode open and
     reported, exit 1;
+  - green job with a pending red of a second cadence job: the first episode closes, the
+    promoted one is named in `red_episode` and the text output, its job does not run, "held
+    merges are released" is not printed, exit 1;
+  - failed write: `redmain.on_green` raising `OSError`, once after a green job on a cadence
+    episode and once inside `sentinel.settle` on a sentinel episode: the episode stays open and
+    is named in the output, `red_main_failed` is journalled, exit 1;
   - sentinel episode: closed by the close run, no job; with a pending cadence red, the job runs
     and closes the promoted episode;
   - interrupted close run, red-main disabled, and `SN.run` without `confirm_episode`: no job;
