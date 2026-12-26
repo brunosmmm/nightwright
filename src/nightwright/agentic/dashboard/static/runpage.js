@@ -5,7 +5,6 @@
 (function () {
   "use strict";
 
-  var lib = typeof window !== "undefined" ? window.nwFlow : require("./flow.js");
   var SVG_NS = "http://www.w3.org/2000/svg";
 
   var BUILD = ["implement", "gate", "review", "close"];
@@ -46,6 +45,13 @@
   function count(n, one, many) { return n + " " + (n === 1 ? one : many || one + "s"); }
   function usd(v) { return "$" + (num(v) || 0).toFixed(2); }
   function at(ts) { var t = Date.parse(ts); return isNaN(t) ? null : t; }
+  /* SPEC-0672: a duration as the campaign page says it, rounded as the mockup's `dur` */
+  function dur(s) {
+    if (num(s) === null) return "";
+    if (s < 60) return Math.round(s) + "s";
+    if (s < 3600) return Math.round(s / 60) + "m";
+    return Math.floor(s / 3600) + "h " + Math.round(s % 3600 / 60) + "m";
+  }
   function seconds(visits) {
     return visits.reduce(function (sum, v) {
       var a = at(v.start), b = at(v.end);
@@ -75,18 +81,21 @@
     });
     var time = !facts ? [] : rows(STAGES).concat(rows(APART).filter(function (r) { return r.seconds > 0; }));
     var timeText = !facts ? "time per stage not available" :
-      time.map(function (r) { return r.name + " " + lib.duration(r.seconds); }).join(" · ");
+      time.map(function (r) { return r.name + " " + dur(r.seconds); }).join(" · ");
     var costText = cost === null ? "cost not available" : usd(cost) + (cap === null ? " · no cap" : " of " + usd(cap));
     return {
       label: s ? s.label || doc.campaign : doc.campaign, title: s ? s.title || "" : "",
       state: s ? capital(words(s.state).toLowerCase()) : "state not available",
-      wall: wall === null ? "time not available" : lib.duration(wall),
+      wall: wall === null ? "time not available" : dur(wall),
       time: time, timeText: timeText, cost: costText,
+      spent: cost === null ? "cost not available" : usd(cost), of: cap === null ? "no cap" : "of $" + cap,
       costDetail: costText + (typical === null ? "" : " · typical campaign " + usd(typical)),
       fill: cap === null || cost === null ? null : Math.min(cost / cap, 1),
       tick: cap === null || typical === null ? null : Math.min(typical / cap, 1),
       near: cap !== null && cost / cap >= 0.8,
-      gaps: gaps
+      gaps: gaps,
+      costTip: cost === null ? [] : [usd(cost) + (cap === null ? ", no cap" : " of the " + usd(cap) + " cap"),
+                                     typical === null ? "" : "Typical campaign: " + usd(typical)]
     };
   }
 
@@ -150,10 +159,9 @@
     var back = findings.filter(function (f) {
       return REVIEW_NODES.indexOf(f.node) >= 0 && list(f.loops).indexOf(n) >= 0 && !isWaived(f);
     }).length;
-    var text = count(back, "finding") + " back";
-    if (scored(review)) text += " · " + scored(review);
-    if (review.failed_on_score) text += " · all reviewers passed";
-    return { from: "review", text: text };
+    return { from: "review", open: back, text: "sent back with " + count(back, "open finding") + ", " +
+      (scored(review) || "review asked for fixes") +
+      (review.failed_on_score ? " · all reviewers passed" : "") };
   }
 
   function box(id, node, title, lines, more) {
@@ -204,7 +212,11 @@
     var packet = art.entry ? art.entry.packet : null, coll = art.entry ? art.entry.collation : null;
     var anyPacket = packet || (good(doc.artifacts) ?
       list(doc.artifacts.loops).map(function (l) { return l.packet; }).filter(Boolean).pop() : null);
-    var implement = phase("implement"), gating = phase("gate"), closing = phase("close");
+    /* a gate triage of the final checks is closing work, not another run of the gates */
+    var shut = false, triaging = [];
+    visits.forEach(function (v) { if (v.phase === "close") shut = true; else if (shut && v.phase === "gate") triaging.push(v); });
+    var implement = phase("implement"), closing = phase("close");
+    var gating = phase("gate").filter(function (v) { return triaging.indexOf(v) < 0; });
     var boxes = out.boxes;
 
     var drafts = runsAt(spec, "spec_write").length;
@@ -217,7 +229,7 @@
     if (implement.length) {
       var late = !!impl && impl.timed_out === true;
       boxes.push(box("implement", "implement", "Implement",
-        [lib.duration(seconds(implement)), late ? "timed out" : impl ? said(impl) : ""],
+        [dur(seconds(implement)), late ? "timed out" : impl ? said(impl) : ""],
         { time: seconds(implement), bad: late }));
     } else boxes.push(notYet("implement", "implement", "Implement"));
 
@@ -225,7 +237,7 @@
     if (gating.length) {
       var gate = last(gates);
       boxes.push(box("gates", "gate_run", "Gates",
-        [!gate ? "no result" : gate.ok ? "✓ passed" : "✗ failed", lib.duration(seconds(gating))],
+        [!gate ? "no result" : gate.ok ? "✓ passed" : "✗ failed", dur(seconds(gating))],
         { time: seconds(gating), bad: !!gate && gate.ok === false }));
     } else boxes.push(notYet("gates", "gate_run", "Gates"));
 
@@ -268,12 +280,12 @@
 
     if (closing.length) {
       var check = last(gatesIn(facts, closing));
-      var title = state === "MERGED" && n === newest ? "Merged" : "Closing";
+      var title = state === "MERGED" ? "Merged" : "Closing";
       boxes.push(box("close", "close", title,
-        [lib.duration(seconds(closing)), !check ? "final checks" : check.ok ? "checks ok" : "checks failed"],
+        [dur(seconds(closing)), !check || (check.ok && state !== "MERGED") ? "final checks" : check.ok ? "final checks ok" : "checks failed"],
         { time: seconds(closing), bad: !!check && check.ok === false }));
     } else {
-      boxes.push(notYet("close", "close", state === "MERGED" && n === newest ? "Merged" : "Closing"));
+      boxes.push(notYet("close", "close", state === "MERGED" ? "Merged" : "Closing"));
     }
 
     var unfinished = !flow.finished && ["MERGED", "HANDED_OFF", "ABANDONED"].indexOf(state) < 0;
@@ -296,21 +308,28 @@
     var waived = findings.filter(function (f) {
       return isWaived(f) && Math.max.apply(null, list(f.loops)) === n;
     }).length;
+    var rt = runsAt(visits, "review_triage");
+    var passedOn = !rt.length && reached && (n !== newest || closing.length > 0 || !unfinished);
+    var took = rt.reduce(function (s, r) { return s + (num(r.duration_s) || 0); }, 0);
+    var spentT = rt.reduce(function (s, r) { return s + (num(r.cost_usd) || 0); }, 0);
     step("review_triage", "Triage",
-         runsAt(visits, "review_triage").length ? [waived ? waived + " waived" : "no waivers"] : null,
-         closing.length > 0, ahead, { name: "Review triage" });
+         rt.length ? [waived ? waived + " waived" : "no waivers", took ? dur(took) + ", " + usd(spentT) : ""] :
+           passedOn ? ["no waivers", "all passed on"] : null,
+         closing.length > 0, ahead, { name: "Review triage", idle: passedOn });
     var dg = last(runsAt(visits, "divergence"));
-    step("divergence", "Divergence", dg ? [words(said(dg) || "ran")] : null, closing.length > 0, ahead);
+    step("divergence", "Divergence", dg ? [words(said(dg) || "ran")] : null,
+         closing.length > 0 || n !== newest, ahead);
 
     /* gate triage after closing, told by the order of visits: a Definition-of-Done failure leaves
        no failed gate event. Earlier gate visits are looked past: a wait or a park splits a triage */
-    var after = null, regated = false;
+    var after = null, regated = 0;
     list(facts.visits).forEach(function (v) {
-      if (v.round === n && after === "close" && runsAt([v], "gate_triage").length) regated = true;
+      if (v.round === n && after === "close" && runsAt([v], "gate_triage").length) { regated += 1; after = "gate"; }
       if (v.phase !== "gate" && BUILD.indexOf(v.phase) >= 0) after = v.phase;
     });
     if (regated) {
-      out.regate = { text: "final checks failed" + (state === "MERGED" && n === newest ? ", then merged" : "") };
+      out.regate = { text: "final checks failed " + (regated === 1 ? "once" : regated === 2 ? "twice" : regated + " times") +
+                     (state === "MERGED" && n === newest ? ", then merged" : "") };
     }
 
     /* SPEC-0650: the runs behind each box, for the pane */
@@ -390,26 +409,24 @@
       if (b.id.indexOf("rev:") === 0) reviewers.push(b);
       if (b.time !== null) most = Math.max(most, b.time);
     });
-    /* SPEC-0662: never below its smallest height (a shorter host scrolls); a phone's is fixed */
+    /* SPEC-0672: the mockup's measures. SPEC-0662: never below a smallest height; a phone's is fixed */
     var extra = 48 * Math.max(0, reviewers.length - 3);
     var W = Math.max(1200, opts.width || 0);
     var H = opts.narrow ? 340 + extra : Math.max(250 + extra, opts.height || 0);
-    var tight = H < 290;
-    var nw = Math.min(116, W * 0.085), rw = Math.min(222, W * 0.168);
+    var nw = Math.min(116, W * 0.08), rw = Math.min(222, W * 0.168);
     var gap = (W - 28 - nw * 7 - rw) / 7;
     var X = [], x = 14, i;
     for (i = 0; i < 8; i += 1) { X.push(x); x += (i === 4 ? rw : nw) + gap; }
-    var nh = tight ? 84 : 92, small = opts.narrow ? 44 : tight ? 36 : 40, under = tight ? 6 : 10;
-    /* the main row moves up when the lines under it need the room */
-    var top = 26, bottom = H - 46, mid = Math.min((top + bottom) / 2, H - 57 - small - under - nh / 2);
-    var low = mid + nh / 2 + under;
+    var top = 26, bottom = H - 46, mid = (top + bottom) / 2, nh = 92;
+    var small = opts.narrow ? 44 : Math.max(39, Math.min(50, (H - 292) * 0.1 + 40));
+    var low = mid + nh / 2 + 10;
     var svg = el("svg", "run-graph", { viewBox: "0 0 " + W + " " + H, width: W, height: H });
     svg.appendChild(el("rect", "run-frame", { x: X[3] - 12, y: 4, width: X[6] + nw - X[3] + 24, height: bottom - 4, rx: 8 }));
     svg.appendChild(el("text", "run-title", { x: X[3], y: 20 }, "Review"));
 
     var free = bottom - top - 16, rows = reviewers.length;
     var rh = Math.min(66, (bottom - top - 32) / Math.max(3, rows));
-    var space = rows > 1 ? Math.min((free - rows * rh) / (rows - 1), 24) : 0;
+    var space = rows > 1 ? Math.min((free - rows * rh) / (rows - 1), 40) : 0;
     var first = top + 8 + (free - rows * rh - space * (rows - 1)) / 2;
 
     function path(cls, d, width) {
@@ -421,68 +438,70 @@
       var m = (x1 + x2) / 2;
       return path(cls || "run-line", "M" + x1 + " " + y1 + "C" + m + " " + y1 + " " + m + " " + y2 + " " + x2 + " " + y2, width);
     }
-    /* SPEC-0662: blue where work was carried, that is, where the step it leads to is not faint */
-    function carried(id, also) { return also || (byId[id] && !byId[id].off) ? " is-carried" : ""; }
-    function line(id) { return "run-line" + carried(id); }
-    curve(X[0] + nw, mid, X[1], mid, 1.5, line("implement"));
-    curve(X[1] + nw, mid, X[2], mid, 1.5, line("gates"));
-    curve(X[2] + nw, mid, X[3], mid, 1.5, line("packet"));
+    /* SPEC-0672: the mockup's `flow()`: blue along the main row, grey into Closing and to a step
+       that did not run */
+    var line = "run-line is-carried";
+    function stemLine(id) { return "run-line" + (byId[id] && !byId[id].off && !byId[id].idle ? " is-carried" : ""); }
+    curve(X[0] + nw, mid, X[1], mid, 1.5, line);
+    curve(X[1] + nw, mid, X[2], mid, 1.5, line);
+    curve(X[2] + nw, mid, X[3], mid, 1.5, line);
     reviewers.forEach(function (b, k) {
       var y = first + k * (rh + space) + rh / 2;
-      curve(X[3] + nw, mid, X[4], y, 1.5, line(b.id));
+      curve(X[3] + nw, mid, X[4], y, 1.5, line);
       var into = mid + (k - (rows - 1) / 2) * 13;
-      curve(X[4] + rw, y, X[5], into, b.found === undefined ? 1.5 : lineWidth(b.found), line("collator") + " run-found")
+      curve(X[4] + rw, y, X[5], into, b.found === undefined ? 1.5 : lineWidth(b.found), line + " run-found")
         .setAttribute("data-from", b.id);
     });
-    curve(X[5] + nw, mid, X[6], mid, lineWidth(model.kept || 0),
-          "run-line run-kept" + carried("review_triage", model.kept > 0));
-    curve(X[6] + nw, mid, X[7], mid, 1.5, line("close"));
-    function stem(column, y1, y2, id) {
+    curve(X[5] + nw, mid, X[6], mid, lineWidth(model.kept || 0), line + " run-kept");
+    curve(X[6] + nw, mid, X[7], mid, 1.5, "run-line");
+    function stem(column, y1, y2, cls) {
       var cx = X[column] + nw / 2;
-      path(line(id), "M" + cx + " " + y1 + "V" + y2, 1.5);
+      path(cls, "M" + cx + " " + y1 + "V" + y2, 1.5);
     }
-    stem(0, mid + nh / 2, low, "spec_review");
-    stem(2, mid + nh / 2, low, "gate_triage");
-    var above = mid - nh / 2 - (tight ? 6 : 8) - small;
-    stem(6, above + small, mid - nh / 2, "divergence");
+    stem(0, mid + nh / 2, low, stemLine("spec_review"));
+    stem(2, mid + nh / 2, low, stemLine("gate_triage"));
+    var above = mid - nh / 2 - 10 - small;
+    stem(6, above + small, mid - nh / 2, "run-line");
 
     function chip(cx, cy, text, cls) {
-      var w = text.length * 6.6 + 14;
+      var w = text.length * 6.6 + 12;
       cx = Math.max(w / 2 + 2, Math.min(W - w / 2 - 2, cx));
-      svg.appendChild(el("rect", "run-chip", { x: cx - w / 2, y: cy - 10, width: w, height: 20, rx: 10 }));
+      svg.appendChild(el("rect", "run-chip", { x: cx - w / 2, y: cy - 10, width: w, height: 19, rx: 9 }));
       svg.appendChild(el("text", cls, { x: cx, y: cy + 4, "text-anchor": "middle" }, text));
     }
     if (model.back) {
       var by = model.back.from, to = X[1] + nw / 2, y = H - 20, from, head;
+      var wide = model.back.open === undefined ? 3 : Math.max(2.5, Math.min(20, model.back.open * 2));
       if (by === "gates") {      /* out of the box's side and down the gap: Gate triage is below */
         var side = X[2] + nw, start = mid + 30;
         from = side + (gap - 12) / 2;
         head = "M" + side + " " + start + "H" + (from - 8) + "Q" + from + " " + start + " " + from + " " + (start + 8);
       } else {
-        /* from Closing, the thin line below has the middle of the box */
+        /* from Closing, the line below has the middle of the box */
         from = (by === "close" ? X[7] + (model.regate ? 24 : 0) : X[6]) + nw / 2;
         head = "M" + from + " " + (mid + nh / 2);
       }
       path("run-back", head + "V" + (y - 10) + "Q" + from + " " + y + " " + (from - 10) + " " + y +
-           "H" + (to + 10) + "Q" + to + " " + y + " " + to + " " + (y - 10) + "V" + (mid + nh / 2 + 8), 3);
-      svg.appendChild(el("path", "run-arrow", { d: "M" + (to - 7) + " " + (mid + nh / 2 + 10) + "h14l-7 -10z" }));
+           "H" + (to + 10) + "Q" + to + " " + y + " " + to + " " + (y - 10) + "V" + (mid + nh / 2 + 7), wide);
+      svg.appendChild(el("path", "run-arrow", { d: "M" + (to - wide / 2 - 6) + " " + (mid + nh / 2 + 10) + "h" + (wide + 12) +
+                                                  "l" + -(wide / 2 + 6) + " -10z" }));
       chip((from + to) / 2, y, "↩ " + model.back.text, "run-back-text");
     }
-    if (model.regate) {          /* Closing to Gate triage, in a lane above the send-back line's */
-      var out = X[7] + nw / 2, back = X[2] + nw / 2, lane = H - 41, foot = low + small;
-      path("run-regate", "M" + out + " " + (mid + nh / 2) + "V" + (lane - 6) + "Q" + out + " " + lane + " " + (out - 6) + " " + lane +
-           "H" + (back + 6) + "Q" + back + " " + lane + " " + back + " " + (lane - 6) + "V" + (foot + 8), 1.5);
-      svg.appendChild(el("path", "run-arrow", { d: "M" + (back - 7) + " " + (foot + 10) + "h14l-7 -10z" }));
-      chip((X[3] + X[6] + nw / 2) / 2, lane, model.regate.text, "run-regate-text");
+    if (model.regate) {          /* Closing to Gate triage */
+      var out = X[7] + nw / 2, back = X[2] + nw / 2, lane = model.back ? H - 41 : H - 20, foot = low + small;
+      path("run-regate", "M" + out + " " + (mid + nh / 2) + "V" + (lane - 10) + "Q" + out + " " + lane + " " + (out - 10) + " " + lane +
+           "H" + (back + 10) + "Q" + back + " " + lane + " " + back + " " + (lane - 10) + "V" + (foot + 8), 3);
+      svg.appendChild(el("path", "run-arrow", { d: "M" + (back - 7) + " " + (foot + 10) + "h14l-7 -8z" }));
+      chip((out + back) / 2, lane, "↩ " + model.regate.text, "run-regate-text");
     }
-    if (model.letThrough) {      /* below the line into Closing, short of its own red line */
-      var into = X[7] - gap / 2, below = mid + nh / 2 + 16;
+    if (model.letThrough) {      /* the mockup's chip, below the line into Closing */
+      var into = X[7] - gap / 2, below = mid + nh / 2 + 18;
       path("run-leader", "M" + into + " " + mid + "V" + (below - 10), 1);
-      chip(X[7] + nw / 2 - 8 - (model.letThrough.length * 6.6 + 14) / 2, below, model.letThrough, "run-through-text");
+      chip(X[7] - 6 - (model.letThrough.length * 6.6 + 12) / 2, below, model.letThrough, "run-through-text");
     }
 
     function node(b, left, y, width, height) {
-      var g = el("g", "run-node" + (b.off ? " is-off" : "") + (b.bad ? " is-bad" : "") + (b.now ? " is-now" : "") +
+      var g = el("g", "run-node" + (b.off ? " is-off" : "") + (b.idle ? " is-idle" : "") + (b.bad ? " is-bad" : "") + (b.now ? " is-now" : "") +
                  (opts.selected === b.id ? " is-on" : ""), { "data-box": b.id });
       control(g, "box:" + b.id, (b.name || b.title) + ": " + b.lines.filter(Boolean).join(", ") +
               (b.now ? ", current" : ""), function () { opts.onBox(b); }, !!opts.watch);
@@ -499,24 +518,24 @@
       var left = X[COLUMN[b.id]], sub = b.id === "spec_review" || b.id === "gate_triage" || b.id === "divergence";
       var y = b.id === "divergence" ? above : sub ? low : mid - nh / 2;
       var g = node(b, left, y, nw, sub ? small : nh);
-      text(g, "run-title", left + 8, y + (sub ? 16 : 21), b.title);
-      text(g, sub ? "run-muted" : "run-text", left + 8, y + (sub ? 31 : 42), b.lines[0] || "");
-      if (!sub && b.lines[1]) text(g, "run-muted", left + 8, y + 60, b.lines[1]);
-      if (!sub && b.lines[2]) text(g, "run-muted", left + 8, y + 76, b.lines[2]);
+      text(g, "run-title", left + 10, y + (sub ? 16 : 21), b.title);
+      text(g, sub ? "run-muted" : "run-text", left + 10, y + (sub ? 31 : 42), b.lines[0] || "");
+      if (!sub && b.lines[1]) text(g, "run-muted", left + 10, y + 60, b.lines[1]);
+      if (!sub && b.lines[2]) text(g, "run-muted", left + 10, y + 76, b.lines[2]);
       if (!sub && b.time !== null && most > 0) {
-        g.appendChild(el("rect", "run-time-track", { x: left + 8, y: y + nh - 15, width: nw - 16, height: 6, rx: 1 }));
-        g.appendChild(el("rect", "run-time", { x: left + 8, y: y + nh - 15, width: Math.max(2, (nw - 16) * b.time / most), height: 6, rx: 1 }));
+        g.appendChild(el("rect", "run-time-track", { x: left + 10, y: y + nh - 15, width: nw - 20, height: 6, rx: 1 }));
+        g.appendChild(el("rect", "run-time", { x: left + 10, y: y + nh - 15, width: Math.max(2, (nw - 20) * b.time / most), height: 6, rx: 1 }));
       }
     });
     reviewers.forEach(function (b, k) {
       var y = first + k * (rh + space), left = X[4];
       var g = node(b, left, y, rw, rh);
-      text(g, "run-title", left + 10, y + 18, b.title);
-      text(g, "run-score" + (b.good ? " is-ok" : b.bad ? " is-fail" : ""), left + rw - 10, y + 18, b.lines[0], "end");
-      if (b.persona && !b.marks.length) text(g, "run-muted", left + 10, y + rh - 9, "nothing raised");
+      text(g, "run-title", left + 10, y + 20, b.title);
+      text(g, "run-score" + (b.good ? " is-ok" : b.bad ? " is-fail" : ""), left + rw - 10, y + 20, b.lines[0], "end");
+      if (b.persona && !b.marks.length) text(g, "run-muted", left + 10, y + rh - 13, "nothing raised");
       var slots = Math.max(1, Math.floor((rw - 18) / MARK_STEP));
       var shown = b.marks.length > slots ? slots - 1 : b.marks.length;
-      var cy = y + rh - Math.min(14, rh * 0.27);
+      var cy = y + rh - Math.min(17, rh * 0.27);
       b.marks.slice(0, shown).forEach(function (m, j) {
         /* on a phone marks are too close to be targets: the box under them opens the list */
         var cx = left + 18 + j * MARK_STEP, s = el("g", "run-mark is-" + m.kind + (opts.narrow ? " is-still" : ""), {});
@@ -542,7 +561,7 @@
   }
 
   var api = { runModel: runModel, drawFlow: drawFlow, lineWidth: lineWidth, good: good, kind: kind, words: words,
-              isWaived: isWaived, personaName: personaName, runsById: runsById, roundNumbers: roundNumbers, STAGES: STAGES,
+              isWaived: isWaived, dur: dur, personaName: personaName, runsById: runsById, roundNumbers: roundNumbers, STAGES: STAGES,
               BUILD: BUILD, REVIEW_NODES: REVIEW_NODES };
   if (typeof window !== "undefined") window.nwRun = api;
   else module.exports = api;

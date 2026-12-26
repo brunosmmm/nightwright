@@ -28,7 +28,7 @@ test("one round: rows, bars placed and sized in real time, a band, no round colu
   const m = P.chartModel(d);
   assert.deepEqual(m.rows.map((r) => r[1]), ["Spec", "Implement", "Gates", "Review", "Closing"]);
   assert.deepEqual(m.bars.map((b) => [b.row, b.x0, b.x1]), [["spec", 0, 0.25], ["implement", 0.25, 0.75], ["gate", 0.75, 1]]);
-  assert.deepEqual(m.bands, [{ n: 1, x0: 0.25, x1: 1 }]);
+  assert.deepEqual(m.bands, [{ n: 1, x0: 0, x1: 1 }]);      // the spec's time is round 1's
   assert.ok(m.ticks.length > 1 && m.ticks.length <= 7);
   assert.deepEqual(P.paneModel(d).rounds, []);
   assert.deepEqual(P.paneModel(d).groups[0].rows[0].cells, []);
@@ -39,7 +39,7 @@ test("four rounds have a band and a column each; spec only and no visits", () =>
   assert.deepEqual(P.chartModel(d).bands.map((b) => b.n), [1, 2, 3, 4]);
   assert.deepEqual(P.paneModel(d).rounds, [1, 2, 3, 4]);
   const spec = P.chartModel(doc([visit("spec", 1, 0, 5), visit("queue", 1, 5, 6)]));
-  assert.deepEqual([spec.bands, spec.bars.map((b) => [b.row, b.faint])], [[], [["spec", false], ["spec", true]]]);
+  assert.deepEqual([spec.bands, spec.bars.map((b) => [b.row, b.faint])], [[], [["spec", false]]]);      // the wait is the bar before's
   assert.deepEqual(P.chartModel(doc([])).bars, []);
 });
 
@@ -49,7 +49,7 @@ test("parked, waiting and other visits sit in the stage before; hatched and fain
   d.facts.parks = [{ ts: ts(10), reason: "budget_cap", detail: "out of money" }];
   const bars = P.chartModel(d).bars;
   assert.deepEqual(bars.map((b) => [b.row, b.parked, b.faint]),
-    [["implement", false, false], ["implement", true, false], ["implement", false, true], ["implement", false, true]]);
+    [["implement", false, false], ["implement", true, false], ["implement", false, true]]);
   assert.equal(bars[1].park.reason, "budget_cap");
 });
 
@@ -129,7 +129,7 @@ test("the chart: bars at least 4px on the time scale, controls, hatch and no inl
   const bars = svg.find((e) => e.classList.contains("tc-bar"));
   const rects = bars.map((g) => g.find((e) => e.tag === "rect")[0]);
   assert.deepEqual(rects.map((r) => [Number(r.getAttribute("x")), Number(r.getAttribute("width"))]),
-    [[76, 200], [276, 200], [472, 4]]);
+    [[84, 194], [278, 194], [468, 4]]);
   assert.equal(rects[1].getAttribute("fill"), "url(#run-hatch)");
   assert.equal(bars[0].textContent, "50m, timed out");
   assert.deepEqual(bars.map((g) => g.classList.contains("is-bad")), [true, false, false]);

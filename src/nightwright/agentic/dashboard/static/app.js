@@ -1983,7 +1983,7 @@ function createApp(env) {
     dv.doc = null;
     dv.open = {};
     dv.raw = false;
-    dv.sel = dv.round = dv.identSig = dv.runSig = dv.notesSig = dv.legendSig = null;
+    dv.sel = dv.round = dv.identSig = dv.runSig = dv.notesSig = null;
     dv.stack = [];
     dv.hl = dv.chartSig = dv.paneSig = dv.shownPark = null;
     dv.chart = false;
@@ -2001,7 +2001,7 @@ function createApp(env) {
     dv.cardSig = null;
     if (cid) {
       put("drill-ident", [el("strong", "ident-label", cid)]);
-      ["drill-state", "drill-rounds", "drill-legend", "drill-notes", "drill-draw", "drill-chart", "drill-pane"].forEach(function (id) { if ($(id)) put(id, []); });
+      ["drill-state", "drill-rounds", "drill-notes", "drill-draw", "drill-chart", "drill-pane"].forEach(function (id) { if ($(id)) put(id, []); });
       loadDrill();
     }
   }
@@ -2044,7 +2044,7 @@ function createApp(env) {
       dv.doc = body;
       renderDrill();
       dv.updated = clockS(serverNow());
-      setText("drill-updated", "updated " + dv.updated);
+      setText("drill-updated", "");
       var run = body.current_run;
       if (run && (run !== dv.tail.run || (!dv.tail.ctrl && !dv.tail.ended && dv.tail.retry === null))) openTail(run);
     })().finally(function () {
@@ -2465,7 +2465,7 @@ function createApp(env) {
   /* the identity or notes item that is open, as its button's name */
   function openName() {
     var first = dv.stack[0];
-    return first && ["ident", "notes", "legend"].indexOf(first.item.type) >= 0 ? first.item.name : null;
+    return first && ["ident", "notes"].indexOf(first.item.type) >= 0 ? first.item.name : null;
   }
 
   /* not reached and nothing to say about it */
@@ -2540,13 +2540,14 @@ function createApp(env) {
 
   function toggleIdent(name) {
     if (openName() === name) return clearItems();
-    openOutside({ type: name === "notes" || name === "legend" ? name : "ident", name: name }, "ident-" + name);
+    openOutside({ type: name === "notes" ? name : "ident", name: name }, "ident-" + name);
   }
 
   function identButton(name, cls, tip, label, kids) {
     var b = keyed("ident-" + name, button("", "ident-btn " + cls, function () { toggleIdent(name); }));
     b.setAttribute("data-k", "ident-" + name);
-    b.setAttribute("title", tip);
+    if (name === "time" || name === "cost") watch(b, "ident-" + name);    /* its own preview */
+    else b.setAttribute("title", tip);
     b.setAttribute("aria-label", label);
     b.setAttribute("aria-expanded", openName() === name ? "true" : "false");
     kids.forEach(function (k) { b.appendChild(k); });
@@ -2557,7 +2558,7 @@ function createApp(env) {
     var sig = JSON.stringify([i, openName()]);
     if (sig === dv.identSig) return;
     dv.identSig = sig;
-    var gauge = [el("span", "", (i.near ? "▲ " : "") + i.cost)];
+    var gauge = [el("b", "", (i.near ? "▲ " : "") + i.spent)];
     if (i.fill !== null) {
       var bar = el("span", "cost-bar ident-gauge" + (i.near ? " is-near" : ""));
       bar.setAttribute("aria-hidden", "true");
@@ -2570,10 +2571,11 @@ function createApp(env) {
       if (i.tick !== null) part("cost-tick", "left", i.tick);
       gauge.push(bar);
     }
+    gauge.push(el("span", "ident-of muted", i.of));
     var title = el("span", "ident-title", i.title);
     title.setAttribute("title", i.title);
     putKeepingFocus("drill-ident", [el("strong", "ident-label", i.label), title, el("span", "ident-state", i.state),
-      identButton("time", "ident-time", i.timeText, "Total time " + i.wall + "; time per stage", [el("span", "", i.wall)]),
+      identButton("time", "ident-time", i.timeText, "Total time " + i.wall + "; time per stage", [el("b", "", i.wall)]),
       identButton("cost", "ident-cost", i.costDetail, "Cost " + i.cost + "; cost, cap and typical cost", gauge)]
       .concat(i.gaps.length ? [identButton("gaps", "ident-gaps msg err", "ledger incomplete: " + i.gaps.join("; "),
                                            "ledger incomplete; the gaps", [el("span", "", "ledger incomplete")])] : []));
@@ -2592,41 +2594,6 @@ function createApp(env) {
     var label = "Notes (" + n + ")";
     putKeepingFocus("drill-notes", n ? [identButton("notes", "tl-toggle", "Other transitions, unplaced runs and gaps", label,
                                                     [el("span", "", label)])] : []);
-  }
-
-  /* SPEC-0662: the campaign page's own legend, in the pane */
-  function renderLegend() {
-    var sig = String(openName() === "legend");
-    if (sig === dv.legendSig) return;
-    dv.legendSig = sig;
-    putKeepingFocus("drill-legend", [identButton("legend", "tl-toggle", "What the marks mean", "Legend",
-                                                 [el("span", "", "Legend")])]);
-  }
-
-  var LEGEND = [
-    ["", "pane-sev is-hi", "", "finding: blocker, critical, major or must fix"],
-    ["", "pane-sev is-minor", "", "finding: minor"],
-    ["", "pane-sev is-nit", "", "finding: nit"],
-    ["", "", "✓", "round that passed review"],
-    ["", "", "↩", "round that was sent back"],
-    ["is-thick", "", "", "a thicker line passed on more findings"],
-    ["is-blue", "", "", "blue line: work was carried along it"],
-    ["is-grey", "", "", "grey line: nothing went this way"],
-    ["is-faint", "", "", "faint dashed step: it did not run"],
-    ["is-red", "", "", "red line: sent back, or checked again after closing"],
-    ["is-late", "", "", "bar of a visit that timed out"],
-    ["is-parked", "", "", "bar of a parked wait"],
-    ["", "", "◆", "a decision"]];
-
-  function legendItem() {
-    return [el("h3", "", "Legend")].concat(LEGEND.map(function (x) {
-      var p = el("p", "legend-item"), key = el("span", "run-key" + (x[0] ? " " + x[0] : ""), x[2]);
-      key.setAttribute("aria-hidden", "true");
-      if (x[1]) key.appendChild(el("span", x[1]));
-      p.appendChild(key);
-      p.appendChild(el("span", "", x[3]));
-      return p;
-    }));
   }
 
   /* a host's inner size in whole pixels, never a fraction more: that would bring a scrollbar */
@@ -2652,8 +2619,7 @@ function createApp(env) {
       b.setAttribute("aria-pressed", r.n === m.round ? "true" : "false");
       return b;
     });
-    if (nodes.length) nodes.unshift(el("span", "muted", "Round"));
-    putKeepingFocus("drill-rounds", nodes);
+        putKeepingFocus("drill-rounds", nodes);
   }
 
   /* redrawn only when what it shows changes, its host's size included; the scroll position and
@@ -2664,7 +2630,6 @@ function createApp(env) {
     var m = runLib.runModel(d, dv.round);
     renderIdent(m.identity);
     renderNotes(m);
-    renderLegend();
     var host = $("drill-draw"), thin = narrow(), room = roomIn(host);
     var sig = JSON.stringify([m.ok, m.rounds, m.round, m.boxes, m.back, m.letThrough, m.regate, m.kept, room.width,
                               thin ? "narrow" : room.height, dv.sel],
@@ -2787,6 +2752,7 @@ function createApp(env) {
     var bar = panelsLib.chartModel(dv.doc).bars.filter(function (b) { return b.key === key; })[0];
     dv.sel = null;
     dv.stack = [];
+    if (!bar && !narrow()) return;      /* SPEC-0672: a decision is its preview; touch opens it */
     pushItem({ type: bar ? "bar" : "decision", key: key }, key);
     if (bar) {
       var rm = runLib.runModel(dv.doc, null);
@@ -2812,7 +2778,7 @@ function createApp(env) {
     renderPane();
     renderRun();
     var hit = null;
-    ["drill-pane", "drill-draw", "drill-chart", "drill-ident", "drill-legend", "drill-notes"].forEach(function (id) {
+    ["drill-pane", "drill-draw", "drill-chart", "drill-ident", "drill-notes"].forEach(function (id) {
       if (!hit && gone.opener && $(id)) hit = findKey($(id), gone.opener);
     });
     if (!hit) return;
@@ -2874,7 +2840,7 @@ function createApp(env) {
     if (!m.ok) body.appendChild(el("p", "muted", "not available"));
     else if (!m.total) body.appendChild(el("p", "muted", "No findings recorded."));
     m.groups.forEach(function (g) {
-      body.appendChild(el("h3", "pane-group", g.title + " " + g.rows.length));
+      body.appendChild(el("h3", "pane-group", g.title + ", " + g.rows.length));
       g.rows.forEach(function (r) { body.appendChild(paneRow(r, m.rounds)); });
     });
     return [head, body];
@@ -3023,7 +2989,6 @@ function createApp(env) {
     if (it.type === "run") return runItem(d, it.id);
     if (it.type === "ident") return identItem(d, it.name);
     if (it.type === "notes") return notesItem(d);
-    if (it.type === "legend") return legendItem();
     if (it.type === "row") return rowItem(d, it.row);
     if (it.type === "all") return allItem(d);
     return null;
@@ -3044,11 +3009,7 @@ function createApp(env) {
       var m = runLib.runModel(d, it.round);
       var b = m.ok && m.boxes.filter(function (x) { return x.id === it.id; })[0];
       if (b) {
-        var whole = b.id === "spec" || b.id === "close" || b.id === "spec_review";
-        var round = whole && m.round !== null ? "round " + m.round : "";
-        var drawn = b.id === "packet" ? b.name || b.title : "";     /* headed "Review packet" */
-        itemLine(above, [drawn, round].concat(b.lines).filter(Boolean).join(" · "), "muted");
-        if (b.about) itemLine(above, b.about, "step-about");
+                        
         itemLive(above, d, entry, b.now);
         itemRuns(below, b.runs);
         itemCost(below, d, b);
@@ -3056,9 +3017,6 @@ function createApp(env) {
     } else if (it.type === "bar") {
       var bar = panelsLib.chartModel(d).bars.filter(function (x) { return x.key === it.key; })[0];
       if (bar) {
-        if (bar.phase === "spec" || bar.phase === "close") itemLine(above, bar.stage + ", round " + bar.round, "muted");
-        itemLine(above, bar.from + " to " + bar.to + " · " + bar.duration + (bar.timedOut ? " · timed out" : ""), "muted");
-        if (bar.personas.length) itemLine(above, personasText(bar.personas), "muted");
         itemLive(above, d, entry, bar.open && !bar.parked);
         itemRuns(below, bar.runs);
       }
@@ -3072,6 +3030,17 @@ function createApp(env) {
     if (!s) return;
     if (s.nwEntry) s.nwEntry.top = s.scrollTop || 0;
     else dv.listTop = s.scrollTop || 0;
+  }
+
+  /* SPEC-0672: the mockup lists no runs in an opened item; they stay, folded, as the way to one */
+  function runsFold(entry, nodes) {
+    if (!nodes.length) return [];
+    var key = JSON.stringify(entry.item) + "|runs", box = el("details", "it-more");
+    box.open = !!dv.folds[key];
+    box.addEventListener("toggle", function () { dv.folds[key] = !!box.open; });
+    box.appendChild(keyed("runs", el("summary", "", "Runs and cost")));
+    nodes.forEach(function (n) { box.appendChild(n); });
+    return [box];
   }
 
   function renderPane() {
@@ -3105,7 +3074,7 @@ function createApp(env) {
       scroll = both[1];
       var own = Array.prototype.slice.call(scroll.children), said = scroll.textContent;
       var above = extra.above.filter(function (n) { return n === tailEl || said.indexOf(n.textContent) < 0; });
-      scroll.replaceChildren.apply(scroll, above.concat(own, extra.below));
+      scroll.replaceChildren.apply(scroll, above.concat(own, runsFold(entry, extra.below)));
       scroll.nwEntry = entry;
       putKeepingFocus("drill-pane", both);
       itemsLib.fit(host);
@@ -3128,28 +3097,94 @@ function createApp(env) {
 
   /* ---- preview and highlight ---- */
 
+  /* SPEC-0672: what a preview says, as the approved mockup words it: a bold first line, the rest */
+  function spentOn(runs) {
+    var known = (runs || []).map(function (r) { return r.cost_usd; }).filter(function (c) { return typeof c === "number"; });
+    return known.length ? formatUsd(known.reduce(function (a, c) { return a + c; }, 0)) : "no cost recorded";
+  }
+  function ranFor(runs) {
+    return (runs || []).reduce(function (a, r) { return a + (typeof r.duration_s === "number" ? r.duration_s : 0); }, 0);
+  }
+  function plural(n, one) { return n + " " + one + (n === 1 ? "" : "s"); }
+
+  function boxPreview(d, m, bx) {
+    var n = m.round, name = bx.persona ? bx.title + " reviewer" : bx.name || bx.title;
+    var at_ = n === null ? "" : ", round " + n, took = runLib.dur(ranFor(bx.runs));
+    var entry = m.entry || {}, c = entry.collation, p = entry.packet;
+    if (bx.persona) {
+      var every = (d.facts && d.facts.rounds || []).map(function (r) {
+        var x = (r.reviewers || []).filter(function (y) { return y.persona === bx.persona; })[0];
+        return x && typeof x.score === "number" ? x.score : null;
+      }).filter(function (s) { return s !== null; });
+      return [name + at_, bx.lines[0], bx.runs.length ? took + ", " + spentOn(bx.runs) : "",
+              every.length ? "Every round: " + every.join(", ") : ""];
+    }
+    if (bx.id === "spec") return ["Spec", bx.runs.length ? took + ", " + spentOn(bx.runs) : "Written before this campaign"];
+    if (bx.id === "implement" && !bx.off) {
+      return [name + at_, runLib.dur(bx.time) + ", " + spentOn(bx.runs), bx.lines[1] || ""];
+    }
+    if (bx.id === "gates" && !bx.off) return [name + at_, (bx.bad ? "Failed after " : "Passed in ") + runLib.dur(bx.time)];
+    if (bx.id === "close" && !bx.off) return [bx.title, runLib.dur(bx.time) + " of final checks, rebase and merge"];
+    if (bx.id === "packet" && p) {
+      var prior = p.prior || {};
+      return ["Review packet, " + (p.mode || "round " + n), "What every reviewer is given",
+              "Earlier findings: " + (prior.open || 0) + " open, " + (prior.fixed || 0) + " fixed, " + (prior.waived || 0) + " waived"];
+    }
+    if (bx.id === "collator" && c) {
+      return [name + at_, plural(c.raised, "finding") + " came in", c.merged + " merged as duplicates",
+              (c.out_of_scope || 0) + " out of scope", c.in_scope + " kept"];
+    }
+    if (bx.id === "spec_review") {
+      return bx.off ? [name, bx.about || "", bx.lines[0]] :
+        [name, bx.runs.map(function (r) { return [r.verdict_status, runLib.dur(r.duration_s)].filter(Boolean).join(", "); }).join("\n"),
+         "Raised " + bx.lines[0]];
+    }
+    if (bx.id === "gate_triage") {
+      return bx.off ? [name, "Runs when a gate fails. No gate failed in this round"] :
+        [name + at_, "The final checks failed, so it worked out why", took + ", " + spentOn(bx.runs)];
+    }
+    if (bx.id === "review_triage") {
+      return bx.idle ? ["Review triage" + at_, "The triager had nothing to waive, so findings passed straight on"] :
+        bx.off ? [name, bx.about, bx.lines[0]] : ["Review triage" + at_, bx.lines[0] + ", each with a reason"];
+    }
+    if (bx.id === "divergence") {
+      return ["Divergence check", "Steps in when fix rounds keep raising new problems." +
+              (bx.off ? " It did not here" : " " + bx.lines[0])];
+    }
+    return [name, n === null || opensNothing(bx) ? "" : "round " + n].concat(bx.lines);
+  }
+
   function previewLines(key) {
     var d = dv.doc;
+    if (key.indexOf("ident-") === 0) {
+      var i = runLib.runModel(d, dv.round).identity;
+      if (key === "ident-time") {
+        return ["Where the time went"].concat(i.time.map(function (r) { return r.name + "  " + runLib.dur(r.seconds); }));
+      }
+      return key === "ident-cost" ? i.costTip : [];
+    }
     if (key.indexOf("box:") === 0) {
       var m = runLib.runModel(d, dv.round);
       var bx = m.ok && m.boxes.filter(function (y) { return "box:" + y.id === key; })[0];
-      if (!bx) return [];
-      /* a box that opens nothing previews only what is drawn on it, which the round is not */
-      var round = m.round === null || opensNothing(bx) ? "" : "round " + m.round;
-      return [bx.name || bx.title, round].concat(bx.lines);
+      return bx ? boxPreview(d, m, bx) : [];
     }
     if (key.indexOf("f:") === 0) {
       var f = (d.flow && d.flow.findings || []).filter(function (x) { return "f:" + x.key === key; })[0];
-      return f ? [f.title, String(f.severity || "unrated").replace(/_/g, " "), personasText(f.personas)] : [];
+      return f ? [f.title, [String(f.severity || "unrated").replace("_", " "), personasText(f.personas), f.status]
+        .filter(Boolean).join(", ")] : [];
     }
     var chart = panelsLib.chartModel(d);
     var b = chart.bars.filter(function (x) { return x.key === key; })[0];
     if (b) {
-      return [b.stage + ", round " + b.round, b.from + " to " + b.to + " · " + b.duration + (b.timedOut ? " · timed out" : ""),
-              personasText(b.personas)];
+      var said = (d.facts.steps || []).filter(function (s) {
+        var t = Date.parse(s.ts);
+        return b.visits.some(function (v) { return t >= Date.parse(v.start) && t <= Date.parse(v.end); });
+      }).slice(-3).map(function (s) { return s.text.length > 130 ? s.text.slice(0, 130) + "…" : s.text; });
+      return [(b.parked ? "Parked" : b.stage) + ", round " + b.round, b.from + " to " + b.to + ", " + b.duration,
+              b.timedOut ? "Timed out" : ""].concat(said);
     }
     var x = chart.diamonds.filter(function (y) { return y.key === key; })[0];
-    return x ? [x.time + " · " + x.kind, x.text.split("\n")[0]] : [];
+    return x ? [x.time, x.text] : [];
   }
 
   function showTip(node, key) {
@@ -3162,9 +3197,11 @@ function createApp(env) {
     if (!node.getBoundingClientRect) return;
     var at = node.getBoundingClientRect(), own = tip.getBoundingClientRect();
     var w = env.innerWidth ? env.innerWidth() : 0, h = env.innerHeight ? env.innerHeight() : 0;
-    var top = at.bottom + 6;
-    if (h && top + own.height > h) top = at.top - own.height - 6;
-    tip.style.left = Math.max(4, w ? Math.min(at.left, w - own.width - 4) : at.left) + "px";   /* CSSOM */
+    var beside = node.classList.contains("pane-row");    /* a list row's preview stands left of it */
+    var top = beside ? (h ? Math.min(at.top, h - own.height - 6) : at.top) : at.bottom + 6;
+    if (!beside && h && top + own.height > h) top = at.top - own.height - 6;
+    tip.style.left = Math.max(4, beside ? at.left - own.width - 12 :
+                              w ? Math.min(at.left, w - own.width - 4) : at.left) + "px";   /* CSSOM */
     tip.style.top = Math.max(4, top) + "px";
   }
 

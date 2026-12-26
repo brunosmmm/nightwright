@@ -333,7 +333,7 @@ def test_the_back_link_is_inside_the_identity_line():
     html = shipped("index.html")
     drill = re.search(r'<section id="drill" class="hidden">\s*<div class="ident-line">(.*?)</div>\s*<div class="run-body">',
                       html, re.S)
-    assert drill and '<a id="drill-back" class="back" href="#" aria-label="all campaigns">' in drill.group(1)
+    assert drill and "drill-back" not in html                  # SPEC-0672: the header's link does it
 
 
 def header_markup():

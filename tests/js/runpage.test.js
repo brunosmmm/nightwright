@@ -200,7 +200,7 @@ test("sent back: after a review that did not pass", () => {
   const found = [finding("a", "major", [1]), finding("b", "nit", [1], ["tests"], "review_triage", "waived"),
     finding("c", "nit", [1], ["tests"], "collator")];
   assert.deepEqual(sent([{ review: "fail" }, { review: null }], found).back,
-    { from: "review", text: "2 findings back · scored 72, needs 80" });
+    { from: "review", open: 2, text: "sent back with 2 open findings, scored 72, needs 80" });
   assert.match(sent([{ review: "fail", onScore: true }, { review: null }]).back.text, /· all reviewers passed$/);
 });
 
@@ -255,11 +255,11 @@ test("a step that did not run says why", () => {
     d.flow.finished = over.state === "ABANDONED" || over.state === "MERGED";
     return stepLines(RUN.runModel(d, round));
   };
-  const NN = "not needed", NH = "not run here", NY = "not yet";
+  const NN = "not needed", NH = "not run here", NY = "not yet", NW = "no waivers";   // SPEC-0672: idle
   const two = [{ review: null, gateOk: false }, { review: null }];
-  assert.deepEqual(unrun(two, 1), [NH, NH, NH, NH]);                       // sent back by gates
-  assert.deepEqual(unrun([{ review: "fail" }, { review: null }], 1), [NH, NN, NH, NH]);   // by review
-  assert.deepEqual(unrun([{ review: "pass", close: true }], 1), [NH, NN, NN, NN]);        // reached closing
+  assert.deepEqual(unrun(two, 1), [NH, NH, NH, NN]);                       // sent back by gates
+  assert.deepEqual(unrun([{ review: "fail" }, { review: null }], 1), [NH, NN, NW, NN]);   // by review
+  assert.deepEqual(unrun([{ review: "pass", close: true }], 1), [NH, NN, NW, NN]);        // reached closing
   assert.deepEqual(unrun(two, 2), [NH, NY, NY, NY]);                       // newest, running
   assert.deepEqual(unrun(two, 2, { state: "PARKED" }), [NH, NY, NY, NY]);
   for (const state of ["ABANDONED", "HANDED_OFF", "MERGED"]) {
@@ -298,11 +298,11 @@ test("closing then gate triage, by the order of visits", () => {
     return RUN.runModel(d, round);
   };
   const m = regate("IMPLEMENTING", 1, [{ review: "fail", close: true }, { review: null }]);
-  assert.deepEqual(m.regate, { text: "final checks failed" });             // every gate event is ok
+  assert.deepEqual(m.regate, { text: "final checks failed once" });        // every gate event is ok
   assert.equal(m.letThrough, "scored 72, needs 80 · let through");
   assert.equal(m.back.from, "close");
-  assert.equal(regate("MERGED").regate.text, "final checks failed, then merged");
-  assert.equal(regate("MERGED", 1, [{ review: "fail", close: true }, { review: null }]).regate.text, "final checks failed");
+  assert.equal(regate("MERGED").regate.text, "final checks failed once, then merged");
+  assert.equal(regate("MERGED", 1, [{ review: "fail", close: true }, { review: null }]).regate.text, "final checks failed once");
   // sent back from closing: the next round's triage comes after its own implement
   const later = document_([{ review: "pass", close: "failed" },
     { review: null, gateOk: false, extra: [["gate_triager", "gate_triage"]] }]);
@@ -418,7 +418,7 @@ test("sent back: a passed review without a closing visit; no score part without 
   for (const key of ["score", "pass_score"]) {
     const d = document_([{ review: "fail" }, { review: null }]);
     d.facts.rounds[0][key] = null;
-    assert.equal(RUN.runModel(d, 1).back.text, "0 findings back");
+    assert.equal(RUN.runModel(d, 1).back.text, "sent back with 0 open findings, review asked for fixes");
   }
 });
 
@@ -483,12 +483,12 @@ test("drawn: the thin red line from Closing to Gate triage", () => {
   d.flow.run_nodes.g = "gate_triage";
   const svg = draw(d, 1);
   const line = cls(svg, "run-regate")[0], close = rectOf(svg, "close"), gt = rectOf(svg, "gate_triage");
-  assert.equal(line.getAttribute("stroke-width"), "1.5");
+  assert.equal(line.getAttribute("stroke-width"), "3");
   assert.equal(cls(svg, "run-back")[0].getAttribute("stroke-width"), "3");
   assert.ok(line.getAttribute("d").startsWith("M" + (close.x + close.width / 2) + " " + (close.y + close.height) + "V"));
   assert.ok(line.getAttribute("d").endsWith("V" + (gt.y + gt.height + 8)));
   const label = cls(svg, "run-regate-text")[0];
-  assert.equal(label.textContent, "final checks failed");
+  assert.equal(label.textContent, "↩ final checks failed once");
   // its lane is above the send-back line's, and below the lowest box
   assert.ok(Number(label.getAttribute("y")) < Number(cls(svg, "run-back-text")[0].getAttribute("y")) - 20);
   assert.ok(Number(label.getAttribute("y")) - 14 >= gt.y + gt.height);
@@ -496,7 +496,7 @@ test("drawn: the thin red line from Closing to Gate triage", () => {
   assert.ok(pathD(svg, "run-back")[0].startsWith("M" + (close.x + close.width / 2 + 24) + " "));
   d.state.state = "MERGED";
   d.facts.visits = d.facts.visits.filter((v) => v.round === 1);
-  assert.equal(cls(draw(d, 1), "run-regate-text")[0].textContent, "final checks failed, then merged");
+  assert.equal(cls(draw(d, 1), "run-regate-text")[0].textContent, "↩ final checks failed once, then merged");
 });
 
 test("drawn: a step that did not run is faint, its line muted, and it opens by click and Enter", () => {
@@ -518,5 +518,5 @@ test("waived by status or waived_by leaves the sent-back count and joins Triage"
     finding("c", "major", [1])];
   const m = RUN.runModel(d, 1);
   assert.equal(get(m, "review_triage").lines[0], "2 waived");
-  assert.ok(m.back.text.startsWith("1 finding back"), m.back.text);
+  assert.ok(m.back.text.startsWith("sent back with 1 open finding,"), m.back.text);
 });

@@ -535,8 +535,8 @@ def test_the_drawing_keeps_its_texts_in_their_boxes_and_the_thin_label_clear(
     assert {"not run here", "not needed", "asked for a fix", "no waivers",
             "10 of 12", "criteria met", "32 in, 22 kept", "10 merged", "10 out"} <= seen
     first, _, newest = got["rounds"]
-    assert first["regate"]["text"] == "final checks failed"
-    assert newest["regate"]["text"] == "final checks failed, then merged"
+    assert first["regate"]["text"] == "↩ final checks failed once"
+    assert newest["regate"]["text"] == "↩ final checks failed once, then merged"
     assert any(label["text"].endswith("let through") for label in first["labels"])
     assert any(label["text"].startswith("↩") for label in first["labels"])      # the send-back's
     for shown in (first, newest):
@@ -655,7 +655,7 @@ def test_all_events_scrolls_inside_the_pane(header_snapshot, campaign_doc, tmp_p
     assert "error" not in got, got
     assert got["view"] <= width and got["scroll"] <= got["view"], got
     assert got["item"][1] > got["item"][0] > 0, got
-    assert got["pane"] <= (360 if width == 1280 else 0.7 * 844 + 1), got
+    assert got["pane"] <= (400 if width == 1280 else 0.7 * 844 + 1), got
     assert len(got["controls"]["runs"]) >= 30, got
     for name, heights in got["controls"].items():
         assert heights, name
@@ -802,9 +802,9 @@ def screen_campaign(base, which):
 
 
 def laid_out(got):
-    """From 821 px: identity line, the flow across, then chart and pane, 10 px apart."""
-    assert got["ident"]["top"] >= got["top"]["bottom"] and 36 <= got["ident"]["height"] <= 44
-    assert got["flow"]["top"] - got["ident"]["bottom"] == pytest.approx(10, abs=1)
+    """From 821 px: identity line, the flow across, then chart and pane, as the mockup spaces them."""
+    assert got["ident"]["top"] >= got["top"]["bottom"] - 1 and 36 <= got["ident"]["height"] <= 41
+    assert got["flow"]["top"] - got["ident"]["bottom"] == pytest.approx(0, abs=1)
     for low in (got["time"], got["pane"]):
         assert low["top"] - got["flow"]["bottom"] == pytest.approx(10, abs=1)
     assert got["pane"]["left"] - got["time"]["right"] == pytest.approx(10, abs=1)
@@ -979,3 +979,56 @@ def test_five_reviewers_make_a_drawing_that_scrolls_in_its_panel(header_snapshot
     got, = framed(header_snapshot, tmp_path, doc, SIZES, [[1280, 680]])
     assert got["draw"]["svg"] == 250 + 2 * 48 > got["draw"]["height"]
     assert got["tall"] == 680
+
+
+# SPEC-0672 section 5: x, y, width, height as measured in the approved mockup
+PINNED = {(1440, 900): {"top": (0, 0, 1440, 44), "ident": (0, 44, 1440, 39), "flow": (14, 83, 1412, 387),
+                        "time": (14, 480, 840, 408), "pane": (864, 480, 562, 408), "head": 38},
+          (1280, 680): {"top": (0, 0, 1280, 44), "ident": (0, 44, 1280, 39), "flow": (14, 83, 1252, 292),
+                        "time": (14, 386, 743, 282), "pane": (767, 386, 499, 282), "head": 38}}
+GEOMETRY = """
+setTimeout(function () {
+  var got = {};
+  Object.entries(__SELECT__).forEach(function (e) {
+    var r = document.querySelector(e[1]).getBoundingClientRect();
+    got[e[0]] = e[0] === "head" ? r.height : [r.x, r.y, r.width, r.height];
+  });
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify(got);
+  window.parent.postMessage(out.textContent, "*");
+}, 600);
+"""
+LIVE_BOXES = {"top": "header.top", "ident": ".ident-line", "flow": ".card.flow-full", "time": "#drill-time-card",
+              "pane": "#drill-pane-card", "head": ".card.flow-full .run-head"}
+MOCK_BOXES = {"top": ".top", "ident": ".id", "flow": ".panel.flow", "time": ".panel.time", "pane": ".panel.find",
+              "head": ".flow .ph"}
+
+
+def assert_pinned(got, size):
+    for name, want in PINNED[size].items():
+        assert got[name] == pytest.approx(want, abs=2), (name, got)
+
+
+@pytest.mark.parametrize("size", sorted(PINNED))
+def test_the_pinned_table_is_the_mockups(tmp_path, size):
+    """SPEC-0672: the numbers cannot drift from the mockup."""
+    mock = (Path(__file__).parent.parent / "docs" / "design" / "run-page-mockup.html").read_text(encoding="utf-8")
+    script = "<script>" + GEOMETRY.replace("__SELECT__", json.dumps(MOCK_BOXES)) + "</script></body>"
+    (tmp_path / "mock.html").write_text(mock.replace("</body>", script), encoding="utf-8")
+    frame = tmp_path / "frame.html"
+    frame.write_text(
+        '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+        'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+        'p.textContent = e.data; });</script>'
+        f'<iframe src="mock.html" style="border:0;width:{size[0]}px;height:{size[1]}px"></iframe></body>',
+        encoding="utf-8")
+    assert_pinned(measure(frame, size[0]), size)
+
+
+@pytest.mark.parametrize("which", ["four", "running", "parked", "many"])
+@pytest.mark.parametrize("size", sorted(PINNED))
+def test_the_live_page_matches_the_pinned_boxes(header_snapshot, campaign_doc, tmp_path, size, which):
+    got, = framed(header_snapshot, tmp_path, screen_campaign(campaign_doc, which),
+                  GEOMETRY.replace("__SELECT__", json.dumps(LIVE_BOXES)), [list(size)])
+    assert_pinned(got, size)

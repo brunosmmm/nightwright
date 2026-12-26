@@ -9,6 +9,7 @@ import re
 from . import history as H
 from . import personas as PS
 from . import store
+from . import timeline as TL
 
 SCHEMA = "nw.campaign.facts.v1"
 TEXT_MAX = 20_000
@@ -158,7 +159,54 @@ def _decision(ev) -> dict | None:
 def _commit(ev) -> dict:
     message = _text(ev.get("message"))
     lines = message.strip().splitlines() if message else []
-    return {**_head(ev), "sha": ev.get("sha"), "subject": lines[0] if lines else None}
+    return {**_head(ev), "sha": ev.get("sha"), "subject": lines[0] if lines else None,
+            "title": _title(lines[0] if lines else None)}
+
+
+# SPEC-0672: the campaign page's "what happened" lines, worded as the approved mockup's
+_SHORTER = ((re.compile(r"^Conductor decision \w+ \([^)]*\): "), "Conductor: "),
+            (re.compile(r"^Parked by tick: \w+ \u2014 "), "Parked: "),
+            (re.compile(r"^Note \((\w+)\): "), lambda m: m[1][0].upper() + m[1][1:] + ": "),
+            (re.compile(r" \(resume to \w+\)$"), ""),
+            (re.compile("\u2192 CLOSING"), "and went on to closing"))
+_DECIDED = re.compile(r"^Conductor decision \w+ \([^)]*\): ")
+_RESUMED = re.compile(r"^(Resumed by .+? (?:and went on to closing|\u2192 \w+))(?:: | \u2014 )(.*)$")
+_NOT_STEPS = frozenset({"run", "review_round", "bookkeeping", "spec_accepted"})
+_SUBJECT = (re.compile(r"^nw\([^)]*\): "), re.compile(r"^implementer run \d+ ?(\u2014 )?"),
+            re.compile(r" ?Co-Authored-By.*"))
+
+
+def _title(subject) -> str:
+    """A commit subject without the queue's prefixes and the co-author trailer."""
+    out = _clean(subject) or ""
+    for pattern in _SUBJECT:
+        out = pattern.sub("", out)
+    return out.strip() or "work saved"
+
+
+def _short_line(text) -> str:
+    out = _clean(text) or ""
+    for pattern, new in _SHORTER:
+        out = pattern.sub(new, out)
+    return out
+
+
+def _steps(events) -> list:
+    """The story's lines that are steps, shortened; text no pattern matches is served as it is."""
+    stamps = {e["seq"]: e.get("ts") for e in events if isinstance(e.get("seq"), int)}
+    out = []
+    for _, _, line in TL.iter_lines(TL.story(events)):
+        kind, seqs = line.get("kind"), line.get("seqs") or []
+        seq = seqs[0] if seqs else None
+        if kind in _NOT_STEPS or seq not in stamps:
+            continue
+        kids = line.get("children") or []
+        note = kids[-1].get("text") if kind == "resume" and kids else None
+        text, detail = _short_line(line.get("text")), _DECIDED.sub("", _clean(note) or "")
+        if inline := _RESUMED.match(text):          # a short note sits in the line itself
+            text, detail = inline[1], detail or _DECIDED.sub("", inline[2])
+        out.append({"seq": seq, "ts": stamps[seq], "kind": kind, "text": text, "detail": detail})
+    return out
 
 
 def _rounded(events):
@@ -219,6 +267,7 @@ def facts(state, events, *, now, reviewers=()) -> dict:
                      "note": _text(e.get("note")), "cap_usd": e.get("cap_usd"),
                      "loops_reset": e.get("loops_reset")} for e in of("resume")],
         "commits": [_commit(e) for e in of("commit")],
+        "steps": _steps(events),
         "spec_reviews": in_round("spec_review", _spec_review),
         "triages": in_round("triage", _triage),
         "divergences": in_round("loop_divergence", _divergence),

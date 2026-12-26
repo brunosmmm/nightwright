@@ -6,7 +6,6 @@
   "use strict";
 
   var web = typeof window !== "undefined";
-  var lib = web ? window.nwFlow : require("./flow.js");
   var run = web ? window.nwRun : require("./runpage.js");
   var panels = web ? window.nwPanels : require("./runpanels.js");
 
@@ -18,7 +17,8 @@
     gate_lost: "No triage is recorded for this round.",
     review_triage: "The triager can waive findings the spec does not ask for. It had nothing to waive in this round.",
     divergence: "Steps in when fix rounds keep raising new problems instead of settling. It was not needed here.",
-    spec_review: "No spec review is recorded for this campaign."
+    spec_review: "No spec review is recorded for this campaign.",
+    spec_given: "The spec was accepted before this campaign started."
   };
 
   function list(v) { return Array.isArray(v) ? v : []; }
@@ -39,7 +39,11 @@
   function capital(s) { return String(s).charAt(0).toUpperCase() + String(s).slice(1); }
   var SAID = { approve: "✓ approved", revise: "↩ asked for changes", fix: "↩ asked for a fix" };
   function said(v, none) { return SAID[v] || words(v || none); }
-  function short(sha) { return String(sha || "").slice(0, 7); }
+  function short(sha) { return String(sha || "").slice(0, 8); }
+  function money(runs, unknown) {
+    var known = runs.map(function (r) { return num(r.cost_usd); }).filter(function (c) { return c !== null; });
+    return known.length ? "$" + sum(known).toFixed(2) : unknown || "cost unknown";
+  }
   function clockOf(ts) {
     var d = new Date(ts), p = function (n) { return (n < 10 ? "0" : "") + n; };
     return at(ts) === null ? "" : p(d.getHours()) + ":" + p(d.getMinutes());
@@ -53,7 +57,11 @@
   }
   function tile(v, l, tone) { return { v: String(v), l: l, tone: tone || null }; }
   function tiles(items) { return { t: "tiles", tiles: items.filter(Boolean) }; }
-  function timeTile(seconds, label) { return tile(lib.duration(seconds), label || "time"); }
+  function timeTile(seconds, label) { return tile(run.dur(seconds), label || "working"); }
+  function costTile(runs) {
+    var v = money(runs, "?");
+    return tile(v, v === "?" ? "cost not recorded" : "spent");
+  }
   function note(text, cls) { return { t: "note", text: text, cls: cls || "muted" }; }
 
   /* ---- what the views share ---- */
@@ -92,7 +100,30 @@
 
   function findingsBlock(h, rows, reasons) { return { t: "findings", h: h, rows: rows, reasons: reasons || null }; }
 
-  function steps(c, visits, h) {
+  var ICON = { commit: "●", park: "‖", resume: "▶", close: "✓", followups: "+", gate: "✓", finding: "!", decision: "◆", note: "…" };
+  /* SPEC-0672: the run facts' cleaned lines; a document without them is built from the events */
+  function steps(c, visits, h, kinds) {
+    if (!c.facts.steps) return factSteps(c, visits, h);
+    var out = list(c.facts.steps).filter(function (s) {
+      return inside(visits, s.ts) && (kinds ? kinds.indexOf(s.kind) >= 0 : s.kind !== "gate");
+    }).map(function (s) {
+      var warn = s.kind === "park" || (s.kind === "finding" && /must_fix/.test(s.text));
+      return { icon: ICON[s.kind] || "·", tone: warn ? "warn" : s.kind === "close" ? "good" : null,
+               text: s.text, detail: s.detail || "", ts: s.ts, seq: s.seq };
+    });
+    return { t: "steps", h: h || "What happened", steps: byTime(out) };
+  }
+
+  /* the visits of one time-chart row in a round, waiting included (the mockup's segments) */
+  function shownVisits(c, row, round) {
+    var out = [];
+    panels.chartModel(c.doc).bars.forEach(function (b) {
+      if (b.row === row && !b.parked && (round === undefined || b.round === round)) out = out.concat(b.visits);
+    });
+    return out;
+  }
+
+  function factSteps(c, visits, h) {
     var out = [], f = c.facts;
     function add(events, make) {
       list(events).forEach(function (e) {
@@ -147,9 +178,9 @@
 
   function stageRounds(c, h, phase, shown, box) {
     return perRound(c, h, shown, function (n) {
-      var visits = c.visits(phase, n);
+      var visits = shownVisits(c, phase, n);
       var s = secondsOf(visits);
-      return visits.length ? { value: s, text: lib.duration(s) } : null;
+      return visits.length ? { value: s, text: run.dur(s) } : null;
     }, function (n) { return { type: "box", id: box, round: n }; });
   }
 
@@ -163,41 +194,32 @@
       var took = num(r.duration_s);
       return { name: run.personaName(r.persona) || capital(words(r.run)), start: from,
                width: Math.min(1 - from, took === null ? 0 : took * 1000 / span), bad: r.timed_out === true,
-               text: [took === null ? r.status : lib.duration(took), cost([r]),
-                      r.timed_out === true ? "timed out" : null].filter(Boolean).join(" · ") };
+               text: [took === null ? r.status : run.dur(took), money([r])].filter(Boolean).join(" ") };
     }) };
   }
 
-  /* the checks of the last gate run; earlier runs that failed follow */
-  function checks(gates, h) {
-    var runs = byTime(gates), last = runs.pop();
-    var mine = list(last && last.checks);
-    function row(k) {
-      var ok = k.result === "pass", took = num(k.seconds);
-      return { name: (ok ? "✓ " : "✗ ") + k.name, value: took || 0, tone: ok ? null : "fail",
-               text: [took === null ? null : lib.duration(took), ok ? null : words(k.result)].filter(Boolean).join(" · "),
-               error: ok ? "" : k.error || "" };
-    }
-    var failed = mine.filter(function (k) { return k.result !== "pass"; });
-    var passed = mine.filter(function (k) { return k.result === "pass"; });
-    var earlier = [];
-    runs.forEach(function (g) {
-      list(g.checks).forEach(function (k) {
-        if (k.result === "pass") return;
-        var r = row(k);
-        r.text = [clockOf(g.ts), r.text].filter(Boolean).join(" · ");
-        earlier.push(r);
-      });
+  /* one block a gate run; a re-gate of the final checks says so */
+  function checks(c, gates) {
+    var closing = c.visits("close");
+    return byTime(gates).map(function (g, i) {
+      var mine = list(g.checks);
+      function row(k) {
+        var ok = k.result === "pass", took = num(k.seconds);
+        return { name: (ok ? "✓ " : "✗ ") + k.name, value: took || 0, tone: ok ? null : "fail",
+                 text: [took === null ? null : run.dur(took), ok ? null : words(k.result)].filter(Boolean).join(" · "),
+                 error: ok ? "" : k.error || "" };
+      }
+      var failed = mine.filter(function (k) { return k.result !== "pass"; });
+      var passed = mine.filter(function (k) { return k.result === "pass"; });
+      return { t: "bars", h: inside(closing, g.ts) ? "Final checks after the rebase" : "Checks",
+               rows: failed.concat(passed).map(row) };
     });
-    return [{ t: "bars", h: h || "Checks", rows: failed.concat(passed).map(row) },
-            { t: "bars", h: "Earlier runs", rows: earlier, flat: true }];
   }
 
   function gauge(c, n) {
     var review = run.good(c.doc.facts) ? reviewOf(c, n) : null;
     if (!review || num(review.score) === null || num(review.pass_score) === null) return { t: "gauge" };
-    return { t: "gauge", h: "Score against the pass mark", score: review.score, pass: review.pass_score,
-             ok: review.score >= review.pass_score };
+    return { t: "gauge", score: review.score, pass: review.pass_score, ok: review.score >= review.pass_score };
   }
 
   function reviewOf(c, n) {
@@ -246,38 +268,43 @@
   function implementView(c, round, visits, runs) {
     var mine = runs.filter(function (r) { return c.nodeOf[r.run] === "implement" || r.persona === "implementer"; });
     var last = latest(mine, "started_at");
-    var late = mine.some(function (r) { return r.timed_out === true; });
-    var how = last && last.timed_out !== true ? OUTCOME[last.verdict_status] : null;
-    var commits = byTime(c.facts.commits).filter(function (e) { return inside(visits, e.ts); });
+    var late = mine.filter(function (r) { return r.timed_out === true; })[0];
+    var how = last && !late ? { done: tile("✓", "done", "ok"), partial: tile("◐", "partly done"),
+                                blocked: tile("✗", "blocked", "fail") }[last.verdict_status] : null;
+    var commits = byTime(c.facts.commits).filter(function (e) { return !!e.sha && inside(visits, e.ts); });
+    var limit = late && num(late.duration_s) !== null ? "the " + Math.round(late.duration_s / 60) + " minute" : "its time";
     return [
-      tiles([timeTile(secondsOf(visits)), tile(cost(mine), "cost"), how && tile(how[0], "outcome", how[1])]),
-      late ? note("A run timed out. The work went on to the next step.", "it-call") : null,
+      tiles([timeTile(secondsOf(visits), late ? "then timed out" : "working"), costTile(mine), how]),
+      late ? note("It hit " + limit + " limit. The work so far was saved and went on to the gates.", "it-call") : null,
       { t: "commits", h: commits.length > 1 ? "Commits" : "Commit", commits: commits.map(function (e) {
-        return { sha: short(e.sha), subject: e.subject || "" };
+        return { sha: short(e.sha), subject: e.title || e.subject || "" };
       }) },
       stageRounds(c, "Implement in every round", "implement", round, "implement"),
-      steps(c, visits)
+      c.facts.steps ? steps(c, visits, null, ["note", "finding", "park", "resume"]) : null
     ];
   }
 
   function gatesView(c, round, visits) {
     var gates = list(c.facts.gates).filter(function (g) { return inside(visits, g.ts); });
     var last = latest(gates);
-    return [tiles([last ? tile(last.ok ? "✓ passed" : "✗ failed", "result", last.ok ? "ok" : "fail") : null,
-                   visits.length ? timeTile(secondsOf(visits)) : null])]
-      .concat(checks(gates), [stageRounds(c, "Gates in every round", "gate", round, "gates")]);
+    return [tiles([last ? tile(last.ok ? "✓" : "✗", last.ok ? "passed" : "failed", last.ok ? "ok" : "fail") : null,
+                   visits.length ? timeTile(secondsOf(visits), "with waiting") : null])]
+      .concat(checks(c, gates), [stageRounds(c, "Gates in every round", "gate", round, "gates")]);
   }
+
+  /* a score a round is drawn as columns */
+  function scores(block) { block.columns = true; return block; }
 
   function reviewView(c, round, visits, runs) {
     return [
       gauge(c, round),
-      perRound(c, "Score in every round", round, function (n) {
+      scores(perRound(c, "Score in every round", round, function (n) {
         var r = reviewOf(c, n);
         return r && num(r.score) !== null ? { value: r.score, text: String(r.score), tone: r.passed === false ? "fail" : "ok" } : null;
       }, function (n) {
         var bar = panels.chartModel(c.doc).bars.filter(function (b) { return b.phase === "review" && b.round === n; })[0];
         return bar ? { type: "bar", key: bar.key } : null;
-      }),
+      })),
       agents(runs)
     ];
   }
@@ -297,16 +324,16 @@
     var rows = c.rowsFor(box.marks.map(function (x) { return x.key; }));
     var took = mine.map(function (r) { return num(r.duration_s); }).filter(function (s) { return s !== null; });
     return out.concat([
-      tiles([theirs && num(theirs.score) !== null ? tile(theirs.score, "score", tone) : null,
-             theirs && theirs.verdict ? tile((tone === "ok" ? "✓ " : "✗ ") + words(theirs.verdict), "verdict", tone) :
+      tiles([theirs && theirs.verdict && num(theirs.score) !== null ?
+               tile(theirs.score, tone === "ok" ? "passed" : "asked for fixes", tone) :
                m.entry ? tile(box.lines[0], "result") : null,      /* else the note above says it */
-             took.length ? timeTile(sum(took)) : null, tile(cost(mine), "cost")]),
+             took.length ? timeTile(sum(took), "reviewing") : null, mine.length ? costTile(mine) : null]),
       rows.length ? findingsBlock("Raised", rows) : note("Nothing raised"),
-      perRound(c, "Score in every round", n, function (k) {
+      scores(perRound(c, "Score in every round", n, function (k) {
         var r = of(k);
         return r && num(r.score) !== null ?
           { value: r.score, text: String(r.score), tone: r.verdict === "pass" ? "ok" : "fail" } : null;
-      }, function (k) { return { type: "box", id: box.id, round: k }; })
+      }, function (k) { return { type: "box", id: box.id, round: k }; }))
     ]);
   }
 
@@ -344,36 +371,39 @@
   }
 
   function specView(c) {
-    var visits = c.visits("spec");
-    var drafts = c.runs(visits, function (r, node) { return node === "spec_write"; });
+    var visits = shownVisits(c, "spec");
+    var runs = c.runs(c.visits("spec"), function (r, node) { return node === "spec_write" || node === "spec_review"; });
+    var drafts = runs.filter(function (r) { return c.nodeOf[r.run] === "spec_write"; }).length;
     var packet = list(c.art && c.art.loops).map(function (l) { return l.packet; }).filter(Boolean).pop();
     return [
-      visits.length ? tiles([timeTile(secondsOf(visits))].concat(drafts.length ?        /* none ran: nothing to cost */
-        [tile(cost(drafts), "cost"), tile(drafts.length, drafts.length === 1 ? "draft" : "drafts")] : [])) : null,
-      agents(drafts),
-      criteria(packet),
-      findingsBlock("From the spec review", c.rowsFor(c.keys(function (f) { return f.node === "spec_review"; })))
+      visits.length ? tiles([timeTile(secondsOf(visits), "to an accepted spec")].concat(drafts ?  /* none ran: nothing to cost */
+        [costTile(runs), tile(drafts, drafts === 1 ? "draft" : "drafts")] : [])) : null,
+      agents(runs),
+      named(criteria(packet), "Acceptance criteria now"),
+      findingsBlock("The spec review raised", c.rowsFor(c.keys(function (f) { return f.node === "spec_review"; })))
     ];
   }
+
+  function named(block, h) { block.h = h; return block; }
 
   function runOf(c, event) { return event.run_id && c.byId[event.run_id] ? [c.byId[event.run_id]] : []; }
 
   function eventTiles(c, event, value, label, tone) {
     var mine = runOf(c, event), took = mine.length ? num(mine[0].duration_s) : null;
     return tiles([value ? tile(value, label, tone) : null, took === null ? null : timeTile(took),
-                  tile(cost(mine), "cost")]);
+                  mine.length ? costTile(mine) : null]);
   }
 
   function ranTiles(runs) {
     var took = runs.map(function (r) { return num(r.duration_s); }).filter(function (s) { return s !== null; });
-    return runs.length ? tiles([took.length ? timeTile(sum(took)) : null, tile(cost(runs), "cost")]) : null;
+    return runs.length ? tiles([took.length ? timeTile(sum(took)) : null, costTile(runs)]) : null;
   }
 
   /* with more than one review or triage, each is also a step */
   function each(c, events, h, say) {
     return { t: "steps", h: h, steps: events.length < 2 ? [] : events.map(function (e) {
       var mine = runOf(c, e), took = mine.length ? num(mine[0].duration_s) : null;
-      return { icon: "●", text: say(e), detail: [clockOf(e.ts), took === null ? null : lib.duration(took)]
+      return { icon: "●", text: say(e), detail: [clockOf(e.ts), took === null ? null : run.dur(took)]
         .filter(Boolean).join(" · ") };
     }) };
   }
@@ -381,9 +411,14 @@
   function specReviewView(c) {
     var all = byTime(c.facts.spec_reviews), last = all[all.length - 1];
     var raised = findingsBlock("Raised", c.rowsFor(c.keys(function (f) { return f.node === "spec_review"; })));
-    if (!last) return [note(NOT_RUN.spec_review, ""), raised];
-    var ok = last.verdict === "approve";
-    return [eventTiles(c, last, said(last.verdict, "no verdict"), "verdict", ok ? "ok" : "fail"), raised,
+    if (!last) {
+      var wrote = c.runs(c.visits("spec"), function (r, node) { return node === "spec_write"; }).length;
+      return [note(wrote ? NOT_RUN.spec_review : NOT_RUN.spec_given, ""), raised];
+    }
+    var ok = last.verdict === "approve", theirs = runOf(c, last);
+    var took = theirs.length ? num(theirs[0].duration_s) : null;
+    return [tiles([tile(ok ? "✓" : "↩", ok ? "approved" : "asked for changes", ok ? "ok" : null),
+                   took === null ? null : timeTile(took, "reviewing"), theirs.length ? costTile(theirs) : null]), raised,
             each(c, all, "Every review", function (e) { return said(e.verdict, "no verdict"); })];
   }
 
@@ -407,26 +442,12 @@
     }
     var keys = list(last.fix_keys).concat(list(last.waive).map(function (w) { return w.key; }),
       c.keys(function (f) { return f.node === "gate_triage" && list(f.loops).indexOf(n) >= 0; }));
-    var end = Math.max.apply(null, visits.map(function (v) { return at(v.end) || 0; }));
-    var after = [];
-    function add(events, make) {
-      list(events).forEach(function (e) {
-        var t = at(e.ts);
-        if (t === null || t < at(last.ts) || t > end) return;
-        var s = make(e);
-        s.ts = e.ts;
-        s.seq = e.seq;
-        after.push(s);
-      });
-    }
-    add(c.facts.parks, parkStep);
-    add(c.facts.resumes, resumeStep);
-    add(c.facts.closes, closeStep);
-    after = byTime(after);
-    if (last.routed_to) after.unshift({ icon: "→", text: "Routed to " + words(last.routed_to), detail: "" });
-    return [eventTiles(c, last, said(last.disposition, "no disposition"), "disposition"),
+    var closing = shownVisits(c, "close", n);
+    var happened = c.facts.steps ? steps(c, closing, null, ["finding", "park", "resume", "close"]) : steps(c, visits);
+    var ok = last.disposition === "fix";
+    return [eventTiles(c, last, "↩", ok ? "asked for a fix" : words(last.disposition || "no disposition"), "fail"),
             findingsBlock("What it found", c.rowsFor(keys)),
-            { t: "steps", h: "What happened", steps: after },
+            happened,
             each(c, all, "Every triage", function (e) { return said(e.disposition, "no disposition"); })];
   }
 
@@ -439,19 +460,24 @@
     var waived = c.found.filter(function (f) {
       return f.node === "reviewers" && run.isWaived(f) && Math.max.apply(null, list(f.loops)) === n;
     });
-    var shown = c.rowsFor(waived.map(function (f) { return f.key; }).concat(Object.keys(reasons)));
+    var order = [];                                     /* as the triages list what they waive */
+    all.forEach(function (tr) { list(tr.waive).forEach(function (w) { if (w.key) order.push(w.key); }); });
+    function place(r) { var i = order.indexOf(r.key); return i < 0 ? order.length : i; }
+    var shown = c.rowsFor(waived.map(function (f) { return f.key; }).concat(Object.keys(reasons)))
+      .sort(function (a, b) { return place(a) - place(b); });
     var said = {};
     shown.forEach(function (r) {
       said[r.key] = { who: reasons[r.key] !== undefined ? "triager" : r.waivedBy,
                       reason: reasons[r.key] || r.reason };
     });
     var rows = findingsBlock("Waived, and why", shown, said);
+    rows.plain = true;
     if (!all.length && !box.runs.length) return [note(NOT_RUN.review_triage, ""), rows];
     var coll = m.entry && m.entry.collation;
     var total = coll ? num(coll.in_scope) : c.found.filter(function (f) {
       return f.node === "reviewers" && list(f.loops).indexOf(n) >= 0;
     }).length;
-    return [stack("Waived against left standing", [part("waived", shown.length, "ok"),
+    return [stack("", [part("waived", shown.length, "ok"),
                   part("left standing", Math.max(0, (total || 0) - shown.length), "open")]), rows];
   }
 
@@ -466,15 +492,15 @@
   }
 
   function closeView(c) {
-    var visits = c.visits("close");
+    var visits = shownVisits(c, "close");
     var state = run.good(c.doc.state) ? c.doc.state.state : c.flow.state;
-    var how = state === "MERGED" ? tile("✓ merged", "outcome", "ok") :
-      state === "HANDED_OFF" ? tile("✓ handed off", "outcome", "ok") :
-      state === "PARKED" ? tile("⏸ parked", "outcome", "fail") :
-      state === "ABANDONED" ? tile("✗ abandoned", "outcome", "fail") : state ? tile("● running", "outcome") : null;
+    var how = state === "MERGED" ? tile("✓", "merged", "ok") :
+      state === "HANDED_OFF" ? tile("✓", "handed off", "ok") :
+      state === "PARKED" ? tile("⏸", "parked", "fail") :
+      state === "ABANDONED" ? tile("✗", "abandoned", "fail") : state ? tile("…", "running") : null;
     if (!visits.length) return [];
     var gates = list(c.facts.gates).filter(function (g) { return inside(visits, g.ts); });
-    return [tiles([how, timeTile(secondsOf(visits))])].concat(checks(gates, "Final checks"), [steps(c, visits)]);
+    return [tiles([how, timeTile(secondsOf(visits), "closing")])].concat(checks(c, gates), [steps(c, visits)]);
   }
 
   /* ---- the items ---- */
@@ -517,7 +543,8 @@
     if (files.length === 1 && named.some(function (d) { return d.name === files[0]; })) files = [];
     return model("finding", null, [
       { t: "title", text: r.title, sev: r.kind },
-      { t: "sub", text: [words(r.severity), r.personas.map(run.personaName).join(", "), r.status].filter(Boolean).join(" · ") },
+      { t: "sub", text: [words(r.severity), r.personas.length ? "from " + r.personas.map(run.personaName).join(" and ") : ""]
+          .filter(Boolean).join(", "), status: r.status },
       { t: "life", steps: life },
       { t: "lead", text: f.lead || "" },
       { t: "why", text: f.rest || "" },
@@ -537,15 +564,17 @@
     if (!box) return null;
     var n = m.round, id = box.id;
     var whole = id === "spec" || id === "close" || id === "spec_review";
-    var heading = capital(id === "packet" ? "Review packet" : box.name || box.title) + (n === null || whole ? "" : ", round " + n);
+    var named_ = { packet: "Review packet", close: "Closing", divergence: "Divergence check" }[id] ||
+      (box.persona ? box.title + " reviewer" : box.name || box.title);
+    var heading = capital(named_) + (n === null || whole || id === "divergence" ? "" : ", round " + n);
     var blocks;
     if (id.indexOf("rev:") === 0) blocks = reviewerView(c, m, box);
     else if (id === "spec") blocks = specView(c);
     else if (id === "spec_review") blocks = specReviewView(c);
     else if (id === "implement") {
-      var vs = c.visits("implement", n);
+      var vs = shownVisits(c, "implement", n);
       blocks = vs.length ? implementView(c, n, vs, c.runs(vs)) : [];
-    } else if (id === "gates") blocks = gatesView(c, n, c.visits("gate", n));
+    } else if (id === "gates") blocks = gatesView(c, n, shownVisits(c, "gate", n));
     else if (id === "packet") blocks = packetView(c, m, box);
     else if (id === "collator") blocks = collatorView(c, m, box);
     else if (id === "gate_triage") blocks = gateTriageView(c, n, box);
@@ -561,23 +590,29 @@
     if (!chart.ok) return model("bar", "Time bar", []);
     var b = chart.bars.filter(function (x) { return x.key === key; })[0];
     if (!b) return null;
-    var visits = list(c.facts.visits).filter(function (v) { return "visit:" + v.round + ":" + v.phase + ":" + v.start === key; });
-    var heading = b.stage + ", round " + b.round, runs = c.runs(visits);
+    var visits = b.visits, whole = b.row === "spec" || b.row === "close";
+    var runs = c.runs(visits);
+    var heading = whole && !b.parked ? (b.row === "spec" ? "Spec" : "Closing") : (b.parked ? "Parked" : b.stage) + ", round " + b.round;
+    if (!b.parked && b.row === "close") return model("bar", heading, closeView(c));
     if (b.phase === "implement") return model("bar", heading, implementView(c, b.round, visits, runs));
     if (b.phase === "gate") return model("bar", heading, gatesView(c, b.round, visits));
     if (b.phase === "review") return model("bar", heading, reviewView(c, b.round, visits, runs));
-    if (b.phase === "spec") return model("bar", b.stage, specView(c));
-    if (b.phase === "close") return model("bar", b.stage, closeView(c));
-    var span = note(b.from + " to " + b.to);
+    if (b.phase === "spec") return model("bar", heading, specView(c));
     if (b.parked) {
-      var park = b.park;
       var resumes = byTime(c.facts.resumes).filter(function (e) { return inside(visits, e.ts); });
-      var said = (park ? [parkStep(park)] : []).concat(resumes.map(function (e) { return resumeStep(e); }));
+      var happened;
+      if (c.facts.steps) happened = steps(c, visits, null, ["park", "resume", "finding", "note", "decision"]);
+      else happened = { t: "steps", h: "What happened",
+                        steps: (b.park ? [parkStep(b.park)] : []).concat(resumes.map(resumeStep)) };
+      var parkLine = b.park && c.facts.steps && list(c.facts.steps).filter(function (s) { return s.seq === b.park.seq; })[0];
+      if (parkLine && !happened.steps.some(function (s) { return s.seq === parkLine.seq; })) {
+        happened.steps.unshift({ icon: ICON.park, tone: "warn", text: parkLine.text, detail: "" });
+      }
       return model("bar", heading, [
-        tiles([tile(b.duration, "parked"), resumes.length ? tile("▶", "then resumed") : tile("⏸", "not resumed")]),
-        span, { t: "steps", h: "What happened", steps: said }]);
+        tiles([tile(b.duration, "parked"), resumes.length ? tile("▶", "then resumed", "ok") : tile("⏸", "not resumed yet")]),
+        happened]);
     }
-    return model("bar", heading, [tiles([tile(b.duration, "time")]), span, steps(c, visits)]);
+    return model("bar", heading, [tiles([tile(b.duration, "time")]), steps(c, visits)]);
   }
 
   function decisionModel(c, key) {
@@ -658,13 +693,14 @@
       if (from !== undefined) place(fill, "marginLeft", from);
       return put(track, fill);
     }
-    function row(findingRow, why) {
+    function row(findingRow, why, plain) {
       var out = [ui.row(findingRow)];
-      if (why) out.push(waiver(why.who, why.reason || "no reason recorded"));
+      if (why) out.push(waiver(why.who, why.reason || "no reason recorded", plain));
       return out;
     }
-    function waiver(who, reason) {
-      return put(el("div", "it-waive"), el("h3", "", "Waived" + (who ? " by the " + who : "")), prose("p", "", reason));
+    function waiver(who, reason, plain) {
+      return put(el("div", "it-waive" + (plain ? " is-plain" : "")),
+                 plain ? null : el("h3", "", "Waived" + (who ? " by the " + who : "")), prose("p", "", reason));
     }
     function diff(files) {
       return files.map(function (f) {
@@ -695,7 +731,10 @@
         mark.setAttribute("aria-hidden", "true");
         return [put(el("div", "it-title"), mark, prose("h3", "", b.text))];
       },
-      sub: function (b) { return [el("p", "muted it-sub", b.text)]; },
+      sub: function (b) {
+        if (!b.status) return [el("p", "muted it-sub", b.text)];
+        return [put(el("p", "muted it-sub"), el("span", "", b.text + ", "), el("b", "", b.status))];
+      },
       note: function (b) { return [el("p", b.cls, b.text)]; },
       text: function (b) { return [el("div", "park-text it-own", b.text)]; },
       lead: function (b) { return [prose("p", "it-lead", b.text)]; },
@@ -754,6 +793,20 @@
         return [box];
       },
       bars: function (b) {
+        if (b.columns) {
+          var cols = el("div", "it-cols");
+          b.rows.forEach(function (r) {
+            var col = button("rr:" + r.round, "it-col" + (r.cur ? " is-cur" : ""), undefined,
+                             function () { ui.pick(r.round, r.target); });
+            col.setAttribute("aria-pressed", r.cur ? "true" : "false");
+            col.setAttribute("aria-label", r.name + ", score " + r.text);
+            var box = el("span", "it-col-track"), fill = el("span", "it-col-fill" + (r.tone ? " is-" + r.tone : ""));
+            place(fill, "height", r.value / 100);
+            put(cols, put(col, el("b", r.tone === "fail" ? "it-fail" : "it-ok", r.text), put(box, fill),
+                          el("span", "", r.round)));
+          });
+          return [cols];
+        }
         var most = Math.max.apply(null, b.rows.map(function (r) { return r.value; }).concat([0]));
         var out = [];
         b.rows.forEach(function (r) {
@@ -780,7 +833,7 @@
       },
       findings: function (b) {
         var out = [];
-        b.rows.forEach(function (r) { out = out.concat(row(r, b.reasons && b.reasons[r.key])); });
+        b.rows.forEach(function (r) { out = out.concat(row(r, b.reasons && b.reasons[r.key], b.plain)); });
         return out;
       },
       gauge: function (b) {
@@ -819,7 +872,7 @@
       steps: function (b) {
         var ol = el("ol", "it-steps");
         b.steps.forEach(function (s) {
-          var text = put(el("div"), el("span", "", s.text), s.detail ? el("div", "muted it-detail", s.detail) : null);
+          var text = put(el("div"), prose("span", "", s.text), s.detail ? prose("div", "muted it-detail", s.detail) : null);
           var icon = el("span", "it-icon", s.icon);
           icon.setAttribute("aria-hidden", "true");
           put(ol, put(el("li", s.tone ? "is-" + s.tone : ""), icon, text));
@@ -847,7 +900,7 @@
       var next = button("nav-next", "tl-toggle", "›", function () { ui.go(m.nav.next); });
       prev.setAttribute("aria-label", "Previous finding");
       next.setAttribute("aria-label", "Next finding");
-      put(head, put(nav, prev, el("span", "muted", m.nav.index + " of " + m.nav.total), next));
+      put(head, put(nav, el("span", "muted", m.nav.index + " of " + m.nav.total), prev, next));
     }
     var body = el("div", "pane-scroll item-body");
     if (!m.blocks.length) body.appendChild(el("p", "muted", "not available"));

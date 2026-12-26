@@ -44,7 +44,6 @@
 <div id="h-pv" role="dialog" aria-label="Details"></div>
 <section id="drill" class="hidden">
   <div class="ident-line">
-    <a id="drill-back" class="back" href="#" aria-label="all campaigns">&larr;</a>
     <div id="drill-ident" class="ident"></div>
     <span id="drill-updated" class="muted"></span>
   </div>
@@ -53,7 +52,6 @@
       <div class="run-head">
         <h2>Flow</h2>
         <div id="drill-rounds" class="loop-bar"></div>
-        <div id="drill-legend"></div>
         <div id="drill-notes"></div>
         <span class="run-hint muted">line width is the number of findings passed on</span>
       </div>
@@ -63,6 +61,7 @@
       <section id="drill-time-card" class="card time-panel">
         <div class="run-head">
           <h2>Time</h2>
+          <span class="run-hint time-hint muted">hover a bar for what happened, click it for the runs</span>
           <button id="drill-swap" class="tl-toggle hidden" type="button">Time chart</button>
         </div>
         <div id="drill-state"></div>

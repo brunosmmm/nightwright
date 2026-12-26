@@ -3201,27 +3201,17 @@ test("SPEC-0662 reviewer names: the three short ones, another persona spaced and
     ["Conformance", "Tests", "Adversarial", "Spec fit"]);
 });
 
-test("SPEC-0662 lines: blue into a step that is not faint; Collator to Triage blue and as wide as what was kept", () => {
-  const draw = (kept, off) => {
-    const ids = ["spec", "implement", "gates", "packet", "rev:test_reviewer", "collator", "close",
-                 "spec_review", "gate_triage", "review_triage", "divergence"];
-    const boxes = ids.map((id) => ({ id, title: id, lines: ["x"], marks: [], time: null, off: off.includes(id) }));
-    const svg = RUNPAGE.drawFlow(new Document([]), { boxes, kept, back: null, letThrough: null, regate: null },
-                                 { width: 1200, height: 292 });
-    const lines = svg.find((e) => e.classList.contains("run-line"));
-    const into = lines.filter((e) => e.classList.contains("run-kept"))[0];
-    return { carried: lines.map((e) => e.classList.contains("is-carried")), into };
-  };
-  const all = draw(5, []);
-  assert.ok(all.carried.every(Boolean));
-  assert.equal(all.into.attrs["stroke-width"], String(RUNPAGE.lineWidth(5)));
-  const none = draw(0, ["review_triage", "gate_triage"]);
-  assert.ok(!none.into.classList.contains("is-carried"));
-  assert.equal(none.into.attrs["stroke-width"], "1.5");
-  assert.equal(none.carried.filter((c) => !c).length, 2);   // the stem to Gate triage and this line
-  const skipped = draw(3, ["review_triage"]);               // Triage not needed, findings kept
-  assert.ok(skipped.into.classList.contains("is-carried"));
-  assert.equal(skipped.into.attrs["stroke-width"], String(RUNPAGE.lineWidth(3)));
+test("SPEC-0672 lines: blue along the main row, grey into Closing and to a step that did not run", () => {
+  const ids = ["spec", "implement", "gates", "packet", "rev:test_reviewer", "collator", "close",
+               "spec_review", "gate_triage", "review_triage", "divergence"];
+  const boxes = ids.map((id) => ({ id, title: id, lines: ["x"], marks: [], time: null, off: id === "gate_triage" }));
+  const svg = RUNPAGE.drawFlow(new Document([]), { boxes, kept: 5, back: null, letThrough: null, regate: null },
+                               { width: 1200, height: 292 });
+  const lines = svg.find((e) => e.classList.contains("run-line"));
+  const into = lines.filter((e) => e.classList.contains("run-kept"))[0];
+  assert.ok(into.classList.contains("is-carried"));
+  assert.equal(into.attrs["stroke-width"], String(RUNPAGE.lineWidth(5)));
+  assert.equal(lines.filter((e) => !e.classList.contains("is-carried")).length, 3);   // into Closing, two stems
 });
 
 const THREE = ["conformance_reviewer", "test_reviewer", "adversarial_reviewer"];
@@ -3322,4 +3312,20 @@ test("SPEC-0662 a redraw on resize keeps the scroll positions and focus of the d
     assert.deepEqual([host.scrollLeft, host.scrollTop], [77, 33], key);
     assert.equal(t.doc.activeElement, find(), key);
   }
+});
+
+test("SPEC-0672: no back link, Legend or Round label; the campaign page's markup says the hint", () => {
+  const read = (n) => require("node:fs").readFileSync(require("node:path").join(
+    __dirname, "..", "..", "src", "nightwright", "agentic", "dashboard", "static", n), "utf8");
+  const html = read("index.html"), app = read("app.js");
+  assert.ok(!html.includes("drill-back") && !html.includes("drill-legend"));
+  assert.ok(html.includes("hover a bar for what happened, click it for the runs"));
+  assert.ok(!app.includes('"Round")') && !app.includes("renderLegend"));
+  assert.ok(app.includes("if (!bar && !narrow()) return;"));        // a decision opens nothing on a computer
+});
+
+test("SPEC-0672: the cost as figure and cap, rounded times, the idle Triage and Merged's checks", () => {
+  assert.deepEqual([59.4, 89, 297, 2701, 5636].map(RUNPAGE.dur), ["59s", "1m", "5m", "45m", "1h 34m"]);
+  const id = RUNPAGE.runModel({ campaign: "c", state: { state: "MERGED", cost_usd: 2.87, cap_usd: 15 } }).identity;
+  assert.deepEqual([id.spent, id.of, id.costTip[0]], ["$2.87", "of $15", "$2.87 of the $15.00 cap"]);
 });

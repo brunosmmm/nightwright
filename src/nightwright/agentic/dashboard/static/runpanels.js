@@ -38,8 +38,19 @@
     var out = { ok: false, rows: ROWS, bars: [], bands: [], diamonds: [], ticks: [] };
     if (!facts) return out;
     out.ok = true;
-    var visits = list(facts.visits).filter(function (v) { return at(v.start) !== null && at(v.end) !== null; });
-    if (!visits.length) return out;
+    /* SPEC-0672: segments as the mockup's: the wait for a slot before the first stage is left
+       out, a later wait belongs to the bar before it, and visits of one stage in a row are one */
+    var visits = [];
+    list(facts.visits).forEach(function (v) {
+      if (at(v.start) === null || at(v.end) === null) return;
+      var prev = visits[visits.length - 1], wait = v.phase === "queue" || v.phase === "waiting";
+      if (!prev) { if (!wait) visits.push(v); return; }
+      if (wait || (prev.phase === v.phase && prev.round === v.round)) {
+        visits[visits.length - 1] = { phase: prev.phase, state: v.state, round: prev.round, start: prev.start,
+          end: v.end, open: v.open, runs: list(prev.runs).concat(list(v.runs)), of: (prev.of || [prev]).concat([v]) };
+      } else visits.push(v);
+    });
+    if (!visits.length) visits = list(facts.visits).filter(function (v) { return at(v.start) !== null && at(v.end) !== null; });
     var start = Math.min.apply(null, visits.map(function (v) { return at(v.start); }));
     var end = Math.max.apply(null, visits.map(function (v) { return at(v.end); }));
     var span = Math.max(1, end - start);
@@ -65,7 +76,8 @@
     var stage = "spec";
     visits.forEach(function (v, i) {
       var known = ROWS.some(function (r) { return r[0] === v.phase; });
-      if (known) stage = v.phase;
+      /* a gate triage of the final checks stays on the Closing row */
+      if (known && !(v.phase === "gate" && stage === "close")) stage = v.phase;
       var mine = list(v.runs).map(function (id) { return runs[id] || { run: id }; });
       var late = mine.some(function (r) { return r.timed_out === true; }) || gates[i].some(function (g) {
         return list(g.checks).some(function (c) { return c.result === "timeout"; });
@@ -78,7 +90,7 @@
       out.bars.push({
         key: "visit:" + v.round + ":" + v.phase + ":" + v.start, row: stage, phase: v.phase,
         stage: stageName(v.phase), round: v.round, from: when(at(v.start), long), to: when(at(v.end), long),
-        seconds: seconds, duration: lib.duration(seconds), x0: x(at(v.start)), x1: x(at(v.end)),
+        seconds: seconds, duration: run.dur(seconds), visits: v.of || [v], x0: x(at(v.start)), x1: x(at(v.end)),
         timedOut: late, open: !!v.open && known && live, parked: v.phase === "parked",
         faint: !known && v.phase !== "parked", runs: mine, gates: gates[i], park: park,
         personas: mine.map(function (r) { return r.persona; }).filter(function (p, k, all) {
@@ -88,7 +100,7 @@
     });
 
     run.roundNumbers(facts).forEach(function (n) {
-      var mine = visits.filter(function (v) { return v.round === n && BUILD.indexOf(v.phase) >= 0; });
+      var mine = visits.filter(function (v) { return v.round === n; });
       out.bands.push({ n: n, x0: x(Math.min.apply(null, mine.map(function (v) { return at(v.start); }))),
                        x1: x(Math.max.apply(null, mine.map(function (v) { return at(v.end); }))) });
     });
@@ -100,7 +112,7 @@
                           kind: d.kind ? run.words(d.kind) : "decision", text: d.text || "" });
     });
 
-    var step = STEPS.filter(function (s) { return span / 1000 / s <= 6; })[0] || STEPS[STEPS.length - 1];
+    var step = STEPS.slice(1).filter(function (s) { return span / 1000 / s < 9; })[0] || STEPS[STEPS.length - 1];
     for (var t = Math.ceil(start / (step * 1000)) * step * 1000; t <= end; t += step * 1000) {
       out.ticks.push({ x: x(t), text: when(t, long) });
     }
@@ -168,7 +180,7 @@
 
   /* ---- the drawing of the chart ---- */
 
-  var LEFT = 76, RIGHT = 10, TOP = 18, FOOT = 18;
+  var LEFT = 84, RIGHT = 14, TOP = 24, FOOT = 48, ROW = 46;    /* the mockup's; FOOT: ticks and decisions */
 
   /* `opts`: width, height, narrow, round (the band shown), onBand(n), onOpen(key), onRow(row),
      watch(node, key) */
@@ -192,12 +204,13 @@
         fn();
       });
     }
-    var thin = !!opts.narrow, rows = model.rows.length + 1;              /* and the decisions' */
+    var thin = !!opts.narrow, rows = model.rows.length;
     /* SPEC-0662: a phone's rows are 44 px targets; else the chart is as high as its panel */
     var W = Math.max(320, opts.width || 0);
-    var H = thin ? TOP + 44 * rows + FOOT : Math.max(170, opts.height || 0);
+    var H = thin ? TOP + 44 * rows + FOOT + 8 : Math.max(170, opts.height || 0);
     var inner = W - LEFT - RIGHT;
-    var rh = (H - TOP - FOOT) / rows, plot = rh * rows;
+    var rh = thin ? 44 : Math.min(ROW, (H - TOP - FOOT) / rows), plot = rh * rows;
+    var cy = TOP + plot + 30;                           /* the decisions' */
     function px(share) { return LEFT + share * inner; }
     function rowTop(phase) {
       return TOP + rh * model.rows.map(function (r) { return r[0]; }).indexOf(phase);
@@ -217,30 +230,30 @@
         control(g, "band:" + b.n, "Round " + b.n, function () { opts.onBand(b.n); });
         g.setAttribute("aria-pressed", b.n === opts.round ? "true" : "false");
       }
-      var width = Math.max(4, px(b.x1) - px(b.x0));
-      g.appendChild(el("rect", "tc-band-box", { x: px(b.x0), y: 2, width: width, height: TOP + plot - 2, rx: 3 }));
-      g.appendChild(el("text", "tc-muted", { x: px(b.x0) + 3, y: 13 }, width >= 56 ? "Round " + b.n : b.n));
+      var width = px(b.x1) - px(b.x0);
+      g.appendChild(el("rect", "tc-band-box", { x: px(b.x0), y: 2, width: Math.max(1, width - 2), height: TOP + plot - 2, rx: 4 }));
+      g.appendChild(el("text", "tc-muted", { x: px(b.x0) + 5, y: 17 }, width > 66 ? "Round " + b.n : b.n));
       svg.appendChild(g);
     });
     model.rows.concat([["decision", "Decisions"]]).forEach(function (r, i) {
-      var y = TOP + rh * i;
+      var decision = r[0] === "decision", y = decision ? cy - 14 : TOP + rh * i, high = decision ? 28 : rh;
       var there = r[0] === "decision" ? model.diamonds.length :
         model.bars.filter(function (b) { return b.row === r[0]; }).length;
       if (thin && there) {          /* bars and diamonds are too close to be targets: the row is */
         var row = el("g", "tc-row", {});
         control(row, "row:" + r[0], r[1] + ", " + there + (there === 1 ? " entry" : " entries"),
                 function () { opts.onRow(r[0]); });
-        row.appendChild(el("rect", "run-hit", { x: 0, y: y, width: W, height: rh }));
+        row.appendChild(el("rect", "run-hit", { x: 0, y: decision ? cy - 22 : y, width: W, height: decision ? 44 : rh }));
         svg.appendChild(row);
       }
-      svg.appendChild(el("text", "tc-label", { x: 4, y: y + rh / 2 + 4 }, r[1]));
+      if (!decision || model.diamonds.length) svg.appendChild(el("text", "tc-label", { x: 12, y: y + high / 2 + 4 }, r[1]));
     });
     model.ticks.forEach(function (t) {
       svg.appendChild(el("line", "tc-grid", { x1: px(t.x), x2: px(t.x), y1: TOP, y2: TOP + plot }));
-      svg.appendChild(el("text", "tc-muted", { x: Math.min(W - 18, px(t.x)), y: H - 3, "text-anchor": "middle" }, t.text));
+      svg.appendChild(el("text", "tc-muted", { x: Math.min(W - 18, px(t.x)), y: TOP + plot + 15, "text-anchor": "middle" }, t.text));
     });
 
-    var tall = Math.max(10, Math.min(rh - 6, 34));
+    var tall = Math.max(10, rh - 6);
     model.bars.forEach(function (b) {
       var left = px(b.x0), width = Math.max(4, px(b.x1) - left);
       left = Math.min(left, W - RIGHT - width);
@@ -255,14 +268,13 @@
       var rect = { x: left, y: y, width: width, height: tall, rx: 3 };
       if (b.parked && !b.timedOut) rect.fill = "url(#run-hatch)";
       g.appendChild(el("rect", "tc-fill", rect));
-      var words = [b.timedOut ? b.duration + ", timed out" : null, b.duration].filter(function (t) {
-        return !!t && width >= t.length * 6.6 + 8;
-      })[0];
-      if (words) g.appendChild(el("text", "tc-text", { x: left + width / 2, y: y + tall / 2 + 4, "text-anchor": "middle" }, words));
+      if (width > 36) {
+        g.appendChild(el("text", "tc-text", { x: left + 7, y: y + tall / 2 + 4 },
+                         b.duration + (b.timedOut && width > 120 ? ", timed out" : "")));
+      }
       svg.appendChild(g);
     });
 
-    var cy = TOP + rh * model.rows.length + rh / 2;
     model.diamonds.forEach(function (d) {
       var cx = px(d.x), g = el("g", "tc-mark", {});
       if (!thin) {

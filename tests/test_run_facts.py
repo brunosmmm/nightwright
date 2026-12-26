@@ -254,3 +254,37 @@ def test_review_triage_divergence_close_and_followup_events():
     assert (gate["round"] - review["round"], gate["routed_to"], gate["fix_keys"]) == (1, "implement", ["k2"])
     assert out["divergences"][0]["signals"] == ["recurrence"]
     assert (out["closes"][0]["merged_sha"], out["followups"][0]["idea_id"]) == ("abc", "IDEA-9")
+
+
+# ---- SPEC-0672: the cleaned fields of the campaign page ----
+
+def test_a_commit_title_drops_the_queue_prefixes_trailer_ansi_and_controls():
+    led = reviewing()
+    for message in ("nw(c): implementer run 007 — fix the thing\n\nCo-Authored-By: X <x@y>",
+                    "nw(c): implementer run 008 Co-Authored-By: X", "\x1b[31mred\x1b[0m\x07 subject", None):
+        led.add("commit", 9, sha="abc", message=message)
+    got = facts(led)["commits"]
+    assert [c["title"] for c in got] == ["fix the thing", "work saved", "red subject", "work saved"]
+    assert got[0]["subject"] == "nw(c): implementer run 007 — fix the thing"      # unchanged
+
+
+def test_steps_are_the_storys_lines_shortened_and_clean():
+    led = reviewing()
+    led.add("park", 9, reason="loop_exhausted", detail="d", resume_to="CLOSING")
+    led.add("resume", 10, by="conductor", to="CLOSING", note="ship \x1b[1mit\x1b[0m\x07")
+    led.add("note", 11, by="tick", author="queue", text="close queued \x1b[2mbehind\x1b[0m")
+    steps = facts(led, "CLOSING")["steps"]
+    by_kind = {s["kind"]: s for s in steps}
+    assert by_kind["park"]["text"].startswith("Parked")
+    assert not by_kind["park"]["text"].startswith("Parked by tick")
+    assert by_kind["resume"]["text"] == "Resumed by conductor and went on to closing"
+    assert by_kind["note"]["text"] == "Queue: close queued behind"
+    assert by_kind["resume"]["ts"] == ts(10) and "run" not in by_kind
+    for step in steps:
+        assert not any(ord(c) < 32 for c in step["text"] + step["detail"])
+
+
+def test_text_no_pattern_matches_is_served_as_it_is():
+    assert RF._short_line("Something else: entirely") == "Something else: entirely"
+    assert RF._short_line("Conductor decision resume (parked.x): go") == "Conductor: go"
+    assert RF._short_line("Parked by tick: budget_cap — out of money (resume to GATING)") == "Parked: out of money"
