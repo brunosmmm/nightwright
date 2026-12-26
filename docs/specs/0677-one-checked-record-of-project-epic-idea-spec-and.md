@@ -229,11 +229,11 @@ line). Waits that read `"not recorded"` are not broken links; the summary counts
 
 ### Test record (2026-12-26)
 
-- `uv run pytest -q tests/test_identity.py tests/test_links_check.py`: 21 passed.
+- `uv run pytest -q tests/test_identity.py tests/test_links_check.py`: 30 passed.
 - `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
 - The affected tests, including the existing roadmap, queue and spec tests, were left to the
   queue's gates.
-- Manual: `nw links check` on the real store (about 5 s, 1424 items): 1198 findings:
+- Manual: `nw links check` on the real store (about 5 s, 1423 items): 1198 findings:
   `missing_epic` 938, `reused_id_mismatch` 130, `missing_idea` 118, `missing_project` 8,
   `conflicting_epic` 2, `unresolved_spec` 2; 895 items have no recorded waits. `missing_idea` is
   close to the 114 specs in Context. A sample of the mismatches is real: the specs predate the
@@ -252,6 +252,10 @@ line). Waits that read `"not recorded"` are not broken links; the summary counts
 - `spec_links` also has `is_none` and `raw_value`. `tools/spec_lint.py` loads it by path, and a
   copy of the linter outside the checkout imports it from the package.
 - `nw idea after IDEA --remove` on `:AFTER: none` leaves it unchanged.
+- A `:SPEC:` claim counts only when the spec has no `source_idea` of its own (named or `none`);
+  such a claimant reads `spec_id` `"not recorded"` and `nw links check` checks its own links.
+- A spec that exists only in a live campaign's worktree meets a wait once its campaign is `MERGED`.
+- A campaign wait entry takes `idea_id` and `spec_id` from the target's spec, else its idea.
 - With `--project`, the `items` and `waits_not_recorded` summary counts stay global, and
   `missing_project` findings (project `"not recorded"`) are filtered out.
 - The source guard is in `tests/test_identity.py` (marked `tree_guard`) with an allow-list for

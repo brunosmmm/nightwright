@@ -32,6 +32,8 @@ def broken(store):
     store.idea("IDEA-006", spec="SPEC-0888", epic="none")               # no :PROJECT:
     store.idea("IDEA-009", project="Meta-Tools")
     store.spec("BOARDWRIGHT-0001", where=store.outbox / "boardwright")
+    for iid, state in (("IDEA-007", "PROMOTED"), ("IDEA-008", "DROPPED")):     # closed: not listed
+        store.idea(iid, state=state, spec="SPEC-0777", epic="SPEC-0778", after="IDEA-999")
 
 
 def test_every_code_json_and_writes_nothing(store):
@@ -51,6 +53,10 @@ def test_every_code_json_and_writes_nothing(store):
             ("unresolved_epic", "SPEC-0004"), ("unresolved_spec", "IDEA-006"),
             ("unresolved_wait", "SPEC-0005"), ("reused_id_mismatch", "SPEC-0005"),
             ("conflicting_epic", "IDEA-009")} <= found
+    explained = {("missing_idea", "SPEC-0004"), ("missing_epic", "SPEC-0004"),
+                 ("missing_idea", "SPEC-0005"), ("missing_epic", "IDEA-009")}
+    assert not explained & found
+    assert not {"IDEA-007", "IDEA-008"} & {ident for _code, ident in found}
     assert all(f["project"] and f["id"] and f["source"] for f in doc["findings"])
     conflict = next(f for f in doc["findings"] if f["code"] == "conflicting_epic")
     assert "Breakdown line" in conflict["detail"]

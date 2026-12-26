@@ -98,6 +98,15 @@ def _record(*, project=UNKNOWN, kind="work", epic=UNKNOWN, epic_project=UNKNOWN,
             "idea_id": idea_id, "spec_id": spec_id, "waits": waits, "conflicts": list(conflicts)}
 
 
+def _campaign_kind(state) -> str:
+    from .agentic import redmain as RM
+    kind = state.get("kind")
+    if kind == "merge" or (kind == "split" and not state.get("spec_id")
+                           and not (state.get("idea") or {}).get("id")):
+        return "merge"
+    return "repair" if kind in RM.RED_KINDS else "work"
+
+
 @dataclass(eq=False)
 class _Spec:
     project: str
@@ -106,6 +115,7 @@ class _Spec:
     body: str
     path: Path
     outbox: bool = False        # its `parent` was copied from `:EPIC:`
+    branch_only: bool = False   # only in a live campaign's worktree: not delivered until merged
 
     @property
     def key(self):
@@ -204,6 +214,8 @@ class Index:
                 continue
             fm, body = _read_spec(path)
             self._add(*key, path, fm or {}, body)
+            worktree = (st.get("repo") or {}).get("worktree")
+            self.specs[key].branch_only = bool(worktree) and path.is_relative_to(worktree)
 
     def _load_ideas(self):
         todo, done = ORG._split_keywords(list(self.cfg.get("org_idea_keywords")
@@ -279,6 +291,8 @@ class Index:
             if task is not None:
                 self.idea_specs[id(task)].append(key)
         for key, claimants in by_spec.items():
+            if self.spec_idea[key][2] != "missing":
+                continue                # the spec's own `source_idea` wins over a `:SPEC:` claim
             created = _as_date(self.specs[key].fm.get("created"))
             for task in claimants:
                 if key not in self.idea_specs[id(task)] \
@@ -352,21 +366,26 @@ class Index:
 
     def _spec_met(self, spec) -> bool:
         from .agentic import queue as Q
+        if spec.branch_only:            # its `done` is the branch's, not the base's
+            return self._merged(spec)
         try:
             if Q.dependency_met(spec.path.parent, spec.id, spec.fm, set())[0]:
                 return True
         except (OSError, ValueError, KeyError, yaml.YAMLError):
             return False
-        if spec.id.startswith("SPEC-"):
-            return False
+        # an outbound PR (SPEC-0347)
+        return not spec.id.startswith("SPEC-") and self._merged(spec)
+
+    def _merged(self, spec) -> bool:
+        """The newest campaign of the spec is `MERGED`."""
         hits = [st for st in self.campaigns if st.get("spec_id") == spec.id
                 and (st.get("project") or INTERNAL_PROJECT) == spec.project]
-        return bool(hits) and hits[0].get("state") == "MERGED"      # an outbound PR (SPEC-0347)
+        return bool(hits) and hits[0].get("state") == "MERGED"
 
     def _idea_met(self, task) -> bool:
         from .agentic import queue as Q
         project, key = idea_project(task), self._idea_spec_key(task)
-        if key:
+        if key and not self.specs[key].branch_only:
             directory = self.specs[key].path.parent
         elif project == INTERNAL_PROJECT:
             directory = Path(_specs_dir(self.cfg))
@@ -413,9 +432,9 @@ class Index:
         else:
             st = next((s for s in self.campaigns if s.get("id") == ref), None)
             if st is not None:
-                entry.update(project=st.get("project") or INTERNAL_PROJECT,
-                             idea_id=(st.get("idea") or {}).get("id") or NONE,
-                             spec_id=st.get("spec_id") or NONE, met=st.get("state") == "MERGED")
+                idea_id, spec_id = self._campaign_ids(st)
+                entry.update(project=st.get("project") or INTERNAL_PROJECT, idea_id=idea_id,
+                             spec_id=spec_id, met=st.get("state") == "MERGED")
         return entry
 
     def _waits(self, project, *, spec=None, task=None, states=()):
@@ -435,6 +454,22 @@ class Index:
             entry = self._wait(raw, kind, project)
             out.setdefault((entry["ref_kind"], entry["project"], entry["ref"]), entry)
         return list(out.values()) or (NONE if decided_none else UNKNOWN)
+
+    def _campaign_ids(self, st) -> tuple[str, str]:
+        """`(idea_id, spec_id)` of a campaign, without its waits (they can lead back to it)."""
+        if _campaign_kind(st) != "work":
+            return NONE, NONE
+        spec_id, iid = st.get("spec_id"), (st.get("idea") or {}).get("id")
+        key = st.get("project") or INTERNAL_PROJECT, spec_id
+        if key in self.specs:
+            return self.spec_idea[key][0], spec_id
+        carriers = self.ideas.get(_canon(iid)) if iid else None
+        idea_id = _canon(iid) if carriers else UNKNOWN
+        if spec_id:
+            return idea_id, UNKNOWN
+        # no spec of its own: `none`, unless the idea's `:SPEC:` names nothing
+        unresolved = carriers and self._idea_spec_id(_newest(carriers)) == UNKNOWN
+        return idea_id, UNKNOWN if unresolved else NONE
 
     # ---- records ----------------------------------------------------------------------------
 
@@ -482,16 +517,10 @@ class Index:
         return records or [self._idea_record(task)]
 
     def of_campaign(self, state) -> dict:
-        from .agentic import redmain as RM
-        kind, spec_id = state.get("kind"), state.get("spec_id")
+        spec_id = state.get("spec_id")
         iid = (state.get("idea") or {}).get("id")
         project = state.get("project") or INTERNAL_PROJECT
-        if kind == "merge" or (kind == "split" and not spec_id and not iid):
-            kind = "merge"
-        elif kind in RM.RED_KINDS:
-            kind = "repair"
-        else:
-            kind = "work"
+        kind = _campaign_kind(state)
         if kind != "work":
             return _record(project=project, kind=kind, epic=NONE, epic_project=NONE, idea_id=NONE,
                            spec_id=NONE, waits=self._waits(project, states=[state]))
@@ -503,7 +532,7 @@ class Index:
             record = self._idea_record(_newest(carriers), states=[state])
         else:
             record = _record(waits=self._waits(project, states=[state]))
-        record.update(project=project, spec_id=UNKNOWN if spec_id else NONE)
+        record.update(project=project, spec_id=self._campaign_ids(state)[1])
         return record
 
     def _read_once(self):
@@ -588,7 +617,8 @@ class Index:
             if named and (key := self._idea_spec_key(task)) is None:
                 if not any(k[1] == _canon(named.split()[0]) for k in keys):
                     add("unresolved_spec", project, iid, task.file, f":SPEC: {named}")
-            elif named and key not in keys:
+            elif named and key not in keys and not _idea_predates_spec(
+                    task, _as_date(self.specs[key].fm.get("created")))[0]:
                 add("reused_id_mismatch", project, iid, task.file, f":SPEC: {named}")
             if keys:
                 continue                    # its specs' records carry its links

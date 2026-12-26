@@ -1,4 +1,5 @@
 """SPEC-0677: the identity resolver, the literal `none` and its readers."""
+import importlib.util
 import re
 from pathlib import Path
 
@@ -10,6 +11,8 @@ from nightwright import identity as ID
 from nightwright import org as ORG
 from nightwright import org_write as OW
 from nightwright import specmeta
+from nightwright.agentic import roadmap_view as RV
+from nightwright.agentic import spec_write as SW
 from nightwright.cli import cli
 from nightwright.spec_links import link_value
 
@@ -160,6 +163,136 @@ def test_waits_met_for_each_ref_kind(store):
     assert bare["met"] is None and bare["spec_id"] == NR
 
 
+def test_cross_project_waits(store):
+    board = store.outbox / "boardwright"
+    store.spec("BOARDWRIGHT-0001", where=board, status="done", source_idea="IDEA-001")
+    store.spec("BOARDWRIGHT-0002", where=board)
+    store.spec("BOARDWRIGHT-0003", where=board)
+    # delivered in the target project's repo only: `_idea_met` must look there
+    store.spec("SPEC-0007", where=store.board / "docs" / "specs", status="done")
+    store.idea("IDEA-001", state="SPECCED", project="boardwright", spec="BOARDWRIGHT-0001")
+    store.idea("IDEA-002", state="SPECCED", project="boardwright", spec="SPEC-0007")
+    store.campaign("merged-b", state="MERGED", project="boardwright", kind="spec",
+                   spec_id="BOARDWRIGHT-0003")
+    store.spec("SPEC-0001", depends_on=["BOARDWRIGHT-0001", "BOARDWRIGHT-0002",
+                                        "BOARDWRIGHT-0003"])
+    store.idea("IDEA-003", after="IDEA-002")
+    waiter = store.campaign("w", kind="spec", spec_id="SPEC-0001",
+                            after=[{"ref": "merged-b", "kind": "campaign"}])
+    idx = index(store)
+    waits = {w["ref"]: w for w in idx.of_campaign(waiter)["waits"]}
+    assert {ref: w["met"] for ref, w in waits.items()} == {
+        "BOARDWRIGHT-0001": True, "BOARDWRIGHT-0002": False, "BOARDWRIGHT-0003": True,
+        "merged-b": True}
+    assert {w["project"] for w in waits.values()} == {"boardwright"}
+    [wait] = idx.of_idea("IDEA-003")[0]["waits"]
+    assert (wait["project"], wait["met"]) == ("boardwright", True)
+
+
+def test_campaign_wait_takes_its_ids_from_the_target(store):
+    store.spec("SPEC-0001", source_idea="IDEA-001")
+    store.spec("SPEC-0002")
+    store.idea("IDEA-001")
+    for cid, fields in (("named", {"kind": "spec", "spec_id": "SPEC-0001"}),
+                        ("bare", {"kind": "spec", "spec_id": "SPEC-0002"}),
+                        ("merge", {"kind": "merge"})):
+        store.campaign(cid, **fields)
+    waiter = store.campaign("w", kind="spec", spec_id="SPEC-0099", after=[
+        {"ref": ref, "kind": "campaign"} for ref in ("named", "bare", "merge")])
+    ids = {w["ref"]: (w["idea_id"], w["spec_id"])
+           for w in index(store).of_campaign(waiter)["waits"]}
+    assert ids == {"named": ("IDEA-001", "SPEC-0001"), "bare": (NR, "SPEC-0002"),
+                   "merge": ("none", "none")}
+
+
+def test_branch_only_done_spec_is_not_met_until_merged(store):
+    worktree = store.root / "wt"
+    store.spec("SPEC-0005", where=worktree / "docs" / "specs", status="done")
+    store.spec("SPEC-0006", depends_on=["SPEC-0005"])
+    store.idea("IDEA-001", state="SPECCED", spec="SPEC-0005")
+    store.idea("IDEA-002", after="IDEA-001")
+    store.campaign("live", kind="spec", spec_id="SPEC-0005",
+                   repo={"worktree": str(worktree), "root": str(store.repo)},
+                   spec={"rel_path": "docs/specs/0005-s.md"})
+    idx = index(store)
+    assert idx.of_spec("Meta-Tools", "SPEC-0005")["spec_id"] == "SPEC-0005"
+    [wait] = idx.of_spec("Meta-Tools", "SPEC-0006")["waits"]
+    assert wait["met"] is False
+    [wait] = idx.of_idea("IDEA-002")[0]["waits"]
+    assert wait["met"] is False
+
+
+def test_idea_campaign_keeps_an_unresolved_spec(store):
+    store.idea("IDEA-001", spec="SPEC-0888")
+    campaign = store.campaign("c", kind="idea", idea={"id": "IDEA-001"})
+    idx = index(store)
+    assert idx.of_campaign(campaign)["spec_id"] == idx.of_idea("IDEA-001")[0]["spec_id"] == NR
+
+
+def test_spec_claim_never_overrides_the_specs_own_idea(store):
+    store.spec("SPEC-0001", source_idea="IDEA-002")
+    store.spec("SPEC-0002", source_idea="none")
+    store.spec("SPEC-0003")
+    store.idea("IDEA-001", state="SPECCED", spec="SPEC-0001", epic="SPEC-0999")
+    store.idea("IDEA-002")
+    store.idea("IDEA-003", state="SPECCED", spec="SPEC-0002")
+    store.idea("IDEA-004", spec="SPEC-0003")
+    store.idea("IDEA-005", spec="SPEC-0003")
+    idx = index(store)
+    for claimant in ("IDEA-001", "IDEA-003"):
+        [record] = idx.of_idea(claimant)
+        assert (record["idea_id"], record["spec_id"]) == (claimant, NR)
+    assert idx.of_spec("Meta-Tools", "SPEC-0001")["idea_id"] == "IDEA-002"
+    assert idx.of_spec("Meta-Tools", "SPEC-0002")["idea_id"] == "none"
+    # several claimants: the spec settles on none of them, each still sees it
+    assert [r["spec_id"] for r in idx.of_idea("IDEA-005")] == ["SPEC-0003"]
+    found = {(f["code"], f["id"]) for f in idx.check()["findings"]}
+    assert ("unresolved_epic", "IDEA-001") in found         # the claimant's own links are checked
+    assert not any(code == "reused_id_mismatch" for code, _ in found)
+
+
+def test_dropped_members(store):
+    store.epic("SPEC-0001")
+    store.spec("SPEC-0002", status="rejected", parent="SPEC-0001")
+    store.spec("SPEC-0003", status="superseded", parent="SPEC-0001")
+    store.idea("IDEA-001", state="DROPPED", epic="SPEC-0001")
+    members = index(store).epic_members("Meta-Tools", "SPEC-0001")
+    assert [m["state"] for m in members] == ["dropped"] * 3
+
+
+def test_spec_write_reads_none_as_no_link():
+    fm = {"id": "SPEC-0001", "status": "proposed", "owner": "user", "parent": "none"}
+    idea = {"id": "IDEA-001"}
+    assert SW._front_matter_problems({**fm, "source_idea": "IDEA-001"}, "SPEC-0001", idea) == []
+    request = {"request_only": True, "source_request": "REQ-01234567"}
+    assert SW._front_matter_problems(
+        {**fm, "source_idea": "none", "source_request": "REQ-01234567"},
+        "SPEC-0001", request) == []
+    part = {"id": "SPEC-0002", "status": "proposed"}
+    expected = {**part, "kind": None, "supersedes": [], "depends_on": []}
+    assert SW._split_problems({**part, "parent": "none"}, expected) == []
+    assert SW._split_problems(part, {**expected, "parent": "none"}) == []
+
+
+def test_spec_lint_accepts_none(store, monkeypatch):
+    spec = importlib.util.spec_from_file_location("lint_1673", ROOT / "tools" / "spec_lint.py")
+    lint = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lint)
+    body = "".join(f"## {name}\n\ntext\n\n" for name in lint.REQUIRED_SECTIONS)
+    store.spec("SPEC-0001", body=body, owner="user", parent="none", source_idea="none")
+    monkeypatch.setattr(lint, "SPECS", store.specs)
+    problems = lint.validate(lint.load_specs())     # the ledger check reads the real ledger
+    assert [p for p in problems if not p.startswith("LEDGER.md")] == []
+
+
+def test_roadmap_reads_none_as_no_link(store):
+    path = store.spec("SPEC-0001", status="done", parent="none", source_idea="none")
+    assert RV._closed_fields(path.read_text())["parent"] == "none"     # the fast path still holds
+    rows = {"SPEC-0001": {"parent": None}}
+    RV._parents(store.specs, {"SPEC-0001": ({"parent": "none"}, "")}, rows, {"SPEC-0001"})
+    assert rows["SPEC-0001"]["parent"] is None
+
+
 def test_cross_project_fixture(store):
     store.spec("SPEC-0001", source_idea="IDEA-1600")
     store.idea("IDEA-1600")
@@ -228,7 +361,8 @@ def test_unreadable_sources_read_not_recorded(store):
 
 def test_none_is_never_an_id(store):
     for sid in ("SPEC-0001", "SPEC-0002"):
-        store.spec(sid, parent="none", source_idea="none")
+        store.spec(sid, parent="none", source_idea="none",
+                   body=f"## Split remainders\n\n- Leftover of {sid} — scope\n")
     specs = specmeta.read_spec_map(sorted(store.specs.glob("*.md")))
     assert specmeta.open_remainders("none", specs) == []
     assert link_value({"parent": " None "}, "parent") is None
