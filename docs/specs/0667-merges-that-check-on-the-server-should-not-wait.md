@@ -113,6 +113,13 @@ The queue's callable, under `pool.lock`:
 - otherwise sets the flight's `side` to `local` and returns True, so a later exclusive re-gate
   counts this run as in flight.
 
+When the callable flips a flight to `local`, it also records `_Flight.local_since = now`.
+`_gate_flights` measures the `_gate_hold_s` bound (SPEC-0522) of such a flight from
+`local_since`, not from `started_at`; the bound itself is unchanged. Without this, the wait for a
+worker slot and the remote run would count towards the bound, and a run that had just fallen back
+could already be past it and not be counted. A later call on a flight that is already `local`
+does not move `local_since`.
+
 On False, `run_all` releases any slot it holds, runs no gate, leaves no live job record for the
 campaign, and returns `GateRun(seq, ok=False, results=(), interrupted=True, yielded=placement)`.
 `yielded` is a new optional field holding the local `placement` the run would have had (reason,
@@ -170,7 +177,9 @@ window is small and exclusivity is advisory (SPEC-0523), so no further locking i
 - [ ] The same holds for a remote close: it stays `CLOSING`, spends no close attempt, and its
   next close gates locally.
 - [ ] With nothing exclusive on the local side, a fall-back runs locally at once, and a local
-  exclusive re-gate that becomes pending afterwards waits for it.
+  exclusive re-gate that becomes pending afterwards waits for it. This holds also when the flight
+  was already older than `_gate_hold_s` at the fall-back: the bound then counts from the
+  fall-back.
 - [ ] A remote exclusive re-gate that falls back starts on the laptop only once no local gate step
   is in flight, and its marker's `entered_at` is renewed.
 - [ ] Every path from a remote admission to a local run consults `may_run_local`; a step admitted
@@ -196,6 +205,9 @@ window is small and exclusivity is advisory (SPEC-0523), so no further locking i
   - loop gate and close each yield, then run locally after the exclusive re-gate, with unchanged
     counters and close attempts;
   - fall-back with nothing exclusive runs at once, and a later local exclusive re-gate waits;
+  - a flight older than `_gate_hold_s` (its `started_at` set in the past) falls back with nothing
+    exclusive; a local exclusive re-gate that then becomes pending still waits for it, and stops
+    waiting once `local_since` is older than the bound;
   - exclusive remote re-gate falls back: renewed marker, starts alone;
   - a single-shot tick (no `pool`) with a yielding fall-back and a pending exclusive re-gate
     returns, and later ticks run both.
