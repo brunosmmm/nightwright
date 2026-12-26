@@ -364,10 +364,10 @@ def test_snapshot_serves_full_inbox(tmp_path):
         srv.clock.t += srv.cache.refresh_s
         st, h2, body = srv.req(headers={"If-None-Match": h["etag"]})
         assert st == 200 and h2["etag"] != h["etag"]
-        inbox = json.loads(body)["inbox"]
-        assert "ESC-0001" not in [e["id"] for e in inbox["escalations"]]
-        parks = {p["campaign"]: p for p in inbox["parks"]}
-        assert parks[I_DEC]["inbox_state"] == "awaiting_conductor"
+        doc = json.loads(body)
+        assert "ESC-0001" not in [e["id"] for e in doc["inbox"]["escalations"]]
+        assert I_DEC not in [p["campaign"] for p in doc["inbox"]["parks"]]
+        assert I_DEC in [r["campaign"] for r in doc["conductor_handling"]]    # SPEC-0704
     finally:
         srv.close()
 

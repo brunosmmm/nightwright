@@ -367,7 +367,7 @@ def seed_inbox(tmp_path: Path, now=None) -> dict:
     _campaign(cfg, I_OFF, "PARKED", now, park={
         "reason": "main_not_on_base", "detail": "main checkout is on branch feat-x",
         "since": _iso(now, 2), "resume_to": "CLOSING"})
-    _campaign(cfg, I_ANS, "PARKED", now, park=_hd_park(now, "ESC-0007"))
+    _campaign(cfg, I_ANS, "PARKED", now, park=_hd_park(now, "ESC-0007", 14))
     _campaign(cfg, I_WD, "PARKED", now, park=_hd_park(now, "ESC-0009"))
     _esc(cfg, now, 50, I_DEC, DEC_QUESTION,
          options=[{"n": 1, "label": "Waive and resume"}, {"n": 2, "label": "Abandon"}],

@@ -198,7 +198,7 @@ def _plan(cfg, esc_id, kw) -> dict:
 
 
 def _effect(rec: dict, form: str, reverses: bool) -> str:
-    return IB.effects_of(rec.get("kind"), [form], reverses=reverses)[form]
+    return IB.effects_of(rec, [form], reverses=reverses)[form]
 
 
 def _plan_view(plan: dict) -> dict:
@@ -234,6 +234,9 @@ def plan(cfg, esc_id, body, identity: Identity, csrf, now: float | None = None) 
                 timespec="seconds")}
 
 
+_ERRORS = ("event_error", "mail_error")     # what `apply_answer` returns but does not store
+
+
 def answer(cfg, esc_id, body, identity: Identity, csrf, now: float | None = None) -> dict:
     """`POST …/answer`: re-plan, then `apply_answer`, the CLI's write. A race lost to another
     answer between the checks and the write is a 409, with nothing written."""
@@ -251,8 +254,7 @@ def answer(cfg, esc_id, body, identity: Identity, csrf, now: float | None = None
         except ValueError:
             cur = rec
         raise _conflict(cur, str(e))
-    out = {"record": {k: v for k, v in done.items() if k != "event_error"},
+    out = {"record": {k: v for k, v in done.items() if k not in _ERRORS},
            "summary": p["summary"], "form": form}
-    if done.get("event_error"):
-        out["event_error"] = done["event_error"]
+    out.update({k: done[k] for k in _ERRORS if done.get(k)})
     return out

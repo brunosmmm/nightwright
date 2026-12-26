@@ -38,6 +38,9 @@ These apply to every session that touches nightwright — conductor, steward, bu
   their own checkout. Never hand the human a list of parameters or judgment calls to adjust.
   **Only single-project sessions (a steward, the human's own session) may ask the human and
   wait. The conductor never does: it routes to `steward:<P>` or `nw queue escalate`.**
+  **A question for the human that is not an `ESC-NNNN` record does not exist (SPEC-0704):** in any
+  session, open it with `nw queue escalate` (`<campaign> --defer`, or `--idea` / `--spec`) before
+  or as you ask in chat, and close it with `nw escalations answer <id> … --human-said "…"`.
 - **Gating on the worker box (`nw gate run`, SPEC-0381).** To verify a worktree, branch or stash,
   run the project's gates on a worker box instead of a heavy local pytest: the box has gate
   slots, the local machine must not run heavy suites. Forms (exact flags: `nw gate run --help`):

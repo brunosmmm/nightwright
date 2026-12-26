@@ -179,7 +179,8 @@ def test_handover_says_whose_move_it_is(world):
     S.append_event(cfg, CID, "review_outcome", {"loop": 3, "score": 16, "pass_score": 80,
                                                 "major": 3, "must_fix": 0, "outcome": "fix"})
     S.append_event(cfg, CID, "note", {"text": "decision wait: leave it", "author": "conductor",
-                                      "decision": {"seq": 1, "kind": "wait", "rule": "x"}})
+                                      "decision": {"seq": 1, "kind": "wait", "rule": "x",
+                                                   "waits_on": "steward"}})
     later = (dt.datetime.now().astimezone() + dt.timedelta(minutes=1)).isoformat(timespec="seconds")
     box = MB._inbox_path(cfg, "conductor")
     rows = [("steward:Meta-Tools", CID, "2020-01-01T00:00:00+00:00", "before the park"),
@@ -191,7 +192,7 @@ def test_handover_says_whose_move_it_is(world):
                            for i, (f, c, t, x) in enumerate(rows, 1)))
     h = CP.build(cfg, CID)["handover"]
     assert (h["waits_on"], h["decision"]["kind"], h["word"]["text"]) == \
-        ("you", "wait", "the human decides")
+        ("steward", "wait", "the human decides")            # SPEC-0704: never "you"
     assert h["rounds"] == [{"loop": 3, "score": 16, "pass_score": 80, "major": 3, "must_fix": 0}]
 
 
@@ -305,13 +306,16 @@ def test_a_spent_cap_is_pointed_out(world):
     assert "expect it to stop" not in say(raise_cap=60)
 
 
+WAIT_STEWARD = {"kind": "wait", "by": "conductor", "waits_on": "steward"}
 WAIT_Q, WAIT_C = {"kind": "wait", "by": "queue"}, {"kind": "wait", "by": "conductor"}
 
 
 @pytest.mark.parametrize("park,decision,who", [
     ({"reason": "cost_cap", "auto": {"rule": "r", "resume_at": None}}, WAIT_Q, "queue"),
     ({"reason": "cost_cap"}, WAIT_Q, "conductor"), ({"reason": "human"}, WAIT_C, "conductor"),
-    ({"reason": "loop_exhausted"}, WAIT_C, "you"), ({"reason": "loop_exhausted"}, None, "conductor"),
+    ({"reason": "loop_exhausted"}, WAIT_C, "conductor"),
+    ({"reason": "loop_exhausted"}, WAIT_STEWARD, "steward"), ({"reason": "restart"}, WAIT_STEWARD, "you"),
+    ({"reason": "loop_exhausted", "park_request": {"by": "human"}}, WAIT_STEWARD, "you"), ({"reason": "loop_exhausted"}, None, "conductor"),
     ({"reason": "main_not_on_base"}, None, "you")])
 def test_whose_move(park, decision, who):
     assert PK.waits_on(park, decision) == who
@@ -337,4 +341,4 @@ def test_the_card_under_node():
     r = subprocess.run([node, "--test", str(ROOT / "tests" / "js" / "parked.test.js")], cwd=ROOT,
                        capture_output=True, text=True, timeout=WAIT_S)
     assert r.returncode == 0, f"node --test parked.test.js failed:\n{r.stdout}\n{r.stderr}"
-    assert re.search(r"skipped\s+0\b", r.stdout) and re.search(r"pass\s+15\b", r.stdout)
+    assert re.search(r"skipped\s+0\b", r.stdout) and re.search(r"pass\s+16\b", r.stdout)

@@ -14,12 +14,39 @@ from ..console import console
 from ..report import _dump_json
 from . import escalations as ESC
 from . import events as E
+from . import mailbox as M
 from . import store
 
 
 @C._soft
 def complete_escalation_id(ctx, param, incomplete):
     return C._items([r["id"] for r in ESC.list_all(C._cfg_from_ctx(ctx))], incomplete)
+
+
+def _answerer(cfg, esc_id, by, env) -> tuple[str | None, str | None]:
+    """SPEC-0704: `(by, relayed_by)` of an answer. A human-only record defaults to the agent this
+    session is (`$NW_MAILBOX_ADDR`, then its registered reader), so an agent never answers as the
+    human; any other agent session answers for the human, as a relay."""
+    from .cli_campaign import _session_reader
+    if not ESC.human_only(ESC.read(cfg, esc_id)):
+        return by, None
+    me = None
+    addr = (env.get("NW_MAILBOX_ADDR") or "").strip()
+    if addr:
+        try:
+            me = M.validate_address(cfg, addr)
+        except ValueError:
+            pass
+    sid = (env.get("CLAUDE_CODE_SESSION_ID") or "").strip()
+    if me in (None, "human") and sid:
+        me = _session_reader(cfg, sid)
+    if me not in (None, "human"):
+        if by and by.strip() == "human":
+            raise ValueError(f"this session is {me}, not the human; answer {esc_id} with "
+                             f"--by {me} --human-said \"<the human's words>\"")
+        return by or me, None
+    human = not by or by.strip() == "human"
+    return by, "agent:session" if human and env.get("CLAUDECODE") == "1" else None
 
 
 @click.group("escalations")
@@ -42,12 +69,13 @@ def _age(rec, now) -> str:
     return f"{int(s // 3600)}h" if s >= 3600 else f"{int(s // 60)}m" if s >= 60 else f"{int(s)}s"
 
 
-def _print_work(cfg, namer, rec) -> None:
-    """SPEC-0693: the tag and name line: the campaign's, else what the record carries."""
+def _print_work(cfg, namer, rec, label: str = "") -> None:
+    """SPEC-0693: the tag and name line: the campaign's, else what the record carries. `label`
+    precedes the subject of a question without a campaign (SPEC-0704)."""
     cid = rec.get("campaign")
-    if not cid:                                         # no campaign: no name line, only the tag
-        if rec.get("project"):
-            console.print(WN.project_tag(rec["project"], cfg=cfg))
+    if not cid:                                         # without an idea or spec, only the tag
+        if names := WN.record_names(cfg, rec):
+            console.print(Text.assemble(label, WN.tag_and_name(names)))
     elif (names := namer.known(cid)) is not None:
         console.print(WN.tagged(names, cfg=cfg))
     elif names := WN.record_names(cfg, rec):             # campaign gone: the record's own
@@ -91,7 +119,7 @@ def escalations_list(cfg, show_all, as_json):
     for r in recs:
         cid = r.get("campaign")
         if not cid:
-            work = WN.project_tag(r["project"], cfg=cfg) if r.get("project") else "-"
+            work = WN.tag_and_name(WN.record_names(cfg, r)) or "-"
         elif namer.known(cid) is not None:
             work = WN.campaign_cell(namer, cid, stacked=False)
         else:                                           # campaign gone: the record's own
@@ -120,7 +148,9 @@ def escalations_show(cfg, esc_id, as_json):
                                 f"  by {rec.get('by')}  {rec.get('created')}"), highlight=False)
     if rec.get("campaign"):
         console.print(f"campaign: {rec['campaign']}", highlight=False)
-    _print_work(cfg, WN.Namer(cfg), rec)
+    _print_work(cfg, WN.Namer(cfg), rec, label="about: ")
+    if len(ESC.askers(rec)) > 1:
+        console.print(f"asked by: {', '.join(ESC.askers(rec))}", highlight=False)
     console.print(f"\n{rec['question']}\n", highlight=False)
     for o in rec.get("options") or []:
         mark = "  (recommended)" if o["n"] == rec.get("recommendation") else ""
@@ -137,6 +167,9 @@ def escalations_show(cfg, esc_id, as_json):
         a = rec["answer"]
         console.print(f"\nanswered by {rec.get('answered_by')} at {rec.get('answered_at')}: "
                       f"{ESC.summarize(a)}", highlight=False)
+        relay = ESC.relay_note(a, rec.get("answered_by"))
+        if relay:
+            console.print(Text(relay), highlight=False)
     auto = rec.get("auto") if isinstance(rec.get("auto"), dict) else None
     console.print(f"\ntopic: {ESC.topic_of(rec) or '-'}  auto: "
                   + (f"{'eligible' if auto['eligible'] else 'not eligible'} ({auto.get('why')})"
@@ -169,23 +202,31 @@ def escalations_show(cfg, esc_id, as_json):
                    "as met; repeatable")
 @click.option("--reason", default=None, help="why (required with --waive / --attest)")
 @click.option("--note", default=None, help="optional free text kept with the answer")
-@click.option("--by", default=None, help="who answers (default: human; the steward passes "
-                                         "steward:<Project>)")
+@click.option("--by", default=None,
+              help="who answers: human | conductor | steward:<Project> (default: human; on a "
+                   "human-only question $NW_MAILBOX_ADDR, then this session's reader, then human)")
+@click.option("--human-said", "human_said", default=None,
+              help="the human's own words, when an agent relays the answer; required for an "
+                   "agent on a human-only question (SPEC-0704)")
 @click.option("--auto", "auto", is_flag=True,
               help="the conductor applies the recommendation of a due, eligible escalation "
                    "(SPEC-0425; needs --by conductor)")
 @click.option("--yes", "do_write", is_flag=True, help="apply (default is dry-run)")
 @click.option("--json", "as_json", is_flag=True, help="emit nw.escalation.answer.v1 JSON")
 @click.pass_obj
-def escalations_answer(cfg, esc_id, choose, text, waive, attest, reason, note, by, auto,
-                       do_write, as_json):
-    """Answer an open escalation. Records the answer and wakes the conductor, which applies it;
-    the campaign stays PARKED until then. Exactly one form: --choose, --text, or --waive /
-    --attest with --reason. An auto-applied answer (`--auto`, SPEC-0425) may be reversed once
+def escalations_answer(cfg, esc_id, choose, text, waive, attest, reason, note, by, human_said,
+                       auto, do_write, as_json):
+    """Answer an open escalation. Records the answer and wakes whoever applies it: the conductor,
+    or the steward that asked a question without a campaign. A campaign stays PARKED until then.
+    Exactly one form: --choose, --text, or --waive / --attest with --reason. An auto-applied answer (`--auto`, SPEC-0425) may be reversed once
     by the human or a steward with a new answer."""
     try:
+        relayed_by = None
+        if not auto:
+            by, relayed_by = _answerer(cfg, esc_id, by, os.environ)
         plan = ESC.plan_answer(cfg, esc_id, choose=choose, text=text, waive=waive,
-                               attest=attest, reason=reason, note=note, by=by, auto=auto)
+                               attest=attest, reason=reason, note=note, by=by, auto=auto,
+                               human_said=human_said, relayed_by=relayed_by)
         done = ESC.apply_answer(cfg, plan) if do_write else {}
     except ESC.AnswerFormError as e:
         raise click.UsageError(str(e))
@@ -194,18 +235,25 @@ def escalations_answer(cfg, esc_id, choose, text, waive, attest, reason, note, b
     ev_err = done.get("event_error")
     if ev_err:
         R.warn(f"escalation_answered event not written: {ev_err}; the conductor was not woken")
+    mail_err = done.get("mail_error")
+    if mail_err:
+        R.warn(f"the asker was not mailed: {mail_err}")
     if as_json:
         _dump_json({"schema": "nw.escalation.answer.v1", "id": esc_id,
                     "campaign": plan["campaign"], "by": plan["by"],
                     "answer": plan["answer"], "summary": plan["summary"],
                     "override": plan["override"], "auto": bool(plan.get("auto")),
                     "reverses": plan.get("reverses"), "written": bool(do_write),
-                    **({"event_error": ev_err} if ev_err else {})})
+                    **({"event_error": ev_err} if ev_err else {}),
+                    **({"mail_error": mail_err} if mail_err else {})})
         return
     console.print(f"{esc_id}: {plan['question']}", highlight=False)
     for o in plan["options"]:
         console.print(f"  {o['n']}. {o['label']}", highlight=False)
     rows = {"campaign": plan["campaign"], "by": plan["by"], "answer": plan["summary"]}
+    relay = ESC.relay_note(plan["answer"], plan["by"])
+    if relay:
+        rows["relay"] = relay
     if plan.get("reverses"):
         rows["reverses"] = f"auto answer: {ESC.summarize(plan['reverses'])}"
     ov = plan["override"]
@@ -226,7 +274,8 @@ def escalations_answer(cfg, esc_id, choose, text, waive, attest, reason, note, b
     elif plan.get("auto"):
         console.print(f"[green]✓[/] {esc_id} auto-applied; the human was mailed and notified")
     else:
-        console.print(f"[green]✓[/] {esc_id} answered; the conductor applies it")
+        console.print(f"[green]✓[/] {esc_id} answered; {plan['actor']} applies it",
+                      highlight=False)
 
 
 @escalations_group.command("withdraw")
@@ -247,6 +296,8 @@ def escalations_withdraw(cfg, esc_id, reason, frm, do_write, as_json):
         if do_write:
             rec = ESC.apply_withdraw(cfg, plan)
             rec.pop("campaign_state", None)
+            if rec.get("mail_error"):
+                R.warn(f"the asker was not mailed: {rec['mail_error']}")
     except ValueError as e:
         raise click.ClickException(str(e))
     cid = rec.get("campaign")

@@ -34,6 +34,35 @@ def _date(ctx, param, value):
         raise click.BadParameter("expected YYYY-MM-DD")
 
 
+def _wait_refusal(cfg, campaign, waits_on, text="") -> str | None:
+    """SPEC-0704: why this `wait` may not be recorded, or None. A wait never makes the human the
+    owner of a park, so a hand-over has to be an escalation the human can see: the campaign's
+    own, or an open one that `text` names (a `main_dirty` record has no campaign)."""
+    from . import escalations as ESC
+    from . import queue as Q
+    if waits_on == "human" and ESC.names_open_question(cfg, text):
+        return None
+    st = S.campaign_state(cfg, campaign) if campaign else None
+    if st is None:
+        return None if waits_on != "human" else (
+            "--waits-on human needs an open escalation; ask with: nw queue escalate --idea IDEA-N "
+            "--question \"<question>\" --yes")
+    parked = st.get("state") == "PARKED"
+    owner = Q.park_view(cfg, st, dt.datetime.now().astimezone(),
+                        E.settings(cfg))["owner"] if parked else None
+    hand_over = (f"if the human decides, hand it over with: "
+                 + (ESC.defer_command(campaign) if parked else
+                    f"nw queue escalate {campaign} --question \"<question>\" --yes"))
+    if waits_on == "human":
+        if owner == "human" or ESC.open_for(cfg, campaign):
+            return None
+        return f"{WN.campaign_ref(cfg, campaign, st)} has no open escalation, so the human cannot see it; {hand_over}"
+    if waits_on is None and owner == "conductor":
+        return (f"{WN.campaign_ref(cfg, campaign, st)} is parked and yours: say whom this wait is for with --waits-on "
+                f"steward|conductor|queue; {hand_over}")
+    return None
+
+
 def _usd(v) -> str:
     return "-" if v is None else f"${v:,.2f}"
 
@@ -215,8 +244,11 @@ def attach(queue_group):
                   help="conductor, queue or steward:<P>")
     @click.option("--no-campaign", is_flag=True,
                   help="do not infer a campaign from --event or the text")
+    @click.option("--waits-on", "waits_on", type=click.Choice(D.WAITS_ON), default=None,
+                  help="whom a --kind wait is for; required while the conductor owns the park "
+                       "(SPEC-0704)")
     @click.pass_obj
-    def queue_decision(cfg, words, kind, rule, event_id, action, by, no_campaign):
+    def queue_decision(cfg, words, kind, rule, event_id, action, by, no_campaign, waits_on):
         """Record a conductor or queue decision (applies at once, like `nw campaign note`).
         With CAMPAIGN it also lands as a ledger note; without it, the campaign of --event, or
         the one campaign the text names (SPEC-0431), else a queue-level decision."""
@@ -226,6 +258,8 @@ def attach(queue_group):
         campaign, rationale = (words[0] if len(words) == 2 else None), words[-1]
         if campaign is not None and no_campaign:
             raise click.UsageError("--no-campaign conflicts with an explicit CAMPAIGN")
+        if waits_on and kind != "wait":
+            raise click.UsageError("--waits-on belongs to --kind wait")
         if campaign is None:
             try:
                 S.read_state(cfg, rationale)
@@ -250,10 +284,14 @@ def attach(queue_group):
             else:
                 campaign = S.sole_campaign_named(cfg, f"{rationale} {action or ''}")
                 campaign_from = "text" if campaign else None
+        if kind == "wait":
+            refusal = _wait_refusal(cfg, campaign, waits_on, rationale)
+            if refusal:
+                raise click.ClickException(refusal)
         try:
             rec = D.record(cfg, kind=kind, rule=rule, rationale=rationale, campaign=campaign,
                            event_id=event_id, action=action, by=by, campaign_from=campaign_from,
-                           **({} if event_id is None else {"event": event}))
+                           waits_on=waits_on, **({} if event_id is None else {"event": event}))
         except ValueError as e:
             raise click.ClickException(str(e))
         console.print(f"decision #{rec['seq']} {kind} ({rule})"

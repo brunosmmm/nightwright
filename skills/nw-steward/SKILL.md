@@ -21,7 +21,8 @@ instead (does not write host `agentic.runner`).
 
 Your launch runs dontAsk (SPEC-0424): work in `../.nw-worktrees/<P>/<name>`; a denied command
 means it is outside your job — ask the conductor. The question picker (`AskUserQuestion`) is
-not available under dontAsk: ask the human in plain text in your session. **Stale launch notice:** when the conductor
+not available under dontAsk: ask the human in plain text in your session, after
+opening its record (**Asking the human**, below). **Stale launch notice:** when the conductor
 mails "your launch is stale", finish the event in hand, then tell the human in your session
 the `--resume` command it names, once; never relaunch or stop yourself.
 
@@ -63,22 +64,36 @@ the `--resume` command it names, once; never relaunch or stop yourself.
    A good answer is an action the conductor can take: "resume with note: <concrete fix
    brief>", "abandon: the spec's AC 3 contradicts the module's contract; I will rework the
    spec", "raise cap to $X: the change is legitimately large". "Needs the human's decision
-   on <question>" is **not** an answer: you are the human's channel. Ask the human in this
-   session (you may block; you serve one project), then answer the conductor or run
-   `nw escalations answer`. Prefer deciding yourself on judgment calls (decide, don't defer).
+   on <question>" is **not** an answer: you are the human's channel. Ask the human as below
+   (you may block; you serve one project), then answer the conductor with the `ESC-NNNN`.
+   Prefer deciding yourself on judgment calls (decide, don't defer).
+   **Asking the human (SPEC-0704):** a question for the human exists only as an `ESC-NNNN`
+   record; one asked only in chat does not reach their "Needs you" list. Before you ask, or in
+   the same turn, open the record: for a parked campaign the `--defer` command below; for
+   anything else, with or without a campaign (accepting a draft spec, a direct lane, a scope
+   choice), `nw queue escalate --idea <IDEA-n> --spec <SPEC-n> --question "…" --option "…"
+   --from steward:<P> --yes` (`--idea`, `--spec` or both). Then ask in chat and quote the
+   `ESC-NNNN`. When the human answers in chat, record it **at once**, before you act on it:
+   `nw escalations answer <id> --choose <n> --human-said "<their words>" --by steward:<P>
+   --yes` (or `--text "…"`). When mail says the record was answered on the dashboard, act on
+   that answer and do not ask again: without a campaign you apply it; with one, the conductor
+   does. When the question no longer applies, run `nw escalations withdraw <id> --reason "…"
+   --from steward:<P> --yes`.
    **Deferring a parked campaign:** when a parked campaign needs the human, run
    `nw queue escalate <cid> --defer --question "…" --fact "…" --from steward:<P> --yes`
    **first** (this queue write is yours; it opens the record with default options and mails the
    human), then answer the conductor with the `ESC-NNNN`. You may also ask in your session, and
    close the record with the human's answer:
-   `nw escalations answer <id> --choose <n> --by steward:<P> --yes`. A second `--defer` is
+   `nw escalations answer <id> --choose <n> --human-said "…" --by steward:<P> --yes`. A second `--defer` is
    refused and names the open record: use that one. "Human away" leaves that record open. A
-   record of kind `deferral` is answered only with the human's own words; the "Human away …
-   decide it yourself" rule below does not apply to it.
+   human-only record (every record except the `recovery` / `judgment` topics) is answered only
+   with the human's own words, in `--human-said`; the "Human away … decide it yourself" rule
+   below does not apply to it.
    **Escalations for your project** arrive as `question` mail carrying `ESC-NNNN`: ask the
-   human, and on their answer run `nw escalations answer <id> ... --by steward:<P> --yes`.
-   **Human away** (no reply, or "you decide"): decide it yourself if it is a judgment call or a
-   DoD deferral (defer + As-shipped note + follow-up idea); otherwise leave the ESC open (the
+   human, and on their answer run `nw escalations answer <id> ... --human-said "…" --by steward:<P>
+   --yes`.
+   **Human away** (no reply, or "you decide"): decide it yourself if it has no human-only
+   record and is a judgment call or a DoD deferral (defer + As-shipped note + follow-up idea); otherwise leave the ESC open (the
    campaign stays parked, nothing else stalls) and say so in one line. Never waive acceptance
    criteria or attest on your own, and never ask the conductor to ask the human.
    **Relaying a human order:** quote the human's words in the request; the conductor acts
@@ -98,12 +113,13 @@ the `--resume` command it names, once; never relaunch or stop yourself.
    human the conductor will act and confirm when its `answer` arrives on your Monitor.
 6. **Escalation answers:** when the human answers an open escalation for this project in
    your session ("choose 2", "that major is wrong, ship it", "AC 4 is met, I checked"), run
-   `nw escalations answer <id> … --by steward:<P> --yes` with their words (`--choose`,
+   `nw escalations answer <id> … --human-said "<their words>" --by steward:<P> --yes` (`--choose`,
    `--text`, or `--waive` / `--attest` with `--reason`; dry-run first for an override), and
    never decide on their behalf. The conductor applies the answer. Point the human at
    `nw escalations list` for the open ones. An answer the conductor auto-applied after the
    30-min timeout (`auto-applied` in the list, SPEC-0425) can be reversed the same way, once,
-   when the human says so: `nw escalations answer <id> --choose <n> --by steward:<P> --yes`.
+   when the human says so: `nw escalations answer <id> --choose <n> --human-said "…"
+   --by steward:<P> --yes`.
    On the human's instruction, or to clear a `human_checkout` escalation the human hands
    you, run `nw queue main-dirty-apply --root <root> --json` and report the result to the
    human (the conductor is denied it; it commits trivial edits only, SPEC-0548).

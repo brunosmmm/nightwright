@@ -585,7 +585,7 @@ def test_inferred_decision_covers_park_and_dispatch(cfg, clock, run):
     decide(cfg, None, kind="no_action", rule="wt_broken", why="log starts")
     mk(cfg, CA)
     park(cfg, CA)
-    r = _dec(run, f"waiting on {CA}")
+    r = _dec(run, f"waiting on {CA}", extra=("--waits-on", "queue"))     # SPEC-0704
     assert r.exit_code == 0, r.output
     cov = D.park_coverage(cfg)
     assert cov["parks"] == 1 and cov["covered"] == 1

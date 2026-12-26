@@ -1010,6 +1010,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0701](./specs/0701-someone-owns-a-person-s-order-until-it-is-live.md) | Someone owns a person's order until it is live: the order register and live status | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0702](./specs/0702-split-off-parts-of-a-merged-spec-are-never-queued.md) | Split-off parts of a merged spec are filed and queued | feature | done | — | 2026-12-26 |
 | [SPEC-0703](./specs/0703-one-test-file-makes-the-integration-job-take-8.md) | History perf clone: parse each fixture source once and build the 500-campaign data dir once per test run | feature | done (pending post-merge: AC9) | — | 2026-12-26 |
+| [SPEC-0704](./specs/0704-everything-assigned-to-the-human-appears-under-needs-you.md) | Every question waiting on the human is one escalation record: shown under Needs you, answered once, and its asker is woken | feature | done | — | 2026-12-26 |
 
 ## Superseded / rejected
 

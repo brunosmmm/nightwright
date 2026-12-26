@@ -268,11 +268,14 @@ def campaign_cell(namer, cid, *, stacked: bool) -> Text:
 
 
 def record_names(cfg, rec: dict) -> dict:
-    """SPEC-0693: the names an escalation record carries by itself, for a campaign that is gone:
-    its project and spec, only the tag without a spec, nothing without either."""
+    """SPEC-0693: the names an escalation record carries by itself, for a campaign that is gone or
+    a question without one (SPEC-0704): its project, idea and spec, only the tag without an idea
+    or a spec, nothing without any. What the record says wins over the links."""
     project = rec.get("project")
-    if rec.get("spec_id"):
-        names = message_names(cfg, project=project, spec_id=rec["spec_id"])
+    if rec.get("spec_id") or rec.get("idea_id"):
+        names = message_names(cfg, project=project, spec_id=rec.get("spec_id"),
+                              idea_id=rec.get("idea_id"))
+        names = {**names, **{k: rec[k] for k in ("project", "idea_id", "spec_id") if rec.get(k)}}
         return {**names, "tag": project_tag(names.get("project"), cfg=cfg)}
     return {"tag": project_tag(project, cfg=cfg)} if project else {}
 

@@ -270,3 +270,68 @@ def test_e4_over_conductor_parks(cfg, monkeypatch):
     crit, bad = MR.e4(cfg, [{"campaign": i} for i in ids], T0 - dt.timedelta(days=1),
                       now[0] + dt.timedelta(days=1), {"e4": 1.0})
     assert bad == [], bad
+
+
+# ---- SPEC-0704: a wait on a parked campaign says whom it is for ------------------------------
+
+WAIT = ["decision", "--kind", "wait", "--rule", "message.request", "waiting"]
+
+
+def _parked_mk(cfg, reason="implementer_blocked"):
+    cid = mk(cfg, state="PARKED")
+    st = S.read_state(cfg, cid)
+    st["park"] = {"reason": reason, "detail": "d", "since": S.now_iso(),
+                  "resume_to": "IMPLEMENTING"}
+    S.write_state(cfg, cid, st)
+    return cid
+
+
+@pytest.mark.parametrize("extra", [[], ["--waits-on", "human"]])
+def test_a_wait_cannot_hide_a_hand_over(cfg, clock, extra):
+    cid = _parked_mk(cfg)
+    before = snapshot(cfg, cid)
+    r = wt("decision", cid, *WAIT[1:], *extra)
+    assert r.exit_code == 1
+    assert f"nw queue escalate {cid} --defer" in " ".join(r.output.split())
+    assert snapshot(cfg, cid) == before
+
+
+@pytest.mark.parametrize("who", ["steward", "conductor", "queue"])
+def test_a_wait_stores_whom_it_is_for(cfg, clock, who):
+    cid = _parked_mk(cfg)
+    r = wt("decision", cid, *WAIT[1:], "--waits-on", who)
+    assert r.exit_code == 0, r.output
+    (rec,) = D.read(cfg, campaign=cid)
+    assert rec["waits_on"] == who
+    assert _decision_note(cfg, cid, rec)["decision"]["waits_on"] == who
+
+
+def test_waits_on_human_needs_the_human_to_see_it(cfg, clock):
+    from nightwright.agentic import escalations as ESC
+    cid = _parked_mk(cfg)
+    ESC.apply_escalate(cfg, ESC.plan_escalate(cfg, cid, question="q?", defer=True))
+    assert wt("decision", cid, *WAIT[1:], "--waits-on", "human").exit_code == 0
+    r = wt(*WAIT, "--no-campaign", "--waits-on", "human")
+    assert r.exit_code == 1 and "nw queue escalate --idea" in " ".join(r.output.split())
+
+
+def test_waits_on_human_may_name_a_question_without_a_campaign(cfg, clock):
+    """`parked.main_dirty` step 3: several campaigns wait for one record about the checkout."""
+    from nightwright.agentic import escalations as ESC
+    cid = _parked_mk(cfg)
+    rec = ESC.apply_escalate(cfg, ESC.plan_escalate(
+        cfg, None, question="dirty?", topic="human_checkout", frm="conductor"))
+    args = ["decision", cid, "--kind", "wait", "--rule", "parked.main_dirty", "--waits-on", "human"]
+    assert wt(*args, "waiting on ESC-0999").exit_code == 1
+    r = wt(*args, f"waiting on {rec['id']}")
+    assert r.exit_code == 0, r.output
+    ESC.apply_withdraw(cfg, ESC.plan_withdraw(cfg, rec["id"], reason="clean", by="conductor"))
+    assert wt(*args, f"waiting on {rec['id']}").exit_code == 1
+
+
+def test_other_waits_and_kinds_are_unchanged(cfg, clock):
+    cid = mk(cfg)
+    assert wt("decision", cid, *WAIT[1:]).exit_code == 0             # not parked
+    r = wt("decision", cid, "--kind", "park", "--rule", "message.request", "w",
+           "--waits-on", "queue")
+    assert r.exit_code == 2 and "--waits-on" in r.output

@@ -44,6 +44,8 @@ class _Builder:
             names = self.namer.campaign(cid, row)
         elif row.get("spec_id"):
             names = self.namer.spec(row.get("project"), row["spec_id"])
+        elif row.get("idea_id"):                    # SPEC-0704: a question about an idea only
+            names = self.namer.idea(row["idea_id"], row.get("project"))[0]
         else:
             return row
         out = _four(names)

@@ -310,3 +310,19 @@ def test_the_inbox_lists_auto_applied_answers_for_reversal(world):
     assert s.answer("ESC-0005", {"form": "choose", "choose": 2})[0] == 200
     assert waits.until(lambda: json.loads(s.req("GET", "/api/snapshot")[2])["inbox"]
                        ["auto_applied"] == [])
+
+
+def test_a_dashboard_answer_mails_the_steward_that_asked(world):              # SPEC-0704 AC7
+    from nightwright.agentic import mailbox as M
+    cfg = world["cfg"]
+    ESC.apply_escalate(cfg, ESC.plan_escalate(cfg, None, question="Accept the draft?",
+                                              spec="SPEC-0688", frm="steward:Meta-Tools"))
+    st, out, _ = world["srv"].answer("ESC-0007", {"form": "text", "text": "Accept it"})
+    assert st == 200, out
+    rec = ESC.read(cfg, "ESC-0007")
+    assert (rec["status"], rec["answered_by"]) == ("answered", "human")
+    assert "human_said" not in rec["answer"]
+    (mail,) = M.read_inbox(cfg, "steward:Meta-Tools")
+    assert "ESC-0007" in mail["text"] and "Accept it" in mail["text"]
+    st, _, raw = world["srv"].req("GET", "/api/snapshot")
+    assert "ESC-0007" not in [e["id"] for e in json.loads(raw)["inbox"]["escalations"]]

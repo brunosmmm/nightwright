@@ -72,20 +72,20 @@ def _human_hold(park: dict) -> bool:
     return bool(held) and (held.get("by") or "human") == "human"
 
 
-def waits_on(park: dict, decision: dict | None) -> str:
+def waits_on(park: dict, decision: dict | None, answered: bool = False) -> str:
     """Whose move it is. `queue`: it resumes by itself (`park.auto`). `you`: the park or its
-    hold (SPEC-0631) is the human's, or the conductor looked at it and chose to leave it. A park the conductor made
-    itself (`human`) is its own to end, and the queue's bookkeeping waits say nothing."""
+    hold (SPEC-0631) is the human's, exactly when the home page lists it under "Needs you"
+    (SPEC-0704). `steward`: the conductor's last `wait` says so. A `human_decision` park the
+    human has `answered` is the conductor's."""
     from .. import queue as Q
-    reason = park.get("reason")
     if _human_hold(park):
         return "you"
     if isinstance(park.get("auto"), dict) and park["auto"].get("rule"):
         return "queue"
-    if Q.park_owner(reason) == "human":
-        return "you"
-    left = decision and decision["kind"] == "wait" and decision["by"] != "queue"
-    return "you" if left and reason != "human" else "conductor"
+    if Q.park_owner(park.get("reason")) == "human":
+        return "conductor" if answered else "you"
+    left = decision and decision["kind"] == "wait" and decision.get("waits_on") == "steward"
+    return "steward" if left else "conductor"
 
 
 def modes_of(cid, st: dict) -> list[str]:
@@ -117,7 +117,7 @@ def handover(cfg, cid, st: dict, events) -> dict | None:
     for e in events[at + 1:] if at is not None else ():
         d = e.get("decision")
         if isinstance(d, dict):
-            decision = {"kind": d.get("kind"), "by": e.get("author") or e.get("by"),
+            decision = {"kind": d.get("kind"), "waits_on": d.get("waits_on"), "by": e.get("author") or e.get("by"),
                         "at": e.get("ts"), "text": CP.clean(e.get("text"))}
     try:
         esc = ESC.open_for(cfg, cid)
@@ -130,9 +130,11 @@ def handover(cfg, cid, st: dict, events) -> dict | None:
     except Exception:                       # noqa: BLE001 - a broken profile hides one figure
         loop_max = None
     hold = Q.hold_line(st)
+    answered = bool(Q.answered_park(cfg, st, parked_at))
+    owner = ("human" if _human_hold(park) else "conductor" if answered
+             else Q.park_owner(park.get("reason")))
     return {**({"hold": hold} if hold else {}), "parked_at": parked_at,
-            "owner": "human" if _human_hold(park) else Q.park_owner(park.get("reason")),
-            "waits_on": waits_on(park, decision), "decision": decision,
+            "owner": owner, "waits_on": waits_on(park, decision, answered), "decision": decision,
             "resume_at": (park.get("auto") or {}).get("resume_at"),
             "question": {"id": esc["id"], "text": CP.clean(esc.get("question"))} if esc else None,
             "last_review": last_review_keys(st, events),

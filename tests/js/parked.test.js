@@ -57,7 +57,7 @@ const hiddenCard = (t, id) => t.doc.getElementById(id).classList.contains("hidde
 const click = async (t, cls) => { byClass(t, "drill-state", cls)[0].click(); await settle(); };
 
 const round = (score, major, must_fix = 0) => ({ loop: 0, score, pass_score: 80, major, must_fix });
-const HAND = { parked_at: "2026-09-23T10:00:00+00:00", owner: "conductor", waits_on: "you",
+const HAND = { parked_at: "2026-09-23T10:00:00+00:00", owner: "human", waits_on: "you",
   decision: { kind: "wait", text: "leave it" }, word: { from: "steward:X", text: "the human decides" },
   rounds: [round(0, 20, 5), round(74, 0), round(16, 3)], loops: 3, loop_max: 3, estimated_usd: 109,
   resume_to: "IMPLEMENTING", modes: ["continue", "review", "fresh"], last_review: ["b", "c"], question: null, resume_at: null };
@@ -88,6 +88,16 @@ test("the card gives the cause, whose move it is, the last word and every score"
   assert.ok(s.includes("Blocking findings went from 25 to 3 over 3 reviews, shown under each score."));
   assert.deepEqual(byClass(t, "drill-state", "scores-score").map((e) => e.textContent), ["0", "74", "16"]);
   assert.ok(hiddenCard(t, "drill-chart") && !hiddenCard(t, "drill-state"));
+});
+
+test("SPEC-0704: a wait for the steward or the conductor never says it waits on you", async () => {
+  for (const who of ["steward", "conductor"]) {
+    const t = await parked({ handover: { ...HAND, owner: "conductor", waits_on: who } });
+    const s = text(t, "drill-state"), whose = who === "steward" ? "project's steward" : "conductor";
+    assert.ok(s.includes("Parked for 42 days. It is with the " + whose + ", and you can still act here."), s);
+    assert.ok(!s.includes("Waiting on you") && !s.includes("until you act"), s);
+    assert.ok(!byClass(t, "drill-state", "park-move")[0].classList.contains("is-you"));
+  }
 });
 
 test("a held park says who asked and why; an unheld one has no such line", async () => {

@@ -375,3 +375,17 @@ def test_conductor_skill_has_the_timeout_row_reversal_and_human_only_topics():
         assert f"`{t}`" in text, t
     assert "reversed the same way" in (root / "nw-steward" / "SKILL.md").read_text(
         encoding="utf-8")
+
+
+def test_a_steward_s_question_never_times_out(tmp_path):                    # SPEC-0704 AC9
+    cfg = _cfg(tmp_path)
+    _parked(cfg)                                            # makes the project known
+    plan = ESC.plan_escalate(cfg, None, question="Which one?", options=["a", "b"], recommend=1,
+                             frm="steward:Meta-Tools")
+    rec = ESC.apply_escalate(cfg, plan)
+    assert rec["topic"] == "scope" and not (rec["auto"] or {}).get("due_at")
+    assert ESC.eligible(rec) is False
+    with pytest.raises(ValueError):
+        ESC.plan_answer(cfg, rec["id"], auto=True, by="conductor",
+                        now=dt.datetime.now().astimezone() + dt.timedelta(days=9))
+    assert ESC.read(cfg, rec["id"])["status"] == "open"

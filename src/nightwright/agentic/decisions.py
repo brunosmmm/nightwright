@@ -20,6 +20,7 @@ SCHEMA = "nw.conductor.decision.v1"
 _UNSET = object()
 KINDS = ("resume", "abandon", "escalate", "ask_steward", "dispatch", "restart_runner", "wait",
          "reconcile", "apply_answer", "merge", "no_action", "other")
+WAITS_ON = ("human", "steward", "conductor", "queue")      # SPEC-0704: whom a `wait` is for
 # up to two qualifier segments: the landed nw-conduct row `message.request.human_order` (SPEC-0382)
 RULE_RE = re.compile(r"^[a-z_]+(\.[a-z_]+){0,2}$")
 BY_RE = re.compile(r"^(conductor|queue|steward:[A-Za-z0-9_.-]+)$")
@@ -114,18 +115,21 @@ def covering(cfg, campaign, park_ts) -> dict | None:
 
 
 def record(cfg, *, kind, rule, rationale, campaign=None, event_id=None, action=None,
-           by="conductor", campaign_from=None, event=_UNSET) -> dict:
+           by="conductor", campaign_from=None, event=_UNSET, waits_on=None) -> dict:
     """Validate, then append one decision. With a campaign the ledger note is appended first;
     the `decisions.jsonl` line follows only if that succeeded, so a failure leaves at most a plain
     note. The next `seq` is reserved under the log's flock before the note is written (the note
     carries it). ValueError on any bad argument, with nothing written. `campaign_from`
     (SPEC-0431) marks an inferred stamp: `"text"` or `"event"`, only with a campaign.
     `event`, when passed, is the queue event already loaded for `event_id` (inference and
-    validation share that one lookup)."""
+    validation share that one lookup). `waits_on` (SPEC-0704, one of `WAITS_ON`) says whom a
+    `wait` is for; the command demands it on a conductor-owned park, this function does not."""
     validate_request(kind, rule, rationale, by)
     if campaign_from is not None and (campaign is None or campaign_from not in ("text", "event")):
         raise ValueError(f"campaign_from {campaign_from!r} needs a campaign and must be "
                          "'text' or 'event'")
+    if waits_on is not None and (kind != "wait" or waits_on not in WAITS_ON):
+        raise ValueError(f"waits_on {waits_on!r} needs kind wait and one of {', '.join(WAITS_ON)}")
     rationale = rationale.strip()
     spec_id = None
     if campaign is not None:
@@ -144,12 +148,15 @@ def record(cfg, *, kind, rule, rationale, campaign=None, event_id=None, action=N
         if campaign is not None:
             store.append_event(cfg, campaign, "note", {
                 "text": f"decision {kind} ({rule}): {rationale}", "author": by,
-                "decision": {"seq": seq, "kind": kind, "rule": rule}}, by=f"agent:{by}")
+                "decision": {"seq": seq, "kind": kind, "rule": rule,
+                             **({"waits_on": waits_on} if waits_on else {})}}, by=f"agent:{by}")
         rec = {"schema": SCHEMA, "seq": seq, "ts": store.now_iso(), "by": by,
                "campaign": campaign, "spec_id": spec_id, "event_id": event_id, "rule": rule,
                "kind": kind, "action": action, "rationale": rationale}
         if campaign_from:
             rec["campaign_from"] = campaign_from
+        if waits_on:
+            rec["waits_on"] = waits_on
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     finally:
