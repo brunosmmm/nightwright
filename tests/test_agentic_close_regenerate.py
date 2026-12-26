@@ -1,5 +1,6 @@
 """SPEC-0255: close regenerates declared generated files after the rebase and commits them
 before gating, so the gated head is the merged head. Fixtures come from test_agentic_close."""
+import ast
 import json
 
 import pytest
@@ -467,9 +468,15 @@ def test_docs_only_refuses_the_ledger_when_there_is_no_generator(world):
 
 
 def test_spec_writer_regenerate_calls_still_read_only_the_declared_mapping():
+    # only the `SW.regenerate` call sites: the rebase at open uses the implicit entry (SPEC-0668)
     src = (Path(Q.__file__)).read_text()
-    assert "effective_regenerate" not in src
-    assert "IMPLICIT_LEDGER" not in src
+    callers = [seg for node in ast.parse(src).body
+               if "SW.regenerate(" in (seg := ast.get_source_segment(src, node))]
+    assert callers
+    assert sum(seg.count("SW.regenerate(") for seg in callers) == src.count("SW.regenerate(")
+    for seg in callers:
+        assert "effective_regenerate" not in seg
+        assert "IMPLICIT_LEDGER" not in seg
 
 
 REPO = Path(__file__).resolve().parent.parent

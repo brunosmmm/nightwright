@@ -169,6 +169,8 @@ branch kept. No new park reason, state, config key or ledger event type.
   the unchanged SPEC-0463 resume and fresh-open tests).
 - `python3 tools/test_tiers.py --check`: exit 0.
 - `python3 tools/spec_lint.py`: exit 0.
+- After the gate failed on the SPEC-0399 source guard: `uv run pytest -q
+  tests/test_agentic_close_regenerate.py tests/test_queue_conflict_resolve.py` passed.
 - The affected tests and the no-regressions check were left to the queue's gates.
 
 ### As shipped (2026-12-25)
@@ -185,6 +187,9 @@ branch kept. No new park reason, state, config key or ledger event type.
   the way of the rebase park `open_failed` with git's output and leave HEAD unchanged.
 - A runner killed between the rebase and the apply of the open step runs setup and regeneration
   again at the next open, but the rebase finding of that step is lost.
+- The SPEC-0399 guard in `tests/test_agentic_close_regenerate.py` banned `effective_regenerate`
+  anywhere in `queue.py`. It is narrowed to the functions that call `SW.regenerate`, because the
+  rebase at open uses `effective_regenerate`.
 
 ## Rollout / migration
 
