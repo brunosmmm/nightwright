@@ -15,6 +15,7 @@ import waits
 
 from test_agentic_close import _commit, _git_env, world  # noqa: F401
 from nightwright.agentic import cadence as CAD
+from nightwright.agentic import escalations as ESC
 from nightwright.agentic import events as E
 from nightwright.agentic import flaky as FL
 from nightwright.agentic import gate_slots
@@ -727,3 +728,247 @@ def test_cut_reaches_a_remote_cadence_run_started_by_the_scan(cw, monkeypatch):
     row = _row(cfg, "tui")
     assert row["forced"] is True and "inflight" not in row
     assert row["merges_since"] == 1 and row.get("last_run_at") == before.get("last_run_at")
+
+
+# ---- SPEC-0679: the manual sentinel run ends a cadence red ----------------------------------
+
+def _open_red(cw, source="cadence:tui"):
+    return RM.on_red(cw["cfg"], PROJECT, git.rev_parse(cw["root"]), ["t::a"],
+                     root=str(cw["root"]), source=source)
+
+
+def _manual(cw, monkeypatch, *extra):
+    return _cli(cw["cfg"], monkeypatch,
+                ["queue", "sentinel", "run", "--project", PROJECT, *extra])
+
+
+def _no_job(monkeypatch):
+    ran = []
+    monkeypatch.setattr(CAD, "run_held", lambda *a, **k: ran.append(a))
+    return ran
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_manual_run_green_job_closes_a_cadence_episode(cw, monkeypatch, as_json):
+    cfg = cw["cfg"]
+    _open_red(cw)
+    RM.escalate(cfg, PROJECT, "stuck")
+    assert len(ESC.list_all(cfg, "open")) == 1
+    r = _manual(cw, monkeypatch, *(["--json"] if as_json else []))
+    assert r.exit_code == 0, r.output
+    sha = git.rev_parse(cw["root"])
+    assert not RM.read(cfg, PROJECT)["open"] and ESC.list_all(cfg, "open") == []
+    (cleared,) = _events(cfg, "red_main_cleared")
+    assert cleared["data"]["source"] == "cadence:tui" and cleared["data"]["sha"] == sha
+    (ev,) = _events(cfg, "cadence")
+    assert ev["data"]["reason"] == "manual" and ev["data"]["ok"] is True
+    if as_json:
+        out = json.loads(r.output)
+        assert out["schema"] == "nw.queue.sentinel.v1" and out["red_episode"] is None
+        job = out["episode_job"]
+        assert set(job) == {"episode", "job", "ok", "sha", "interrupted", "error", "failing",
+                            "logs"}
+        assert (job["episode"], job["job"], job["ok"], job["sha"]) == (1, "tui", True, sha)
+        assert job["logs"] and job["interrupted"] is False and job["error"] is None
+    else:
+        assert ("cadence job tui (episode 1): green, episode closed; held merges are released"
+                in r.output), r.output
+
+
+@pytest.mark.parametrize("case", ["red", "remote", "prepare", "unconfigured"])
+def test_manual_run_job_not_green_keeps_the_episode(cw, monkeypatch, case):
+    cfg = cw["cfg"]
+    name = "gone" if case == "unconfigured" else "tui"
+    _open_red(cw, f"cadence:{name}")
+    if case == "red":
+        cw["pcfg"]["cadence"][0] = _job("tui", cmd="false")
+        want = "red, episode stays open: tui"
+    elif case == "remote":
+        _worker(monkeypatch)
+        monkeypatch.setattr(RG, "header_refusal", lambda *a: None)
+        monkeypatch.setattr(gate_slots, "acquire", _slot("box"))
+
+        def detached(worker, pcfg, state, c, seq, logs, stop=None, durable=None):
+            if pcfg["gates"][0]["name"] == "tui":
+                raise RG.RemoteFailure("transport", "ssh died")
+            return G.GateRun(seq=seq, ok=True, results=(), started_at="", duration_s=1.0,
+                             worker=worker)
+        monkeypatch.setattr(RG, "run_detached", detached)
+        want = "not finished, episode stays open: remote cadence run on box failed"
+    elif case == "prepare":
+        real, calls = SN._prepare_worktree, []
+
+        def second_fails(*a):
+            calls.append(a)
+            if len(calls) > 1:
+                raise git.GitError(["git", "fetch"], 1, "offline")
+            return real(*a)
+        monkeypatch.setattr(SN, "_prepare_worktree", second_fails)
+        want = "not finished, episode stays open: GitError"
+    else:
+        want = f"not configured, episode stays open; nw queue sentinel clear --project {PROJECT}"
+    r = _manual(cw, monkeypatch)
+    assert r.exit_code == 1, r.output
+    assert f"sentinel {PROJECT} at " in r.output and ": green" in r.output
+    assert f"cadence job {name} (episode 1): {want}" in r.output, r.output
+    assert "is open (source" not in r.output and "held merges" not in r.output
+    rec = RM.read(cfg, PROJECT)
+    assert rec["open"] and rec["episode"] == 1 and _events(cfg, "red_main_cleared") == []
+
+
+def test_manual_run_job_that_cannot_start_reports_empty_values(cw, monkeypatch):
+    _open_red(cw, "cadence:gone")
+    r = _manual(cw, monkeypatch, "--json")
+    assert r.exit_code == 1, r.output
+    out = json.loads(r.output)
+    job = out["episode_job"]
+    assert out["ok"] is True and out["red_episode"] == {"episode": 1, "source": "cadence:gone"}
+    assert job["ok"] is None and job["sha"] is None and job["interrupted"] is False
+    assert job["failing"] == [] and job["logs"] == [] and "no cadence job" in job["error"]
+
+
+def test_manual_run_red_close_gates_green_job(cw, monkeypatch):
+    cfg = cw["cfg"]
+    _open_red(cw)
+    cw["pcfg"]["gates"][0]["cmd"] = "false"
+    r = _manual(cw, monkeypatch)
+    assert r.exit_code == 1, r.output
+    rec = RM.read(cfg, PROJECT)
+    assert rec["open"] and rec["episode"] == 2 and rec["source"] == "sentinel"
+    assert "cadence job tui (episode 1): green, episode closed" in r.output
+    assert "red episode 2 is open (source sentinel)" in r.output
+    assert "held merges" not in r.output
+
+
+def test_manual_run_names_the_promoted_episode_and_does_not_run_it(cw, monkeypatch):
+    cfg = cw["cfg"]
+    _open_red(cw)
+    _open_red(cw, "cadence:perf")               # deferred behind tui
+    r = _manual(cw, monkeypatch)
+    assert r.exit_code == 1, r.output
+    assert "cadence job tui (episode 1): green, episode closed" in r.output
+    assert "red episode 2 is open (source cadence:perf)" in r.output
+    assert "held merges" not in r.output
+    assert [e["data"]["job"] for e in _events(cfg, "cadence")] == ["tui"]
+    assert _row(cfg, "perf")["forced"] is True and _row(cfg, "perf")["last_run_at"] is None
+
+
+@pytest.mark.parametrize("source", ["cadence:tui", "sentinel"])
+def test_manual_run_failed_close_write_keeps_the_episode(cw, monkeypatch, source):
+    cfg = cw["cfg"]
+    _open_red(cw, source)
+    real = RM.on_green
+
+    def failing_write(c, p, sha, **kw):
+        if kw["source"] == source:
+            raise OSError("disk full")
+        return real(c, p, sha, **kw)
+    monkeypatch.setattr(RM, "on_green", failing_write)
+    r = _manual(cw, monkeypatch)
+    assert r.exit_code == 1, r.output
+    assert RM.read(cfg, PROJECT)["open"]
+    assert any("disk full" in str(x.get("error")) for x in _journal(cfg, "red_main_failed"))
+    if source == "sentinel":
+        assert "cadence job" not in r.output
+        assert "red episode 1 is open (source sentinel)" in r.output
+    else:
+        assert ("cadence job tui (episode 1): green, but the episode stays open; see the "
+                "red_main_failed journal entry") in r.output, r.output
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_manual_run_sentinel_episode(cw, monkeypatch, pending):
+    cfg = cw["cfg"]
+    _open_red(cw, "sentinel")
+    if pending:
+        _open_red(cw)                           # deferred behind the sentinel episode
+    r = _manual(cw, monkeypatch, "--json")
+    assert r.exit_code == 0, r.output
+    out = json.loads(r.output)
+    assert out["red_episode"] is None and not RM.read(cfg, PROJECT)["open"]
+    if pending:
+        job = out["episode_job"]
+        assert (job["episode"], job["job"], job["ok"]) == (2, "tui", True)
+        assert len(_events(cfg, "red_main_cleared")) == 2
+    else:
+        assert out["episode_job"] is None and _events(cfg, "cadence") == []
+
+
+def test_manual_run_interrupted_close_run_runs_no_job(cw, monkeypatch):
+    cfg = cw["cfg"]
+    _open_red(cw)
+    ran = _no_job(monkeypatch)
+    monkeypatch.setattr(gate_slots, "acquire", _slot(None, interrupted=True))
+    r = _manual(cw, monkeypatch)
+    assert r.exit_code == 1 and ran == [], r.output
+    assert "red episode 1 is open (source cadence:tui)" in r.output
+
+
+def test_manual_run_with_red_main_off_runs_no_job(cw, monkeypatch):
+    cfg = cw["cfg"]
+    _open_red(cw)
+    cfg["agentic"]["red_main"] = {"enabled": False}
+    ran = _no_job(monkeypatch)
+    r = _manual(cw, monkeypatch, "--json")
+    assert r.exit_code == 0 and ran == [], r.output
+    out = json.loads(r.output)
+    assert out["episode_job"] is None and out["red_episode"] is None
+
+
+def test_sentinel_run_without_confirm_or_with_stop_set_runs_no_job(cw, monkeypatch):
+    cfg = cw["cfg"]
+    _open_red(cw)
+    ran = _no_job(monkeypatch)
+    out = SN.run(cfg, PROJECT, project_cfg=cw["pcfg"])           # the runner's call
+    assert out["ok"] is True and "episode_job" not in out and "red_episode" not in out
+    stop = threading.Event()
+    out = SN.run(cfg, PROJECT, project_cfg=cw["pcfg"], stop=stop, confirm_episode=True,
+                 _hooks={"before_settle": stop.set})
+    assert out["episode_job"] is None and ran == []
+    assert out["red_episode"] == {"episode": 1, "source": "cadence:tui"}
+
+
+def test_manual_run_interrupted_job_keeps_the_episode(cw, monkeypatch):
+    cfg = cw["cfg"]
+    _open_red(cw)
+    slots = iter([_slot(None), _slot(None, interrupted=True)])   # close run, then the job
+    monkeypatch.setattr(gate_slots, "acquire", lambda *a, **k: next(slots)(*a, **k))
+    r = _manual(cw, monkeypatch, "--json")
+    assert r.exit_code == 1, r.output
+    out = json.loads(r.output)
+    assert out["ok"] is True and out["episode_job"]["interrupted"] is True
+    assert out["episode_job"]["ok"] is None and RM.read(cfg, PROJECT)["open"]
+    assert "inflight" not in _row(cfg, "tui")
+
+
+def test_manual_run_holds_one_lock_across_both_runs(cw, monkeypatch):
+    cfg = cw["cfg"]
+    _open_red(cw)
+    log, running = [], []
+    real_lock, real_job, real_gate = SN.run_lock, CAD.run_held, G.run_gate_with_retries
+
+    @contextlib.contextmanager
+    def counted(*a, **k):
+        with real_lock(*a, **k):                # a Busy attempt is not an acquisition
+            log.append("acquire")
+            try:
+                yield
+            finally:
+                log.append("release")
+
+    def job(*a, **k):
+        log.append("job")
+        out = real_job(*a, **k)
+        log.append("job done")
+        return out
+
+    def gate(spec, *a, **k):
+        if spec["name"] == "tui":
+            running.append(SN.running(cfg, PROJECT))
+        return real_gate(spec, *a, **k)
+    monkeypatch.setattr(SN, "run_lock", counted)
+    monkeypatch.setattr(CAD, "run_held", job)
+    monkeypatch.setattr(G, "run_gate_with_retries", gate)
+    r = _manual(cw, monkeypatch)
+    assert r.exit_code == 0, r.output
+    assert log == ["acquire", "job", "job done", "release"] and running == [True]

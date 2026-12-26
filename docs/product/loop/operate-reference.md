@@ -152,7 +152,8 @@ The full-suite sentinel runs the project's close gates on the base branch. When 
 queue owns the **red episode**: it opens a priority-1 `fixforward` campaign briefed
 with the failing tests and the merges since the last green, holds every other close of the
 project in CLOSING, reverts the culprit merge after two failed fixes, and asks you at most once.
-A green sentinel closes the episode and releases the held merges.
+A green run of the episode's source (the sentinel, or the cadence job that opened it) closes the
+episode and releases the held merges; `nw queue sentinel run --project P` runs that source by hand.
 
 ```bash
 nw queue sentinel status --project P            # the episode: failing tests, merges, fixes

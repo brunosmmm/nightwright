@@ -2794,13 +2794,40 @@ def attach(queue_group):
             raise click.ClickException(str(e))
         return pcfg
 
+    def _episode_lines(project, pcfg, out):
+        """SPEC-0679: what `queue sentinel run` says about the red episode."""
+        job, red, lines = out["episode_job"], out["red_episode"], []
+        if job:
+            head = f"cadence job {job['job']} (episode {job['episode']}):"
+            configured = any(j.get("name") == job["job"] for j in pcfg.get("cadence") or [])
+            still_open = bool(red) and red["episode"] == job["episode"]
+            if job["ok"] is True and not still_open:
+                lines.append(f"{head} green, episode closed"
+                             + ("" if red else "; held merges are released"))
+            elif job["ok"] is True:
+                lines.append(f"{head} green, but the episode stays open; see the "
+                             "red_main_failed journal entry")
+            elif job["ok"] is False:
+                lines.append(f"{head} red, episode stays open: {', '.join(job['failing'])}")
+            elif not configured:
+                lines.append(f"{head} not configured, episode stays open; "
+                             f"nw queue sentinel clear --project {project}")
+            else:
+                why = "interrupted" if job["interrupted"] else job["error"]
+                lines.append(f"{head} not finished, episode stays open: {why}")
+        if red and (not job or job["episode"] != red["episode"]):
+            lines.append(f"red episode {red['episode']} is open (source {red['source']})")
+        return lines
+
     @queue_sentinel.command("run")
     @click.option("--project", required=True, shell_complete=C.complete_project)
     @click.option("--json", "as_json", is_flag=True, help="emit nw.queue.sentinel.v1 JSON")
     @click.pass_context
     def queue_sentinel_run(ctx, project, as_json):
         """Run the project's close gates on its base HEAD now (waits for a gate slot like any
-        gate run) and settle the reuse state. Exits 1 when the sentinel is red."""
+        gate run) and settle the reuse state. When a red episode opened by a cadence job is
+        open, also run that job, so a green base closes it. Exits 1 when the sentinel is red,
+        the job is not green or a red episode is still open."""
         from . import sentinel as SN
         from .scoped_signals import stop_on_signals
         cfg = ctx.obj
@@ -2808,7 +2835,8 @@ def attach(queue_group):
         try:
             # SPEC-0634: `cut` too, so a signal also kills a running local gate
             with stop_on_signals() as stop:
-                out = SN.run(cfg, project, project_cfg=pcfg, stop=stop, cut=stop)
+                out = SN.run(cfg, project, project_cfg=pcfg, stop=stop, cut=stop,
+                             confirm_episode=True)
             state = SN.read(cfg, project, root=pcfg.get("_root"), project_cfg=pcfg)
         except (GitError, ValueError, OSError) as e:
             raise click.ClickException(getattr(e, "tail", None) or str(e))
@@ -2827,7 +2855,10 @@ def attach(queue_group):
                     highlight=False)
             console.print(f"  reuses since green: {state['reuses_since_green']}, "
                           f"force_full_close: {state['force_full_close']}", highlight=False)
-        if not out["ok"]:
+            for line in _episode_lines(project, pcfg, out):
+                console.print(f"  {line}", highlight=False, markup=False, soft_wrap=True)
+        job = out["episode_job"]
+        if not out["ok"] or out["red_episode"] or (job and job["ok"] is not True):
             ctx.exit(1)
 
     @queue_sentinel.command("clear")

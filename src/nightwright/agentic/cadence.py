@@ -363,8 +363,8 @@ def run(cfg, project, job, *, project_cfg=None, stop=None, now=None, reason=None
     (SPEC-0633) kills a running local gate; `stop` must also be set by it. `durable`
     (SPEC-0655, the runner's runs) records a remote job for the next runner to adopt."""
     with SN.run_lock(cfg, project):
-        return _run_locked(cfg, project, job, project_cfg=project_cfg, stop=stop, now=now,
-                           reason=reason, cut=cut, durable=durable)
+        return run_held(cfg, project, job, project_cfg=project_cfg, stop=stop, now=now,
+                        reason=reason, cut=cut, durable=durable)
 
 
 def adopt(cfg, rec: dict, *, stop=None, now=None) -> dict:
@@ -408,7 +408,9 @@ def _raised(cfg, out, e, started, now) -> dict:
     raise e
 
 
-def _run_locked(cfg, project, job, *, project_cfg, stop, now, reason, cut, durable) -> dict:
+def run_held(cfg, project, job, *, project_cfg, stop, now, reason, cut, durable) -> dict:
+    """`run` for a caller that already holds the project's run lock (SPEC-0679); takes no lock
+    of its own."""
     from . import redmain as RM
     from . import remote_gates as RG
     pcfg = project_cfg or P.project_config(cfg, project)

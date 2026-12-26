@@ -71,7 +71,10 @@ null turns the clock off). The run takes a worker-box gate slot while a worker i
 worker transport failure is a failed run (retried after the hour or when the base moves), not a
 local fallback.
 
-- `nw queue sentinel run --project P` runs the sentinel now (waits for a gate slot; exits 1 when
-  red or when another run of `P` holds the lock; `--json` emits `nw.queue.sentinel.v1`).
+- `nw queue sentinel run --project P` runs the sentinel now (waits for a gate slot; `--json`
+  emits `nw.queue.sentinel.v1`). When a red episode opened by a cadence job is open after it,
+  the same command then runs that job on the base HEAD under the same run lock, so a green base
+  closes the episode. It exits 1 when the sentinel is red, when another run of `P` holds the
+  lock, when that job is not green, or when any red episode is still open at the end.
 - `nw queue sentinel clear --project P` clears `force_full_close` and `due_since`; the suspects
   stay, and the runner does not rerun the cleared red sha.

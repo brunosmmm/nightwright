@@ -572,19 +572,61 @@ def _failing(results) -> list[str]:
 
 
 def run(cfg, project, *, project_cfg=None, stop=None, now=None, cut=None, durable=False,
-        _hooks=None) -> dict:
+        confirm_episode=False, _hooks=None) -> dict:
     """Run the project's close gates (no `paths` skip, no reuse) on the base HEAD in the
     sentinel worktree under a normal gate slot, then settle the state, all under the project's
     run lock (Busy when another run holds it). Returns
     `{project, ok, sha, suspects, failing, interrupted, results}`; an interrupted run settles
     nothing. A finished run (or one that raised) is noted for `backoff`. `cut` (SPEC-0633) kills
     a running local gate; `stop` must also be set by it, so no further gate starts. `durable`
-    (SPEC-0655, the runner's runs) records a remote job for the next runner to adopt."""
+    (SPEC-0655, the runner's runs) records a remote job for the next runner to adopt.
+    `confirm_episode` (SPEC-0679, the manual run) then runs the cadence job of an open cadence
+    red episode under the same lock and adds `episode_job` and `red_episode` to the result."""
     with run_lock(cfg, project):
         tested = {}
-        return _noted(cfg, project, tested, stop, now, lambda: _run_locked(
+        out = _noted(cfg, project, tested, stop, now, lambda: _run_locked(
             cfg, project, project_cfg=project_cfg, stop=stop, now=now, cut=cut,
             hooks=_hooks or {}, tested=tested, durable=durable))
+        if confirm_episode:
+            out["episode_job"] = _episode_job(cfg, project, out["interrupted"],
+                                              project_cfg=project_cfg, stop=stop, now=now,
+                                              cut=cut)
+            out["red_episode"] = _open_episode(cfg, project)
+        return out
+
+
+def _open_episode(cfg, project) -> dict | None:
+    """`{episode, source}` of the open red episode, None when there is none or red-main is
+    off."""
+    from . import redmain as RM
+    rec = RM.read(cfg, project) if RM.enabled(cfg) else None
+    if not rec or not rec.get("open"):
+        return None
+    return {"episode": rec["episode"], "source": RM.source_of(rec)}
+
+
+def _episode_job(cfg, project, interrupted, *, project_cfg, stop, now, cut) -> dict | None:
+    """SPEC-0679: run the cadence job that opened the open red episode (a close run's green
+    never closes it), with the run lock already held. None when no job is needed; a job that
+    cannot start or raises reads as `ok` None with `error`, so the close run's result stands."""
+    from . import cadence as CAD              # lazy: cadence imports this module
+    from . import redmain as RM
+    if interrupted or (stop is not None and stop.is_set()):
+        return None
+    episode = _open_episode(cfg, project)     # read after the close run settled
+    job = RM.cadence_job(episode["source"]) if episode else None
+    if job is None:
+        return None
+    out = {"episode": episode["episode"], "job": job, "ok": None, "sha": None,
+           "interrupted": False, "error": None, "failing": [], "logs": []}
+    try:
+        got = CAD.run_held(cfg, project, job, project_cfg=project_cfg, stop=stop, now=now,
+                           reason="manual", cut=cut, durable=False)
+    except Exception as e:
+        out["error"] = f"{type(e).__name__}: {e}"[:500]
+    else:
+        out.update({k: got[k] for k in ("ok", "sha", "interrupted", "error", "failing", "logs")})
+    return out
 
 
 def _noted(cfg, project, tested, stop, now, fn) -> dict:

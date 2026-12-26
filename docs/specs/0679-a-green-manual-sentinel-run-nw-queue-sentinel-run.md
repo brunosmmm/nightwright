@@ -2,7 +2,7 @@
 id: SPEC-0679
 title: "A manual sentinel run also runs the cadence job that opened the red episode, so a green base ends it"
 short_title: "Manual sentinel run ends a cadence red"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -146,25 +146,25 @@ that `nw queue sentinel run --project <P>` runs that source by hand.
 
 ## Acceptance criteria
 
-- [ ] With an open `cadence:<job>` episode, no pending red, a green close run and a green job,
+- [x] With an open `cadence:<job>` episode, no pending red, a green close run and a green job,
       `nw queue sentinel run` closes the episode, appends `red_main_cleared` (with
       `source: cadence:<job>` and the tested sha) and a `cadence` event with `reason: manual`,
       withdraws the episode's escalation, and exits 0.
-- [ ] A red job leaves the episode open with the job's failing ids, and the command exits 1.
-- [ ] A job that does not finish, raises, or is not configured leaves the episode open, keeps
+- [x] A red job leaves the episode open with the job's failing ids, and the command exits 1.
+- [x] A job that does not finish, raises, or is not configured leaves the episode open, keeps
       the close run's result in the output, and the command exits 1.
-- [ ] A red close run with a green job closes the cadence episode, opens the deferred sentinel
+- [x] A red close run with a green job closes the cadence episode, opens the deferred sentinel
       episode, reports it in `red_episode`, and exits 1.
-- [ ] If any red episode is open when the command ends (one promoted by the job's green, or one
+- [x] If any red episode is open when the command ends (one promoted by the job's green, or one
       whose close failed to write), the output names it and the command exits 1.
-- [ ] A green close run that closes a sentinel episode runs no job when nothing is pending, and
+- [x] A green close run that closes a sentinel episode runs no job when nothing is pending, and
       runs the promoted job when a `cadence:<job>` red was pending.
-- [ ] No job runs when the close run was interrupted, when `agentic.red_main.enabled` is false,
+- [x] No job runs when the close run was interrupted, when `agentic.red_main.enabled` is false,
       or when `sentinel.run` is called without `confirm_episode` (the runner's path).
-- [ ] The run lock is held without a gap from the start of the close run to the end of the job.
-- [ ] `--json` carries `episode_job` and `red_episode` as described, and the text output says
+- [x] The run lock is held without a gap from the start of the close run to the end of the job.
+- [x] `--json` carries `episode_job` and `red_episode` as described, and the text output says
       whether the episode closed or stays open and why.
-- [ ] The command's help and the two conduct-skill rows describe the new behavior.
+- [x] The command's help and the two conduct-skill rows describe the new behavior.
 
 ## Test plan
 
@@ -195,6 +195,28 @@ that `nw queue sentinel run --project <P>` runs that source by hand.
   `tests/test_redmain.py` and the existing `tests/test_agentic_cadence_run.py` tests pass
   unchanged. `python3 tools/test_tiers.py --check` exits 0.
 
+### Test record (2026-12-26)
+
+- `uv run pytest -q tests/test_agentic_cadence_run.py`: 55 passed, including the new SPEC-0679
+  tests (the module's tests sum to about 16 s, under the 20 s limit of the `fast` tier).
+- `uv run pytest -q tests/test_agentic_sentinel.py tests/test_agentic_cadence.py
+  tests/test_redmain.py tests/test_skills.py`: 216 passed, none of them edited.
+- `python3 tools/test_tiers.py --check`: exit 0. `python3 tools/spec_lint.py`: run after the
+  ledger was regenerated.
+- The affected tests were left to gating, which also serves as the no-regressions check. No
+  manual verification (none required).
+
+### As shipped (2026-12-26)
+
+Built as designed. Two review findings that the accepted text does not spell out:
+
+- Two product pages were also updated:
+  `docs/product/loop/close-reuse-and-sentinel.md` (the `nw queue sentinel run` bullet: the
+  cadence job and the new exit conditions) and `docs/product/loop/operate-reference.md` ("When
+  the base turns red": a green run of the episode's source closes the episode).
+- An interrupted job (not listed in the third criterion) also leaves the episode open and exits
+  1, and is tested: `episode_job.interrupted` is true and the job row has no `inflight`.
+
 ## Rollout / migration
 
 No data migration. The behavior applies to the next `nw queue sentinel run`, including on an
@@ -207,11 +229,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
