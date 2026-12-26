@@ -436,3 +436,115 @@ def test_persona_run_writes_no_cache_or_colors(store, monkeypatch):
     assert WN.project_slot(store.cfg, "unlisted") == 5
     assert not os.path.exists(os.path.join(store.cfg["data_dir"], "cache"))
     assert not os.path.exists(os.path.join(store.cfg["data_dir"], "project-colors.json"))
+
+
+def _several_specs(store):
+    for sid in ("SPEC-0655", "SPEC-0656", "SPEC-0657"):
+        store.spec(sid, source_idea="IDEA-1630")
+    store.idea("IDEA-1630", project="comfort-assistant", spec="SPEC-0656", state="SPECCED")
+
+
+def test_tree_lists_several_specs_one_per_line(store):
+    _several_specs(store)
+    store.idea("IDEA-1132", project="Meta-Tools", spec="[/x]")          # never read as markup
+    out = _run("ideas", "--tree")
+    lines = out.splitlines()
+    for sid in ("SPEC-0655", "SPEC-0656", "SPEC-0657"):
+        line, = [ln for ln in lines if sid in ln]
+        assert f"IDEA-1630 / {sid}" in line and line.count("SPEC-") == 1, out
+    _has(out, "IDEA-1132", "[/x]")
+
+
+def test_waiting_on_an_idea_names_the_resolvers_spec(store):
+    _several_specs(store)
+    record = ID.Index(store.cfg)._wait("IDEA-1630", None, "Meta-Tools")
+    got = WN.Namer(store.cfg).ref("IDEA-1630")
+    assert (got["spec_id"], got["project"]) == (record["spec_id"], "comfort-assistant")
+    assert got["spec_id"] == "SPEC-0656"                                # not the first
+
+
+def test_unqueued_idea_shows_every_spec(store, monkeypatch):
+    from nightwright.agentic import queue as Q
+    _several_specs(store)
+    item = {"id": "IDEA-1630", "kind": "idea", "project": "comfort-assistant",
+            "status": "SPECCED", "title": "t", "reasons": [{"code": "ready", "text": "ready"}], "next": ""}
+    monkeypatch.setattr(Q, "unqueued_view", lambda cfg, **kw: {"items": [item]})
+    _has(_run("queue", "unqueued"), "IDEA-1630", "SPEC-0655", "SPEC-0656", "SPEC-0657")
+
+
+@pytest.mark.parametrize("args", [("ideas", "--all"), ("ideas", "--all", "--tree")])
+def test_reused_id_keeps_each_headings_own_spec(store, args):
+    store.spec("SPEC-0100", source_idea="IDEA-001", created="2026-06-02")
+    store.spec("SPEC-0200", source_idea="IDEA-001", created="2026-12-21")
+    store.idea("IDEA-001", created="2026-06-01", state="PROMOTED", project="boardwright")
+    store.idea("IDEA-001", created="2026-12-20", project="Meta-Tools")
+    links = ID.link_map(store.cfg)
+    old, = ID.names_of_idea(links, "IDEA-001", "[2026-06-01 Tue 10:00]")
+    new, = ID.names_of_idea(links, "IDEA-001", "[2026-12-20 Tue 10:00]")
+    assert (old["spec_id"], new["spec_id"]) == ("SPEC-0100", "SPEC-0200")
+    out = _run(*args)
+    if "--tree" in args:                        # the tree keeps one node per id, the older here
+        _has(out, "boardwright", "IDEA-001 / SPEC-0100")
+        assert "SPEC-0200" not in out, out
+    else:
+        assert out.count("SPEC-0100") == 1 and out.count("SPEC-0200") == 1, out
+
+
+def test_failed_campaign_listing_keeps_spec_links(store, monkeypatch):
+    from nightwright.agentic import store as S
+    _links_fixture(store)
+
+    def boom(*a, **kw):
+        raise OSError("no campaigns")
+
+    monkeypatch.setattr(S, "list_campaigns", boom)
+    links = ID.link_map(store.cfg)
+    assert links["unreadable"]
+    assert links["specs"]["Meta-Tools\tSPEC-0001"]["idea_id"] == "IDEA-001"
+
+
+@pytest.mark.parametrize("persona", [False, True])
+def test_hand_edited_float_slot_is_read_as_its_number(store, monkeypatch, persona):
+    if persona:
+        monkeypatch.setenv("NW_PERSONA_RUN", "1")
+    path = os.path.join(store.cfg["data_dir"], "project-colors.json")
+    os.makedirs(store.cfg["data_dir"], exist_ok=True)
+    with open(path, "w") as fh:
+        json.dump({"slots": {"Meta-Tools": 2.0}}, fh)
+    assert WN.project_slot(store.cfg, "Meta-Tools") == 2
+    assert type(WN.project_slot(store.cfg, "Meta-Tools")) is int
+    assert WN.project_tag("Meta-Tools", cfg=store.cfg).style.endswith(WN.SLOT_COLORS[1])
+
+
+@pytest.mark.parametrize("args", [("ideas", "--plain"), ("ideas", "--tree", "--plain"),
+                                  ("next", "--plain")])
+def test_plain_output_has_an_uncolored_tag(store, monkeypatch, args):
+    store.idea("IDEA-1132", project="Meta-Tools")
+
+    def colored(*a, **kw):
+        raise AssertionError("a color was looked up for plain output")
+
+    monkeypatch.setattr(WN, "project_slot", colored)
+    _has(_run(*args), "Meta-Tools", "IDEA-1132")
+
+
+def test_idea_row_without_an_id_keeps_its_clock_mark(store):
+    from types import SimpleNamespace
+
+    from nightwright import report as RP
+    prow = {"id": "", "clock_open": True}
+    RP._idea_name_cells(store.cfg, [SimpleNamespace(properties={})], [prow])
+    _has(prow["_id"], "◕ no idea", "no spec yet")
+
+
+def test_graph_names_a_dependency_that_has_no_node(store, monkeypatch):
+    from nightwright.agentic import queue as Q
+    _several_specs(store)
+    node = {"id": "SPEC-0700", "campaign": None, "project": "Meta-Tools", "kind": "spec",
+            "state": None, "spec_status": "accepted", "title": "t", "stub": True,
+            "external": False, "cost_usd": None, "cap_usd": None, "priority": None,
+            "park_reason": None, "waiting_on": ["IDEA-1630"]}
+    graph = {"nodes": [node], "edges": [], "roots": ["SPEC-0700"], "cycles": []}
+    monkeypatch.setattr(Q, "graph_view", lambda cfg, **kw: graph)
+    monkeypatch.setattr("nightwright.console.console._width", 200)
+    _has(_run("queue", "graph"), "waiting on comfort-assistant IDEA-1630 / SPEC-0656")

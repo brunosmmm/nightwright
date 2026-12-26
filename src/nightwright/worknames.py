@@ -46,6 +46,12 @@ def _stored_slots(path: Path):
         return None
 
 
+def _stored(slots: dict, project: str) -> int | None:
+    """The project's slot as an int; None for none or a value outside 1..8 (a hand edit)."""
+    value = slots.get(project)
+    return int(value) if value in range(1, 9) else None
+
+
 def _free_slot(slots: dict) -> int:
     used = Counter(v for v in slots.values() if v in range(1, 9))
     return min(range(1, 9), key=lambda n: (used[n], n))
@@ -57,26 +63,26 @@ def project_slot(cfg, project: str) -> int:
     from .agentic import store
     path = Path(cfg["data_dir"]) / "project-colors.json"
     slots = _stored_slots(path)
-    if slots and path.exists() and slots.get(project) in range(1, 9):
-        return slots[project]
+    if slots and path.exists() and _stored(slots, project):
+        return _stored(slots, project)
     if os.environ.get(PERSONA_ENV) == "1":
         slots = slots or _SEED
-        return slots[project] if slots.get(project) in range(1, 9) else _free_slot(slots)
+        return _stored(slots, project) or _free_slot(slots)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with store._flocked(path.with_name(path.name + ".lock")):
             slots = _stored_slots(path)
             if slots is None:
                 return _SEED.get(project) or _free_slot(_SEED)
-            if slots.get(project) not in range(1, 9):
+            if not _stored(slots, project):
                 slots[project] = _free_slot(slots)
             tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
             tmp.write_text(json.dumps({"schema": _COLORS_SCHEMA, "slots": slots}, indent=1),
                            encoding="utf-8")
             os.replace(tmp, path)
-            return slots[project]
+            return _stored(slots, project)
     except OSError:
-        return (slots or {}).get(project) or _free_slot(slots or _SEED)
+        return _stored(slots or {}, project) or _free_slot(slots or _SEED)
 
 
 def _data_dir():
@@ -84,11 +90,12 @@ def _data_dir():
     return paths.data_dir()                         # where the config's `data_dir` comes from
 
 
-def project_tag(project, *, cfg=None) -> Text:
-    """The full project name, filled with its stored color; `no project` uncolored."""
+def project_tag(project, *, cfg=None, plain=False) -> Text:
+    """The full project name, filled with its stored color; `no project` uncolored, and no
+    color under `NO_COLOR` or in plain output."""
     if project in _NO_VALUE:
         return Text("no project")
-    if os.environ.get("NO_COLOR"):
+    if plain or os.environ.get("NO_COLOR"):
         return Text(str(project))
     if cfg is None:
         cfg = {"data_dir": _data_dir()}
@@ -120,6 +127,15 @@ def name_of(row: dict, *, stacked: bool = False) -> str:
 
 def row_tag(row: dict) -> Text:
     return project_tag(row_names(row).get("project") or row.get("project"))
+
+
+def name_lines(found: list, *, stacked: bool = False) -> list[str]:
+    """One line per spec of an idea; stacked, the idea id appears once."""
+    lines: list = []
+    for names in found:
+        parts = work_name(names, stacked=stacked).split("\n")
+        lines += [p for p in parts if not (stacked and p in lines)]
+    return lines
 
 
 def identity_cell(row: dict, *, stacked: bool, tag: bool = False) -> Text:
@@ -182,16 +198,17 @@ class Namer:
                 project = owners[0]
         return I.names_of_spec(self.links, project, sid)
 
-    def idea(self, idea_id, project=None) -> list[dict]:
-        """One entry per spec of the idea; an unreadable idea keeps its id."""
-        found = I.names_of_idea(self.links, idea_id)
-        return found or [{"project": project, "kind": "work", "idea_id": idea_id,
+    def idea(self, idea_id, project=None, created=None) -> list[dict]:
+        """One entry per spec of the idea; an unreadable idea keeps its id, and a heading
+        without one reads as having neither number."""
+        found = I.names_of_idea(self.links, idea_id, created) if idea_id else []
+        return found or [{"project": project, "kind": "work", "idea_id": idea_id or None,
                           "spec_id": I.UNKNOWN}]
 
     def ref(self, ref: str, project=None) -> dict:
         """What a `waiting on` entry names: an idea, a spec or a campaign."""
         if I._IDEA_RE.match(ref):
-            return self.idea(ref)[0]
+            return I.names_of_wait(self.links, ref) or self.idea(ref)[0]
         if I._ID_RE.match(ref):
             return self.spec(project, ref)
         return self.campaign(ref, {"label": ref})

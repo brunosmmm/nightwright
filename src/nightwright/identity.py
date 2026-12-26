@@ -687,7 +687,7 @@ class Index:
 
 # ---- links for display (SPEC-0682) ----------------------------------------------------------
 
-_LINKS_CACHE_SCHEMA = "nw.identitylinks.v1"
+_LINKS_CACHE_SCHEMA = "nw.identitylinks.v2"
 _LINKS_MEMO: dict = {}                              # data dir -> (signature, map)
 
 
@@ -695,7 +695,8 @@ class _Sources(Index):
     """The files `Index` reads for links, listed without parsing any of them."""
 
     def __init__(self, cfg):
-        self.cfg, self.specs, self.unreadable, self.paths = cfg, {}, False, []
+        self.cfg, self.specs, self.campaigns = cfg, {}, []
+        self.unreadable, self.paths = False, []
         self._load_specs()
         self._load_campaigns()
 
@@ -720,6 +721,24 @@ def _iso(value):
     return value.isoformat() if value else None
 
 
+def _carrier(properties) -> str:
+    """What tells apart the headings that carry one reused idea id: the raw `:CREATED:`."""
+    return str(properties.get("CREATED") or "").strip()
+
+
+def _idea_links(index, task) -> dict:
+    """One idea heading's entry in the link map; `pick` is the spec a wait on it names."""
+    named = (link_value(task.properties, "SPEC") or "").split()
+    stamp = _idea_created(task)
+    keys = index.idea_specs.get(id(task)) or []
+    own = index._idea_spec_key(task)
+    return {"project": link_value(task.properties, "PROJECT"),
+            "spec": _canon(named[0]) if named else None,
+            "created": _iso(stamp.date() if stamp else None),
+            "specs": [list(k) for k in keys],
+            "pick": list(own if own in keys else keys[-1]) if keys else None}
+
+
 def _build_links(cfg) -> dict:
     index = Index(cfg)
     specs = {f"{key[0]}\t{key[1]}": {"idea_id": idea_id, "why": why or "",
@@ -727,13 +746,10 @@ def _build_links(cfg) -> dict:
              for key, (idea_id, _task, why) in index.spec_idea.items()}
     ideas = {}
     for iid, carriers in index.ideas.items():
-        task = _newest(carriers)
-        named = (link_value(task.properties, "SPEC") or "").split()
-        stamp = _idea_created(task)
-        ideas[iid] = {"project": link_value(task.properties, "PROJECT"),
-                      "spec": _canon(named[0]) if named else None,
-                      "created": _iso(stamp.date() if stamp else None),
-                      "specs": [list(k) for k in index.idea_specs.get(id(task)) or []]}
+        newest = _newest(carriers)
+        ideas[iid] = {**_idea_links(index, newest), "carrier": _carrier(newest.properties),
+                      "older": {_carrier(t.properties): _idea_links(index, t)
+                                for t in carriers if t is not newest}}
     return {"specs": specs, "ideas": ideas, "unreadable": index.unreadable}
 
 
@@ -807,11 +823,27 @@ def names_of_spec(links, project, spec_id) -> dict:
     return _names(project or UNKNOWN, spec["idea_id"] if spec else UNKNOWN, sid or UNKNOWN)
 
 
-def names_of_idea(links, idea_id) -> list[dict]:
-    """One entry per spec of the idea, else one for the idea; [] for an unknown id."""
+def names_of_idea(links, idea_id, created=None) -> list[dict]:
+    """One entry per spec of the idea, else one for the idea; [] for an unknown id. `created`
+    is the `:CREATED:` of the heading being named: a reused id's older heading keeps its own."""
     iid = _canon(idea_id)
     idea = links["ideas"].get(iid)
     if idea is None:
         return []
+    if created is not None:
+        key = str(created).strip()
+        if key != idea["carrier"]:
+            idea = idea["older"].get(key, idea)
     return ([_names(project, iid, sid) for project, sid in idea["specs"]]
             or [_names(idea["project"] or UNKNOWN, iid, idea["spec"] or NONE)])
+
+
+def names_of_wait(links, idea_id) -> dict | None:
+    """The names of an idea something waits on: the one spec the resolver's wait record takes
+    (`Index._idea_spec_id`), else as `names_of_idea`; None for an unknown id."""
+    iid = _canon(idea_id)
+    idea = links["ideas"].get(iid) or {}
+    if pick := idea.get("pick"):                    # the record's project is the idea's own
+        return _names(idea["project"] or pick[0], iid, pick[1])
+    found = names_of_idea(links, iid)
+    return found[0] if found else None

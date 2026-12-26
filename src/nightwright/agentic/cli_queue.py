@@ -352,6 +352,11 @@ def _graph_line(n: dict, nodes: dict, room: int = 10_000) -> Text:
             dep = nodes.get(w) or {}
             if i:
                 t.append(", ", style=style)
+            if not dep and w in (n.get("_refs") or {}):
+                part = _ref_text(n, w, False)
+                part.style = style                      # the tag keeps its own spans
+                t.append_text(part)
+                continue
             if "_names" in dep and dep["_names"].get("project") != n["_names"].get("project"):
                 t.append_text(WN.row_tag(dep))
                 t.append(" ")
@@ -415,7 +420,8 @@ def _unqueued_table(items: list, width: int) -> Table:
                                      "spec_id": None if idea else it["id"]}
         ident = WN.project_tag(names.get("project") or it.get("project")).copy()
         ident.append("\n")
-        ident.append(WN.work_name(names, stacked=stacked), style=style)
+        ident.append("\n".join(WN.name_lines(it.get("_found") or [names], stacked=stacked)),
+                     style=style)
         rows.append({"id": ident,
                      "status": str(it.get("status") or it.get("state") or ""),
                      "title": Text(str(it.get("title") or "—")),
@@ -2032,9 +2038,13 @@ def attach(queue_group):
             _dump_json(g)
             return
         namer = WN.Namer(cfg)
+        drawn = {n["id"] for n in g["nodes"]}
         for n in g["nodes"]:
             n["_names"] = (namer.campaign(n["campaign"], n) if n.get("campaign")
                            else namer.spec(n.get("project"), n["id"]))
+            # an `after` idea or campaign has no node of its own
+            n["_refs"] = {w: namer.ref(w, n["_names"].get("project"))
+                          for w in n.get("waiting_on") or [] if w not in drawn}
         console.print(_graph_render(g, console.width))
 
     @queue_group.command("roadmap")
@@ -2102,8 +2112,9 @@ def attach(queue_group):
             return
         namer = WN.Namer(cfg)
         for it in u["items"]:
-            it["_names"] = (namer.idea(it["id"], it.get("project"))[0] if it.get("kind") == "idea"
-                            else namer.spec(it.get("project"), it["id"]))
+            it["_found"] = (namer.idea(it["id"], it.get("project")) if it.get("kind") == "idea"
+                            else [namer.spec(it.get("project"), it["id"])])
+            it["_names"] = it["_found"][0]
         console.print(_unqueued_table(u["items"], console.width))
 
     @queue_group.command("prioritize")

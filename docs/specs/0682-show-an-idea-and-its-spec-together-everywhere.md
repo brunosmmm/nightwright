@@ -251,11 +251,27 @@ The implementer searches these commands' render paths for other either-or picks 
 - `tests/test_work_names.py` and `test_status_all_hosts_filters`: 48 passed. Seven deliberate
   breaks of the covered source lines each failed a test.
 
+### Test record (2026-12-26, after the code review)
+
+- Fixed the review's findings, each with a test in `tests/test_work_names.py`: `ideas --tree` with
+  several specs and a `:SPEC:` token that looks like markup, the spec a wait on an idea names,
+  every spec of an unqueued idea, a reused id on the flat and tree views, a failed campaign listing,
+  a float color slot, `--plain` tags, an idea row without an id and a graph dependency with no node.
+- That file and the identity, links check, idea table, freshness, state color, kind glyph, render,
+  queue visibility and forecast test files: 356 passed. `test_tiers.py --check` exits 0.
+- Manual, `COLUMNS=80` on the real store: `ideas --tree` (also `--plain`), `ideas --all`,
+  `queue unqueued` and `queue graph` ran; no name was joined to another or broken after the `/`.
+
 ### As shipped (2026-12-26)
 
 - Names are put on payload rows (`worknames.Namer.annotate`) after any `--json` output, so the
   renderers take no config.
 - Below 120 columns an idea with several specs shows the idea once, then one spec per line.
+- `ideas --tree` and an idea row of `queue unqueued` list every spec, one per line. A wait on an
+  idea names the one spec the resolver's wait record takes (`identity.names_of_wait`), with the
+  idea's project.
+- The link map (`nw.identitylinks.v2`) keeps each heading of a reused idea id apart by its
+  `:CREATED:`, so an older row shows its own specs. The tree has one node per id, as before.
 - From 120 columns the idea tables put the tag and the first name on one line.
 - Under `NW_PERSONA_RUN=1` the link map and new color slots are kept in memory and nothing is
   written (SPEC-0272).

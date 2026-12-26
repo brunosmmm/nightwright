@@ -10,6 +10,7 @@ from collections import defaultdict
 
 from rich import box
 from rich.cells import cell_len
+from rich.markup import escape
 from rich.panel import Panel
 from rich.prompt import Prompt
 from rich.text import Text
@@ -1120,7 +1121,7 @@ def _idea_id_label(prow) -> str:
     return prefix + (prow.get("id") or "")
 
 
-def _idea_name_cells(cfg, rows, prows, *, tag=True) -> None:
+def _idea_name_cells(cfg, rows, prows, *, tag=True, plain=False) -> None:
     """SPEC-0682: `_name_cell` (the project tag, then each of the idea's specs as `IDEA-n /
     SPEC-n`; from 120 columns the first is on the tag's line, below that the parts are stacked
     under it) and `_id`, the same text for the width planner."""
@@ -1128,19 +1129,15 @@ def _idea_name_cells(cfg, rows, prows, *, tag=True) -> None:
     namer = WN.Namer(cfg)
     stacked = console.width < WN.STACK_BELOW
     for tk, prow in zip(rows, prows):
-        found = namer.idea(prow.get("id"), prow.get("project") or None) if prow.get("id") else []
+        found = namer.idea(prow.get("id"), prow.get("project") or None,
+                           prow.get("created") or "")
         mark = "◕ " if prow.get("clock_open") else "  "
         style = "cyan" if prow.get("clock_open") else "dim"
         cell = Text()
         if tag:
             own = (tk.properties.get("PROJECT") or "").strip()
-            cell.append_text(WN.project_tag(own or (found[0]["project"] if found else None),
-                                            cfg=cfg))
-        lines = []
-        for names in found:                             # one line per spec; the idea once
-            parts = WN.work_name(names, stacked=stacked).split("\n")
-            lines += [p for p in parts if not (stacked and p in lines)]
-        for i, line in enumerate(lines):
+            cell.append_text(WN.project_tag(own or found[0]["project"], cfg=cfg, plain=plain))
+        for i, line in enumerate(WN.name_lines(found, stacked=stacked)):
             if cell:
                 cell.append("\n" if i or stacked else " ")
             cell.append(("  " if i else mark) + line, style=style)
@@ -1217,7 +1214,8 @@ def _print_idea_tree(cfg, tree, *, plain=False):
     from . import worknames as WN
     namer = WN.Namer(cfg)
     for group in tree:
-        console.print(Text.assemble(("▾ ", "bold blue"), WN.project_tag(group["project"], cfg=cfg),
+        console.print(Text.assemble(("▾ ", "bold blue"),
+                                    WN.project_tag(group["project"], cfg=cfg, plain=plain),
                                     (f"  {group['count']}", "dim")))
         stack = [(n, 1) for n in reversed(group["nodes"])]
         while stack:
@@ -1235,14 +1233,17 @@ def _print_idea_tree(cfg, tree, *, plain=False):
                 stack.extend((c, depth + 1) for c in reversed(node["children"]))
                 continue
             kind = _kind_cell(row.get("kind") or "idea", plain)
-            found = namer.idea(row.get("id")) if row.get("id") else []
-            id_label = ("◕ " if row.get("clock_open") else "  ") + ", ".join(
-                WN.work_name(n) for n in found)
-            budget = max(12, budget - max(0, len(id_label) - 12))
+            names = WN.name_lines(namer.idea(row.get("id"), created=row.get("created") or ""))
+            id_label = ("◕ " if row.get("clock_open") else "  ") + names[0]
+            widest = max(cell_len(n) + 2 for n in names)
+            budget = max(12, budget - max(0, widest - 12))
             id_style = "cyan" if row.get("clock_open") else "dim"
+            # a spec id can be any token of `:SPEC:`, so it is escaped
             console.print(
-                f"{indent}[dim]{marker}[/][{id_style}]{id_label}[/] {kind} "
+                f"{indent}[dim]{marker}[/][{id_style}]{escape(id_label)}[/] {kind} "
                 f"[{style}]{_clip(row.get('heading') or '', budget)}[/]{count}")
+            for name in names[1:]:                      # SPEC-0682: one spec per line
+                console.print(f"{indent}    [{id_style}]{escape(name)}[/]")
             stack.extend((c, depth + 1) for c in reversed(node["children"]))
 
 
@@ -1343,7 +1344,7 @@ def ideas(cfg, *, state=None, all_done=False, as_json=False, kind=None, plain=Fa
     show_epic = any(p["epic"] for p in prows)                # SPEC-0116, same rule
     optional = (("pri",) if show_pri else ()) + (("q",) if show_q else ())
     tail = ("kind",) + (("epic",) if show_epic else ()) + ("updated",)
-    _idea_name_cells(cfg, rows, prows)
+    _idea_name_cells(cfg, rows, prows, plain=plain)
     if searching:
         keys = ("score", "id", "state") + optional + tail
     else:
@@ -1417,7 +1418,7 @@ def next_ideas(cfg, *, all_done=False, as_json=False, plain=False, state=None, k
     prows = [idea_row(cfg, tk) for tk in rows]
     for prow in prows:                                           # SPEC-0085
         prow["_kind"] = _kind_cell(prow["kind"], plain)
-    _idea_name_cells(cfg, rows, prows)                           # SPEC-0682
+    _idea_name_cells(cfg, rows, prows, plain=plain)              # SPEC-0682
     keys = ("id", "state", "kind", "next")
     widths, budget = _idea_table_widths(prows, keys)
 
