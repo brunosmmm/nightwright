@@ -2,9 +2,10 @@
 id: SPEC-0680
 title: "A sentinel or cadence run that a red episode waits on is not starved: it starts despite waiting campaigns, ranks first for a gate slot and is retried soon after a failure"
 short_title: "Red-waited runs are not starved"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 kind: feature
 source_idea: IDEA-1337
 depends_on: [SPEC-0493, SPEC-0633, SPEC-0655, SPEC-0666, SPEC-0679]
