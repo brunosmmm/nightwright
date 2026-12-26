@@ -1,6 +1,7 @@
 """Pure, defensive read-side derivation for campaign history (SPEC-0406)."""
 from __future__ import annotations
 
+import collections
 import datetime as dt
 import hashlib
 import json
@@ -789,8 +790,15 @@ def _ledger_records(cfg, cid, state, events, runs, gaps):
             key = rec.get("_key")
             if (key and str(key) in facts) or (rec.get("title") and str(rec["title"]) in facts):
                 human_waives[key] = event
+
+    def place(rec, round_):
+        return str(rec.get("agent")), round_, rec.get("_key")
+
+    # how many records still to be settled sit at each place; one leaves when it is settled
+    unsettled = collections.Counter(place(rec, rec.get("_round")) for rec in findings)
     for rec in findings:
         key = rec.get("_key")
+        here = place(rec, rec.get("_round"))
         if key in waived:
             rec["status"], rec["links"]["resolved_by"] = "waived", waived[key]
             if key in inferred_waivers:
@@ -815,12 +823,10 @@ def _ledger_records(cfg, cid, state, events, runs, gaps):
                       if index > origin_index and event.get("persona") == rec.get("agent")]
             latest = max(reruns, default=(None, None), key=lambda item: item[0])
             latest_key = ("run", latest[1].get("run_id")) if latest[1] else None
-            raised_latest = any(
-                other.get("agent") == rec.get("agent") and other.get("_round") == latest_key
-                and other.get("_key") == key for other in findings
-            )
+            raised_latest = unsettled[place(rec, latest_key)] > 0
             rec["status"] = ("fixed" if state.get("state") == "MERGED" and latest[1]
                              and not raised_latest else "open")
+        unsettled[here] -= 1
         rec.pop("_key", None)
         rec.pop("_round", None)
         rec.pop("_event_index", None)

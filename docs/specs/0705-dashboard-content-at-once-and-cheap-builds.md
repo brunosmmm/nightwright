@@ -130,6 +130,10 @@ were equal, apart from the clock-derived keys that `rev` ignores too.
 server before its first build ended, and failed once builds were quick enough to finish. It now waits
 for the build and allows what SPEC-0692 lets one write: the link cache and new color slots.
 
+The cold history index had no room left under its 30 s budget on the worker (28.8 s alone): whether a
+finding was raised again scanned every finding for each finding. It is now counted; that step takes
+2.0 s instead of 5.4 s on 60 campaigns, with the same output.
+
 Limits:
 - A spec, org or idea file that changed costs 1.7 to 2.2 cpu-s for that one build, over the
   targets: the link map of SPEC-0682 is rebuilt whole. An incremental map is a change of its own.
