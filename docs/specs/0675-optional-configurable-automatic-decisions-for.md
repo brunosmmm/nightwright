@@ -251,6 +251,10 @@ tick retries until `idea_id` is set.
 - Loop 4, tests only: one case per guard of `mark_postmerge` (ticked, unmarked, no `Check:`,
   text naming an unmarked criterion too). `tests/test_postmerge_checks.py` and
   `tests/test_specs_dir.py` — 58 passed; `spec_lint` and `test_tiers.py --check` exit 0.
+- Review loop 1: `tests/test_postmerge_checks.py` also covers several and ranged keys, both AC
+  numberings, a close stopped before the spec write, capture by the merging close, the ledger in
+  the record commit, `campaign show` with a bad setting, and the rule phrases in each prompt and
+  document.
 
 ### As shipped (2026-12-26)
 
@@ -273,6 +277,13 @@ tick retries until `idea_id` is set.
   the rebase instead of failing the gate.
 - A decision is recorded for every newly accepted (key, text hash), before the spec is written
   and committed.
+- That entry's `ac` may name several keys or a range: every one must be eligible, and an unknown
+  key keeps the finding. `packet.parse_acs` also counts `*` bullets and fenced boxes, so a packet
+  campaign's keys are read in its numbering; without a packet a key counts only where both
+  numberings agree.
+- The records a run drops stay in the state until the spec no longer carries their lines, so a
+  stopped close leaves no line without a record.
+- `nw spec postmerge` also refuses a key that no longer names a marked criterion.
 
 ## Rollout / migration
 

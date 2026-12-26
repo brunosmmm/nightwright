@@ -183,7 +183,8 @@ def rewrite_section(text, drop, add) -> str:
 def record_result(text, key, *, passed, date, evidence) -> str:
     """The spec `text` with the result of `key`'s pending or failed line recorded. `passed` ticks
     the criterion, and the Definition of done "Acceptance criteria" box once nothing is left
-    open. ValueError when there is no such line or no evidence."""
+    open. ValueError when there is no such line, no evidence, or `key` no longer names a marked
+    criterion."""
     if not one_line(evidence):
         raise ValueError("evidence must not be empty")
     lines = text.split("\n")
@@ -192,6 +193,8 @@ def record_result(text, key, *, passed, date, evidence) -> str:
     crit = next((c for c in criteria(text) if c["key"] == key), None)
     if not hits or crit is None:
         raise ValueError(f"no pending or failed post-merge line for {key}")
+    if not crit["marked"]:                  # the criteria were renumbered under the line
+        raise ValueError(f"{key} is not a {MARKER} criterion")
     e = parse_line(lines[hits[-1]])
     lines[hits[-1]] = render_line(key, e["campaign"], e["how"],
                                   state="passed" if passed else "failed", date=date,

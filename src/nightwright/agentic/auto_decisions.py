@@ -64,19 +64,55 @@ def _plain(text) -> str:
     return PM.one_line(text).replace(PM.MARKER, "").replace("`", "").strip(" .").lower()
 
 
-def _names(entry_ac, criteria: list[dict]) -> list[dict]:
-    """The criteria an `ac_assessment` entry's `ac` names: by its `AC<n>` key, else by text
-    (equal, or one contains the other with length >= 8)."""
-    key = re.match(r"\s*AC[\s-]?(\d+)\b", str(entry_ac or ""), re.I)
-    if key:
-        return [c for c in criteria if c["n"] == int(key.group(1))]
-    a, out = _plain(entry_ac), []
+# "AC2", "ACs 2 and 3", "AC2, AC1", "AC2-AC4": a key and whatever is listed or ranged after it
+_KEY_RUN_RE = re.compile(r"\bACs?[\s-]?\d+(?:\s*(?:,|and\b|&|\+|/|-|–|—|\.\.|to\b|through\b)\s*"
+                         r"(?:ACs?[\s-]?)?\d+\b)*", re.I)
+_RANGE_RE = re.compile(r"-|–|—|\.\.|to|through")
+
+
+def _keys(text: str) -> set[int]:
+    """Every AC number named in `text`, ranges expanded; 0 stands for an implausible range."""
+    out: set[int] = set()
+    for run in _KEY_RUN_RE.finditer(text):
+        parts = re.split(r"(\d+)", run.group(0))
+        nums = [int(n) for n in parts[1::2]]
+        out.update(nums)
+        for lo, sep, hi in zip(nums, parts[2::2], nums[1:]):
+            if _RANGE_RE.search(re.sub(r"acs?[\s-]?", "", sep.lower())):
+                lo, hi = sorted((lo, hi))
+                out.update(range(lo, hi + 1) if hi - lo <= 200 else (0,))
+    return out
+
+
+def _names(entry_ac, criteria: list[dict], numbered: dict[int, dict]) -> list[dict]:
+    """The criteria an `ac_assessment` entry's `ac` names: when it starts with an `AC<n>` key,
+    those of every key in it (none at all if one is unknown), else by text (equal, or one
+    contains the other with length >= 8). `numbered` is the numbering the reviewer saw."""
+    text = str(entry_ac or "")
+    if re.match(r"\s*ACs?[\s-]?\d+\b", text, re.I):
+        named = [numbered.get(n) for n in sorted(_keys(text))]
+        return named if all(named) else []
+    a, out = _plain(text), []
     for c in criteria:
         for b in (_plain(c["text"]), _plain(c["text"].split("Check:")[0])):
             if a and b and (a == b or (a in b and len(a) >= 8) or (b in a and len(b) >= 8)):
                 out.append(c)
                 break
     return out
+
+
+def _numbered(state: dict, spec_text: str, criteria: list[dict]) -> dict[int, dict]:
+    """`AC<n>` -> criterion as the reviewer may count them. `packet.parse_acs` (the list a packet
+    campaign's reviewers are given) also counts `*` bullets and fenced boxes; without a packet
+    a number counts only where both numberings agree."""
+    from . import packet as PK
+
+    by_text = {_plain(c["text"]): c for c in criteria}
+    listed = {n: by_text.get(_plain(a["text"]))
+              for n, a in enumerate(PK.parse_acs(spec_text), 1)}
+    if PK.on(state):
+        return {n: c for n, c in listed.items() if c}
+    return {c["n"]: c for c in criteria if listed.get(c["n"]) is c}
 
 
 def mark_postmerge(cfg, state: dict, assessment):
@@ -94,12 +130,14 @@ def mark_postmerge(cfg, state: dict, assessment):
     if not worktree or not rel:
         return out
     try:
-        criteria = PM.criteria(_body((Path(worktree) / rel).read_text(encoding="utf-8")))
+        text = (Path(worktree) / rel).read_text(encoding="utf-8")
+        criteria = PM.criteria(_body(text))
     except (OSError, ValueError, yaml.YAMLError):
         return out
+    numbered = _numbered(state, text, criteria)
     for e in out:
         if isinstance(e, dict) and e.get("met") is False:
-            named = _names(e.get("ac"), criteria)
+            named = _names(e.get("ac"), criteria, numbered)
             if named and all(c["marked"] and c["how"] and not c["ticked"] for c in named):
                 e["post_merge"] = True
     return out
@@ -193,11 +231,13 @@ def recompute(cfg, state: dict, worktree, rel: str, base: list[str], ledger_cmd:
                {"key": c["key"], "text": c["text"], "text_sha256": c["sha256"],
                 "how_to_check": c["how"], "at": store.now_iso(), "idea_id": None}
                for c in accepted if c["key"] not in covered]
-    if records != old:
-        _save(cfg, state, records)
+    # dropped records stay until the spec is written: a stop in between must not leave a line
+    # that no record accounts for
+    fresh = [r for r in records if (r["key"], r["text_sha256"]) not in known]
+    if fresh:
+        _save(cfg, state, old + fresh)
     # logged before the spec write and the commit, so that neither failing can lose it
-    _log_accepted(cfg, cid, [r for r in records if (r["key"], r["text_sha256"]) not in known],
-                  events)
+    _log_accepted(cfg, cid, fresh, events)
     want = [_render(r, cid) for r in records]
     drop = {_render(r, cid) for r in old} - set(base) - set(want)
     have = set(PM.ac_lines(text))
@@ -208,6 +248,8 @@ def recompute(cfg, state: dict, worktree, rel: str, base: list[str], ledger_cmd:
     fm, _ = split_frontmatter(new)
     if accepted and str((fm or {}).get("status") or "").lower() != "done":
         set_spec_status(path, "done")
+    if records != (state.get("deferrals") or []):
+        _save(cfg, state, records)
     if path.read_text(encoding="utf-8") != text:
         _commit(worktree, rel, cid, ledger_cmd, events)
 

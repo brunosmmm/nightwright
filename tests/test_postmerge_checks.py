@@ -20,7 +20,9 @@ from nightwright.agentic import auto_decisions as AD
 from nightwright.agentic import close as CL
 from nightwright.agentic import collator as CO
 from nightwright.agentic import decisions as DEC
+from nightwright.agentic import escalations as ES
 from nightwright.agentic import gitops as G
+from nightwright.agentic import packet as PK
 from nightwright.agentic import project as P
 from nightwright.agentic import queue as Q
 from nightwright.agentic import store
@@ -64,6 +66,8 @@ d
 - [ ] Acceptance criteria all met.
 - [x] Test plan executed.
 """
+_TWO_POST = SPEC.replace("## Test plan",
+                         "- [ ] (post-merge) another. Check: look\n\n## Test plan")
 
 
 def _git(repo, *args):
@@ -194,7 +198,9 @@ def test_close_records_the_check_once_and_switch_off_removes_it(env, tmp_path):
     ("- [x] the file exists", "- [ ] (post-merge) x. Check: y"),          # nothing ticked
     ("- [x] Test plan executed.", "- [ ] Test plan executed."),
     ("status: in-progress", "status: accepted"),
-])
+    ("- run the gates\n", ""),                                             # empty Test plan
+    ("\n      Check: watch the next cadence job", ""),                     # marked, no `Check:`
+], ids=["unmarked", "nothing-ticked", "dod-open", "accepted", "no-test-plan", "no-check"])
 def test_conditions_not_met_parks_as_today(env, tmp_path, old, new):
     cfg = env(True)
     root, wt, state = _world(tmp_path, cfg, SPEC.replace(old, new))
@@ -223,6 +229,41 @@ def test_removed_base_line_fails_the_close_gate(env, tmp_path):
                               base=SPEC + f"\n## Post-merge checks\n\n{line}\n")
     out = _prepare(cfg, root, state).outcome
     assert "removed or changed" in out.synthetic_gate["tail"]
+
+
+@pytest.mark.parametrize("two", [False, True])
+def test_a_stop_before_the_spec_write_leaves_no_orphan_line(env, tmp_path, monkeypatch, two):
+    """The records that a run drops are saved until the spec no longer carries their lines."""
+    cfg = env(True)
+    root, wt, state = _world(tmp_path, cfg, _TWO_POST if two else SPEC)
+    assert _prepare(cfg, root, state).outcome is None
+    cfg = env(False)
+    real = PM.rewrite_section
+
+    def stop(*_a):
+        raise OSError("killed")
+
+    monkeypatch.setattr(PM, "rewrite_section", stop)
+    with pytest.raises(OSError):
+        _prepare(cfg, root, state)
+    monkeypatch.setattr(PM, "rewrite_section", real)
+    out = _prepare(cfg, root, store.read_state(cfg, CID)).outcome
+    assert "not written by the queue" not in out.synthetic_gate["tail"]
+    assert "Post-merge checks" not in (wt / REL).read_text()
+    assert store.read_state(cfg, CID)["deferrals"] == []
+
+
+def test_the_record_commit_carries_the_regenerated_ledger(env, tmp_path):
+    cfg = env(True)
+    root, wt, state = _world(tmp_path, cfg)
+    lint = _lint_module()
+    _commit(wt, "docs/LEDGER.md", f"{lint.BEGIN}\n{lint.END}\n")
+    _commit(wt, "tools/spec_lint.py",
+            "from pathlib import Path\np = Path('docs/LEDGER.md')\n"
+            f"p.write_text({lint.BEGIN!r} + '\\nregenerated\\n' + {lint.END!r} + '\\n')\n")
+    assert _prepare(cfg, root, state).outcome is None
+    files = _git(wt, "log", "--grep=post-merge", "--name-only", "--format=").split()
+    assert sorted(files) == ["docs/LEDGER.md", REL]
 
 
 def _with_line(text, state):
@@ -373,6 +414,27 @@ def test_result_table(tmp_path, monkeypatch):
         record(last, "AC3", True)
 
 
+def test_a_result_leaves_other_open_boxes_and_refuses_an_unmarked_criterion():
+    text = PM.rewrite_section(
+        SPEC.replace("## Test plan", "- [ ] an unmarked one\n\n## Test plan"), set(),
+        [PM.render_line("AC2", CID, "watch")])
+    done = PM.record_result(text, "AC2", passed=True, date="2026-12-26",
+                            evidence="run 12\n  merged\n## Done")
+    assert "- [ ] Acceptance criteria all met." in done
+    assert "— evidence: run 12 merged ## Done\n" in done + "\n"
+    renumbered = PM.rewrite_section(SPEC, set(), [PM.render_line("AC1", CID, "watch")])
+    with pytest.raises(ValueError, match="AC1 is not"):
+        PM.record_result(renumbered, "AC1", passed=True, date="2026-12-26", evidence="seen")
+
+
+def test_a_wrapped_check_is_written_on_one_line(env, tmp_path):
+    cfg = env(True)
+    root, wt, state = _world(tmp_path, cfg, SPEC.replace("next cadence job",
+                                                         "next\n      cadence job"))
+    assert _prepare(cfg, root, state).outcome is None
+    assert f"- AC2 — pending — {CID} — watch the next cadence job\n" in (wt / REL).read_text()
+
+
 def test_cli_postmerge(env, tmp_path, monkeypatch):
     env()
     tree = tmp_path / "tree"
@@ -385,6 +447,10 @@ def test_cli_postmerge(env, tmp_path, monkeypatch):
     _git(tree, "init", "-q")
     monkeypatch.chdir(tree)
     args = ["spec", "postmerge", "SPEC-0001", "AC2", "--passed", "--evidence"]
+    neither = CliRunner().invoke(cli, ["spec", "postmerge", "SPEC-0001", "AC2",
+                                       "--evidence", "seen"])
+    assert neither.exit_code != 0 and "--passed or --failed" in neither.output
+    assert (tree / REL).read_text() == _closed()
     refused = CliRunner().invoke(cli, [*args, "  "])
     assert refused.exit_code != 0 and (tree / REL).read_text() == _closed()
     done = CliRunner().invoke(cli, [*args, "run 12 merged"])
@@ -442,6 +508,30 @@ def test_followups_are_captured_once_and_retried(env, tmp_path, monkeypatch):
     assert "accept_postmerge on" in shown.output and idea_id in shown.output
     js = json.loads(CliRunner().invoke(cli, ["campaign", "show", CID, "--json"]).output)
     assert js["auto_decisions"]["accept_postmerge"] is True and js["deferrals"][0]["key"] == "AC2"
+
+
+def test_show_names_a_bad_setting_and_every_deferral(env, tmp_path):
+    cfg = env(True)
+    root, _wt, state = _world(tmp_path, cfg, _TWO_POST)
+    assert _prepare(cfg, root, state).outcome is None
+    env("yes")
+    shown = CliRunner().invoke(cli, ["campaign", "show", CID])
+    assert shown.exit_code == 0, shown.output
+    for part in ("accept_postmerge off", "config problem:", "deferred AC2", "deferred AC3"):
+        assert part in shown.output
+
+
+def test_the_close_that_merges_captures_the_followup(env, tmp_path, monkeypatch):
+    cfg = env(True)
+    root, _wt, state = _world(tmp_path, cfg)
+    path = tmp_path / "config" / "config.yaml"
+    path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()),
+                                    "outbox_targets": {"demo": {"repo_path": str(root)}}}))
+    cfg = load_config()
+    monkeypatch.setattr(AD, "settle_followups", lambda _cfg: [])     # not the tick's retry
+    Q.tick(cfg)
+    st = store.read_state(cfg, CID)
+    assert st["state"] == "MERGED" and st["deferrals"][0]["idea_id"]
 
 
 def _merged_without_idea(cfg, tmp_path, state="MERGED", **close):
@@ -511,9 +601,30 @@ def test_an_unmet_post_merge_criterion_makes_no_finding(env, tmp_path, on, entry
     (_UNMARKED, "AC1"),                                  # unticked, not marked
     (_NO_CHECK, "AC2"),                                  # marked and unticked, no `Check:`
     (_TWO_NAMED, "a real merge works"),                  # also names an unmarked criterion
-], ids=["ticked", "unmarked", "no-check", "also-unmarked"])
+    (_UNMARKED, "AC2, AC1"),                             # every key named must be eligible
+    (_UNMARKED, "AC2 and 1"),
+    (_UNMARKED, "AC1-AC2"),
+    (SPEC, "AC2 and AC9"),                               # an unknown key
+], ids=["ticked", "unmarked", "no-check", "also-unmarked", "listed", "bare-number", "range",
+        "unknown-key"])
 def test_each_guard_alone_keeps_the_finding(env, tmp_path, text, entry):
     _check_unmet(env(True), tmp_path, text, entry, True)
+
+
+def test_several_eligible_keys_make_no_finding(env, tmp_path):
+    _check_unmet(env(True), tmp_path, _TWO_POST, "AC2, AC3", False)
+
+
+@pytest.mark.parametrize("packet,entry,finding", [
+    (True, "AC3", False),                # the packet's list counts the `*` bullet
+    (True, "AC2", True),
+    (False, "AC2", True),                # the two numberings disagree
+])
+def test_a_key_is_read_in_the_reviewers_numbering(env, tmp_path, monkeypatch, packet, entry,
+                                                  finding):
+    monkeypatch.setattr(PK, "on", lambda _state: packet)
+    text = SPEC.replace("- [x] the file exists", "* [x] a star one\n- [x] the file exists")
+    _check_unmet(env(True), tmp_path, text, entry, finding)
 
 
 def _check_unmet(cfg, tmp_path, text, entry, finding):
@@ -529,6 +640,7 @@ def _check_unmet(cfg, tmp_path, text, entry, finding):
     stored = st["last_review"]["verdicts"]
     assert stored["conformance_reviewer"]["ac_assessment"][0]["met"] is False
     assert CO.unmet_acs(stored) == ([entry] if finding else [])
+    assert ES._review_findings(cfg, st)[1] == ([entry] if finding else [])
     tri = Q.triage_reviews(stored, profile)
     assert [f["severity"] for f in tri["blocking"]] == (["major"] if finding else [])
     assert tri["outcome"] == ("fix" if finding else "pass")
@@ -536,13 +648,29 @@ def _check_unmet(cfg, tmp_path, text, entry, finding):
 
 # ---- prompts and documents ----------------------------------------------------------------------
 
-@pytest.mark.parametrize("path", [
-    f"src/nightwright/agentic/personas/{n}.md" for n in (
-        "implementer", "conformance_reviewer", "test_reviewer", "adversarial_reviewer",
-        "spec_writer", "spec_reviewer")] + ["docs/specs/SCHEMA.md", "docs/specs/TEMPLATE.md",
-                                            "AGENTS.md"])
-def test_prompts_and_documents_carry_the_rules(path):
-    assert "(post-merge)" in (ROOT / path).read_text()
+_PERSONAS = "src/nightwright/agentic/personas/"
+_WRITES = ("only when it cannot be observed before merge",
+           "A post-merge check is not a Test plan step")
+_IMPLEMENTS = ("`accept_postmerge` is on, leave a `(post-merge)` box",
+               "leave the status `in-progress`", "A post-merge check is not a Test plan step")
+_REVIEWS = ("`accept_postmerge` is on, an unticked `(post-merge)` box", "are not findings")
+
+
+@pytest.mark.parametrize("path,phrases", [
+    (_PERSONAS + "implementer.md", _IMPLEMENTS),
+    *((_PERSONAS + f"{n}.md", _REVIEWS)
+      for n in ("conformance_reviewer", "test_reviewer", "adversarial_reviewer")),
+    *((_PERSONAS + f"{n}.md", _WRITES) for n in ("spec_writer", "spec_reviewer")),
+    ("docs/specs/SCHEMA.md", ("## Post-merge checks", "lint rejects a marked bullet without it",
+                              "nw spec postmerge SPEC-NNNN AC<n> --passed|--failed")),
+    ("docs/specs/TEMPLATE.md", ("(post-merge) <criterion>. Check: <how>",)),
+    ("AGENTS.md", ("Exception (SPEC-0675): an unticked `(post-merge)` criterion",
+                   "A post-merge check is not a Test plan step")),
+])
+def test_prompts_and_documents_carry_the_rules(path, phrases):
+    text = " ".join((ROOT / path).read_text().split())
+    for phrase in phrases:
+        assert phrase in text
 
 
 # ---- through the queue runner -------------------------------------------------------------------
