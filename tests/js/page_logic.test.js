@@ -1202,7 +1202,7 @@ test("roadmap: SPEC-0691 AC4 line ends on a shared block follow the next or prev
     const gap = e.classList.contains("road-gap");
     if (!gap && !e.classList.contains("road-block")) return null;
     const left = byClass(e.parentNode.parentNode, "road-col").indexOf(e.parentNode) * 200;
-    const top = gap ? 100 : tops[words(e, "road-id")[0]], height = gap ? 6 : 60;
+    const top = gap ? 100 : tops[lastNo(e)], height = gap ? 6 : 60;
     return { left, right: left + 100, width: 100, top, bottom: top + height, height };
   };
   await redraw(t, mkDoc(t, ["can_start", [mkRow(t, "S"), mkRow(t, "T"), mkRow(t, "P", { needs: ["S"] }),
