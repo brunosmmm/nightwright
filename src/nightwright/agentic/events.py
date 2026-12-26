@@ -16,6 +16,7 @@ import json
 import math
 import os
 import sys
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -253,19 +254,68 @@ def _locked(path: Path):
 
 # ---- append / read ------------------------------------------------------------------------
 
+# Line index of an events log, per process (SPEC-0687): the log only grows and reaches
+# tens of MB, and a follower reads it every poll. path -> {sig, end, last, rows}, where `rows`
+# holds (start, stop, id, type) for each complete event line and `last` is (start, bytes) of the
+# newest complete line, checked before new lines are added after it.
+_INDEX: dict = {}
+_INDEX_LOCK = threading.Lock()
+
+
+def _event_line(raw: bytes) -> dict | None:
+    """The event on one log line, or None when the line is not an event with an integer id."""
+    try:
+        rec = json.loads(raw.decode("utf-8").strip() or "null")
+    except (ValueError, RecursionError):        # includes a line that is not UTF-8
+        return None
+    return rec if isinstance(rec, dict) and isinstance(rec.get("id"), int) else None
+
+
+def _index_rows(path: Path, f) -> list:
+    """The index rows of the open log `f`, parsing only the lines added since the last call.
+    A file that shrank, was replaced, or no longer holds the last indexed line at its offset is
+    indexed again from the start."""
+    st = os.fstat(f.fileno())
+    sig = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+    with _INDEX_LOCK:
+        hit = _INDEX.get(str(path))
+        if hit is None or hit["sig"] != sig:
+            start, last = 0, (0, b"")
+            rows: list = []
+            if hit is not None and hit["sig"][:2] == sig[:2] and st.st_size >= hit["end"]:
+                f.seek(hit["last"][0])
+                if f.read(len(hit["last"][1])) == hit["last"][1]:
+                    start, last, rows = hit["end"], hit["last"], hit["rows"]
+            f.seek(start)
+            added, partial = [], None
+            pos = start
+            for raw in f:
+                stop = pos + len(raw)
+                rec = _event_line(raw) if raw.endswith(b"\n") else None
+                if raw.endswith(b"\n"):
+                    if rec is not None:
+                        added.append((pos, stop, rec["id"], rec.get("type")))
+                    last = (pos, raw)
+                    start = stop
+                else:
+                    partial = (pos, raw)        # a line still being written: not kept
+                pos = stop
+            rows = rows + added if added else rows
+            hit = {"sig": sig, "end": start, "last": last, "rows": rows, "partial": partial}
+            _INDEX[str(path)] = hit
+        rows, partial = hit["rows"], hit["partial"]
+    if partial is not None:
+        rec = _event_line(partial[1])
+        if rec is not None:
+            rows = rows + [(partial[0], partial[0] + len(partial[1]), rec["id"], rec.get("type"))]
+    return rows
+
+
 def _last_id(path: Path) -> int:
     if not path.is_file():
         return 0
-    last = 0
     with open(path, "rb") as f:
-        for raw in f:
-            try:
-                rec = json.loads(raw)
-            except ValueError:
-                continue
-            if isinstance(rec, dict) and isinstance(rec.get("id"), int):
-                last = max(last, rec["id"])
-    return last
+        return max((row[2] for row in _index_rows(path, f)), default=0)
 
 
 def validate(type_: str, data: dict) -> None:
@@ -353,28 +403,37 @@ def read_id(cfg, event_id) -> dict | None:
     return None
 
 
+def _events_of_types(path: Path, types) -> list[dict]:
+    """Every event line of those types in file order, read through the index. A line this
+    cannot read is skipped."""
+    out = []
+    with open(path, "rb") as f:
+        for start, stop, _eid, type_ in _index_rows(path, f):
+            if type_ in types:
+                f.seek(start)
+                rec = _event_line(f.read(stop - start))
+                if rec is not None:
+                    out.append(rec)
+    return out
+
+
 def read_since(cfg, after_id=0, *, types=None) -> list[dict]:
     path = events_path(cfg)
     if not path.is_file():
         return []
     wanted = set(types) if types else None
     out = []
-    with open(path, encoding="utf-8") as f:
-        for raw in f:
-            raw = raw.strip()
-            if not raw:
+    with open(path, "rb") as f:
+        for start, stop, eid, type_ in _index_rows(path, f):
+            if eid <= after_id:
                 continue
-            try:
-                rec = json.loads(raw)
-            except ValueError:
+            if wanted and type_ not in wanted:
                 continue
-            if not isinstance(rec, dict) or not isinstance(rec.get("id"), int):
-                continue
-            if rec["id"] <= after_id:
-                continue
-            if wanted and rec.get("type") not in wanted:
-                continue
-            out.append(rec)
+            if f.tell() != start:
+                f.seek(start)
+            rec = _event_line(f.read(stop - start))
+            if rec is not None:
+                out.append(rec)
     return out
 
 
@@ -468,17 +527,37 @@ def _load_projector(cfg) -> dict:
     return {"seen": {}, "warned": [], "conditions": {}}
 
 
+# campaign dir -> (ledger stat signature, highest seq read): a follower reads a ledger again only
+# when it changed (SPEC-0687).
+_LEDGER_READ: dict = {}
+
+
+def _file_sig(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size
+
+
 def _project(cfg, proj: dict, sett: dict) -> list[dict]:
     out = []
     root = store.campaigns_dir(cfg)
     if not root.is_dir():
         return out
-    for d in sorted(root.iterdir()):
-        cid = d.name
-        if not (d / "state.json").is_file():
+    base = os.fspath(root)
+    for cid in sorted(os.listdir(base)):
+        d = os.path.join(base, cid)
+        if not os.path.isfile(os.path.join(d, "state.json")):
             continue
         seen = int(proj["seen"].get(cid, 0))
-        new = [e for e in store.read_ledger(cfg, cid) if int(e.get("seq") or 0) > seen]
+        sig = _file_sig(os.path.join(d, "ledger.jsonl"))
+        read = _LEDGER_READ.get(d)
+        if read is not None and read[0] == sig and seen >= read[1]:
+            continue                        # unchanged since read, all of it projected
+        ledger = store.read_ledger(cfg, cid)
+        _LEDGER_READ[d] = (sig, max((int(e.get("seq") or 0) for e in ledger), default=0))
+        new = [e for e in ledger if int(e.get("seq") or 0) > seen]
         if not new:
             continue
         try:
@@ -796,22 +875,14 @@ def federation_rows(cfg, now) -> list[dict]:
     from . import decisions as DEC
     last: dict[str, dict] = {}
     try:
-        f = open(events_path(cfg), "rb")
+        events = _events_of_types(events_path(cfg), ("host_unreachable", "host_reachable"))
     except OSError:
         return []
-    with f:
-        for raw in f:
-            try:
-                ev = json.loads(raw)
-            except (ValueError, RecursionError):
-                continue
-            if not isinstance(ev, dict) or ev.get("type") not in ("host_unreachable",
-                                                                   "host_reachable"):
-                continue
-            data = ev.get("data")
-            host = data.get("host") if isinstance(data, dict) else None
-            if isinstance(host, str):
-                last[host] = ev
+    for ev in events:
+        data = ev.get("data")
+        host = data.get("host") if isinstance(data, dict) else None
+        if isinstance(host, str):
+            last[host] = ev
     rows = []
     for host, ev in last.items():
         if ev["type"] != "host_unreachable":

@@ -18,6 +18,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -496,24 +497,36 @@ def read_ledger(cfg, campaign_id, *, types=None, tail=None) -> list[dict]:
 
 # ---- listing ----------------------------------------------------------------------------
 
-_STATE_CACHE: dict = {}      # SPEC-0372: path -> ((mtime_ns, size), raw JSON text parse)
+_STATE_CACHE: dict = {}      # SPEC-0372: path -> ((mtime_ns, size), pickled state, filter keys)
 
 
-def _load_state_cached(p):
+def _load_state_cached(p, keep=None):
     """Parse `state.json` only when its (mtime_ns, size) changed; each caller gets a private
-    deep copy. `nw queue watch` lists every campaign several times per refresh."""
+    deep copy. `nw queue watch` lists every campaign several times per refresh. `keep` is given
+    the state; a rejected one returns None without being copied (SPEC-0687)."""
     import pickle
     try:
-        stt = p.stat()
+        stt = os.stat(p)
     except OSError:
+        return None
+    if not stat.S_ISREG(stt.st_mode):
         return None
     sig = (stt.st_mtime_ns, stt.st_size)
     hit = _STATE_CACHE.get(p)
     if hit and hit[0] == sig:
+        if keep is not None and hit[2] is not None and not keep(hit[2]):
+            return None
         return pickle.loads(hit[1])
-    st = json.loads(p.read_text(encoding="utf-8"))
-    _STATE_CACHE[p] = (sig, pickle.dumps(st, pickle.HIGHEST_PROTOCOL))
+    with open(p, encoding="utf-8") as f:
+        st = json.loads(f.read())
+    keys = {k: st.get(k) for k in _FILTER_KEYS} if isinstance(st, dict) else None
+    _STATE_CACHE[p] = (sig, pickle.dumps(st, pickle.HIGHEST_PROTOCOL), keys)
+    if keep is not None and keys is not None and not keep(keys):
+        return None
     return st
+
+
+_FILTER_KEYS = ("state", "project", "spec_id")
 
 
 def list_campaigns(cfg, *, include_terminal=False, project=None, spec_id=None,
@@ -523,26 +536,25 @@ def list_campaigns(cfg, *, include_terminal=False, project=None, spec_id=None,
     root = campaigns_dir(cfg)
     if not root.is_dir():
         return []
+    def keep(st) -> bool:
+        if not include_terminal and st.get("state") in TERMINAL_STATES:
+            return False
+        if project and (st.get("project") or INTERNAL_PROJECT) != project:   # old states: wt's own
+            return False
+        if spec_id and st.get("spec_id") != spec_id:
+            return False
+        return not state or st.get("state") == state
+
     out = []
-    for d in root.iterdir():
-        p = d / "state.json"
-        if not p.is_file():
-            continue
+    with os.scandir(root) as entries:       # plain strings: followers run this every poll
+        paths = [os.path.join(e.path, "state.json") for e in entries]
+    for p in paths:
         try:
-            st = _load_state_cached(p)
+            st = _load_state_cached(p, keep)
         except ValueError:
             continue
-        if st is None:
-            continue
-        if not include_terminal and st.get("state") in TERMINAL_STATES:
-            continue
-        if project and (st.get("project") or INTERNAL_PROJECT) != project:   # old states: wt's own
-            continue
-        if spec_id and st.get("spec_id") != spec_id:
-            continue
-        if state and st.get("state") != state:
-            continue
-        out.append(st)
+        if st is not None:
+            out.append(st)
     out.sort(key=lambda s: (s.get("created_at") or "", s.get("id") or ""), reverse=True)
     return out
 
