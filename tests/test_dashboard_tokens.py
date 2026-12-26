@@ -235,6 +235,7 @@ def test_wait_and_fail_are_used_only_where_stated():
                                     ".it-removed", ".it-diff tr.is-del", ".item-body .it-ac.is-not",   # SPEC-0657
                                     ".it-tile.is-fail b", ".it-fail",
                                     ".it-call", ".it-fill.is-fail", ".it-steps li.is-bad .it-icon",
+                                    ".run-key.is-red::before", ".run-key.is-late::before",  # SPEC-0662: the Legend item's keys
                                     TIMEOUT_BOX}
     assert not (users_of("--c-wait") | users_of("--c-fail")) & set(NOTICES)
 
