@@ -40,12 +40,12 @@ def _assign(stored: dict, names) -> list:
     return new
 
 
-def slots(cfg, names) -> dict[str, int]:
-    """`{name: slot 0..7}` for `names`; the file is written only when a new project appears. Never
-    raises for a file that cannot be read or written."""
+def slots(cfg, names, *, save: bool = True) -> dict[str, int]:
+    """`{name: slot 0..7}` for `names`; the file is written only when a new project appears, and
+    not at all without `save`. Never raises for a file that cannot be read or written."""
     path = Path(cfg["data_dir"]) / FILE
     doc = _read(path)
-    if doc is not None and set(names) - set(doc["slots"]):
+    if save and doc is not None and set(names) - set(doc["slots"]):
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             with store._flocked(path.with_name(FILE + ".lock")):
@@ -56,5 +56,5 @@ def slots(cfg, names) -> dict[str, int]:
         except OSError:
             pass
     stored = dict(doc["slots"]) if doc else {}
-    _assign(stored, names)                              # for what could not be stored
+    _assign(stored, names)                              # for what was not stored
     return {name: stored[name] - 1 for name in names}

@@ -271,7 +271,7 @@ def _ideas(m: _Map, items: list) -> list[dict]:
     return sorted(out, key=newest, reverse=True)
 
 
-def _projects(cfg, items: list, ideas: list) -> list[dict]:
+def _projects(cfg, items: list, ideas: list, save_colors: bool) -> list[dict]:
     counts: dict = {}
 
     def entry(name):
@@ -285,16 +285,16 @@ def _projects(cfg, items: list, ideas: list) -> list[dict]:
             tally[item["section"]] += 1
     for idea in ideas:
         entry(idea["project"])["ideas"] += 1
-    slot = project_colors.slots(cfg, [n for n in counts if n != ID.UNKNOWN])
+    slot = project_colors.slots(cfg, [n for n in counts if n != ID.UNKNOWN], save=save_colors)
     order = sorted(counts, key=lambda n: (-counts[n]["parked"], -counts[n]["items"],
                                           -counts[n]["ideas"], n))
     return [{"name": n, "slot": slot.get(n, "none"), **counts[n]} for n in order]
 
 
-def build(cfg, rows: dict) -> dict:
+def build(cfg, rows: dict, save_colors: bool = True) -> dict:
     """The added keys; `rows` are `roadmap_view`'s, which `row` points into."""
     m = _Map(cfg, ID.Index(cfg))
     items = _items(m, rows)
     ideas = _ideas(m, items)
-    return {"projects": _projects(cfg, items, ideas),
+    return {"projects": _projects(cfg, items, ideas, save_colors),
             "map": {"items": items, "epics": _epics(m, items, rows)}, "ideas": ideas}

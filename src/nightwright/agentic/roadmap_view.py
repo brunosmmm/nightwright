@@ -464,15 +464,16 @@ def _actions(cfg, rows) -> None:
             row["action"] = {"kind": "add"}
 
 
-def build(cfg, *, with_map: bool = True) -> dict:
+def build(cfg, *, with_map: bool = True, save_colors: bool = True) -> dict:
     """The roadmap document. Raises ValueError without an internal specs directory. `with_map`
     adds the `projects`, `map` and `ideas` keys (SPEC-0681); a caller that reads only `summary`
-    and `sections` leaves them out, and so does a map that fails to build."""
+    and `sections` leaves them out, and so does a map that fails to build. Without `save_colors`
+    the build writes no color slot."""
     with Q.read_once(reuse_parsed=True):
-        return _build(cfg, with_map)
+        return _build(cfg, with_map, save_colors)
 
 
-def _build(cfg, with_map: bool = True) -> dict:
+def _build(cfg, with_map: bool = True, save_colors: bool = True) -> dict:
     specs_dir = SP._specs_dir(cfg)
     paths: dict = {}
     specs = _read_specs(specs_dir, paths)
@@ -575,7 +576,7 @@ def _build(cfg, with_map: bool = True) -> dict:
     if with_map:
         from . import roadmap_map                       # it imports this module
         try:
-            doc.update(roadmap_map.build(cfg, rows))
+            doc.update(roadmap_map.build(cfg, rows, save_colors))
         except (Exception, SystemExit):                 # noqa: BLE001 - the sections still serve
             log.warning("the roadmap map could not be built", exc_info=True)
     return doc
