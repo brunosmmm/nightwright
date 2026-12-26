@@ -121,7 +121,9 @@ gates:
 # any depth).
 cadence:
   - name: fast-full
-    cmd: uv run pytest -q -n 4 -m "not (integration or tui or remote or perf)"
+    cmd: >-
+      uv run pytest -q -n $(( ${NW_GATE_CPUS:-5} > 5 ? ${NW_GATE_CPUS:-5} - 1 : 4 )) -m "not (integration or tui or remote or perf)"
+    resources: {cpus: 24, mem: 12G}   # SPEC-0684
     # SPEC-0654: the parentheses above would stop a targeted rerun without its own command.
     retry_cmd: uv run pytest -q -n 0 -m "not (integration or tui or remote or perf)" {failing}
     every_n_merges: 5
@@ -134,6 +136,7 @@ cadence:
     cmd: >-
       uv run pytest -q -n $(( ${NW_GATE_CPUS:-5} > 5 ? ${NW_GATE_CPUS:-5} - 1 : 4 )) -m integration
     # the parentheses above would stop a targeted rerun without its own command (SPEC-0654)
+    resources: {cpus: 24, mem: 12G}   # SPEC-0684
     retry_cmd: uv run pytest -q -n 0 -m integration {failing}
     every_n_merges: 5
     every_hours: 24
@@ -148,7 +151,10 @@ cadence:
     retries: 2
     results: {format: pytest}
   - name: tui
-    cmd: uv run pytest -q -n 4 -m tui
+    cmd: >-
+      uv run pytest -q -n $(( ${NW_GATE_CPUS:-5} > 5 ? ${NW_GATE_CPUS:-5} - 1 : 4 )) -m tui
+    resources: {cpus: 24, mem: 12G}   # SPEC-0684
+    retry_cmd: uv run pytest -q -n 0 -m tui {failing}
     every_n_merges: 10
     every_hours: 24
     on_paths:
