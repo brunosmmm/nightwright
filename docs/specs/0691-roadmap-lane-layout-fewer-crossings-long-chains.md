@@ -220,6 +220,15 @@ No new test module; each extended module keeps its one tier marker, and
   graphs of four columns each, none wrapped, no line behind a block, no sideways scroll.
 - AC8: the SPEC-0638 diff is the one dated note.
 
+### Test record (2026-12-26, after review)
+
+- Added cases in `tests/js/page_logic.test.js`: a tie keeps the starting order; a long line over two
+  band boundaries; one track a source, with six sources inside the padding; line ends on a shared
+  source and a shared target follow the next or previous point. No production change.
+- `uv run pytest -q tests/test_dashboard_page_logic.py tests/test_dashboard_assets.py` passed. Each
+  new behavior was also broken on purpose (ties, next, previous, boundary index, track filter,
+  step), and a test failed every time.
+
 ## Rollout / migration
 
 1. `lanes.js` ordering and its tests.

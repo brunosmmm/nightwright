@@ -1146,6 +1146,70 @@ test("roadmap: SPEC-0691 AC4 AC7 a chain of nine wraps, and every line is drawn 
   assert.ok(linesOf(graph).every((l) => l.length === 4));
 });
 
+test("roadmap: SPEC-0691 AC4 a long line goes around at every band boundary it passes", ROAD_SKIP, async () => {
+  const t = await openRoad();
+  t.doc.layout = bandBox(5);
+  const twelve = "ABCDEFGHIJKL".split("");                 // bands: A to E, F to J, K and L
+  await redraw(t, mkDoc(t, ["can_start", chainRows(t, twelve, { K: ["X"] }).concat(mkRow(t, "X"))]));
+  const graph = byClass(roadList(t), "road-graph")[0];
+  assert.equal(byClass(graph, "road-col").length, 12);
+  const drawn = linesOf(graph);
+  assert.equal(drawn.length, 12);
+  /* the leftward runs: from right of a band's last column to left of its first */
+  const runs = (l) => l.slice(1).filter((p, i) => p[1] === l[i][1] && l[i][0] > 900 && p[0] < 0).map((p) => p[1]);
+  const wrapping = drawn.filter((l) => runs(l).length);
+  assert.deepEqual(wrapping.map((l) => runs(l).length).sort(), [1, 1, 2]);   // E to F, J to K, X to K
+  const long = wrapping.find((l) => runs(l).length === 2);
+  /* the bands end at 200 and 700 and start at 500 and 1000; two tracks, 6 px apart, at each */
+  const at = (k) => wrapping.flatMap((l) => runs(l).filter((y) => (y < 500) === (k === 0))).sort((a, b) => a - b);
+  assert.deepEqual(at(0), [347, 353]);
+  assert.deepEqual(at(1), [847, 853]);
+  const x = bandBox(5)(roadRow(t, "X")), k = bandBox(5)(roadRow(t, "K"));
+  assert.ok(long[0][0] === x.right && long[0][1] > x.top && long[0][1] < x.bottom, `from X: ${long[0]}`);
+  const end = long.at(-1);
+  assert.ok(end[0] === k.left - 2 && end[1] > k.top && end[1] < k.bottom, `into K: ${end}`);
+});
+
+test("roadmap: SPEC-0691 AC4 one track a source, and many sources stay inside the padding", ROAD_SKIP, async () => {
+  const t = await openRoad();
+  t.doc.layout = bandBox(5);
+  const nine = "ABCDEFGHI".split(""), extra = ["V", "W", "X", "Y", "Z"];
+  const rows = chainRows(t, nine, { G: extra }).concat(extra.map((id) => mkRow(t, id)),
+                                                      mkRow(t, "M", { needs: ["E"] }));
+  await redraw(t, mkDoc(t, ["can_start", rows]));
+  const turns = linesOf(byClass(roadList(t), "road-graph")[0]).filter((l) => l.some((p) => p[0] < 0 && p[1] > 60));
+  assert.equal(turns.length, 7);                           // E to F, E to M and the five to G
+  const left = turns.map((l) => Math.min(...l.map((p) => p[0])));
+  const right = turns.map((l) => Math.max(...l.map((p) => p[0])));
+  assert.equal(new Set(left).size, 6, `E's two lines share a track: ${left}`);
+  assert.equal(new Set(right).size, 6, `${right}`);
+  assert.ok(Math.min(...left) >= -28 && Math.max(...right) <= 928, `${left} ${right}`);
+});
+
+test("roadmap: SPEC-0691 AC4 line ends on a shared block follow the next or previous point", ROAD_SKIP, async () => {
+  const t = await openRoad();
+  /* the gap of S to Q is above P and R, while Q is below P and S below R */
+  const tops = { S: 500, T: 0, P: 200, R: 300, Q: 400 };
+  t.doc.layout = (e) => {
+    const gap = e.classList.contains("road-gap");
+    if (!gap && !e.classList.contains("road-block")) return null;
+    const left = byClass(e.parentNode.parentNode, "road-col").indexOf(e.parentNode) * 200;
+    const top = gap ? 100 : tops[words(e, "road-id")[0]], height = gap ? 6 : 60;
+    return { left, right: left + 100, width: 100, top, bottom: top + height, height };
+  };
+  await redraw(t, mkDoc(t, ["can_start", [mkRow(t, "S"), mkRow(t, "T"), mkRow(t, "P", { needs: ["S"] }),
+    mkRow(t, "R", { needs: ["T"] }), mkRow(t, "Q", { needs: ["S", "R"] })]]));
+  const graph = byClass(roadList(t), "road-graph")[0];
+  assert.equal(byClass(graph, "road-gap").length, 1);
+  const ends = linesOf(graph).map((l) => [l[0], l.at(-1)]);
+  const line = (from, to) => ends.find(([a, b]) => Math.abs(a[1] - tops[from] - 30) < 30 &&
+                                                   Math.abs(b[1] - tops[to] - 30) < 30);
+  assert.equal(line("S", "Q")[0][1], 520, "out of S: toward the gap, above the line to P");
+  assert.equal(line("S", "P")[0][1], 540);
+  assert.equal(line("S", "Q")[1][1], 420, "into Q: from the gap, above the line from R");
+  assert.equal(line("R", "Q")[1][1], 440);
+});
+
 test("roadmap: SPEC-0691 AC6 a parked, a queued and a running block in a cycle say so", ROAD_SKIP, async () => {
   const t = await openRoad();
   const states = [["P", "parked", "PARKED"], ["Q", "queued", "QUEUED"], ["R", "running", "IMPLEMENTING"]];
@@ -1505,7 +1569,7 @@ test("lanes: SPEC-0691 AC2 never more crossings than before, the same cells, the
     if (seed % 4 === 0) spec.r0 = [`r${n - 1}`];                       // some with a cycle
     const { start, out, before, after } = both(spec);
     assert.ok(after <= before, `seed ${seed}: ${after} > ${before}`);
-    if (!before) assert.deepEqual(out, start, `seed ${seed}`);
+    if (after === before) assert.deepEqual(out, start, `seed ${seed}`);   // a tie moves nothing
     assert.deepEqual(LANES.layout(laneRows(spec), Object.keys(spec)), out, `seed ${seed}`);
     assert.deepEqual(cellsOf(out.columns), cellsOf(start.columns), `seed ${seed}`);
     assert.deepEqual(out.edges, start.edges, `seed ${seed}`);
@@ -1516,6 +1580,9 @@ test("lanes: SPEC-0691 AC2 never more crossings than before, the same cells, the
   const flat = both({ a: [], b: [], c: ["a"], d: ["b"] });
   assert.equal(flat.before, 0);
   assert.deepEqual(flat.out, flat.start);
+  const tied = both({ a: [], b: [], c: ["a", "b"], d: ["a", "b"] });   // one crossing in any order
+  assert.deepEqual([tied.before, tied.after], [1, 1]);
+  assert.deepEqual(tied.out, tied.start);
 });
 
 test("lanes: SPEC-0691 AC2 two-column forests of caterpillar trees end without a crossing", () => {
