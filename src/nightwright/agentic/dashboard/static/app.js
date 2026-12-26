@@ -753,6 +753,7 @@ function createApp(env) {
        queue rev does not change, so generated_at stays old while every poll confirms it. */
     st.ages.push({ node: $("updated"), fn: function () {
       if (st.lastOk === null) return "waiting for data";
+      if (updating()) return "data from " + builtAt() + " \u00b7 updating";
       var since = Math.max(0, (env.now() - st.lastOk) / 1000);
       return "data as of " + clockS(asOfMs()) + " · checked " + formatAge(since) + " ago";
     } });
@@ -775,6 +776,7 @@ function createApp(env) {
     st.shown.lost = lostConn();
     home.update(st.snap, { conn: st.shown.lost === "none" ? "ok" : st.shown.lost, gone: hidden_,
                            sinceMs: st.lastOk === null ? st.startedAt : st.lastOk,
+                           updating: updating() ? builtAt() : null,
                            asOf: st.lastOk === null ? null : clockS(asOfMs()) });
   }
 
@@ -788,7 +790,16 @@ function createApp(env) {
     return env.now() - ref > STALE_S * 1000;
   }
 
-  function connState() { return (st.conn === "ok" || st.conn === "loading") && isStale() ? "stale" : st.conn; }
+  function connState() {
+    return updating() || ((st.conn === "ok" || st.conn === "loading") && isStale()) ? "stale" : st.conn;
+  }
+
+  /* SPEC-0705: a restarted server sends its last saved document, marked `restored`, while it
+     builds the first new one */
+  function updating() {
+    return !!st.snap && st.snap.restored === true && (st.conn === "ok" || st.conn === "loading") && !isStale();
+  }
+  function builtAt() { return clock(st.snap.generated_at); }
 
   function chrome() {
     var cs = st.conn === "none" && isStale() ? "stale" : connState();
@@ -799,6 +810,7 @@ function createApp(env) {
       var t = homeLib.troubleModel(st.snap, cs, view ? view.needs.length : 0);
       a = { level: { ok: "green", w: "amber", r: "red", g: "grey" }[t.dot], reason: t.msg };
     }
+    if (updating()) a = { level: a.level, reason: "updating" };
     var dot = $("dot");
     if (st.shown.dot !== a.level) {
       ["green", "amber", "red", "grey"].forEach(function (c) { dot.classList.remove(c); });
@@ -808,7 +820,9 @@ function createApp(env) {
     setText("reason", a.reason);
     $("reason").title = a.reason;      /* SPEC-0647: a long reason is ellipsized */
     var msg = "";
-    if (cs === "denied") msg = st.code === 403 ? MSG_403 : MSG_401;
+    if (updating()) {
+      msg = "The dashboard restarted. Data from " + builtAt() + ", updating.";
+    } else if (cs === "denied") msg = st.code === 403 ? MSG_403 : MSG_401;
     else if (cs === "error") msg = MSG_ERR;
     else if (cs === "stale") {
       var since = st.lastOk === null ? st.startedAt : st.lastOk;
@@ -836,7 +850,7 @@ function createApp(env) {
     clearPoll();
     if (hidden() || lv.mode === "live") return;
     st.pollTimer = env.setTimeout(function () { st.pollTimer = null; poll(); },
-                                  st.conn === "loading" ? LOADING_MS : POLL_MS);
+                                  st.conn === "loading" || updating() ? LOADING_MS : POLL_MS);
   }
 
   function armTick() {
@@ -952,7 +966,7 @@ function createApp(env) {
   /* SPEC-0434: the chip says what is true now: an open stream silent for two heartbeats is
      "stalled"; failing requests with no stream are "offline". */
   function liveLabel() {
-    if (onHome() && lostConn() !== "none") return "offline";
+    if (onHome() && lostConn() !== "none" && !updating()) return "offline";
     if (onHome() && home.view() && home.view().trouble.dead) return "stopped";
     if (lv.mode === "live") return st.lastOk !== null && env.now() - st.lastOk > STALL_MS ? "stalled" : "live";
     if (st.conn === "error" || st.conn === "denied") return "offline";
@@ -1074,7 +1088,7 @@ function createApp(env) {
   var ROAD_MS = 60000, ROAD_RETRY_MS = 6000;     /* the retry: past the server's default refresh_s */
   var UNMAPPED = "Some projects, waits and counts are missing: the project map could not be built.";
   var rd = { open: false, gen: 0, etag: null, inflight: null, again: false, timer: null, view: null,
-             plans: 0, framed: false, doc: null, hash: "", pick: null };
+             plans: 0, framed: false, doc: null, hash: "", pick: null, from: null };
   var SVG_NS = "http://www.w3.org/2000/svg";
   /* #/roadmap/<name> shows one project (SPEC-0690); an unknown name shows all */
   function routeProject() {
@@ -1147,8 +1161,11 @@ function createApp(env) {
         doc200 = body;
       }
       if (ok) {
-        showRoad(doc200, []);
-        if (why === "rev") wait = ROAD_RETRY_MS;  /* the server may not have looked again yet */
+        /* SPEC-0705: the last server's document, until the first new one is built */
+        if (doc200) rd.from = doc200.restored === true ? clock(doc200.saved_at * 1000) : null;
+        showRoad(doc200, rd.from ? [el("p", "muted", "Data from " + rd.from + ", updating\u2026")] : []);
+        if (rd.from) wait = LOADING_MS;
+        else if (why === "rev") wait = ROAD_RETRY_MS;  /* the server may not have looked again yet */
       } else if (res.status === 503 && body && body.loading === true) {
         wait = LOADING_MS;                        /* SPEC-0663: a list on screen stays */
         showRoad(null, [el("p", "muted", "Loading the roadmap\u2026")]);

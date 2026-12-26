@@ -1070,6 +1070,10 @@ function createHome(h) {
     if (last.lost) {
       var bar = el("div", "alarm lost");
       bar.setAttribute("role", "alert");
+      if (last.updating) {
+        return add(bar, [el("b", "", "The dashboard restarted."),
+          el("span", "", "Data from " + last.updating + ", updating.")]);
+      }
       if (last.lost === "denied") add(bar, el("b", "", "This device may not see the dashboard."));
       else {
         var from = last.sinceMs;

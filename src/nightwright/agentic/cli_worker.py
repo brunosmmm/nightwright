@@ -467,8 +467,8 @@ def _serve_dashboard(cfg, bind, tls_cert, tls_key, *, code_root=None,
     try:
         if auto_port is not None:                   # SPEC-0432: one cache, hub and CSRF secret
             from .dashboard import stream as DST
-            from .dashboard.snapshot import SnapshotCache
-            cache = SnapshotCache(cfg)
+            from .dashboard.snapshot import serving_cache
+            cache = serving_cache(cfg)
             hub = DST.Hub(cache, DST.SlotPool(DST.max_clients(cfg)))
             srv = DS.make_server(cfg, f"{host}:{port}", cache=cache, mode="local", hub=hub)
         else:
@@ -562,6 +562,8 @@ def _serve_dashboard(cfg, bind, tls_cert, tls_key, *, code_root=None,
         if t is not None:                           # stop serve_forever before closing its socket
             srv.shutdown()
             t.join()
+        for cache in (srv.cache, srv.roadmap):      # SPEC-0705: for the next process
+            cache.save_last()
         DS.remove_server_json(cfg)
         srv.server_close()
         if hub is not None:

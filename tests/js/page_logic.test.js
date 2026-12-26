@@ -3377,6 +3377,40 @@ test("SPEC-0663: an older snapshot stays on screen as loading, also with the str
   assert.notEqual(chip(t), "loading");
 });
 
+const restored = () => ({ ...snap(), rev: "last-r1", restored: true, saved_at: GEN / 1000 });
+const HHMM = (ms) => new Date(ms).toTimeString().slice(0, 5);
+
+test("SPEC-0705: a restored snapshot is shown at once as old and updating, then replaced", async () => {
+  const t = setup();
+  t.script.push(ok(restored(), GEN + 9000), () => resp(304, null, { date: httpDate(GEN + 11000) }),
+                ok(snap(), GEN + 13000));
+  t.app.start();
+  await t.app.idle();
+  const from = `Data from ${HHMM(Date.parse(restored().generated_at))}, updating.`;
+  for (let i = 0; i < 2; i += 1) {                          // also after a 304
+    assert.ok(t.text("h-strip").includes("today $3.50"), t.text("h-strip"));
+    assert.equal(chip(t), "updating");
+    assert.ok(banner(t).endsWith(from), banner(t));
+    assert.ok(t.doc.getElementById("main").classList.contains("greyed"));
+    await t.clock.advance(2000, settle);                    // asks again soon
+  }
+  assert.equal(t.calls.length, 3);
+  assert.equal(banner(t), "");
+  assert.notEqual(chip(t), "updating");
+  assert.ok(!t.doc.getElementById("main").classList.contains("greyed"));
+});
+
+test("SPEC-0705: a restored roadmap says when it is from until the new one arrives", ROAD_SKIP, async () => {
+  const t = await openRoad("#/roadmap", loading);
+  t.road = () => resp(200, { ...t.body, restored: true, saved_at: GEN / 1000 }, { etag: '"last-a"' });
+  await t.wait(2000);
+  assert.equal(roadMsg(t), `Data from ${HHMM(GEN)}, updating\u2026`);
+  assert.ok(roadBlocks(t).length > 0);
+  t.road = t.serve;
+  await t.wait(2000);
+  assert.equal(roadMsg(t), "");
+});
+
 test("SPEC-0663: any other 503 is offline, as before", async () => {
   const t = setup();
   t.script.push(() => resp(503, { error: "ValueError: boom" }));

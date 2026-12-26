@@ -287,30 +287,49 @@ def _gate_wait_intervals(events, visits):
     return out
 
 
+class RunnerDowns:
+    """`runner_downs` over a journal that is read as it grows (SPEC-0705)."""
+
+    def __init__(self):
+        self.gaps: list = []
+        self._out: list = []
+        self._down, self._how = None, (None, None)
+        self._last, self._started, self._line = None, False, 0
+
+    def skip(self) -> None:
+        """Count a row that the next one makes irrelevant."""
+        self._line += 1
+
+    def feed(self, row, stamp) -> None:
+        self._line += 1
+        if not stamp:
+            self.gaps.append(f"runner.jsonl: line {self._line} timestamp malformed")
+            return
+        kind = row.get("kind")
+        if kind in ("stop", "crash"):
+            if self._down is None:
+                self._down, self._how = stamp, (kind, row.get("reason"))
+        elif kind == "start":
+            if self._down is not None and stamp > self._down:
+                self._out.append((self._down, stamp, *self._how))
+            elif self._started and self._last is not None and stamp > self._last:
+                self._out.append((self._last, stamp, None, None))
+            self._started = True
+            self._down = None
+        self._last = stamp
+
+    def result(self) -> list:
+        return self._out + ([(self._down, None, *self._how)] if self._down is not None else [])
+
+
 def runner_downs(rows, gaps):
     """`(down, up or None, kind, reason)` per time the runner was not running, from the journal
     `rows`: `kind`/`reason` are of the `stop` or `crash` record, None for a silent restart."""
-    out, down, how, last_stamp, saw_start = [], None, (None, None), None, False
-    for line, (_, row) in enumerate(rows, 1):
-        stamp = _parse_ts(row.get("ts"))
-        if not stamp:
-            gaps.append(f"runner.jsonl: line {line} timestamp malformed")
-            continue
-        kind = row.get("kind")
-        if kind in ("stop", "crash"):
-            if down is None:
-                down, how = stamp, (kind, row.get("reason"))
-        elif kind == "start":
-            if down is not None and stamp > down:
-                out.append((down, stamp, *how))
-            elif saw_start and last_stamp is not None and stamp > last_stamp:
-                out.append((last_stamp, stamp, None, None))
-            saw_start = True
-            down = None
-        last_stamp = stamp
-    if down is not None:
-        out.append((down, None, *how))
-    return out
+    downs = RunnerDowns()
+    for _, row in rows:
+        downs.feed(row, _parse_ts(row.get("ts")))
+    gaps.extend(downs.gaps)
+    return downs.result()
 
 
 def _runner_intervals(cfg, gaps):

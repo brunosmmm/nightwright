@@ -257,6 +257,15 @@ _INACTIVE_STAMP_RE = re.compile(
     r"\[(\d{4}-\d{2}-\d{2})(?:\s+[A-Za-z]{2,})?(?:\s+(\d{1,2}):(\d{2}))?\]")
 
 
+@functools.lru_cache(maxsize=4096)
+def _day(text):
+    """`strptime` is slow, and the link index reads the same few hundred days thousands of times."""
+    try:
+        return dt.datetime.strptime(text, "%Y-%m-%d")
+    except ValueError:
+        return None
+
+
 def parse_inactive_stamp(text):
     """Read an inactive org stamp back into a naive datetime, or None (SPEC-0077).
 
@@ -266,9 +275,8 @@ def parse_inactive_stamp(text):
     if not m:
         return None
     day, hh, mm = m.group(1), m.group(2), m.group(3)
-    try:
-        when = dt.datetime.strptime(day, "%Y-%m-%d")
-    except ValueError:
+    when = _day(day)
+    if when is None:
         return None
     if hh is not None:
         hour, minute = int(hh), int(mm)

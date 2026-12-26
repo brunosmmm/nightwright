@@ -20,6 +20,7 @@ import secrets
 import shutil
 import stat
 import threading
+from collections import OrderedDict
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -505,6 +506,35 @@ def read_ledger(cfg, campaign_id, *, types=None, tail=None) -> list[dict]:
     return out
 
 
+_SHARED_LEDGERS: OrderedDict = OrderedDict()     # path -> ((size, mtime_ns, inode), events)
+_SHARED_LEDGERS_MAX = 256
+_SHARED_LOCK = threading.Lock()
+
+
+def shared_ledger(cfg, campaign_id) -> list[dict]:
+    """`read_ledger`'s events, parsed again only when the file's signature moves (SPEC-0705). The
+    list and its events are shared: callers must not change them. The signature is taken before
+    the read, so a write during it is seen by the next call."""
+    path = str(_ledger_path(cfg, campaign_id))
+    try:
+        stt = os.stat(path)
+    except OSError:
+        return read_ledger(cfg, campaign_id)
+    sig = (stt.st_size, stt.st_mtime_ns, stt.st_ino)
+    with _SHARED_LOCK:
+        hit = _SHARED_LEDGERS.get(path)
+        if hit and hit[0] == sig:
+            _SHARED_LEDGERS.move_to_end(path)
+            return hit[1]
+    rows = read_ledger(cfg, campaign_id)
+    with _SHARED_LOCK:
+        _SHARED_LEDGERS[path] = (sig, rows)
+        _SHARED_LEDGERS.move_to_end(path)
+        while len(_SHARED_LEDGERS) > _SHARED_LEDGERS_MAX:
+            _SHARED_LEDGERS.popitem(last=False)
+    return rows
+
+
 # ---- listing ----------------------------------------------------------------------------
 
 _STATE_CACHE: dict = {}      # SPEC-0372: path -> ((mtime_ns, size), pickled state, filter keys)
@@ -537,6 +567,20 @@ def _load_state_cached(p, keep=None):
 
 
 _FILTER_KEYS = ("state", "project", "spec_id")
+_LISTING = threading.local()
+
+
+@contextmanager
+def one_listing():
+    """For one read-only view on this thread, scan the campaigns once (SPEC-0705): every
+    `list_campaigns` inside filters that scan. The states are shared, so callers must not change
+    them."""
+    outer = getattr(_LISTING, "memo", None)
+    _LISTING.memo = {} if outer is None else outer
+    try:
+        yield
+    finally:
+        _LISTING.memo = outer
 
 
 def list_campaigns(cfg, *, include_terminal=False, project=None, spec_id=None,
@@ -555,6 +599,15 @@ def list_campaigns(cfg, *, include_terminal=False, project=None, spec_id=None,
             return False
         return not state or st.get("state") == state
 
+    memo = getattr(_LISTING, "memo", None)
+    if memo is not None:
+        if str(root) not in memo:
+            memo[str(root)] = _scan(root)
+        return [st for st in memo[str(root)] if keep(st)]
+    return _scan(root, keep)
+
+
+def _scan(root, keep=None) -> list[dict]:
     out = []
     with os.scandir(root) as entries:       # plain strings: followers run this every poll
         paths = [os.path.join(e.path, "state.json") for e in entries]

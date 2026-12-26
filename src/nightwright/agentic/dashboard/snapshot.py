@@ -323,15 +323,21 @@ def _require_data_dir(cfg) -> None:
 def build(cfg, now=None) -> dict:
     """One `nw.dashboard.v1` document. A builder that raises turns its section into
     `{"error": "<Type>: <message>"}`; the rest still builds."""
+    from .. import queue as Q
+    _require_data_dir(cfg)
+    # one org parse (SPEC-0656), one listing of the campaigns and one resolve per profile
+    # (SPEC-0705) for the whole document
+    with Q.read_once(reuse_parsed=True):
+        return _build(cfg, now or dt.datetime.now().astimezone())
+
+
+def _build(cfg, now) -> dict:
     from .. import flow as FL
     from .. import queue as Q
     from . import flowcards as FC
     from . import identity_doc as ID
     from .. import waits as WT
-    _require_data_dir(cfg)
-    now = now or dt.datetime.now().astimezone()
-    with Q.read_once(reuse_parsed=True):            # SPEC-0656: at most one org parse
-        dp = _safe(Q.dashboard_payload, cfg, now=now, recent=None)
+    dp = _safe(Q.dashboard_payload, cfg, now=now, recent=None)
     tail = _safe(_tail_events, cfg)
     # events lag from the tail's last id (ids are contiguous), never a read of the whole log
     last_id = None if _failed(tail) else _last_id(tail)
@@ -392,6 +398,12 @@ def build(cfg, now=None) -> dict:
 
 # ---- cache -------------------------------------------------------------------------------
 
+def serving_cache(cfg) -> "SnapshotCache":
+    """The server's cache: it keeps its last document on disk (SPEC-0705)."""
+    from .lastdoc import LastDoc
+    return SnapshotCache(cfg, last=LastDoc(cfg, "snapshot", SCHEMA))
+
+
 PEEK_WAIT_S = 1.0                           # what a request waits for a refresh (SPEC-0659)
 HOLD_MIN_S = 60                             # SPEC-0673: the floor of `peek()`'s hold limit
 
@@ -410,7 +422,7 @@ class SnapshotCache:
     it."""
 
     def __init__(self, cfg, clock=time.monotonic, builder=build, *, refresh_s=None,
-                 max_stale_s=None, watermark_fn=watermark, wall=time.time):
+                 max_stale_s=None, watermark_fn=watermark, wall=time.time, last=None):
         sett = settings(cfg)
         self.cfg = cfg
         self.clock = clock
@@ -432,6 +444,8 @@ class SnapshotCache:
         self._refresh = None                # the running `peek()` refresh, if any
         self.roadmap = None                 # SPEC-0635: expired with this cache
         self._warming = False               # SPEC-0663: `warm()` still owes this cache a build
+        self.last = last                    # SPEC-0705: a `lastdoc.LastDoc`, only in the server
+        self._restored = None               # its document, served until the first build ends
 
     def _watermark(self):
         """The watermark, or a fresh sentinel when it raises: an unreadable state counts as a
@@ -453,6 +467,19 @@ class SnapshotCache:
         # expired on arrival, or every waiting request rebuilds in turn and none is served
         self._built_at = self._last_check = self.clock()
         self._built_wall = self.wall()
+        self._restored = None
+        self.save_last(force=False)
+
+    def save_last(self, *, force: bool = True) -> None:
+        """Keep the current document for the next server process (SPEC-0705)."""
+        value = self._cached
+        if self.last is not None and value is not None:
+            doc = value if isinstance(value, dict) else value.doc
+            self.last.save(doc, doc["rev"] if isinstance(value, dict) else value.rev, force=force)
+
+    def _restore(self, doc: dict):
+        """What `peek()` returns for the saved document."""
+        return doc
 
     def expire(self) -> None:
         """SPEC-0434: the next `get()` checks the watermark now (after a dashboard write).
@@ -492,6 +519,9 @@ class SnapshotCache:
         warming before it returns; each stops when its own attempt ends."""
         caches = [c for c in (self, self.roadmap) if c is not None]
         for cache in caches:
+            if cache.last is not None and cache._cached is None:
+                doc = cache.last.load()
+                cache._restored = None if doc is None else cache._restore(doc)
             cache._warming = True
 
         def run():
@@ -524,10 +554,14 @@ class SnapshotCache:
         the caller waits at most `wait_s` for it before taking the previous snapshot. A quick
         refresh is therefore as fresh as `get()`, and one that fails within the wait raises.
         Only the first snapshot is waited for in full, and not while `warm()` is building it:
-        that raises `Loading` at once (SPEC-0663). A snapshot over the hold limit is never
+        that returns the last server's document, marked `restored` (SPEC-0705), or without one
+        raises `Loading` at once (SPEC-0663). A snapshot over the hold limit is never
         returned (SPEC-0673): `Loading` while it is being refreshed, or the refresh's error."""
         if self._cached is None:
             if self._warming:
+                restored = self._restored
+                if restored is not None:
+                    return restored
                 raise Loading("building the first document")
             return self.get()
         with self._refresh_lock:

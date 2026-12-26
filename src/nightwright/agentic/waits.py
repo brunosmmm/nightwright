@@ -8,7 +8,10 @@ without one the cause is derived from the ledger, the runner journal and the que
 from __future__ import annotations
 
 import datetime as dt
+import json
+import os
 import re
+import threading
 from dataclasses import dataclass, field
 
 from . import gate_slots, store
@@ -126,78 +129,179 @@ class Evidence:
     gaps: list = field(default_factory=list)
 
 
-_PARSED: dict = {}      # path -> ((size, mtime_ns), parsed)
+class _JournalFold:
+    """`(drains, stops, admissions)` of `runner.jsonl`."""
+    empty: tuple = ([], [], [])
+    only = None
+    # nine lines in ten; of several in a row only the last one's time matters
+    runs_of = b'"kind": "tick"'
 
+    def __init__(self):
+        self._draining, self._drains, self._admissions = None, [], []
+        self._stopped, self._restarted = {}, set()   # pid -> its last stop; `nw queue restart` stops
+        self._downs = H.RunnerDowns()
+        self.gaps = self._downs.gaps
 
-def _cached(path, name, parse, empty, gaps):
-    """`parse(rows, gaps)` of the JSONL file at `path`, cached by its size and mtime."""
-    try:
-        st = path.stat()
-        key = (st.st_size, st.st_mtime_ns)
-    except OSError:
-        key = None
-    hit = _PARSED.get(str(path))
-    if key is None or not hit or hit[0] != key:
-        own: list = []
-        try:
-            rows = H._jsonl(path, name, own)
-            value = parse(rows, own)
-        except Exception as e:                              # noqa: BLE001 - a gap, not an error
-            value = empty
-            own.append(f"{name}: {type(e).__name__}: {e}")
-        if key is None:
-            own = own or [f"{name}: missing"]
-        hit = _PARSED[str(path)] = (key, (value, own))
-    value, own = hit[1]
-    gaps.extend(own)
-    return value
+    def skip(self) -> None:
+        self._downs.skip()
 
-
-def _parse_journal(rows, gaps) -> tuple:
-    drains, stops, admissions, draining = [], [], [], None
-    stopped, restarted = {}, set()          # runner pid -> its last stop; `nw queue restart` stops
-    for _, row in rows:
+    def feed(self, row) -> None:
         kind, stamp = row.get("kind"), H._parse_ts(row.get("ts"))
+        self._downs.feed(row, stamp)
         if not stamp:
-            continue
+            return
         if kind == "draining":
-            draining = draining or stamp
-        elif kind in ("start", "stop", "crash") and draining:
-            drains.append((draining, stamp, "draining"))
-            draining = None
+            self._draining = self._draining or stamp
+        elif kind in ("start", "stop", "crash") and self._draining:
+            self._drains.append((self._draining, stamp, "draining"))
+            self._draining = None
         if kind == "stop":
-            stopped[row.get("pid")] = stamp
-        elif kind == "restart" and row.get("phase") == "done" and row.get("old_pid") in stopped:
-            restarted.add(stopped.pop(row["old_pid"]))
+            self._stopped[row.get("pid")] = stamp
+        elif kind == "restart" and row.get("phase") == "done" \
+                and row.get("old_pid") in self._stopped:
+            self._restarted.add(self._stopped.pop(row["old_pid"]))
         elif kind == "admission_blocked":
-            admissions.append((stamp, frozenset(map(str, row.get("ready") or []))))
-    if draining:
-        drains.append((draining, None, "draining"))
-    for down, up, kind, reason in H.runner_downs(rows, gaps):
-        # between the old and the new process: a code change, `nw queue restart`, or a silent one
-        if kind is None or (kind == "stop" and reason == "code_changed") or down in restarted:
-            drains.append((down, up, "restarting"))
-        else:
-            stops.append((down, up))
-    return drains, stops, admissions
+            self._admissions.append((stamp, frozenset(map(str, row.get("ready") or []))))
+
+    def result(self) -> tuple:
+        drains, stops = list(self._drains), []
+        if self._draining:
+            drains.append((self._draining, None, "draining"))
+        for down, up, kind, reason in self._downs.result():
+            # between the old and the new process: a code change, `nw queue restart`, or a
+            # silent one
+            if kind is None or (kind == "stop" and reason == "code_changed") \
+                    or down in self._restarted:
+                drains.append((down, up, "restarting"))
+            else:
+                stops.append((down, up))
+        return drains, stops, list(self._admissions)
 
 
-def _parse_events(rows, gaps) -> dict:
-    opened, out = {}, {}
-    for _, row in rows:
+class _EventsFold:
+    """`{project: [(start, end or None, episode)]}` of the red mains in `events.jsonl`."""
+    empty: dict = {}
+    only = b"red_main"          # no other line matters, and the log is tens of MB
+    runs_of = None
+
+    def __init__(self):
+        self._opened, self._done, self.gaps = {}, {}, []
+
+    def feed(self, row) -> None:
         type_, data = row.get("type"), row.get("data") or {}
         if type_ not in ("red_main", "red_main_cleared"):
-            continue
+            return
         key, stamp = (row.get("project"), data.get("episode")), H._parse_ts(row.get("ts"))
         if not stamp:
-            continue
+            return
         if type_ == "red_main":
-            opened.setdefault(key, stamp)
-        elif key in opened:
-            out.setdefault(key[0], []).append((opened.pop(key), stamp, key[1]))
-    for (project, episode), stamp in opened.items():
-        out.setdefault(project, []).append((stamp, None, episode))
-    return out
+            self._opened.setdefault(key, stamp)
+        elif key in self._opened:
+            self._done.setdefault(key[0], []).append((self._opened.pop(key), stamp, key[1]))
+
+    def result(self) -> dict:
+        out = {project: list(rows) for project, rows in self._done.items()}
+        for (project, episode), stamp in self._opened.items():
+            out.setdefault(project, []).append((stamp, None, episode))
+        return out
+
+
+class _Log:
+    """One JSONL log folded as it grows (SPEC-0705): a change reads only the lines added since.
+    A file that was replaced, did not grow, or no longer holds the last line read at its offset is
+    folded again from the start. `value` stays the same object while it is equal."""
+
+    def __init__(self, name, fold):
+        self.name, self.fold_type = name, fold
+        self.sig = self.value = None
+        self._restart()
+
+    def _restart(self) -> None:
+        self.fold, self.gaps = self.fold_type(), []
+        self.end, self.line, self.last = 0, 0, (0, b"")
+
+    def read(self, path) -> tuple:
+        """`(value, gaps)` now."""
+        try:
+            with open(path, "rb") as f:
+                st = os.fstat(f.fileno())
+                sig = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+                if sig == self.sig:
+                    return self.value, self.shown
+                if not self._grew(f, sig):
+                    self._restart()
+                self._lines(f)
+                value, gaps = self.fold.result(), [*self.gaps, *self.fold.gaps]
+        except OSError:
+            sig, value, gaps = None, self.fold_type.empty, [f"{self.name}: missing"]
+        except Exception as e:                              # noqa: BLE001 - a gap, not an error
+            sig, value = None, self.fold_type.empty
+            gaps = [*self.gaps, f"{self.name}: {type(e).__name__}: {e}"]
+        if sig is None:
+            self._restart()                 # the next read starts over
+        if value != self.value or self.value is None:
+            self.value = value
+        self.sig, self.shown = sig, gaps
+        return self.value, gaps
+
+    def _grew(self, f, sig) -> bool:
+        if self.sig is None or self.sig[:2] != sig[:2] or sig[2] <= self.sig[2]:
+            return False
+        start, raw = self.last
+        f.seek(start)
+        return f.read(len(raw)) == raw
+
+    def _lines(self, f) -> None:
+        only, runs_of = self.fold_type.only, self.fold_type.runs_of
+        held = None                         # (line number, line) of the newest `runs_of` line
+        f.seek(self.end)
+        for raw in f:
+            if not raw.endswith(b"\n"):                     # a partial last line
+                break
+            self.last = (self.end, raw)
+            self.end += len(raw)
+            self.line += 1
+            # a line the fold ignores is not parsed when it looks like a whole object
+            whole = raw.startswith(b"{") and raw.endswith(b"}\n")
+            if only and whole and only not in raw:
+                continue
+            if runs_of and whole and runs_of in raw:
+                if held:
+                    self.fold.skip()
+                held = (self.line, raw)
+                continue
+            if held:
+                self._feed(*held)
+                held = None
+            if raw.strip():
+                self._feed(self.line, raw)
+        if held:
+            self._feed(*held)
+
+    def _feed(self, line, raw) -> None:
+        try:
+            row = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeError):
+            row = None
+        if isinstance(row, dict):
+            self.fold.feed(row)
+        else:
+            self.gaps.append(f"{self.name}: line {line} unparsable")
+
+
+_LOGS: dict = {}                            # path -> _Log
+_LOGS_LOCK = threading.Lock()
+
+
+def _folded(path, name, fold, gaps):
+    """What `fold` makes of the log at `path`; its gaps are added to `gaps`."""
+    with _LOGS_LOCK:
+        log = _LOGS.get(str(path))
+        if log is None:
+            log = _LOGS[str(path)] = _Log(name, fold)
+        value, own = log.read(path)
+        gaps.extend(own)
+        return value
 
 
 def load_evidence(cfg, campaigns=None, *, live=True) -> Evidence:
@@ -205,9 +309,9 @@ def load_evidence(cfg, campaigns=None, *, live=True) -> Evidence:
     the open campaigns' gate holds (only when computing up to now). Never raises."""
     out = Evidence()
     root = store.agentic_dir(cfg)
-    out.drains, out.stops, out.admissions = _cached(
-        root / "runner.jsonl", "runner.jsonl", _parse_journal, ([], [], []), out.gaps)
-    out.red = _cached(root / "events.jsonl", "events.jsonl", _parse_events, {}, out.gaps)
+    out.drains, out.stops, out.admissions = _folded(
+        root / "runner.jsonl", "runner.jsonl", _JournalFold, out.gaps)
+    out.red = _folded(root / "events.jsonl", "events.jsonl", _EventsFold, out.gaps)
     if live:
         try:
             for st in campaigns if campaigns is not None else store.list_campaigns(cfg):
@@ -458,6 +562,9 @@ def project_report(cfg, project, *, since=None, until=None, now=None) -> dict:
 # ---- dashboard rows -------------------------------------------------------------------------
 
 _ROWS: dict = {}      # campaign dir -> (signature, (state, ledger, runs))
+# campaign dir -> (signature, (drains, stops, admissions, red), fields): closed campaigns only,
+# whose fields move with those alone (SPEC-0705)
+_CLOSED: dict = {}
 
 
 def row_fields(cfg, cid, evidence, now) -> dict:
@@ -468,15 +575,25 @@ def row_fields(cfg, cid, evidence, now) -> dict:
         sig = H.campaign_signature(cfg, cid)
         hit = _ROWS.get(key)
         if not hit or hit[0] != sig:
-            hit = _ROWS[key] = (sig, _read(cfg, cid, now)[:3])
+            state, ledger = store.read_state(cfg, cid), store.shared_ledger(cfg, cid)
+            runs = H.campaign_run_rows(cfg, cid, state, ledger, now=now)[0]
+            hit = _ROWS[key] = (sig, (state, ledger, runs))
         state, ledger, runs = hit[1]
+        # `_folded` keeps an equal value as the same object
+        source = (evidence.drains, evidence.stops, evidence.admissions, evidence.red)
+        done = _CLOSED.get(key)
+        if done and done[0] == sig and all(a is b for a, b in zip(done[1], source)):
+            return dict(done[2])
         segs = segments(state, ledger, runs, evidence, now)
         current, wait_now = _current(state, segs), None
         if current and current["kind"] == "wait":
             wait_now = {"cause": current["cause"], "label": CAUSES[current["cause"]],
                         "detail": current["detail"], "since": current["since"],
                         "waited_s": int((segs[-1]["end"] - segs[-1]["start"]).total_seconds())}
-        return {"wait_now": wait_now,
-                "wait_totals": totals(segs[:-1] if current else segs)}
+        out = {"wait_now": wait_now, "wait_totals": totals(segs[:-1] if current else segs)}
+        if state.get("state") in store.TERMINAL_STATES \
+                and H.visit_bounds(state, ledger, H._aware(now))[1]:    # it does not end at `now`
+            _CLOSED[key] = (sig, source, out)
+        return dict(out)
     except Exception:                                       # noqa: BLE001 - one row
         return {"wait_now": None, "wait_totals": None}

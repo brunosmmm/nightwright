@@ -12,6 +12,7 @@ import time
 from typing import NamedTuple
 
 from .. import roadmap_view as RV
+from .lastdoc import LastDoc
 from .snapshot import SnapshotCache
 
 
@@ -27,13 +28,21 @@ def build(cfg) -> Roadmap:
     return Roadmap(doc, body, hashlib.sha256(body).hexdigest()[:16])
 
 
+class _RoadmapCache(SnapshotCache):
+    def _restore(self, doc: dict) -> Roadmap:
+        """SPEC-0705: the document itself carries no `rev`."""
+        rev = doc.pop("rev")
+        return Roadmap(doc, json.dumps(doc).encode("utf-8"), rev)
+
+
 def beside(cfg, cache) -> SnapshotCache:
     """The one roadmap cache of a snapshot cache: both listeners of an `auto` bind share it, and
     whatever expires the snapshot cache expires it too."""
     road = getattr(cache, "roadmap", None)
     if road is None:
-        road = cache.roadmap = SnapshotCache(
+        last = LastDoc(cfg, "roadmap", RV.SCHEMA) if getattr(cache, "last", None) else None
+        road = cache.roadmap = _RoadmapCache(
             cfg, clock=getattr(cache, "clock", time.monotonic), builder=build,
             refresh_s=getattr(cache, "refresh_s", None),
-            max_stale_s=getattr(cache, "max_stale_s", None))
+            max_stale_s=getattr(cache, "max_stale_s", None), last=last)
     return road

@@ -30,7 +30,7 @@ import sys
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -1417,9 +1417,38 @@ def read_once(*, reuse_parsed=False):
     outer = getattr(_READ_ONCE, "memo", None)
     _READ_ONCE.memo = {"reuse parsed": reuse_parsed} if outer is None else outer
     try:
-        yield
+        # SPEC-0705: such a view also lists the campaigns once
+        with store.one_listing() if _READ_ONCE.memo["reuse parsed"] else nullcontext():
+            yield
     finally:
         _READ_ONCE.memo = outer
+
+
+def view_profile(cfg, name, root) -> dict:
+    """`resolve_profile`, once per (name, project root) inside `read_once` (SPEC-0705); an error
+    is kept and raised again. Callers only read the profile."""
+    memo = getattr(_READ_ONCE, "memo", None)
+    if memo is None:
+        return resolve_profile(cfg, name, project_root=root)
+    key = ("profile", name, root)
+    if key not in memo:
+        try:
+            memo[key] = resolve_profile(cfg, name, project_root=root)
+        except (ValueError, OSError) as e:
+            memo[key] = e
+    if isinstance(memo[key], Exception):
+        raise memo[key]
+    return memo[key]
+
+
+def _view_ledger(cfg, cid, types=None) -> list[dict]:
+    """`store.read_ledger`; inside a `reuse_parsed` view the shared, read-only events of an
+    unchanged file (SPEC-0705)."""
+    memo = getattr(_READ_ONCE, "memo", None)
+    if memo is None or not memo.get("reuse parsed"):
+        return store.read_ledger(cfg, cid, types=types)
+    rows = store.shared_ledger(cfg, cid)
+    return [e for e in rows if e.get("type") in types] if types else list(rows)
 
 
 def _read_frontmatter_text(path) -> dict | None:
@@ -1454,17 +1483,9 @@ def _reused_frontmatter(path) -> dict | None:
 
 
 def _campaigns(cfg, *, project=None, spec_id=None) -> list[dict]:
-    """`store.list_campaigns`, terminal campaigns included. Inside a `reuse_parsed` view they are
-    listed once and filtered in memory (SPEC-0663). Callers only read the states."""
-    memo = getattr(_READ_ONCE, "memo", None)
-    if memo is None or not memo.get("reuse parsed"):
-        return store.list_campaigns(cfg, include_terminal=True, project=project, spec_id=spec_id)
-    key = ("campaigns", str(store.campaigns_dir(cfg)))
-    if key not in memo:
-        memo[key] = store.list_campaigns(cfg, include_terminal=True)
-    return [st for st in memo[key]
-            if (not project or (st.get("project") or INTERNAL_PROJECT) == project)
-            and (not spec_id or st.get("spec_id") == spec_id)]
+    """`store.list_campaigns`, terminal campaigns included. Callers only read the states: a
+    `reuse_parsed` view lists them once (SPEC-0663)."""
+    return store.list_campaigns(cfg, include_terminal=True, project=project, spec_id=spec_id)
 
 
 def _load_frontmatter_text(path) -> dict | None:
@@ -10177,7 +10198,7 @@ def park_view(cfg, state: dict, now, sett) -> dict:
     held = hold_of(state)
     human_hold = bool(held) and _holder(held) == "human"
     owner = "human" if human_hold else park_owner(reason)
-    led = store.read_ledger(cfg, state["id"], types=["park", "note"])
+    led = _view_ledger(cfg, state["id"], types=["park", "note"])
     last = next((e for e in reversed(led) if e.get("type") == "park"), None)
     park_seq = (last or {}).get("seq") or 0
     parked_at = (last or {}).get("ts") or park.get("since")
@@ -10235,8 +10256,10 @@ def _detached_run(cfg, state: dict) -> str | None:
 
 @read_once()                                # SPEC-0663
 def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=None,
-                  terminal_spec_round=True) -> dict:
-    """`nw.queue.v1`: the lease, the slots and every in-flight item."""
+                  brief_terminal=False) -> dict:
+    """`nw.queue.v1`: the lease, the slots and every in-flight item. `brief_terminal` (the
+    dashboard, SPEC-0705) gives a closed campaign only the fields a delivered row shows, so its
+    profile, ledger and spec file are not read."""
     import datetime as dt
     from . import events as EV
     now = now or dt.datetime.now().astimezone()
@@ -10252,9 +10275,18 @@ def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=
     for r in rows:
         counters = r.get("counters") or {}
         cost = r.get("cost") or {}
+        base = {
+            "campaign": r.get("id"), "spec_id": r.get("spec_id"), "project": r.get("project"),
+            "kind": r.get("kind"), "idea_id": _idea_id_of(r), "label": campaign_label(r),
+            "merge_branch": (r.get("merge") or {}).get("branch") if r.get("kind") == "merge" else None,
+            "profile": r.get("profile"), "state": r.get("state"),
+            "cost_usd": round(float(cost.get("total_usd") or 0.0), 4)}
+        if brief_terminal and r.get("state") in TERMINAL_STATES:
+            items.append(base)
+            continue
         try:
-            loop_max = resolve_profile(cfg, r.get("profile"), project_root=(
-                r.get("repo") or {}).get("root")).get("loop_max")
+            loop_max = view_profile(cfg, r.get("profile"),
+                                    (r.get("repo") or {}).get("root")).get("loop_max")
         except (ValueError, OSError):
             loop_max = None
         repo = r.get("repo") or {}
@@ -10264,19 +10296,14 @@ def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=
             view = park_view(cfg, r, now, sett)
             park = {**(park or {}), **{k: view[k] for k in _PARK_VIEW_KEYS},
                     **({"answered": view["answered"]} if view.get("answered") else {})}
-        spec_evs = (store.read_ledger(cfg, r["id"], types=["spec_review"])
-                    if r.get("kind") == "idea"
-                    and (terminal_spec_round or r.get("state") not in TERMINAL_STATES) else [])
+        spec_evs = (_view_ledger(cfg, r["id"], types=["spec_review"])
+                    if r.get("kind") == "idea" else [])
         items.append({
-            "campaign": r.get("id"), "spec_id": r.get("spec_id"), "project": r.get("project"),
-            "kind": r.get("kind"), "idea_id": _idea_id_of(r), "label": campaign_label(r),
-            "merge_branch": (r.get("merge") or {}).get("branch") if r.get("kind") == "merge" else None,
-            "profile": r.get("profile"), "state": r.get("state"),
+            **base,
             "size": sizing.get("size"), "tone": sizing.get("tone"),
             "profile_source": sizing.get("source"),
             "loops": f"{counters.get('loops', 0)}/{loop_max if loop_max is not None else '?'}",
             "runs": counters.get("runs", 0),
-            "cost_usd": round(float(cost.get("total_usd") or 0.0), 4),
             "cap_usd": cost.get("cap_usd"),
             "cost": {"estimated_usd": round(float(cost.get("estimated_usd") or 0.0), 4)},
             "created_at": r.get("created_at"),          # SPEC-0410: the TUI's stable sort key
@@ -11227,9 +11254,8 @@ def dashboard_payload(cfg, *, project=None, recent=5, recent_hours=24, now=None)
     now = now or dt.datetime.now().astimezone()
     states = {s.get("id"): s for s in store.list_campaigns(cfg, include_terminal=True,
                                                             project=project)}
-    # SPEC-0661: no delivered row shows a spec round, so a delivered ledger is read once, below
     base = queue_payload(cfg, include_terminal=True, project=project, now=now,
-                         terminal_spec_round=False)
+                         brief_terminal=True)
     occupancy = _gate_occupancy(cfg)                  # SPEC-0326: who holds / waits for gates
     slots = {**base["slots"], "over": max(0, base["slots"]["busy"] - base["slots"]["total"])}
     active, needs_you, conductor, waiting, backlog, delivered = [], [], [], [], [], []
@@ -11237,7 +11263,6 @@ def dashboard_payload(cfg, *, project=None, recent=5, recent_hours=24, now=None)
     reviewers_cache: dict = {}
     for it in base["items"]:
         st = states.get(it["campaign"]) or {}
-        title = _spec_title(st)
         updated = st.get("updated_at") or st.get("created_at")
         try:
             if updated and dt.datetime.fromisoformat(updated).astimezone().date() == now.date():
@@ -11251,17 +11276,18 @@ def dashboard_payload(cfg, *, project=None, recent=5, recent_hours=24, now=None)
                 close = st.get("close") or {}
                 # SPEC-0410: a stable finish time (the transition into the terminal state),
                 # since `updated_at` moves with any later write to the closed campaign
-                finished = next((e.get("ts") for e in reversed(store.read_ledger(cfg, it["campaign"]))
+                finished = next((e.get("ts") for e in reversed(_view_ledger(cfg, it["campaign"]))
                                  if e.get("type") == "transition" and e.get("to") == state), None)
                 delivered.append({
-                    "campaign": it["campaign"], "spec_id": it["spec_id"], "spec_title": title,
-                    "kind": it["kind"], "merge_branch": it["merge_branch"], "label": it["label"],
+                    "campaign": it["campaign"], "spec_id": it["spec_id"],
+                    "spec_title": _spec_title(st), "kind": it["kind"], "merge_branch": it["merge_branch"], "label": it["label"],
                     "project": it["project"], "state": state,
                     "merged_sha": close.get("merged_sha"), "pr_url": close.get("pr_url"),
                     "cost_usd": it["cost_usd"],
                     "duration_s": (_age(st.get("created_at"), now) or 0) - age,
                     "finished_age_s": age, "state_since": finished or updated})   # SPEC-0410
             continue
+        title = _spec_title(st)
         if state == "WAITING":
             wf = JY.waiting_for(st, [], busy=slots["busy"], total=slots["total"], now=now)
             waiting.append({**it, "spec_title": title,
@@ -11285,7 +11311,7 @@ def dashboard_payload(cfg, *, project=None, recent=5, recent_hours=24, now=None)
             b["why"] = JY.why({"state": "QUEUED"}, [], b["waiting_for"]) if b["waiting_for"] \
                 else "ready: admitted at the next free slot"
             continue
-        ledger = store.read_ledger(cfg, it["campaign"])
+        ledger = _view_ledger(cfg, it["campaign"])
         if state == "PARKED" or it["park_requested"]:
             park = dict(it.get("park") or {})
             parked_at = park.get("parked_at")
@@ -11308,8 +11334,7 @@ def dashboard_payload(cfg, *, project=None, recent=5, recent_hours=24, now=None)
         key = (st.get("profile"), (st.get("repo") or {}).get("root"))
         if key not in reviewers_cache:
             try:
-                reviewers_cache[key] = reviewers_of(resolve_profile(
-                    cfg, key[0], project_root=key[1]))
+                reviewers_cache[key] = reviewers_of(view_profile(cfg, *key))
             except (ValueError, OSError):       # SPEC-0265: a broken profile never fails the view
                 reviewers_cache[key] = None
         reviews = _review_chips(st, ledger, reviewers_cache[key], now)

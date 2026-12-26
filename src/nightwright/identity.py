@@ -6,6 +6,7 @@ explicit: `"none"` (decided) or `"not recorded"` (missing). It only reads, and a
 source never raises. Idea ids in records are local output only (SPEC-0535)."""
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -80,7 +81,27 @@ def _canon(raw) -> str:
     return _normalize_selector(value.upper()) if _ID_RE.match(value) else value
 
 
+_SPEC_READS: dict = {}          # path -> ((mtime_ns, size, inode), (front matter, body))
+
+
 def _read_spec(path: Path):
+    """`_parse_spec`, kept until the file's signature moves (SPEC-0705); a failed read is not
+    kept. Callers get their own copy of the front matter."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return _parse_spec(path)
+    sig = (st.st_mtime_ns, st.st_size, st.st_ino)
+    hit = _SPEC_READS.get(str(path))
+    if hit is None or hit[0] != sig:
+        fm, body = _parse_spec(path)
+        if fm == {} and not body:
+            return fm, body
+        hit = _SPEC_READS[str(path)] = (sig, (fm, body))
+    return copy.deepcopy(hit[1][0]), hit[1][1]
+
+
+def _parse_spec(path: Path):
     """`(front matter, body)`; `(None, text)` without a front matter block, `({}, "")` when the
     file cannot be read or parsed."""
     try:
@@ -147,6 +168,7 @@ class Index:
         self.map_unreadable = False                 # as `unreadable`, less what only repair minds
         self.unreadable_sources: list = []          # which ones, for `nw links repair`
         self._met: dict = {}
+        self._epics_named: dict = {}                # (spec key, id(heading)) -> epics (SPEC-0705)
         self._load_specs()
         self._load_campaigns()
         self._load_ideas()
@@ -643,8 +665,11 @@ class Index:
         target = (project, _canon(epic_id))
 
         def names(spec, task):
-            return any((s["project"], s["value"]) == target
-                       for s in self._epic_sources(spec, task))
+            key = (spec.key if spec is not None else None, id(task))
+            if key not in self._epics_named:
+                self._epics_named[key] = {(s["project"], s["value"])
+                                          for s in self._epic_sources(spec, task)}
+            return target in self._epics_named[key]
 
         out, listed = [], set()
         for key, spec in self.specs.items():
