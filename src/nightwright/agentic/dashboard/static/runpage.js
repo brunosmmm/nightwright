@@ -49,8 +49,9 @@
   function dur(s) {
     if (num(s) === null) return "";
     if (s < 60) return Math.round(s) + "s";
-    if (s < 3600) return Math.round(s / 60) + "m";
-    return Math.floor(s / 3600) + "h " + Math.round(s % 3600 / 60) + "m";
+    var m = Math.round(s / 60);
+    if (s < 3600) return m + "m";
+    return Math.floor(m / 60) + "h " + m % 60 + "m";
   }
   function seconds(visits) {
     return visits.reduce(function (sum, v) {
@@ -214,7 +215,11 @@
       list(doc.artifacts.loops).map(function (l) { return l.packet; }).filter(Boolean).pop() : null);
     /* a gate triage of the final checks is closing work, not another run of the gates */
     var shut = false, triaging = [];
-    visits.forEach(function (v) { if (v.phase === "close") shut = true; else if (shut && v.phase === "gate") triaging.push(v); });
+    visits.forEach(function (v) {
+      if (v.phase === "close") shut = true;
+      else if (v.phase === "implement" || v.phase === "review") shut = false;   /* back to building */
+      else if (shut && v.phase === "gate") triaging.push(v);
+    });
     var implement = phase("implement"), closing = phase("close");
     var gating = phase("gate").filter(function (v) { return triaging.indexOf(v) < 0; });
     var boxes = out.boxes;
@@ -273,9 +278,10 @@
     if (!reached) boxes.push(notYet("collator", "collator", "Collator"));
     else if (coll) {
       out.kept = num(coll.in_scope) || 0;
-      boxes.push(box("collator", "collator", "Collator",        /* one count a line: two do not fit */
-        [coll.raised + " in, " + coll.in_scope + " kept", coll.merged + " merged"]
-          .concat(coll.out_of_scope ? [coll.out_of_scope + " out"] : [])));
+      var counts = [coll.merged + " merged"].concat(coll.out_of_scope ? [coll.out_of_scope + " out"] : []);
+      var joined = counts.join(", ");                           /* the mockup's line, when it fits the box */
+      boxes.push(box("collator", "collator", "Collator",
+        [coll.raised + " in, " + coll.in_scope + " kept"].concat(joined.length <= 15 ? [joined] : counts)));
     } else boxes.push(box("collator", "collator", "Collator", [art.why]));
 
     if (closing.length) {
@@ -560,7 +566,7 @@
     return svg;
   }
 
-  var api = { runModel: runModel, drawFlow: drawFlow, lineWidth: lineWidth, good: good, kind: kind, words: words,
+  var api = { runModel: runModel, drawFlow: drawFlow, reviewOf: reviewOf, artifactsOf: artifactsOf, lineWidth: lineWidth, good: good, kind: kind, words: words,
               isWaived: isWaived, dur: dur, personaName: personaName, runsById: runsById, roundNumbers: roundNumbers, STAGES: STAGES,
               BUILD: BUILD, REVIEW_NODES: REVIEW_NODES };
   if (typeof window !== "undefined") window.nwRun = api;

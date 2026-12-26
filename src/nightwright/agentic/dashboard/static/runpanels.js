@@ -227,10 +227,10 @@
       return TOP + rh * model.rows.map(function (r) { return r[0]; }).indexOf(phase);
     }
     var svg = el("svg", thin ? "tc is-thin" : "tc", { viewBox: "0 0 " + W + " " + H, width: W, height: H });
-    var pattern = el("pattern", "", { id: "run-hatch", patternUnits: "userSpaceOnUse", width: 7, height: 7,
+    var pattern = el("pattern", "", { id: "run-hatch", patternUnits: "userSpaceOnUse", width: 6, height: 6,
                                       patternTransform: "rotate(45)" });
-    pattern.appendChild(el("rect", "tc-hatch-bg", { width: 7, height: 7 }));
-    pattern.appendChild(el("rect", "tc-hatch-line", { width: 3, height: 7 }));
+    pattern.appendChild(el("rect", "tc-hatch-bg", { width: 6, height: 6 }));
+    pattern.appendChild(el("rect", "tc-hatch-line", { width: 2.5, height: 6 }));
     var defs = el("defs", "", {});
     defs.appendChild(pattern);
     svg.appendChild(defs);

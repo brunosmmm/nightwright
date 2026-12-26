@@ -191,6 +191,17 @@ def _short_line(text) -> str:
     return out
 
 
+def _lines(events) -> list:
+    """Every line of the story, runs included, cleaned: what a time bar's preview quotes."""
+    stamps = {e["seq"]: e.get("ts") for e in events if isinstance(e.get("seq"), int)}
+    out = []
+    for _, _, line in TL.iter_lines(TL.story(events)):
+        seqs, text = line.get("seqs") or [], _clean(line.get("text"))
+        if text and seqs and seqs[0] in stamps:
+            out.append({"ts": stamps[seqs[0]], "line": text})
+    return out
+
+
 def _steps(events) -> list:
     """The story's lines that are steps, shortened; text no pattern matches is served as it is."""
     stamps = {e["seq"]: e.get("ts") for e in events if isinstance(e.get("seq"), int)}
@@ -205,7 +216,8 @@ def _steps(events) -> list:
         text, detail = _short_line(line.get("text")), _DECIDED.sub("", _clean(note) or "")
         if inline := _RESUMED.match(text):          # a short note sits in the line itself
             text, detail = inline[1], detail or _DECIDED.sub("", inline[2])
-        out.append({"seq": seq, "ts": stamps[seq], "kind": kind, "text": text, "detail": detail,
+        warn = kind == "park" or (kind == "finding" and "must_fix" in text)
+        out.append({"seq": seq, "ts": stamps[seq], "kind": kind, "text": text, "detail": detail, "warn": warn,
                     "line": _clean(line.get("text"))})
     return out
 
@@ -269,6 +281,7 @@ def facts(state, events, *, now, reviewers=()) -> dict:
                      "loops_reset": e.get("loops_reset")} for e in of("resume")],
         "commits": [_commit(e) for e in of("commit")],
         "steps": _steps(events),
+        "lines": _lines(events),
         "spec_reviews": in_round("spec_review", _spec_review),
         "triages": in_round("triage", _triage),
         "divergences": in_round("loop_divergence", _divergence),

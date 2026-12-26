@@ -3314,3 +3314,17 @@ test("SPEC-0672: the cost as figure and cap, rounded times, the idle Triage and 
   const id = RUNPAGE.runModel({ campaign: "c", state: { state: "MERGED", cost_usd: 2.87, cap_usd: 15 } }).identity;
   assert.deepEqual([id.spent, id.of, id.costTip[0]], ["$2.87", "of $15", "$2.87 of the $15.00 cap"]);
 });
+
+test("SPEC-0672: a diamond at desktop width leaves the opened item and its way back alone", DRILL_SKIP, async () => {
+  const d = drillDoc();
+  d.facts.decisions = [{ ts: d.facts.visits[0].start, seq: 1, by: "conductor", kind: "resume", text: "go on" }];
+  const t = await openDrill(d);
+  const chart = () => t.doc.getElementById("drill-chart");
+  chart().find((e) => e.classList.contains("tc-bar"))[0].click();
+  assert.equal(t.app.drill().stack.length, 1);
+  chart().find((e) => e.classList.contains("tc-mark") && e.attrs.tabindex !== undefined)[0].click();
+  assert.equal(t.app.drill().stack.length, 1);
+  assert.equal(opened(t).type, "bar");
+  pressEscape(t);
+  assert.equal(t.app.drill().stack.length, 0);
+});

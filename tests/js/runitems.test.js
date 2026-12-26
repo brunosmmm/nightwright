@@ -226,8 +226,94 @@ test("steps that did not run say their sentence", () => {
   assert.ok(text("gate_triage", 2).includes("Runs when a gate fails, to work out why. No gate failed in this round."));
   assert.ok(text("review_triage", 1).includes("The triager can waive findings the spec does not ask for. It had nothing to waive in this round."));
   assert.ok(text("divergence", 1).includes("Steps in when fix rounds keep raising new problems instead of settling. It was not needed here."));
-  assert.ok(text("spec_review", 1).includes("The spec was accepted before this campaign started.") ||
-            text("spec_review", 1).includes("No spec review is recorded for this campaign."));
+  assert.ok(text("spec_review", 1).includes("No spec review is recorded for this campaign."));     // a writer ran
+  assert.ok(!text("spec_review", 1).includes("The spec was accepted before this campaign started."));
+  doc.facts.visits.forEach((v) => { v.runs = v.runs.filter((r) => r !== "sw"); });
+  assert.ok(text("spec_review", 1).includes("The spec was accepted before this campaign started."));
+  assert.ok(!text("spec_review", 1).includes("No spec review is recorded"));
+});
+
+test("a step is toned by the server's warn flag, never by its words", () => {
+  const doc = fixture();
+  doc.facts.steps = [{ seq: 1, ts: T(3), kind: "finding", text: "Gate: x (must_fix)", warn: false },
+                     { seq: 2, ts: T(4), kind: "finding", text: "Gate: y", warn: true }];
+  const m = I.itemModel(doc, box("implement", 1));
+  assert.deepEqual(m.blocks.filter((b) => b.t === "steps")[0].steps.map((s) => s.tone), [null, "warn"]);
+});
+
+test("the implementer's own commit stays when a slot wait follows at once", () => {
+  const doc = fixture();
+  doc.facts.visits.splice(2, 0, visit("waiting", 1, 9, 10));
+  doc.facts.visits[1].end = T(9);
+  const m = I.itemModel(doc, box("implement", 1));
+  const shas = (x) => x.blocks.filter((k) => k && k.t === "commits").flatMap((k) => k.commits.map((c) => c.sha));
+  assert.deepEqual(shas(m), ["abcdef12"]);
+  doc.facts.commits[0].ts = T(2);                      // made as the stage began: the stage before's
+  assert.deepEqual(shas(I.itemModel(doc, box("implement", 1))), []);
+});
+
+test("'then timed out' is the last implementer run's", () => {
+  const doc = fixture();
+  doc.runs.filter((r) => r.run === "im")[0].timed_out = true;
+  doc.facts.visits[1].runs.push("im2");
+  assert.ok(!draw(I.itemModel(doc, box("implement", 1))).text.includes("then timed out"));
+});
+
+test("the Spec view's criteria are the packet of the shown round's reviewers", () => {
+  const doc = fixture();
+  const other = { loop: 0, reviewers: [{ run_id: "zz" }], packet: { acs: [{ id: "AC9", text: "Wrong one." }] } };
+  doc.artifacts.loops.unshift(other);
+  const v = draw(I.itemModel(doc, box("spec", 1)));
+  assert.ok(v.text.includes("It works.") && !v.text.includes("Wrong one."));
+});
+
+test("finding nav reads '3 of 14' before the arrows; the sub-line says severity, source, status", () => {
+  const v = view({ type: "finding", key: "bare" });
+  assert.ok(/\d+ of 4‹›/.test(v.text.replace(/ /g, (s) => s)) || v.text.indexOf(" of 4") < v.text.indexOf("‹"), v.text);
+  const doc = fixture();
+  Object.assign(doc.flow.findings[2], { node: "reviewers", status: "open", personas: ["test_reviewer"] });
+  const sub = I.itemModel(doc, { type: "finding", key: "bare" }).blocks.filter((b) => b.t === "sub")[0];
+  assert.ok(JSON.stringify(sub).includes("from Tests"), JSON.stringify(sub));
+  assert.ok(/nit, from Tests, open/.test(view({ type: "finding", key: "bare" }, doc).text));
+});
+
+test("score per round is drawn as columns", () => {
+  const doc = fixture();
+  doc.facts.rounds.push({ n: 2, loop: 2, score: 90, pass_score: 80, passed: true, reviewers: [] });
+  const v = draw(I.itemModel(doc, bar(doc, "review")));
+  assert.equal(v.by("it-cols").length, 1);
+  assert.equal(v.by("it-col").length, 2);
+});
+
+test("final checks are headed as the mockup's, a block a gate run", () => {
+  const doc = fixture();
+  doc.facts.gates.push(gate(33, false, [check("lint", "pass")]), gate(34, true, [check("lint", "pass")]));
+  const m = I.itemModel(doc, box("close", 2));
+  const heads = m.blocks.filter((b) => b && b.t === "bars").map((b) => b.h);
+  assert.equal(heads.filter((h) => /^Final checks after the rebase/.test(h)).length >= 1, true, heads.join());
+  assert.equal(m.blocks.filter((b) => b && b.t === "bars" && b.rows.some((r) => /lint/.test(r.name))).length, 2);
+  assert.ok(!draw(m).text.includes("Earlier runs"));
+});
+
+test("waived rows follow the triage's waive list, each reason under its row", () => {
+  const doc = fixture();
+  Object.assign(doc.flow.findings[0], { status: "waived", waived_by: "triager", waive_reason: "later" });
+  doc.facts.triages[2].waive = [{ key: "w", reason: "not asked" }, { key: "a", reason: "later" }];
+  const rows = (d) => {
+    const m = I.itemModel(d, box("review_triage", 1));
+    return m.blocks.filter((b) => b && b.h === "Waived, and why")[0];
+  };
+  assert.deepEqual(rows(doc).rows.map((r) => r.key), ["w", "a"]);
+  doc.facts.triages[2].waive.reverse();
+  assert.deepEqual(rows(doc).rows.map((r) => r.key), ["a", "w"]);
+  const v = draw(I.itemModel(doc, box("review_triage", 1)));
+  assert.equal(v.by("is-plain").length >= 1, true);
+  assert.ok(v.text.indexOf("Title a") < v.text.indexOf("later") && v.text.indexOf("later") < v.text.indexOf("Title w"));
+});
+
+test("an opened item's runs and cost are folded under 'Runs and cost'", () => {
+  const source = fs.readFileSync(path.join(STATIC, "app.js"), "utf8");
+  assert.ok(source.includes("Runs and cost"));
 });
 
 test("Triage shows each waived finding with its reason; a waived finding its own block", () => {

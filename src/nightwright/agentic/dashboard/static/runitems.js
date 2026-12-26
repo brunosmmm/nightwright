@@ -107,7 +107,7 @@
     var out = list(c.facts.steps).filter(function (s) {
       return inside(visits, s.ts) && (kinds ? kinds.indexOf(s.kind) >= 0 : s.kind !== "gate");
     }).map(function (s) {
-      var warn = s.kind === "park" || (s.kind === "finding" && /must_fix/.test(s.text));
+      var warn = s.warn === true;
       return { icon: ICON[s.kind] || "·", tone: warn ? "warn" : s.kind === "close" ? "good" : null,
                text: s.text, detail: s.detail || "", ts: s.ts, seq: s.seq };
     });
@@ -268,12 +268,14 @@
   function implementView(c, round, visits, runs) {
     var mine = runs.filter(function (r) { return c.nodeOf[r.run] === "implement" || r.persona === "implementer"; });
     var last = latest(mine, "started_at");
-    var late = mine.filter(function (r) { return r.timed_out === true; })[0];
+    var late = last && last.timed_out === true ? last : null;
     var how = last && !late ? { done: tile("✓", "done", "ok"), partial: tile("◐", "partly done"),
                                 blocked: tile("✗", "blocked", "fail") }[last.verdict_status] : null;
     var commits = byTime(c.facts.commits).filter(function (e) { return !!e.sha && inside(visits, e.ts) &&
       /* a commit made as the stage began is the stage before's (the spec's acceptance) */
-      !visits.some(function (v) { return Math.abs(Date.parse(e.ts) - Date.parse(v.start)) <= 2000; }); });
+      !visits.some(function (v) {                /* not a merged wait's: the implementer's own lands there */
+        return v.phase === "implement" && Math.abs(Date.parse(e.ts) - Date.parse(v.start)) <= 2000;
+      }); });
     var limit = late && num(late.duration_s) !== null ? "the " + Math.round(late.duration_s / 60) + " minute" : "its time";
     return [
       tiles([late ? tile(run.dur(secondsOf(visits)), "then timed out", "fail") : timeTile(secondsOf(visits)), costTile(mine), how]),
@@ -377,7 +379,9 @@
     var runs = c.runs(c.visits("spec"), function (r, node) { return node === "spec_write" || node === "spec_review"; });
     var drafts = runs.filter(function (r) { return c.nodeOf[r.run] === "spec_write"; }).length;
     var packets = list(c.art && c.art.loops).map(function (l) { return l.packet; }).filter(Boolean);
-    var packet = packets[shown - 1] || packets.pop();    /* the shown round's, as the mockup's */
+    /* the shown round's, as the mockup's, found by its reviewer runs */
+    var entry = run.artifactsOf(c.doc, run.reviewOf(c.doc.facts, shown)).entry;
+    var packet = entry && entry.packet || packets.pop();
     return [
       visits.length ? tiles([timeTile(secondsOf(visits), "to an accepted spec")].concat(drafts ?  /* none ran: nothing to cost */
         [costTile(runs), tile(drafts, drafts === 1 ? "draft" : "drafts")] : [])) : null,
@@ -445,9 +449,14 @@
     }
     var keys = list(last.fix_keys).concat(list(last.waive).map(function (w) { return w.key; }),
       c.keys(function (f) { return f.node === "gate_triage" && list(f.loops).indexOf(n) >= 0; }));
-    var closing = shownVisits(c, "close", n).concat(     /* and the parks among them, as the mockup lists */
-      list(c.facts.visits).filter(function (v) { return v.phase === "parked" && v.round === n; }));
+    var every = list(c.facts.visits);
+    var shut = shownVisits(c, "close", n);
+    var closing = shut.concat(     /* and the parks among them, as the mockup lists */
+      every.filter(function (v) { return v.phase === "parked" && v.round === n; }));
     var happened = c.facts.steps ? steps(c, closing, null, ["finding", "park", "resume", "close"]) : steps(c, visits);
+    happened.steps = happened.steps.filter(function (s) {  /* the park before closing is not closing's */
+      return !(s.icon === ICON.park && shut.length && at(s.ts) < at(shut[0].start));
+    });
     var ok = last.disposition === "fix";
     return [eventTiles(c, last, "↩", ok ? "asked for a fix" : words(last.disposition || "no disposition"), "fail"),
             findingsBlock("What it found", c.rowsFor(keys)),
@@ -618,6 +627,7 @@
       if (parkLine && !happened.steps.some(function (s) { return s.seq === parkLine.seq; })) {
         happened.steps.unshift({ icon: ICON.park, tone: "warn", text: parkLine.text, detail: "" });
       }
+      happened.h = null;                                   /* the mockup lists them under the tiles */
       return model("bar", heading, [
         tiles([tile(b.duration, "parked"), resumes.length ? tile("▶", "then resumed", "ok") : tile("⏸", "not resumed yet")]),
         happened]);
@@ -853,7 +863,7 @@
         var mark = el("span", "it-mark");
         place(mark, "left", b.pass / 100);
         put(track, mark);
-        return [put(box, track, el("b", b.ok ? "it-ok" : "it-fail", (b.ok ? "✓ " : "✗ ") + b.score),
+        return [put(box, track, el("b", b.ok ? "it-ok" : "it-fail", String(b.score)),
                     el("span", "muted", "needs " + b.pass))];
       },
       acs: function (b) {

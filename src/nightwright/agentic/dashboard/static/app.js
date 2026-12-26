@@ -2750,9 +2750,9 @@ function createApp(env) {
 
   function openChart(key) {
     var bar = panelsLib.chartModel(dv.doc).bars.filter(function (b) { return b.key === key; })[0];
+    if (!bar && !narrow()) return;      /* SPEC-0672: a decision is its preview; touch opens it */
     dv.sel = null;
     dv.stack = [];
-    if (!bar && !narrow()) return;      /* SPEC-0672: a decision is its preview; touch opens it */
     pushItem({ type: bar ? "bar" : "decision", key: key }, key);
     if (bar) {
       var rm = runLib.runModel(dv.doc, null);
@@ -3171,13 +3171,13 @@ function createApp(env) {
     if (key.indexOf("f:") === 0) {
       var f = (d.flow && d.flow.findings || []).filter(function (x) { return "f:" + x.key === key; })[0];
       /* the list says who raised it, a mark in the drawing (under that reviewer) its status */
-      return f ? [f.title, [String(f.severity || "unrated").replace("_", " "), row ? personasText(f.personas) : f.status]
+      return f ? [f.title, [String(f.severity || "unrated").replace("_", " "), row ? personasText(f.personas) : runLib.isWaived(f) ? "waived" : f.status]
         .filter(Boolean).join(", ")] : [];
     }
     var chart = panelsLib.chartModel(d);
     var b = chart.bars.filter(function (x) { return x.key === key; })[0];
     if (b) {
-      var said = (d.facts.steps || []).filter(function (s) {
+      var said = (d.facts.lines || d.facts.steps || []).filter(function (s) {
         var t = Date.parse(s.ts);
         return b.visits.some(function (v) { return t >= Date.parse(v.start) && t <= Date.parse(v.end); });
       }).slice(-3).map(function (s) {

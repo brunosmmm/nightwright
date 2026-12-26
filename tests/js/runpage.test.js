@@ -520,3 +520,18 @@ test("waived by status or waived_by leaves the sent-back count and joins Triage"
   assert.equal(get(m, "review_triage").lines[0], "2 waived");
   assert.ok(m.back.text.startsWith("sent back with 1 open finding,"), m.back.text);
 });
+
+test("a duration carries its minutes into the hour", () => {
+  assert.equal(require("../../src/nightwright/agentic/dashboard/static/runpage.js").dur(7190), "2h 0m");
+});
+
+test("the Collator's merged and out counts share a line when they fit", () => {
+  const d = JSON.parse(JSON.stringify({ state: { state: "REVIEWING" }, runs: [], older_runs: [], flow: { run_nodes: {}, findings: [] },
+    facts: { visits: [{ phase: "review", round: 1, start: "2026-12-25T10:00:00Z", end: "2026-12-25T10:01:00Z", runs: [] }],
+             rounds: [{ n: 1, loop: 1, reviewers: [{ persona: "critic", run_id: "rv" }] }], gates: [], parks: [] },
+    artifacts: { gaps: [], loops: [{ loop: 1, reviewers: [{ run_id: "rv" }], packet: null,
+      collation: { status: "ok", raised: 8, in_scope: 5, merged: 2, out_of_scope: 1 } }] } }));
+  const lines = require("../../src/nightwright/agentic/dashboard/static/runpage.js").runModel(d, null)
+    .boxes.filter((b) => b.id === "collator")[0].lines;
+  assert.deepEqual(lines, ["8 in, 5 kept", "2 merged, 1 out"]);
+});

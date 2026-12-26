@@ -140,3 +140,14 @@ test("the chart: bars at least 4px on the time scale, controls, hatch and no inl
   assert.deepEqual(got, ["visit:1:implement:" + ts(0), "band 1"]);
   assert.equal(svg.find((e) => e.getAttribute("style") !== null).length, 0);
 });
+
+test("stage placement: no initial queue, one stage is one bar, the final park and triage are Closing", () => {
+  const d = doc([visit("queue", 1, 0, 5), visit("implement", 1, 5, 10), visit("implement", 1, 10, 20),
+    visit("gate", 1, 20, 30), visit("parked", 1, 30, 40), visit("close", 1, 40, 50), visit("gate", 1, 50, 60)],
+    { state: { state: "MERGED" } });
+  const bars = P.chartModel(d).bars;
+  assert.deepEqual(bars.map((b) => [b.row, b.phase]),
+    [["implement", "implement"], ["gate", "gate"], ["close", "parked"], ["close", "close"], ["close", "gate"]]);
+  assert.equal(P.chartModel(d).start, Date.parse(ts(5)));
+  assert.equal(bars[0].visits.length, 2);
+});

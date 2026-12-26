@@ -63,7 +63,7 @@ async function tab(port, url, watched) {
     const a = msg.params;
     if (msg.method === "Runtime.exceptionThrown") bad("exception " + (a.exceptionDetails.exception || {}).description);
     if (msg.method === "Runtime.consoleAPICalled" && a.type === "error") bad("console " + a.args.map((x) => x.value || x.description).join(" "));
-    if (msg.method === "Log.entryAdded" && a.entry.level === "error") bad("log " + a.entry.text + " " + (a.entry.url || ""));
+    if (msg.method === "Log.entryAdded" && a.entry.level === "error" && !/favicon\.ico$/.test(a.entry.url || "")) bad("log " + a.entry.text + " " + (a.entry.url || ""));
     if (msg.method === "Runtime.bindingCalled" && a.name === "nwCsp") bad("CSP " + a.payload);
   });
   t.send = (method, params = {}) => new Promise((resolve) => {
@@ -93,12 +93,16 @@ async function tab(port, url, watched) {
   t.size = (w, h) => t.send("Emulation.setDeviceMetricsOverride",
     { width: w, height: h, deviceScaleFactor: 1, mobile: w < 800 });
   t.go = async (u, ready) => {
+    await t.send("Page.bringToFront");          /* the page does not poll in a hidden tab */
     await t.send("Page.navigate", { url: "about:blank" });
     await t.send("Page.navigate", { url: u });
     await t.until(ready);
     await sleep(300);
   };
-  t.shot = async () => (await t.send("Page.captureScreenshot", { format: "png" })).result.data;
+  t.shot = async () => {
+    await t.send("Page.bringToFront");
+    return (await t.send("Page.captureScreenshot", { format: "png" })).result.data;
+  };
   /* the centre of the first match, scrolled into view; null when there is none */
   t.at = (sel) => t.eval(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null;
     e.scrollIntoView({block: "nearest", inline: "nearest"}); const r = e.getBoundingClientRect();
@@ -106,6 +110,7 @@ async function tab(port, url, watched) {
   t.click = (sel) => t.eval(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return false;
     e.dispatchEvent(new MouseEvent("click", {bubbles: true})); return true; })()`);
   t.hover = async (sel) => {
+    await t.send("Page.bringToFront");
     const at = await t.at(sel);
     if (!at) return false;
     await t.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at[0], y: at[1] });
@@ -177,8 +182,16 @@ async function items(mock, seen) {
   pair("ident-time", "#id .fact[data-tip^='Where']", "#drill-ident .ident-time", false);
   pair("ident-cost", "#id .fact[data-tip*='cap']", "#drill-ident .ident-cost", false);
   if (finding) {
-    out.push({ name: "highlight", act: async (m, l) => [await m.hover(`#flow ${q(finding)}`),
-      await l.hover("#drill-draw .run-mark")] });
+    out.push({ name: "highlight", hover: true, act: async (m, l) => {      /* phone marks are no targets */
+      /* one finding on both pages: the first marked in the mockup's drawing, its title on the live one */
+      const key = await m.eval(`((document.querySelector('#flow [data-k^="f:"]') || {}).dataset || {}).k || null`);
+      if (!key) return [false, false];
+      const title = found.titles[+key.slice(2)];
+      const there = await l.eval(`(() => { const e = [...document.querySelectorAll("#drill-draw .run-mark")]
+        .find(x => (x.getAttribute("aria-label") || "").includes(${JSON.stringify(title)})); if (!e) return false;
+        e.id = "nw-shot"; return true; })()`);
+      return [await m.hover(`#flow ${q(key)}`), there && await l.hover("#nw-shot")];
+    } });
   }
   return out;
 }
@@ -267,4 +280,4 @@ const setTheme = (l, theme) => l.eval(`(() => { const s = document.getElementByI
   for (const x of missing) console.log("missing " + x);
   for (const x of problems) console.log("problem " + x);
   process.exit(problems.length ? 1 : 0);
-})().catch((e) => { console.error(e); process.exit(1); });
+})().catch((e) => { console.error(e); for (const x of problems) console.log("problem " + x); process.exit(1); });

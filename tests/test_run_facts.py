@@ -270,7 +270,7 @@ def test_a_commit_title_drops_the_queue_prefixes_trailer_ansi_and_controls():
 
 def test_steps_are_the_storys_lines_shortened_and_clean():
     led = reviewing()
-    led.add("park", 9, reason="loop_exhausted", detail="d", resume_to="CLOSING")
+    led.add("park", 9, reason="loop_exhausted", detail="d \x1b[1mbold\x1b[0m\x07", resume_to="CLOSING")
     led.add("resume", 10, by="conductor", to="CLOSING", note="ship \x1b[1mit\x1b[0m\x07")
     led.add("note", 11, by="tick", author="queue", text="close queued \x1b[2mbehind\x1b[0m")
     steps = facts(led, "CLOSING")["steps"]
@@ -280,11 +280,32 @@ def test_steps_are_the_storys_lines_shortened_and_clean():
     assert by_kind["resume"]["text"] == "Resumed by conductor and went on to closing"
     assert by_kind["note"]["text"] == "Queue: close queued behind"
     assert by_kind["resume"]["ts"] == ts(10) and "run" not in by_kind
+    assert by_kind["resume"]["detail"] == "ship it"                              # a note short enough to sit inline
+    assert [by_kind[k]["warn"] for k in ("park", "resume", "note")] == [True, False, False]
     for step in steps:
-        assert not any(ord(c) < 32 for c in step["text"] + step["detail"])
+        assert not any(ord(c) < 32 for c in step["text"] + step["detail"] + step["line"])
+
+
+def test_a_finding_step_is_cut_cleaned_and_warns_only_when_must_fix():
+    led = reviewing()
+    for severity in ("must_fix", "minor"):
+        led.add("finding", 9, gate="close", severity=severity, title="\x1b[31m" + "long " * 60 + "\x07")
+    got = [s for s in facts(led)["steps"] if s["kind"] == "finding"]
+    assert [s["warn"] for s in got] == [True, False]
+    assert all("…" in s["text"] and len(s["text"]) < 180 for s in got)
+    assert not any(ord(c) < 32 for s in got for c in s["text"] + s["line"])
 
 
 def test_text_no_pattern_matches_is_served_as_it_is():
     assert RF._short_line("Something else: entirely") == "Something else: entirely"
     assert RF._short_line("Conductor decision resume (parked.x): go") == "Conductor: go"
     assert RF._short_line("Parked by tick: budget_cap — out of money (resume to GATING)") == "Parked: out of money"
+
+
+def test_lines_quote_the_runs_too_cleaned():
+    led = reviewing()
+    led.add("note", 9, by="tick", author="queue", text="seen \x1b[2mit\x1b[0m\x07")
+    got = facts(led)["lines"]
+    assert any("Implementer" in x["line"] for x in got)
+    assert any("seen it" in x["line"] for x in got)
+    assert not any(ord(c) < 32 for x in got for c in x["line"])
