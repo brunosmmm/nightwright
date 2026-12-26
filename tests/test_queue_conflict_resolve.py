@@ -65,8 +65,8 @@ def test_resolve_dependency_conflicts_mails_once(env, monkeypatch):
     reqs = [m for m in M.read_inbox(cfg, "conductor") if m.get("kind") == "request"]
     assert len(reqs) == 1
     assert reqs[0]["needs_reply"] and reqs[0]["campaign"] == cid
-    assert reqs[0]["text"] == (f"{cid} waits on {idea}. {idea} has no campaign and no spec. "
-                               f"Do not queue {idea}.")
+    assert reqs[0]["text"] == (f"{cid} (Meta-Tools IDEA-002 / no spec yet) waits on {idea}. "  # SPEC-0693
+                               f"{idea} has no campaign and no spec. Do not queue {idea}.")
     assert len([c for c in S.list_campaigns(cfg)
                 if (c.get("idea") or {}).get("id") == idea]) == n_before
     assert idea in st["conflict_mail"]
