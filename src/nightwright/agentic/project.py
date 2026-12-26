@@ -283,7 +283,7 @@ def _check_close_sections(problems, doc):
 
 
 CADENCE_KEYS = ("name", "cmd", "every_n_merges", "every_hours", "on_paths", "always",
-                "timeout_s", "retries", "retry_cmd", "results")
+                "timeout_s", "retries", "retry_cmd", "results", "resources")
 CADENCE_NAME_RE = re.compile(r"[a-z0-9-]+")
 
 
@@ -342,6 +342,9 @@ def _check_cadence(problems, doc, gate_names):
             problems.append(f"{p}.timeout_s: must be a positive integer")
         if job.get("results") is not None:
             _check_results(problems, job["results"], f"{p}.results")
+        if "resources" in job:                              # SPEC-0684, as on a gate
+            from . import gate_resources as GR
+            GR.check(problems, job["resources"], f"{p}.resources")
         _check_gate_retry(problems, job, p)
         if not cadence_triggers(job):
             problems.append(f"{p}: needs a trigger (every_n_merges, every_hours, always: true "
@@ -352,7 +355,7 @@ def cadence_gate(job) -> dict:
     """SPEC-0491: a cadence job as a gate dict for the gate runner (no `paths`, no `cwd`)."""
     g = {"name": job["name"], "cmd": job["cmd"], "timeout_s": job.get("timeout_s") or 1200,
          "retries": job.get("retries") or 0, "required": True, "when": "close"}
-    for k in ("retry_cmd", "results"):
+    for k in ("retry_cmd", "results", "resources"):
         if job.get(k) is not None:
             g[k] = job[k]
     return g

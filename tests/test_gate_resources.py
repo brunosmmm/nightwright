@@ -105,6 +105,17 @@ def test_a_header_with_and_without_payload_resources_validates():
     assert e.value.stage == "validate" and "payload.resources" in e.value.error
 
 
+def test_a_cadence_job_declares_resources():
+    """SPEC-0684: a cadence job takes `resources` like a gate, checked and passed to its gate."""
+    job = {"name": "heavy", "cmd": "x", "every_hours": 24, "results": {"format": "pytest"}}
+    good = {**job, "resources": {"cpus": 24, "mem": "12G"}}
+    P.validate({**_doc(), "cadence": [good]})
+    assert GR.gate_request(P.cadence_gate(good))["cpus"] == 24
+    assert GR.gate_request(P.cadence_gate(job))["cpus"] == 3
+    with pytest.raises(ValueError, match=r"cadence\[0\]\.resources\.cpus"):
+        P.validate({**_doc(), "cadence": [{**job, "resources": {"cpus": 0}}]})
+
+
 def test_the_dogfood_config_declares_resources():
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]

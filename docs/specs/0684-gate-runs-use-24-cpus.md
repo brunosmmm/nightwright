@@ -46,6 +46,9 @@ comparison. `tests/test_gate_resources.py` now expects the new request.
 Corrected the same day: the memory request is 12G, not 16G. The worker has 62G, so four gates at 16G
 did not fit and the fourth would wait. Measured use at 24 cpus is about 4G.
 
+The cadence jobs `fast-full`, `integration` and `tui` get the same request (2026-12-26): `integration` took
+10 minutes with 4 processes and is the gate every merge waits for when it is red.
+
 ## Definition of done
 
 - [x] Acceptance criteria met and the test plan executed.
