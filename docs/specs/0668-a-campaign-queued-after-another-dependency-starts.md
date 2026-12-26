@@ -2,11 +2,12 @@
 id: SPEC-0668
 title: A campaign that reopens its existing checkout rebases it onto the current base before the next step
 short_title: "Rebase a waiting campaign on release"
-status: proposed
+status: accepted
 kind: feature
 owner: user
 source_idea: IDEA-1173
 created: 2026-12-25
+updated: 2026-12-25
 ---
 
 ## Context
