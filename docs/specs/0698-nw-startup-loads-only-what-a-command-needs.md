@@ -61,7 +61,8 @@ file name; Python 3.12 keeps working.
    and checks move into click callbacks; a test holds the constants equal to the originals.
 4. Personas load on first use; `PERSONAS` and `REVIEWER_PERSONAS` keep their names and behavior.
    Persona and config YAML go through `yamlio.safe_load`.
-5. Add `nw --version`.
+5. Add `nw --version`. As a new root option it also gets a lead in the conductor's verb deny
+   (`launch._VERB_LEADS`, SPEC-0551).
 6. Keep the names tests patch (`cli.load_config`, 34 uses) and keep `.commands` complete
    (`completion.py:607`, `cli.py:509`).
 

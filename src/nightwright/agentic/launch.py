@@ -55,7 +55,7 @@ STEWARD_CURSOR_POLICY = (
 # `--trivial-only` gets a tail and every option of the root group a lead; any other spelling is
 # the git-guard hook's job (SPEC-0550 step 7). A launch test keeps these in step with click.
 _VERB_PREFIXES = ("uv run nw", "nw")
-_VERB_LEADS = ("", "--split ", "-h ", "--help ")
+_VERB_LEADS = ("", "--split ", "-h ", "--help ", "--version ")
 _VERB_TAILS = (" --root*", " --plan*", " --base*", " --json*", " --help*", " -h*")
 
 
