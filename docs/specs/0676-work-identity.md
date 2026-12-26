@@ -53,6 +53,12 @@ resolver. The approved look and its rules are in
       messages (after IDEA-1673)
 - [ ] existing IDEA-1675 — Roadmap by project, with every real wait and a bounded ideas group
       (after IDEA-1673)
+- [ ] existing IDEA-1692 — Roadmap page by project (split off IDEA-1675)
+- [ ] existing IDEA-1693 — Roadmap lane layout (split off IDEA-1675)
+- [ ] existing IDEA-1694 — Roadmap ideas group (split off IDEA-1675, after IDEA-1692)
+- [ ] existing IDEA-1695 — Dashboard tags and both numbers (split off IDEA-1669)
+- [ ] existing IDEA-1696 — Messages and remaining terminal views (split off IDEA-1669)
+- [ ] existing IDEA-1697 — Require idea and epic links in specs (split off IDEA-1674)
 
 Sequencing: IDEA-1673 first. The other three need only it, and can run side by side.
 

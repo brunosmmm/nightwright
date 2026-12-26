@@ -252,7 +252,7 @@ first build. Reverting removes the keys; the file is then unused.
 
 ## Split remainders
 
-- Roadmap page by project (selector, sections, blocks and waits) — needs this spec. Parent
+- IDEA-1692 — Roadmap page by project — (selector, sections, blocks and waits) — needs this spec. Parent
   SPEC-0676, source IDEA-1675; look as in docs/design/project-identity.
   Criteria: every unmet wait is visible and a wait between epics is an arrow; tags are real text in
   the slot colors and pass contrast in light and dark; selector (All projects, parked counts,
@@ -275,14 +275,14 @@ first build. Reverting removes the keys; the file is then unused.
   row; any other reads `n of m finished` (plus `, r dropped`) from `map.epics`, or `No parts yet`
   when m is 0, with no action. Lane heads use `map.epics` counts. Test an outbox epic and an internal
   epic with a Breakdown-only idea member.
-- Roadmap lane layout (fewer crossings and wrapped long chains) — `lanes.js`; before or after the
+- IDEA-1693 — Roadmap lane layout — (fewer crossings and wrapped long chains) — `lanes.js`; before or after the
   page. Every `needs` link is drawn, or implied by drawn lines or cycle membership, as in SPEC-0638,
   and a block in a cycle reads `In a cycle with <ids>`. A 9-column chain is wholly visible at 1440px,
   wrapped, with every wait drawn or implied by drawn lines. Column ordering never has more crossings
   than the previous order, and has none for these two-column fixtures: two interleaved chains, a
   fan-out with a fan-in, and the boardwright graph reduced to two columns. Test a transitive wait and
   a cycle.
-- Roadmap ideas (bounded group, idea-chain fold and hover card) — needs the page. "Ideas without a
+- IDEA-1694 — Roadmap ideas — (bounded group, idea-chain fold and hover card) — needs the page. "Ideas without a
   spec": folded in All, open for one project, "no order recorded", never called independent; search,
   Ideas and Explored filters, follow-ups only under their own filter; at most 15 blocks (6 on a
   phone) with paging; same height for 16 ideas and for 219 plus 171 follow-ups; no sideways scroll
