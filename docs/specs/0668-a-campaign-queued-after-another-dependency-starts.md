@@ -33,6 +33,8 @@ base is only rebased in at the close step, which is too late for the implementer
   current base, including the dependency's commits.
 - The rebase is deterministic, keeps every campaign commit, and never discards uncommitted work.
 - When the rebase cannot be done, the campaign parks with the reason and the branch is unchanged.
+  When setup or regeneration fails after a rebase, the rebased branch is kept and the next open
+  runs both again.
 
 **Non-goals**
 - Recreating the worktree from the base. It would lose the accepted spec and implementer commits.
@@ -80,15 +82,19 @@ or red-main kinds).
      detail names the start ref, its short sha, the conflicted paths and the worktree, and says
      to rebase there and resume. Any other git failure, such as an untracked file in the way,
      fails the open with git's output.
-   - On success, run `CL._regenerate_after_rebase(worktree, regen, …)`; a returned problem
-     fails the open with that text.
-   - Add an info finding (`persona: queue`, `gate: rebase`) to `res.events_before` with the
-     start ref, its sha, the number of commits the branch was behind and the old and new heads.
-5. **Setup and base sha.** `fork = merge_base(worktree, "HEAD", target_sha)`. When
-   `repo.base_sha_at_open` differs from `fork` (including unset), run the project's
-   `worktrees.setup` commands, and only after they succeed set `repo.base_sha_at_open = fork`.
-   Otherwise skip setup, as SPEC-0463 does. A rebase therefore reruns setup (dependencies may
-   have changed), and a setup that failed or was interrupted runs again on the next open.
+   - Immediately after `gitops.rebase` succeeds, add an info finding (`persona: queue`,
+     `gate: rebase`) to `res.events_before` with the start ref, its sha, the number of commits
+     the branch was behind and the old and new heads, so the rewrite is recorded even when a
+     later step fails. Clear `repo.base_sha_at_open`, so step 5 runs even if an older resume
+     had recorded the start ref's sha for a branch that did not contain it.
+5. **Setup, regeneration and base sha.** `fork = merge_base(worktree, "HEAD", target_sha)`. When
+   `repo.base_sha_at_open` differs from `fork` (including unset), run the `worktrees.setup`
+   commands, then `CL._regenerate_after_rebase(worktree,
+   CL.effective_regenerate(mcfg, worktree), res.events_before, state["id"])`; a setup failure or
+   a returned problem fails the open. Only after both succeed set `repo.base_sha_at_open = fork`.
+   Otherwise skip both, and setup stays skipped as in SPEC-0463. A rebase therefore reruns setup
+   (dependencies may have changed), and a setup or regeneration that failed or was interrupted
+   runs again on the next open.
 6. **Continue** as today: `repo.head`, `worktree_resume_state` (reading the spec from the rebased
    tree) and the `spec_at_open` snapshot handling.
 
@@ -126,7 +132,7 @@ branch kept. No new park reason, state, config key or ledger event type.
       leave the changes and HEAD as they were.
 - [ ] AC8: A conflict only in a declared generated file is regenerated and the open succeeds; a
       generated file left stale by the rebase is committed; a failing regenerate command parks
-      `open_failed`.
+      `open_failed`, and the next open runs the regeneration again.
 - [ ] AC9: A rebase already in progress in the planned worktree parks `open_failed` with the
       recovery text and is not aborted.
 - [ ] AC10: A setup failure after a rebase parks, and the next open runs setup again.
@@ -145,7 +151,9 @@ branch kept. No new park reason, state, config key or ledger event type.
     (AC4);
   - conflicting edit on both sides (AC6);
   - dirty tracked file on a behind branch (AC7);
-  - generated-file conflict, stale generated file and failing command (AC8);
+  - generated-file conflict, stale generated file and failing command; after the failing
+    command, a second open with the command fixed runs the regeneration again and commits the
+    file (AC8);
   - rebase left in progress (AC9);
   - setup raising once, then succeeding (AC10).
   `python3 tools/test_tiers.py --check` exits 0.
