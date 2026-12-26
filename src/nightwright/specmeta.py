@@ -45,7 +45,7 @@ def split_frontmatter(text):
 
 @lru_cache(maxsize=4096)
 def _parsed(front: str) -> bytes:
-    """One parse per distinct frontmatter text per process (SPEC-{N}). Keyed by the text
+    """One parse per distinct frontmatter text per process (SPEC-0687). Keyed by the text
     itself, so it cannot go stale; pickled so each caller gets a private copy. Errors are not
     cached: they raise again on the next call."""
     return pickle.dumps(load_yaml(front), pickle.HIGHEST_PROTOCOL)

@@ -244,7 +244,7 @@ _LINES_CACHE: dict = {}      # path -> (stat signature, lines)
 
 def _file_lines(path) -> tuple:
     """`splitlines(keepends=True)` of an org file, re-read only when its stat signature changes:
-    a walk over many ideas of one large archive reads it once (SPEC-{N}). Read-only callers
+    a walk over many ideas of one large archive reads it once (SPEC-0687). Read-only callers
     only: writers read the file themselves."""
     st = os.stat(path)
     sig = (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
