@@ -40,7 +40,8 @@ def test_cost_wakeups_brief_and_scorecard_agree(tmp_path, monkeypatch):
     # campaign's live window (open -> terminal transition, end exclusive) is never empty
     parked_at = S.now_iso()
     r = run_cli(cfg, monkeypatch, ["queue", "decision", c1, "--kind", "wait", "--rule",
-                                   "parked.main_dirty", "main is dirty; the human cleans it"])
+                                   "parked.main_dirty", "--waits-on", "conductor",       # SPEC-0704
+                                   "main is dirty; its owner cleans it"])
     assert r.exit_code == 0, r.output
     brief = run_cli(cfg, monkeypatch, ["queue", "conductor-brief"]).output
     assert c1 in brief and "decided=true" in brief and "wait/parked.main_dirty" in brief
