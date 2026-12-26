@@ -236,6 +236,11 @@ tick retries until `idea_id` is set.
   `nw spec postmerge … --passed` succeeded and `spec_lint` exited 0. Not run by hand against a
   runner process.
 - The affected tests were left to gating.
+- Loop 1, after the first gate: the template comment moved below the Acceptance criteria bullets
+  and `spec_dod` is now called with positional arguments (existing tests stub it with `*args`).
+  `tests/test_export_schemes.py`, `tests/test_promote.py`,
+  `tests/test_queue_exclusive_regate.py`, `tests/test_agentic_close.py` and
+  `tests/test_postmerge_checks.py` — 174 passed; `spec_lint` exit 0.
 
 ### As shipped (2026-12-26)
 

@@ -120,7 +120,7 @@ def _run_post_cmds(cmds, cwd, events) -> None:
                 "detail": f"exit {r.returncode}\n{tail}", "files": []}))
 
 
-def spec_dod(worktree, spec_rel_path, *, state=None, base_lines=()) -> tuple[bool, dict | None]:
+def spec_dod(worktree, spec_rel_path, state=None, base_lines=()) -> tuple[bool, dict | None]:
     """(ok, synthetic_gate). `ok` means the spec in the worktree verifies and is `done`. An
     unticked post-merge criterion also needs a record in `state` or a line in `base_lines`
     (SPEC-0675)."""
@@ -1029,7 +1029,7 @@ def prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None,
         # 1. post-merge checks (SPEC-0675), then spec DoD in the worktree
         ok, synthetic, base_open = _postmerge_step(cfg, state, c, rel, events)
         if ok:
-            ok, synthetic = spec_dod(worktree, rel, state=state, base_lines=base_open)
+            ok, synthetic = spec_dod(worktree, rel, state, base_open)
         if not ok:
             events.append(("finding", {"persona": "close", "severity": "must_fix",
                                        "gate": "spec-dod",
