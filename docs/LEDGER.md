@@ -376,6 +376,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0676](./specs/0676-work-identity.md) | Every item shows its project, epic, idea and spec, from one checked record | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0685](./specs/0685-fix-round-tests-the-delta.md) | A fix round tests only what changed since the last green round | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0687](./specs/0687-fast-cli-and-watchers.md) | Fast nw commands and watchers: parse once, read what changed, load on demand | feature | in-progress | — | 2026-12-26 |
+| [SPEC-0704](./specs/0704-everything-assigned-to-the-human-appears-under-needs-you.md) | Every question waiting on the human is one escalation record: shown under Needs you, answered once, and its asker is woken | feature | draft | — | 2026-12-26 |
 
 ## Done
 
