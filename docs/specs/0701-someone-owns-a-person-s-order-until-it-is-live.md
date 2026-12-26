@@ -2,9 +2,10 @@
 id: SPEC-0701
 title: "Someone owns a person's order until it is live: the order register and live status"
 short_title: "Order register and live status"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 parent: SPEC-0651
 milestone: "M9: agentic workflow"
 tags: [agentic, queue, scheduling, conductor]
