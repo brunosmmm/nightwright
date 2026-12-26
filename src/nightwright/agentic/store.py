@@ -14,6 +14,7 @@ from __future__ import annotations
 import datetime as dt
 import fcntl
 import json
+import marshal
 import os
 import re
 import secrets
@@ -23,9 +24,11 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
+from .. import jsonl_tail
 from ..export import _atomic_write
 from ..rules import INTERNAL_PROJECT
 from . import codewatch
+from . import readcache
 from . import schemas as SC
 
 TERMINAL_STATES = frozenset({"MERGED", "HANDED_OFF", "ABANDONED"})
@@ -397,21 +400,24 @@ def add_lock(cfg):
 
 # ---- ledger ----------------------------------------------------------------------------
 
+_SEQ_TAIL = 16              # records with a seq that `_last_seq` compares
+
+
 def _last_seq(path: Path) -> int:
-    """`seq` of the last parseable line (0 when empty/missing). Re-read under the lock on
-    every append, so a truncated or foreign last line can never make seq go backwards."""
+    """The highest `seq` among the last `_SEQ_TAIL` records that have one (0 when empty or
+    missing), read from the end. Re-read under the lock on every append, so a truncated or
+    foreign last line can never make seq go backwards."""
     if not path.is_file():
         return 0
-    last = 0
-    with open(path, "rb") as f:
-        for raw in f:
-            try:
-                rec = json.loads(raw)
-            except ValueError:
-                continue
-            if isinstance(rec, dict) and isinstance(rec.get("seq"), int):
-                last = max(last, rec["seq"])
-    return last
+    seen = [0]
+
+    def enough(rec) -> bool:
+        if isinstance(rec.get("seq"), int):
+            seen.append(rec["seq"])
+        return len(seen) > _SEQ_TAIL
+
+    jsonl_tail.last_record(path, accept=enough)
+    return max(seen)
 
 
 EVENT_UID_SCAN = 200          # SPEC-0341: how far back `append_event` looks for an `event_uid`
@@ -497,46 +503,48 @@ def read_ledger(cfg, campaign_id, *, types=None, tail=None) -> list[dict]:
 
 # ---- listing ----------------------------------------------------------------------------
 
-_STATE_CACHE: dict = {}      # SPEC-0372: path -> ((mtime_ns, size), pickled state, filter keys)
+_STATE_CACHE: dict = {}      # SPEC-0372: path -> (signature, marshalled state, filter keys)
+# SPEC-0697: the on-disk index of terminal campaigns, `{dir name: [*signature, state, project,
+# spec_id, idea_id]}`, lets a listing reject one without parsing its state.json.
+_INDEX_VERSION = 1
+_FILTER_KEYS = ("state", "project", "spec_id", "idea_id")
 
 
-def _load_state_cached(p, keep=None):
-    """Parse `state.json` only when its (mtime_ns, size) changed; each caller gets a private
-    deep copy. `nw queue watch` lists every campaign several times per refresh. `keep` is given
-    the state; a rejected one returns None without being copied (SPEC-0687)."""
-    import pickle
-    try:
-        stt = os.stat(p)
-    except OSError:
-        return None
-    if not stat.S_ISREG(stt.st_mode):
-        return None
-    sig = (stt.st_mtime_ns, stt.st_size)
+def _filter_keys(st: dict) -> dict:
+    idea = st.get("idea")
+    return {"state": st.get("state"), "project": st.get("project"), "spec_id": st.get("spec_id"),
+            "idea_id": idea.get("id") if isinstance(idea, dict) else None}
+
+
+def _load_state_cached(p, sig, keep=None):
+    """`(state, filter keys)`, parsing `state.json` only when its signature changed; each caller
+    gets a private deep copy. `nw queue watch` lists every campaign several times per refresh.
+    `keep` is given the keys; a rejected state is None and is not copied (SPEC-0687)."""
     hit = _STATE_CACHE.get(p)
     if hit and hit[0] == sig:
         if keep is not None and hit[2] is not None and not keep(hit[2]):
-            return None
-        return pickle.loads(hit[1])
+            return None, hit[2]
+        return marshal.loads(hit[1]), hit[2]
     with open(p, encoding="utf-8") as f:
         st = json.loads(f.read())
-    keys = {k: st.get(k) for k in _FILTER_KEYS} if isinstance(st, dict) else None
-    _STATE_CACHE[p] = (sig, pickle.dumps(st, pickle.HIGHEST_PROTOCOL), keys)
+    keys = _filter_keys(st) if isinstance(st, dict) else None
+    _STATE_CACHE[p] = (sig, marshal.dumps(st), keys)
     if keep is not None and keys is not None and not keep(keys):
-        return None
-    return st
-
-
-_FILTER_KEYS = ("state", "project", "spec_id")
+        return None, keys
+    return st, keys
 
 
 def list_campaigns(cfg, *, include_terminal=False, project=None, spec_id=None,
-                   state=None) -> list[dict]:
+                   state=None, idea_id=None) -> list[dict]:
     """Scan `campaigns/*/state.json`, newest first by `created_at`. Hides terminal states
-    unless `include_terminal`; optional exact filters on project / spec_id / state."""
+    unless `include_terminal`; optional exact filters on project / spec_id / state, and on the
+    source idea (case ignored)."""
     root = campaigns_dir(cfg)
     if not root.is_dir():
         return []
-    def keep(st) -> bool:
+    def keep(st) -> bool:                   # `st`: the filter keys of one campaign
+        if idea_id and str(st.get("idea_id") or "").strip().upper() != idea_id.strip().upper():
+            return False
         if not include_terminal and st.get("state") in TERMINAL_STATES:
             return False
         if project and (st.get("project") or INTERNAL_PROJECT) != project:   # old states: wt's own
@@ -545,16 +553,35 @@ def list_campaigns(cfg, *, include_terminal=False, project=None, spec_id=None,
             return False
         return not state or st.get("state") == state
 
+    index_path = readcache.cache_file(cfg, "terminal-index", _INDEX_VERSION, root)
+    index, fresh = readcache.load(index_path), {}
     out = []
     with os.scandir(root) as entries:       # plain strings: followers run this every poll
-        paths = [os.path.join(e.path, "state.json") for e in entries]
-    for p in paths:
+        found = [(e.name, os.path.join(e.path, "state.json")) for e in entries]
+    for name, p in found:
         try:
-            st = _load_state_cached(p, keep)
+            stt = os.stat(p)
+        except OSError:
+            continue
+        if not stat.S_ISREG(stt.st_mode):
+            continue
+        sig = [stt.st_mtime_ns, stt.st_size, stt.st_ino]
+        row = index.get(name)
+        if (isinstance(row, list) and len(row) == 3 + len(_FILTER_KEYS) and row[:3] == sig
+                and row[3] in TERMINAL_STATES):
+            fresh[name] = row
+            if not keep(dict(zip(_FILTER_KEYS, row[3:]))):
+                continue
+        try:
+            st, keys = _load_state_cached(p, sig, keep)
         except ValueError:
             continue
+        if keys is not None and keys["state"] in TERMINAL_STATES:
+            fresh[name] = [*sig, *(keys[k] for k in _FILTER_KEYS)]
         if st is not None:
             out.append(st)
+    if fresh != index:
+        readcache.save(index_path, fresh)
     out.sort(key=lambda s: (s.get("created_at") or "", s.get("id") or ""), reverse=True)
     return out
 

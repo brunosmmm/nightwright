@@ -41,6 +41,7 @@ from .. import specs as SP
 from ..rules import INTERNAL_PROJECT, registered_projects
 from ..spec_scope import idea_project
 from ..specmeta import split_frontmatter
+from .. import yamlio
 from . import auto_decisions as AD
 from . import autopark as AP
 from . import backend_preflight as BP
@@ -1408,12 +1409,14 @@ def _reused_frontmatter(path) -> dict | None:
     return copy.deepcopy(kept[1])
 
 
-def _campaigns(cfg, *, project=None, spec_id=None) -> list[dict]:
+def _campaigns(cfg, *, project=None, spec_id=None, idea_id=None) -> list[dict]:
     """`store.list_campaigns`, terminal campaigns included. Inside a `reuse_parsed` view they are
-    listed once and filtered in memory (SPEC-0663). Callers only read the states."""
+    listed once and filtered in memory (SPEC-0663). Callers only read the states. `idea_id` only
+    narrows what is read (SPEC-0697): callers still match the idea themselves."""
     memo = getattr(_READ_ONCE, "memo", None)
     if memo is None or not memo.get("reuse parsed"):
-        return store.list_campaigns(cfg, include_terminal=True, project=project, spec_id=spec_id)
+        return store.list_campaigns(cfg, include_terminal=True, project=project, spec_id=spec_id,
+                                    idea_id=idea_id)
     key = ("campaigns", str(store.campaigns_dir(cfg)))
     if key not in memo:
         memo[key] = store.list_campaigns(cfg, include_terminal=True)
@@ -1665,7 +1668,7 @@ def after_met(cfg, state: dict, ref, *, idea_task=None) -> tuple[bool, str]:
         # A live or merged campaign answers the wait by itself. Reading the idea file
         # here reparsed the whole corpus once per queued item on every watch refresh
         # (SPEC-0454). The file is only needed when no campaign can answer.
-        hits = [st for st in _campaigns(cfg, project=state.get("project"))
+        hits = [st for st in _campaigns(cfg, project=state.get("project"), idea_id=str(rid))
                 if st.get("kind") == "idea" and _canon_id(_idea_id_of(st) or "") == _canon_id(rid)]
         newest = hits[0] if hits else None
         if (newest or {}).get("state") == "MERGED":
@@ -1814,11 +1817,11 @@ def dependency_met(specs_dir, dep_id, dep_fm, seen) -> tuple[bool, str]:
 
 
 @read_once()                                # SPEC-0663: one org load, not one per queued idea
-def backlog_view(cfg, *, readiness=None) -> list[dict]:
+def backlog_view(cfg, *, readiness=None, campaigns=None) -> list[dict]:
     """Every QUEUED campaign in admission order with its live readiness (`nw queue backlog`,
-    the `backlog` object of `nw.queue.v1`)."""
-    queued = sorted((s for s in store.list_campaigns(cfg) if s.get("state") == "QUEUED"),
-                    key=admission_key)
+    the `backlog` object of `nw.queue.v1`). `campaigns`: an unfiltered listing the caller has."""
+    listed = store.list_campaigns(cfg) if campaigns is None else campaigns
+    queued = sorted((s for s in listed if s.get("state") == "QUEUED"), key=admission_key)
     rows = []
     for pos, st in enumerate(queued, 1):
         ready, blocked_by = (readiness or (lambda s: backlog_readiness(cfg, s)))(st)
@@ -9192,7 +9195,7 @@ class ConfigWatch:
             raise ValueError(f"{self.user_path} is missing")
         if not text.strip():
             raise ValueError(f"{self.user_path} is empty")
-        doc = yaml.safe_load(text)
+        doc = yamlio.safe_load(text)
         if not isinstance(doc, dict):
             raise ValueError(f"{self.user_path} is not a mapping (got {type(doc).__name__})")
 
@@ -10036,11 +10039,13 @@ def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=
     from . import events as EV
     now = now or dt.datetime.now().astimezone()
     sett = EV.settings(cfg)
-    rows = store.list_campaigns(cfg, include_terminal=include_terminal, project=project,
-                                state=state)
+    listed = store.list_campaigns(cfg, include_terminal=include_terminal)   # SPEC-0697: once
+    rows = [r for r in listed
+            if (not project or (r.get("project") or INTERNAL_PROJECT) == project)
+            and (not state or r.get("state") == state)]
     slots = slots_for(cfg)
     busy = sum(1 for r in rows if r.get("state") in SLOT_STATES)
-    backlog = {b["campaign"]: b for b in backlog_view(cfg)}
+    backlog = {b["campaign"]: b for b in backlog_view(cfg, campaigns=listed)}
     held = L.is_held(cfg)
     holds = PG.read_holds(cfg, now)                  # SPEC-0345
     items = []
@@ -12328,7 +12333,7 @@ def _user_config_path(cfg) -> Path:
 def _load_user_yaml(path: Path) -> dict:
     if not path.is_file():
         return {}
-    loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    loaded = yamlio.safe_load(path.read_text(encoding="utf-8"))
     return loaded if isinstance(loaded, dict) else {}
 
 

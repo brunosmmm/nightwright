@@ -15,6 +15,7 @@ from pathlib import Path
 
 import yaml
 
+from .. import yamlio
 from .profiles import EFFORTS, MODEL_ALIASES, MODEL_RE, deep_merge
 
 SCHEMA_ID = "nw.cursor_map.v1"
@@ -125,7 +126,7 @@ def _read_file(path: Path, *, origin, required: bool) -> dict:
             raise ValueError(f"{origin}: missing {path}")
         return {}
     try:
-        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        doc = yamlio.safe_load(path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as e:
         raise ValueError(f"{origin}: not valid YAML ({e})") from e
     problems = validate_cursor_map_doc(doc, origin=origin, in_file=True)
@@ -219,7 +220,7 @@ def load_sdk_models():
     """
     global _sdk_models_cache
     if _sdk_models_cache is None:
-        doc = yaml.safe_load(_SDK_MODELS.read_text(encoding="utf-8")) or {}
+        doc = yamlio.safe_load(_SDK_MODELS.read_text(encoding="utf-8")) or {}
         models = doc.get("models") or {}
         if not isinstance(models, dict):
             raise ValueError(f"{SDK_MODELS_FILENAME}: models must be a mapping")

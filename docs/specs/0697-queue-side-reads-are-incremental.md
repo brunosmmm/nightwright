@@ -2,7 +2,7 @@
 id: SPEC-0697
 title: "Queue reads: terminal campaign index and incremental evidence caches"
 short_title: "Incremental queue reads"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-26
 source_idea: none
@@ -51,20 +51,36 @@ unchanged unless stated; a corrupt, missing, locked or old-version cache falls b
 files and never fails the command; writes are atomic; the schema or parser version is in the cache
 file name; Python 3.12 keeps working.
 
-- **Terminal index:** in the cache dir, version in the file name, keyed by campaign path with
-  `(mtime_ns, size)` of `state.json`, holding what the listings need. Live campaigns are always
-  parsed. Only TERMINAL ones are indexed; an entry whose signature differs is re-read. A caller
-  that needs the whole state of a terminal campaign gets it from the file. Avoid the pickle
-  round trip for copies.
-- **One listing:** `queue_payload` passes its rows to `backlog_view`; when `project` or `state`
-  filters are set the backlog still covers every queued campaign, so filter from one unfiltered
-  listing.
-- **`_last_seq`:** `jsonl_tail.last_record` with an `accept` for a usable `seq`; same answer as
-  today on a truncated or foreign last line.
-- **Evidence caches:** store the extracted rows (not the raw records) per source file with a
-  `jsonl_tail.checkpoint`; read new lines with `read_from`; a failed `unchanged` rebuilds that
-  file's entry. Whole-document files (gate results) are keyed by `(mtime_ns, size)`. Entries of
-  vanished files are dropped. Rows that depend on the clock are computed after the cache.
+As shipped:
+
+- **`agentic/readcache.py`** (new): every cache is a JSON file
+  `<cache_dir>/reads/<name>-v<version>-<hash of the source path>.json`. A config without a
+  `cache_dir` caches nothing. It also holds the incremental JSONL fold (lines and gaps counted as
+  `history._jsonl` counts them, validity by `jsonl_tail.checkpoint`).
+- **Terminal index:** `{campaign dir: [mtime_ns, size, inode, state, project, spec_id, idea_id]}`,
+  terminal campaigns only. An entry whose signature matches lets `list_campaigns` reject the
+  campaign without reading it; a campaign that passes the filters is read from its file. The
+  inode is in the signature because `state.json` is replaced atomically.
+- **Idea lookups:** `list_campaigns` takes `idea_id` (case ignored), and the `after: IDEA-n`
+  readiness check uses it, so it no longer parses every terminal campaign of the project.
+- **Copies:** `marshal` replaces the pickle round trip for the in-process copies.
+- **One listing:** `queue_payload` lists once, filters `project` and `state` in memory and passes
+  the listing to `backlog_view(campaigns=...)`. Dependency lookups by spec or idea id are still
+  separate, filtered calls.
+- **`_last_seq`:** the highest `seq` among the last 16 records that have one, read from the end.
+  The last record alone would let a foreign last line send `seq` backwards.
+- **Journals:** `runner.jsonl` keeps the lifecycle rows (and the time of the row before each
+  `start`, which dates a silent restart) and the malformed-timestamp gaps; `events.jsonl` keeps
+  the `red_main*` rows.
+- **Campaign evidence** (`waits._read`, used by waits and forecast): one file per campaign with
+  the ledger events cut to the keys that are read, and the run rows cut to `persona`,
+  `started_at`, `duration_s`, `status` plus their gaps. Run rows are rebuilt for one campaign
+  when its `state`, its run or transition events or the signature of a `run.json` or
+  `result.json` changes. `forecast.build` removes the files of vanished campaigns.
+- **Gate stats:** one file of rows keyed by gate file signature, with the `project` of each
+  `state.json` and `job.json`; vanished files drop out.
+- **Roadmap:** `queue roadmap` gains from the index and, through its forecast, from the evidence
+  caches. Spec front matter and org files are still parsed on each run (see Split remainders).
 - **YAML:** `yamlio.safe_load` in place of `yaml.safe_load`; same errors.
 
 ## Alternatives considered
@@ -74,15 +90,15 @@ file name; Python 3.12 keeps working.
 
 ## Acceptance criteria
 
-- [ ] With an index present, a listing parses only live, new or changed `state.json` files.
-- [ ] A deleted, corrupt or other-version index gives the same listing and is rebuilt.
-- [ ] `queue_payload` calls `list_campaigns` once.
-- [ ] `_last_seq` reads a bounded tail of a well-formed ledger.
+- [x] With an index present, a listing parses only live, new or changed `state.json` files.
+- [x] A deleted, corrupt or other-version index gives the same listing and is rebuilt.
+- [x] `queue_payload` calls `list_campaigns` once (filtered dependency lookups aside).
+- [x] `_last_seq` reads a bounded tail of a well-formed ledger.
 - [ ] A second run of forecast, roadmap, waits and gate stats on unchanged data parses no source
       record again; after an append only the new lines are parsed.
-- [ ] JSON of `queue status`, forecast, roadmap and gate stats equals the previous code on the same
+- [x] JSON of `queue status`, forecast, roadmap and gate stats equals the previous code on the same
       data, apart from times that move by nature.
-- [ ] No `yaml.safe_load` is left under `agentic/` outside the excluded modules.
+- [x] No `yaml.safe_load` is left under `agentic/` outside the excluded modules.
 
 ## Test plan
 
@@ -93,13 +109,38 @@ file name; Python 3.12 keeps working.
   scratch directory), one heavy command at a time, compare CPU time and JSON before and after.
 - **Regression guard:** existing store, queue, forecast, roadmap, waits and gate-stats tests.
 
+Executed: `tests/test_incremental_reads.py` (new). With the direct tests of the edited modules,
+1523 passed and 3 failed only because `TMPDIR` was inside the repository (all 3 pass with it
+outside). After the later idea filter, 145 passed in the files that reach it.
+
+Manual, on real data read-only (a shadow data dir of links, its `forecast/` copied), installed
+interpreter with libyaml, load average about 20, CPU user+sys seconds, previous code then new
+code with filled caches:
+
+| command | before | after |
+| --- | --- | --- |
+| `queue_payload` after imports | 1.34 | 0.15 |
+| `queue status --json` | 2.7-3.6 | 1.2-2.3 |
+| `queue forecast --json` | 8.1-10.2 | 2.2-3.0 |
+| `queue roadmap --json` | 8.1 | 7.4 |
+| `projects waits Meta-Tools --json` | 9.4-10.8 | 2.7-3.0 |
+| `gate stats --json` | 2.9-3.2 | 1.2 |
+
+The first run with empty caches costs about what it did before (`queue forecast` 7.4,
+`projects waits` 5.2, `gate stats` 4.1). Outputs match the previous code: waits of all 488
+campaigns with a fixed `now` are identical, `gate stats` and `queue roadmap` JSON are identical,
+`queue status` and `queue forecast` differ only in values that move with time.
+
 ## Rollout / migration
 
 No data move.
 
 ## Split remainders
 
-None.
+- `queue roadmap` still spends its time outside the files this spec owns or on inputs it does not
+  cache: org file discovery (`org.py`), spec front matter in `identity.py` and `roadmap_view`, and
+  repeated full listings from `plan_add` and the epic map. A second run therefore parses those
+  source files again.
 
 ## Definition of done
 

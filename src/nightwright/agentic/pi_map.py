@@ -14,6 +14,7 @@ from pathlib import Path
 
 import yaml
 
+from .. import yamlio
 from .profiles import EFFORTS, MODEL_ALIASES, deep_merge
 
 SCHEMA_ID = "nw.pi_map.v1"
@@ -115,7 +116,7 @@ def _read_file(path: Path, *, origin, required: bool) -> dict:
             raise ValueError(f"{origin}: missing {path}")
         return {}
     try:
-        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        doc = yamlio.safe_load(path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as e:
         raise ValueError(f"{origin}: not valid YAML ({e})") from e
     _coerce_thinking_levels(doc)

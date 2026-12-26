@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from .. import paths
+from .. import paths, yamlio
 from . import executors as EX
 
 SCHEMA = "nw.worker.config_set.result.v1"
@@ -188,7 +188,7 @@ def _load_mapping(path: Path) -> tuple[dict | None, str | None]:
     if not raw.strip():
         return {}, None
     try:
-        doc = yaml.safe_load(raw.decode("utf-8"))
+        doc = yamlio.safe_load(raw.decode("utf-8"))
     except yaml.YAMLError:
         return None, "config.yaml is not valid YAML"
     if doc is None:

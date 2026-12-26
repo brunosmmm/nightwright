@@ -14,6 +14,7 @@ import re
 import subprocess
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from ..legacy import schema_ok
+from .. import yamlio
 
 import yaml
 
@@ -499,7 +500,7 @@ def raw_project_doc(repo_root) -> dict:
     """Parse a `.nw/project.yaml` without validation (SPEC-0490 cadence predicate)."""
     path = config_path(repo_root)
     try:
-        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        doc = yamlio.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):
         return {}
     return doc if isinstance(doc, dict) else {}
@@ -514,7 +515,7 @@ def load_project_config(path):
     """Parse, validate and default a `.nw/project.yaml`. Raises ValueError on any problem."""
     path = Path(path)
     try:
-        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        doc = yamlio.safe_load(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise ValueError(f"no project config at {path}")
     except yaml.YAMLError as e:

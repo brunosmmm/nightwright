@@ -17,7 +17,7 @@ from types import MappingProxyType
 
 import yaml
 
-from .. import paths
+from .. import paths, yamlio
 from . import persona_registry as PR
 from . import personas as PS
 
@@ -130,7 +130,7 @@ def _read_file(path: Path, layer: str, origin: str, directory: Path) -> Declared
         put("<file>", "resolves outside its directory")
         return d
     try:
-        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        doc = yamlio.safe_load(path.read_text(encoding="utf-8"))
     except (yaml.YAMLError, OSError, UnicodeDecodeError) as e:
         put("<file>", " ".join(str(e).split()))
         return d
