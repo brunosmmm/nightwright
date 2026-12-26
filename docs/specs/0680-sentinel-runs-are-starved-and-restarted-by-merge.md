@@ -73,7 +73,9 @@ project P:
 3. If a routine run holds the runner's sentinel slot, the runner cuts it. It stays due and runs
    later. This amends SPEC-0633 decision 2 in one case: an awaited run, which a merge may have
    made due, cuts a routine run.
-4. An awaited run that did not finish (crash or failure to run) is retried after 300 s.
+4. An awaited run that did not finish is retried after 300 s instead of an hour. A fix merge
+   (a moved base for the sentinel, `forced` for a cadence job) retries at once, and a
+   sentinel run lost to a runner death is not held back.
 
 Nothing changes while no episode is open, or with `agentic.red_main.enabled` false.
 
@@ -91,7 +93,10 @@ None, without starting it. It looks in this order:
   (`RM.cadence_job`), where that job is due (below).
 
 A project whose run lock is held is skipped, except the project of the runner's own flight in
-the preemption case. Errors are journalled once per reason, as in the routine paths.
+the preemption case. For a cadence job the check is `CAD.pick(..., only=job)`, which
+reconciles a crash-left `inflight`; only for the project of a flight in progress is it
+`CAD.awaited_due` (see *Preemption*). Errors are journalled once per reason, as in the routine
+paths.
 
 `_sentinel_step` then works as follows:
 
@@ -140,13 +145,31 @@ it.
 
 `sentinel.AWAITED_RETRY_S = 300`, a module constant.
 
-- Sentinel: `SN.backoff` takes `awaited: bool = False`. With it, a last run with `ok` None
-  (failed) is held back for `AWAITED_RETRY_S` instead of `RETRY_S`. Green, cleared and red
-  results are unchanged.
-- Cadence: an awaited job is due when `due(...)` says so, or, with reason `retry`, when its row
-  has `last_run_at` set, `last_ok` None and `AWAITED_RETRY_S` has passed, whether or not the
-  base moved. `CAD.pick` takes `only: str | None = None`, which restricts it to that job and
-  applies this rule after `reconcile`. `awaited_due` applies the same rule.
+**Sentinel.** `SN.backoff` takes `awaited: bool = False`. With it, only a last record with `ok`
+None (the run raised, or ended with no verdict) is held for `AWAITED_RETRY_S` instead of
+`RETRY_S`, and only at an unmoved or unrecorded base. A moved base runs at once. Green, cleared
+and red results are unchanged. A runner death writes no record, so the run restarts on the next
+tick on which it is due, unless an earlier record holds it.
+
+**Cadence.** For an awaited job whose row has `last_run_at` set and `last_ok` None:
+
+- with `forced` set (a fix merge), it is due at once;
+- otherwise it is not due before `last_run_at` + `AWAITED_RETRY_S`, whatever the schedule or
+  base says, and is due with reason `retry` from then on.
+
+Every other awaited row follows `due(...)` unchanged. A crash-left `inflight` gets its
+`last_run_at` when `reconcile` records it, so its 300 s start there. `CAD.pick` takes
+`only: str | None = None`, which restricts it to that job and applies this rule after
+`reconcile`. `awaited_due` applies the same rule. The routine `_cadence_scan` cannot start the
+awaited job early: when `pick` without `only` considers that job, the same rule applies to it.
+
+**Cadence failure before `begin`.** `cadence.run_held` prepares the worktree before `begin`, so
+a failure there (`worktrees.setup` or a git error) records nothing today and leaves `forced`
+set. When the run is awaited (`RM.waits_on`) and its `stop` is not set (a stop or a cut is an
+interruption, not a failure), `run_held` records it in the job's row before re-raising:
+`last_run_at` now, `last_ok` None, `last_error` the exception, `forced` False. `merges_since`,
+`paths_hit`, `last_run_sha` and the green fields are not touched. Both scan paths then hold the
+job for `AWAITED_RETRY_S`. Runs that are not awaited behave as today.
 
 A run that keeps failing is then retried every 5 minutes, each failure journalled. That is
 accepted: every non-fix merge of the project is held until it succeeds.
@@ -186,11 +209,20 @@ a gate slot" sentence gains the awaited-run exception (start, priority, preempti
       run starts after the harvest.
 - [ ] No flight is cut when it is itself awaited or adopted, or when no awaited run could start
       (not due, backed off, run lock held by another process).
-- [ ] The preemption check leaves the cadence state file unchanged, the flight's `inflight`
-      included.
-- [ ] An awaited sentinel or cadence run that failed or crashed is not restarted before 300 s
-      and is restarted after it, for cadence also when the base has moved; a red result still
-      waits `RETRY_S`, and a non-awaited run keeps today's timing.
+- [ ] The preemption check leaves the cadence state file of the flight's project unchanged, the
+      flight's `inflight` included.
+- [ ] An awaited sentinel run that raised is not restarted before 300 s at an unmoved or
+      unrecorded base and is restarted after it; at a moved base it restarts at once; a runner
+      death adds no hold.
+- [ ] An awaited cadence job whose last run failed or crashed (crash: from the time `reconcile`
+      records it) is not restarted before 300 s, at an unmoved or moved base and with a schedule
+      trigger due, and is restarted with reason `retry` after it; with `forced` set it restarts
+      at once.
+- [ ] An awaited cadence run that raises during worktree preparation records `last_run_at`,
+      `last_ok` None and `last_error` and clears `forced`; it is not restarted, and cuts no
+      routine flight, before 300 s. With its stop set, nothing is recorded.
+- [ ] A red result at an unmoved base still waits `RETRY_S`, and a non-awaited run keeps
+      today's timing.
 - [ ] With `agentic.red_main.enabled` false, start order, priority, preemption and retry are as
       before this spec.
 - [ ] The product page describes the awaited-run exception.
@@ -203,12 +235,16 @@ a gate slot" sentence gains the awaited-run exception (start, priority, preempti
   - `tests/test_agentic_sentinel.py`: awaited sentinel start with a waiter marker and with an
     unstarted `GATING` campaign, and no start without an episode; order against a routine run
     and the `awaited` field; preemption of a routine flight, and no cut of an awaited, adopted
-    or lock-blocked case; `backoff(awaited=True)` before and after 300 s for failed, red and
-    green last runs; red-main disabled.
+    or lock-blocked case; `backoff(awaited=True)` before and after 300 s for a raised run at
+    unmoved, unrecorded and moved base, for red and green last runs, and with no record;
+    red-main disabled.
   - `tests/test_agentic_cadence_run.py`: awaited cadence start past waiters and past an earlier
     forced job (`pick(only=...)`); preemption of a routine job of the same project, with
-    `forced` restored and the state file unchanged by `awaited_due`; crash-left `inflight`
-    retried after 300 s, at the same and at a moved base.
+    `forced` restored and the state file unchanged by `awaited_due`; failed and crash-left
+    rows not due before 300 s at the same and at a moved base with a schedule trigger due,
+    `retry` after it, `forced` at once; a forced awaited job whose worktree preparation raises
+    is not restarted, and cuts no routine flight, before 300 s, and records nothing when its
+    stop is set.
   - `tests/test_gate_slots.py`: `acquire(priority=1)` outranks an earlier default waiter;
     `priority=None` is unchanged. In the sentinel and cadence modules, assert the priority each
     run passes to `acquire`.
