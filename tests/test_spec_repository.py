@@ -100,6 +100,9 @@ def counts(world, monkeypatch):
     monkeypatch.setattr(os, "scandir", scandir)
     monkeypatch.setattr(SM, "load_yaml", load)
     monkeypatch.setattr(S, "reconcile_ideas", reconcile)
+    # work names (SPEC-0682) read specs and ideas through identity.py's own cached link map
+    monkeypatch.setattr("nightwright.identity.link_map",
+                        lambda cfg: {"specs": {}, "ideas": {}, "unreadable": False})
     O.load_tasks(world["cfg"])                      # the task parse is not what is counted
     seen.clear()
     return seen
