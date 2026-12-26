@@ -28,6 +28,7 @@ def env(tmp_path, monkeypatch):
     cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
     monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
     monkeypatch.delenv("NW_MAILBOX_ADDR", raising=False)
+    monkeypatch.setattr(O, "_git_cache", {})     # tmp paths and commit shas can repeat across tests
     ideas = [OW.add_idea(cfg, f"idea {n}")[2] for n in "abcd"]
     return cfg, repo, ideas
 
