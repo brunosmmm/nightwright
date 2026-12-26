@@ -10,6 +10,7 @@ tags: [agentic, conductor, queue]
 depends_on: [SPEC-0546]
 supersedes: [SPEC-0542]
 source_idea: IDEA-1159
+parent: none
 ---
 
 ## Context

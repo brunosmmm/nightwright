@@ -9,6 +9,7 @@ milestone: "M9: agentic workflow"
 kind: epic
 tags: [agentic, gates, testing, performance, sentinel, cadence]
 depends_on: [SPEC-0328, SPEC-0359, SPEC-0378, SPEC-0379, SPEC-0381, SPEC-0420, SPEC-0421]
+source_idea: none
 ---
 
 ## Context

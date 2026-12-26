@@ -8,6 +8,7 @@ updated: 2026-11-12
 parent: SPEC-0552
 depends_on: [SPEC-0468, SPEC-0555, SPEC-0596]
 tags: [agentic, review, safety]
+source_idea: none
 ---
 
 ## Context

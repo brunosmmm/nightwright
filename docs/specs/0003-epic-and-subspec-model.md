@@ -9,6 +9,8 @@ milestone: "M0: process"
 kind: feature
 tags: [process, tooling]
 depends_on: [SPEC-0000, SPEC-0002]
+source_idea: none
+parent: none
 ---
 
 ## Context

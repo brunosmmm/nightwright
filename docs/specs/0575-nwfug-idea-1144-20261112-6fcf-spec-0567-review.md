@@ -9,6 +9,7 @@ source_idea: IDEA-1324
 kind: feature
 depends_on: [SPEC-0567, SPEC-0472]
 tags: [agentic, history, tests]
+parent: none
 ---
 
 ## Context

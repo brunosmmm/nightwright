@@ -8,6 +8,7 @@ updated: 2026-10-26
 kind: feature
 source_idea: IDEA-259
 tags: [agentic, spec-write, bug]
+parent: none
 ---
 
 ## Context

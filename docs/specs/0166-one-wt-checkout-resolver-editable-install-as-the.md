@@ -9,6 +9,7 @@ milestone: "M1: packaging"
 kind: feature
 tags: [packaging, install, skills, bug]
 source_idea: IDEA-001
+parent: none
 ---
 
 ## Context

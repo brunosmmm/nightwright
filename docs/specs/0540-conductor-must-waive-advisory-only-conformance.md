@@ -9,6 +9,7 @@ kind: feature
 source_idea: IDEA-1160
 tags: [agentic, conductor, review]
 depends_on: [SPEC-0203, SPEC-0214, SPEC-0422, SPEC-0468]
+parent: none
 ---
 
 ## Context

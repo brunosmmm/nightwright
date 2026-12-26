@@ -26,6 +26,7 @@ import yaml
 
 from .. import postmerge as PM
 from .. import specs as SP
+from ..spec_links import KEYS, is_none, raw_value
 from ..specmeta import sections, split_frontmatter
 from ..verify import verify_spec_file
 from . import auto_decisions as AD
@@ -272,11 +273,22 @@ def _unstamp(text: str, stamped) -> str:
     return "\n".join(lines)
 
 
+def _added_links(old: str, new: str) -> list:
+    """SPEC-0707: the link keys the accepted copy lacks, which the worktree spec may add. Not
+    `source_idea: none` beside a `source_request`."""
+    before, after = split_frontmatter(old)[0], split_frontmatter(new)[0]
+    if not (isinstance(before, dict) and isinstance(after, dict)):
+        return []
+    return [k for k in KEYS if not raw_value(before, k) and not (
+        k == "source_idea" and is_none(after, k) and raw_value(after, "source_request"))]
+
+
 def spec_drift(old: str, new: str, *, drop: tuple[str, ...] = (), stamped=()) -> list[str]:
     """Unified-diff hunks of governing changes between the accepted spec (`old`) and the
     worktree spec (`new`); empty ⇔ only allowed edits."""
     if stamped:             # SPEC-0702: the accepted copy may be a re-snapshot of a stamped spec
         old, new = _unstamp(old, stamped), _unstamp(new, stamped)
+    drop = (*drop, *_added_links(old, new))
     a = _normalize_spec(old, drop=drop).splitlines()
     b = _normalize_spec(new, drop=drop).splitlines()
     if a == b:

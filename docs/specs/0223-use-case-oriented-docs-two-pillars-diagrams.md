@@ -10,6 +10,7 @@ kind: feature
 parent: SPEC-0148
 tags: [docs, agentic, ideas]
 supersedes: [SPEC-0218]
+source_idea: none
 ---
 
 ## Context

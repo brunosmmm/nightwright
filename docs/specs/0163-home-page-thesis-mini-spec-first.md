@@ -9,6 +9,8 @@ milestone: "M8: product documentation"
 kind: feature
 tags: [docs]
 depends_on: [SPEC-0142, SPEC-0155, SPEC-0162]
+source_idea: none
+parent: none
 ---
 
 ## Context

@@ -9,6 +9,7 @@ kind: feature
 source_idea: IDEA-1203
 tags: [tui, agentic, observability]
 depends_on: [SPEC-0477]
+parent: none
 ---
 
 ## Context

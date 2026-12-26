@@ -10,6 +10,7 @@ kind: feature
 tags: [cli, reporting, topics, ergonomics]
 source_idea: IDEA-014
 depends_on: [SPEC-0027]
+parent: none
 ---
 
 ## Context

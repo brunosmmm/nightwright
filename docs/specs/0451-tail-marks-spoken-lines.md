@@ -6,6 +6,8 @@ owner: user
 created: 2026-11-07
 tags: [agentic, herdr]
 depends_on: [SPEC-0447]
+source_idea: IDEA-1023
+parent: none
 ---
 
 ## Context

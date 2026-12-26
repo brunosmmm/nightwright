@@ -9,6 +9,7 @@ source_idea: IDEA-290
 milestone: "M5: interactive desk"
 tags: [ideas, workflow, lifecycle, tui]
 depends_on: [SPEC-0041, SPEC-0055, SPEC-0073, SPEC-0078]
+parent: none
 ---
 
 ## Context

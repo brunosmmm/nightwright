@@ -411,7 +411,8 @@ def test_write_rules_and_front_matter_must_depend_on():
     assert "`depends_on` must include: SPEC-0003 (prerequisite IDEA-1)" in rules
     assert "must include" not in SW.write_rules(
         "write", {**sw, "must_depend_on": []}, {"id": "IDEA-2"}, None)
-    fm = {"id": "SPEC-0005", "status": "proposed", "source_idea": "IDEA-2", "owner": "user"}
+    fm = {"id": "SPEC-0005", "status": "proposed", "source_idea": "IDEA-2", "owner": "user",
+          "parent": "none"}
     idea = {"id": "IDEA-2"}
     want = "front matter: depends_on must include SPEC-0003 (prerequisite IDEA-1)"
     assert SW._front_matter_problems(fm, "SPEC-0005", idea, sw["must_depend_on"]) == [want]

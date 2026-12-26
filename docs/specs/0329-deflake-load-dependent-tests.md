@@ -10,6 +10,7 @@ kind: feature
 source_idea: IDEA-553
 tags: [tests, flaky, agentic, tui, org]
 depends_on: [SPEC-0269]
+parent: none
 ---
 
 ## Context

@@ -11,6 +11,7 @@ tags: [cli, ideas, specs, workflow]
 depends_on: [SPEC-0067]
 # supersedes: []
 # superseded_by: SPEC-NNNN
+parent: none
 ---
 
 ## Context

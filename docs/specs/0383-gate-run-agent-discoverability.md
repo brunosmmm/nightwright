@@ -5,6 +5,8 @@ status: done
 owner: user
 created: 2026-11-02
 tags: [docs, agents, gate]
+source_idea: none
+parent: none
 ---
 
 ## Context

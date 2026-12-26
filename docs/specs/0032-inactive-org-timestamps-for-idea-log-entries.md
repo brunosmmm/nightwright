@@ -10,6 +10,7 @@ kind: feature
 tags: [ideas, org, explore, ergonomics]
 source_idea: IDEA-020
 depends_on: [SPEC-0031]
+parent: none
 ---
 
 ## Context

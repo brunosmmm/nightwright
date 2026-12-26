@@ -10,6 +10,7 @@ kind: feature
 tags: [agentic, workers, slurm, ops]
 depends_on: [SPEC-0354, SPEC-0385, SPEC-0503]
 source_idea: IDEA-1164
+parent: none
 ---
 
 ## Context

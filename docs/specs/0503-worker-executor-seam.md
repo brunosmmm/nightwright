@@ -9,6 +9,7 @@ milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, workers, slurm, refactor]
 depends_on: [SPEC-0340, SPEC-0341]
+source_idea: none
 ---
 
 ## Context

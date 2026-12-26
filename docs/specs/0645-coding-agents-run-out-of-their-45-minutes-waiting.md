@@ -9,6 +9,7 @@ updated: 2026-12-23
 kind: feature
 source_idea: IDEA-1593
 depends_on: [SPEC-0378]
+parent: none
 ---
 
 ## Context

@@ -7,6 +7,7 @@ owner: user
 created: 2026-10-27
 source_idea: IDEA-070
 tags: [agentic, git, worktrees, cli]
+parent: SPEC-0169
 ---
 
 ## Context

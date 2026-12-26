@@ -9,6 +9,7 @@ kind: feature
 tags: [agentic, campaign, export, analytics]
 source_idea: IDEA-422
 depends_on: [SPEC-0236, SPEC-0303]
+parent: none
 ---
 
 ## Context

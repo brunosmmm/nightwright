@@ -7,6 +7,7 @@ created: 2026-12-22
 updated: 2026-12-22
 kind: feature
 source_idea: IDEA-1216
+parent: none
 ---
 
 ## Context

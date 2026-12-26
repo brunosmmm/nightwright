@@ -9,6 +9,7 @@ kind: feature
 source_idea: IDEA-1569
 tags: [agentic, conductor, queue]
 depends_on: [SPEC-0232, SPEC-0302, SPEC-0540, SPEC-0629]
+parent: none
 ---
 
 ## Context

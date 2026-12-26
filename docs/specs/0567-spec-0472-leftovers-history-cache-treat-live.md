@@ -9,6 +9,7 @@ source_idea: IDEA-1144
 kind: feature
 depends_on: [SPEC-0472, SPEC-0536]
 tags: [agentic, observability, history]
+parent: none
 ---
 
 ## Context

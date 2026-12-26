@@ -10,6 +10,7 @@ kind: feature
 tags: [skills, export, outbound, ergonomics]
 source_idea: IDEA-056
 depends_on: [SPEC-0015, SPEC-0017, SPEC-0041]
+parent: none
 ---
 
 ## Context

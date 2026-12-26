@@ -9,6 +9,7 @@ milestone: "M9: agentic workflow"
 kind: feature
 tags: [agentic, queue]
 source_idea: IDEA-1024
+parent: none
 ---
 
 ## Context

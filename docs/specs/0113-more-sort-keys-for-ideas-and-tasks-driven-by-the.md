@@ -10,6 +10,7 @@ depends_on: [SPEC-0094, SPEC-0110]
 milestone: "M5: interactive desk"
 source_idea: IDEA-145
 tags: [cli, tui, ideas, sort]
+parent: none
 ---
 
 ## Context

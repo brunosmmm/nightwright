@@ -9,6 +9,7 @@ milestone: "M9: agentic workflow"
 kind: feature
 tags: [agentic, herdr, gates, tests, reliability]
 source_idea: IDEA-1136
+parent: none
 ---
 
 ## Context

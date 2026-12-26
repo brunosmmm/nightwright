@@ -7,6 +7,8 @@ owner: user
 created: 2026-11-02
 updated: 2026-11-02
 tags: [workers, remote-gates, gate-slots]
+source_idea: none
+parent: none
 ---
 
 ## Context

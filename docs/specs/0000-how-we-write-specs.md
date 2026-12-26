@@ -8,6 +8,8 @@ updated: 2026-07-16
 milestone: "M0: process"
 kind: policy
 tags: [process]
+source_idea: none
+parent: none
 ---
 
 ## Context

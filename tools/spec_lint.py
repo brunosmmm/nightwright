@@ -20,6 +20,7 @@ Checks:
  10. accepted / in-progress / done specs have no leftover template placeholders (SPEC-0188)
  11. no two spec files share an id or a 4-digit filename prefix (SPEC-0274)
  12. an epic marked done has no unticked Breakdown box and no open split remainder (SPEC-0665)
+ 13. `source_idea` and `parent` are present, `none` included (SPEC-0707)
 """
 import argparse
 import collections
@@ -40,8 +41,10 @@ if _LINKS.is_file():
     _module = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_module)
     link_value = _module.link_value
+    missing_link_keys = _module.missing_link_keys
+    missing_link_message = _module.missing_link_message
 else:                                       # a copy of the linter outside the checkout
-    from nightwright.spec_links import link_value
+    from nightwright.spec_links import link_value, missing_link_keys, missing_link_message
 
 ROOT = Path(__file__).resolve().parent.parent
 SPECS = ROOT / "docs" / "specs"
@@ -369,6 +372,8 @@ def validate(specs):
             jsonschema.validate(_normalize(fm), schema)
         except jsonschema.ValidationError as e:
             err(s, f"schema: {e.message}")
+        for key in missing_link_keys(fm):  # 13
+            err(s, missing_link_message(key))
         if s["num"] and s["id"] != f"SPEC-{s['num']}":  # 2
             err(s, f"id {s['id']!r} does not match filename number {s['num']}")
         for sec in REQUIRED_SECTIONS:  # 3

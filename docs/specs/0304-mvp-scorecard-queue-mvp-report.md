@@ -10,6 +10,7 @@ kind: feature
 parent: SPEC-0298
 depends_on: [SPEC-0299, SPEC-0300, SPEC-0301]
 tags: [agentic, conductor, metrics, mvp]
+source_idea: none
 ---
 
 ## Context

@@ -8,6 +8,7 @@ created: 2026-11-09
 kind: feature
 tags: [agentic, permissions, conductor]
 source_idea: IDEA-1071
+parent: none
 ---
 
 ## Context

@@ -9,6 +9,7 @@ kind: feature
 tags: [digest, notify]
 depends_on: [SPEC-0232]
 source_idea: IDEA-1499
+parent: none
 ---
 
 ## Context

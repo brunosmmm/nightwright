@@ -10,6 +10,7 @@ kind: feature
 tags: [ideas, skills, ergonomics, workflow]
 source_idea: IDEA-011
 depends_on: [SPEC-0012, SPEC-0013, SPEC-0017, SPEC-0023]
+parent: none
 ---
 
 ## Context

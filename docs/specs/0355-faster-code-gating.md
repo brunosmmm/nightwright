@@ -11,6 +11,7 @@ kind: feature
 source_idea: IDEA-649
 tags: [agentic, gates, close, merge, tests]
 depends_on: [SPEC-0289, SPEC-0328, SPEC-0350]
+parent: none
 ---
 
 ## Context

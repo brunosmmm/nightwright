@@ -10,6 +10,8 @@ kind: feature
 milestone: "M9: agentic workflow"
 tags: [agentic, dashboard, performance]
 depends_on: [SPEC-0656]
+source_idea: none
+parent: none
 ---
 
 ## Context

@@ -2,7 +2,7 @@
 id: SPEC-0707
 title: "Require idea and epic links in specs"
 short_title: "Require spec links"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -164,30 +164,30 @@ open whose spec lacks a key gets the lint error at its next gate and may add the
 
 ## Acceptance criteria
 
-- [ ] `spec_lint` reports an error for each missing key at every status, and none for a `none`
+- [x] `spec_lint` reports an error for each missing key at every status, and none for a `none`
       value, a `source_request` spec without `source_idea`, or an epic without `parent`.
-- [ ] `outbox_lint` does the same with code `link-keys`.
-- [ ] `SCHEMA.md` states the rule for internal and outbound specs.
-- [ ] Both templates have both keys, and every scaffold variant (internal and outbound, feature and
+- [x] `outbox_lint` does the same with code `link-keys`.
+- [x] `SCHEMA.md` states the rule for internal and outbound specs.
+- [x] Both templates have both keys, and every scaffold variant (internal and outbound, feature and
       epic, with and without an idea) produces exactly one line per key with the table's value,
       also from a template without the lines.
-- [ ] No writer or template substitution produces `source_idea: none` beside `source_request`.
-- [ ] Spec write, revise and split are rejected when a key is missing or differs from the table,
+- [x] No writer or template substitution produces `source_idea: none` beside `source_request`.
+- [x] Spec write, revise and split are rejected when a key is missing or differs from the table,
       and their rules text states the expected values.
-- [ ] The close step and amend mode accept the addition of an absent `source_idea` or `parent`,
+- [x] The close step and amend mode accept the addition of an absent `source_idea` or `parent`,
       and still reject a change or removal of an existing value. Both reject adding
       `source_idea: none` to a spec with `source_request`, and amend mode rejects an added value
       that differs from the amend row.
-- [ ] A spec approved without a link key stays admissible after the key is added; a changed
+- [x] A spec approved without a link key stays admissible after the key is added; a changed
       existing value or any other edit makes the review stale. Adding a key does not turn an
       unapplied `revise` into an applied one.
-- [ ] After a key is added, `nw spec review --show`, `nw spec reviews`, the revise-pending `stale`
+- [x] After a key is added, `nw spec review --show`, `nw spec reviews`, the revise-pending `stale`
       flag and the split review comparison in `queue.py` still treat the review as current.
-- [ ] The `nw-native` export of an outbox spec is byte-identical before and after the keys are
+- [x] The `nw-native` export of an outbox spec is byte-identical before and after the keys are
       added.
-- [ ] `python3 tools/spec_lint.py` exits 0 on this repository; the diff to other specs holds only
+- [x] `python3 tools/spec_lint.py` exits 0 on this repository; the diff to other specs holds only
       link lines (and any reopened epic's `status`); hand-filled values are recorded with reasons.
-- [ ] Every file in the repair's `changes[].path` is under the campaign worktree, and
+- [x] Every file in the repair's `changes[].path` is under the campaign worktree, and
       `git -C <main checkout> status --porcelain` shows nothing new; the only write outside the
       worktree is the repair's backup under `<data_dir>/link-repair/`.
 - [ ] (post-merge) The real outbox specs have no `link-keys` error. Check: run
@@ -219,6 +219,55 @@ open whose spec lacks a key gets the lint error at its next gate and may add the
 - **Regression guard:** the existing spec, close, spec-review, export, identity and links tests
   pass at the queue's gates.
 
+### Test record (2026-12-26)
+
+- New `tests/test_spec_link_keys.py`; extended `tests/test_agentic_spec_writer.py` (write,
+  revise, amend and split, request-only and a split of a `source_request` spec). Final run of 16
+  files (the new one, spec writer, split, split queue, review loop, spec review, close, close
+  regenerate, identity, export, outbox lint, links repair, idea ordering, source request,
+  post-merge, assoc): 887 passed.
+- Fixtures that are linted got the two keys. Expectations changed with the rule: a request-only
+  spec with `source_idea: none` is now rejected, and an unresolved `:EPIC:` writes `parent: none`.
+- `tests/test_agentic_queue.py -k merge_reconcile`: 8 failures, the same 8 on an untouched copy of
+  `HEAD`. Not from this change and not fixed here.
+- `python3 tools/spec_lint.py` and `python3 tools/test_tiers.py --check` exit 0.
+- The affected tests were left to gating.
+- Manual: the repair plan had 114 `source_idea` and 303 `parent` changes and skipped 39 `parent`
+  (303 + 39 = 342), matching the 114 and 342 in *Context*. Every `changes[].path` was under the
+  worktree; `--yes` reported 0 failed, with its backup under `<data_dir>/link-repair/`. The main
+  checkout's `git status --porcelain` showed the same single entry (`.nw-worktrees/`) before and
+  after. The diff of the other specs is 342 `parent` lines and 114 `source_idea` lines.
+
+### As shipped
+
+Hand-filled values (one group: key `parent`, value `none`, skip reason `reused_id`):
+
+  SPEC-0030, SPEC-0031, SPEC-0032, SPEC-0033, SPEC-0035, SPEC-0041, SPEC-0042, SPEC-0054,
+  SPEC-0058, SPEC-0059, SPEC-0069, SPEC-0080, SPEC-0081, SPEC-0095, SPEC-0097, SPEC-0105,
+  SPEC-0106, SPEC-0107, SPEC-0108, SPEC-0109, SPEC-0110, SPEC-0111, SPEC-0112, SPEC-0113,
+  SPEC-0114, SPEC-0115, SPEC-0116, SPEC-0117, SPEC-0127, SPEC-0128, SPEC-0129, SPEC-0130,
+  SPEC-0134, SPEC-0135, SPEC-0136, SPEC-0137, SPEC-0138, SPEC-0140, SPEC-0159
+
+  Evidence: no epic's Breakdown names them, none of their texts claims a parent (SPEC-0105, 0106
+  and 0107 say they are deliberately not children of SPEC-0098, SPEC-0127 that it is not one of
+  SPEC-0123; SPEC-0405 only cites SPEC-0115 and 0129 as background), and the commits that added
+  them (38b917d8, 510d4e39, 5d5e2731, 02ab522f, cb203087) name no epic.
+
+No epic needed `source_idea` by hand (the repair wrote it) and none was reopened. The repair wrote
+`source_idea: none` on SPEC-0351, 0373, 0390 and 0391 although the commits that added them name an
+idea; they were not skips, so they were left as the repair rules decided.
+
+Differences from the Design and points it left open:
+
+- `spec_write.snapshot` records `refused_links`: a key the worktree's `spec.schema.json` does not
+  know, or whose `none` it rejects, is neither required nor asked for by write, revise, amend or
+  split (from the spec review).
+- A split record made before this change requires no `source_request` on the parts.
+- `check_admissible` and `show_payload` take the stored review of the exact hash, else the newest
+  of the stripped hashes.
+- The internal scaffolder writes `source_request` right after the `source_idea` line.
+- `spec_links.missing_link_keys` holds the rule once for `spec_lint` and `outbox_lint`.
+
 ## Rollout / migration
 
 The rule, writers, exceptions and repaired specs land in one merge. After it, run the post-merge
@@ -232,10 +281,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

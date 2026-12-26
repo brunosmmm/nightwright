@@ -10,6 +10,7 @@ kind: feature
 tags: [agentic, gates, slurm, cli]
 depends_on: [SPEC-0381, SPEC-0504]
 source_idea: IDEA-1314
+parent: none
 ---
 
 ## Context

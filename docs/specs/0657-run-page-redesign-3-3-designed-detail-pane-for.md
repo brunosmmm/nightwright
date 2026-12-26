@@ -10,6 +10,7 @@ kind: feature
 tags: [dashboard]
 depends_on: [SPEC-0647, SPEC-0650]
 source_idea: IDEA-1606
+parent: none
 ---
 
 ## Context

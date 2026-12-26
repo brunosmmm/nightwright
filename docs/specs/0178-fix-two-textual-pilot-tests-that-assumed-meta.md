@@ -10,6 +10,7 @@ kind: feature
 tags: [tests, hygiene, tui]
 source_idea: IDEA-042
 depends_on: [SPEC-0165]
+parent: none
 ---
 
 ## Context

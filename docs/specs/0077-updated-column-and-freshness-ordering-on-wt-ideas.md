@@ -9,6 +9,7 @@ source_idea: IDEA-092
 milestone: "M4: cli ergonomics"
 tags: [cli, ideas, ergonomics]
 depends_on: [SPEC-0075, SPEC-0076]
+parent: none
 ---
 
 ## Context

@@ -8,6 +8,7 @@ updated: 2026-11-12
 kind: feature
 tags: [specs, provenance]
 source_idea: IDEA-1161
+parent: none
 ---
 
 ## Context

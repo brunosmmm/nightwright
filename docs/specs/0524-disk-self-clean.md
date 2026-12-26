@@ -9,6 +9,8 @@ milestone: "M9: agentic workflow"
 kind: feature
 tags: [agentic, disk, tests, bug]
 depends_on: [SPEC-0287, SPEC-0381]
+source_idea: none
+parent: none
 ---
 
 ## Context

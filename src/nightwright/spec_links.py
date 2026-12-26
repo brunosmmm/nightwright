@@ -5,6 +5,7 @@ through `link_value`; only `nightwright.identity` tells `none` from a missing li
 `tools/spec_lint.py` loads this file by path, without the package."""
 
 NONE = "none"
+KEYS = ("source_idea", "parent")
 
 
 def raw_value(mapping, key) -> str:
@@ -21,3 +22,15 @@ def link_value(mapping, key) -> str | None:
     """The stripped value of a link field, or None when it is absent or `none`."""
     value = raw_value(mapping, key)
     return None if not value or value.lower() == NONE else value
+
+
+def missing_link_keys(mapping) -> list:
+    """SPEC-0707: the required link keys a spec lacks (line absent or value empty). `source_idea`
+    is not required beside a `source_request`, nor `parent` on an epic."""
+    exempt = {"source_idea": bool(raw_value(mapping, "source_request")),
+              "parent": raw_value(mapping, "kind") == "epic"}
+    return [k for k in KEYS if not exempt[k] and not raw_value(mapping, k)]
+
+
+def missing_link_message(key) -> str:
+    return f"missing '{key}' (write `{key}: {NONE}` to record that there is none)"

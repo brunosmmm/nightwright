@@ -10,6 +10,8 @@ kind: feature
 milestone: "M9: agentic workflow"
 tags: [agentic, remote, workers, gates]
 depends_on: [SPEC-0600]
+source_idea: none
+parent: none
 ---
 
 ## Context

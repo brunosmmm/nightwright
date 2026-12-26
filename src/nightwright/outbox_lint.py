@@ -21,6 +21,7 @@ from . import export_schemes as ES
 from . import specmeta
 from .export_schemes.canonical import (has_outcome_signal, missing_outcome_problem,
                                        parse_canonical)
+from .spec_links import missing_link_keys, missing_link_message
 from .specs import _proj_code
 
 SPEC_FILE_RE = re.compile(r"^[A-Za-z0-9]+-\d{4}-.+\.md$")
@@ -206,6 +207,9 @@ def lint_file(path, *, cfg=None, siblings=None):
     if kind is not None and kind not in KINDS:
         add("error", "status", f"kind {kind!r} is not one of {', '.join(KINDS)}")
     kind = kind if kind in KINDS else "feature"
+
+    for key in missing_link_keys(fm):  # SPEC-0707
+        add("error", "link-keys", missing_link_message(key))
 
     # 5 sections
     secs = specmeta.sections(body)

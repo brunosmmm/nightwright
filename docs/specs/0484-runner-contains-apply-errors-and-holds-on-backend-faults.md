@@ -8,6 +8,8 @@ updated: 2026-11-09
 milestone: "M9: agentic workflow"
 kind: feature
 tags: [agentic, queue, runner, resilience, cursor]
+source_idea: none
+parent: none
 ---
 
 ## Context

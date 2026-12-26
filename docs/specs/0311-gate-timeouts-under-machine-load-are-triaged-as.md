@@ -8,6 +8,7 @@ updated: 2026-10-30
 kind: feature
 source_idea: IDEA-432
 tags: [agentic, gates, queue]
+parent: none
 ---
 
 ## Context

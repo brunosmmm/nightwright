@@ -10,6 +10,7 @@ kind: feature
 tags: [agentic, runner, pi]
 depends_on: [SPEC-0442, SPEC-0436]
 source_idea: IDEA-1023
+parent: none
 ---
 
 ## Context

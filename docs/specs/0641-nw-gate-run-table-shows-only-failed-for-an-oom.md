@@ -9,6 +9,7 @@ created: 2026-12-23
 updated: 2026-12-23
 source_idea: IDEA-1592
 tags: [gates, cli]
+parent: none
 ---
 
 ## Context

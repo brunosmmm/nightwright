@@ -10,6 +10,7 @@ kind: feature
 tags: [skills, agent, ergonomics, cli]
 parent: SPEC-0011
 depends_on: [SPEC-0012, SPEC-0013, SPEC-0014, SPEC-0015, SPEC-0016]
+source_idea: none
 ---
 
 ## Context

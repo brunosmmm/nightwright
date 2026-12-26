@@ -10,6 +10,7 @@ depends_on: [SPEC-0101]
 milestone: "M5: interactive desk"
 source_idea: IDEA-143
 tags: [org, questions, bug, data-integrity]
+parent: none
 ---
 
 ## Context

@@ -8,6 +8,7 @@ updated: 2026-10-31
 kind: feature
 source_idea: IDEA-511
 tags: [tests, flaky, agentic]
+parent: none
 ---
 
 ## Context

@@ -10,6 +10,7 @@ tags: [agentic, queue, git]
 depends_on: [SPEC-0548]
 supersedes: [SPEC-0543]
 source_idea: IDEA-1159
+parent: none
 ---
 
 ## Context

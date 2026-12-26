@@ -10,6 +10,7 @@ kind: feature
 tags: [agentic, close, git, pr]
 source_idea: IDEA-647
 depends_on: [SPEC-0191, SPEC-0255]
+parent: none
 ---
 
 ## Context

@@ -11,6 +11,7 @@ parent: SPEC-0169
 tags: [agentic, queue, runner, systemd, credentials, resilience]
 supersedes: [SPEC-0291]
 depends_on: [SPEC-0484]
+source_idea: none
 ---
 
 ## Context

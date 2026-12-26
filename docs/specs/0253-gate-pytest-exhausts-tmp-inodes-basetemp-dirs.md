@@ -8,6 +8,7 @@ updated: 2026-10-26
 kind: feature
 source_idea: IDEA-341
 tags: [agentic, runner, reliability]
+parent: none
 ---
 
 ## Context

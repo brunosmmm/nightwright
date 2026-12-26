@@ -41,6 +41,8 @@ title: "Feature"
 status: in-progress
 owner: t
 created: 2026-12-26
+source_idea: none
+parent: none
 ---
 
 ## Context

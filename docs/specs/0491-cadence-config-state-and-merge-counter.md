@@ -10,6 +10,7 @@ kind: feature
 parent: SPEC-0489
 tags: [agentic, gates, cadence]
 depends_on: [SPEC-0490, SPEC-0350, SPEC-0359, SPEC-0379]
+source_idea: none
 ---
 
 ## Context

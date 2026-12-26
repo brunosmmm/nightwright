@@ -9,6 +9,8 @@ milestone: "M3: idea→spec pipeline"
 kind: feature
 tags: [export, privacy, adapters]
 supersedes: [SPEC-0029, SPEC-0034, SPEC-0037, SPEC-0047]
+source_idea: none
+parent: none
 ---
 
 ## Context

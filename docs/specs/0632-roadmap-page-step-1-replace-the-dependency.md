@@ -10,6 +10,7 @@ kind: feature
 tags: [agentic, observability, queue, cli]
 source_idea: IDEA-1570
 depends_on: [SPEC-0356]
+parent: none
 ---
 
 ## Context

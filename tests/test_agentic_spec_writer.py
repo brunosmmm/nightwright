@@ -42,6 +42,9 @@ NUM = {False: 2, True: 101}          # the number nightwright allocates: SPEC-00
 
 def make_project(tmp_path, *, regenerate=REGEN, with_epic=False):
     repo = make_repo(tmp_path)
+    trivial = repo / "docs/specs/0001-trivial.md"      # SPEC-0707: the real linter runs here
+    trivial.write_text(trivial.read_text().replace(
+        "owner: t\n", "owner: t\nsource_idea: none\nparent: none\n"))
     for rel in ("docs/specs/TEMPLATE.md", "docs/specs/SCHEMA.md", "docs/specs/spec.schema.json",
                 "tools/spec_lint.py", "docs/LEDGER.md"):
         _write(repo, rel, (ROOT / rel).read_text())
@@ -70,8 +73,9 @@ def _spec_md(number, iid, *, title="Add a thing", status="proposed", kind="featu
             "created": "2026-10-25", "kind": kind}
     if iid:
         head["source_idea"] = iid
-    if epic:
-        head["parent"] = epic
+    elif "source_request" not in (fm or {}):
+        head["source_idea"] = "none"
+    head["parent"] = epic or "none"
     head.update(fm or {})
     for k in drop_fm:
         head.pop(k)
@@ -363,7 +367,7 @@ EXPECT = {
     "deletion": "gates/lint.sh was deleted", "status-accepted": "status must be proposed",
     "no-source-idea": "source_idea must be", "no-created": "'created' is a required property",
     "unknown-key": "'bogus' was unexpected", "wrong-owner": "owner must be user",
-    "wrong-parent": "parent must be absent", "non-string-title": "title: [1, 2] is not of type",
+    "wrong-parent": "parent must be none", "non-string-title": "title: [1, 2] is not of type",
     "bad-depends-on": "depends_on.0: 'nope' does not match",
     "no-test-plan": "missing section '## Test plan'", "placeholder": "template placeholder",
     "outside-specs": "src/x.py was changed", "runner-error": "run failed (exit 1)",
@@ -887,7 +891,7 @@ def test_write_mode_prompt_and_request(tmp_path, monkeypatch):
     assert "Spec id: `SPEC-0002`" in p and "Spec file: `docs/specs/0002-add-a-thing.md`" in p
     assert "create exactly `docs/specs/0002-add-a-thing.md`" in p
     assert "answer `blocked`" in p and "docs/LEDGER.md" in p
-    assert "parent:" not in p.split("## Pending brief")[0].split("## Your task")[1]
+    assert "`parent: none`" in p.split("## Pending brief")[0].split("## Your task")[1]
     # the request carries the writer invariant, not the implementer's
     profile = PR.resolve_profile(cfg, "balanced")
     req = PS.build_request(cfg, profile, {}, S.read_state(cfg, cid), "spec_writer",
@@ -1219,8 +1223,10 @@ def test_amend_mode_rules_and_frontmatter_guard(tmp_path, monkeypatch):
     fm = {"id": "SPEC-0005", "status": "accepted", "owner": "user", "kind": "feature",
           "title": "x", "created": "2026-10-25", "source_idea": "IDEA-1"}
     before = {k: v for k, v in fm.items() if k != "source_idea"}
-    probs = SW._amend_problems(before, {**fm, "updated": "2026-10-27"})
-    assert probs == ["front matter: source_idea was added (an amend may change only `updated`)"]
+    probs = SW._amend_problems(before, {**fm, "updated": "2026-10-27"}, {"id": "IDEA-1"})
+    assert probs == []                                  # SPEC-0707: the absent link key
+    probs = SW._amend_problems(before, {**fm, "tags": ["x"]}, {"id": "IDEA-1"})
+    assert probs == ["front matter: tags was added (an amend may change only `updated`)"]
     probs = SW._amend_problems(fm, {k: v for k, v in fm.items() if k != "owner"})
     assert probs == ["front matter: owner was removed (an amend may change only `updated`)"]
 
@@ -1298,7 +1304,8 @@ def test_amend_precedes_revise_branch(tmp_path, monkeypatch):
 # ---- SPEC-0290: split mode ---------------------------------------------------------------------
 
 SPLIT_FM = {"id": "SPEC-0102", "status": "accepted", "kind": "feature",
-            "supersedes": ["SPEC-0005"], "depends_on": ["SPEC-0101"], "parent": "SPEC-0100"}
+            "supersedes": ["SPEC-0005"], "depends_on": ["SPEC-0101"], "parent": "SPEC-0100",
+            "source_idea": "IDEA-065"}
 
 
 @pytest.mark.parametrize("key,value", [
@@ -1313,11 +1320,52 @@ def test_split_problems_reports_each_wrong_key(key, value):
     assert SW._split_problems(SPLIT_FM, SPLIT_FM) == []
 
 
-def test_split_problems_expects_no_parent_when_the_original_has_none():
-    expected = {k: v for k, v in SPLIT_FM.items() if k != "parent"}
+def test_split_problems_expects_parent_none_when_the_original_has_none():
+    expected = {**SPLIT_FM, "parent": "none"}
     assert SW._split_problems(expected, expected) == []
     (problem,) = SW._split_problems(SPLIT_FM, expected)
-    assert "parent must be absent" in problem
+    assert "parent must be 'none'" in problem
+    (problem,) = SW._split_problems({k: v for k, v in expected.items() if k != "parent"},
+                                    expected)
+    assert "parent must be 'none'" in problem                   # SPEC-0707: a missing line
+
+
+@pytest.mark.parametrize("source_idea", ["IDEA-065", None])
+def test_split_problems_reads_a_record_made_before_the_links(source_idea):
+    """SPEC-0707: an `expected_fm` without `source_idea` / `parent` takes the split's id."""
+    expected = {k: v for k, v in SPLIT_FM.items() if k not in ("source_idea", "parent")}
+    sw = {"split": {"source_idea": source_idea}}
+    good = {**expected, "source_idea": source_idea or "none", "parent": "none"}
+    assert SW._split_problems(good, expected, sw) == []
+    (problem,) = SW._split_problems({**good, "source_idea": "IDEA-999"}, expected, sw)
+    assert problem.startswith("front matter: source_idea must be")
+
+
+def test_split_of_a_request_spec_without_an_idea(tmp_path):
+    """SPEC-0707: each part carries `source_request` and has no `source_idea` line."""
+    expected = {k: v for k, v in SPLIT_FM.items() if k != "source_idea"}
+    expected["source_request"] = "REQ-0ABCDEFG"
+    assert SW._split_problems(expected, expected) == []
+    (problem,) = SW._split_problems({**expected, "source_idea": "none"}, expected)
+    assert "source_idea must be absent" in problem
+    (problem,) = SW._split_problems(
+        {k: v for k, v in expected.items() if k != "source_request"}, expected)
+    assert "source_request must be 'REQ-0ABCDEFG'" in problem
+    sw = {"path": "docs/specs/0102-b.md", "expected_fm": expected,
+          "split": {"k": 1, "n": 1, "original": "SPEC-0005",
+                    "parts": [{"title": "A", "scope": "alpha"}], "source_idea": None}}
+    rules = SW.write_rules("split", sw, None, None)
+    assert "no `source_idea` key" in rules and "`source_request: REQ-0ABCDEFG`" in rules
+    # a record made before the links: the original in the worktree decides
+    old = {k: v for k, v in SPLIT_FM.items() if k not in ("source_idea", "parent")}
+    spec = tmp_path / "docs" / "specs" / "0005-big.md"
+    spec.parent.mkdir(parents=True)
+    spec.write_text("---\nid: SPEC-0005\nsource_request: REQ-0ABCDEFG\n---\n")
+    part = {**old, "parent": "none"}
+    assert SW._split_problems(part, old, {"split": {"original": "SPEC-0005"}}, tmp_path) == []
+    (problem,) = SW._split_problems({**part, "source_idea": "none"}, old,
+                                    {"split": {"original": "SPEC-0005"}}, tmp_path)
+    assert "source_idea must be absent" in problem
 
 
 def test_split_write_rules_name_scope_other_parts_and_front_matter():
@@ -2003,7 +2051,7 @@ def test_request_only_prepare_overwrites_a_stale_snapshot(tmp_path, monkeypatch)
 def test_request_only_front_matter_rules():
     idea = {"id": "REQ-0ABCDEFG", "source_request": "REQ-0ABCDEFG", "request_only": True}
     fm = {"id": "SPEC-0002", "status": "proposed", "source_request": "REQ-0ABCDEFG",
-          "owner": "user", "kind": "feature"}
+          "owner": "user", "kind": "feature", "parent": "none"}
     assert SW._front_matter_problems(fm, "SPEC-0002", idea) == []
     assert "source_idea must be absent (the campaign comes from a request alone), got " \
         "'IDEA-001'" in "".join(SW._front_matter_problems(
@@ -2148,3 +2196,80 @@ def test_request_only_reset_refreshes_the_snapshot(tmp_path, monkeypatch):
     st["spec"], st["spec_id"] = {"id": "SPEC-0003"}, "SPEC-0003"
     Q._reset_spec_write(cfg, st)
     assert st["idea"]["summary"] == "Third summary."
+
+
+# ---- SPEC-0707: the link lines of write and revise ----------------------------------------------
+
+_LINKED = {"id": "SPEC-0002", "status": "proposed", "owner": "user", "kind": "feature",
+           "source_idea": "IDEA-001", "parent": "none"}
+_SW = {"path": "docs/specs/0002-x.md", "number": 2}
+
+
+@pytest.mark.parametrize("change,key", [
+    ({"parent": None}, "parent"), ({"parent": "SPEC-0009"}, "parent"),
+    ({"source_idea": None}, "source_idea"), ({"source_idea": "none"}, "source_idea")])
+def test_write_requires_both_link_lines(change, key):
+    fm = {k: v for k, v in {**_LINKED, **change}.items() if v is not None}
+    (problem,) = SW._front_matter_problems(fm, "SPEC-0002", {"id": "IDEA-001"})
+    assert problem.startswith(f"front matter: {key} must be")
+
+
+def test_write_with_an_epic_requires_it_as_parent():
+    idea = {"id": "IDEA-001", "epic": "SPEC-0009"}
+    assert SW._front_matter_problems({**_LINKED, "parent": "SPEC-0009"}, "SPEC-0002", idea) == []
+    assert SW._front_matter_problems(_LINKED, "SPEC-0002", idea)
+
+
+def test_request_only_takes_parent_and_no_source_idea_line():
+    idea = {"id": "REQ-0ABCDEFG", "request_only": True, "source_request": "REQ-0ABCDEFG"}
+    fm = {k: v for k, v in _LINKED.items() if k != "source_idea"}
+    fm["source_request"] = "REQ-0ABCDEFG"
+    assert SW._front_matter_problems(fm, "SPEC-0002", idea) == []
+    for bad in ({**fm, "source_idea": "none"}, {k: v for k, v in fm.items() if k != "parent"}):
+        assert len(SW._front_matter_problems(bad, "SPEC-0002", idea)) == 1
+    for mode in ("write", "revise"):
+        rules = SW.write_rules(mode, _SW, idea, None)
+        assert "`parent: none`" in rules and "`source_idea:" not in rules
+        assert "no `source_idea`" in rules
+
+
+@pytest.mark.parametrize("mode", ["write", "revise"])
+def test_write_and_revise_rules_state_both_link_lines(mode):
+    rules = SW.write_rules(mode, _SW, {"id": "IDEA-001", "epic": "SPEC-0009"}, None)
+    assert "`source_idea: IDEA-001`" in rules and "`parent: SPEC-0009`" in rules
+    assert "`parent: none`" in SW.write_rules(mode, _SW, {"id": "IDEA-001"}, None)
+
+
+def test_amend_rules_name_the_lines_that_may_be_added():
+    sw = {**_SW, "fm_before": {"parent": "none"}}
+    rules = SW.write_rules("amend", sw, {"id": "IDEA-001"}, None)
+    assert "`source_idea: IDEA-001`" in rules and "`parent:" not in rules
+    sw = {**_SW, "fm_before": {"source_request": "REQ-0ABCDEFG"}}
+    rules = SW.write_rules("amend", sw, {"id": "REQ-0ABCDEFG", "request_only": True}, None)
+    assert "`parent: none`" in rules and "`source_idea:" not in rules
+
+
+@pytest.mark.parametrize("schema,refused", [
+    ({"additionalProperties": False, "properties": {}},
+     {"keys": ["source_idea", "parent"], "none": []}),
+    ({"additionalProperties": False, "properties": {
+        "source_idea": {"type": "string"}, "parent": {"pattern": "^SPEC-[0-9]{4}$"}}},
+     {"keys": [], "none": ["parent"]}),
+])
+def test_an_older_schema_is_not_asked_for_lines_it_refuses(tmp_path, schema, refused):
+    (tmp_path / "docs" / "specs").mkdir(parents=True)
+    (tmp_path / "docs" / "specs" / "spec.schema.json").write_text(json.dumps(schema))
+    assert SW._refused_links(tmp_path) == refused
+    sw = {**_SW, "refused_links": refused}
+    idea = {"id": "IDEA-001"}
+    fm = {k: v for k, v in _LINKED.items() if k != "parent"}
+    for mode in ("write", "revise"):
+        assert "`parent:" not in SW.write_rules(mode, sw, idea, None)
+    assert SW._front_matter_problems(fm, "SPEC-0002", idea, spec_write=sw) == []
+    expected = {**SPLIT_FM, "parent": "none"}
+    part = {k: v for k, v in expected.items() if k != "parent"}
+    assert SW._split_problems(part, expected, sw) == []
+    split = {**sw, "expected_fm": expected,
+             "split": {"k": 1, "n": 1, "original": "SPEC-0005",
+                       "parts": [{"title": "A", "scope": "alpha"}]}}
+    assert "`parent:" not in SW.write_rules("split", split, None, None)

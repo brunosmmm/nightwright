@@ -9,6 +9,7 @@ updated: 2026-12-25
 kind: feature
 source_idea: IDEA-761
 tags: [agentic, queue, gates, priority]
+parent: SPEC-0651
 ---
 
 ## Context

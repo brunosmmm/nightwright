@@ -6,6 +6,7 @@ owner: user
 created: 2026-12-26
 source_idea: IDEA-1688
 tags: [performance, cli]
+parent: none
 ---
 
 ## Context

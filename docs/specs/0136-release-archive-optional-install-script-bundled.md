@@ -9,6 +9,7 @@ source_idea: IDEA-292
 milestone: "M7: release archive"
 tags: [release, config, ideas]
 depends_on: [SPEC-0131, SPEC-0133]
+parent: none
 ---
 
 ## Context

@@ -9,6 +9,7 @@ source_idea: IDEA-103
 milestone: "M4: cli ergonomics"
 tags: [cli, ideas, ergonomics]
 depends_on: [SPEC-0082]
+parent: none
 ---
 
 ## Rejected — why

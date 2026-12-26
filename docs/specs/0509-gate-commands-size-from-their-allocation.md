@@ -9,6 +9,7 @@ milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, gates, slurm, config]
 depends_on: [SPEC-0504]
+source_idea: none
 ---
 
 ## Context

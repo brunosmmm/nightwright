@@ -10,6 +10,7 @@ tags: [agentic, conductor, launch]
 depends_on: [SPEC-0543]
 source_idea: IDEA-1159
 superseded_by: SPEC-0550
+parent: none
 ---
 
 > **Superseded** (2026-11-11, spec review verdict `split`, size xl): split into [SPEC-0550](./0550-conductor-git-guard-hook.md) (cwd-aware git-guard hook and install) and [SPEC-0551](./0551-conductor-runs-main-dirty-apply-trivial-only.md) (`--trivial-only` flag, static rules, skill rows); nothing below shipped.

@@ -10,6 +10,7 @@ kind: feature
 source_idea: IDEA-675
 tags: [agentic, remote, workers, ops]
 depends_on: [SPEC-0354, SPEC-0336, SPEC-0338]
+parent: none
 ---
 
 ## Context

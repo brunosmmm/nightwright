@@ -9,6 +9,7 @@ updated: 2026-12-26
 kind: feature
 source_idea: IDEA-1670
 tags: [agentic, queue, close]
+parent: none
 ---
 
 ## Context

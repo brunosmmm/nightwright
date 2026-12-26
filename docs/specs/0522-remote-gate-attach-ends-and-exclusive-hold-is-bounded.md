@@ -10,6 +10,7 @@ kind: feature
 tags: [agentic, queue, gates, remote, bug]
 depends_on: [SPEC-0311, SPEC-0341]
 source_idea: IDEA-1115
+parent: none
 ---
 
 ## Context

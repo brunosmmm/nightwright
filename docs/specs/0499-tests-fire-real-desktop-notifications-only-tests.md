@@ -8,6 +8,7 @@ updated: 2026-11-09
 kind: feature
 tags: [tests, agentic, escalations]
 source_idea: IDEA-1070
+parent: none
 ---
 
 ## Context

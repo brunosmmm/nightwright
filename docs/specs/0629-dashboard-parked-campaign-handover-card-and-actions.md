@@ -9,6 +9,7 @@ kind: feature
 source_idea: IDEA-1563
 depends_on: [SPEC-0429, SPEC-0620, SPEC-0625]
 tags: [dashboard]
+parent: none
 ---
 
 ## Context

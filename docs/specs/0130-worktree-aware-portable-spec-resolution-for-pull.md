@@ -8,6 +8,7 @@ updated: 2026-08-06
 source_idea: IDEA-235
 milestone: "M3: idea→spec pipeline"
 tags: [export, worktree, bugfix]
+parent: none
 ---
 
 ## Context

@@ -25,7 +25,8 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0015](./specs/0015-outbound-spec-export.md) Outbound portable specs + cross-project export — done
   - [x] [SPEC-0016](./specs/0016-pluggable-export-schemes.md) Pluggable export schemes — done
   - [x] [SPEC-0017](./specs/0017-agent-workflow-skills.md) Agent workflow skills (drive wt without reading its code) — done
-- **[SPEC-0046](./specs/0046-outbound-product-fit-compose-outcome-dod-fit.md) — Outbound product-fit: TC compose, outcome DoD, fit log** · done · (2/2 done)
+- **[SPEC-0046](./specs/0046-outbound-product-fit-compose-outcome-dod-fit.md) — Outbound product-fit: TC compose, outcome DoD, fit log** · done · (3/3 done)
+  - [x] [SPEC-0047](./specs/0047-withdrawn-compose-outbound-epic-children.md) Withdrawn: compose outbound epic children into deliverables — superseded
   - [x] [SPEC-0048](./specs/0048-product-fit-definition-of-done-process-close-vs.md) Outbound outcome DoD (process close vs product-fit) — done
   - [x] [SPEC-0049](./specs/0049-post-export-post-ship-fit-log-before-supersede.md) Post-export / post-ship fit log (durable used-it miss/fit) — done
 - **[SPEC-0050](./specs/0050-hub-triage-skill-truth-defer-mcp.md) — Hub triage, skill truth, defer MCP** · done · (3/3 done)
@@ -97,7 +98,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0156](./specs/0156-architecture-and-lifecycle-pages.md) Architecture and lifecycle pages — done
   - [x] [SPEC-0157](./specs/0157-agent-surface-guide-schemas-skills-map-json.md) Agent surface guide: schemas, skills map, JSON recipes — done
   - [x] [SPEC-0158](./specs/0158-outbound-multi-project-depth-and-wave-c-captures.md) Outbound/multi-project depth and Wave C captures — done
-- **[SPEC-0169](./specs/0169-mini-agentic-workflow-queue-campaigns-headless.md) — Mini agentic workflow: queue, campaigns, headless personas, conductor** · accepted · (108/109 done · 25 breakdown open)
+- **[SPEC-0169](./specs/0169-mini-agentic-workflow-queue-campaigns-headless.md) — Mini agentic workflow: queue, campaigns, headless personas, conductor** · accepted · (109/110 done · 25 breakdown open)
   - [x] [SPEC-0170](./specs/0170-per-project-config-wt-project-yaml-and-wt.md) Per-project config .wt/project.yaml and wt projects config|init — done
   - [x] [SPEC-0171](./specs/0171-workflow-profiles-campaign-store-ledger-locks-and.md) Workflow profiles, campaign store, ledger, locks and wt campaign commands — done
   - [x] [SPEC-0172](./specs/0172-git-worktree-and-branch-operations-for-campaigns.md) Git worktree and branch operations for campaigns (gitops) — done
@@ -181,6 +182,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0266](./specs/0266-review-pipeline-integrity-ii-scoped-regenerate.md) Review pipeline integrity II: scoped regenerate, divergence reset, locked follow-up groups — done
   - [x] [SPEC-0268](./specs/0268-draining-runner-honest-admission-alarms-and.md) Draining runner: honest admission alarms and observable draining ticks — done
   - [x] [SPEC-0270](./specs/0270-watchdog-state-stuck-measures-idle-time-not-time.md) Watchdog state_stuck measures idle time, not time in state — done
+  - [x] [SPEC-0275](./specs/0275-worktree-and-branch-garbage-collection-for.md) wt queue gc: garbage-collect worktrees and branches of finished campaigns — done
   - [x] [SPEC-0276](./specs/0276-load-many-ideas-into-the-queue-at-once-in.md) Batch queue add: many specs and ideas at once, in dependency order — done
   - [x] [SPEC-0277](./specs/0277-wt-queue-watch-shows-review-status-per-reviewer.md) Per-reviewer review chips in queue watch and the TUI queue tab — done
   - [x] [SPEC-0278](./specs/0278-wt-spec-review-profile-choose-the-reviewer.md) wt spec review --profile, a spec-review default profile, and the profile recorded — done
@@ -207,7 +209,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0483](./specs/0483-runner-under-a-systemd-user-unit.md) The queue runner runs under a systemd user unit and resolves its own credentials — done
   - [x] [SPEC-0487](./specs/0487-cli-persona-runs-execute-in-the-runner.md) CLI persona runs execute in the runner, which holds the credentials — done
   - [x] [SPEC-0688](./specs/0688-triager-sorts-every-minor-finding.md) Review triager sorts every minor finding: fix now, later or waive — done
-- **[SPEC-0298](./specs/0298-agentic-mvp-cheap-durable-quiet-conductor.md) — Agentic MVP: a cheap, durable, quiet conductor on a second project** · done · (16/16 done)
+- **[SPEC-0298](./specs/0298-agentic-mvp-cheap-durable-quiet-conductor.md) — Agentic MVP: a cheap, durable, quiet conductor on a second project** · done · (17/17 done)
   - [x] [SPEC-0299](./specs/0299-conductor-cost-measurement.md) Conductor cost measurement: session registry, `wt queue conductor-cost`, conductor share in the export — done
   - [x] [SPEC-0300](./specs/0300-quiet-conductor-follower-digest.md) Quiet conductor: the conductor follower holds informational events, prints a digest, and counts wakeups — done
   - [x] [SPEC-0301](./specs/0301-conductor-state-handoff-and-decision-log.md) Conductor state handoff and decision log: `wt queue decision`, `wt queue conductor-brief`, compaction rule — done
@@ -219,6 +221,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0309](./specs/0309-faster-gates-parallel-pytest-affected-tests-only.md) Faster gates: parallel pytest under a host-wide gate-slot pool — done
   - [x] [SPEC-0318](./specs/0318-conductor-holds-park-without-a-decision-record-wt.md) A park, resume or abandon by the conductor carries its decision record: `wt queue park|resume|abandon` require `--decision` and `--rule` for a non-human actor — done
   - [x] [SPEC-0319](./specs/0319-wt-queue-conductor-launch-steward-launch-start.md) `wt queue conductor-launch` / `steward-launch`: start the conductor and stewards with forced context limits, a pinned model and a pre-registered session id — done
+  - [x] [SPEC-0320](./specs/0320-skills-install-provisions-agent-allow-rules.md) `wt skills install` provisions the conductor and steward allow rules for wt commands — done
   - [x] [SPEC-0321](./specs/0321-wtfug-spec-0299-20261030-a7a2-spec-0299-review.md) Conductor cost measurement hardening: terminal campaigns without a transition, malformed config and transcripts, honest manual-check record, test gaps — done
   - [x] [SPEC-0324](./specs/0324-wtfug-spec-0300-20261030-5677-spec-0300-review.md) Quiet follower hardening: replay, digest file isolation, bounded silent/stuck holds, and the SPEC-0300 test gaps — done
   - [x] [SPEC-0325](./specs/0325-steward-campaign-notices-project-idea-reconcile-remote-open.md) Stewards get campaign notices; a second-project merge reconciles its idea; pr campaigns branch from the remote — done
@@ -251,13 +254,14 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0370](./specs/0370-pipeline-a1-persona-registry-as-data.md) Pipeline A1: persona registry as data (persona_defs/*.yaml, layered loader, nw personas list|show) — done
   - [x] [SPEC-0371](./specs/0371-pipeline-a2-role-limited-custom-personas.md) Pipeline A2a: role-limited custom personas (user/project definitions, role schemas, validator, nw personas validate) — done
   - [x] [SPEC-0394](./specs/0394-declared-persona-run-settings-routing-and-requests.md) Declared personas: run settings, reviewer routing metadata and run requests (rework of SPEC-0296 on the persona registry) — done
-- **[SPEC-0360](./specs/0360-look-inside-running-agents-herdr-status-reporting.md) — Look inside running agents: herdr status reporting, stream-json run capture and a tail viewer** · done · (6/6 done)
+- **[SPEC-0360](./specs/0360-look-inside-running-agents-herdr-status-reporting.md) — Look inside running agents: herdr status reporting, stream-json run capture and a tail viewer** · done · (7/7 done)
   - [x] [SPEC-0361](./specs/0361-herdr-reporter-nw-herdr-watch-pushes-queue-tokens.md) herdr reporter: nw herdr watch pushes queue tokens and notifications — superseded
   - [x] [SPEC-0362](./specs/0362-stream-json-capture-of-persona-runs-and-nw.md) Stream-json capture of persona runs and nw campaign tail viewer — done
   - [x] [SPEC-0363](./specs/0363-herdr-display-scoped-to-nw-panes-display-agent-on.md) herdr display scoped to nw panes: --display-agent on conductor/steward panes, per-role workspace tokens — done
   - [x] [SPEC-0364](./specs/0364-herdr-run-panes-one-pane-per-active-campaign-in.md) herdr run panes: one pane per active campaign in an nw runs tab, running nw campaign tail, agent state + display agent — superseded
   - [x] [SPEC-0365](./specs/0365-herdr-watcher-auto-start-the-conductor-follower.md) herdr watcher auto-start: the conductor follower supervises nw herdr watch — done
   - [x] [SPEC-0366](./specs/0366-herdr-run-tabs-one-tab-per-campaign-named-after.md) herdr run tabs: one tab per campaign named after the work, supersedes the shared nw runs tab — done
+  - [x] [SPEC-0481](./specs/0481-conductor-follower-stays-up.md) The conductor follower stays up across a wake — done
 - **[SPEC-0400](./specs/0400-remote-web-dashboard-live-view-of-active-queue.md) — Remote web dashboard and decisions inbox over Tailscale (nw serve --dashboard)** · accepted · (10/10 done · 5 breakdown open)
   - [x] [SPEC-0401](./specs/0401-read-only-dashboard-server-and-nw-dashboard-v1.md) Dashboard snapshot: nw.dashboard.v1, SnapshotCache and nw dashboard snapshot — done
   - [x] [SPEC-0402](./specs/0402-live-updates-over-sse-and-per-campaign-drilldown.md) Live snapshot stream over SSE with polling fallback and load guard — done
@@ -269,7 +273,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0430](./specs/0430-dashboard-campaign-drilldown-ledger-timeline.md) Dashboard campaign drilldown: ledger timeline, current run and live run tail from stream.jsonl — done
   - [x] [SPEC-0432](./specs/0432-dashboard-default-bind-loopback-always-plus-the.md) Dashboard default bind: loopback always plus the tailnet address whenever one exists — done
   - [x] [SPEC-0434](./specs/0434-dashboard-page-survives-restarts-answers-land.md) Dashboard page: answers land at once, the page survives server restarts, the data stamp is truthful — done
-- **[SPEC-0405](./specs/0405-rich-queue-tui-prioritized-live-queue-campaign.md) — Rich queue TUI: prioritized live queue, campaign detail popup, closed-campaign history and a cross-campaign findings and decisions browser over one shared history layer** · accepted · (13/14 done · 7 breakdown open)
+- **[SPEC-0405](./specs/0405-rich-queue-tui-prioritized-live-queue-campaign.md) — Rich queue TUI: prioritized live queue, campaign detail popup, closed-campaign history and a cross-campaign findings and decisions browser over one shared history layer** · accepted · (14/15 done · 7 breakdown open)
   - [x] [SPEC-0406](./specs/0406-shared-campaign-history-data-layer-nw-campaign.md) Shared campaign history data layer: history.py derivation, read-side schemas, campaign_export reuse and the history/records CLIs — done
   - [x] [SPEC-0407](./specs/0407-campaign-detail-popup-timeline-phase-time-and.md) Campaign detail popup shell: opener, Timeline, queue actions, polling, retire SPEC-0246 — done
   - [x] [SPEC-0408](./specs/0408-ledger-provenance-finding-run-id-and-key-triage.md) Ledger provenance: finding run_id and key, triage events — done
@@ -280,6 +284,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0431](./specs/0431-campaign-stamps-on-conductor-decisions-and.md) Campaign stamps on conductor decisions and mailbox messages — done
   - [x] [SPEC-0433](./specs/0433-human-readable-campaign-story-one-shared-timeline.md) Human-readable campaign story: one shared timeline formatter for the TUI, the dashboard drilldown and nw campaign show — done
   - [x] [SPEC-0459](./specs/0459-real-app-tui-test-harness-on-the-real-data.md) Real-fixture IdeaDesk Pilot harness and queue-window preparation — done
+  - [x] [SPEC-0460](./specs/0460-cursor-spawns-force-fast-off.md) Cursor spawns keep the effort and force fast off — done
   - [x] [SPEC-0472](./specs/0472-history-cache-for-the-campaign-history-layer.md) History cache for the campaign history layer — done
   - [x] [SPEC-0476](./specs/0476-campaign-detail-runs-pane.md) Campaign detail Runs pane: run table, verdict, and stream tail — done
   - [x] [SPEC-0477](./specs/0477-campaign-detail-findings-and-mail.md) Campaign detail Findings & decisions pane and Mail pane — done
@@ -336,7 +341,14 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0612](./specs/0612-flow-v4-queue-roadmap-by-dependency-depth.md) Flow V4: queue roadmap by dependency depth — superseded
   - [x] [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) Flow V5a: per-loop artifact dataflow summary on the review edges — done
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
-- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (2/2 done · 9 breakdown open · 4 remainders open)
+- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (9/9 done · 9 breakdown open · 11 remainders open)
+  - [x] [SPEC-0655](./specs/0655-a-runner-restart-after-a-merge-does-not-wait-for.md) A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them — done
+  - [x] [SPEC-0665](./specs/0665-split-scope-silently-disappears-when-the-queue-s.md) Split remainders are accounted: an epic cannot close over open scope — done
+  - [x] [SPEC-0666](./specs/0666-gate-slot-grant-ignores-campaign-priority-a-pri-2.md) Gate slots and campaign slots are granted by priority, then wait time — done
+  - [x] [SPEC-0668](./specs/0668-a-campaign-queued-after-another-dependency-starts.md) A campaign that reopens its existing checkout rebases it onto the current base before the next step — done
+  - [x] [SPEC-0669](./specs/0669-detect-bad-queue-ordering-in-active-projects-and.md) Record who set each wait and priority, and why — done
+  - [x] [SPEC-0679](./specs/0679-a-green-manual-sentinel-run-nw-queue-sentinel-run.md) A manual sentinel run also runs the cadence job that opened the red episode, so a green base ends it — done
+  - [x] [SPEC-0680](./specs/0680-sentinel-runs-are-starved-and-restarted-by-merge.md) A sentinel or cadence run that a red episode waits on is not starved: it starts despite waiting campaigns, ranks first for a gate slot and is retried soon after a failure — done
   - [x] [SPEC-0701](./specs/0701-someone-owns-a-person-s-order-until-it-is-live.md) Someone owns a person's order until it is live: the order register and live status — done
   - [x] [SPEC-0708](./specs/0708-a-red-base-holds-merges-until-it-is-green.md) A red base holds merges until it is green, whatever else lands on it — done
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (10/11 done · 10 breakdown open · 6 remainders open)
@@ -349,7 +361,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0692](./specs/0692-dashboard-project-tag-and-both-numbers-on-every.md) Dashboard: project tag and both numbers on every item — done
   - [x] [SPEC-0693](./specs/0693-messages-and-remaining-terminal-views-name.md) Messages and remaining terminal views name project, idea and spec — done
   - [x] [SPEC-0706](./specs/0706-roadmap-ideas-bounded-group-folded-idea-chains.md) Roadmap ideas: bounded group, folded idea chains, hover card — done
-  - [ ] [SPEC-0707](./specs/0707-require-idea-and-epic-links-in-specs.md) Require idea and epic links in specs — accepted
+  - [ ] [SPEC-0707](./specs/0707-require-idea-and-epic-links-in-specs.md) Require idea and epic links in specs — in-progress
   - [x] [SPEC-0709](./specs/0709-roadmap-selector-headings-epic-labels-as.md) Roadmap: project buttons, headings and epic labels as approved — done
 
 ## Active & planned
@@ -381,7 +393,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0676](./specs/0676-work-identity.md) | Every item shows its project, epic, idea and spec, from one checked record | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0685](./specs/0685-fix-round-tests-the-delta.md) | A fix round tests only what changed since the last green round | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0687](./specs/0687-fast-cli-and-watchers.md) | Fast nw commands and watchers: parse once, read what changed, load on demand | feature | in-progress | — | 2026-12-26 |
-| [SPEC-0707](./specs/0707-require-idea-and-epic-links-in-specs.md) | Require idea and epic links in specs | feature | accepted | M9: agentic workflow | 2026-12-26 |
+| [SPEC-0707](./specs/0707-require-idea-and-epic-links-in-specs.md) | Require idea and epic links in specs | feature | in-progress | M9: agentic workflow | 2026-12-26 |
 
 ## Done
 

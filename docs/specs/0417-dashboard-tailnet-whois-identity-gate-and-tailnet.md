@@ -10,6 +10,7 @@ kind: feature
 source_idea: IDEA-918
 tags: [agentic, dashboard, remote, web, auth, tailscale]
 depends_on: [SPEC-0416]
+parent: none
 ---
 
 ## Context

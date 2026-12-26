@@ -10,6 +10,7 @@ kind: feature
 source_idea: IDEA-551
 depends_on: [SPEC-0300, SPEC-0309, SPEC-0311, SPEC-0314]
 tags: [agentic, conductor, quiet, events, gates]
+parent: none
 ---
 
 ## Context

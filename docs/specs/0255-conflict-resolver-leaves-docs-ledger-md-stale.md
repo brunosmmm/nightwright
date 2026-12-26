@@ -8,6 +8,7 @@ updated: 2026-10-26
 kind: feature
 source_idea: IDEA-306
 tags: [agentic, close, bug]
+parent: none
 ---
 
 ## Context

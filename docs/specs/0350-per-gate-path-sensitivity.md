@@ -10,6 +10,7 @@ kind: feature
 parent: SPEC-0169
 tags: [agentic, gates, close, merge]
 depends_on: [SPEC-0234, SPEC-0328]
+source_idea: none
 ---
 
 ## Context

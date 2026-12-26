@@ -4,6 +4,8 @@ title: An adopted spec write must not kill the runner
 status: done
 owner: user
 created: 2026-11-06
+source_idea: none
+parent: none
 ---
 
 ## Context

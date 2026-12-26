@@ -8,6 +8,7 @@ updated: 2026-11-12
 kind: feature
 tags: [ideas, queue, cli]
 source_idea: IDEA-1065
+parent: none
 ---
 
 ## Context

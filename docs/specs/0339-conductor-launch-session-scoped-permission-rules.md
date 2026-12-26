@@ -8,6 +8,8 @@ updated: 2026-11-01
 kind: feature
 tags: [agentic, conductor, permissions]
 depends_on: [SPEC-0319]
+source_idea: none
+parent: none
 ---
 
 ## Context

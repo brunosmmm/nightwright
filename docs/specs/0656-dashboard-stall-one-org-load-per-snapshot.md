@@ -11,6 +11,7 @@ milestone: "M9: agentic workflow"
 tags: [agentic, dashboard, performance]
 depends_on: [SPEC-0413, SPEC-0632]
 source_idea: IDEA-1643
+parent: none
 ---
 
 ## Context

@@ -13,7 +13,7 @@ import posixpath
 import re
 from pathlib import Path
 
-from ..spec_links import link_value
+from ..spec_links import KEYS, NONE, is_none, link_value, raw_value
 from ..specmeta import first_placeholder, sections, split_frontmatter
 from . import gitops as git
 
@@ -70,9 +70,11 @@ def snapshot(worktree, *, mode, number, path) -> dict:
     """The `state.spec_write` record taken before the writer runs. `untracked_before` is
     filled by the caller (first attempt only). `split` (SPEC-0290) is validated like `write`
     against `expected_fm`, which the caller adds. `amend` (SPEC-0279) also keeps `fm_before`, the
-    spec's front matter at `HEAD`, which the amend may only touch in `updated`."""
+    spec's front matter at `HEAD`, which the amend may only touch in `updated` (and add an
+    absent link key to, SPEC-0707)."""
     sw = {"mode": mode, "number": int(number), "path": path, "must_depend_on": [],
-          "head_before": git.rev_parse(worktree), "untracked_before": untracked(worktree)}
+          "head_before": git.rev_parse(worktree), "untracked_before": untracked(worktree),
+          "refused_links": _refused_links(worktree)}
     if mode == "amend":
         text = git.git(worktree, "show", f"HEAD:{path}").stdout
         fm, _ = split_frontmatter(text)
@@ -94,14 +96,46 @@ def _normalize(o):
     return o
 
 
+def _read_schema(worktree):
+    """The repo's `docs/specs/spec.schema.json`; OSError or ValueError when unreadable."""
+    schema_file = Path(worktree) / "docs" / "specs" / "spec.schema.json"
+    return json.loads(schema_file.read_text(encoding="utf-8"))
+
+
+def _refused_links(worktree) -> dict:
+    """SPEC-0707: the link lines the repo's schema cannot hold, so they are neither required nor
+    asked for: `keys` it does not know, and keys whose `none` it rejects."""
+    try:
+        schema = _read_schema(worktree)
+        props = schema.get("properties") or {}
+        closed = schema.get("additionalProperties") is False
+        return {"keys": [k for k in KEYS if closed and k not in props],
+                "none": [k for k in KEYS if k in props and not (
+                    NONE in props[k].get("enum", [NONE])
+                    and re.search(props[k].get("pattern", ""), NONE))]}
+    except (OSError, ValueError, AttributeError, TypeError, re.error):
+        return {}
+
+
+def _asks(spec_write, key, value) -> bool:
+    """Whether the line `key: value` can be required of a spec in this repo (`_refused_links`)."""
+    refused = (spec_write or {}).get("refused_links") or {}
+    return (key not in refused.get("keys", ())
+            and not (value == NONE and key in refused.get("none", ())))
+
+
+def _link_text(mapping, key) -> str:
+    """`raw_value` with any spelling of `none` as `none`; "" when the line is missing."""
+    return NONE if is_none(mapping, key) else raw_value(mapping, key)
+
+
 def _schema_problems(worktree, fm) -> list:
     """Front matter against the repo's `docs/specs/spec.schema.json` (every violation). jsonschema
     is a dev-only dependency: without it, or without the schema file, only the explicit checks
     in `_front_matter_problems` apply."""
-    schema_file = Path(worktree) / "docs" / "specs" / "spec.schema.json"
     try:
         import jsonschema
-        schema = json.loads(schema_file.read_text(encoding="utf-8"))
+        schema = _read_schema(worktree)
     except (ImportError, OSError, ValueError):
         return []
     cls = jsonschema.validators.validator_for(schema)
@@ -122,19 +156,21 @@ def _must_depend(entries) -> list:
     return out
 
 
-def _front_matter_problems(fm, spec_id, idea, must_depend_on=()) -> list:
+def _front_matter_problems(fm, spec_id, idea, must_depend_on=(), spec_write=None) -> list:
     out = []
     if fm.get("id") != spec_id:
         out.append(f"front matter: id must be {spec_id}, got {fm.get('id')!r}")
     if fm.get("status") != "proposed":
         out.append(f"front matter: status must be proposed, got {fm.get('status')!r}")
     if (idea or {}).get("request_only"):                # SPEC-0541: no org idea behind it
-        if link_value(fm, "source_idea"):
+        if "source_idea" in fm:                         # SPEC-0707: `none` included
             out.append("front matter: source_idea must be absent (the campaign comes from a "
                        f"request alone), got {fm.get('source_idea')!r}")
-    elif link_value(fm, "source_idea") != (idea or {}).get("id"):
-        out.append(f"front matter: source_idea must be {(idea or {}).get('id')!r}, "
-                   f"got {fm.get('source_idea')!r}")
+    else:
+        want = (idea or {}).get("id") or ""
+        if _asks(spec_write, "source_idea", want) and _link_text(fm, "source_idea") != want:
+            out.append(f"front matter: source_idea must be {want!r}, "
+                       f"got {fm.get('source_idea')!r}")
     req = (idea or {}).get("source_request")
     if req:
         if fm.get("source_request") != req:
@@ -147,12 +183,13 @@ def _front_matter_problems(fm, spec_id, idea, must_depend_on=()) -> list:
         out.append(f"front matter: owner must be user, got {fm.get('owner')!r}")
     if fm.get("kind", "feature") != "feature":
         out.append(f"front matter: kind must be absent or feature, got {fm.get('kind')!r}")
-    epic = ((idea or {}).get("epic") or "").strip() or None
-    if epic and link_value(fm, "parent") != epic:
+    epic = ((idea or {}).get("epic") or "").strip()
+    if epic and _link_text(fm, "parent") != epic:
         out.append(f"front matter: parent must be {epic} (the idea's :EPIC:), "
                    f"got {fm.get('parent')!r}")
-    elif not epic and link_value(fm, "parent"):
-        out.append(f"front matter: parent must be absent (the idea has no :EPIC:), "
+    elif not epic and _link_text(fm, "parent") != NONE and (
+            _asks(spec_write, "parent", NONE) or link_value(fm, "parent")):
+        out.append(f"front matter: parent must be {NONE} (the idea has no :EPIC:), "
                    f"got {fm.get('parent')!r}")
     deps = fm.get("depends_on") or []
     deps = {str(d) for d in ([deps] if isinstance(deps, str) else deps)}
@@ -162,15 +199,35 @@ def _front_matter_problems(fm, spec_id, idea, must_depend_on=()) -> list:
     return out
 
 
-def _amend_problems(fm_before, fm) -> list:
-    """SPEC-0279: an amend leaves every front-matter key as it was, except `updated`."""
+def _amend_links(fm_before, idea) -> dict:
+    """SPEC-0707: `{key: value}` of the link lines an amend may add to a spec that lacks them; a
+    key with no value here may not be added."""
+    idea = idea or {}
+    local = None if idea.get("request_only") else idea.get("id")
+    out = {"parent": (idea.get("epic") or "").strip() or NONE}
+    if local or not raw_value(fm_before, "source_request"):
+        out.update(source_idea=local or NONE)
+    return {k: v for k, v in out.items() if not raw_value(fm_before, k)}
+
+
+def _amend_problems(fm_before, fm, idea=None) -> list:
+    """SPEC-0279: an amend leaves every front-matter key as it was, except `updated`, and may add
+    an absent link key with its expected value (SPEC-0707)."""
     before, after = _normalize(fm_before or {}), _normalize(fm)
+    may_add = _amend_links(before, idea)
     out = []
     for k in sorted(set(before) | set(after) - {"updated"}):
         if k == "updated":
             continue
         if k not in after:
             out.append(f"front matter: {k} was removed (an amend may change only `updated`)")
+        elif k in KEYS and not raw_value(before, k) and raw_value(after, k):
+            if k not in may_add:
+                out.append(f"front matter: {k} was added (a spec with `source_request` and no "
+                           "local idea has no such line)")
+            elif _link_text(after, k) != may_add[k]:
+                out.append(f"front matter: {k} was added as {after[k]!r}; it must be "
+                           f"{may_add[k]!r}")
         elif k not in before:
             out.append(f"front matter: {k} was added (an amend may change only `updated`)")
         elif before[k] != after[k]:
@@ -179,10 +236,34 @@ def _amend_problems(fm_before, fm) -> list:
     return out
 
 
-def _split_problems(fm, expected) -> list:
+def _split_links(spec_write, worktree=None) -> dict:
+    """The link lines a split part carries, `{key: value}`; a `source_idea` of None means the part
+    has no such line. An `expected_fm` recorded before SPEC-0707 lacks them."""
+    efm = spec_write.get("expected_fm") or spec_write
+    sp = spec_write.get("split") or {}
+    idea = raw_value(efm, "source_idea") or None
+    if not idea and "source_request" not in efm:
+        idea = link_value(sp, "source_idea")
+        if not idea and not (worktree and _original_has_request(worktree, sp.get("original"))):
+            idea = NONE
+    return {"source_idea": idea, "parent": _link_text(efm, "parent") or NONE}
+
+
+def _original_has_request(worktree, spec_id) -> bool:
+    number = str(spec_id or "").rpartition("-")[2]
+    for f in (Path(worktree) / "docs" / "specs").glob(f"{number}-*.md"):
+        try:
+            return bool(raw_value(split_frontmatter(f.read_text(encoding="utf-8"))[0],
+                                  "source_request"))
+        except Exception:       # noqa: BLE001 - an unreadable original says nothing
+            return False
+    return False
+
+
+def _split_problems(fm, expected, spec_write=None, worktree=None) -> list:
     """SPEC-0290: a split part carries the exact wiring `_prepare_spec_write` recorded in
-    `spec_write["expected_fm"]` (`id`, `status`, `kind`, `supersedes`, `parent`, `depends_on`);
-    an absent `parent` is expected when the original has none."""
+    `spec_write["expected_fm"]` (`id`, `status`, `kind`, `supersedes`, `parent`, `depends_on`,
+    and the links of SPEC-0707)."""
     out = []
     for k in ("id", "status", "kind"):
         if fm.get(k) != expected[k]:
@@ -192,9 +273,17 @@ def _split_problems(fm, expected) -> list:
         got = [got] if isinstance(got, str) else list(got)
         if got != list(expected[k]):
             out.append(f"front matter: {k} must be {list(expected[k])!r}, got {fm.get(k)!r}")
-    if link_value(fm, "parent") != link_value(expected, "parent"):
-        want = repr(expected["parent"]) if link_value(expected, "parent") else "absent"
-        out.append(f"front matter: parent must be {want}, got {fm.get('parent')!r}")
+    links = _split_links({**(spec_write or {}), "expected_fm": expected}, worktree)
+    for k, want in links.items():
+        if want is None:
+            if k in fm:
+                out.append(f"front matter: {k} must be absent, got {fm.get(k)!r}")
+        elif _link_text(fm, k) != want and (_asks(spec_write, k, want) or raw_value(fm, k)):
+            out.append(f"front matter: {k} must be {want!r}, got {fm.get(k)!r}")
+    req = expected.get("source_request")
+    if req and fm.get("source_request") != req:
+        out.append(f"front matter: source_request must be {req!r}, "
+                   f"got {fm.get('source_request')!r}")
     return out
 
 
@@ -206,12 +295,14 @@ def _content_problems(worktree, text, spec_id, idea, spec_write=None) -> list:
     if not isinstance(fm, dict):
         return ["front matter: missing (a spec starts with a --- block)"]
     if (spec_write or {}).get("mode") == "amend":
-        out = _schema_problems(worktree, fm) + _amend_problems(spec_write.get("fm_before"), fm)
+        out = _schema_problems(worktree, fm) + _amend_problems(
+            spec_write.get("fm_before"), fm, idea)
     elif (spec_write or {}).get("mode") == "split":
-        out = _schema_problems(worktree, fm) + _split_problems(fm, spec_write["expected_fm"])
+        out = _schema_problems(worktree, fm) + _split_problems(
+            fm, spec_write["expected_fm"], spec_write, worktree)
     else:
         out = _schema_problems(worktree, fm) + _front_matter_problems(
-            fm, spec_id, idea, (spec_write or {}).get("must_depend_on") or ())
+            fm, spec_id, idea, (spec_write or {}).get("must_depend_on") or (), spec_write)
     secs = sections(body)
     for h in REQUIRED_HEADINGS:
         if h not in secs:
@@ -389,6 +480,11 @@ def write_problems_text(brief) -> str:
             + "\n".join(f"- {p}" for p in problems))
 
 
+def _link_rules(spec_write, links) -> list:
+    """The "`key: value`" items of `links` this repo's schema can hold."""
+    return [f"`{k}: {v}`" for k, v in links.items() if v and _asks(spec_write, k, v)]
+
+
 def write_rules(mode, spec_write, idea, brief) -> str:
     path = spec_write["path"]
     epic = ((idea or {}).get("epic") or "").strip()
@@ -396,13 +492,13 @@ def write_rules(mode, spec_write, idea, brief) -> str:
         request_only = bool((idea or {}).get("request_only"))
         fm = [f"`id: {spec_id_of(spec_write['number'])}`", "`status: proposed`",
               "`owner: user`", "`kind: feature`", "`title`", "`created` (today, YYYY-MM-DD)"]
-        if not request_only:
-            fm.insert(2, f"`source_idea: {(idea or {}).get('id')}`")
+        source = [] if request_only else _link_rules(
+            spec_write, {"source_idea": (idea or {}).get("id")})
+        fm[2:2] = source
         req = (idea or {}).get("source_request")
         if req:
-            fm.insert(2 if request_only else 3, f"`source_request: {req}`")
-        if epic:
-            fm.append(f"`parent: {epic}`")
+            fm.insert(2 + len(source), f"`source_request: {req}`")
+        fm += _link_rules(spec_write, {"parent": epic or NONE})
         must = _must_depend(spec_write.get("must_depend_on"))
         if must:                                            # SPEC-0423
             fm.append("`depends_on` must include: " + ", ".join(
@@ -432,10 +528,12 @@ def write_rules(mode, spec_write, idea, brief) -> str:
               "`owner: user`", "`title`", "`created` (today, YYYY-MM-DD)",
               f"`supersedes: {json.dumps(efm['supersedes'])}`",
               f"`depends_on: {json.dumps(efm['depends_on'])}`"]
-        parent = link_value(efm, "parent")
-        fm.append(f"`parent: {parent}`" if parent else "no `parent` key")
-        if link_value(sp, "source_idea"):
-            fm.append(f"`source_idea: {link_value(sp, 'source_idea')}`")
+        links = _split_links(spec_write)
+        if efm.get("source_request"):
+            fm.append(f"`source_request: {efm['source_request']}`")
+        fm += _link_rules(spec_write, links)
+        if not raw_value(links, "source_idea"):
+            fm.append("no `source_idea` key")
         others = "\n".join(f"- part {i}: {o['title']} — {o['scope']}"
                            for i, o in enumerate(sp["parts"], 1) if i != sp["k"])
         return (f"Split mode: create exactly `{path}`: part {sp['k']} of {sp['n']} of the spec "
@@ -447,15 +545,24 @@ def write_rules(mode, spec_write, idea, brief) -> str:
                 "keys the schema does not know. Required sections: "
                 f"{', '.join(REQUIRED_HEADINGS)} (and Definition of done).")
     if mode == "amend":
-        return (f"Amend mode: edit only `{path}`; leave every front-matter key unchanged except "
-                "`updated`; address every finding in the brief.")
-    if (idea or {}).get("request_only"):                    # SPEC-0541
-        rules = (f"Revise mode: edit only `{path}`; keep its id, `source_request` and "
-                 "`status: proposed`; address every must_fix and major finding in the brief.")
+        add = _link_rules(spec_write, _amend_links(spec_write.get("fm_before"), idea))
+        allowed = (f" You may add the absent {' and '.join(add)} (and nothing else besides "
+                   "`updated`)." if add else "")
+        return (f"Amend mode: edit only `{path}`; leave every existing front-matter key and value "
+                f"unchanged except `updated`.{allowed} Address every finding in the brief.")
+    request_only = bool((idea or {}).get("request_only"))   # SPEC-0541
+    kept = "`source_request`" if request_only else "`source_idea`"
+    rules = (f"Revise mode: edit only `{path}`; keep its id, {kept} and "
+             "`status: proposed`; address every must_fix and major finding in the brief.")
+    links = {"parent": epic or NONE}
+    if request_only:
+        rules += " The front matter has no `source_idea` line."
     else:
-        rules = (f"Revise mode: edit only `{path}`; keep its id, `source_idea` and "
-                 "`status: proposed`; address every must_fix and major finding in the brief.")
-    if (idea or {}).get("source_request") and not (idea or {}).get("request_only"):
+        links = {"source_idea": (idea or {}).get("id"), **links}
+    lines = _link_rules(spec_write, links)
+    if lines:
+        rules += f" Keep or add {' and '.join(lines)}."
+    if (idea or {}).get("source_request") and not request_only:
         rules += " Keep `source_request` when the idea has one."
     if (brief or {}).get("suggested_splits"):
         rules += (" The review suggests splitting: narrow the spec to the first suggested split "

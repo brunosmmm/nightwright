@@ -8,6 +8,8 @@ updated: 2026-11-07
 kind: feature
 tags: [queue, watch]
 depends_on: [SPEC-0423]
+source_idea: none
+parent: none
 ---
 
 ## Context

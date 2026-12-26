@@ -9,6 +9,7 @@ source_idea: IDEA-1685
 created: 2026-12-26
 updated: 2026-12-26
 depends_on: [SPEC-0420, SPEC-0493]
+parent: none
 ---
 
 ## Context

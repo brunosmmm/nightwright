@@ -10,6 +10,7 @@ kind: feature
 source_idea: IDEA-1337
 depends_on: [SPEC-0493, SPEC-0633, SPEC-0655, SPEC-0666, SPEC-0679]
 tags: [agentic, gates, sentinel, cadence, redmain, queue]
+parent: SPEC-0651
 ---
 
 ## Context

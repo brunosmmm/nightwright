@@ -10,6 +10,7 @@ updated: 2026-12-25
 source_idea: IDEA-1633
 tags: [cli, performance, org]
 depends_on: [SPEC-0128, SPEC-0134, SPEC-0190]
+parent: none
 ---
 
 ## Context

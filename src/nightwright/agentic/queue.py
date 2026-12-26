@@ -36,7 +36,7 @@ from pathlib import Path
 
 import yaml
 
-from ..spec_links import link_value
+from ..spec_links import NONE, link_value, raw_value
 from .. import specs as SP
 from .. import worknames as WN
 from ..rules import INTERNAL_PROJECT, registered_projects
@@ -1618,7 +1618,11 @@ def backlog_readiness(cfg, state: dict) -> tuple[bool, list[str]]:
     if status not in allowed:
         blocked.append(f"spec status is {status or 'missing'}")
     if split:                                   # SPEC-0290: writing spec files needs no dependency
-        if _spec_sha(spec_path) != (state.get("split") or {}).get("review_sha"):
+        try:                                    # SPEC-0707: an added link key is no change
+            shas = SR.matching_shas(spec_path)
+        except OSError:
+            shas = []
+        if (state.get("split") or {}).get("review_sha") not in shas:
             blocked.append("spec changed since the split review")
         return not blocked, blocked
     deps = _readiness_dep_ids(fm)
@@ -3381,8 +3385,12 @@ def _prepare_split_part(ctx: _Ctx, state: dict, worktree: Path) -> tuple:
         deps = [parts[k - 1]["spec_id"]]
     expected = {"id": SW.spec_id_of(number), "status": "accepted", "kind": "feature",
                 "supersedes": [sp["original"]], "depends_on": deps}
-    if link_value(ofm, "parent"):
-        expected["parent"] = link_value(ofm, "parent")
+    expected["parent"] = link_value(ofm, "parent") or NONE            # SPEC-0707
+    request = raw_value(ofm, "source_request")
+    if request:
+        expected["source_request"] = request
+    if link_value(ofm, "source_idea") or not request:
+        expected.update(source_idea=link_value(ofm, "source_idea") or NONE)
     return "split", number, path, {
         "expected_fm": expected,
         "split": {"k": k + 1, "n": len(parts), "original": sp["original"],

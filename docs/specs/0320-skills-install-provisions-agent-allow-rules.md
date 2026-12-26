@@ -8,6 +8,7 @@ updated: 2026-10-31
 source_idea: IDEA-510
 milestone: "M10: agentic MVP"
 tags: [agentic, conductor, permissions, install, mvp]
+parent: SPEC-0298
 ---
 
 ## Context

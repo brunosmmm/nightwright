@@ -10,6 +10,7 @@ kind: feature
 tags: [agentic, gates, workers]
 depends_on: [SPEC-0338, SPEC-0359]
 source_idea: IDEA-782
+parent: none
 ---
 
 ## Context

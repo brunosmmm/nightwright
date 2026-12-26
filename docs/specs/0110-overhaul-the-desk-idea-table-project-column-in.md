@@ -11,6 +11,7 @@ depends_on: [SPEC-0100, SPEC-0105, SPEC-0109]
 milestone: "M5: interactive desk"
 source_idea: IDEA-140
 tags: [tui, ideas, table, filters]
+parent: none
 ---
 
 ## Context

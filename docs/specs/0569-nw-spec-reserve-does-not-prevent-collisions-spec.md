@@ -9,6 +9,7 @@ kind: feature
 source_idea: IDEA-1074
 tags: [specs, agentic, concurrency]
 depends_on: [SPEC-0208]
+parent: none
 ---
 
 ## Context

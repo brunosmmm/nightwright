@@ -11,6 +11,7 @@ tags: [tui, ideas, specs, projects]
 depends_on: [SPEC-0100, SPEC-0102, SPEC-0103]
 supersedes: [SPEC-0110, SPEC-0115]
 source_idea: IDEA-1067
+parent: none
 ---
 
 ## Context

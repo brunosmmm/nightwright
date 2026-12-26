@@ -10,6 +10,7 @@ kind: feature
 parent: SPEC-0298
 depends_on: [SPEC-0302]
 tags: [agentic, close, rebase, parks]
+source_idea: none
 ---
 
 ## Context

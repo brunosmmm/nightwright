@@ -9,6 +9,7 @@ kind: feature
 source_idea: IDEA-1333
 tags: [history-fixture, sanitization, tests]
 depends_on: [SPEC-0574]
+parent: none
 ---
 
 ## Context

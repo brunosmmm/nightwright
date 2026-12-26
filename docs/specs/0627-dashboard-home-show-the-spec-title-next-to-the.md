@@ -8,6 +8,7 @@ updated: 2026-12-22
 kind: feature
 source_idea: IDEA-1562
 tags: [dashboard]
+parent: none
 ---
 
 ## Context

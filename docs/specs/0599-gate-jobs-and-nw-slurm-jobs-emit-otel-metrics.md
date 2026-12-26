@@ -9,6 +9,7 @@ kind: feature
 tags: [observability, otel, gates]
 depends_on: [SPEC-0381, SPEC-0571]
 source_idea: IDEA-1450
+parent: none
 ---
 
 ## Context

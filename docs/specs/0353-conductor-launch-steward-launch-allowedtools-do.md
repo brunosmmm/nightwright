@@ -9,6 +9,7 @@ kind: feature
 source_idea: IDEA-639
 tags: [agentic, conductor, steward, permissions]
 depends_on: [SPEC-0339]
+parent: none
 ---
 
 ## Context

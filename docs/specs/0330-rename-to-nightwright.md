@@ -9,6 +9,7 @@ milestone: "M9: agentic workflow"
 kind: feature
 source_idea: IDEA-426
 tags: [rename, packaging, cli, migration, agentic, skills]
+parent: none
 ---
 
 ## Context

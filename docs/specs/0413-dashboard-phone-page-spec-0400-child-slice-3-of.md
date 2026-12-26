@@ -10,6 +10,7 @@ kind: feature
 source_idea: IDEA-904
 tags: [agentic, dashboard, remote, web]
 depends_on: [SPEC-0401, SPEC-0414]
+parent: none
 ---
 
 ## Context

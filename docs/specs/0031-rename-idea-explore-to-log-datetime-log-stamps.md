@@ -10,6 +10,7 @@ kind: feature
 tags: [ideas, cli, ergonomics, explore]
 source_idea: IDEA-019
 depends_on: [SPEC-0024, SPEC-0030]
+parent: none
 ---
 
 ## Context

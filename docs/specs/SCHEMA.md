@@ -17,13 +17,13 @@ by a **Markdown body** with a conventional set of sections.
 | `updated` | – | date | Last substantive edit. |
 | `milestone` | – | string | Grouping/phase label the ledger sorts by (e.g. `M1: packaging`). |
 | `kind` | – | enum | `feature` (default if absent), `epic`, `policy`, or `spike`. Drives kind-specific lint rules. |
-| `parent` | – | `SPEC-NNNN` \| `none` | The epic this spec is a child of (see below). `none` records that it has no epic (SPEC-0677); leaving the key out means the link is missing. |
+| `parent` | – | `SPEC-NNNN` \| `none` | The epic this spec is a child of (see below). `none` records that it has no epic (SPEC-0677). Required on every spec except `kind: epic`, at every status: an absent or empty key is a lint error (SPEC-0707). |
 | `tags` | – | string[] | Free-form (e.g. `ingest`, `reporting`, `infra`). |
 | `depends_on` | – | `SPEC-NNNN[]` | Must land first. |
 | `supersedes` | – | `SPEC-NNNN[]` | Decisions this replaces. |
 | `superseded_by` | – | `SPEC-NNNN` | Required when `status: superseded`. |
-| `source_idea` | – | string | The org idea's `:ID:`/`file:line`, set when the spec was scaffolded via `nw spec new --from-idea` (SPEC-0013). `none` records that no idea is behind it (SPEC-0677). `nw links check` lists missing and broken links. |
-| `source_request` | – | string | The `REQ-` id of the public file, set when the spec is written from an idea that has `:REQ:` (SPEC-0535). The key is the provenance that travels with the repo. `source_idea` still names the private idea on the machine that holds it. |
+| `source_idea` | – | string | The org idea's `:ID:`/`file:line`, set when the spec was scaffolded via `nw spec new --from-idea` (SPEC-0013). `none` records that no idea is behind it (SPEC-0677). Required at every status unless `source_request` is set: an absent or empty key is a lint error (SPEC-0707). `nw links check` lists missing and broken links. |
+| `source_request` | – | string | The `REQ-` id of the public file, set when the spec is written from an idea that has `:REQ:` (SPEC-0535). The key is the provenance that travels with the repo. `source_idea` still names the private idea on the machine that holds it, and is not required beside this key; a spec with no local idea has no `source_idea` line, never `none` (SPEC-0707). |
 | `size` | – | enum | **Human-only** (SPEC-0553): `xs`, `s`, `m` or `l`. Raises the campaign above `agentic.default_profile` (with `agentic.lean.tiers`); only the value in the spec as committed on the base branch when the campaign opens counts — agents must not write it. |
 | `tone` | – | enum | **Human-only** (SPEC-0553): `cost-effective`, `high-end` or `critical`; as `size`. |
 
@@ -170,6 +170,10 @@ legitimate): required are `id` (`PROJ-NNNN`, number = filename number, prefix = 
 `title`, `status`, `owner`, `created`, `target_project` (= the project directory). `status` is
 the internal set plus `shipped` (set on specs pulled back from the target repo). The body needs
 Context, Decision, Acceptance criteria, Test plan and Definition of done.
+
+As for internal specs, `source_idea` is required unless `source_request` is set and `parent` is
+required unless `kind: epic`; `none` is a value. A missing one is the error `link-keys`, so a
+non-forced export refuses the spec (SPEC-0707).
 
 `nw spec lint [OUTBOUND_ID ...] [--project P] [--json] [--strict]` is the validator
 (SPEC-0561): run it before `nw spec export`. Errors exit 1; warnings (missing outcome signal,

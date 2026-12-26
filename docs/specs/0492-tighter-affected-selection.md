@@ -11,6 +11,7 @@ kind: feature
 parent: SPEC-0489
 tags: [agentic, gates, testing, performance]
 depends_on: [SPEC-0490, SPEC-0328, SPEC-0357, SPEC-0359, SPEC-0378, SPEC-0421]
+source_idea: none
 ---
 
 ## Context

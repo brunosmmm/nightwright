@@ -9,6 +9,8 @@ milestone: "M9: agentic workflow"
 kind: feature
 tags: [agentic, gates, workers]
 depends_on: [SPEC-0337, SPEC-0338, SPEC-0342, SPEC-0343]
+source_idea: none
+parent: none
 ---
 
 > **Partly replaced** (2026-12-23): [SPEC-0520](./0520-retire-placement-cooldown-retry-drain-lost-paths.md) removes the `local_overflow` option; waiting for a worker instead of going local stays.

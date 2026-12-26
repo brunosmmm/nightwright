@@ -10,6 +10,7 @@ kind: feature
 tags: [agentic, campaign, export, analysis, provenance]
 source_idea: IDEA-420
 depends_on: [SPEC-0236, SPEC-0238]
+parent: none
 ---
 
 ## Context

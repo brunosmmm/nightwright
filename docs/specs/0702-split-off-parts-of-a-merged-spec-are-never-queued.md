@@ -10,6 +10,7 @@ updated: 2026-12-26
 kind: feature
 tags: [process, specs, queue]
 depends_on: [SPEC-0665, SPEC-0423]
+parent: none
 ---
 
 ## Context

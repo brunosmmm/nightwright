@@ -720,7 +720,7 @@ def test_pull_clock_falls_back_to_git_history(tmp_path):
     src_path, outbound_id = S.scaffold_outbound(cfg, "acme", title="Adversarial reviewer")
     idea_path, _headline, idea_id = W.add_idea(cfg, "clocked idea")
     text = src_path.read_text()
-    text = text.replace("---\n", f"---\nsource_idea: {idea_id}\n", 1)
+    text = text.replace("source_idea: none\n", f"source_idea: {idea_id}\n", 1)
     src_path.write_text(text)
     dest_spec, _ = E.export_spec(cfg, outbound_id, force=True)
     body = dest_spec.read_text()

@@ -7,6 +7,8 @@ created: 2026-11-09
 updated: 2026-11-09
 tags: [agentic, queue, bugfix]
 depends_on: [SPEC-0214, SPEC-0225]
+source_idea: none
+parent: none
 ---
 
 ## Context

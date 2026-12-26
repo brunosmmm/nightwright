@@ -10,6 +10,7 @@ source_idea: IDEA-649
 tags: [agentic, gates, tests]
 depends_on: [SPEC-0289, SPEC-0328, SPEC-0350]
 supersedes: ["SPEC-0355"]
+parent: none
 ---
 
 ## Context
