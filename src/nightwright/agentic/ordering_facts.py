@@ -141,12 +141,14 @@ def _entry(cfg, state: dict, aliases: list, newest_of_idea) -> dict:
         "idea": {"id": idea} if idea else {}, "aliases": aliases,
         "after": Q.after_entries(state), "after_removed": list(state.get("after_removed") or []),
         "depends_on": Q._readiness_dep_ids(front) or [], "diff": [], "added": [], "named": [],
-        "text": body, "body": body,
+        "text": body, "body": body, "title": str(front.get("title") or ""), "summary": "",
         "remainders": _remainders(cfg, state, body, newest_of_idea)}
-    if text is None and idea:
-        task = Q._idea_task(cfg, idea)
-        if task is not None:
-            entry["text"] = f"{task.heading}\n{EX.idea_summary_text(cfg, task)}"
+    task = Q._idea_task(cfg, idea) if idea else None
+    if task is not None:                        # what the order scout reads (SPEC-0757)
+        entry["title"] = task.heading
+        entry["summary"] = EX.idea_summary_text(cfg, task)
+        if text is None:
+            entry["text"] = f"{entry['title']}\n{entry['summary']}"
     return entry
 
 
@@ -182,8 +184,9 @@ def _written_paths(body: str) -> set[str]:
     return {t.removeprefix("./").rstrip(".") for t in _PATH_RE.findall(body)}
 
 
-def _add_files(cfg, entries: dict, states: dict, merge: dict, progress) -> None:
-    """Fill `diff`, `added` and `named` of the live campaigns."""
+def _add_files(cfg, entries: dict, states: dict, merge: dict, progress) -> dict:
+    """Fill `diff`, `added` and `named` of the live campaigns; `{project: the files of its
+    base}`."""
     base_files: dict = {}
     existing: dict = {}                       # id -> the files of its base
     for cid, entry in entries.items():
@@ -206,6 +209,10 @@ def _add_files(cfg, entries: dict, states: dict, merge: dict, progress) -> None:
                   if other != cid and e["project"] == entry["project"] for p in e["added"]}
         entry["named"] = sorted(p for p in _written_paths(entry["body"])
                                 if p in files or p in others)
+    repo_files: dict = {}
+    for cid, files in existing.items():
+        repo_files.setdefault(entries[cid]["project"], set()).update(files)
+    return repo_files
 
 
 # ---- the schedule (SPEC-0749) -----------------------------------------------------------------
@@ -267,7 +274,8 @@ def gather(cfg, *, progress=None) -> tuple:
         modes[project], found = mode_for(cfg, project)
         problems += [p for p in found if p not in problems]
     if "suggest" not in modes.values():
-        return {"campaigns": {}, "modes": modes, "generated": {}, "problems": problems}, None
+        return {"campaigns": {}, "modes": modes, "generated": {}, "repo_files": {},
+                "problems": problems}, None
 
     spec_ideas = _spec_ideas(cfg)
     ids = {cid: {"id": cid, "state": s.get("state"), "project": _project_of(s),
@@ -302,10 +310,8 @@ def gather(cfg, *, progress=None) -> tuple:
     busy = sum(job["take"] == "running" and job["st"].get("state") in Q.SLOT_STATES for job in jobs)
 
     merge = {p: _merge_settings(cfg, p) for p in {e["project"] for e in entries.values()}}
-    _add_files(cfg, entries, states, merge, progress)
-    for entry in entries.values():
-        del entry["body"]
-    facts = {"campaigns": entries, "modes": modes,
+    repo_files = _add_files(cfg, entries, states, merge, progress)
+    facts = {"campaigns": entries, "modes": modes, "repo_files": repo_files,
              "generated": {p: generated for p, (_base, generated) in merge.items()},
              "problems": problems, "free_slots": max(0, slots - busy)}
     return facts, _schedule(jobs, slots)

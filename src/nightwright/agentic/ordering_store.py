@@ -17,6 +17,7 @@ from . import events as E
 from . import gitops as git
 from . import ordering as O
 from . import ordering_facts as F
+from . import ordering_scout as SC
 from . import provenance as PV
 from . import queue as Q
 from . import remainders as RM
@@ -135,7 +136,8 @@ def _head(root, base) -> str:
 
 def change_key(cfg, watched=()) -> str:
     """A hash of what moves the results and is cheap to read: the settings, the live campaigns,
-    the split records of those and of `watched`, and the base branch heads."""
+    the split records of those and of `watched`, the base branch heads and the order scout's
+    answers (SPEC-0757)."""
     agentic = (cfg or {}).get("agentic") or {}
     live = sorted(store.list_campaigns(cfg), key=lambda s: s["id"])
     rows, bases, merged_base = [], set(), {}
@@ -157,7 +159,8 @@ def change_key(cfg, watched=()) -> str:
             continue
         parts.append([cid, hashlib.sha256(raw).hexdigest()])
     blob = json.dumps([agentic.get("ordering"), agentic.get("project_ordering"), rows, parts,
-                       [[root, base, _head(root, base)] for root, base in sorted(bases)]],
+                       [[root, base, _head(root, base)] for root, base in sorted(bases)],
+                       SC.answers(cfg)],
                       sort_keys=True, default=str)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
@@ -179,7 +182,8 @@ def _refresh_locked(cfg, progress=None) -> dict:
                        "kind": rec["entries"][rid]["kind"], "other": result["other"],
                        "reason": result["reason"]})
     _save(cfg, rec)
-    return {"record": rec, "found": found, "problems": facts.get("problems") or [], "new": new}
+    return {"record": rec, "found": found, "facts": facts,
+            "problems": facts.get("problems") or [], "new": new}
 
 
 def refresh(cfg, *, wait: bool = True, progress=None) -> dict | None:
@@ -190,7 +194,8 @@ def refresh(cfg, *, wait: bool = True, progress=None) -> dict | None:
 
 def on_tick(cfg, pool, progress=None) -> None:
     """The runner's refresh: only when the change key moved, never waiting for the lock, never
-    raising. A key that failed is kept on the pool and not tried again."""
+    raising. A key that failed is kept on the pool and not tried again. After a refresh the
+    runner may start an order scout call (SPEC-0757), outside the lock."""
     key = ""
     try:
         try:
@@ -200,7 +205,9 @@ def on_tick(cfg, pool, progress=None) -> None:
         key = change_key(cfg, rec["watched"] if rec else ())
         if key == pool.ordering_failed or (rec and key == rec.get("key")):
             return
-        refresh(cfg, wait=False, progress=progress)
+        done = refresh(cfg, wait=False, progress=progress)
+        if done and pool.runner_since:              # a one-shot tick would not outlive the call
+            SC.start(cfg, done["facts"])
     except Exception as e:                          # noqa: BLE001 — never let it cost the tick
         if key != pool.ordering_failed:
             Q.journal(cfg, "ordering_failed", error=f"{type(e).__name__}: {e}")

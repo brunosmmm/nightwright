@@ -80,6 +80,7 @@ class RunRequest:
     fresh_prompt: str | None = None             # the fresh-session prompt a failed resume falls back to
     session_dir: str | None = None              # pi: the campaign's session directory
     session_backend: str | None = None          # the backend the session belongs to
+    no_tools: bool = False                      # SPEC-0757: claude: no built-in or MCP tool
 
 
 # SPEC-0556: backends whose persona sessions may be resumed, each only after a real resume was
@@ -229,6 +230,8 @@ def build_argv(req: RunRequest, stream: bool = True) -> list[str]:
         argv += ["--allowedTools", tool]
     if req.read_only:
         argv.append("--restricted")
+    if req.no_tools:                            # SPEC-0757: `read_only` leaves the file tools on
+        argv += ["--tools", "", "--strict-mcp-config"]
     return argv
 
 

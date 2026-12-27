@@ -2,7 +2,7 @@
 id: SPEC-0757
 title: "Order scout: cached file and needs estimates under a daily limit"
 short_title: "Order scout"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -161,23 +161,23 @@ Each call is journaled as `ordering_scout` with the counts and the cost.
 
 ## Acceptance criteria
 
-- [ ] The scout settings have the defaults above; `daily_usd: 0`, an invalid value, mode `off` or
+- [x] The scout settings have the defaults above; `daily_usd: 0`, an invalid value, mode `off` or
       another runner make no call, and `.nw/project.yaml` changes none of them.
-- [ ] The argv of a scout call turns every built-in and MCP tool off and carries the per-call budget;
+- [x] The argv of a scout call turns every built-in and MCP tool off and carries the per-call budget;
       the call runs in an empty directory with no added directory and a 300 s timeout.
-- [ ] Answers are cached under the campaign's title, summary and body, and per directed pair under
+- [x] Answers are cached under the campaign's title, summary and body, and per directed pair under
       both texts; a change of one text asks only for what depends on it, and a changed file list asks
       nothing.
-- [ ] Only missing entries are sent, within 40 pairs, 12 campaign texts and the character caps, pair
+- [x] Only missing entries are sent, within 40 pairs, 12 campaign texts and the character caps, pair
       members included; unrequested ids and files with no directory on the base are not stored; a
       failed call stores nothing.
-- [ ] No call starts that would pass `daily_usd`; a call with unknown cost counts as `call_usd`; the
+- [x] No call starts that would pass `daily_usd`; a call with unknown cost counts as `call_usd`; the
       count starts again the next day.
-- [ ] The tick calls only with `auto` set, off its thread, one at a time, is not stopped by the
+- [x] The tick calls only with `auto` set, off its thread, one at a time, is not stopped by the
       call's errors, and does not retry a failed call on unchanged facts.
-- [ ] `nw queue order scout` fills the missing entries and reports calls, cost and what is missing,
+- [x] `nw queue order scout` fills the missing entries and reports calls, cost and what is missing,
       each call is journaled, and `list` and `apply` call no model.
-- [ ] The real model returns a valid answer with all tools off, for a small batch and for a batch at
+- [x] The real model returns a valid answer with all tools off, for a small batch and for a batch at
       every cap, each at a cost of at most `call_usd`.
 
 ## Test plan
@@ -205,6 +205,43 @@ Each call is journaled as `ordering_scout` with the counts and the cost.
   - Record the model, the costs and the answers here.
 - **Regression guard:** the existing ordering tests (`tests/test_order_suggestions*.py` and the
   SPEC-0749 and SPEC-0751 ones), runner argv tests and runner tick tests pass unchanged.
+
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_order_scout.py tests/test_order_scout_integration.py
+  tests/test_order_suggestions.py tests/test_order_suggestions_integration.py
+  tests/test_order_priority.py tests/test_order_provenance.py tests/test_agentic_runner.py
+  tests/test_test_waits.py`: 262 passed. The affected tests were left to gating.
+- `python3 tools/test_tiers.py --check` exits 0; `python3 tools/spec_lint.py` passes.
+- Live runs, real model (`claude` 2.1.358, `haiku` → `claude-haiku-5-5`), temporary data and config
+  dirs over a throwaway clone of this repo. The stored spec reviews `queue add` asks for were
+  written into the temporary data dir by hand.
+  - SPEC-0608 and SPEC-0711 queued, the second `--after` the first. `nw queue order scout` made one
+    call ($0.0085, 7 s): 14 and 10 plausible files (mostly the dashboard sources), and `needs: no`
+    for the pair. A second run made no call. The run's init event listed `StructuredOutput` as its
+    only tool and no MCP server.
+  - One batch at every cap through the same call function (12 campaigns built from long specs, 40
+    pairs, 860 paths in 59,993 characters, 186,423 prompt characters): a valid answer with 12 file
+    lists (2 to 14 files each) and 40 verdicts, all `no` (each pair had an older spec waiting for a
+    newer one). $0.022 and 46 s, within `call_usd` $0.25, so the caps stay.
+
+### As shipped
+
+- The tick starts a call only in the runner (`runner_since` set), not in a one-shot tick, whose
+  process would end with the call running.
+- The tick thread takes the call lock and hands it to the call's thread, so a later tick sees it
+  held at once.
+- Entries of texts no live campaign has are dropped only when answers are stored. A spend-only
+  write leaves the maps alone, so a failed call does not move the change key.
+- A call of the tick goes to the first project (by name) with missing entries. A project whose
+  call keeps failing delays the others' tick calls; `nw queue order scout --project` still asks
+  them.
+- A project with no file list on the base is not asked; `scout` names it.
+- `list` shows the missing count (`scout_missing` in its JSON) only when it is above zero.
+  `scout --json` is `nw.queue.order.scout.v1`; `scout` exits 1 when a call failed.
+- The facts keep `title`, `summary` and `body` per campaign and add `repo_files` per project.
+- A full prompt took about 78,750 input tokens (about 2.4 characters per token, not the 4 assumed
+  in Design §3), still under a tenth of `call_usd`.
 
 ## Rollout / migration
 
@@ -234,11 +271,11 @@ No migration. Nothing calls the model until a person runs `nw queue order scout`
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; the live runs performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; the live runs performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 

@@ -11,10 +11,12 @@ import click
 from .. import completion as C
 from ..console import console
 from . import ordering_facts as F
+from . import ordering_scout as SC
 from . import ordering_store as ST
 
 SCHEMA = "nw.queue.order.v1"
 APPLY_SCHEMA = "nw.queue.order.apply.v1"
+SCOUT_SCHEMA = "nw.queue.order.scout.v1"
 DISMISS_SCHEMA = "nw.queue.order.dismiss.v1"
 STATS_SCHEMA = "nw.queue.order.stats.v1"
 
@@ -29,9 +31,15 @@ def _view(cfg, project) -> dict:
     problems = unread + list(facts["problems"])
     if project:                                     # a project with no campaign has settings too
         problems += [p for p in F.mode_for(cfg, project)[1] if p not in problems]
-    return {"schema": SCHEMA, "problems": problems,
-            **{key: [r for r in rows if not project or r["project"] == project]
-               for key, rows in found.items()}}
+        facts = {**facts, "modes": {p: m for p, m in facts["modes"].items() if p == project}}
+    missing, scout_problems = SC.view(cfg, facts)   # SPEC-0757: no model call, no write
+    problems += [p for p in scout_problems if p not in problems]
+    out = {"schema": SCHEMA, "problems": problems,
+           **{key: [r for r in rows if not project or r["project"] == project]
+              for key, rows in found.items()}}
+    if missing and any(missing.values()):
+        out["scout_missing"] = missing
+    return out
 
 
 def _command(result: dict) -> str:
@@ -83,11 +91,19 @@ def _show(cfg, project, as_json) -> None:
         _print("\nnotices:")
         for result in view["notices"]:
             _echo(result)
+    if missing := view.get("scout_missing"):
+        _print(f"\n{_missing_text(missing)} (nw queue order scout)")
+
+
+def _missing_text(missing: dict) -> str:
+    return (f"order scout: {sum(missing.values())} entries missing "
+            f"({missing['files']} files, {missing['needs']} needs)")
 
 
 def _echo_problems(problems) -> None:
     for problem in problems:
-        _print(problem if problem.startswith(ST.UNREADABLE) else f"setting: {problem}")
+        unreadable = problem.startswith((ST.UNREADABLE, SC.UNREADABLE))
+        _print(problem if unreadable else f"setting: {problem}")
 
 
 def _actor(cfg, by) -> str:
@@ -125,7 +141,8 @@ def attach(queue_group):
         nw queue order [list] [--project P] [--json]    (writes nothing)
         nw queue order apply [ID...] [--yes]            (SPEC-0751, as are the next two)
         nw queue order dismiss ID...
-        nw queue order stats [--project P] [--json]"""
+        nw queue order stats [--project P] [--json]
+        nw queue order scout [--project P] [--json]     (SPEC-0757: calls a model)"""
         if ctx.invoked_subcommand is None:
             _show(ctx.obj, project, as_json)
         elif project or as_json:
@@ -204,3 +221,30 @@ def attach(queue_group):
             return
         for rule, counts in [*out["rules"].items(), ("total", out["totals"])]:
             _print(f"{rule}  " + "  ".join(f"{status} {n}" for status, n in counts.items()))
+
+    @queue_order.command("scout")
+    @click.option("--project", default=None, shell_complete=C.complete_project,
+                  help="only this project's campaigns")
+    @click.option("--json", "as_json", is_flag=True, help=f"emit {SCOUT_SCHEMA} JSON")
+    @click.pass_obj
+    def queue_order_scout(cfg, project, as_json):
+        """Fill the order scout's missing estimates (SPEC-0757).
+
+        Calls a cheap model, with every tool off, for the files of each campaign and whether a
+        waiting campaign needs another, until nothing is missing, a call fails or the daily
+        limit (`agentic.ordering.scout.daily_usd`) is reached."""
+        try:
+            out = SC.run(cfg, lambda: F.collect(cfg), project=project)
+        except ValueError as e:
+            raise click.ClickException(str(e))
+        if as_json:
+            _dump_json({"schema": SCOUT_SCHEMA, **out})
+        else:
+            _echo_problems(out["problems"])
+            _print(f"calls {len(out['calls'])}  stored {out['files']} files, {out['needs']} needs"
+                   f"  cost ${out['cost_usd']:.4f}")
+            if out["stopped"]:
+                _print(f"stopped: {out['stopped']}")
+            _print(_missing_text(out["missing"]))
+        if any(call["status"] == "failed" for call in out["calls"]):
+            raise SystemExit(1)

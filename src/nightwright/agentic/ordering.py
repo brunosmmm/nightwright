@@ -1,5 +1,5 @@
 """SPEC-0741: queue order suggestions from known facts. Pure: the facts of `ordering_facts` in,
-suggestions and notices out. No file, git, config or clock access; the schedule the estimates and
+suggestions and notices out, and what the order scout is asked (SPEC-0757). No file, git, config or clock access; the schedule the estimates and
 `chain_first` read (SPEC-0749) is passed in.
 
 Facts: `{"campaigns": {id: entry}, "modes": {project: "suggest"|"off"}, "generated": {project:
@@ -86,6 +86,25 @@ def _reach(graph: dict, start: str) -> set:
                 seen.add(nxt)
                 todo.append(nxt)
     return seen
+
+
+def wanted(facts: dict) -> dict:
+    """What the order scout answers (SPEC-0757): `{"campaigns": [id], "pairs": [(waiting, waited
+    on)]}`, the live campaigns of the `suggest` projects and every pair of one such project where
+    the first waits for the second, directly or indirectly, both in slot order."""
+    campaigns = facts.get("campaigns") or {}
+    modes = facts.get("modes") or {}
+    ids = sorted((cid for cid, e in campaigns.items()
+                  if e.get("state") not in GONE and modes.get(e.get("project")) == "suggest"),
+                 key=lambda cid: (tuple(campaigns[cid].get("order") or ()), cid))
+    graph = _graph(campaigns)
+    pairs = []
+    for cid in ids:
+        waits = _reach(graph, cid)
+        pairs += [(cid, other) for other in ids
+                  if other != cid and other in waits
+                  and campaigns[other].get("project") == campaigns[cid].get("project")]
+    return {"campaigns": ids, "pairs": pairs}
 
 
 # ---- files and text ---------------------------------------------------------------------------
