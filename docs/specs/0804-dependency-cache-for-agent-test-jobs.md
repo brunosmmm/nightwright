@@ -2,7 +2,7 @@
 id: SPEC-0804
 title: Dependency cache for agent test jobs
 short_title: "Dependency cache for agent tests"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -176,29 +176,29 @@ under the worker's `HOME` already give. Gates do not read this cache.
 
 ## Acceptance criteria
 
-- [ ] `project.py` accepts a well-formed `agent_tests.cache` block and reports an error for a
+- [x] `project.py` accepts a well-formed `agent_tests.cache` block and reports an error for a
       missing or empty sub-key, an unknown sub-key, an absolute path, `.`, a `..` segment and
       nested `paths`.
-- [ ] Without `cache`, `nw gate test` builds the same steps as before. With it, the cache step is
+- [x] Without `cache`, `nw gate test` builds the same steps as before. With it, the cache step is
       first, `setup` steps follow it, and an omitted `setup` adds none.
-- [ ] Two jobs of one repository with unchanged inputs on one worker: the install runs in the
+- [x] Two jobs of one repository with unchanged inputs on one worker: the install runs in the
       first only, and the second's test command sees the installed files.
-- [ ] A change to a key file's content, a toolchain output, an install command or `paths` changes
+- [x] A change to a key file's content, a toolchain output, an install command or `paths` changes
       the key and runs the install.
-- [ ] What a test command writes under a cached directory is absent from the next job's copy.
-- [ ] A failed install saves nothing and the job reports a failed setup step.
-- [ ] A missing key file, a failing toolchain command, a missing produced directory, a
+- [x] What a test command writes under a cached directory is absent from the next job's copy.
+- [x] A failed install saves nothing and the job reports a failed setup step.
+- [x] A missing key file, a failing toolchain command, a missing produced directory, a
       `pyvenv.cfg`, an absolute symlink into the checkout, low free space, a rewritten key file, a
       failing save and a failing restore each leave the job running with a normal install (or its
       result), and nothing partial in the store.
-- [ ] Without the worker's variables, or when the helper cannot be imported, the step runs the
+- [x] Without the worker's variables, or when the helper cannot be imported, the step runs the
       install commands and succeeds when they do.
-- [ ] A failed or incomplete restore marks the entry bad and leaves its files in place. A marked
+- [x] A failed or incomplete restore marks the entry bad and leaves its files in place. A marked
       entry is a miss, also for a restore whose copy succeeded while the marker appeared.
-- [ ] `worker gc` removes leftover temporary, bad, old and over-cap entries in the order above,
+- [x] `worker gc` removes leftover temporary, bad, old and over-cap entries in the order above,
       and does not remove from a directory whose lock a job holds.
-- [ ] `nw gate test` prints the `dependencies:` line for each of the three statuses.
-- [ ] `docs/specs/map/` has the `Dependency cache` part and `python3 tools/system_map.py` exits 0.
+- [x] `nw gate test` prints the `dependencies:` line for each of the three statuses.
+- [x] `docs/specs/map/` has the `Dependency cache` part and `python3 tools/system_map.py` exits 0.
 - [ ] (post-merge) On a real worker running the new code, a second job of an npm project reuses
       the first job's `node_modules` and its tests run. Check: in a scratch npm project with a
       `cache` block, run `nw gate test --cmd 'npm test'` twice; the second run passes and prints
@@ -220,6 +220,66 @@ under the worker's `HOME` already give. Gates do not read this cache.
 - **Regression guard:** the existing cases in the two extended modules still pass, and the
   project's gates pass.
 
+### Test record (2026-12-27)
+
+Run in the campaign worktree; all passed:
+
+- `uv run pytest tests/test_agentic_dep_cache.py tests/test_agentic_agent_tests.py
+  tests/test_remote_agent_tests.py`
+- `uv run pytest tests/test_remote_workers_integration.py` (changed, see As shipped)
+- `python3 tools/test_tiers.py --check` and `python3 tools/system_map.py` exit 0.
+
+The affected tests and the other suites are left to gating. No manual verification before merge.
+
+`D` = `tests/test_agentic_dep_cache.py`, `A` = `tests/test_agentic_agent_tests.py`,
+`R` = `tests/test_remote_agent_tests.py`.
+
+- AC1: `A::test_a_cache_block_loads`, `A::test_a_bad_cache_block_is_reported`,
+  `A::test_paths_sharing_a_prefix_are_not_nested`
+- AC2: `A::test_without_a_cache_block_the_steps_are_the_setup_and_the_command`,
+  `A::test_with_a_cache_block_its_step_is_first_and_setup_follows_it`
+- AC3: `R::test_the_second_job_reuses_the_first_jobs_install`,
+  `D::test_unchanged_inputs_install_once_and_the_second_job_sees_the_files`
+- AC4: `D::test_each_key_input_changes_the_key_and_installs`
+- AC5: `D::test_what_a_job_writes_is_absent_from_the_next_copy`
+- AC6: `D::test_a_failed_install_fails_the_step_and_saves_nothing`,
+  `A::test_a_failed_cache_step_is_a_failed_setup_step`
+- AC7: `D::test_an_unsaveable_job_installs_normally_and_stores_nothing`,
+  `D::test_a_failing_save_leaves_the_step_passing_and_no_partial_entry`,
+  `D::test_a_failed_restore_marks_the_entry_bad_and_installs`,
+  `D::test_a_path_already_in_the_checkout_is_neither_restored_nor_saved`
+- AC8: `D::test_without_a_usable_helper_the_step_is_the_install`
+- AC9: `D::test_a_failed_restore_marks_the_entry_bad_and_installs`,
+  `D::test_a_marked_entry_is_a_miss_until_gc_removes_it`
+- AC10: `D::test_eviction_removes_junk_then_old_then_the_least_recently_used_over_the_cap`,
+  `D::test_a_repository_a_job_holds_keeps_everything`,
+  `D::test_worker_gc_trims_the_dependency_cache`
+- AC11: `A::test_the_dependencies_line_is_read_from_the_end_of_the_steps_log`
+- AC12: `python3 tools/system_map.py`
+- AC13: (post-merge), not run.
+
+### As shipped (2026-12-27)
+
+Built to the Design, with these additions from the spec review:
+
+- **Free space before a save:** a save is skipped when the free space minus the disk size of the
+  `paths` directories would be below `agentic.workers.min_free_gb`.
+- **A `paths` entry already in the checkout:** nothing is restored or saved, the install runs and
+  the job reports `installed, not saved: <path> already in the checkout`.
+- **Post-merge check on a fleet with several workers:** entries are per worker, so run
+  `nw gate test --cmd 'npm test'` until two runs report the same worker (`on <worker>` in the
+  report); the later one passes and prints `dependencies: reused`.
+
+Details the Design did not fix:
+
+- The step's gate is named `setup-dependencies`, so the other `setup-N` names are unchanged.
+- Eviction renames an entry to `tmp-*` before removing it, so a `gc` that is killed midway never
+  leaves half an entry under its key.
+- `worker gc` lists what it removed as `deps_removed`, only when there is something.
+- Listing the same directory twice in `paths` is refused like a nested entry.
+- `tests/test_remote_workers_integration.py` allows the two new variables in its exact list of a
+  worker job's environment.
+
 ## Rollout / migration
 
 Off until a project adds `agent_tests.cache`. A runner or coordinator that predates the key
@@ -235,10 +295,10 @@ as before.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

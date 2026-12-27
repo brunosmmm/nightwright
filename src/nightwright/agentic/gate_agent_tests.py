@@ -19,6 +19,7 @@ from pathlib import Path
 
 import click
 
+from . import dep_cache as DC
 from . import gate_jobs as J
 from . import otel as OT
 from . import project as P
@@ -33,6 +34,7 @@ TAIL_LINES = 200
 TAIL_BYTES = 256 * 1024          # the most of a log that is read for its last lines
 EXIT_RUNNING = 5
 SETUP = "setup-"
+DEPS = "dependencies"            # SPEC-0804: the cache step's label
 POLL_S = 0.5
 
 
@@ -117,8 +119,10 @@ def project_of(cfg, top) -> str | None:
     return P.find_project_for_cwd(cfg, Path(common).parent)
 
 
-def steps(setup: list, cmds: list, *, timeout_s: int, resources: dict | None) -> tuple:
-    """`(gates, labels)`: the setup commands, then each test command. A worker runs every gate
+def steps(setup: list, cmds: list, *, timeout_s: int, resources: dict | None,
+          cache: dict | None = None) -> tuple:
+    """`(gates, labels)`: the dependency step of a `cache` block (SPEC-0804; it counts as a
+    setup step), then the setup commands, then each test command. A worker runs every gate
     whatever the earlier ones did, so each step first checks that the setup steps before it
     left their marker in the job's TMPDIR."""
     common = {"timeout_s": timeout_s, **({"resources": dict(resources)} if resources else {})}
@@ -130,11 +134,13 @@ def steps(setup: list, cmds: list, *, timeout_s: int, resources: dict | None) ->
         checks = " && ".join(f'[ -e "$TMPDIR/.nw-{n}" ]' for n in done)
         return f'{{ {checks}; }} || {{ echo "not run: a setup step failed"; exit 1; }}\n'
 
-    for i, c in enumerate(setup, 1):
-        name = f"{SETUP}{i}"
+    named = [(f"{SETUP}{i}", c, c) for i, c in enumerate(setup, 1)]
+    if cache:
+        named.insert(0, (SETUP + DEPS, DEPS, DC.step_command(cache)))
+    for name, label, c in named:
         gates.append({"name": name, "cmd": f'{guard()}(\n{c}\n) && : > "$TMPDIR/.nw-{name}"',
                       **common})
-        labels[name] = c
+        labels[name] = label
         done.append(name)
     for i, c in enumerate(cmds, 1):
         name = f"test-{i}"
@@ -165,8 +171,9 @@ def resolve(cfg, *, cmds, project=None, worktree=None, base=None, timeout_s=None
     at = pcfg.get("agent_tests")
     if not at:
         raise J.JobError(2, f"project {name} has no agent_tests block in .nw/project.yaml")
-    setup = at["setup"] if "setup" in at else pcfg["worktrees"]["setup"]
-    gates, labels = steps(setup or [], cmds, resources=at.get("resources"),
+    cache = at.get("cache")             # its install replaces the worktree setup
+    setup = at["setup"] if "setup" in at else [] if cache else pcfg["worktrees"]["setup"]
+    gates, labels = steps(setup or [], cmds, resources=at.get("resources"), cache=cache,
                           timeout_s=int(timeout_s or at.get("timeout_s") or DEFAULT_TIMEOUT_S))
     base = base or os.environ.get("NW_BASE") or pcfg["merge"]["base"]
     try:
@@ -201,6 +208,16 @@ def _spawn(cfg, job_id: str, wait_s: float) -> subprocess.Popen:
 
 # ---- follow and report -----------------------------------------------------------------------
 
+def _deps_status(rows: list) -> str | None:
+    """What the cache step's last log line says (SPEC-0804); None for a job without the step,
+    or one from a worker running older code."""
+    row = next((r for r in rows if r["name"] == SETUP + DEPS and r["ok"]), None)
+    if row is None:
+        return None
+    lines = _tail(row.get("log")).rstrip().splitlines()
+    return (lines[-1].partition(DC.MARK)[2] or None) if lines else None
+
+
 def _tail(path) -> str:
     """The last `TAIL_LINES` lines of a log, reading at most its last `TAIL_BYTES` bytes."""
     try:
@@ -228,6 +245,8 @@ def report(cfg, rec: dict) -> int:
     click.echo(f"{rec['id']}: {st}{where}{dur}")
     if setup:
         click.echo(f"setup: {round(sum(r.get('duration_s') or 0 for r in setup), 1)}s")
+    if deps := _deps_status(setup):
+        click.echo(f"dependencies: {deps}")
     if broken:
         rows = rows[:rows.index(broken) + 1]    # the steps after it did not run
     for r in rows:

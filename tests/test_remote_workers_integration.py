@@ -53,7 +53,8 @@ GATES_GOLDEN = Path(__file__).parent / "data" / "remote_gates_golden.json"
 # allowlist's complement.
 WORKER_OWN = frozenset({"NW_DATA_DIR", "NW_CONFIG_DIR", "NW_WORKTREE", "NW_PERSONA",
                         "NW_PERSONA_RUN", "NW_REBASE_TARGET", "NW_GATE_REPORT", "NW_AGENTIC_RUNNER",
-                        "NW_AGENTIC_FAKE_SCRIPT"})
+                        "NW_AGENTIC_FAKE_SCRIPT",
+                        "NW_DEP_CACHE_DIR", "NW_DEP_CACHE_PY"})   # SPEC-0804: gate jobs
 # `PWD`, `SHLVL` and `_` are set by the shell that runs the command, after the worker has
 # already handed it only the allowset. They are not inherited from the coordinator.
 EXACT_ENV = W.ENV_ALLOWLIST | WORKER_OWN | frozenset({

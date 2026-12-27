@@ -1,0 +1,5 @@
+name: Dependency cache
+does: Reuses installed packages between agent test jobs on a server
+in: Tests
+owns:
+  - src/nightwright/agentic/dep_cache.py

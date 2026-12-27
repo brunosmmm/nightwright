@@ -385,7 +385,32 @@ def cadence_gate(job) -> dict:
     return g
 
 
-AGENT_TESTS_KEYS = ("heavy", "setup", "resources", "timeout_s")
+AGENT_TESTS_KEYS = ("heavy", "setup", "resources", "timeout_s", "cache")
+AGENT_CACHE_KEYS = ("install", "key", "toolchain", "paths")
+
+
+def _check_dep_cache(problems, cache):
+    """SPEC-0804: the optional `agent_tests.cache` block."""
+    if not _check_mapping(problems, cache, "agent_tests.cache", AGENT_CACHE_KEYS):
+        return
+    for sub in AGENT_CACHE_KEYS:
+        value = cache.get(sub)
+        where = f"agent_tests.cache.{sub}"
+        if not isinstance(value, list) or not value or not all(_is_str(x) for x in value):
+            problems.append(f"{where}: required non-empty list of strings")
+            continue
+        if sub not in ("key", "paths"):
+            continue
+        parts = [PurePosixPath(x).parts for x in value]
+        for x, got in zip(value, parts):
+            if x.startswith("/") or not got or ".." in got:
+                problems.append(f"{where}: must be relative paths inside the repository, "
+                                f"not '.' and without '..' (got {x!r})")
+        if sub == "paths":
+            for i, outer in enumerate(parts):
+                for j, inner in enumerate(parts):
+                    if i != j and inner[:len(outer)] == outer:
+                        problems.append(f"{where}: {value[j]!r} is inside {value[i]!r}")
 
 
 def _check_agent_tests(problems, doc):
@@ -402,6 +427,8 @@ def _check_agent_tests(problems, doc):
         setup = at["setup"]
         if not isinstance(setup, list) or not all(_is_str(x) for x in setup):
             problems.append("agent_tests.setup: must be a list of non-empty strings")
+    if "cache" in at:
+        _check_dep_cache(problems, at["cache"])
     if "resources" in at:
         from . import gate_resources as GR
         GR.check(problems, at["resources"], "agent_tests.resources")

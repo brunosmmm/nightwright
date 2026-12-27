@@ -100,6 +100,40 @@ def test_bad_block_is_reported_by_key_path(tmp_path, block, path):
     assert path in str(e.value)
 
 
+CACHE = {"install": ["npm ci"], "key": ["package-lock.json", "web/package.json"],
+         "toolchain": ["node --version"], "paths": ["node_modules", "web/node_modules"]}
+
+
+def test_a_cache_block_loads(tmp_path):
+    block = {"heavy": ["npm test"], "cache": CACHE}
+    assert _load(tmp_path, block)["agent_tests"] == block
+
+
+@pytest.mark.parametrize("cache, says", [
+    *[({k: v for k, v in CACHE.items() if k != sub}, f"agent_tests.cache.{sub}: required")
+      for sub in CACHE],
+    *[({**CACHE, sub: bad}, f"agent_tests.cache.{sub}: required")
+      for sub in CACHE for bad in ([], [""], "x", [1])],
+    ({**CACHE, "extra": ["x"]}, "agent_tests.cache.extra: unknown key"),
+    *[({**CACHE, sub: [bad]}, f"agent_tests.cache.{sub}: must be relative")
+      for sub in ("key", "paths") for bad in ("/abs", ".", "./", "..", "a/../b")],
+    ({**CACHE, "paths": ["a", "a/b"]}, "'a/b' is inside 'a'"),
+    ({**CACHE, "paths": ["a/b/", "./a"]}, "'a/b/' is inside './a'"),
+    ({**CACHE, "paths": ["a", "a"]}, "'a' is inside 'a'"),
+    (["x"], "agent_tests.cache: must be a mapping"),
+    (None, "agent_tests.cache: must be a mapping"),
+])
+def test_a_bad_cache_block_is_reported(tmp_path, cache, says):
+    with pytest.raises(ValueError) as e:
+        _load(tmp_path, {"heavy": ["x"], "cache": cache})
+    assert says in str(e.value)
+
+
+def test_paths_sharing_a_prefix_are_not_nested(tmp_path):
+    cache = {**CACHE, "paths": ["a", "ab", "b/a"]}
+    assert _load(tmp_path, {"heavy": ["x"], "cache": cache})["agent_tests"]["cache"] == cache
+
+
 # ---- what the personas are told -------------------------------------------------------------
 
 def _request(tmp_path, persona, pcfg, cfg=None, run="001"):
@@ -389,6 +423,68 @@ def test_the_block_sets_setup_resources_timeout_and_the_flags_override(gw):
     (gw["repo"] / "a.txt").write_text("again\n")
     assert _run(gw, "--timeout-s", "5", "--wait-s", "9").exit_code == 0
     assert gw["calls"][1]["gates"][0]["timeout_s"] == 5 and gw["b"]["wait_s"] == 9.0
+
+
+def test_without_a_cache_block_the_steps_are_the_setup_and_the_command(gw):
+    assert _run(gw).exit_code == 0
+    gates = gw["calls"][0]["gates"]
+    assert [g["name"] for g in gates] == ["setup-1", "test-1"]
+    assert gates[0]["cmd"] == '(\necho wt-setup\n) && : > "$TMPDIR/.nw-setup-1"'
+    assert not any("dep_cache" in g["cmd"] for g in gates)
+
+
+@pytest.mark.parametrize("setup", [None, ["npm run build:types"]])
+def test_with_a_cache_block_its_step_is_first_and_setup_follows_it(gw, setup):
+    gw["project"]["agent_tests"]["cache"] = CACHE
+    if setup:
+        gw["project"]["agent_tests"]["setup"] = setup
+    r = _run(gw)
+    assert r.exit_code == 0, r.output
+    gates = gw["calls"][0]["gates"]
+    assert [g["name"] for g in gates] == [
+        "setup-dependencies", *(["setup-1"] if setup else []), "test-1"]
+    assert "nightwright.agentic.dep_cache restore" in gates[0]["cmd"]
+    assert "npm ci" in gates[0]["cmd"]
+    assert not any("wt-setup" in g["cmd"] for g in gates)      # no fallback to worktree setup
+    for g in gates[1:]:                                        # guarded by the cache step
+        assert '[ -e "$TMPDIR/.nw-setup-dependencies" ]' in g["cmd"]
+    assert "setup-dependencies: ok 1.5s  (dependencies)" in r.output
+    assert "dependencies: " not in r.output.replace("setup-dependencies: ", "")   # no status line
+
+
+def test_a_failed_cache_step_is_a_failed_setup_step(gw):
+    gw["project"]["agent_tests"]["cache"] = CACHE
+    gw["b"]["fail"] = {"setup-dependencies"}
+    r = _run(gw)
+    assert r.exit_code == 2, r.output
+    assert "setup failed: setup-dependencies (dependencies)" in r.output
+    assert "test-1:" not in r.output and "\ndependencies:" not in r.output
+
+
+@pytest.mark.parametrize("status", ["reused (0123456789ab)",
+                                    "installed and saved (0123456789ab)",
+                                    "installed, not saved: cannot read key file x"])
+def test_the_dependencies_line_is_read_from_the_end_of_the_steps_log(tmp_path, capsys, status):
+    log = tmp_path / "deps.log"
+    log.write_text(f"nw-dep-cache: reused (printed by the install)\nadded 3 packages"
+                   f"\nnw-dep-cache: {status}\n")
+    row = {"name": "setup-dependencies", "ok": True, "duration_s": 1.0, "log": str(log)}
+    rec = {"id": "GATEJOB-0001", "status": "passed", "result": [row],
+           "labels": {"setup-dependencies": "dependencies"}}
+    AT.report({"data_dir": str(tmp_path)}, rec)
+    assert f"\ndependencies: {status}\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("text", ["", "added 3 packages\n",
+                                  "nw-dep-cache: reused (abc)\nmore output\n", None])
+def test_no_dependencies_line_without_a_status_at_the_end(tmp_path, capsys, text):
+    log = tmp_path / "deps.log"                     # an older worker, or no log at all
+    if text is not None:
+        log.write_text(text)
+    row = {"name": "setup-dependencies", "ok": True, "duration_s": 1.0, "log": str(log)}
+    AT.report({"data_dir": str(tmp_path)}, {"id": "GATEJOB-0001", "status": "passed",
+                                            "result": [row], "labels": {}})
+    assert "\ndependencies:" not in capsys.readouterr().out
 
 
 def test_base_comes_from_the_flag_then_nw_base(gw, monkeypatch):

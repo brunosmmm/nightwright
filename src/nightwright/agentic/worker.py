@@ -1189,6 +1189,9 @@ def _run_gates(cfg, h: dict, job: Path, frames: _Frames, cancel: threading.Event
                "NW_BASE": base["name"], **(h.get("env") or {}),
                "NW_WORKTREE": str(tree), "NW_DATA_DIR": str(cfg["data_dir"]),
                "NW_CONFIG_DIR": str(cfg.get("config_dir") or ""), **G.tmp_env(tmp)}
+        from . import dep_cache as DC           # SPEC-0804
+        env[DC.DIR_ENV] = str(DC.root_dir(cfg) / h["repo_key"])
+        env[DC.PY_ENV] = sys.executable
         ph = {"worktree": str(tree), "base": base["name"], "spec_id": h["spec_id"],
               "campaign": h["campaign"]}
         results, cut, END = [], False, object()
@@ -1450,7 +1453,8 @@ def _gc_repo(cfg, key: str, cache: Path, now: float, keep_s: float, out: dict) -
 def gc(cfg, keep_days: int = DEFAULT_KEEP_DAYS, now: float | None = None) -> dict:
     """Delete job dirs (except live ones, whose `job.lock` is held) and `refs/nw/have/*` refs
     at least `keep_days` old, plus job refs no live job owns; then `git gc --prune=now` each
-    repo whose refs changed, so the objects go too. Shas a live job uses are kept. A cache
+    repo whose refs changed, so the objects go too. Shas a live job uses are kept. The
+    dependency cache is trimmed too (SPEC-0804, `deps_removed`). A cache
     that fails (a git error, an unwritable file) is listed in `errors` and the next repo still
     runs.
 
@@ -1490,6 +1494,14 @@ def gc(cfg, keep_days: int = DEFAULT_KEEP_DAYS, now: float | None = None) -> dic
             _gc_repo(cfg, key, cache, now, keep_s, out)
         except (WorkerError, OSError) as e:     # one broken cache never stops the others
             out["errors"].append({"repo": key, "error": str(e)})
+    from . import dep_cache as DC
+    try:
+        gone = DC.evict(cfg, now=now, errors=out["errors"])
+    except OSError as e:
+        gone = []
+        out["errors"].append({"dep_cache": None, "error": str(e)})
+    if gone:
+        out["deps_removed"] = gone
     return out
 
 

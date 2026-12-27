@@ -20,11 +20,11 @@ from nightwright.cli import cli
 pytestmark = pytest.mark.remote
 
 
-def _configure(w, setup):
+def _configure(w, setup, **more):
     (w.repo / ".nw").mkdir(exist_ok=True)
     (w.repo / ".nw" / "project.yaml").write_text(json.dumps({
         "schema": "nw.project.v1", "project": "demo",
-        "agent_tests": {"heavy": ["sh t.sh"], "setup": setup}}))
+        "agent_tests": {"heavy": ["sh t.sh"], "setup": setup, **more}}))
 
 
 @pytest.fixture
@@ -80,6 +80,21 @@ def test_a_failing_setup_step_runs_no_command_on_the_worker(world):
     assert r.output.rstrip().endswith(AT.RUN_HERE)
     (log,) = (J.job_dir(world.cfg, "GATEJOB-0001") / "gates").glob("*test-1.log")
     assert "command-ran-2" not in log.read_text()
+
+
+def test_the_second_job_reuses_the_first_jobs_install(world):
+    """SPEC-0804: through a real worker process, with its own variables."""
+    calls = world.tmp / "installs"
+    _configure(world, [], cache={"install": [f"echo x >> {calls}; mkdir deps; cp lock deps/got"],
+                                 "key": ["lock"], "toolchain": ["uname -s"], "paths": ["deps"]})
+    (world.wt / "lock").write_text("locked-1\n")
+    r = _test(world, "--cmd", "cat deps/got; echo dirty > deps/got")
+    assert r.exit_code == 0, r.output
+    assert "dependencies: installed and saved (" in r.output
+    r = _test(world, "--cmd", "grep locked-1 deps/got")           # another job: a new command
+    assert r.exit_code == 0, r.output
+    assert "dependencies: reused (" in r.output
+    assert calls.read_text() == "x\n"
 
 
 @pytest.mark.skipif(not shutil.which("bwrap"), reason="bwrap is not installed")
