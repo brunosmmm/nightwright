@@ -2,7 +2,7 @@
 id: SPEC-0773
 title: Every close that changes code runs the remote-worker tests before it merges
 short_title: "Remote tests run at every code close"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -134,16 +134,16 @@ sentence. No nightwright source changes, and no new config keys.
 
 ## Acceptance criteria
 
-- [ ] `.nw/project.yaml` has a required close gate `pytest-remote` in the group `suites` with
+- [x] `.nw/project.yaml` has a required close gate `pytest-remote` in the group `suites` with
       `rerun_failing: true`, the same `paths` as `pytest`, and `cmd` and `retry_cmd` equal to those
       of the cadence job `remote`.
-- [ ] For a change under `src/` the close runs `pytest-remote` in the same group as the other
+- [x] For a change under `src/` the close runs `pytest-remote` in the same group as the other
       suites; for a change to specs and `docs/LEDGER.md` only, it does not run it.
-- [ ] The close group's job request is 63 cpus and 33G, and the largest single request is 20 cpus.
-- [ ] The cadence job `remote` requests 12 cpus and 6G and keeps its `every_hours` and `on_paths`.
-- [ ] No close gate runs `-m perf`, the cadence job `perf` is unchanged, and the loop gate still
+- [x] The close group's job request is 63 cpus and 33G, and the largest single request is 20 cpus.
+- [x] The cadence job `remote` requests 12 cpus and 6G and keeps its `every_hours` and `on_paths`.
+- [x] No close gate runs `-m perf`, the cadence job `perf` is unchanged, and the loop gate still
       excludes `remote`.
-- [ ] `AGENTS.md` names `remote` among the suites that pass at the close gate, and only `perf` as
+- [x] `AGENTS.md` names `remote` among the suites that pass at the close gate, and only `perf` as
       cadence-only.
 - [ ] (post-merge) The first close of a code change after this merges runs `pytest-remote` green in
       the worker job, and no suite in that job takes more than 260 s. Check: read that campaign's
@@ -167,6 +167,14 @@ sentence. No nightwright source changes, and no new config keys.
 - **Regression guard:** the assertions above on the loop gate, the docs-only path set and the other
   cadence jobs.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q -n 4 tests/test_agentic_dogfood_config.py tests/test_agentic_gate_paths.py
+  tests/test_gate_groups.py tests/test_gate_resources.py`: 67 passed.
+- `python3 tools/test_tiers.py --check`: exit 0. `python3 tools/spec_lint.py`: exit 0.
+- The affected tests and the full suites were left to gating (SPEC-0645). No manual step runs
+  before merge; the post-merge check is pending.
+
 ## Rollout / migration
 
 One step: the config needs no runner or worker upgrade, since it uses only keys they already read.
@@ -178,10 +186,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

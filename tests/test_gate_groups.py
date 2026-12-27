@@ -149,6 +149,7 @@ def test_this_repository_skips_the_suites_for_docs_and_keeps_the_rest_of_a_group
     run, _ = P.split_gates_by_paths(close, ["docs/specs/0714-x.md", "docs/LEDGER.md"])
     assert [g["name"] for g in run] == ["spec-lint", "docs-tests"]
     run, _ = P.split_gates_by_paths(close, ["src/nightwright/x.py"])
-    assert _names(GG.steps(run)) == [["spec-lint"], ["pytest", "pytest-tui", "pytest-integration"]]
+    suites = ["pytest", "pytest-tui", "pytest-integration", "pytest-remote"]   # SPEC-0773
+    assert _names(GG.steps(run)) == [["spec-lint"], suites]
     left = [g for g in run if g["name"] != "pytest"]        # as a reused `pytest` leaves it
-    assert _names(GG.steps(left)) == [["spec-lint"], ["pytest-tui", "pytest-integration"]]
+    assert _names(GG.steps(left)) == [["spec-lint"], suites[1:]]

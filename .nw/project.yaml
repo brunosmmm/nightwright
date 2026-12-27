@@ -54,7 +54,7 @@ gates:
   # `docs-tests` covers what docs-only changes can break (SPEC-0350 Design lists the evidence);
   # the suites are skipped for a branch that touches only README.md / mkdocs.yml / docs/**
   # (minus the few docs files other tests read, listed below). When unsure, a path is in `pytest`.
-  # SPEC-0714: the four gates of the group `suites` run at once in the close's worker job (63
+  # SPEC-0714: the five gates of the group `suites` run at once in the close's worker job (63
   # cpus and 33G together, so it fits beside two loop gates on the 112 cpu box; one after another on
   # the coordinator). They run every test (no `-x`),
   # so a rerun of the failing ids alone decides (`rerun_failing`).
@@ -71,9 +71,10 @@ gates:
     required: true
     rerun_failing: true
     paths: ["README.md", "mkdocs.yml", "docs/**", "skills/**", "scripts/**", ".github/**"]
-  # The three suites. Each command is shared with a cadence job below (anchors): a close that
-  # was green at the merged commit then counts as that job's run, and a red-base fix does not
-  # run its job twice. No `reuse_from`: the loop gate it would reuse ran a selection only.
+  # The four suites (SPEC-0773 adds remote). Each command is shared with a cadence job below
+  # (anchors): a close that was green at the merged commit then counts as that job's run, and a
+  # red-base fix does not run its job twice. No `reuse_from`: the loop gate it would reuse ran a
+  # selection only.
   - name: pytest
     when: close
     parallel: suites
@@ -103,7 +104,7 @@ gates:
     retry_cmd: &fast-retry uv run pytest -q -n 0 -m "not (integration or tui or remote or perf)" {failing}
     results: {format: pytest}
     timeout_s: 2400
-    resources: {cpus: 20, mem: 10G}
+    resources: {cpus: 16, mem: 8G}    # SPEC-0773: gives 4 cpus to pytest-remote
     required: true
     rerun_failing: true
   - name: pytest-tui
@@ -115,7 +116,7 @@ gates:
     retry_cmd: &tui-retry uv run pytest -q -n 0 -m tui {failing}
     results: {format: pytest}
     timeout_s: 2400
-    resources: {cpus: 20, mem: 10G}
+    resources: {cpus: 12, mem: 6G}    # SPEC-0773: gives 8 cpus to pytest-remote
     required: true
     rerun_failing: true
   - name: pytest-integration
@@ -130,12 +131,27 @@ gates:
     resources: {cpus: 20, mem: 10G}
     required: true
     rerun_failing: true
+  # SPEC-0773: the whole remote tier at every code close; same paths as the other suites, so there
+  # is no second list of runner and queue files to keep current. The group stays at 63 / 33G.
+  - name: pytest-remote
+    when: close
+    parallel: suites
+    paths: *code-paths
+    cmd: &remote-cmd >-
+      uv run pytest -q -n $(( ${NW_GATE_CPUS:-5} > 5 ? ${NW_GATE_CPUS:-5} - 1 : 4 )) -m remote
+    retry_cmd: &remote-retry uv run pytest -q -n 0 -m remote {failing}
+    results: {format: pytest}
+    timeout_s: 2400
+    resources: {cpus: 12, mem: 6G}
+    required: true
+    rerun_failing: true
 # SPEC-0493: the heavy test tiers (SPEC-0490 markers) run on a cadence from the queue runner,
 # not per campaign; a red run opens a red-main episode with source cadence:<job>. Numbers assume
 # 10-20 merges a day (defaults; tune from `cadence` events). on_paths entries are full
 # repo-relative SPEC-0350 globs, one per entry (braces are literal; a bare basename matches at
 # any depth). SPEC-0714: a merge whose close gate ran a job's command green counts as its run, so
-# `fast-full`, `integration` and `tui` start only after merges that skipped them.
+# `fast-full`, `integration`, `tui` and `remote` (SPEC-0773) start only after merges that skipped
+# them.
 cadence:
   - name: fast-full
     cmd: *fast-cmd
@@ -175,7 +191,9 @@ cadence:
     retries: 2
     results: {format: pytest}
   - name: remote
-    cmd: uv run pytest -q -n 2 -m remote
+    cmd: *remote-cmd
+    resources: {cpus: 12, mem: 6G}    # SPEC-0773
+    retry_cmd: *remote-retry
     every_hours: 24
     on_paths:
       - "src/nightwright/agentic/remote_*.py"

@@ -19,14 +19,15 @@ def test_dogfood_project_config_loads_and_names_the_gates():
     assert doc["project"] == "Meta-Tools"
     assert doc["base"] == "main"
     gates = {g["name"]: g for g in doc["gates"]}
-    suites = {"pytest": "fast-full", "pytest-tui": "tui", "pytest-integration": "integration"}
+    suites = {"pytest": "fast-full", "pytest-tui": "tui", "pytest-integration": "integration",
+              "pytest-remote": "remote"}                             # SPEC-0773
     assert set(gates) == {"pytest-affected", "spec-lint", "docs-tests", *suites}   # SPEC-0328, SPEC-0350
     assert gates["pytest"]["when"] == "close" and gates["pytest-affected"]["when"] == "loop"
     assert "spec-lint" not in {n for n, g in gates.items() if g.get("when")}   # always
     assert gates["pytest-affected"]["failed_first"] is True          # SPEC-0358
     assert "X=--exclude-marks=integration,tui,remote,perf" in gates["pytest-affected"]["cmd"]
     assert not doc.get("close", {}).get("force_full")              # SPEC-0359: no escape hatch
-    # SPEC-0714: the close runs the three suites in full, at once, each with its cadence job's command
+    # SPEC-0714: the close runs the suites in full, at once, each with its cadence job's command
     jobs = {j["name"]: j for j in doc["cadence"]}
     for name, job in suites.items():
         g = gates[name]
@@ -34,6 +35,15 @@ def test_dogfood_project_config_loads_and_names_the_gates():
         assert g["when"] == "close" and g["required"] and g["rerun_failing"] is True
         assert "reuse_from" not in g and g["paths"] == gates["pytest"]["paths"]
         assert "-x" not in g["cmd"].split()
+    # SPEC-0773: perf stays schedule-only and the loop gate still excludes remote
+    assert not [g for g in P.gates_for(doc, "close") if "-m perf" in g["cmd"]]
+    assert jobs["perf"] == {"name": "perf", "cmd": "uv run pytest -q -n 0 -m perf",
+                            "every_hours": 24, "timeout_s": 2400, "retries": 2,
+                            "results": {"format": "pytest"}}
+    remote = jobs["remote"]
+    assert remote["resources"] == {"cpus": 12, "mem": "6G"} and remote["every_hours"] == 24
+    assert remote["on_paths"] == [f"src/nightwright/agentic/{n}" for n in (
+        "remote_*.py", "worker*.py", "pull_*.py", "gate_jobs.py")]
     lint, together = GG.steps(P.gates_for(doc, "close"))
     assert [g["name"] for g in lint] == ["spec-lint"]
     assert {g["name"] for g in together} == {"docs-tests", *suites}
@@ -125,7 +135,8 @@ def test_dogfood_pytest_gates_size_xdist_from_their_allocation():
     import re
     doc = P.load_project_config(ROOT / ".nw" / "project.yaml")
     gates = {g["name"]: g for g in doc["gates"]}
-    for name in ("pytest-affected", "docs-tests", "pytest", "pytest-tui", "pytest-integration"):
+    for name in ("pytest-affected", "docs-tests", "pytest", "pytest-tui", "pytest-integration",
+                 "pytest-remote"):
         cmd = gates[name]["cmd"]
         assert not re.search(r"-n [0-9]", cmd), (name, cmd)
         assert "NW_GATE_CPUS" in cmd, name

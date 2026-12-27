@@ -72,7 +72,7 @@ def test_dogfood_gate_paths_cover_what_they_must():
         assert P.path_matches(full, p), p
 
 
-SUITES = ["pytest", "pytest-tui", "pytest-integration"]       # SPEC-0714
+SUITES = ["pytest", "pytest-tui", "pytest-integration", "pytest-remote"]   # SPEC-0714, SPEC-0773
 
 
 def _runs(changed):
