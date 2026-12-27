@@ -263,6 +263,10 @@ After review (same day), the worker fix and the added tests:
 `tests/test_tui_campaign_records.py`, plus `tests/test_tui_escalations_model.py`: all passed.
 Two TUI tests had failed first: their reference answers lacked the origin the TUI now stores.
 
+After the gate (same day), completers for `applied --by` and `escalate --carrier`, with `result`
+listed as free text: `uv run pytest -q tests/test_completion.py
+tests/test_agentic_escalations_cli.py` passed.
+
 ### As shipped (2026-12-27)
 
 - The TUI's answers store the same origin as the CLI's (`via: cli`,

@@ -475,6 +475,15 @@ def test_list_shows_the_unapplied_until_applied(tmp_path, monkeypatch, plain):
     assert ids("--unapplied") == []
 
 
+def test_the_carrier_completer_offers_no_human(tmp_path, monkeypatch):
+    from nightwright import completion as C
+    cfg = _cfg(tmp_path)
+    cfg["outbox_targets"] = {"Meta-Tools": {"repo_path": str(tmp_path)}}
+    monkeypatch.setattr(C, "_cfg_from_ctx", lambda ctx: cfg)
+    got = [i.value for i in C.complete_carrier(None, None, "")]
+    assert "conductor" in got and "steward:Meta-Tools" in got and "human" not in got
+
+
 def test_escalate_refuses_a_bad_carrier(tmp_path, monkeypatch, plain):
     cfg = _cfg(tmp_path)
     r = run(cfg, monkeypatch, "queue", "escalate", "--question", "q?", "--carrier",

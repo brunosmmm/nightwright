@@ -78,6 +78,7 @@ FREE_TEXT_NAMES = frozenset({
     "payload",
     "words",
     "human_said",    # SPEC-0704: the human's own words
+    "result",        # SPEC-0766: what was done about an answer
     "argv",
     "args",
     "url",
@@ -406,6 +407,13 @@ def complete_actor(ctx, param, incomplete):
     """Who a queue command acts as: `conductor`, `human` or `steward:<Project>`."""
     from .agentic.mailbox import known_addresses
     return _items(known_addresses(_cfg_from_ctx(ctx)), incomplete)
+
+
+@_soft
+def complete_carrier(ctx, param, incomplete):
+    """Who carries out an answer (SPEC-0766): `conductor` or `steward:<Project>`."""
+    from .agentic.mailbox import known_addresses
+    return _items([a for a in known_addresses(_cfg_from_ctx(ctx)) if a != "human"], incomplete)
 
 
 @_soft

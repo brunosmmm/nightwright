@@ -320,7 +320,7 @@ def escalations_answer(cfg, esc_id, choose, text, waive, attest, reason, note, b
 @escalations_group.command("applied")
 @click.argument("esc_id", metavar="ID", shell_complete=complete_escalation_id)
 @click.option("--result", required=True, help="what was done (or why nothing was)")
-@click.option("--by", default=None,
+@click.option("--by", default=None, shell_complete=C.complete_actor,
               help="who records it: the carrier or human (default: this session's address when "
                    "it is the conductor or a steward, else human)")
 @click.option("--yes", "do_write", is_flag=True, help="apply (default is dry-run)")

@@ -2828,7 +2828,7 @@ def attach(queue_group):
                   help="without CAMPAIGN: the spec it is about")
     @click.option("--another", is_flag=True,
                   help="open a second question on the same idea or spec (SPEC-0704)")
-    @click.option("--carrier", default=None,
+    @click.option("--carrier", default=None, shell_complete=C.complete_carrier,
                   help="without CAMPAIGN: who carries out the answer, conductor | "
                        "steward:<Project> (default: the asking steward, else conductor; SPEC-0766)")
     @click.option("--yes", "do_write", is_flag=True, help="apply (default is dry-run)")
