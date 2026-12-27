@@ -2,9 +2,10 @@
 id: SPEC-0727
 title: "nw links check: report campaigns and Breakdown lines that name a missing spec or idea"
 short_title: "Links check: missing targets"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1765
 parent: SPEC-0676
 kind: feature
