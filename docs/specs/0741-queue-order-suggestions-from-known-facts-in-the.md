@@ -2,9 +2,10 @@
 id: SPEC-0741
 title: "Queue order suggestions from known facts, in the CLI"
 short_title: "Queue order suggestions"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 milestone: "M9: agentic workflow"
 tags: [agentic, queue, scheduling]
