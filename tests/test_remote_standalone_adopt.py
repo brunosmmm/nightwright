@@ -55,7 +55,7 @@ class Runs:
         monkeypatch.setattr(P, "project_root", lambda *a: self.repo)
         self.red_calls = []
         monkeypatch.setattr(RM, "on_red", lambda cfg, p, sha, failing, **k:
-                            self.red_calls.append(("red", sha, k["source"])))
+                            self.red_calls.append(("red", sha, k["source"])) or {})
         monkeypatch.setattr(RM, "on_green", lambda cfg, p, sha, **k:
                             self.red_calls.append(("green", sha, k["source"])))
         monkeypatch.setattr(RM, "source_of", lambda rec: None)

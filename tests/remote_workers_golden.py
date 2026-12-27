@@ -36,7 +36,7 @@ _MASKS = (
 # presence on every gate result is kept (`with_kept_fields`), and sidecar files drop it
 _MASKED_KEYS = frozenset({"ts", "duration_s", "nw_sha", "slot_wait_s", "started_at", "at",
                           "finished_at", "elapsed_s", "uid", "prompt_sha256", "profile_sha256",
-                          "resources"})
+                          "resources", "gates_sha"})
 
 
 def _walk(obj, tmp: str):
@@ -73,12 +73,20 @@ _REVIEW_OUTCOME = {
 }
 
 
+# SPEC-0685: what a first loop round records about its test selection.
+_SELECTION = {
+    "selection": "branch",
+    "selection_detail": {"base": None, "clean": True, "gates_sha": "<X>",
+                         "why": "no loop round has passed yet, or the last one was red"},
+}
+
+
 def with_kept_fields(golden: dict) -> dict:
     """The fixture recorded at `1f0311c4^`, plus the stable fields the ledger gained after that
     commit and that the comparison keeps: `nw_sha` and `profile_sha256` on `open` (masked),
     `head` and `tree` on each `gate` (masked), the `review_outcome` before the review
-    note, and SPEC-0670's `gate_head` (masked) and `gate_worker` on the merge `close` event and
-    `final.close`. `seq` is renumbered. Anything else that differs still fails the
+    note, SPEC-0670's `gate_head` (masked) and `gate_worker` on the merge `close` event and
+    `final.close`, SPEC-0685's `selection` on a loop gate and `dropped` in the final follow-ups. `seq` is renumbered. Anything else that differs still fails the
     comparison."""
     merge_gate = {"gate_head": "<SHA>", "gate_worker": None}
     events = []
@@ -91,6 +99,8 @@ def with_kept_fields(golden: dict) -> dict:
             e["head"] = "<SHA>"
             e["tree"] = "<SHA>"
             e["results"] = [{**r, "resources": "<X>"} for r in e.get("results") or []]
+            if not any(x.get("type") == "gate" for x in events):     # the loop gate comes first
+                e.update(_SELECTION)
         if e.get("type") == "note" and not any(x.get("type") == "review_outcome" for x in events):
             events.append(dict(_REVIEW_OUTCOME))
         if e.get("type") == "close" and e.get("mode") == "merge":
@@ -101,6 +111,8 @@ def with_kept_fields(golden: dict) -> dict:
     final = dict(golden["final"])
     if (final.get("close") or {}).get("mode") == "merge":
         final["close"] = {**final["close"], **merge_gate}
+        if "followups" in final["close"]:
+            final["close"]["followups"] = {**final["close"]["followups"], "dropped": []}
     return {"events": events, "files": golden["files"], "final": final}
 
 

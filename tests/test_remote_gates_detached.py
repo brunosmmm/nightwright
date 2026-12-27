@@ -464,7 +464,7 @@ def _sentinel_cli(monkeypatch, run):
 def test_a_signal_to_the_sentinel_run_cancels_the_worker_job(tmp_path, monkeypatch, hup, sig):
     box = Box(tmp_path, monkeypatch)
 
-    def run(cfg, project, *, project_cfg, stop, cut):
+    def run(cfg, project, *, project_cfg, stop, cut, confirm_episode):
         assert cut is stop
         t = threading.Thread(target=lambda: (waits.until(lambda: _gate_two_running(box)),
                                              os.kill(os.getpid(), sig)), daemon=True)
@@ -472,7 +472,7 @@ def test_a_signal_to_the_sentinel_run_cancels_the_worker_job(tmp_path, monkeypat
         got = box.run(stop=stop)
         waits.join(t)
         return {"interrupted": got.interrupted, "ok": False, "sha": "a" * 40, "results": [],
-                "suspects": []}
+                "suspects": [], "episode_job": None, "red_episode": None}
     r = _sentinel_cli(monkeypatch, run)
     assert "interrupted" in r.output
     _cancelled_on_the_worker(box)
@@ -484,7 +484,7 @@ def test_the_sentinel_run_leaves_an_ignored_sighup_ignored(monkeypatch):
     try:
         _sentinel_cli(monkeypatch, lambda *a, **k: seen.append(signal.getsignal(signal.SIGHUP))
                       or {"interrupted": False, "ok": True, "sha": "a" * 40, "results": [],
-                          "suspects": []})
+                          "suspects": [], "episode_job": None, "red_episode": None})
     finally:
         signal.signal(signal.SIGHUP, prev)
     assert seen == [signal.SIG_IGN]
@@ -510,7 +510,7 @@ def test_a_signal_to_the_runner_cancels_its_sentinel_job(tmp_path, monkeypatch, 
     monkeypatch.setattr(SN, "check_due", lambda *a, **k: not got)
     monkeypatch.setattr(SN, "time_due", lambda *a, **k: False)
     monkeypatch.setattr(SN, "running", lambda *a: False)
-    monkeypatch.setattr(SN, "backoff", lambda *a: None)
+    monkeypatch.setattr(SN, "backoff", lambda *a, **k: None)
     monkeypatch.setattr(SN, "run", sentinel)
     t = threading.Thread(target=lambda: waits.until(lambda: _gate_two_running(box))
                          and os.kill(os.getpid(), sig), daemon=True)
