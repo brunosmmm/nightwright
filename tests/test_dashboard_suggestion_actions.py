@@ -10,7 +10,9 @@ from types import SimpleNamespace
 import pytest
 
 from nightwright.agentic import mailbox as MB
+from nightwright.agentic import ordering_facts as OF
 from nightwright.agentic import ordering_store as ST
+from nightwright.agentic import queue as Q
 from nightwright.agentic import store as S
 from nightwright.agentic.dashboard import answers as ANS
 from nightwright.agentic.dashboard import suggestion_actions as SA
@@ -348,3 +350,20 @@ def test_the_roadmap_document_has_no_ordering(world):
     shared(world)
     doc = world.srv.req("GET", "/api/roadmap")[2]
     assert b'"sections"' in doc and b'"ordering"' not in doc and b'"suggestions"' not in doc
+
+
+def test_gathering_the_facts_reads_the_org_once_for_the_whole_computation(world):
+    """The campaign-entry helper was moved out of `gather`: `gather` keeps its read-once view."""
+    seen = []
+    for name in ("_spec_ideas", "_entry"):
+        real = getattr(OF, name)
+
+        def spy(*a, _real=real, _name=name, **k):
+            seen.append((_name, getattr(Q._READ_ONCE, "memo", None)))
+            return _real(*a, **k)
+
+        world.mp.setattr(OF, name, spy)
+    OF.gather(world.cfg)
+    assert {name for name, _ in seen} == {"_spec_ideas", "_entry"}
+    assert all(memo is not None for _, memo in seen)
+    assert all(memo is seen[0][1] for _, memo in seen)          # one view, not one per read

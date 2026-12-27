@@ -320,7 +320,6 @@ def collect(cfg) -> dict:
     return gather(cfg)[0]
 
 
-@Q.read_once()                                 # one org load for the whole computation
 def ref_states(cfg) -> dict:
     """`{id: state}` of every campaign a ref can mean: all but the abandoned ones."""
     return {s["id"]: s for s in store.list_campaigns(cfg, include_terminal=True)
@@ -336,6 +335,7 @@ def ref_entries(cfg, states: dict) -> dict:
             for cid, s in states.items()}
 
 
+@Q.read_once()                                 # one org load for the whole computation
 def gather(cfg, *, progress=None) -> tuple:
     """`(facts, schedule)`; the schedule is None when every project's mode is off. `progress` is
     called once per campaign in the loops that take long, so the runner's tick can say it is

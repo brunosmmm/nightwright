@@ -214,7 +214,7 @@ result id is a fingerprint of the deciding facts, so changed facts give another 
 
 ### Test record (2026-12-27)
 
-Run in the campaign worktree. `test_dashboard_suggestion_actions.py` (22), `test_dashboard_snapshot.py`,
+Run in the campaign worktree. `test_dashboard_suggestion_actions.py` (23), `test_dashboard_snapshot.py`,
 `test_dashboard_page_logic.py` (node tests), `test_dashboard_assets.py`,
 `test_dashboard_roadmap_actions.py`, `test_dashboard_audit.py` and `test_dashboard_layout.py` (86)
 passed. `test_the_sent_mark_survives_a_restart_and_gives_way_to_the_answer` failed in runs made on a
@@ -247,6 +247,12 @@ differences under As shipped.
   `::test_dismiss_edits_no_campaign_and_sends_no_mail`
 - AC12: `::test_the_roadmap_document_has_no_ordering`,
   `tests/test_dashboard_layout.py::test_home_fits_one_screen_and_stacks_on_a_phone`
+
+After review (loop 1): the new helpers had taken `gather`'s `read_once` decorator; it is back on
+`gather`, held by
+`tests/test_dashboard_suggestion_actions.py::test_gathering_the_facts_reads_the_org_once_for_the_whole_computation`
+(it fails without the decorator). That file, `test_dashboard_snapshot.py`,
+`test_order_suggestions.py`, `test_order_drop_wait.py` and their `_integration` files passed.
 
 ### As shipped (2026-12-27)
 
