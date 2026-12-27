@@ -3299,6 +3299,8 @@ def _prepare_spec_write(ctx: _Ctx, state: dict) -> dict:
             sw["must_depend_on"] = _must_depend_on(ctx.cfg, state)
         if mode == "split":
             sw.update(split_sw)
+        if mode == "amend":                                     # SPEC-0707
+            sw["link_idea"] = _amend_link_idea(ctx.cfg, state, worktree)
     except GitError as e:
         raise ValueError(e.tail or str(e)) from e
     prior = state.get("spec_write") or {}
@@ -3357,6 +3359,37 @@ def _must_depend_on(cfg, state: dict) -> list[dict]:
         if sid and all(o["spec_id"] != sid for o in out):
             out.append({"spec_id": str(sid), "ref": rid})
     return out
+
+
+def _amend_link_idea(cfg, state: dict, worktree: Path) -> dict:
+    """SPEC-0707: the idea and `:EPIC:` an amend may add to the spec's absent link lines. A spec
+    campaign has no `state["idea"]`: the idea is the spec's own `source_idea`, else the one idea
+    of the campaign's project whose `:SPEC:` names the spec. `{}` when there is none,
+    `{"unknown": True}` when several claim the spec or nothing can be read."""
+    spec = state.get("spec") or {}
+    try:
+        fm, _ = split_frontmatter((worktree / spec["rel_path"]).read_text(encoding="utf-8"))
+        fm = fm or {}
+        if raw_value(fm, "source_idea"):                # `none` included: no idea to find
+            task, why = SP.source_idea_task(cfg, fm)
+            if task is None and str(why).startswith("flag-ambiguous"):
+                return {"unknown": True}
+        else:
+            project = state.get("project") or INTERNAL_PROJECT
+            created = SP._as_date(fm.get("created"))
+            claims = [t for t in _ideas(cfg)
+                      if (t.properties.get("SPEC") or "").strip() == spec["id"]
+                      and idea_project(t) == project      # a bare id is per project (SPEC-0327)
+                      and SP._idea_predates_spec(t, created)[0]]
+            if len(claims) > 1:
+                return {"unknown": True}
+            task = claims[0] if claims else None
+    except Exception:       # noqa: BLE001 — never a false `none`
+        return {"unknown": True}
+    if task is None:
+        return {}
+    return {"id": (task.properties.get("ID") or task.id or "").strip(),
+            "epic": link_value(task.properties, "EPIC") or ""}
 
 
 def _prepare_split_part(ctx: _Ctx, state: dict, worktree: Path) -> tuple:

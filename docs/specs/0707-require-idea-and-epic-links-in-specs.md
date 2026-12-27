@@ -237,6 +237,11 @@ open whose spec lacks a key gets the lint error at its next gate and may add the
   SPEC-0458 to have no `source_idea` key now requires `none`, the value the repair wrote. That
   file, `test_reconcile.py` and 13 files that copy the templates or read real specs passed
   (112 and 318 tests), as did the two `test_federation_mail.py` tests in that gate's log, unchanged.
+- After the review: added queue-level split tests (an original with `source_request` and no
+  `source_idea`, one with a real `parent` and `source_idea`, and parts that drop or change a
+  value), amend tests on a spec campaign (one claiming idea, none, two) and a `SCHEMA.md` test.
+  `test_spec_link_keys`, `test_agentic_split`, `test_agentic_spec_writer` and `test_identity`
+  passed (373).
 - `python3 tools/spec_lint.py` and `python3 tools/test_tiers.py --check` exit 0.
 - The affected tests were left to gating.
 - Manual: the repair plan had 114 `source_idea` and 303 `parent` changes and skipped 39 `parent`
@@ -274,6 +279,13 @@ Differences from the Design and points it left open:
   of the stripped hashes.
 - The internal scaffolder writes `source_request` right after the `source_idea` line.
 - `spec_links.missing_link_keys` holds the rule once for `spec_lint` and `outbox_lint`.
+
+Amend mode's idea (review finding): a spec campaign has no `state["idea"]`, so the queue
+resolves it for the amend (`_amend_link_idea`) and records `spec_write["link_idea"]`, which the
+rules text and `_amend_problems` both read. It is the idea the spec's own `source_idea` names,
+else the one idea of the campaign's project whose `:SPEC:` is this spec and that is not newer
+than it. No such idea gives `none`. When several claim the spec, or the ideas cannot be read,
+amend asks for neither line and rejects an added one, rather than recording a false `none`.
 
 Two fixes outside this spec's scope, made for the gate:
 

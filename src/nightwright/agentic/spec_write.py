@@ -203,11 +203,19 @@ def _amend_links(fm_before, idea) -> dict:
     """SPEC-0707: `{key: value}` of the link lines an amend may add to a spec that lacks them; a
     key with no value here may not be added."""
     idea = idea or {}
+    if idea.get("unknown"):             # which idea is unsettled: neither an id nor `none`
+        return {}
     local = None if idea.get("request_only") else idea.get("id")
-    out = {"parent": (idea.get("epic") or "").strip() or NONE}
-    if local or not raw_value(fm_before, "source_request"):
-        out.update(source_idea=local or NONE)
+    out = {"source_idea": local or NONE, "parent": (idea.get("epic") or "").strip() or NONE}
+    if not local and raw_value(fm_before, "source_request"):
+        out.pop("source_idea")
     return {k: v for k, v in out.items() if not raw_value(fm_before, k)}
+
+
+def _amend_idea(spec_write, idea):
+    """The idea an amend's link lines come from: the one the queue resolved for the spec
+    (`spec_write["link_idea"]`), else the campaign's."""
+    return (spec_write or {}).get("link_idea", idea)
 
 
 def _amend_problems(fm_before, fm, idea=None) -> list:
@@ -223,8 +231,9 @@ def _amend_problems(fm_before, fm, idea=None) -> list:
             out.append(f"front matter: {k} was removed (an amend may change only `updated`)")
         elif k in KEYS and not raw_value(before, k) and raw_value(after, k):
             if k not in may_add:
-                out.append(f"front matter: {k} was added (a spec with `source_request` and no "
-                           "local idea has no such line)")
+                why = ("its value is not known for this spec" if (idea or {}).get("unknown")
+                       else "a spec with `source_request` and no local idea has no such line")
+                out.append(f"front matter: {k} was added ({why})")
             elif _link_text(after, k) != may_add[k]:
                 out.append(f"front matter: {k} was added as {after[k]!r}; it must be "
                            f"{may_add[k]!r}")
@@ -296,7 +305,7 @@ def _content_problems(worktree, text, spec_id, idea, spec_write=None) -> list:
         return ["front matter: missing (a spec starts with a --- block)"]
     if (spec_write or {}).get("mode") == "amend":
         out = _schema_problems(worktree, fm) + _amend_problems(
-            spec_write.get("fm_before"), fm, idea)
+            spec_write.get("fm_before"), fm, _amend_idea(spec_write, idea))
     elif (spec_write or {}).get("mode") == "split":
         out = _schema_problems(worktree, fm) + _split_problems(
             fm, spec_write["expected_fm"], spec_write, worktree)
@@ -545,7 +554,8 @@ def write_rules(mode, spec_write, idea, brief) -> str:
                 "keys the schema does not know. Required sections: "
                 f"{', '.join(REQUIRED_HEADINGS)} (and Definition of done).")
     if mode == "amend":
-        add = _link_rules(spec_write, _amend_links(spec_write.get("fm_before"), idea))
+        add = _link_rules(spec_write, _amend_links(spec_write.get("fm_before"),
+                                                   _amend_idea(spec_write, idea)))
         allowed = (f" You may add the absent {' and '.join(add)} (and nothing else besides "
                    "`updated`)." if add else "")
         return (f"Amend mode: edit only `{path}`; leave every existing front-matter key and value "

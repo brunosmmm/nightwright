@@ -84,6 +84,19 @@ def test_outbox_lint_reports_each_missing_key(tmp_path, status, fm, want):
     assert sorted(re.search(r"'(\w+)'", p.message).group(1) for p in probs) == want
 
 
+def test_schema_md_states_the_rule():
+    text = (REAL_SPECS / "SCHEMA.md").read_text()
+    rows = {m.group(1): m.group(0) for m in re.finditer(r"^\| `(\w+)` \|.*$", text, re.M)}
+    assert "kind: epic" in rows["parent"] and "lint error (SPEC-0707)" in rows["parent"]
+    assert "unless `source_request` is set" in rows["source_idea"]
+    assert "lint error (SPEC-0707)" in rows["source_idea"]
+    assert "no `source_idea` line, never `none`" in rows["source_request"]
+    outbound = " ".join(text.split("## Outbound specs", 1)[1].split("\n## ", 1)[0].split())
+    for words in ("`source_idea` is required unless `source_request` is set",
+                  "`parent` is required unless `kind: epic`", "`link-keys`"):
+        assert words in outbound
+
+
 # ---- the writers -------------------------------------------------------------
 
 def _cfg(tmp_path, *, bare_templates=False):

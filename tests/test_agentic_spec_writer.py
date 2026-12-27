@@ -1231,6 +1231,78 @@ def test_amend_mode_rules_and_frontmatter_guard(tmp_path, monkeypatch):
     assert probs == ["front matter: owner was removed (an amend may change only `updated`)"]
 
 
+def _spec_idea(cfg, *, epic="SPEC-0100", text="the spec's idea"):
+    """An org idea linked to the amended spec through `:SPEC:`, older than the spec."""
+    from nightwright import org as ORG
+    _, _, iid = OW.add_idea(cfg, text)
+    for key, value in (("CREATED", "[2026-10-20 Tue 10:00]"), ("SPEC", "SPEC-0005"),
+                       ("EPIC", epic)):
+        ORG.invalidate_tasks_cache()
+        OW.set_property(cfg, Q._idea_task(cfg, iid), key, value)
+    ORG.invalidate_tasks_cache()
+    return iid
+
+
+def _lacking(**links):
+    """The amended spec as a FakeRunner entry, its link lines as given (none by default)."""
+    drop = tuple(k for k in ("source_idea", "parent") if k not in links)
+    return amended(fm={"updated": "2026-10-27", **links}, drop_fm=drop)
+
+
+def _amend_spec_campaign(tmp_path, monkeypatch, ideas):
+    """SPEC-0707: a spec campaign (no `state["idea"]`) amending a spec without link lines, with
+    the org ideas `ideas(cfg)` creates."""
+    repo = make_project(tmp_path, with_epic=True)
+    _write(repo, AMEND_PATH, _spec_md(5, None, status="accepted",
+                                      drop_fm=("source_idea", "parent")))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "an accepted spec without links")
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    made = ideas(cfg)
+    from test_agentic_e2e import added, write_review
+    write_review(cfg, repo / AMEND_PATH, "SPEC-0005", "revise", findings=AMEND_FINDINGS)
+    cid = added(cfg, monkeypatch, "SPEC-0005")
+    return cfg, cid, made
+
+
+def test_amend_of_a_spec_campaign_adds_the_links_of_the_spec_idea(tmp_path, monkeypatch):
+    cfg, cid, iid = _amend_spec_campaign(tmp_path, monkeypatch, _spec_idea)
+    script(tmp_path, [_lacking(source_idea="none", parent="none"),
+                      _lacking(source_idea=iid, parent="SPEC-0100")])
+    Q.tick(cfg)
+    Q.tick(cfg)                                                 # the false `none` is rejected
+    st = S.read_state(cfg, cid)
+    assert "idea" not in st and st["counters"]["spec_write_retries"] == 1
+    problems = "\n".join(st["pending_brief"]["write_problems"])
+    assert f"it must be '{iid}'" in problems and "it must be 'SPEC-0100'" in problems
+    assert f"`source_idea: {iid}` and `parent: SPEC-0100`" in prompt(cfg, cid, 1)
+    Q.tick(cfg)
+    text = (wtree(cfg, cid) / AMEND_PATH).read_text()
+    assert f"source_idea: {iid}\n" in text and "parent: SPEC-0100\n" in text
+    assert S.read_state(cfg, cid)["state"] != "PARKED"
+
+
+@pytest.mark.parametrize("claimants", [0, 2])
+def test_amend_without_one_spec_idea(tmp_path, monkeypatch, claimants):
+    """No idea claims the spec: `none` is recorded. Two do: neither an id nor `none` is."""
+    def ideas(cfg):
+        return [_spec_idea(cfg, text=f"claimant {n}") for n in range(claimants)]
+
+    cfg, cid, _ = _amend_spec_campaign(tmp_path, monkeypatch, ideas)
+    script(tmp_path, [_lacking(source_idea="none", parent="none")])
+    Q.tick(cfg)
+    rules = prompt(cfg, cid, 1) if (S.runs_dir(cfg, cid) / "001-spec_writer").exists() else ""
+    Q.tick(cfg)
+    rules = rules or prompt(cfg, cid, 1)
+    st = S.read_state(cfg, cid)
+    if claimants:
+        assert "You may add the absent" not in rules
+        assert "its value is not known" in st["pending_brief"]["write_problems"][0]
+    else:
+        assert "`source_idea: none` and `parent: none`" in rules
+        assert st["counters"].get("spec_write_retries", 0) == 0
+
+
 def test_amend_body_and_updated_only_is_valid(tmp_path, monkeypatch):
     cfg, repo, cid = amend_fx(tmp_path, monkeypatch, [amended()])
     Q.tick(cfg)
