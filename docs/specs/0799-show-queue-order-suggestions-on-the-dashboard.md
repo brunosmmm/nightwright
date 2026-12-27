@@ -2,9 +2,10 @@
 id: SPEC-0799
 title: "Show queue order suggestions on the dashboard"
 short_title: "Order suggestions on the dashboard"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1792
 parent: SPEC-0651
 kind: feature
