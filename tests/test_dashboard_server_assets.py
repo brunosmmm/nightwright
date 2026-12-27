@@ -215,6 +215,15 @@ def test_ideas_reader_script_is_served_and_loaded(s):
     assert html.index('src="/ideas_reader.js" defer') < html.index('src="/ideas.js" defer')
 
 
+def test_pictures_script_is_served_and_loaded_before_the_reader(s):
+    """SPEC-0796."""
+    status, headers, body = s.req(path="/pictures.js")
+    assert status == 200 and body == assets.read_asset("/pictures.js")[0]
+    assert headers["content-type"].startswith("application/javascript")
+    html = assets.read_asset("/")[0].decode("utf-8")
+    assert html.index('src="/pictures.js" defer') < html.index('src="/ideas_reader.js" defer')
+
+
 def test_ideas_script_is_served_and_the_page_links_to_it(s):
     """SPEC-0780."""
     status, headers, body = s.req(path="/ideas.js")

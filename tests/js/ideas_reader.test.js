@@ -744,3 +744,75 @@ test("time logged has the terminal's two decimals", () => {
   const time = (clocked_hours) => R.details(detail(row(1, {}), { clocked_hours }), {}, NOW).find((r) => r[0] === "Time logged")[1];
   assert.deepEqual([1.2833, 2.5, 3, 0].map(time), ["1.28 h", "2.5 h", "3 h", "none"]);
 });
+
+/* ---- SPEC-0796: the part line and the pictures ---- */
+
+const picture = (title) => ({ type: "design change", title, parts: [{ name: "a", mark: "new" }, { name: "b" }, { name: "c" }],
+                              links: [["a", "b", "calls"]] });
+const pictured = (pictures, more) => ({ source: "spec", stage: "planned", part: "Dashboard", pictures, ...more });
+const withPicture = (pic, more) => ({ details: { "IDEA-001": detail(row(1, {}), { summary: "words", picture: pic, ...more }) } });
+const classes = (e) => e.children.filter((c) => c.nodeType === 1).map((c) => c.tag + "." + c.classList);
+
+test("an open idea: the part line under the title, the picture above the summary, its stage stamped", async () => {
+  const stamps = { sketch: "Sketch, before the spec", planned: "As planned", built: "As built" };
+  for (const [stage, words] of Object.entries(stamps)) {
+    const p = await open(withPicture(pictured([picture("The page draws it")], { stage })));
+    const kids = classes(p.body()), at = kids.indexOf("p.where");
+    assert.deepEqual([kids[at - 1], kids[at + 1]], ["h1.", "ul.path"]);
+    assert.equal(p.one("where").textContent, "Part of Dashboard");
+    assert.equal(p.one("where").all().length, 0);                  /* plain text */
+    assert.deepEqual(classes(p.one("text")), ["section.pics", "section."]);
+    assert.equal(p.tags("figcaption")[0].textContent, "The page draws itChange to the design. " + words + ".");
+    assert.equal(p.tags("details", p.one("text")).length, 0);
+  }
+});
+
+test("two pictures: the second is a closed fold that stays open across a redraw", async () => {
+  const p = await open(withPicture(pictured([picture("first"), picture("second")])));
+  const fold = () => p.one("second");
+  assert.equal(fold().children[0].textContent, "Also: second Change to the design");
+  assert.ok(!fold().open);
+  fold().open = true;
+  fold().fire("toggle");
+  const summary = fold().children[0];
+  summary.focus();
+  p.w.details["IDEA-001"] = { ...p.w.details["IDEA-001"], summary: "other words" };
+  p.w.rev = "b";
+  await p.tick();
+  assert.ok(fold().children[0] !== summary, "drawn again");
+  assert.ok(fold().open);
+  assert.ok(p.doc.activeElement === fold().children[0]);
+});
+
+test("`pictures: []` draws only the part line; no `picture` draws neither and nothing empty", async () => {
+  const only = await open(withPicture(pictured([])));
+  assert.equal(only.one("where").textContent, "Part of Dashboard");
+  assert.equal(only.by("pics").length, 0);
+  assert.deepEqual(classes(only.one("text")), ["section."]);
+  const none = await open({ details: { "IDEA-001": detail(row(1, {}), { summary: "words" }) } });
+  assert.equal(none.by("pics").length, 0);
+  assert.equal(none.by("where").length, 0);
+  assert.deepEqual(classes(none.one("text")), ["section."]);
+  assert.deepEqual(classes(only.body()).filter((c) => c !== "p.where"), classes(none.body()));
+});
+
+test("the arrows are drawn once the idea is on the page, and again on resize", async () => {
+  const heard = {};
+  Object.defineProperty(Element.prototype, "offsetWidth", {
+    configurable: true, get() { return this.classList.contains("g") ? this.doc.wide || 0 : 0; } });
+  try {
+    const p = page(withPicture(pictured([picture("first")])), { listen: (type, fn) => { heard[type] = fn; } });
+    p.doc.wide = 600;
+    await p.go("#/ideas");
+    heard.resize();                                                /* no idea was opened yet */
+    await p.go("#/ideas/IDEA-001");
+    assert.deepEqual([p.tags("svg").length, texts(p.by("lb")).join()], [1, "calls"]);
+    heard.resize();
+    assert.deepEqual([p.tags("svg").length, p.by("lb").length], [1, 1]);
+    await p.go("#/ideas");
+    heard.resize();
+    assert.equal(p.tags("svg").length, 0);
+  } finally {
+    delete Element.prototype.offsetWidth;
+  }
+});

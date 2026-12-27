@@ -20,7 +20,7 @@ from waits import WAIT_S
 pytestmark = pytest.mark.fast
 
 STATIC = Path(__file__).resolve().parent.parent / "src/nightwright/agentic/dashboard/static"
-SCRIPTS = ("flow.js", "worknames.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "home.js", "ideas_reader.js", "ideas.js", "app.js")
+SCRIPTS = ("flow.js", "worknames.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "home.js", "pictures.js", "ideas_reader.js", "ideas.js", "app.js")
 MEASURE = """
 setTimeout(function () {
   var box = function (e) {
@@ -1531,3 +1531,113 @@ def test_one_idea_never_scrolls_sideways_and_keeps_its_back_bar(header_snapshot,
         else:
             assert got["side"]["top"] >= got["talk"]["bottom"] >= got["text"]["bottom"], (width, got)
             assert got["list"] == 0, (width, got)
+
+
+PICTURES_MEASURE = """
+setTimeout(function () {
+  var fold = document.querySelector("#ideas details.second");
+  fold.open = true;
+  setTimeout(function () {
+    var d = document.documentElement, reader = document.querySelector("#ideas .reader");
+    var meets = function (a, b) {
+      return a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+    };
+    var frames = Array.from(document.querySelectorAll("#ideas .frame"), function (f) {
+      var boxes = Array.from(f.querySelectorAll(".bx"), function (b) { return b.getBoundingClientRect(); });
+      var labels = Array.from(f.querySelectorAll(".lb"));
+      var marked = f.querySelector(".bx.mk, .ord .end");
+      return { lines: f.querySelectorAll("path.w").length, tips: f.querySelectorAll("path.tp").length,
+        labels: labels.map(function (l) { return l.textContent; }).sort(),
+        covering: labels.filter(function (l) {
+          var r = l.getBoundingClientRect();
+          return boxes.some(function (b) { return meets(r, b); });
+        }).length,
+        clipped: labels.filter(function (l) {
+          var r = l.getBoundingClientRect(), own = f.getBoundingClientRect();
+          return r.top < own.top || r.bottom > own.bottom;
+        }).length,
+        spill: f.scrollWidth - f.clientWidth,
+        colors: marked ? [getComputedStyle(marked).backgroundColor, getComputedStyle(marked).borderTopColor] : null,
+        overflow: getComputedStyle(f).overflowX, width: f.getBoundingClientRect().width };
+    });
+    var got = { view: d.clientWidth, scroll: d.scrollWidth, over: reader.scrollWidth - reader.clientWidth,
+                frames: frames };
+    var out = document.body.appendChild(document.createElement("pre"));
+    out.id = "layout";
+    out.textContent = JSON.stringify(got);
+    if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+  }, 200);
+}, 500);
+"""
+
+CHANGE_PICTURE = {
+    "type": "design change", "title": "The ideas page draws the pictures of a spec or idea that has them",
+    "parts": [{"name": "Ideas page", "mark": "changed", "says": "Shows the part line and pictures",
+               "file": "ideas_reader.js"},
+              {"name": "Picture drawing", "mark": "new", "says": "Places the boxes and draws each picture",
+               "file": "pictures.js"},
+              {"name": "Dashboard server"}, {"name": "Ideas data"}],
+    "links": [["Ideas page", "Picture drawing", "calls"], ["Ideas page", "Dashboard server", "asks"],
+              ["Dashboard server", "Ideas data", "serves from"]]}
+DATA_PICTURE = {
+    "type": "stored data", "title": "A spec is built by one queue item with many runs",
+    "records": [{"name": "Idea", "where": "ideas file", "fields": ["title and summary", "open questions"]},
+                {"name": "Spec", "where": "docs/specs", "fields": ["design", "status"], "mark": "changed"},
+                {"name": "Queue item", "fields": ["state"]}, {"name": "Agent run", "fields": ["cost"]}],
+    "links": [["Idea", "Spec", "becomes"], ["Spec", "Queue item", "is built by"],
+              ["Queue item", "Agent run", "has many"]]}
+ORDER_PICTURE = {
+    "type": "order of events", "title": "The spec writer keeps working while nw restarts",
+    "actors": ["Queue", "Spec writer", "Conductor", "Person"],
+    "steps": [{"from": "Queue", "to": "Spec writer", "says": "starts it"},
+              {"at": "Queue", "says": "stops at once", "mark": "new"},
+              {"from": "Person", "to": "Queue", "says": "asks what happened to the unbrokenwordunbrokenword"}]}
+# a short chain, drawn from left to right, with a way back
+CHAIN_PICTURE = {
+    "type": "design change", "title": "Three parts in a row",
+    "parts": [{"name": "Launcher"}, {"name": "Run wrapper", "mark": "changed"}, {"name": "Private /tmp", "mark": "new"}],
+    "links": [["Launcher", "Run wrapper", "starts"], ["Run wrapper", "Private /tmp", "sets up"],
+              ["Run wrapper", "Launcher", "reports"]]}
+
+
+def pictured_idea(pictures):
+    listing, detail = one_idea()
+    row = {**listing["ideas"][0], "title": "An idea with pictures"}
+    detail = {**detail, **row, "summary": "words", "close_reason": "none", "open_questions": [], "log": [],
+              "picture": {"source": "spec", "stage": "planned", "part": "Dashboard", "pictures": pictures}}
+    return {**listing, "ideas": [row]}, detail
+
+
+@pytest.mark.parametrize("pictures", [(CHANGE_PICTURE, ORDER_PICTURE), (DATA_PICTURE, CHAIN_PICTURE)],
+                         ids=["change-order", "data-chain"])
+def test_pictures_have_their_arrows_fit_a_phone_and_follow_the_theme(header_snapshot, tmp_path, pictures):
+    """SPEC-0796: every link of both pictures has its arrow and label at desktop and phone width, in
+    both themes; the page never scrolls sideways; a marked box's colors differ between the themes."""
+    colors = {}
+    for scheme in ("light", "dark"):
+        doc = page(header_snapshot, PICTURES_MEASURE, stored=scheme, idea=pictured_idea(list(pictures)))
+        (tmp_path / f"{scheme}.html").write_text(doc, encoding="utf-8")
+        for width in (1440, 390):
+            frame = tmp_path / f"frame-{scheme}{width}.html"
+            frame.write_text(
+                '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+                'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+                'p.textContent = e.data; });</script>'
+                f'<iframe src="{scheme}.html" style="border:0;width:{width}px;height:844px"></iframe></body>',
+                encoding="utf-8")
+            got = measure(frame, max(width, 800))
+            at = (scheme, width, got)
+            assert got["scroll"] <= got["view"] and got["over"] <= 0, at
+            assert len(got["frames"]) == 2, at
+            for picture, seen in zip(pictures, got["frames"]):
+                assert seen["overflow"] == "auto" and seen["width"] <= width, at
+                links = picture.get("links", [])
+                assert (seen["lines"], seen["tips"]) == (len(links), len(links)), at
+                assert seen["labels"] == sorted(link[2] for link in links), at
+                assert seen["covering"] == 0 and seen["clipped"] == 0, at
+                if width > 760:
+                    assert seen["spill"] <= 0, at                 # in one look on a desktop
+            colors[scheme, width] = [seen["colors"] for seen in got["frames"]]
+    for width in (1440, 390):
+        for light, dark in zip(colors["light", width], colors["dark", width]):
+            assert light and dark and light[0] != dark[0] and light[1] != dark[1], (width, light, dark)

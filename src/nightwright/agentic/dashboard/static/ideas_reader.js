@@ -21,6 +21,7 @@
 
   /* ideas.js and this file use each other, so it is looked up when first needed */
   function base() { return typeof window !== "undefined" ? window.nwIdeas : require("./ideas.js"); }
+  function drawer() { return typeof window !== "undefined" ? window.nwPictures : require("./pictures.js"); }
   function own(map, key) { return map && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined; }
   function missing(v) { return v === undefined || v === null || v === "" || v === "unknown" || v === "not recorded"; }
   /* an absent fact is said in words */
@@ -237,6 +238,8 @@
     var doc = opts.doc, env = opts.env;
     var cur = null, cache = new Map(), card = null, focused = null;
     var keep = null, model = null, bodies = [], seen = null, address = null;
+    var pictures = drawer().createPictures(doc), drawn = null;     /* SPEC-0796 */
+    if (env.listen) env.listen("resize", function () { if (drawn) drawn.wire(); });
 
     function el(tag, cls, text) {
       var e = doc.createElement(tag);
@@ -523,8 +526,9 @@
       return add(box, ol);
     }
 
-    /* once the nodes are on the page: fold the long Log entries */
+    /* once the nodes are on the page: draw the arrows and fold the long Log entries */
     function after() {
+      if (drawn) drawn.wire();
       bodies.forEach(function (x) {
         if (!(x.body.scrollHeight > FOLD_PX)) return;
         var b = el("button", "more");
@@ -678,6 +682,7 @@
       seen = new Map();
       bodies = [];
       address = null;
+      drawn = null;
       var had = cur && cache.get(cur.id), d = had && had.doc;
       var out = { gone: !cur || cur.gone, before: [], why: null, copy: [], after: [] };
       if (out.gone || (!item && !d)) {
@@ -695,9 +700,12 @@
         open_questions: d.open_questions, spec: item && linked(item.row) && linked(d)
           ? Object.assign({}, d.spec, item.row.spec) : item ? item.row.spec : d.spec });
       var followup = item ? item.followup : false;
-      var main = add(el("div", "text"), summary(d, followup));
+      var pic = d.picture;
+      drawn = pic ? pictures.section(pic, pic.stage, cur.folds, function (s) { return kept(s, "second"); }) : null;
+      var main = add(el("div", "text"), drawn && drawn.node, summary(d, followup));
       var talk = add(el("div", "talk"), questions(d), log(d));
       var acts = actions(now);
+      if (pic) out.before.push(el("p", "where", "Part of " + pic.part));
       out.before.push(path(now));
       out.why = acts.why;
       out.copy = acts.copy;

@@ -168,6 +168,15 @@ def test_ideas_reader_under_node():
     assert r.returncode == 0, f"node --test ideas_reader.test.js failed:\n{r.stdout}\n{r.stderr}"
 
 
+def test_pictures_under_node():
+    """SPEC-0796: the pictures of a spec or idea (static/pictures.js, tests/js/pictures.test.js)."""
+    node = shutil.which("node")
+    assert node, "node is required to run tests/js/pictures.test.js"
+    r = subprocess.run([node, "--test", str(ROOT / "tests" / "js" / "pictures.test.js")], cwd=ROOT,
+                       capture_output=True, text=True, timeout=WAIT_S)
+    assert r.returncode == 0, f"node --test pictures.test.js failed:\n{r.stdout}\n{r.stderr}"
+
+
 def test_runpanels_under_node():
     """SPEC-0650: the time chart's and findings pane's models and the chart."""
     node = shutil.which("node")

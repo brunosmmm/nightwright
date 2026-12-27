@@ -1,0 +1,222 @@
+"use strict";
+// SPEC-0796: the pictures of a spec or idea (static/pictures.js): the stamp, where the boxes go,
+// the three drawings and their arrows. Assertions compare text and plain values.
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const fs = require("node:fs");
+const { Document, Element } = require("./fakedom.js");
+
+const FILE = path.join(__dirname, "..", "..", "src", "nightwright", "agentic", "dashboard", "static", "pictures.js");
+const P = require(FILE);
+
+Object.defineProperty(Element.prototype, "offsetWidth", {
+  configurable: true,
+  get() {
+    if (this.classList.contains("g")) return this.doc.shut && this.doc.shut(this) ? 0 : 600;
+    return this.textContent.length * 6;
+  },
+});
+
+/* a box sits where its grid place says, 100 by 100 per half column and row */
+function doc() {
+  const d = new Document([]);
+  d.layout = (e) => {
+    const rect = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
+    if (e.classList.contains("g")) return rect(0, 0, 1200, 500);
+    if (e.classList.contains("bx")) return rect((parseInt(e.style.gridColumn, 10) - 1) * 100 + 20, (Number(e.style.gridRow) - 1) * 100, 160, 40);
+    return rect(parseFloat(e.style.left), parseFloat(e.style.top), e.offsetWidth, 12);
+  };
+  return d;
+}
+
+const has = (c) => (e) => e.classList.contains(c);
+const texts = (list) => list.map((e) => e.textContent);
+const tag = (t) => (e) => e.tag === t;
+const places = (r) => Object.fromEntries(r.at);
+const links = (...pairs) => pairs.map((p) => [p[0], p[1]]);
+
+function drawn(picture, d = doc()) {
+  const made = P.createPictures(d).drawing(picture);
+  made.wire();
+  const all = made.node.all();
+  return { d, made, frame: made.node, all, boxes: all.filter(has("bx")),
+           lines: () => made.node.find((e) => e.tag === "path" && /^w\b/.test(e.attrs.class)),
+           tips: () => made.node.find((e) => e.tag === "path" && /^tp\b/.test(e.attrs.class)),
+           labels: () => made.node.find(has("lb")) };
+}
+
+const change = (more) => ({ type: "design change", title: "t", parts: [
+  { name: "Launcher", says: "starts", file: "a/runner.py" },
+  { name: "Wrapper", mark: "changed", says: "starts inside", file: "runproc.py" },
+  { name: "Tmp", mark: "new", says: "own folder", file: "src/private/" },
+  { name: "Old", mark: "removed" }],
+  links: [["Launcher", "Wrapper", "starts"], ["Wrapper", "Tmp", "sets up"], ["Wrapper", "Old"]], ...more });
+
+test("the stamp says the stage", () => {
+  assert.deepEqual(["sketch", "planned", "built"].map(P.stamp), ["Sketch, before the spec", "As planned", "As built"]);
+});
+
+/* the literal places are layout.py's for the same input */
+test("layout: a chain goes left to right, a wide row splits and centers, crossings are fewest", () => {
+  assert.deepEqual([places(P.layout(["a", "b", "c"], links("ab", "bc"))), P.layout(["a", "b", "c"], links("ab", "bc")).cols],
+                   [{ a: [1, 1], b: [3, 1], c: [5, 1] }, 3]);
+  const names = ["top", "one", "two", "three", "four", "five"];
+  const wide = P.layout(names, names.slice(1).map((n) => ["top", n]));
+  assert.deepEqual([places(wide), wide.cols],
+                   [{ top: [4, 1], one: [1, 2], two: [3, 2], three: [5, 2], four: [7, 2], five: [4, 3] }, 4]);
+  const some = P.layout(["a", "b", "c", "d", "e"], links("ad", "bc", "ed", "be"));
+  assert.deepEqual([places(some), some.cols], [{ b: [3, 1], a: [1, 2], e: [3, 2], c: [5, 2], d: [3, 3] }, 3]);
+});
+
+test("layout ends on cyclic links, is the same on a second call and leaves its input alone", () => {
+  const names = ["a", "b", "c", "d"], round = links("ab", "bc", "ca", "cd");
+  const before = JSON.stringify([names, round]);
+  const first = P.layout(names, round);
+  assert.deepEqual(places(first), { a: [3, 1], b: [3, 2], c: [3, 3], d: [3, 4] });
+  assert.deepEqual(places(P.layout(names, round)), places(first));
+  assert.equal(JSON.stringify([names, round]), before);
+  assert.equal(Object.keys(places(P.layout(["a", "b"], links("ab", "ba")))).length, 2);
+  assert.deepEqual(places(P.layout(["__proto__", "constructor"], [["__proto__", "constructor"]]))["constructor"], [3, 1]);
+});
+
+test("a design change: marked boxes say what they are, the others are dimmed to their name", () => {
+  const got = drawn(change());
+  assert.deepEqual(got.boxes.map((b) => b.classList.toString()),
+                   ["bx dim", "bx mk mk-changed", "bx mk mk-new", "bx mk mk-removed"]);
+  assert.deepEqual(texts(got.boxes), ["Launcher", "Wrapper Changedstarts insiderunproc.py", "Tmp Newown folderprivate", "Old Removed"]);
+  assert.ok(got.frame.find(has("g"))[0].classList.contains("chg"));
+  assert.deepEqual(texts(got.labels()), ["starts", "sets up"]);
+  assert.deepEqual([got.lines().length, got.tips().length], [3, 3]);
+  assert.ok(got.boxes.every((b) => /^\d+ \/ span 2$/.test(b.style.gridColumn) && Number(b.style.gridRow) >= 1));
+});
+
+test("with no mark every box shows what it has and nothing is dimmed; `inside` draws nothing", () => {
+  const parts = change().parts.slice(0, 3).map(({ mark, ...p }) => p);
+  const got = drawn(change({ parts, links: [["Launcher", "Wrapper"]], inside: "Agent runs" }));
+  assert.deepEqual(texts(got.boxes), ["Launcherstartsrunner.py", "Wrapperstarts insiderunproc.py", "Tmpown folderprivate"]);
+  assert.deepEqual(got.boxes.map((b) => b.classList.toString()), ["bx", "bx", "bx"]);
+  assert.ok(!got.frame.find(has("g"))[0].classList.contains("chg"));
+  assert.equal(got.frame.textContent.includes("Agent runs"), false);
+  assert.deepEqual(got.lines().map((p) => p.attrs.class), ["w"]);
+  assert.equal(got.labels().length, 0);
+  assert.equal(drawn(change({ links: undefined })).lines().length, 0);
+});
+
+test("stored data: square boxes with where, fields and the mark, and the links", () => {
+  const got = drawn({ type: "stored data", title: "t", records: [
+    { name: "Idea", where: "ideas file", fields: ["title", "open questions"] },
+    { name: "Spec", where: "docs/specs", fields: ["design"], mark: "changed" },
+    { name: "Run" }], links: [["Idea", "Spec", "becomes"], ["Spec", "Run", "has many"]] });
+  assert.ok(got.boxes.every(has("ent")));
+  assert.deepEqual(texts(got.boxes), ["Ideaideas filetitleopen questions", "Spec Changeddocs/specsdesign", "Run"]);
+  assert.deepEqual(got.boxes.map(has("mk")), [false, true, false]);
+  assert.deepEqual(got.boxes.map(has("dim")), [true, false, true]);
+  assert.deepEqual(texts(got.boxes[0].find(tag("li"))), ["title", "open questions"]);
+  assert.equal(got.boxes[2].find(tag("ul")).length, 0);
+  assert.deepEqual(texts(got.labels()), ["becomes", "has many"]);
+});
+
+test("order of events: a column per actor, arrows, notes, marked and removed steps", () => {
+  const got = drawn({ type: "order of events", title: "t", actors: ["Queue", "Writer", "You"], steps: [
+    { from: "Queue", to: "Writer", says: "starts it" },
+    { from: "You", to: "Queue", says: "asks", mark: "new" },
+    { at: "Writer", says: "keeps writing" },
+    { at: "Queue", says: "stops", mark: "changed" },
+    { at: "You", says: "waits", mark: "removed" },
+    { from: "Writer", to: "You", says: "old way", mark: "removed" }] });
+  const actors = got.all.filter(tag("b")), rails = got.all.filter(tag("s")), steps = got.all.filter(tag("p"));
+  assert.deepEqual(actors.map((b) => [b.textContent, b.style.gridColumn]), [["Queue", "1"], ["Writer", "2"], ["You", "3"]]);
+  assert.deepEqual(rails.map((s) => s.style.gridRow), ["2 / 8", "2 / 8", "2 / 8"]);
+  assert.deepEqual(steps.map((p) => [p.classList.toString(), p.style.gridColumn, p.style.gridRow]), [
+    ["ar r", "1 / 3", "2"], ["ar l hot", "1 / 4", "3"], ["nt", "2", "4"], ["nt end", "1", "5"],
+    ["nt end gone", "3", "6"], ["ar r hot gone", "2 / 4", "7"]]);
+  assert.deepEqual(texts(steps), ["starts it", "asks", "keeps writing", "stops", "waits", "old way"]);
+  assert.deepEqual([steps[0].style["--w"], steps[1].style["--w"]], ["2", "3"]);
+});
+
+test("every link has its arrow and label: down, up a cycle, past rows and along a chain", () => {
+  const parts = ["a", "b", "c", "d"].map((name) => ({ name }));
+  const tall = drawn({ type: "design change", title: "t", parts,
+    links: [["a", "b", "ab"], ["b", "c", "bc"], ["c", "d", "cd"], ["d", "a", "up"], ["a", "c", "skips"]] });
+  assert.deepEqual([tall.lines().length, tall.tips().length], [5, 5]);
+  assert.deepEqual(texts(tall.labels()).sort(), ["ab", "bc", "cd", "skips", "up"]);
+  const chain = drawn({ type: "design change", title: "t", parts: parts.slice(0, 3),
+    links: [["a", "b", "go"], ["b", "a", "back"], ["b", "c", "on"], ["a", "c", "past"]] });
+  assert.ok(chain.frame.find(has("g"))[0].classList.contains("chain"));
+  assert.deepEqual([chain.lines().length, chain.tips().length], [4, 4]);
+  assert.deepEqual(texts(chain.labels()).sort(), ["back", "go", "on", "past"]);
+  const ds = chain.lines().map((p) => p.attrs.d);
+  assert.equal(new Set(ds).size, 4);
+  assert.notEqual(ds[0].split(" ")[1].split("H")[0], ds[1].split(" ")[1].split("H")[0]);   /* two heights */
+});
+
+test("a second wire replaces the arrows; a hidden drawing waits until it is shown", () => {
+  const got = drawn(change());
+  got.made.wire();
+  assert.deepEqual([got.lines().length, got.labels().length, got.frame.find(tag("svg")).length], [3, 2, 1]);
+  const d = doc();
+  let hidden = true;
+  d.shut = () => hidden;
+  const later = drawn(change(), d);
+  assert.deepEqual([later.frame.find(tag("svg")).length, later.labels().length], [0, 0]);
+  hidden = false;
+  later.made.wire();
+  assert.deepEqual([later.lines().length, later.labels().length], [3, 2]);
+});
+
+const block = (pictures) => ({ part: "Queue", pictures });
+const section = (content, folds = new Set(), d = doc()) =>
+  P.createPictures(d).section(content, "planned", folds, (e) => e);
+
+test("a block: the first picture with its title, type and stamp, the second a closed fold", () => {
+  const two = block([change({ title: "one" }), change({ type: "design change", title: "two" })]);
+  assert.equal(section(block([])), null);
+  const one = section(block([change({ title: "one" })]));
+  assert.equal(one.node.find(tag("h2"))[0].textContent, "one");
+  assert.equal(one.node.find(has("muted"))[0].textContent, "Change to the design. As planned.");
+  assert.equal(one.node.find(tag("details")).length, 0);
+  const folds = new Set(), both = section(two, folds);
+  const fold = both.node.find(tag("details"))[0];
+  assert.equal(fold.children[0].textContent, "Also: two Change to the design");
+  assert.ok(!fold.open);
+  const types = ["stored data", "order of events"].map((type) => section(block([
+    type === "stored data" ? { type, title: "d", records: [{ name: "a" }, { name: "b" }] }
+      : { type, title: "o", actors: ["a", "b"], steps: [] }])).node.find(has("muted"))[0].textContent);
+  assert.deepEqual(types, ["Data model. As planned.", "Order of events. As planned."]);
+});
+
+test("opening the second fold draws its arrows and labels, and the fold is remembered", () => {
+  const d = doc();
+  let fold = null;
+  d.shut = (g) => !!fold && fold.contains(g) && !fold.open;
+  const folds = new Set();
+  const got = section(block([change(), change({ title: "two" })]), folds, d);
+  fold = got.node.find(tag("details"))[0];
+  got.wire();
+  assert.deepEqual([fold.find(tag("svg")).length, fold.find(has("lb")).length], [0, 0]);
+  fold.open = true;
+  fold.fire("toggle");
+  assert.deepEqual([fold.find((e) => e.tag === "path" && /^w\b/.test(e.attrs.class)).length, fold.find(has("lb")).length], [3, 2]);
+  assert.deepEqual([...folds], ["second"]);
+  assert.ok(section(block([change(), change()]), folds).node.find(tag("details"))[0].open);
+  fold.open = false;
+  fold.fire("toggle");
+  assert.deepEqual([...folds], []);
+});
+
+test("HTML in author text shows as characters; no markup or style attribute is written", () => {
+  const bad = '<img src=x onerror="alert(1)">';
+  const d = doc();
+  const made = [
+    change({ title: bad, parts: [{ name: bad, mark: "new", says: bad, file: bad }, { name: "b" }], links: [[bad, "b", bad]] }),
+    { type: "stored data", title: bad, records: [{ name: bad, where: bad, fields: [bad] }, { name: "b" }] },
+    { type: "order of events", title: bad, actors: [bad, "b"], steps: [{ from: bad, to: "b", says: bad }, { at: bad, says: bad }] },
+  ].map((p) => section(block([p, p]), new Set(), d));
+  made.forEach((m) => { m.wire(); assert.ok(m.node.textContent.includes(bad)); });
+  assert.equal(d.created.filter(tag("img")).length, 0);
+  assert.equal(d.attrWrites.filter((w) => w[1] === "style").length, 0);
+  const source = fs.readFileSync(FILE, "utf-8");
+  assert.deepEqual(["innerHTML", "insertAdjacentHTML", 'setAttribute("style"'].filter((t) => source.includes(t)), []);
+});
