@@ -140,6 +140,7 @@ def watermark(cfg) -> tuple:
     from .. import forecast_log as FLOG
     from .. import herdr_autowatch as AW
     from .. import mailbox as M
+    from .. import order_hand as OH
     from .. import ordering_store as OS
     from .. import redmain as RM
     from .. import spec_review as SR
@@ -152,7 +153,7 @@ def watermark(cfg) -> tuple:
             tuple((p.parent.name, _stat(p)) for p in
                   sorted((store.agentic_dir(cfg) / "projects").glob(f"*/{RM.FILE}"))),
             _stat(SR.journal_path(cfg)), _stat(FLOG.latest_path(cfg)),
-            _stat(OS.record_path(cfg)))
+            _stat(OS.record_path(cfg)), _stat(OH.moves_path(cfg)))
 
 
 # ---- rev ---------------------------------------------------------------------------------
@@ -387,6 +388,7 @@ def build(cfg, now=None) -> dict:
 def _build(cfg, now) -> dict:
     from .. import flow as FL
     from .. import forecast_log as FLOG
+    from .. import order_hand as OH
     from .. import queue as Q
     from . import flowcards as FC
     from . import identity_doc as ID
@@ -411,7 +413,8 @@ def _build(cfg, now) -> dict:
 
     def backlog(dp):
         rows_ = with_waits(dp.get("backlog") or [])        # the home page draws every row
-        return {"count": len(rows_), "top": rows_[:BACKLOG_TOP], "rows": rows_}
+        return {"count": len(rows_), "top": rows_[:BACKLOG_TOP], "rows": rows_,
+                "moves": OH.listed_moves(cfg)}                      # SPEC-0802
 
     # SPEC-0610: the card sections' rows with their flow overlay; the inbox keeps `dp`'s rows
     cards = dp if _failed(dp) else _safe(FC.decorate, cfg, dp)

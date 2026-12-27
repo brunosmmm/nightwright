@@ -2,7 +2,9 @@
 import pytest
 
 from nightwright.agentic import ordering as O
+from nightwright.agentic import ordering_facts as OF
 from nightwright.agentic import provenance as PV
+from nightwright.agentic import store as S
 
 pytestmark = pytest.mark.fast
 
@@ -13,7 +15,8 @@ def camp(n, state="QUEUED", *, after=(), priority=3, duration=1000, slot_item=No
     if slot_item is None:
         slot_item = state == "QUEUED" and not after
     return {"id": cid, "state": state, "kind": "spec", "project": "P",
-            "order": (priority, created, cid), "slot": [1, created, cid],
+            "order": (priority, 1, 0, created, cid), "slot": [1, 1, 0, created, cid],
+            "priority": priority, "created_at": created,
             "spec_id": f"SPEC-{n}", "idea": {"id": f"IDEA-{n}"},
             "after": [{"ref": f"IDEA-{a}"} for a in after], "after_removed": [],
             "depends_on": [], "diff": [], "added": [], "named": [], "text": "", "remainders": [],
@@ -242,3 +245,74 @@ def test_priority_suggestions_follow_the_waits():
     a = camp(1, "IMPLEMENTING", diff=["a.py"], added=["a.py"])
     out = run(a, camp(2), camp(3, for_human=True, named=["a.py"]))
     assert [r["rule"] for r in out["suggestions"]] == ["add_wait", "for_human_first"]
+
+
+# ---- SPEC-0802: a place in the queue set by hand -----------------------------------------------
+
+def placed(n, seq, *, moved, priority=3, **kw):
+    e = camp(n, priority=priority, **kw)
+    return {**e, "order": (priority, 0, seq, "", e["id"]), "place_locked": moved,
+            "slot": [1, 0, seq, e["created_at"], e["id"]]}
+
+
+def test_no_prioritize_for_a_moved_campaign():
+    d = camp(2, after=[1], priority=1, locked=True)
+    assert moves(run(placed(1, 1, moved=False), d)) == [("inherit_priority", "C1", 1)]
+    assert moves(run(placed(1, 1, moved=True), d)) == []
+
+
+def test_a_prioritize_that_would_pass_a_moved_campaign_is_locked():
+    for moved in (False, True):
+        ahead = placed(1, 1, moved=moved)
+        out = run(ahead, camp(2, for_human=True))
+        (r,) = [r for r in out["suggestions"] if r["rule"] == "for_human_first"]
+        assert r["locked"] is moved
+
+
+def test_inherit_priority_reads_the_priority_not_the_band():
+    d = camp(2, after=[1], priority=4, locked=True)
+    d = {**d, "order": (1, 0, 1, "", "C2")}                 # moved into band 1
+    assert moves(run(camp(1), d)) == []
+
+
+def test_a_ref_resolves_to_the_newest_campaign_when_places_exist():
+    old, new = placed(1, 2, moved=True, idea={"id": "IDEA-9"}), placed(2, 1, moved=True,
+                                                                       idea={"id": "IDEA-9"})
+    older_first = {**old, "order": (3, 0, 9, "", "C1")}
+    assert O.resolve({"C1": older_first, "C2": new}, "IDEA-9", "P") == "C2"
+
+
+def test_newest_of_idea_and_the_estimate(tmp_path, monkeypatch):
+    cfg = {"data_dir": str(tmp_path / "data")}
+    for n, seq in ((1, 2), (2, 1)):                  # the older one stands behind the newer
+        S.create_campaign(cfg, {"id": f"C{n}", "state": "QUEUED", "project": "P", "lean": {},
+                                "idea": {"id": "IDEA-9"}, "created_at": f"2026-01-0{n}"})
+        S.write_state(cfg, f"C{n}", {**S.read_state(cfg, f"C{n}"),
+                                     "place": {"band": 3, "seq": seq}}, place=True)
+    entries = OF.ref_entries(cfg, OF.ref_states(cfg))
+    assert entries["C1"]["created_at"] == "2026-01-01"
+    assert O.resolve(entries, "IDEA-9", "P") == "C2"
+
+    class Seen(Exception):
+        pass
+
+    def entry(cfg_, state, aliases, newest_of_idea):
+        raise Seen(newest_of_idea("IDEA-9")["id"])
+
+    monkeypatch.setattr(OF, "_entry", entry)
+    monkeypatch.setattr(OF, "mode_for", lambda cfg_, project: ("suggest", []))
+    with pytest.raises(Seen, match="C2"):
+        OF.gather(cfg)
+
+
+def test_an_estimate_drops_the_place_of_an_unmoved_campaign():
+    def job(cid, seq, moved):
+        return {"st": {"id": cid, "state": "QUEUED", "priority": 3, "created_at": cid,
+                       "place": {"band": 3, "seq": seq, "moved": moved}},
+                "after": set(), "take": "queued", "took": (100, 100), "floor": None}
+
+    for moved in (False, True):
+        schedule = OF._schedule([job("C1", 1, False), job("C2", 2, moved)], 1)
+        assert (schedule({"C2": 1}, {})["C2"] < schedule({}, {})["C2"]) is not moved
+    ends = OF._schedule([job("C1", 2, True), job("C2", 1, True)], 1)({}, {})
+    assert ends["C2"] < ends["C1"]                  # the forecast follows the places

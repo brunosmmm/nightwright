@@ -169,10 +169,10 @@ setTimeout(function () {
   out.id = "layout";
   var queue = all(".dock .cols:first-child .q, .dock .panel:first-child .q");
   out.textContent = JSON.stringify({ order: (function () {
-      var b = document.querySelector(".panel h2 .order button");
-      if (!b) return false;
-      var r = b.getBoundingClientRect(), h = b.closest("h2").getBoundingClientRect();
-      return r.width > 0 && r.right <= h.right + 1 && r.height <= h.height + 1; })(), tall: d.scrollHeight - window.innerHeight, wide: d.scrollWidth - window.innerWidth,
+      var bs = all(".panel h2 .order button");
+      return bs.filter(function (b) {
+        var r = b.getBoundingClientRect(), h = b.closest("h2").getBoundingClientRect();
+        return r.width > 0 && r.right <= h.right + 1 && r.height <= h.height + 1; }).length; })(), tall: d.scrollHeight - window.innerHeight, wide: d.scrollWidth - window.innerWidth,
     landing: queue.filter(function (n) { return n.textContent.indexOf("lands ") >= 0; }).length,
     held: document.getElementById("h-strip").textContent.indexOf("held up 100%") >= 0,
     over: queue.filter(function (n) { return n.scrollHeight > n.clientHeight + 1; }).length,
@@ -232,6 +232,11 @@ def suggested(count):
                              "target": work, "other": work} for i in range(count)]}
 
 
+def moved(count):
+    """SPEC-0802: a listed move for each of the first `count` queued rows of `crowded`."""
+    return [{"campaign": f"Q{i}", "from": i + 2} for i in range(count)]
+
+
 PANEL_MEASURE = """
 setTimeout(function () {
   document.querySelector("[data-pv='order:']").click();
@@ -276,6 +281,7 @@ def test_home_fits_one_screen_and_stacks_on_a_phone(header_snapshot, tmp_path, w
                                       (8, 1, 0, True), (12, 3, 15, True), (20, 3, 15, False)):
         snap = crowded(header_snapshot, n, needs, queued)
         snap["ordering"] = suggested(3)                         # SPEC-0799: in the Queued head
+        snap["backlog"]["moves"] = moved(queued)                # SPEC-0802: beside it
         if timed:
             forecasted(snap)
         if trouble:                                             # a dead runner and a red main
@@ -294,7 +300,7 @@ def test_home_fits_one_screen_and_stacks_on_a_phone(header_snapshot, tmp_path, w
         what = (n, needs, queued, got)
         assert got["wide"] <= 0 and not got["cut"], what
         assert got["held"], what                    # the status line carries the fact (SPEC-0794)
-        assert got["order"], what                   # SPEC-0799: drawn inside the Queued head
+        assert got["order"] == (2 if queued else 1), what  # SPEC-0799/0802: inside the head
         if timed and queued:                        # the times are drawn, and no row overlaps
             assert got["landing"] and not got["over"], what
         if width > 820:
@@ -1996,3 +2002,22 @@ def test_the_repositorys_map_is_drawn_without_crossed_boxes_or_covered_labels(he
         elif width >= 1300 and got["content"] > got["width"]:
             bad("the drawing scrolls", got["content"], got["width"])
     assert not wrong, "\n".join(map(str, wrong))
+
+
+@pytest.mark.parametrize("width,height", [(1280, 680), (1920, 1080), (390, 844)])
+def test_the_moves_panel_is_inside_the_window(header_snapshot, tmp_path, width, height):
+    """SPEC-0802."""
+    snap = crowded(header_snapshot, 4, 0, 40)
+    snap["backlog"]["moves"] = moved(40)
+    measure_ = PANEL_MEASURE.replace("'order:'", "'mine:'").replace('".sugs"', '".ls"')
+    (tmp_path / "home.html").write_text(page(snap, measure_), encoding="utf-8")
+    frame = tmp_path / "panel.html"
+    frame.write_text(
+        '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+        'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+        'p.textContent = e.data; });</script>'
+        f'<iframe src="home.html" style="border:0;width:{width}px;height:{height}px"></iframe></body>',
+        encoding="utf-8")
+    got = measure(frame, max(width, 800))
+    assert min(got["left"], got["top"], got["right"], got["below"]) >= -1, got
+    assert got["wide"] <= 0, got

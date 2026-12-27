@@ -15,6 +15,7 @@ from pathlib import Path
 from ..export import _atomic_write
 from . import forecast as FC
 from . import history as H
+from . import order_hand as OH
 from . import queue as Q
 from . import store
 from . import waits as WT
@@ -63,6 +64,7 @@ class Recorder:
         self._box: dict = {}
         self._started = None            # clock of the last start
         self._states: frozenset = frozenset()
+        self._places: dict = {}         # SPEC-0802: each queued campaign's place
 
     def tick(self, cfg) -> None:
         """Write a finished computation, then start the next one when it is due."""
@@ -84,11 +86,16 @@ class Recorder:
     def _start(self, cfg) -> None:
         if self.thread is not None:
             return
-        states = frozenset((s.get("id"), s.get("state")) for s in store.list_campaigns(cfg))
+        listed = store.list_campaigns(cfg)
+        states = frozenset((s.get("id"), s.get("state")) for s in listed)
+        places = {s.get("id"): (p["band"], p["seq"]) if (p := OH.place_of(s)) else None
+                  for s in listed if s.get("state") == "QUEUED"}
         at = self.clock()
         if self._started is not None:
             since = at - self._started
-            if not (since >= INTERVAL_S or (states != self._states and since >= MIN_GAP_S)):
+            replaced = any(c in self._places and self._places[c] != p for c, p in places.items())
+            if not (replaced or since >= INTERVAL_S
+                    or (states != self._states and since >= MIN_GAP_S)):
                 return
         box, compute_ = {}, self.compute
 
@@ -101,7 +108,7 @@ class Recorder:
         thread = threading.Thread(target=run, name="nw-forecast", daemon=True)
         thread.start()
         self.thread, self._box = thread, box
-        self._started, self._states = at, states
+        self._started, self._states, self._places = at, states, places
 
 
 def write(cfg, now, forecasts: dict, accuracy_doc: dict) -> None:

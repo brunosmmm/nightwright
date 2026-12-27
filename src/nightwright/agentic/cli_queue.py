@@ -2294,6 +2294,8 @@ def attach(queue_group):
         _print_plan(f"prioritize {campaign}", plan)
         console.print(f"[green]✓[/] {campaign} priority {plan['from']} → {plan['to']}"
                       if do_write else _NOT_WRITTEN)
+        if plan.get("keeps_place"):                             # SPEC-0802
+            console.print("it keeps the place a person gave it")
 
     @queue_group.command("backend")
     @click.argument("target", shell_complete=C.complete_campaign_id)

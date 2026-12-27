@@ -282,6 +282,7 @@ function createApp(env) {
     navigate: function (hash) { env.location.hash = hash; route(); chrome(); },
     retry: function () { onOnline(); },
     suggest: function (id, form) { return answerSuggestion(id, form); },
+    reorder: function (body) { return reorderQueue(body); },
     refetch: function () { refetch(); }
   });
 
@@ -545,6 +546,19 @@ function createApp(env) {
       var r = await post(path + "/plan", { form: form });
       if (r.status !== 200) return r;
       return post(path + "/apply", { form: form, plan_token: r.body.plan_token });
+    }
+    var r = await both();
+    if (badCsrf(r) && await refreshCsrf()) r = await both();
+    return r.status === 200 ? { ok: true } : { ok: false, error: r.body.error || refusalText(r) };
+  }
+
+  /* SPEC-0802: a move or an undo in the queue, with no confirm step: the plan, then the apply
+     with its token; after a `bad_csrf` both once more */
+  async function reorderQueue(body) {
+    async function both() {
+      var r = await post("/api/queue-order/plan", body);
+      if (r.status !== 200) return r;
+      return post("/api/queue-order/apply", Object.assign({ plan_token: r.body.plan_token }, body));
     }
     var r = await both();
     if (badCsrf(r) && await refreshCsrf()) r = await both();

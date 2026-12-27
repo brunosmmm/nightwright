@@ -377,3 +377,41 @@ def test_web_documents(cfg, monkeypatch):
     FL.write_latest(cfg, now + dt.timedelta(seconds=30),
                     {"a": fc(), "b": fc(state="QUEUED")}, summary)
     assert (SN.build(cfg, now)["rev"], DR.build(cfg).rev) == revs
+
+
+def test_a_changed_place_starts_a_computation_without_the_gap(cfg):   # SPEC-0802
+    queued(cfg, "a")
+    clock, calls, gate = [0.0], [], threading.Event()
+
+    def compute(c):
+        calls.append(clock[0])
+        gate.wait(30)
+        return None
+
+    rec = FL.Recorder(clock=lambda: clock[0], compute=compute)
+
+    def place(seq):
+        S.write_state(cfg, "a", {**S.read_state(cfg, "a"),
+                                 "place": {"band": 3, "seq": seq}}, place=True)
+
+    def finish():
+        gate.set()
+        rec.thread.join()
+        rec.thread = None
+        gate.clear()
+
+    rec.tick(cfg)
+    finish()
+    clock[0] = 1
+    rec.tick(cfg)
+    assert calls == [0]                                  # nothing changed
+    place(1)
+    rec.tick(cfg)
+    clock[0] = 2
+    place(2)
+    rec.tick(cfg)                                        # one is running: it finishes first
+    assert rec.thread.is_alive() and calls == [0, 1]
+    finish()
+    rec.tick(cfg)
+    finish()
+    assert calls == [0, 1, 2]

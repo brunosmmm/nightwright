@@ -425,13 +425,14 @@ function previewModel(key, view) {
   }
   if (kind === "waits" && !snap.waits_today) return { gone: true };
   if (kind === "order" && (!snap.ordering || isErr(snap.ordering))) return { gone: true };
+  if (kind === "mine" && !(snap.backlog && list(snap.backlog.moves).length)) return { gone: true };
   return { kind: kind, arg: id };
 }
 
 /* ---- drawing ---- */
 
 /* h: {doc, env, serverNow, forms(entry, auto), flash(), navigate(hash), retry(),
-   suggest(id, form) -> Promise of {ok, error}, refetch()} */
+   suggest(id, form) -> Promise of {ok, error}, reorder(body) -> the same, refetch()} */
 function createHome(h) {
   var doc = h.doc, env = h.env;
   var view = null, last = { conn: "none", gone: {}, sinceMs: null };
@@ -441,6 +442,8 @@ function createHome(h) {
   /* SPEC-0799: per suggestion id: being answered, the refusal to show, answered and not yet gone
      from the document */
   var sug = { busy: {}, err: {}, done: {} };
+  /* SPEC-0802: a move or undo being sent, the last refusal, and whether a row is being dragged */
+  var reorder = { busy: false, error: null, dragging: false };
 
   function $(id) { return doc.getElementById(id); }
   function width() { return env.innerWidth ? env.innerWidth() : 1280; }
@@ -855,6 +858,123 @@ function createHome(h) {
       h.refetch();
     });
   }
+  /* ---- SPEC-0802: the queue order set by hand ---- */
+
+  function moves() {
+    var b = view.snap.backlog;
+    return b && !isErr(b) ? list(b.moves) : [];
+  }
+  function mineHead() {
+    return [reorder.error ? el("span", "order bd", reorder.error) : null,
+            moves().length ? el("span", "order", trig("", "mine:", "You changed the order")) : null];
+  }
+  function sendOrder(body) {
+    if (reorder.busy) return;
+    reorder.busy = true;
+    reorder.error = null;
+    draw();
+    h.reorder(body).then(function (res) {
+      reorder.busy = false;
+      reorder.error = res.ok ? null : res.error;
+      draw();
+      h.refetch();
+    });
+  }
+  function posOf(cid) {
+    var q = view.queue.filter(function (x) { return x.campaign === cid; })[0];
+    return q ? q.pos : 0;
+  }
+  function moveTo(cid, pos) {
+    if (pos === posOf(cid)) return draw();
+    var rest = view.queue.filter(function (q) { return q.campaign !== cid; });
+    sendOrder({ form: "move", campaign: cid, before: pos <= rest.length ? rest[pos - 1].campaign : null });
+  }
+  function orderButton(key, text, disabled, fn) {
+    var b = btn("btn", text, fn);
+    b.nwKey = key;
+    if (disabled || reorder.busy) b.setAttribute("disabled", "");
+    return b;
+  }
+  function placeButtons(q, total) {
+    function one(text, to) {
+      return orderButton("place:" + q.campaign + ":" + text, text, to === q.pos,
+                         function () { moveTo(q.campaign, to); });
+    }
+    return [el("div", "r qmove", [one("First", 1), one("Up", Math.max(1, q.pos - 1)),
+                                  one("Down", Math.min(total, q.pos + 1)), one("Last", total)]),
+            namesTarget(q) || q.kind === "you" ? el("div", "sm mu", "It keeps waiting for the work above, wherever it stands.") : null];
+  }
+  function swallowClick() {
+    function swallow(e) { e.preventDefault(); e.stopPropagation(); }
+    doc.addEventListener("click", swallow, true);
+    env.setTimeout(function () { doc.removeEventListener("click", swallow, true); }, 0);
+  }
+  /* a queue row can be dragged to any place, in the panel and in the whole list */
+  function drags(b, q) {
+    b.setAttribute("data-cid", q.campaign);
+    b.classList.add("qdrag");
+    b.addEventListener("pointerdown", function (e) {
+      if (e.button || phone() || reorder.busy) return;
+      var x = e.clientX, y = e.clientY, ghost = null, over = null;
+      function row(ev) {
+        for (var n = doc.elementFromPoint(ev.clientX, ev.clientY); n; n = n.parentNode) {
+          if (n.getAttribute && n.getAttribute("data-cid")) return n;
+        }
+        return null;
+      }
+      function line(n) {
+        if (over) { over.classList.remove("qover"); over.classList.remove("qunder"); }
+        over = n && n.getAttribute("data-cid") !== q.campaign ? n : null;
+        if (over) over.classList.add(posOf(over.getAttribute("data-cid")) > q.pos ? "qunder" : "qover");
+      }
+      function move(ev) {
+        if (!ghost) {
+          if (Math.abs(ev.clientX - x) + Math.abs(ev.clientY - y) < 6) return;
+          if (!$("h-pv").contains(b)) close(false);
+          reorder.dragging = true;
+          ghost = el("div", "qghost", q.title);
+          $("h-body").appendChild(ghost);
+          b.classList.add("qgone");
+        }
+        stopTimer();
+        ev.preventDefault();
+        css(ghost, "left", ev.clientX + 12 + "px");
+        css(ghost, "top", ev.clientY + 10 + "px");
+        line(row(ev));
+      }
+      function end(ev) {
+        doc.removeEventListener("pointermove", move);
+        doc.removeEventListener("pointerup", end);
+        doc.removeEventListener("pointercancel", end);
+        doc.removeEventListener("keydown", esc, true);
+        if (!ghost) return;
+        var to = over && ev && ev.type === "pointerup" ? posOf(over.getAttribute("data-cid")) : 0;
+        line(null);
+        ghost.parentNode.removeChild(ghost);
+        b.classList.remove("qgone");
+        reorder.dragging = false;
+        if (ev) swallowClick();
+        if (to) moveTo(q.campaign, to);
+        else draw();                       /* what arrived during the drag */
+      }
+      function esc(k) {
+        if (k.key !== "Escape") return;
+        k.stopPropagation();
+        var dragged = !!ghost;
+        end(null);
+        if (dragged) doc.addEventListener("pointerup", function up() {    /* the release is no click */
+          doc.removeEventListener("pointerup", up, true);
+          swallowClick();
+        }, true);
+      }
+      doc.addEventListener("pointermove", move);
+      doc.addEventListener("pointerup", end);
+      doc.addEventListener("pointercancel", end);
+      doc.addEventListener("keydown", esc, true);
+    });
+    return b;
+  }
+
   function workLine(w) {
     return el("div", "r hd", w.identity ? who(w.identity, w.ref, "", true).concat([el("span", "el", w.title)]) :
       [el("b", "", w.ref)]);
@@ -967,7 +1087,7 @@ function createHome(h) {
       return [headRow(q.identity, q.id, q.identity ? "" : q.project || "", q.ageS === null ? null : aged("", q.ageS, "queued ")), h3(q.title),
               h4("Waits for")].concat(waits, landNodes(q.forecast, q.project), timeNodes(q.time),
               h4("Place in the queue"),
-              el("div", "r", [place_, el("span", "sm", q.pos + " of " + m.total)]),
+              el("div", "r", [place_, el("span", "sm", q.pos + " of " + m.total)]), placeButtons(q, m.total),
               foot(btn("btn", "Open on the roadmap", goto("#/roadmap"))));
     },
     done: function (m) {
@@ -1124,14 +1244,32 @@ function createHome(h) {
       if (!open_.length) return [h3("Suggestions"), el("div", "mu", "None left."), foot()];
       return [h3(counted(open_.length, "suggestion")), el("div", "sugs", open_.map(sugCard)), foot()];
     },
+    mine: function () {
+      var snap = view.snap;
+      var lines = moves().map(function (m) {
+        var q = view.queue.filter(function (x) { return x.campaign === m.campaign; })[0];
+        var raw = q ? null : list(snap.needs_you).concat(list(snap.conductor_handling), list(snap.waiting))
+          .filter(function (x) { return x.campaign === m.campaign; })[0];
+        var identity = q ? q.identity : raw && raw.identity;
+        return el("div", "r hd", (identity ? who(identity, q ? q.id : shortId(raw), "sm") : []).concat(
+          [el("span", "el grow", q ? q.title : m.title || m.campaign),
+           el("span", "sm mu nw1", "from " + m.from + (q ? " to " + q.pos : ", parked"))]));
+      });
+      return [h3("You changed the order"), el("div", "ls", lines),
+              el("div", "sm mu", "nw does not change an order you set."),
+              el("div", "r qmove", [
+                orderButton("undo", "Undo the last move", false, function () { sendOrder({ form: "undo" }); }),
+                orderButton("undo_all", "Undo all", false, function () { sendOrder({ form: "undo_all" }); })]),
+              foot()];
+    },
     list: function (m) {
       var title, rows;
       if (m.arg === "q") {
         title = "The whole queue";
         rows = view.queue.map(function (q) {
           var wait = q.target && q.kind !== "you" ? waitNodes(q, true) : [q.say];
-          return trig("hd", q.key, [el("span", "n", q.pos)].concat(q.identity ? who(q.identity, q.id, "sm") : [],
-            [el("span", "el grow", q.title), el("span", "sm wl " + (q.kind === "you" ? "wt" : "mu"), wait)]));
+          return drags(trig("hd", q.key, [el("span", "n", q.pos)].concat(q.identity ? who(q.identity, q.id, "sm") : [],
+            [el("span", "el grow", q.title), el("span", "sm wl " + (q.kind === "you" ? "wt" : "mu"), wait)])), q);
         });
       } else if (m.arg === "d") {
         title = view.delivered.length + " delivered in the last 24 hours";
@@ -1331,14 +1469,14 @@ function createHome(h) {
     var tone = q.kind === "you" ? "wt" : q.kind === "next" ? "gd" : "mu";
     var named = q.identity ? who(q.identity, q.id, "") : [];
     var time = N.landsText(q.forecast);
-    return trig("q", q.key, [el("span", "n", q.pos), two ?
+    return drags(trig("q", q.key, [el("span", "n", q.pos), two ?
       el("span", "tx", [el("span", "el", q.title), q.identity ?
         el("span", "sm meta", named.concat(el("span", "wl " + tone, waitNodes(q, true)),
           time ? el("span", "mu nw1 land", "lands " + time) : null)) :
         el("span", "el sm " + tone, waitNodes(q, true))]) : null].concat(two ? [] :
       named.concat(el("span", "el t", q.title), el("span", "sm w " + (q.identity ? "wl " : "el ") + tone,
                                                   waitNodes(q, false)),
-                   time ? el("span", "sm mu nw1", "lands " + time) : null)));
+                   time ? el("span", "sm mu nw1", "lands " + time) : null))), q);
   }
   function dRow(d, two) {
     var age = num(d.finished_age_s), cost = d.cost_usd ? ", " + usd(d.cost_usd) : "";
@@ -1354,7 +1492,8 @@ function createHome(h) {
     var snap = view.snap, ph = phone();
     var L = dockLayout(H, width(), view.queue.length, view.delivered.length, ph);
     function panel(title, count, more, key, label, body) {
-      var head = el("h2", "", [title, el("em", "", count), key === "list:q" ? orderHead() : null]);
+      var head = el("h2", "", [title, el("em", "", count)]
+        .concat(key === "list:q" ? mineHead().concat(orderHead()) : []));
       if (more) head.appendChild(trig("", key, more + " more"));
       var s = el("section", "panel", [head, body]);
       s.setAttribute("aria-label", label);
@@ -1521,7 +1660,7 @@ function createHome(h) {
 
   function draw() {
     var page = $("h-body");
-    if (!page) return;
+    if (!page || reorder.dragging) return;      /* SPEC-0802: no redraw under a drag */
     var focused = null, nth = 0, a = doc.activeElement;
     Object.keys(twins).forEach(function (k) { if (twins[k].indexOf(a) >= 0) { focused = k; nth = twins[k].indexOf(a); } });
     if (doc.body) {

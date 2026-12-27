@@ -43,6 +43,7 @@ class Element {
   addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
   fire(type, more) { (this.listeners[type] || []).forEach((fn) => fn({ type, preventDefault() {}, ...more })); }
   click(more) { this.fire("click", more); }
+  removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter((f) => f !== fn); }
   // SPEC-0611: the flow nodes take keys and keep the focus across a redraw
   key(k) { (this.listeners.keydown || []).forEach((fn) => fn({ type: "keydown", key: k, preventDefault() {} })); }
   focus(options) { this.focused = options; this.doc.activeElement = this; }
@@ -138,6 +139,10 @@ class Document {
   createTextNode(t) { return new TextNode(t); }
   getElementById(id) { return this.byId[id] || null; }
   addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+  removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter((f) => f !== fn); }
+  // SPEC-0802: a drag asks what lies under the pointer; a test sets `under`
+  elementFromPoint() { return this.under || null; }
+  fire(type, more) { [...(this.listeners[type] || [])].forEach((fn) => fn({ type, preventDefault() {}, stopPropagation() {}, ...more })); }
   get visibilityState() { return this.hidden ? "hidden" : "visible"; }
   setHidden(h) {
     this.hidden = h;

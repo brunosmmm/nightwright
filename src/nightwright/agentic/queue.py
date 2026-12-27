@@ -46,6 +46,7 @@ from ..spec_scope import idea_project
 from ..specmeta import split_frontmatter
 from .. import yamlio
 from . import auto_decisions as AD
+from . import order_hand as OH
 from . import park_judge as PJ
 from . import autopark as AP
 from . import backend_preflight as BP
@@ -1451,8 +1452,10 @@ def _priority(state: dict) -> int:
 
 
 def admission_key(state: dict) -> tuple:
-    """Admission order: highest priority first, oldest first among equals."""
-    return (_priority(state), state.get("created_at") or "", state.get("id") or "")
+    """Admission order: highest priority first, oldest first among equals. SPEC-0802: a `QUEUED`
+    campaign's place set by hand comes first (`order_hand.sort_key`)."""
+    place = OH.place_of(state) if state.get("state") == "QUEUED" else None
+    return OH.sort_key(state, _priority(state), place)
 
 
 def pick_admissions(backlog, busy: int, slots: int, readiness) -> list:
@@ -1471,9 +1474,9 @@ def pick_admissions(backlog, busy: int, slots: int, readiness) -> list:
 
 def slot_key(state: dict, backlog: bool) -> tuple:
     """Pure: where `slot_order` puts one campaign. `backlog`: a `QUEUED` one, not `WAITING`."""
-    priority, created, cid = admission_key(state)
+    band, unplaced, seq, created, cid = admission_key(state)
     since = None if backlog else (state.get("waiting") or state.get("slot_wait") or {}).get("since")
-    return (priority, int(backlog), since or created, cid)
+    return (band, int(backlog), unplaced, seq, since or created, cid)
 
 
 def slot_order(waiting, queued, first=()) -> list:
@@ -13686,7 +13689,7 @@ def plan_prioritize(cfg, campaign, priority, *, by="human", why=None, for_human=
 
 def apply_prioritize(cfg, plan: dict) -> dict:
     cid = plan["campaign"]
-    with store.item_lock(cfg, cid):
+    with store.order_lock(cfg), store.item_lock(cfg, cid):      # SPEC-0802: in this order
         st = store.read_state(cfg, cid)
         if st.get("state") not in ("QUEUED", "WAITING", "PARKED"):
             raise ValueError(f"{cid} is {st.get('state')}; only QUEUED, WAITING or PARKED "
@@ -13700,6 +13703,9 @@ def apply_prioritize(cfg, plan: dict) -> dict:
             st["ordered"] = ordered
         st["priority"] = plan["to"]
         note = f"priority: {old} → {plan['to']}" + _actor_why(by, plan.get("why"))
+        if old != plan["to"] and OH.priority_changed(cfg, st, person=PV.locked(rec)):
+            plan["keeps_place"] = True
+            note += "; it keeps the place a person gave it"
         return _transition(cfg, st, st["state"], "prioritized", by=by,
                            extra_events=[("priority", {"from": old, "to": plan["to"]}),
                                          ("note", {"text": note, "author": by,

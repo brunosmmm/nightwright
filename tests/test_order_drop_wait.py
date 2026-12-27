@@ -23,7 +23,8 @@ def camp(n, state="QUEUED", *, after=(), files=None, waits=None, by=AUTO, **kw):
     entries = [{"ref": r, "kind": "idea" if r.startswith("IDEA-") else "campaign", **by}
                for r in after]
     return {"id": cid, "state": state, "kind": "spec", "project": "P",
-            "order": (3, f"2026-01-{n:02d}", cid), "spec_id": f"SPEC-{n}",
+            "order": (3, 1, 0, f"2026-01-{n:02d}", cid), "priority": 3,
+            "created_at": f"2026-01-{n:02d}", "spec_id": f"SPEC-{n}",
             "idea": {"id": f"IDEA-{n}"}, "after": entries, "after_removed": [],
             "depends_on": [], "diff": [], "added": [], "named": [], "text": "", "remainders": [],
             "scout_files": [f"src/{n}.py"] if files is None else files,
@@ -333,7 +334,7 @@ def test_replay_of_2026_12_25():
 
     def ends(f):
         graph = O.wait_graph(f["campaigns"])
-        jobs = [{"st": {"id": cid, "state": "QUEUED", "created_at": e["order"][1]},
+        jobs = [{"st": {"id": cid, "state": "QUEUED", "created_at": e["created_at"]},
                  "after": graph[cid], "take": "queued",
                  "took": (doc["duration_s"],) * 2, "floor": None}
                 for cid, e in f["campaigns"].items()]

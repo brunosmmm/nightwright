@@ -319,9 +319,20 @@ def read_state(cfg, campaign_id) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def write_state(cfg, campaign_id, state: dict) -> None:
-    """Atomic replace (mkstemp + os.replace via export._atomic_write); stamps `updated_at`."""
+def write_state(cfg, campaign_id, state: dict, *, place: bool = False) -> None:
+    """Atomic replace (mkstemp + os.replace via export._atomic_write); stamps `updated_at`.
+    SPEC-0802: the stored `place` in the queue stays unless `place` says the caller sets it, so
+    that a tick holding an older state never writes an old place back."""
     state = dict(state)
+    if not place:
+        try:
+            stored = json.loads(_state_path(cfg, campaign_id).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            stored = None
+        if stored is not None:
+            state.pop("place", None)
+            if "place" in stored:
+                state["place"] = stored["place"]
     state["updated_at"] = now_iso()
     _atomic_write(_state_path(cfg, campaign_id),
                   json.dumps(state, indent=2, ensure_ascii=False) + "\n")
@@ -406,6 +417,15 @@ def add_lock(cfg):
     d = agentic_dir(cfg)
     d.mkdir(parents=True, exist_ok=True)
     with _flocked(d / "add.lock"):
+        yield
+
+
+@contextmanager
+def order_lock(cfg):
+    """SPEC-0802: taken before any item lock by whatever writes a place in the queue."""
+    d = agentic_dir(cfg)
+    d.mkdir(parents=True, exist_ok=True)
+    with _flocked(d / "order.lock"):
         yield
 
 

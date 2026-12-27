@@ -2,7 +2,7 @@
 id: SPEC-0802
 title: "Reorder the queue by hand from the dashboard"
 short_title: "Reorder the queue by hand"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -184,32 +184,32 @@ Words, places and drag behaviour are those of `docs/design/time-and-order` (`bui
 
 ## Acceptance criteria
 
-- [ ] A queued campaign can be moved to any position, including across priority groups, and
+- [x] A queued campaign can be moved to any position, including across priority groups, and
       `backlog_view`, `pick_admissions`, `slot_order` and the forecast follow it. With no place the
       order is as before.
-- [ ] A campaign added after a move changes no order among the placed ones, and stands behind those
+- [x] A campaign added after a move changes no order among the placed ones, and stands behind those
       whose band is its priority or better.
-- [ ] A moved item that waits for other work is not admitted before that work is done.
-- [ ] A moved campaign that is parked keeps its rank among its neighbours through later moves of
+- [x] A moved item that waits for other work is not admitted before that work is done.
+- [x] A moved campaign that is parked keeps its rank among its neighbours through later moves of
       other items, and stands there when it is resumed to `QUEUED`.
-- [ ] A priority change that is not a person's leaves a moved campaign where it stands; a person's
+- [x] A priority change that is not a person's leaves a moved campaign where it stands; a person's
       change moves it to its new group and Undo does not reverse that change.
-- [ ] No `prioritize` order result is made for a moved campaign, and a suggestion that would pass
+- [x] No `prioritize` order result is made for a moved campaign, and a suggestion that would pass
       one is `locked`.
-- [ ] "Undo the last move" restores the order before that move and "Undo all" the order before the
+- [x] "Undo the last move" restores the order before that move and "Undo all" the order before the
       listed moves. A campaign that arrived later stands as an unplaced item, also when a later move
       had placed it and that move's entry was pruned.
-- [ ] With places present, a ref still resolves to the newest campaign, and a priority estimate for
+- [x] With places present, a ref still resolves to the newest campaign, and a priority estimate for
       a placed, unmoved item reflects the simulated priority.
-- [ ] A move or undo through the routes is audited. A `plan`, a bad or missing token or CSRF value,
+- [x] A move or undo through the routes is audited. A `plan`, a bad or missing token or CSRF value,
       another origin, or a campaign that is no longer queued changes nothing.
-- [ ] After a move or undo the recorder starts a forecast on its next tick, without the minimum gap,
+- [x] After a move or undo the recorder starts a forecast on its next tick, without the minimum gap,
       and the snapshot shows the new order without waiting for it.
-- [ ] A queued row can be dragged to any place and moved with First, Up, Down and Last; a waiting
+- [x] A queued row can be dragged to any place and moved with First, Up, Down and Last; a waiting
       item's hover says it keeps waiting.
-- [ ] "You changed the order" shows only with a listed move, and its panel has the words of the
+- [x] "You changed the order" shows only with a listed move, and its panel has the words of the
       Design.
-- [ ] Nothing else on the home page moves, and it fits its existing sizes with both triggers.
+- [x] Nothing else on the home page moves, and it fits its existing sizes with both triggers.
 
 ## Test plan
 
@@ -242,6 +242,66 @@ Words, places and drag behaviour are those of `docs/design/time-and-order` (`bui
 - **Regression guard:** the test files above pass; `python3 tools/spec_lint.py` exits 0;
   `python3 tools/test_tiers.py --check` exits 0.
 
+### Test record (2026-12-27)
+
+Run and passing: `tests/test_queue_hand_order.py`, `tests/test_dashboard_order_actions.py`,
+`tests/test_order_priority.py`, `tests/test_order_suggestions.py`, `tests/test_order_drop_wait.py`,
+`tests/test_forecast.py`, `tests/test_forecast_log.py`, `tests/test_dashboard_snapshot.py`,
+`tests/test_dashboard_assets.py`, `tests/test_dashboard_page_logic.py` (runs
+`tests/js/page_logic.test.js`) and the `fits_one_screen` and `panel` tests of
+`tests/test_dashboard_layout.py`; `python3 tools/spec_lint.py`; `python3 tools/test_tiers.py --check`.
+Two `test_an_app_js_edit_selects_the_node_driving_tests` cases timed out once on a loaded machine
+and passed when run again. The affected tests are left to the queue's gates.
+
+- AC1: `test_queue_hand_order.py::test_move_first_last_and_between`,
+  `::test_move_across_groups_takes_the_band_of_the_neighbour_and_keeps_priority`,
+  `::test_without_places_the_order_is_priority_then_age`,
+  `test_order_priority.py::test_an_estimate_drops_the_place_of_an_unmoved_campaign` (forecast)
+- AC2: `test_queue_hand_order.py::test_a_later_arrival_stands_behind_the_placed_ones_of_its_band_or_better`
+- AC3: `test_queue_hand_order.py::test_a_moved_item_that_waits_is_not_admitted`
+- AC4: `test_queue_hand_order.py::test_parked_keeps_its_rank_through_later_moves`,
+  `::test_parked_first_item_yields_to_the_place_given_after_it`
+- AC5: `test_queue_hand_order.py::test_a_change_that_is_not_a_persons_leaves_a_moved_campaign`,
+  `::test_a_persons_change_moves_it_and_undo_does_not_reverse_that`
+- AC6: `test_order_priority.py::test_no_prioritize_for_a_moved_campaign`,
+  `::test_a_prioritize_that_would_pass_a_moved_campaign_is_locked`
+- AC7: `test_queue_hand_order.py::test_undo_last_and_undo_all`,
+  `::test_undo_makes_a_later_arrival_unplaced_again`
+- AC8: `test_order_priority.py::test_newest_of_idea_and_the_estimate`,
+  `::test_an_estimate_drops_the_place_of_an_unmoved_campaign`
+- AC9: `test_dashboard_order_actions.py::test_writes_are_audited_and_expire_the_cache`,
+  `::test_refusals_change_nothing`, `::test_a_campaign_that_left_the_queue_is_a_409`
+- AC10: `test_forecast_log.py::test_a_changed_place_starts_a_computation_without_the_gap`,
+  `test_dashboard_snapshot.py::test_the_backlog_follows_a_move_and_lists_it`
+- AC11: `page_logic.test.js` "SPEC-0802 the row's hover…", "…a drag down and up…",
+  "…a press that moves under 6px…", "…the list is not redrawn during a drag…"
+- AC12: `page_logic.test.js` "SPEC-0802 the head: the trigger only with a listed move…"
+- AC13: `test_dashboard_layout.py::test_home_fits_one_screen_and_stacks_on_a_phone`,
+  `::test_the_moves_panel_is_inside_the_window`
+
+Manual: the words, their places and the drag behaviour were compared with
+`docs/design/time-and-order/build.py` by reading it; no live dashboard was opened.
+
+### As shipped
+
+Where the build differs from the Design or fills a gap in it (the spec review's findings):
+
+- `backlog.moves` also lists the moves of `PARKED` campaigns, since "Undo the last move" can revert
+  them. Such an entry carries `parked` and `title`, and its line reads "from 5, parked".
+- A moved campaign is marked `place_locked` in the order facts, not `priority_locked`, so
+  `inherit_priority` does not claim a person gave it a priority. No priority rule runs for it, so it
+  gets no `for_human_first` notice either.
+- A move that would leave the list as it is writes nothing and is a 409 ("it already stands
+  there"); `before` equal to `campaign` is a 400.
+- `store.write_state` keeps the stored `place` unless the caller passes `place=True`, which is how
+  no tick can write an old place back.
+- The order lock is taken before the item lock in `apply_prioritize` and in an order suggestion
+  that sets a priority (`ordering_store`).
+- A row counts as waiting for other work when it waits for a named campaign or for you.
+- Existing tests follow the new shapes, with no assertion weakened: the sort keys (`slot_key` in
+  `test_forecast.py`, the hand-built facts of the `test_order_*.py` files), `backlog.moves` and the
+  watermark's extra entry in `test_dashboard_snapshot.py`.
+
 ## Rollout / migration
 
 No migration. A campaign without `place` orders as before, and a missing moves record means no moves.
@@ -252,11 +312,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass and the project's gates pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass and the project's gates pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

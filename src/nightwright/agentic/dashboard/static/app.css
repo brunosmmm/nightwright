@@ -1028,6 +1028,14 @@ body.home #h-pv { position: fixed; z-index: 20; width: min(400px, calc(100vw - 1
 body.home #h-pv.show { display: block; }
 /* SPEC-0799: the queue order suggestions */
 body.home h2 .order { margin-left: 10px; font-weight: 500; font-size: 13px; }
+/* SPEC-0802: the queue order set by hand */
+body.home:not(.phone) .qdrag { cursor: grab; touch-action: none; user-select: none; }
+body.home .qgone { opacity: .45; }
+body.home button.qover { box-shadow: inset 0 2px 0 var(--fg); border-radius: 0; }
+body.home button.qunder { box-shadow: inset 0 -2px 0 var(--fg); border-radius: 0; }
+body.home .qghost { position: fixed; z-index: 90; pointer-events: none; max-width: 340px; padding: 6px 10px; border-radius: 5px; background: var(--card); border: 1px solid var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.home #h-pv .qmove { gap: 8px; margin: 8px 0 4px; }
+body.home #h-pv .qmove button:disabled { opacity: .5; }
 body.home:not(.phone) #h-pv:has(.sugs) { width: min(520px, calc(100vw - 16px)); }
 body.home #h-pv .sugs { max-height: 60vh; overflow-y: auto; }
 body.home #h-pv .sug + .sug { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }

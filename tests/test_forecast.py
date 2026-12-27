@@ -657,8 +657,8 @@ def test_slot_key_places_waiting_before_queued():
     base = {"priority": 3, "created_at": ts(0), "waiting": {"since": ts(5)}}
     waiting = {**base, "id": "w", "state": "WAITING"}
     queued_ = {**base, "id": "q", "state": "QUEUED"}
-    assert Q.slot_key(waiting, False) == (3, 0, ts(5), "w")
-    assert Q.slot_key(queued_, True) == (3, 1, ts(0), "q")
+    assert Q.slot_key(waiting, False) == (3, 0, 1, 0, ts(5), "w")
+    assert Q.slot_key(queued_, True) == (3, 1, 1, 0, ts(0), "q")
     assert Q.slot_order([waiting], [queued_]) == [waiting, queued_]
 
 

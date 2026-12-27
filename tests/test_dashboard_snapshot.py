@@ -12,6 +12,7 @@ import pytest
 
 from fixtures.dashboard_data import (ACTIVE, DIRTY, DECISION, OFF_BASE, _campaign,
                                      seed)
+from nightwright.agentic import order_hand as OH
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import events as E
 from nightwright.agentic import gate_slots as GS
@@ -42,7 +43,7 @@ def check_schema(doc):
     assert doc["schema"] == "nw.dashboard.v1"
     assert set(doc["health"]) == {"runner", "conductor", "stewards", "herdr_watch"}
     assert set(doc["inbox"]) == {"escalations", "parks", "auto_applied", "awaiting_apply"}
-    assert set(doc["backlog"]) in ({"count", "top", "rows"}, {"error"})
+    assert set(doc["backlog"]) in ({"count", "top", "rows", "moves"}, {"error"})
     assert isinstance(doc["rev"], str) and len(doc["rev"]) == 16
 
 
@@ -314,7 +315,7 @@ def test_state_replace_new_campaign_escalation_and_lease_move_watermark(fx):
 
 def test_watermark_on_an_empty_data_dir(tmp_path):
     cfg = {"data_dir": str(tmp_path / "nothing")}
-    assert SN.watermark(cfg) == (None, (), None, (), ((), (), (), None, ()), (), None, None, None)
+    assert SN.watermark(cfg) == (None, (), None, (), ((), (), (), None, ()), (), None, None, None, None)
     assert not (tmp_path / "nothing").exists()
 
 
@@ -863,3 +864,22 @@ def test_a_change_to_the_order_record_alone_rebuilds_after_an_expiry(queued):
     assert SN.watermark(queued) != mark
     cache.expire(wrote=True)
     assert cache.get()["ordering"]["suggestions"] == []
+
+
+def test_the_backlog_follows_a_move_and_lists_it(fx):   # SPEC-0802
+    cfg = fx["cfg"]
+    for cid in ("qa", "qb"):
+        S.create_campaign(cfg, {"id": cid, "state": "QUEUED", "project": "P", "lean": {},
+                                "spec_id": "SPEC-0001", "created_at": f"2026-01-01-{cid}"})
+    doc = SN.build(cfg)
+    assert doc["backlog"]["moves"] == []
+    mark = SN.watermark(cfg)
+    OH.move(cfg, "qb", "qa")
+    assert SN.watermark(cfg) != mark
+    moved = SN.build(cfg)
+    ids = [r["campaign"] for r in moved["backlog"]["rows"] if r["campaign"] in ("qa", "qb")]
+    assert ids == ["qb", "qa"] and moved["rev"] != doc["rev"]
+    assert moved["backlog"]["moves"] == [{"campaign": "qb", "from": 2}]
+    mark = SN.watermark(cfg)
+    OH.moves_path(cfg).write_text("{")
+    assert SN.watermark(cfg) != mark and SN.build(cfg)["backlog"]["moves"] is None

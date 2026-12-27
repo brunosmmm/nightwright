@@ -5,7 +5,7 @@ suggestions and notices out, and what the order scout is asked (SPEC-0757). No f
 Facts: `{"campaigns": {id: entry}, "modes": {project: "suggest"|"off"}, "generated": {project:
 [path]}, "dismissed": [result id]}`; a dismissed result is left out (SPEC-0751). An entry
 holds `id`,
-`state`, `kind`, `project`, `order` (the queue's admission key), `spec_id`, `idea` (`{"id"}`),
+`state`, `kind`, `project`, `order` (the queue's admission key), `priority`, `created_at`, `spec_id`, `idea` (`{"id"}`),
 `after`, `after_removed`, `depends_on`, `diff`, `added`, `named`, `text`, `remainders` (`{title,
 ref, spec_id, campaign, built}`) and `aliases` (the other idea ids whose `:SPEC:` names its spec).
 
@@ -16,7 +16,8 @@ For the footprints and `drop_wait` (SPEC-0759) a live entry also holds `resume_t
 `needs` (`{waiting: {waited on: "yes"|"no"|"unsure"}}`).
 
 For the priority rules a live entry also holds `duration` (seconds, None unknown), `slot_item`,
-`slot` (`queue.slot_key` without the priority), `priority_locked` and `for_human`, and the facts
+`slot` (`queue.slot_key` without the priority), `priority_locked`, `place_locked` (moved in the
+queue by hand) and `for_human`, and the facts
 hold `free_slots`. `schedule(priorities, waits)` gives `{campaign: seconds until it ends}` with
 those priorities and added waits (a third argument `{campaign: ids}` drops waits first),
 without the campaigns that never end; None when unknown."""
@@ -73,7 +74,7 @@ def resolve(campaigns: dict, ref, project, own=None) -> str | None:
     if not mine:
         return None
     return max(mine, key=lambda e: (want not in {str(a).upper() for a in e.get("aliases") or ()},
-                                    e.get("state") != MERGED, tuple(e.get("order") or ())[1:],
+                                    e.get("state") != MERGED, e.get("created_at") or "",
                                     e["id"]))["id"]
 
 
@@ -528,8 +529,14 @@ def _chains(campaigns: dict, graph: dict) -> dict:
 
 def _slot_key(entry: dict, priority=None) -> tuple:
     order = tuple(entry["order"])
-    return (order[0] if priority is None else priority,
-            *(entry.get("slot") or (1, *order[1:])))
+    slot = tuple(entry.get("slot") or (1, *order[1:]))
+    if priority is None:
+        return (order[0], *slot)
+    if slot[1] == 0:                    # SPEC-0802: a placed one
+        if entry.get("place_locked"):   # a priority change leaves it where it stands
+            return (order[0], *slot)
+        slot = (slot[0], 1, 0, *slot[3:])
+    return (priority, *slot)
 
 
 def _passed(campaigns: dict, target: dict, priority: int) -> list:
@@ -572,7 +579,7 @@ def _estimate(ends):
 def _prioritize(rule, campaigns, entry, other, priority, deciding, reason) -> dict:
     result = _result(rule, entry, other, [priority, sorted(deciding)], reason)
     result["edit"] = {"prioritize": {"campaign": entry["id"], "priority": priority}}
-    result["locked"] = any(e.get("priority_locked")
+    result["locked"] = any(e.get("priority_locked") or e.get("place_locked")
                            for e in [entry, *_passed(campaigns, entry, priority)])
     return result
 
@@ -580,12 +587,13 @@ def _prioritize(rule, campaigns, entry, other, priority, deciding, reason) -> di
 def _inherit_priority(campaigns, chains, entry):
     cid = entry["id"]
     better = sorted((e for e in (campaigns[c] for c in chains[cid] - {cid})
-                     if e.get("priority_locked") and e["order"][0] in (1, 2)
-                     and e["order"][0] < entry["order"][0]), key=_slot_key)
+                     if e.get("priority_locked") and e["priority"] in (1, 2)
+                     and e["priority"] < entry["priority"]), key=_slot_key)
     if not better:
         return None
-    priority = better[0]["order"][0]
-    carry = [e["id"] for e in better if e["order"][0] == priority]
+    priority = min(e["priority"] for e in better)
+    better.sort(key=lambda e: e["priority"] != priority)
+    carry = [e["id"] for e in better if e["priority"] == priority]
     return _prioritize(
         "inherit_priority", campaigns, entry, better[0]["id"], priority, carry,
         f"{_listed(sorted(carry))} waits for {cid} and a person gave it priority {priority}")
@@ -603,7 +611,7 @@ def _for_human_first(campaigns, chains, entry):
     if not ahead:
         return None
     best, most = None, []
-    for priority in range(entry["order"][0] - 1, 0, -1):
+    for priority in range(entry["priority"] - 1, 0, -1):
         passed = _passed(campaigns, entry, priority)
         if len(passed) > len(most) and not any(
                 _for_human_chain(campaigns, chains[e["id"]]) for e in passed):
@@ -635,7 +643,7 @@ def _chain_first(campaigns, chains, entry, free_slots, schedule):
         return (_unrelated(chains, cid, other["id"]) and theirs is not None
                 and theirs <= total / 2 and not _for_human_chain(campaigns, chain))
 
-    for priority in range(entry["order"][0] - 1, 0, -1):
+    for priority in range(entry["priority"] - 1, 0, -1):
         passed = _passed(campaigns, entry, priority)
         if not all(qualifies(e) for e in passed):
             return None                             # a larger raise passes that one too
@@ -722,7 +730,7 @@ def compute(facts: dict, schedule=None) -> dict:
         result["estimate"] = _estimate(_ends(
             schedule, chains[target], waits={target: added_ids}, removed={target: dropped}))
         suggestions.append(result)
-    for entry in targets:
+    for entry in (e for e in targets if not e.get("place_locked")):      # SPEC-0802
         result = _priority_rules(facts, chains, entry, schedule, dismissed)
         if result is None:
             continue

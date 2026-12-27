@@ -246,10 +246,11 @@ def _apply_one(cfg, result: dict, *, write: bool, **given) -> None:
     if not isinstance(edit, dict) or len(edit) != 1 or not set(edit) <= {*WAIT_EDITS,
                                                                          "prioritize"}:
         raise ValueError(f"unknown edit {', '.join(edit or ()) or edit!r}")
-    ((_kind, args),) = edit.items()
+    ((kind, args),) = edit.items()
     # to write, the state is read again under the item lock; a dry run takes none, which would
-    # create the lock file
-    with store.item_lock(cfg, args["campaign"]) if write else nullcontext():
+    # create the lock file. SPEC-0802: a priority change takes the order lock before it
+    with store.order_lock(cfg) if write and kind == "prioritize" else nullcontext(), \
+            store.item_lock(cfg, args["campaign"]) if write else nullcontext():
         plan, write_plan = _plan_edit(cfg, result, **given)
         if write:
             write_plan(cfg, plan)

@@ -12,6 +12,7 @@ from .. import explore as EX
 from .. import specmeta as SM
 from . import forecast as FC
 from . import gitops as git
+from . import order_hand as OH
 from . import ordering as O
 from . import ordering_scout as SC
 from . import project as P
@@ -140,6 +141,7 @@ def _entry(cfg, state: dict, aliases: list, newest_of_idea) -> dict:
         "resume_to": (state.get(parked_in) or {}).get("resume_to") if parked_in else None,
         "id": state["id"], "state": state.get("state"), "kind": state.get("kind") or "spec",
         "project": _project_of(state), "priority": Q._priority(state),
+        "created_at": state.get("created_at") or "",
         "created_at": state.get("created_at"), "order": Q.admission_key(state),
         "spec_id": RM._spec_id(state) or None,
         "idea": {"id": idea} if idea else {}, "aliases": aliases,
@@ -286,6 +288,8 @@ def _add_schedule_facts(entry: dict, state: dict, job: dict | None) -> None:
         and not (waiting and (state.get("waiting") or {}).get("resume_to") == "GATING"))
     entry["slot"] = list(Q.slot_key(state, not waiting)[1:])
     entry["priority_locked"] = PV.priority_locked(state)
+    place = OH.place_of(state) if state.get("state") in ("QUEUED", *OH.HELD_STATES) else None
+    entry["place_locked"] = bool(place and place.get("moved"))              # SPEC-0802
     entry["for_human"] = PV.for_human(state)
 
 
@@ -303,6 +307,8 @@ def _schedule(jobs: list, slots: int):
             st = job["st"]
             if st["id"] in priorities:
                 st = {**st, "priority": priorities[st["id"]]}
+                if not (st.get("place") or {}).get("moved"):       # SPEC-0802
+                    st.pop("place", None)
             after = job["after"] - set((removed or {}).get(st["id"], ()))
             run.append({**job, "st": st, "after": after | set(waits.get(st["id"], ())),
                         "took": middle(job["took"]), "floor": middle(job["floor"])})
@@ -330,7 +336,8 @@ def ref_entries(cfg, states: dict) -> dict:
     """What `ordering.resolve` reads, for `ref_states`' campaigns."""
     spec_ideas = _spec_ideas(cfg)
     return {cid: {"id": cid, "state": s.get("state"), "project": _project_of(s),
-                  "order": Q.admission_key(s), "idea": {"id": Q._idea_id_of(s)},
+                  "order": Q.admission_key(s), "created_at": s.get("created_at") or "",
+                  "idea": {"id": Q._idea_id_of(s)},
                   "aliases": _aliases(spec_ideas, s), "spec_id": RM._spec_id(s) or None}
             for cid, s in states.items()}
 
@@ -357,7 +364,7 @@ def gather(cfg, *, progress=None) -> tuple:
         own = [e for e in ids.values()
                if str(e["idea"]["id"] or "").upper() == ref.upper()]
         hits = own or [e for e in ids.values() if ref.upper() in O.names(e)]
-        return max(hits, key=lambda e: e["order"][1:], default=None)
+        return max(hits, key=lambda e: (e["created_at"], e["id"]), default=None)
 
     def entry_of(state):
         progress()

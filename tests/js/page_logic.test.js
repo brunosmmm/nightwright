@@ -6514,3 +6514,162 @@ test("SPEC-0799 a section that turns into an error closes the open panel and is 
   assert.ok(sugHead(t).textContent.includes("suggestions unavailable"));
   assert.match(t.text("reason"), /1 section in error/);
 });
+
+// ---- SPEC-0802: the queue order set by hand ------------------------------------------------
+
+const qhRow = (n, over = {}) => ({ campaign: `Q${n}`, position: n, label: `SPEC-9${n}`, spec_id: `SPEC-9${n}`,
+  spec_title: `Title ${n}`, project: "P", blocked_by: [], ready: true, ...over });
+const qhSnap = (moves = [], rows = [qhRow(1), qhRow(2), qhRow(3, { blocked_by: ["waiting on SPEC-1 (x)"] })], over = {}) =>
+  hsnap({ slots: { busy: 4, total: 4 }, active: [item("R", { spec_id: "SPEC-1" })],
+    backlog: { count: rows.length, rows, moves }, ...over });
+async function qhPage(body = qhSnap(), width = 1280) {
+  const t = await homePage(body, width);
+  const head = () => t.find("h-body", (e) => e.attrs && e.attrs["aria-label"] === "Queued")[0].children[0];
+  const row = (n) => t.trigger(`q:Q${n}`);
+  const button = (label) => t.find("h-pv", (e) => e.tag === "button" && e.textContent === label)[0];
+  const say = (status, reply) => t.script.push(() => resp(status, reply));
+  const ok2 = () => { say(200, { plan_token: "tok" }); say(200, { summary: "done" }); };
+  const posted = () => posts(t).map((p) => [p.url, JSON.parse(p.opts.body)]);
+  const both = (body_) => [["/api/queue-order/plan", body_], ["/api/queue-order/apply", { plan_token: "tok", ...body_ }]];
+  const press = (n, x = 0, y = 0) => row(n).fire("pointerdown", { button: 0, clientX: x, clientY: y });
+  const move = (under, y) => { t.doc.under = under; t.doc.fire("pointermove", { clientX: 0, clientY: y }); };
+  const release = () => t.doc.fire("pointerup", { clientX: 0, clientY: 0 });
+  const ghosts = () => t.find("h-body", (e) => e.classList.contains("qghost"));
+  return { ...t, head, row, button, say, ok2, posted, both, press, move, release, ghosts, pv: () => t.text("h-pv") };
+}
+const off = (b) => "disabled" in b.attrs;
+const BUTTONS = ["First", "Up", "Down", "Last"];
+
+test("SPEC-0802 the row's hover: four buttons, the disabled ones, the waiting line, one move", async () => {
+  const t = await qhPage();
+  for (const [n, disabled] of [[1, [true, true, false, false]], [2, [false, false, false, false]],
+    [3, [false, false, true, true]]]) {
+    t.row(n).click();
+    assert.ok(t.pv().includes("Place in the queue"), t.pv());
+    assert.deepEqual(BUTTONS.map((l) => off(t.button(l))), disabled, `row ${n}`);
+    assert.equal(t.pv().includes("It keeps waiting for the work above, wherever it stands."), n === 3);
+  }
+  for (const [n, label, before] of [[3, "First", "Q1"], [3, "Up", "Q2"], [1, "Down", "Q3"], [1, "Last", null]]) {
+    const one = await qhPage();
+    one.row(n).click();
+    one.ok2();
+    one.button(label).click();
+    await settled(one);
+    assert.deepEqual(one.posted(), one.both({ form: "move", campaign: `Q${n}`, before }), label);
+    assert.ok(one.calls.length > 3, "the snapshot is read again");
+  }
+});
+
+test("SPEC-0802 the head: the trigger only with a listed move, and the panel's words", async () => {
+  for (const moves of [[], null]) {
+    const t = await qhPage(qhSnap(moves));
+    assert.ok(!t.head().textContent.includes("You changed the order"));
+  }
+  const t = await qhPage(qhSnap([{ campaign: "Q1", from: 3 }, { campaign: "P1", from: 5, parked: true, title: "Held one" }],
+    undefined, { ordering: { suggestions: [SUG("a")] } }));
+  assert.match(t.head().textContent, /You changed the order1 suggestion$/);
+  t.trigger("mine:").click();
+  for (const words of [/^You changed the order/, /Title 1from 3 to 1/, /Held onefrom 5, parked/,
+    /nw does not change an order you set\./, /Undo the last moveUndo all/]) assert.match(t.pv(), words);
+  for (const [label, form] of [["Undo the last move", "undo"], ["Undo all", "undo_all"]]) {
+    const one = await qhPage(qhSnap([{ campaign: "Q1", from: 3 }]));
+    one.trigger("mine:").click();
+    one.ok2();
+    one.button(label).click();
+    await settled(one);
+    assert.deepEqual(one.posted(), one.both({ form }), label);
+  }
+});
+
+test("SPEC-0802 a drag down and up posts the place, with a line on the row it passes", async () => {
+  for (const [from, over, line, before] of [[1, 2, "qunder", "Q3"], [3, 1, "qover", "Q1"], [1, 3, "qunder", null]]) {
+    const t = await qhPage();
+    t.ok2();
+    t.press(from);
+    t.move(t.row(over), 40);
+    assert.equal(t.ghosts()[0].textContent, `Title ${from}`);
+    assert.ok(t.row(over).classList.contains(line), `${from} over ${over}`);
+    t.release();
+    assert.equal(t.ghosts().length, 0);
+    await settled(t);
+    assert.deepEqual(t.posted(), t.both({ form: "move", campaign: `Q${from}`, before }));
+  }
+});
+
+test("SPEC-0802 the list is not redrawn during a drag; a drop on itself and Escape post nothing", async () => {
+  const t = await qhPage();
+  const first = t.row(1);
+  t.press(1);
+  t.move(t.row(2), 40);
+  t.script.push(ok({ ...qhSnap([], [qhRow(1)]), rev: "r2" }, GEN + 6000));
+  await t.clock.advance(15000, settle);
+  assert.equal(t.row(1), first, "the same nodes");
+  assert.ok(t.row(2));
+  t.doc.fire("keydown", { key: "Escape" });
+  assert.equal(t.ghosts().length, 0);
+  assert.ok(!t.row(2), "what arrived is drawn after the drag");
+  t.release();
+  const own = await qhPage();
+  own.press(1);
+  own.move(own.row(1), 40);
+  own.release();
+  own.press(1);
+  own.move(own.row(2), 40);
+  own.doc.fire("pointercancel", {});
+  assert.equal(own.ghosts().length, 0);
+  assert.equal(posts(t).length + posts(own).length, 0);
+});
+
+test("SPEC-0802 a press that moves under 6px stays a click, and a phone has no drag", async () => {
+  const t = await qhPage();
+  t.press(1);
+  t.move(t.row(2), 5);
+  assert.equal(t.ghosts().length, 0);
+  t.release();
+  const ph = await qhPage(qhSnap(), 400);
+  ph.press(1);
+  ph.move(ph.row(2), 40);
+  assert.equal(ph.ghosts().length, 0);
+  ph.release();
+  assert.equal(posts(t).length + posts(ph).length, 0);
+  ph.row(2).click();
+  assert.ok(BUTTONS.every((l) => ph.button(l)), "the buttons work there");
+});
+
+test("SPEC-0802 a refusal and a timeout show in the Queued head until the next move", async () => {
+  const t = await qhPage();
+  t.row(2).click();
+  t.say(409, { error: "the queue changed: Q2 is no longer queued" });
+  t.button("Up").click();
+  await settled(t);
+  assert.equal(posts(t).length, 1, "a refused plan is not applied");
+  assert.ok(t.head().textContent.includes("the queue changed: Q2 is no longer queued"));
+  t.say(200, { plan_token: "tok" });
+  t.script.push(() => new Promise(() => {}));
+  t.button("Up").click();
+  await settled(t);
+  assert.ok(!t.head().textContent.includes("no longer queued"), "gone with the next move");
+  assert.ok(BUTTONS.every((l) => off(t.button(l))), "disabled meanwhile");
+  t.press(1);
+  t.move(t.row(2), 40);
+  assert.equal(t.ghosts().length, 0, "no drag while a move is being sent");
+  await t.clock.advance(60000, settle);
+  assert.match(t.head().textContent, /No reply from the dashboard within/);
+});
+
+test("SPEC-0802 a stale CSRF value is read again; an emptied record closes the panel", async () => {
+  const t = await qhPage(qhSnap([{ campaign: "Q1", from: 3 }]));
+  t.trigger("mine:").click();
+  t.say(200, { plan_token: "old" });
+  t.say(403, { reason: "bad_csrf" });
+  t.script.push(() => ({ status: 200, headers: { get: () => null }, text: async () => '<meta name="nw-csrf" content="c2">' }));
+  t.say(200, { plan_token: "new" });
+  t.say(200, { summary: "done" });
+  t.script.push(ok({ ...qhSnap([]), rev: "r2" }, GEN + 6000));
+  t.button("Undo all").click();
+  await settled(t);
+  assert.deepEqual(t.posted().map(([url, b]) => [url.split("/").pop(), b.plan_token]),
+    [["plan", undefined], ["apply", "old"], ["plan", undefined], ["apply", "new"]]);
+  assert.equal(t.pv(), "");
+  assert.ok(!t.head().textContent.includes("You changed the order"));
+});

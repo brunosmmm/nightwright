@@ -13,7 +13,8 @@ pytestmark = pytest.mark.fast
 def camp(n, state="QUEUED", *, after=(), priority=3, idea=True, **kw):
     cid = f"C{n}"
     return {"id": cid, "state": state, "kind": "spec", "project": "P",
-            "order": (priority, f"2026-01-{n:02d}", cid), "spec_id": f"SPEC-{n}",
+            "order": (priority, 1, 0, f"2026-01-{n:02d}", cid),
+            "priority": priority, "created_at": f"2026-01-{n:02d}", "spec_id": f"SPEC-{n}",
             "idea": {"id": f"IDEA-{n}"} if idea else {},
             "after": [{"ref": r} for r in after], "after_removed": [], "depends_on": [],
             "diff": [], "added": [], "named": [], "text": "", "remainders": [], **kw}
