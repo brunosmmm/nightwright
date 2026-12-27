@@ -1,6 +1,6 @@
 """SPEC-0421: the `tree_guard` registry. A test module that scans the tests or src tree is marked
 `pytestmark = pytest.mark.tree_guard`, so `tools/affected_tests.py --guards` always runs it at the
-loop and close gates; this test keeps the marks and the detector in agreement."""
+loop gate (the close runs whole tiers, SPEC-0714); this test keeps the marks and the detector in agreement."""
 import importlib.util
 import tomllib
 from pathlib import Path
@@ -53,8 +53,16 @@ def test_the_named_guards_are_registered():
 
 def test_pytest_gates_pass_guards():
     gates = {g["name"]: g for g in yaml.safe_load((ROOT / ".nw" / "project.yaml").read_text())["gates"]}
-    for name in ("pytest-affected", "pytest"):
-        assert "--guards" in gates[name]["cmd"], name
+    assert "--guards" in gates["pytest-affected"]["cmd"]
+    # SPEC-0714: the close selects no tests: it runs whole tiers, and every guard is in one of them
+    assert not any("affected_tests" in g["cmd"] for g in gates.values() if g.get("when") == "close")
+    first = {p.name: next((ln for ln in p.read_text().splitlines()
+                           if ln.startswith("pytestmark =")), "")
+             for p in (ROOT / "tests").glob("test_*.py")}
+    marks = [(name, line) for name, line in first.items() if "mark.tree_guard" in line]
+    assert len(marks) > 5
+    for name, line in marks:
+        assert any(f"mark.{t}," in line for t in ("fast", "tui", "integration")), name
 
 
 def test_marker_is_registered_in_pyproject():

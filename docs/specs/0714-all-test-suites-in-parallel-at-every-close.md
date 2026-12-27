@@ -75,7 +75,8 @@ runs only affected tests). Its selector, still used by the loop gate, stands, so
   (then `redmain.record_merge` decides, SPEC-0686). A red-base fix no longer gets its job's gate
   appended when the close list already has that command.
 - **`.nw/project.yaml`.** `docs-tests`, `pytest`, `pytest-tui` and `pytest-integration` form the group
-  `suites`, 75 cpus and 39G together. The suites use the commands of the cadence jobs `fast-full`,
+  `suites`, 63 cpus and 33G together: 20 cpus and 10G per suite, the cpus of the
+  timed run, so that a close fits beside two loop gates of 24 on the 112 cpu worker. The suites use the commands of the cadence jobs `fast-full`,
   `tui` and `integration` through YAML anchors, so they cannot drift apart, and share one `paths` list.
   `docs-tests` joins because it would otherwise add its time in front.
 - **No `reuse_from` here.** The loop round it would reuse is an affected selection, which is what missed

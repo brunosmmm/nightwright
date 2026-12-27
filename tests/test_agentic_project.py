@@ -368,8 +368,9 @@ def test_on_fail_warn_normalises_required(tmp_path):
 def test_repo_pytest_gate_retries():
     root = Path(__file__).resolve().parent.parent
     doc = P.load_project_config(root / ".nw" / "project.yaml")
-    (g,) = [g for g in doc["gates"] if g["name"] == "pytest"]
-    assert g["retries"] == 2
+    gates = {g["name"]: g for g in doc["gates"]}
+    assert gates["pytest-affected"]["retries"] == 2
+    assert gates["pytest"]["rerun_failing"] is True and gates["pytest"]["retries"] == 0  # SPEC-0714
 
 
 # ---- SPEC-0358: failed_first ----------------------------------------------------------------

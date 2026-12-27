@@ -81,12 +81,13 @@ A red result at an unmoved base still waits the hour. While the awaited run keep
 retry cuts the routine run in the slot, so routine runs longer than 300 s may not finish until it
 succeeds or the episode closes. An adopted run is never cut.
 
-**Affected-only close and the clock sentinel.** nightwright's own close-tier
-`pytest` gate runs `tools/affected_tests.py... --run uv run pytest`, the tests the branch affects
-against `merge-base($NW_BASE, HEAD)`, never the bare full suite; its fallbacks are narrowed
+**Full close and the clock sentinel.** nightwright's own close tier runs the whole `fast`, `tui` and
+`integration` suites in parallel (SPEC-0714), so it sets no `reuse_from`. A project whose close gate runs
+`tools/affected_tests.py` instead tests what the branch affects against
+`merge-base($NW_BASE, HEAD)`; its fallbacks are narrowed
 (nested conftest, metadata-only `pyproject.toml`, own-version `uv.lock` bump, removed modules,
-hub-only modules, unmapped files and the old 40% cap no longer force it) and `close.force_full` /
-`NW_CLOSE_FULL` only turn reuse off. The full suite runs on the sentinel: `affected_tests.py`
+hub-only modules, unmapped files and the old 40% cap no longer force the full suite) and
+`close.force_full` / `NW_CLOSE_FULL` only turn reuse off. The full suite runs on the sentinel: `affected_tests.py`
 selects everything under `NW_SENTINEL` (local run), an `NW_CAMPAIGN` starting `sentinel-` (the
 worker run) or `NW_AFFECTED_FULL=1`. Besides the reuse triggers the runner starts a project's
 sentinel on the clock when it has close gates, its base moved since the last green sentinel and

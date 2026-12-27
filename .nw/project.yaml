@@ -20,8 +20,8 @@ gates:
   # allocation): workers = cpus - 1 (+1 controller), floored at 1. The default keeps today's -n.
   # SPEC-0328: tiered gates. The fix loop (GATING after implement / each fix) runs only the
   # tests the branch affects (static import graph, tools/affected_tests.py; it falls back to the
-  # full suite when selection is unsafe) plus a ~1 s config smoke set; the full suite runs once,
-  # in the close re-gate on the rebased tree.
+  # full suite when selection is unsafe) plus a ~1 s config smoke set; every suite runs in
+  # full in the close re-gate on the rebased tree (SPEC-0714).
   - name: pytest-affected
     when: loop
     # A worktree branched before SPEC-0328 has no tools/affected_tests.py (the gate list comes
@@ -52,10 +52,15 @@ gates:
   # SPEC-0350: per-gate path sensitivity. At the close re-gate a gate with `paths` runs only when
   # the branch changes a path matching one of its globs; spec-lint has none and always runs.
   # `docs-tests` covers what docs-only changes can break (SPEC-0350 Design lists the evidence);
-  # the full suite is skipped for a branch that touches only README.md / mkdocs.yml / docs/**
+  # the suites are skipped for a branch that touches only README.md / mkdocs.yml / docs/**
   # (minus the few docs files other tests read, listed below). When unsure, a path is in `pytest`.
+  # SPEC-0714: the four gates of the group `suites` run at once in the close's worker job (63
+  # cpus and 33G together, so it fits beside two loop gates on the 112 cpu box; one after another on
+  # the coordinator). They run every test (no `-x`),
+  # so a rerun of the failing ids alone decides (`rerun_failing`).
   - name: docs-tests
     when: close
+    parallel: suites
     cmd: >-
       uv run pytest -q -n $(( ${NW_GATE_CPUS:-3} > 1 ? ${NW_GATE_CPUS:-3} - 1 : 1 )) tests/test_docs_*.py tests/test_spec_lint*.py tests/test_specs.py
       tests/test_agentic_profiles.py
@@ -64,11 +69,15 @@ gates:
     timeout_s: 900
     resources: {cpus: 3, mem: 3G}   # SPEC-0504
     required: true
-    retries: 1
+    rerun_failing: true
     paths: ["README.md", "mkdocs.yml", "docs/**", "skills/**", "scripts/**", ".github/**"]
+  # The three suites. Each command is shared with a cadence job below (anchors): a close that
+  # was green at the merged commit then counts as that job's run, and a red-base fix does not
+  # run its job twice. No `reuse_from`: the loop gate it would reuse ran a selection only.
   - name: pytest
     when: close
-    paths:
+    parallel: suites
+    paths: &code-paths
       - "src/**"
       - "tests/**"
       - "tools/**"
@@ -87,57 +96,60 @@ gates:
       - "docs/specs/0004-*.md"
       - "docs/examples/**"
       - "docs/WORKFLOW.md"
-    # SPEC-0359: skipped when the rebase is clean (rules R1-R7) and the last green
-    # pytest-affected round stands for it.
-    reuse_from: pytest-affected
-    # SPEC-0378: the close gate runs only the tests the branch affects (affected_tests.py
-    # against merge-base($NW_BASE, HEAD), narrowed fallbacks, no fraction cap); the full
-    # suite runs only as the main sentinel (SPEC-0379, interval agentic.sentinel.interval_hours),
-    # which affected_tests.py detects (NW_CAMPAIGN sentinel-*) and runs in full.
-    # SPEC-0509: xdist workers = the job's cpus - 1 (NW_GATE_CPUS, 5 -> 4, SPEC-0309's old fixed
-    # -n 4); the targeted rerun stays serial.
-    # SPEC-0421: --guards adds the tree_guard modules (tests that scan the tests/src tree) to every
-    # non-full selection, so a guard that landed on main after the branch was cut still runs.
-    cmd: >-
-      python3 tools/affected_tests.py --guards
-      --exclude-marks integration,tui,remote,perf
-      --include tests/test_agentic_dogfood_config.py --include tests/test_agentic_project.py
-      --run uv run pytest -q -x -n $(( ${NW_GATE_CPUS:-5} > 1 ? ${NW_GATE_CPUS:-5} - 1 : 1 ))
-    retry_cmd: uv run pytest -q -n 0 -m "not (integration or tui or remote or perf) or tree_guard" {failing}
+    # SPEC-0509: xdist workers = the gate's cpus - 1 (NW_GATE_CPUS); the rerun stays serial.
+    cmd: &fast-cmd >-
+      uv run pytest -q -n $(( ${NW_GATE_CPUS:-5} > 5 ? ${NW_GATE_CPUS:-5} - 1 : 4 )) -m "not (integration or tui or remote or perf)"
+    # SPEC-0654: the parentheses above would stop a targeted rerun without its own command.
+    retry_cmd: &fast-retry uv run pytest -q -n 0 -m "not (integration or tui or remote or perf)" {failing}
     results: {format: pytest}
-    # the sentinel's full suite takes 13-19 min alone and timed out under concurrent gates at
-    # 1200 (2026-10-30, SPEC-0302/0304, IDEA-412/415); a remaining full fallback needs it too.
-    # SPEC-0490: the fast tier needs 1671 (1.5 x GATEJOB-1341's 1113.8 s); the sentinel runs
-    # every tier through this gate (NW_ALL_TIERS), so the all-tier limit stays.
     timeout_s: 2400
-    resources: {cpus: 24, mem: 12G}   # SPEC-0684 (was 5, SPEC-0504)
+    resources: {cpus: 20, mem: 10G}
     required: true
-    # SPEC-0289: a failing run re-runs its failing ids, then the selection once more, before triage.
-    retries: 2
+    rerun_failing: true
+  - name: pytest-tui
+    when: close
+    parallel: suites
+    paths: *code-paths
+    cmd: &tui-cmd >-
+      uv run pytest -q -n $(( ${NW_GATE_CPUS:-5} > 5 ? ${NW_GATE_CPUS:-5} - 1 : 4 )) -m tui
+    retry_cmd: &tui-retry uv run pytest -q -n 0 -m tui {failing}
+    results: {format: pytest}
+    timeout_s: 2400
+    resources: {cpus: 20, mem: 10G}
+    required: true
+    rerun_failing: true
+  - name: pytest-integration
+    when: close
+    parallel: suites
+    paths: *code-paths
+    cmd: &integration-cmd >-
+      uv run pytest -q -n $(( ${NW_GATE_CPUS:-5} > 5 ? ${NW_GATE_CPUS:-5} - 1 : 4 )) -m integration
+    retry_cmd: &integration-retry uv run pytest -q -n 0 -m integration {failing}
+    results: {format: pytest}
+    timeout_s: 2400
+    resources: {cpus: 20, mem: 10G}
+    required: true
+    rerun_failing: true
 # SPEC-0493: the heavy test tiers (SPEC-0490 markers) run on a cadence from the queue runner,
 # not per campaign; a red run opens a red-main episode with source cadence:<job>. Numbers assume
 # 10-20 merges a day (defaults; tune from `cadence` events). on_paths entries are full
 # repo-relative SPEC-0350 globs, one per entry (braces are literal; a bare basename matches at
-# any depth).
+# any depth). SPEC-0714: a merge whose close gate ran a job's command green counts as its run, so
+# `fast-full`, `integration` and `tui` start only after merges that skipped them.
 cadence:
   - name: fast-full
-    cmd: >-
-      uv run pytest -q -n $(( ${NW_GATE_CPUS:-5} > 5 ? ${NW_GATE_CPUS:-5} - 1 : 4 )) -m "not (integration or tui or remote or perf)"
+    cmd: *fast-cmd
     resources: {cpus: 24, mem: 12G}   # SPEC-0684
-    # SPEC-0654: the parentheses above would stop a targeted rerun without its own command.
-    retry_cmd: uv run pytest -q -n 0 -m "not (integration or tui or remote or perf)" {failing}
+    retry_cmd: *fast-retry
     every_n_merges: 5
     every_hours: 12
     timeout_s: 2400
     retries: 2
     results: {format: pytest}
   - name: integration
-    # SPEC-0684: inside a close job the allocation is the pytest gate's 24 cpus, so use them
-    cmd: >-
-      uv run pytest -q -n $(( ${NW_GATE_CPUS:-5} > 5 ? ${NW_GATE_CPUS:-5} - 1 : 4 )) -m integration
-    # the parentheses above would stop a targeted rerun without its own command (SPEC-0654)
+    cmd: *integration-cmd
     resources: {cpus: 24, mem: 12G}   # SPEC-0684
-    retry_cmd: uv run pytest -q -n 0 -m integration {failing}
+    retry_cmd: *integration-retry
     every_n_merges: 5
     every_hours: 24
     on_paths:
@@ -151,10 +163,9 @@ cadence:
     retries: 2
     results: {format: pytest}
   - name: tui
-    cmd: >-
-      uv run pytest -q -n $(( ${NW_GATE_CPUS:-5} > 5 ? ${NW_GATE_CPUS:-5} - 1 : 4 )) -m tui
+    cmd: *tui-cmd
     resources: {cpus: 24, mem: 12G}   # SPEC-0684
-    retry_cmd: uv run pytest -q -n 0 -m tui {failing}
+    retry_cmd: *tui-retry
     every_n_merges: 10
     every_hours: 24
     on_paths:

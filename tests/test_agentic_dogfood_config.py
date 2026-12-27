@@ -1,7 +1,8 @@
 """SPEC-0177: the committed `.nw/project.yaml` for nightwright itself loads under the SPEC-0170 loader
-and declares the repo's two DoD gates with merge-to-main."""
+and declares the repo's DoD gates with merge-to-main."""
 from pathlib import Path
 
+from nightwright.agentic import gate_groups as GG
 from nightwright.agentic import gates as G
 from nightwright.agentic import project as P
 from nightwright.agentic import remote_gates as RG
@@ -18,21 +19,24 @@ def test_dogfood_project_config_loads_and_names_the_gates():
     assert doc["project"] == "Meta-Tools"
     assert doc["base"] == "main"
     gates = {g["name"]: g for g in doc["gates"]}
-    assert set(gates) == {"pytest", "pytest-affected", "spec-lint", "docs-tests"}   # SPEC-0328 tiers, SPEC-0350
+    suites = {"pytest": "fast-full", "pytest-tui": "tui", "pytest-integration": "integration"}
+    assert set(gates) == {"pytest-affected", "spec-lint", "docs-tests", *suites}   # SPEC-0328, SPEC-0350
     assert gates["pytest"]["when"] == "close" and gates["pytest-affected"]["when"] == "loop"
     assert "spec-lint" not in {n for n, g in gates.items() if g.get("when")}   # always
     assert gates["pytest-affected"]["failed_first"] is True          # SPEC-0358
-    assert "failed_first" not in gates["pytest"]
-    assert gates["pytest"]["reuse_from"] == "pytest-affected"     # SPEC-0359
-    assert "reuse_from" not in gates["pytest-affected"]
-    assert not doc.get("close", {}).get("force_full")              # SPEC-0359: no escape hatch
-    # SPEC-0378: the close gate runs the affected selection, never the bare full suite
-    assert gates["pytest"]["cmd"].startswith("python3 tools/affected_tests.py")
     assert "X=--exclude-marks=integration,tui,remote,perf" in gates["pytest-affected"]["cmd"]
-    assert "--exclude-marks integration,tui,remote,perf" in gates["pytest"]["cmd"]
-    assert '-m "not (integration or tui or remote or perf) or tree_guard"' in gates["pytest"]["retry_cmd"]
-    assert "--run uv run pytest" in gates["pytest"]["cmd"]
-    assert gates["pytest"]["retries"] == 2 and "{failing}" in gates["pytest"]["retry_cmd"]
+    assert not doc.get("close", {}).get("force_full")              # SPEC-0359: no escape hatch
+    # SPEC-0714: the close runs the three suites in full, at once, each with its cadence job's command
+    jobs = {j["name"]: j for j in doc["cadence"]}
+    for name, job in suites.items():
+        g = gates[name]
+        assert g["cmd"] == jobs[job]["cmd"] and g["retry_cmd"] == jobs[job]["retry_cmd"]
+        assert g["when"] == "close" and g["required"] and g["rerun_failing"] is True
+        assert "reuse_from" not in g and g["paths"] == gates["pytest"]["paths"]
+        assert "-x" not in g["cmd"].split()
+    lint, together = GG.steps(P.gates_for(doc, "close"))
+    assert [g["name"] for g in lint] == ["spec-lint"]
+    assert {g["name"] for g in together} == {"docs-tests", *suites}
     assert gates["pytest"]["required"] and gates["spec-lint"]["required"]
     assert "spec_lint.py" in gates["spec-lint"]["cmd"]
     assert "--write-ledger" in gates["spec-lint"]["cmd"]   # regenerate, then lint
@@ -121,7 +125,7 @@ def test_dogfood_pytest_gates_size_xdist_from_their_allocation():
     import re
     doc = P.load_project_config(ROOT / ".nw" / "project.yaml")
     gates = {g["name"]: g for g in doc["gates"]}
-    for name in ("pytest-affected", "docs-tests", "pytest"):
+    for name in ("pytest-affected", "docs-tests", "pytest", "pytest-tui", "pytest-integration"):
         cmd = gates[name]["cmd"]
         assert not re.search(r"-n [0-9]", cmd), (name, cmd)
         assert "NW_GATE_CPUS" in cmd, name

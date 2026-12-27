@@ -122,8 +122,11 @@ def test_the_dogfood_config_declares_resources():
     cfg = P.load_project_config(root / ".nw" / "project.yaml")
     by = {g["name"]: g.get("resources") for g in cfg["gates"]}
     assert by["pytest-affected"] == {"cpus": 24, "mem": "12G"}   # SPEC-0684
-    assert by["pytest"] == {"cpus": 24, "mem": "12G"}
+    assert by["pytest"] == {"cpus": 20, "mem": "10G"}
     assert by["docs-tests"] == {"cpus": 3, "mem": "3G"}
+    close = P.gates_for(cfg, "close")                            # SPEC-0714: the group's sum
+    assert (GR.job_request(close, {})["cpus"], GR.job_request(close, {})["mem_mb"]) == (63, 33 * 1024)
+    assert GR.job_request(close, {}, parallel=False)["cpus"] == 20
 
 
 def test_adhoc_resources_mapping_drives_the_job_request():

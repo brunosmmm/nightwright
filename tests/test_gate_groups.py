@@ -141,3 +141,14 @@ def test_a_rerun_that_never_ran_the_ids_is_red(tmp_path):
 
 
 # ---- this repository ---------------------------------------------------------------------------
+
+def test_this_repository_skips_the_suites_for_docs_and_keeps_the_rest_of_a_group():
+    from pathlib import Path
+    doc = P.load_project_config(Path(__file__).resolve().parents[1] / ".nw" / "project.yaml")
+    close = P.gates_for(doc, "close")
+    run, _ = P.split_gates_by_paths(close, ["docs/specs/0714-x.md", "docs/LEDGER.md"])
+    assert [g["name"] for g in run] == ["spec-lint", "docs-tests"]
+    run, _ = P.split_gates_by_paths(close, ["src/nightwright/x.py"])
+    assert _names(GG.steps(run)) == [["spec-lint"], ["pytest", "pytest-tui", "pytest-integration"]]
+    left = [g for g in run if g["name"] != "pytest"]        # as a reused `pytest` leaves it
+    assert _names(GG.steps(left)) == [["spec-lint"], ["pytest-tui", "pytest-integration"]]

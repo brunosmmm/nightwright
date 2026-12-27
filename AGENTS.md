@@ -89,8 +89,8 @@ A spec may be set `status: done` only when **all** of these are true:
       and, in a red-base fix, the failing tests the brief lists. The queue's gates run the
       affected tests of the tiers they cover, and that run satisfies this item's affected-tests
       run.
-- [ ] **No regressions:** the affected tests pass at the queue's close gate (SPEC-0378); the
-      full suite (`uv run pytest`) runs only as the periodic sentinel on main (SPEC-0379).
+- [ ] **No regressions:** the fast, tui and integration suites pass at the queue's close gate
+      (SPEC-0714); `remote` and `perf` run on the cadence (SPEC-0493).
       Agents never run the full suite themselves or wait on it; outside the queue (a human or
       direct-to-main change), affected tests + `spec_lint` are enough.
 - [ ] The spec body reflects what actually shipped (not the original guess).

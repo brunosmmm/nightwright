@@ -72,6 +72,9 @@ def test_dogfood_gate_paths_cover_what_they_must():
         assert P.path_matches(full, p), p
 
 
+SUITES = ["pytest", "pytest-tui", "pytest-integration"]       # SPEC-0714
+
+
 def _runs(changed):
     close = P.gates_for(DOGFOOD, "close")
     run, _ = P.split_gates_by_paths(close, changed)
@@ -82,10 +85,10 @@ def test_dogfood_sample_changed_path_sets():
     assert _runs(["README.md"]) == ["spec-lint", "docs-tests"]
     assert _runs(["mkdocs.yml", "docs/product/guides/x.md", "docs/specs/0350-x.md",
                   "docs/LEDGER.md"]) == ["spec-lint", "docs-tests"]
-    assert _runs(["src/nightwright/cli.py", "README.md"]) == ["spec-lint", "docs-tests", "pytest"]
+    assert _runs(["src/nightwright/cli.py", "README.md"]) == ["spec-lint", "docs-tests", *SUITES]
     assert "pytest" in _runs(["docs/specs/SCHEMA.md"])
     assert "pytest" in _runs(["uv.lock"])
-    assert _runs([]) == _runs(None) == ["spec-lint", "docs-tests", "pytest"]
+    assert _runs([]) == _runs(None) == ["spec-lint", "docs-tests", *SUITES]
 
 
 # ---- close re-gate -----------------------------------------------------------------------
