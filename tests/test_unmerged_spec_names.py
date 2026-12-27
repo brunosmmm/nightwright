@@ -246,12 +246,41 @@ def test_a_known_spec_or_numbered_idea_runs_no_git(store, monkeypatch):
 def test_duplicate_branches_and_source_precedence(store):
     other = "IDEA-1800"
     store.idea(other, project="Meta-Tools")
-    _branch(store, "a-newer", ("SPEC-0713", {"source_idea": IDEA}), at="2026-12-22")
-    _branch(store, "z-older", ("SPEC-0713", {"source_idea": other}), at="2026-12-21")
+    # the newer commit has the later ref name, so the name tie-break alone would pick wrongly
+    _branch(store, "a-older", ("SPEC-0713", {"source_idea": other}), at="2026-12-21")
+    _branch(store, "z-newer", ("SPEC-0713", {"source_idea": IDEA}), at="2026-12-22")
     SN.allocate(store.cfg, by="t", note=IDEA)                   # SPEC-0714, higher
     found = ID.names_of_idea(ID.link_map(store.cfg), IDEA)
     assert [n["spec_id"] for n in found] == ["SPEC-0713"]
     assert _name(store, idea_id=other).endswith("no spec yet")
+
+
+def test_equal_commit_times_go_to_the_first_ref_name(store):
+    other = "IDEA-1800"
+    store.idea(other, project="Meta-Tools")
+    _branch(store, "b-second", ("SPEC-0713", {"source_idea": other}), at="2026-12-21")
+    _branch(store, "a-first", ("SPEC-0713", {"source_idea": IDEA}), at="2026-12-21")
+    assert _name(store) == f"Meta-Tools {BOTH}"
+    assert _name(store, idea_id=other).endswith("no spec yet")
+
+
+@pytest.mark.parametrize("created,number", [("", "no spec yet"), ("2026-12-01", "SPEC-0713")])
+def test_a_spec_needs_a_created_date_on_or_after_the_ideas(store, created, number):
+    _unmerged(store, created=created)                           # the idea's day is 2026-12-01
+    assert _name(store) == f"Meta-Tools {IDEA} / {number}"
+
+
+def test_a_released_reservation_names_nothing(store):
+    number = SN.allocate(store.cfg, by="t", note=IDEA)["id"]
+    assert _name(store) == f"Meta-Tools {IDEA} / {number}"
+    SN.release(store.cfg, number)
+    assert _name(store) == f"Meta-Tools {NONE_YET}"
+
+
+def test_a_corrupt_store_keeps_the_branch_spec(store, tmp_path):
+    _unmerged(store)
+    (tmp_path / "data" / "spec-reservations.json").write_text("{broken")
+    assert _name(store) == f"Meta-Tools {BOTH}"
 
 
 def test_a_branch_of_a_branch_lists_the_spec_once_highest_first(store):

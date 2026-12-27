@@ -216,6 +216,10 @@ No page or formatter changes: `worknames` and `worknames.js` already print what 
   to check an unchanged one.
 - After the first gate, which failed on those tests: the changed test files, the four it listed and
   every user of `without_names_files`: 347 passed, 1 skipped.
+- After review: the duplicate-branch test now gives the newer commit the later ref name (checked
+  to fail when commit time is ignored), with cases added for equal commit times, a missing or
+  same-day `created`, a released reservation and a corrupt store beside a branch spec.
+  `tests/test_unmerged_spec_names.py`: 30 passed.
 
 ### As shipped
 
