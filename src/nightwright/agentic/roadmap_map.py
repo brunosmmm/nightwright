@@ -288,7 +288,7 @@ def _epics(m: _Map, items: list, rows: dict) -> list[dict]:
         started = sum(i["started"] for i in items if i["epic"] == f"{project}/{sid}")
         fm = m.status[project, sid][1]
         row = rows.get(sid) if project == ID.INTERNAL_PROJECT else None
-        source = str(fm.get("source_idea") or "")
+        source = link_value(fm, "source_idea") or ""
         out.append({"key": f"{project}/{sid}", "project": project, "id": sid,
                     "idea_id": source if re.fullmatch(r"IDEA-\d+", source) else "none",
                     **_titles(fm.get("title"), fm.get("short_title"), sid),

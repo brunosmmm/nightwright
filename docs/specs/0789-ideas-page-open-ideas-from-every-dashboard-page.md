@@ -217,6 +217,10 @@ tests of the gate's tiers were run without `-x`: `test_dashboard_page_logic.py` 
 alone. `test_dashboard_roadmap.py::test_a_spec_file_edit_shows_after_max_stale` fails here with and
 without this change, on the merge base too (`b1965c75`), and was left as it is.
 
+After the second gate: `roadmap_map.py` reads `source_idea` through `spec_links.link_value`;
+`tests/test_identity.py` and `tests/test_roadmap_map.py` pass (66 tests). A run of 51 fast test files
+that scan files or sources had 2598 passed, 6 skipped and one failure, the roadmap test above.
+
 Manual, read only: this checkout's server on port 8799 against the live store, with its own files in a
 temporary directory (no `server.json` written), driven in headless Chromium. An id was followed from a
 main page card, a roadmap block, a roadmap epic and a run page, and Back returned each time. On the
