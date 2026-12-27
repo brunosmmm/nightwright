@@ -46,16 +46,21 @@ def order_status(cfg, ref, project, as_json):
         closed = (f"  live {o['live_at']}" if o["live_at"]
                   else f"  dropped: {o['dropped']['why']}" if o["dropped"] else "")
         console.print(Text(f"{o['ref']}  {o['project']}  owner {o['owner']}  "
-                           f"age {_age(o['age_s'])}  ({o['source']}){closed}"),
+                           f"age {_age(o['age_s'])}  ({o['source']}){closed}"
+                           + ("  unconfirmed" if o["unconfirmed"] else "")),
                       soft_wrap=True)
         table = Table(box=None, pad_edge=False)
-        for column in ("part", "state", "campaign", "title"):
+        for column in ("part", "state", "campaign", "late", "first forecast", "title"):
             table.add_column(column)
         for p in o["parts"]:
             part = "(unfiled)" if p["state"] == "unfiled" else p["id"]
             state = p["state"] + (f" (abandoned by {p['abandoned_by']})"
                                   if p["abandoned_by"] else "")
+            late, first = p["late"], p["first_forecast"]
             table.add_row(Text(part), Text(state), Text(p["campaign"] or "-"),
+                          Text(f"{late['reason']} {late['subject']} ({late['cause']}) since "
+                               f"{late['since']}" if late else "-"),
+                          Text(f"{first['low']} to {first['high']}" if first else "-"),
                           Text(p["title"] or ""))
         console.print(table)
 

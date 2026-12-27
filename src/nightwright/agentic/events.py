@@ -15,6 +15,7 @@ import datetime as dt
 import fcntl
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -128,6 +129,11 @@ EVENT_TYPES = {
     "host_reachable": ("host",),
     "host_cursor_reset": ("host",),
     "host_mail_rejected": ("host", "msg_uid", "to", "reason"),    # emitted by the mail spec
+    # SPEC-0739: a part of a person's order stopped moving, an order became live, and the epic
+    # orders that predate the lateness check
+    "order_late": ("order", "part", "reason", "subject", "cause", "idle_s"),
+    "order_live": ("order",),
+    "orders_unconfirmed": ("orders",),
 }
 
 # type -> {optional data key: accepted type(s)}
@@ -1625,12 +1631,24 @@ def _save_projector(cfg, proj: dict, before: dict) -> None:
     _atomic_write(path, json.dumps(proj) + "\n")
 
 
+def _order_events(cfg, now) -> list[dict]:
+    """SPEC-0739: late and live orders, also when no runner ticks; a failure breaks no
+    follower."""
+    try:
+        from . import orders                       # lazy: `orders` imports this module
+        return orders.raise_due(cfg, now)
+    except (Exception, SystemExit):                # noqa: BLE001
+        logging.getLogger("orders").exception("order lateness failed")
+        return []
+
+
 def sync(cfg, now=None, ping=False) -> list[dict]:
     """Project new ledger entries and run the watchdog; exactly once across concurrent
     callers (serialized by `events.lock`). Returns the events appended by this call. The
     watchdog's and the ping's reads happen before the lock is taken (SPEC-0695). Raises
     `EventsLocked` when the lock stays held; nothing is lost, the next sync catches up."""
     sett = settings(cfg)
+    late = _order_events(cfg, now)                 # SPEC-0739: before the events lock
     seen = _load_projector(cfg)
     look = _look(cfg, now)
     digest = None
@@ -1659,7 +1677,7 @@ def sync(cfg, now=None, ping=False) -> list[dict]:
         except Exception:
             pass
         _maybe_sweep_prs(cfg, now)
-    return out
+    return late + out
 
 
 def _sync_or_wait(cfg) -> bool:

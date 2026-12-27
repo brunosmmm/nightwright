@@ -77,6 +77,7 @@ RULES = {
     # SPEC-0530: relayed host events and host health; none is held, so the skill's held lists stay
     "host_event": "wake", "host_unreachable": "wake", "host_reachable": "wake",
     "host_cursor_reset": "wake", "host_mail_rejected": "wake",
+    "order_late": "wake", "order_live": "wake", "orders_unconfirmed": "wake",     # SPEC-0739
 }
 
 DEFAULTS = {"enabled": True, "readers": ["conductor"], "digest_interval_s": 1800}

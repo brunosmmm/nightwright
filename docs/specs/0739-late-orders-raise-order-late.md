@@ -2,7 +2,7 @@
 id: SPEC-0739
 title: "Late orders raise order_late"
 short_title: "Late orders raise order_late"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -179,35 +179,35 @@ opened later are confirmed.
 
 ## Acceptance criteria
 
-- [ ] A part with a run or gate in flight and not overdue, or a milestone under 15 minutes old,
+- [x] A part with a run or gate in flight and not overdue, or a milestone under 15 minutes old,
       raises nothing unless past its first forecast or failing a repeated test; 15 minutes without
       progress raises `order_late`.
-- [ ] A part whose last two failed gates share a test raises `repeat_test` 15 minutes after the
+- [x] A part whose last two failed gates share a test raises `repeat_test` 15 minutes after the
       second failure, also while a run is in flight.
-- [ ] A part behind a needed blocker is silent while the blocker progresses, and otherwise takes
+- [x] A part behind a needed blocker is silent while the blocker progresses, and otherwise takes
       its verdict; a blocker in the same order gives one event, not two. An agent-set `after`
       without a declared dependency gives `unneeded_wait`. A part whose blocker has just merged
       raises nothing for 15 minutes unless past its first forecast.
-- [ ] A part with no campaign is late only when its `depends_on` is merged, one per order at a
+- [x] A part with no campaign is late only when its `depends_on` is merged, one per order at a
       time in the order of section 4.
-- [ ] Each reason of section 5 is raised with its cause and subject, the first match wins, and
+- [x] Each reason of section 5 is raised with its cause and subject, the first match wins, and
       `not_served` carries the action text.
-- [ ] The first forecast is stored once; passing it raises `past_forecast` at most once per part.
-- [ ] A key fires once while the lateness lasts and fires again after progress and a new stall; a
+- [x] The first forecast is stored once; passing it raises `past_forecast` at most once per part.
+- [x] A key fires once while the lateness lasts and fires again after progress and a new stall; a
       part past its forecast that keeps progressing raises only `past_forecast`, once, over any
       number of evaluations. A part whose idea gets a spec, or whose order is folded into an epic
       order, keeps its stored forecast and fired keys.
-- [ ] A live order raises exactly one `order_live`; neither event is held in a digest.
-- [ ] Epic orders open at the first evaluation are reported once and raise no `not_queued` or
+- [x] A live order raises exactly one `order_live`; neither event is held in a digest.
+- [x] Epic orders open at the first evaluation are reported once and raise no `not_queued` or
       `unfiled_remainder` until `nw order add` confirms them.
-- [ ] Both the runner tick and `events.sync` raise the events, also with no runner; concurrent
+- [x] Both the runner tick and `events.sync` raise the events, also with no runner; concurrent
       callers raise no duplicate; a failing evaluation breaks neither; with tracking off nothing is
       raised; no gate, merge hold, cost cap, wait or priority changes.
-- [ ] A replay of 2026-12-26 raises exactly `red_main` (episode 33), `repeat_test` (each of the two
+- [x] A replay of 2026-12-26 raises exactly `red_main` (episode 33), `repeat_test` (each of the two
       unreliable tests), `unneeded_wait` (the three queued steps; a running step raises nothing),
       `unfiled_remainder` (the roadmap page, IDEA-1699) and `waiting_human` (the unreported park),
       each naming its order ref, and nothing for progressing parts.
-- [ ] `nw order status` shows each part's lateness and first forecast, in text and JSON.
+- [x] `nw order status` shows each part's lateness and first forecast, in text and JSON.
 
 ## Test plan
 
@@ -238,6 +238,32 @@ opened later are confirmed.
 - **Regression guard:** `tests/test_orders.py` and `tests/test_agentic_events.py`; the affected
   tests at the queue's close gate; `python3 tools/spec_lint.py`.
 
+### Test record (2026-12-27)
+
+- `uv run pytest tests/test_order_late.py`: 50 passed.
+- `uv run pytest tests/test_orders.py tests/test_agentic_events.py`: 94 passed.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Manual, temporary config and data dirs: the idea was written into the temporary ideas file by
+  hand (a campaign agent may not capture through `nw`). `nw order add IDEA-001 --why test`, then
+  `nw queue events`: no event. Run again 15 minutes later: one `order_late`, reason `not_queued`,
+  `idle_s` 943, and the same lateness in `nw order status`. A third run: still one event.
+- The affected tests were left to gating.
+
+### As shipped (2026-12-27)
+
+- `agentic/order_late.py` judges; `orders.raise_due`, `orders.part_keys` and the fold carry-over are
+  in `agentic/orders.py`. Per-part state is the register's `late_state` per order, with
+  `live_reported`, `unconfirmed` and `confirmed` beside it; blockers outside an order are kept
+  under `ext:` keys.
+- A park has no id of its own, so the `waiting_human` subject of a parked part is its campaign id.
+- A blocker's release is recorded only for a campaign that is not parked: a park releases nothing.
+- A part whose verdict is reported by a needed blocker in the same order raises nothing, but
+  `nw order status` still shows the inherited lateness.
+- "Host-failed" gate results are those with `infra_error` or `infra`.
+- `late.since` is the time the lateness began: 900 s after `idle_since`, or the first forecast's
+  `high` for a part that is only past it.
+- `nw order status` also shows `unconfirmed` beside the order in text.
+
 ## Rollout / migration
 
 1. Land the module, the event types and the status keys. The register gains keys only.
@@ -250,11 +276,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

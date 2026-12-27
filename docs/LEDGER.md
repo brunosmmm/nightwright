@@ -343,7 +343,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) Flow V5a: per-loop artifact dataflow summary on the review edges — done
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
   - [x] [SPEC-0716](./specs/0716-dashboard-pages-open-empty-after-a-quiet-spell.md) Dashboard: after a quiet spell, show the last data at once, marked as old — done
-- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (26/27 done · 7 breakdown open · 8 remainders open)
+- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (27/27 done · 7 breakdown open · 7 remainders open)
   - [x] [SPEC-0655](./specs/0655-a-runner-restart-after-a-merge-does-not-wait-for.md) A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them — done
   - [x] [SPEC-0664](./specs/0664-see-where-campaign-time-goes-working-against.md) See where campaign time goes: working against waiting, split by cause, per campaign and project — done
   - [x] [SPEC-0665](./specs/0665-split-scope-silently-disappears-when-the-queue-s.md) Split remainders are accounted: an epic cannot close over open scope — done
@@ -358,7 +358,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0708](./specs/0708-a-red-base-holds-merges-until-it-is-green.md) A red base holds merges until it is green, whatever else lands on it — done
   - [x] [SPEC-0714](./specs/0714-all-test-suites-in-parallel-at-every-close.md) Every close that changes code runs the fast, tui and integration suites in parallel, and reruns only failing tests once — done
   - [x] [SPEC-0718](./specs/0718-a-question-to-a-steward-nobody-is-running-for-is.md) A park question a steward does not answer goes to the human — done
-  - [ ] [SPEC-0739](./specs/0739-late-orders-raise-order-late.md) Late orders raise order_late — accepted
+  - [x] [SPEC-0739](./specs/0739-late-orders-raise-order-late.md) Late orders raise order_late — done
   - [x] [SPEC-0740](./specs/0740-record-forecasts-explain-changes-check-accuracy.md) Record forecasts, explain changes, check accuracy and serve both in the web API — done
   - [x] [SPEC-0741](./specs/0741-queue-order-suggestions-from-known-facts-in-the.md) Queue order suggestions from known facts, in the CLI — done
   - [x] [SPEC-0742](./specs/0742-repeated-test-failures-and-doubled-stage-times.md) Repeated test failures and doubled stage times file bugs — done
@@ -434,7 +434,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) | Ideas and specs commands read each spec and org file once | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
-| [SPEC-0739](./specs/0739-late-orders-raise-order-late.md) | Late orders raise order_late | feature | accepted | M9: agentic workflow | 2026-12-27 |
 
 ## Done
 
@@ -1093,6 +1092,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0736](./specs/0736-a-stewards-own-hold-is-not-an-unanswered-question.md) | A steward's own hold is not an unanswered question | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0737](./specs/0737-an-epic-with-unbuilt-ideas-is-not-ready-to-close.md) | Roadmap: an epic with unbuilt ideas is not ready to close | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0738](./specs/0738-conflicting-links-reported-by-spec-lint-and-nw.md) | Conflicting links reported by spec_lint and nw spec lint | feature | done | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0739](./specs/0739-late-orders-raise-order-late.md) | Late orders raise order_late | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0740](./specs/0740-record-forecasts-explain-changes-check-accuracy.md) | Record forecasts, explain changes, check accuracy and serve both in the web API | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0741](./specs/0741-queue-order-suggestions-from-known-facts-in-the.md) | Queue order suggestions from known facts, in the CLI | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0742](./specs/0742-repeated-test-failures-and-doubled-stage-times.md) | Repeated test failures and doubled stage times file bugs | feature | done | — | 2026-12-27 |

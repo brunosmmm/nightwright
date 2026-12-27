@@ -29,6 +29,7 @@ from .dashboard import lifecycle as LC
 
 SCHEMA = "nw.orders.v1"
 STATUS_SCHEMA = "nw.order.status.v1"
+EVALUATE_EVERY_S = 60                   # SPEC-0739
 EPIC_OPEN = ("accepted", "in-progress")
 EPIC_CLOSED = ("superseded", "rejected")
 _DASHBOARD_DIR = "src/nightwright/agentic/dashboard"
@@ -593,6 +594,22 @@ def _open_campaigns(world: _World, doc: dict, now, first: bool) -> None:
             order["seen"].append(stamp)
 
 
+def part_keys(parts: list) -> list[str]:
+    """SPEC-0739: what a part's lateness state is kept under, in `parts` order: its idea, else
+    spec, else node. Parts that share an idea are keyed by spec, else node."""
+    ideas = [p["idea"] for p in parts]
+    return [p["idea"] if p["idea"] and ideas.count(p["idea"]) == 1
+            else p["spec"] or p["node"] for p in parts]
+
+
+def adopt_part_state(state: dict, parts: list, keys: list) -> None:
+    """When parts come to share an idea, the lowest spec id takes over what the idea had."""
+    for idea in {p["idea"] for p in parts if p["idea"]} & set(state):
+        sharing = sorted((p["spec"] or "~", k) for p, k in zip(parts, keys) if p["idea"] == idea)
+        if len(sharing) > 1:
+            state.setdefault(sharing[0][1], state.pop(idea))
+
+
 def _fold(world: _World, doc: dict) -> None:
     """An open order whose root became a part of an open epic order moves into it."""
     for order in [o for o in doc["orders"] if o["source"] != "epic" and _is_open(o)]:
@@ -601,6 +618,9 @@ def _fold(world: _World, doc: dict) -> None:
                     and order["members"][0] in epic["nodes"]):
                 _join(world, epic, order["members"])
                 epic["seen"] += [s for s in order["seen"] if s not in epic["seen"]]
+                if state := order.get("late_state"):
+                    for key, rec in state.items():
+                        epic.setdefault("late_state", {}).setdefault(key, rec)
                 doc["orders"].remove(order)
                 break
 
@@ -633,10 +653,38 @@ def refresh(cfg, now=None) -> dict | None:
         return _refresh(cfg, now or store.now_iso())[1]
 
 
+def raise_due(cfg, now=None) -> list[dict]:
+    """SPEC-0739: refresh, judge how late every open order's parts are, append the events and
+    return them. Nothing when tracking is off or the last evaluation is under 60 s old. It takes
+    the orders lock, then the events lock: never call it under the events lock."""
+    if not enabled(cfg):
+        return []
+    from . import order_late as OL
+    now = store.now_iso(now) if isinstance(now, dt.datetime) else now or store.now_iso()
+    at = dt.datetime.fromisoformat(now).astimezone()
+    out: list = []
+
+    def emit(type_, data, **envelope):
+        out.append(E.append(cfg, type_, data=data, by="queue", **envelope))
+
+    with _lock(cfg), Q.read_once(reuse_parsed=True):
+        last = (load(cfg) or {}).get("evaluated_at")
+        if last:
+            age = (at - dt.datetime.fromisoformat(last).astimezone()).total_seconds()
+            if 0 <= age < EVALUATE_EVERY_S:
+                return []
+        world, doc = _refresh(cfg, now)
+        OL.evaluate(cfg, world, doc, at, emit)
+        doc["evaluated_at"] = now
+        _save(cfg, doc)
+    return out
+
+
 def tick(cfg) -> None:
-    """`refresh` for the runner: a failure is logged and never breaks the tick."""
+    """`refresh` and `raise_due` for the runner: a failure is logged and never breaks the tick."""
     try:
         refresh(cfg)
+        raise_due(cfg)
     except (Exception, SystemExit):                          # noqa: BLE001
         log.exception("order refresh failed")
 
@@ -693,6 +741,7 @@ def add(cfg, ref, why, *, project=None, now=None) -> dict:
             if str(world.specs.get(where, {}).get(rid, ({},))[0].get("kind") or "") == "epic":
                 order["source"] = "epic"
             doc["orders"].append(order)
+        order["confirmed"], order["unconfirmed"] = True, False   # SPEC-0739
         if _is_live(order):
             order["live_at"] = now
         _save(cfg, doc)
@@ -753,8 +802,17 @@ def status(cfg, ref=None, *, project=None, now=None) -> dict:
     rows = []
     for o in orders:
         age = (dt.datetime.fromisoformat(now) - dt.datetime.fromisoformat(o["opened_at"]))
+        state, keys = dict(o.get("late_state") or {}), part_keys(o["parts"])
+        adopt_part_state(state, o["parts"], keys)
+        parts = []
+        for key, p in zip(keys, o["parts"]):
+            rec = state.get(key) or {}
+            parts.append({**{k: v for k, v in p.items() if k != "node"},
+                          "late": None if p["state"] == "live" or o["live_at"] or o["dropped"]
+                          else rec.get("late"),
+                          "first_forecast": rec.get("first_forecast")})
         rows.append({**{k: o[k] for k in ("ref", "project", "source", "opened_at", "why",
                                           "live_at", "dropped")},
                      "owner": owner(cfg, o["project"]), "age_s": max(0, int(age.total_seconds())),
-                     "parts": [{k: v for k, v in p.items() if k != "node"} for p in o["parts"]]})
+                     "unconfirmed": bool(o.get("unconfirmed")), "parts": parts})
     return {"schema": STATUS_SCHEMA, "tracking": on, "orders": rows}
