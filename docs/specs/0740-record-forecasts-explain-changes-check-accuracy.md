@@ -1,0 +1,255 @@
+---
+id: SPEC-0740
+title: "Record forecasts, explain changes, check accuracy and serve both in the web API"
+short_title: "Forecast records and accuracy"
+status: proposed
+owner: user
+created: 2026-12-27
+kind: feature
+milestone: "M9: agentic workflow"
+tags: [agentic, queue, scheduling, dashboard]
+depends_on: [SPEC-0671]
+source_idea: IDEA-1794
+parent: SPEC-0651
+---
+
+## Context
+
+This is the second part of the forecast work of the scheduling epic
+[SPEC-0651](./0651-nw-scheduling.md), which asks that past forecasts can be compared with what
+happened. [SPEC-0671](./0671-forecast-when-each-queued-and-running-campaign.md) computes a landing
+range when `nw queue forecast` or `nw queue roadmap` asks for it (`forecast.build`,
+`agentic/forecast.py`). Nothing keeps it, so nobody can see that a forecast moved, why it moved, or
+how far off it was. The dashboard documents have no forecast.
+
+A computation on the real data takes about 7 s with a warm samples cache, so neither the tick's main
+thread nor a dashboard build can run it inline.
+
+## Goals / Non-goals
+
+**Goals**
+- The runner records each campaign's forecast in its ledger when it is first queued, when it starts
+  and each time it changes.
+- A recorded change says why. Normal progress is not a change.
+- `nw queue forecast --accuracy` says how the start forecasts compare with the real landing times.
+- The dashboard snapshot and the roadmap document carry forecast and accuracy.
+
+**Non-goals**
+- Drawing the forecast on the dashboard pages (IDEA-1795).
+- Changing how a forecast is computed (SPEC-0671, sections 1 to 3).
+- Changing what the runner starts, holds or orders, and raising events or alerts on a forecast.
+- Recording from a one-shot tick or from any CLI command.
+- Forecasts for campaigns that closed before this spec, and configuration of the constants.
+
+## Decision
+
+The runner computes the forecast on a background thread. A new module `agentic/forecast_log.py`
+writes a `forecast` ledger event when a campaign is first queued, when it starts and when its
+forecast differs from the last recorded one by more than a tolerance, with named reasons. It also
+writes the latest result to a small file that the dashboard documents read. Accuracy compares each
+delivered campaign's start record with its landing time, from rows kept in the samples cache.
+
+## Design
+
+### 1. When the runner computes
+
+`queue._tick` calls the recorder next to `_record_waits`, only for the runner loop
+(`pool.runner_since` is set) and not when stopping. The recorder lives on the `StepPool`.
+
+- It first writes the result of a finished computation (sections 2 to 4).
+- It then starts a new one on its own daemon thread, not a step pool worker, when none is in flight
+  and either `INTERVAL_S = 300` seconds passed since the last start, or the set of
+  `(campaign, state)` of the non-terminal campaigns differs from that of the last start and
+  `MIN_GAP_S = 60` seconds passed. A new runner computes on its first tick.
+- The thread is not part of `pool.ids()` or `wait_all`, so it delays no tick, restart or shutdown.
+  A result that is lost that way is computed again.
+- An exception in the thread or in the writing is journaled `forecast_record_failed` and never
+  reaches the tick.
+
+`forecast.build(cfg, now, facts=True)` adds to each campaign's forecast the `facts` it rested on:
+`{state, stage, visits: {stage: n}, waits_for: {campaign: high or null}, ahead: [campaign], slots,
+main_red, history}`. `ahead` lists the `WAITING` and `QUEUED` campaigns before this one in
+`queue.slot_order` (empty for a running campaign); `history` is the newest `finished_at` of its
+samples.
+
+### 2. The ledger event
+
+`schemas.EVENT_KEYS` gains `"forecast": ("moment", "low", "high", "no_time", "reasons", "facts")`,
+with `by: "tick"`. `moment` is:
+
+- `queued`: the first record of a campaign that is `QUEUED`;
+- `start`: the first record with a state other than `QUEUED` of a campaign that has no `start`
+  record. It is written whatever the tolerance says. A campaign never seen queued has only this;
+- `change`: any later forecast that differs (section 3).
+
+A campaign gets at most one `queued` and one `start` record. The reference for every comparison is
+the last `forecast` entry in the ledger, so a restarted runner writes no duplicate. An entry is
+appended under the campaign's item lock, and only when the campaign's state still is `facts.state`
+and is not terminal. A forecast with reason `runner_not_running` is never recorded.
+
+**Not activity.** A `forecast` entry does not move the watchdog's newest activity (`events._fold`
+skips it as it skips `wait`), projects to no queue event (`events._project_ledger_event` returns
+None), and does not take one of the `recent_events` of the queue status payload. It does not write
+`state.json`, so `updated_at` stays. `nw campaign story` shows it as a quiet line with its reasons.
+
+### 3. What is a change, and why
+
+A new forecast differs from the recorded one when:
+
+- one has a time and the other has none; or
+- both have none and `no_time.reason` differs; or
+- both have a time and the midpoint of `low` and `high` moved by more than
+  `max(TOL_S = 900, (recorded high - recorded low) / 4)` seconds.
+
+A range that only narrows or widens around the same midpoint, and a move to the next stage on time,
+are therefore no change. `reasons` is a list of `{code, text}`, empty for `queued` and `start`.
+
+- A time disappears: `estimate_lost`, the text naming the new no-time reason.
+- A time appears: `estimate_appeared`, the text naming the reason that ended.
+- No time, other reason: `no_time_changed`, the text naming both.
+- A time moved: every code that applies, in this order, comparing the recorded `facts` with the new:
+  - `sent_back` (a stage visited before has a higher visit count; the text names the stage),
+  - `waiting` (now `WAITING`) or `resumed` (was `WAITING` or `PARKED`, now neither),
+  - `main_red` or `main_green` (the flag flipped),
+  - `blockers_changed` (other campaigns in `waits_for`),
+  - `blocker_moved` (the same blockers, one's `high` moved by more than `TOL_S`; the text names it),
+  - `queue_order` (`ahead` differs),
+  - `slots_changed`,
+- and when none of those applies: `ran_longer` or `ran_faster` by the direction of the midpoint,
+  followed by `new_history` when `history` differs.
+
+### 4. The latest file
+
+After writing the events, the recorder writes `<data_dir>/forecast/latest.json`
+(`nw.forecast.latest.v1`, atomically): `{generated_at, campaigns: {campaign: {low, high, no_time,
+main_red, samples, changed: {at, reasons} or null}}, accuracy: {summary, projects}}`. `changed` is
+the last `change` record. `accuracy` is section 5 without the rows.
+
+`forecast_log.latest(cfg, now)` reads it for the web documents. It returns `stale: true` and no
+campaigns when the file is older than `STALE_S = 900` seconds. A missing or unreadable file gives
+`generated_at: null`, `stale: true`, no campaigns and `accuracy: null`.
+
+### 5. Accuracy
+
+The samples cache becomes `nw.forecast.samples.v2` (an older one is rebuilt once) and gains
+`accuracy: {campaign: row or null}`, filled by `load_samples` in the same ledger read and kept under
+the same rules. A row exists for a `MERGED` or `HANDED_OFF` campaign of a forecast kind (`spec`,
+`idea`, `fixforward`, `revert`) that has a `start` record:
+`{project, finished_at, recorded_at, low, high, no_time}`, where `finished_at` is the landing time
+and `no_time` the reason code.
+
+The summary covers the newest `WINDOW = 30` rows of each project, and `summary` all of those
+together: `{compared, within, early, late, median_error_s, median_abs_error_s, no_estimate}`. A row
+without a time counts only in `no_estimate`. `within` is `low <= finished_at <= high`, `early` landed
+before `low`, `late` after `high`; the error is `finished_at - midpoint`, positive when it landed
+later. The medians are null when `compared` is 0. Parked campaigns are counted like any other.
+
+`nw queue forecast --accuracy [--project P] [--json]` computes this from the cache, filling it for
+closed campaigns it lacks, without a simulation and without writing a ledger. The text is one line
+for all projects, one per project, then one per compared campaign, newest first (campaign, recorded
+range, landing time, `within`, `early` or `late`). With no rows it says
+`no delivered campaign has a start forecast yet`. The JSON is `nw.forecast.accuracy.v1`:
+`{project, generated_at, summary, projects: {name: summary}, campaigns: [row + campaign]}`. An
+unknown project exits non-zero, as without `--accuracy`.
+
+### 6. CLI and web documents
+
+- `nw queue forecast` (computed on demand, as before) adds the last `change` record to a line,
+  `changed HH:MM: <reason texts>`, and to each JSON row as `changed: {at, reasons}` or null.
+- `/api/snapshot` (`dashboard/snapshot.py`): every campaign row of `active`, `needs_you`,
+  `conductor_handling`, `waiting`, `backlog` and `delivered` gains `forecast`, the campaign's entry
+  of `latest` or null. A top-level `forecast: {generated_at, stale, accuracy}` is added.
+- The roadmap document (`roadmap_view.build`, so `/api/roadmap` and `nw queue roadmap --json`): each
+  row with a live campaign, nested rows included, gains `forecast` (the entry or null), and the
+  document gains the same top-level `forecast`. The roadmap's text output is unchanged.
+- Both documents only read `latest.json`; a build computes no forecast and writes nothing. The
+  file's stat joins `snapshot.watermark`, so both caches rebuild when it changes. The changes are
+  additive; both schema names stay.
+
+## Alternatives considered
+
+- **Compute in the tick's main thread** — adds seconds to ticks that start and finish work.
+- **Compute in each dashboard build** — slow, and the page could show another range than the record.
+- **A change when either end moves at all** — every computation of a running campaign would record.
+- **A separate forecast history file** — the epic requires evidence from the ledger.
+- **Accuracy against the first `queued` record** — it mostly measures queueing that priorities and
+  new work change later; the idea asks for the start record.
+
+## Acceptance criteria
+
+- [ ] The runner loop records `queued` for a queued campaign and `start` once it has left `QUEUED`,
+      each at most once, also across a runner restart; a one-shot tick records nothing.
+- [ ] A computation starts on the conditions of section 1 only, one at a time, and a slow or raising
+      computation neither delays nor fails a tick.
+- [ ] A `forecast` entry changes no watchdog silence age, produces no queue event, is not among the
+      status payload's `recent_events` and leaves `state.json` unchanged.
+- [ ] A midpoint move within the tolerance records nothing, also across a stage change; a larger one
+      records `change` with the reason codes of section 3.
+- [ ] A time that disappears or appears, and a changed no-time reason, record `change` with
+      `estimate_lost`, `estimate_appeared` or `no_time_changed`.
+- [ ] Nothing is recorded for a campaign whose state moved since the computation, for a closed one,
+      or for `runner_not_running`.
+- [ ] `nw queue forecast --accuracy` prints the figures of section 5 in text and JSON, says so when
+      there is nothing to compare, and writes no ledger event.
+- [ ] The accuracy rows come from the samples cache: a second run reads no closed campaign's ledger,
+      and a `v1` cache is rebuilt.
+- [ ] `nw queue forecast` shows the last change and its reasons.
+- [ ] `/api/snapshot` and the roadmap document carry the keys of section 6 from `latest.json`, with
+      `stale` and null forecasts when it is old, missing or unreadable, and their builds compute no
+      forecast and write no forecast file.
+- [ ] (post-merge) The live runner records forecasts. Check: after the runner restarted on the merged
+      code, `ledger.jsonl` of a live campaign has a `forecast` entry, `<data_dir>/forecast/latest.json`
+      is younger than 15 minutes, and after one delivery `uv run nw queue forecast --accuracy` lists it.
+
+## Test plan
+
+- **Automated tests:**
+  - `tests/test_forecast_log.py`, new, with the one module-level marker
+    `pytestmark = pytest.mark.fast`:
+    - moments: `queued`, `start`, a campaign never seen queued, no second record after a new
+      recorder, the skips (state moved, closed, `runner_not_running`);
+    - tolerance: both sides of the floor and of the quarter width, narrowing, a stage change;
+    - one case for each reason code of section 3, and their order when several apply;
+    - a `forecast` entry against `events` (activity fold and projection), the status payload, the
+      timeline and `state.json`;
+    - `latest`: fresh, stale, missing, corrupt;
+    - accuracy: within, early, late, no estimate, window, medians, per project, the `v1` rebuild, no
+      second ledger read;
+    - both CLI forms through click's `CliRunner`, text and JSON, the empty case, the unknown project;
+    - snapshot and roadmap documents with and without `latest.json`, with `forecast.build` patched
+      to raise, and the watermark moving with the file.
+  - `tests/test_forecast_log_integration.py`, new, with the one module-level marker
+    `pytestmark = pytest.mark.integration`: drive a runner-loop pool over a simulated queue: queue,
+    start, send back and park a campaign and check the records; a computation held open by an event
+    does not block ticks or start a second one; a raising one is journaled; a one-shot tick records
+    nothing. Waits use `tests/waits.py`.
+  - `tests/test_forecast.py`, the roadmap, snapshot, events and queue status tests stay green;
+    assertions that list the roadmap, snapshot or forecast keys are extended.
+  - `python3 tools/test_tiers.py --check` exits 0 when `tools/test_tiers.py` exists.
+- **Manual verification:** on the real data directory, from the worktree, run
+  `uv run nw queue forecast`, `uv run nw queue forecast --accuracy` and
+  `uv run nw queue roadmap --json`. They write no ledger. Note the output and the time of the first
+  run, which rebuilds the cache, under "As shipped".
+- **Regression guard:** the queue's close gate (fast, tui and integration suites) and `spec_lint`.
+
+## Rollout / migration
+
+No data migration. Records start when the runner restarts on the merged code. The samples cache is
+rebuilt once. Accuracy has rows only for campaigns that started after that. `latest.json` and the
+cache may be deleted at any time.
+
+## Split remainders
+
+None.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass; manual steps performed.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
