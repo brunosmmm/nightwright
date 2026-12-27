@@ -41,6 +41,7 @@ _INTERNAL_NAME_RE = re.compile(r"^(\d{4})-.*\.md$")
 _OUTBOUND_NAME_RE = re.compile(r"^([A-Z][A-Z0-9]*-\d{4})-.*\.md$")
 _ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]*-\d+$")
 _IDEA_RE = re.compile(r"^IDEA-\d+$")
+_PART_RE = re.compile(r"split-off part ([A-Z][A-Z0-9]*-\d+)")        # in a `queue.after_whys` text
 _STARS_RE = re.compile(r"^\*+[ \t]")
 _HEADING_RE = re.compile(r"^\*+[ \t]+([^\s*]+)(?=\s|$)")
 _PRIORITY_RE = re.compile(r"^\[#[A-Z0-9]\]\s*")
@@ -192,6 +193,7 @@ class Index:
         self.map_unreadable = False                 # as `unreadable`, less what only repair minds
         self.unreadable_sources: list = []          # which ones, for `nw links repair`
         self._met: dict = {}
+        self._memo: dict = {}                       # the `queue.read_once` view behind `_met`
         self._epics_named: dict = {}                # (spec key, id(heading)) -> epics (SPEC-0705)
         self._load_specs()
         self._load_campaigns()
@@ -564,8 +566,11 @@ class Index:
                 and (st.get("project") or INTERNAL_PROJECT) == spec.project]
         return bool(hits) and hits[0].get("state") == "MERGED"
 
-    def _idea_met(self, task) -> bool:
-        from .agentic import queue as Q
+    def _idea_met(self, task, waiter=None) -> tuple[bool, list]:
+        """`(met, ids of the split-off parts that are not built)` (SPEC-0744). The parts can
+        depend on the `waiter`, the `(idea id, spec id)` that waits: a part does not wait for its
+        siblings."""
+        from .agentic import queue as Q, store
         project, key = idea_project(task), self._idea_spec_key(task)
         try:
             if key and not self.specs[key].branch_only:
@@ -579,10 +584,19 @@ class Index:
             # `after_met` looks for specs next to the waiter's own spec file
             state = {"project": project,
                      "spec": {"rel_path": str(directory.resolve() / "waiter.md")}}
-            return Q.after_met(self.cfg, state, {"ref": _canon(task.id), "kind": "idea"},
-                               idea_task=lambda _cfg, _id: task)[0]
+            if waiter:
+                state.update(idea={"id": waiter[0]}, spec_id=waiter[1])
+            if not self._memo:              # what this index read, for the queue's own rules
+                self._memo.update({"reuse parsed": True, "ideas": list(self._all_ideas()),
+                                   ("campaigns", str(store.campaigns_dir(self.cfg))):
+                                   self.campaigns})
+            with Q.read_once(memo=self._memo):
+                whys = Q.after_whys(self.cfg, state, {"ref": _canon(task.id), "kind": "idea"},
+                                    idea_task=lambda _cfg, _id: task)
+            parts = [m[1] for m in map(_PART_RE.search, whys) if m]
+            return not whys, parts
         except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError):
-            return False
+            return False, []
 
     def _idea_spec_id(self, task) -> str:
         keys = self.idea_specs.get(id(task)) or []
@@ -591,7 +605,7 @@ class Index:
             return (named if named in keys else keys[-1])[1]
         return UNKNOWN if link_value(task.properties, "SPEC") else NONE
 
-    def _wait(self, raw, kind, project) -> dict:
+    def _wait(self, raw, kind, project, waiter=None) -> dict:
         ref = _canon(raw)
         kind = kind or ("idea" if _IDEA_RE.match(ref) else
                         "spec" if _ID_RE.match(ref) else "campaign")
@@ -610,9 +624,16 @@ class Index:
                 task = _newest(carriers)
                 if ("idea", ref) not in self._met:
                     self._met["idea", ref] = self._idea_met(task)
+                met, parts = self._met["idea", ref]
+                if parts:
+                    if ("idea", ref, waiter) not in self._met:
+                        self._met["idea", ref, waiter] = self._idea_met(task, waiter)
+                    met, parts = self._met["idea", ref, waiter]
+                    if parts:
+                        entry["open_parts"] = parts
                 entry.update(project=link_value(task.properties, "PROJECT") or UNKNOWN,
                              idea_id=ref, spec_id=self._idea_spec_id(task),
-                             met=self._met["idea", ref])
+                             met=met)
         else:
             st = next((s for s in self.campaigns if s.get("id") == ref), None)
             if st is not None:
@@ -633,9 +654,12 @@ class Index:
         if task is not None:
             decided_none = decided_none or is_none(task.properties, "AFTER")
             refs += [(r, None) for r in parse_after_refs(task.properties.get("AFTER"))]
+        own = next(iter(states), {})
+        waiter = (_canon(task.id) if task is not None else (own.get("idea") or {}).get("id"),
+                  spec.id if spec is not None else own.get("spec_id"))
         out = {}
         for raw, kind in refs:
-            entry = self._wait(raw, kind, project)
+            entry = self._wait(raw, kind, project, waiter)
             out.setdefault((entry["ref_kind"], entry["project"], entry["ref"]), entry)
         return list(out.values()) or (NONE if decided_none else UNKNOWN)
 

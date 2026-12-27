@@ -59,6 +59,8 @@ def wait_line(entry, why) -> str:
     """One sentence for an unmet `after` entry, from `queue.after_met`'s `why` (SPEC-0724)."""
     ref, campaign = entry["ref"], entry.get("kind") == "campaign"
     lead = f"Waits for campaign {ref}" if campaign else f"Waits for {ref}"
+    if m := re.search(r"split-off part (\S+(?: / [^\s,:]+)?)[,:]", why):      # SPEC-0744
+        return f"{lead}: its split-off part {m[1]} is not finished."
     if "no campaign queued for" in why:
         return f"{lead}, which is not in the queue."
     if m := re.search(r"campaign (\S+) abandoned", why):
@@ -109,7 +111,7 @@ def _idea(cfg, idea_id) -> tuple[str, str, str]:
 
 def _effects(cfg, p, summary, slots) -> list[str]:
     from .. import queue as Q
-    at = {"project": p["project"], "repo": {"root": p["repo_root"]}}
+    at = {"project": p["project"], "repo": {"root": p["repo_root"]}, "idea": {"id": p["idea_id"]}}
     waits = []
     for e in p.get("after") or []:
         met, why = Q.after_met(cfg, at, e)

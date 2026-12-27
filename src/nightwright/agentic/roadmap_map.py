@@ -135,6 +135,12 @@ class _Map:
             found = [("spec", *k) for k in keys if ("spec", *k) in candidates]
             if not found and ("idea", wait["ref"]) in candidates:
                 found = [("idea", wait["ref"])]
+            if not found:       # SPEC-0744: it is built, parts split off it are not
+                for ref in wait.get("open_parts") or ():
+                    part = self.tasks.get(ref)
+                    keys_of = self.specs_of(part) if part else [(wait["project"], ref)]
+                    found += [p for p in [*(("spec", *k) for k in keys_of), ("idea", ref)]
+                              if p in candidates and p not in found]
             if found:
                 return found, ""
             dropped = task.state == "DROPPED" or bool(keys) and all(

@@ -1439,13 +1439,17 @@ _PARSED_FRONTMATTER: dict = {}
 
 
 @contextmanager
-def read_once(*, reuse_parsed=False):
+def read_once(*, reuse_parsed=False, memo=None):
     """SPEC-0632: for one read-only view on this thread, load the org ideas and read each
     dependency spec file once. The rules are unchanged, and nothing outside sees the memo.
     `reuse_parsed` (SPEC-0656, dashboard views) keeps the last parse while no org file moved, and
-    likewise the front matter of each unchanged spec file (SPEC-0663)."""
+    likewise the front matter of each unchanged spec file (SPEC-0663). `memo`: a caller's own
+    view, with what it already read, in place of the outer one (SPEC-0744)."""
     outer = getattr(_READ_ONCE, "memo", None)
-    _READ_ONCE.memo = {"reuse parsed": reuse_parsed} if outer is None else outer
+    if memo is not None:
+        _READ_ONCE.memo = memo
+    elif outer is None:
+        _READ_ONCE.memo = {"reuse parsed": reuse_parsed}
     try:
         # SPEC-0705: such a view also lists the campaigns once
         with store.one_listing() if _READ_ONCE.memo["reuse parsed"] else nullcontext():
@@ -1772,11 +1776,51 @@ def _in_project(cfg, state: dict, project, owner: dict | None = None) -> dict:
         return state
 
 
-def after_met(cfg, state: dict, ref, *, idea_task=None) -> tuple[bool, str]:
-    """SPEC-0423: `(met, why)` for one `after` prerequisite (`ref` is an `after` entry or a bare
-    id). `why` is the full `blocked_by` text when unmet, "" when met. An ordinary wait starts
-    `waiting on <id> (` (the quiet stream holds it while the prerequisite has a live campaign);
-    an unknown ref or an abandoned prerequisite is a different text, which wakes the conductor.
+def _idea_itself_met(cfg, state: dict, rid, *, idea_task=None) -> tuple[bool, str, dict, str | None]:
+    """`(met, why, at, spec id)` for the idea's own campaign and spec, without the parts split off
+    it. The spec, when there is one, is resolved from the campaign-like state `at`."""
+    # A live or merged campaign answers the wait by itself. Reading the idea file
+    # here reparsed the whole corpus once per queued item on every watch refresh
+    # (SPEC-0454). The file is only needed when no campaign can answer.
+    # SPEC-0702: in every project, so a need of a part in another project resolves
+    hits = [st for st in _campaigns(cfg, idea_id=str(rid))
+            if st.get("kind") == "idea" and _canon_id(_idea_id_of(st) or "") == _canon_id(rid)]
+    newest = hits[0] if hits else None
+    if newest is not None and newest.get("state") != "ABANDONED":
+        spec = str(newest.get("spec_id") or "").strip()
+        at = _in_project(cfg, state, newest.get("project"), newest)
+        if newest.get("state") == "MERGED":
+            return True, "", at, spec or None
+        if spec:
+            met, why, _live = _spec_after_met(cfg, at, spec)
+            if met or why == f"{spec} not found":
+                return False, (f"waiting on {newest['id']} (after: campaign {newest['id']} "
+                               f"is {newest.get('state')})"), at, spec
+            return False, f"waiting on {spec} (after: {rid} -> {why})", at, spec
+        return False, (f"waiting on {rid} (after: campaign {newest['id']} "
+                       f"is {newest.get('state')})"), at, None
+    task = (idea_task or _idea_task)(cfg, rid)
+    if task is None:
+        return False, f"after {rid}: idea not found", state, None
+    at = _in_project(cfg, state, task.properties.get("PROJECT"))
+    spec = (task.properties.get("SPEC") or "").strip() or None
+    if spec:
+        met, why, _live = _spec_after_met(cfg, at, spec)
+        if met:
+            return True, "", at, spec
+        if newest is None:
+            return False, f"waiting on {spec} (after: {rid} -> {why})", at, spec
+    if newest is None:
+        return False, f"waiting on {rid} (after: no campaign queued for {rid})", at, spec
+    return False, f"after {rid}: campaign {newest['id']} abandoned", at, spec
+
+
+def after_whys(cfg, state: dict, ref, *, idea_task=None) -> list[str]:
+    """SPEC-0423: the full `blocked_by` texts of one `after` prerequisite (an `after` entry or a
+    bare id); [] when it is met. An ordinary wait starts `waiting on <id> (` (the quiet stream
+    holds it while the prerequisite has a live campaign); an unknown ref or an abandoned
+    prerequisite is a different text, which wakes the conductor. SPEC-0744: an idea also waits for
+    the parts split off its spec, one text each; a spec or campaign id names only that work.
     `idea_task` replaces the org lookup for a caller that already holds the ideas (SPEC-0677)."""
     entry = ref if isinstance(ref, dict) else {
         "ref": str(ref), "kind": "idea" if _IDEA_ID_RE.match(str(ref)) else "spec"}
@@ -1785,66 +1829,37 @@ def after_met(cfg, state: dict, ref, *, idea_task=None) -> tuple[bool, str]:
         try:
             camp = store.read_state(cfg, rid)
         except (OSError, ValueError, KeyError):
-            return False, f"after {rid}: campaign not found"
+            return [f"after {rid}: campaign not found"]
         st = camp.get("state")
         if st == "MERGED":
-            return True, ""
+            return []
         if st == "ABANDONED":
-            return False, f"after {rid}: campaign {rid} abandoned"
-        return False, f"waiting on {rid} (after: campaign {rid} is {st})"
+            return [f"after {rid}: campaign {rid} abandoned"]
+        return [f"waiting on {rid} (after: campaign {rid} is {st})"]
     if kind == "idea":
-        # A live or merged campaign answers the wait by itself. Reading the idea file
-        # here reparsed the whole corpus once per queued item on every watch refresh
-        # (SPEC-0454). The file is only needed when no campaign can answer.
-        # SPEC-0702: in every project, so a need of a part in another project resolves
-        hits = [st for st in _campaigns(cfg, idea_id=str(rid))
-                if st.get("kind") == "idea" and _canon_id(_idea_id_of(st) or "") == _canon_id(rid)]
-        newest = hits[0] if hits else None
-        if (newest or {}).get("state") == "MERGED":
-            return True, ""
-        if newest is not None and newest.get("state") != "ABANDONED":
-            spec = str(newest.get("spec_id") or "").strip()
-            if spec:
-                met, why, _live = _spec_after_met(
-                    cfg, _in_project(cfg, state, newest.get("project"), newest), spec)
-                if met:
-                    st = newest.get("state")
-                    if st == "MERGED":
-                        return True, ""
-                    return False, (f"waiting on {newest['id']} (after: campaign {newest['id']} "
-                                   f"is {st})")
-                if why == f"{spec} not found":
-                    return False, (f"waiting on {newest['id']} (after: campaign {newest['id']} "
-                                   f"is {newest.get('state')})")
-                return False, f"waiting on {spec} (after: {rid} -> {why})"
-            return False, (f"waiting on {rid} (after: campaign {newest['id']} "
-                           f"is {newest.get('state')})")
-        task = (idea_task or _idea_task)(cfg, rid)
-        if task is None:
-            return False, f"after {rid}: idea not found"
-        spec = (task.properties.get("SPEC") or "").strip()
-        if spec:
-            met, why, _live = _spec_after_met(
-                cfg, _in_project(cfg, state, task.properties.get("PROJECT")), spec)
-            if met:
-                return True, ""
-            if (newest or {}).get("state") != "ABANDONED":
-                return False, f"waiting on {spec} (after: {rid} -> {why})"
-        if newest is None:
-            return False, f"waiting on {rid} (after: no campaign queued for {rid})"
-        return False, f"after {rid}: campaign {newest['id']} abandoned"
+        met, why, at, spec = _idea_itself_met(cfg, state, rid, idea_task=idea_task)
+        if not met:
+            return [why]
+        from . import split_parts as SPL
+        return SPL.holds(cfg, state, rid, at, spec) if spec else []
     met, why, _live = _spec_after_met(cfg, state, rid)
     if met:
-        return True, ""
+        return []
     hits = _campaigns(cfg, project=state.get("project"), spec_id=rid)
     if hits and hits[0].get("state") == "ABANDONED" and why != f"{rid} not found":
-        return False, f"after {rid}: campaign {hits[0]['id']} abandoned"
+        return [f"after {rid}: campaign {hits[0]['id']} abandoned"]
     if why.endswith("not found"):
         if hits and hits[0].get("state") not in TERMINAL_STATES:
             c = hits[0]
-            return False, (f"waiting on {c['id']} (after: campaign {c['id']} is {c.get('state')})")
-        return False, f"after {why}"
-    return False, f"waiting on {rid} (after: {why})"
+            return [f"waiting on {c['id']} (after: campaign {c['id']} is {c.get('state')})"]
+        return [f"after {why}"]
+    return [f"waiting on {rid} (after: {why})"]
+
+
+def after_met(cfg, state: dict, ref, *, idea_task=None) -> tuple[bool, str]:
+    """`(met, why)` for one `after` prerequisite: the first text of `after_whys`, "" when met."""
+    whys = after_whys(cfg, state, ref, idea_task=idea_task)
+    return not whys, whys[0] if whys else ""
 
 
 def _after_blocked(cfg, state: dict) -> list[str]:
@@ -1853,14 +1868,12 @@ def _after_blocked(cfg, state: dict) -> list[str]:
     mailed = set(raw_mail if isinstance(raw_mail, list) else [])
     out = []
     for entry in after_entries(state):
-        met, why = after_met(cfg, state, entry)
-        if met:
-            continue
-        m = _NO_CAMPAIGN_AFTER_RE.match(why)
-        if m and m.group(1) in mailed:
-            why = f"mailed conductor: {m.group(1)} has no campaign ({state['id']})"
-        if why not in out:
-            out.append(why)
+        for why in after_whys(cfg, state, entry):
+            m = _NO_CAMPAIGN_AFTER_RE.match(why)
+            if m and m.group(1) in mailed:
+                why = f"mailed conductor: {m.group(1)} has no campaign ({state['id']})"
+            if why not in out:
+                out.append(why)
     return out
 
 
@@ -1973,6 +1986,17 @@ def backlog_view(cfg, *, readiness=None, campaigns=None) -> list[dict]:
     return rows
 
 
+def _part_notices(cfg, st: dict) -> list[str]:
+    """`split_parts.notices`, for people to read; a failure to read them stops nothing."""
+    if never_waits(st):
+        return []
+    from . import split_parts as SPL
+    try:
+        return SPL.notices(cfg, st)
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as e:
+        return [f"split-off parts not read: {type(e).__name__}: {e}"]
+
+
 def _record_backlog(cfg, st: dict, ready: bool, blocked_by: list) -> None:
     """Write the item's `backlog` object and one `backlog` event, only when it changed."""
     cur = st.get("backlog") or {}
@@ -1981,6 +2005,8 @@ def _record_backlog(cfg, st: dict, ready: bool, blocked_by: list) -> None:
     with store.item_lock(cfg, st["id"]):
         st["backlog"] = {"ready": ready, "blocked_by": blocked_by, "since": store.now_iso()}
         store.append_event(cfg, st["id"], "backlog", {"ready": ready, "blocked_by": blocked_by})
+        for text in _part_notices(cfg, st) if ready else ():            # SPEC-0744
+            store.append_event(cfg, st["id"], "note", {"text": text, "author": "queue"})
         _write_snapshot(cfg, st["id"], st)
 
 
@@ -11771,14 +11797,16 @@ def resolve_after(cfg, refs, *, project=None, own=None) -> list[dict]:
     return out
 
 
-def _after_status(cfg, after_plan, project, repo_root) -> list[str]:
+def _after_status(cfg, after_plan, project, repo_root, *, idea_id=None, spec_id=None) -> list[str]:
     """Dry-run text per `after` entry: `IDEA-874 (open, campaign … IMPLEMENTING)` (SPEC-0423)."""
-    pseudo = {"project": project, "repo": {"root": str(repo_root)}}
+    pseudo = {"project": project, "repo": {"root": str(repo_root)}, "spec_id": spec_id,
+              "idea": {"id": idea_id} if idea_id else None}
     out = []
     for e in after_plan:
         met, why = after_met(cfg, pseudo, e)
         out.append(f"{e['ref']} ({e['kind']}, " + (
-            "met" if met else why.split("(after: ", 1)[-1].rstrip(")")) + ")")
+            "; ".join(["met", *_part_notices(cfg, {**pseudo, "after": [e]})]) if met
+            else why.split("(after: ", 1)[-1].rstrip(")")) + ")")
     return out
 
 
@@ -12074,7 +12102,8 @@ def plan_add(cfg, spec_id, *, project=None, profile=None, base=None, force=False
         cfg, spec_id, project, path, fm, outbound=outbound, only_warn=review == "split_child",
         links_index=links_index)
     return {
-        **({"after": after_plan, "after_status": _after_status(cfg, after_plan, project, root)}
+        **({"after": after_plan, "after_status": _after_status(
+            cfg, after_plan, project, root, spec_id=spec_id)}
            if after_plan else {}),
         "campaign": cid, "spec_id": spec_id, "project": project, "profile": prof["name"],
         "priority": priority, "force": bool(force), "review": review, "revision": revision, "base": base,
@@ -12490,7 +12519,8 @@ def plan_add_idea(cfg, idea_id, *, project=None, profile=None, base=None,
         given["after_idea"] = [e["ref"] for e in resolve_after(cfg, idea_refs, project=project)]
         given["after_given"] = [e["ref"] for e in resolve_after(cfg, after, project=project)]
     return {
-        **({"after": after_plan, "after_status": _after_status(cfg, after_plan, project, root)}
+        **({"after": after_plan, "after_status": _after_status(
+            cfg, after_plan, project, root, idea_id=idea_id)}
            if after_plan else {}),
         "kind": "idea", "idea_id": idea_id, "campaign": cid, "project": project,
         "profile": prof["name"], "priority": priority, "base": base, "repo_root": str(root),

@@ -182,6 +182,19 @@ def test_every_unmet_wait_is_in_one_bucket(store):
     assert two["epic"] == "none" and ten["epic"] == "not recorded"
 
 
+def test_a_wait_on_a_built_idea_points_at_its_open_parts(store):              # SPEC-0744
+    store.idea("IDEA-1001", state="PROMOTED", spec="SPEC-0001", project=MT)
+    store.spec("SPEC-0001", status="done", source_idea="IDEA-1001",
+               body="## Split remainders\n\n- IDEA-1002 — Two — x\n- IDEA-1003 — Three — x\n")
+    store.idea("IDEA-1002", state="SPECCED", spec="SPEC-0002", project=MT)
+    store.spec("SPEC-0002", source_idea="IDEA-1002")
+    store.idea("IDEA-1003", project=MT)
+    store.idea("IDEA-1004", after="IDEA-1001", project=MT)
+    got = items(build(store))
+    assert got[f"{MT}/IDEA-1004"]["needs"] == ["IDEA-1003", "SPEC-0002"]
+    assert got[f"{MT}/IDEA-1004"]["other_waits"] == []
+
+
 def test_a_wait_on_an_idea_with_specs_and_on_an_epic(store):
     store.idea("IDEA-1001", state="SPECCED", spec="SPEC-0001")
     store.spec("SPEC-0001", source_idea="IDEA-1001")
