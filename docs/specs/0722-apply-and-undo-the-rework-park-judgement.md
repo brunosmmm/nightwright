@@ -2,9 +2,10 @@
 id: SPEC-0722
 title: "Apply and undo the rework park judgement"
 short_title: "Park judge, apply and undo rework"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 source_idea: IDEA-1761
 parent: none
