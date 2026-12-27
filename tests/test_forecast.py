@@ -669,7 +669,10 @@ def test_cli_forecast_orders_by_low_and_says_main_is_red(cfg, runner, monkeypatc
 def test_cli_roadmap(cfg, runner, monkeypatch):
     seeded(cfg)
     before = tree(cfg)
-    plain = RV.text_lines(RV.build(cfg))
+    with monkeypatch.context() as m:
+        m.setattr(FC, "build", lambda *a, **k: {})      # the rows without a landing time
+        plain = run_cli(cfg, m, ["queue", "roadmap"]).output.splitlines()
+    assert plain and not any("lands " in line for line in plain)
     text = run_cli(cfg, monkeypatch, ["queue", "roadmap"])
     assert text.exit_code == 0, text.output
     assert "lands " in text.output and "no estimate (parked)" in text.output
