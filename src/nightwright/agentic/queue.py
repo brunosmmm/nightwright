@@ -11891,17 +11891,41 @@ def _canon_epic(value) -> str:
     return NONE if value.lower() == NONE else _canon_id(value)
 
 
-def _epic_link(index, idea_id, task, set_epic, *, verb="queued") -> tuple[str | None, list[str]]:
+def _refuse_lint_conflict(index, idea_id, task, epic, project, outbound) -> None:
+    """SPEC-0738: ValueError, whatever the idea's age, when the spec made from the idea would fail
+    lint. `epic` is the `:EPIC:` the idea has or is about to get; the spec's `parent` comes from it,
+    or without one from `breakdown_epic`, as in `specs._idea_parent` and `_idea_record_epic`."""
+    from .. import identity as ID
+    named = ID.naming_epics(index, idea_id, project, outbound=outbound)
+    if not named:
+        return
+    breakdowns = [f"breakdown {e}" for e in named]
+    if len(named) > 1:
+        raise ValueError(f"{idea_id} has conflicting epics ({', '.join(breakdowns)}): remove the "
+                         f"Breakdown line that names it from all but one of {', '.join(named)}")
+    parent = epic or ID.breakdown_epic(index, task, project, outbound=outbound) or NONE
+    if _canon_epic(parent) == _canon_epic(named[0]):    # an unpadded id is written as `none`
+        return
+    source = f":EPIC: {_canon_epic(epic)}" if epic else f"parent {parent}"
+    raise ValueError(f"{idea_id} has conflicting epics ({breakdowns[0]}, {source}): correct its "
+                     f"`:EPIC:` (nw idea epic {idea_id} --set {named[0]}) or remove the Breakdown "
+                     f"line of {named[0]} that names it")
+
+
+def _epic_link(index, idea_id, task, set_epic, *, project, outbound=False,
+               verb="queued") -> tuple[str | None, list[str]]:
     """`(:EPIC: value to write or None, link_warnings)` for queueing `task` with `set_epic`
     (canonical, or None when not given); ValueError on a refusal. `plan_add_idea` runs it, and
     `apply_add_idea` again on the live task. SPEC-0730: an epic's Breakdown line naming the idea
-    counts as its link too, so the two must agree."""
+    counts as its link too, so the two must agree. SPEC-0738: `project` and `outbound` say which
+    spec is about to be made."""
     from .. import identity as ID
     have = raw_value(task.properties, "EPIC")
     if have and set_epic is not None and _canon_epic(have) != set_epic:
         raise ValueError(f"{idea_id} already has `:EPIC: {have}`; change it with: nw idea epic "
                          f"{idea_id} --set {set_epic}")
     write = None if have else set_epic
+    _refuse_lint_conflict(index, idea_id, task, have or write, project, outbound)
     sources = ID.idea_epic_sources(index, task, have or write)
     created = SP._idea_created(task)
     if not sources:
@@ -11917,7 +11941,8 @@ def _epic_link(index, idea_id, task, set_epic, *, verb="queued") -> tuple[str | 
     return write, []
 
 
-def check_idea_links(index, task, *, set_epic, project, verb="queued") -> tuple[str | None, list]:
+def check_idea_links(index, task, *, set_epic, project, outbound=False,
+                     verb="queued") -> tuple[str | None, list]:
     """`_epic_link` for a `--set-epic` value as typed, which must be `none` or a `kind: epic` spec
     of `project`. The one link check of `nw queue add`, `nw spec new` and `nw spec reserve`."""
     if set_epic is not None:
@@ -11925,7 +11950,8 @@ def check_idea_links(index, task, *, set_epic, project, verb="queued") -> tuple[
         if set_epic != NONE and not index._is_epic((project, set_epic)):
             raise ValueError(f"--set-epic {set_epic}: not a spec of `kind: epic` in project "
                              f"{project}")
-    return _epic_link(index, task.id, task, set_epic, verb=verb)
+    return _epic_link(index, task.id, task, set_epic, project=project, outbound=outbound,
+                      verb=verb)
 
 
 def _idea_record_epic(cfg, task, project, links_index=None) -> str | None:
@@ -12502,7 +12528,8 @@ def apply_add_idea(cfg, plan: dict, *, by="human", links_index=None) -> dict:
         prefix = agreed.req_id if agreed else idea_id
         if not plan["campaign"].startswith(f"{prefix}-"):               # SPEC-0733
             raise ValueError(f"{idea_id}'s :REQ: changed since the plan; run the add again")
-        write_epic, _ = _epic_link(index, idea_id, task, plan.get("set_epic"))   # SPEC-0726
+        write_epic, _ = _epic_link(index, idea_id, task, plan.get("set_epic"),    # SPEC-0726
+                                   project=plan["project"])
         if write_epic:
             OW.set_idea_epic(cfg, task.id, write_epic)
             task = _idea_task(cfg, idea_id)

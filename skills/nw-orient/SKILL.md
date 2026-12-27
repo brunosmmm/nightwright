@@ -67,7 +67,9 @@ The agentic queue's personas default to `claude`. Opt in to Cursor or Pi with
 **Record the epic when work is made (SPEC-0726, SPEC-0730).** `nw queue add` of an idea, `nw spec
 new --from-idea` and `nw spec reserve --from-idea` refuse a new idea with no epic, an unknown one or
 two that disagree. `--set-epic ID` or `--no-epic` records a missing one; `nw idea epic ID --set …`
-changes one that is there. `nw queue add` checks a spec's links the same way.
+changes one that is there. `nw queue add` checks a spec's links the same way. An idea of any age is
+refused when an epic's Breakdown would contradict its spec's `parent` (or two name the idea), which
+the spec linters report (SPEC-0738): change `:EPIC:` or remove the Breakdown line.
 
 ```
 idea  →  explore  →  accepted spec  →  (internal: generate → PROMOTED)

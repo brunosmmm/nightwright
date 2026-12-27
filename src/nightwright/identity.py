@@ -25,6 +25,7 @@ from . import org as ORG
 from .org_write import PERSONA_ENV, _normalize_selector, parse_after_refs
 from .rules import INTERNAL_PROJECT, registered_projects, resolve_research_context
 from .spec_links import NONE, is_none, link_value, raw_value
+from .spec_links import breakdown_ideas, id_key
 from .spec_scope import SPEC_DIR_REL, campaign_spec_path, idea_project
 from .specmeta import read_spec, sections
 from .specs import (_as_date, _bullet_items, _idea_created, _idea_predates_spec, _pick_idea,
@@ -1159,6 +1160,20 @@ def epic_fault(index, sources) -> str:
     out += [f"an unknown epic ({s['source']} {s['value']})" for s in sources
             if s["value"] != NONE and not index._is_epic((s["project"], s["value"]))]
     return " and ".join(out)
+
+
+def naming_epics(index, idea_id, project, *, outbound=False) -> list:
+    """SPEC-0738: the ids of the epics of one set (`project`'s specs, or its outbox directory) whose
+    Breakdown names `idea_id`, read as the linters read them: by id string, not by which heading
+    `_carriers_for` picks. Only epics whose text holds the id are parsed."""
+    iid = _canon(idea_id)
+    if not _IDEA_RE.match(iid):
+        return []
+    mention = re.compile(rf"IDEA-0*{int(iid[5:])}\b")
+    return sorted(s.id for s in index.specs.values()
+                  if s.project == project and s.outbox == outbound and index._is_epic(s.key)
+                  and mention.search((s.body or "").upper())
+                  and id_key(iid) in breakdown_ideas(s.body))
 
 
 def breakdown_epic(index, task, project, *, outbound=False) -> str | None:

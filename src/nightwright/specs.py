@@ -30,6 +30,8 @@ from functools import lru_cache
 from pathlib import Path
 
 from .spec_links import NONE, is_none, link_value, raw_value
+from .spec_links import bullet_items as _bullet_items, parse_breakdown_existing
+from .spec_links import merge_wrapped_lines as _merge_wrapped_lines
 from .render import warn
 from . import org_write as W
 from .org_write import resolve_selector
@@ -38,8 +40,6 @@ from .specmeta import list_specs, read_spec, sections, spec_by_number, split_fro
 _HEADLINE_RE = re.compile(r"^(\*+)\s")
 _NUM_RE = re.compile(r"^(\d{4})-")
 _CONTEXT_RE = re.compile(r"(## Context\n\n).*?(\n\n## Goals)", re.S)
-_BULLET_RE = re.compile(r"^\s*-\s*(?:\[[ xX]\]\s*)?(.+?)\s*$")
-_BULLET_START_RE = re.compile(r"^\s*-\s")
 
 
 def _yaml_fm_value(value: str) -> str:
@@ -138,7 +138,7 @@ def _idea_parent(cfg, task, project, *, outbound=False):
     names the idea (SPEC-0730)."""
     from . import identity as ID
     from .rules import INTERNAL_PROJECT
-    idea_epic = link_value(task.properties, "EPIC")
+    idea_epic = (link_value(task.properties, "EPIC") or "").upper()   # SPEC-0738
     if not raw_value(task.properties, "EPIC"):
         return ID.breakdown_epic(ID.LinksIndex(cfg).get(), task, project, outbound=outbound) or NONE
     if not idea_epic or idea_epic in known_epics(cfg):
@@ -398,37 +398,6 @@ def promote_idea(cfg, selector, *, internal=False, target=None, epic=False, titl
         f"idea {task.id} is associated with project {project!r}, which has no outbound target. "
         f"Run `nw projects add {project} --repo <path> --yes` (dry-run without --yes), "
         f"or pass --target <proj> / --internal.")
-
-
-def _merge_wrapped_lines(text):
-    """Collapse a hand-wrapped bullet list into one logical line per bullet: a non-blank line
-    that doesn't itself start a new bullet (`- …`) is a wrapped continuation of the previous
-    line, joined with a space rather than silently dropped (bug found in real specs — e.g.
-    EXAMPLE-0030's Goals section wraps `- Every batch … and the\n  consumer PR fan-in row …`
-    across two physical lines; same shape as export_schemes.canonical._merge_wrapped_lines,
-    duplicated here to keep export_schemes decoupled from the internal spec-generation
-    module). Blank lines reset continuation (they mark a paragraph break)."""
-    out = []
-    for raw in (text or "").splitlines():
-        stripped = raw.strip()
-        if not stripped:
-            out.append("")
-            continue
-        if _BULLET_START_RE.match(raw) or not out or not out[-1]:
-            out.append(stripped)
-        else:
-            out[-1] = f"{out[-1]} {stripped}"
-    return out
-
-
-def _bullet_items(section_text):
-    """Bullet lines of a '## Section' body, checkbox/markup stripped, in order."""
-    items = []
-    for line in _merge_wrapped_lines(section_text):
-        m = _BULLET_RE.match(line)
-        if m:
-            items.append(m.group(1))
-    return items
 
 
 def spec_tasks(spec_path):
@@ -855,21 +824,6 @@ def parse_breakdown_project(item: str) -> tuple[str, str | None]:
     cleaned = f"{text[:m.start()]} {text[m.end():]}"
     cleaned = " ".join(cleaned.split())
     return cleaned, project or None
-
-
-# SPEC-0576: `existing IDEA-NNN` (optionally `existing idea IDEA-NNN` / ``existing `IDEA-NNN` ``)
-# names an idea already captured, in any org file; the bullet then seeds nothing. SPEC-0586:
-# `existing` must be a standalone word: `pre-existing` / `non-existing` / `preexisting` don't match.
-_EXISTING_IDEA_RE = re.compile(r"(?<![\w-])existing\s+(?:idea\s+)?`?(IDEA-\d+)\b", re.IGNORECASE)
-
-
-def parse_breakdown_existing(item: str) -> str | None:
-    """SPEC-0576: the upper-cased id of the first `existing IDEA-NNN` in a Breakdown bullet
-    (any case; optional `idea` word and backticks), else None. A bare mention of an id
-    (`supersedes IDEA-12`) is not a match, nor is a hyphen- or word-joined `existing`
-    (`pre-existing IDEA-12`, SPEC-0586)."""
-    m = _EXISTING_IDEA_RE.search(item or "")
-    return m.group(1).upper() if m else None
 
 
 def _canonical_seed_project(cfg, name: str) -> str:

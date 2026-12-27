@@ -18,6 +18,7 @@ from typing import NamedTuple
 import yaml
 
 from . import export_schemes as ES
+from . import spec_links
 from . import specmeta
 from .export_schemes.canonical import (has_outcome_signal, missing_outcome_problem,
                                        parse_canonical)
@@ -307,10 +308,42 @@ def _collect(root, project=None):
     return files
 
 
+def _is_new(created) -> bool:
+    """Created on or after `spec_links.LINKS_REQUIRED_FROM`; an undated spec is old."""
+    day = str(created or "").strip()[:10]
+    return bool(_DATE_RE.match(day)) and day >= spec_links.LINKS_REQUIRED_FROM
+
+
+def _link_problems(directory) -> dict:
+    """SPEC-0738: `{file name: [Problem]}`, the link conflicts of one project directory, each under
+    every file it involves."""
+    rows, new = [], {}
+    for path in spec_files(directory):
+        try:
+            fm, body, err = _frontmatter(path.read_text())
+        except (OSError, UnicodeDecodeError):
+            continue
+        if not err:
+            rows.append((path.name, fm, body))
+            new[path.name] = _is_new(fm.get("created"))
+    out: dict = {}
+    for found in spec_links.link_conflicts(rows):
+        severity = "error" if any(new[n] for n in found["files"]) else "warning"
+        for name in found["files"]:
+            out.setdefault(name, []).append(
+                Problem(name, severity, "link-conflict", found["message"]))
+    return out
+
+
 def lint_files(paths, *, cfg=None):
     report = LintReport()
+    conflicts: dict = {}                            # project directory -> `_link_problems`
     for path in paths:
         probs = lint_file(path, cfg=cfg)
+        directory = Path(path).parent
+        if directory not in conflicts:
+            conflicts[directory] = _link_problems(directory)
+        probs += conflicts[directory].get(Path(path).name, [])
         fm = None
         try:
             fm, _, _ = _frontmatter(Path(path).read_text())

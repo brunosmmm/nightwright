@@ -155,7 +155,8 @@ A large feature is modeled as an **epic** plus **child** specs:
   [SPEC-0730](./0730-links-set-at-creation-and-enforced.md)): `nw queue add`,
   `nw spec new --from-idea` and `nw spec reserve --from-idea` refuse an item created on or after
   2026-12-28 whose epic is missing, unknown or conflicting. `--set-epic ID` or `--no-epic` writes
-  the idea's missing `:EPIC:`. Older items only warn.
+  the idea's missing `:EPIC:`. Older items only warn. A conflict
+  the linters would report on the new spec is refused at any age (below).
 - The linter enforces: `parent` resolves to a spec whose `kind` is `epic`, and an epic
   can't be `done` while any child is unfinished, a Breakdown box is unticked or a split
   remainder is open (see *Split remainders*). A child is finished when it is `done`,
@@ -164,6 +165,43 @@ A large feature is modeled as an **epic** plus **child** specs:
 - The *Breakdown / sub-specs* boxes are author-ticked: no code reads a child's status into
   them, so an unticked box still blocks. When closing, tick the line of a rejected child and
   write "rejected" on it.
+
+## Conflicting links
+
+Both linters report two conflicts, read from spec files only
+([SPEC-0738](./0738-conflicting-links-reported-by-spec-lint-and-nw.md)):
+
+- **parent against Breakdown:** a spec that is not an epic has `source_idea: IDEA-N` and `parent: P`
+  (`none` included), and the Breakdown of an epic other than P names IDEA-N.
+- **two epics:** the Breakdowns of two or more epics name IDEA-N.
+
+"Names" means an `existing IDEA-N` Breakdown bullet; a bare mention does not count. Ids are compared
+without case or zero padding. The fix is to correct `parent:` or remove the Breakdown line.
+
+`tools/spec_lint.py` compares the working tree (uncommitted and untracked files included) with the
+merge base of HEAD and whichever of `origin/HEAD`, `origin/main` and `main` resolve; `--base REF`
+names another, and fails when REF does not resolve. A finding is an **error** when a spec involved
+(the child or an epic) is new or changed, else a **warning**, which does not change the exit code.
+Without a base (no git, no repository, no ref) every conflict warns.
+
+- **New:** the merge base has no file at the spec's path. A new child whose `source_idea` and
+  `parent` both equal those of a spec at the merge base does not count as new, because split parts
+  and successors copy them.
+- **Changed:** the text differs once the front matter keys `status`, `updated`, `superseded_by`,
+  `short_title`, `size` and `tone`, checkbox ticks, `### Test record`, `### As shipped`, the Clock
+  Log, post-merge lines and ids stamped on unfiled split remainder lines are ignored. Adding a link
+  key is a change.
+
+In the outbox (`nw spec lint`, `spec_lint --outbox`) the code is `link-conflict`, over one project
+directory. It is an error when a spec involved was `created` on or after 2026-12-28, else a warning;
+an undated spec is old. A linted file gets the conflicts it is involved in. `nw spec export` does not
+run this check.
+
+`nw queue add` of an idea, `nw spec new --from-idea` and `nw spec reserve --from-idea` refuse an idea
+of any age whose spec would fail on one of these conflicts.
+
+Ids of ideas can be reused and the linters compare ids only, so a new spec or epic that uses a reused
+id can conflict with an old one.
 
 ## Outbound specs
 

@@ -1951,14 +1951,14 @@ def _epic_flags(set_epic, no_epic, from_idea):
     return "none" if no_epic else set_epic
 
 
-def _check_idea_links(cfg, task, set_epic, project):
+def _check_idea_links(cfg, task, set_epic, project, *, outbound=False):
     """SPEC-0730: SPEC-0726's link check for an idea about to become a spec of `project`
     (ValueError refuses it); prints the warnings and returns the `:EPIC:` value to write."""
     from .agentic import queue as Q
     from .identity import LinksIndex
     from .render import warn
     write, warnings = Q.check_idea_links(LinksIndex(cfg).get(), task, set_epic=set_epic, project=project,
-                                         verb="allowed")
+                                         outbound=outbound, verb="allowed")
     for line in warnings:
         warn(f"  ! {line}")
     return write
@@ -2011,7 +2011,9 @@ def spec_new_cmd(cfg, from_idea, target, internal, epic, title, set_epic, no_epi
         raise click.UsageError("--set-epic / --no-epic cannot be combined with --epic")
 
     def link_idea(task, spec_project):                                 # SPEC-0730
-        _write_idea_epic(cfg, task, _check_idea_links(cfg, task, set_epic, spec_project))
+        from .rules import INTERNAL_PROJECT
+        _write_idea_epic(cfg, task, _check_idea_links(                 # SPEC-0738: `outbound`
+            cfg, task, set_epic, spec_project, outbound=spec_project != INTERNAL_PROJECT))
 
     try:
         if from_idea:

@@ -21,6 +21,8 @@ Checks:
  11. no two spec files share an id or a 4-digit filename prefix (SPEC-0274)
  12. an epic marked done has no unticked Breakdown box and no open split remainder (SPEC-0665)
  13. `source_idea` and `parent` are present, `none` included (SPEC-0707)
+ 14. no `parent` contradicts an epic's Breakdown and no two Breakdowns name one idea: an error when
+      a spec involved is new or changed against the merge base (`--base`), else a warning (SPEC-0738)
 """
 import argparse
 import collections
@@ -28,6 +30,8 @@ import datetime as dt
 import importlib.util
 import json
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -40,11 +44,12 @@ if _LINKS.is_file():
     _spec = importlib.util.spec_from_file_location("nw_spec_links", _LINKS)
     _module = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_module)
-    link_value = _module.link_value
-    missing_link_keys = _module.missing_link_keys
-    missing_link_message = _module.missing_link_message
+    SL = _module
 else:                                       # a copy of the linter outside the checkout
-    from nightwright.spec_links import link_value, missing_link_keys, missing_link_message
+    from nightwright import spec_links as SL
+link_value = SL.link_value
+missing_link_keys = SL.missing_link_keys
+missing_link_message = SL.missing_link_message
 
 # SPEC-0699: the libyaml-backed `safe_load`, loaded by path like the link reader. A copy of the
 # linter outside the checkout keeps PyYAML's own.
@@ -367,7 +372,114 @@ def schema_validator(schema):
     return cls(schema)
 
 
-def validate(specs):
+# SPEC-0738: frontmatter keys that, besides `status` and `updated`, leave a spec unchanged
+UNCHANGED_KEYS = ("superseded_by", "short_title", "size", "tone")
+_STAMPED_RE = re.compile(r"^- (IDEA-\d+) — ", re.M)
+
+
+def _git(*args, data=None):
+    """The stdout of `git` run in the specs directory, or None when it is missing or fails."""
+    try:
+        run = subprocess.run(["git", "-C", str(SPECS), *args], capture_output=True, input=data)
+    except OSError:
+        return None
+    return run.stdout if run.returncode == 0 else None
+
+
+def merge_base(ref=None):
+    """`(commit, None)`, the merge base of HEAD and `ref` (default: whichever of origin/HEAD,
+    origin/main and main resolve), or `(None, why there is none)`."""
+    if shutil.which("git") is None:
+        return None, "git is missing"
+    if _git("rev-parse", "--is-inside-work-tree") is None:
+        return None, "not a git repository"
+    refs = [r for r in ((ref,) if ref else ("origin/HEAD", "origin/main", "main"))
+            if _git("rev-parse", "--verify", "--quiet", f"{r}^{{commit}}") is not None]
+    out = _git("merge-base", "HEAD", *refs) if refs else None
+    if out is None:
+        return None, f"no merge base with {ref or 'origin/HEAD, origin/main or main'}"
+    return out.decode().strip(), None
+
+
+def base_specs(base):
+    """`{file name: text}` of the spec files at commit `base`, or None when it cannot be read."""
+    tree = _git("ls-tree", "-z", base, "--", ".")
+    if tree is None:
+        return None
+    blobs = {}
+    for entry in tree.decode("utf-8", "replace").split("\0"):
+        meta, _, name = entry.partition("\t")
+        if FILE_RE.match(name):
+            blobs[name] = meta.split()[2]
+    out = _git("cat-file", "--batch", data="".join(f"{o}\n" for o in blobs.values()).encode())
+    if out is None:
+        return None
+    texts, at = {}, 0
+    for name in blobs:
+        end = out.index(b"\n", at)
+        size = int(out[at:end].split()[2])
+        texts[name] = out[end + 1:end + 1 + size].decode("utf-8", "replace").replace("\r\n", "\n")
+        at = end + size + 2
+    return texts
+
+
+def spec_changed(old, new) -> bool:
+    """Whether a spec's text differs from `old` beyond what an implementer and the queue write."""
+    try:
+        titles = [e["title"] for e in parse_remainders(split_frontmatter(old)[1])[0]
+                  if e["kind"] == "unfiled"]
+        # no campaign record here: an id before the title of an unfiled line was stamped on it
+        stamped = [(i, t) for i in set(_STAMPED_RE.findall(new)) for t in titles]
+        a, b = (SL.normalize_spec(SL.unstamp(text, stamped), split_frontmatter, PM,
+                                  drop=UNCHANGED_KEYS) for text in (old, new))
+    except (yaml.YAMLError, AttributeError, TypeError):
+        return True
+    return a != b
+
+
+def _links_of(fm):
+    return tuple(SL.id_key((fm or {}).get(k)) for k in SL.KEYS)
+
+
+def conflict_findings(specs, base=None, why=None):
+    """`(errors, warnings)` for the conflicting links of `specs` against commit `base`."""
+    by_file = {s["file"]: s for s in specs if s["raw_fm_ok"]}
+    found = SL.link_conflicts((f, s["fm"], s.get("body", "")) for f, s in by_file.items())
+    if not found:
+        return [], []
+    old = base_specs(base) if base else None
+    lines = [(f, f"{f['files'][0]}: {f['message']}") for f in found]
+    if old is None:
+        why = why or ("the base cannot be read" if base else "none was given")
+        return [], [line for _, line in lines] + [
+            f"no base was found ({why}), so link conflicts only warn"]
+    copied = None                                       # the link pairs at the base, lazily
+
+    def counts(file, child):
+        nonlocal copied
+        if file in old:
+            return spec_changed(old[file], by_file[file]["text"])
+        if not child:
+            return True
+        if copied is None:                              # split parts and successors copy links
+            copied = set()
+            for text in old.values():
+                try:
+                    copied.add(_links_of(split_frontmatter(text)[0]))
+                except (yaml.YAMLError, AttributeError):
+                    pass
+        return _links_of(by_file[file]["fm"]) not in copied
+
+    errors, warnings = [], []
+    for f, line in lines:
+        hit = any(counts(file, file == f["child"]) for file in f["files"])
+        (errors if hit else warnings).append(line)
+    return errors, warnings
+
+
+def validate(specs, base=None, why=None):
+    """The problems of `specs`. `base` is the merge base commit link conflicts are judged against;
+    without it (`why`) they only warn. Warnings go to stderr."""
     validator = schema_validator(json.loads(SCHEMA.read_text()))
     ids = {s["id"] for s in specs if s["id"]}
     by_id = {s["id"]: s for s in specs if s["id"]}
@@ -459,6 +571,12 @@ def validate(specs):
                 for f in sorted(files):
                     others = ", ".join(o for o in sorted(files) if o != f)
                     problems.append(f"{f}: duplicate {label} {value} (also in {others})")
+
+    # 14
+    errors, warnings = conflict_findings(specs, base, why)
+    problems += errors
+    for line in warnings:
+        print(f"warning: {line}", file=sys.stderr)
 
     # 9 ledger freshness
     if not LEDGER.exists():
@@ -610,6 +728,9 @@ def main():
                          "spec file) with nightwright.outbox_lint, nw-native scheme only "
                          "(SPEC-0561; run via `uv run`; `nw spec lint` also applies per-project "
                          "schemes)")
+    ap.add_argument("--base", metavar="REF",
+                    help="judge link conflicts against the merge base of HEAD and REF (default: "
+                         "origin/HEAD, origin/main and main)")
     args = ap.parse_args()
     if args.outbox:
         from nightwright import outbox_lint
@@ -632,7 +753,11 @@ def main():
             return 1
         print("✓ no stale source_idea states")
         return 0
-    problems = validate(specs)
+    base, why = merge_base(args.base)
+    if args.base and base is None:
+        print(f"✗ --base {args.base}: {why}", file=sys.stderr)
+        return 1
+    problems = validate(specs, base, why)
     if problems:
         print(f"✗ {len(problems)} problem(s) in {len(specs)} spec(s):", file=sys.stderr)
         for p in problems:

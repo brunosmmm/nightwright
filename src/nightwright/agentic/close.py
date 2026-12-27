@@ -25,6 +25,7 @@ from pathlib import Path
 import yaml
 
 from .. import postmerge as PM
+from .. import spec_links as SL
 from .. import specs as SP
 from ..spec_links import KEYS, is_none, raw_value
 from ..specmeta import sections, split_frontmatter
@@ -190,50 +191,12 @@ def split_check(worktree, state: dict) -> list[str]:
 # ---- spec-change guard (SPEC-0186) -----------------------------------------------------------
 
 SPEC_AT_OPEN = "spec_at_open.md"
-_ALLOWED_SUBSECTION_RE = re.compile(r"^###\s+(Test record|As shipped)\b", re.IGNORECASE)
-_HEADING_RE = re.compile(r"^(#{1,6})\s")
-_TICK_RE = re.compile(r"^(\s*[-*]\s+)\[[xX]\]")
 _DRIFT_TAIL_LINES = 120
 
 
 def _normalize_spec(text: str, *, drop: tuple[str, ...] = ()) -> str:
-    """The spec with every change an implementer is allowed to make erased: frontmatter
-    `status` / `updated`, checkbox ticks, `### Test record` / `### As shipped` subsections and
-    the `## Clock Log` section. Two specs normalize equal ⇔ no governing text changed.
-    `drop` names more frontmatter keys to ignore (a renumbered spec's `id`)."""
-    fm, body = split_frontmatter(text)
-    if fm is None:
-        fm, body = {}, text
-    skip = {"status", "updated", *drop}
-    fm = {k: v for k, v in fm.items() if k not in skip}
-    out = ["---", yaml.safe_dump(fm, sort_keys=True, default_flow_style=False).strip(), "---"]
-    skip_level = None          # heading level whose section we are skipping
-    lines = body.splitlines()
-    # SPEC-0675: the queue's post-merge lines, and a section holding nothing else
-    section = PM.section_indexes(lines, PM.HEADING)
-    queued = {i for i in section if PM.parse_line(lines[i])}
-    if queued and all(i in queued or not lines[i].strip() for i in section[1:]):
-        queued.add(section[0])
-    for i, line in enumerate(lines):
-        if i in queued:
-            continue
-        m = _HEADING_RE.match(line)
-        if m:
-            level = len(m.group(1))
-            if skip_level is not None and level <= skip_level:
-                skip_level = None
-            if skip_level is None:
-                if level == 3 and _ALLOWED_SUBSECTION_RE.match(line):
-                    skip_level = 3
-                    continue
-                if level == 2 and line.strip().lower() == "## clock log":
-                    skip_level = 2
-                    continue
-        if skip_level is not None:
-            continue
-        out.append(_TICK_RE.sub(r"\1[ ]", line).rstrip())
-    text = "\n".join(out)
-    return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
+    """`spec_links.normalize_spec`: the spec with every allowed implementer change erased."""
+    return SL.normalize_spec(text, split_frontmatter, PM, drop=drop)
 
 
 def _is_rename_destination(worktree, rel: str) -> bool:
@@ -254,24 +217,8 @@ def _is_rename_destination(worktree, rel: str) -> bool:
 
 
 def _unstamp(text: str, stamped) -> str:
-    """SPEC-0702: `text` with the ids the close step itself wrote on `## Split remainders` lines
-    removed. `stamped` holds `(idea id, title)`; only exactly `ID — title` is undone."""
-    lines, inside = text.split("\n"), False
-    for i, line in enumerate(lines):
-        if line.startswith("## "):
-            inside = line.strip() == "## Split remainders"
-        if not inside:
-            continue
-        for idea_id, title in stamped:
-            prefix = f"- {idea_id} — "
-            if not line.startswith(prefix):
-                continue
-            rest = line[len(prefix):].strip()
-            head = rest.split(" — ")[0].removesuffix(" —").strip()
-            whole = " — " in rest or rest.endswith(" —")
-            if head == title or (not whole and head and title.startswith(head)):
-                lines[i] = "- " + line[len(prefix):]
-    return "\n".join(lines)
+    """`spec_links.unstamp`: `text` without the ids the close step wrote (SPEC-0702)."""
+    return SL.unstamp(text, stamped)
 
 
 def _added_links(old: str, new: str) -> list:

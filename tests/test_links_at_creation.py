@@ -1,8 +1,6 @@
 """SPEC-0730: unknown and conflicting epics are refused where SPEC-0726 checks links, a Breakdown line
 counts as an epic link, and `nw spec new` / `reserve` run the same check. The missing-link rule and the
 `nw queue add` flags themselves are tested in `test_queue_add_links.py`."""
-import datetime as dt
-import importlib.util
 import json
 from pathlib import Path
 
@@ -20,7 +18,6 @@ from nightwright.agentic import followups as FU
 from nightwright.agentic import queue as Q
 from nightwright.agentic import remainders as RM
 from nightwright.agentic import roadmap_view as RV
-from nightwright.agentic import spec_write as SW
 from nightwright.agentic import store as S
 from nightwright.agentic.dashboard import idea_actions as IA
 from nightwright.agentic.dashboard import roadmap_actions as RA
@@ -113,14 +110,30 @@ IDEA_CASES = [("conflicting", r"conflicting epics (breakdown SPEC-0011, :EPIC: S
               ("unknown", r"an unknown epic (:EPIC: SPEC-9999)")]
 
 
+def fix_of(case, iid):
+    """The remedy a refusal of `idea_case` names."""
+    if case == "listed_twice":
+        return "remove the Breakdown line that names it from all but one of SPEC-0010, SPEC-0011"
+    if case == "unknown":
+        return "correct its `:EPIC:`"
+    return (f"correct its `:EPIC:` (nw idea epic {iid} --set SPEC-0011) or remove the Breakdown "
+            "line of SPEC-0011 that names it")
+
+
 @pytest.mark.parametrize("case,fault", IDEA_CASES)
 def test_queue_add_idea_new_is_refused_and_old_warns(env, monkeypatch, case, fault):
+    """SPEC-0738: a conflict the linters see is refused at any age; only `unknown` warns."""
     cfg, specs, _ = env
     new = idea_case(cfg, specs, case, NEW)
     with pytest.raises(ValueError) as e:
         Q.plan_add_idea(cfg, new)
-    assert f"{new} has {fault}: correct its `:EPIC:`" in str(e.value)
+    assert f"{new} has {fault}: {fix_of(case, new)}" in str(e.value)
     old = idea_case(cfg, specs, case, OLD)
+    if case != "unknown":
+        with pytest.raises(ValueError) as e:
+            Q.plan_add_idea(cfg, old)
+        assert f"{old} has {fault}: {fix_of(case, old)}" in str(e.value)
+        return
     [warning] = Q.plan_add_idea(cfg, old)["link_warnings"]
     assert f"{old} has {fault}; queued because" in warning
     r = run_cli(cfg, monkeypatch, ["queue", "add", old, "--yes"])
@@ -312,37 +325,16 @@ def test_a_breakdown_is_found_with_and_without_the_full_link_pass(env):
                 for i in (iid, other)] == [["SPEC-0011"], []]
 
 
-def _spec_lint():
-    spec = importlib.util.spec_from_file_location("spec_lint_730", ROOT / "tools/spec_lint.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 @pytest.mark.parametrize("kind", ["epic_against_breakdown", "two_breakdowns"])
-def test_old_conflicting_idea_queues_and_its_spec_passes(env, monkeypatch, kind):
+def test_old_conflicting_idea_is_refused(env, monkeypatch, kind):
     cfg, specs, _ = env
     iid = idea(cfg, OLD, **({"epic": "SPEC-0010"} if kind == "epic_against_breakdown" else {}))
     write_epic(specs, "SPEC-0011", iid)
     if kind == "two_breakdowns":
         write_epic(specs, "SPEC-0010", iid)
     r = run_cli(cfg, monkeypatch, ["queue", "add", iid, "--yes"])
-    assert r.exit_code == 0 and "conflicting epics" in r.output, r.output
-    snapshot = S.list_campaigns(cfg)[0]["idea"]
-    parent = "SPEC-0010" if kind == "epic_against_breakdown" else "none"
-    fm = {"id": "SPEC-0002", "title": "t", "status": "accepted", "owner": "user",
-          "created": dt.date(2026, 12, 1), "source_idea": iid, "parent": parent}
-    assert not [p for p in SW._front_matter_problems(fm, "SPEC-0002", snapshot) if "parent" in p]
-    lint = _spec_lint()
-    epic = {"id": "SPEC-0010", "kind": "epic", "status": "accepted", "title": "e", "owner": "u",
-            "created": dt.date(2026, 1, 1), "source_idea": "none"}
-    body = "## Test plan\n\nrun it\n"
-    rows = [{"path": specs / f"{num}-s.md", "file": f"{num}-s.md", "num": num, "id": meta["id"],
-             "fm": meta, "raw_fm_ok": True, "body": body, "text": body,
-             "sections": lint.sections(body), "kind": meta.get("kind", "feature"),
-             "status": meta["status"]} for num, meta in (("0002", fm), ("0010", epic))]
-    result = lint.validate(rows)
-    assert "parent" not in str(result), result
+    assert r.exit_code != 0 and "conflicting epics" in r.output, r.output
+    assert S.list_campaigns(cfg) == []
 
 
 def test_filed_ideas_carry_an_epic(env, monkeypatch):

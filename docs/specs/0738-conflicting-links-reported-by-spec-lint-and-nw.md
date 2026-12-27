@@ -2,7 +2,7 @@
 id: SPEC-0738
 title: "Conflicting links reported by spec_lint and nw spec lint"
 short_title: "Conflicting links in lint"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -154,28 +154,28 @@ The `nw-orient` text about links at creation is brought in line.
 
 ## Acceptance criteria
 
-- [ ] In a git checkout with a base ref, a new or changed spec whose `parent` (`none` included)
+- [x] In a git checkout with a base ref, a new or changed spec whose `parent` (`none` included)
       differs from an epic whose Breakdown names its `source_idea` makes `spec_lint` exit 1; the same
       conflict in unchanged specs is a warning and exit 0.
-- [ ] The same finding is an error when only the epic is new or changed.
-- [ ] Two epics naming one idea are reported once: an error if either is new or changed, else a
+- [x] The same finding is an error when only the epic is new or changed.
+- [x] Two epics naming one idea are reported once: an error if either is new or changed, else a
       warning.
-- [ ] A spec that differs from the merge base only in `status`, `updated`, ticks, `### Test record`,
+- [x] A spec that differs from the merge base only in `status`, `updated`, ticks, `### Test record`,
       `### As shipped`, the Clock Log, post-merge lines, `superseded_by`, `short_title`, `size`,
       `tone` or a stamped id on a formerly unfiled remainder line (whole or truncated title) is not
       changed.
-- [ ] A new spec that copies `source_idea` and `parent` from a spec at the merge base only warns.
-- [ ] Without a base ref, or outside git, every conflict only warns and `spec_lint` says why.
-- [ ] `nw spec lint` and `spec_lint --outbox` report `link-conflict`: an error for a spec involved
+- [x] A new spec that copies `source_idea` and `parent` from a spec at the merge base only warns.
+- [x] Without a base ref, or outside git, every conflict only warns and `spec_lint` says why.
+- [x] `nw spec lint` and `spec_lint --outbox` report `link-conflict`: an error for a spec involved
       that was created on or after `LINKS_REQUIRED_FROM`, else a warning. Linting by id reports a
       parent conflict for the child's id and for the naming epic's id, a two-epics conflict for each
       epic's id, and neither for an unrelated spec's id.
-- [ ] `nw queue add`, `nw spec new --from-idea` and `nw spec reserve --from-idea` refuse an idea of
+- [x] `nw queue add`, `nw spec new --from-idea` and `nw spec reserve --from-idea` refuse an idea of
       any age whose spec would fail on a conflict, name `nw idea epic` or the Breakdown line, and
       take no number, file or campaign. Unknown and missing epics on old ideas still only warn.
-- [ ] A spec written from an idea that those commands accept has no `link-conflict` error.
-- [ ] `spec_drift` results are unchanged: the close-step drift tests pass without edits.
-- [ ] `SCHEMA.md` states the rule.
+- [x] A spec written from an idea that those commands accept has no `link-conflict` error.
+- [x] `spec_drift` results are unchanged: the close-step drift tests pass without edits.
+- [x] `SCHEMA.md` states the rule.
 
 ## Test plan
 
@@ -199,6 +199,35 @@ The `nw-orient` text about links at creation is brought in line.
   warning against the files it names; it exits 0. Run `uv run nw spec lint` on the real outbox. Add a
   throwaway Breakdown line that contradicts an old spec, see exit 1, and remove it.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_link_conflicts.py tests/test_links_at_creation.py`: pass.
+- Regression guard, all pass: `test_agentic_spec_drift.py`, `test_agentic_close.py`,
+  `test_agentic_remainders.py`, `test_spec_remainders.py`, `test_park_auto.py`,
+  `test_park_rework.py`, `test_postmerge_checks.py`, `test_spec_link_keys.py`,
+  `test_spec_lint_*.py`, `test_outbox_lint.py`, `test_links_repair.py`, `test_links_check.py`,
+  `test_identity*.py`, `test_queue_add_links.py`, `test_dashboard_idea_actions.py`,
+  `test_skills.py`, `test_seed_children.py`, `test_orders.py`. The close-step drift tests were not
+  edited. The affected tests were left to gating.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
+- Manual, real repository: `spec_lint` exits 0 with no link warnings (33 epics, no conflict found).
+  A throwaway `existing IDEA-004` line in SPEC-0004's Breakdown gave exit 1 naming the spec with
+  `parent: none`; the line was removed.
+- Manual, real outbox: `nw spec lint` reports 0 errors and 3 `link-conflict` warnings, one conflict
+  (IDEA-450) under each of JEROME-0002, JEROME-0007 and JEROME-0008. All three files have the line.
+
+### As shipped (2026-12-27)
+
+- `spec_links.py` also holds `link_conflicts`, `breakdown_ideas`, `id_key`, `bullet_items` and
+  `merge_wrapped_lines`. The queue reads the naming epics through `identity.naming_epics`.
+- `specs._idea_parent` now upper-cases a hand-written `:EPIC:`. Without it a lower-case id was
+  written as `parent: none`, which lint would report on an idea the commands had accepted.
+- The `--target` refusal applies when `breakdown_epic` gives no parent, which takes an outbox epic
+  with a bare `SPEC-` id. With a `PROJ-NNNN` outbox id the epic is written as the `parent`, so there
+  is no conflict and the idea is accepted.
+- The outbound set is the outbox project directory, as for `nw spec lint`. Epics in the target
+  repository's own `docs/specs/` are another set.
+
 ## Rollout / migration
 
 No file is rewritten. Old conflicts show as warnings. An idea campaign that was queued before this
@@ -210,11 +239,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
