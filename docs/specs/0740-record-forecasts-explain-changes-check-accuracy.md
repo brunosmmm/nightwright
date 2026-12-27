@@ -2,9 +2,10 @@
 id: SPEC-0740
 title: "Record forecasts, explain changes, check accuracy and serve both in the web API"
 short_title: "Forecast records and accuracy"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 milestone: "M9: agentic workflow"
 tags: [agentic, queue, scheduling, dashboard]
