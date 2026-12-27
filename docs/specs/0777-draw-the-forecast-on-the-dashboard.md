@@ -37,8 +37,9 @@ never committed.
 - Where the time goes: `held up N%`, `of it waiting`, `Time so far` (IDEA-1799).
 - Queue order suggestions (IDEA-1792), reordering by hand (IDEA-1868) and automatic reordering
   (IDEA-1793), although the same mockup draws some of them.
-- A landing time on the run page, on delivered rows, in the whole-queue list, or on the roadmap's
-  bars and panel: the mockup draws none there.
+- A landing time on the run page, on delivered rows, on `S` cards, in the whole-queue list, in the
+  list of items folded out of the grid, or on the roadmap's bars and panel: the mockup draws none
+  there.
 - Giving a time to more campaigns, or changing how a time is computed or recorded.
 
 ## Decision
@@ -88,10 +89,15 @@ sets, directly or through other blockers. `reason` and `text` do not change, so
 ### 3. Home page (`dashboard/static/home.js`, `app.css`)
 
 `cardModel` and `queueWaits` carry the row's `forecast` into the card and the queue row.
+`gridLayout` gives cards one of three densities, `L`, `M` or `S`, passed to `card` as `d`. The time
+on a card depends on `d` only, not on whether the page is on a phone.
 
-- **Card, full size:** the third line becomes a row: the text there now (`third`, or the hold
-  tag), and `lands …` muted at its right.
-- **Card, phone (`d === "M"`):** the same, `lands …` at the right of the third line.
+- **Card `d === "L"` (full size):** the third line becomes a row: the text there now (`third`, or
+  the hold tag), and `lands …` muted at its right.
+- **Card `d === "M"` (the medium desktop card and every phone card):** the same, `lands …` at the
+  right of the third line.
+- **Card `d === "S"`:** it has no third line and shows no time; its hover has `Expected to land`.
+  The mockup draws none on it either.
 - **Queued row, two lines:** `lands …` at the right of the second line, on rows with `identity`.
 - **Queued row, one line:** `lands …` muted after the wait words.
 - **Card hover:** `Expected to land` before `Cost`: the range in bold without the word `lands`, or
@@ -126,7 +132,8 @@ A block whose row has a time and has state words appends `, lands HH:MM to HH:MM
 - [ ] A campaign blocked directly or through a chain by a parked one gets `no_time.parked: true`;
       one blocked only by campaigns without a time for other reasons gets `false`; `reason` and
       `text` are as before.
-- [ ] A full card and a phone card show `lands …` at the right of the third line.
+- [ ] A card of density `L` and of density `M` (desktop and phone) shows `lands …` at the right of
+      the third line; a card of density `S` adds no element.
 - [ ] A queued row shows `lands …` in the two-line and in the one-line form.
 - [ ] The card hover and the queued row hover show `Expected to land` with the range or
       `No time yet: <why>`, at the places of section 3.
@@ -136,14 +143,14 @@ A block whose row has a time and has state words appends `, lands HH:MM to HH:MM
 - [ ] With forecasts on all rows, the home page layout tests pass at their existing sizes: no
       sideways scrolling, and the home page still fits where it fit before.
 - [ ] (post-merge) The live home page and roadmap page show the recorded times.
-      Check: with the runner and dashboard on the merged code, compare a running card, a queued
+      Check: with the runner and dashboard on the merged code, compare a running card of density `L` or `M`, a queued
       row and a roadmap block with `<data_dir>/forecast/latest.json`, in local time.
 
 ## Test plan
 
 - **Automated tests** (all extend existing modules, so no new speed-tier marker):
   - `tests/js/page_logic.test.js` (run by `tests/test_dashboard_page_logic.py`), on the fake DOM:
-    the two word functions, including every row of the table; cards (full and phone), queued rows
+    the two word functions, including every row of the table; cards (`L`, `M` on desktop and phone, and `S`), queued rows
     (both forms), both hovers and a roadmap block with a time, without one and with
     `forecast` null or absent. Times are expected through the same local-time formatting, so the
     test does not depend on the time zone.
