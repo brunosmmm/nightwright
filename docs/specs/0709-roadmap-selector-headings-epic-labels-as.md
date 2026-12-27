@@ -2,7 +2,7 @@
 id: SPEC-0709
 title: "Roadmap: project buttons, headings and epic labels as approved"
 short_title: "Roadmap look as approved"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -47,7 +47,7 @@ lane) and drops SPEC-0706's folding of idea chains, which the captures do not ha
   second line reads `n started, m not started`. `map.epics[]` gains `started`: the items of the epic
   that are started, never more than its unfinished members (`roadmap_map.py`).
 - **Lanes:** `No epic` reads `Not part of an epic`; `No dependencies` reads `n items, in no order` in a
-  dense grid; a block's epic note carries its count. Within one heat, lanes that are only ideas come
+  dense grid; a block's epic note carries the count that the epic's card shows. Within one heat, lanes that are only ideas come
   last. Idea chains are drawn in All projects too.
 - **Epics to close:** one line with `Show` at every width, its count reading `n epics ready`.
 
@@ -58,12 +58,12 @@ lane) and drops SPEC-0706's folding of idea chains, which the captures do not ha
 
 ## Acceptance criteria
 
-- [ ] The selector is above the first line, with a button per project in its color.
-- [ ] Each project has the heading rule and large tag; the nameless project reads `No project`.
-- [ ] An epic head shows its id, finished, started and not started counts, and a striped started part.
-- [ ] `Epics to close` is one line until shown; idea chains are drawn, after the other lanes of
+- [x] The selector is above the first line, with a button per project in its color.
+- [x] Each project has the heading rule and large tag; the nameless project reads `No project`.
+- [x] An epic head shows its id, finished, started and not started counts, and a striped started part.
+- [x] `Epics to close` is one line until shown; idea chains are drawn, after the other lanes of
       their heat.
-- [ ] No sideways page scroll at 1440 and 390 px, light and dark; the contrast tool passes.
+- [x] No sideways page scroll at 1440 and 390 px, light and dark; the contrast tool passes.
 
 ## Test plan
 
@@ -73,6 +73,16 @@ lane) and drops SPEC-0706's folding of idea chains, which the captures do not ha
 - `tests/test_dashboard_assets.py`, `tests/test_dashboard_tokens.py`, `tests/test_dashboard_layout.py`,
   `tests/test_dashboard_roadmap.py` and `python3 tools/dashboard_contrast.py`.
 - Manual: the changed page on the live data beside the captures, 1440 and 390 px, light and dark.
+
+### Test record (2026-12-26)
+
+- On the worker (GATEJOB-5169): the eight dashboard and roadmap modules of this plan and
+  `tests/test_dashboard_roadmap_actions.py`, `tests/test_roadmap_view.py` pass. After it, the epic note's count
+  was changed to the card's; `tests/js/page_logic.test.js` then passed whole (203).
+- `python3 tools/dashboard_contrast.py` exits 0.
+- Manual: this tree's page on the live data (read-only), beside the captures: All, Meta-Tools and the
+  phone in light, boardwright in dark. No sideways scroll. `tests/test_dashboard_layout.py` covers the
+  other combinations.
 
 ## Rollout / migration
 
@@ -84,8 +94,8 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed.
-- [ ] No regressions.
-- [ ] Spec body matches what shipped.
-- [ ] `docs/LEDGER.md` updated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed.
+- [x] No regressions.
+- [x] Spec body matches what shipped.
+- [x] `docs/LEDGER.md` updated.

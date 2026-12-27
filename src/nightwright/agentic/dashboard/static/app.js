@@ -1662,7 +1662,8 @@ function createApp(env) {
   }
   /* blocks with no lines between them; `quiet` ones name their epic */
   function epicNote(ep) {
-    return "Epic " + ep.short_title + (ep.total ? ", " + ep.finished + " of " + ep.total : "");
+    var p = (ep.row && ep.row.progress) || ep;        /* the count its card shows */
+    return "Epic " + ep.short_title + (p.total ? ", " + p.finished + " of " + p.total : "");
   }
   function paintSolo(lane, keys, plan, quiet) {
     lane.edges = [];
