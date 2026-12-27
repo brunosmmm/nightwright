@@ -51,7 +51,7 @@ the block nothing changes.
 part: Tests
 pictures:
   - type: design change
-    title: Where turned on, test jobs reuse packages a server already installed
+    title: Where turned on, agent test jobs reuse a server's saved installs
     inside: Tests
     parts:
       - {name: Agent test job, mark: changed, says: "Looks for saved packages before installing"}
@@ -126,17 +126,24 @@ it differs (the install rewrote a key file).
   the next job's path); the worker's free space is below `agentic.workers.min_free_gb`; the copy
   fails.
 - **Restore:** not attempted when a `paths` entry already exists in the checkout. A failed or
-  incomplete copy removes what it wrote, deletes the entry and runs the install. A hit updates the
+  incomplete copy removes what it wrote in the checkout, marks the entry bad (writes `<key>/bad`)
+  and runs the install. A restore never removes or renames files of an entry, because other jobs
+  may be copying it under the same shared lock. A marked entry is a miss. After a successful copy,
+  `restore` checks the marker again and treats a marked entry as a failed copy. A hit updates the
   entry's last-used time.
+- **Bad entries:** until `worker gc` removes a marked entry, a `save` of its key is discarded as
+  already present; after the removal the next `save` stores the key again.
 - **Locks:** `restore` and `save` hold a shared flock on the repository's cache directory;
   eviction takes it exclusively and without blocking, and skips the directory when it cannot.
+  An entry is removed only under the exclusive lock.
 
 ### Eviction
 
-`worker gc` (`worker.gc`, which also runs after each job) removes leftover `tmp-*` directories,
-entries unused for `agentic.workers.dep_cache_keep_days` (default 14), then the least recently
-used entries until the total is at most `agentic.workers.dep_cache_max_gb` (default 20). While
-free space is below `min_free_gb` it removes every entry it can lock.
+`worker gc` (`worker.gc`, which also runs after each job) removes, in this order: leftover
+`tmp-*` directories and entries marked bad; entries unused for
+`agentic.workers.dep_cache_keep_days` (default 14); then the least recently used entries until the
+total is at most `agentic.workers.dep_cache_max_gb` (default 20). While free space is below
+`min_free_gb` it removes every entry it can lock.
 
 ### Report
 
@@ -153,7 +160,7 @@ under the worker's `HOME` already give. Gates do not read this cache.
 
 ### Map changes
 
-- `Dependency cache`: Reuses installed packages between test jobs on a server
+- `Dependency cache`: Reuses installed packages between agent test jobs on a server
   (new part; `in: Tests`; owns `src/nightwright/agentic/dep_cache.py`)
 
 ## Alternatives considered
@@ -185,8 +192,10 @@ under the worker's `HOME` already give. Gates do not read this cache.
       result), and nothing partial in the store.
 - [ ] Without the worker's variables, or when the helper cannot be imported, the step runs the
       install commands and succeeds when they do.
-- [ ] `worker gc` removes old, over-cap and leftover temporary entries in the order above, and
-      does not remove from a directory whose lock a job holds.
+- [ ] A failed or incomplete restore marks the entry bad and leaves its files in place. A marked
+      entry is a miss, also for a restore whose copy succeeded while the marker appeared.
+- [ ] `worker gc` removes leftover temporary, bad, old and over-cap entries in the order above,
+      and does not remove from a directory whose lock a job holds.
 - [ ] `nw gate test` prints the `dependencies:` line for each of the three statuses.
 - [ ] `docs/specs/map/` has the `Dependency cache` part and `python3 tools/system_map.py` exits 0.
 - [ ] (post-merge) On a real worker running the new code, a second job of an npm project reuses
@@ -199,7 +208,8 @@ under the worker's `HOME` already give. Gates do not read this cache.
 - **Automated tests:**
   - `tests/test_agentic_dep_cache.py` (new, `pytestmark = pytest.mark.fast`): key changes, run of
     the built step command with a fake install that counts its calls, restore isolation, each
-    not-saved and failed-restore case, the fallback without the variables, eviction and locking.
+    not-saved and failed-restore case, the bad marker (files kept, miss, marker appearing during a
+    copy), the fallback without the variables, eviction and locking.
   - `tests/test_agentic_agent_tests.py` (extended): block validation, built steps, `setup`
     defaults, the printed `dependencies:` line.
   - `tests/test_remote_agent_tests.py` (extended): two jobs through the loopback worker; the
