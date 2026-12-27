@@ -57,30 +57,48 @@ New `merge_own_change(worktree, merge, pre_head)`, for a commit with exactly two
   `git show --remerge-diff` computes, through plumbing whose output is stable.
 - The diff from that tree to the merge's tree is read with output options pinned as in
   `_commit_patch`, plus `--no-renames`. No difference means no own change.
-- Each changed path yields **items**:
-  - a `+` line: a tree holds it when the line occurs in the file at least as often as in the
-    merge's version;
-  - a `-` line: a tree holds it when the line occurs no more often than in the merge's version.
-    The conflict marker lines `merge-tree` wrote (`<<<<<<< <p1>`, `=======`, `>>>>>>> <p2>`) are
-    not items.
-  - Lines without a letter or digit are not items.
-  - A path with no line item (binary, mode only, deletion, punctuation only) is one **entry item**:
-    a tree holds it when the path has the merge's mode and blob, or is absent if the merge deleted
-    it.
+- Each changed text path yields **line items**. For each distinct line of its diff, let `A` be the
+  number of times it occurs in the automatic tree's version of the file and `M` the number in the
+  merge's version. `M > A` is a `+` item, `M < A` a `-` item, and `M == A` no item. Two kinds of
+  line never give an item:
+  - a **marker line** `merge-tree` wrote: `<<<<<<< ` or `>>>>>>> ` followed by a parent sha,
+    optionally followed by `:<path>` (rename conflicts), or `=======`;
+  - a line without a letter or digit.
+- **Entry items** exist only for a binary path (a tree holds it when the path has the merge's mode
+  and blob), a deletion (the path is absent; a deleted file has no line items), a mode change (the
+  path has the merge's mode; the blob is not compared) and an added empty file (the path exists). A
+  text path whose only differences are marker lines, or lines without a letter or digit, has no
+  item. A conflict resolved by keeping both sides therefore asks for nothing: each side is already
+  covered, by the check of the campaign commits and by the target being an ancestor of `HEAD`.
 - A path whose mode and blob in a tree equal the merge's holds all its items. To follow a file that
   was renamed later, each path is looked up in a tree through the renames of
   `git diff -M --name-status <merge> <tree>`.
-- It returns only the items `pre_head` holds. An item the branch itself rewrote after the merge is
-  left out: the commit that rewrote it is checked in its own right.
+- It returns only the items `pre_head` holds, each with its `A` and `M`: a `+` item when the line
+  occurs at `pre_head` at least `M` times, a `-` item when at most `M` times. An item the branch
+  itself rewrote after the merge is left out: the commit that rewrote it is checked in its own
+  right.
 
 A conflicted merge's own change is its conflict resolution, so it is covered. A choice that leaves
 the automatic tree unchanged (for example keeping the modified file in a modify/delete conflict)
 is not an own change, as with `--remerge-diff`.
 
+### What `HEAD` must hold
+
+The merge's version sits on the old base, so at `HEAD` a line item is judged against the rebase
+target. `verify_resolution` passes `target_sha` to this check. With `T` the line's count in the
+file at `target_sha` (0 if the file is absent) and `H` the count at `HEAD`:
+
+- a `+` item holds when `H >= min(M, T + (M - A))`;
+- a `-` item holds when `H <= max(M, T - (A - M))`.
+
+So a copy of the same line that the target removed or added elsewhere in the file does not reject a
+correct port. Entry items are tested at `HEAD` as defined above.
+
 ### Verification
 
 In the loop over `old_commits`, a commit with two or more parents takes this branch and never
-reaches the pairing, empty, first-parent patch or revert-guard steps:
+reaches the pairing, empty or first-parent patch steps, and is never added to the revert guard's
+list:
 
 1. Two parents, and `HEAD` holds every item (or there is none): it goes into `absorbed`.
 2. Otherwise, if the resolver declared it in `dropped_commits` (only honored when the close
@@ -94,9 +112,16 @@ reaches the pairing, empty, first-parent patch or revert-guard steps:
 A merge with more than two parents cannot be analysed: unless declared, it fails with
 `merge commit <sha10> (<subject>) has <n> parents and cannot be checked`.
 
-A commit that ports the change is an ordinary new commit (`extra`). A later commit that undoes it
-is caught by the same check, since `HEAD` then lacks the items. `commit_files` returns the
-own-change paths for a two-parent merge, so a declared merge reports its files.
+A commit that ports the change is a new commit (`extra`). A later commit that undoes it is caught
+by the same check, since `HEAD` then lacks the items. `commit_files` returns the own-change paths
+for a two-parent merge, so a declared merge reports its files.
+
+A merge can have removed what an earlier campaign commit `c` added, for example by resolving a
+conflict to main's side. The rebase replays `c`, and the port removes it again, which the revert
+guard (`gitops.py:646`) would reject as `extra commit … reverts campaign commit …`. So the revert
+guard skips campaign commit `c` when `c`'s own patch forward-applies to `pre_head` and does not
+reverse-apply to it: the branch had already undone it, so undoing it again loses nothing. Every
+other campaign commit stays guarded.
 
 ### Resolver brief
 
@@ -108,15 +133,21 @@ and subject.
 `personas/conflict_resolver.md` gets a section "Changes made by merge commits" with
 `{{merge_changes}}`. It says that a rebase drops merge commits, that each listed change must be
 ported onto the rebased branch (in a replayed commit or a new one), and that `dropped_commits` is
-for a change the target made obsolete. The sentence "Every commit of the campaign must survive the
-rebase" is qualified to match.
+for a change the target made obsolete. Where a merge removed what an earlier campaign commit added,
+it says to replay that commit without emptying it and to remove the change in a later commit. The
+sentence "Every commit of the campaign must survive the rebase" is qualified to match.
 
 ## Alternatives considered
 
 - **Skip merge commits** — loses a real change silently, as BOARDWRIGHT-0007 would have.
 - **Reverse-apply the own-change patch to `HEAD`** — rejects a correct port whenever a neighbouring
-  line differs on the new base. Line items accept it. Their cost is that moved or duplicated lines
-  are not told apart; the full gates still run on the result.
+  line differs on the new base. Line items accept it. Their cost is that they count lines and do
+  not place them. A change that only moves or re-punctuates lines is not checked. A lost `+` line
+  can pass when the target brought another copy of it. A correct port is still rejected when the
+  same resolution's other commits add or remove copies of the line; `dropped_commits` is the way
+  out. The full gates still run on the result.
+- **Compare line counts with the merge's version alone** — rejects a correct port when the target
+  removed or added another copy of a common line.
 - **Parse `git show --remerge-diff`** — its output is documented as subject to change.
 - **`git rebase --rebase-merges`** — re-creates the merge but not the change it made itself.
 
@@ -125,12 +156,17 @@ rebase" is qualified to match.
 - [ ] A resolution of a branch holding a merge of main that added nothing of its own is verified,
       and the merge is listed in `absorbed`.
 - [ ] A merge with its own change passes when the change is ported in a separate commit, also when
-      the surrounding lines differ on the new base.
+      the surrounding lines differ on the new base, and when the target removed or added another
+      copy of a changed line elsewhere in the same file.
 - [ ] The same resolution without the port fails; the message names the merge's sha, subject,
       every affected file and a lost line.
-- [ ] A conflicted merge's resolution is checked the same way: kept passes, replaced by one side
-      fails.
+- [ ] A conflicted merge's resolution that wrote a new line or took one side is checked the same
+      way: kept passes; the new line lost, or the discarded side back, fails.
+- [ ] A conflicted merge's resolution that kept both sides passes after the target changed another
+      part of the same file.
 - [ ] A removal made by a merge fails when the removed line is back at `HEAD`.
+- [ ] A merge that removed an earlier campaign commit's change passes when the removal is ported in
+      a separate commit.
 - [ ] A change of a merge that a later campaign commit rewrote does not have to reappear.
 - [ ] A merge's change to a file the target renamed passes when ported to the new path.
 - [ ] A lost deletion or binary change made by a merge fails.
@@ -147,9 +183,13 @@ rebase" is qualified to match.
 - **Automated tests:** extend `tests/test_agentic_resolver.py` (it keeps its one marker,
   `pytest.mark.integration`):
   - `verify_resolution` on real git repositories built from the `grepo` pattern, one case for each
-    of: clean merge; ported change with drifted context; lost change (asserting the message);
-    conflicted merge kept and replaced; restored removed line; rewritten by a later commit; renamed
-    file; lost deletion and lost binary change; declared drop with and without re-gating; octopus.
+    of: clean merge; ported change with drifted context; ported `+` line after the target removed
+    another copy of it; ported removal after the target added another copy of the line; lost change
+    (asserting the message); conflicted merge kept and replaced; conflicted merge that kept both
+    sides, with the target changing another part of the same file; restored removed line; removal
+    of an earlier campaign commit's change ported in a separate commit (passes the revert guard);
+    rewritten by a later commit; renamed file; lost deletion and lost binary change; declared drop
+    with and without re-gating; octopus.
   - `test_resolver_prompt_context` pattern: a campaign branch with one merge that has its own
     change and one that has none.
   - One campaign run: a branch with a merge, a conflict, a resolver that ports the change; it is
