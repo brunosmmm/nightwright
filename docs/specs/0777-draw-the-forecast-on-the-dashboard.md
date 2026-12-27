@@ -2,9 +2,10 @@
 id: SPEC-0777
 title: "Draw the forecast on the dashboard: landing times on cards, queue rows, hovers and the roadmap"
 short_title: "Forecast on the dashboard"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 source_idea: IDEA-1795
 parent: SPEC-0651
