@@ -380,7 +380,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0769](./specs/0769-a-steward-s-reply-that-waits-on-the-user-reaches.md) A steward's reply that waits on the user reaches the dashboard — done
   - [x] [SPEC-0770](./specs/0770-let-finished-items-merge-while-main-is-red-only.md) Let finished items merge while main is red only from scheduled tests they do not touch — done
   - [ ] [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) A spec writer keeps running through a runner restart — in-progress
-  - [ ] [SPEC-0772](./specs/0772-make-the-campaign-limit-real-count-only-campaigns.md) A campaign slot means Claude is working on it: a real limit, a cap on finished work waiting to merge, and counts that say what the rest are doing — proposed
+  - [ ] [SPEC-0772](./specs/0772-make-the-campaign-limit-real-count-only-campaigns.md) A campaign slot means Claude is working on it: a real limit, a cap on finished work waiting to merge, and counts that say what the rest are doing — accepted
   - [x] [SPEC-0773](./specs/0773-run-the-remote-worker-tests-before-merge-when-a.md) Every close that changes code runs the remote-worker tests before it merges — done (pending post-merge: AC7)
   - [x] [SPEC-0774](./specs/0774-a-correct-conflict-resolution-is-rejected-when.md) A correct conflict resolution is accepted when the campaign branch holds a merge commit — done
   - [x] [SPEC-0776](./specs/0776-an-order-reports-a-queued-item-as-not-queued-when.md) An order judges a wait on a built idea by its open split-off parts — done
@@ -446,7 +446,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
-| [SPEC-0772](./specs/0772-make-the-campaign-limit-real-count-only-campaigns.md) | A campaign slot means Claude is working on it: a real limit, a cap on finished work waiting to merge, and counts that say what the rest are doing | feature | proposed | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0772](./specs/0772-make-the-campaign-limit-real-count-only-campaigns.md) | A campaign slot means Claude is working on it: a real limit, a cap on finished work waiting to merge, and counts that say what the rest are doing | feature | accepted | M9: agentic workflow | 2026-12-27 |
 
 ## Done
 

@@ -2,9 +2,10 @@
 id: SPEC-0772
 title: "A campaign slot means Claude is working on it: a real limit, a cap on finished work waiting to merge, and counts that say what the rest are doing"
 short_title: "A real campaign limit"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1853
 parent: SPEC-0651
 kind: feature
