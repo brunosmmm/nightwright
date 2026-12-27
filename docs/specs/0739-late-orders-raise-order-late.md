@@ -254,6 +254,9 @@ opened later are confirmed.
 - After review: the two tests of a waiter behind a same-order part that is not judged failed
   first (no event), then passed with the fix. The same four files: 198 passed.
   `python3 tools/test_tiers.py --check`: exit 0.
+- After the second review: the held-merge lease test now logs the transition to CLOSING. It fails
+  with the `merge_held` exclusion removed and passes with it. `tests/test_order_late.py`: 63
+  passed.
 
 ### As shipped (2026-12-27)
 

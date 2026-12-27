@@ -591,6 +591,7 @@ def test_a_gate_known_from_the_runner_lease_until_its_budget(env, state):
 
 def test_a_held_merge_in_the_lease_is_not_a_gate_in_flight(env):
     cid = env.work(state="CLOSING")
+    env.log(cid, "transition", **{"from": "X", "to": "CLOSING"})     # the lease's budget starts
     env.log(cid, "wait", cause="merge_held", detail="dirty")
     env.lease["in_flight"] = [cid]
     assert env.raised(20) == [("SPEC-0001", "merge_held", "dirty")]
