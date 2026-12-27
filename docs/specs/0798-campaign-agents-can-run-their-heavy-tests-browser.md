@@ -2,7 +2,7 @@
 id: SPEC-0798
 title: Campaign agents can run their heavy tests (browser tests, whole-suite runs) on the worker box
 short_title: "Agents' heavy tests on the worker"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -344,6 +344,10 @@ Tests per criterion (`A` = `tests/test_agentic_agent_tests.py`, `R` =
 - Turn on agent test runs for boardwright — add the `agent_tests` block to boardwright's `.nw/project.yaml`, naming its browser tests and `npm test` (project: boardwright) (needs: this)
 - Turn on agent test runs for nightwright — add the `agent_tests` block to Meta-Tools' `.nw/project.yaml`, naming its dashboard browser tests and whole-suite runs, once the queue runner runs the new code (project: Meta-Tools) (needs: this)
 - Dependency cache for agent test jobs — reuse installed dependencies between jobs on a worker, keyed on the lock file, instead of a full setup such as `npm ci` in each job (project: Meta-Tools) (needs: this)
+
+## Post-merge checks
+
+- AC12 — pending — IDEA-1919-20261227-e586 — once a project has the block, read the next implementer or conflict_resolver run that ran a heavy test, and find in `nw gate list` a job with requester `campaign:<id>` that ended `passed` or `failed`.
 
 ## Definition of done
 
