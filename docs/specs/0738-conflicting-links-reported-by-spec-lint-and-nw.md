@@ -2,9 +2,10 @@
 id: SPEC-0738
 title: "Conflicting links reported by spec_lint and nw spec lint"
 short_title: "Conflicting links in lint"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 source_idea: IDEA-1787
 parent: SPEC-0676

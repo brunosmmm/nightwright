@@ -379,7 +379,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0732](./specs/0732-spec-status-finds-a-spec-on-a-campaign-branch.md) nw spec status finds a spec that is only on a campaign branch — done
   - [x] [SPEC-0733](./specs/0733-idea-campaigns-of-request-linked-ideas-carry-the.md) Idea campaigns of request-linked ideas are named after the request — done
   - [x] [SPEC-0737](./specs/0737-an-epic-with-unbuilt-ideas-is-not-ready-to-close.md) Roadmap: an epic with unbuilt ideas is not ready to close — done
-  - [ ] [SPEC-0738](./specs/0738-conflicting-links-reported-by-spec-lint-and-nw.md) Conflicting links reported by spec_lint and nw spec lint — proposed
+  - [ ] [SPEC-0738](./specs/0738-conflicting-links-reported-by-spec-lint-and-nw.md) Conflicting links reported by spec_lint and nw spec lint — accepted
 - **[SPEC-0694](./specs/0694-speed-the-nw-cli-on-large-data.md) — Speed the nw CLI on large data** · in-progress · (4/6 done · 2 breakdown open · 1 remainders open)
   - [x] [SPEC-0695](./specs/0695-event-log-reads-bounded-by-what-is-new.md) Event log: append, idle poll and followers read only what is new — done
   - [ ] [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) Ideas and specs commands read each spec and org file once — in-progress
@@ -422,7 +422,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) | Ideas and specs commands read each spec and org file once | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
-| [SPEC-0738](./specs/0738-conflicting-links-reported-by-spec-lint-and-nw.md) | Conflicting links reported by spec_lint and nw spec lint | feature | proposed | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0738](./specs/0738-conflicting-links-reported-by-spec-lint-and-nw.md) | Conflicting links reported by spec_lint and nw spec lint | feature | accepted | M9: agentic workflow | 2026-12-27 |
 
 ## Done
 
