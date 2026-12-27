@@ -1324,11 +1324,13 @@ def test_amend_takes_the_parent_from_the_spec_source_idea(tmp_path, monkeypatch)
     assert S.read_state(cfg, cid)["state"] != "PARKED"
 
 
-@pytest.mark.parametrize("other", [{"created": "[2026-10-26 Mon 10:00]"}, {"project": "Elsewhere"}],
-                         ids=["newer", "other-project"])
+@pytest.mark.parametrize(
+    "other",
+    [{"created": "[2026-10-26 Mon 10:00]"}, {"project": "Elsewhere"}, {"spec": "SPEC-0099"}],
+    ids=["newer", "other-project", "other-spec"])
 def test_amend_ignores_an_idea_that_cannot_claim_the_spec(tmp_path, monkeypatch, other):
-    """SPEC-0723: a second idea naming the spec is no claimant when it is newer than the spec or
-    belongs to another project."""
+    """SPEC-0723: a second idea is no claimant when it is newer than the spec, belongs to another
+    project or names another spec."""
     def ideas(cfg):
         iid = _spec_idea(cfg)
         _spec_idea(cfg, text="not a claimant", epic="SPEC-0200", **other)
