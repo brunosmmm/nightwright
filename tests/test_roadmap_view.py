@@ -14,6 +14,7 @@ from nightwright.agentic import forecast as FC
 from nightwright.agentic import mailbox as MB
 from nightwright.agentic import queue as Q
 from nightwright.agentic import roadmap_view as RV
+from nightwright.agentic import store
 from nightwright.specmeta import open_remainders, read_spec_map
 from nightwright.cli import cli
 
@@ -747,3 +748,81 @@ def test_open_scope_follows_a_finished_specs_successor_link(cfg, link):
     assert linted == [(S(4), "- Left — x")]
     parts = by_id(RV.build(cfg))[S(1)]["parts"]
     assert parts["open_scope"] == len(linted) and not parts["closable"]
+
+
+# ---- one row for an add (SPEC-0735) -----------------------------------------------------------
+
+def add_answer(cfg, row):
+    """What the dashboard's routes answer for an add: `row_blocker`, then `plan_add`."""
+    why = RV.row_blocker(row, "add")
+    if why is None:
+        try:
+            Q.plan_add(cfg, row["id"])
+        except (Exception, SystemExit) as e:    # noqa: BLE001
+            why = str(e) or type(e).__name__
+    return why
+
+
+def one_row_world(cfg):
+    spec(cfg, 0)                                                    # the meta-spec, never listed
+    spec(cfg, 1)                                                    # can start
+    spec(cfg, 2, "draft")
+    spec(cfg, 3, kind="epic")
+    spec(cfg, 4, deps=(2,))                                         # unmet dependency
+    spec(cfg, 5, "done"), spec(cfg, 6, deps=(5,))                   # met dependency
+    spec(cfg, 7, "superseded", superseded_by=S(9))
+    spec(cfg, 8, deps=(7,)), spec(cfg, 9)                           # its replacement is pending
+    spec(cfg, 10, deps=(11,)), spec(cfg, 11, deps=(10,))            # a cycle
+    spec(cfg, 12), camp(cfg, "c-live", "IMPLEMENTING", 12)
+    spec(cfg, 13), camp(cfg, "c-merged", "MERGED", 13)
+    spec(cfg, 14, source_idea="IDEA-14")                            # one spec claims the idea
+    camp(cfg, "c-idea", "QUEUED", kind="idea", idea={"id": "IDEA-14", "heading": "h"})
+    spec(cfg, 15, source_idea="IDEA-15"), spec(cfg, 16, source_idea="IDEA-15")     # two claim it
+    camp(cfg, "c-shared", "PARKED", kind="idea", idea={"id": "IDEA-15", "heading": "h"})
+    raw_spec(cfg, 17, f"id: {S(17)}\ntitle: Fix: thing\nstatus: accepted")
+    spec(cfg, 18, body=TICKED)
+    spec(cfg, 19)                                                   # no review
+    spec(cfg, 20, "rejected")
+    spec(cfg, 21, source_idea="IDEA-21")
+    camp(cfg, "c-idea-old", "ABANDONED", kind="idea", idea={"id": "IDEA-21", "heading": "h"})
+    spec(cfg, 22, deps=(900,))                                      # no such dependency
+
+
+def test_the_one_row_reader_answers_an_add_as_the_build_does(cfg, admit):
+    _, refuse = admit
+    one_row_world(cfg)
+    refuse[S(19)] = ValueError("no spec review")
+    built = {r["id"]: r for r in flat(RV.build(cfg)) if r["spec_status"] is not None}
+    assert sorted(built) == [S(n) for n in range(1, 23) if n not in (5, 7, 20)]
+    answers = {}
+    for sid, full in built.items():
+        row = RV.add_row(cfg, sid)
+        answers[sid] = add_answer(cfg, row)
+        assert answers[sid] == RV.action_blocker(cfg, full, "add"), sid
+        for key in ("id", "spec_status", "project", "note", "state", "campaign", "kind",
+                    "title", "ticked_not_closed"):
+            assert row[key] == full[key], (sid, key)
+        if not row["state"] or row["state"] in store.TERMINAL_STATES:
+            assert row["needs"] == full["needs"], sid
+    assert {sid for sid, why in answers.items() if why is None} == \
+        {S(1), S(6), S(9), S(15), S(16), S(21)}
+    assert "live campaign c-idea " in answers[S(14)] and "cycle" not in answers[S(10)]
+    for sid in (S(0), S(5), S(20), S(999), "IDEA-14"):
+        assert RV.add_row(cfg, sid) is None, sid
+
+
+def test_the_one_row_reader_reads_only_what_it_needs(cfg, admit, monkeypatch):
+    one_row_world(cfg)
+    read, real = [], RV._read_spec
+    monkeypatch.setattr(RV, "_read_spec", lambda p: (read.append(p.name), real(p))[1])
+
+    def never(*a, **k):
+        raise AssertionError("not for one row")
+
+    monkeypatch.setattr(RV, "_read_specs", never)
+    monkeypatch.setattr(Q, "backlog_view", never)
+    for n, files in ((1, ["0001-s1.md"]), (6, ["0006-s6.md", "0005-s5.md"]),
+                     (12, ["0012-s12.md"])):
+        read.clear()
+        assert RV.add_row(cfg, S(n))
+        assert read == files, n

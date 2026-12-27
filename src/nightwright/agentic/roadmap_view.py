@@ -108,28 +108,58 @@ def _salvage(path: Path, text: str) -> dict:
             UNREADABLE: True}
 
 
+def _read_spec(path: Path) -> tuple[dict, str]:
+    """One spec file's `(front matter, body)`; a finished spec carries only the fields
+    `_closed_fields` reads, one that does not parse what `_salvage` finds."""
+    text, body = "", ""
+    try:
+        text = path.read_text(encoding="utf-8")
+        fm = _closed_fields(text)
+        if fm is None:
+            fm, body = split_frontmatter(text)
+    except (OSError, ValueError, yaml.YAMLError, RecursionError, MemoryError):
+        fm = None
+    if not (isinstance(fm, dict) and fm.get("id")):
+        fm, body = _salvage(path, text), ""
+    return fm, body
+
+
 def _read_specs(specs_dir, paths: dict | None = None) -> dict:
-    """`{id: (front matter, body)}` of every spec file; a finished spec carries only the fields
-    `_closed_fields` reads, one that does not parse what `_salvage` finds. `paths` is filled with
-    each spec's file."""
+    """`{id: (front matter, body)}` of every spec file, each as `_read_spec` reads it. `paths` is
+    filled with each spec's file."""
     out = {}
     for path in sorted(Path(specs_dir).glob("[0-9]*.md")):
         if path.name.endswith(".contract.md"):
             continue
-        text, body = "", ""
-        try:
-            text = path.read_text(encoding="utf-8")
-            fm = _closed_fields(text)
-            if fm is None:
-                fm, body = split_frontmatter(text)
-        except (OSError, ValueError, yaml.YAMLError, RecursionError, MemoryError):
-            fm = None
-        if not (isinstance(fm, dict) and fm.get("id")):
-            fm, body = _salvage(path, text), ""
+        fm, body = _read_spec(path)
         out[str(fm["id"])] = (fm, body)
         if paths is not None:
             paths[str(fm["id"])] = path
     return out
+
+
+class _LazySpecs:
+    """`_read_specs`, for the ids asked for: each is read on first use and kept (SPEC-0735)."""
+
+    def __init__(self, specs_dir):
+        self._dir, self._read = Path(specs_dir), {}
+
+    def get(self, sid: str, default=None):
+        if sid not in self._read:
+            self._read[sid] = None
+            if number := re.fullmatch(r"SPEC-(\d+)", sid):
+                for path in sorted(self._dir.glob(f"{number[1]}-*.md")):
+                    if path.name.endswith(".contract.md"):
+                        continue
+                    fm, body = _read_spec(path)
+                    if str(fm["id"]) == sid:
+                        self._read[sid] = (fm, body)
+        return self._read[sid] or default
+
+    def __getitem__(self, sid: str):
+        if found := self.get(sid):
+            return found
+        raise KeyError(sid)
 
 
 def _dep_ids(fm: dict) -> list[str]:
@@ -254,33 +284,85 @@ def _open_ideas(cfg) -> int | None:
     return count
 
 
-def _collect(cfg, specs_dir, specs: dict, campaigns: list) -> tuple[dict, dict, dict]:
-    """`(rows, live, newest)` keyed by row key: a listed spec's id, else the campaign id."""
-    listed = {}
-    for sid, (fm, _) in specs.items():
-        status = str(fm.get("status") or "")
-        # an unreadable status may be unfinished: list it unless it clearly says closed
-        unfinished = status not in CLOSED if fm.get(UNREADABLE) else status in UNFINISHED
-        if unfinished and sid != "SPEC-0000":
-            listed[sid] = fm
+def _listed(sid: str, fm: dict) -> bool:
+    """Whether the roadmap lists the spec: unfinished, and not the meta-spec."""
+    status = str(fm.get("status") or "")
+    # an unreadable status may be unfinished: list it unless it clearly says closed
+    unfinished = status not in CLOSED if fm.get(UNREADABLE) else status in UNFINISHED
+    return unfinished and sid != "SPEC-0000"
+
+
+def _claims(listed: dict) -> dict:
+    """`{idea id: the listed specs that name it as `source_idea`}`."""
     claims: dict = {}
     for sid, fm in listed.items():
         if idea := link_value(fm, "source_idea"):
             claims.setdefault(Q._canon_id(idea), []).append(sid)
+    return claims
 
-    def owner(st):
-        if (st.get("project") or INTERNAL_PROJECT) != INTERNAL_PROJECT:
-            return None
-        if st.get("spec_id"):
-            return st["spec_id"] if st["spec_id"] in listed else None
-        idea = Q._idea_id_of(st)
-        hits = claims.get(Q._canon_id(idea), []) if idea else []
-        return hits[0] if len(hits) == 1 else None
 
+def _owner(st: dict, listed: dict, claims: dict) -> str | None:
+    """The listed spec a campaign belongs to: its `spec_id`, else the only spec claiming its
+    idea."""
+    if (st.get("project") or INTERNAL_PROJECT) != INTERNAL_PROJECT:
+        return None
+    if st.get("spec_id"):
+        return st["spec_id"] if st["spec_id"] in listed else None
+    idea = Q._idea_id_of(st)
+    hits = claims.get(Q._canon_id(idea), []) if idea else []
+    return hits[0] if len(hits) == 1 else None
+
+
+def _spec_row(sid: str, fm: dict, body: str, group: list) -> tuple[dict, dict | None]:
+    """A listed spec's row from its file and its campaigns, and the live one, without what
+    `_campaign_fields` adds."""
+    row = _row(sid, title=fm.get("title") and str(fm["title"]),
+               spec_status=str(fm["status"]), kind=str(fm.get("kind") or "feature"),
+               ticked_not_closed=ticked_not_closed(body))
+    alive = [s for s in group if s.get("state") not in store.TERMINAL_STATES]
+    st = Q._pick_campaign(alive) if alive else None
+    if st:
+        row.update(campaign=st.get("id"), state=st.get("state"))
+    elif group:
+        last = _newest(group)
+        row.update(campaign=last.get("id"), state=last.get("state"),
+                   note=_NOTES.get(last.get("state")))
+    if fm.get(UNREADABLE):
+        row["note"] = _UNREADABLE_NOTE
+    return row, st
+
+
+def add_row(cfg, spec_id: str) -> dict | None:
+    """SPEC-0735: the row of one listed spec, or None when the build would not list it, with the
+    fields the add check reads (`row_blocker`); the others keep their `_row` defaults. Reads that
+    spec and what its dependencies need, not the roadmap. Raises ValueError as `build` does."""
+    specs_dir = SP._specs_dir(cfg)
+    specs = _LazySpecs(specs_dir)
+    fm, body = specs.get(spec_id, ({}, ""))
+    if not fm or not _listed(spec_id, fm):
+        return None
+    listed = {spec_id: fm}
+    campaigns = store.list_campaigns(cfg, include_terminal=True)
+    claims = _claims(listed)
+    # another spec may claim the same idea, which only reading every spec tells
+    if any(not st.get("spec_id") and _owner(st, listed, claims) for st in campaigns):
+        claims = _claims({sid: f for sid, (f, _) in _read_specs(specs_dir).items()
+                          if _listed(sid, f)})
+    row, live = _spec_row(spec_id, fm, body,
+                          [st for st in campaigns if _owner(st, listed, claims) == spec_id])
+    if not live:                                # a live campaign is refused before `needs`
+        row["needs"] = _unmet(cfg, specs_dir, specs, row, None)
+    return row
+
+
+def _collect(cfg, specs_dir, specs: dict, campaigns: list) -> tuple[dict, dict, dict]:
+    """`(rows, live, newest)` keyed by row key: a listed spec's id, else the campaign id."""
+    listed = {sid: fm for sid, (fm, _) in specs.items() if _listed(sid, fm)}
+    claims = _claims(listed)
     groups: dict = {sid: [] for sid in listed}
     loose = []
     for st in campaigns:
-        sid = owner(st)
+        sid = _owner(st, listed, claims)
         if sid:
             groups[sid].append(st)
         elif st.get("state") not in store.TERMINAL_STATES:
@@ -290,23 +372,13 @@ def _collect(cfg, specs_dir, specs: dict, campaigns: list) -> tuple[dict, dict, 
     rows, live, newest = {}, {}, {}
     for sid, group in groups.items():
         fm, body = specs[sid]
-        row = _row(sid, title=fm.get("title") and str(fm["title"]),
-                   short_title=_short_title(fm.get("title") and str(fm["title"]),
-                                            fm.get("short_title")),
-                   spec_status=str(fm["status"]), kind=str(fm.get("kind") or "feature"),
-                   ticked_not_closed=ticked_not_closed(body))
-        alive = [s for s in group if s.get("state") not in store.TERMINAL_STATES]
-        if alive:
-            live[sid] = Q._pick_campaign(alive)
-            row.update(_campaign_fields(cfg, live[sid], backlog)[0])
-        elif group:
-            last = _newest(group)
-            row.update(campaign=last.get("id"), state=last.get("state"),
-                       note=_NOTES.get(last.get("state")))
+        row, st = _spec_row(sid, fm, body, group)
+        row["short_title"] = _short_title(row["title"], fm.get("short_title"))
+        if st:
+            live[sid] = st
+            row.update(_campaign_fields(cfg, st, backlog)[0])
         if group:
             newest[sid] = _newest(group).get("state")
-        if fm.get(UNREADABLE):
-            row["note"] = _UNREADABLE_NOTE
         rows[sid] = row
     for st in loose:
         key = str(st.get("id"))
@@ -391,9 +463,8 @@ def _section(row: dict, st: dict | None, newest: str | None, blocked: bool,
     return "needs_acceptance"
 
 
-def action_blocker(cfg, row: dict, kind: str) -> str | None:
-    """Why the row does not allow `kind` (`add` or `close`), in words for the human; None when it
-    does (SPEC-0637). The view and the dashboard's apply route both ask here. Writes nothing."""
+def row_blocker(row: dict, kind: str) -> str | None:
+    """Every check of `action_blocker` that the row alone answers, before `queue.plan_add`."""
     sid = row["id"]
     if row["spec_status"] is None or row["project"] != INTERNAL_PROJECT:    # a loose campaign
         return f"{sid} is not an internal spec"
@@ -426,11 +497,20 @@ def action_blocker(cfg, row: dict, kind: str) -> str | None:
         return f"{sid} is in a dependency cycle with {', '.join(row['cycle'])}"
     if closable:
         return f"{sid} is fully ticked: check and close it instead of building it again"
-    try:
-        Q.plan_add(cfg, sid)
-    except (Exception, SystemExit) as e:    # noqa: BLE001 - "not allowed", never a failed build
-        return str(e) or type(e).__name__
     return None
+
+
+def action_blocker(cfg, row: dict, kind: str) -> str | None:
+    """Why the row does not allow `kind` (`add` or `close`), in words for the human; None when it
+    does (SPEC-0637). The view asks here; the dashboard's routes ask `row_blocker` and call
+    `queue.plan_add` themselves (SPEC-0735). Writes nothing."""
+    why = row_blocker(row, kind)
+    if why is None and kind == "add":
+        try:
+            Q.plan_add(cfg, row["id"])
+        except (Exception, SystemExit) as e:    # noqa: BLE001 - "not allowed", never a failed build
+            return str(e) or type(e).__name__
+    return why
 
 
 def close_requests(cfg) -> dict:

@@ -144,6 +144,50 @@ def test_the_add_effects_name_split_revision_and_a_full_queue(world, monkeypatch
     assert line in text and "All slots are busy" in text
 
 
+# ---- one row for an add (SPEC-0735) -----------------------------------------------------------
+
+def counted(monkeypatch, *names):
+    """The names of the calls made to each `(module, name)`, in order."""
+    calls = []
+    for mod, name in names:
+        def fn(*a, _real=getattr(mod, name), _name=name, **k):
+            calls.append(_name)
+            return _real(*a, **k)
+
+        monkeypatch.setattr(mod, name, fn)
+    return calls
+
+
+def test_an_add_reads_one_row_scans_once_and_asks_for_one_plan(world, monkeypatch):
+    from nightwright.agentic import queue as Q
+    S.create_campaign(world["cfg"], {
+        "id": "SPEC-0099-other", "state": "IMPLEMENTING", "spec_id": "SPEC-0099",
+        "project": "Meta-Tools",
+        "repo": {"root": str(world["repo"]), "base": "main", "branch": "nw/other"}})
+    calls = counted(monkeypatch, (RV, "build"), (Q, "backlog_view"), (Q, "plan_add"), (S, "_scan"))
+    plan = preview(world["srv"])
+    assert sorted(calls) == ["_scan", "plan_add"], calls
+    calls.clear()
+    st, out = confirm(world["srv"], plan)
+    assert st == 200, out
+    assert calls.count("plan_add") == 1 and not {"build", "backlog_view"} & set(calls), calls
+
+
+@pytest.mark.parametrize("error,words", [
+    (ValueError("no spec review"), "no spec review"), (SystemExit("no such project"),
+     "no such project"), (RuntimeError(), "RuntimeError")])
+def test_a_plan_add_error_is_a_409_with_its_text(world, monkeypatch, error, words):
+    from nightwright.agentic import queue as Q
+
+    def boom(*a, **k):
+        raise error
+
+    monkeypatch.setattr(Q, "plan_add", boom)
+    for step, body in (("plan", {"form": "add"}), ("apply", {"form": "add", "plan_token": "1.x"})):
+        st, out = world["srv"].post(url(step), body)
+        assert (st, out["status"], out["error"]) == (409, "not_applied", words), out
+
+
 # ---- add --------------------------------------------------------------------------------------
 
 def test_an_add_leaves_what_the_cli_leaves_and_mails_once(world, monkeypatch):

@@ -3,12 +3,14 @@
 `add` is `nw queue add`'s own write (`queue.plan_add` / `apply_add`, `by="human"`), then an `info`
 mail to the conductor. `close` mails the conductor a `request` and changes nothing else. Both are
 confirmed with a plan token as SPEC-0429's answers are. Which rows allow what is
-`roadmap_view.action_blocker`'s. Not imported by any queue-side module."""
+`roadmap_view.action_blocker`'s. An add reads only the row asked about (SPEC-0735). Not imported
+by any queue-side module."""
 from __future__ import annotations
 
 import hashlib
 import json
 import time
+from contextlib import nullcontext
 
 from ... import specs as SP
 from .. import roadmap_view as RV
@@ -53,19 +55,25 @@ def _row(cfg, spec_id) -> dict | None:
     return None
 
 
-def _check(cfg, spec_id, form) -> dict:
-    """The row, or a 409 that says why the action is not allowed now."""
-    row = _row(cfg, spec_id)
+def _check(cfg, spec_id, form) -> tuple[dict, dict | None]:
+    """`(row, add plan)`, or a 409 that says why the action is not allowed now. An add reads the
+    one row and calls `plan_add` here, once (SPEC-0735); a close needs the whole build."""
+    from .. import queue as Q
+    row = RV.add_row(cfg, spec_id) if form == "add" else _row(cfg, spec_id)
     if row is None:
         raise _refused(f"{spec_id} is finished or gone")
-    why = RV.action_blocker(cfg, row, form)
+    why = RV.row_blocker(row, form)
     if why:
         raise _refused(why)
-    if form == "close":
-        sent, answer = RV.close_requests(cfg).get(spec_id, (None, None))
-        if sent and not answer:
-            raise _refused(f"a close request for {spec_id} was sent and is not answered yet")
-    return row
+    if form == "add":
+        try:
+            return row, Q.plan_add(cfg, spec_id)
+        except (Exception, SystemExit) as e:    # noqa: BLE001 - as `action_blocker` words it
+            raise _refused(str(e) or type(e).__name__)
+    sent, answer = RV.close_requests(cfg).get(spec_id, (None, None))
+    if sent and not answer:
+        raise _refused(f"a close request for {spec_id} was sent and is not answered yet")
+    return row, None
 
 
 def _message(row) -> str:
@@ -87,14 +95,14 @@ def _add_effects(cfg, p, slots) -> list[str]:
     return fx
 
 
-def _plan(cfg, row, form, slots=None) -> tuple[dict | None, dict, str, list[str]]:
-    """`(add plan, what the token is bound to, summary, effects)`. Writes nothing. `slots`
-    (SPEC-0724) words an add's slot sentence; counted here when the caller has none."""
+def _plan(cfg, row, form, p, slots=None) -> tuple[dict, str, list[str]]:
+    """`(what the token is bound to, summary, effects)` for `_check`'s row and add plan `p`.
+    Writes nothing. `slots` (SPEC-0724) words an add's slot sentence; counted here when the
+    caller has none."""
     from .. import queue as Q
     sid = row["id"]
     try:
         sha = hashlib.sha256(SP.resolve_spec_path(cfg, sid).read_bytes()).hexdigest()
-        p = Q.plan_add(cfg, sid) if form == "add" else None
     except (ValueError, OSError, SystemExit) as e:
         raise _refused(str(e))
     if form == "add":
@@ -111,7 +119,7 @@ def _plan(cfg, row, form, slots=None) -> tuple[dict | None, dict, str, list[str]
                    "passes."]
     record = {"id": f"roadmap:{sid}", "created": sha, "status": form,
               "answered_at": json.dumps(bound, sort_keys=True, default=str)}
-    return p, record, summary, effects
+    return record, summary, effects
 
 
 def _canon(form) -> str:
@@ -123,9 +131,13 @@ def plan(cfg, spec_id, body, identity, csrf, now: float | None = None) -> dict:
     now = time.time() if now is None else now
     form, _ = parse_request(body, apply=False)
     from .. import queue as Q
-    row = _check(cfg, spec_id, form)
-    slots = Q.slot_counts(cfg) if form == "add" else None
-    _, record, summary, effects = _plan(cfg, row, form, slots)
+    add = form == "add"
+    # SPEC-0735: one campaign scan and one read of each input for an add; `apply` reads afresh
+    with store.one_listing(hold_terminal=True) if add else nullcontext(), \
+            Q.read_once(reuse_parsed=True) if add else nullcontext():
+        row, p = _check(cfg, spec_id, form)
+        slots = Q.slot_counts(cfg) if add else None
+        record, summary, effects = _plan(cfg, row, form, p, slots)
     token, _exp = ANS.mint_token(csrf, identity, record, _canon(form), now)
     return {"summary": summary, "effects": effects, "plan_token": token,
             **({"slots": slots} if slots else {})}
@@ -133,8 +145,8 @@ def plan(cfg, spec_id, body, identity, csrf, now: float | None = None) -> dict:
 
 def _confirm(cfg, spec_id, form, token, identity, csrf, now) -> tuple[dict, dict | None]:
     """The conditions first, then the token; `(row, add plan)`."""
-    row = _check(cfg, spec_id, form)
-    p, record, _, _ = _plan(cfg, row, form)
+    row, p = _check(cfg, spec_id, form)
+    record, _, _ = _plan(cfg, row, form, p)
     try:
         ANS.check_token(csrf, token, identity, record, _canon(form), now)
     except ANS.Refusal as r:

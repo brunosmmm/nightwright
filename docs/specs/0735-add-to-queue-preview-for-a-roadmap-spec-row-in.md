@@ -2,7 +2,7 @@
 id: SPEC-0735
 title: "Add to queue preview for a roadmap spec row in under half a second"
 short_title: "Fast Add to queue preview for spec rows"
-status: accepted
+status: in-progress
 owner: user
 kind: feature
 created: 2026-12-27
@@ -118,20 +118,20 @@ it is reused while the files it was built from are unchanged, and `apply` never 
 
 ## Acceptance criteria
 
-- [ ] One `plan` or `apply` of form `add` does not call `roadmap_view.build` or
+- [x] One `plan` or `apply` of form `add` does not call `roadmap_view.build` or
       `Q.backlog_view`, and calls `Q.plan_add` once in `_check` and `_plan` together.
-- [ ] With no unclaimed idea campaign for the spec, `add_row` reads only the row's spec and the
+- [x] With no unclaimed idea campaign for the spec, `add_row` reads only the row's spec and the
       specs delivery of its dependencies needs; it does not call `_read_specs`.
-- [ ] One `plan` of form `add` scans the campaigns directory at most once.
-- [ ] For every listed spec of the equivalence fixture (see Test plan), the add answer from
+- [x] One `plan` of form `add` scans the campaigns directory at most once.
+- [x] For every listed spec of the equivalence fixture (see Test plan), the add answer from
       `add_row` (`row_blocker`, then `plan_add`) equals `action_blocker(cfg, built row, "add")`,
       and `needs` is equal whenever the row has no live campaign. `add_row` returns `None` for a
       done spec, a rejected spec, `SPEC-0000` and an unknown id.
-- [ ] `apply` still reads afresh: a spec changed after the preview is refused with
+- [x] `apply` still reads afresh: a spec changed after the preview is refused with
       `status: changed`, and a campaign added for the spec after the preview refuses the Confirm
       and creates no second campaign.
-- [ ] The `close` plan and apply answers and refusals are unchanged.
-- [ ] `roadmap_actions.plan` with form `add` on the real corpus has a warm median of at most
+- [x] The `close` plan and apply answers and refusals are unchanged.
+- [x] `roadmap_actions.plan` with form `add` on the real corpus has a warm median of at most
       0.35 s over five calls. The before and after numbers are recorded in this spec.
 - [ ] (post-merge) On the running dashboard, the roadmap's Add to queue preview for a spec row
       shows within 0.5 s of the click. Check: after one earlier preview, time the `…/plan` request
@@ -162,6 +162,22 @@ it is reused while the files it was built from are unchanged, and `apply` never 
 - **Regression guard:** the existing roadmap-view, roadmap-action, roadmap-map, queue-add-link and
   page logic tests pass unchanged.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q` on `tests/test_roadmap_view.py`, `test_dashboard_roadmap_actions.py`,
+  `test_queue_add_links.py`, `test_roadmap_map.py`, `test_dashboard_roadmap.py` and
+  `test_dashboard_assets.py`: 236 passed. `tests/test_dashboard_page_logic.py`: 21 passed.
+- `python3 tools/test_tiers.py --check`: exit 0. The affected tests were left to gating.
+- Timing, one process per run, `roadmap_actions.plan` form `add` for `SPEC-0411` (the one spec row
+  offering Add to queue), token minting stubbed, six calls, median of the last five. Corpus: this
+  worktree's `docs/specs` with the normal data dir (552 campaigns); `specs_dir` and `nw_checkout`
+  were set to the worktree so that the base and changed code read the same files.
+  - Before (`HEAD` sources), two runs: **1.111 s** and **1.233 s**.
+  - After, the same two runs: **0.075 s** and **0.084 s** (first, cold call 0.24 to 0.37 s).
+- Equivalence on the same corpus: the add answer from `add_row` (and `needs` without a live
+  campaign) against `action_blocker` on the built row, 28 listed specs compared, 0 differences.
+- Not run here: the post-merge browser check.
+
 ## Rollout / migration
 
 No data migration. Restart the dashboard to load the server change.
@@ -173,10 +189,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
