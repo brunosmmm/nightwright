@@ -60,6 +60,15 @@ def test_writes_are_audited_and_expire_the_cache(world, monkeypatch):
     assert expired == [{"wrote": True}] * 2
 
 
+def test_a_refusal_expires_the_cache(world, monkeypatch):
+    cfg, srv = world
+    expired = []
+    monkeypatch.setattr(srv.srv.cache, "expire", lambda **kw: expired.append(kw))
+    set_state(cfg, "C", "OPENING")
+    assert post(srv, "plan", MOVE)[0] == 409
+    assert expired == [{"wrote": True}]
+
+
 def test_refusals_change_nothing(world):
     cfg, srv = world
     token = post(srv, "plan", MOVE)[1]["plan_token"]

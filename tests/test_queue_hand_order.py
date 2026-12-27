@@ -325,3 +325,52 @@ def test_the_order_facts_mark_a_moved_campaign(cfg, state, moved, locked):
     OF._add_schedule_facts(entry, {**S.read_state(cfg, "A"),
                                    "place": {"band": 3, "seq": 1, "moved": moved}}, None)
     assert entry["place_locked"] is locked
+
+
+@pytest.mark.parametrize("all_", [False, True], ids=["last", "all"])
+def test_undo_restores_held_campaigns_too(abcd, all_):
+    OH.move(abcd, "C", "A")                      # CABD
+    OH.move(abcd, "D", "C")                      # DCAB
+    set_state(abcd, "C", "PARKED")
+    set_state(abcd, "B", "OPENING")
+    OH.undo(abcd, all_=all_)
+    set_state(abcd, "C", "QUEUED")
+    set_state(abcd, "B", "QUEUED")
+    if all_:
+        assert order(abcd) == "ABCD" and all(place(abcd, c) is None for c in "ABCD")
+    else:
+        assert order(abcd) == "CABD"
+        assert [place(abcd, c)["seq"] for c in "CABD"] == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize("all_,state", [(False, "PARKED"), (True, "PARKED"), (False, "OPENING")])
+def test_undo_unplaces_a_held_campaign_the_entry_does_not_name(cfg, all_, state):
+    add(cfg, "A")
+    add(cfg, "B")
+    OH.move(cfg, "B", "A")                       # the entry that undo takes: no C in it
+    add(cfg, "C")
+    add(cfg, "D")
+    OH.move(cfg, "D", "B")                       # places C
+    set_state(cfg, "D", "MERGED")                # that entry is pruned
+    assert place(cfg, "C")
+    set_state(cfg, "C", state)
+    OH.undo(cfg, all_=all_)
+    assert place(cfg, "C") is None
+    set_state(cfg, "C", "QUEUED")
+    assert order(cfg) == "ABC"
+
+
+def test_an_opening_campaign_keeps_its_rank_through_a_move(abcd):
+    OH.move(abcd, "C", "B")                      # ACBD
+    set_state(abcd, "C", "OPENING")
+    OH.move(abcd, "D", "A")                      # D A B, C still after A
+    assert place(abcd, "C")["seq"] == 3
+    set_state(abcd, "C", "QUEUED")
+    assert order(abcd) == "DACB"
+
+
+def test_a_change_for_a_human_is_a_persons(abcd):
+    OH.move(abcd, "C", "A")
+    Q.apply_prioritize(abcd, Q.plan_prioritize(abcd, "C", 5, by="conductor", for_human=True))
+    assert place(abcd, "C") is None and order(abcd) == "ABDC"
+    assert OH.load_moves(abcd) == []

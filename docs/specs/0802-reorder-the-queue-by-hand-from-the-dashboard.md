@@ -258,6 +258,13 @@ with `waits.join` (SPEC-0269). `tests/test_test_waits.py`, `tests/test_queue_han
 `tests/test_dashboard_order_actions.py` then passed (45 tests). That gate stopped at its first
 failure, so the rest of its selection is still to be run by the next gate.
 
+After the test review, tests were added for Undo with parked and opening campaigns, an opening
+campaign through a move, a drag in the whole list, a removed place in the recorder, a `--for-human`
+change and a refusal's cache expiry. `tests/test_queue_hand_order.py`,
+`tests/test_dashboard_order_actions.py`, `tests/test_forecast_log.py`, `tests/test_test_waits.py`
+and `tests/js/page_logic.test.js` passed. The three major findings' tests were each seen to fail
+with the behavior removed. No product code changed.
+
 - AC1: `test_queue_hand_order.py::test_move_first_last_and_between`,
   `::test_move_across_groups_takes_the_band_of_the_neighbour_and_keeps_priority`,
   `::test_without_places_the_order_is_priority_then_age`,
@@ -271,7 +278,9 @@ failure, so the rest of its selection is still to be run by the next gate.
 - AC6: `test_order_priority.py::test_no_prioritize_for_a_moved_campaign`,
   `::test_a_prioritize_that_would_pass_a_moved_campaign_is_locked`
 - AC7: `test_queue_hand_order.py::test_undo_last_and_undo_all`,
-  `::test_undo_makes_a_later_arrival_unplaced_again`
+  `::test_undo_makes_a_later_arrival_unplaced_again`,
+  `::test_undo_restores_held_campaigns_too`,
+  `::test_undo_unplaces_a_held_campaign_the_entry_does_not_name`
 - AC8: `test_order_priority.py::test_newest_of_idea_and_the_estimate`,
   `::test_an_estimate_drops_the_place_of_an_unmoved_campaign`
 - AC9: `test_dashboard_order_actions.py::test_writes_are_audited_and_expire_the_cache`,
@@ -279,7 +288,9 @@ failure, so the rest of its selection is still to be run by the next gate.
 - AC10: `test_forecast_log.py::test_a_changed_place_starts_a_computation_without_the_gap`,
   `test_dashboard_snapshot.py::test_the_backlog_follows_a_move_and_lists_it`
 - AC11: `page_logic.test.js` "SPEC-0802 the row's hover…", "…a drag down and up…",
-  "…a press that moves under 6px…", "…the list is not redrawn during a drag…"
+  "…a press that moves under 6px…", "…the list is not redrawn during a drag…",
+  "…a row of the whole list can be dragged…", "…a wait for you also says it keeps waiting",
+  "…the release of a drag, also after Escape, is no click"
 - AC12: `page_logic.test.js` "SPEC-0802 the head: the trigger only with a listed move…"
 - AC13: `test_dashboard_layout.py::test_home_fits_one_screen_and_stacks_on_a_phone`,
   `::test_the_moves_panel_is_inside_the_window`

@@ -6673,3 +6673,40 @@ test("SPEC-0802 a stale CSRF value is read again; an emptied record closes the p
   assert.equal(t.pv(), "");
   assert.ok(!t.head().textContent.includes("You changed the order"));
 });
+
+test("SPEC-0802 a row of the whole list can be dragged, and the list stays open", async () => {
+  const rows = Array.from({ length: 90 }, (_, i) => qhRow(i + 1));
+  const t = await qhPage(qhSnap([], rows));
+  t.trigger("list:q").click();
+  const inList = (n) => t.find("h-pv", (e) => e.attrs && e.attrs["data-cid"] === `Q${n}`)[0];
+  t.ok2();
+  inList(80).fire("pointerdown", { button: 0, clientX: 0, clientY: 0 });
+  t.move(inList(2), 40);
+  assert.equal(t.ghosts()[0].textContent, "Title 80");
+  assert.ok(t.pv().startsWith("The whole queue"), "the list is still open");
+  assert.ok(inList(2).classList.contains("qover"));
+  t.release();
+  await settled(t);
+  assert.deepEqual(t.posted(), t.both({ form: "move", campaign: "Q80", before: "Q2" }));
+});
+
+test("SPEC-0802 a wait for you also says it keeps waiting", async () => {
+  const t = await qhPage(qhSnap([], [qhRow(1), qhRow(2, { blocked_by: ["waiting on SPEC-2 (x)"] })],
+    { needs_you: [item("Y", { spec_id: "SPEC-2", state: "PARKED" })] }));
+  t.row(2).click();
+  assert.ok(t.pv().includes("It keeps waiting for the work above, wherever it stands."), t.pv());
+});
+
+test("SPEC-0802 the release of a drag, also after Escape, is no click", async () => {
+  const swallowed = (t) => { let n = 0; t.doc.fire("click", { preventDefault: () => { n += 1; } }); return n > 0; };
+  for (const escape of [false, true]) {
+    const t = await qhPage();
+    t.press(1);
+    t.move(t.row(1), 40);                 // over itself: nothing is posted
+    if (escape) t.doc.fire("keydown", { key: "Escape" });
+    t.release();
+    assert.ok(swallowed(t), `escape ${escape}`);
+    await t.clock.advance(1, settle);
+    assert.ok(!swallowed(t), "only the click that the release makes");
+  }
+});

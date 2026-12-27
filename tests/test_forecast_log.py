@@ -415,3 +415,10 @@ def test_a_changed_place_starts_a_computation_without_the_gap(cfg):   # SPEC-080
     rec.tick(cfg)
     finish()
     assert calls == [0, 1, 2]
+    state = S.read_state(cfg, "a")                       # as Undo does
+    state.pop("place")
+    S.write_state(cfg, "a", state, place=True)
+    assert "place" not in S.read_state(cfg, "a")
+    rec.tick(cfg)                                        # the same second: no gap, no interval
+    finish()
+    assert calls == [0, 1, 2, 2]
