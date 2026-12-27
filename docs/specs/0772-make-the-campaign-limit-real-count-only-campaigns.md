@@ -38,7 +38,7 @@ although its project was green and little or no Claude work was running.
 - nw says what every campaign is doing, in the same words and numbers everywhere.
 
 **Non-goals**
-- Changing the limit, or the gate slot pools ([SPEC-0309](./0309-host-wide-gate-slot-limit.md)).
+- Changing the limit, or the gate slot pools ([SPEC-0309](./0309-faster-gates-parallel-pytest-affected-tests-only.md)).
 - Stopping running work to get back under the limit.
 - Which merges a red main holds (IDEA-1851) and drawing wait causes on the dashboard (IDEA-1799).
 
@@ -87,10 +87,21 @@ kept across consecutive Claude phases and dropped when the campaign stops needin
 
 ### The tick
 
-Step 1 (hand out free slots) takes one list: `WAITING` campaigns, campaigns with `slot_wait`, and
-ready `QUEUED` ones, ordered by `slot_order` with the repair of a red project first.
+A campaign **waits without a grant** when `needs_claude` is true and it holds no `slot`, with or
+without `slot_wait`. The tick selects these by that predicate, not by the field.
 
-- `slot_wait`: give the grant. No transition.
+Before handing out slots, every tick, admitting or not, goes over them:
+
+- one with an agent run in flight gets the grant, whatever the count (it starts nothing new);
+- any other that lacks `slot_wait` gets `slot_wait: {since: now}`, so states written before this
+  change, or by a path that missed the invariant, are picked up.
+
+Step 1 (hand out free slots) takes one list: `WAITING` campaigns, the campaigns that wait without a
+grant (park-requested ones left out, as for `WAITING`), and ready `QUEUED` ones, ordered by
+`slot_order` with the repair of a red project first. `slot_key` reads `slot_wait.since` where it
+reads `waiting.since` for a `WAITING` one.
+
+- Waiting without a grant: give the grant, which removes `slot_wait`. No transition.
 - `WAITING`: transition to `resume_to`; give the grant if that state needs one. A `resume_to` that
   needs none continues even with no slot free.
 - `QUEUED` idea or spec campaign: skip it if its project is at `merge.max_finished` and it is not
@@ -98,8 +109,12 @@ ready `QUEUED` ones, ordered by `slot_order` with the repair of a red project fi
   grant.
 - `QUEUED` `merge` or `revert`: admit, with no slot needed or counted.
 
-When the tick does not admit (draining, stopping, `--no-admit`), no grant is given, as `WAITING`
-campaigns are not continued today. Temporary-space pressure stops new admissions only.
+When `_tick` is called with `admit=False`, or the runner is stopping, step 1 gives no grant, as
+`WAITING` campaigns are not continued today. A draining tick still hands out grants; the drain rules
+([SPEC-0229](./0229-runner-exit-paths-and-draining-ticks-with-detached-runs.md),
+[SPEC-0678](./0678-spec-0229-code-changed-drain-starves-freshly.md),
+[SPEC-0750](./0750-a-conflict-resolver-survives-a-runner-restart.md)) decide which steps of a grant
+holder may start. Temporary-space pressure stops new admissions only.
 
 Step 2 (plan) starts an agent step (`write_spec`, `spec_review`, implement, triage, `review`,
 `divergence`, `resolve`) only for a campaign with `slot`. Steps with no agent run (`park`, `gate`,
@@ -119,14 +134,16 @@ the grant, which only step 1 gives.
 
 ### Never stranded
 
-Step 1 visits every campaign that waits for a slot on every admitting tick. A holder never waits
+Step 1 visits every campaign that needs a slot and holds none, and every `WAITING` one, on every
+admitting tick. A holder never waits
 for another campaign: gates, the merge queue and holds all release the slot first. Claude phases
 are bounded by the run timeout, the loop limit and the cost cap. So a slot frees, and within one
 priority the longest wait gets it. A higher priority can still go first, as today.
 
-The first tick after the deploy gives a grant to every campaign with an agent run in flight,
-whatever the count; the others compete in step 1. A campaign adopted with a running agent run
-(SPEC-0750) is treated the same way. Until such runs end, or after the limit is lowered, `working`
+States from before the deploy have neither `slot` nor `slot_wait`. On the first tick, those with an
+agent run in flight get a grant, whatever the count; the others get `slot_wait` and compete in
+step 1. A campaign adopted with a running agent run (SPEC-0750) is treated the same way. Until such
+runs end, or after the limit is lowered, `working`
 may exceed `total` (shown as `over`); no new grant is given meanwhile.
 
 ### Project cap
@@ -144,7 +161,7 @@ A cap of 4 acts in the real pile-ups only (1.8 of 32 hours); 3 would have stoppe
 `slot_summary(cfg, rows)` puts each campaign in at most one bucket, first match:
 
 1. `working`: in `slot_ids`. `held` is the part with no run because the dispatch gate holds it.
-2. `slot_waiting`: `WAITING`, or `slot_wait`.
+2. `slot_waiting`: `WAITING`, or waiting without a grant.
 3. `testing`: `GATING`, or `CLOSING` with a close step in flight (from the lease).
 4. `merge_waiting`: any other `CLOSING`. With the runner down, all of `CLOSING` is here.
 
@@ -166,7 +183,7 @@ Every consumer uses it, or `slot_ids` / `needs_claude`:
 | `forecast.py`, `ordering_facts.py` | a job holds a slot only in stages that need Claude |
 
 Stuck and not-admitted alarms: a campaign waiting for a slot is not stuck or dead for having no
-run. `waiting_not_admitted` covers `slot_wait` as it covers `WAITING`, and fires only when a slot
+run. `waiting_not_admitted` covers campaigns waiting without a grant as it covers `WAITING`, and fires only when a slot
 is free. `ready_not_admitted` does not fire for an item held by the project cap.
 
 ## Alternatives considered
@@ -207,6 +224,11 @@ is free. `ready_not_admitted` does not fire for an item held by the project cap.
       `campaign_slot`; an item held by the project cap is recorded as `other` / `merge_pile`.
 - [ ] AC10. Forecast, order suggestions, roadmap counts and resume previews give gating and closing
       campaigns no slot.
+- [ ] AC11. A campaign that needs a slot, has neither `slot` nor `slot_wait` and has no run in flight
+      (`IMPLEMENTING`, or `CLOSING` with a conflict) gets a grant on the first admitting tick with a
+      free slot.
+- [ ] AC12. A draining tick grants a free slot to a campaign back from gating; a tick with
+      `admit=False` grants none.
 
 ## Test plan
 
@@ -216,9 +238,10 @@ is free. `ready_not_admitted` does not fire for an item held by the project cap.
     `slot_summary` buckets and `text`, with and without a lease; the `merge.max_finished` fallback;
     `plan_resume`, `slot_counts`, forecast and ordering facts (AC7, AC8, AC10).
   - `tests/test_campaign_limit_integration.py` (new, `pytestmark = pytest.mark.integration`): a fake
-    persona queue driven tick by tick: AC1 to AC7 and AC9, the held count checked after every tick;
-    the 08:26 case of the Context (the boardwright item is admitted); the first tick on a state with
-    no grants.
+    persona queue driven tick by tick: AC1 to AC7, AC9, AC11 and AC12, the held count checked after
+    every tick; the 08:26 case of the Context (the boardwright item is admitted); pre-change states
+    (no `slot`, no `slot_wait`, no run in flight) in `IMPLEMENTING` and in `CLOSING` with
+    `closing.resolve`, each given a grant on the first tick with a free slot.
   - Updated: `tests/test_agentic_gating_slots.py` (the transient excess of SPEC-0395 is gone),
     `test_agentic_waiting.py`, `test_agentic_events.py`, `test_agentic_quiet.py`,
     `test_agentic_watchdog_gaps.py`, `test_forecast.py`, `test_roadmap_view.py`,
@@ -231,7 +254,8 @@ is free. `ready_not_admitted` does not fire for an item held by the project cap.
 
 ## Rollout / migration
 
-1. Land in one change. No data migration: states without `slot` are handled by the first tick.
+1. Land in one change. No data migration: the first tick picks up states without `slot` by the
+   predicate and writes `slot_wait` on those without a run (see The tick).
 2. Set [SPEC-0395](./0395-gating-does-not-hold-a-profile-slot.md) to `status: superseded`,
    `superseded_by: SPEC-0772`.
 3. The runner restarts on the code change as usual.
