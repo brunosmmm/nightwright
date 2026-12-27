@@ -2,9 +2,10 @@
 id: SPEC-0796
 title: "Pictures in specs, step 3a: the dashboard draws an idea's part line and pictures"
 short_title: "Dashboard draws a spec's pictures"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1894
 parent: SPEC-0785
 kind: feature
