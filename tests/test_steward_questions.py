@@ -1847,6 +1847,7 @@ TIMED = {"timed_out": True}
     (unnamed(**TIMED), unnamed(**TIMED), True),
     (unnamed(PCB, **TIMED), unnamed(PCB, **TIMED), True),
     (red("t::a", **TIMED), red("t::a", **TIMED), True),
+    (red("t::a", **TIMED), red("t::b", **TIMED), False),             # parsed names count too
     (unnamed(PCB, **TIMED), unnamed(PCB2, **TIMED), False),
     (unnamed(PCB, **TIMED), unnamed(PCB, PCB2, **TIMED), False),     # got further
     (unnamed(**TIMED), unnamed(PCB, **TIMED), False),

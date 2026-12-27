@@ -180,6 +180,7 @@ def test_failure_lines_are_taken_on_the_worker_and_reach_the_coordinator(world, 
 @pytest.mark.parametrize("sent,want", [
     ({}, ()),                                       # an older worker
     ({"failure_lines": []}, ()),
+    ({"failure_lines": None}, ()),
     ({"failure_lines": ["tests/a.ts > adds"]}, ("tests/a.ts > adds",))])
 def test_a_gate_frame_rebuilds_failure_lines(tmp_path, sent, want):
     from nightwright.agentic import remote_gates as RG

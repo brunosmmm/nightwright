@@ -177,6 +177,9 @@ further than the other before it was killed.
 
 - `uv run pytest -q -n 4 tests/test_agentic_gate_results.py tests/test_agentic_gates.py
   tests/test_steward_questions.py tests/test_remote_gates.py`: 423 passed.
+- After review: added a timeout case with differing parsed test names (AC6), a `null`
+  `failure_lines` frame and an unresolvable root; `tests/test_steward_questions.py`,
+  `tests/test_agentic_gate_results.py` and `tests/test_remote_gates.py` passed.
 - `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
 - The affected tests and the other suites were left to gating.
 - AC1: `tests/test_agentic_gate_results.py::test_failure_line_forms_with_and_without_color`,

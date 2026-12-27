@@ -221,3 +221,10 @@ def test_failure_lines_of_an_empty_unreadable_or_binary_log(tmp_path):
     log = tmp_path / "raw.log"
     log.write_bytes(b"\xff\xfe junk\nFAIL: test_\xff\nFAIL: test_ok\n")
     assert GR.failure_lines(log, tmp_path / "wt") == ["test_ok", "test_\ufffd"]
+
+
+def test_failure_lines_when_the_root_cannot_be_resolved(tmp_path, monkeypatch):
+    def refuse(self, *a, **kw):
+        raise OSError("no")
+    monkeypatch.setattr(GR.Path, "resolve", refuse)
+    assert _lines(tmp_path, f"FAIL {tmp_path}/wt/tests/a.ts > x\n") == ["tests/a.ts > x"]
