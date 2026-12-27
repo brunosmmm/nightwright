@@ -186,7 +186,7 @@ the ten old campaigns until those records change.
 
 ## Split remainders
 
-- Links set at creation and enforced — the part of SPEC-0677's remainder that SPEC-0707 did not
+- IDEA-1768 — Links set at creation and enforced — the part of SPEC-0677's remainder that SPEC-0707 did not
   build. `nw queue add` checks an item's links and takes `--set-epic ID` or `--no-epic` to write an
   idea's epic (the existing `--epic ID` keeps its meaning, each item it expands to is checked, and
   `--set-epic` with `--epic` is refused); items created before the ship date queue with a warning;
@@ -196,12 +196,12 @@ the ten old campaigns until those records change.
   `updated`, checkbox ticks, `### Test record`, `### As shipped`, `## Clock Log`), also ignoring
   `superseded_by`, `short_title`, `size` and `tone`; the rule lives in `spec_links.py`, shared by
   linter and close step, and each case is tested. (needs: none)
-- Identity in machine documents — the record as a nested `identity` object in the snapshot, backlog,
+- IDEA-1769 — Identity in machine documents — the record as a nested `identity` object in the snapshot, backlog,
   escalation, spec review, campaign and roadmap documents (existing keys unchanged), `members` on
   roadmap epic rows, one index per document, and a test that a request-sourced campaign's commits,
   branch and PR title carry no idea id. Check first what SPEC-0681, SPEC-0682 and SPEC-0692 already
   added. (needs: none)
-- Spec status finds a spec on a campaign branch — `nw spec status` looks in live campaign worktrees
+- IDEA-1770 — Spec status finds a spec on a campaign branch — `nw spec status` looks in live campaign worktrees
   and `nw/*` branches of the same project, reports `branch` and `campaign`, and refuses `--set`.
   (needs: none)
 
