@@ -47,18 +47,31 @@ def later(seconds):
 
 
 def park(cfg, cid, detail="pcb updated itself to 2.1.0", reason="implementer_blocked",
-         **extra):
+         gate=None, **extra):
     S.create_campaign(cfg, {"id": cid, "spec_id": f"SPEC-{cid[-4:]}", "project": "Demo",
                             "kind": "spec", "state": "IMPLEMENTING", "counters": {},
                             "repo": {"root": cfg["data_dir"]}, **extra})
+    if gate is not None:
+        log_gate(cfg, cid, *gate)
     st = S.read_state(cfg, cid)
     Q._park(cfg, st, reason, detail, "IMPLEMENTING")
     assert S.read_state(cfg, cid)["state"] == "PARKED"
     return cid
 
 
-def ask(cfg, *cids, cause=None, **kw):
-    return M.send(cfg, to=ADDR, frm="conductor", kind="question", text="which pcb?",
+def red(*tests, name="test", **fields):
+    """One failed required gate result naming `tests`."""
+    return {"name": name, "required": True, "ok": False, "timed_out": False,
+            "summary": {"failing": list(tests)}, **fields}
+
+
+def log_gate(cfg, cid, *results, ok=False):
+    S.append_event(cfg, cid, "gate", {"gate_seq": 1, "ok": ok, "started_at": S.now_iso(),
+                                      "duration_s": 0.0, "results": list(results)})
+
+
+def ask(cfg, *cids, cause=None, text="which pcb?", **kw):
+    return M.send(cfg, to=ADDR, frm="conductor", kind="question", text=text,
                   campaign=cids[0], campaigns=list(cids) if len(cids) > 1 else None,
                   cause_key=cause, **kw)
 
@@ -388,9 +401,7 @@ def clock_ahead(monkeypatch, seconds):
 
 
 def resume(cfg, cid):
-    st = S.read_state(cfg, cid)
-    st["state"] = "IMPLEMENTING"
-    S.write_state(cfg, cid, st)
+    Q._transition(cfg, S.read_state(cfg, cid), "IMPLEMENTING", "resumed")
 
 
 def wait_on_steward(cfg, cid):
@@ -412,17 +423,19 @@ def test_the_answer_still_covers_the_cause_after_its_campaign_left(cfg, sibling)
     assert not ESC.list_all(cfg)
 
 
-def test_an_answer_naming_a_departed_campaign_withdraws_the_record(cfg):
+def test_an_answer_naming_a_departed_campaign_covers_nothing(cfg, monkeypatch):
+    """SPEC-0778 §2"""
     a, b = park(cfg, "BW-0001"), park(cfg, "BW-0002")
     ask(cfg, a, cause="x")
     ask(cfg, b, cause="x")
     SQ.tick(cfg, later(601))
     resume(cfg, a)
     SQ.tick(cfg, later(602))
+    clock_ahead(monkeypatch, 5)
     answer(cfg, campaign=a)
     SQ.tick(cfg, later(603))
-    SQ.tick(cfg, later(5000))
-    assert not silent(cfg) and len(ESC.list_all(cfg)) == 1
+    rec, = silent(cfg)
+    assert rec["campaigns"] == [b] and len(ESC.list_all(cfg)) == 1
 
 
 @pytest.mark.parametrize("which", ["re-parked", "new"])
@@ -783,16 +796,15 @@ def test_later_no_reply_withdraws(cfg, how):
     a = park(cfg, "BW-0001")
     q = ask(cfg, a, cause="x")
     reply(cfg, "--re", q["id"])
-    if how == "cause":
+    if how == "cause":                                  # a question the record does not hold
         b = park(cfg, "BW-0002")
-        ask(cfg, b, cause="x")
+        other = ask(cfg, b, cause="x")
         resume(cfg, b)
-        args = ["--campaign", b]
     else:
         args = ["--re", q["id"]] if how == "question" else ["--campaign", a]
     before = snapshot(cfg, a)
     if how == "cause":
-        M.send(cfg, to="conductor", frm=ADDR, kind="answer", text="done", campaign=b,
+        M.send(cfg, to="conductor", frm=ADDR, kind="answer", text="done", re=other["id"],
                needs_user="no")
     else:
         reply(cfg, *args, needs="no", text="the wait is over")
@@ -1007,3 +1019,204 @@ def test_a_new_cause_key_keeps_the_listed_record(cfg):
     assert reply(cfg, "--re", q["id"])["escalations"] == got["escalations"]
     rec, = asks_records(cfg)
     assert rec["cause_key"] == cause and q["id"] in rec["questions"]
+
+
+# ---- SPEC-0778: what a message covers, and parks failing the same tests -------------------------
+
+def causes(cfg):
+    return {c: p["cause"] for c, p in SQ.parks(cfg, S.list_campaigns(cfg)).items()}
+
+
+@pytest.mark.parametrize("both,second,shared", [
+    ({}, {}, True),
+    ({}, {"tests": ["t::b"]}, False),
+    ({}, {"reason": "gates_failed"}, False),
+    ({"timed_out": True}, {}, False),
+    ({"infra": "disk"}, {}, False),
+    ({"infra_error": "no log"}, {}, False),
+    ({"summary": None}, {}, False),
+    ({"summary": {"failing": []}}, {}, False)])
+def test_the_gate_key(cfg, both, second, shared):
+    for i, extra in ((1, {}), (2, second)):
+        kw = {"reason": extra.get("reason", "implementer_blocked")}
+        park(cfg, f"BW-000{i}", f"wording {'one' if i == 1 else 'two'}", **kw,
+             gate=[red(*extra.get("tests", ["t::a"]), **both),
+                   red(name="lint", required=False)])          # an optional gate is not read
+    first, other = causes(cfg).values()
+    assert (first == other) is shared
+    assert first.startswith("auto-" if both else "gate-")
+
+
+def test_the_gate_key_reads_only_the_run_before_the_park(cfg):
+    a = park(cfg, "BW-0001", gate=[red("t::a")])
+    assert causes(cfg)[a].startswith("gate-")
+    Q._park(cfg, S.read_state(cfg, a), "implementer_blocked", "again", "IMPLEMENTING")
+    assert causes(cfg)[a].startswith("auto-")           # no run since the previous park
+    resume(cfg, a)
+    log_gate(cfg, a, red("t::a"))
+    log_gate(cfg, a, ok=True)                           # the newest run is green
+    Q._park(cfg, S.read_state(cfg, a), "implementer_blocked", "green", "IMPLEMENTING")
+    assert causes(cfg)[a].startswith("auto-")
+
+
+def three_wordings(cfg, cause=None):
+    cids = [park(cfg, f"BW-000{i}", detail, gate=[red("t::a")]) for i, detail in
+            enumerate(("the pcb test is red", "tool update broke a test", "cannot proceed"), 1)]
+    for cid in cids:
+        ask(cfg, cid, cause=cause)
+    return cids
+
+
+@pytest.mark.parametrize("cause", [None, "pcb-tool"])
+def test_differently_worded_parks_of_one_test_are_one_cause(cfg, cause):
+    cids = three_wordings(cfg, cause)
+    got = set(causes(cfg).values())
+    assert len(got) == 1 and (got == {cause} if cause else got.pop().startswith("gate-"))
+    SQ.tick(cfg, later(601))
+    rec, = silent(cfg)
+    assert rec["campaigns"] == cids
+
+
+def test_one_answer_about_one_covers_all_three(cfg):
+    cids = three_wordings(cfg)
+    answer(cfg, campaign=cids[1])
+    SQ.tick(cfg, later(601))
+    assert not ESC.list_all(cfg)
+
+
+@pytest.mark.parametrize("kind", [SQ.KIND, SQ.ASKS])
+def test_a_message_about_a_departed_campaign_touches_no_record(cfg, monkeypatch, kind):
+    """Finding a30807d9bb1b"""
+    a, b = park(cfg, "BW-0001"), park(cfg, "BW-0002")          # one text key
+    resume(cfg, a)
+    if kind == SQ.KIND:
+        ask(cfg, b)
+        SQ.tick(cfg, later(601))
+    else:
+        reply(cfg, "--campaign", b)
+    clock_ahead(monkeypatch, 5)
+    M.send(cfg, to="conductor", frm=ADDR, kind="answer", text="done", campaign=a,
+           needs_user="no")
+    SQ.tick(cfg, later(602))
+    rec, = ESC.list_all(cfg, "open")
+    assert rec["kind"] == kind and rec["campaigns"] == [b] and len(ESC.list_all(cfg)) == 1
+
+
+def test_an_inferred_campaign_adds_nothing_to_a_reply(cfg):
+    a, b = park(cfg, "BW-0001"), park(cfg, "BW-0002", "the disk is full")
+    q = ask(cfg, a)
+    ask(cfg, b)
+    M.send(cfg, to="conductor", frm=ADDR, kind="answer", text="ok", re=q["id"], campaign=b,
+           campaign_from="text")
+    SQ.tick(cfg, later(601))
+    rec, = silent(cfg)
+    assert rec["campaigns"] == [b]
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_a_reply_to_a_cause_question_covers_that_cause(cfg, monkeypatch, named):
+    if named:
+        a = park(cfg, "BW-0001")
+        q = ask(cfg, a, cause="x")
+        resume(cfg, a)
+    else:
+        q = M.send(cfg, to=ADDR, frm="conductor", kind="question", text="?", cause_key="x")
+    b = park(cfg, "BW-0002", "the disk is full")
+    ask(cfg, b, cause="x")
+    SQ.tick(cfg, later(601))
+    assert silent(cfg)
+    clock_ahead(monkeypatch, 5)
+    answer(cfg, re=q["id"])
+    SQ.tick(cfg, later(602))
+    assert not silent(cfg)
+    clock_ahead(monkeypatch, 10)                        # a park newer than the reply
+    c = park(cfg, "BW-0003", "cannot proceed")
+    ask(cfg, c, cause="x")
+    SQ.tick(cfg, later(700))
+    rec, = silent(cfg)
+    assert rec["campaigns"] == [c]
+
+
+def test_a_late_answer_drops_only_the_parks_it_covers(cfg, monkeypatch):
+    a = park(cfg, "BW-0001")
+    ask(cfg, a, text="which pcb for one?")
+    with monkeypatch.context() as m:
+        clock_ahead(m, 10)
+        b = park(cfg, "BW-0002")
+        ask(cfg, b, text="which pcb for two?")
+    SQ.tick(cfg, later(700))
+    rec, = silent(cfg)
+    assert rec["campaigns"] == [a, b] and "which pcb for one?" in rec["question"]
+    mails = len(M.read_inbox(cfg, "human"))
+    with monkeypatch.context() as m:                    # sent before `b` parked
+        clock_ahead(m, 5)
+        answer(cfg, campaign=a)
+    SQ.tick(cfg, later(701))
+    rec, = silent(cfg)
+    assert rec["campaigns"] == [b] and "which pcb for one?" not in rec["question"]
+    assert "The conductor asked: which pcb for two?" in rec["question"]
+    assert len(M.read_inbox(cfg, "human")) == mails
+    clock_ahead(monkeypatch, 20)
+    msg = answer(cfg, campaign=b)
+    SQ.tick(cfg, later(702))
+    gone, = silent(cfg, "withdrawn")
+    assert not silent(cfg) and msg["id"] in gone["withdrawn"]["reason"]
+
+
+def test_a_question_after_the_answer_keeps_the_park_listed(cfg, monkeypatch):
+    a = park(cfg, "BW-0001")
+    ask(cfg, a)
+    SQ.tick(cfg, later(601))
+    with monkeypatch.context() as m:
+        clock_ahead(m, 5)
+        answer(cfg, campaign=a)
+    clock_ahead(monkeypatch, 10)
+    ask(cfg, a)
+    SQ.tick(cfg, later(602))
+    assert silent(cfg)[0]["campaigns"] == [a]
+
+
+def test_a_dropped_campaigns_question_leaves_the_text(cfg):
+    a, b, c, d = (park(cfg, f"BW-000{i}") for i in (1, 2, 3, 4))
+    ask(cfg, a, text="about one?")
+    ask(cfg, b, c, text="about two and three?")
+    wait_on_steward(cfg, d)
+    SQ.tick(cfg, later(601))
+    rec, = silent(cfg)
+    assert rec["campaigns"] == [a, b, c, d] and "asked: about one?" in rec["question"]
+    for gone, want in ((a, "about two and three?"), (b, "about two and three?"),
+                       (c, "decision wait (parked.x): the steward has it")):
+        resume(cfg, gone)
+        SQ.tick(cfg, later(602))
+        rec, = silent(cfg)
+        assert f"The conductor asked: {want}" in rec["question"]
+        assert "about one?" not in rec["question"]
+    ask(cfg, d, text="about four?")                     # a first mail replaces the decision
+    SQ.tick(cfg, later(603))
+    assert "The conductor asked: about four?" in silent(cfg)[0]["question"]
+
+
+@pytest.mark.parametrize("old_text", [False, True])
+def test_a_park_joins_the_record_that_lists_its_cause(cfg, monkeypatch, old_text):
+    a = park(cfg, "BW-0001", "one wording", gate=[red("t::a")])
+    ask(cfg, a)
+    with monkeypatch.context() as m:                    # filed by the text key, as before
+        m.setattr(SQ, "_gate_key", lambda *args: None)
+        SQ.tick(cfg, later(601))
+    rec, = silent(cfg)
+    assert rec["cause_key"].startswith("auto-")
+    if old_text:                                        # a record filed before this spec
+        def as_before(r):
+            r["asked"] = "The conductor asked: the stored one?"
+            for entry in r["parks"].values():
+                del entry["asked"]
+        ESC._mutate(cfg, rec["id"], as_before)
+    mails = len(M.read_inbox(cfg, "human"))
+    b = park(cfg, "BW-0002", "another wording", gate=[red("t::a")])
+    ask(cfg, b)
+    SQ.tick(cfg, later(602))
+    SQ.tick(cfg, later(5000))
+    got, = ESC.list_all(cfg)
+    assert got["id"] == rec["id"] and got["campaigns"] == [a, b]
+    assert ("the stored one?" in got["question"]) is old_text
+    assert len(M.read_inbox(cfg, "human")) == mails

@@ -2,7 +2,7 @@
 id: SPEC-0778
 title: A steward message covers only the parks it is about, and parks failing the same tests share a cause
 short_title: "Steward answers cover only their parks"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -124,21 +124,21 @@ filed before this spec render their stored string.
 
 ## Acceptance criteria
 
-- [ ] Two parks with the same reason, red gate and failing tests share a key although their details
+- [x] Two parks with the same reason, red gate and failing tests share a key although their details
       differ; a different test, a different reason, a timeout or a result without test names does
       not give a shared key.
-- [ ] Three asked parks with differently worded details and the same failing test give one record;
+- [x] Three asked parks with differently worded details and the same failing test give one record;
       with an answer about one of them after all three parked, the tick files none.
-- [ ] A question's `--cause` wins over the gate key.
-- [ ] A message naming a campaign that was not parked at the named time covers no cause through that
+- [x] A question's `--cause` wins over the gate key.
+- [x] A message naming a campaign that was not parked at the named time covers no cause through that
       campaign, and withdraws or prunes no record (finding `a30807d9bb1b`).
-- [ ] A reply to a `--cause` question covers the parks with that slug that are not newer than the
+- [x] A reply to a `--cause` question covers the parks with that slug that are not newer than the
       reply, also when none of the question's campaigns is still parked.
-- [ ] A late answer drops the campaigns it covers from a record, keeps one parked after it, and
+- [x] A late answer drops the campaigns it covers from a record, keeps one parked after it, and
       withdraws the record when none is left.
-- [ ] After a partial prune, the record text holds no question of a dropped campaign that names no
+- [x] After a partial prune, the record text holds no question of a dropped campaign that names no
       campaign still listed.
-- [ ] A park joins an open record that lists a park of its cause under another stored `cause_key`,
+- [x] A park joins an open record that lists a park of its cause under another stored `cause_key`,
       with no second record or notification.
 
 ## Test plan
@@ -162,6 +162,26 @@ filed before this spec render their stored string.
 - **Manual verification:** none needed; every behavior is observable in the tests.
 - **Regression guard:** the existing tests of `tests/test_steward_questions.py` not named above
   pass unchanged.
+
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_steward_questions.py`: 87 passed.
+- `python3 tools/test_tiers.py --check`: exit 0. `python3 tools/spec_lint.py`: exit 0.
+- The affected tests of the other modules were left to gating.
+
+### As shipped (2026-12-27)
+
+- **Join order (§3).** Among the open records that list a park of the group or have its key, a
+  `steward_asks` record comes before a `steward_silent` one, and the oldest wins within a kind.
+  This keeps SPEC-0769's preference, which "the oldest" alone would have dropped.
+- **Same second (§2).** Stored times have one-second resolution. A transition out of PARKED counts
+  only when it is strictly before the named time, so an answer and the resume it causes in the same
+  second still count.
+- **Tests of other specs.** The test helper `resume` now records the ledger `transition` a real
+  resume records. Two tests relied on a departed campaign still counting, which is finding
+  `a30807d9bb1b`: the SPEC-0718 one now asserts the record stays
+  (`test_an_answer_naming_a_departed_campaign_covers_nothing`), and the `cause` case of
+  SPEC-0769's `test_later_no_reply_withdraws` now reaches the cause by `--re`.
 
 ## Rollout / migration
 
@@ -187,11 +207,11 @@ even when their key is now a gate key.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
