@@ -662,7 +662,10 @@ def _project_ledger_event(ev: dict, st: dict, sett: dict, warned: bool):
             return "admitted", {"from": "WAITING", "to": to}
         if to == "MERGED":
             close = st.get("close") or {}
-            return "merged", {k: close.get(k) for k in ("merged_sha", "gate_head", "gate_worker")}
+            return "merged", {**{k: close.get(k)
+                                 for k in ("merged_sha", "gate_head", "gate_worker")},
+                              **({"red_allowed": close["red_allowed"]}       # SPEC-0770
+                                 if close.get("red_allowed") else {})}
         if to == "HANDED_OFF":
             return "handed_off", {"pr_url": (st.get("close") or {}).get("pr_url")}
         if to == "ABANDONED":

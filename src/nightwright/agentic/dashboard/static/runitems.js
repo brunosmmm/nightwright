@@ -158,8 +158,11 @@
     return { icon: "▶", text: "Resumed" + (e.by ? " by " + e.by : "") + (e.to ? " to " + e.to : ""), detail: e.note || "" };
   }
   function closeStep(e) {
+    var red = e.red_allowed;
     return { icon: "✓", tone: "good", text: "Closed" + (e.mode ? ", " + words(e.mode) : ""),
-             detail: [short(e.merged_sha), e.pr_url].filter(Boolean).join(" ") };
+             detail: [short(e.merged_sha), e.pr_url,
+                      red && "merged while main was red (episode " + red.episode + "): " + red.why]
+               .filter(Boolean).join(" ") };
   }
 
   /* a bar per round, with two or more rounds; `value(n)` is `{value, text, tone}` or null */

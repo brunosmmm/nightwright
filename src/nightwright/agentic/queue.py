@@ -69,6 +69,7 @@ from . import persona_gate as PG
 from . import personas as PS
 from . import provenance as PV
 from . import project as P
+from . import red_area as RA
 from . import redmain as RM
 from . import remote_jobs as RJ
 from . import remote_personas as RPS
@@ -4423,9 +4424,12 @@ def _gate_committed(state: dict, rec: dict) -> bool:
 def _do_prepare_close(ctx: _Ctx, state: dict) -> StepResult:
     """The close's worktree phase (SPEC-0220): worker-safe, no main-checkout writes."""
     res = StepResult(state["id"], Step("close"), "CLOSING")
-    held = CL.close_hold(ctx.cfg, state, ctx.project(state))       # SPEC-0420: red base
+    verdicts: list = []                                             # SPEC-0770
+    held = CL.close_hold(ctx.cfg, state, ctx.project(state), compute=True,
+                         seen=verdicts)                             # SPEC-0420: red base
     if held:
-        res.prepared = CL.PreparedClose(outcome=CL.CloseOutcome("CLOSING", held=held))
+        res.prepared = CL.PreparedClose(outcome=CL.CloseOutcome("CLOSING", held=held),
+                                        red_area=verdicts[-1] if verdicts else None)
         return res
     # SPEC-0207: file the follow-up ideas first; the filer never raises, and its events and
     # summary reach `_apply` whether or not the close then succeeds.
@@ -4434,7 +4438,8 @@ def _do_prepare_close(ctx: _Ctx, state: dict) -> StepResult:
     try:
         may = ctx.may_run_local.get(state["id"])          # SPEC-0667
         res.prepared = CL.prepare_close(ctx.cfg, state, ctx.project(state), stop=ctx.stop,
-                                        **({} if may is None else {"may_run_local": may}))
+                                        **({} if may is None else {"may_run_local": may}),
+                                        **({"red_area": verdicts[-1]} if verdicts else {}))
     except (GitError, ValueError, OSError) as e:
         res.error = getattr(e, "tail", None) or str(e)
     except Exception as e:                      # nothing may drop the filer's events
@@ -4962,6 +4967,8 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
             # must not send the campaign to TRIAGING; the next run redoes the close
             row["to"], row["reason"] = "CLOSING", "interrupted"
             return row
+        if res.prepared is not None and res.prepared.red_area is not None:      # SPEC-0770
+            state["closing"] = {**(state.get("closing") or {}), "red_area": res.prepared.red_area}
         held = res.prepared.outcome.held if res.prepared is not None \
             and res.prepared.outcome is not None else None
         if held and not res.error:                       # SPEC-0420: no attempt, no park
@@ -8143,11 +8150,11 @@ def _repo_root(state: dict) -> str | None:
     return (state.get("repo") or {}).get("root")
 
 
-def close_train(states, close_flights) -> dict[str, list[str]]:
+def close_train(states, close_flights, area_held=()) -> dict[str, list[str]]:
     """Pure: `{repo root: [campaign ids in close order]}`. Members are the CLOSING campaigns of
     `states` that are not resolving, in flight or not; a campaign with no root is its own train
     (keyed by its id). Order is `(entered_at, id)`; a member in `close_flights` goes first, so a
-    running close is always the head."""
+    running close is always the head. SPEC-0770: the members of `area_held` go last."""
     groups: dict[str, list[dict]] = {}
     for st in states:
         if st.get("state") != "CLOSING" or (st.get("closing") or {}).get("resolve"):
@@ -8156,9 +8163,31 @@ def close_train(states, close_flights) -> dict[str, list[str]]:
         groups.setdefault(root, []).append(st)
     # SPEC-0420: a red-base fix closes ahead of the (held) campaigns that wait for it
     return {root: [s["id"] for s in sorted(members, key=lambda s: (s["id"] not in close_flights,
+                                                                    s["id"] in area_held,
                                                                     not _fixes_red_base(s),
                                                                     *_train_key(s)))]
             for root, members in groups.items()}
+
+
+def _area_held(cfg, states) -> set:
+    """SPEC-0770: the CLOSING campaigns whose recorded verdict still holds them: they close after
+    the others, which may merge through the red base."""
+    out, reds = set(), {}
+    for st in states:
+        verdict = (st.get("closing") or {}).get("red_area")
+        if st.get("state") != "CLOSING" or not isinstance(verdict, dict) \
+                or verdict.get("allowed") is not False:
+            continue
+        project = st.get("project")
+        try:
+            if project not in reds:
+                reds[project] = RM.read(cfg, project)
+            red = reds[project]
+            if red and red.get("open") and RA.matches(verdict, red, st):
+                out.add(st["id"])
+        except Exception:       # an unreadable verdict keeps its place
+            pass
+    return out
 
 
 def _fixes_red_base(state: dict) -> bool:
@@ -8555,7 +8584,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
                    if fl.tasks and fl.tasks[0][0].kind == "close"}
     members = {s["id"]: s for s in items}
     members.update((s["id"], s) for s in busy)
-    trains = close_train(members.values(), set(close_roots))
+    trains = close_train(members.values(), set(close_roots), _area_held(cfg, members.values()))
     train_pos = {cid: (ids[0], i) for ids in trains.values() for i, cid in enumerate(ids)}
     gate_starts = _gate_starts(ctx, pool, busy, admitted_ids, flying)
     exclusive_held = {side: _exclusive_held(ctx, pool, busy, side)   # SPEC-0507: closes yield

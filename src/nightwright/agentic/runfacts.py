@@ -259,6 +259,14 @@ def _divergence(ev, n) -> dict:
     return {**_head(ev), "round": n, "signals": [_clean(s) for s in names if isinstance(s, str)]}
 
 
+def _close(ev) -> dict:
+    out = {**_head(ev), **{k: _clean(ev.get(k)) for k in ("mode", "merged_sha", "pr_url")}}
+    red = ev.get("red_allowed")
+    if isinstance(red, dict):               # SPEC-0770: merged while main was red
+        out["red_allowed"] = {"episode": red.get("episode"), "why": _clean(red.get("why"))}
+    return out
+
+
 def facts(state, events, *, now, reviewers=()) -> dict:
     """The facts of the campaign with `state` and ledger `events`; an open visit ends at `now`.
     `reviewers` names further reviewer personas (project-declared ones)."""
@@ -290,7 +298,6 @@ def facts(state, events, *, now, reviewers=()) -> dict:
         "spec_reviews": in_round("spec_review", _spec_review),
         "triages": in_round("triage", _triage),
         "divergences": in_round("loop_divergence", _divergence),
-        "closes": [{**_head(e), **{k: _clean(e.get(k)) for k in ("mode", "merged_sha", "pr_url")}}
-                   for e in of("close")],
+        "closes": [_close(e) for e in of("close")],
         "followups": [{**_head(e), "idea_id": _clean(e.get("idea_id"))} for e in of("followup")],
     }

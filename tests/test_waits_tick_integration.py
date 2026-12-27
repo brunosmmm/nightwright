@@ -154,7 +154,7 @@ def test_red_base_and_close_train(opened, monkeypatch, member_held):
     head, member = sorted((S.read_state(cfg, c) for c in (cid, other)), key=Q._train_key)
     head, member = head["id"], member["id"]
     monkeypatch.setattr(Q.CL, "close_hold",
-                        lambda cfg_, st, pcfg: "red" if member_held or st["id"] == head
+                        lambda cfg_, st, pcfg, **kw: "red" if member_held or st["id"] == head
                         else None)
     Q.tick(cfg)                  # single shot: the head's held close is applied in the tick
     Q.tick(cfg)

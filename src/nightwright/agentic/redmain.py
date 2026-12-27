@@ -7,7 +7,8 @@ campaign (priority 1, full suite, a generated brief), localize the culprit merge
 over the episode's merges running only the failing test ids, open a `revert` campaign of that
 merge's commit range, or file **one** escalation. While an episode is open, every non-fix close of
 the project is held (`holding`), when it starts and again right before its merge; no commit on the
-base lifts that, only a green (SPEC-0708). A green sentinel (`on_green`) closes the
+base lifts that, only a green (SPEC-0708). One exception (SPEC-0770, `red_area`): every open red is
+from a scheduled job no gate runs and the branch does not touch its area. A green sentinel (`on_green`) closes the
 episode, withdraws its escalation and the legacy "Sentinel red on <project>" records, and the
 tick abandons the fix campaigns it made moot.
 
@@ -40,6 +41,7 @@ MERGES_UNKNOWN_GREEN = 20       # merges considered when the last green sha is u
 MOOT_STATES = ("QUEUED", "WAITING", "OPENING", "IMPLEMENTING", "GATING", "TRIAGING", "REVIEWING",
                "DIVERGENCE_TRIAGE", "PARKED")
 DEFAULTS = {"enabled": True, "fixforward_attempts": 2, "revert": True, "hold_merges": True,
+            "allow_untouched": True,            # SPEC-0770
             "escalate_after_s": 14400, "brief_log_lines": 120,
             "probe_cmd": "uv run pytest -q -p no:cacheprovider", "probe_timeout_s": 900}
 LEGACY_PREFIX = "Sentinel red on "
@@ -53,7 +55,7 @@ def settings(cfg) -> dict:
     raw = ((cfg or {}).get("agentic") or {}).get("red_main")
     raw = raw if isinstance(raw, dict) else {}
     out = dict(DEFAULTS)
-    for key in ("enabled", "revert", "hold_merges"):
+    for key in ("enabled", "revert", "hold_merges", "allow_untouched"):
         if isinstance(raw.get(key), bool):
             out[key] = raw[key]
     for key in ("fixforward_attempts", "brief_log_lines"):
@@ -350,7 +352,8 @@ def on_red(cfg, project, sha, failing, *, root=None, base=None, logs=(), now=Non
     A red of another source while an episode is open changes neither its source nor its failing
     ids: it journals `cadence_deferred` and is kept as the pending triple (`pending_source`,
     `pending_failing`, `pending_sha`; the first pending source wins, a repeat of it refreshes
-    it), promoted by the episode's own green (`on_green`).
+    it), promoted by the episode's own green (`on_green`). SPEC-0770: `deferred_reds` holds
+    every other red source, the third and later ones too.
 
     SPEC-0686: a red at a strict ancestor of the commit a close gate proved green for `source`
     (`gate_cleared`) is a late result of older code: history and a `red_stale` journal line."""
@@ -369,6 +372,9 @@ def on_red(cfg, project, sha, failing, *, root=None, base=None, logs=(), now=Non
             ps = rec.get("pending_source")
             if not ps or ps == source:
                 rec.update(pending_source=source, pending_failing=failing, pending_sha=sha)
+            if "deferred_reds" in rec:      # an older record stays without it (it holds all)
+                rec["deferred_reds"] = {**rec["deferred_reds"],
+                                        source: {"sha": sha, "failing": failing}}
             _hist(rec, f"{source} red at {str(sha)[:10]} deferred behind {source_of(rec)}", now)
             _save(cfg, project, rec)
             deferred = True
@@ -384,6 +390,7 @@ def on_red(cfg, project, sha, failing, *, root=None, base=None, logs=(), now=Non
                    "source": source, "first_red_sha": sha, "last_red_sha": sha,
                    "last_green_sha": green, "failing": failing,
                    "failing_last": failing, "fingerprint": fingerprint(failing), "runs": 1,
+                   "deferred_reds": {},
                    "merges": merges_between(cfg, project, root, sha, green),
                    "logs": [str(p) for p in logs], **check}
             _hist(rec, f"opened at {str(sha)[:10]} ({source})" + (
@@ -484,6 +491,8 @@ def _promote(cfg, project, rec: dict, now, *, tip=None, root=None) -> dict:
            "merges": [], "logs": [],
            "awaiting_refresh": True, "history": list(rec.get("history") or []),
            **_unconfirmed(root, sha, tip, rec)}
+    if "deferred_reds" in rec:
+        new["deferred_reds"] = {s: v for s, v in rec["deferred_reds"].items() if s != source}
     if source == SENTINEL:
         new["due_reason"] = "deferred sentinel red"
         new["due_at"] = _iso(now)
@@ -513,9 +522,13 @@ def on_green(cfg, project, sha, *, now=None, source=SENTINEL, episode=None,
             if episode is not None and not (rec.get("open") and rec.get("episode") == episode):
                 return None
             if rec.get("open") and source_of(rec) != source:
-                if rec.get("pending_source") == source:
+                pending = rec.get("pending_source") == source
+                if pending:
                     _clear_pending(rec)
-                    _hist(rec, f"{source} green at {str(sha)[:10]}: pending red dropped", now)
+                deferred = (rec.get("deferred_reds") or {}).pop(source, None) is not None
+                if pending or deferred:
+                    _hist(rec, f"{source} green at {str(sha)[:10]}: "
+                               f"{'pending' if pending else 'deferred'} red dropped", now)
                     _save(cfg, project, rec)
                 return None
             if not rec.get("open") and source != SENTINEL:
@@ -618,7 +631,11 @@ def holding(cfg, project, state: dict, red: dict | None = None,
     red = red if red is not None else read(cfg, project)
     if not red or not red.get("open") or red.get("fixed_since"):
         return None
-    return hold_text(project, hold_info(cfg, project, red))
+    try:
+        return hold_text(project, hold_info(cfg, project, red))
+    except Exception as e:      # SPEC-0770: an open episode holds, whatever its text does
+        return (f"base of {project} is red (episode {red.get('episode')}); non-fix merges are "
+                f"held ({e!r})")
 
 
 def hold_info(cfg, project, red: dict | None = None) -> dict | None:

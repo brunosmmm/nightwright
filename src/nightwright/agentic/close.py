@@ -77,6 +77,7 @@ class PreparedClose:
     events: list = field(default_factory=list)
     pre_head: str = ""                    # SPEC-0221: worktree HEAD before the rebase started
     commits_since_request: int | None = None   # SPEC-0233: merge request only
+    red_area: dict | None = None          # SPEC-0770: the red-base verdict, recorded by the apply
 
 
 def _commits_since_request(root, state: dict, tip: str) -> int | None:
@@ -449,14 +450,34 @@ def _is_spec_less(state: dict) -> bool:
     return state.get("kind") in ("merge", "split", "fixforward", "revert")
 
 
-def close_hold(cfg, state: dict, project_cfg: dict | None) -> str | None:
+def close_hold(cfg, state: dict, project_cfg: dict | None, *, compute: bool = False,
+               verdict: dict | None = None, seen: list | None = None) -> str | None:
     """SPEC-0420: why this close is held while its project's base is red, or None (the
-    campaign fixes the red base, is a docs-only merge, or nothing is red). Never raises."""
+    campaign fixes the red base, is a docs-only merge, or nothing is red). Never raises.
+
+    SPEC-0770: also None when the area verdict allows the merge. `verdict`, else the recorded
+    `closing.red_area`, is used while it matches; `compute` decides anew otherwise (worker
+    thread only: it runs the selector), and without it a missing verdict holds. The verdict used
+    is appended to `seen`."""
+    from . import red_area as RA
     from . import redmain as RM
     try:
-        return RM.holding(cfg, state.get("project"), state, project_cfg=project_cfg)
+        red = RM.read(cfg, state.get("project")) if state.get("project") else None
+        held = RM.holding(cfg, state.get("project"), state, red=red, project_cfg=project_cfg)
     except (OSError, ValueError):
         return None
+    if not held:
+        return None
+    try:                        # from here on every error holds
+        found = RA.verdict_for(cfg, state, project_cfg, red or RM.read(cfg, state.get("project")),
+                               compute=compute, known=verdict)
+        if found is None:
+            return held
+        if seen is not None:
+            seen.append(found)
+        return None if found.get("allowed") is True else f"{held}. {found.get('why')}"
+    except Exception as e:
+        return f"{held}. The area could not be decided: {e!r}"
 
 
 _TEST_FILE_RE = re.compile(r"(^|/)(tests?/.*\.py|test_[^/]*\.py|[^/]*_test\.py|conftest\.py)$")
@@ -972,7 +993,7 @@ def _postmerge_step(cfg, state: dict, c: dict, rel: str,
 
 
 def prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None,
-                  stop=None, may_run_local=None) -> PreparedClose:
+                  stop=None, may_run_local=None, red_area=None) -> PreparedClose:
     """The worktree phase (SPEC-0220): spec guard, spec DoD, snapshot commit, target capture,
     rebase (with regenerate resolution) and the re-gate. Its only side effects are in the
     campaign worktree and branch (and `fetch` into shared refs), so it may run on a worker
@@ -983,11 +1004,14 @@ def prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None,
     mcfg, rel = c["mcfg"], c["rel"]
 
     pre_head = ""
+    verdicts: list = [red_area] if red_area else []     # SPEC-0770: the latest one is returned
 
     def decided(outcome: CloseOutcome) -> PreparedClose:
-        return PreparedClose(outcome=outcome, policy=policy, events=events, pre_head=pre_head)
+        return PreparedClose(outcome=outcome, policy=policy, events=events, pre_head=pre_head,
+                             red_area=verdicts[-1] if verdicts else None)
 
-    held = close_hold(cfg, state, project_cfg)       # SPEC-0420: red base, nothing touched
+    held = close_hold(cfg, state, project_cfg, compute=True, verdict=red_area,
+                      seen=verdicts)                 # SPEC-0420: red base, nothing touched
     if held:
         return decided(CloseOutcome("CLOSING", held=held, events=events))
     merge_request = _is_merge_request(state)
@@ -1172,9 +1196,12 @@ def prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None,
                 git.git(worktree, "clean", "-fdq", check=False)
         return decided(CloseOutcome("TRIAGING", gate_run=gate_run, events=events,
                                     gate_detail=detail))
+    # SPEC-0770: decide again for the rebased head; `finish_close` acts on it
+    close_hold(cfg, state, project_cfg, compute=True, verdict=red_area, seen=verdicts)
     return PreparedClose(target=target, target_sha=target_sha, head=head, gate_run=gate_run,
                          seq=seq, policy=policy, events=events,
-                         commits_since_request=moved_since, pre_head=pre_head)
+                         commits_since_request=moved_since, pre_head=pre_head,
+                         red_area=verdicts[-1] if verdicts else None)
 
 
 def _record_reused_merge(cfg, state, project_cfg, root, merged, events) -> None:
@@ -1274,7 +1301,8 @@ def finish_close(cfg, state: dict, project_cfg: dict, prepared: PreparedClose, *
         if not _gate_binds_merge(gate_run, prepared.head):
             return moved(f"the worker's gate run is not bound to {prepared.head[:10]}")
         # SPEC-0708: the base may have turned red while this close was gating
-        held = close_hold(cfg, state, project_cfg)
+        through: list = []      # SPEC-0770: the verdict that lets this merge through a red base
+        held = close_hold(cfg, state, project_cfg, verdict=prepared.red_area, seen=through)
         if held:
             return CloseOutcome("CLOSING", held=held, events=events, **extra)
         try:
@@ -1307,6 +1335,12 @@ def finish_close(cfg, state: dict, project_cfg: dict, prepared: PreparedClose, *
         if gate_run is not None and gate_run.reused:
             close["reused"] = list(gate_run.reused)     # SPEC-0359: this merge rests on a reuse
             _record_reused_merge(cfg, state, project_cfg, root, merged, events)
+        if through:                                 # SPEC-0770
+            red_allowed = {k: through[-1].get(k) for k in ("episode", "jobs", "why")}
+            close["red_allowed"] = red_allowed
+            from .queue import journal
+            journal(cfg, "red_merge_allowed", campaign=state.get("id"),
+                    project=state.get("project"), **red_allowed)
         events.append(("close", close))
         _prune_job_refs(root, state)
         _cleanup(root, worktree, branch, project_cfg, "merge", events,

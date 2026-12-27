@@ -2,8 +2,10 @@
 pytest over a 3-test tree (the full suite only when `NW_AFFECTED_FULL` / `NW_SENTINEL` is set,
 like the SPEC-0378 affected-only close gate), a real `NW_DATA_DIR`, real `sentinel.run()` and
 real queue ticks. Only the implementer persona is a scripted FakeRunner that edits files."""
+import dataclasses
 import json
 import sys
+import threading
 
 import pytest
 
@@ -12,6 +14,7 @@ from nightwright.agentic import escalations as ESC
 from nightwright.agentic import events as E
 from nightwright.agentic import project as P
 from nightwright.agentic import queue as Q
+from nightwright.agentic import red_area as RA
 from nightwright.agentic import redmain as RM
 from nightwright.agentic import sentinel as SN
 from nightwright.agentic import store as S
@@ -363,3 +366,73 @@ def test_a_base_that_turns_red_during_the_re_gate_holds_without_an_attempt(tmp_p
     assert len(_types(cfg, cid, "close_held")) == 1 and not (repo / "feature.txt").exists()
     RM.on_green(cfg, PROJ, tip)
     _tick_until(cfg, lambda: _state(cfg, cid)["state"] == "MERGED")
+
+
+def test_a_scheduled_only_red_lets_an_untouched_item_merge(tmp_path, monkeypatch):
+    """SPEC-0770: the older item reaches the failing test and waits; the younger one merges. The
+    selector is a stub that records its thread; the job itself runs nowhere here."""
+    repo = _repo(tmp_path)
+    cfg = _cfg(tmp_path, repo, [], fixforward_attempts=0, revert=False)
+    _commit_main(repo, "tools/affected_tests.py", "# stubbed below\n", "add the selector")
+    tip = _commit_main(repo, ".nw/project.yaml", YAML + "cadence:\n  - {name: remote, cmd: "
+                       "'true', every_n_merges: 100}\n", "add the remote job")
+    calls = []
+
+    def select(worktree, changed):
+        calls.append((threading.current_thread(), tuple(changed)))
+        return {"full": False, "tests": ["tests/test_t.py"] if "area.txt" in changed else []}
+    monkeypatch.setattr(RA, "_select", select)
+    monkeypatch.setattr(Q, "_sentinel_step", lambda *a: None)
+    for name, rel in (("old", "area.txt"), ("new", "other.txt"), ("third", "third.txt"),
+                      ("late", "late.txt")):
+        _branch(tmp_path, repo, f"work/{name}", {rel: "x\n"})
+
+    def red(source):
+        RM.on_red(cfg, PROJ, tip, ["tests/test_t.py::test_a"], root=str(repo), source=source)
+
+    red("cadence:remote")
+    old = _merge(cfg, "work/old")
+    new = _merge(cfg, "work/new")
+    _tick_until(cfg, lambda: _state(cfg, new)["state"] == "MERGED")
+    Q.tick(cfg)
+    Q.tick(cfg)
+    assert _state(cfg, old)["state"] == "CLOSING" and not (repo / "area.txt").exists()
+    assert _state(cfg, old)["closing"]["red_area"]["allowed"] is False
+    assert [c for _, c in calls].count(("area.txt",)) == 1
+    assert all(t is not threading.main_thread() for t, _ in calls)
+    (close,) = _types(cfg, new, "close")
+    assert close["red_allowed"]["episode"] == 1 and close["red_allowed"]["jobs"] == ["remote"]
+    E.sync(cfg)
+    (ev,) = E.read_since(cfg, 0, types=["merged"])
+    assert ev["data"]["red_allowed"] == close["red_allowed"]
+    (row,) = [r for r in Q.read_journal(cfg) if r.get("kind") == "red_merge_allowed"]
+    assert row["campaign"] == new and row["why"] == close["red_allowed"]["why"]
+
+    # a new cause between prepare and finish holds; finish never selects
+    real, finished = Q.CL.finish_close, []
+
+    def red_first(cfg_, st, pcfg, prepared, **kw):
+        if not finished:
+            n = len(calls)
+            missing = real(cfg_, {**st, "closing": {}}, pcfg,
+                           dataclasses.replace(prepared, red_area=None), **kw)
+            assert missing.held and len(calls) == n
+            red("sentinel")
+            finished.append(real(cfg_, st, pcfg, prepared, **kw))
+            assert len(calls) == n
+            return finished[-1]
+        return real(cfg_, st, pcfg, prepared, **kw)
+    monkeypatch.setattr(Q.CL, "finish_close", red_first)
+    third = _merge(cfg, "work/third")
+    _tick_until(cfg, lambda: bool(finished))
+    for _ in range(4):
+        Q.tick(cfg)
+    assert finished[0].held and _state(cfg, third)["state"] == "CLOSING"
+    late = _merge(cfg, "work/late")
+    for _ in range(6):
+        Q.tick(cfg)
+    assert {_state(cfg, c)["state"] for c in (old, third, late)} <= {"QUEUED", "OPENING",
+                                                                     "CLOSING"}
+    RM.on_green(cfg, PROJ, tip, source="sentinel")
+    _tick_until(cfg, lambda: all(_state(cfg, c)["state"] == "MERGED" for c in (third, late)))
+    assert _state(cfg, old)["state"] == "CLOSING"

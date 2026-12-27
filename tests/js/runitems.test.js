@@ -340,6 +340,10 @@ test("reviewer, packet, collator, spec, closing views", () => {
   assert.ok(view(box("spec", 1)).text.includes("draft"));
   const close = view(box("close", 2)).text;
   assert.ok(close.includes("✓merged") && close.includes("Closed, merged"));
+  assert.ok(!close.includes("merged while main was red"));
+  const red = fixture();
+  red.facts.closes[0].red_allowed = { episode: 37, why: "it touches nothing" };
+  assert.ok(view(box("close", 2), red).text.includes("merged while main was red (episode 37): it touches nothing"));
 });
 
 test("bars: review, parked, waiting, spec; and a decision", () => {

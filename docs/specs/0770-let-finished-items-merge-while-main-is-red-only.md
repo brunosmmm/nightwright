@@ -2,7 +2,7 @@
 id: SPEC-0770
 title: "Let finished items merge while main is red only from scheduled tests they do not touch"
 short_title: "Merge past a scheduled-only red"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -166,22 +166,22 @@ the area for later closes.
 
 ## Acceptance criteria
 
-- [ ] With an open `cadence:remote` or `cadence:perf` episode, a non-fix close whose branch matches
+- [x] With an open `cadence:remote` or `cadence:perf` episode, a non-fix close whose branch matches
       no `on_paths` of the open sources and selects none of their failing test files merges.
-- [ ] A branch that matches an `on_paths` glob, or whose selection includes a failing test file
+- [x] A branch that matches an `on_paths` glob, or whose selection includes a failing test file
       (a runner change outside `on_paths` included), is held.
-- [ ] A close is held when the episode's source, the pending source or any deferred source is
+- [x] A close is held when the episode's source, the pending source or any deferred source is
       `sentinel`, `cadence:integration`, `cadence:tui`, `cadence:fast-full`, an unknown job or a
       job whose command a gate runs; a third red source is recorded and counts.
-- [ ] A deferred source's green removes it, and the eligible remainder can allow a merge again.
-- [ ] Each undecidable case of rules 2 and 4 to 6, and any unexpected error in the decision, holds
+- [x] A deferred source's green removes it, and the eligible remainder can allow a merge again.
+- [x] Each undecidable case of rules 2 and 4 to 6, and any unexpected error in the decision, holds
       the close.
-- [ ] A verdict that no longer matches the episode, causes or head at `finish_close` holds the
+- [x] A verdict that no longer matches the episode, causes or head at `finish_close` holds the
       close, and `finish_close` starts no selector process.
-- [ ] The runner's main thread never runs the selector, and an unchanged held item runs it once.
-- [ ] A held older item does not stop a younger allowed item of the same repository from closing.
-- [ ] Fix campaigns merge as before, and `allow_untouched: false` holds every non-fix close.
-- [ ] An allowed merge carries `red_allowed` on the `close` and `merged` events and in the journal,
+- [x] The runner's main thread never runs the selector, and an unchanged held item runs it once.
+- [x] A held older item does not stop a younger allowed item of the same repository from closing.
+- [x] Fix campaigns merge as before, and `allow_untouched: false` holds every non-fix close.
+- [x] An allowed merge carries `red_allowed` on the `close` and `merged` events and in the journal,
       and the run page's close line says it merged while main was red and why.
 
 ## Test plan
@@ -206,6 +206,34 @@ the area for later closes.
 - **Regression guard:** the existing `tests/test_redmain*.py` pass unchanged: `sentinel` episodes hold as
   before, and a fixture repo without a selector holds by rule 4.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_redmain_area.py tests/test_redmain_e2e.py tests/test_redmain.py
+  tests/test_redmain_localize.py tests/test_dashboard_run_items.py
+  tests/test_waits_tick_integration.py tests/test_agentic_close_train.py`: 158 passed, 2 failed in
+  the new tests (a test-side timestamp type and a missing event sync); after the fix the two
+  affected modules passed (11 tests).
+- `uv run pytest -q tests/test_redmain_e2e.py tests/test_redmain_area.py`: 52 passed.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Manual: with `--changed src/nightwright/agentic/queue.py` the real selector reports `full: false`
+  and lists `tests/test_remote_workers_integration.py`. With `close.py`, this spec and
+  `docs/LEDGER.md` as the changed paths it reports `full: false` and does not list that file.
+- The affected tests were left to gating.
+
+### As shipped (2026-12-27)
+
+- A verdict is also held when the worktree HEAD is not at the branch tip, since the selector would
+  read another tree. That verdict has no `head`, so it is never reused.
+- `_do_prepare_close` passes its verdict to `prepare_close(red_area=…)`, so an allowed item does
+  not run the selector twice for one head.
+- `queue.close_train` takes the held ids (`area_held`). `queue._area_held` counts a recorded
+  `allowed: false` verdict only while its episode, causes and head still match.
+- `runfacts.facts` passes `red_allowed` (`episode`, `why`) through. The close line's text is
+  asserted in `tests/js/runitems.test.js`, which `tests/test_dashboard_run_items.py` runs.
+- The e2e test stubs `red_area._select` in process, to record the calling thread. The real-selector
+  test carries a function-level `integration` mark (about 20 s).
+- `tests/test_waits_tick_integration.py`: its `close_hold` stand-in now accepts the new keywords.
+
 ## Rollout / migration
 
 Lands in one step and takes effect when the runner restarts on it. An open episode without
@@ -220,11 +248,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual step performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual step performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
