@@ -351,7 +351,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0680](./specs/0680-sentinel-runs-are-starved-and-restarted-by-merge.md) A sentinel or cadence run that a red episode waits on is not starved: it starts despite waiting campaigns, ranks first for a gate slot and is retried soon after a failure — done
   - [x] [SPEC-0701](./specs/0701-someone-owns-a-person-s-order-until-it-is-live.md) Someone owns a person's order until it is live: the order register and live status — done
   - [x] [SPEC-0708](./specs/0708-a-red-base-holds-merges-until-it-is-green.md) A red base holds merges until it is green, whatever else lands on it — done
-- **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (10/11 done · 10 breakdown open · 6 remainders open)
+- **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (11/11 done · 10 breakdown open · 6 remainders open)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
   - [x] [SPEC-0682](./specs/0682-show-an-idea-and-its-spec-together-everywhere.md) Project tag and both numbers on the queue, campaign and ideas terminal surfaces — done
@@ -361,7 +361,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0692](./specs/0692-dashboard-project-tag-and-both-numbers-on-every.md) Dashboard: project tag and both numbers on every item — done
   - [x] [SPEC-0693](./specs/0693-messages-and-remaining-terminal-views-name.md) Messages and remaining terminal views name project, idea and spec — done
   - [x] [SPEC-0706](./specs/0706-roadmap-ideas-bounded-group-folded-idea-chains.md) Roadmap ideas: bounded group, folded idea chains, hover card — done
-  - [ ] [SPEC-0707](./specs/0707-require-idea-and-epic-links-in-specs.md) Require idea and epic links in specs — in-progress
+  - [x] [SPEC-0707](./specs/0707-require-idea-and-epic-links-in-specs.md) Require idea and epic links in specs — done (pending post-merge: AC13)
   - [x] [SPEC-0709](./specs/0709-roadmap-selector-headings-epic-labels-as.md) Roadmap: project buttons, headings and epic labels as approved — done
 
 ## Active & planned
@@ -393,7 +393,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0676](./specs/0676-work-identity.md) | Every item shows its project, epic, idea and spec, from one checked record | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0685](./specs/0685-fix-round-tests-the-delta.md) | A fix round tests only what changed since the last green round | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0687](./specs/0687-fast-cli-and-watchers.md) | Fast nw commands and watchers: parse once, read what changed, load on demand | feature | in-progress | — | 2026-12-26 |
-| [SPEC-0707](./specs/0707-require-idea-and-epic-links-in-specs.md) | Require idea and epic links in specs | feature | in-progress | M9: agentic workflow | 2026-12-26 |
 
 ## Done
 
@@ -1017,6 +1016,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0704](./specs/0704-everything-assigned-to-the-human-appears-under-needs-you.md) | Every question waiting on the human is one escalation record: shown under Needs you, answered once, and its asker is woken | feature | done | — | 2026-12-26 |
 | [SPEC-0705](./specs/0705-dashboard-content-at-once-and-cheap-builds.md) | Dashboard: content at once after a restart, and a cheap snapshot build | feature | done | — | 2026-12-26 |
 | [SPEC-0706](./specs/0706-roadmap-ideas-bounded-group-folded-idea-chains.md) | Roadmap ideas: bounded group, folded idea chains, hover card | feature | done | M9: agentic workflow | 2026-12-26 |
+| [SPEC-0707](./specs/0707-require-idea-and-epic-links-in-specs.md) | Require idea and epic links in specs | feature | done (pending post-merge: AC13) | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0708](./specs/0708-a-red-base-holds-merges-until-it-is-green.md) | A red base holds merges until it is green, whatever else lands on it | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0709](./specs/0709-roadmap-selector-headings-epic-labels-as.md) | Roadmap: project buttons, headings and epic labels as approved | feature | done | M9: agentic workflow | 2026-12-26 |
 

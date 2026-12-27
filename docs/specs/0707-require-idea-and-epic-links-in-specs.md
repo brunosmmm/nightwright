@@ -2,7 +2,7 @@
 id: SPEC-0707
 title: "Require idea and epic links in specs"
 short_title: "Require spec links"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -304,6 +304,10 @@ useful before merge).
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC13 — pending — IDEA-1697-20261226-4715 — run `nw links repair --only outbox --yes`, then `nw spec lint` reports no `link-keys` finding.
 
 ## Definition of done
 
