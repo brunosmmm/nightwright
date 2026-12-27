@@ -2,9 +2,10 @@
 id: SPEC-0775
 title: A resume updates a parked campaign's branch
 short_title: "A resume updates the parked branch"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1858
 parent: SPEC-0651
 kind: feature
