@@ -2,9 +2,10 @@
 id: SPEC-0760
 title: "The conductor acts on late orders and the human is told"
 short_title: "Act on late orders and tell the human"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 parent: SPEC-0651
 milestone: "M9: agentic workflow"
