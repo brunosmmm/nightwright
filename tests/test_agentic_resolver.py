@@ -3,6 +3,7 @@ run (a step within CLOSING) instead of parking. Offline: FakeRunner entries driv
 conflict in a tmp repo (`pre_shell` / `shell` run git in the campaign worktree)."""
 import ast
 import json
+import os
 import subprocess
 import threading
 from pathlib import Path
@@ -14,11 +15,13 @@ from test_agentic_e2e import (_git, _write, added, fake_gh, impl_done, make_cfg,
                               review, run_cli, script, triage)
 from nightwright.agentic import personas as PS
 from nightwright.agentic import gitops as G
+from nightwright.agentic import lease as L
 from nightwright.agentic import profiles as PR
 from nightwright.agentic import project as P
 from nightwright.agentic import queue as Q
+from nightwright.agentic import runproc as RP
 from nightwright.agentic import store as S
-from nightwright.agentic.runner import FakeRunner
+from nightwright.agentic.runner import ClaudeRunner, FakeRunner
 
 pytestmark = pytest.mark.integration
 
@@ -1625,3 +1628,143 @@ def test_a_backoff_begun_after_the_gate_holds_the_resolver_at_its_start(tmp_path
     PG.rate_limit_path(w.cfg).unlink()
     w.drive(lambda s: s["state"] in ("MERGED", "PARKED", "TRIAGING"))
     assert w.st()["state"] == "MERGED"
+
+
+# ---- SPEC-0750: a resolver outlives the runner ---------------------------------------------------
+
+FAKE_CLAUDE = Path(__file__).parent / "fixtures" / "fake_claude.py"
+
+
+@pytest.fixture
+def live(tmp_path, monkeypatch):
+    """A campaign whose next step is `resolve`, and a real `ClaudeRunner` on the fake `claude`:
+    the resolver starts the rebase, stops at the conflict and finishes once released."""
+    w = basic(tmp_path, monkeypatch)
+    w.open_and_conflict()
+    w.pre = w.dispatched()["closing"]["resolve"]["pre_head"]
+    w.wt = Path(w.st()["repo"]["worktree"])
+    (tmp_path / "bin").mkdir(exist_ok=True)
+    (tmp_path / "bin" / "claude").symlink_to(FAKE_CLAUDE)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")
+    monkeypatch.setattr(RP, "GRACE_S", 1.0)
+    monkeypatch.setenv("NW_RUNPROC_GRACE_S", "1")
+    release = tmp_path / "release-resolver"
+    for key, value in {
+            "RELEASE": str(release), "SLEEP_S": "120", "VERDICT": json.dumps(_verdict()),
+            "PRE_SHELL": "git rebase $NW_REBASE_TARGET || true",
+            "EDITS": json.dumps([{"path": "src/app.py", "write": APP_MERGED}]),
+            "SHELL": "git add src/app.py && GIT_EDITOR=true git rebase --continue"}.items():
+        monkeypatch.setenv(f"FAKE_CLAUDE_{key}", value)
+    w.runner = ClaudeRunner()
+    w.release = lambda: release.write_text("")
+    w.pools = []
+    w.at_work = lambda: (G.rebase_in_progress(w.wt)
+                         and (w.wt / "src" / "app.py").read_text() == APP_MERGED)
+    yield w
+    w.release()
+    for pool in w.pools:
+        pool.detach_force()
+        pool.shutdown()
+    for d in S.runs_dir(w.cfg, w.cid).glob("*conflict_resolver"):
+        RP.terminate_run(d)
+        RP.terminate_run(d, kill=True)
+
+
+def _start_live(w):
+    """A runner that started the resolver and then died; the resolver is still at work."""
+    pool = Q.StepPool()
+    w.pools.append(pool)
+    w.tick(pool=pool)
+    assert waits.until(w.at_work)
+    pool.detach_force()
+    pool.shutdown()
+    assert w.at_work() and not _resolver_ends(w)
+
+
+def _resolver_ends(w):
+    return [e for e in w.ledger("run.end") if e["persona"] == "conflict_resolver"]
+
+
+def _adopt_until(w, pred):
+    pool = Q.StepPool()
+    w.pools.append(pool)
+    w.tick(pool=pool)
+    assert w.at_work(), "adoption touched the worktree of a live resolver"
+    w.release()
+
+    def step():
+        w.tick(pool=pool)
+        return pred(w.st())
+    assert waits.until(step), (w.st()["state"], w.st().get("closing"))
+    return w.st()
+
+
+@pytest.mark.parametrize("how", ["code_change", "signal"])
+def test_runner_exit_leaves_the_resolver_and_the_next_one_merges(live, monkeypatch, how):
+    w, execs, holder = live, [], {}
+    changed = threading.Event()
+    monkeypatch.setattr(Q, "code_changes", lambda root, since: (
+        ("newsha", ["src/nightwright/x.py"]) if changed.is_set() else (since, [])))
+    monkeypatch.setattr(Q, "_EXEC", lambda exe, argv, env: execs.append((env, w.at_work())))
+    real_tick = Q.tick
+
+    def tick(cfg, *, stop=None, **kw):
+        holder["stop"] = stop
+        return real_tick(cfg, stop=stop, **kw)
+
+    monkeypatch.setattr(Q, "tick", tick)
+
+    def on_tick(_report):
+        if w.at_work():
+            (changed if how == "code_change" else holder["stop"]).set()
+
+    Q.run(w.cfg, poll_interval_s=0.05, reexec=True, code_root=w.repo, on_tick=on_tick,
+          runner=w.runner, max_ticks=2000)
+    stop = [r for r in Q.read_journal(w.cfg) if r["kind"] == "stop"][-1]
+    rid, = w.run_ids()
+    assert stop["reason"] == {"code_change": "code_changed"}.get(how, how)
+    assert stop["detached"] == [{"campaign": w.cid, "run_ids": [rid]}]
+    assert not stop.get("abandoned") and w.at_work() and not _resolver_ends(w)
+    if how == "code_change":
+        (env, at_work), = execs
+        assert at_work
+        monkeypatch.setitem(os.environ, L.HANDOVER_ENV, env[L.HANDOVER_ENV])
+    else:
+        assert execs == []
+    changed.clear()
+    seen = []
+
+    def second(_report):
+        if not seen:
+            seen.append(w.at_work())
+            w.release()
+        if w.st()["state"] != "CLOSING":
+            holder["stop"].set()
+
+    Q.run(w.cfg, poll_interval_s=0.05, runner=w.runner, on_tick=second, max_ticks=2000)
+    st = w.st()
+    assert seen == [True] and st["state"] == "MERGED", (st["state"], st.get("park"))
+    assert (w.repo / "src" / "app.py").read_text() == APP_MERGED
+    assert w.run_ids() == [rid] and [e["run_id"] for e in _resolver_ends(w)] == [rid]
+    assert len(w.ledger("rebase_resolved")) == 1
+
+
+def test_adopted_resolver_that_gave_up_is_restored_and_counted(live, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_VERDICT", json.dumps(_verdict("gave_up")))
+    _start_live(live)
+    st = _adopt_until(live, lambda s: _resolver_ends(live))
+    assert st["closing"]["resolve_attempts"] == 1
+    assert not live.ledger("rebase_resolved")
+    f, = live.findings("conflict resolver did not resolve")
+    assert "gave_up" in f["detail"]
+
+
+def test_adopted_resolver_a_human_moved_past_leaves_the_worktree_alone(live, monkeypatch):
+    _start_live(live)
+    Q.apply_park(live.cfg, Q.plan_park(live.cfg, live.cid, "stop here"))
+    touched = []
+    monkeypatch.setattr(G, "restore_branch", lambda *a: touched.append(a))
+    monkeypatch.setattr(G, "verify_resolution", lambda *a: touched.append(a))
+    st = _adopt_until(live, lambda s: _resolver_ends(live))
+    assert st["state"] == "PARKED" and touched == []
+    assert not live.ledger("rebase_resolved")

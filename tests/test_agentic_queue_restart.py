@@ -171,7 +171,8 @@ def test_apply_restarts_the_runner(tmp_path, children, slots):
     _camp(cfg, "low-gate", "GATING", priority=3)
     _camp(cfg, "hi-close", "CLOSING", priority=1)
     _camp(cfg, "impl", "IMPLEMENTING", priority=2)
-    slots["v"] = 2                       # impl + hi-close fit; low-gate (GATING) needs none
+    _camp(cfg, "resolving", "CLOSING", priority=4, closing={"resolve": {"pre_head": "x"}})
+    slots["v"] = 3      # impl, resolving + hi-close fit; low-gate (GATING) needs none
     plan = RS.plan_restart(cfg)
     done = RS.apply_restart(cfg, plan, by="tester", popen=_recording_popen(children))
 
@@ -186,7 +187,8 @@ def test_apply_restarts_the_runner(tmp_path, children, slots):
     assert low.get("park") is None
     impl = _state(cfg, "impl")
     assert impl["state"] == "IMPLEMENTING"
-    assert not [e for e in S.read_ledger(cfg, "impl") if e["type"] in ("park", "resume")]
+    for cid in ("impl", "resolving"):    # SPEC-0750: a conflict resolver is adopted too
+        assert not [e for e in S.read_ledger(cfg, cid) if e["type"] in ("park", "resume")]
     park = [e for e in S.read_ledger(cfg, "hi-close") if e["type"] == "park"][-1]
     assert park["reason"] == "restart" and park["by"] == "tester"
     assert (_state(cfg, "hi-close").get("counters") or {}).get("parks", 0) == 0

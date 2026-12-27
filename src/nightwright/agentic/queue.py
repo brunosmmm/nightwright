@@ -3986,8 +3986,12 @@ def _gated_runner(ctx: _Ctx, req, state=None):
     """SPEC-0345: the runner of a gated `write_spec` / `resolve` run. The tick's gate read the
     backoff before the run was admitted; one begun since (another run's 429) holds it at its
     start too: a `HeldRunner`, so it ends interrupted (no attempt charged) and the next tick's
-    gate holds the step. `_do_persona` gets the same check in `remote_personas.dispatch`."""
+    gate holds the step. `_do_persona` gets the same check in `remote_personas.dispatch`.
+    SPEC-0750: a run already launched (an adopted one) is attached to, never held."""
     cfg = getattr(ctx, "cfg", None)
+    rd = getattr(req, "run_dir", None)
+    if rd is not None and any((Path(rd) / f).exists() for f in ("proc.json", "launch.json")):
+        return _local_runner(ctx, state, req)
     if cfg is not None and getattr(req, "persona", None) not in PG.UNGATED_PERSONAS:
         try:
             if PG.usage_until(cfg) is not None or PG.backoff_until(cfg) is not None:
@@ -4160,11 +4164,15 @@ def _declared_drops(state: dict, verdict: dict, pcfg: dict) -> list:
             if isinstance(d, dict) and d.get("sha")]
 
 
-def _do_resolve(ctx: _Ctx, state: dict, step: Step, run_id: str, req, budget: float) -> StepResult:
+def _do_resolve(ctx: _Ctx, state: dict, step: Step, run_id: str, req, budget: float,
+                hooks: RunHooks | None = None, adopted: dict | None = None) -> StepResult:
     """Worker thread (SPEC-0221): restore the campaign branch to the recorded `pre_head`, run
     the resolver persona, then verify its work with runner-side git reads (the verdict is not
     trusted). Anything not verified, interrupted or failed is restored to `pre_head`, so a
-    discarded attempt leaves the branch as it was and writes nothing outside the worktree."""
+    discarded attempt leaves the branch as it was and writes nothing outside the worktree.
+    With `hooks` (SPEC-0750) the run may be detached by the pool: the worktree is then left to
+    the live resolver. `adopted` marks a run found open by a new runner: the branch is not
+    restored before attaching to it, and one a human moved past is recorded only."""
     res = StepResult(state["id"], step, state["state"], run_id=run_id, budget=budget)
     repo = state.get("repo") or {}
     worktree, branch = repo.get("worktree"), repo.get("branch")
@@ -4172,11 +4180,17 @@ def _do_resolve(ctx: _Ctx, state: dict, step: Step, run_id: str, req, budget: fl
     pre_head = rs.get("pre_head")
     env_interrupt = False
     try:
-        git.restore_branch(worktree, branch, pre_head)
-        crash = None
+        if adopted is None:             # an adopted resolver may be at work in the worktree
+            git.restore_branch(worktree, branch, pre_head)
+        crash = runner = None
         try:
-            started = time.time()
-            res.run_result = rr = _gated_runner(ctx, req, state).run(req)
+            started = time.time() if adopted is None else None
+            runner = _gated_runner(ctx, req, state)
+            rr = runner.run(req, hooks=hooks) if hooks else runner.run(req)
+            if rr is DETACHED:
+                res.detached = True
+                return res
+            res.run_result = rr
             fault = BP.env_fault(rr)
             if fault is not None:
                 rr = replace(rr, interrupted=True,
@@ -4192,10 +4206,17 @@ def _do_resolve(ctx: _Ctx, state: dict, step: Step, run_id: str, req, budget: fl
                     env_interrupt = True
             _note_rate_limit(ctx, state, rr, started, _run_persona(req, step))  # SPEC-0345
         except Exception as e:          # a crashing resolver is a failed attempt, not a stuck close
+            if hooks and callable(getattr(runner, "_kill", None)):
+                runner._kill(req.run_dir)       # never restore the branch under a live resolver
             crash = f"the run raised: {e}"
             res.run_result = rr = _synthetic_failure(crash)
-        if not res.interrupted:
+        if not res.interrupted and hooks is None:       # with hooks a stop detaches instead
             res.interrupted = ctx.stop.is_set()
+        if adopted is not None:
+            if state.get("_superseded") or not pre_head:
+                return res
+            # a killed runner may have left index.lock
+            res.lock_cleanup = git.clear_stale_index_lock(worktree)
         verdict = rr.verdict if isinstance(rr.verdict, dict) else {}
         pcfg = ctx.project(state)
         failed = check = commit_sha = None
@@ -4237,6 +4258,9 @@ def _do_resolve(ctx: _Ctx, state: dict, step: Step, run_id: str, req, budget: fl
                 git.restore_branch(worktree, branch, pre_head)
             except (GitError, ValueError, OSError):
                 pass                            # the park detail already names the first error
+    finally:
+        if hooks:
+            hooks.done()
     return res
 
 
@@ -6745,7 +6769,7 @@ class StepPool:
 
     def try_detach_all(self) -> list | None:
         """Atomically detach every remaining persona run, so the loop can exec. None when any
-        unfinished task is in-process (gate / close / FakeRunner) or in `spawning` /
+        unfinished task is in-process (gate / close / spec writer / FakeRunner) or in `spawning` /
         `collect`; otherwise `pool.flights` is empty afterwards and the result lists
         `{campaign, run_ids}` of the runs left running. SPEC-0341: a gate step attached to an
         async remote job counts as detachable too; it is told to detach and its job record
@@ -7003,7 +7027,10 @@ def _submit(ctx: _Ctx, pool: StepPool, report: TickReport, pending_agent: list,
         elif step.kind == "close":
             fl.tasks.append((step, pool.submit(_do_prepare_close, ctx, st), None))
         elif step.kind == "resolve":
-            fl.tasks.append((step, pool.submit(_do_resolve, ctx, st, step, run_id, req, budget), None))
+            # SPEC-0750: detachable like any persona run; a FakeRunner's stays in-process
+            hooks = pool.hooks(req.run_dir) if _runner_detachable(ctx) else None
+            fl.tasks.append((step, pool.submit(_do_resolve, ctx, st, step, run_id, req, budget,
+                                               hooks), hooks))
             rows[st["id"]]["run_ids"].append(run_id)
             fl.runs.append((run_id, getattr(req, "timeout_s", None)))
         elif step.kind == "write_spec":
@@ -7029,6 +7056,13 @@ def _submit(ctx: _Ctx, pool: StepPool, report: TickReport, pending_agent: list,
     for group in groups:              # a fan-out whose every prepare failed: nothing to run
         if group.state["id"] not in pool.flights:
             report.steps.append(_finish_reviews(ctx, report, group))
+
+
+def _runner_detachable(ctx: _Ctx) -> bool:
+    try:
+        return bool(getattr(ctx.runner, "detachable", False))
+    except ValueError:
+        return False
 
 
 GATE_HOLD_SLACK_S = 600     # SPEC-0522: past its longest gate timeout + this, a step holds nobody
@@ -8505,11 +8539,15 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             ctx.progress()
             report.steps.append(_apply(ctx, st, _do_open(ctx, st)))
             continue
-        if draining and (step.kind in ("gate", "close", "resolve", "write_spec", "spec_review",
-                                       "finalize_split")
+        # SPEC-0750: a close behind a running one of its repository waits for that, drain or not
+        behind = step.kind == "close" and bool(_repo_root(st)) \
+            and _repo_root(st) in close_roots.values()
+        if draining and not behind \
+                and (step.kind in ("gate", "close", "write_spec", "spec_review", "finalize_split")
                          or not getattr(ctx.runner, "detachable", False)) \
                 and not (window and step.kind in _DRAIN_WINDOW_KINDS):
-            # SPEC-0229 / SPEC-0678: no in-process work, except in the window
+            # SPEC-0229 / SPEC-0678: no in-process work, except in the window. A resolver is
+            # detachable (SPEC-0750), so it starts like any persona run
             _defer_for_restart(report, found, holder_rows, st)
             continue
         if step.kind == "close" and any(exclusive_held.values()) and _close_regates(st, pcfg):
@@ -8863,6 +8901,9 @@ def _adopt(cfg, ctx: _Ctx, pool: StepPool, report: TickReport) -> None:
                 # which `_do_persona` never does (it would kill the runner at harvest)
                 fl.tasks.append((step, pool.submit(_do_write_spec, ctx, snap, step, rid, req,
                                                    budget), None))
+            elif step.kind == "resolve":                    # SPEC-0750
+                fl.tasks.append((step, pool.submit(_do_resolve, ctx, snap, step, rid, req,
+                                                   budget, hooks, adopted), hooks))
             else:
                 fl.tasks.append((step, pool.submit(_do_persona, ctx, snap, step, rid, req,
                                                    budget, hooks, adopted), hooks))

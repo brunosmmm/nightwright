@@ -6,6 +6,7 @@ FAKE_CLAUDE_VERDICT JSON of the structured output; FAKE_CLAUDE_COST total_cost_u
 FAKE_CLAUDE_STDOUT raw stdout instead of a result JSON; FAKE_CLAUDE_RC exit code;
 FAKE_CLAUDE_STUBBORN ignore SIGTERM; FAKE_CLAUDE_TERM_EXIT catch SIGTERM and exit with that code; FAKE_CLAUDE_RELEASE path of the release file (default ./release); FAKE_CLAUDE_RECORD path for {argv, stdin, cwd, env};
 FAKE_CLAUDE_EDITS JSON [{path, write}] and FAKE_CLAUDE_EDIT a file to write in the cwd (an implementer's work);
+FAKE_CLAUDE_PRE_SHELL / FAKE_CLAUDE_SHELL a shell command run before the edits / after the wait;
 FAKE_CLAUDE_BY_ARGV JSON [[substring, {ENV: value}]] env overrides for runs whose argv contains
 the substring (different reviewers behave differently). Writes `child.pid`.
 With `--output-format stream-json` in argv (SPEC-0362) and no FAKE_CLAUDE_STDOUT it replays the
@@ -15,6 +16,7 @@ cost / session id above, after it."""
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
 
@@ -47,6 +49,8 @@ if STREAM and os.environ.get("FAKE_CLAUDE_STDOUT") is None:
 if os.environ.get("FAKE_CLAUDE_STDOUT") is not None:      # partial output, before the wait
     sys.stdout.write(os.environ["FAKE_CLAUDE_STDOUT"])
     sys.stdout.flush()
+if os.environ.get("FAKE_CLAUDE_PRE_SHELL"):
+    subprocess.run(os.environ["FAKE_CLAUDE_PRE_SHELL"], shell=True, stdout=subprocess.DEVNULL)
 for edit in json.loads(os.environ.get("FAKE_CLAUDE_EDITS") or "[]"):    # [{path, write}]
     os.makedirs(os.path.dirname(edit["path"]) or ".", exist_ok=True)
     with open(edit["path"], "w") as f:
@@ -55,6 +59,8 @@ sleep_s = float(os.environ.get("FAKE_CLAUDE_SLEEP_S") or 0)
 end = time.monotonic() + sleep_s
 while time.monotonic() < end and not os.path.exists(os.environ.get("FAKE_CLAUDE_RELEASE") or "release"):
     time.sleep(0.05)
+if os.environ.get("FAKE_CLAUDE_SHELL"):
+    subprocess.run(os.environ["FAKE_CLAUDE_SHELL"], shell=True, stdout=subprocess.DEVNULL)
 if os.environ.get("FAKE_CLAUDE_STDOUT") is None:
     verdict = json.loads(os.environ.get("FAKE_CLAUDE_VERDICT") or
                          '{"status": "done", "summary": "implemented"}')

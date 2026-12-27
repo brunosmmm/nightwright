@@ -26,6 +26,14 @@ PHASES = ("drain", "stop", "park", "resume", "start")
 # open / close (the close guard); the persona states are adopted losslessly by the next runner
 PARK_STATES = frozenset({"OPENING", "GATING", "CLOSING"})
 MARK = "nw queue restart"
+
+
+def _parks(st: dict) -> bool:
+    """Whether the restart parks `st`. SPEC-0750: not a CLOSING campaign whose conflict resolver
+    is next or running: that persona run is adopted like any other."""
+    return st.get("state") in PARK_STATES and not (st.get("closing") or {}).get("resolve")
+
+
 _DROP_ENV = (L.HANDOVER_ENV, Q.RUNNER_LOG_ENV)
 _STRIP_FLAGS = frozenset({"--once", "--until-idle", "--detach"})
 _STRIP_VALUE = frozenset({"--max-ticks", "--log"})
@@ -160,7 +168,7 @@ def plan_restart(cfg, *, drain_min=0, only=(), proc_root="/proc") -> dict:
         picked = [s for s in live.values() if s.get("state") in Q.ACTIVE_STATES]
     picked.sort(key=Q.admission_key)
     targets = [{"campaign": s["id"], "state": s["state"], "priority": Q._priority(s),
-                "action": "park" if s["state"] in PARK_STATES else "adopt",
+                "action": "park" if _parks(s) else "adopt",
                 "resume_to": Q._resume_target(s["state"])} for s in picked]
     chosen = {t["campaign"] for t in targets}
     untouched = sorted(s["id"] for s in live.values()
@@ -230,7 +238,7 @@ def _park(cfg, plan, *, by):
                 parked.append({"campaign": cid, "from": park.get("from"),
                                "resume_to": park.get("resume_to")})
                 continue
-            if s not in PARK_STATES:
+            if not _parks(st):
                 skipped.append({"campaign": cid, "state": s, "why": "adopt" if s in Q.ACTIVE_STATES
                                 else "moved"})
                 continue

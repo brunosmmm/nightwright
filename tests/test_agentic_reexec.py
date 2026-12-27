@@ -581,16 +581,59 @@ def test_drain_window_stays_shut_for_cadence_run_and_attached_gate(drain, monkey
 
 
 @pytest.mark.parametrize("detachable", [False, True])
-def test_drain_window_keeps_close_resolve_finalize_split_deferred(drain, detachable):
+def test_drain_window_keeps_close_and_finalize_split_deferred(drain, detachable):
+    """SPEC-0750: a resolver starts like any persona run when the runner is detachable."""
     if detachable:
         drain.runner = _Detachable()
     drain.begin("C-close", "close")
-    held = {"C-close2": "close", "C-resolve": "resolve", "C-split": "finalize_split"}
-    for cid, kind in {**held, "C-impl": "implement"}.items():
+    held = {"C-close2": "close", "C-split": "finalize_split"}
+    personas = {"C-impl": "implement", "C-resolve": "resolve"}
+    for cid, kind in {**held, **personas}.items():
         drain.add(cid, kind)
-    assert drain.tick() == (["C-impl"] if detachable else [])
+    assert drain.tick() == (sorted(personas) if detachable else [])
     assert sorted(drain.report.restart_deferred) == sorted(
-        held if detachable else [*held, "C-impl"])
+        held if detachable else [*held, *personas])
+
+
+def test_a_running_resolver_is_not_in_the_restart_set(drain):
+    """SPEC-0750: with nothing else in flight, a merge execs at once."""
+    drain.runner = _Detachable()
+    assert drain.begin("C-resolve", "resolve") == []
+    (_step, _fut, hooks), = drain.pool.flights["C-resolve"].tasks
+    assert drain.pool.try_detach_all() is None              # still starting: seconds
+    hooks.spawned()
+    drain.add("C-close", "close")
+    assert drain.tick() == [] and drain.report.restart_deferred == ["C-close"]
+    assert [d["campaign"] for d in drain.pool.try_detach_all()] == ["C-resolve"]
+
+
+def test_a_close_behind_a_running_one_waits_for_it_not_for_the_restart(drain):
+    """SPEC-0750: closes of one repository run one at a time, with or without a drain."""
+    drain.begin("C-close", "close")
+    for cid in ("C-same", "C-other"):
+        drain.add(cid, "close")
+    st = S.read_state(drain.cfg, "C-same")
+    st["repo"]["root"] = S.read_state(drain.cfg, "C-close")["repo"]["root"]
+    S.write_state(drain.cfg, "C-same", st)
+    assert drain.tick() == []
+    assert drain.report.restart_deferred == ["C-other"]
+    waited = {c: [(e["cause"], e["detail"]) for e in S.read_ledger(drain.cfg, c, types=["wait"])]
+              for c in ("C-same", "C-other")}
+    assert waited == {"C-same": [("merge_held", "close_train")],
+                      "C-other": [("runner_restart", "draining")]}
+    drain.finish("C-close")
+    assert drain.tick() == []                               # nothing runs now: the restart
+    assert sorted(drain.report.restart_deferred) == ["C-other", "C-same"]
+
+
+def test_an_adopted_run_is_attached_to_during_a_backoff(drain, monkeypatch, tmp_path):
+    """SPEC-0750: `_gated_runner` holds a fresh run, never one that is already launched."""
+    monkeypatch.setattr(Q.PG, "backoff_until", lambda cfg: 1.0)
+    ctx = SimpleNamespace(cfg=drain.cfg, runner=_Detachable())
+    req = SimpleNamespace(persona="conflict_resolver", run_dir=tmp_path)
+    assert isinstance(Q._gated_runner(ctx, req), Q.RPS.HeldRunner)
+    (tmp_path / "proc.json").write_text("{}")
+    assert Q._gated_runner(ctx, req) is ctx.runner
 
 
 @pytest.mark.parametrize("case", ["free", "full", "flight", "flight_holds_slot", "second",
