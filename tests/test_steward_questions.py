@@ -2,6 +2,7 @@
 import datetime as dt
 import json
 import os
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
@@ -15,6 +16,7 @@ from nightwright.agentic import queue as Q
 from nightwright.agentic import steward_questions as SQ
 from nightwright.agentic import steward_wake as SW
 from nightwright.agentic import store as S
+from nightwright.agentic.cli_escalations import escalations_group
 from nightwright.agentic.cli_mailbox import mailbox_group
 from nightwright.agentic.dashboard import inbox as IB
 from nightwright.agentic.dashboard import parked as PK
@@ -102,11 +104,13 @@ def test_send_stores_what_the_human_will_need(cfg):
 
 
 class Herdr:
-    def __init__(self, env, front):
-        self.env, self.front, self.calls = env, front, []
+    def __init__(self, env, front, status="idle"):
+        self.env, self.front, self.calls, self.status = env, front, [], status
 
     def call_json(self, args):
         self.calls.append(args)
+        if args[:2] == ["pane", "get"]:
+            return {"pane": {"agent_status": self.status}} if self.status else None
         return {"process_info": {"shell_pid": 1, "foreground_process_group_id": 2,
                                  "foreground_processes": [{"pid": p} for p in self.front]}}
 
@@ -142,7 +146,7 @@ def test_stopped_follower_is_woken_once(cfg, monkeypatch, herdr_env, launched):
     woken, why = SW.wake(cfg, ADDR, f"{ADDR}:1", client=client)
     assert woken, why
     assert client.calls == [
-        ["pane", "process-info", "--pane", "w1:p1"],
+        ["pane", "process-info", "--pane", "w1:p1"], ["pane", "get", "w1:p1"],
         ["pane", "run", "w1:p1", f"nw: {ADDR}:1 is waiting for {ADDR}. Arm the mailbox "
          "follower (/nw-steward) and answer it."]]
 
@@ -156,6 +160,10 @@ def test_wake_refusals_type_nothing(cfg, monkeypatch, herdr_env):
     refused(Herdr(herdr_env, [PID]), "no steward session")
     follow(cfg, monkeypatch, "s1")
     refused(Herdr(herdr_env, [PID + 1]), "not in pane")
+    for status in ("blocked", "working", "unknown"):          # a dialog would take the Enter
+        refused(Herdr(herdr_env, [PID], status), f"is {status}, not idle")
+    refused(Herdr(herdr_env, [PID], None), "is unreadable")
+    assert SW.wake(cfg, ADDR, "m", client=Herdr(herdr_env, [PID], "done"))[0]
     refused(Herdr({"PATH": ""}, [PID]), "herdr pane")
     refused(Herdr(herdr_env, [PID]), "steward_wake", {**cfg, "agentic": {"steward_wake": False}})
     follow(cfg, monkeypatch, "s2", pid=2 ** 22 + 7)          # no such process
@@ -349,3 +357,170 @@ def test_rows_say_whom_a_park_waits_for(cfg):
     assert row["waits_for_text"].startswith(f"{ADDR} (nobody following) · asks you in ")
     dash, = Q.dashboard_payload(cfg)["conductor_handling"]
     assert dash["waits_for"]["who"] == ADDR
+
+
+# ---- an answer covers its cause, and only what was asked before it ---------------------------
+
+def clock_ahead(monkeypatch, seconds):
+    """Everything written from here on is stamped `seconds` later."""
+    real = S.now_iso
+    monkeypatch.setattr(S, "now_iso", lambda now=None: real(now or later(seconds)))
+
+
+def resume(cfg, cid):
+    st = S.read_state(cfg, cid)
+    st["state"] = "IMPLEMENTING"
+    S.write_state(cfg, cid, st)
+
+
+def wait_on_steward(cfg, cid):
+    DEC.record(cfg, kind="wait", rule="parked.x", rationale="the steward has it", campaign=cid,
+               waits_on="steward")
+
+
+@pytest.mark.parametrize("sibling", ["question", "decision"])
+def test_the_answer_still_covers_the_cause_after_its_campaign_left(cfg, sibling):
+    a, b = park(cfg, "BW-0001"), park(cfg, "BW-0002")
+    q = ask(cfg, a, cause=None if sibling == "decision" else "x")
+    if sibling == "question":
+        ask(cfg, b, cause="x")
+    else:
+        DEC.record(cfg, kind="ask_steward", rule="parked.x", rationale="asked", campaign=b)
+    answer(cfg, re=q["id"], campaign=a)
+    resume(cfg, a)
+    SQ.tick(cfg, later(10_000))
+    assert not ESC.list_all(cfg)
+
+
+def test_an_answer_naming_a_departed_campaign_withdraws_the_record(cfg):
+    a, b = park(cfg, "BW-0001"), park(cfg, "BW-0002")
+    ask(cfg, a, cause="x")
+    ask(cfg, b, cause="x")
+    SQ.tick(cfg, later(601))
+    resume(cfg, a)
+    SQ.tick(cfg, later(602))
+    answer(cfg, campaign=a)
+    SQ.tick(cfg, later(603))
+    SQ.tick(cfg, later(5000))
+    assert not silent(cfg) and len(ESC.list_all(cfg)) == 1
+
+
+@pytest.mark.parametrize("which", ["re-parked", "new"])
+def test_a_wait_on_a_later_park_starts_the_clock(cfg, monkeypatch, which):
+    a = park(cfg, "BW-0001")
+    ask(cfg, a)
+    answer(cfg, campaign=a)
+    clock_ahead(monkeypatch, 5)
+    if which == "new":
+        cid = park(cfg, "BW-0002")
+    else:
+        cid = a
+        resume(cfg, a)
+        st = S.read_state(cfg, a)
+        Q._park(cfg, st, "implementer_blocked", "pcb updated itself to 2.1.0", "IMPLEMENTING")
+    wait_on_steward(cfg, cid)
+    SQ.tick(cfg, later(700))
+    rec, = silent(cfg)
+    assert rec["campaigns"] == [cid]
+
+
+# ---- what rows, the drilldown and the CLI say ------------------------------------------------
+
+def handover(cfg, cid):
+    return PK.handover(cfg, cid, {**S.read_state(cfg, cid), "id": cid}, S.read_ledger(cfg, cid))
+
+
+def test_followed_readers_are_reported(cfg):
+    a, b = park(cfg, "BW-0001"), park(cfg, "BW-0002", "the disk is full")
+    ask(cfg, a)
+    with E.reader_lock(cfg, f"mailbox:{ADDR}"), E.reader_lock(cfg, "conductor"):
+        rows = {r["campaign"]: r for r in Q.queue_payload(cfg)["items"]}
+    assert rows[a]["waits_for"]["who"] == ADDR and rows[b]["waits_for"]["who"] == "conductor"
+    for row in rows.values():
+        assert row["waits_for"]["followed"] is True
+        assert "nobody following" not in row["waits_for_text"]
+
+
+def test_handover_carries_the_words(cfg):
+    a = park(cfg, "BW-0001")
+    ask(cfg, a)
+    got = handover(cfg, a)
+    assert got["waits_for"]["who"] == ADDR and got["waits_for"]["asks_human_at"]
+    assert got["waits_for_text"].startswith(f"{ADDR} (nobody following) · asks you in ")
+    SQ.tick(cfg, later(601))
+    got = handover(cfg, a)
+    assert got["waits_for"]["who"] == "human" and got["waits_for_text"] == "you"
+    assert got["waits_for"]["escalation_id"] == silent(cfg)[0]["id"]
+
+
+def test_a_human_hold_wins_over_an_answered_record_and_an_open_one(cfg):
+    a = park(cfg, "BW-0001")
+    ask(cfg, a)
+    SQ.tick(cfg, later(601))
+    rec, = silent(cfg)
+    st = S.read_state(cfg, a)
+    st["park"]["park_request"] = {"reason": "human", "detail": "hold", "by": "human",
+                                  "at": S.now_iso()}
+    S.write_state(cfg, a, st)
+    for answered in (False, True):
+        if answered:
+            ESC.apply_answer(cfg, ESC.plan_answer(cfg, rec["id"], choose=1, by="human"))
+        got, row = handover(cfg, a), Q.queue_payload(cfg)["items"][0]
+        assert (got["owner"], got["waits_on"]) == ("human", "you") and "answered" not in got
+        assert row["park"]["owner"] == "human" and "answered" not in row["park"]
+        assert row["waits_for"]["who"] == "human"
+
+
+def test_a_record_withdrawn_by_hand_is_not_filed_again(cfg):
+    ask(cfg, park(cfg, "BW-0001"))
+    SQ.tick(cfg, later(601))
+    rec, = silent(cfg)
+    ESC.withdraw(cfg, rec["id"], "handled elsewhere", "conductor")
+    SQ.tick(cfg, later(5000))
+    assert not silent(cfg) and len(ESC.list_all(cfg)) == 1
+
+
+def test_show_and_list_name_every_campaign(cfg):
+    a, b = park(cfg, "BW-0001"), park(cfg, "BW-0002")
+    ask(cfg, a, b, cause="x")
+    SQ.tick(cfg, later(601))
+    rec, = silent(cfg)
+    assert ESC.subject(cfg, rec) == f"Demo: {a}, {b}"
+    run = CliRunner(env={"COLUMNS": "200"})
+    shown = run.invoke(escalations_group, ["show", rec["id"]], obj=cfg)
+    assert f"campaigns: {a}, {b}" in shown.output, shown.output
+    listed = run.invoke(escalations_group, ["list"], obj=cfg).output
+    assert a in listed and b in listed
+
+
+def test_registration_never_stops_the_follower_and_keeps_the_pid(cfg, monkeypatch):
+    def pids():
+        return [r["claude_pid"] for r in CC.sessions(cfg, ADDR)]
+    follow(cfg, monkeypatch, "s1", pid=111)
+    follow(cfg, monkeypatch, "s1", pid="")          # no numeric CLAUDE_PID: nothing erased
+    assert pids() == [111]
+    follow(cfg, monkeypatch, "s1", pid=222)         # resumed: replaced
+    assert pids() == [222]
+
+    def broken(*a, **kw):
+        raise OSError("full")
+    monkeypatch.setattr(CC, "record_session", broken)
+    M.send(cfg, to=ADDR, frm="conductor", text="still there?")
+    cursor = E.cursor_get(cfg, f"mailbox:{ADDR}")
+    follow(cfg, monkeypatch, "s2")
+    assert E.cursor_get(cfg, f"mailbox:{ADDR}") == cursor + 1
+
+
+@pytest.mark.parametrize("skill,phrases", [
+    ("nw-conduct", ["--kind question --cause <short-slug> --campaign <id> [--campaign <id> …]",
+                    '[--option "…" --option "…" --recommend N]', "naming every affected campaign",
+                    "do not file a second one",
+                    "apply the answer to each of those campaigns that is still parked",
+                    "`data.campaigns`", "armed or not"]),
+    ("nw-steward", ["Always pass `--re`", "--kind answer --re <msg_id>"])])
+def test_the_skills_say_how_park_questions_work(skill, phrases):
+    root = Path(__file__).resolve().parent.parent / "skills"
+    text = " ".join((root / skill / "SKILL.md").read_text(encoding="utf-8").split())
+    for phrase in phrases:
+        assert phrase in text, phrase
+    assert "steward_answer_timeout_s" not in text

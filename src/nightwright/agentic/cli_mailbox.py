@@ -82,6 +82,8 @@ def mailbox_send(cfg, to, frm, kind, campaign_ids, cause, options, recommend, no
     if (cause or options or recommend is not None) and not (steward and kind == "question"):
         raise click.UsageError("--cause, --option and --recommend need --kind question to "
                                "steward:<Project>")
+    if any(not o.strip() for o in options):
+        raise click.UsageError("empty --option")
     if recommend is not None:
         from . import escalations as ESC
         try:

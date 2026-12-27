@@ -77,6 +77,51 @@ def cause_of(reason, detail) -> str:
     return "auto-" + hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()[:12]
 
 
+def _park_cause(cfg, cid, at, questions) -> str | None:
+    """The cause of the park of `cid` in force at `at`, read from its ledger, so it is still
+    known after the campaign left that park. None when it had not parked."""
+    try:
+        events = store.read_ledger(cfg, cid, types=["park"])
+    except (ValueError, OSError):
+        return None
+    when = _ts(at)
+    past = [i for i, e in enumerate(events) if when and (t := _ts(e.get("ts"))) and t <= when]
+    if not past:
+        return None
+    park = events[past[-1]]
+    after = _ts(events[past[-1] + 1].get("ts")) if past[-1] + 1 < len(events) else None
+    key = next((q["cause_key"] for q in questions
+                if q.get("cause_key") and cid in _campaigns_of(q)
+                and _since(q.get("ts"), park.get("ts"))
+                and (after is None or _ts(q.get("ts")) < after)), None)
+    return key or cause_of(park.get("reason"), park.get("detail"))
+
+
+def _answers(cfg, project, since) -> list[tuple]:
+    """`(time, message, causes)` of each message of the project's steward since `since` that
+    answers something: it replies to a conductor question, or is of kind `answer`. A steward who
+    answered about one campaign has answered for that campaign's cause."""
+    steward = f"{M._STEWARD}{project}"
+    questions = [m for m in M.read_inbox(cfg, steward)
+                 if m.get("from") == "conductor" and m.get("kind") == "question"]
+    by_id = {q["id"]: q for q in questions}
+    out = []
+    for m in M.read_inbox(cfg, "conductor"):
+        at = _ts(m.get("ts"))
+        if m.get("from") != steward or at is None or (since and at < since):
+            continue
+        q = by_id.get(m.get("re"))
+        if not q and m.get("kind") != "answer":
+            continue
+        named = [(c, q.get("ts")) for c in _campaigns_of(q) if c] if q else []
+        if m.get("kind") == "answer":
+            named += [(c, m.get("ts")) for c in _campaigns_of(m) if c]
+        causes = {q["cause_key"]} if q and q.get("cause_key") else set()
+        causes |= {k for c, when in named if (k := _park_cause(cfg, c, when, questions))}
+        out.append((at, m, causes))
+    return out
+
+
 def _settled(cfg, cid, parked_at, all_records) -> bool:
     """The human already has, or had, this park."""
     for rec in all_records:
@@ -131,8 +176,7 @@ def parks(cfg, listed, all_records=None) -> dict:
     rows = [p for st in listed if (p := _park_of(cfg, st, all_records))]
     if not rows:
         return {}
-    inbox = M.read_inbox(cfg, "conductor")
-    groups: dict = {}
+    projects: dict = {}
     for p in rows:
         mail = M.read_inbox(cfg, f"{M._STEWARD}{p['project']}")
         p["all_questions"] = [m for m in mail if m.get("from") == "conductor"
@@ -140,24 +184,24 @@ def parks(cfg, listed, all_records=None) -> dict:
                               and _since(m.get("ts"), p["parked_at"])]
         p["cause"] = next((m["cause_key"] for m in p["all_questions"] if m.get("cause_key")),
                           None) or cause_of(p["reason"], p["detail"])
-        groups.setdefault((p["project"], p["cause"]), []).append(p)
-    for (project, _), members in groups.items():
-        qids = {m["id"] for p in members for m in p["all_questions"]}
-        names = {p["cid"] for p in members}
-        answers = [m for m in inbox if m.get("from") == f"{M._STEWARD}{project}"
-                   and (m.get("re") in qids
-                        or (m.get("kind") == "answer" and names & set(_campaigns_of(m))))]
-        replied = {m.get("re") for m in answers}
-        last = max((t for m in answers if (t := _ts(m.get("ts")))), default=None)
+        projects.setdefault(p["project"], []).append(p)
+    for project, members in projects.items():
+        starts = [_ts(p["parked_at"]) for p in members]     # older answers cover none of these
+        answers = _answers(cfg, project, None if None in starts else min(starts))
+        replied = {m.get("re") for _, m, _ in answers}
         for p in members:
+            last = max((at for at, _, causes in answers if p["cause"] in causes), default=None)
+            parked = _ts(p["parked_at"])
+            covered = last is not None and (parked is None or last >= parked)
+
             def newer(value):
                 return _since(value, p["parked_at"]) and (last is None or _ts(value) > last)
             p["questions"] = [m for m in p.pop("all_questions")
                               if m["id"] not in replied and newer(m.get("ts"))]
-            # after an answer, a `wait` on the steward is a note about that answer: only a new
-            # question or `ask_steward` starts a new clock
+            # after an answer about this park, a `wait` on the steward is a note about that
+            # answer: only a new question or `ask_steward` starts a new clock
             decided = [e for e in p["notes"] if _asks_steward(e["decision"]) and newer(e.get("ts"))
-                       and (last is None or e["decision"].get("kind") == "ask_steward")]
+                       and (not covered or e["decision"].get("kind") == "ask_steward")]
             times = [(_ts(x["ts"]), x["ts"]) for x in [*p["questions"], *decided]]
             p["asked_at"] = min(times)[1] if times else None
             p["asked"] = next((m.get("text") for m in p["questions"]),
@@ -241,12 +285,10 @@ def _settle(cfg, rec: dict) -> None:
                if q.get("from") == "conductor" and q.get("kind") == "question"
                and set(listed) & set(_campaigns_of(q))
                and _since(q.get("ts"), rec.get("asked_at")))}
-    for m in M.read_inbox(cfg, "conductor"):
-        if m.get("from") != steward:
-            continue
+    for _, m, causes in _answers(cfg, rec.get("project"), _ts(rec.get("asked_at"))):
         if m.get("re") in asked or (
-                m.get("kind") == "answer" and set(listed) & set(_campaigns_of(m))
-                and _since(m.get("ts"), rec.get("asked_at"))):
+                m.get("kind") == "answer"
+                and (set(listed) & set(_campaigns_of(m)) or rec.get("cause_key") in causes)):
             ESC.withdraw(cfg, rec["id"], f"{steward} answered ({m['id']})", BY)
             return
     gone = [c for c in listed if _left(cfg, c, (rec.get("parks") or {}).get(c, {}).get("at"))]

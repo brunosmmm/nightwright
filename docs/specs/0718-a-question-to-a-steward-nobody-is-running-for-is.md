@@ -272,13 +272,23 @@ to each. `skills/nw-steward/SKILL.md`: answer with `--re`.
 - After the second gate run (a failing open-records read of escalations also failed the parks
   section, SPEC-0403; fixed): `tests/test_dashboard_snapshot.py`, `test_steward_questions.py`,
   `test_dashboard_inbox.py`, `test_dashboard_parked.py` and `test_agentic_dashboard.py`: 152 passed.
+- After the review: tests added for both skills' wording, followed readers, the drilldown's words,
+  a human hold, a hand withdrawal, `show`/`list`, registration, later parks, departed campaigns and
+  the idle check. Those five files with `test_agentic_mailbox.py`, `test_agentic_escalations.py`
+  and `test_completion.py`: 416 passed. The real `herdr` client read `done` from a live Claude pane
+  and nothing from a missing one; the wake was not typed into a session again after adding the check.
 
 ### As shipped
 
 - A second question in the same park is tracked: after a steward answer, a new question or an
   `ask_steward` decision starts a new clock. A `wait --waits-on steward` alone does not, since it
-  records waiting on the steward who just answered. A question asked while a record is open counts
-  for the withdrawal too.
+  records waiting on the steward who just answered. That applies only to a park that had begun when
+  the answer came: on a later park (the campaign parked again, or a new campaign of the cause) a
+  `wait` starts the clock as usual. A question asked while a record is open counts for the
+  withdrawal too.
+- An answer keeps covering its cause after the campaign it was about leaves the park. The cause of
+  that campaign at the time of the question or answer is read from its ledger `park` event, so
+  nothing extra is stored.
 - A record withdrawn by hand is not filed again for the same park; the tick's own withdrawals are
   marked `by: tick` and do not block a later filing.
 - Besides `campaigns` and `cause_key`, the record stores `steward`, `asked_at`, `questions`,
@@ -287,7 +297,12 @@ to each. `skills/nw-steward/SKILL.md`: answer with `--re`.
 - `nw queue list` shows the words in their own `waits for` column. When the table does not fit, it
   is the first to fold into the title, so no other column is pushed out. The width snapshots under
   `tests/data/queue_visibility/` were regenerated for it.
-- The wake needs the session's pid among the pane's foreground processes.
+- The wake needs the session's pid among the pane's foreground processes, and `herdr pane get` must
+  report the agent `idle` or `done` (idle and not yet looked at). Otherwise, for `working`,
+  `blocked`, `unknown` or an unreadable state, nothing is typed, so the Enter cannot answer a
+  permission or question dialog. A dialog `herdr` does not recognise, or a half-typed line in an
+  idle session, is not detected.
+- `nw mailbox send` rejects an empty `--option`.
 - Work "waits behind" a group when a queued campaign that is not ready names one of its campaigns,
   ideas or specs. That is the first link of any chain of campaigns; a chain through a spec that has
   no campaign is not followed.

@@ -1,6 +1,7 @@
 """Wake a steward session whose mailbox follower stopped (SPEC-0718 §1): type one line into the
 herdr pane its last follower left, only when that session's Claude process is in the pane's
-foreground. The message text is never typed. Imports herdr, so only `nw mailbox send` imports
+foreground and herdr reports its agent ready for input, so the Enter can never answer a
+permission or question dialog. The message text is never typed. Imports herdr, so only `nw mailbox send` imports
 this module, lazily: the queue loop never does (SPEC-0361)."""
 from __future__ import annotations
 
@@ -8,6 +9,8 @@ import os
 
 from . import conductor_cost as CC
 from . import herdr as H
+
+READY = ("idle", "done")          # herdr: `done` is idle and not yet looked at
 
 
 def _alive(pid) -> bool:
@@ -48,6 +51,10 @@ def wake(cfg, addr, msg_id, *, client=None) -> tuple[bool, str]:
                  if isinstance(p, dict)]
         if pid not in [*front, info.get("foreground_process_group_id")]:
             return False, f"the session (pid {pid}) is not in pane {pane}"
+        shown = (client.call_json(H.pane_get_args(pane)) or {}).get("pane")
+        status = shown.get("agent_status") if isinstance(shown, dict) else None
+        if status not in READY:
+            return False, f"the agent in pane {pane} is {status or 'unreadable'}, not idle"
         line = (f"nw: {msg_id} is waiting for {addr}. Arm the mailbox follower (/nw-steward) "
                 f"and answer it.")
         if not client.call(H.pane_run_args(pane, line)):
