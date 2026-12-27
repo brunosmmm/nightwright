@@ -14,6 +14,7 @@ from nightwright.agentic import conductor_cost as CC
 from nightwright.agentic import decisions as DEC
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import events as E
+from nightwright.agentic import gate_results as GR
 from nightwright.agentic import mailbox as M
 from nightwright.agentic import queue as Q
 from nightwright.agentic import steward_questions as SQ
@@ -1035,7 +1036,7 @@ def causes(cfg):
     ({}, {}, True),
     ({}, {"tests": ["t::b"]}, False),
     ({}, {"reason": "gates_failed"}, False),
-    ({"timed_out": True}, {}, False),
+    ({"timed_out": True}, {}, True),            # SPEC-0784: both timed out, on the same test
     ({"infra": "disk"}, {}, False),
     ({"infra_error": "no log"}, {}, False),
     ({"summary": None}, {}, False),
@@ -1048,7 +1049,7 @@ def test_the_gate_key(cfg, both, second, shared):
                    red(name="lint", required=False)])          # an optional gate is not read
     first, other = causes(cfg).values()
     assert (first == other) is shared
-    assert first.startswith("auto-" if both else "gate-")
+    assert first.startswith("auto-" if both and "timed_out" not in both else "gate-")
 
 
 def test_the_gate_key_reads_only_the_run_before_the_park(cfg):
@@ -1226,7 +1227,7 @@ def test_a_park_joins_the_record_that_lists_its_cause(cfg, monkeypatch, old_text
     assert len(M.read_inbox(cfg, "human")) == mails
 
 
-@pytest.mark.parametrize("other", [{"summary": None}, {"timed_out": True}, {"infra": "disk"}])
+@pytest.mark.parametrize("other", [{"summary": None}, {"infra": "disk"}])
 def test_one_unnamed_required_gate_gives_no_gate_key(cfg, other):
     a = park(cfg, "BW-0001", gate=[red("t::a"), red("t::b", name="lint", **other)])
     assert causes(cfg)[a].startswith("auto-")
@@ -1789,3 +1790,101 @@ def test_a_merge_moves_nothing_from_or_into_a_closed_record(cfg):
         SQ._move(cfg, second["id"], first["id"])                # the target closed meanwhile
     assert ESC.read(cfg, first["id"])["status"] == "open"
     assert ESC.read(cfg, second["id"])["campaigns"] == [b]
+
+
+# ---- SPEC-0784: a failed gate that names no tests ----------------------------------------------
+
+PCB = "tests/pcb.test.ts > the pinned pcb has the flags and output shapes we use"
+PCB2 = "tests/pcb.test.ts > the pinned pcb writes its outputs"
+
+
+def unnamed(*lines, name="test", **fields):
+    """One failed required gate result without `results:`, with its failure lines."""
+    fields.setdefault("failure_lines", list(lines))
+    return {"name": name, "required": True, "ok": False, "timed_out": False, **fields}
+
+
+def vitest(tmp_path, cid, *names, ms=12):
+    """The failure lines of a colored vitest log of the worktree of `cid`."""
+    log = tmp_path / f"{cid}.log"
+    log.write_text("".join(f"\x1b[41m\x1b[1m FAIL \x1b[22m\x1b[49m {n} {ms}ms\n" for n in names)
+                   + " Test Files  1 failed (1)\nnpm error code 1\n")
+    return GR.failure_lines(log, tmp_path)
+
+
+def test_boardwright_parks_of_one_vitest_failure_are_one_cause(cfg, tmp_path):
+    cids = [park(cfg, f"BW-{n}", detail,
+                 gate=[unnamed(*vitest(tmp_path, n, PCB, ms=ms))])
+            for n, detail, ms in (("0007", "the pcb test is red", 12),
+                                  ("0008", "tool update broke a test", 40),
+                                  ("0019", "cannot proceed", 7))]
+    two = park(cfg, "BW-0018", "two tests are red",
+               gate=[unnamed(*vitest(tmp_path, "0018", PCB, PCB2))])
+    got = causes(cfg)
+    assert len({got[c] for c in cids}) == 1 and got[cids[0]].startswith("gate-")
+    assert got[two].startswith("gate-") and got[two] != got[cids[0]]
+    for cid in cids:
+        ask(cfg, cid)
+    SQ.tick(cfg, later(601))
+    rec, = silent(cfg)
+    assert rec["campaigns"] == cids
+
+
+def test_one_answer_covers_the_boardwright_parks(cfg, tmp_path):
+    cids = [park(cfg, f"BW-000{i}", detail, gate=[unnamed(*vitest(tmp_path, str(i), PCB))])
+            for i, detail in enumerate(("red", "broken", "stuck"), 1)]
+    for cid in cids:
+        ask(cfg, cid)
+    answer(cfg, campaign=cids[1])
+    SQ.tick(cfg, later(601))
+    assert not ESC.list_all(cfg)
+
+
+TIMED = {"timed_out": True}
+
+
+@pytest.mark.parametrize("one,two,shared", [
+    (unnamed(**TIMED), unnamed(**TIMED), True),
+    (unnamed(PCB, **TIMED), unnamed(PCB, **TIMED), True),
+    (red("t::a", **TIMED), red("t::a", **TIMED), True),
+    (unnamed(PCB, **TIMED), unnamed(PCB2, **TIMED), False),
+    (unnamed(PCB, **TIMED), unnamed(PCB, PCB2, **TIMED), False),     # got further
+    (unnamed(**TIMED), unnamed(PCB, **TIMED), False),
+    (unnamed(PCB, **TIMED), unnamed(PCB), False),
+    (unnamed(**TIMED), unnamed(name="lint", **TIMED), False),
+    ({**unnamed(**TIMED), "failure_lines": []}, {"name": "test", "ok": False,
+                                                 "timed_out": True}, True)])   # an old event
+def test_the_gate_key_of_a_timeout(cfg, one, two, shared):
+    a = park(cfg, "BW-0001", "wording one", gate=[one])
+    b = park(cfg, "BW-0002", "wording two", gate=[two])
+    got = causes(cfg)
+    assert got[a].startswith("gate-") and got[b].startswith("gate-")
+    assert (got[a] == got[b]) is shared
+
+
+def test_timeouts_of_another_reason_do_not_share_a_key(cfg):
+    a = park(cfg, "BW-0001", gate=[unnamed(**TIMED)])
+    b = park(cfg, "BW-0002", gate=[unnamed(**TIMED)], reason="gates_failed")
+    got = causes(cfg)
+    assert got[a].startswith("gate-") and got[b].startswith("gate-") and got[a] != got[b]
+
+
+@pytest.mark.parametrize("bad", [
+    unnamed(),                                  # nothing named, no timeout
+    {"name": "test", "ok": False},              # an event from before the field
+    unnamed(PCB, infra="oom"),
+    unnamed(PCB, infra_error="no log"),
+    unnamed(PCB, interrupted=True),
+    unnamed(infra="slurm_timeout", **TIMED),
+    unnamed(infra_error="no log", **TIMED),
+    unnamed(interrupted=True, **TIMED)])
+@pytest.mark.parametrize("alone", [True, False])
+def test_results_that_give_no_gate_key(cfg, bad, alone):
+    results = [bad] if alone else [red("t::a", name="lint"), bad]
+    a = park(cfg, "BW-0001", gate=results)
+    assert causes(cfg)[a].startswith("auto-")
+
+
+def test_a_names_only_key_is_the_spec_0778_key(cfg):
+    a = park(cfg, "BW-0001", gate=[red("t::a", failure_lines=["not read"])])
+    assert causes(cfg)[a] == "gate-b95b2444eb02"

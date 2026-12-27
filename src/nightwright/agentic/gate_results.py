@@ -3,7 +3,9 @@
 A gate opts in with `results:` in `.nw/project.yaml`: `{format: pytest}` reads the gate log,
 `{format: junit, path: <file>}` reads a JUnit XML file relative to the gate's cwd. The summary
 is `{format, passed, failed, errors, skipped, failing}`; a parser that cannot read its input
-yields `{format, error}` and never changes whether the gate passed."""
+yields `{format, error}` and never changes whether the gate passed.
+
+`failure_lines` (SPEC-0784) names what failed in the log of a gate that names no tests."""
 from __future__ import annotations
 
 import re
@@ -17,6 +19,63 @@ MAX_JUNIT_BYTES = 20 * 1024 * 1024
 _SUMMARY_RE = re.compile(r"^=*\s*(?P<body>.*?) in \d+(?:\.\d+)?s(?: \(\d+:\d+:\d+\))?\s*=*$")
 _COUNT_RE = re.compile(r"(\d+) (passed|failed|errors?|skipped)")
 _FAILING_RE = re.compile(r"^(?:FAILED|ERROR) (\S+)", re.M)
+
+MAX_NAME_CHARS = 300
+_ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-_])")
+# SPEC-0784: the closed list of line forms that name a failure; `name` is what is kept
+_FAILURE_FORMS = tuple(re.compile(p) for p in (
+    r"^(?:FAIL|FAILED|ERROR)\s+(?P<name>(?=\S*(?:/|::)|\S*\.[A-Za-z]{1,4}(?!\S))\S.*)$",
+    r"^(?:--- )?FAIL:\s+(?P<name>\S.*)$",
+    r"^ERROR: (?P<name>[\w.<>]+ \([\w<>]+(?:\.[\w<>]+)+\)(?: [\[(].*)?)$",
+    r"^test (?P<name>.+?) \.\.\. FAILED$",
+    r"^● (?P<name>.+ › .+)$",
+))
+_TSC_RE = re.compile(r"^(?P<file>\S.*?)(?:\(\d+,\d+\): |:\d+:\d+ - )error (?P<rest>TS\d+: .*)$")
+_MESSAGE_RE = re.compile(r"^(\S+) - .*$|^(\S*::\S*.*?) - .*$")
+_DURATION_RE = re.compile(r"(?:\s+(?:\(\d+(?:\.\d+)?\s?m?s\)|\d+(?:\.\d+)?m?s))+$")
+
+
+def _failure_name(line: str) -> str | None:
+    m = _TSC_RE.match(line)
+    if m:
+        return f"{m.group('file')} error {m.group('rest')}"
+    for form in _FAILURE_FORMS:
+        m = form.match(line)
+        if m:
+            name = m.group("name")
+            cut = _MESSAGE_RE.match(name)
+            if cut:
+                name = cut.group(1) or cut.group(2)
+            return _DURATION_RE.sub("", name)
+    return None
+
+
+def failure_lines(log_path, root) -> list[str]:
+    """SPEC-0784: the sorted distinct names (at most `MAX_FAILING`) of the failed tests, test
+    files and compile errors the log names, without what differs between two runs of one fault
+    (color codes, the worktree `root`, durations, tsc positions). [] for an unreadable log."""
+    roots = {str(root).rstrip("/")}
+    try:
+        roots.add(str(Path(root).resolve()).rstrip("/"))
+    except (OSError, RuntimeError):
+        pass
+    # the longest first: one spelling of the root may hold the other
+    prefixes = sorted((r + "/" for r in roots if r), key=len, reverse=True)
+    names = set()
+    try:
+        with open(log_path, encoding="utf-8", errors="replace") as log:
+            for line in log:
+                name = _failure_name(_ANSI_RE.sub("", line).strip())
+                if name is None:
+                    continue
+                for prefix in prefixes:
+                    name = name.replace(prefix, "")
+                name = " ".join(name.split())[:MAX_NAME_CHARS]
+                if name:
+                    names.add(name)
+    except OSError:
+        return []
+    return sorted(names)[:MAX_FAILING]
 
 
 def _summary(fmt: str, passed: int, failed: int, errors: int, skipped: int,

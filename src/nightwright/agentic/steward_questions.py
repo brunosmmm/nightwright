@@ -7,8 +7,9 @@ group, adds later campaigns to it, takes off it the parks a steward answer cover
 and withdraws it when none is left. The tick never changes a campaign's state and writes no
 campaign note.
 
-SPEC-0778: a park's cause is the question's `--cause`, else a hash of the failing gate and tests,
-else a hash of its text. A message covers only the parks that were in force when it named them.
+SPEC-0778: a park's cause is the question's `--cause`, else a hash of the failing gate and what
+failed in it (SPEC-0784), else a hash of its text. A message covers only the parks that were in
+force when it named them.
 
 SPEC-0769: a steward's reply that waits on the user (`--needs-user yes`) files a `steward_asks`
 record at once, one per project and cause. It lives like a `steward_silent` record, but only a
@@ -96,9 +97,18 @@ def cause_of(reason, detail) -> str:
     return "auto-" + hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()[:12]
 
 
+def _gate_items(r: dict) -> list:
+    """SPEC-0784: what failed in one failed gate result; [] when it says nothing to key on."""
+    if r.get("infra") or r.get("infra_error") or r.get("interrupted"):
+        return []
+    named = (r.get("summary") or {}).get("failing") or r.get("failure_lines") or []
+    return ["<timeout>", *named] if r.get("timed_out") else list(named)
+
+
 def _gate_key(events, i, reason) -> str | None:
-    """A key from the failing tests of the red gate run the park `events[i]` followed; None without
-    such a run since the previous park, or when a failed required gate does not name its tests."""
+    """A key from what failed in the red gate run the park `events[i]` followed: failing tests,
+    else failure lines, plus a timeout (SPEC-0784). None without such a run since the previous
+    park, or when a failed required gate names nothing."""
     run = None
     for e in reversed(events[:i or 0]):
         if e.get("type") == "park":
@@ -112,10 +122,10 @@ def _gate_key(events, i, reason) -> str | None:
     for r in run.get("results") or []:
         if r.get("ok") or not r.get("required", True):
             continue
-        failing = (r.get("summary") or {}).get("failing")
-        if not failing or r.get("timed_out") or r.get("infra") or r.get("infra_error"):
+        items = _gate_items(r)
+        if not items:
             return None
-        pairs.update((str(r.get("name")), str(t)) for t in failing)
+        pairs.update((str(r.get("name")), str(t)) for t in items)
     if not pairs:
         return None
     text = json.dumps([reason or "", sorted(pairs)])

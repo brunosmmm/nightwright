@@ -83,6 +83,7 @@ class GateResult:
     infra_error: str | None = None  # SPEC-0387: the host could not write the gate's log/sidecar
     resources: dict | None = None   # SPEC-0504: {"request": {...}, "used": {cpu_s, max_rss_mb, ...}}
     infra: str | None = None        # SPEC-0515: an infra outcome (`INFRA_CODES`), never a test failure
+    failure_lines: tuple = ()       # SPEC-0784: failures the log names, if `summary` has none
 
 
 @dataclass(frozen=True)
@@ -614,6 +615,9 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
                         timed_out, duration, log_rel or str(log_path), tail(log_path),
                         cmd=cmd, cwd=str(cwd), interrupted=interrupted, summary=summary,
                         report=read_report(report_path), resources=resources)
+    if not ok and not interrupted and not (summary or {}).get("failing"):   # SPEC-0784
+        lines = gate_results.failure_lines(log_path, worktree)
+        result = replace(result, failure_lines=tuple(lines))
     if oom:
         result = replace(result, infra="oom", tail=f"{result.tail}\n{oom}".lstrip("\n"))
     try:
@@ -757,7 +761,7 @@ def run_gate_with_retries(gate: dict, worktree, env: dict, log_path, placeholder
                            and pre.exit_code not in TARGETED_UNRESOLVED_EXITS):
         return replace(pre, attempts=(rec,))        # reproduced, or cut by a stop (SPEC-0229)
     if _stop_requested(stop):                       # a stop between the prelude and the main run
-        return replace(pre, ok=False, interrupted=True, attempts=(rec,))
+        return replace(pre, ok=False, interrupted=True, attempts=(rec,), failure_lines=())
     final = _run_ladder(gate, worktree, env, log_path, placeholders, log_rel=log_rel,
                         stop=stop, deadline=deadline, inherit_env=inherit_env, cut=cut)
     attempts = (rec, *(final.attempts or (_attempt(0, "full", final),)))
@@ -845,7 +849,7 @@ def _run_ladder(gate: dict, worktree, env: dict, log_path, placeholders: dict, *
         if not stopped:
             return first
         # a stop cut the ladder: the gate is cut by it, not a failure to triage (SPEC-0229)
-        final = replace(first, interrupted=True)
+        final = replace(first, interrupted=True, failure_lines=())
         _rewrite_sidecar(log_path, final, "interrupted: the runner is stopping")
         return final
     flaky = tuple(ids) if (verdict.ok and targeted_passed) else ()
@@ -853,7 +857,9 @@ def _run_ladder(gate: dict, worktree, env: dict, log_path, placeholders: dict, *
                     summary=verdict.summary, interrupted=last.interrupted or stopped,
                     timed_out=last.timed_out, infra=verdict.infra,
                     duration_s=round(sum(a["duration_s"] for a in attempts), 3),
-                    attempts=tuple(attempts), flaky=flaky)
+                    attempts=tuple(attempts), flaky=flaky, failure_lines=verdict.failure_lines)
+    if final.ok or final.interrupted:       # SPEC-0784: nothing failed, or a stop cut the run
+        final = replace(final, failure_lines=())
     final = _with_used(final, runs)
     # the error of the verdict attempt, or of a later retry that was cut short
     err_attempt = last if (last.interrupted or last.timed_out) else verdict
@@ -1172,7 +1178,8 @@ def as_payload(run: GateRun) -> dict:
             r.pop("resources", None)
         if r.get("infra") is None:        # SPEC-0515: only recorded for an infra outcome
             r.pop("infra", None)
-        for key in ("attempts", "flaky"):     # SPEC-0289: only recorded when a retry ran
+        # SPEC-0289 `attempts`/`flaky` and SPEC-0784 `failure_lines`: only recorded when not empty
+        for key in ("attempts", "flaky", "failure_lines"):
             if not r[key]:
                 del r[key]
             else:

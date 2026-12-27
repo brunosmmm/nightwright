@@ -124,3 +124,100 @@ def test_junit_stale_file_is_refused(tmp_path):
         GR.parse_junit(f, mtime + 1)
     assert "stale" in GR.parse({"format": "junit", "path": "r.xml"}, tmp_path / "x.log",
                                tmp_path, mtime + 1)["error"]
+
+
+# ---- failure lines (SPEC-0784) ------------------------------------------------------------
+
+def _lines(tmp_path, text, root=None, name="gate.log"):
+    log = tmp_path / name
+    log.write_text(text, encoding="utf-8")
+    return GR.failure_lines(log, root or tmp_path / "wt")
+
+
+@pytest.mark.parametrize("line,name", [
+    # FAIL / FAILED / ERROR with a path, a `::` id or a file name
+    (" FAIL  tests/pcb.test.ts > the pinned pcb has the flags",
+     "tests/pcb.test.ts > the pinned pcb has the flags"),
+    ("FAIL src/app.test.js", "src/app.test.js"),
+    ("FAIL app.test.jsx", "app.test.jsx"),
+    ("FAILED tests/test_a.py::test_x - assert 1 == 2", "tests/test_a.py::test_x"),
+    ("FAILED tests/test_a.py::test_x[1 2] - boom", "tests/test_a.py::test_x[1 2]"),
+    ("ERROR tests/test_a.py - ImportError: nope", "tests/test_a.py"),
+    ("ERROR mod::test_y", "mod::test_y"),
+    # ` - ` further along a name that is no pytest id is part of the name
+    ("FAIL tests/a.ts > parses a - b", "tests/a.ts > parses a - b"),
+    ("FAIL\texample.com/m/pkg\t0.012s", "example.com/m/pkg"),
+    # FAIL: and --- FAIL:
+    ("FAIL: test_x (tests.test_a.ATest)", "test_x (tests.test_a.ATest)"),
+    ("--- FAIL: TestThing (0.00s)", "TestThing"),
+    ("    --- FAIL: TestThing/sub_case (1.25s)", "TestThing/sub_case"),
+    # unittest errors
+    ("ERROR: test_x (tests.test_a.ATest.test_x)", "test_x (tests.test_a.ATest.test_x)"),
+    ("ERROR: test_x (tests.test_a.ATest.test_x) (i=1)",
+     "test_x (tests.test_a.ATest.test_x) (i=1)"),
+    # cargo, jest
+    ("test parser::tests::empty ... FAILED", "parser::tests::empty"),
+    ("  ● Cart › adds an item (5 ms)", "Cart › adds an item"),
+    # tsc, both layouts
+    ("src/a.ts(3,7): error TS2322: Type 'x' is not assignable.",
+     "src/a.ts error TS2322: Type 'x' is not assignable."),
+    ("src/a.ts:3:7 - error TS2322: Type 'x' is not assignable.",
+     "src/a.ts error TS2322: Type 'x' is not assignable."),
+])
+def test_failure_line_forms_with_and_without_color(tmp_path, line, name):
+    assert _lines(tmp_path, line + "\n") == [name]
+    colored = "\x1b[41m\x1b[1m" + line.replace(" ", " \x1b[22m", 1) + "\x1b[0m\x1b[K\n"
+    assert _lines(tmp_path, colored) == [name]
+
+
+@pytest.mark.parametrize("line", [
+    "tests/test_a.py::test_x PASSED", " ✓ tests/pcb.test.ts (3 tests) 12ms",
+    "ok  \texample.com/m/pkg\t0.012s", "test parser::tests::empty ... ok",
+    "--- PASS: TestThing (0.00s)", "PASS src/app.test.js",
+    "FAILED (failures=2)", " Test Files  1 failed | 3 passed (4)", "Tests  2 failed | 5 passed",
+    "=== 1 failed, 2 passed in 0.10s ===", "test result: FAILED. 1 passed; 1 failed",
+    "Error: script failed", "npm error code 1", "npm ERR! Test failed.",
+    "ERROR: Command failed (see npm.log)", "ERROR: something broke", "FAIL", "● Console",
+    "error TS5058: The specified path does not exist.",
+])
+def test_lines_of_no_form_give_nothing(tmp_path, line):
+    assert _lines(tmp_path, line + "\n") == []
+
+
+def test_failure_lines_ignore_what_differs_between_two_runs(tmp_path):
+    real = tmp_path / "wt-a"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    other = tmp_path / "wt-b"
+    one = (f"FAIL {link}/tests/a.test.ts > adds 12ms\n"
+           f"FAILED {real.resolve()}/tests/test_b.py::test_b - boom\n"
+           f"{link}/src/c.ts(1,2): error TS1005: ';' expected.\n"
+           "--- FAIL: TestD (0.10s)\n")
+    two = ("\x1b[31m--- FAIL: TestD (3.00s)\x1b[0m\n"
+           f"{other}/src/c.ts:40:9 - error TS1005: ';' expected.\n"
+           f"FAILED {other}/tests/test_b.py::test_b - another message\n"
+           f"FAIL   {other}/tests/a.test.ts  >  adds (5 ms)\n"
+           f"FAIL {other}/tests/a.test.ts > adds 0.12s\n")
+    want = ["TestD", "src/c.ts error TS1005: ';' expected.", "tests/a.test.ts > adds",
+            "tests/test_b.py::test_b"]
+    assert _lines(tmp_path, one, link) == want
+    assert _lines(tmp_path, two, other) == want
+    assert _lines(tmp_path, two.replace("test_b", "test_c"), other) != want
+
+
+def test_failure_lines_are_sorted_distinct_and_bounded(tmp_path):
+    assert _lines(tmp_path, "FAIL: test_a2\nFAIL: test_a1\nFAIL: test_a2\n") == \
+        ["test_a1", "test_a2"]
+    many = "".join(f"FAIL: t{i:03d}\n" for i in reversed(range(GR.MAX_FAILING + 5)))
+    assert _lines(tmp_path, many) == [f"t{i:03d}" for i in range(GR.MAX_FAILING)]
+    assert _lines(tmp_path, "FAIL: " + "x" * 400 + "\n") == ["x" * 300]
+
+
+def test_failure_lines_of_an_empty_unreadable_or_binary_log(tmp_path):
+    assert _lines(tmp_path, "") == []
+    assert GR.failure_lines(tmp_path / "gone.log", tmp_path) == []
+    assert GR.failure_lines(tmp_path, tmp_path) == []          # a directory
+    log = tmp_path / "raw.log"
+    log.write_bytes(b"\xff\xfe junk\nFAIL: test_\xff\nFAIL: test_ok\n")
+    assert GR.failure_lines(log, tmp_path / "wt") == ["test_ok", "test_\ufffd"]

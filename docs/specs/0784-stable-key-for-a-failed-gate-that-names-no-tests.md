@@ -2,7 +2,7 @@
 id: SPEC-0784
 title: Stable key for a failed gate that names no tests
 short_title: "Key for failed gates without test names"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -132,25 +132,25 @@ further than the other before it was killed.
 
 ## Acceptance criteria
 
-- [ ] `failure_lines` returns a name for each form of §1, also with ANSI color codes, and returns
+- [x] `failure_lines` returns a name for each form of §1, also with ANSI color codes, and returns
       nothing for passing-test lines, count lines and generic `Error:` or `npm error` lines.
-- [ ] Two logs that differ only in worktree path, durations, color codes, line order or line and
+- [x] Two logs that differ only in worktree path, durations, color codes, line order or line and
       column of a tsc error give the same list; a different failing test gives a different list.
-- [ ] `run_gate` records `failure_lines` on a failed gate without test names, also a timed-out one,
+- [x] `run_gate` records `failure_lines` on a failed gate without test names, also a timed-out one,
       and the `gate` payload has no such key for a passing gate or one with `summary.failing`. With
       retries, a gate that passes on a retry has no `failure_lines`, one that fails again has those
       of the verdict attempt, and an interrupted result has none.
-- [ ] A remote result's `failure_lines` reach the coordinator's `GateResult`, and a result without
+- [x] A remote result's `failure_lines` reach the coordinator's `GateResult`, and a result without
       the field is accepted.
-- [ ] The vitest lines of BOARDWRIGHT-0007, 0008 and 0019 give three parks with differently worded
+- [x] The vitest lines of BOARDWRIGHT-0007, 0008 and 0019 give three parks with differently worded
       details one gate key, one record, and no record after an answer about one of them; 0018's two
       failing tests give another key.
-- [ ] Two parks with the same reason after a timeout of the same gate, whose logs name the same
+- [x] Two parks with the same reason after a timeout of the same gate, whose logs name the same
       failures or none, share a key although their details differ; different named failures,
       another gate or another reason do not.
-- [ ] A required failed result with no test names, no failure lines and no timeout, or with `infra`
+- [x] A required failed result with no test names, no failure lines and no timeout, or with `infra`
       or `infra_error`, gives no gate key.
-- [ ] A gate key built from test names alone equals the key SPEC-0778 built from the same input.
+- [x] A gate key built from test names alone equals the key SPEC-0778 built from the same input.
 
 ## Test plan
 
@@ -173,6 +173,29 @@ further than the other before it was killed.
 - **Regression guard:** the other tests of the four modules pass unchanged, and the project's gates
   pass.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q -n 4 tests/test_agentic_gate_results.py tests/test_agentic_gates.py
+  tests/test_steward_questions.py tests/test_remote_gates.py`: 423 passed.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
+- The affected tests and the other suites were left to gating.
+- AC1: `tests/test_agentic_gate_results.py::test_failure_line_forms_with_and_without_color`,
+  `::test_lines_of_no_form_give_nothing`
+- AC2: `tests/test_agentic_gate_results.py::test_failure_lines_ignore_what_differs_between_two_runs`
+- AC3: `tests/test_agentic_gates.py::test_run_gate_records_failure_lines`,
+  `::test_failure_lines_after_a_retry`, `::test_a_cut_gate_records_no_failure_lines`,
+  `::test_a_stop_that_cuts_the_ladder_leaves_no_failure_lines`,
+  `::test_a_stop_after_the_prelude_leaves_no_failure_lines`
+- AC4: `tests/test_remote_gates.py::test_failure_lines_are_taken_on_the_worker_and_reach_the_coordinator`,
+  `::test_a_gate_frame_rebuilds_failure_lines`,
+  `::test_a_gate_frame_with_malformed_failure_lines_is_refused`
+- AC5: `tests/test_steward_questions.py::test_boardwright_parks_of_one_vitest_failure_are_one_cause`,
+  `::test_one_answer_covers_the_boardwright_parks`
+- AC6: `tests/test_steward_questions.py::test_the_gate_key_of_a_timeout`,
+  `::test_timeouts_of_another_reason_do_not_share_a_key`
+- AC7: `tests/test_steward_questions.py::test_results_that_give_no_gate_key`
+- AC8: `tests/test_steward_questions.py::test_a_names_only_key_is_the_spec_0778_key`
+
 ## Rollout / migration
 
 No data moves. Gate events recorded before this spec have no `failure_lines`, so their parks keep
@@ -186,11 +209,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

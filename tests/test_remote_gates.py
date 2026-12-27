@@ -167,6 +167,35 @@ def test_a_failing_gate_on_the_worker_is_a_result(world, remote):
     assert json.loads((world.gates_dir / "001-red.json").read_text())["cwd"] != str(world.repo)
 
 
+def test_failure_lines_are_taken_on_the_worker_and_reach_the_coordinator(world, remote):
+    """SPEC-0784: against the worker's checkout, whose path is removed from the names."""
+    world.project["gates"] = [_gate("red", 'echo "FAIL $PWD/tests/a.ts > adds"; exit 1')]
+    run = G.run_and_log(world.cfg, world.state, world.project, by="test")
+    assert run.worker == "box" and not run.ok
+    assert run.results[0].failure_lines == ("tests/a.ts > adds",)
+    (ev,) = world.ledger(["gate"])
+    assert ev["results"][0]["failure_lines"] == ["tests/a.ts > adds"]
+
+
+@pytest.mark.parametrize("sent,want", [
+    ({}, ()),                                       # an older worker
+    ({"failure_lines": []}, ()),
+    ({"failure_lines": ["tests/a.ts > adds"]}, ("tests/a.ts > adds",))])
+def test_a_gate_frame_rebuilds_failure_lines(tmp_path, sent, want):
+    from nightwright.agentic import remote_gates as RG
+    frame = {"result": {**_gate_result("ok", ok=False), **sent}, "files": {}}
+    assert RG._take_gate(frame, tmp_path, 1, {"ok"}).failure_lines == want
+
+
+@pytest.mark.parametrize("bad", ["FAIL x", ["a", 1], {"a": "b"}])
+def test_a_gate_frame_with_malformed_failure_lines_is_refused(tmp_path, bad):
+    from nightwright.agentic import remote_gates as RG
+    frame = {"result": {**_gate_result("ok", ok=False), "failure_lines": bad}, "files": {}}
+    with pytest.raises(RG.RemoteFailure) as e:
+        RG._take_gate(frame, tmp_path, 1, {"ok"})
+    assert e.value.stage == "protocol" and "failure_lines" in str(e.value)
+
+
 def test_dirty_tracked_tree_gates_the_stash_commit(world, remote):
     (world.repo / "a.txt").write_text("changed\n")
     stashes = _git(world.repo, "stash", "list")

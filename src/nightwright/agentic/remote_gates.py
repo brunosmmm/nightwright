@@ -728,6 +728,9 @@ def _bad_result_field(result: dict) -> str | None:
             bad = v is not None and not isinstance(v, dict)
         elif key in ("attempts", "flaky"):
             bad = v is not None and not isinstance(v, list)
+        elif key == "failure_lines":            # SPEC-0784
+            bad = v is not None and (not isinstance(v, list)
+                                     or not all(isinstance(x, str) for x in v))
         elif key == "resources":                # SPEC-0504
             bad = v is not None and not isinstance(v, dict)
         elif key == "infra":                    # SPEC-0515
@@ -766,7 +769,8 @@ def _take_gate(frame: dict, gates_dir: Path, seq: int, names: set,
     try:
         r = G.GateResult(**{k: result[k] for k in _GATE_FIELDS if k in result})
         return replace(r, log=f"gates/{stem}.log", tail=G.tail(log),
-                       attempts=tuple(r.attempts or ()), flaky=tuple(r.flaky or ()))
+                       attempts=tuple(r.attempts or ()), flaky=tuple(r.flaky or ()),
+                       failure_lines=tuple(r.failure_lines or ()))
     except TypeError as e:
         raise RemoteFailure("protocol", f"gate result: {e}")
 

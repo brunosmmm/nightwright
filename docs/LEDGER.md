@@ -452,7 +452,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
-| [SPEC-0784](./specs/0784-stable-key-for-a-failed-gate-that-names-no-tests.md) | Stable key for a failed gate that names no tests | feature | accepted | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
 
 ## Done
@@ -1156,6 +1155,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0779](./specs/0779-tell-the-implementer-the-test-rules-its-reviewer.md) | Tell the implementer the test rules its reviewer applies, and have it check its diff against them before reporting done | feature | done (pending post-merge: AC8) | — | 2026-12-27 |
 | [SPEC-0782](./specs/0782-spec-review-sends-back-criteria-and-test-steps.md) | Spec review sends back criteria and test steps the implementer may not carry out | feature | done | — | 2026-12-27 |
 | [SPEC-0783](./specs/0783-recorded-links-between-parks-and-answers.md) | The conductor records links between parks, and between a steward answer and a park | feature | done | — | 2026-12-27 |
+| [SPEC-0784](./specs/0784-stable-key-for-a-failed-gate-that-names-no-tests.md) | Stable key for a failed gate that names no tests | feature | done | — | 2026-12-27 |
 
 ## Superseded / rejected
 

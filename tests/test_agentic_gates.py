@@ -1191,3 +1191,100 @@ def test_gate_run_resolve_ad_hoc_timeout(tmp_path):
                    "nw_checkout": str(root), "outbox_targets": {}},
                   worktree=wt, cmds=("true",), gate_timeout_s=7200)
     assert g["gates"][0]["timeout_s"] == 7200
+
+
+# ---- failure lines (SPEC-0784) ------------------------------------------------------------
+
+def _payload_of(result):
+    (res,) = G.as_payload(G.GateRun(1, result.ok, (result,), "t", 0.1))["results"]
+    return res
+
+
+@pytest.mark.parametrize("extra,cmd,want", [
+    ({}, 'echo "FAIL $PWD/tests/a.ts > adds 12ms"; exit 1', ("tests/a.ts > adds",)),
+    ({}, "echo 'FAIL tests/a.ts > adds'", ()),                       # passed
+    ({}, "echo 'npm error code 1'; exit 1", ()),                     # nothing named
+    ({"results": {"format": "pytest"}},                             # the summary names it
+     "echo 'FAILED tests/a.py::t - x'; echo '=== 1 failed in 0.10s ==='; exit 1", ()),
+    ({"results": {"format": "pytest"}},                             # unreadable results
+     "echo 'FAILED tests/a.py::t - x'; exit 1", ("tests/a.py::t",)),
+    ({"timeout_s": 1}, "echo 'FAIL tests/a.ts > slow'; exec sleep 30", ("tests/a.ts > slow",)),
+])
+def test_run_gate_records_failure_lines(world, tmp_path, extra, cmd, want):
+    cfg, st, wt = world
+    r = G.run_gate({**_gate("test", cmd), **extra}, wt, G.gate_env(cfg, st),
+                   tmp_path / "f.log", {})
+    assert r.failure_lines == want
+    assert r.timed_out is ("timeout_s" in extra)
+    res = _payload_of(r)
+    assert res.get("failure_lines") == (list(want) or None)
+    assert ("failure_lines" in res) is bool(want)
+
+
+def test_a_cut_gate_records_no_failure_lines(world, tmp_path):
+    import waits
+    cfg, st, wt = world
+    cut = threading.Event()
+    g = _gate("test", "echo 'FAIL tests/a.ts > x'; touch ran; exec sleep 30")
+    box = []
+    th = threading.Thread(target=lambda: box.append(
+        G.run_gate(g, wt, G.gate_env(cfg, st), tmp_path / "c.log", {}, cut=cut)))
+    th.start()
+    assert waits.until(lambda: (wt / "ran").exists())
+    cut.set()
+    waits.join(th)
+    assert box[0].interrupted and box[0].failure_lines == ()
+
+
+_RED_A = "echo 'FAIL tests/a.ts > one'; exit 1"
+_RED_B = "echo 'FAIL tests/a.ts > two'; exit 1"
+
+
+@pytest.mark.parametrize("behaviours,ok,want", [
+    ([_RED_A, "exit 0"], True, ()),                                  # passes on the retry
+    ([_RED_A, _RED_B], False, ("tests/a.ts > two",)),                # the verdict attempt's
+])
+def test_failure_lines_after_a_retry(world, tmp_path, behaviours, ok, want):
+    r = _ladder(world, tmp_path, _fake(tmp_path, behaviours, retries=1, results=False))
+    assert len(r.attempts) == 2 and r.ok is ok
+    assert r.failure_lines == want
+    assert _payload_of(r).get("failure_lines") == (list(want) or None)
+
+
+@pytest.mark.parametrize("stop_after", [0, 1])
+def test_a_stop_that_cuts_the_ladder_leaves_no_failure_lines(world, tmp_path, monkeypatch,
+                                                             stop_after):
+    ev = threading.Event()
+    real = G.run_gate
+
+    def wrapped(*a, **kw):
+        r = real(*a, **kw)
+        if (kw.get("attempt") or 0) == stop_after:
+            ev.set()
+        return r
+    monkeypatch.setattr(G, "run_gate", wrapped)
+    r = _ladder(world, tmp_path, _fake(tmp_path, [_RED_A, _RED_B], retries=3, results=False),
+                stop=ev)
+    assert len(_args(tmp_path)) == stop_after + 1
+    assert r.interrupted and r.failure_lines == ()
+
+
+def test_a_stop_after_the_prelude_leaves_no_failure_lines(world, tmp_path, monkeypatch):
+    """A prelude that could not run the ids (exit 5) is followed by the main run; a stop
+    between them gives an interrupted result."""
+    ev = threading.Event()
+    real = G.run_gate
+    seen = []
+
+    def wrapped(*a, **kw):
+        r = real(*a, **kw)
+        seen.append(r)
+        ev.set()
+        return r
+    monkeypatch.setattr(G, "run_gate", wrapped)
+    g = _fake(tmp_path, ["echo 'FAIL tests/a.ts > one'; exit 5"], failed_first=True)
+    previous = {"ok": False, "summary": {"format": "pytest", "failed": 1, "errors": 0,
+                                         "failing": ["tests/a.py::t1"]}}
+    r = _ladder(world, tmp_path, g, stop=ev, previous=previous)
+    assert seen[0].failure_lines == ("tests/a.ts > one",)
+    assert r.interrupted and r.failure_lines == ()
