@@ -256,6 +256,20 @@ def test_an_open_idea_is_an_item_of_the_unfinished_epic_it_names(store):
     assert [(p["name"], p["items"], p["ideas"]) for p in doc["projects"]] == [(BW, 2, 4)]
 
 
+def test_a_review_follow_up_is_an_item_only_with_a_wait(store):
+    """SPEC-0731"""
+    store.epic("SPEC-0100")
+    store.idea("IDEA-1001", epic="SPEC-0100", title="nwfug:C-1 [SPEC-0001] review follow-ups")
+    store.idea("IDEA-1002", epic="SPEC-0100", title="wtfug:C-2 [SPEC-0002] review follow-ups")
+    store.idea("IDEA-1003", epic="SPEC-0100", title="nwfug:C-3 [SPEC-0003] review follow-ups",
+               after="IDEA-1004")
+    store.idea("IDEA-1004", epic="SPEC-0100")
+
+    doc = build(store)
+    assert {i["id"] for i in items(doc).values()} == {"IDEA-1003", "IDEA-1004"}
+    assert {i["id"]: i["follow_up"] for i in doc["ideas"]} == {"IDEA-1001": True, "IDEA-1002": True}
+
+
 def test_a_researched_idea_is_closed_and_dropped_from_its_epic(store):
     store.epic("SPEC-0100")
     store.idea("IDEA-1001", state="RESEARCHED", epic="SPEC-0100")

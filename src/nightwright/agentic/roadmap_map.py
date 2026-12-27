@@ -220,9 +220,11 @@ def _items(m: _Map, rows: dict) -> list[dict]:
     on_map = set(m.live) | joined
     on_map |= {p for p in specs if not _is_epic(m, p)}
     # SPEC-0725: an idea that names an unfinished epic is part of it (the resolver names only
-    # `kind: epic` specs, so `none`, `not recorded` and `conflict` never match)
+    # `kind: epic` specs, so `none`, `not recorded` and `conflict` never match). SPEC-0731: not
+    # an automatic review follow-up, which stays in the folded ideas list
     on_map |= {p for p in ideas
-               if p in found or (records[p][0]["epic_project"], records[p][0]["epic"]) in m.unfinished}
+               if p in found or (records[p][0]["epic_project"], records[p][0]["epic"]) in m.unfinished
+               and not _is_follow_up(m.open_ideas[p[1]])}
 
     by_campaign = {row["campaign"]: row for row in rows.values() if row["campaign"]}
     items = {p: _item(m, p, records[p], rows, by_campaign) for p in on_map}
@@ -276,6 +278,10 @@ def _epics(m: _Map, items: list, rows: dict) -> list[dict]:
     return out
 
 
+def _is_follow_up(task) -> bool:
+    return task.title.startswith(_FOLLOW_UP)
+
+
 def _ideas(m: _Map, items: list) -> list[dict]:
     """`ideas`: the open ideas with no spec that are not items, newest first."""
     listed = {i["id"] for i in items}
@@ -289,7 +295,7 @@ def _ideas(m: _Map, items: list) -> list[dict]:
         out.append({"id": iid, "project": link_value(task.properties, "PROJECT") or ID.UNKNOWN,
                     "title": title,
                     "explored": explored_count(task) >= 1 or task.state == "INCUBATE",
-                    "follow_up": title.startswith(_FOLLOW_UP), "updated": updated,
+                    "follow_up": _is_follow_up(task), "updated": updated,
                     **m.action(iid)})
 
     def newest(idea):

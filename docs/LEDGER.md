@@ -358,7 +358,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0708](./specs/0708-a-red-base-holds-merges-until-it-is-green.md) A red base holds merges until it is green, whatever else lands on it — done
   - [x] [SPEC-0714](./specs/0714-all-test-suites-in-parallel-at-every-close.md) Every close that changes code runs the fast, tui and integration suites in parallel, and reruns only failing tests once — done
   - [x] [SPEC-0718](./specs/0718-a-question-to-a-steward-nobody-is-running-for-is.md) A park question a steward does not answer goes to the human — done
-- **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (14/14 done · 3 remainders open)
+- **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (15/15 done · 3 remainders open)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
   - [x] [SPEC-0682](./specs/0682-show-an-idea-and-its-spec-together-everywhere.md) Project tag and both numbers on the queue, campaign and ideas terminal surfaces — done
@@ -373,6 +373,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0725](./specs/0725-roadmap-show-an-open-idea-inside-the-epic-it.md) Roadmap: show an open idea inside the epic it names, and stop listing closed ideas as open — done
   - [x] [SPEC-0726](./specs/0726-adding-a-campaign-whose-spec-has-no-idea-or-epic.md) Adding a campaign without its idea or epic link is refused or recorded — done
   - [x] [SPEC-0727](./specs/0727-nw-links-check-report-campaigns-and-breakdown.md) nw links check: report campaigns and Breakdown lines that name a missing spec or idea — done
+  - [x] [SPEC-0731](./specs/0731-roadmap-keeps-review-follow-ups-off-the-map.md) Roadmap: automatic review follow-ups stay in the ideas list, not on the map — done
 - **[SPEC-0694](./specs/0694-speed-the-nw-cli-on-large-data.md) — Speed the nw CLI on large data** · in-progress · (4/6 done · 2 breakdown open · 1 remainders open)
   - [x] [SPEC-0695](./specs/0695-event-log-reads-bounded-by-what-is-new.md) Event log: append, idle poll and followers read only what is new — done
   - [ ] [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) Ideas and specs commands read each spec and org file once — in-progress
@@ -1060,6 +1061,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0725](./specs/0725-roadmap-show-an-open-idea-inside-the-epic-it.md) | Roadmap: show an open idea inside the epic it names, and stop listing closed ideas as open | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0726](./specs/0726-adding-a-campaign-whose-spec-has-no-idea-or-epic.md) | Adding a campaign without its idea or epic link is refused or recorded | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0727](./specs/0727-nw-links-check-report-campaigns-and-breakdown.md) | nw links check: report campaigns and Breakdown lines that name a missing spec or idea | feature | done | — | 2026-12-27 |
+| [SPEC-0731](./specs/0731-roadmap-keeps-review-follow-ups-off-the-map.md) | Roadmap: automatic review follow-ups stay in the ideas list, not on the map | feature | done | M9: agentic workflow | 2026-12-27 |
 
 ## Superseded / rejected
 
