@@ -148,8 +148,9 @@ block. nightwright's `_map.yaml` gets `pictures: true`, and `prompt-builder.yaml
 - [ ] `pictures_on` is true for a map with `pictures: true` and false for no map, no key, `false` and a non-boolean value; the
       non-boolean is also a map format problem. nightwright's own map is on, owns `picture_notes.py` and has the new
       `Prompt builder` wording, and `SCHEMA.md` documents the key.
-- [ ] With the switch off, the prompts of `build_request` for the four personas and of `run_spec_review` hold no picture
-      text and equal the prompts built without the note.
+- [ ] With the switch off, the prompts of `build_request` for the four personas and of `run_spec_review` hold neither a
+      role's note text nor the shared rules of `picture_rules.md`, and equal the prompts built without the note (picture text
+      that comes from the included `SCHEMA.md` stays).
 - [ ] With the switch on, the spec writer's and spec reviewer's prompts (the reviewer's in a campaign and from
       `nw spec review`) hold their note and the shared rules, with the `### Map changes` and need, fact and description
       checks of the Design.
