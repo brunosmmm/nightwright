@@ -2,9 +2,10 @@
 id: SPEC-0754
 title: "Ideas page, ideas tab and roadmap name an idea's unmerged spec"
 short_title: "Unmerged specs on ideas and roadmap"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1823
 parent: none
 kind: feature
