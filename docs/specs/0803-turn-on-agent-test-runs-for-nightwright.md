@@ -2,7 +2,7 @@
 id: SPEC-0803
 title: Turn on agent test runs for nightwright
 short_title: "Agent test runs on for nightwright"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -90,12 +90,12 @@ agent_tests:
 
 ## Acceptance criteria
 
-- [ ] The committed `.nw/project.yaml` loads without a problem and its `agent_tests` block is the
+- [x] The committed `.nw/project.yaml` loads without a problem and its `agent_tests` block is the
       one in *Design*.
-- [ ] Every `heavy` entry that is a test path names a file that exists in the repository.
-- [ ] With the committed file and gate jobs enabled, the implementer and conflict_resolver prompt
+- [x] Every `heavy` entry that is a test path names a file that exists in the repository.
+- [x] With the committed file and gate jobs enabled, the implementer and conflict_resolver prompt
       sections hold both `heavy` entries word for word.
-- [ ] The committed gates, cadence jobs, merge, worktree and agent settings are unchanged.
+- [x] The committed gates, cadence jobs, merge, worktree and agent settings are unchanged.
 - [ ] (post-merge) The dashboard browser test runs on a worker through the block, and is not
       skipped. Check: in the Meta-Tools checkout run
       `nw gate test --cmd 'uv run pytest -q -rs tests/test_dashboard_layout.py'`; it exits 0, and
@@ -117,6 +117,22 @@ agent_tests:
   unchanged; `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0; the
   project's gates pass.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_agentic_dogfood_config.py`: 17 passed (the existing tests
+  unchanged, plus the new ones).
+- `python3 tools/test_tiers.py --check`: exit 0.
+- `python3 tools/spec_lint.py --write-ledger`, then `python3 tools/spec_lint.py`: exit 0.
+- One-off check: apart from `agent_tests`, the YAML of `.nw/project.yaml` equals that of `main`.
+- The affected tests and suites were left to gating. The post-merge check is pending.
+
+All in `tests/test_agentic_dogfood_config.py`:
+
+- AC1: `tests/test_agentic_dogfood_config.py::test_dogfood_agent_tests_block_is_the_specs_and_sized_like_the_fast_suite_gate`
+- AC2: `tests/test_agentic_dogfood_config.py::test_dogfood_heavy_test_paths_exist`
+- AC3: `tests/test_agentic_dogfood_config.py::test_dogfood_agents_are_told_both_heavy_entries`
+- AC4: `tests/test_agentic_dogfood_config.py::test_dogfood_agent_tests_left_the_other_settings_as_they_were`
+
 ## Rollout / migration
 
 1. Merge. The next implementer and conflict_resolver runs of Meta-Tools are told about
@@ -131,10 +147,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

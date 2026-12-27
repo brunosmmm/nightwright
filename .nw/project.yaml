@@ -222,6 +222,16 @@ cadence:
     timeout_s: 2400
     retries: 2
     results: {format: pytest}
+# SPEC-0803: the implementer and conflict_resolver send these heavy tests to a worker box with
+# `nw gate test` (SPEC-0798). `heavy` is text for their prompt; the second entry is a description,
+# so it does not read as matching every single-file pytest run. One size for the whole block, that
+# of the `pytest` close gate. `setup` is left out: it defaults to `worktrees.setup`.
+agent_tests:
+  heavy:
+    - tests/test_dashboard_layout.py
+    - 'whole-suite or whole-tier pytest runs (no test files named), in single quotes: uv run pytest -q -n $(( ${NW_GATE_CPUS:-5} - 1 ))'
+  resources: {cpus: 16, mem: 8G}
+  timeout_s: 2400
 merge:
   policy: merge
   base: main

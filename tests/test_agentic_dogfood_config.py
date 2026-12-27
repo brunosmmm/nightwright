@@ -2,12 +2,14 @@
 and declares the repo's DoD gates with merge-to-main."""
 from pathlib import Path
 
+from nightwright.agentic import gate_agent_tests as AT
 from nightwright.agentic import gate_groups as GG
 from nightwright.agentic import gates as G
 from nightwright.agentic import project as P
 from nightwright.agentic import remote_gates as RG
 from nightwright.agentic.events import settings as events_settings
 import pytest
+import yaml
 
 pytestmark = pytest.mark.fast
 
@@ -195,3 +197,79 @@ def test_spec_lint_gate_still_fails_when_the_linter_does(tmp_path):
     (tmp_path / "tools" / "spec_lint.py").write_text(
         "import sys\nsys.exit(0 if len(sys.argv) > 1 else 1)\n")
     assert _gate_sh(tmp_path, "spec-lint").returncode == 1
+
+
+# SPEC-0803: the block as the spec's Design gives it
+_AGENT_TESTS = {
+    "heavy": [
+        "tests/test_dashboard_layout.py",
+        "whole-suite or whole-tier pytest runs (no test files named), in single quotes: "
+        "uv run pytest -q -n $(( ${NW_GATE_CPUS:-5} - 1 ))",
+    ],
+    "resources": {"cpus": 16, "mem": "8G"},
+    "timeout_s": 2400,
+}
+
+
+def test_dogfood_agent_tests_block_is_the_specs_and_sized_like_the_fast_suite_gate():
+    doc = P.load_project_config(ROOT / ".nw" / "project.yaml")
+    assert doc["agent_tests"] == _AGENT_TESTS      # no `setup`: worktrees.setup is used
+    assert P.config_warnings(doc) == []
+    fast = {g["name"]: g for g in doc["gates"]}["pytest"]
+    for key in ("resources", "timeout_s"):
+        assert doc["agent_tests"][key] == fast[key], key
+
+
+def test_dogfood_heavy_test_paths_exist():
+    doc = P.load_project_config(ROOT / ".nw" / "project.yaml")
+    paths = [h for h in doc["agent_tests"]["heavy"] if h.startswith("tests/")]
+    assert paths
+    assert [h for h in paths if not (ROOT / h).is_file()] == []
+
+
+@pytest.mark.parametrize("persona", ["implementer", "conflict_resolver"])
+def test_dogfood_agents_are_told_both_heavy_entries(persona):
+    doc = P.load_project_config(ROOT / ".nw" / "project.yaml")
+    section = AT.prompt_section({"agentic": {"gate_jobs": {"enabled": True}}}, doc, persona)
+    assert section is not None
+    for entry in _AGENT_TESTS["heavy"]:
+        assert f"- `{entry}`\n" in section, entry
+
+
+def test_dogfood_agent_tests_left_the_other_settings_as_they_were():
+    """SPEC-0803 added one block: gates, cadence, merge, worktree and agent settings are those
+    committed before it. A later spec that changes one of them updates this pin."""
+    raw = yaml.safe_load((ROOT / ".nw" / "project.yaml").read_text(encoding="utf-8"))
+    assert set(raw) == {"schema", "project", "base", "gates", "cadence", "agent_tests", "merge",
+                        "worktrees", "agents"}
+    assert [(g["name"], g.get("when"), g["timeout_s"], g.get("resources"), g["required"])
+            for g in raw["gates"]] == [
+        ("spec-lint", None, 120, None, True),
+        ("system-map", "loop", 120, None, True),
+        ("pytest-affected", "loop", 2400, {"cpus": 24, "mem": "12G"}, True),
+        ("docs-tests", "close", 900, {"cpus": 3, "mem": "3G"}, True),
+        ("pytest", "close", 2400, {"cpus": 16, "mem": "8G"}, True),
+        ("pytest-tui", "close", 2400, {"cpus": 12, "mem": "6G"}, True),
+        ("pytest-integration", "close", 2400, {"cpus": 20, "mem": "10G"}, True),
+        ("pytest-remote", "close", 2400, {"cpus": 12, "mem": "6G"}, True),
+    ]
+    assert [(j["name"], j.get("every_n_merges"), j["every_hours"], j["timeout_s"],
+             j.get("resources")) for j in raw["cadence"]] == [
+        ("fast-full", 5, 12, 2400, {"cpus": 24, "mem": "12G"}),
+        ("integration", 5, 24, 2400, {"cpus": 24, "mem": "12G"}),
+        ("tui", 10, 24, 2400, {"cpus": 24, "mem": "12G"}),
+        ("remote", None, 24, 2400, {"cpus": 12, "mem": "6G"}),
+        ("perf", None, 24, 2400, None),
+    ]
+    assert raw["merge"] == {
+        "policy": "merge", "base": "main", "push_after_merge": False, "delete_branch": True,
+        "regenerate": [{"path": "docs/LEDGER.md",
+                        "cmd": "python3 tools/spec_lint.py --write-ledger"}],
+        "docs_only_paths": ["docs/design/", "docs/WORKFLOW.md"],
+    }
+    assert raw["worktrees"] == {"setup": ["uv sync"], "cleanup": "on_merge"}
+    assert raw["agents"] == {
+        "context_files": ["AGENTS.md", "docs/specs/SCHEMA.md"],
+        "allowed_tools": ["Bash(uv run nw *)", "Bash(nw *)", "Bash(git status*)",
+                          "Bash(git diff*)", "Bash(git log*)"],
+    }
