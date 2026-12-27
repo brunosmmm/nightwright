@@ -279,6 +279,13 @@ merge".
   and effort from the `deep` tier row on every backend, and `test_work_names.py` expects the
   `judgements` key of `nw campaign show --json`. The test files that enumerate personas,
   profiles, event types or these settings were run: one failure (that key), since fixed.
+- After review: `test_park_judge.py` (76 passed) now also drives a real close with a long
+  `spec-dod` tail, the `park.detail` fallback, the open-finding and failed-gate refusals at tick
+  level, the dispatch gate, a judge in flight (no slot, no second run), filing retries after
+  the park moved or with an escalation open, the settings against a profile's
+  `personas.park_judge`, and set models on pi. Mutating each guard failed at least one test.
+  `tests/js/parked.test.js` renders the judgement on the card and the plain block (18 passed,
+  through `test_dashboard_parked.py`).
 - The affected-test selection and the full suite were left to gating.
 - Manual, scratch config, data dir and repo, `uv run nw queue tick`, real backend
   (`claude-opus-5-5`, effort high, budget $0.60):
@@ -306,6 +313,10 @@ merge".
   is `suggest`. An escalation is filed as `conductor`.
 - The run records its `tier` only on a campaign with `lean.tiers` on, so other requests stay as
   before.
+- **Escalation facts.** The verdict line says "suggests" only for a `suggested` record; a
+  `refused` one reads "answered … (refused: codes)". A `defer` line carries the assertion words.
+- On the pi backend a set model without a provider takes `anthropic/` (a `claude-` id) or the
+  pi map's row for the alias; any other bare name is an error and starts no run.
 - `judge` is in `persona_registry.ADOPT_STEPS`. Profiles need not list `park_judge`
   (`DEFAULTED_PERSONAS`), it sits off the flow chart (`flow.OFF_FLOW_PERSONAS`), and
   `park_judged` is held by the conductor's quiet stream.

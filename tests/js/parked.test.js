@@ -272,3 +272,24 @@ test("SPEC-0692: the resume and abandon forms say which item, above the submit b
     assert.equal(form.children[at].textContent, "Meta-ToolsIDEA-1630 / SPEC-0655");
   }
 });
+
+const JUDGED = { status: "suggested", choice: "defer", note: "judge's assertion: not observable before merge",
+  reason: "only later", problems: [], acs: [{ ac: "AC2", how_to_check: "watch a merge", why_not_before_merge: "not merged" }],
+  escalation_id: "ESC-0007" };
+
+test("SPEC-0710: the card and the plain block both show the latest judgement", async () => {
+  for (const over of [{}, { handover: { error: "x" } }]) {
+    const t = await parked({ judgement: JUDGED, ...over });
+    const s = text(t, "drill-state");
+    for (const want of ["Park judge (suggested): suggests defer", "judge's assertion: not observable before merge",
+      "only later", "AC2: watch a merge; not merged", "Escalation ESC-0007"]) assert.ok(s.includes(want), want + " in " + s);
+  }
+});
+
+test("SPEC-0710: a refused judgement is not shown as a suggestion", async () => {
+  const t = await parked({ judgement: { ...JUDGED, status: "refused", problems: ["defer_incomplete"],
+    escalation_id: null, escalation_error: "disk" } });
+  const s = text(t, "drill-state");
+  assert.ok(s.includes("Park judge (refused): answered defer") && !s.includes("suggests"), s);
+  assert.ok(s.includes("Problems: defer_incomplete") && s.includes("Escalation not filed: disk"), s);
+});

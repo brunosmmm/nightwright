@@ -356,6 +356,18 @@ def _wants_escalation(rec: dict) -> bool:
             and human_ok(rec.get("human")))
 
 
+def verdict_fact(rec: dict) -> str:
+    """The escalation's line on the verdict. A refused one is not a suggestion and names its
+    problems; a `defer` carries the assertion words."""
+    if rec.get("status") == "suggested":
+        head = f"park judge suggests: {rec.get('choice')}"
+    else:
+        head = (f"park judge answered {rec.get('choice')} "
+                f"(refused: {', '.join(rec.get('problems') or [])})")
+    tail = f" ({ASSERTION})" if rec.get("choice") == "defer" else ""
+    return f"{head}: {rec.get('reason')}{tail}"
+
+
 def _file(cfg, cid: str, cause: str) -> None:
     """File the record's scope or product question, from the record alone. Outside the item
     lock, only while the park is the judged one and no escalation is open. A filing error is
@@ -369,7 +381,7 @@ def _file(cfg, cid: str, cause: str) -> None:
         return
     human = rec["human"]
     n = human.get("recommend")
-    facts = [f"park judge suggests: {rec.get('choice')}: {rec.get('reason')}"]
+    facts = [verdict_fact(rec)]
     if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= len(human["options"]):
         facts.insert(0, f"park judge's recommended option: {n}. {human['options'][n - 1]}")
     try:

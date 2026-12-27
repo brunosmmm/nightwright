@@ -1186,6 +1186,10 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
             from .model_sets import cursor_id
             model, model_alias = cursor_id(chosen_model, effort), alias
         elif backend == "pi":
+            if "/" not in chosen_model:          # a set model named without its provider
+                chosen_model = f"anthropic/{chosen_model}" \
+                    if chosen_model.startswith("claude-") else _R.map_pi_model(
+                        chosen_model, effort, cfg, project_root=project_root)["model"]
             model, model_alias = chosen_model, alias
             pi_provider, pi_id = model.split("/", 1)
             pi_thinking = effort or "high"

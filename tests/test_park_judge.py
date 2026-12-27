@@ -1,12 +1,17 @@
 """SPEC-0710: the park judge in suggest mode. Temp config dir, data dir and repo; the persona
 runner is a stub that records each request."""
+import hashlib
 import json
 import subprocess
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 from click.testing import CliRunner
+
+import waits
 
 from nightwright.agentic import auto_decisions as AD
 from nightwright.agentic import decisions as DEC
@@ -14,7 +19,13 @@ from nightwright.agentic import escalations as ESC
 from nightwright.agentic import events as E
 from nightwright.agentic import gitops as G
 from nightwright.agentic import park_judge as PJ
+from nightwright.agentic import persona_gate as PG
+from nightwright.agentic import personas as PS
+from nightwright.agentic import profiles as PR
+from nightwright.agentic import project as P
 from nightwright.agentic import queue as Q
+from nightwright.agentic import remote_personas as RPS
+from nightwright.agentic import runner as R
 from nightwright.agentic import store
 from nightwright.agentic import tiers as T
 from nightwright.agentic.dashboard import campaign as DC
@@ -262,6 +273,147 @@ def test_not_eligible(world, case):
     assert "judgements" not in after and after["park"] == before["park"]
 
 
+def test_a_real_close_stores_the_whole_dod_tail(world):
+    status = "open-" + "z" * 600 + "-tail-end"
+    spec = SPEC.replace("status: in-progress", f"status: {status}")
+    _commit(world.wt, REL, spec)
+    cdir = store.campaign_dir(world.cfg, CID)
+    cdir.mkdir(parents=True)
+    accepted = SPEC.replace("status: in-progress", "status: accepted").replace("- [x]", "- [ ]")
+    (cdir / "spec_at_open.md").write_text(accepted)
+    store.write_state(world.cfg, CID, {
+        "id": CID, "spec_id": "SPEC-0001", "project": "demo", "state": "CLOSING",
+        "repo": {"root": str(world.root), "base": "main", "branch": "nw/c1",
+                 "worktree": str(world.wt)},
+        "spec": {"rel_path": REL, "sha256_at_open": hashlib.sha256(accepted.encode()).hexdigest()},
+        "counters": {}, "cost": {}})
+    runner = world.tick(Runner())                              # the close parks
+    park = world.state()["park"]
+    assert park["reason"] == "spec_status", park
+    assert len(park["dod_tail"]) > 500 and "-tail-end (must be done)" in park["dod_tail"]
+    assert "-tail-end (must be done)" not in park["detail"]
+    world.tick(runner)
+    [req] = runner.requests
+    assert "-tail-end (must be done)" in req.prompt
+
+
+def test_a_park_without_dod_tail_is_judged_from_its_detail(world):
+    world.park()
+    st = world.state()
+    del st["park"]["dod_tail"]
+    store.write_state(world.cfg, CID, st)
+    other = {**st, "park": {**st["park"], "detail": "something else"}}
+    assert PJ.cause_key(st) != PJ.cause_key(other)
+    [req] = world.tick(Runner()).requests
+    assert "### Failing spec-dod lines\n\nonly spec-dod failed" in req.prompt
+    assert world.record()["cause"] == PJ.cause_key(st)
+
+
+def _review(loop, severity="major"):
+    return {"loop": 0, "verdicts": {"conformance_reviewer": {
+        "loop": loop, "run": "001-x", "verdict": "approve",
+        "findings": [{"severity": severity, "title": "Broken", "files": []}]}}}
+
+
+@pytest.mark.parametrize("state,problems", [
+    ({"counters": {"loops": 1}, "last_review": _review(1)}, ["defer_open_finding"]),
+    ({"last_gate": {"ok": False, "gate_seq": 1}}, ["defer_open_finding"]),
+    ({"counters": {"loops": 1}, "last_review": _review(0)}, []),          # an earlier loop
+])
+def test_a_defer_is_checked_against_the_campaign(world, state, problems):
+    world.park(**state)
+    world.tick(Runner())
+    rec = world.record()
+    assert (rec["status"], rec["problems"]) == ("refused" if problems else "suggested", problems)
+
+
+@pytest.mark.parametrize("case", ["rate_limit", "max_personas"])
+def test_the_dispatch_gate_holds_the_judge(world, monkeypatch, case):
+    world.park()
+    if case == "rate_limit":
+        PG.rate_limit_path(world.cfg).parent.mkdir(parents=True, exist_ok=True)
+        PG.rate_limit_path(world.cfg).write_text(json.dumps(
+            {"until": "2999-01-01T00:00:00+00:00", "backoff_s": 60}))
+    else:
+        world.configure({"mode": "suggest"}, workers={"max_personas": 1})
+        monkeypatch.setattr(PG, "live_persona_runs", lambda *_a: 1)
+    runner = world.tick(Runner())
+    assert not runner.requests and "judgements" not in world.state()
+    assert not world.events("run.start")
+
+
+def test_a_backoff_begun_after_admission_holds_the_judge_at_dispatch(world):
+    PG.rate_limit_path(world.cfg).parent.mkdir(parents=True, exist_ok=True)
+    PG.rate_limit_path(world.cfg).write_text(json.dumps(
+        {"until": "2999-01-01T00:00:00+00:00", "backoff_s": 60}))
+    held = RPS.dispatch(world.cfg, world.park(), PJ.STEP, SimpleNamespace(persona=PJ.NAME))
+    assert type(held).__name__ == "HeldRunner"
+
+
+def test_a_judge_in_flight_takes_no_slot_and_its_campaign_gets_no_other_run(world):
+    world.configure({"mode": "suggest"}, profiles={"balanced": {"slots": 1}})
+    release = threading.Event()
+
+    class Blocking(Runner):
+        def run(self, req, **kw):
+            got = super().run(req, **kw)
+            release.wait(waits.WAIT_S)
+            return got
+
+    runner, pool, other = Blocking(), Q.StepPool(), "SPEC-0002-20261226-abcd"
+    world.park()
+    try:
+        Q.tick(world.cfg, runner=runner, pool=pool)
+        waits.until(lambda: runner.requests)
+        assert pool.ids() == {CID} and pool.slot_flights() == set()
+        assert Q._SlotWatch(world.cfg, pool).count() == 0
+        store.campaign_dir(world.cfg, other).mkdir(parents=True)
+        store.write_state(world.cfg, other, {
+            **world.state(), "id": other, "state": "WAITING", "park": None, "judgements": [],
+            "waiting": {"resume_to": "GATING"}})
+        report = Q.tick(world.cfg, runner=runner, pool=pool)
+        assert [s["reason"] for s in report.steps if s["campaign"] == other][0] == "slot_free"
+        resumed = world.state()                             # resumed under the flying judge
+        resumed.update(state="IMPLEMENTING", park=None)
+        store.write_state(world.cfg, CID, resumed)
+        Q.tick(world.cfg, runner=runner, pool=pool)
+        assert [r.persona for r in runner.requests if r.env["NW_CAMPAIGN"] == CID] \
+            == ["park_judge"]
+        assert [e["persona"] for e in world.events("run.start")] == ["park_judge"]
+    finally:
+        release.set()
+        pool.wait_all()
+        pool.shutdown()
+
+
+@pytest.mark.parametrize("cap,runs", [(None, 1), (1.0, 0)])
+def test_the_settings_win_over_a_profiles_park_judge(world, cap, runs):
+    # the profile would allow the run under a $1 cap; `budget_usd` (2.0) does not
+    world.configure({"mode": "suggest"}, profiles={"balanced": {"personas": {"park_judge": {
+        "model": "haiku", "max_budget_usd": 0.1 if cap else 9.0, "read_only": False}}}})
+    world.park(cost={"cap_usd": cap, "total_usd": 0.0} if cap else {})
+    requests = world.tick(Runner()).requests
+    assert len(requests) == runs
+    for req in requests:
+        assert req.max_budget_usd == 2.0 and req.read_only and req.allowed_tools == ()
+        assert req.model == T.tier_model(world.cfg, "claude", "deep")["model"]
+
+
+@pytest.mark.parametrize("model,want", [
+    ("openai/gpt-x", "openai/gpt-x"), ("claude-opus-5-0", "anthropic/claude-opus-5-0"),
+    ("opus", None)])
+def test_a_set_model_without_a_provider_on_pi(world, monkeypatch, model, want):
+    monkeypatch.delenv("NW_AGENTIC_RUNNER", raising=False)
+    world.configure({"mode": "suggest", "model": model})
+    world.cfg["agentic"]["runner"] = "pi"
+    st = world.park()
+    req = PS.build_request(world.cfg, PR.resolve_profile(world.cfg, "balanced"),
+                           P.load_project_config(world.root / ".nw" / "project.yaml"), st,
+                           "park_judge", run_dir=world.tmp / "runs" / "001-park_judge")
+    want = want or R.map_pi_model("opus", req.effort, world.cfg)["model"]
+    assert req.model == want and f"{req.pi_provider}/{req.pi_id}" == want
+
+
 # ---- the verdict check ------------------------------------------------------------------------
 
 CRITERIA = PJ.criteria(SPEC)
@@ -450,6 +602,12 @@ def test_a_scope_choice_opens_one_human_only_escalation(world, verdict):
         ("human_decision", "spec_status", "CLOSING")
     assert world.record()["escalation_id"] == esc["id"]
     assert world.events()[0]["escalation_id"] == esc["id"] and len(world.events()) == 1
+    [fact] = [f for f in esc["facts"] if f.startswith("park judge ") and "option" not in f]
+    if verdict["choice"] == "defer":        # refused: not a suggestion, problems named
+        assert "suggests" not in " ".join(esc["facts"]) and "defer_incomplete" in fact
+        assert PJ.ASSERTION in fact
+    else:
+        assert fact == "park judge suggests: escalate: a choice"
     [decision] = _decisions(world)
     assert decision["kind"] == "escalate"
     ESC.withdraw(world.cfg, esc["id"], "no", "conductor")
@@ -485,6 +643,46 @@ def test_a_stale_result_files_nothing(world):
 
     world.tick(Runner(ESCALATE, during=reparked))
     assert world.record()["status"] == "stale" and not world.escalations()
+
+
+def test_a_suggested_defer_carries_the_assertion_on_its_escalation(world):
+    world.park()
+    world.tick(Runner({**DEFER, "human": HUMAN}))
+    assert world.record()["status"] == "suggested"
+    [esc] = world.escalations()
+    assert f"park judge suggests: defer: only after merge ({PJ.ASSERTION})" in esc["facts"]
+
+
+def _fail_filing(world, monkeypatch):
+    world.park()
+    real = ESC.apply_escalate
+
+    def disk(*_a):
+        raise OSError("disk")
+
+    monkeypatch.setattr(ESC, "apply_escalate", disk)
+    world.tick(Runner(ESCALATE))
+    assert world.record()["escalation_error"]
+    monkeypatch.setattr(ESC, "apply_escalate", real)
+
+
+@pytest.mark.parametrize("case", ["reparked", "other_escalation", "open_for_only"])
+def test_a_filing_retry_files_nothing_once_the_park_moved(world, monkeypatch, case):
+    _fail_filing(world, monkeypatch)
+    if case == "reparked":             # the same cause, another park
+        Q._park(world.cfg, world.state(), "spec_status", "again", "CLOSING",
+                extra={"dod_tail": TAIL})
+    elif case == "other_escalation":
+        ESC.apply_escalate(world.cfg, ESC.plan_escalate(world.cfg, CID, question="other?",
+                                                        topic="scope"))
+    else:                              # an open record while the park key still matches
+        monkeypatch.setattr(ESC, "open_for", lambda *_a: {"id": "ESC-9999"})
+        monkeypatch.setattr(ESC, "plan_escalate",
+                            lambda *_a, **_k: pytest.fail("planned a second escalation"))
+    before = len(world.escalations())
+    runner = world.tick(Runner())
+    assert not runner.requests and len(world.escalations()) == before
+    assert world.record()["escalation_id"] is None
 
 
 # ---- surfaces ---------------------------------------------------------------------------------
