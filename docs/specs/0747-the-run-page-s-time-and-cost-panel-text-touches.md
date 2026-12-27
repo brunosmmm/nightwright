@@ -2,9 +2,10 @@
 id: SPEC-0747
 title: The run page's time and cost panel text touches the panel edge
 short_title: "Run page panel padding and row columns"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1803
 parent: none
 kind: feature
