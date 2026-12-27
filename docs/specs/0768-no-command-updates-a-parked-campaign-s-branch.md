@@ -174,7 +174,7 @@ once. A parked campaign with a blocked worktree needs the repair before its next
 
 ## Split remainders
 
-- A resume updates a parked campaign's branch — `nw queue resume` of an opened campaign into
+- IDEA-1858 — A resume updates a parked campaign's branch — `nw queue resume` of an opened campaign into
   `SPEC_WRITING`, `SPEC_REVIEW`, `IMPLEMENTING`, `GATING`, `REVIEWING` or `DIVERGENCE_TRIAGE`
   (also after a spec-review waiver) sets `base_update` and runs a queue step `update` before the
   state's own step: if the branch is behind, commit leftover tracked changes, rebase with
@@ -188,7 +188,7 @@ once. A parked campaign with a blocked worktree needs the repair before its next
   steward:Meta-Tools on 2026-12-27), never updates a branch with raw git, withdraws an open
   escalation that only asked about such a merge, and resumes a `rebase_conflict` park to its
   `resume_to`. (needs: this; SPEC-0668)
-- A steward's reply that waits on the user reaches the dashboard — a reply from a `steward:<P>` to
+- IDEA-1846 — A steward's reply that waits on the user reaches the dashboard — a reply from a `steward:<P>` to
   the conductor about a parked campaign needs `--needs-user yes|no`; `no` with "asking the user"
   or "waiting for the user" in the text is refused. With `yes`, the send first opens a human-only
   escalation (kind `steward_asks`), one per cause, listing the parked campaigns, with the reply's
