@@ -290,10 +290,16 @@ amend asks for neither line and rejects an added one, rather than recording a fa
 Two fixes outside this spec's scope, made for the gate:
 
 - SPEC-0701's `nw order status|add|drop` had no shell completers, which failed
-  `test_required_shell_complete_names_wired`. `cli_orders.py` now completes `--project`, `--by`
-  and `REF` (new `completion.complete_order_ref`).
+  `test_required_shell_complete_names_wired`.
 - Eight `test_merge_reconcile_*` tests failed since SPEC-0702 added a merge step that reports the
-  fixture's fake `merged_sha` as unreadable. They now leave that one finding title out.
+  fixture's fake `merged_sha` as unreadable.
+
+Both were also fixed on the base branch before this merged (`b5e442262a`). The rebase kept that
+version, so this merge changes neither `cli_orders.py` nor those tests, and adds no
+`completion.complete_order_ref`.
+
+After the rebase, `nw links repair --only internal` wrote `parent: none` on SPEC-0704, which had
+reached the base branch without it.
 
 ## Rollout / migration
 
