@@ -2,9 +2,10 @@
 id: SPEC-0793
 title: "Turn pictures on by default"
 short_title: "Pictures on by default"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1910
 parent: SPEC-0785
 kind: feature
