@@ -5,6 +5,7 @@ short_title: "nw scheduling"
 status: accepted
 owner: user
 created: 2026-12-25
+updated: 2026-12-27
 kind: epic
 milestone: "M9: agentic workflow"
 tags: [agentic, queue, scheduling]
@@ -60,8 +61,8 @@ automatic reordering is a per-project setting the human turns on.
 
 - [ ] existing IDEA-1630 — No needless stalls: runner restarts do not wait on long test jobs or
       starve new campaigns (covers IDEA-1132), and an unrelated flaky test does not hold a merge
-- [ ] existing IDEA-1217 — A green run of the base ends the hold on merges
-- [ ] existing IDEA-1337 — Main-branch test runs survive quick merges
+- [x] existing IDEA-1217 — A green run of the base ends the hold on merges
+- [x] existing IDEA-1337 — Main-branch test runs survive quick merges
 - [ ] existing IDEA-961 — Scope cut from a spec is filed and queued, and dependents wait for all of it
 - [ ] existing IDEA-761 — Test slots follow campaign priority
 - [ ] existing IDEA-1173 — A campaign that waited for another starts from the current base
@@ -101,6 +102,72 @@ IDEA-1631 needs the measurement and IDEA-961. The forecast needs the measurement
   an unrelated failure, and a split.
 - **Manual verification:** on the live queue, compare one day's waiting time by cause before and
   after IDEA-1630, and read the suggestions for a week before recommending the automatic mode.
+
+### Test record (2026-12-27)
+
+All 14 children are `done`, but the epic is not: no acceptance criterion holds in full, and 13 split
+remainders of the children are open. Checked against the live ledgers, runner journal and dashboard,
+2026-12-25 00:00 to 2026-12-27 03:00. Times are summed over the campaigns of all projects.
+
+**Acceptance criteria**
+
+1. *Working against waiting, by cause: false.* `nw campaign waits` works for all 557 campaigns, and
+   for each the segments have no hole and the causes add up to the waiting time. But "no free gate
+   slot" is always 0: 348 gate records of these days carry 59 minutes of slot wait (45.7 of them on
+   12-27), and the report counts those as "other", "runner restart" or "merge held". The dashboard
+   serves the numbers (`wait_now`, `wait_totals`) and no page shows them.
+2. *No ready campaign without a run while a long test job finishes: false as worded, the original
+   cause is gone.* Since SPEC-0655 and SPEC-0678 were live (12-26 13:12) a test run of the base alone
+   held a restart for at most 10 seconds (12 minutes on 12-25 at 15:30), and new runners adopted such
+   runs 16 times. A restart still waits for a running close, tests included, and for a conflict
+   resolver, and every other close waits with it: 24 minutes on 12-26 from 17:03, 9 minutes on 12-27
+   from 02:08. Waiting for restarts was 527 minutes on 12-25, 189 on 12-26 after 13:12 and 78 on
+   12-27 up to 03:00; that is 23%, 12% and 13% of the working time.
+3. *No merge held by a test its change cannot affect: false, and by decision.* SPEC-0708 holds every
+   merge that is not a fix while main is red. In episode 36 (12-27 00:13 to 00:35, eight tests of
+   `tests/test_fileindex.py`) three merges waited 21, 18 and 13 minutes. For the first (three remote
+   test files) and the third (roadmap page) `tools/affected_tests.py` does not select that file.
+   Either this criterion or SPEC-0708 has to change.
+4. *No scope dropped by a split, dependents wait for the rest: false.* Filing and queuing work since
+   SPEC-0702 (12-26 17:39): all 9 parts declared since then were filed and queued. Lines merged before
+   that were never filed, 12 of them in this epic. And dependents do not wait: `queue.after_met` is
+   true as soon as the idea's campaign is `MERGED`. It returns true today for IDEA-1631 and IDEA-1636,
+   whose remaining parts are not built.
+5. *Suggestion for the queue of 2026-12-25: false.* Not built. SPEC-0669 shipped only who set each
+   wait and priority. `tests/fixtures/waits_20261225` feeds the measurement and the forecast.
+6. *Automatic reordering: false.* Not built. With no setting nothing moves, which is half of it.
+7. *Expected landing time and comparison: false.* `nw queue forecast` gave a time to 1 of 19 live
+   campaigns and to none of the 13 queued ones: 12 wait behind a parked campaign, and one is a merge
+   request, which is never forecast. No forecast is recorded, so none can be compared, and the dashboard has none.
+   Recomputed for the 60 campaigns merged since 12-25, from their admission and earlier history only:
+   31 landed inside the range, 16 before it and 13 after it (since 12-26 12:12: 18, 15 and 2).
+
+**Breakdown**
+
+- IDEA-1630: open, by criteria 2 and 3.
+- IDEA-1217: true. Episodes 30 to 36 each ended on a green run of the base or the fix's own green
+  gate; after episode 36 the first held merge landed 105 seconds later. The manual
+  `nw queue sentinel run` path is covered by tests and was not used live.
+- IDEA-1337: true. Since SPEC-0680 (12-26 13:55) every base run ended with a result, through 38
+  restarts, except two that were cut on purpose for a run a red main waited on.
+- IDEA-961: open, by criterion 4.
+- IDEA-761: cannot tell for test slots. Free campaign slots followed priority (90 admissions while
+  another campaign waited, no inversion). But every gate wait over 30 seconds was in Slurm's queue,
+  which is not given the campaign's priority; in the five overlaps the better priority had been
+  submitted first or started at the same time.
+- IDEA-1173: open. 29 of 32 recorded waits started from a base holding the prerequisite. One was
+  replaced that day, one is a merge request (its wait was ignored), and IDEA-1695 is the declared
+  remainder of SPEC-0668: resumed from a park into `IMPLEMENTING` on 12-26 15:04, it kept the base
+  without IDEA-1669, which it had waited for.
+- See the waste: open, by criterion 1. IDEA-1631: open, by 5 and 6. Honest forecast: open, by 7.
+
+**Tests**
+
+- 22 named test files of the children (waits, forecast, provenance, remainders, gate slots, restart
+  and adoption, red main, sentinel, cadence, split, idea ordering, orders, roadmap): 929 passed.
+- The integration plan is not complete: no replay through an ordering check exists.
+- Manual: waiting by cause before and after IDEA-1630 is under criterion 2. There are no suggestions
+  to read.
 
 ## Rollout / sequencing
 
