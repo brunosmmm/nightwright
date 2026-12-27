@@ -24,6 +24,8 @@ import json
 import os
 import re
 import subprocess
+import threading
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 
@@ -650,9 +652,34 @@ def _git_out(cwd, *args):
     return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
 
 
+_CHECKOUTS = threading.local()
+
+
+@contextmanager
+def one_checkout_lookup():
+    """For one read-only pass over many specs on this thread, ask git once per directory
+    (SPEC-0695): `_git_checkout` repeats its answers until the block ends."""
+    outer = getattr(_CHECKOUTS, "memo", None)
+    _CHECKOUTS.memo = {} if outer is None else outer
+    try:
+        yield
+    finally:
+        _CHECKOUTS.memo = outer
+
+
 def _git_checkout(cwd):
-    """`(toplevel, common_dir)` of the git checkout containing `cwd` (both resolved), or None.
-    Uses `--path-format=absolute` (git >= 2.31) and resolves a relative answer against `cwd`
+    """`(toplevel, common_dir)` of the git checkout containing `cwd` (both resolved), or None."""
+    memo = getattr(_CHECKOUTS, "memo", None)
+    if memo is None:
+        return _ask_git_checkout(cwd)
+    key = os.path.abspath(cwd)
+    if key not in memo:
+        memo[key] = _ask_git_checkout(cwd)
+    return memo[key]
+
+
+def _ask_git_checkout(cwd):
+    """Uses `--path-format=absolute` (git >= 2.31) and resolves a relative answer against `cwd`
     when the flag is unsupported."""
     top = _git_out(cwd, "rev-parse", "--show-toplevel")
     common = (_git_out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")

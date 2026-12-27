@@ -1203,8 +1203,9 @@ def federation_rows(cfg, now) -> list[dict]:
     return rows
 
 
-def ping_digest(cfg, now=None) -> dict:
-    """The `conductor_ping` payload: what needs the conductor's eyes right now."""
+def ping_digest(cfg, now=None, *, reviews=True) -> dict:
+    """The `conductor_ping` payload: what needs the conductor's eyes right now. Without `reviews`
+    (SPEC-0695) `revise_pending` is left out: it reads every stored spec review."""
     from .queue import ACTIVE_STATES, park_view
     now = now or dt.datetime.now().astimezone()
     sett = settings(cfg)
@@ -1248,7 +1249,7 @@ def ping_digest(cfg, now=None) -> dict:
     return {"blocked": blocked, "parked": parked, "stuck": stuck, "waiting": waiting,
             "federation": federation_rows(cfg, now),
             "ready_not_admitted": rna, "waiting_not_admitted": wna, "escalations_open": esc,
-            "revise_pending": revise_pending_items(cfg),
+            **({"revise_pending": revise_pending_items(cfg)} if reviews else {}),
             "runner": runner_silence(cfg, now, sett), "counts": counts}
 
 

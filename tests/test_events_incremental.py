@@ -417,3 +417,46 @@ def test_a_follower_survives_a_held_lock(cfg, holder, monkeypatch, capsys):
     holder.stdin.close()
     waits.join(t)
     assert json.loads(out.getvalue())["type"] == "parked"
+
+
+# ---- the review list in the digest ------------------------------------------------------------
+
+def test_the_review_list_asks_git_once_per_directory(tmp_path, monkeypatch):
+    from nightwright import specs as SP
+    from nightwright.agentic import spec_review as SR
+    repo = tmp_path / "repo"
+    specs = repo / "docs" / "specs"
+    specs.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    monkeypatch.chdir(repo)
+    cfg = {"data_dir": str(tmp_path / "data"), "specs_dir": str(specs)}
+    asked, ask = [], SP._ask_git_checkout
+    monkeypatch.setattr(SP, "_ask_git_checkout", lambda cwd: asked.append(str(cwd)) or ask(cwd))
+
+    def reviewed(n):
+        path = specs / f"{n:04d}-t.md"
+        path.write_text(f"---\nid: SPEC-{n:04d}\ntitle: t\nstatus: accepted\n---\n# t\n")
+        SR.save_review(cfg, {"spec_id": f"SPEC-{n:04d}", "spec_sha256": SR.spec_sha256(path),
+                             "verdict": "revise", "repo_root": str(repo), "findings": [],
+                             "reviewed_at": "2026-12-01T00:00:00Z"})
+    reviewed(1)
+    one = SR.all_latest_reviews(cfg)
+    first, asked[:] = len(asked), []
+    for n in range(2, 8):
+        reviewed(n)
+    rows = SR.all_latest_reviews(cfg)
+    assert [r["matches_current"] for r in one + rows] == [True] * 8
+    assert 0 < len(asked) == first                  # not once more per spec
+    asked[:] = []
+    SP._git_checkout(repo), SP._git_checkout(repo)
+    assert len(asked) == 2                          # nothing is kept after the pass
+
+
+def test_herdr_reads_the_digest_without_the_review_list(tmp_path, monkeypatch):
+    from nightwright.agentic import herdr_watch as HW
+    cfg = {"data_dir": str(tmp_path)}
+    full = E.ping_digest(cfg)
+    monkeypatch.setattr(E, "revise_pending_items", lambda cfg: pytest.fail("read the reviews"))
+    short = E.ping_digest(cfg, reviews=False)
+    assert short["counts"] == full["counts"] and set(full) - set(short) == {"revise_pending"}
+    assert HW.Watcher(cfg, client=None).snapshot()["escalations"] == 0

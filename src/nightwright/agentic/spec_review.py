@@ -318,6 +318,11 @@ def all_latest_reviews(cfg) -> list:
     `matches_current` is None when the spec id no longer resolves (another repository's `--path`
     review, a deleted spec). The spec resolves as `nw spec review --show` does, from the checkout
     of the current directory. Ids without a readable review are skipped."""
+    with SP.one_checkout_lookup():
+        return _all_latest_reviews(cfg)
+
+
+def _all_latest_reviews(cfg) -> list:
     root = Path(cfg["data_dir"]) / "agentic" / REVIEWS_DIRNAME
     rows = []
     for d in sorted(p for p in root.iterdir() if p.is_dir()) if root.is_dir() else []:

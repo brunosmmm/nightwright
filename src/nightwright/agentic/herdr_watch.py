@@ -163,7 +163,7 @@ class Watcher:
         from .queue import ACTIVE_STATES, queue_payload
         now = self.now()
         items = queue_payload(self.cfg, now=now)["items"]
-        counts = (E.ping_digest(self.cfg, now) or {}).get("counts") or {}
+        counts = (E.ping_digest(self.cfg, now, reviews=False) or {}).get("counts") or {}
         spend = 0.0
         by_project: dict = {}
 
