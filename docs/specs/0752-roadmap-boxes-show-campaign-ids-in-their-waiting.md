@@ -40,10 +40,11 @@ Both come from `src/nightwright/agentic/dashboard/static/app.js`:
 ## Decision
 
 On the roadmap page, a `blocked_by` entry that is an ordinary wait (it starts `waiting on `) is
-dropped when the box already shows a wait (an arrow or a `Waits for` line). When the box shows
-none, the entry reads `Waits for <number>`. Every other blocked text is kept, because it reports a
-problem that an arrow cannot, with campaign ids cut to their number. Running states show spaces
-instead of underscores.
+dropped only when the surface that prints it (block, epic head, card or side panel) already shows
+that same target in an arrow or a `Waits for` line. The other ordinary waits read
+`Waits for <number>`, also next to a shown wait on something else. Every other blocked text is
+kept, because it reports a problem that an arrow cannot, with campaign ids cut to their number.
+Running states show spaces instead of underscores.
 
 ## Design
 
@@ -53,19 +54,27 @@ All changes are in `src/nightwright/agentic/dashboard/static/app.js`.
 text: `/\b([A-Z][A-Z0-9_]*-\d+)-\d{8}-[0-9a-f]{4}\b/g` becomes `$1`
 (`IDEA-1790-20261227-4dbf` → `IDEA-1790`; the format is `store.new_campaign_id`).
 
-**Marks.** `marks(r, parts, waitShown)` takes whether the caller shows a wait:
+**Marks.** `marks(r, parts, shown)` takes the set of names that the caller's waits stand for:
 
-| Caller | `waitShown` |
+| Caller | Waits that make up `shown` |
 |---|---|
-| block (`paintBlock`) | `hasWaits(b)` |
-| epic head (`paintEpic`), card (`paintCards`) | `r.needs.length > 0` |
-| side panel | `r.needs.length > 0`, or `b` is set and `hasWaits(b)` |
+| block (`paintBlock`) | `b.needs`, `b.remote_waits`, `b.other_waits` |
+| epic head (`paintEpic`), card (`paintCards`) | `r.needs` |
+| side panel | with `b` set: `b.needs`, `b.remote_waits`, `b.other_waits`; else `r.needs` |
+
+The names of each wait, all passed through `shortIds`:
+
+- an id in `needs`: the id, and the `idea_id` and `spec_id` of its target
+  (`m.byId.get(project + "\n" + id)`, when the map has it);
+- a `remote_waits` entry: its `ref`, and the id, `idea_id` and `spec_id` of its target
+  (`m.blocks.get(w.key)`, when the map has it);
+- an `other_waits` entry: its `ref`.
 
 `blocked_by` is split in two:
 
-- Ordinary waits, entries starting `waiting on `: nothing when `waitShown`. Otherwise one mark
-  `Waits for A, B`, each name being the token after `waiting on ` passed through `shortIds`,
-  without repeats.
+- Ordinary waits, entries starting `waiting on `. An entry's name is the token after
+  `waiting on `, passed through `shortIds`. An ordinary wait is dropped only when its name is in
+  `shown`; the others make one mark `Waits for A, B` of their names, without repeats.
 - All other entries (`after X: campaign X abandoned`, `after X: idea not found`, `X not found`,
   `superseded; waiting on …`): the mark `blocked: …` as today, joined with `; `.
 
@@ -89,14 +98,20 @@ case with `_` replaced by spaces. `campaignWords()` and `blockState()` both use 
 
 ## Acceptance criteria
 
-- [ ] A block with a wait (in `needs`, `remote_waits` or `other_waits`) whose row has only
-      `waiting on …` entries in `blocked_by` shows no `blocked:` mark and no `waiting on` text.
-- [ ] A block with no wait whose row has `blocked_by` `waiting on IDEA-1790-20261227-4dbf (after:
-      campaign IDEA-1790-20261227-4dbf is QUEUED)` shows the mark `Waits for IDEA-1790`.
+- [ ] A block whose row has only `waiting on …` entries in `blocked_by`, each naming a target of
+      the block's `needs`, `remote_waits` or `other_waits` (by its id, idea id, spec id or `ref`),
+      shows no `blocked:` mark and no `waiting on` text.
+- [ ] An ordinary wait whose target the surface does not show, such as `waiting on
+      IDEA-1790-20261227-4dbf (after: campaign IDEA-1790-20261227-4dbf is QUEUED)` on a block with
+      no wait, shows as the mark `Waits for IDEA-1790`.
+- [ ] A row with `needs` [SPEC-0001] and `blocked_by` entries for SPEC-0001 and IDEA-1790 shows
+      `Waits for IDEA-1790` and no second mention of SPEC-0001, on the block, the epic head, the
+      card and the panel.
 - [ ] An entry `after IDEA-1790: campaign IDEA-1790-20261227-4dbf abandoned` still shows, as
       `blocked: after IDEA-1790: campaign IDEA-1790 abandoned`, also next to a shown wait.
-- [ ] The epic head, the card and the side panel follow the same rule as the block, with the
-      `waitShown` values in the Design table.
+- [ ] The epic head, the card and the side panel drop an ordinary wait only when its name is in
+      their own `shown`, built from the waits in the Design table: a target they do not print stays
+      as `Waits for …`.
 - [ ] A park reason, hold line or note that contains a campaign id shows without its suffix.
 - [ ] An `other_waits` entry whose `ref` is a campaign id shows without its suffix in the block's
       `Waits for` line, the side panel and the `Waits for: ` tip.
@@ -109,11 +124,15 @@ case with `_` replaced by spaces. `campaignWords()` and `blockState()` both use 
 - **Automated tests:** add `roadmap: SPEC-0752 …` cases to `tests/js/page_logic.test.js`, run by
   `tests/test_dashboard_page_logic.py::test_page_logic_under_node`, using the file's `mkDoc`,
   `mkRow` and `epicRow` helpers:
-  - block with a shown wait and ordinary `blocked_by` entries: no `blocked:` or `waiting on` text;
+  - block whose ordinary `blocked_by` entries all name shown targets (a local need named by its
+    idea id, a remote wait, an `other_waits` ref): no `blocked:` or `waiting on` text;
   - block without a shown wait: exactly the mark `Waits for IDEA-1790`, and two entries for the
     same number give it once;
+  - mixed waits: a row with `needs` [SPEC-0001] and entries for SPEC-0001 and IDEA-1790, where
+    IDEA-1790 is not SPEC-0001's idea, painted on the block, epic head, card and panel: the mark is
+    `Waits for IDEA-1790`, and no mark names SPEC-0001;
   - mixed list: the abandoned entry stays with short ids, the ordinary one follows the rule;
-  - epic head, card and side panel, each with and without a wait;
+  - epic head, card and side panel, each with a shown and with an unshown target;
   - a hold line and an `other_waits` ref with a campaign id (block, panel, tip);
   - `SPEC_REVIEW` on a row's block and on a block without a row.
 - **Regression guard:** `uv run pytest tests/test_dashboard_page_logic.py
