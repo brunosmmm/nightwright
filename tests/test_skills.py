@@ -10,6 +10,7 @@ import pytest
 import yaml
 from click.testing import CliRunner
 
+from nightwright import pictures
 from nightwright import skills as SK
 from nightwright.cli import cli
 
@@ -791,3 +792,14 @@ def test_who_carries_out_an_answer_spec_0766():
     (request,) = [r for r in lines if r.startswith("| `message.request`")]
     assert "`human decision: yes` is acted on without asking" in request
     assert "reminder" in conduct and "apply_remind_s" in conduct
+
+
+def test_explore_skill_describes_the_sketch_and_its_example_is_valid():      # SPEC-0791
+    text = (REPO_SKILLS_DIR / "nw-explore" / "SKILL.md").read_text(encoding="utf-8")
+    flat = " ".join(text.split())
+    for needle in ("Optional sketch", "`pictures: true`", "exactly three backticks",
+                   'exception to the "write org markup" rule'):
+        assert needle in flat
+    content, problems = pictures.read(text)
+    assert problems == [] and content["pictures"][0]["type"] == "design change"
+    assert pictures.sketch_problems(text) == []

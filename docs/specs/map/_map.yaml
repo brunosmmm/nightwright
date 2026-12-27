@@ -1,4 +1,5 @@
 title: "nightwright: the main parts"
+pictures: true     # agents write, check and correct the pictures in specs (SPEC-0791)
 covers:            # the files the map is about; nothing else is judged
   - src/**
   - tools/**

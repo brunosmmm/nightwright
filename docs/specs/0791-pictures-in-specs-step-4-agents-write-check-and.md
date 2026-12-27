@@ -2,7 +2,7 @@
 id: SPEC-0791
 title: "Pictures in specs, step 4: agents write, check and correct the pictures"
 short_title: "Agents write the pictures"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -146,22 +146,22 @@ block. nightwright's `_map.yaml` gets `pictures: true`, and `prompt-builder.yaml
 
 ## Acceptance criteria
 
-- [ ] `pictures_on` is true for a map with `pictures: true` and false for no map, no key, `false` and a non-boolean value; the
+- [x] `pictures_on` is true for a map with `pictures: true` and false for no map, no key, `false` and a non-boolean value; the
       non-boolean is also a map format problem. nightwright's own map is on, owns `picture_notes.py` and has the new
       `Prompt builder` wording, and `SCHEMA.md` documents the key.
-- [ ] With the switch off, the prompts of `build_request` for the four personas and of `run_spec_review` hold neither a
+- [x] With the switch off, the prompts of `build_request` for the four personas and of `run_spec_review` hold neither a
       role's note text nor the shared rules of `picture_rules.md`, and equal the prompts built without the note (picture text
       that comes from the included `SCHEMA.md` stays).
-- [ ] With the switch on, the spec writer's and spec reviewer's prompts (the reviewer's in a campaign and from
+- [x] With the switch on, the spec writer's and spec reviewer's prompts (the reviewer's in a campaign and from
       `nw spec review`) hold their note and the shared rules, with the `### Map changes` and need, fact and description
       checks of the Design.
-- [ ] With the switch on, the implementer's and conformance reviewer's prompts hold their note and the shared rules, also as
+- [x] With the switch on, the implementer's and conformance reviewer's prompts hold their note and the shared rules, also as
       the prompt of a continued session.
-- [ ] `compare` returns one sentence for each of the three mismatches and none for a matching picture, for a `file` given as a
+- [x] `compare` returns one sentence for each of the three mismatches and none for a matching picture, for a `file` given as a
       path, a file name or a folder.
-- [ ] The conformance reviewer's prompt lists the mismatches from committed, uncommitted and untracked changes against the
+- [x] The conformance reviewer's prompt lists the mismatches from committed, uncommitted and untracked changes against the
       base, using the As shipped block when there is one. A git failure yields the "not compared" line and no exception.
-- [ ] The `nw-explore` skill describes the optional sketch, and its example block passes `pictures.read` and
+- [x] The `nw-explore` skill describes the optional sketch, and its example block passes `pictures.read` and
       `pictures.sketch_problems` with no problem.
 - [ ] (post-merge) Of the first 10 specs with pictures written and reviewed through the normal steps, at least 8 need no
       correction after review. Check: a separate agent that did not write or review them checks every fact and the need for
@@ -181,6 +181,58 @@ block. nightwright's `_map.yaml` gets `pictures: true`, and `prompt-builder.yaml
 - **Regression guard:** `tests/test_agentic_personas.py`, `tests/test_agentic_spec_review.py`,
   `tests/test_agentic_spec_writer.py` and `tests/test_pictures.py` pass, and the project's gates pass.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_picture_notes.py tests/test_system_map.py tests/test_skills.py
+  tests/test_agentic_personas.py tests/test_pictures.py`: passed.
+- `uv run pytest -q -n auto tests/test_agentic_spec_review.py tests/test_agentic_spec_writer.py`: passed.
+- `python3 tools/test_tiers.py --check`, `python3 tools/spec_lint.py`: exit 0.
+- The affected tests were left to gating.
+- AC1: `tests/test_system_map.py::test_pictures_switch`, `::test_pictures_switch_never_raises`,
+  `::test_nightwrights_own_map_turns_pictures_on`
+- AC2: `tests/test_picture_notes.py::test_build_request_adds_the_note_only_when_on`,
+  `::test_nw_spec_review_adds_the_reviewers_note_only_when_on`,
+  `::test_note_is_empty_when_the_switch_is_off`
+- AC3: `tests/test_picture_notes.py::test_build_request_adds_the_note_only_when_on`,
+  `::test_nw_spec_review_adds_the_reviewers_note_only_when_on`,
+  `::test_the_role_texts_ask_for_what_the_design_says`
+- AC4: `tests/test_picture_notes.py::test_a_continued_session_and_its_fallback_get_the_note`,
+  `::test_the_role_texts_ask_for_what_the_design_says`
+- AC5: `tests/test_picture_notes.py::test_compare_matches_a_path_a_name_and_a_folder` and the
+  other `test_compare_*` tests
+- AC6: `tests/test_picture_notes.py::test_the_conformance_prompt_lists_the_mismatches`,
+  `::test_the_block_under_as_shipped_is_the_one_compared`,
+  `::test_what_cannot_be_read_is_not_compared_and_does_not_raise`
+- AC7: `tests/test_skills.py::test_explore_skill_describes_the_sketch_and_its_example_is_valid`
+- AC8: post-merge, not checked.
+
+### As shipped (2026-12-27)
+
+- The picture in Context left out that a spec review run by hand (`spec_review.py`, part `Queue`)
+  also asks for the note. The block below corrects it.
+- A trailing `/` on a part's `file` is ignored. A `file` that matches nothing gets that sentence
+  only, and the same sentence from two pictures is listed once.
+- `note` never raises for the comparison: an unreadable or missing spec also yields the "not
+  compared" line.
+- The conformance note holds the role's text, then the comparison, then the shared rules.
+
+```nw-picture
+part: Agent runs
+pictures:
+  - type: design change
+    title: Where a project's map turns it on, agents write and check pictures
+    inside: system
+    parts:
+      - {name: Prompt builder, mark: changed, says: Adds the picture instructions to four roles, file: personas.py}
+      - {name: Picture notes, mark: new, says: Writes what each role is told about pictures, file: picture_notes.py}
+      - {name: Ideas and specs, mark: changed, says: Holds each project's switch for pictures, file: system_map.py}
+      - {name: Queue, mark: changed, says: Adds the note to a spec review run by hand, file: spec_review.py}
+    links:
+      - [Prompt builder, Picture notes, asks]
+      - [Queue, Picture notes, asks]
+      - [Picture notes, Ideas and specs, reads]
+```
+
 ## Rollout / migration
 
 No data moves. After merge, nightwright's campaigns get the notes; other projects are unchanged. The first 10 specs with
@@ -194,10 +246,10 @@ pictures are the repeated test. Removing the key from the map turns the notes of
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

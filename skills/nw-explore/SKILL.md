@@ -38,6 +38,24 @@ If the idea is already explored (non-empty Summary) and you want an accepted spe
    - `nw idea questions <ID> --set "…"` or `--add "…"` — open questions
    - `nw idea log <ID> --note "…"` — append a dated Log finding
    - optional `nw idea retitle <ID> "sharper title"`
+   - **Optional sketch (SPEC-0791):** only in a project whose `docs/specs/map/_map.yaml` says
+     `pictures: true`, you may put one `nw-picture` block in the Summary you write, fenced with
+     exactly three backticks. This fence is the exception to the "write org markup" rule below.
+     The format is in "Picture blocks" of `docs/specs/SCHEMA.md`. For example:
+
+   ```nw-picture
+   part: Agent runs
+   pictures:
+     - type: design change
+       title: Each agent would get its own /tmp, removed with the run
+       parts:
+         - {name: Launcher}
+         - {name: Run wrapper, mark: changed, says: Starts the agent inside it}
+         - {name: Private /tmp, mark: new, says: Puts the run's own folder in place of /tmp}
+       links:
+         - [Launcher, Run wrapper, starts]
+         - [Run wrapper, Private /tmp, sets up]
+   ```
 6. **Record the pass (SPEC-0081):** `nw idea mark-explored <ID>`. This is the only thing that marks
    an idea as explored — nothing else writes `:EXPLORED:`, so an `INCUBATE` idea without it is
    one that was *seeded* with context but never researched. Repeat explorations increment it.

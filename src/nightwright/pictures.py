@@ -284,6 +284,38 @@ def read(text) -> tuple:
     return (effective[0] if len(effective) == 1 else None), problems
 
 
+def _matches(path, file) -> bool:
+    """Whether `path` is `file` (a path or a file name) or lies under the folder `file`."""
+    return f"/{path}".endswith(f"/{file}") or f"/{file}/" in f"/{path}"
+
+
+def compare(content, changed, files) -> list:
+    """SPEC-0791: where the files and marks of the `design change` pictures in `content` (as
+    `read` returns it) disagree with the files that changed, one sentence each. `changed` maps a
+    path to `A`, `M` or `D`; `files` lists the project's current files."""
+    out = []
+    for picture in (content or {}).get("pictures") or []:
+        if picture["type"] != "design change":
+            continue
+        for part in picture["parts"]:
+            name, written = part["name"], part.get("file", "")
+            file = written.rstrip("/")
+            if not file:
+                continue
+            touched = any(_matches(p, file) for p in changed)
+            if not touched and not any(_matches(p, file) for p in files):
+                line = f"`{name}`: `{written}` matches no file of the project."
+            elif "mark" in part and not touched:
+                line = f"`{name}` is marked {part['mark']}, but no changed file matches `{written}`."
+            elif "mark" not in part and touched:
+                line = f"`{name}` has no mark, but a file matching `{written}` changed."
+            else:
+                continue
+            if line not in out:
+                out.append(line)
+    return out
+
+
 def strip(text: str) -> str:
     """`text` without its `nw-picture` blocks; examples inside other fences stay. Of a block that
     is never closed only the opening line goes, so the prose after it is not lost."""

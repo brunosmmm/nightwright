@@ -25,6 +25,7 @@ from .. import specs as SP
 from ..specmeta import split_frontmatter
 from .. import yamlio
 from . import personas as PS
+from . import picture_notes as PN
 from . import private_tmp as PT
 from . import project as P
 from . import store
@@ -651,9 +652,13 @@ def run_spec_review(cfg, spec_path, spec_id, *, profile=None, idea_text=None,
         fin["effort"], fin["model"], fin["pi_thinking"], fin["clamped_from"])
     if kind == "cursor" and not (os.environ.get("CURSOR_API_KEY") or "").strip():
         raise ValueError(_no_key_text(cfg))             # SPEC-0487: before journal / spawn
+    prompt = PS.build_prompt(persona, ctx)
+    pictures = PN.note(PERSONA, root)                   # SPEC-0791
+    if pictures:
+        prompt = PN.append(prompt, pictures)
     req = PS.RunRequest(
         persona=PERSONA,
-        prompt=PS.build_prompt(persona, ctx),
+        prompt=prompt,
         system_append=PS.render(persona.invariant, ctx),
         cwd=root,
         model=model,

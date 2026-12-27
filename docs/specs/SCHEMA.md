@@ -100,6 +100,12 @@ pictures:
 
 A block with no picture is two lines, `part: Queue` and `picture: none`.
 
+**Who writes and checks it.** In a project whose system map says `pictures: true` (see
+*System map*), the queue's spec writer writes the block, the spec reviewer checks it, the
+implementer corrects it under As shipped when what was built differs, and the conformance reviewer
+checks the result ([SPEC-0791](./0791-pictures-in-specs-step-4-agents-write-check-and.md)).
+An exploring agent may add a sketch to an idea.
+
 **Format.** `part` (required) and exactly one of `picture: none` or `pictures` (a list of 1 or 2).
 Every picture has `type` and `title`, plus the keys of its type:
 
@@ -206,9 +212,14 @@ A project without the folder is not checked. `_map.yaml` says which files the ma
 
 ```yaml
 title: "nightwright: the main parts"   # optional
+pictures: true                         # optional boolean, default false: agents write pictures
 covers:                                # non-empty; nothing else is judged
   - src/**
 ```
+
+With `pictures: true` the prompts of the spec writer, spec reviewer, implementer and conformance
+reviewer hold the picture rules ([SPEC-0791](./0791-pictures-in-specs-step-4-agents-write-check-and.md));
+any other value than `true` or `false` is a format problem and counts as off.
 
 Every other `*.yaml` file in the folder is one entry; unknown keys are errors:
 

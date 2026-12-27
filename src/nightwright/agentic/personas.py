@@ -1261,6 +1261,14 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
                              cfg, campaign=state, project=state.get("project")),
                          model=model, tier=tier)
         prompt = sess.pop("prompt", prompt)
+    from . import picture_notes as _PN                      # SPEC-0791
+    rel = (state.get("spec") or {}).get("rel_path")
+    pictures = _PN.note(persona, project_root, worktree=repo.get("worktree"),
+                        base=repo.get("base"), spec_path=worktree / rel if rel else None)
+    if pictures:            # after `shape`, so a continued session and its fallback both get it
+        prompt = _PN.append(prompt, pictures)
+        if sess.get("fresh_prompt"):
+            sess["fresh_prompt"] = _PN.append(sess["fresh_prompt"], pictures)
     return RunRequest(
         persona=persona,
         prompt=prompt,

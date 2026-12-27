@@ -606,3 +606,37 @@ def test_schema_doc_describes_the_map():
     for needle in ("docs/specs/map/", "_map.yaml", "covers", "owns", "uses", "kind",
                    "400 or more lines", "new folder", "matching no file", "--no-map"):
         assert needle in section, needle
+
+
+# ---- SPEC-0791: the pictures switch -----------------------------------------------------------
+
+@pytest.mark.parametrize("line, on", [("pictures: true\n", True), ("pictures: false\n", False),
+                                      ("", False), ("pictures: 1\n", False),
+                                      ("pictures: 'true'\n", False), ("pictures:\n", False)])
+def test_pictures_switch(tmp_path, line, on):
+    put(tmp_path, f"{SM.MAP_DIR}/_map.yaml", f"{line}covers: [src/**]\n")
+    put(tmp_path, f"{SM.MAP_DIR}/a.yaml", entry())
+    assert SM.pictures_on(tmp_path) is on
+    found = [p for p in SM.load_map(tmp_path)["problems"] if "'pictures'" in p]
+    assert bool(found) is (line not in ("", "pictures: true\n", "pictures: false\n"))
+    assert not [p for p in SM.load_map(tmp_path)["problems"] if "unknown key" in p]
+
+
+def test_pictures_switch_never_raises(tmp_path):
+    assert SM.pictures_on(tmp_path) is False                # no map
+    assert SM.pictures_on(None) is False
+    put(tmp_path, f"{SM.MAP_DIR}/_map.yaml", "pictures: [true\n")
+    assert SM.pictures_on(tmp_path) is False                # not YAML
+    (tmp_path / SM.MAP_DIR / "_map.yaml").unlink()
+    (tmp_path / SM.MAP_DIR / "_map.yaml").mkdir()           # unreadable
+    assert SM.pictures_on(tmp_path) is False
+
+
+def test_nightwrights_own_map_turns_pictures_on():
+    root = Path(__file__).resolve().parent.parent
+    assert SM.pictures_on(root) is True
+    builder = next(e for e in SM.load_map(root)["entries"] if e["name"] == "Prompt builder")
+    assert builder["does"] == "Role, spec, earlier findings and picture rules"
+    assert "src/nightwright/agentic/picture_notes.py" in builder["owns"]
+    schema = (root / "docs" / "specs" / "SCHEMA.md").read_text(encoding="utf-8")
+    assert "pictures: true                         # optional boolean" in schema

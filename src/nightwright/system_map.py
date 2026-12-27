@@ -21,7 +21,7 @@ MAP_DIR = "docs/specs/map"
 MAP_FILE = "_map.yaml"
 BIG = 400                                                # lines: an unplaced new file that fails
 KINDS = ("part", "store", "outside")
-_MAP_KEYS = ("title", "covers")
+_MAP_KEYS = ("title", "covers", "pictures")
 _ENTRY_KEYS = ("name", "does", "in", "kind", "uses", "owns")
 
 
@@ -106,6 +106,8 @@ def _parse(files):
             if title is not None and not isinstance(title, str):
                 bad(MAP_FILE, "'title' must be text")
                 title = None
+            if "pictures" in doc and not isinstance(doc["pictures"], bool):
+                bad(MAP_FILE, "'pictures' must be true or false")
             covers, whole = _patterns(doc.get("covers"))
             if not covers or not whole:
                 bad(MAP_FILE, "'covers' must be a non-empty list of patterns")
@@ -188,6 +190,19 @@ def load_map(root):
     """The project's map (`title`, `covers`, `entries`, `problems`), or None when it has none."""
     files = _map_files(root)
     return _parse(files) if files else None
+
+
+def pictures_on(root) -> bool:
+    """SPEC-0791: whether the project's `_map.yaml` says `pictures: true`. Never raises: a
+    missing or unreadable map is off."""
+    if not root:
+        return False
+    try:
+        data = (Path(root) / MAP_DIR / MAP_FILE).read_bytes()
+    except OSError:
+        return False
+    doc, _why = _mapping(data)
+    return doc is not None and doc.get("pictures") is True
 
 
 # ---- files and base ------------------------------------------------------------------------
