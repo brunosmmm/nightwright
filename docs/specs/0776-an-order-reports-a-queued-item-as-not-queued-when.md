@@ -2,7 +2,7 @@
 id: SPEC-0776
 title: "An order judges a wait on a built idea by its open split-off parts"
 short_title: "Orders judge waits on split-off parts"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -96,21 +96,21 @@ so `latenesses()` no longer yields it.
 
 ## Acceptance criteria
 
-- [ ] A `QUEUED` campaign that waits on a merged idea with one open split-off part, whose campaign
+- [x] A `QUEUED` campaign that waits on a merged idea with one open split-off part, whose campaign
       progresses, raises no `order_late`, and neither does a campaign that waits on that waiter.
-- [ ] When the part's campaign stops moving, the events raised for the waiter and for the campaign
+- [x] When the part's campaign stops moving, the events raised for the waiter and for the campaign
       behind it take their reason and subject from the part, and none has the built idea as subject.
-- [ ] With the open part filed and not queued, the event is `not_queued` with the part's id as
+- [x] With the open part filed and not queued, the event is `not_queued` with the part's id as
       subject.
-- [ ] The parts judged are those `after_whys` names: a part that waits for the waiter is not judged,
+- [x] The parts judged are those `after_whys` names: a part that waits for the waiter is not judged,
       and a part of a built part is.
-- [ ] An unneeded wait on a built idea with an open part still raises `unneeded_wait` with the idea
+- [x] An unneeded wait on a built idea with an open part still raises `unneeded_wait` with the idea
       as subject.
-- [ ] A part whose spec is built by a campaign without an idea link is judged on that campaign, not
+- [x] A part whose spec is built by a campaign without an idea link is judged on that campaign, not
       reported as `not_queued`.
-- [ ] `resolve` for a spec part of another project does not return the same-numbered spec of the
+- [x] `resolve` for a spec part of another project does not return the same-numbered spec of the
       waiter's project.
-- [ ] A wait on an idea that is not built yet is judged on the idea, as before.
+- [x] A wait on an idea that is not built yet is judged on the idea, as before.
 
 ## Test plan
 
@@ -132,6 +132,15 @@ so `latenesses()` no longer yields it.
   `tests/test_split_parts.py` pass unchanged; `python3 tools/test_tiers.py --check` and
   `python3 tools/spec_lint.py` exit 0.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_order_late.py tests/test_split_parts.py`: 84 passed. The new tests
+  are at the end of `tests/test_order_late.py`.
+- With `order_late.py` as before this change, 5 of the new tests fail; the unneeded-wait and
+  unbuilt-idea tests pass, as they keep the old behavior.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
+- The affected tests were left to gating. No manual verification.
+
 ## Rollout / migration
 
 One change to the two modules; the runner uses it after its restart.
@@ -142,11 +151,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -261,6 +261,13 @@ def held(cfg, waiter: dict, parts: Parts) -> list[dict]:
     return [p for p in parts.open if not (own and _waits_for(cfg, p, own))]
 
 
+def held_after_built(cfg, waiter: dict, idea_id: str) -> list[dict]:
+    """SPEC-0776: the open parts that keep `waiter` waiting on the idea `idea_id` once that idea is
+    built and has a spec, else []. The ones `holds` names."""
+    met, _why, at, spec = Q._idea_itself_met(cfg, waiter, idea_id)
+    return held(cfg, waiter, of_spec(cfg, at, spec)) if met and spec else []
+
+
 def waited(cfg, waiter: dict, entry: dict, lines_of) -> list[str]:
     """SPEC-0759: the refs of the work `waiter`'s `after` entry still waits for, [] when it is
     met: the ref itself while that work is not built, and for an idea wait also the filed,

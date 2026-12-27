@@ -8,6 +8,7 @@ import logging
 import pytest
 from click.testing import CliRunner
 
+from nightwright import org as ORG
 from nightwright import org_write as OW
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import events as E
@@ -779,3 +780,95 @@ def test_a_held_events_lock_records_nothing_and_the_next_look_raises_it(env, mon
     assert O.load(env.cfg)["evaluated_at"] == before["evaluated_at"]
     assert [e["type"] for e in O.raise_due(env.cfg)] == ["order_late"]
     assert O.raise_due(env.cfg) == []
+
+
+# ---- a wait on a built idea whose split-off parts are open (SPEC-0776) ---------------------------
+
+def built(env, *lines, sid="SPEC-0001"):
+    """An idea that is merged and has a `done` spec with the split `lines`, with no `:CAMPAIGN:` or
+    `:SPEC:` link left on it."""
+    iid = env.idea("built")
+    env.spec(sid, "done", "## Split remainders\n\n" + "\n".join(lines), source_idea=iid)
+    env.camp("MERGED", sid=sid, idea=iid, kind="idea")
+    return iid
+
+
+def part_line(iid):
+    return f"- {iid} — Part — the rest"
+
+
+def waiter_on(env, iid, *, by="human"):
+    """A, in an order, waits on the idea `iid`; B, in an order, waits on A."""
+    a = env.work("SPEC-0002", "QUEUED", after=[{"ref": iid, "kind": "idea", "by": by}])
+    queued_behind(env, a, "SPEC-0003", by="human")
+    return a
+
+
+def test_a_wait_on_a_built_idea_is_judged_on_its_open_part(env):
+    part = env.idea("part")
+    iid = built(env, part_line(part))
+    pc = env.camp(idea=part, kind="idea")
+    env.run(pc)
+    waiter_on(env, iid)
+    assert env.raised(0) == [] and env.raised(60) == []
+    env.log(pc, "run.end", run_id="001-implementer")
+    assert env.raised(76) == [("SPEC-0002", "stalled", pc), ("SPEC-0003", "stalled", pc)]
+
+
+def test_an_open_part_that_nobody_queued_is_not_queued(env):
+    part = env.idea("part")
+    waiter_on(env, built(env, part_line(part)))
+    assert env.raised(0) == []
+    assert env.raised(20) == [("SPEC-0002", "not_queued", part),
+                              ("SPEC-0003", "not_queued", part)]
+
+
+def test_the_parts_judged_are_the_ones_the_queue_waits_for(env):
+    nested, part, later = env.idea("nested"), env.idea("part"), env.idea("later")
+    sid = "SPEC-0004"                               # the part is built, its own split is not
+    env.spec(sid, "done", "## Split remainders\n\n" + part_line(nested), source_idea=part)
+    env.camp("MERGED", sid=sid, idea=part, kind="idea")
+    iid = built(env, part_line(part), part_line(later))
+    a = env.work("SPEC-0002", "QUEUED", after=[{"ref": iid, "kind": "idea", "by": "human"}])
+    env.camp("QUEUED", idea=later, kind="idea", after=[{"ref": a, "kind": "campaign"}])
+    [why] = Q.after_whys(env.cfg, S.read_state(env.cfg, a), {"ref": iid, "kind": "idea"})
+    assert Q.waiting_on_ids([why]) == [nested]
+    assert env.raised(0) == []
+    assert env.raised(20) == [("SPEC-0002", "not_queued", nested)]
+
+
+def test_an_unneeded_wait_on_a_built_idea_names_the_idea(env):
+    part = env.idea("part")
+    iid = built(env, part_line(part))
+    env.work("SPEC-0002", "QUEUED", after=[{"ref": iid, "kind": "idea", "by": "conductor"}])
+    assert env.raised(20) == [("SPEC-0002", "unneeded_wait", iid)]
+
+
+def test_a_part_built_by_a_spec_campaign_is_judged_on_it(env):
+    part = env.idea("part")
+    iid = built(env, part_line(part))
+    OW.set_property(env.cfg, Q._idea_task(env.cfg, part), "SPEC", "SPEC-0005")
+    ORG.invalidate_tasks_cache()
+    env.spec("SPEC-0005", source_idea=part)
+    pc = env.camp(sid="SPEC-0005")                              # no idea link
+    env.run(pc, timeout_s=1800)
+    waiter_on(env, iid)
+    assert env.raised(0) == []
+    assert env.raised(32) == [("SPEC-0002", "stalled", pc), ("SPEC-0003", "stalled", pc)]
+
+
+def test_a_wait_on_an_unbuilt_idea_is_judged_on_the_idea(env):
+    waiter_on(env, unbuilt := env.idea("unbuilt"))
+    assert env.raised(0) == []
+    assert env.raised(20) == [("SPEC-0002", "not_queued", unbuilt),
+                              ("SPEC-0003", "not_queued", unbuilt)]
+
+
+def test_a_spec_of_another_project_is_looked_up_there(env):
+    env.work("SPEC-0001")
+    cids = {p: env.camp(sid="SPEC-0007", project=p) for p in (P, "Other")}
+    run = OL._Run(env.cfg, O._World(env.cfg), env.now)
+    order = OL._Order(run, O.load(env.cfg)["orders"][0])
+    waiter = order.units[0]
+    assert order.resolve(waiter, "SPEC-0007", "Other")["st"]["id"] == cids["Other"]
+    assert order.resolve(waiter, "SPEC-0007")["st"]["id"] == cids[P]

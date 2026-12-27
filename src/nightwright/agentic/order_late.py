@@ -21,6 +21,7 @@ from . import project as P
 from . import provenance as PV
 from . import queue as Q
 from . import redmain as RM
+from . import split_parts as SPL
 from . import store
 from . import waits as WT
 
@@ -208,26 +209,39 @@ def _unit(run: _Run, key, *, part=None, st=None, project=None, spec=None, idea=N
             "state": part["state"] if part else None}
 
 
-def _blockers(run: _Run, st: dict) -> list[tuple[str, bool]]:
-    """`(ref, needed)` of what the campaign waits on."""
+def _blockers(run: _Run, st: dict) -> list[tuple[str, bool, str | None, str | None]]:
+    """`(ref, needed, project, spec)` of what the campaign waits on; `project` and `spec` are
+    those of a split-off part (SPEC-0776), None for anything else."""
     state = st.get("state")
     if E.waits_in_close_train(st, run.closing):
-        return [(st["closing"]["queued_behind"], True)]
+        return [(st["closing"]["queued_behind"], True, None, None)]
     if state != "QUEUED" or st.get("kind") == "merge" or st.get("kind") in RM.RED_KINDS:
         return []
     deps = [Q._canon_id(d) for d in Q._spec_meta(st)["depends_on"]]
     out = {}
+
+    def add(ref, needed, project=None, spec=None):
+        was_needed, was_project, was_spec = out.get(ref) or (False, None, None)
+        out[ref] = (bool(needed or was_needed), project or was_project, spec or was_spec)
+
     for entry in Q.after_entries(st):
         if Q.after_met(run.cfg, st, entry)[0]:
             continue
         ref = entry["ref"] if entry["kind"] == "campaign" else Q._canon_id(entry["ref"])
         named = (run.states.get(ref) or {}).get("spec_id")
-        out[ref] = (ref in deps or (named and Q._canon_id(named) in deps)
-                    or PV.locked(entry) or entry.get("by") == "queue")
+        needed = (ref in deps or (named and Q._canon_id(named) in deps)
+                  or PV.locked(entry) or entry.get("by") == "queue")
+        # SPEC-0776: a needed wait on a built idea is a wait on the split-off parts still open; an
+        # unneeded one keeps the idea, the ref `queue after --remove` takes
+        parts = SPL.held_after_built(run.cfg, st, ref) if needed and entry["kind"] == "idea" else []
+        for part in parts:
+            add(part["ref"], True, O._project(part["at"]), part["spec"])
+        if not parts:
+            add(ref, needed)
     for dep in deps:
         if Q._dep_blocker(run.cfg, st, dep, st.get("spec_id")):
-            out[dep] = True
-    return [(ref, bool(needed)) for ref, needed in out.items()]
+            add(dep, True)
+    return [(ref, *rest) for ref, rest in out.items()]
 
 
 class _Order:
@@ -250,29 +264,41 @@ class _Order:
         key = unit["key"] if unit["part"] else f"ext:{unit['key']}"
         return self.state.setdefault(key, {})
 
-    def resolve(self, waiter: dict, ref: str) -> dict | None:
-        """The unit that `ref` names: a part of this order, else a live campaign, else a spec or
-        idea without one."""
+    def _working(self, waiter: dict, ref: str, project: str) -> dict | None:
+        """The part of this order that `ref` names, else the unit of its unfinished campaign."""
         run = self.run
         for u in self.units:
             p = u["part"]
             if u is not waiter and (ref in (p["campaign"], p["idea"])
-                                    or (ref == p["spec"] and u["project"] == waiter["project"])):
+                                    or (ref == p["spec"] and u["project"] == project)):
                 return u
         hits = [s for s in run.rows if s["id"] == ref] or [
             s for s in run.rows
-            if (s.get("spec_id") == ref and O._project(s) == waiter["project"])
+            if (s.get("spec_id") == ref and O._project(s) == project)
             or (Q._idea_id_of(s) and Q._canon_id(Q._idea_id_of(s)) == ref)]
-        if hits:
-            st = Q._pick_campaign(hits)
-            for u in self.units:
-                if u["part"]["campaign"] == st["id"]:
-                    return u
-            return _unit(run, st["id"], st=st, project=O._project(st), spec=st.get("spec_id"))
-        if ref in run.world.specs.get(waiter["project"], {}):
-            return _unit(run, ref, project=waiter["project"], spec=ref)
+        if not hits:
+            return None
+        st = Q._pick_campaign(hits)
+        for u in self.units:
+            if u["part"]["campaign"] == st["id"]:
+                return u
+        return _unit(run, st["id"], st=st, project=O._project(st), spec=st.get("spec_id"))
+
+    def resolve(self, waiter: dict, ref: str, project: str | None = None,
+                spec: str | None = None) -> dict | None:
+        """The unit that `ref` names: a part of this order, else a live campaign, else the same
+        for its `spec`, else a spec or idea without one. `project` is where a spec ref is looked
+        up, the waiter's when None."""
+        run, project = self.run, project or waiter["project"]
+        found = self._working(waiter, ref, project)
+        if not found and spec:
+            found = self._working(waiter, spec, project)
+        if found:
+            return found
+        if ref in run.world.specs.get(project, {}):
+            return _unit(run, ref, project=project, spec=ref)
         if ref in run.world.by_idea or ref.startswith("IDEA-"):
-            return _unit(run, ref, project=waiter["project"], idea=ref)
+            return _unit(run, ref, project=project, idea=ref)
         return None
 
     def depends_on(self, unit) -> list[str]:
@@ -327,10 +353,10 @@ class _Order:
             found = _blockers(run, st)
             head_since = (st.get("closing") or {}).get("head_since")
         else:
-            found = [(d, True) for d in self.depends_on(unit)
+            found = [(d, True, None, None) for d in self.depends_on(unit)
                      if not self.merged(unit["project"], d)]
-        for ref, is_needed in found:
-            blocker = self.resolve(unit, ref)
+        for ref, is_needed, project, spec in found:
+            blocker = self.resolve(unit, ref, project, spec)
             if blocker is None:
                 continue
             (needed if is_needed else unneeded).append((ref, blocker))
