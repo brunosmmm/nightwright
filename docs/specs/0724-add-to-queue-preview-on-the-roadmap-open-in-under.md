@@ -185,6 +185,10 @@ still replaces them when there are none.
   The manual step's form does not use the two per-preview holds that `plan` adds, so it stays
   above the budget. The budget is on `idea_actions.plan`.
 - The post-merge browser timing is not done.
+- After the first gate run: `store._scan` bound `_load_state_cached` as a default argument, so
+  `test_an_indexed_terminal_campaign_is_not_parsed` could not replace it. It is looked up per call
+  again. `uv run pytest tests/test_incremental_reads.py` and the four files above: 175 passed. The
+  rest of the affected tests are left to gating.
 
 ### As shipped (2026-12-27)
 

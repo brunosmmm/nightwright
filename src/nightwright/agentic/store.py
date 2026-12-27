@@ -636,7 +636,8 @@ def _load_state_held(p, sig, keep=None):
     return (hit[1] if keep is None or keep(hit[2]) else None), hit[2]
 
 
-def _scan(cfg, root, keep=None, load=_load_state_cached) -> list[dict]:
+def _scan(cfg, root, keep=None, load=None) -> list[dict]:
+    load = load or _load_state_cached       # looked up per call, so it can be replaced
     index_path = readcache.cache_file(cfg, "terminal-index", _INDEX_VERSION, root)
     index, fresh = readcache.load(index_path), {}
     out = []
