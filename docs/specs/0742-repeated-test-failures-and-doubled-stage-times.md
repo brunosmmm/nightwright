@@ -203,6 +203,10 @@ spec and no campaign.
   (9, 6 and 5) matched the live ledgers, checked with separate code. Writing and queuing an idea
   is covered by the automated tests only.
 
+- After review, `tests/test_repeats.py` gained cases for an open stage bug, the per-project limit,
+  `failing_last`, same-file grouping, the queue-retry guards and skipped ledgers: 44 passed. With
+  each of those guards removed in turn, at least one test failed. No source change.
+
 ### As shipped
 
 - A red-episode marker carries an extra `red` field, the episode number, while the episode is

@@ -3,10 +3,13 @@ records are written by hand over the SPEC-0176 harness (temp repo + temp org); `
 import datetime as dt
 import itertools
 import json
+import os
+import shutil
 
 import pytest
 
 from nightwright import explore as EX
+from nightwright import org_write as OW
 from nightwright.agentic import flow as FL
 from nightwright.agentic import queue as Q
 from nightwright.agentic import redmain as RM
@@ -181,6 +184,40 @@ def test_one_file_same_campaigns_is_one_idea(env):
     assert len(ideas(cfg)) == 1
 
 
+def test_same_file_with_other_campaigns_is_another_idea(env):
+    cfg, _ = env
+    two_failures(cfg, "tests/test_a.py::test_a")
+    two_failures(cfg, "tests/test_a.py::test_b")
+    R.tick(cfg, now=NOW)
+    assert len(ideas(cfg)) == 2
+
+
+@pytest.mark.parametrize("bad", ["ledger", "state", "no_project"])
+def test_a_bad_campaign_does_not_stop_the_pass(env, bad):
+    cfg, _ = env
+    if bad == "no_project":                          # two, so they would qualify if counted
+        two_failures(cfg, "tests/test_z.py::t", project=None)
+    else:
+        cid = fail(cfg, ago(days=1), T, cid="A-bad")             # sorts before the good ones
+        name = "ledger.jsonl" if bad == "ledger" else "state.json"
+        (S.campaign_dir(cfg, cid) / name).write_bytes(b"\xff{not json\n")
+    two_failures(cfg, T)
+    R.tick(cfg, now=NOW)
+    [idea] = ideas(cfg)
+    assert f"- test: {T}" in summary(cfg, idea) and idea.properties["PROJECT"] == P
+    assert "A-bad" not in summary(cfg, idea)
+
+
+def test_a_ledger_not_written_for_14_days_is_not_read(env):
+    cfg, _ = env
+    fail(cfg, ago(days=2), T)
+    cid = fail(cfg, ago(days=1), T)
+    old = ago(days=15).timestamp()
+    os.utime(S.campaign_dir(cfg, cid) / "ledger.jsonl", (old, old))
+    R.tick(cfg, now=NOW)
+    assert ideas(cfg) == []
+
+
 @pytest.mark.parametrize("first_drops_out", [False, True])
 def test_lost_state_does_not_double_file(env, first_drops_out):
     cfg, _ = env
@@ -233,6 +270,15 @@ def test_red_episode(env):
     fail(cfg, later(minutes=40), T)
     R.tick(cfg, now=later(minutes=48))
     assert len(ideas(cfg)) == 1
+
+
+def test_red_episode_holds_back_failing_last(env):
+    cfg, _ = env
+    two_failures(cfg, T)
+    RM._save(cfg, P, {**RM._blank(), "episode": 1, "open": True, "failing": [],
+                      "failing_last": [T]})
+    R.tick(cfg, now=NOW)
+    assert ideas(cfg) == []
 
 
 @pytest.mark.parametrize("seen_open", [True, False])
@@ -300,6 +346,17 @@ def test_stage_after_close_needs_new_samples(env):
     assert len(ideas(cfg)) == 2
 
 
+def test_open_stage_bug_is_not_filed_again(env):
+    cfg, _ = env
+    stage(cfg, 100, 300)
+    R.tick(cfg, now=NOW)
+    R.tick(cfg, now=later(minutes=16))
+    assert len(ideas(cfg)) == 1 and len(campaigns(cfg)) == 1
+    R.path(cfg).unlink()
+    R.tick(cfg, now=later(minutes=32))
+    assert len(ideas(cfg)) == 1 and len(campaigns(cfg)) == 1
+
+
 def test_node_samples_carry_end_times_and_durations_are_unchanged():
     events = [{"type": "run.end", "run_id": "r1", "ts": "end-1"}, *visit(NOW, 5)]
     runs = [{"run_id": "r1", "persona": "implementer", "duration_s": 7, "status": "ok"},
@@ -339,6 +396,17 @@ def test_daily_limit_and_order(env):
     assert headings[5].startswith("Stage gate_run doubled")
 
 
+def test_daily_limit_is_per_project(env):
+    cfg, _ = env
+    for name in "abc":
+        two_failures(cfg, f"tests/test_{name}.py::t")
+    R.tick(cfg, now=NOW)
+    assert len(ideas(cfg)) == 3
+    two_failures(cfg, "tests/test_d.py::t", project="Other")
+    R.tick(cfg, now=later(minutes=16))
+    assert [i.properties["PROJECT"] for i in ideas(cfg)] == [P, P, P, "Other"]
+
+
 @pytest.mark.parametrize("orders,files", [
     ({"file_repeats": False}, 0), ({}, 1), ({"enabled": False}, 1)])
 def test_switch(env, orders, files):
@@ -362,6 +430,48 @@ def test_queue_failure_is_retried(env, monkeypatch):
     assert len(ideas(cfg)) == 1 and len(campaigns(cfg)) == 1
     R.tick(cfg, now=later(minutes=32))
     assert len(campaigns(cfg)) == 1
+
+
+@pytest.mark.parametrize("known_by", ["idea_property", "campaign_store"])
+def test_an_existing_campaign_is_not_queued_again(env, monkeypatch, known_by):
+    """A crash between queuing and saving: the marker has no campaign, but one exists. Each
+    case leaves one of the two places that know it; the campaign is terminal, so `plan_add_idea`
+    itself would allow another."""
+    cfg, _ = env
+    two_failures(cfg, T)
+    R.tick(cfg, now=NOW)
+    [queued] = campaigns(cfg)
+    cid = queued["id"]
+    doc = state_doc(cfg)
+    for m in doc["markers"].values():
+        m["campaign"] = None
+    R.path(cfg).write_text(json.dumps(doc))
+    if known_by == "idea_property":
+        shutil.rmtree(S.campaign_dir(cfg, cid))
+    else:
+        S.write_state(cfg, cid, {**S.read_state(cfg, cid), "state": "ABANDONED"})
+        OW.clear_property(cfg, ideas(cfg)[0], "CAMPAIGN")
+    planned = []
+    monkeypatch.setattr(Q, "plan_add_idea", lambda *a, **k: planned.append(a))
+    R.tick(cfg, now=later(minutes=16))
+    assert planned == []
+    assert [m["campaign"] for m in state_doc(cfg)["markers"].values()] == [cid]
+
+
+def test_an_idea_that_gained_a_spec_is_not_queued(env, monkeypatch):
+    cfg, _ = env
+    two_failures(cfg, T)
+    planned = []
+
+    def refuse(*a, **k):
+        planned.append(a)
+        raise ValueError("no")
+
+    monkeypatch.setattr(Q, "plan_add_idea", refuse)
+    R.tick(cfg, now=NOW)
+    OW.set_property(cfg, ideas(cfg)[0], "SPEC", "SPEC-0001")
+    R.tick(cfg, now=later(minutes=16))
+    assert len(planned) == 1 and len(ideas(cfg)) == 1 and campaigns(cfg) == []
 
 
 def test_runs_at_most_every_15_minutes(env):
