@@ -1,0 +1,249 @@
+---
+id: SPEC-0798
+title: Campaign agents can run their heavy tests (browser tests, whole-suite runs) on the worker box
+short_title: "Agents' heavy tests on the worker"
+status: proposed
+owner: user
+created: 2026-12-27
+source_idea: IDEA-1919
+parent: SPEC-0552
+kind: feature
+tags: [agentic, tests, remote]
+---
+
+## Context
+
+Project gates of Meta-Tools and boardwright run on a worker box, but the tests a campaign agent
+starts itself run on the coordinator. On 2026-12-27 this computer was at 100% on all 8 cores
+(load about 24): a boardwright implementer ran 5 vitest browser files (42 processes), a
+boardwright conflict_resolver ran the whole `npm test` and then `tests/view3d.test.ts`, and a
+nightwright conflict_resolver ran the dashboard tests with `pytest -n 4`. The human asked for
+agents to be able to run these on the worker.
+
+What exists:
+
+- `nw gate run --cmd` (SPEC-0381, SPEC-0571) runs an ad-hoc command on a worker
+  (`agentic/cli_gate.py`, `agentic/gate_jobs.py`). It does not fit an agent:
+  - it refuses a worktree with untracked files (`remote_gates.ineligible`), and cannot cut a
+    commit while a rebase has unmerged files;
+  - its default requester is `$USER@<project>`, so all campaigns of a project share one cap of 2
+    (`max_per_requester`);
+  - `--wait` blocks for up to 1800 s of waiting plus the run, longer than one tool call may take
+    (600 s);
+  - it starts from a clean checkout and runs no setup, so `npm` tests have no `node_modules`.
+- The private `/tmp` wrapper (`agentic/private_tmp.py`) binds the whole filesystem
+  (`--dev-bind / /`) and the ssh agent socket, so an agent run can read the nw config and reach a
+  worker over ssh.
+
+## Goals / Non-goals
+
+**Goals**
+- An implementer or conflict_resolver can run a test command on a worker box, on its current
+  files, and read the result and failure output in the same run.
+- A project names its heavy tests and the setup they need.
+- Agent test runs do not share the cap of hand-started gate jobs, and official gates go first.
+- With no worker free, the agent is told so and runs the test on this computer.
+
+**Non-goals**
+- Limiting which tests or how many tests an agent runs (human decision 2026-12-27). Small, quick
+  test files stay local.
+- Changing SPEC-0645: an implementer still runs neither the affected selection nor the full suite,
+  here or on a worker.
+- Intercepting or blocking a heavy test that an agent starts locally anyway.
+- Running whole agents on the worker.
+- Review personas: they are read-only and do not run tests.
+
+## Decision
+
+Add `nw gate test`, a gate job made for campaign agents, and an `agent_tests` block in
+`.nw/project.yaml`. In a project with that block, the implementer and conflict_resolver
+instructions say to send heavy test commands through `nw gate test`, and name them. A project
+without the block sees no change in any prompt or allowlist.
+
+The command tests a snapshot of the worktree as it is, returns before the agent's tool call times
+out and can be re-attached, has its own slot cap, and never runs anything locally: when no worker
+is free within a short wait it says so, and the agent runs the command itself.
+
+```nw-picture
+part: Tests
+pictures:
+  - type: design change
+    title: Where a project turns it on, agents run heavy tests on the server
+    inside: system
+    parts:
+      - {name: Agent runs, mark: changed, says: "Told which tests to send, if turned on"}
+      - {name: Command line and terminal app, mark: changed, says: "New command for an agent's test run"}
+      - {name: Tests, mark: changed, says: "Snapshots the files, gives agents own slots"}
+      - {name: Test server}
+    links:
+      - [Agent runs, Command line and terminal app, asks to test]
+      - [Command line and terminal app, Tests, starts a job]
+      - [Tests, Test server, sends jobs]
+```
+
+## Design
+
+### Project block
+
+A new optional top-level key in `.nw/project.yaml`, validated in `agentic/project.py` (unknown
+sub-keys are errors, as elsewhere):
+
+```yaml
+agent_tests:
+  heavy:                      # required, non-empty list of strings: commands or test paths
+    - npm test
+    - tests/view3d.test.ts
+    - tests/browser/**
+  setup: ["npm ci"]           # optional; default: worktrees.setup
+  resources: {cpus: 8, mem: 12G}   # optional; same shape as a gate's `resources`
+  timeout_s: 1200             # optional, per step; default 1200
+```
+
+`heavy` is text for the agent's prompt; nothing matches it against commands. `resources` is a
+project declaration like a gate's, so the ad-hoc caps (`agentic.gate_jobs.adhoc`) do not apply.
+
+### The command
+
+`nw gate test --cmd CMD [--cmd CMD …] [--project P] [--worktree DIR] [--base REF]
+[--wait-s S] [--timeout-s S] [--block-s S]`, and `nw gate test --attach GATEJOB-N`.
+
+The logic lives in a new module `agentic/gate_agent_tests.py`; `cli_gate.py` holds the click
+command. It builds a gate job (`gate_jobs`) whose steps are the setup commands followed by each
+`--cmd`. A failed setup step is reported as such. `--base` defaults to `$NW_BASE`, then as
+`nw gate run`.
+
+- **Snapshot.** The commit under test is cut with a temporary copy of the index
+  (`GIT_INDEX_FILE`): `git add -A`, `git write-tree`, `git commit-tree -p HEAD`. It holds
+  modified, staged, untracked non-ignored and conflicted files as they are on disk. The
+  worktree's index, HEAD, branches, stash list and files are not changed, and the
+  untracked-files refusal does not apply.
+- **Run and block.** The job always runs in the detached `gate _exec` child, with `TMPDIR`,
+  `TMP` and `TEMP` removed from its environment (the run's private folder is deleted with the
+  run). The command follows it for at most `--block-s` (default 540 s). If the job is still
+  going it prints the job id and `nw gate test --attach <id>` and exits 5.
+- **Output.** The status, each step's result and duration, and for each failed step the last
+  200 lines of its log and the log's path. The setup duration is shown.
+- **Exit codes.** 0 passed, 1 failed, 2 cannot start (no git, project sets
+  `remote_gates: false`, gate jobs disabled), 3 no worker or no slot, 4 transport failure,
+  5 still running, 130 cancelled. On 2, 3 and 4 the last line is
+  `not run on a worker: run the command on this computer instead`.
+- **Waiting.** `--wait-s` defaults to `agentic.gate_jobs.agent.wait_s` (300 s). With no
+  placeable worker the command exits 3 at once. A bounded wait then a local run was chosen
+  over waiting longer: an agent run has its own time limit, and tests must not be lost.
+
+### Slots
+
+- The requester of a job started in a campaign (`NW_CAMPAIGN` set) is `campaign:<id>`, and the
+  campaign id is part of the job's reuse key.
+- Agent jobs take neither a `max_per_requester` token nor a standalone share token. They take a
+  token of their own line, capped at `min(agentic.gate_jobs.agent.max_running,
+  max(1, placeable slots - 1))`; `max_running` defaults to 4. So agent jobs never hold every
+  worker slot when there is more than one.
+- They then take a worker slot like a standalone job: a waiting campaign or sentinel gate goes
+  first. A running agent job is not preempted; with one slot in total, a gate can wait for at most
+  that job's timeouts.
+
+### Cleanup
+
+Where the runner removes a persona run's private `TMPDIR` (SPEC-0253), it also cancels every live
+agent test job of that campaign, the way `nw gate cancel` does. So a killed, timed-out or finished
+run leaves no job running for it.
+
+### Instructions and allowlist
+
+When the project has `agent_tests`, `remote_gates` is not `false` and gate jobs are enabled,
+`personas.build_request` adds for `implementer` and `conflict_resolver` only:
+
+- `Bash(nw gate test*)` to the allowed tools;
+- a prompt section: the `heavy` list; run those and any browser test or whole-suite run with
+  `nw gate test --cmd …`, with the Bash tool's timeout set to 600000 ms; on exit 5 attach again;
+  on exit 2, 3 or 4 run it here; run small test files here as before.
+
+Per persona (`personas/implementer.md`, `personas/conflict_resolver.md`):
+
+- **implementer:** the SPEC-0645 sentence also names `nw gate test`, and the section says that
+  `heavy` lists where to run a test, not which tests the implementer may run.
+- **conflict_resolver:** nothing is forbidden. It should run the test files that cover the files
+  it resolved; a whole-suite run stays its choice and goes through `nw gate test`.
+
+A run whose agent already executes on a worker (`remote_personas`) has no workers of its own, so
+the command exits 3 and the agent runs the tests where it is.
+
+The feature is off until a project adds the block. The two project files are not changed here:
+a runner that predates the key refuses a `project.yaml` that has it (see *Split remainders*).
+
+## Alternatives considered
+
+- **Run the whole agent on the worker (`remote_personas`).** Already a configuration choice. It
+  moves credentials, sessions and the model process to the box to solve a test-load problem.
+- **Reuse `nw gate run --cmd` with prompt text only.** Fails on untracked files and mid-rebase,
+  shares one requester cap across campaigns, runs no setup and outlasts a tool call.
+- **Let the queue runner execute tests on the agent's request.** Needs a request channel between
+  the run and the runner for what a command can do itself.
+- **Wait for a worker until the run's time limit.** Loses the run to waiting.
+
+## Acceptance criteria
+
+- [ ] `agent_tests` is accepted with the shape above; a missing or empty `heavy` and an unknown
+      sub-key are reported by key path.
+- [ ] Without the block, the implementer and conflict_resolver prompts and allowed tools are the
+      same as before.
+- [ ] With the block, both get `Bash(nw gate test*)` and the section with the `heavy` list; no
+      other persona does; with `remote_gates: false` or gate jobs disabled neither does.
+- [ ] The implementer prompt forbids the affected selection and the full suite through
+      `nw gate test` too; the conflict_resolver prompt tells it to run the test files covering
+      what it resolved and forbids no test.
+- [ ] The commit under test holds modified, staged, untracked non-ignored and conflicted files,
+      also mid-rebase; index, HEAD, refs, stash list and worktree files are unchanged.
+- [ ] On a worker, setup steps (default `worktrees.setup`) run before the commands, with the
+      block's `resources` and timeout, and a failing command's output is printed with exit 1.
+- [ ] A job that outlasts `--block-s` gives exit 5 and its id; `--attach` returns its result
+      and exit code.
+- [ ] With no placeable worker, no slot within `--wait-s`, a transport failure or a refusal, the
+      exit code is 3, 3, 4 or 2, the run-it-here line is printed and nothing ran locally.
+- [ ] A campaign's agent job takes no `max_per_requester` or standalone share token, is capped
+      by the agent line, never takes the last worker slot through agent jobs when there is more
+      than one, and yields to a waiting campaign gate.
+- [ ] When a persona run's private `TMPDIR` is removed, live agent test jobs of that campaign are
+      cancelled; other campaigns' jobs and `nw gate run` jobs are left alone.
+- [ ] (post-merge) From inside a real agent run (private `/tmp` wrapper, real worker over ssh),
+      `nw gate test` runs on the worker and the agent gets the result. Check: once a project has
+      the block, read the next implementer or conflict_resolver run that ran a heavy test, and
+      find in `nw gate list` a job with requester `campaign:<id>` that ended `passed` or
+      `failed`.
+
+## Test plan
+
+- **Automated tests:**
+  - `tests/test_agentic_agent_tests.py` (new, `pytestmark = pytest.mark.fast`): block
+    validation; prompts and allowed tools per persona with and without the block; the snapshot
+    in temporary repositories (untracked file, unmerged mid-rebase state, state unchanged);
+    exit codes and output with the remote run stubbed; `--block-s` and `--attach`; requester,
+    token lines and the last-slot rule; cancel when a run's `TMPDIR` is removed.
+  - `tests/test_remote_agent_tests.py` (new, `pytestmark = pytest.mark.remote`): with a loopback
+    worker, a dirty worktree with an untracked failing test runs after a setup step, exits 1 and
+    prints the failure; after the fix it exits 0.
+- **Manual verification:** none before merge; the real-run check is the post-merge criterion.
+- **Regression guard:** `tests/test_gate_jobs.py` passes unchanged (`nw gate run` behaves as
+  before); `python3 tools/test_tiers.py --check` exits 0; `python3 tools/spec_lint.py` exits 0;
+  the project's gates pass.
+
+## Rollout / migration
+
+1. Merge. No project has the block, so nothing changes.
+2. After the queue runner runs the new code, add the block to boardwright and nightwright.
+3. Read the first runs that use it (post-merge criterion) and the setup durations.
+
+## Split remainders
+
+- Turn on agent test runs for boardwright — add the `agent_tests` block to boardwright's `.nw/project.yaml`, naming its browser tests and `npm test` (project: boardwright) (needs: this)
+- Turn on agent test runs for nightwright — add the `agent_tests` block to Meta-Tools' `.nw/project.yaml`, naming its dashboard browser tests and whole-suite runs, once the queue runner runs the new code (project: Meta-Tools) (needs: this)
+- Dependency cache for agent test jobs — reuse installed dependencies between jobs on a worker, keyed on the lock file, instead of a full setup such as `npm ci` in each job (project: Meta-Tools) (needs: this)
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
