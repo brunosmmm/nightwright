@@ -2,9 +2,10 @@
 id: SPEC-0710
 title: "Park judge in suggest mode: a read-only judge recommends the next step for a spec_status park"
 short_title: "Park judge, suggest mode"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 kind: feature
 source_idea: IDEA-1682
 parent: none
