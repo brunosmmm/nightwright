@@ -1,6 +1,6 @@
 # Mockup: landing times, waiting time and order suggestions (IDEA-1792, IDEA-1795, IDEA-1799, IDEA-1868; epic SPEC-0651)
 
-Not approved yet. It is the real dashboard with small additions; nothing that is there now moves.
+Approved by the human on 2026-12-27. It is the real dashboard with small additions; nothing that is there now moves.
 
 - Home: `lands 03:45 to 04:35` on cards and queue rows; `held up 35%` in the status line; `4 suggestions` next to
   Queued, each with one button to do it and one to dismiss it.
