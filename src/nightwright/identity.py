@@ -381,6 +381,14 @@ class Index:
             return key
         return None
 
+    def specs_of(self, task) -> list:
+        """The spec keys of an idea, a claim on another idea's spec included."""
+        keys = self.idea_specs.get(id(task))
+        if keys:
+            return keys
+        claimed = self._claimed(task)
+        return [claimed] if claimed else []
+
     def _spec_idea(self, spec, by_req, by_spec):
         """`(idea_id, idea heading or None, why)`; `why` says why the id is `not recorded`."""
         fm, created = spec.fm, _as_date(spec.fm.get("created"))

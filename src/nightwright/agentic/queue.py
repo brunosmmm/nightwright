@@ -12059,6 +12059,12 @@ _IDEA_ID_RE = re.compile(r"^IDEA-\d+$")
 _ANY_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]*-\d+$")
 
 
+def idea_queue_project(task) -> str:
+    """The project an idea is queued under when none is named: its `:PROJECT:`, else
+    `Meta-Tools`."""
+    return (task.properties.get("PROJECT") or "").strip() or "Meta-Tools"
+
+
 def _open_idea_campaign(cfg, idea_id) -> dict | None:
     """The non-terminal `kind: idea` campaign for `idea_id`, or None."""
     for st in store.list_campaigns(cfg):
@@ -12094,7 +12100,7 @@ def plan_add_idea(cfg, idea_id, *, project=None, profile=None, base=None,
     agreed = IL.load_agreed_request(cfg, task)
     if agreed and agreed.spec:
         raise ValueError(f"{agreed.req_id} already cites {agreed.spec}")
-    project = project or (task.properties.get("PROJECT") or "").strip() or "Meta-Tools"
+    project = project or idea_queue_project(task)
     pcfg = P.project_config(cfg, project)
     root = Path(pcfg["_root"])
     lean, lean_off = TR.effective_lean(cfg, project, request=lean_pin.get("lean_request"))

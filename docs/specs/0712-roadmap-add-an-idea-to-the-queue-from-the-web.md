@@ -2,7 +2,7 @@
 id: SPEC-0712
 title: "Queue an idea from the dashboard: action mark and preview/confirm route"
 short_title: "Idea add-to-queue route"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -136,28 +136,28 @@ failed mail does not undo the add.
 
 ## Acceptance criteria
 
-- [ ] An open `IDEA-NNN` with no spec and no live campaign, in a project whose config loads,
+- [x] An open `IDEA-NNN` with no spec and no live campaign, in a project whose config loads,
       carries `action: {"kind": "add", "idea": …}` in `ideas` or in its `map.items` entry, also
       when it has unmet waits or only finished or abandoned campaigns.
-- [ ] No `action` is set for an idea with a live campaign, with a linked spec, in a project whose
+- [x] No `action` is set for an idea with a live campaign, with a linked spec, in a project whose
       config does not load, or without an `IDEA-NNN` id.
-- [ ] A roadmap build calls neither `plan_add_idea` nor `plan_add` for an idea, loads each
+- [x] A roadmap build calls neither `plan_add_idea` nor `plan_add` for an idea, loads each
       project's config for this at most once, and writes nothing; the text output of
       `nw queue roadmap` is unchanged.
-- [ ] The plan answer says the queue writes the spec first and names the project, profile,
+- [x] The plan answer says the queue writes the spec first and names the project, profile,
       priority, cost cap and what the idea waits for. Asking for it writes nothing.
-- [ ] An idea with unmet `:AFTER:` prerequisites can be confirmed; the preview says it waits, and
+- [x] An idea with unmet `:AFTER:` prerequisites can be confirmed; the preview says it waits, and
       the campaign carries the `after` list that `nw queue add` would give it.
-- [ ] An idea with an empty Summary can be confirmed and the preview warns that the spec writer
+- [x] An idea with an empty Summary can be confirmed and the preview warns that the spec writer
       has only the title; with a Summary there is no warning.
-- [ ] A refused plan carries the queue's own message verbatim, writes nothing and gives no token;
+- [x] A refused plan carries the queue's own message verbatim, writes nothing and gives no token;
       a spec-claimed idea and an epic idea are refused with the texts in Design.
-- [ ] Confirm creates the campaign that `nw queue add IDEA-n` would create (same plan fields,
+- [x] Confirm creates the campaign that `nw queue add IDEA-n` would create (same plan fields,
       `by="human"`, `:CAMPAIGN:` set) and sends one `info` mail to the conductor; a failed mail
       is reported and the add stays.
-- [ ] A changed idea or plan between preview and confirm gives `changed`, a second confirm gives a
+- [x] A changed idea or plan between preview and confirm gives `changed`, a second confirm gives a
       refusal, and in both cases no new campaign is created.
-- [ ] The route enforces login, same-origin and CSRF, rejects other body fields and a missing
+- [x] The route enforces login, same-origin and CSRF, rejects other body fields and a missing
       token, writes an audit record with the idea id, and answers without any roadmap having been
       built; the SPEC-0637 spec route answers as before.
 
@@ -178,6 +178,28 @@ failed mail does not undo the add.
 - **Manual verification:** none; the route is exercised over the test server.
 - **Regression guard:** `tests/test_dashboard_roadmap_actions.py`, `tests/test_dashboard_roadmap.py`,
   `tests/test_roadmap_view.py` and `tests/test_dashboard_page_logic.py` pass unchanged.
+
+### Test record (2026-12-26)
+
+- `uv run pytest` over `tests/test_dashboard_idea_actions.py`, `tests/test_roadmap_map.py`,
+  `tests/test_dashboard_roadmap_actions.py`, `tests/test_dashboard_roadmap.py`,
+  `tests/test_roadmap_view.py` and `tests/test_dashboard_page_logic.py`: 178 passed, 1 failed
+  (a header-name casing mistake in a new test). After the fix,
+  `tests/test_dashboard_idea_actions.py` and `tests/test_dashboard_audit.py`: 28 passed.
+- `python3 tools/test_tiers.py --check` exits 0.
+- The affected-test selection and the full suite were left to the queue's gates.
+
+### As shipped
+
+- `idea_id` is a new field of the audit record (`audit.FIELDS`), so
+  `tests/test_dashboard_audit.py`'s key set gained it.
+- No `action` is set either while a live idea campaign already names a spec that the identity
+  index does not hold yet (its piece is then keyed by that spec, not by the idea).
+- The route matches `IDEA-<digits>` ids only.
+- The shared effect lines are `idea_actions.plan_lines` and `slot_line`, which
+  `roadmap_actions._add_effects` calls.
+- The queue's project rule is `queue.idea_queue_project`; the spec-claim join is
+  `identity.Index.specs_of`.
 
 ## Rollout / migration
 
@@ -209,11 +231,11 @@ serve them. Update the route list in `dashboard/server.py`'s module docstring.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

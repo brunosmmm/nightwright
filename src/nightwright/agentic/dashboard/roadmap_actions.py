@@ -15,6 +15,7 @@ from .. import roadmap_view as RV
 from .. import store
 from . import answers as ANS
 from . import dashboard_dir
+from . import idea_actions as IA
 from . import parked as PK
 
 FORMS = ("add", "close")
@@ -74,15 +75,8 @@ def _message(row) -> str:
 
 
 def _add_effects(cfg, p) -> list[str]:
-    from .. import queue as Q
-    cap, loops = p.get("cap_usd"), p.get("loop_max")
     fx = [f"A campaign for {p['spec_id']} is created in QUEUED.",
-          f"Profile {p['profile']}, priority {p['priority']}.",
-          "No cost cap." if cap is None else f"Cost cap ${float(cap):.2f}.",
-          "No fix-loop limit." if loops is None else f"Fix-loop limit {loops}.",
-          f"Base branch {p['base']}.",
-          "All slots are busy, so it waits for a free one."
-          if Q._active_count(cfg) >= Q.slots_for(cfg) else "A slot is free."]
+          *IA.plan_lines(p), IA.slot_line(cfg)]
     if p.get("split"):
         parts = "; ".join(str(x["title"]) for x in p["split"]["parts"])
         fx.append(f"The campaign first splits the spec into these parts: {parts}.")

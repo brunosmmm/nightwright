@@ -9,6 +9,7 @@ from .. import project_colors
 from ..explore import explored_count
 from ..spec_links import link_value
 from . import followups as FU
+from . import project as P
 from . import queue as Q
 from . import roadmap_view as RV
 from . import store
@@ -54,14 +55,33 @@ class _Map:
         for piece, group in self.campaigns.items():
             if alive := [s for s in group if s.get("state") not in store.TERMINAL_STATES]:
                 self.live[piece] = alive
+        # ideas with a live idea campaign, one that already names its new spec included
+        self.live_ideas = {ID._canon((st.get("idea") or {}).get("id"))
+                           for group in self.live.values() for st in group
+                           if st.get("kind") == "idea"}
+        self._loads: dict = {}                  # project -> its config loads
 
     def specs_of(self, task) -> list:
-        """The spec keys of an idea, a claim on another idea's spec included."""
-        keys = self.idx.idea_specs.get(id(task))
-        if keys:
-            return keys
-        claimed = self.idx._claimed(task)
-        return [claimed] if claimed else []
+        return self.idx.specs_of(task)
+
+    def _config_loads(self, project) -> bool:
+        if project not in self._loads:
+            try:
+                P.project_config(self.cfg, project)
+                self._loads[project] = True
+            except (Exception, SystemExit):     # any failure: admission would refuse it too
+                self._loads[project] = False
+        return self._loads[project]
+
+    def action(self, iid) -> dict:
+        """SPEC-0712: `{"action": …}` for an idea that may be offered `Add to queue`, else {}.
+        Cheap facts only; admission is checked when the preview is asked for."""
+        task = self.open_ideas.get(iid)         # open ideas have no spec
+        if (task is None or not Q._IDEA_ID_RE.match(iid) or not Q.idea_is_open(task)
+                or ("idea", iid) in self.live or iid in self.live_ideas
+                or not self._config_loads(Q.idea_queue_project(task))):
+            return {}
+        return {"action": {"kind": "add", "idea": iid}}
 
     def piece_of(self, st) -> tuple:
         project = st.get("project") or ID.INTERNAL_PROJECT
@@ -157,7 +177,8 @@ def _item(m: _Map, piece, records: list, rows: dict, by_campaign: dict) -> dict:
             "idea_id": record["idea_id"], "spec_id": record["spec_id"], **names,
             "epic": _epic_ref(record), "state": state or "none",
             "started": RV._started({"state": state, "spec_status": status}),
-            "row": row["key"] if row else "none"}
+            "row": row["key"] if row else "none",
+            **(m.action(ident) if kind == "idea" else {})}
 
 
 def _section(m: _Map, piece, item: dict, blocked: bool, rows: dict) -> str:
@@ -265,7 +286,8 @@ def _ideas(m: _Map, items: list) -> list[dict]:
         out.append({"id": iid, "project": link_value(task.properties, "PROJECT") or ID.UNKNOWN,
                     "title": title,
                     "explored": explored_count(task) >= 1 or task.state == "INCUBATE",
-                    "follow_up": title.startswith(_FOLLOW_UP), "updated": updated})
+                    "follow_up": title.startswith(_FOLLOW_UP), "updated": updated,
+                    **m.action(iid)})
 
     def newest(idea):
         number = idea["id"].rpartition("-")[2]

@@ -472,3 +472,79 @@ def test_an_unwritable_slot_file_does_not_fail_the_build(store, monkeypatch):
     store.spec("SPEC-0001")
     assert build(store)["projects"][0]["slot"] == 0
     assert not slot_file(store).exists()
+
+
+# ---- SPEC-0712: the `action` mark ----------------------------------------------------------
+
+def actions(doc):
+    """`{idea id: action or None}` over `ideas` and the idea items of the map."""
+    entries = [*doc["ideas"], *(i for i in doc["map"]["items"] if i["kind"] == "idea")]
+    return {e["id"]: e.get("action") for e in entries}
+
+
+def offered(iid):
+    return {"kind": "add", "idea": iid}
+
+
+@pytest.fixture
+def projects(monkeypatch):
+    """Every project's config loads except `broken`'s; the loads, in order."""
+    loads = []
+
+    def load(_cfg, name):
+        loads.append(name)
+        if name == "broken":
+            raise ValueError("no config")
+        return {}
+
+    monkeypatch.setattr(RM.P, "project_config", load)
+    return loads
+
+
+def test_an_open_idea_that_can_be_queued_is_offered_add(store, projects):
+    store.idea("IDEA-1001")                                  # no project: `Meta-Tools`
+    store.idea("IDEA-1002", state="INCUBATE", project=BW)
+    store.idea("IDEA-1003", state="SPECCED", project=BW)
+    store.idea("IDEA-1004", after="IDEA-1002", project=BW)   # an unmet wait: both are map items
+    store.idea("IDEA-1005", project=BW)
+    idea_camp(store, "c-done", "IDEA-1005", state="ABANDONED")
+    idea_camp(store, "c-merged", "IDEA-1001", state="MERGED")
+    doc = build(store)
+    assert actions(doc) == {i: offered(i) for i in
+                            (f"IDEA-100{n}" for n in range(1, 6))}
+    assert f"{BW}/IDEA-1004" in items(doc)
+    assert {i["project"] for i in doc["ideas"] if i["id"] == "IDEA-1001"} <= {"not recorded"}
+    assert sorted(projects) == [MT, BW]                      # each config loaded once
+
+
+def test_no_add_for_a_live_campaign_a_spec_a_broken_project_or_another_id(store, projects):
+    store.idea("IDEA-1001", project=BW)
+    idea_camp(store, "c-live", "IDEA-1001", state="PARKED")
+    store.idea("IDEA-1002")
+    store.spec("SPEC-0001", source_idea="IDEA-1002")
+    store.idea("IDEA-1003", project="broken")
+    store.idea("IDEA-1004", project="broken")
+    store.idea("NOTE-7")
+    store.idea("IDEA-1005")                                  # its campaign already has a spec
+    idea_camp(store, "c-spec", "IDEA-1005", state="IMPLEMENTING", spec_id="SPEC-0009")
+    got = actions(build(store))
+    assert {"IDEA-1001", "IDEA-1003", "IDEA-1004"} <= set(got) and not any(got.values()), got
+    assert projects.count("broken") == 1
+
+
+def test_the_marking_admits_nothing_and_writes_nothing(store, monkeypatch):
+    def boom(*_a, **_k):
+        raise AssertionError("admission ran in the build")
+
+    monkeypatch.setattr(RM.Q, "plan_add_idea", boom)
+    monkeypatch.setattr(RM.Q, "plan_add", boom)
+    store.idea("IDEA-1001")
+    (store.repo / ".nw").mkdir()
+    (store.repo / ".nw" / "project.yaml").write_text("schema: nw.project.v1\nproject: Meta-Tools\n")
+
+    def files():
+        return {str(p): p.read_bytes() for p in sorted(store.root.rglob("*")) if p.is_file()}
+
+    before = files()
+    doc = RM.build(store.cfg, {}, save_colors=False)
+    assert [i["id"] for i in doc["ideas"]] == ["IDEA-1001"] and files() == before

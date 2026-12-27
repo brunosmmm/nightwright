@@ -13,6 +13,7 @@
   outlives a restart; a successful answer expires the snapshot cache's watermark check.
 - SPEC-0635: `GET /api/roadmap` from the roadmap cache beside the snapshot cache.
 - SPEC-0637: `POST /api/roadmap/<SPEC-NNNN>/plan|apply` (`roadmap_actions`), audited.
+- SPEC-0712: `POST /api/ideas/<IDEA-n>/plan|apply` (`idea_actions`), audited.
 - SPEC-0614: `GET /api/flow/aggregate`, the flow across campaigns (`aggregate.py`, lazy).
 - SPEC-0430: `GET /api/campaigns/<cid>` and the live run tail `GET /api/campaigns/<cid>/tail`.
 - SPEC-0432: the default bind `auto[:PORT]`, one process with a loopback listener (mode `local`)
@@ -21,8 +22,8 @@
   auth mode belongs to the listening socket, never to a request header.
 
 The queue-side writes are `escalations.apply_answer`, a parked campaign's resume / abandon
-(SPEC-0629), the roadmap's `queue.apply_add` (SPEC-0637) and mail from the human; the server's own
-files live under `agentic/dashboard/` (`audit.jsonl`, `server.json`). Not imported by any queue-side module."""
+(SPEC-0629), the roadmap's `queue.apply_add` (SPEC-0637), an idea's `queue.apply_add_idea`
+(SPEC-0712) and mail from the human; the server's own files live under `agentic/dashboard/` (`audit.jsonl`, `server.json`). Not imported by any queue-side module."""
 from __future__ import annotations
 
 import contextlib
@@ -55,6 +56,7 @@ DEFAULT_TAIL_POLL_S = 1.0
 _ESC_ROUTE = re.compile(r"^/api/escalations/([^/]+)/(plan|answer)$")
 _ACT_ROUTE = re.compile(r"^/api/campaigns/([^/]+)/(plan|apply)$")      # SPEC-0629
 _ROAD_ROUTE = re.compile(r"^/api/roadmap/([^/]+)/(plan|apply)$")       # SPEC-0637
+_IDEA_ROUTE = re.compile(r"^/api/ideas/(IDEA-\d+)/(plan|apply)$")     # SPEC-0712
 _CAMPAIGN_ROUTE = re.compile(r"^/api/campaigns/([^/]+)(/tail)?$")
 
 
@@ -223,7 +225,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def _refuse(self, status, reason, error, headers=(), **extra):
         who = self._who_fields() or {"node_ip": self.server.peer(self.client_address[0])}
-        if "esc_id" in extra or "campaign" in extra:    # a refused write: its result too
+        if extra.keys() & {"esc_id", "campaign", "idea_id"}:    # a refused write: its result too
             extra.setdefault("result", str(status))
         AU.audit(self.server.cfg, reason=reason, status=status, method=self.command,
                  path=self.path, user_agent=self.headers.get("User-Agent"), **who, **extra)
@@ -298,6 +300,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self._refuse(405, "method_not_allowed", "method not allowed",
                                     headers=[("Allow", "POST")])
             return self._post_answer(m.group(1), m.group(2), n, body, roadmap=True)
+        m = _IDEA_ROUTE.match(path)
+        if m:
+            if method != "POST":
+                return self._refuse(405, "method_not_allowed", "method not allowed",
+                                    headers=[("Allow", "POST")])
+            return self._post_answer(m.group(1), m.group(2), n, body, idea=True)
         try:
             asset = AS.read_asset(path)
         except Exception as e:                  # noqa: BLE001 - a broken install must not kill us
@@ -389,12 +397,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     # ---- writes (SPEC-0428 checks, SPEC-0429 routes) ----------------------------------------
 
-    def _post_answer(self, target, action, n, raw, *, campaign=False, roadmap=False):
+    def _post_answer(self, target, action, n, raw, *, campaign=False, roadmap=False,
+                     idea=False):
         """One checked write: an escalation's plan / answer, (`campaign`, SPEC-0629) a parked
-        campaign's plan / apply, or (`roadmap`, SPEC-0637) a roadmap row's."""
+        campaign's plan / apply, (`roadmap`, SPEC-0637) a roadmap row's, or (`idea`,
+        SPEC-0712) an idea's."""
         srv = self.server
         tag = ({"campaign": target[:100]} if campaign else
-               {"spec_id": target[:40]} if roadmap else {"esc_id": target[:40]})
+               {"spec_id": target[:40]} if roadmap else
+               {"idea_id": target[:40]} if idea else {"esc_id": target[:40]})
         ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
         if n is None or n > POST_MAX:
             return self._refuse(413, "body_too_large", f"the body is over {POST_MAX} bytes",
@@ -423,6 +434,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         elif roadmap:
             from . import roadmap_actions as RA
             fn = RA.plan if action == "plan" else RA.apply
+        elif idea:
+            from . import idea_actions as IA
+            fn = IA.plan if action == "plan" else IA.apply
         else:
             fn = ANS.plan if action == "plan" else ANS.answer
         nostore = [("Cache-Control", "no-store")]
