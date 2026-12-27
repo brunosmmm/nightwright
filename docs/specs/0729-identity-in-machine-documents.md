@@ -268,7 +268,7 @@ they do not read.
 
 ## Split remainders
 
-- Idea campaigns of request-linked ideas carry the idea id — `plan_add_idea` mints the campaign id,
+- IDEA-1773 — Idea campaigns of request-linked ideas carry the idea id — `plan_add_idea` mints the campaign id,
   and so the `nw/…` branch and `nw(…)` commit subjects, from the private idea id even when the idea
   has `:REQ:`. Name such a campaign without it (SPEC-0535) and extend the privacy test to it.
   (needs: none)
