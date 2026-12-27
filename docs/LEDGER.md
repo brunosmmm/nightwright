@@ -438,7 +438,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0764](./specs/0764-order-tracking-reads-the-done-commits-once.md) | Order tracking looks at the git history once, not once per finished spec | feature | in-progress | — | 2026-12-27 |
-| [SPEC-0767](./specs/0767-a-changed-runner-unit-is-installed-without-asking.md) | A changed runner unit is installed and the runner restarted without asking the human | feature | proposed | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0767](./specs/0767-a-changed-runner-unit-is-installed-without-asking.md) | A changed runner unit is installed and the runner restarted without asking the human | feature | accepted | M9: agentic workflow | 2026-12-27 |
 
 ## Done
 

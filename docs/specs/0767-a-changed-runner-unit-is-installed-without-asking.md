@@ -2,9 +2,10 @@
 id: SPEC-0767
 title: "A changed runner unit is installed and the runner restarted without asking the human"
 short_title: Changed runner unit installs itself
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 milestone: "M9: agentic workflow"
 kind: feature
 parent: none
