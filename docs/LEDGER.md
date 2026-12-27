@@ -416,7 +416,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) | Ideas and specs commands read each spec and org file once | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
-| [SPEC-0724](./specs/0724-add-to-queue-preview-on-the-roadmap-open-in-under.md) | Add to queue preview for an idea: open in under half a second, plain wait sentences, one slot count | feature | in-progress | — | 2026-12-27 |
 
 ## Done
 
@@ -1059,6 +1058,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0721](./specs/0721-a-runaway-child-dies-alone.md) | A runaway child process dies alone: a memory limit on local gates and persona runs, and a runner unit that survives an out-of-memory kill | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0722](./specs/0722-apply-and-undo-the-rework-park-judgement.md) | Apply and undo the rework park judgement | feature | done | — | 2026-12-27 |
 | [SPEC-0723](./specs/0723-nwfug-idea-1697-20261226-4715-spec-0707-review.md) | Test the untested branches of amend mode's link-idea lookup (SPEC-0707 review follow-ups) | feature | done | — | 2026-12-27 |
+| [SPEC-0724](./specs/0724-add-to-queue-preview-on-the-roadmap-open-in-under.md) | Add to queue preview for an idea: open in under half a second, plain wait sentences, one slot count | feature | done (pending post-merge: AC8) | — | 2026-12-27 |
 | [SPEC-0725](./specs/0725-roadmap-show-an-open-idea-inside-the-epic-it.md) | Roadmap: show an open idea inside the epic it names, and stop listing closed ideas as open | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0726](./specs/0726-adding-a-campaign-whose-spec-has-no-idea-or-epic.md) | Adding a campaign without its idea or epic link is refused or recorded | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0727](./specs/0727-nw-links-check-report-campaigns-and-breakdown.md) | nw links check: report campaigns and Breakdown lines that name a missing spec or idea | feature | done | — | 2026-12-27 |

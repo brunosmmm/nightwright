@@ -2,7 +2,7 @@
 id: SPEC-0724
 title: "Add to queue preview for an idea: open in under half a second, plain wait sentences, one slot count"
 short_title: "Fast, plain Add to queue preview"
-status: in-progress
+status: done
 owner: user
 kind: feature
 created: 2026-12-27
@@ -221,6 +221,10 @@ No data migration. Restart the dashboard to load the server and page changes.
 ## Split remainders
 
 - Add to queue preview for a roadmap spec row in under half a second — `roadmap_actions.plan` builds the whole roadmap to check one row (about 1.8 s for that build alone, measured 2026-12-27); check the one row without it (needs: this)
+
+## Post-merge checks
+
+- AC8 — pending — IDEA-1759-20261227-9d3c — after one earlier preview, time the `…/plan` request and paint in the browser's network and performance panels, three times.
 
 ## Definition of done
 
