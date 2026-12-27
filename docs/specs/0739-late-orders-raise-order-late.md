@@ -248,6 +248,9 @@ opened later are confirmed.
   `nw queue events`: no event. Run again 15 minutes later: one `order_late`, reason `not_queued`,
   `idle_s` 943, and the same lateness in `nw order status`. A third run: still one event.
 - The affected tests were left to gating.
+- After the gate hung (see *As shipped*): `uv run pytest tests/test_events_incremental.py
+  tests/test_order_late.py tests/test_orders.py tests/test_agentic_events.py`: 186 passed.
+  `python3 tools/test_tiers.py --check`: exit 0.
 
 ### As shipped (2026-12-27)
 
@@ -263,6 +266,13 @@ opened later are confirmed.
 - `late.since` is the time the lateness began: 900 s after `idle_since`, or the first forecast's
   `high` for a part that is only past it.
 - `nw order status` also shows `unconfirmed` beside the order in text.
+- A held events lock. `events.sync` calls `raise_due` before it takes `events.lock`, and
+  `E.append` waits for that lock without a limit, so `sync` hung instead of raising
+  `EventsLocked`. `raise_due` now collects its events and appends them with `events.append_all`,
+  under one bounded lock, before it saves the evaluation. When the lock stays held, no event is
+  appended, the evaluation (fired keys and `evaluated_at`) is not saved, and the next look raises
+  them; the register refresh is already saved. `sync` passes `EventsLocked` to its caller instead
+  of logging it: followers retry, as for `sync`'s own lock. The runner tick logs it.
 
 ## Rollout / migration
 
