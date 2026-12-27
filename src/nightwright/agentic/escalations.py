@@ -339,6 +339,8 @@ def _match(cfg, plan: dict) -> dict | None:
     for rec in reversed(list_all(cfg, "open")):
         if rec.get("campaign") or rec.get("project") != plan["project"]:
             continue
+        if rec["id"] == plan.get("replaces"):       # SPEC-0769: its successor is another record
+            continue
         if keys:
             if not any(rec.get(k) == plan[k] for k in keys):
                 continue
@@ -580,7 +582,7 @@ def apply_escalate(cfg, plan: dict) -> dict:
               "topic": plan.get("topic"), "idea_id": plan.get("idea_id"),
               "askers": [plan["by"]]}
     for key in ("campaigns", "cause_key", "steward", "asked_at", "questions", "parks", "intro",
-                "asked"):                                           # SPEC-0718
+                "asked", "after_seq"):                              # SPEC-0718, SPEC-0769
         if plan.get(key) is not None:
             fields[key] = plan[key]
     if not cid:

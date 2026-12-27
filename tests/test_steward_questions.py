@@ -2,6 +2,7 @@
 import datetime as dt
 import json
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -534,10 +535,308 @@ def test_registration_never_stops_the_follower_and_keeps_the_pid(cfg, monkeypatc
                     "do not file a second one",
                     "apply the answer to each of those campaigns that is still parked",
                     "`data.campaigns`", "armed or not"]),
-    ("nw-steward", ["Always pass `--re`", "--kind answer --re <msg_id>"])])
+    ("nw-steward", ["Always pass `--re`", "--kind answer --re <msg_id>",
+                    "--campaign <id> --needs-user no", "--campaign <id> --needs-user yes"])])
 def test_the_skills_say_how_park_questions_work(skill, phrases):
     root = Path(__file__).resolve().parent.parent / "skills"
     text = " ".join((root / skill / "SKILL.md").read_text(encoding="utf-8").split())
     for phrase in phrases:
         assert phrase in text, phrase
     assert "steward_answer_timeout_s" not in text
+
+
+# ---- a reply that waits on the user (SPEC-0769) -----------------------------------------------
+
+TEXT = "I am checking with the user which pcb to pin"
+
+
+def run_reply(cfg, *args, text=TEXT):
+    return CliRunner().invoke(mailbox_group, ["send", "--to", "conductor", "--from", ADDR,
+                                              "--kind", "answer", *args, text], obj=cfg)
+
+
+def reply(cfg, *args, needs="yes", text=TEXT):
+    res = run_reply(cfg, "--needs-user", needs, "--json", *args, text=text)
+    assert res.exit_code == 0, res.output
+    return json.loads(res.output)
+
+
+def asks_records(cfg, status="open"):
+    return [r for r in ESC.list_all(cfg, status) if r.get("kind") == SQ.ASKS]
+
+
+def inbox(cfg):
+    return M.read_inbox(cfg, "conductor")
+
+
+def abandon(cfg, cid):
+    st = S.read_state(cfg, cid)
+    st["state"] = "ABANDONED"
+    S.write_state(cfg, cid, st)
+
+
+def labels(rec):
+    return [o["label"] for o in rec["options"]]
+
+
+def test_reply_about_park_needs_flag(cfg):
+    a = park(cfg, "BW-20261227-aaaa")
+    q = ask(cfg, a)
+    for args, text in ((["--campaign", a], "ok"), (["--re", q["id"], "--no-campaign"], "ok"),
+                       ([], f"{a} can wait")):
+        res = run_reply(cfg, *args, text=text)
+        assert res.exit_code == 2, res.output
+        assert "--needs-user yes" in res.output and "--needs-user no" in res.output
+    assert not inbox(cfg) and not ESC.list_all(cfg)
+    resume(cfg, a)
+    assert run_reply(cfg, "--campaign", a).exit_code == 0       # not parked
+    assert run_reply(cfg, text="nothing to report").exit_code == 0
+    base = ["send", "--to", "conductor", "--from", ADDR, "--needs-user", "no", "hi"]
+    assert CliRunner().invoke(mailbox_group, base, obj=cfg).exit_code == 2      # not a reply
+    b = park(cfg, "BW-0002")
+    info = ["send", "--to", "conductor", "--from", ADDR, "--campaign", b, "fyi"]
+    assert CliRunner().invoke(mailbox_group, info, obj=cfg).exit_code == 0      # not a reply
+    sent = len(inbox(cfg))
+    res = run_reply(cfg, "--needs-user", "yes", "--campaign", a)                # nothing parked
+    assert res.exit_code == 2 and len(inbox(cfg)) == sent and not ESC.list_all(cfg)
+
+
+def test_needs_user_no_refuses_waiting_phrases(cfg):
+    a = park(cfg, "BW-0001")
+    for text in ("Asking   the\nUSER now", "still Waiting for the user"):
+        res = run_reply(cfg, "--needs-user", "no", "--campaign", a, text=text)
+        assert res.exit_code == 2, res.output
+    assert not inbox(cfg)
+    assert reply(cfg, "--campaign", a, needs="no", text="leave it")["needs_user"] == "no"
+    assert not ESC.list_all(cfg)
+
+
+def test_yes_reply_files_steward_asks_record(cfg, monkeypatch):
+    a = park(cfg, "BW-0001")
+    q = ask(cfg, a, cause="pcb")
+    real, seen = M.send, []
+
+    def send(c, **kw):
+        if kw["to"] == "conductor":
+            seen.append(len(asks_records(c)))
+        return real(c, **kw)
+    monkeypatch.setattr(M, "send", send)
+    with monkeypatch.context() as m:                    # no record: no mail
+        m.setattr(ESC, "apply_escalate", lambda *x: (_ for _ in ()).throw(OSError("full")))
+        res = run_reply(cfg, "--needs-user", "yes", "--re", q["id"])
+        assert res.exit_code == 1 and "no mail was sent" in res.output
+    assert not inbox(cfg)
+
+    got = reply(cfg, "--re", q["id"])
+    rec, = asks_records(cfg)
+    assert seen == [1] and got["escalations"] == [rec["id"]] and got["needs_user"] == "yes"
+    assert (rec["campaign"], rec["project"], rec["by"], rec["topic"]) == (
+        None, "Demo", "conductor", "scope")
+    assert ESC.human_only(rec) and not ESC.eligible(rec)
+    assert rec["steward"] == ADDR and rec["cause_key"] == "pcb" and rec["asked_at"]
+    assert rec["campaigns"] == [a] and rec["questions"] == [q["id"]] and rec["after_seq"] == 0
+    assert rec["parks"][a]["line"].startswith(f"- {a}: implementer_blocked")
+    assert rec["intro"] == f"{ADDR} waits for you. Parked for one cause (pcb):"
+    assert rec["asked"] == f"{ADDR} says: {TEXT}"
+    assert rec["question"] == "\n".join([rec["intro"], rec["parks"][a]["line"], rec["asked"]])
+    assert labels(rec) == list(SQ.DEFAULT_OPTIONS) and rec["recommendation"] is None
+
+    b = park(cfg, "BW-0002", "the disk is full")        # the mail fails after the record
+    with monkeypatch.context() as m:
+        m.setattr(M, "send", lambda c, **kw: real(c, **kw) if kw["to"] != "conductor"
+                  else (_ for _ in ()).throw(OSError("disk")))
+        res = run_reply(cfg, "--needs-user", "yes", "--campaign", b, "--option", "free space",
+                        "--option", "wait", "--recommend", "2")
+    other = next(r for r in asks_records(cfg) if r["campaigns"] == [b])
+    assert res.exit_code == 1 and other["id"] in res.output
+    assert labels(other) == ["free space", "wait"] and other["recommendation"] == 2
+    got = reply(cfg, "--campaign", b, "--option", "free space", "--option", "wait")
+    assert got["escalations"] == [other["id"]] and len(asks_records(cfg)) == 2
+    assert got["options"] == ["free space", "wait"]
+
+    c = park(cfg, "BW-0003")
+    ESC.apply_escalate(cfg, ESC.plan_escalate(cfg, c, question="q?"))
+    res = run_reply(cfg, "--needs-user", "yes", "--campaign", c)
+    assert res.exit_code == 0 and "already covered" in res.output, res.output
+    assert len(asks_records(cfg)) == 2
+
+
+def test_one_record_per_cause_join_and_replace(cfg):
+    a, b = park(cfg, "BW-0001"), park(cfg, "BW-0002", "the disk is full")
+    got = reply(cfg, "--campaign", a, "--campaign", b)
+    assert len(got["escalations"]) == 2 == len(asks_records(cfg))
+    first, = [r for r in asks_records(cfg) if r["campaigns"] == [a]]
+    mails = len(M.read_inbox(cfg, "human"))
+
+    c = park(cfg, "BW-0003")
+    got = reply(cfg, "--campaign", c, text="the user has not replied")
+    assert got["escalations"] == [first["id"]] and len(M.read_inbox(cfg, "human")) == mails
+    joined = ESC.read(cfg, first["id"])
+    assert joined["campaigns"] == [a, c] and joined["after_seq"] > first["after_seq"]
+    assert joined["asked"].splitlines() == [f"{ADDR} says: {TEXT}",
+                                            f"{ADDR} says: the user has not replied"]
+    assert joined["question"].endswith(joined["asked"])
+
+    q = ask(cfg, c, cause=joined["cause_key"])
+    got = reply(cfg, "--re", q["id"], "--option", "pin", "--option", "wait")
+    new = ESC.read(cfg, got["escalations"][0])
+    assert new["id"] != first["id"] and ESC.read(cfg, first["id"])["status"] == "withdrawn"
+    assert new["campaigns"] == [a, c] and set(new["parks"]) == {a, c}
+    assert new["questions"] == [q["id"]] and labels(new) == ["pin", "wait"]
+    assert f"{ADDR} says: the user has not replied" in new["asked"]
+    assert new["asked_at"] >= joined["asked_at"]
+    SQ.tick(cfg, later(5000))
+    assert len(asks_records(cfg)) == 2 and not silent(cfg)
+
+
+def test_concurrent_replies_leave_one_record(cfg):
+    a = park(cfg, "BW-0001")
+    gate, errors = threading.Barrier(2), []
+
+    def run():
+        try:
+            gate.wait(10)
+            SQ.asks(cfg, "Demo", [a], text=TEXT)
+        except Exception as e:                      # noqa: BLE001
+            errors.append(e)
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert not errors and len(ESC.list_all(cfg)) == 1
+
+
+def test_yes_reply_does_not_duplicate_open_human_record(cfg):
+    own = park(cfg, "BW-0001")
+    ESC.apply_escalate(cfg, ESC.plan_escalate(cfg, own, question="q?"))
+    assert reply(cfg, "--campaign", own)["escalations"] == [] and not asks_records(cfg)
+
+    a = park(cfg, "BW-0002")
+    ask(cfg, a)
+    SQ.tick(cfg, later(601))
+    old, = silent(cfg)
+    got = reply(cfg, "--campaign", a)
+    assert ESC.read(cfg, old["id"])["status"] == "withdrawn"
+    assert [r["id"] for r in asks_records(cfg)] == got["escalations"]
+    ESC.withdraw(cfg, got["escalations"][0], "done", "conductor")
+
+
+def test_named_human_record_covers_the_reply(cfg):
+    named = ESC.apply_escalate(cfg, ESC.plan_escalate(
+        cfg, None, question="clean the checkout?", topic="scope", project="Demo"))["id"]
+    a, b = park(cfg, "BW-0001"), park(cfg, "BW-0002")
+    ask(cfg, a)
+    SQ.tick(cfg, later(601))
+    old, = silent(cfg)
+    ask(cfg, b, cause="other")
+    got = reply(cfg, "--campaign", a, "--campaign", b, text=f"it waits on {named}")
+    assert got["escalations"] == [] and got["covered_by"] == named
+    assert got["covered_campaigns"] == [a, b]
+    SQ.tick(cfg, later(10_000))
+    SQ.tick(cfg, later(10_001))
+    assert not silent(cfg) and not asks_records(cfg)
+    assert ESC.read(cfg, old["id"])["status"] == "withdrawn"
+    ESC.withdraw(cfg, named, "not needed", "conductor")
+    SQ.tick(cfg, later(10_002))
+    assert sorted(c for r in silent(cfg) for c in r["campaigns"]) == [a, b]
+
+
+def test_yes_reply_is_not_an_answer(cfg):
+    a, b = park(cfg, "BW-0001"), park(cfg, "BW-0002")
+    q = ask(cfg, a, b, cause="x")
+    SQ.tick(cfg, later(601))
+    old, = silent(cfg)
+    resume(cfg, b)
+    reply(cfg, "--re", q["id"], "--campaign", a)
+    rows = SQ.parks(cfg, S.list_campaigns(cfg))
+    assert [m["id"] for m in rows[a]["questions"]] == [q["id"]]
+    SQ.tick(cfg, later(5000))
+    assert not silent(cfg) and len(asks_records(cfg)) == 1
+    assert "answered" not in ESC.read(cfg, old["id"])["withdrawn"]["reason"]
+
+
+def test_earlier_answer_does_not_withdraw_asks_record(cfg):
+    a = park(cfg, "BW-0001")
+    q = ask(cfg, a)
+    answer(cfg, re=q["id"])
+    reply(cfg, "--campaign", a)
+    SQ.tick(cfg, later(5000))
+    assert len(asks_records(cfg)) == 1
+    answer(cfg, campaign=a)                             # no flag: not a `no`
+    SQ.tick(cfg, later(5001))
+    assert len(asks_records(cfg)) == 1
+
+
+@pytest.mark.parametrize("how", ["question", "campaign", "cause"])
+def test_later_no_reply_withdraws(cfg, how):
+    a = park(cfg, "BW-0001")
+    q = ask(cfg, a, cause="x")
+    reply(cfg, "--re", q["id"])
+    if how == "cause":
+        b = park(cfg, "BW-0002")
+        ask(cfg, b, cause="x")
+        resume(cfg, b)
+        args = ["--campaign", b]
+    else:
+        args = ["--re", q["id"]] if how == "question" else ["--campaign", a]
+    before = snapshot(cfg, a)
+    if how == "cause":
+        M.send(cfg, to="conductor", frm=ADDR, kind="answer", text="done", campaign=b,
+               needs_user="no")
+    else:
+        reply(cfg, *args, needs="no", text="the wait is over")
+    SQ.tick(cfg, later(5))
+    assert not asks_records(cfg) and len(asks_records(cfg, "withdrawn")) == 1
+    assert snapshot(cfg, a) == before
+    rows = {r["campaign"]: r for r in Q.queue_payload(cfg)["items"]}
+    assert rows[a]["park"]["owner"] == "conductor"
+
+
+def test_prune_one_of_two_keeps_reply_text(cfg):
+    a, b = park(cfg, "BW-0001"), park(cfg, "BW-0002")
+    reply(cfg, "--campaign", a, "--campaign", b)
+    abandon(cfg, a)
+    SQ.tick(cfg, later(1))
+    rec, = asks_records(cfg)
+    assert rec["campaigns"] == [b] and TEXT in rec["question"] and a not in rec["question"]
+    c = park(cfg, "BW-0003")
+    q = ask(cfg, c)
+    SQ.tick(cfg, later(2))
+    rec, = asks_records(cfg)
+    assert rec["campaigns"] == [b, c] and q["id"] in rec["questions"] and not silent(cfg)
+    abandon(cfg, b)
+    abandon(cfg, c)
+    SQ.tick(cfg, later(3))
+    assert not asks_records(cfg) and len(ESC.list_all(cfg)) == 1
+
+
+def test_asks_record_shown_to_human(cfg):
+    a, b = park(cfg, "BW-0001"), park(cfg, "BW-0002")
+    got = reply(cfg, "--campaign", a, "--campaign", b)
+    esc_id, = got["escalations"]
+    rows = {r["campaign"]: r for r in Q.queue_payload(cfg)["items"]}
+    assert rows[a]["park"]["owner"] == "human"
+    assert rows[a]["waits_for"]["who"] == "human"
+    assert rows[a]["waits_for"]["escalation_id"] == esc_id
+    shown = handover(cfg, a)
+    assert (shown["owner"], shown["waits_on"], shown["question"]["id"]) == ("human", "you", esc_id)
+    needs = Q.dashboard_payload(cfg)["needs_you"]
+    assert {r["campaign"] for r in needs} == {a, b} and IB.park_entries(cfg, needs) == []
+    assert [r["id"] for r in ESC.list_all(cfg, "open")] == [esc_id]
+
+    mails = len(M.read_inbox(cfg, ADDR))
+    ESC.apply_answer(cfg, ESC.plan_answer(cfg, esc_id, choose=1, by="human"))
+    events = [json.loads(line) for line in E.events_path(cfg).read_text().splitlines()]
+    event = [e for e in events if e.get("type") == "escalation_answered"][-1]
+    assert event["data"]["campaigns"] == [a, b]
+    told, = M.read_inbox(cfg, ADDR)[mails:]
+    assert told["text"].endswith("The conductor applies it.")
+    SQ.tick(cfg, later(5000))
+    assert len(ESC.list_all(cfg)) == 1
+    shown = handover(cfg, a)
+    assert (shown["owner"], shown["answered"]) == ("conductor", esc_id)
+    row = Q.queue_payload(cfg)["items"][0]
+    assert row["park"]["answered"] == esc_id and row["waits_for"]["who"] == "conductor"
+    again = reply(cfg, "--campaign", a)                 # an answered record is not open
+    assert again["escalations"] != [esc_id] and len(asks_records(cfg)) == 1

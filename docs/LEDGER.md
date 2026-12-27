@@ -343,7 +343,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) Flow V5a: per-loop artifact dataflow summary on the review edges — done
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
   - [x] [SPEC-0716](./specs/0716-dashboard-pages-open-empty-after-a-quiet-spell.md) Dashboard: after a quiet spell, show the last data at once, marked as old — done
-- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (32/34 done · 6 breakdown open · 6 remainders open)
+- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (33/34 done · 6 breakdown open · 5 remainders open)
   - [x] [SPEC-0655](./specs/0655-a-runner-restart-after-a-merge-does-not-wait-for.md) A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them — done
   - [x] [SPEC-0664](./specs/0664-see-where-campaign-time-goes-working-against.md) See where campaign time goes: working against waiting, split by cause, per campaign and project — done
   - [x] [SPEC-0665](./specs/0665-split-scope-silently-disappears-when-the-queue-s.md) Split remainders are accounted: an epic cannot close over open scope — done
@@ -377,7 +377,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0763](./specs/0763-a-spec-closed-without-code-is-served.md) A spec closed without code counts as served, and a finished part waits for nobody — done
   - [ ] [SPEC-0764](./specs/0764-order-tracking-reads-the-done-commits-once.md) Order tracking looks at the git history once, not once per finished spec — in-progress
   - [x] [SPEC-0768](./specs/0768-no-command-updates-a-parked-campaign-s-branch.md) A resume is refused when the campaign's worktree is half merged or holds uncommitted work — done
-  - [ ] [SPEC-0769](./specs/0769-a-steward-s-reply-that-waits-on-the-user-reaches.md) A steward's reply that waits on the user reaches the dashboard — accepted
+  - [x] [SPEC-0769](./specs/0769-a-steward-s-reply-that-waits-on-the-user-reaches.md) A steward's reply that waits on the user reaches the dashboard — done
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · done · (21/21 done)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
@@ -440,7 +440,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0764](./specs/0764-order-tracking-reads-the-done-commits-once.md) | Order tracking looks at the git history once, not once per finished spec | feature | in-progress | — | 2026-12-27 |
-| [SPEC-0769](./specs/0769-a-steward-s-reply-that-waits-on-the-user-reaches.md) | A steward's reply that waits on the user reaches the dashboard | feature | accepted | — | 2026-12-27 |
 
 ## Done
 
@@ -1130,6 +1129,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0765](./specs/0765-ask-for-the-cursor-key-only-when-needed.md) | Ask for the Cursor key only when something runs on Cursor | feature | done | — | 2026-12-27 |
 | [SPEC-0767](./specs/0767-a-changed-runner-unit-is-installed-without-asking.md) | A changed runner unit is installed and the runner restarted without asking the human | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0768](./specs/0768-no-command-updates-a-parked-campaign-s-branch.md) | A resume is refused when the campaign's worktree is half merged or holds uncommitted work | feature | done | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0769](./specs/0769-a-steward-s-reply-that-waits-on-the-user-reaches.md) | A steward's reply that waits on the user reaches the dashboard | feature | done | — | 2026-12-27 |
 
 ## Superseded / rejected
 

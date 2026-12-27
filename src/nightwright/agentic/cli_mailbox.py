@@ -48,9 +48,14 @@ def mailbox_group():
 @click.option("--cause", default=None,
               help="question to a steward: a short slug for what went wrong")
 @click.option("--option", "options", multiple=True,
-              help="question to a steward: an answer the human could choose (repeatable)")
+              help="question to a steward, or --needs-user yes: an answer the human could choose "
+                   "(repeatable)")
 @click.option("--recommend", type=int, default=None,
-              help="question to a steward: the number of the recommended --option")
+              help="question to a steward, or --needs-user yes: the number of the recommended "
+                   "--option")
+@click.option("--needs-user", "needs_user", type=click.Choice(["yes", "no"]), default=None,
+              help="steward reply about a parked campaign (required): does it wait for the user? "
+                   "yes opens a card for the human")
 @click.option("--no-campaign", is_flag=True,
               help="do not infer a campaign from --re or the text")
 @click.option("--action", "action", type=click.Choice(["park", "resume"]), default=None,
@@ -61,12 +66,13 @@ def mailbox_group():
 @click.option("--json", "as_json", is_flag=True, help="emit the nw.message.v1 envelope")
 @click.argument("text", nargs=-1, required=True)
 @click.pass_obj
-def mailbox_send(cfg, to, frm, kind, campaign_ids, cause, options, recommend, no_campaign, action, reason, re_, no_reply,
-                 as_json, text):
+def mailbox_send(cfg, to, frm, kind, campaign_ids, cause, options, recommend, needs_user,
+                 no_campaign, action, reason, re_, no_reply, as_json, text):
     """Append a message to TO's inbox (mail to the conductor also wakes its event stream).
     Without --campaign the campaign of the --re message, or the one campaign the text names, is
     stamped (SPEC-0431). An explicit --campaign, including an empty one, is stored as given.
-    --no-campaign skips inference and conflicts with --campaign."""
+    --no-campaign skips inference and conflicts with --campaign. A steward's reply to the conductor
+    about a parked campaign needs --needs-user yes|no (SPEC-0769)."""
     frm = frm or os.environ.get("NW_MAILBOX_ADDR")
     if not frm:
         raise click.UsageError("sender required: pass --from or set NW_MAILBOX_ADDR")
@@ -79,9 +85,17 @@ def mailbox_send(cfg, to, frm, kind, campaign_ids, cause, options, recommend, no
         raise click.UsageError("--reason needs --action")
     remote = "@" in to and bool(H.load(cfg))
     steward = to.strip().lower().startswith("steward:") and not remote
-    if (cause or options or recommend is not None) and not (steward and kind == "question"):
-        raise click.UsageError("--cause, --option and --recommend need --kind question to "
-                               "steward:<Project>")
+    question = steward and kind == "question"
+    if cause and not question:
+        raise click.UsageError("--cause needs --kind question to steward:<Project>")
+    if (options or recommend is not None) and not (question or needs_user == "yes"):
+        raise click.UsageError("--option and --recommend need --kind question to "
+                               "steward:<Project>, or --needs-user yes")
+    reply = (not remote and to.strip() == "conductor" and (kind == "answer" or bool(re_))
+             and frm.strip().lower().startswith("steward:") and "@" not in frm)
+    if needs_user and not reply:
+        raise click.UsageError("--needs-user needs a reply: --kind answer or --re, from "
+                               "steward:<Project> to conductor")
     if any(not o.strip() for o in options):
         raise click.UsageError("empty --option")
     if recommend is not None:
@@ -114,6 +128,15 @@ def mailbox_send(cfg, to, frm, kind, campaign_ids, cause, options, recommend, no
         console.print(f"queued {rec['msg_uid']} → {rec['to']}@{to.rpartition('@')[2]}",
                       highlight=False)
         return
+    project, parked = None, []
+    if reply:                               # SPEC-0769: checked before anything is written
+        try:
+            frm = M.validate_address(cfg, frm)
+        except ValueError as e:
+            raise click.ClickException(str(e))
+        project = frm.partition(":")[2]
+        parked = _parked_of_reply(cfg, project, campaigns, re_, body, no_campaign)
+        _check_needs_user(needs_user, parked, body)
     campaign_from = None
     if campaign is None and not no_campaign:
         replied = M.find_message(cfg, re_) if re_ else None
@@ -127,14 +150,26 @@ def mailbox_send(cfg, to, frm, kind, campaign_ids, cause, options, recommend, no
         else:
             campaign = S.sole_campaign_named(cfg, body)
             campaign_from = "text" if campaign else None
+    asked = None
+    if needs_user == "yes":                 # the record first: no mail without its card
+        from . import steward_questions as SQ
+        try:
+            asked = SQ.asks(cfg, project, parked, text=body, re_=re_, options=options,
+                            recommend=recommend)
+        except (ValueError, OSError) as e:
+            raise click.ClickException(f"could not open the escalation: {e}; no mail was sent")
     try:
         rec = M.send(cfg, to=to, frm=frm, text=body, kind=kind, campaign=campaign,
                      re=re_, needs_reply=False if no_reply else None,
                      campaign_from=campaign_from,
                      campaigns=campaigns if len(campaigns) > 1 else None, cause_key=cause,
-                     options=list(options), recommendation=recommend)
-    except ValueError as e:
-        raise click.ClickException(str(e))
+                     options=list(options), recommendation=recommend, needs_user=needs_user,
+                     covered_by=asked and asked["covered_by"],
+                     covered_campaigns=asked and asked["covered_campaigns"])
+    except (ValueError, OSError) as e:
+        ids = ", ".join(asked["escalations"]) if asked else ""
+        raise click.ClickException(
+            f"{e}; {ids} was written for this reply: send it again to join it" if ids else str(e))
     reader = None
     if rec["to"].startswith("steward:") and kind in ("question", "request"):
         from . import events as E
@@ -143,15 +178,59 @@ def mailbox_send(cfg, to, frm, kind, campaign_ids, cause, options, recommend, no
             woken, why = SW.wake(cfg, rec["to"], rec["id"])
             reader = {"followed": False, "woken": woken, "why": why}
     if as_json:
-        _dump_json({**rec, "reader": reader} if reader else rec)
+        _dump_json({**rec, **({"reader": reader} if reader else {}),
+                    **({"escalations": asked["escalations"]} if asked else {})})
         return
     console.print(f"[green]✓[/] {rec['id']}  {rec['kind']} → {rec['to']}"
                   + (f" \\[{campaign}, inferred from {campaign_from}]" if campaign_from else ""),
                   highlight=False)
+    if asked:
+        ids = ", ".join(asked["escalations"])
+        by = f" ({asked['covered_by']} already asks)" if asked["covered_by"] else ""
+        console.print(f"needs you: {ids}" if ids else
+                      f"no card opened or joined: every campaign is already covered{by}",
+                      markup=False, highlight=False, soft_wrap=True)
     if reader:
         console.print(f"nobody is following {rec['to']}\n"
                       f"{'woken' if reader['woken'] else 'not woken'}: {reader['why']}",
                       markup=False, highlight=False, soft_wrap=True)
+
+
+_WAITING = ("asking the user", "waiting for the user")
+
+
+def _parked_of_reply(cfg, project, campaigns, re_, body, no_campaign) -> list:
+    """The PARKED campaigns of `project` that a steward's reply is about (SPEC-0769 §1): the
+    --campaign values and those of the --re message, else the one the text names."""
+    from . import queue as Q
+    replied = (M.find_message(cfg, re_) if re_ else None) or {}
+    more = replied.get("campaigns")
+    named = [*campaigns, replied.get("campaign"), *(more if isinstance(more, list) else [])]
+    named = list(dict.fromkeys(c for c in named if c))
+    if not named and not no_campaign:
+        named = [c for c in [S.sole_campaign_named(cfg, body)] if c]
+    out = []
+    for cid in named:
+        st = S.campaign_state(cfg, cid)
+        if st and st.get("state") == "PARKED" \
+                and (st.get("project") or Q.INTERNAL_PROJECT) == project:
+            out.append(cid)
+    return out
+
+
+def _check_needs_user(needs_user, parked, body) -> None:
+    if parked and not needs_user:
+        raise click.UsageError(
+            f"a reply about a parked campaign ({', '.join(parked)}) needs --needs-user yes or "
+            "--needs-user no: does it wait for the user?")
+    said = " ".join(body.split()).casefold()
+    if needs_user == "no" and any(p in said for p in _WAITING):
+        raise click.UsageError("the text says it waits for the user: send --needs-user yes")
+    if needs_user == "yes" and not parked:
+        raise click.UsageError("--needs-user yes needs a reply about a parked campaign of this "
+                               "project (--campaign or --re)")
+    if needs_user == "yes" and not body.strip():
+        raise click.UsageError("empty message text")
 
 
 @mailbox_group.command("follow")

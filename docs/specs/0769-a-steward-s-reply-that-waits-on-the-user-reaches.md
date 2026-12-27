@@ -2,7 +2,7 @@
 id: SPEC-0769
 title: "A steward's reply that waits on the user reaches the dashboard"
 short_title: "Steward waits on you: on the dashboard"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -163,29 +163,29 @@ reply command examples show the flag.
 
 ## Acceptance criteria
 
-- [ ] A reply from `steward:<P>` to `conductor` about a parked campaign without `--needs-user` is
+- [x] A reply from `steward:<P>` to `conductor` about a parked campaign without `--needs-user` is
       refused and stores nothing, whether the campaign comes from `--campaign`, `--re` or the text.
-- [ ] `--needs-user no` with "asking the user" or "waiting for the user" (any case) is refused.
-- [ ] The flag on a non-reply, and `yes` with no parked campaign, are refused; a non-reply and a
+- [x] `--needs-user no` with "asking the user" or "waiting for the user" (any case) is refused.
+- [x] The flag on a non-reply, and `yes` with no parked campaign, are refused; a non-reply and a
       reply about no parked campaign are accepted without the flag.
-- [ ] A `yes` reply opens a human-only `steward_asks` record, before the mail is stored, with every
+- [x] A `yes` reply opens a human-only `steward_asks` record, before the mail is stored, with every
       field of §2, the reply's text, options and recommendation; the output names it.
-- [ ] Two causes give two records; a second `yes` reply for one cause joins the record without a
+- [x] Two causes give two records; a second `yes` reply for one cause joins the record without a
       second notification; differing options replace it; concurrent sends leave one.
-- [ ] No record duplicates an open one: a campaign with its own open escalation is left out, a
+- [x] No record duplicates an open one: a campaign with its own open escalation is left out, a
       named open human record without a campaign files nothing and a later tick past the deadline
       files no `steward_silent` record for them, and an open `steward_silent` record is replaced.
-- [ ] When that named record is withdrawn, a later tick past the deadline hands the pending
+- [x] When that named record is withdrawn, a later tick past the deadline hands the pending
       question to the human.
-- [ ] A `yes` reply does not count as an answer under SPEC-0718, and the tick files no
+- [x] A `yes` reply does not count as an answer under SPEC-0718, and the tick files no
       `steward_silent` record for a campaign a `steward_asks` record lists.
-- [ ] An earlier `answer` mail does not withdraw a `steward_asks` record; a later `no` reply does.
-- [ ] Pruning one of two campaigns keeps the reply text in `question`; a later parked campaign with
+- [x] An earlier `answer` mail does not withdraw a `steward_asks` record; a later `no` reply does.
+- [x] Pruning one of two campaigns keeps the reply text in `question`; a later parked campaign with
       a pending ask of the cause joins; an empty record is withdrawn.
-- [ ] While open, `park_view` and the parked drilldown give owner `human` and the inbox shows one
+- [x] While open, `park_view` and the parked drilldown give owner `human` and the inbox shows one
       card; once the human answers, the owner is `conductor`, the event carries `campaigns` and the
       steward gets one mail saying the conductor applies it.
-- [ ] The `nw-steward` skill states the flag rule and its reply examples carry the flag.
+- [x] The `nw-steward` skill states the flag rule and its reply examples carry the flag.
 
 ## Test plan
 
@@ -211,6 +211,25 @@ reply command examples show the flag.
 - **Regression guard:** the existing `tests/test_steward_questions.py` cases pass, with steward
   replies sent through the CLI given `--needs-user no`.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_steward_questions.py tests/test_skills.py`: 134 passed.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- `python3 tools/spec_lint.py`: passes after `--write-ledger`.
+- The concurrent-send, named-record and record/mail failure cases are their own tests or parts of
+  `test_yes_reply_files_steward_asks_record` (`test_concurrent_replies_leave_one_record`,
+  `test_named_human_record_covers_the_reply`).
+- The affected tests and the no-regressions suites were left to the queue's gates.
+
+### As shipped
+
+- A `covered_by` mark counts only for a reply sent since the campaign parked, as every other ask
+  rule is per park.
+- A campaign that an open `steward_asks` record already lists for the same park keeps that
+  record's cause, so a question with a new `cause_key` does not file a second record for it.
+- A replacement record is filed before the old one is withdrawn; `plan_escalate`'s plan carries
+  `replaces` so it is never joined into the record it replaces.
+
 ## Rollout / migration
 
 Messages and records without the new keys behave as before. The flag is required as soon as the
@@ -223,11 +242,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

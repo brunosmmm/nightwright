@@ -348,6 +348,12 @@ def test_conduct_skill_has_runner_config_invalid_row_spec_0226():
     assert "steward" in row and "nw mailbox send" in row
 
 
+def test_steward_skill_has_needs_user_flag():
+    """SPEC-0769"""
+    text = (ROOT / "skills" / "nw-steward" / "SKILL.md").read_text(encoding="utf-8")
+    assert "--needs-user yes|no" in text
+
+
 @pytest.mark.parametrize("name", ["nw-conduct", "nw-steward"])
 def test_monitor_owner_skills_handle_code_changed(name):
     """SPEC-0231: the Monitor owners re-arm on `code_changed` and re-read changed skills."""

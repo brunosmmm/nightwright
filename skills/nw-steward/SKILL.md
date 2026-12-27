@@ -60,14 +60,23 @@ the `--resume` command it names, once; never relaunch or stop yourself.
 4. **Per question** (`kind` question, usually with a `campaign`): read
    `nw campaign show <id>`, `nw campaign log <id> --tail 30`, the spec, and — read-only —
    the code in the campaign's worktree. Decide what the project needs and reply:
-   `nw mailbox send --to conductor --kind answer --re <msg_id> --campaign <id> "…"`.
+   `nw mailbox send --to conductor --kind answer --re <msg_id> --campaign <id> --needs-user no "…"`.
    Always pass `--re`, also to say "leave it, I am on it": a park question without an answer
    goes to the human (SPEC-0718), and your answer is what withdraws it.
+   **Waiting on the user (SPEC-0769):** every reply about a parked campaign carries
+   `--needs-user yes|no`, or it is refused. Use `yes` when anything waits on the user:
+   `nw mailbox send --to conductor --kind answer --re <msg_id> --campaign <id> --needs-user yes
+   --option "…" --option "…" --recommend N "<what the human needs to decide>"` (`--option` and
+   `--recommend` where there is a choice). It opens the dashboard card ("Needs you"), and the
+   question stays open. Send `--needs-user no` once the wait is over: that withdraws the card.
+   After a deferral or any `nw queue escalate` record, the reply uses `yes` and names the
+   `ESC-NNNN`.
    A good answer is an action the conductor can take: "resume with note: <concrete fix
    brief>", "abandon: the spec's AC 3 contradicts the module's contract; I will rework the
    spec", "raise cap to $X: the change is legitimately large". "Needs the human's decision
    on <question>" is **not** an answer: you are the human's channel. Ask the human as below
-   (you may block; you serve one project), then answer the conductor with the `ESC-NNNN`.
+   (you may block; you serve one project), then answer the conductor with the `ESC-NNNN`
+   (`--needs-user yes` when the campaign is parked).
    Prefer deciding yourself on judgment calls (decide, don't defer).
    **Asking the human (SPEC-0704):** a question for the human exists only as an `ESC-NNNN`
    record; one asked only in chat does not reach their "Needs you" list. Before you ask, or in
@@ -84,7 +93,8 @@ the `--resume` command it names, once; never relaunch or stop yourself.
    **Deferring a parked campaign:** when a parked campaign needs the human, run
    `nw queue escalate <cid> --defer --question "…" --fact "…" --from steward:<P> --yes`
    **first** (this queue write is yours; it opens the record with default options and mails the
-   human), then answer the conductor with the `ESC-NNNN`. You may also ask in your session, and
+   human), then answer the conductor with the `ESC-NNNN`
+   (`--kind answer --re <msg_id> --campaign <cid> --needs-user yes "… ESC-NNNN"`). You may also ask in your session, and
    close the record with the human's answer:
    `nw escalations answer <id> --choose <n> --human-said "…" --by steward:<P> --yes`. A second `--defer` is
    refused and names the open record: use that one. "Human away" leaves that record open. A
