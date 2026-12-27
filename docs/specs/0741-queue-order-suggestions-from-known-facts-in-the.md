@@ -2,7 +2,7 @@
 id: SPEC-0741
 title: "Queue order suggestions from known facts, in the CLI"
 short_title: "Queue order suggestions"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -131,22 +131,22 @@ prints the `nw queue after <target> --add <ref>` command that makes the wait. `o
 
 ## Acceptance criteria
 
-- [ ] The default mode is `suggest` and the project override works; `.nw/project.yaml` and invalid
+- [x] The default mode is `suggest` and the project override works; `.nw/project.yaml` and invalid
       values turn nothing on; `off` produces no result.
-- [ ] `ordering.py` does no file, git, config or clock access.
-- [ ] A queued spec naming a file that another branch adds yields a needed `add_wait`, marked
+- [x] `ordering.py` does no file, git, config or clock access.
+- [x] A queued spec naming a file that another branch adds yields a needed `add_wait`, marked
       `never_automatic` when that campaign is `PARKED`.
-- [ ] A shared file yields an `add_wait`, unless the other campaign is `PARKED`, which yields a
+- [x] A shared file yields an `add_wait`, unless the other campaign is `PARKED`, which yields a
       notice.
-- [ ] Spec, ledger, generated and hub files yield no result under either file rule.
-- [ ] `incomplete_prereq` reads an unmerged prerequisite's remainders from its worktree spec; a named
+- [x] Spec, ledger, generated and hub files yield no result under either file rule.
+- [x] `incomplete_prereq` reads an unmerged prerequisite's remainders from its worktree spec; a named
       part with an idea is suggested, also when only `remainders.json` holds the idea id, and the
       reason says it blocks until queued when it has no campaign.
-- [ ] A named unfiled part only warns, and readiness is unchanged.
-- [ ] A part gets no result about itself, and a suggestion is gone once its wait exists.
-- [ ] No result makes a cycle or re-adds a wait a person removed, and ids are stable on unchanged
+- [x] A named unfiled part only warns, and readiness is unchanged.
+- [x] A part gets no result about itself, and a suggestion is gone once its wait exists.
+- [x] No result makes a cycle or re-adds a wait a person removed, and ids are stable on unchanged
       facts and new when the deciding facts change.
-- [ ] `nw queue order list` shows the results, filters by project, has `--json`, and writes nothing.
+- [x] `nw queue order list` shows the results, filters by project, has `--json`, and writes nothing.
 
 ## Test plan
 
@@ -168,6 +168,36 @@ prints the `nw queue after <target> --add <ref>` command that makes the wait. `o
 - **Regression guard:** the existing `after` and queue CLI tests pass unchanged, apart from command
   lists that must now name `order`.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_order_suggestions.py`: 37 passed.
+- `uv run pytest -q tests/test_order_suggestions_integration.py`: 6 passed.
+- Regression guard, `uv run pytest -q tests/test_order_provenance.py tests/test_idea_ordering.py
+  tests/test_orders.py tests/test_completion.py`: 170 passed, none changed.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
+- The affected tests and the full tiers were left to gating.
+- Manual: `uv run nw queue order list` and `--json` from this worktree on the live queue (about
+  2 s), one suggestion and two notices. `BOARDWRIGHT-0015` waits after `BOARDWRIGHT-0010`: both
+  queued, both name `tests/web.test.ts` (`README.md` and `tests/layout.test.ts` are hub files).
+  Notice: the parked `BOARDWRIGHT-0008` branch changes the same file. Notice: `IDEA-1791` waits on
+  this campaign and names neither of its two unfiled remainders.
+
+### As shipped (2026-12-27)
+
+The Design holds, with these additions, most from the open findings of the spec review:
+
+- `incomplete_prereq` matches `text` without its Non-goals (a section, subsection or
+  `**Non-goals**` block) and Split remainders. `named` still reads the whole spec body.
+- `add_wait` adds A's idea id, else its spec id, else its campaign id, skipping an id that is also
+  one of B's own. That reference is `other` in the suggestion id.
+- The file exclusions and the hub count are in `ordering.py`; the facts carry raw `diff`, `added`,
+  `named` and, per project, the `regenerate` paths. They also carry the queue's `admission_key` as
+  the slot order.
+- A `merge`, `fixforward` or `revert` campaign is never a target: admission ignores its `after`.
+- An idea or campaign id with no campaign in its project is resolved in the other projects, as
+  `after_met` does (SPEC-0702), so a cycle through another project is seen. A spec id is not.
+- A bare YAML `mode: off` parses as false and reads as `off` without a problem.
+
 ## Rollout / migration
 
 No migration and no new stored data. The default `suggest` only reports, and only when `list` is
@@ -180,11 +210,11 @@ run. `agentic.ordering.mode: off` disables it.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual step performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual step performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 

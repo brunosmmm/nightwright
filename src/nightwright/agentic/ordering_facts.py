@@ -1,0 +1,224 @@
+"""SPEC-0741: the facts `ordering` reads, from the campaigns, their branches and specs, and the
+ideas. Reads only."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import yaml
+
+from .. import explore as EX
+from .. import specmeta as SM
+from . import gitops as git
+from . import ordering as O
+from . import project as P
+from . import queue as Q
+from . import remainders as RM
+from . import store
+
+MODES = ("suggest", "off")
+_GONE = ("MERGED", "ABANDONED")
+_PATH_RE = re.compile(r"[A-Za-z0-9_.@+\-/]+")
+
+
+# ---- the setting ------------------------------------------------------------------------------
+
+def mode_for(cfg, project) -> tuple[str, list[str]]:
+    """`(mode, problems)` for `project`: `agentic.project_ordering.<project>.mode` over
+    `agentic.ordering.mode`. Only the user config is read, never `.nw/project.yaml`."""
+    agentic = (cfg or {}).get("agentic") or {}
+    per = agentic.get("project_ordering")
+    layers = [("agentic.ordering", agentic.get("ordering"))]
+    if isinstance(per, dict):
+        layers.append((f"agentic.project_ordering.{project}", per.get(project)))
+    elif per is not None:
+        layers.append(("agentic.project_ordering", per))
+    value, where = "suggest", ""
+    for name, layer in layers:
+        if layer is None:
+            continue
+        if not isinstance(layer, dict):
+            value, where = layer, name
+        elif "mode" in layer:
+            value, where = layer["mode"], f"{name}.mode"
+    if value is False:                          # YAML reads a bare `off` as false
+        return "off", []
+    if isinstance(value, str) and value in MODES:
+        return value, []
+    return "off", [f"{where}: {value!r} is not {' or '.join(MODES)}; reading as off"]
+
+
+# ---- one campaign -----------------------------------------------------------------------------
+
+def _project_of(state: dict) -> str:
+    return state.get("project") or Q.INTERNAL_PROJECT
+
+
+def _spec_text(state: dict) -> str | None:
+    """A merged campaign's spec in the base checkout; else the one in its worktree or on its
+    branch, the base checkout's when it has no branch."""
+    if state.get("state") != "MERGED":
+        text, from_branch = Q._campaign_spec_text(state)
+        if from_branch:
+            return None if text is None else text.replace("\r\n", "\n")
+    root = (state.get("repo") or {}).get("root")
+    rel = ((state.get("spec") or {}).get("rel_path")
+           or (state.get("split") or {}).get("original_rel"))
+    if not root or not rel:
+        return None
+    try:
+        return (Path(root) / rel).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _parse_spec(text: str) -> tuple[dict, str]:
+    try:
+        front, body = SM.split_frontmatter(text)
+    except (ValueError, yaml.YAMLError, RecursionError):
+        return {}, text
+    return (front if isinstance(front, dict) else {}), body
+
+
+def _remainders(cfg, state: dict, body: str, newest_of_idea) -> list[dict]:
+    """The unfiled and idea lines of the spec's `## Split remainders`."""
+    lines = [e for e in SM.parse_remainders(body)[0] if e["kind"] in ("unfiled", "idea")]
+    if not lines:
+        return []
+    try:
+        filed = RM.load(cfg, state["id"])["parts"]
+    except (OSError, ValueError):
+        filed = {}
+    out = []
+    for line in lines:
+        ref = line["ref"] or (filed.get(SM._title_key(line["title"])) or {}).get("idea_id")
+        part = {"title": line["title"], "ref": ref, "spec_id": None, "campaign": None,
+                "built": False}
+        if ref:
+            camp = newest_of_idea(ref)
+            task = Q._idea_task(cfg, ref)
+            part["campaign"] = (camp or {}).get("id")
+            filed_spec = (task.properties.get("SPEC") or "").strip() if task else ""
+            part["spec_id"] = (camp or {}).get("spec_id") or filed_spec or None
+            part["built"] = Q.after_met(cfg, state, {"ref": ref, "kind": "idea"})[0]
+        out.append(part)
+    return out
+
+
+def _entry(cfg, state: dict, newest_of_idea) -> dict:
+    text = _spec_text(state)
+    front, body = _parse_spec(text) if text is not None else ({}, "")
+    idea = Q._idea_id_of(state)
+    entry = {
+        "id": state["id"], "state": state.get("state"), "kind": state.get("kind") or "spec",
+        "project": _project_of(state), "priority": Q._priority(state),
+        "created_at": state.get("created_at"), "order": Q.admission_key(state),
+        "spec_id": state.get("spec_id") or (state.get("spec") or {}).get("id") or None,
+        "idea": {"id": idea} if idea else {},
+        "after": Q.after_entries(state), "after_removed": list(state.get("after_removed") or []),
+        "depends_on": Q._readiness_dep_ids(front) or [], "diff": [], "added": [], "named": [],
+        "text": body, "body": body,
+        "remainders": _remainders(cfg, state, body, newest_of_idea)}
+    if text is None and idea:
+        task = Q._idea_task(cfg, idea)
+        if task is not None:
+            entry["text"] = f"{task.heading}\n{EX.idea_summary_text(cfg, task)}"
+    return entry
+
+
+# ---- files ------------------------------------------------------------------------------------
+
+def _merge_settings(cfg, project) -> tuple[str | None, list[str]]:
+    """`(base, regenerated paths)` of the project's merge settings."""
+    try:
+        doc = P.project_config(cfg, project)
+    except (ValueError, OSError, KeyError):
+        return None, []
+    merge = doc.get("merge") or {}
+    return (merge.get("base") or doc.get("base"),
+            [str(r["path"]) for r in merge.get("regenerate") or ()
+             if isinstance(r, dict) and r.get("path")])
+
+
+def _base_files(repo, base) -> set[str]:
+    r = git.git(repo, "ls-tree", "-r", "-z", "--name-only", base, check=False)
+    return {p for p in r.stdout.split("\0") if p} if r.returncode == 0 else set()
+
+
+def _diff(repo, base, branch) -> list[str]:
+    try:
+        if not branch or not git.branch_exists(repo, branch):
+            return []
+        return git.changed_files(repo, base, head=f"refs/heads/{branch}", renames=False)
+    except (git.GitError, OSError):
+        return []
+
+
+def _written_paths(body: str) -> set[str]:
+    return {t.removeprefix("./").rstrip(".") for t in _PATH_RE.findall(body)}
+
+
+def _add_files(cfg, entries: dict, states: dict, merge: dict) -> None:
+    """Fill `diff`, `added` and `named` of the live campaigns."""
+    base_files: dict = {}
+    existing: dict = {}                       # id -> the files of its base
+    for cid, entry in entries.items():
+        if entry["state"] in _GONE:
+            continue
+        repo = states[cid].get("repo") or {}
+        root = repo.get("root")
+        if not root or not Path(root).is_dir():
+            continue
+        base = merge[entry["project"]][0] or repo.get("base") or "main"
+        if (root, base) not in base_files:
+            base_files[(root, base)] = _base_files(root, base)
+        existing[cid] = base_files[(root, base)]
+        entry["diff"] = _diff(root, base, repo.get("branch"))
+        entry["added"] = [p for p in entry["diff"] if p not in existing[cid]]
+    for cid, files in existing.items():
+        entry = entries[cid]
+        others = {p for other, e in entries.items()
+                  if other != cid and e["project"] == entry["project"] for p in e["added"]}
+        entry["named"] = sorted(p for p in _written_paths(entry["body"])
+                                if p in files or p in others)
+
+
+# ---- all of them ------------------------------------------------------------------------------
+
+@Q.read_once()                                 # one org load for the whole computation
+def collect(cfg) -> dict:
+    """The facts of every campaign that is not merged or abandoned, and of their merged
+    prerequisites, with each project's mode and the settings problems."""
+    states = {s["id"]: s for s in store.list_campaigns(cfg, include_terminal=True)
+              if s.get("state") != "ABANDONED"}
+    live = [s for s in states.values() if s.get("state") != "MERGED"]
+    modes, problems = {}, []
+    for project in sorted({_project_of(s) for s in live}):
+        modes[project], found = mode_for(cfg, project)
+        problems += [p for p in found if p not in problems]
+    if "suggest" not in modes.values():
+        return {"campaigns": {}, "modes": modes, "generated": {}, "problems": problems}
+
+    ids = {cid: {"id": cid, "state": s.get("state"), "project": _project_of(s),
+                 "order": Q.admission_key(s), "idea": {"id": Q._idea_id_of(s)},
+                 "spec_id": s.get("spec_id")} for cid, s in states.items()}
+
+    def newest_of_idea(ref):
+        hits = [e for e in ids.values()
+                if str((e["idea"] or {}).get("id") or "").upper() == ref.upper()]
+        return max(hits, key=lambda e: e["order"][1:], default=None)
+
+    entries = {s["id"]: _entry(cfg, s, newest_of_idea) for s in live}
+    for entry in list(entries.values()):
+        for ref in O.refs(entry):
+            found = O.resolve(ids, ref, entry["project"], entry["id"])
+            if found and found not in entries:
+                entries[found] = _entry(cfg, states[found], newest_of_idea)
+
+    merge = {p: _merge_settings(cfg, p) for p in {e["project"] for e in entries.values()}}
+    _add_files(cfg, entries, states, merge)
+    for entry in entries.values():
+        del entry["body"]
+    return {"campaigns": entries, "modes": modes,
+            "generated": {p: generated for p, (_base, generated) in merge.items()},
+            "problems": problems}

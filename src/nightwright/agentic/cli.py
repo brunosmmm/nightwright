@@ -12,6 +12,7 @@ def queue_group():
     \b
     nw queue add SPEC-0170 --yes       queue an accepted spec (dry-run without --yes)
     nw queue list                      what is in flight, in which state, at what cost
+    nw queue order                     suggested order changes (read only)
     nw queue run                       the loop (one process; lease-guarded)
     """
 
@@ -30,7 +31,7 @@ def campaign_group():
 def register(cli, projects_group):
     """Attach the agentic commands to the root `cli` and the existing `projects` group."""
     from . import (cli_campaign, cli_conduct, cli_conductor, cli_gate_slots, cli_hosts,
-                   cli_launch, cli_personas, cli_profiles, cli_projects, cli_queue,
+                   cli_launch, cli_ordering, cli_personas, cli_profiles, cli_projects, cli_queue,
                    cli_queue_jobs, cli_worker, cli_workers)
 
     cli_projects.attach(projects_group)
@@ -41,6 +42,7 @@ def register(cli, projects_group):
     cli_launch.attach(queue_group)
     cli_gate_slots.attach(queue_group)
     cli_queue_jobs.attach(queue_group)                  # SPEC-0512
+    cli_ordering.attach(queue_group)                    # SPEC-0741
     cli.add_command(queue_group)
     cli.add_command(cli_worker.worker_group)            # SPEC-0336
     cli.add_command(cli_workers.workers_group)          # SPEC-0337
