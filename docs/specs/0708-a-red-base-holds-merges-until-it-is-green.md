@@ -75,7 +75,8 @@ exception lasts for one run: if the run ends without a verdict, the hold applies
   pending one promoted by `on_green`): sets `awaiting_refresh` (no fix opens), `check_sha` (the tip
   then) and `fixed_since` (a merged fix is missing from the red commit: no hold, and the forecast
   does not count it). A red run that contains `check_sha` confirms it, so further commits cannot
-  postpone the fix. `recheck_ended` drops `fixed_since`. An unconfirmed episode escalates after
+  postpone the fix. `ending_recheck` drops `fixed_since` when a run that began with it on record
+  ends; the run that brought the late red does not count. An unconfirmed episode escalates after
   `escalate_after_s` like any other.
 - `queue._tick`: held closes keep their campaign slots, so with every slot held a `--fixes-red` merge
   was never admitted and the hold could not end. While the base is red one such merge, new or
@@ -96,16 +97,16 @@ exception lasts for one run: if the run ends without a verdict, the hold applies
 
 ## Acceptance criteria
 
-- [ ] With an open episode a non-fix close is held whatever the base tip is, also after a merged fix
+- [x] With an open episode a non-fix close is held whatever the base tip is, also after a merged fix
       without proof; a green of the source, or the fix's proving close gate, releases it.
-- [ ] A close past `prepare_close` when the episode opens does not merge, parks nothing and counts no
+- [x] A close past `prepare_close` when the episode opens does not merge, parks nothing and counts no
       attempt; a fix in the same position merges.
-- [ ] A commit made outside the queue during an episode gets one run at the newest tip, one at a time.
-- [ ] A red for an older commit opens no fix until a run at the tip confirms it, and holds merges
+- [x] A commit made outside the queue during an episode gets one run at the newest tip, one at a time.
+- [x] A red for an older commit opens no fix until a run at the tip confirms it, and holds merges
       unless a fix merged after that commit.
-- [ ] The wait shown names the failing test and the fix awaited.
-- [ ] With every slot held, a `--fixes-red` merge is still admitted.
-- [ ] Replaying episode 34, none of the other merges lands and the fix does.
+- [x] The wait shown names the failing test and the fix awaited.
+- [x] With every slot held, a `--fixes-red` merge is still admitted.
+- [x] Replaying episode 34, none of the other merges lands and the fix does.
 
 ## Test plan
 
@@ -118,6 +119,17 @@ exception lasts for one run: if the run ends without a verdict, the hold applies
 - `tests/test_waits.py`: the wait kinds.
 - **Regression guard:** the whole fast and integration tiers on the worker, once.
 - **Manual verification:** none; the live queue is not touched.
+
+### Test record (2026-12-26)
+
+- The five files above, locally: 292 passed.
+- Fast tier on the worker (GATEJOB-5170, commit 0e1fdf82): 10678 passed, 80 skipped.
+- Integration tier on the worker (GATEJOB-5171, same commit): 1886 passed, 5 skipped, 1 xpassed,
+  **10 failed**, all in `tests/test_agentic_split_queue.py`, all on one xdist process, each with a
+  split campaign `PARKED` (`gates_failed`) instead of `MERGED`. That file passes locally on this
+  commit and on its base 5f529dfc (22 passed each). Two tests of it failed the same way, on one
+  process, in GATEJOB-5103 at 15:51 on commit 8bf070e7, which does not have this change. The cause
+  is not found; a green integration run is still needed before this spec is `done`.
 
 ## Follow-up work: every tier at every close
 
