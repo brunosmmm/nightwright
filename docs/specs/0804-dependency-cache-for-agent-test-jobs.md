@@ -1,0 +1,234 @@
+---
+id: SPEC-0804
+title: Dependency cache for agent test jobs
+short_title: "Dependency cache for agent tests"
+status: proposed
+owner: user
+created: 2026-12-27
+source_idea: IDEA-1936
+parent: SPEC-0552
+kind: feature
+tags: [agentic, tests, workers]
+depends_on: [SPEC-0798]
+---
+
+## Context
+
+[SPEC-0798](./0798-campaign-agents-can-run-their-heavy-tests-browser.md) added `nw gate test`: a
+campaign agent sends a test command to a worker. Each job gets a fresh checkout, which is removed
+when the job ends, and runs the setup commands first (`agent_tests.setup`, by default
+`worktrees.setup`; `steps()` and `resolve()` in `agentic/gate_agent_tests.py`). So a Node project
+runs a full `npm ci` in every job, even when its lock file has not changed. Download caches under
+the worker's `HOME` save the download, not the unpacking and the install scripts.
+
+A worker already keeps one repository cache per `repo_key` (`remote_gates.repo_key`), which every
+campaign worktree of a repository shares. Installed directories can be kept beside it.
+
+## Goals / Non-goals
+
+**Goals**
+- An agent test job whose dependency inputs match an earlier job's on the same worker copies the
+  installed directories instead of running the install.
+- The cache can only save time: a problem with it leads to a normal install, never a failed job.
+- What the cache holds is bounded on the worker's disk.
+
+**Non-goals**
+- The queue's loop and close gates, cadence jobs and worktree setup on the coordinator.
+- Sharing entries between workers, or between repositories.
+- Download caches of package managers (`~/.npm`, uv's cache): they already persist on a worker.
+- Changing any prompt or allowlist, or how `nw gate test` picks a worker.
+
+## Decision
+
+A project opts in with an `agent_tests.cache` block naming the install commands, the files that
+decide their result, the toolchain version commands and the directories they produce. On the
+worker, the job's first step computes a key from those. On a hit it copies the saved directories
+into the checkout and skips the install. On a miss it runs the install and, before any test
+command runs, saves the directories under the key. `setup` steps still run in every job. Without
+the block nothing changes.
+
+```nw-picture
+part: Tests
+pictures:
+  - type: design change
+    title: Where turned on, test jobs reuse packages a server already installed
+    inside: Tests
+    parts:
+      - {name: Agent test job, mark: changed, says: "Looks for saved packages before installing"}
+      - {name: Dependency cache, mark: new, says: "Restores, saves and names saved installs", file: dep_cache.py}
+      - {name: Saved installs, mark: new, says: "Kept on each server, old ones removed"}
+      - {name: Worker clean-up, mark: changed, says: "Also removes saved installs"}
+    links:
+      - [Agent test job, Dependency cache, asks]
+      - [Dependency cache, Saved installs, reads and writes]
+      - [Worker clean-up, Saved installs, trims]
+```
+
+## Design
+
+### Project block
+
+```yaml
+agent_tests:
+  heavy: [npm test]
+  cache:
+    install: ["npm ci"]                        # runs only on a miss
+    key: [package-lock.json, package.json]     # files whose content decides the install
+    toolchain: ["node --version"]              # commands whose output decides it too
+    paths: [node_modules]                      # directories the install produces
+  setup: ["npm run build:types"]               # optional; runs in every job, after the cache step
+```
+
+- Validated in `agentic/project.py`. All four sub-keys are required non-empty lists of non-empty
+  strings; unknown sub-keys are errors.
+- `key` and `paths` are relative to the repository root. An absolute path, `.`, a `..` segment, or
+  one `paths` entry inside another is an error.
+- With `cache`, an omitted `setup` means no further setup. It does not fall back to
+  `worktrees.setup`, which would install again. Without `cache`, `setup` is as before.
+- `key` should list every file the install reads, including each `package.json` whose scripts the
+  install runs. An install that also writes outside `paths` (a browser download under `HOME`)
+  belongs in `setup`.
+
+### The job step
+
+`gate_agent_tests.steps()` puts the cache step first, as a `setup` step, so the existing
+failed-setup guard covers it. Its label is `dependencies`. The command is shell built by the
+coordinator: it calls the new module `agentic/dep_cache.py` (`restore`, then `save`) around the
+install commands, which run in the gate's own shell and environment.
+
+The worker (`worker.py`, `_run_gates`) adds two variables to the gate environment:
+`NW_DEP_CACHE_DIR` (`<data_dir>/dep-cache/<repo_key>`) and `NW_DEP_CACHE_PY` (its own
+interpreter). The step runs the helper with `-P`, so the checkout is not on the import path. When
+a variable is unset or the helper cannot be imported (a worker running older code), the step runs
+the install commands as usual.
+
+### Key
+
+SHA-256 over a format version, the machine architecture and system, the OS release id and
+version, the output of each `toolchain` command, the `install` commands, the `paths` list, and the
+path and content hash of each `key` file. A missing key file or a failing toolchain command means
+no restore and no save for this job; the install runs and the reason is reported.
+
+`restore` records the key in the job's `TMPDIR`. `save` computes it again and saves nothing when
+it differs (the install rewrote a key file).
+
+### Store
+
+`<NW_DEP_CACHE_DIR>/<key>/` holds `manifest.json` (paths, size, created) and `files/`.
+
+- **Copy, not link:** `cp -a --reflink=auto` both ways. A job gets its own copy, so what tests
+  write never reaches the saved entry.
+- **Save:** only after every install command exited 0. Copy into a `tmp-*` directory, then rename
+  to the key. If the key already exists (two jobs missed at once), the copy is discarded. Jobs
+  never wait for each other to install.
+- **Not saved**, with the reason reported: a `paths` entry is missing after the install; the
+  directories hold a `pyvenv.cfg` or an absolute symlink into the checkout (they would break at
+  the next job's path); the worker's free space is below `agentic.workers.min_free_gb`; the copy
+  fails.
+- **Restore:** not attempted when a `paths` entry already exists in the checkout. A failed or
+  incomplete copy removes what it wrote, deletes the entry and runs the install. A hit updates the
+  entry's last-used time.
+- **Locks:** `restore` and `save` hold a shared flock on the repository's cache directory;
+  eviction takes it exclusively and without blocking, and skips the directory when it cannot.
+
+### Eviction
+
+`worker gc` (`worker.gc`, which also runs after each job) removes leftover `tmp-*` directories,
+entries unused for `agentic.workers.dep_cache_keep_days` (default 14), then the least recently
+used entries until the total is at most `agentic.workers.dep_cache_max_gb` (default 20). While
+free space is below `min_free_gb` it removes every entry it can lock.
+
+### Report
+
+The step's log ends with one line, `nw-dep-cache: <status>`. `nw gate test` reads it and prints
+`dependencies: reused (<key, 12 chars>)`, `dependencies: installed and saved (<key>)` or
+`dependencies: installed, not saved: <reason>`. A job from a worker running older code has no
+such line and prints none.
+
+### Trust
+
+The install runs code from the job's snapshot, so one campaign's install can change what a later
+job of the same repository with the same key gets. This is the trust the shared download caches
+under the worker's `HOME` already give. Gates do not read this cache.
+
+### Map changes
+
+- `Dependency cache`: Reuses installed packages between test jobs on a server
+  (new part; `in: Tests`; owns `src/nightwright/agentic/dep_cache.py`)
+
+## Alternatives considered
+
+- **Keep one long-lived checkout per repository** and let `npm ci` run in it — `npm ci` deletes
+  `node_modules` first, and jobs would share a tree.
+- **Symlink or hardlink the saved directories** — tests write into `node_modules`, which would
+  change the entry for every later job.
+- **Detect lock files automatically** — nightwright cannot tell which setup commands an install
+  replaces or what else they produce.
+- **Skip all of `setup` on a hit** — setup may do work outside the cached directories.
+
+## Acceptance criteria
+
+- [ ] `project.py` accepts a well-formed `agent_tests.cache` block and reports an error for a
+      missing or empty sub-key, an unknown sub-key, an absolute path, `.`, a `..` segment and
+      nested `paths`.
+- [ ] Without `cache`, `nw gate test` builds the same steps as before. With it, the cache step is
+      first, `setup` steps follow it, and an omitted `setup` adds none.
+- [ ] Two jobs of one repository with unchanged inputs on one worker: the install runs in the
+      first only, and the second's test command sees the installed files.
+- [ ] A change to a key file's content, a toolchain output, an install command or `paths` changes
+      the key and runs the install.
+- [ ] What a test command writes under a cached directory is absent from the next job's copy.
+- [ ] A failed install saves nothing and the job reports a failed setup step.
+- [ ] A missing key file, a failing toolchain command, a missing produced directory, a
+      `pyvenv.cfg`, an absolute symlink into the checkout, low free space, a rewritten key file, a
+      failing save and a failing restore each leave the job running with a normal install (or its
+      result), and nothing partial in the store.
+- [ ] Without the worker's variables, or when the helper cannot be imported, the step runs the
+      install commands and succeeds when they do.
+- [ ] `worker gc` removes old, over-cap and leftover temporary entries in the order above, and
+      does not remove from a directory whose lock a job holds.
+- [ ] `nw gate test` prints the `dependencies:` line for each of the three statuses.
+- [ ] `docs/specs/map/` has the `Dependency cache` part and `python3 tools/system_map.py` exits 0.
+- [ ] (post-merge) On a real worker running the new code, a second job of an npm project reuses
+      the first job's `node_modules` and its tests run. Check: in a scratch npm project with a
+      `cache` block, run `nw gate test --cmd 'npm test'` twice; the second run passes and prints
+      `dependencies: reused`.
+
+## Test plan
+
+- **Automated tests:**
+  - `tests/test_agentic_dep_cache.py` (new, `pytestmark = pytest.mark.fast`): key changes, run of
+    the built step command with a fake install that counts its calls, restore isolation, each
+    not-saved and failed-restore case, the fallback without the variables, eviction and locking.
+  - `tests/test_agentic_agent_tests.py` (extended): block validation, built steps, `setup`
+    defaults, the printed `dependencies:` line.
+  - `tests/test_remote_agent_tests.py` (extended): two jobs through the loopback worker; the
+    second reuses the first's install.
+  - `python3 tools/test_tiers.py --check` exits 0.
+- **Manual verification:** none before merge; the post-merge criterion covers a real `npm`.
+- **Regression guard:** the existing cases in the two extended modules still pass, and the
+  project's gates pass.
+
+## Rollout / migration
+
+Off until a project adds `agent_tests.cache`. A runner or coordinator that predates the key
+refuses a `project.yaml` that has it, so a project adds the block only after the queue runner runs
+the new code. Workers reuse nothing until upgraded (`nw workers update`); until then jobs install
+as before.
+
+## Split remainders
+
+- Turn on the dependency cache for boardwright — add `agent_tests.cache` for its `npm ci` to boardwright's `.nw/project.yaml`, once the queue runner and workers run the new code (project: boardwright) (needs: this; IDEA-1934)
+- Dependency cache for Python virtual environments — reuse an installed virtual environment between agent test jobs although each job's checkout has a different path (project: Meta-Tools) (needs: this)
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.

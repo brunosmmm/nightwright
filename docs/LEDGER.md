@@ -325,7 +325,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [-] [SPEC-0519](./specs/0519-retire-count-slots-and-gate-job-tokens.md) Retire nw's gate-job tokens and line: Slurm orders waiting jobs; nw keeps one in-flight limit per worker — rejected
   - [x] [SPEC-0520](./specs/0520-retire-placement-cooldown-retry-drain-lost-paths.md) Retire the cross-worker gate retry and the synchronous gate-job path — done
   - [x] [SPEC-0521](./specs/0521-retire-pull-workers.md) Retire pull workers: remove the coordinator job API, pull_jobs, pull_worker and nw serve --jobs — done
-- **[SPEC-0552](./specs/0552-leaner-agentic-campaign-loop.md) — Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions)** · accepted · (11/13 done · 7 breakdown open · 2 remainders open)
+- **[SPEC-0552](./specs/0552-leaner-agentic-campaign-loop.md) — Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions)** · accepted · (11/14 done · 7 breakdown open · 4 remainders open)
   - [x] [SPEC-0553](./specs/0553-role-tiers-backend-mapping-and-size-tone-cap.md) Role tiers (marshal/judge/deep), per-backend tier mapping and the hand-only size/tone cap — done
   - [x] [SPEC-0554](./specs/0554-marshal-review-packet-and-delta-reviews.md) Marshal review packet (packet-loop-N.json) and delta reviews from loop 2 — done
   - [x] [SPEC-0555](./specs/0555-findings-collator-and-auto-follow-up-ideas.md) Findings collator (marshal) and automatic follow-up ideas for out-of-scope findings — done
@@ -339,6 +339,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0782](./specs/0782-spec-review-sends-back-criteria-and-test-steps.md) Spec review sends back criteria and test steps the implementer may not carry out — done
   - [x] [SPEC-0798](./specs/0798-campaign-agents-can-run-their-heavy-tests-browser.md) Campaign agents can run their heavy tests (browser tests, whole-suite runs) on the worker box — done (pending post-merge: AC12)
   - [x] [SPEC-0803](./specs/0803-turn-on-agent-test-runs-for-nightwright.md) Turn on agent test runs for nightwright — done
+  - [ ] [SPEC-0804](./specs/0804-dependency-cache-for-agent-test-jobs.md) Dependency cache for agent test jobs — proposed
 - **[SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) — Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow** · accepted · (7/7 done · 6 breakdown open)
   - [x] [SPEC-0609](./specs/0609-flow-v1-flow-definition-and-campaign-overlay.md) Flow V1: flow definition and campaign overlay — done
   - [x] [SPEC-0610](./specs/0610-flow-v2-run-cards-on-the-dashboard.md) Flow V2: run cards on the dashboard — done
@@ -468,6 +469,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0804](./specs/0804-dependency-cache-for-agent-test-jobs.md) | Dependency cache for agent test jobs | feature | proposed | — | 2026-12-27 |
 
 ## Done
 
