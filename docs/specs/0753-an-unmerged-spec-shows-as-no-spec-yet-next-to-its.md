@@ -237,7 +237,7 @@ No page or formatter changes: `worknames` and `worknames.js` already print what 
 
 ## Split remainders
 
-- Ideas page, ideas tab and roadmap name an idea's unmerged spec — these read `identity.Index` or the
+- IDEA-1823 — Ideas page, ideas tab and roadmap name an idea's unmerged spec — these read `identity.Index` or the
   idea's `:SPEC:` directly, not the link map, and still say "no spec yet" for such an idea
   (needs: this).
 
