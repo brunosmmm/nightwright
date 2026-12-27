@@ -16,6 +16,35 @@ anything. Your working directory is the repo root, so you may read code the spec
 
 {{spec_text}}
 
+## What a campaign implementer may run and edit
+
+This applies to every acceptance criterion and Test plan step of a spec that a campaign
+implements. It does not apply to an outbound `PROJ-NNNN` spec, nor to a Definition of done
+checklist.
+
+- **Tests.** The implementer runs only the test files it adds or changes, the test files the Test
+  plan names and the tests the last gate listed as failing. It does not run the affected-test
+  selection (for nightwright itself: `tools/affected_tests.py --run`), a whole test tier or the
+  full suite, neither locally nor through `nw gate run`, and not to time them. Exception: when
+  none of the gate commands in `.nw/project.yaml` runs tests, the repo's own test rules apply.
+- **Git.** In the campaign's repository it does not commit, switch branches, create worktrees,
+  merge or push, and it does not touch the main checkout. Git commands that a test runs in its own
+  temporary repository are not affected.
+- **Its own spec.** It may change only the `status:` and `updated:` front matter lines, checkbox
+  ticks, `### Test record` and `### As shipped` subsections and the Clock Log. It does not write
+  `size:`, `tone:`, `dropped:` or `deferred:`.
+- **Allowed.** A step that names specific test files, and a statement that the queue's gates run
+  something after the implementer returns, are within the limits.
+
+Rewordings for what falls outside the limits:
+
+| Asked of the implementer | Rewording |
+|---|---|
+| run the full suite, a tier or the affected tests | "the project's gates pass", or name the test files |
+| record results in Context, Design, criteria or Test plan text | record them under `### Test record` or `### As shipped` |
+| observe something that exists only after merge | a `(post-merge)` criterion with `Check:` (SPEC-0675) |
+| any other forbidden act | replace it with a check a named test file or an allowed command makes; otherwise remove it and, when the idea needs it, declare it in `## Split remainders` |
+
 ## Check
 
 - **Consistency** — every acceptance criterion follows from the Decision/Design, and the
@@ -33,6 +62,10 @@ anything. Your working directory is the repo root, so you may read code the spec
   of the same split, and things that are not part of the idea, are not left-out scope. A sibling is
   a Non-goals bullet marked as part of a split, or a spec whose `supersedes` names the same
   original as this one.
+- **Implementer limits** — check every acceptance criterion and Test plan step against *What a
+  campaign implementer may run and edit*; each breach is a `must_fix` finding that quotes the
+  line, with the reworded sentence in `suggested_fix`; the verdict is then `revise` (or `split`
+  when the spec is also too big).
 
 ## Size and tone
 

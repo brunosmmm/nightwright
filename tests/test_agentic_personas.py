@@ -1176,6 +1176,48 @@ def test_reviewer_and_writer_prompts_ask_for_the_fix():
     assert "`Fix:` line" in writer and "`Done when:` line" in writer
 
 
+def _limits_section(persona):
+    """SPEC-0782: the implementer-limits section, up to the next `## ` heading."""
+    head = "## What a campaign implementer may run and edit\n"
+    template = PS.PERSONAS[persona].template
+    assert template.count(head) == 1, persona
+    return head + template.split(head)[1].split("\n## ")[0]
+
+
+def test_reviewer_and_writer_share_the_implementer_limits():       # SPEC-0782
+    section = _limits_section("spec_reviewer")
+    assert section == _limits_section("spec_writer")
+    assert "{{" not in section
+    flat = " ".join(section.split())
+    for needle in ("`tools/affected_tests.py --run`", "`nw gate run`", "`.nw/project.yaml`",
+                   "`### Test record`", "(post-merge)", "`## Split remainders`", "`PROJ-NNNN`",
+                   "Definition of done checklist",
+                   "a whole test tier or the full suite", "and not to time them",
+                   "when none of the gate commands in `.nw/project.yaml` runs tests",
+                   "does not commit, switch branches, create worktrees, merge or push",
+                   "does not touch the main checkout", "its own temporary repository",
+                   "only the `status:` and `updated:` front matter lines",
+                   "`size:`, `tone:`, `dropped:` or `deferred:`",
+                   "A step that names specific test files"):
+        assert needle in flat, needle
+    rows = [line for line in section.splitlines() if line.startswith("| ")]
+    assert len(rows) == 5                                          # header + four rewordings
+
+
+def test_reviewer_and_writer_prompts_apply_the_implementer_limits():  # SPEC-0782
+    spec = PS.PERSONAS["spec_reviewer"].template
+    check = " ".join(spec.split("\n## Check\n")[1].split("\n## ")[0].split())
+    for needle in ("every acceptance criterion and Test plan step against *What a campaign "
+                   "implementer may run and edit*", "each breach is a `must_fix` finding",
+                   "the reworded sentence in `suggested_fix`",
+                   "the verdict is then `revise` (or `split`"):
+        assert needle in check, needle
+    writer = PS.PERSONAS["spec_writer"].template
+    always = " ".join(writer.split("Always:")[1].split("\n## ")[0].split())
+    assert ("Every acceptance criterion and Test plan step stays inside *What a campaign "
+            "implementer may run and edit*") in always
+
+
 def test_finding_text_parts_and_omissions():
     f = {"detail": "why", "suggested_fix": "do X", "acceptance": "X holds"}
     assert PS.finding_text(f) == "why\nFix: do X\nDone when: X holds"

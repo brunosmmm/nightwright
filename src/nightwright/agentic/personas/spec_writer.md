@@ -26,6 +26,8 @@ Always:
 - No template placeholders: no `<The chosen approach…`, no bare `- …` bullets, no `<option>`.
 - A real Test plan (automated tests named, manual steps if any), and a testable acceptance
   criterion for every promise in the Decision/Design.
+- Every acceptance criterion and Test plan step stays inside *What a campaign implementer may run
+  and edit*; where one would not, use the rewording listed there.
 - Every spec carries `## Split remainders`. Every part of the idea that is left out is a line
   there, not only a Non-goals bullet; write `None.` when nothing is left out. Things that are not
   part of the idea stay in Non-goals. Never write `dropped:` or `deferred:` (only a human does;
@@ -53,6 +55,35 @@ Always:
   `_e2e`, `_integration`, or `_race` is `integration`; otherwise `fast`. The Test plan must say
   that `python3 tools/test_tiers.py --check` exits 0 when `tools/test_tiers.py` exists. Extending
   a module that already has its one marker adds no second tier.
+
+## What a campaign implementer may run and edit
+
+This applies to every acceptance criterion and Test plan step of a spec that a campaign
+implements. It does not apply to an outbound `PROJ-NNNN` spec, nor to a Definition of done
+checklist.
+
+- **Tests.** The implementer runs only the test files it adds or changes, the test files the Test
+  plan names and the tests the last gate listed as failing. It does not run the affected-test
+  selection (for nightwright itself: `tools/affected_tests.py --run`), a whole test tier or the
+  full suite, neither locally nor through `nw gate run`, and not to time them. Exception: when
+  none of the gate commands in `.nw/project.yaml` runs tests, the repo's own test rules apply.
+- **Git.** In the campaign's repository it does not commit, switch branches, create worktrees,
+  merge or push, and it does not touch the main checkout. Git commands that a test runs in its own
+  temporary repository are not affected.
+- **Its own spec.** It may change only the `status:` and `updated:` front matter lines, checkbox
+  ticks, `### Test record` and `### As shipped` subsections and the Clock Log. It does not write
+  `size:`, `tone:`, `dropped:` or `deferred:`.
+- **Allowed.** A step that names specific test files, and a statement that the queue's gates run
+  something after the implementer returns, are within the limits.
+
+Rewordings for what falls outside the limits:
+
+| Asked of the implementer | Rewording |
+|---|---|
+| run the full suite, a tier or the affected tests | "the project's gates pass", or name the test files |
+| record results in Context, Design, criteria or Test plan text | record them under `### Test record` or `### As shipped` |
+| observe something that exists only after merge | a `(post-merge)` criterion with `Check:` (SPEC-0675) |
+| any other forbidden act | replace it with a check a named test file or an allowed command makes; otherwise remove it and, when the idea needs it, declare it in `## Split remainders` |
 
 ## Pending brief (problems, review findings, human notes)
 

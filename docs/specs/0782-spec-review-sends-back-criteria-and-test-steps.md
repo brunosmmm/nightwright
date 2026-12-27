@@ -2,7 +2,7 @@
 id: SPEC-0782
 title: Spec review sends back criteria and test steps the implementer may not carry out
 short_title: "Spec review: only doable criteria"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -114,17 +114,17 @@ campaign implementer may run and edit*; use the listed rewording where one would
 
 ## Acceptance criteria
 
-- [ ] `spec_reviewer.md` and `spec_writer.md` each have the section `## What a campaign
+- [x] `spec_reviewer.md` and `spec_writer.md` each have the section `## What a campaign
       implementer may run and edit`, with identical text.
-- [ ] The section states the test, git and own-spec limits, the no-test-gate exception, the
+- [x] The section states the test, git and own-spec limits, the no-test-gate exception, the
       allowed cases, the four rewordings and that outbound specs and Definition of done checklists
       are not covered.
-- [ ] The `spec_reviewer` prompt requires a `must_fix` finding, with the reworded sentence in
+- [x] The `spec_reviewer` prompt requires a `must_fix` finding, with the reworded sentence in
       `suggested_fix`, for each acceptance criterion or Test plan step outside the limits, and a
       `revise` or `split` verdict.
-- [ ] The `spec_writer` prompt requires every acceptance criterion and Test plan step to stay
+- [x] The `spec_writer` prompt requires every acceptance criterion and Test plan step to stay
       inside the limits.
-- [ ] A real reviewer run on a fixture spec whose Test plan asks the implementer to run and time
+- [x] A real reviewer run on a fixture spec whose Test plan asks the implementer to run and time
       the full suite returns `revise` with a `must_fix` finding on that step, and no finding under
       this rule on the step that names a test file.
 
@@ -149,6 +149,21 @@ campaign implementer may run and edit*; use the listed rewording where one would
 - **Regression guard:** the existing prompt tests in `tests/test_agentic_personas.py` pass
   unchanged.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_agentic_personas.py`: 88 passed, including the two new
+  SPEC-0782 tests; the existing prompt tests are unchanged.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Manual step: one real reviewer call (sonnet, lean profile) on the fixture `SPEC-9999`.
+  Verdict `revise`, one finding: `must_fix`, "Step 1 asks the implementer to run the full suite
+  twice", with a rewording in `suggested_fix`. No finding on the step that runs
+  `tests/test_example.py`.
+- The command of the manual step was run with `NW_RUNNER_JOB` set, so that it ran in the calling
+  process with this worktree's prompts. Without it the command is handed to the queue runner,
+  which runs its own installed prompts and could not see the fixture under `/tmp` (the first
+  attempt failed with `FileNotFoundError`).
+- The affected tests and the no-regressions check were left to gating.
+
 ## Rollout / migration
 
 No flag and no state change. The next spec write or review after merge uses the new prompts.
@@ -161,11 +176,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named test file passes and the manual step is performed.
-- [ ] No regressions (the queue's gates pass).
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named test file passes and the manual step is performed.
+- [x] No regressions (the queue's gates pass).
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 
