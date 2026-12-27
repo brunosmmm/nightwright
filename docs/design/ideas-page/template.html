@@ -89,7 +89,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .find-row summary::-webkit-details-marker { display: none; }
 .find-row .sev { border: 0; padding: 0; background: none; font-size: .85rem; font-weight: 600; color: var(--muted); } .find-row .sev.major, .find-row .sev.must_fix { color: var(--c-fail); }
 .find-row[open] summary { font-weight: 600; } .find-row div { padding: .4rem 0 .3rem 5.8rem; color: var(--muted); }
-.side { font-size: .92rem; display: grid; gap: 1.1rem; position: sticky; top: 1rem; }
+.side { font-size: .92rem; display: grid; gap: 1.1rem; position: sticky; top: 3.75rem; }
 .side h3 { font-size: .92rem; margin: 0 0 .3rem; } .side ul { list-style: none; margin: 0; padding: 0; } .side p { margin: 0; }
 .side li { padding: .2rem 0; } .side .st { color: var(--muted); }
 .link { display: block; width: 100%; text-align: left; background: none; border: 0; padding: .3rem 0; }
@@ -108,7 +108,18 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .move { display: grid; grid-template-columns: auto 1fr; gap: .5rem .8rem; align-items: center; font-size: .9rem; }
 .move .bars { display: grid; gap: 3px; } .move .bars span { display: flex; align-items: center; gap: .4rem; }
 .move i { height: 9px; border-radius: 2px; min-width: 2px; } .move .new { background: var(--c-queue); } .move .blt { background: var(--c-ok); }
-.back { display: none; }
+.bar { position: sticky; top: 0; z-index: 5; padding: 0 2rem; background: var(--card); border-bottom: 1px solid var(--line); }
+.back { display: inline-flex; gap: .4rem; align-items: center; min-height: 44px; background: none; border: 0; padding: 0; font-weight: 600; } .back:hover { text-decoration: underline; } .slim { display: none; }
+/* state pills: round, so they never read as the square project tags */
+.pill { display: inline-block; flex: none; font-size: .78rem; line-height: 1.25rem; font-weight: 600; padding: 0 .6rem; border-radius: 999px; border: 1.5px solid var(--grey); color: var(--fg); background: var(--card); white-space: nowrap; }
+.p-run { background: var(--c-ok); border-color: var(--c-ok); color: var(--c-on-ok); }
+.p-stop { background: var(--c-wait); border-color: var(--c-wait); color: var(--c-on-wait); }
+.p-wait { border-color: var(--c-wait); color: var(--c-wait); }
+.p-built { border-color: var(--c-ok); color: var(--c-ok); }
+.p-epic { border-color: var(--c-cost); color: var(--c-cost); }
+.p-idea, .p-drop { border-style: dashed; color: var(--muted); }
+.gs { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
+.gs .pill { min-height: 28px; } .gs .pill[aria-pressed="true"] { outline: 2px solid var(--fg); outline-offset: 1px; }
 /* a wide screen: questions and log beside the summary, nothing below the fold that fits */
 @media (min-width: 1750px) {
   .desk { grid-template-columns: 30rem minmax(0, 1fr); } .idea, .over { max-width: 130rem; }
@@ -120,7 +131,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 @media (max-width: 760px) {
   .desk { grid-template-columns: minmax(0, 1fr); } .list { border-right: 0; }
   body:not(.reading) .reader { display: none; } body.reading .list, body.reading .projects { display: none; }
-  .idea, .over { padding: .75rem .9rem 3rem; } .idea h1 { font-size: 1.3rem; } .back { display: inline-flex; align-items: center; min-height: 44px; background: none; border: 0; padding: 0; text-decoration: underline; }
+  .idea, .over { padding: .75rem .9rem 3rem; } .idea h1 { font-size: 1.3rem; } .bar { padding: 0 .9rem; } .wide { display: none; } .slim { display: inline; } .gs .pill { min-height: 44px; padding: 0 .9rem; }
   .projects button, .tabs button, .go, .plain, .find, .sub label, .link, .more { min-height: 44px; } .mocknote { display: none; }
   .path li { font-size: .75rem; } .find-row div { padding-left: 0; }
 }
@@ -128,7 +139,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 </style></head><body>
 <header id="topbar" class="top"><div class="status">
 <span class="dot green" role="img" aria-label="health"></span><span class="reason">4 running</span>
-<span class="mocknote muted">mockup, real ideas from Dec 26</span><span class="live is-live">live</span>
+<span class="mocknote muted">mockup, real ideas from Dec 27</span><span class="live is-live">live</span>
 <a class="navlink" href="#/ideas">Campaigns</a><a class="navlink" href="#/ideas">Roadmap</a><a class="navlink" href="#/ideas" aria-current="page">Ideas</a>
 <label class="theme muted"><span class="vh">Theme</span><select id="theme"><option value="auto">Auto</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
 </div></header>

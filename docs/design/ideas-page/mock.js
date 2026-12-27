@@ -2,7 +2,7 @@
 const D = JSON.parse(document.getElementById("data").textContent), I = D.ideas, BY = new Map(I.map(i => [i.id, i])), $ = id => document.getElementById(id);
 const SLOT = {"Meta-Tools":1,"boardwright":2,"comfort-assistant":3,"RatosBar":4,"jerome":5,"pwrctl":6,"":7};
 const BUCKET = [["open","Open"],["in-flight","In flight"],["built","Built"],["dropped","Dropped"]];
-const NOW = new Date("2026-12-26T23:00"), S = {p:null, b:"open", q:"", fu:false, id:null, n:80, plan:null};
+const NOW = new Date(D.at || "2026-12-26T23:00"), S = {p:null, b:"open", q:"", fu:false, id:null, n:80, plan:null, g:null};
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const pname = p => p || "(no project)", tag = p => `<span class="pj pj-s${SLOT[p]||8}">${esc(pname(p))}</span>`;
 const FU = /^\w*fug?:(\S+) \[([^\]]+)\] review follow-ups \((\d+) findings?\)/;
@@ -16,6 +16,16 @@ const word = i => { const r = (i.q||[])[0]; if (i.b === "built") return "Built";
   if (r && !/merged|abandoned|handed-off/.test(r.st)) return "In the queue, " + r.st.replace(/-/g," ");
   if (i.s) return i.s.kind === "epic" ? "Epic, " + (i.roll ? i.roll[0]+" of "+i.roll[1]+" built" : i.s.st) : "Spec " + (i.s.st === "missing" ? "being written" : i.s.st);
   return i.x || i.st === "INCUBATE" ? "Explored" : "Idea"; };
+/* the pill: one short state, in one of eight looks; a filled pill is work going on or a person needed */
+const RUN = {"spec-writing":"Writing the spec","spec-review":"Spec in review","spec":"Writing the spec",queued:"Waiting",implementing:"Building",gating:"Running tests",reviewing:"In review","closing":"Closing",merging:"Merging",preparing:"Starting"};
+const GROUP = {run:"Running",wait:"Waiting",stop:"Stopped",ready:"Not in the queue",epic:"Epics",asked:"Explored",idea:"New"};
+I.forEach(i => { const r = (i.q||[])[0], live = r && !/merged|abandoned|handed-off/.test(r.st); if (live && i.b === "open") i.b = "in-flight";
+  i.pill = i.b === "built" ? ["built","Built"] : i.b === "dropped" ? ["drop","Dropped"]
+    : live ? /park|escalat|held/.test(r.st) ? ["stop", "Stopped, " + (r.why || "needs a decision")] : r.st === "queued" || r.st === "waiting" ? ["wait", (r.on ||= i.after.find(a => BY.get(a) && !/built|dropped/.test(BY.get(a).b))) ? "Waiting for " + r.on : "Waiting for a slot"] : ["run", RUN[r.st] || r.st.replace(/-/g," ")]
+    : i.s?.kind === "epic" ? ["epic", "Epic" + (i.roll ? `, ${i.roll[0]} of ${i.roll[1]} built` : "")]
+    : i.s ? ["ready", i.s.st === "missing" ? "Spec missing" : i.s.st === "accepted" ? "Spec ready, not queued" : "Spec " + i.s.st.replace(/-/g," ") + ", not queued"]
+    : i.b === "in-flight" ? ["ready","Started, not queued"] : i.x || i.st === "INCUBATE" ? ["asked","Explored"] : ["idea","New"]; });
+const pill = i => `<span class="pill p-${i.pill[0]}">${esc(i.pill[1])}</span>`;
 /* prose: escaped first, then formatted */
 function inline(s) { return esc(s)
   .replace(/\[\[([^\]]+)\]\[([^\]]+)\]\]/g, "$2").replace(/\[\[([^\]]+)\]\]/g, "$1")
@@ -54,7 +64,12 @@ function paintList() { const per = Object.fromEntries(BUCKET.map(([b]) => [b, hi
   const all = per[S.b], fu = all.filter(i => i.fu).length;
   $("sub").innerHTML = fu ? `<label><input type="checkbox" id="fu" ${S.fu?"checked":""}> Include ${fu} review follow-ups</label>` : "";
   shown = S.fu ? all : all.filter(i => !i.fu);
-  $("rows").innerHTML = shown.slice(0, S.n).map(i => `<li><button data-id="${i.id}" ${S.id===i.id?'aria-current="true"':""}><span class="t">${esc(i.title)}</span><span class="m"><span class="mm">${S.p===null?tag(i.p):""}<span>${esc(pair(i))}</span>${i.pr?`<span class="pr">Priority ${i.pr}</span>`:""}${i.oq?`<span class="q">${i.oq} open ${i.oq===1?"question":"questions"}</span>`:""}${i.b==="in-flight"?`<span>${esc(word(i))}</span>`:""}</span><span class="age" title="last changed">${age(i.u||i.c)}</span></span></button></li>`).join("")
+  const by = {}; shown.forEach(i => by[i.pill[0]] = (by[i.pill[0]]||0) + 1); const gs = Object.keys(GROUP).filter(g => by[g]);
+  if (!by[S.g]) S.g = null;
+  if (gs.length > 1) $("sub").insertAdjacentHTML("afterbegin", `<div class="gs" role="group" aria-label="State">${gs.map(g => `<button class="pill p-${g}" data-g="${g}" aria-pressed="${S.g===g}">${GROUP[g]} ${by[g]}</button>`).join("")}${S.g ? `<button class="more" data-g="">Show all</button>` : ""}</div>`);
+  if (S.g) shown = shown.filter(i => i.pill[0] === S.g);
+  if (S.b === "in-flight") { const o = Object.keys(GROUP); shown = shown.map((i,k) => [i,k]).sort((a,b) => o.indexOf(a[0].pill[0]) - o.indexOf(b[0].pill[0]) || a[1] - b[1]).map(x => x[0]); }
+  $("rows").innerHTML = shown.slice(0, S.n).map(i => `<li><button data-id="${i.id}" ${S.id===i.id?'aria-current="true"':""}><span class="t">${esc(i.title)}</span><span class="m"><span class="mm">${pill(i)}${S.p===null?tag(i.p):""}<span>${esc(pair(i))}</span>${i.pr?`<span class="pr">Priority ${i.pr}</span>`:""}${i.oq?`<span class="q">${i.oq} open ${i.oq===1?"question":"questions"}</span>`:""}</span><span class="age" title="last changed">${age(i.u||i.c)}</span></span></button></li>`).join("")
     || `<li class="empty">${S.q ? `No ${BUCKET.find(b=>b[0]===S.b)[1].toLowerCase()} idea has “${esc(S.q)}”. The numbers above show where it matches.` : "No ideas here."}</li>`; }
 function path(i) { const r = (i.q||[]), live = r[0] && !/merged|abandoned|handed-off/.test(r[0].st), hasSpec = !!i.s, built = i.b === "built", no = built ? "skipped" : "not yet";
   if (i.b === "dropped") return `<ul class="path"><li class="done"><b>Captured</b>${day(i.c)||"date unknown"}</li><li class="now"><b>Dropped</b>${day(i.u)}</li></ul>`;
@@ -84,7 +99,7 @@ function side(i) { const s = [], sec = (t,b) => s.push(`<section><h3>${t}</h3>${
   if (!i.ep && !i.roll) f.unshift(["Epic","none"]); if (!i.after.length) f.push(["Waits for","nothing"]);
   sec("Details", `<ul>${f.map(([k,v])=>`<li><span class="st">${k}</span> ${esc(v)}</li>`).join("")}</ul>`); return `<aside class="side">${s.join("")}</aside>`; }
 function paintIdea(i) { const log = [...(i.log||[])].reverse(), oq = i.oqs||[], rq = i.rqs||[];
-  $("reader").innerHTML = `<div class="idea"><button class="back" data-act="back">Back to the list</button><div class="names">${tag(i.p)}<b>${esc(pair(i))}</b><span class="muted">${esc(word(i))}</span></div><h1>${esc(i.title)}</h1>${path(i)}${acts(i)}<div class="cols"><div class="text">
+  $("reader").innerHTML = `<div class="bar"><button class="back" data-act="back" title="Escape does the same"><span aria-hidden="true">\u2190</span><span>Back to <span class="wide">recent changes</span><span class="slim">the list</span></span></button></div><div class="idea"><div class="names">${tag(i.p)}<b>${esc(pair(i))}</b>${pill(i)}</div><h1>${esc(i.title)}</h1>${path(i)}${acts(i)}<div class="cols"><div class="text">
   <section><h2>${i.fu?"Findings":"Summary"}</h2><div class="prose">${summary(i)}</div></section></div><div class="talk">
   <section><h2>Questions<span>${oq.length||rq.length?`${oq.length} open, ${rq.length} answered`:"none"}</span></h2>${oq.length||rq.length?`<ul class="qs">${oq.map(q=>`<li><span>${inline(q)}</span></li>`).join("")}${rq.map(q=>`<li class="ok"><span>${inline(q)}</span></li>`).join("")}</ul>`:""}</section>
   <section><h2>Log<span>${log.length?`${log.length} ${log.length===1?"entry":"entries"}, newest first`:"empty"}</span></h2>${log.length?`<ol class="log">${log.map(e=>{ const [h,...r]=e.split("\n"), m=/\[(\d{4}-\d\d-\d\d)[^\]]*?(\d\d:\d\d)?\]/.exec(h); return `<li><time>${m?day(m[1]+"T12:00")+(m[2]?", "+m[2]:""):esc(h)}</time><div class="prose body">${prose(m && h.replace(m[0],"").replace(/^[*\s]+/,"").trim() ? h.replace(m[0],"").replace(/^[*\s]+/,"")+"\n"+r.join("\n") : r.join("\n"))}</div></li>`; }).join("")}</ol>`:""}</section></div>${side(i)}</div></div>`;
@@ -94,13 +109,14 @@ function paintOver() { const max = Math.max(...D.score.filter(s=>s.p!=="*").flat
   <section><h2>Last 7 days</h2><div class="move">${D.score.filter(s=>s.p!=="*"&&(s.new||s.built)&&(S.p===null||s.p===S.p)).map(s=>`${tag(s.p)}<div class="bars"><span><i class="new" style="width:${70*s.new/max}%"></i>${s.new} new</span><span><i class="blt" style="width:${70*s.built/max}%"></i>${s.built} built</span></div>`).join("")||'<span class="muted">No new or built ideas.</span>'}</div></section></div></div>`; }
 function paintReader() { const i = S.id && BY.get(S.id); document.body.classList.toggle("reading", !!i); i ? paintIdea(i) : paintOver(); }
 function route() { const m = /^#\/ideas\/(IDEA-\d+)/.exec(location.hash), id = m && BY.has(m[1]) ? m[1] : null; if (id !== S.id) { S.plan = null; S.id = id; }
-  if (id) { const i = BY.get(id); if (S.p !== null && i.p !== S.p) S.p = i.p; if (!shown.includes(i)) { S.b = i.b; if (i.fu) S.fu = true; if (S.q && !hits(S.b).includes(i)) { S.q = ""; $("find").value = ""; } } paintProjects(); paintList(); const k = shown.indexOf(i); if (k >= S.n) { S.n = k + 40; paintList(); } }
+  if (id) { const i = BY.get(id); if (S.p !== null && i.p !== S.p) S.p = i.p; if (!shown.includes(i)) { S.g = null; S.b = i.b; if (i.fu) S.fu = true; if (S.q && !hits(S.b).includes(i)) { S.q = ""; $("find").value = ""; } } paintProjects(); paintList(); const k = shown.indexOf(i); if (k >= S.n) { S.n = k + 40; paintList(); } }
   else { paintProjects(); paintList(); }
   paintReader(); $("reader").scrollTop = 0; document.querySelector(".rows [aria-current]")?.scrollIntoView({block:"nearest"}); }
 const open = id => { location.hash = id ? "#/ideas/" + id : "#/ideas"; };
 const project = p => { S.p = p; S.n = 80; $("rows").scrollTop = 0; if (S.id && p !== null && BY.get(S.id).p !== p) return open(null); paintProjects(); paintList(); if (!S.id) paintOver(); };
 document.addEventListener("click", e => { const t = e.target.closest("button, a.ref"); if (!t) return; if (t.tagName === "A") e.preventDefault(); const d = t.dataset;
-  if ("p" in d) project(d.p === "*" ? null : d.p); else if (d.b) { S.b = d.b; S.n = 80; paintList(); $("rows").scrollTop = 0; }
+  if ("p" in d) project(d.p === "*" ? null : d.p); else if ("g" in d) { S.g = d.g && d.g !== S.g ? d.g : null; S.n = 80; paintList(); $("rows").scrollTop = 0; }
+  else if (d.b) { S.b = d.b; S.g = null; S.n = 80; paintList(); $("rows").scrollTop = 0; }
   else if (d.id) open(d.id); else if (d.ref) { const x = BY.get(d.ref) || I.find(i => i.s?.id === d.ref); hide(); if (x) open(x.id); }
   else if (d.act === "back") open(null); else if (d.act === "more") { t.previousElementSibling.classList.toggle("clip"); t.textContent = t.previousElementSibling.classList.contains("clip") ? "Show all of it" : "Show less"; }
   else if (d.act === "copy") { navigator.clipboard?.writeText(location.href); t.textContent = "Copied"; }
