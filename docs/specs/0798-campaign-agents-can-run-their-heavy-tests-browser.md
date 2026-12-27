@@ -218,7 +218,7 @@ a runner that predates the key refuses a `project.yaml` that has it (see *Split 
       are cancelled; jobs of other runs (same campaign or not) and `nw gate run` jobs are left
       alone.
 - [x] When a campaign reaches a terminal state, all its live agent test jobs are cancelled.
-- [ ] (post-merge) From inside a real agent run (private `/tmp` wrapper, real worker over ssh),
+- [x] (post-merge) From inside a real agent run (private `/tmp` wrapper, real worker over ssh),
       `nw gate test` runs on the worker and the agent gets the result. Check: once a project has
       the block, read the next implementer or conflict_resolver run that ran a heavy test, and
       find in `nw gate list` a job with requester `campaign:<id>` that ended `passed` or
@@ -306,7 +306,7 @@ Tests per criterion (`A` = `tests/test_agentic_agent_tests.py`, `R` =
   `A::test_a_reused_pid_is_flagged_but_not_signaled`; `tests/test_remote_personas.py` asserts
   `NW_RUN_ID` on a re-run and an adopted run
 - AC11: `A::test_a_terminal_campaign_cancels_all_its_agent_jobs`
-- AC12 (post-merge): not run.
+- AC12 (post-merge): passed on 2026-12-27; evidence under *Post-merge checks*.
 
 ### As shipped
 
@@ -353,11 +353,11 @@ Tests per criterion (`A` = `tests/test_agentic_agent_tests.py`, `R` =
 
 ## Post-merge checks
 
-- AC12 — pending — IDEA-1919-20261227-e586 — once a project has the block, read the next implementer or conflict_resolver run that ran a heavy test, and find in `nw gate list` a job with requester `campaign:<id>` that ended `passed` or `failed`.
+- AC12 — passed 2026-12-27 — IDEA-1919-20261227-e586 — once a project has the block, read the next implementer or conflict_resolver run that ran a heavy test, and find in `nw gate list` a job with requester `campaign:<id>` that ended `passed` or `failed`. — evidence: 2026-12-27: implementer run 011 of IDEA-1943-20261227-3cd8 ran nw gate test twice on morais-server and got both results: GATEJOB-5254 (requester campaign:IDEA-1943-20261227-3cd8) passed, 99 tests, 79.7 s; GATEJOB-5255 (same requester) failed as the agent intended, with the CSS fix removed to prove the test catches it, 10.6 s
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.

@@ -337,7 +337,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0597](./specs/0597-security-major-always-blocks.md) A security major from any reviewer always blocks — done
   - [x] [SPEC-0779](./specs/0779-tell-the-implementer-the-test-rules-its-reviewer.md) Tell the implementer the test rules its reviewer applies, and have it check its diff against them before reporting done — done (pending post-merge: AC8)
   - [x] [SPEC-0782](./specs/0782-spec-review-sends-back-criteria-and-test-steps.md) Spec review sends back criteria and test steps the implementer may not carry out — done
-  - [x] [SPEC-0798](./specs/0798-campaign-agents-can-run-their-heavy-tests-browser.md) Campaign agents can run their heavy tests (browser tests, whole-suite runs) on the worker box — done (pending post-merge: AC12)
+  - [x] [SPEC-0798](./specs/0798-campaign-agents-can-run-their-heavy-tests-browser.md) Campaign agents can run their heavy tests (browser tests, whole-suite runs) on the worker box — done
   - [x] [SPEC-0803](./specs/0803-turn-on-agent-test-runs-for-nightwright.md) Turn on agent test runs for nightwright — done
   - [x] [SPEC-0804](./specs/0804-dependency-cache-for-agent-test-jobs.md) Dependency cache for agent test jobs — done (pending post-merge: AC13)
 - **[SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) — Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow** · accepted · (7/7 done · 6 breakdown open)
@@ -1185,7 +1185,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0795](./specs/0795-a-spec-must-not-add-a-human-approval-step-that.md) | A spec must not add a human approval step that nobody asked for | feature | done | — | 2026-12-27 |
 | [SPEC-0796](./specs/0796-pictures-in-specs-step-3-the-dashboard-draws.md) | Pictures in specs, step 3a: the dashboard draws an idea's part line and pictures | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0797](./specs/0797-ideas-page-shows-hours-old-data-on-the-first.md) | Ideas page: the server builds the ideas data once after it starts | feature | done (pending post-merge: AC9) | M9: agentic workflow | 2026-12-27 |
-| [SPEC-0798](./specs/0798-campaign-agents-can-run-their-heavy-tests-browser.md) | Campaign agents can run their heavy tests (browser tests, whole-suite runs) on the worker box | feature | done (pending post-merge: AC12) | — | 2026-12-27 |
+| [SPEC-0798](./specs/0798-campaign-agents-can-run-their-heavy-tests-browser.md) | Campaign agents can run their heavy tests (browser tests, whole-suite runs) on the worker box | feature | done | — | 2026-12-27 |
 | [SPEC-0799](./specs/0799-show-queue-order-suggestions-on-the-dashboard.md) | Show queue order suggestions on the dashboard | feature | done | — | 2026-12-27 |
 | [SPEC-0800](./specs/0800-pictures-in-specs-step-3b-the-dashboard-shows-a.md) | Pictures in specs, step 3b: the dashboard shows a project's system map | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0801](./specs/0801-pictures-on-a-phone-start-too-far-right-and-are.md) | Pictures on a phone start at the left edge and are not cut off | feature | done | M9: agentic workflow | 2026-12-27 |
