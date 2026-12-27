@@ -341,7 +341,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0612](./specs/0612-flow-v4-queue-roadmap-by-dependency-depth.md) Flow V4: queue roadmap by dependency depth — superseded
   - [x] [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) Flow V5a: per-loop artifact dataflow summary on the review edges — done
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
-  - [ ] [SPEC-0716](./specs/0716-dashboard-pages-open-empty-after-a-quiet-spell.md) Dashboard: after a quiet spell, show the last data at once, marked as old — proposed
+  - [ ] [SPEC-0716](./specs/0716-dashboard-pages-open-empty-after-a-quiet-spell.md) Dashboard: after a quiet spell, show the last data at once, marked as old — accepted
 - **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (9/9 done · 9 breakdown open · 11 remainders open)
   - [x] [SPEC-0655](./specs/0655-a-runner-restart-after-a-merge-does-not-wait-for.md) A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them — done
   - [x] [SPEC-0665](./specs/0665-split-scope-silently-disappears-when-the-queue-s.md) Split remainders are accounted: an epic cannot close over open scope — done
@@ -406,7 +406,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) | Ideas and specs commands read each spec and org file once | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
-| [SPEC-0716](./specs/0716-dashboard-pages-open-empty-after-a-quiet-spell.md) | Dashboard: after a quiet spell, show the last data at once, marked as old | feature | proposed | M9: agentic workflow | 2026-12-26 |
+| [SPEC-0716](./specs/0716-dashboard-pages-open-empty-after-a-quiet-spell.md) | Dashboard: after a quiet spell, show the last data at once, marked as old | feature | accepted | M9: agentic workflow | 2026-12-26 |
 
 ## Done
 

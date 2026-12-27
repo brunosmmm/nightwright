@@ -2,9 +2,10 @@
 id: SPEC-0716
 title: "Dashboard: after a quiet spell, show the last data at once, marked as old"
 short_title: "Last data at once after a quiet spell"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 source_idea: IDEA-1745
 parent: SPEC-0608
 kind: feature
