@@ -623,7 +623,8 @@ def apply_escalate(cfg, plan: dict) -> dict:
               "topic": plan.get("topic"), "idea_id": plan.get("idea_id"),
               "askers": [plan["by"]]}
     for key in ("campaigns", "cause_key", "steward", "asked_at", "questions", "parks", "intro",
-                "asked", "after_seq"):                              # SPEC-0718, SPEC-0769
+                "asked", "after_seq",                               # SPEC-0718, SPEC-0769
+                "followed", "answers", "answers_more"):             # SPEC-0786
         if plan.get(key) is not None:
             fields[key] = plan[key]
     if not cid:

@@ -2,7 +2,7 @@
 id: SPEC-0786
 title: The steward question says what is unanswered, since when, and what the steward did answer
 short_title: "Truthful steward question text"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -152,27 +152,27 @@ None of these files a record, sends a mail, appends an `escalation` event or cal
 
 ## Acceptance criteria
 
-- [ ] A newly filed `steward_silent` record's first line says there is no recorded answer from the
+- [x] A newly filed `steward_silent` record's first line says there is no recorded answer from the
       steward since the time of the oldest pending ask, states the followed state at filing, and
       the text contains no `has not answered for`.
-- [ ] `Unanswered:` lists every pending question of the listed campaigns once, with message id, time
+- [x] `Unanswered:` lists every pending question of the listed campaigns once, with message id, time
       and campaigns; a park with no mail shows the time the conductor recorded that it waits.
-- [ ] A second question about a listed park appears on the next tick.
-- [ ] After a join, a partial prune and a merge of two silent records, `Unanswered:` holds exactly
+- [x] A second question about a listed park appears on the next tick.
+- [x] After a join, a partial prune and a merge of two silent records, `Unanswered:` holds exactly
       the entries of the listed campaigns, and the first line's time is the oldest of them.
-- [ ] An answer about a park of the same cause given before a listed park parked, also through a
+- [x] An answer about a park of the same cause given before a listed park parked, also through a
       link or an `answered_by` link and after its campaign left the park, is listed under the
       same-cause heading.
-- [ ] Another answer of the steward sent after the earliest listed park is listed under the other
+- [x] Another answer of the steward sent after the earliest listed park is listed under the other
       heading; one sent before it, a `needs_user: yes` reply and another steward's message are not.
-- [ ] At most 5 answers are shown, the same-cause ones first and at most 3 others, texts are cut at
+- [x] At most 5 answers are shown, the same-cause ones first and at most 3 others, texts are cut at
       300 characters, and the number left out is stated.
-- [ ] An answer that arrives after filing and covers no listed park appears on the next tick; no
+- [x] An answer that arrives after filing and covers no listed park appears on the next tick; no
       record, `human` mail, `escalation` event or notifier call is added, and a further tick with
       nothing new leaves the record unchanged.
-- [ ] A record without `followed` keeps its text form through join and prune, and a
+- [x] A record without `followed` keeps its text form through join and prune, and a
       `steward_asks` record's text is as before.
-- [ ] In the 2026-12-26 replay, the record filed for 0019 lists its `wait` under `Unanswered:` and
+- [x] In the 2026-12-26 replay, the record filed for 0019 lists its `wait` under `Unanswered:` and
       the 23:31 answer under the same-cause heading.
 
 ## Test plan
@@ -203,6 +203,38 @@ None of these files a record, sends a mail, appends an `escalation` event or cal
 - **Regression guard:** the tests of `tests/test_steward_questions.py` not named above pass
   unchanged.
 
+### Test record (2026-12-27)
+
+`uv run pytest -q tests/test_steward_questions.py`: 154 passed. `python3 tools/test_tiers.py
+--check` and `python3 tools/spec_lint.py` exit 0. The affected-test selection was left to the
+queue's gates. All tests are in `tests/test_steward_questions.py`:
+
+- AC1: `::test_the_record_says_what_is_unanswered_and_since_when`
+- AC2: `::test_the_record_says_what_is_unanswered_and_since_when`,
+  `::test_only_the_oldest_pending_decision_is_kept_without_a_mail`
+- AC3: `::test_a_second_question_appears_on_the_next_tick`
+- AC4: `::test_join_merge_and_prune_keep_the_unanswered_of_the_listed_campaigns`
+- AC5: `::test_an_answer_of_the_same_cause_before_the_park_is_shown`,
+  `::test_an_answer_reaches_through_a_link_to_a_departed_campaign`,
+  `::test_an_answer_an_answered_by_link_names_is_of_the_same_cause`
+- AC6: `::test_other_answers_count_from_the_earliest_listed_park`
+- AC7: `::test_the_answers_are_capped`, `::test_only_the_newest_answers_are_looked_at`
+- AC8: `::test_a_later_answer_appears_without_a_second_notification`
+- AC9: `::test_a_record_of_the_old_form_keeps_its_text`,
+  `::test_a_linked_silent_record_merges_into_the_asks_record`,
+  `::test_yes_reply_files_steward_asks_record`
+- AC10: `::test_replay_of_the_2026_12_26_parks`
+
+### As shipped
+
+As designed, with these details the Design does not settle:
+
+- Under `Unanswered:`, a mailed question sorts before a decision recorded in the same second.
+- A reply whose campaign stamp was inferred (`campaign_from`) shows the campaigns of the question
+  it replies to.
+- An answer's `text` is stored with its whitespace collapsed.
+- Every `answered_by` link of a park counts, not only its newest one (`_graph` returns `said`).
+
 ## Rollout / migration
 
 No data moves. Records filed before this spec keep their text form. Records filed after it have the
@@ -214,11 +246,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

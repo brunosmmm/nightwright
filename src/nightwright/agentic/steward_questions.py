@@ -17,7 +17,11 @@ later `--needs-user no` reply withdraws it.
 
 SPEC-0783: the conductor records links (`nw queue decision --same-cause-as` / `--answered-by`),
 each bound to one park (campaign and ledger `seq`). Parks joined by links or equal keys are one
-cause class; the tick merges open records that a link connects."""
+cause class; the tick merges open records that a link connects.
+
+SPEC-0786: a `steward_silent` record with `followed` keeps each park's unanswered asks and the
+steward's answers that do not cover its parks as data, and renders its whole text from them. The
+tick keeps that data current without a second notification."""
 from __future__ import annotations
 
 import contextlib
@@ -39,6 +43,9 @@ KINDS = (KIND, ASKS)
 BY = "tick"                     # a withdrawal by the tick; a mailbox address withdraws by hand
 DEFAULT_OPTIONS = ("resume the listed campaigns", "abandon them",
                    "keep them parked for the steward")
+SCANNED = 50                    # SPEC-0786: the newest steward answers looked at for a record
+SHOWN, SHOWN_OTHER = 5, 3       # answers a record shows, and how many of another cause
+CUT = 300                       # characters of a shown text
 _VARYING = re.compile(
     r"\b\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?"    # timestamps
     r"|\b[A-Za-z][\w]*(?:-[A-Za-z][\w]*)*-\d{4,}(?:-\d{8}-[0-9a-f]+)?"      # ids
@@ -187,10 +194,10 @@ def _ref(park) -> tuple | None:
 
 def _graph(cfg, project, questions) -> dict:
     """The links of `project`: `edges` (pairs of parks of one cause), `nodes` (every park a link
-    record names, departed ones too; no other ledger is read) and `answers` (`{park: (time of
-    the link, message id)}`)."""
+    record names, departed ones too; no other ledger is read), `answers` (`{park: (time of
+    the link, message id)}`, the newest link) and `said` (`{park: message ids}` of all links)."""
     from . import queue as Q
-    edges, answers, named = [], {}, set()
+    edges, answers, said, named = [], {}, {}, set()
     for rec in DEC.links(cfg):
         link = rec["link"]
         park, other = _ref(link.get("park")), _ref(link.get("same_cause_as"))
@@ -202,6 +209,7 @@ def _graph(cfg, project, questions) -> dict:
             edges.append((park, other))
         if mid := link.get("answered_by"):
             answers[park] = (rec.get("ts"), mid)
+            said.setdefault(park, set()).add(mid)
     nodes = {}
     for cid, seq in named:
         st = store.campaign_state(cfg, cid)
@@ -212,7 +220,7 @@ def _graph(cfg, project, questions) -> dict:
                   if e.get("type") == "park" and e.get("seq") == seq), None)
         if i is not None:
             nodes[(cid, seq)] = _node(cid, events, i, questions)
-    return {"edges": edges, "nodes": nodes, "answers": answers}
+    return {"edges": edges, "nodes": nodes, "answers": answers, "said": said}
 
 
 def _classes(graph, parks) -> dict:
@@ -323,24 +331,28 @@ def _about(cfg, m, q, questions, graph) -> tuple[set, set]:
     return causes, own
 
 
-def _answers(cfg, project, since, questions, graph) -> list[tuple]:
-    """`(time, message, causes)` of each message of the project's steward since `since` that
-    answers something: it replies to a conductor question, or is of kind `answer`. A steward who
-    answered about one campaign has answered for that campaign's cause. A reply that waits on the
-    user (SPEC-0769) answers nothing."""
+def _replies(cfg, project, questions) -> list[tuple]:
+    """`(time, message, question or None)` of each message of the project's steward that answers
+    something: it replies to a conductor question, or is of kind `answer`. A reply that waits on
+    the user (SPEC-0769) answers nothing. In inbox order."""
     steward = f"{M._STEWARD}{project}"
     by_id = {q["id"]: q for q in questions}
     out = []
     for m in M.read_inbox(cfg, "conductor"):
         at = _ts(m.get("ts"))
-        if m.get("from") != steward or at is None or (since and at < since) \
-                or m.get("needs_user") == "yes":
+        if m.get("from") != steward or at is None or m.get("needs_user") == "yes":
             continue
         q = by_id.get(m.get("re"))
-        if not q and m.get("kind") != "answer":
-            continue
-        out.append((at, m, _about(cfg, m, q, questions, graph)[0]))
+        if q or m.get("kind") == "answer":
+            out.append((at, m, q))
     return out
+
+
+def _answers(cfg, project, since, questions, graph) -> list[tuple]:
+    """`(time, message, causes)` of each answer of the project's steward since `since`. A steward
+    who answered about one campaign has answered for that campaign's cause."""
+    return [(at, m, _about(cfg, m, q, questions, graph)[0])
+            for at, m, q in _replies(cfg, project, questions) if not since or at >= since]
 
 
 def _covering(cfg) -> list[dict]:
@@ -475,6 +487,11 @@ def _judge(cfg, project, members) -> None:
                    and (not covered or e["decision"].get("kind") == "ask_steward")]
         times = [(_ts(x["ts"]), x["ts"]) for x in [*p["questions"], *decided]]
         p["asked_at"] = min(times)[1] if times else None
+        p["unanswered"] = [                                     # SPEC-0786 §1
+            {"id": m["id"], "seq": m["seq"], "at": m["ts"], "text": m["text"]}
+            for m in p["questions"]
+        ] or [{"at": e["ts"], "text": e.get("text")}
+              for e in sorted(decided, key=lambda e: _ts(e["ts"]))[:1]]
         p["asked"] = next((m.get("text") for m in p["questions"]),
                           next((e.get("text") for e in decided), None))
         latest = p["notes"][-1] if p["notes"] else None
@@ -549,7 +566,99 @@ def _left(cfg, cid, parked_at) -> bool:
         for e in store.read_ledger(cfg, cid, types=["transition"]))
 
 
+def _one_line(text) -> str:
+    return " ".join(str(text or "").split())
+
+
+def _time(value) -> str:
+    at = _ts(value)
+    return at.isoformat(" ", "minutes") if at else str(value)
+
+
+def _unanswered(rec: dict) -> list[dict]:
+    """The unanswered asks of the listed campaigns, oldest first; a question that several parks
+    hold is one item. A park moved in from a record of the old form has its `asked` text and no
+    time."""
+    items: dict = {}
+    for cid in rec["campaigns"]:
+        park = rec["parks"][cid]
+        asks = park.get("unanswered") or ([park["asked"]] if park.get("asked") else [])
+        for ask in asks:
+            key = ask["seq"] if "seq" in ask else (cid, ask.get("at"), ask.get("text"))
+            item = items.setdefault(key, {"cids": []})
+            item.update(ask)
+            item["cids"].append(cid)
+    latest = dt.datetime.max.replace(tzinfo=dt.timezone.utc)
+    return sorted(items.values(),                   # in one second, a mail before a decision
+                  key=lambda i: (_ts(i.get("at")) or latest, "seq" not in i, i.get("seq") or 0))
+
+
+def _followed_text(rec: dict) -> str:
+    """The text of a `steward_silent` record with `followed` (SPEC-0786 §2); sets `intro`, its
+    first line."""
+    items = _unanswered(rec)
+    times = [i["at"] for i in items if _ts(i.get("at"))]
+    since = f" since {_time(min(times, key=_ts))}" if times else ""
+    presence = ("its mailbox was followed when this was filed" if rec["followed"]
+                else "nobody was following its mailbox when this was filed")
+    rec["intro"] = (f"No recorded answer from {rec['steward']}{since} for these parks "
+                    f"({presence}). Parked for one cause ({rec['cause_key']}):")
+    out = [rec["intro"], *(rec["parks"][c]["line"] for c in rec["campaigns"])]
+    if items:
+        out.append("Unanswered:")
+    full = min((i for i in items if "seq" in i), key=lambda i: i["seq"], default=None)
+    for i in items:
+        text = i.get("text") if i is full else _one_line(i.get("text"))[:CUT]
+        cids = ", ".join(i["cids"])
+        if not i.get("at"):
+            out.append(f"- time not recorded, {cids}: {text}")
+        elif "seq" in i:
+            out.append(f"- {i['id']}, {_time(i['at'])}, {cids}: {text}")
+        else:
+            out.append(f"- no question was mailed about {cids}; the conductor recorded at "
+                       f"{_time(i['at'])} that it waits for the steward: {text}")
+    for same, title in ((True, "The steward did answer, about the same cause:"),
+                        (False, "Other answers of the steward, not recorded as about these "
+                                "parks:")):
+        if got := [a for a in rec.get("answers") or [] if a["same"] is same]:
+            out.append(title)
+            out += [f"- {a['id']}, {_time(a['at'])}, "
+                    f"{', '.join(a['campaigns']) or 'no campaign'}: {a['text']}" for a in got]
+    if rec.get("answers_more"):
+        out.append(f"({rec['answers_more']} more answers not shown)")
+    return "\n".join(out)
+
+
+def _shown_answers(cfg, project, rec: dict) -> dict:
+    """`{answers, answers_more}` of a `steward_silent` record (SPEC-0786 §3): the newest answers
+    of its steward about the cause of a listed park, whatever their age, then other ones sent since
+    the earliest listed park."""
+    questions = _conductor_questions(cfg, project)
+    graph = _graph(cfg, project, questions)
+    wanted = set().union(*(keys for _, keys, _ in _listed(cfg, rec, questions, graph)))
+    linked = {mid for ref, (_, keys, _) in _classes(graph, []).items() if keys & wanted
+              for mid in graph["said"].get(ref, ())}
+    since = min((t for p in _listed_parks(rec) if (t := _ts(p.get("at")))), default=None)
+    same, other = [], []
+    newest = sorted(_replies(cfg, project, questions)[-SCANNED:],
+                    key=lambda r: (r[0], r[1].get("seq") or 0), reverse=True)
+    for at, m, q in newest:
+        about = m.get("id") in linked or bool(_about(cfg, m, q, questions, graph)[0] & wanted)
+        if not about and since and at < since:
+            continue
+        named = [] if q and m.get("campaign_from") else _campaigns_of(m)
+        (same if about else other).append({
+            "id": m.get("id"), "at": m.get("ts"),
+            "campaigns": named or (_campaigns_of(q) if q else []),
+            "text": _one_line(m.get("text"))[:CUT], "same": about})
+    shown = same[:SHOWN]
+    shown += other[:min(SHOWN_OTHER, SHOWN - len(shown))]
+    return {"answers": shown, "answers_more": len(same) + len(other) - len(shown)}
+
+
 def _text(rec: dict) -> str:
+    if "followed" in rec:
+        return _followed_text(rec)
     listed = [rec["parks"][c] for c in rec["campaigns"]]
     asked = rec.get("asked")    # a `steward_asks` record, or one filed before SPEC-0778
     if not asked:               # the listed campaigns' questions only: a mail before a decision
@@ -731,7 +840,8 @@ def _asked(p: dict) -> dict | None:
 
 
 def _entry(p: dict) -> dict:
-    return {"at": p["parked_at"], "line": _line(p), "asked": _asked(p)}
+    return {"at": p["parked_at"], "line": _line(p), "asked": _asked(p),
+            "unanswered": p["unanswered"]}
 
 
 def _lists(rec: dict, p: dict) -> bool:
@@ -753,27 +863,25 @@ def _join(cfg, esc_id, members) -> None:
                 entry, new = r["parks"][p["cid"]], _asked(p)
                 if "asked" in entry and "seq" not in (entry["asked"] or {}) and new:
                     entry["asked"] = new
+                entry["unanswered"] = p["unanswered"]
             r["questions"] += [m["id"] for m in p["questions"] if m["id"] not in r["questions"]]
         r["question"] = _text(r)
     ESC._mutate(cfg, esc_id, add)
 
 
-def _file(cfg, project, cause, members, now) -> None:
+def _file(cfg, project, cause, members) -> None:
     steward = f"{M._STEWARD}{project}"
     members = sorted(members, key=lambda p: (_ts(p["asked_at"]), p["cid"]))
     asked_at = members[0]["asked_at"]
     mails = sorted((m for p in members for m in p["questions"]), key=lambda m: m["seq"])
     mail = next((m for m in mails if m.get("options")), None)
     options = list(mail["options"]) if mail else list(DEFAULT_OPTIONS)
-    minutes = max(0, int((now - _ts(asked_at)).total_seconds() // 60))
-    followed = E.reader_holder(cfg, f"mailbox:{steward}") is not None
     extra = {
         "campaigns": [p["cid"] for p in members], "cause_key": cause, "steward": steward,
         "asked_at": asked_at, "questions": list(dict.fromkeys(m["id"] for m in mails)),
         "parks": {p["cid"]: _entry(p) for p in members},
-        "intro": f"{steward} has not answered for {minutes} min (" + (
-            "its mailbox is followed" if followed else "nobody is following its mailbox")
-        + f"). Parked for one cause ({cause}):"}
+        "followed": E.reader_holder(cfg, f"mailbox:{steward}") is not None}
+    extra.update(_shown_answers(cfg, project, extra))
     _open(cfg, project, KIND, extra, options,
           mail.get("recommendation") if mail else None)
 
@@ -939,9 +1047,36 @@ def _failed(cfg, what, e) -> None:
     Q.journal(cfg, "steward_question_failed", what=what, error=f"{type(e).__name__}: {e}"[:300])
 
 
+def _refresh(cfg, rows: dict) -> None:
+    """Make the data of the open records with `followed` current (SPEC-0786 §4): the pending asks
+    of their listed parks, as `rows` has them, and the steward's answers. A record is written only
+    when one of them changed; nothing is filed, mailed or notified."""
+    for rec in ESC.list_all(cfg, "open"):
+        if rec.get("kind") != KIND or "followed" not in rec:
+            continue
+        try:
+            answers = _shown_answers(cfg, rec.get("project"), rec)
+            pending = {c: p["unanswered"] for c in rec["campaigns"]
+                       if (p := rows.get(c)) and p["asked_at"]}
+            if all(rec[k] == v for k, v in answers.items()) and all(
+                    rec["parks"][c].get("unanswered") == v for c, v in pending.items()):
+                continue
+
+            def update(r):
+                if r.get("status") != "open":
+                    raise ValueError(f"{r['id']} is {r.get('status')}, not open")
+                for cid in set(r["campaigns"]) & set(pending):
+                    r["parks"][cid]["unanswered"] = pending[cid]
+                r.update(answers)
+                r["question"] = _text(r)
+            ESC._mutate(cfg, rec["id"], update)
+        except Exception as e:                                  # noqa: BLE001
+            _failed(cfg, rec["id"], e)
+
+
 def tick(cfg, now=None) -> None:
-    """Once per runner tick, outside any item lock: prune and withdraw, then join or file. A
-    failure is journaled and retried on the next tick."""
+    """Once per runner tick, outside any item lock: prune and withdraw, then join or file, then
+    refresh the records' text. A failure is journaled and retried on the next tick."""
     now = now or dt.datetime.now().astimezone()
     try:
         for rec in records(cfg):
@@ -987,9 +1122,13 @@ def tick(cfg, now=None) -> None:
             fresh = [p for p in members if p["cid"] not in covered]
             deadline = due.get((project, cause))
             if fresh and deadline and now >= deadline:
-                _file(cfg, project, cause, fresh, now)
+                _file(cfg, project, cause, fresh)
         except Exception as e:                              # noqa: BLE001
             _failed(cfg, f"{project}/{cause}", e)
+    try:
+        _refresh(cfg, rows)
+    except Exception as e:                                  # noqa: BLE001
+        _failed(cfg, "refresh", e)
 
 
 # ---- whom a park waits for --------------------------------------------------------------------

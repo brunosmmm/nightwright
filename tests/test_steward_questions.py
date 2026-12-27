@@ -1,4 +1,5 @@
 """SPEC-0718: a park question a steward does not answer goes to the human."""
+import contextlib
 import datetime as dt
 import json
 import os
@@ -84,6 +85,27 @@ def answer(cfg, **kw):
 
 def silent(cfg, status="open"):
     return [r for r in ESC.list_all(cfg, status) if r.get("kind") == SQ.KIND]
+
+
+UNANSWERED = "Unanswered:"
+SAME = "The steward did answer, about the same cause:"
+OTHER = "Other answers of the steward, not recorded as about these parks:"
+
+
+def section(rec, title):
+    """The `- ` lines under `title` in a record's text; [] without that section."""
+    lines = rec["question"].split("\n")
+    out = []
+    for line in lines[lines.index(title) + 1:] if title in lines else []:
+        if not line.startswith("- "):
+            break
+        out.append(line)
+    return out
+
+
+def asked_of(rec):
+    """The question texts under `Unanswered:`, in order."""
+    return [line.split(": ", 1)[1] for line in section(rec, UNANSWERED)]
 
 
 def snapshot(cfg, *cids):
@@ -1159,7 +1181,7 @@ def test_a_late_answer_drops_only_the_parks_it_covers(cfg, monkeypatch):
     SQ.tick(cfg, later(701))
     rec, = silent(cfg)
     assert rec["campaigns"] == [b] and "which pcb for one?" not in rec["question"]
-    assert "The conductor asked: which pcb for two?" in rec["question"]
+    assert asked_of(rec) == ["which pcb for two?"]
     assert len(M.read_inbox(cfg, "human")) == mails
     clock_ahead(monkeypatch, 20)
     msg = answer(cfg, campaign=b)
@@ -1188,17 +1210,19 @@ def test_a_dropped_campaigns_question_leaves_the_text(cfg):
     wait_on_steward(cfg, d)
     SQ.tick(cfg, later(601))
     rec, = silent(cfg)
-    assert rec["campaigns"] == [a, b, c, d] and "asked: about one?" in rec["question"]
-    for gone, want in ((a, "about two and three?"), (b, "about two and three?"),
-                       (c, "decision wait (parked.x): the steward has it")):
+    waits = "decision wait (parked.x): the steward has it"
+    assert rec["campaigns"] == [a, b, c, d]
+    assert asked_of(rec) == ["about one?", "about two and three?", waits]
+    for gone, want in ((a, ["about two and three?", waits]), (b, ["about two and three?", waits]),
+                       (c, [waits])):
         resume(cfg, gone)
         SQ.tick(cfg, later(602))
         rec, = silent(cfg)
-        assert f"The conductor asked: {want}" in rec["question"]
+        assert asked_of(rec) == want
         assert "about one?" not in rec["question"]
     ask(cfg, d, text="about four?")                     # a first mail replaces the decision
     SQ.tick(cfg, later(603))
-    assert "The conductor asked: about four?" in silent(cfg)[0]["question"]
+    assert asked_of(silent(cfg)[0]) == ["about four?"]
 
 
 @pytest.mark.parametrize("old_text", [False, True])
@@ -1212,6 +1236,7 @@ def test_a_park_joins_the_record_that_lists_its_cause(cfg, monkeypatch, old_text
     assert rec["cause_key"].startswith("auto-")
     if old_text:                                        # a record filed before this spec
         def as_before(r):
+            del r["followed"]
             r["asked"] = "The conductor asked: the stored one?"
             for entry in r["parks"].values():
                 del entry["asked"]
@@ -1333,8 +1358,11 @@ def test_the_text_quotes_the_oldest_mail_before_any_decision(cfg):
     SQ.tick(cfg, later(601))
     rec, = silent(cfg)
     assert rec["campaigns"][0] == a
-    assert rec["question"].endswith("The conductor asked: about three?")
-    assert SQ._text({**rec, "parks": {x: {**p, "asked": None} for x, p in rec["parks"].items()}}
+    assert asked_of(rec) == ["about three?", "about two?",
+                             "decision wait (parked.x): the steward has it"]
+    old = {k: v for k, v in rec.items() if k != "followed"}     # a record of the old form
+    assert SQ._text(old).endswith("The conductor asked: about three?")
+    assert SQ._text({**old, "parks": {x: {**p, "asked": None} for x, p in rec["parks"].items()}}
                     ).endswith("The conductor asked: (no question was mailed)")
 
 
@@ -1679,6 +1707,8 @@ def test_a_linked_silent_record_merges_into_the_asks_record(cfg):
     assert f"- {a}:" in rec["question"] and rec["cause_key"] == asks["cause_key"]
     gone, = silent(cfg, "withdrawn")
     assert gone["id"] == old["id"] and gone["withdrawn"]["reason"] == f"merged into {rec['id']}"
+    assert "followed" not in rec and rec["question"] == "\n".join(     # SPEC-0786: as before
+        [rec["intro"], rec["parks"][b]["line"], rec["parks"][a]["line"], rec["asked"]])
     assert len(records(cfg)) == 2 and mails(cfg) == sent
 
 
@@ -1751,6 +1781,13 @@ def _replay(cfg, monkeypatch, answered):
     SQ.tick(cfg, at(0, 20, 27))
     rec, = records(cfg)
     assert rec["campaigns"] == [d] and rec["status"] == "open"
+    waited, = section(rec, UNANSWERED)                               # SPEC-0786
+    assert waited.startswith(f"- no question was mailed about {d}; the conductor recorded at "
+                             f"{at(0, 5, 27).isoformat(' ', 'minutes')} that it waits for the "
+                             "steward: decision wait ")
+    assert ": host fault" in waited
+    assert section(rec, SAME) == [f"- {msg['id']}, {at(23, 31).isoformat(' ', 'minutes')}, {a}: "
+                                  "leave it, I am on it"]
     now[0] = at(0, 21, 27)
     decision(d, "no_action", "--answered-by", msg["id"])             # 5
     SQ.tick(cfg, at(0, 22, 27))
@@ -1790,8 +1827,6 @@ def test_a_merge_moves_nothing_from_or_into_a_closed_record(cfg):
         SQ._move(cfg, second["id"], first["id"])                # the target closed meanwhile
     assert ESC.read(cfg, first["id"])["status"] == "open"
     assert ESC.read(cfg, second["id"])["campaigns"] == [b]
-
-
 # ---- SPEC-0784: a failed gate that names no tests ----------------------------------------------
 
 PCB = "tests/pcb.test.ts > the pinned pcb has the flags and output shapes we use"
@@ -1889,3 +1924,407 @@ def test_results_that_give_no_gate_key(cfg, bad, alone):
 def test_a_names_only_key_is_the_spec_0778_key(cfg):
     a = park(cfg, "BW-0001", gate=[red("t::a", failure_lines=["not read"])])
     assert causes(cfg)[a] == "gate-b95b2444eb02"
+
+
+# ---- the truthful text (SPEC-0786) -------------------------------------------------------------
+
+T0 = dt.datetime(2026, 12, 20, 9, 0).astimezone()
+
+
+def when(minute):
+    return T0 + dt.timedelta(minutes=minute)
+
+
+def stamp(minute):
+    return when(minute).isoformat(" ", "minutes")
+
+
+def clock(monkeypatch):
+    """A clock that stands at minute 0; calling it sets the minute and returns that time."""
+    now, real = [T0], S.now_iso
+    monkeypatch.setattr(S, "now_iso", lambda at=None: real(at or now[0]))
+
+    def to(minute):
+        now[0] = when(minute)
+        return now[0]
+    return to
+
+
+def said(msg, minute, cids="no campaign", text="leave it, I am on it"):
+    return f"- {msg['id']}, {stamp(minute)}, {cids}: {text}"
+
+
+@pytest.mark.parametrize("followed,presence", [
+    (True, "its mailbox was followed when this was filed"),
+    (False, "nobody was following its mailbox when this was filed")])
+def test_the_record_says_what_is_unanswered_and_since_when(cfg, monkeypatch, followed,
+                                                           presence):
+    to = clock(monkeypatch)
+    a, b, c = (park(cfg, f"BW-000{i}") for i in (1, 2, 3))
+    to(1)
+    q = ask(cfg, a, b)
+    to(2)
+    wait_on_steward(cfg, c)
+    with E.reader_lock(cfg, f"mailbox:{ADDR}") if followed else contextlib.nullcontext():
+        SQ.tick(cfg, to(20))
+    rec, = silent(cfg)
+    first = (f"No recorded answer from {ADDR} since {stamp(1)} for these parks ({presence}). "
+             f"Parked for one cause ({rec['cause_key']}):")
+    assert rec["followed"] is followed and rec["intro"] == first
+    assert rec["question"] == "\n".join([
+        first, *(rec["parks"][x]["line"] for x in (a, b, c)), UNANSWERED,
+        f"- {q['id']}, {stamp(1)}, {a}, {b}: which pcb?",
+        f"- no question was mailed about {c}; the conductor recorded at {stamp(2)} that it waits "
+        "for the steward: decision wait (parked.x): the steward has it"])
+    assert "has not answered for" not in rec["question"]
+    assert rec["parks"][a]["unanswered"] == [
+        {"id": q["id"], "seq": q["seq"], "at": q["ts"], "text": "which pcb?"}]
+    assert rec["answers"] == [] and rec["answers_more"] == 0
+
+
+def test_only_the_oldest_pending_decision_is_kept_without_a_mail(cfg, monkeypatch):
+    to = clock(monkeypatch)
+    a = park(cfg, "BW-0001")
+    for minute, why in ((1, "first"), (2, "second")):
+        to(minute)
+        DEC.record(cfg, kind="ask_steward", rule="parked.x", rationale=why, campaign=a)
+    SQ.tick(cfg, to(20))
+    line, = section(silent(cfg)[0], UNANSWERED)
+    assert f"recorded at {stamp(1)} " in line and line.endswith("first")
+
+
+@pytest.mark.parametrize("refreshed", [True, False])
+def test_a_second_question_appears_on_the_next_tick(cfg, monkeypatch, refreshed):
+    if not refreshed:                                   # the join alone sets it
+        monkeypatch.setattr(SQ, "_refresh", lambda *a: None)
+    to = clock(monkeypatch)
+    a = park(cfg, "BW-0001")
+    to(1)
+    long = "which pcb?\n" + "x" * 400
+    first = ask(cfg, a, text=long)
+    SQ.tick(cfg, to(20))
+    sent = mails(cfg)
+    to(21)
+    second = ask(cfg, a, text="and\n  which   router? " + "y" * 400)
+    SQ.tick(cfg, to(22))
+    rec, = silent(cfg)
+    cut = ("and which router? " + "y" * 400)[:300]      # not the oldest: collapsed and cut
+    assert rec["question"].endswith("\n".join([
+        UNANSWERED, f"- {first['id']}, {stamp(1)}, {a}: {long}",
+        f"- {second['id']}, {stamp(21)}, {a}: {cut}"]))
+    assert mails(cfg) == sent
+
+
+def test_the_refresh_replaces_an_answered_question_with_the_pending_decision(cfg, monkeypatch):
+    to = clock(monkeypatch)
+    a = park(cfg, "BW-0001")
+    to(1)
+    ask(cfg, a)
+    SQ.tick(cfg, to(20))
+    to(21)
+    msg = answer(cfg, campaign=a)
+    to(22)
+    DEC.record(cfg, kind="ask_steward", rule="parked.x", rationale="asked again", campaign=a)
+    SQ.tick(cfg, to(23))                                # nothing to join: only the refresh
+    rec, = silent(cfg)
+    line, = section(rec, UNANSWERED)
+    assert f"recorded at {stamp(22)} " in line and "which pcb?" not in rec["question"]
+    assert rec["intro"].startswith(f"No recorded answer from {ADDR} since {stamp(22)} ")
+    assert section(rec, SAME) == [said(msg, 21, a)]
+
+
+def test_join_merge_and_prune_keep_the_unanswered_of_the_listed_campaigns(cfg, monkeypatch):
+    monkeypatch.setattr(SQ, "_refresh", lambda *a: None)    # join, merge and prune alone
+    to = clock(monkeypatch)
+    a, b = apart(cfg, "pcb", "router")
+    to(1)
+    qa = ask(cfg, a, text="about the pcb?")
+    SQ.tick(cfg, to(20))
+    to(21)
+    qb = ask(cfg, b, text="about the router?")
+    SQ.tick(cfg, to(40))
+    assert len(silent(cfg)) == 2
+    c = park(cfg, "BW-0003", "the pcb is broken")           # a's cause: joins
+    to(41)
+    qc = ask(cfg, c, text="about the hub?")
+    SQ.tick(cfg, to(42))
+
+    def line(q, minute, cid):
+        return f"- {q['id']}, {stamp(minute)}, {cid}: {q['text']}"
+
+    def first_line(rec):
+        return rec["question"].split("\n")[0]
+
+    joined = next(r for r in silent(cfg) if a in r["campaigns"])
+    assert section(joined, UNANSWERED) == [line(qa, 1, a), line(qc, 41, c)]
+    assert f"since {stamp(1)} " in first_line(joined)
+    link(cfg, b, same=a)
+    SQ.tick(cfg, to(43))                                    # merged
+    rec, = silent(cfg)
+    assert section(rec, UNANSWERED) == [line(qa, 1, a), line(qb, 21, b), line(qc, 41, c)]
+    assert f"since {stamp(1)} " in first_line(rec)
+    resume(cfg, a)
+    SQ.tick(cfg, to(44))                                    # pruned
+    rec, = silent(cfg)
+    assert section(rec, UNANSWERED) == [line(qb, 21, b), line(qc, 41, c)]
+    assert f"since {stamp(21)} " in first_line(rec) and rec["intro"] == first_line(rec)
+
+
+def test_a_park_of_the_old_form_has_no_time(cfg):
+    rec = {"steward": ADDR, "cause_key": "x", "followed": False, "campaigns": ["A", "B", "C"],
+           "parks": {"A": {"line": "- A", "asked": {"seq": 3, "text": "the\n  old one"}},
+                     "B": {"line": "- B", "asked": {"text": "waiting " + "w" * 400}},
+                     "C": {"line": "- C", "asked": None}}}
+    got = SQ._text(rec)
+    first = (f"No recorded answer from {ADDR} for these parks (nobody was following its mailbox "
+             "when this was filed). Parked for one cause (x):")
+    assert got == "\n".join([
+        first, "- A", "- B", "- C", UNANSWERED,
+        "- time not recorded, A: the\n  old one",          # the oldest mailed question, in full
+        "- time not recorded, B: " + ("waiting " + "w" * 400)[:300]])
+    empty = SQ._text({**rec, "campaigns": ["C"], "answers": [], "answers_more": 0})
+    assert empty == f"{first}\n- C"                     # empty sections are left out
+
+
+def test_an_answer_of_the_same_cause_before_the_park_is_shown(cfg, monkeypatch):
+    to = clock(monkeypatch)
+    a = park(cfg, "BW-0001")
+    to(1)
+    early = answer(cfg, campaign=a)
+    to(5)
+    b = park(cfg, "BW-0002")                                # one text key
+    to(6)
+    ask(cfg, b)
+    SQ.tick(cfg, to(30))
+    rec, = silent(cfg)
+    assert rec["campaigns"] == [b]
+    assert section(rec, SAME) == [said(early, 1, a)] and OTHER not in rec["question"]
+
+
+def test_an_answer_reaches_through_a_link_to_a_departed_campaign(cfg, monkeypatch):
+    to = clock(monkeypatch)
+    a, = apart(cfg, "pcb")
+    to(1)
+    early = answer(cfg, campaign=a)
+    to(5)
+    b = park(cfg, "BW-0002", "the router is broken")
+    link(cfg, b, same=a)
+    resume(cfg, a)
+    to(6)
+    ask(cfg, b)
+    SQ.tick(cfg, to(30))
+    rec, = silent(cfg)
+    assert section(rec, SAME) == [said(early, 1, a)]
+
+
+@pytest.mark.parametrize("on", ["listed park", "linked park"])
+def test_an_answer_an_answered_by_link_names_is_of_the_same_cause(cfg, monkeypatch, on):
+    to = clock(monkeypatch)
+    a, = apart(cfg, "pcb")
+    to(1)
+    first = answer(cfg)                                     # names no campaign
+    to(2)
+    second = answer(cfg)
+    to(5)
+    b = park(cfg, "BW-0002", "the router is broken")
+    linked = b if on == "listed park" else a
+    for msg in (first, second):                             # every link counts, not the newest
+        link(cfg, linked, answered=msg["id"])
+    if on == "linked park":
+        link(cfg, b, same=a)
+        resume(cfg, a)                                      # and after it left the park
+    to(7)
+    ask(cfg, b)
+    SQ.tick(cfg, to(30))
+    rec, = silent(cfg)
+    assert rec["campaigns"] == [b]
+    assert section(rec, SAME) == [said(second, 2), said(first, 1)]
+
+
+def test_other_answers_count_from_the_earliest_listed_park(cfg, monkeypatch):
+    cfg["outbox_targets"]["Other"] = dict(cfg["outbox_targets"]["Demo"])
+    to = clock(monkeypatch)
+    to(1)
+    answer(cfg)                                             # before the park
+    to(5)
+    a = park(cfg, "BW-0001")
+    at_park = answer(cfg)
+    to(6)
+    q = ask(cfg, a)
+    to(7)
+    after = answer(cfg)
+    M.send(cfg, to="conductor", frm=ADDR, kind="answer", text="ask them", needs_user="yes")
+    M.send(cfg, to="conductor", frm="steward:Other", kind="answer", text="not mine")
+    M.send(cfg, to="conductor", frm=ADDR, kind="info", text="neither a reply nor an answer")
+    SQ.tick(cfg, to(30))
+    rec, = silent(cfg)
+    assert section(rec, OTHER) == [said(after, 7), said(at_park, 5)]
+    assert SAME not in rec["question"] and section(rec, UNANSWERED)[0].startswith(f"- {q['id']}")
+
+
+@pytest.mark.parametrize("inferred", [False, True])
+def test_a_reply_that_names_no_campaign_takes_those_of_the_question(cfg, inferred):
+    a, b = apart(cfg, "pcb", "router")
+    q = ask(cfg, a)
+    named = {"campaign": b, "campaign_from": "re"} if inferred else {}
+    answer(cfg, re=q["id"], **named)
+    got = SQ._shown_answers(cfg, "Demo", {"campaigns": [b], "parks": {b: {
+        "at": S.read_ledger(cfg, b, types=["park"])[-1]["ts"]}}})
+    assert [x["campaigns"] for x in got["answers"]] == [[a]]
+
+
+@pytest.mark.parametrize("same,other,shown_same,shown_other,more", [
+    (1, 2, 1, 2, 0), (2, 5, 2, 3, 2), (4, 3, 4, 1, 2), (7, 2, 5, 0, 4)])
+def test_the_answers_are_capped(cfg, monkeypatch, same, other, shown_same, shown_other, more):
+    to = clock(monkeypatch)
+    d = park(cfg, "BW-0009")
+    mine, rest = [], []
+    for i in range(same):
+        to(1 + i)
+        mine.append(M.send(cfg, to="conductor", frm=ADDR, kind="answer", campaign=d,
+                           text="same\n " + "s" * 400))
+    to(20)
+    a = park(cfg, "BW-0001")                                # d's text key
+    to(21)
+    ask(cfg, a)
+    for i in range(other):
+        to(22 + i)
+        rest.append(answer(cfg))
+    SQ.tick(cfg, to(60))
+    rec, = silent(cfg)
+    cut = ("same " + "s" * 400)[:300]
+    assert section(rec, SAME) == [said(mine[i], 1 + i, d, cut)
+                                  for i in reversed(range(same))][:shown_same]
+    assert section(rec, OTHER) == [said(rest[i], 22 + i)
+                                   for i in reversed(range(other))][:shown_other]
+    assert rec["answers_more"] == more
+    assert ("more answers not shown" in rec["question"]) is bool(more)
+    if more:
+        assert rec["question"].endswith(f"({more} more answers not shown)")
+
+
+def test_only_the_newest_answers_are_looked_at(cfg):
+    a = park(cfg, "BW-0001")
+    ask(cfg, a)
+    for _ in range(SQ.SCANNED + 1):
+        answer(cfg)
+    SQ.tick(cfg, later(601))
+    rec, = silent(cfg)
+    assert SQ.SCANNED == 50 and rec["answers_more"] == 50 - 3 and len(rec["answers"]) == 3
+
+
+def outside(cfg, monkeypatch):
+    """What must not grow while a record is refreshed."""
+    notified = []
+    monkeypatch.setattr(ESC, "notify", lambda *a, **kw: notified.append(a) or {})
+
+    def count():
+        return (len(ESC.list_all(cfg)), mails(cfg), len(notified),
+                len([e for e in E.read_since(cfg, 0) if e["type"].startswith("escalation")]))
+    return count
+
+
+def test_a_later_answer_appears_without_a_second_notification(cfg, monkeypatch):
+    count = outside(cfg, monkeypatch)
+    ask(cfg, park(cfg, "BW-0001"))
+    SQ.tick(cfg, later(601))
+    rec, = silent(cfg)
+    assert OTHER not in rec["question"]
+    before = count()
+    msg = answer(cfg)                                       # covers no listed park
+    SQ.tick(cfg, later(602))
+    got, = silent(cfg)
+    assert section(got, OTHER)[0].startswith(f"- {msg['id']}, ") and count() == before
+    path = next(ESC.escalations_dir(cfg).glob(f"{rec['id']}*"))
+    stat = path.stat().st_mtime_ns, path.read_bytes()
+    monkeypatch.setattr(ESC, "_mutate", lambda *a: pytest.fail("an unchanged record is written"))
+    SQ.tick(cfg, later(603))
+    assert (path.stat().st_mtime_ns, path.read_bytes()) == stat and count() == before
+
+
+def test_a_failed_refresh_is_journaled_and_the_others_go_on(cfg, monkeypatch):
+    a, b, first, second = two_silent(cfg)
+    answer(cfg)
+    failures = []
+    monkeypatch.setattr(Q, "journal", lambda c, event, **kw: failures.append((event, kw["what"])))
+    real = SQ._shown_answers
+
+    def broken(cfg_, project, rec):
+        if rec["id"] == first["id"]:
+            raise OSError("disk")
+        return real(cfg_, project, rec)
+    monkeypatch.setattr(SQ, "_shown_answers", broken)
+    SQ.tick(cfg, later(603))
+    assert failures == [("steward_question_failed", first["id"])]
+    assert ESC.read(cfg, first["id"])["question"] == first["question"]
+    assert section(ESC.read(cfg, second["id"]), OTHER)
+
+
+def test_a_refresh_that_cannot_start_is_journaled(cfg, monkeypatch):
+    ask(cfg, park(cfg, "BW-0001"))
+    failures = []
+    monkeypatch.setattr(Q, "journal", lambda c, event, **kw: failures.append(kw["what"]))
+    monkeypatch.setattr(SQ, "_refresh", lambda *a: (_ for _ in ()).throw(OSError("disk")))
+    SQ.tick(cfg, later(601))
+    assert failures == ["refresh"] and silent(cfg)
+
+
+def test_a_record_closed_during_the_refresh_is_not_written(cfg, monkeypatch):
+    ask(cfg, park(cfg, "BW-0001"))
+    SQ.tick(cfg, later(601))
+    rec, = silent(cfg)
+    answer(cfg)
+    failures = []
+    monkeypatch.setattr(Q, "journal", lambda c, event, **kw: failures.append(kw["error"]))
+    real = SQ._shown_answers
+
+    def closing(cfg_, project, listed):
+        ESC.withdraw(cfg, rec["id"], "by hand", "human")
+        return real(cfg_, project, listed)
+    monkeypatch.setattr(SQ, "_shown_answers", closing)
+    SQ._refresh(cfg, {})
+    gone = ESC.read(cfg, rec["id"])
+    assert gone["status"] == "withdrawn" and gone["question"] == rec["question"]
+    assert len(failures) == 1 and "not open" in failures[0]
+
+
+def test_the_refresh_keeps_the_asks_of_a_park_with_nothing_pending(cfg):
+    a = park(cfg, "BW-0001")
+    ask(cfg, a)
+    SQ.tick(cfg, later(601))
+    rec, = silent(cfg)
+    for rows in ({}, {a: {"asked_at": None, "unanswered": []}}):
+        SQ._refresh(cfg, rows)
+        assert silent(cfg)[0] == rec
+
+
+def test_a_record_of_the_old_form_keeps_its_text(cfg):
+    a = park(cfg, "BW-0001")
+    ask(cfg, a)
+    SQ.tick(cfg, later(601))
+    rec, = silent(cfg)
+    intro = f"{ADDR} has not answered for 10 min (nobody is following its mailbox):"
+
+    def as_before(r):
+        for key in ("followed", "answers", "answers_more"):
+            del r[key]
+        del r["parks"][a]["unanswered"]
+        r["intro"] = intro
+        r["question"] = SQ._text(r)
+    ESC._mutate(cfg, rec["id"], as_before)
+
+    def text(*cids):
+        got, = silent(cfg)
+        assert got["question"] == "\n".join(
+            [intro, *(got["parks"][c]["line"] for c in cids), "The conductor asked: which pcb?"])
+
+    text(a)
+    b = park(cfg, "BW-0002")
+    ask(cfg, b)
+    answer(cfg)
+    SQ.tick(cfg, later(602))                                # joined
+    text(a, b)
+    resume(cfg, a)
+    SQ.tick(cfg, later(603))                                # pruned
+    text(b)
+    assert "followed" not in silent(cfg)[0] and "answers" not in silent(cfg)[0]
