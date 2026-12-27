@@ -2,9 +2,10 @@
 id: SPEC-0753
 title: "Name an idea's unmerged spec in questions, messages and campaign rows instead of 'no spec yet'"
 short_title: "Name an idea's unmerged spec"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1805
 parent: none
 kind: feature
