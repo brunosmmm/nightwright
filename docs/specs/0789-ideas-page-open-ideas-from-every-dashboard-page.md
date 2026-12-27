@@ -2,9 +2,10 @@
 id: SPEC-0789
 title: "Ideas page: open ideas from every dashboard page, and add an idea to the queue from it"
 short_title: "Ideas page: links and add to queue"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1737
 parent: SPEC-0711
 kind: feature
