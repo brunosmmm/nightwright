@@ -72,16 +72,23 @@ A new top-level section `ordering`, listed in `TOP_KEYS`, which fails alone:
                   "other":  {"ref": "…", "campaign": "…", "identity": {}, "title": "…"}}]}
 ```
 
-- It reads `ordering_store.load(cfg)`: no lock, no facts, no model call, no write. An unreadable
-  record makes the section an error.
+- It reads `ordering_store.load(cfg)`: no lock, no facts collection, no model call, no write. An
+  unreadable record makes the section an error.
 - It lists entries with status `open` and kind `suggestion` whose target campaign is `QUEUED` now,
   sorted by `first_seen`, then id.
 - `edit` is the edit's kind: `add_wait`, `drop_wait` or `prioritize`. `priority` is set for
   `prioritize`. `keeps` is the `add` list of a `drop_wait`, else empty. `saved_s` is
   `estimate.before_s - estimate.after_s`, or null when there is no estimate.
-- `other` is the added or dropped `ref` of a wait edit, and null for `prioritize`. A ref is looked
-  up among campaigns by campaign id, spec id and idea id. `identity` and `title` are the ones a
-  queued row carries. A ref that names no campaign has only `ref`.
+- `other` is the added or dropped `ref` of a wait edit, and null for `prioritize`. `identity` and
+  `title` are the ones a queued row carries. A ref that names no campaign has only `ref`.
+- A ref is looked up as `ordering.resolve` does it, with the suggestion's project and its target
+  excluded: a campaign of the same project first; an idea or campaign id may also name another
+  project's, a spec id never; the idea's own campaign before one that only builds its spec, then a
+  live one before a merged one, then the newest. The section calls `resolve` on the same campaign
+  entries `ordering_facts.gather` starts from (all but abandoned campaigns, with the idea ids that
+  also mean them), built by one helper moved out of `gather` that both use.
+- `snapshot.watermark()` includes the size and mtime of `ordering_store.record_path(cfg)`, so a
+  dismissal, a refresh and a CLI answer rebuild the snapshot at the next check.
 
 The section has no clock-dependent value, so `rev` moves only when its content does.
 
@@ -106,6 +113,8 @@ result id is a fingerprint of the deciding facts, so changed facts give another 
   `error` and `status: "not_applied"`. When a `plan` of the form `apply` is refused, the route also
   calls `ordering_store.refresh(cfg, wait=False)`, so that a result that is gone leaves the page.
   That writes only the record and its events.
+- A refused request on these routes also expires the snapshot cache, as an applied one does, so
+  the page's next fetch shows the record as it is now.
 - A click names the id, so it applies a `locked` or `never_automatic` suggestion, as a named id
   does in the CLI. The wait or priority is recorded as set by `human`, so nw does not change it by
   itself.
@@ -154,7 +163,8 @@ result id is a fingerprint of the deciding facts, so changed facts give another 
       the record whose target is queued, and leaves out notices, dismissed, applied and expired
       entries and targets that are no longer queued.
 - [ ] Building the section computes no ordering and writes no file; an unreadable record makes only
-      this section an error.
+      this section an error; and a change to the order record alone rebuilds the snapshot at the
+      next check after an expiry.
 - [ ] The Queued head reads `1 suggestion` or `N suggestions` before the "more" trigger, is
       unchanged with none, and reads `suggestions unavailable` when the section is an error.
 - [ ] The panel shows each card with the words and buttons of the table for `add_wait`,
@@ -183,10 +193,12 @@ result id is a fingerprint of the deciding facts, so changed facts give another 
     `pytestmark = pytest.mark.fast`: both routes for both forms against a temporary queue (the
     campaign edit and its provenance, a locked and a `never_automatic` suggestion, plan writes no
     campaign, token, CSRF and origin refusals, extra fields, a gone suggestion and the refresh
-    after it, an unreadable record, a second apply, audit lines, the mail and a failed mail).
+    after it, the cache expiry after a refusal, an unreadable record, a second apply, audit lines,
+    the mail and a failed mail).
   - `tests/test_dashboard_snapshot.py`: the `ordering` section (each edit kind, the filtered
-    entries, ref lookup, no computation and no write, failing alone, an unchanged `rev` on an
-    unchanged record).
+    entries, ref lookup, where the same spec id in two projects resolves to the suggestion's
+    project, no computation and no write, failing alone, an unchanged `rev` on an unchanged record,
+    and a rebuild after a change to the order record alone and an expiry).
   - `tests/js/page_logic.test.js` (run by `tests/test_dashboard_page_logic.py`): the trigger's
     three states, the cards of the three edit kinds, the saving line, the two posts of a click,
     disabled buttons, success, refusal, timeout, the `bad_csrf` retry, and a snapshot update with
