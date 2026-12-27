@@ -10409,6 +10409,14 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
         # SPEC-0204/0213: one heartbeat thread for the loop's whole life — ticks, waits, the
         # drain — joined before the lease is released or handed over
         with _heartbeat_while(lease):
+            if not once and max_ticks is None:
+                from . import runner_unit as RU
+                if RU.sync_installed(cfg):         # SPEC-0767: no tick; systemd's SIGTERM ends us
+                    deadline = time.monotonic() + RU.RESTART_WAIT_S
+                    while not stop.is_set() and time.monotonic() < deadline:
+                        time.sleep(min(0.2, max(0.0, deadline - time.monotonic())))
+                    if not stop.is_set():
+                        journal(cfg, "runner_unit_restart_missed", waited_s=RU.RESTART_WAIT_S)
             while not stop.is_set():
                 if watch:
                     live = [c for c in store.list_campaigns(cfg)

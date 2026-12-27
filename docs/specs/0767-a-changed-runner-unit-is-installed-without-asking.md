@@ -2,7 +2,7 @@
 id: SPEC-0767
 title: "A changed runner unit is installed and the runner restarted without asking the human"
 short_title: Changed runner unit installs itself
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -150,29 +150,29 @@ rollout step.
 
 ## Acceptance criteria
 
-- [ ] A unit runner that starts with an installed `nw-runner.service` differing from the template
+- [x] A unit runner that starts with an installed `nw-runner.service` differing from the template
       rewrites it, runs `daemon-reload`, `reset-failed` and `restart --no-block`, starts no tick
       before the stop, and journals `runner_unit_updated`; no mail or escalation is sent.
-- [ ] A change to only the failed unit (or a missing one) is written and reloaded without a
+- [x] A change to only the failed unit (or a missing one) is written and reloaded without a
       restart.
-- [ ] With installed files that match the template, no unit is written, nothing is journaled and
+- [x] With installed files that match the template, no unit is written, nothing is journaled and
       nothing is called beyond `systemctl show`, also when the runner's environment differs from
       the installed one.
-- [ ] The updated unit keeps the installed `nw` path and captured variables, including values
+- [x] The updated unit keeps the installed `nw` path and captured variables, including values
       with spaces, quotes, `%` and `$`; a second start after an update changes nothing.
-- [ ] A template that adds or removes a fixed `Environment=` line passes the round trip and
+- [x] A template that adds or removes a fixed `Environment=` line passes the round trip and
       updates the unit to match the template.
-- [ ] Nothing is written when the process is not the unit's `MainPID`, runs with `--once` or
+- [x] Nothing is written when the process is not the unit's `MainPID`, runs with `--once` or
       `max_ticks`, lacks `NW_RUNNER_UNIT`, or has no installed unit; a hand-written unit is left
       as it is.
-- [ ] The previous text of every rewritten file is in `<file>.prev`.
-- [ ] A failed read, round trip, `verify`, write, `daemon-reload` or restart request leaves the
+- [x] The previous text of every rewritten file is in `<file>.prev`.
+- [x] A failed read, round trip, `verify`, write, `daemon-reload` or restart request leaves the
       old texts installed, keeps the runner ticking, journals `runner_unit_update_failed` and is
       retried at the next start.
-- [ ] Such a failure sends one mail to `conductor` and none again while the step and new texts are
+- [x] Such a failure sends one mail to `conductor` and none again while the step and new texts are
       the same; it files no escalation and sends the human no mail or notification. A successful
       update clears the marker.
-- [ ] `skills/nw-conduct/SKILL.md` has the rule that upgrade steps are not put to the human and
+- [x] `skills/nw-conduct/SKILL.md` has the rule that upgrade steps are not put to the human and
       the `message.runner_unit` row: no `nw queue install` after a `round trip` or `verify`
       failure, and `nw queue restart` after fixing the cause of the others.
 
@@ -202,6 +202,28 @@ rollout step.
 - **Regression guard:** the existing tests of `tests/test_runner_unit.py` and
   `tests/test_agentic_reexec.py` pass; `tests/conftest.py` already removes `NW_RUNNER_UNIT`.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_runner_unit.py tests/test_agentic_reexec.py
+  tests/test_agentic_conductor_guard.py tests/test_agentic_escalation_timeout.py`: 230 passed.
+  `tests/test_runner_unit.py` again after the last edits: 39 passed, none skipped.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Manual, systemd 262, throwaway unit `nwtest-spec0767.service` in `$XDG_RUNTIME_DIR` (removed
+  afterwards): the main process rewrote its unit, ran `daemon-reload` and `restart --no-block`.
+  `MainPID` equaled `$$` before it (86754), one new process started (86883) with the new variable
+  set, and the child in its own session was still alive.
+- Manual, `systemd-analyze --user verify --recursive-errors=no`: exit 1 for a broken `ExecStart`
+  and for an unknown directive. Without the flag the unknown directive exits 0.
+- The affected tests were left to gating.
+
+### As shipped (2026-12-27)
+
+As designed, with these details:
+- The values come from the installed `nw-runner.service`. When that one is hand-written and the
+  failed unit is generated, they come from the failed unit, so each file is judged separately.
+- A failed update also removes a failed unit that the attempt had newly created.
+- `sync_installed` returns True when it requested a restart; `queue.run` then does the wait.
+
 ## Rollout / migration
 
 None by hand. The runner that runs this code re-execs after the merge and checks its unit; with an
@@ -213,11 +235,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

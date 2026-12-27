@@ -4,7 +4,9 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
@@ -12,6 +14,7 @@ from click.testing import CliRunner
 from nightwright.cli import cli
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import lease as L
+from nightwright.agentic import mailbox as M
 from nightwright.agentic import queue as Q
 from nightwright.agentic import restart as RS
 from nightwright.agentic import runner_unit as RU
@@ -83,12 +86,9 @@ def test_systemd_analyze_verifies_the_rendered_units(tmp_path):
     nw.write_text("#!/bin/sh\n")
     nw.chmod(0o755)
     env = RU.unit_env()
-    (tmp_path / "nw-runner.service").write_text(RU.render_unit(nw_bin=str(nw), env=env))
-    (tmp_path / "nw-runner-failed.service").write_text(RU.render_failed_unit(nw_bin=str(nw), env=env))
-    p = subprocess.run([exe, "--user", "verify", str(tmp_path / "nw-runner.service"),
-                        str(tmp_path / "nw-runner-failed.service")],
-                       capture_output=True, text=True, timeout=60)
-    assert p.returncode == 0, p.stderr
+    # the update's own command (SPEC-0767): a warning on the real template would fail every update
+    RU._verify({RU.UNIT_NAME: RU.render_unit(nw_bin=str(nw), env=env),
+                RU.FAILED_UNIT_NAME: RU.render_failed_unit(nw_bin=str(nw), env=env)}, None)
 
 
 def test_detach_delegates_to_systemctl_start(tmp_path):
@@ -238,3 +238,296 @@ def test_install_refuses_while_a_stray_runner_holds_the_lease(tmp_path, monkeypa
     if shutil.which("systemctl"):
         assert r.exit_code == 1 and "nw queue stop --yes" in r.output, r.output
     assert not RU.installed()
+
+
+# ---- SPEC-0767: the runner updates its own installed unit ---------------------------------------
+
+NW = "/opt/nw"
+ENV = {"PATH": "/home/x/.local/bin:/usr/local/bin:/usr/bin:/bin", "GNUPGHOME": "/home/x/.gnupg"}
+
+
+class UnitSystemd:
+    """`run` for `sync_installed`: `show` names `main_pid`; `fail` is the verb that exits 1."""
+
+    def __init__(self, main_pid=None, fail=None, on_restart=None):
+        self.main_pid, self.fail, self.on_restart = main_pid or os.getpid(), fail, on_restart
+        self.calls, self.argvs = [], []
+
+    def __call__(self, argv, **kw):
+        verb = "verify" if argv[0] == "systemd-analyze" else argv[2]
+        self.calls.append(verb)
+        self.argvs.append(argv)
+        out = ""
+        if verb == "show":
+            out = f"LoadState=loaded\nActiveState=active\nMainPID={self.main_pid}\n"
+        elif verb == "restart" and self.on_restart:
+            self.on_restart()
+        code = 1 if verb == self.fail else 0
+        return subprocess.CompletedProcess(argv, code, out, f"{verb} broke\n" if code else "")
+
+
+def _old(text):
+    """The unit as installed before SPEC-0721."""
+    return text.replace("OOMPolicy=continue\n", "")
+
+
+def _installed_units(main=None, failed=None, nw=NW, env=ENV):
+    """Write both units (rendered unless given; `failed=False` leaves it missing)."""
+    main = RU.render_unit(nw_bin=nw, env=env) if main is None else main
+    _install(main)
+    path = RU.unit_path(RU.FAILED_UNIT_NAME)
+    if failed is not False:
+        path.write_text(RU.render_failed_unit(nw_bin=nw, env=env) if failed is None else failed)
+    return RU.unit_path(), path
+
+
+def _records(cfg, prefix="runner_unit"):
+    path = Q.runner_journal_path(cfg)
+    lines = path.read_text().splitlines() if path.exists() else []
+    return [r for r in map(json.loads, lines) if r["kind"].startswith(prefix)]
+
+
+def _mail(cfg, addr):
+    return M.read_inbox(cfg, addr)
+
+
+@pytest.fixture
+def unit_cfg(tmp_path, monkeypatch):
+    monkeypatch.setenv(RU.UNIT_ENV, "nw-runner.service")
+    return {**_cfg(tmp_path), "config_dir": str(tmp_path / "c")}
+
+
+def test_sync_installs_a_changed_unit_and_restarts(unit_cfg):
+    new = RU.render_unit(nw_bin=NW, env=ENV)
+    main, failed = _installed_units(main=_old(new))
+    sc = UnitSystemd()
+    assert RU.sync_installed(unit_cfg, run=sc) is True
+    assert main.read_text() == new
+    assert Path(f"{main}.prev").read_text() == _old(new)
+    assert not Path(f"{failed}.prev").exists()
+    assert sc.calls == ["show", "verify", "daemon-reload", "reset-failed", "restart"]
+    assert "--recursive-errors=no" in sc.argvs[1]
+    assert sc.argvs[-1] == ["systemctl", "--user", "restart", "--no-block", "nw-runner.service"]
+    [rec] = _records(unit_cfg)
+    assert rec["kind"] == "runner_unit_updated" and rec["files"] == ["nw-runner.service"]
+    assert rec["lines"] == ["+OOMPolicy=continue"]
+    assert _mail(unit_cfg, "conductor") == [] and ESC.list_all(unit_cfg) == []
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_sync_reloads_a_failed_unit_without_a_restart(unit_cfg, missing):
+    want = RU.render_failed_unit(nw_bin=NW, env=ENV)
+    stale = want.replace("Type=oneshot", "Type=simple")
+    _, failed = _installed_units(failed=False if missing else stale)
+    sc = UnitSystemd()
+    assert RU.sync_installed(unit_cfg, run=sc) is False
+    assert failed.read_text() == want
+    assert sc.calls == ["show", "verify", "daemon-reload"]
+    assert Path(f"{failed}.prev").exists() is not missing
+    assert _records(unit_cfg)[0]["files"] == ["nw-runner-failed.service"]
+
+
+def test_sync_leaves_equal_units_alone_whatever_its_own_environment(unit_cfg, monkeypatch):
+    main, failed = _installed_units()
+    before = (main.stat().st_mtime_ns, failed.stat().st_mtime_ns)
+    monkeypatch.setenv("PATH", "/somewhere/else")
+    monkeypatch.setenv("PASSWORD_STORE_DIR", "/new/store")
+    monkeypatch.setenv("VIRTUAL_ENV", "/home/x/.local")        # a prefix of an installed entry
+    sc = UnitSystemd()
+    assert RU.sync_installed(unit_cfg, run=sc) is False
+    assert sc.calls == ["show"] and _records(unit_cfg) == []
+    assert (main.stat().st_mtime_ns, failed.stat().st_mtime_ns) == before
+
+
+def test_sync_keeps_the_installed_values_and_the_second_start_changes_nothing(unit_cfg):
+    nw = '/opt/my tools/n"w%$'
+    env = {"PATH": "/a b:/c%d:/e$f:/usr/local/bin:/usr/bin:/bin",
+           "NW_CONFIG_DIR": "/cfg 'q' $$ %%", "NW_DATA_DIR": "/d\\ x;y",
+           "GNUPGHOME": '/g"pg', "PASSWORD_STORE_DIR": "/p$HOME"}
+    new = RU.render_unit(nw_bin=nw, env=env)
+    assert RU.installed_values(new) == (nw, env)
+    main, _ = _installed_units(main=_old(new), nw=nw, env=env)
+    assert RU.sync_installed(unit_cfg, run=UnitSystemd()) is True
+    assert main.read_text() == new
+    sc = UnitSystemd()
+    assert RU.sync_installed(unit_cfg, run=sc) is False and sc.calls == ["show"]
+
+
+@pytest.mark.parametrize("change", ["added", "removed"])
+def test_sync_takes_fixed_environment_lines_from_the_template(unit_cfg, monkeypatch, change):
+    plain = RU.render_unit(nw_bin=NW, env=ENV)
+    extra = plain.replace("Environment=PYTHONUNBUFFERED=1\n",
+                          "Environment=PYTHONUNBUFFERED=1\nEnvironment=X=1\n")
+    main, _ = _installed_units(main=plain if change == "added" else extra)
+    if change == "added":
+        real = RU.render_unit
+        monkeypatch.setattr(RU, "render_unit", lambda **kw: real(**kw).replace(
+            "Environment=PYTHONUNBUFFERED=1\n",
+            "Environment=PYTHONUNBUFFERED=1\nEnvironment=X=1\n"))
+    assert RU.sync_installed(unit_cfg, run=UnitSystemd()) is True
+    assert main.read_text() == (extra if change == "added" else plain)
+    assert _records(unit_cfg)[0]["kind"] == "runner_unit_updated"
+
+
+@pytest.mark.parametrize("why", ["pid", "env", "no unit", "hand-written"])
+def test_sync_refuses(unit_cfg, monkeypatch, why):
+    old = _old(RU.render_unit(nw_bin=NW, env=ENV))
+    if why == "hand-written":
+        old = "# mine\n" + old
+    if why != "no unit":
+        _installed_units(main=old, failed=False)
+    if why == "env":
+        monkeypatch.delenv(RU.UNIT_ENV)
+    sc = UnitSystemd(main_pid=1 if why == "pid" else None)
+    assert RU.sync_installed(unit_cfg, run=sc) is False
+    assert not set(sc.calls) - {"show"}
+    if why != "no unit":
+        assert RU.unit_path().read_text() == old
+    assert not RU.unit_path(RU.FAILED_UNIT_NAME).exists()
+    assert [r["kind"] for r in _records(unit_cfg)] == (
+        ["runner_unit_foreign"] if why == "hand-written" else [])
+
+
+def test_sync_judges_a_hand_written_failed_unit_on_its_own(unit_cfg):
+    new = RU.render_unit(nw_bin=NW, env=ENV)
+    main, failed = _installed_units(main=_old(new), failed="[Unit]\n# mine\n")
+    assert RU.sync_installed(unit_cfg, run=UnitSystemd()) is True
+    assert main.read_text() == new and failed.read_text() == "[Unit]\n# mine\n"
+    assert [r["kind"] for r in _records(unit_cfg)] == ["runner_unit_foreign",
+                                                      "runner_unit_updated"]
+
+
+def _inject(step, monkeypatch):
+    """Make `step` fail; returns the fake `run`."""
+    if step == "read":
+        real = Path.read_bytes
+
+        def read_bytes(self):
+            if self.name == "nw-runner-failed.service":
+                raise PermissionError("cannot read")
+            return real(self)
+        monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    elif step == "round trip":
+        real_render = RU.render_unit                      # every pass changes the nw path again
+        monkeypatch.setattr(RU, "render_unit",
+                            lambda *, nw_bin, env: real_render(nw_bin=nw_bin + "x", env=env))
+    elif step == "write":
+        real_write = RU._write
+
+        def write(path, text):
+            # the second file's new text: the first one is already rewritten and must go back
+            if path.name == "nw-runner-failed.service":
+                raise OSError("disk full")
+            real_write(path, text)
+        monkeypatch.setattr(RU, "_write", write)
+    return UnitSystemd(fail=step if step in ("verify", "daemon-reload", "restart") else None)
+
+
+@pytest.mark.parametrize("step", ["read", "round trip", "verify", "write", "daemon-reload",
+                                  "restart"])
+def test_sync_failure_keeps_the_old_units_and_mails_the_conductor_once(unit_cfg, monkeypatch,
+                                                                       step):
+    old_main = _old(RU.render_unit(nw_bin=NW, env=ENV))
+    old_failed = RU.render_failed_unit(nw_bin=NW, env=ENV).replace("oneshot", "simple")
+    main, failed = _installed_units(main=old_main, failed=old_failed)
+    sent = []
+    monkeypatch.setattr(ESC, "notify", lambda *a, **k: sent.append(a))
+    with monkeypatch.context() as broken:
+        sc = _inject(step, broken)
+        for _ in range(2):                                 # the second start retries
+            assert RU.sync_installed(unit_cfg, run=sc) is False
+    assert main.read_text() == old_main and failed.read_text() == old_failed
+    assert [(r["kind"], r["step"]) for r in _records(unit_cfg)] == [
+        ("runner_unit_update_failed", step)] * 2
+    [mail] = _mail(unit_cfg, "conductor")
+    assert mail["kind"] == "info" and mail["from"] == "conductor"
+    assert mail["text"].startswith("Runner unit update failed") and f"`{step}`" in mail["text"]
+    assert ("Do not run `nw queue install`" in mail["text"]) is (step in ("round trip", "verify"))
+    assert ("nw queue restart" in mail["text"]) is (step not in ("round trip", "verify"))
+    assert ESC.list_all(unit_cfg) == [] and _mail(unit_cfg, "human") == [] and sent == []
+    assert RU._notice_path(unit_cfg).exists()
+    assert RU.sync_installed(unit_cfg, run=UnitSystemd()) is True
+    assert not RU._notice_path(unit_cfg).exists()
+
+
+def test_sync_removes_a_new_failed_unit_when_the_reload_fails(unit_cfg):
+    _, failed = _installed_units(failed=False)
+    assert RU.sync_installed(unit_cfg, run=UnitSystemd(fail="daemon-reload")) is False
+    assert not failed.exists()
+
+
+def test_sync_skips_verify_without_the_binary_and_survives_a_hang(unit_cfg):
+    new = RU.render_unit(nw_bin=NW, env=ENV)
+    main, _ = _installed_units(main=_old(new))
+
+    def hang(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, 1)
+    assert RU.sync_installed(unit_cfg, run=hang) is False and main.read_text() == _old(new)
+    sc = UnitSystemd()
+
+    def no_analyze(argv, **kw):
+        if argv[0] == "systemd-analyze":
+            raise FileNotFoundError(argv[0])
+        return sc(argv, **kw)
+    assert RU.sync_installed(unit_cfg, run=no_analyze) is True and main.read_text() == new
+
+
+def test_sync_sends_again_after_a_failed_send(unit_cfg, monkeypatch):
+    _installed_units(main=_old(RU.render_unit(nw_bin=NW, env=ENV)))
+    with monkeypatch.context() as broken:
+        broken.setattr(M, "send", lambda *a, **k: (_ for _ in ()).throw(OSError("full")))
+        assert RU.sync_installed(unit_cfg, run=UnitSystemd(fail="verify")) is False
+    assert not RU._notice_path(unit_cfg).exists()
+    assert _records(unit_cfg)[-1]["kind"] == "runner_unit_notice_failed"
+    assert RU.sync_installed(unit_cfg, run=UnitSystemd(fail="verify")) is False
+    assert len(_mail(unit_cfg, "conductor")) == 1
+
+
+def _run_queue(cfg, monkeypatch, sc, **kw):
+    """`queue.run` with the unit check going to `sc`; returns the ticks asked for."""
+    real, ticked = RU.sync_installed, []
+    monkeypatch.setattr(RU, "sync_installed", lambda c: real(c, run=sc))
+
+    def tick(*a, **k):
+        ticked.append(list(sc.calls))
+        os.kill(os.getpid(), signal.SIGTERM)
+        return Q.TickReport()
+    monkeypatch.setattr(Q, "tick", tick)
+    Q.run(cfg, poll_interval_s=0.01, **kw)
+    return ticked
+
+
+def test_queue_run_stops_for_the_restart_before_any_tick(unit_cfg, monkeypatch):
+    _installed_units(main=_old(RU.render_unit(nw_bin=NW, env=ENV)))
+    sc = UnitSystemd(on_restart=lambda: os.kill(os.getpid(), signal.SIGTERM))
+    assert _run_queue(unit_cfg, monkeypatch, sc) == []
+    assert "restart" in sc.calls
+    assert [r["reason"] for r in _records(unit_cfg, "stop")] == ["signal"]
+    assert _records(unit_cfg, "runner_unit_restart_missed") == []
+
+
+def test_queue_run_goes_on_when_the_restart_never_comes(unit_cfg, monkeypatch):
+    _installed_units(main=_old(RU.render_unit(nw_bin=NW, env=ENV)))
+    monkeypatch.setattr(RU, "RESTART_WAIT_S", 0.05)
+    sc = UnitSystemd()
+    [calls] = _run_queue(unit_cfg, monkeypatch, sc)
+    assert "restart" in calls                              # checked before the first tick
+    assert len(_records(unit_cfg, "runner_unit_restart_missed")) == 1
+
+
+@pytest.mark.parametrize("kw", [{"once": True}, {"max_ticks": 1}])
+def test_queue_run_leaves_the_unit_alone_outside_the_long_lived_loop(unit_cfg, monkeypatch, kw):
+    old = _old(RU.render_unit(nw_bin=NW, env=ENV))
+    main, _ = _installed_units(main=old)
+    sc = UnitSystemd()
+    assert len(_run_queue(unit_cfg, monkeypatch, sc, **kw)) == 1
+    assert sc.calls == [] and main.read_text() == old
+
+
+def test_conductor_skill_has_the_runner_unit_rule():
+    text = (Path(__file__).resolve().parent.parent / "skills" / "nw-conduct"
+            / "SKILL.md").read_text(encoding="utf-8")
+    row = next(ln for ln in text.splitlines() if ln.startswith("| `message.runner_unit` |"))
+    assert "starts `Runner unit update failed`" in row
+    assert "do not run `nw queue install`" in row and "`nw queue restart`" in row
+    assert "**Upgrade steps are never put to the human.**" in text

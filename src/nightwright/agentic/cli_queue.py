@@ -2545,7 +2545,8 @@ def attach(queue_group):
         the unit is refused: stop it first (`nw queue stop --yes`), or the unit's start would
         fail on the lease until systemd gives up. Credentials come from agentic.credentials (pass), never from
         the unit. From then on `nw queue run --detach`, `stop` and `restart` go through
-        systemctl --user. Logs: journalctl --user -u nw-runner.service -f."""
+        systemctl --user. The runner updates an installed unit by itself when it starts and the
+        unit text changed in the code (SPEC-0767), keeping the installed nw path and environment. Logs: journalctl --user -u nw-runner.service -f."""
         import shutil
         from pathlib import Path
         from . import runner_unit as RU

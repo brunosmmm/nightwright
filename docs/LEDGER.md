@@ -438,7 +438,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0764](./specs/0764-order-tracking-reads-the-done-commits-once.md) | Order tracking looks at the git history once, not once per finished spec | feature | in-progress | — | 2026-12-27 |
-| [SPEC-0767](./specs/0767-a-changed-runner-unit-is-installed-without-asking.md) | A changed runner unit is installed and the runner restarted without asking the human | feature | accepted | M9: agentic workflow | 2026-12-27 |
 
 ## Done
 
@@ -1126,6 +1125,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0762](./specs/0762-an-order-counts-a-part-whose-idea-was-closed-as-a.md) | An order follows a folded idea to the idea it went into and leaves out a dropped one | feature | done (pending post-merge: AC10) | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0763](./specs/0763-a-spec-closed-without-code-is-served.md) | A spec closed without code counts as served, and a finished part waits for nobody | feature | done | — | 2026-12-27 |
 | [SPEC-0765](./specs/0765-ask-for-the-cursor-key-only-when-needed.md) | Ask for the Cursor key only when something runs on Cursor | feature | done | — | 2026-12-27 |
+| [SPEC-0767](./specs/0767-a-changed-runner-unit-is-installed-without-asking.md) | A changed runner unit is installed and the runner restarted without asking the human | feature | done | M9: agentic workflow | 2026-12-27 |
 
 ## Superseded / rejected
 
