@@ -2,9 +2,10 @@
 id: SPEC-0803
 title: Turn on agent test runs for nightwright
 short_title: "Agent test runs on for nightwright"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1935
 parent: SPEC-0552
 kind: feature
