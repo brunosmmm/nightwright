@@ -1,0 +1,239 @@
+---
+id: SPEC-0775
+title: A resume updates a parked campaign's branch
+short_title: "A resume updates the parked branch"
+status: proposed
+owner: user
+created: 2026-12-27
+source_idea: IDEA-1858
+parent: SPEC-0651
+kind: feature
+milestone: "M9: agentic workflow"
+tags: [agentic, queue, resume]
+depends_on: [SPEC-0768, SPEC-0668]
+---
+
+## Context
+
+A parked campaign's branch falls behind the base.
+[SPEC-0668](./0668-a-campaign-queued-after-another-dependency-starts.md) rebases it only when the
+open step reopens the checkout. `nw queue resume` into an active state skips open, so the next
+step runs on the old base until the close step rebases. SPEC-0668 records one case: a campaign 165
+commits behind was resumed to `GATING` without the newer test gates. No command updates such a
+branch, so the conductor either asks the user or merges the base by hand.
+
+[SPEC-0768](./0768-no-command-updates-a-parked-campaign-s-branch.md) already refuses a resume on a
+half-merged or wrongly dirty worktree. This spec is the second part of IDEA-1788.
+
+## Goals / Non-goals
+
+**Goals**
+- After a resume, the state's own step runs on a branch that contains the current base.
+- A conflict is handled by the same resolver, limits and cost cap as at close.
+- No uncommitted work and no campaign commit is lost, and the ledger records the update.
+- A review never covers a head that the update changed and no gate has seen.
+- The conductor handles an update park without asking the user.
+
+**Non-goals**
+- Updating on a resume to `CLOSING` (the close step rebases) or `QUEUED` (the open step does,
+  SPEC-0668).
+- Campaigns of kind `merge`, `split`, `revert` or a red-main kind.
+- Paths out of `PARKED` that are not a resume: the `config_invalid` recovery and the resume phase
+  of `nw queue restart`. They keep an update that is already pending and request none.
+- Running campaigns that were never parked.
+- How a resolver run during a `GATING` update counts against the campaign limit (IDEA-1853).
+- The verification of a resolution on a branch with a merge commit (IDEA-1859).
+
+## Decision
+
+A resume of an opened campaign into `SPEC_WRITING`, `SPEC_REVIEW`, `IMPLEMENTING`, `GATING`,
+`REVIEWING` or `DIVERGENCE_TRIAGE` records `base_update` in the campaign state. While it is set,
+the queue runs a step `update` before the state's own step: it brings the branch onto the current
+base as the open step does, and hands a conflict to the close step's conflict resolver. A
+`REVIEWING` campaign whose head changed is gated before it is reviewed. A failed update parks with
+`resume_to` the state the campaign was in.
+
+## Design
+
+### Requesting the update
+
+`queue.apply_resume` and `queue._waive_spec_review_finish` set `state["base_update"]`, in the same
+locked write as the transition, when all of these hold:
+
+- the target is one of the six states above;
+- the kind is not `merge`, `split`, `revert` or in `RM.RED_KINDS`;
+- the checkout is on disk (`<repo.worktree>/.git` exists).
+
+Every `apply_resume` caller gets this: CLI, TUI, dashboard, federation, park judge, the queue's
+automatic resumes and the advisory waiver. A resume that waits for a slot (`WAITING`) keeps the
+record until the campaign enters the target.
+
+`base_update` is `{from_head, resolve, resolve_attempts, resolve_failed,
+resolve_last_verified}`. `from_head` is the worktree HEAD at the resume. A resume that finds a
+`base_update` (an earlier attempt parked) keeps its `from_head` and clears the resolver fields, as
+a new entry into `CLOSING` does. A transition to `CLOSING` or `QUEUED` clears the record. A park
+keeps it. It is cleared by writing `None`, and is among the keys `_apply` copies.
+
+### Planning and running
+
+`plan_step` checks `base_update` after the park request and the terminal, `PARKED`, `QUEUED` and
+`OPENING` cases, and before every per-state rule. In the six states it returns:
+
+- `resolve` when `base_update.resolve` is set, with the same `_cap_blocks` check and
+  `_resolver_allowance` as in `CLOSING`; a blocked run parks `cost_cap` with `resume_to` the state;
+- otherwise `update`.
+
+`update` has no persona. It runs where the open step runs.
+
+### The update step
+
+1. When the worktree has an unfinished git operation or unmerged files, or the campaign branch is
+   not checked out there, fail. Nothing is aborted.
+2. Resolve the start ref with `_open_start` (under `pr` and `draft-pr` this fetches).
+3. When the branch lacks the start ref and tracked files have uncommitted changes, commit them
+   (`git add -u`, message `nw(<id>): leftover changes before base update`) and record a `commit`
+   event. Untracked files are left alone. A failed commit fails the step. A branch that is not
+   behind keeps its changes uncommitted for the next implementer.
+4. Rebase, run setup and regeneration, and set `repo.base_sha_at_open` as
+   `_refresh_resumed_checkout` does (SPEC-0668 steps 2 to 5), including `merge.regenerate`, the
+   implicit ledger entry and the emptying of `review_heads`. The helper is shared: it reports a
+   conflict as data (paths, start ref, its sha, the pre-rebase head), which the open step still
+   turns into its failure. Its rebase finding names the resume instead of the open.
+5. On success set `repo.head` to the worktree HEAD and clear `base_update`. The state's own step
+   is planned next. A branch that needed nothing is not rewritten.
+6. When the state is `REVIEWING` and HEAD differs from `base_update.from_head`, transition to
+   `GATING` instead. A green gate leads to `REVIEWING` and a fresh review; a red one takes the
+   normal gate routing. A hand rebase made after a parked attempt counts as a changed head.
+
+### Conflicts
+
+A conflict is dispatched with `_dispatch_resolver`'s rules: `merge.resolver`,
+`MAX_RESOLVE_ATTEMPTS`, `MAX_RESOLVE_RUNS`, the pinned target sha and `pre_head` (the head after
+the leftover commit). The resolver record and its counters live in `base_update` during an update
+and in `closing` at close. One helper returns that container, and dispatch, plan, run, apply,
+`personas.resolve_context` and the cost allowance use it. Wherever the resolver path now names
+`CLOSING` as the state to stay in or to resume to (verified, failed with budget left, usage pause,
+step error, parks), it uses the campaign's current state.
+
+After a verified resolution the next step is `update` again: it finds the branch current, or
+rebases onto a base that moved, then runs setup and regeneration.
+
+A running resolver survives a runner restart and is adopted as at close (SPEC-0750).
+`restart._parks` does not park a campaign with `base_update.resolve`. Tick logic that takes a
+`GATING` campaign to be waiting for its gate (re-gate ordering, gate slots) skips one whose next
+step is `update` or `resolve`.
+
+### Failures
+
+All have `resume_to` the state the campaign was in.
+
+| Case | Park |
+|---|---|
+| Conflict with the resolver opted out, or its budget spent by failed runs | `rebase_conflict` |
+| `MAX_RESOLVE_RUNS` spent and the last run verified | `base_moving` (the automatic resumes of SPEC-0302 apply) |
+| Leftover operation, wrong checkout, fetch, commit, other git failure, setup or regeneration | `open_failed` |
+
+A project profile or config error keeps the `config_invalid` path. No new park reason, config key
+or ledger event type.
+
+### Skill
+
+`skills/nw-conduct/SKILL.md` states:
+
+- A branch behind the base on a parked campaign is updated by `nw queue resume`. The conductor
+  resumes such a park on its own and never asks the user whether to bring the base in (decided by
+  steward:Meta-Tools on 2026-12-27).
+- The conductor, and any sub-agent it sends, never updates a campaign branch with raw
+  `git merge`, `git rebase` or `git pull`. Finishing or aborting a leftover operation as SPEC-0768
+  requires is still a repair.
+- An open escalation that only asked about such a merge is withdrawn with
+  `nw escalations withdraw`, and the campaign is resumed.
+- A `rebase_conflict` park is resumed to its `resume_to`, not always to `CLOSING`. The row's
+  other rules for a resolver that failed stay; an escalation is about the conflict's content.
+
+## Alternatives considered
+
+- **Rebase inside `nw queue resume`** — the command would block on fetch, setup and a resolver,
+  and dashboard and federation resumes would time out.
+- **Resume through `QUEUED` and the open step** — the open step picks the next state from the spec
+  status, so the park's target would be lost, and a conflict there only parks.
+- **Request the update only when the branch is behind at resume time** — the base can move while
+  the campaign waits for a slot, and `pr` policies would need a fetch inside the resume.
+- **Merge the base into the branch** — the close step would flatten the merge and replay the
+  conflicts.
+
+## Acceptance criteria
+
+- [ ] A resume of an opened campaign into each of the six states, also after a spec-review waiver,
+      sets `base_update`, and the next planned step is `update`. The same holds after a wait for a
+      slot.
+- [ ] A resume into `CLOSING` or `QUEUED`, of a `merge`, `split`, `revert` or red-main campaign, or
+      without a checkout on disk, sets no `base_update` and behaves as before.
+- [ ] A behind branch is rebased before the state's step, keeps the campaign commits, runs setup
+      and regeneration, sets `base_sha_at_open`, and the ledger holds a finding with the behind
+      count and the old and new heads. Under `pr` it lands on the fetched `<remote>/<base>`.
+- [ ] A current branch is not rewritten, and setup does not run when `base_sha_at_open` equals the
+      fork point.
+- [ ] On a behind branch, uncommitted tracked changes are committed before the rebase with a
+      `commit` event, and untracked files are left as they were.
+- [ ] A conflict runs the resolver in the campaign's state; a verified result continues to that
+      state's step with setup and regeneration done.
+- [ ] A conflict with the resolver opted out or failed out parks `rebase_conflict`, spent runs
+      with a verified last one park `base_moving`, and the cost cap parks `cost_cap` under the
+      same allowance as at close. Each has `resume_to` the state, and the branch is at the
+      pre-rebase head.
+- [ ] A resolver running during an update is adopted by a new runner, and `nw queue restart` does
+      not park that campaign.
+- [ ] Leftover operation, failed fetch, failed setup and failed regeneration park `open_failed`
+      with `resume_to` the state; the next resume runs setup and regeneration again.
+- [ ] A `REVIEWING` target whose head changed is gated and then reviewed, also when an earlier
+      update attempt parked. An unchanged head goes straight to review.
+- [ ] `skills/nw-conduct/SKILL.md` states the four rules under *Skill*.
+
+## Test plan
+
+- **Automated tests:** `tests/test_queue_resume_update.py` (new,
+  `pytestmark = pytest.mark.fast`), real git in temporary repos, a temporary data dir, a stubbed
+  persona runner and a counted `_run_worktree_setup`:
+  - each of the six targets, the spec-review waiver and a resume that waits for a slot: record set,
+    `update` planned;
+  - the excluded targets, kinds and a missing checkout: no record;
+  - behind branch (rebase, setup, base sha, finding), current branch, `pr` policy with a bare
+    remote;
+  - leftover tracked and untracked files on behind and current branches;
+  - conflict: verified resolution, `merge.resolver: false`, two failed runs, spent runs with a
+    verified last one, cost cap, adoption by a new pool, restart parking;
+  - leftover rebase, unreachable remote, setup and regeneration failing once then succeeding;
+  - `REVIEWING` with a changed head (gate, then review), after a parked attempt and a hand rebase,
+    and with an unchanged head.
+  `tests/test_skills.py` asserts the skill text. `tests/test_queue_conflict_resolve.py` covers
+  the shared helper at open and at close and passes unchanged. Existing tests that resume a
+  campaign with a real checkout and expect the state's step at once are updated for the `update`
+  step. `python3 tools/test_tiers.py --check` exits 0.
+- **Manual verification:** none before merge; the tests use real git. Do not run them against the
+  live `NW_DATA_DIR` or existing campaign worktrees.
+- **Regression guard:** the SPEC-0668 open tests, the close-step resolver tests (SPEC-0221,
+  SPEC-0303, SPEC-0750) and the SPEC-0768 refusal tests pass; the queue's gates run the fast, tui
+  and integration suites.
+
+## Rollout / migration
+
+No data migration and no config. It takes effect when the runner restarts on the new code. A state
+without `base_update` behaves as before, so campaigns resumed earlier are not updated until their
+next resume.
+
+## Split remainders
+
+None.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
