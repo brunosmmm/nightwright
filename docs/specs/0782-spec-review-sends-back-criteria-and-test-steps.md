@@ -2,9 +2,10 @@
 id: SPEC-0782
 title: Spec review sends back criteria and test steps the implementer may not carry out
 short_title: "Spec review: only doable criteria"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1871
 parent: SPEC-0552
 kind: feature
