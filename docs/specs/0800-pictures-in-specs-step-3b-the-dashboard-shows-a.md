@@ -181,7 +181,7 @@ places), and its arrows are drawn, redrawn and scrolled in a frame as for a desi
       attribute, the content security policy is unchanged, and `index.html` loads `map_view.js` before `ideas_reader.js`.
 - [x] In a browser, each link of the fixture map has its arrow, the page does not scroll sideways at a phone width, and box
       colors differ between the light and dark themes.
-- [ ] (post-merge) The live dashboard's map of nightwright looks like the mockup's in light and dark, on a desktop and a
+- [x] (post-merge) The live dashboard's map of nightwright looks like the mockup's in light and dark, on a desktop and a
       phone, with readable arrows and labels. Check: open "System map" on the running dashboard, select a part and open Agent
       runs, and compare with the page built by `docs/design/spec-pictures/build.py`.
 
@@ -256,11 +256,11 @@ None.
 
 ## Post-merge checks
 
-- AC12 — pending — IDEA-1929-20261227-2077 — open "System map" on the running dashboard, select a part and open Agent runs, and compare with the page built by `docs/design/spec-pictures/build.py`.
+- AC12 — passed 2026-12-27 — IDEA-1929-20261227-2077 — open "System map" on the running dashboard, select a part and open Agent runs, and compare with the page built by `docs/design/spec-pictures/build.py`. — evidence: 2026-12-27, live dashboard at f551008 (after IDEA-1943 / SPEC-0805): the whole system, Queue selected, and the inside of Agent runs match the mockup's places and arrows on the desktop; on a 390 px phone the map starts at the left edge and scrolls inside its frame.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.

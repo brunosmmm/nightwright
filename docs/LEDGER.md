@@ -434,7 +434,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0788](./specs/0788-pictures-in-specs-step-2-nightwright-s-system-map.md) Pictures in specs, step 2: nightwright's system map and its check — done
   - [x] [SPEC-0791](./specs/0791-pictures-in-specs-step-4-agents-write-check-and.md) Pictures in specs, step 4: agents write, check and correct the pictures — done (pending post-merge: AC8)
   - [x] [SPEC-0796](./specs/0796-pictures-in-specs-step-3-the-dashboard-draws.md) Pictures in specs, step 3a: the dashboard draws an idea's part line and pictures — done
-  - [x] [SPEC-0800](./specs/0800-pictures-in-specs-step-3b-the-dashboard-shows-a.md) Pictures in specs, step 3b: the dashboard shows a project's system map — done (pending post-merge: AC12)
+  - [x] [SPEC-0800](./specs/0800-pictures-in-specs-step-3b-the-dashboard-shows-a.md) Pictures in specs, step 3b: the dashboard shows a project's system map — done
   - [x] [SPEC-0801](./specs/0801-pictures-on-a-phone-start-too-far-right-and-are.md) Pictures on a phone start at the left edge and are not cut off — done
   - [x] [SPEC-0805](./specs/0805-system-map-place-the-boxes-as-in-the-approved.md) System map: place the boxes as in the approved mockup — done
 
@@ -1187,7 +1187,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0797](./specs/0797-ideas-page-shows-hours-old-data-on-the-first.md) | Ideas page: the server builds the ideas data once after it starts | feature | done (pending post-merge: AC9) | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0798](./specs/0798-campaign-agents-can-run-their-heavy-tests-browser.md) | Campaign agents can run their heavy tests (browser tests, whole-suite runs) on the worker box | feature | done (pending post-merge: AC12) | — | 2026-12-27 |
 | [SPEC-0799](./specs/0799-show-queue-order-suggestions-on-the-dashboard.md) | Show queue order suggestions on the dashboard | feature | done | — | 2026-12-27 |
-| [SPEC-0800](./specs/0800-pictures-in-specs-step-3b-the-dashboard-shows-a.md) | Pictures in specs, step 3b: the dashboard shows a project's system map | feature | done (pending post-merge: AC12) | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0800](./specs/0800-pictures-in-specs-step-3b-the-dashboard-shows-a.md) | Pictures in specs, step 3b: the dashboard shows a project's system map | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0801](./specs/0801-pictures-on-a-phone-start-too-far-right-and-are.md) | Pictures on a phone start at the left edge and are not cut off | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0803](./specs/0803-turn-on-agent-test-runs-for-nightwright.md) | Turn on agent test runs for nightwright | feature | done | — | 2026-12-27 |
 | [SPEC-0804](./specs/0804-dependency-cache-for-agent-test-jobs.md) | Dependency cache for agent test jobs | feature | done (pending post-merge: AC13) | — | 2026-12-27 |
