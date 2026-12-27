@@ -194,7 +194,7 @@ has computed once; until then `blocker_no_time` reads `something ahead of it has
 
 ## Split remainders
 
-- Show why a landing time moved and how past forecasts did — on the home page and the roadmap page, a campaign's last change reasons (`forecast.changed`) and the past error (`forecast.accuracy`), which the web API already carries; the approved mockup of 2026-12-27 draws neither, so it starts with a mockup the human approves (needs: this) (project: Meta-Tools)
+- IDEA-1879 — Show why a landing time moved and how past forecasts did — on the home page and the roadmap page, a campaign's last change reasons (`forecast.changed`) and the past error (`forecast.accuracy`), which the web API already carries; the approved mockup of 2026-12-27 draws neither, so it starts with a mockup the human approves (needs: this) (project: Meta-Tools)
 
 ## Post-merge checks
 
