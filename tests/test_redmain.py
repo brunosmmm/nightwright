@@ -939,10 +939,10 @@ def test_sentinel_status_text_says_fix_merged_re_checking(w, monkeypatch):
     assert "re-check: cadence job tui, started 2026-11-04T12:01:00+00:00" in text()
 
 
-@pytest.mark.parametrize("red,fixes,over", [(True, True, True), (True, False, False),
-                                            (False, True, False)])
-def test_a_fixes_red_merge_takes_one_slot_over_full_slots(w, monkeypatch, red, fixes, over):
-    """SPEC-0708: held closes can fill every slot; the fix they wait for must still start."""
+@pytest.mark.parametrize("red,fixes", [(True, True), (True, False), (False, True)])
+def test_a_merge_request_needs_no_slot(w, monkeypatch, red, fixes):
+    """SPEC-0772 replaces SPEC-0708's one-over: a held close holds no slot and a merge request
+    needs none, so the fix for a red project starts with every slot held."""
     from nightwright.agentic import queue as Q
     cfg, root = w["cfg"], w["root"]
     if red:
@@ -958,4 +958,4 @@ def test_a_fixes_red_merge_takes_one_slot_over_full_slots(w, monkeypatch, red, f
             "state": "QUEUED", "created_at": store.now_iso(), "merge": {},
             "repo": {"root": str(root), "branch": "main"}, "profile": "balanced"})
     Q.tick(cfg)
-    assert len(opened) == int(over), "one over, not two"
+    assert opened == ["MERGE-1", "MERGE-2"]

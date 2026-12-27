@@ -50,6 +50,8 @@ def camp(cfg, cid, state, n=None, *, age=30, project="Meta-Tools", **extra):
     if n is not None:
         st["spec_id"] = f"SPEC-{n:04d}"
         st["spec"] = {"rel_path": f"docs/specs/{n:04d}-s{n}.md", "internal": True}
+    if Q.needs_claude({"state": state, **extra}):          # SPEC-0772: with its grant
+        extra.setdefault("slot", {"since": NOW.isoformat()})
     _campaign(cfg, cid, state, NOW, created_min=age, project=project, **{**st, **extra})
     return cid
 

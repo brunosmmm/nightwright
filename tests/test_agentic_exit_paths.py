@@ -818,24 +818,47 @@ def test_draining_tick_admits_while_a_gate_blocks_exec(tmp_path, monkeypatch):
     assert stop["reason"] == "code_changed"
 
 
+def _idle_holders(monkeypatch):
+    """SPEC-0772: grant holders (SPEC_WRITING with a `slot`) that start nothing until the drain,
+    which then defers their in-process step."""
+    seen = {}
+    tick, plan = Q._tick, Q.plan_step
+
+    def spy(*a, **kw):
+        seen["draining"] = kw.get("draining")
+        return tick(*a, **kw)
+
+    def planned(st, *a, **kw):
+        if st.get("state") != "SPEC_WRITING":
+            return plan(st, *a, **kw)
+        return Q.Step("write_spec", persona="spec_writer") if seen.get("draining") \
+            else Q.Step("none")
+
+    monkeypatch.setattr(Q, "_tick", spy)
+    # write_spec may start in the restart window (SPEC-0678); keep it shut
+    monkeypatch.setattr(Q.StepPool, "restart_window_open", lambda self: False)
+    monkeypatch.setattr(Q, "plan_step", planned)
+
+
 def test_admission_blocked_journaled_once_per_change(tmp_path, monkeypatch):
     """SPEC-0268: full slots with a ready item waiting give one `admission_blocked` record per
     distinct (ready, holders, deferred) set; a draining tick's skipped close is `deferred`."""
     repo, cfg, a = gate_world(tmp_path, monkeypatch)
     for i in (2, 3, 4):
         _second_spec(repo, f"SPEC-000{i}", f"docs/specs/000{i}-x.md")
-    cfg["agentic"]["profiles"]["balanced"]["slots"] = 1      # SPEC-0395: A's GATING holds none; B's CLOSING fills it
+    cfg["agentic"]["profiles"]["balanced"]["slots"] = 1      # A's GATING holds none; B's grant fills it (SPEC-0772)
     runner = Det(cfg)
     runner.release.set()
+    _idle_holders(monkeypatch)
     seen, calls = {"n": 0}, []
     monkeypatch.setattr(Q, "code_changes", lambda r, since: (
         ("newsha", ["src/nightwright/x.py"]) if "changed" in seen else (since, [])))
     monkeypatch.setattr(Q, "_EXEC", lambda exe, argv, env: calls.append(1))
 
-    def hold(spec):                        # a CLOSING holder, made before the next tick
+    def hold(spec):                        # a grant holder, made before the next tick
         cid = added(cfg, monkeypatch, spec)
         st = S.read_state(cfg, cid)
-        st["state"] = "CLOSING"
+        st.update(state="SPEC_WRITING", slot={"since": S.now_iso()})
         S.write_state(cfg, cid, st)
         return cid
 
@@ -863,10 +886,10 @@ def test_admission_blocked_journaled_once_per_change(tmp_path, monkeypatch):
     (rec,) = first
     assert rec["ready"] == [seen["c"]] and rec["slots"] == 1 and rec["occupied"] == 1
     assert rec["draining"] is True
-    held = {h["campaign"]: h for h in rec["holders"]}
-    assert set(held) == {a, seen["b"]} and held[seen["b"]]["state"] == "CLOSING"
-    assert held[seen["b"]]["deferred"] is True and held[a]["deferred"] is False
-    assert len(second) == 2 and {h["campaign"] for h in second[1]["holders"]} == {a, seen["d"]}
+    held = {h["campaign"]: h for h in rec["holders"]}              # grant holders only: not A
+    assert set(held) == {seen["b"]} and held[seen["b"]]["state"] == "SPEC_WRITING"
+    assert held[seen["b"]]["deferred"] is True
+    assert len(second) == 2 and {h["campaign"] for h in second[1]["holders"]} == {seen["d"]}
 
 
 def test_admission_blocked_journaled_again_when_the_condition_recurs(tmp_path, monkeypatch):
@@ -875,24 +898,25 @@ def test_admission_blocked_journaled_again_when_the_condition_recurs(tmp_path, m
     repo, cfg, a = gate_world(tmp_path, monkeypatch)
     for i in (2, 3):
         _second_spec(repo, f"SPEC-000{i}", f"docs/specs/000{i}-x.md")
-    cfg["agentic"]["profiles"]["balanced"]["slots"] = 1      # SPEC-0395: A's GATING holds none; B's CLOSING fills it
+    cfg["agentic"]["profiles"]["balanced"]["slots"] = 1      # A's GATING holds none; B's grant fills it (SPEC-0772)
     runner = Det(cfg)
     runner.release.set()
+    _idle_holders(monkeypatch)
     seen, calls = {"n": 0}, []
     monkeypatch.setattr(Q, "code_changes", lambda r, since: (
         ("newsha", ["src/nightwright/x.py"]) if "changed" in seen else (since, [])))
     monkeypatch.setattr(Q, "_EXEC", lambda exe, argv, env: calls.append(1))
 
-    def set_state(cid, state):
+    def set_state(cid, state, **fields):
         st = S.read_state(cfg, cid)
-        st["state"] = state
+        st.update(state=state, **fields)
         S.write_state(cfg, cid, st)
 
     def on_tick(report):
         if "changed" not in seen and pid_file(tmp_path):         # A is in its held gate
             seen["changed"] = True
             seen["b"] = added(cfg, monkeypatch, "SPEC-0002")
-            set_state(seen["b"], "CLOSING")
+            set_state(seen["b"], "SPEC_WRITING", slot={"since": S.now_iso()})
             seen["c"] = added(cfg, monkeypatch, "SPEC-0003")     # ready, no slot
             return
         if "changed" not in seen:
@@ -926,13 +950,17 @@ def test_admission_blocked_non_draining_has_no_deferred_holders(tmp_path, monkey
     runner = Det(cfg)
     runner.release.set()
     seen = {"n": 0}
+    plan = Q.plan_step
+    monkeypatch.setattr(Q, "plan_step", lambda st, *a, **kw: Q.Step("none")   # the holder stays put
+                        if st["id"] == seen.get("h") else plan(st, *a, **kw))
 
     def on_tick(report):
         if "b" not in seen and pid_file(tmp_path):               # A is in its held gate
-            h = added(cfg, monkeypatch, "SPEC-0003")             # a CLOSING holder takes the slot
+            h = added(cfg, monkeypatch, "SPEC-0003")             # a grant holder takes the slot
             st = S.read_state(cfg, h)
-            st["state"] = "CLOSING"
+            st.update(state="IMPLEMENTING", slot={"since": S.now_iso()})
             S.write_state(cfg, h, st)
+            seen["h"] = h
             seen["b"] = added(cfg, monkeypatch, "SPEC-0002")
         if "b" in seen:
             seen["n"] += 1

@@ -1032,6 +1032,8 @@ def stuck_items(cfg, now, sett) -> list[dict]:
         if not run and PG.held_by(cfg, st, now, holds,      # SPEC-0345: held by the gate
                                  cap_mute_max_s=PG.CAP_MUTE_MAX_S):
             continue
+        if not run and st.get("slot_wait"):     # SPEC-0772: it waits for a slot
+            continue
         limit = sett["stuck_after_s"]
         if state in _PERSONA_STATES:
             if run:                                  # in flight: `run_overdue` owns it
@@ -1040,6 +1042,9 @@ def stuck_items(cfg, now, sett) -> list[dict]:
             ended = _latest_age(cfg, cid, "run.end", now)
             if ended is not None:
                 clock = min(clock, ended)
+            granted = _age_s((st.get("slot") or {}).get("since"), now)     # SPEC-0772
+            if granted is not None:
+                clock = min(clock, granted)
         elif state in ("GATING", "CLOSING"):
             if run and (_age_s(run.get("ts"), now) or 0) <= float(run.get("timeout_s") or 1800) \
                     + sett["overdue_grace_s"]:
@@ -1075,12 +1080,24 @@ def stuck_items(cfg, now, sett) -> list[dict]:
 
 
 def _occupied(rows, lease) -> int:
-    """Slots in use (SPEC-0228): campaigns in an active state plus the runner's in-flight
-    ids, the union `_tick` counts as `n_busy`. The watchdog cannot see the pool, so the
-    runner publishes its flights; a parked campaign whose run is still in flight counts.
-    Without `in_flight` (legacy lease, runner down) it is the state rows alone."""
-    from .queue import slot_ids
-    return len(slot_ids(rows, (lease or {}).get("in_flight") or ()))
+    """Slots in use (SPEC-0228, SPEC-0772): grant holders plus the runner's agent-run flights,
+    the union `_tick` counts as `n_busy`. The watchdog cannot see the pool, so the runner
+    publishes `agent_flights`; a parked campaign whose run is still in flight counts. Without
+    it (legacy lease, runner down) it is the state rows alone."""
+    from .queue import _agent_flights, slot_ids
+    return len(slot_ids(rows, _agent_flights(lease)))
+
+
+def _other_counts(cfg, rows, lease, now) -> dict:
+    """SPEC-0772: what the campaigns that hold no slot are doing."""
+    from .queue import slot_summary
+    summary = slot_summary(cfg, rows, lease=lease, now=now)
+    return {k: summary[k] for k in ("testing", "merge_waiting", "slot_waiting")}
+
+
+def _agent_flights_of(lease) -> set:
+    from .queue import _agent_flights
+    return _agent_flights(lease)
 
 
 def _drain_info(lease, now=None) -> dict | None:
@@ -1110,7 +1127,7 @@ def ready_not_admitted_items(cfg, now, sett) -> list[dict]:
     `ready_grace_s`: the age is the younger of the ready age and the free slot (the held lease's
     `slot_freed_at`, SPEC-0268; without one, the ready age alone, so a dead runner still
     alarms). Carries the runner pid, whether its tick has work in flight and the drain info."""
-    from .queue import ACTIVE_STATES, slots_for
+    from .queue import ACTIVE_STATES, held_by_project_cap, slots_for
     rows = store.list_campaigns(cfg)
     active = [r for r in rows if r.get("state") in ACTIVE_STATES]
     slots = slots_for(cfg)
@@ -1127,11 +1144,14 @@ def ready_not_admitted_items(cfg, now, sett) -> list[dict]:
         b = st.get("backlog") or {}
         if st.get("state") != "QUEUED" or b.get("ready") is not True or st.get("park_requested"):
             continue
+        if held_by_project_cap(cfg, st, rows):          # SPEC-0772: not for want of a slot
+            continue
         age = _age_s(b.get("since"), now) or 0
         age_eff = age if freed is None else min(age, freed)
         if age_eff > sett["ready_grace_s"]:
             out.append({"campaign": st["id"], "spec_id": st.get("spec_id"), **_label_kw(st),
                         "ready_for_s": round(age), "active": occupied, "slots": slots,
+                        **_other_counts(cfg, rows, lease, now),
                         "slot_free_s": round(freed) if freed is not None else None,
                         "runner_pid": lease.get("pid") if lease.get("held") else None,
                         "runner_draining": bool(lease.get("held") and lease.get("draining")),
@@ -1144,7 +1164,7 @@ def waiting_not_admitted_items(cfg, now, sett) -> list[dict]:
     """WAITING campaigns (SPEC-0228) that were not resumed although a slot has been free, both
     for longer than `waiting_grace_s`: the age is the younger of the wait and the free slot
     (the runner's `slot_freed_at`). Skipped without a held lease or a `slot_freed_at`."""
-    from .queue import slots_for
+    from .queue import _wants_slot, slots_for
     lease = L.lease_status(cfg, now=now)
     freed = _slot_free_age(lease, now)
     if not lease.get("held") or freed is None:
@@ -1156,17 +1176,21 @@ def waiting_not_admitted_items(cfg, now, sett) -> list[dict]:
         return []
     drain = _drain_info(lease, now)
     out = []
+    flying = _agent_flights_of(lease)
     for st in rows:
-        if st.get("state") != "WAITING" or st.get("park_requested"):
+        ungranted = _wants_slot(st) and st["id"] not in flying      # SPEC-0772
+        if not (st.get("state") == "WAITING" or ungranted) or st.get("park_requested"):
             continue
-        w = st.get("waiting") or {}
+        w = (st.get("slot_wait") if ungranted else st.get("waiting")) or {}
         waited = _age_s(w.get("since"), now)
         if waited is None or min(waited, freed) <= sett["waiting_grace_s"]:
             continue
         out.append({"campaign": st["id"], "spec_id": st.get("spec_id"),
                     "waiting_since": w.get("since"), "waiting_for_s": round(waited),
-                    "slot_free_s": round(freed), "resume_to": w.get("resume_to"),
-                    "active": occupied, "slots": slots, "runner_pid": lease.get("pid"),
+                    "slot_free_s": round(freed),
+                    "resume_to": st.get("state") if ungranted else w.get("resume_to"),
+                    "active": occupied, "slots": slots,
+                    **_other_counts(cfg, rows, lease, now), "runner_pid": lease.get("pid"),
                     "drain": drain})
     return sorted(out, key=lambda r: -r["waiting_for_s"])
 
@@ -1553,8 +1577,13 @@ def watchdog_checks(cfg, now=None) -> list[tuple]:
         if PG.held_by(cfg, r, now, holds,                # SPEC-0345: the dispatch gate holds it
                       cap_mute_max_s=PG.CAP_MUTE_MAX_S):
             continue
+        if r.get("slot_wait") and cid not in running:    # SPEC-0772: it waits for a slot
+            continue
         last = _ledger_facts(cfg, cid).get("active")
         silent = _age_s(last["ts"], now) if last else _age_s(r.get("updated_at"), now)
+        granted = _age_s((r.get("slot") or {}).get("since"), now)        # SPEC-0772
+        if granted is not None and silent is not None:
+            silent = min(silent, granted)
         if r.get("state") == "CLOSING":              # a campaign that just became head
             head_age = _age_s((r.get("closing") or {}).get("head_since"), now)
             if head_age is not None:

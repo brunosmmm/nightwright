@@ -44,6 +44,7 @@ PROJECT_DEFAULTS = {
         "regenerate": [],        # [{path, cmd}]: generated files resolved by regeneration at rebase
         "docs_only_paths": [],   # SPEC-0234: paths no gate reads; [] ⇒ `nw queue merge --docs-only` off
         "resolver": True,        # SPEC-0221: a conflict_resolver persona run before parking rebase_conflict
+        "max_finished": 4,       # SPEC-0772: CLOSING campaigns at which the project starts no new work
         "resolver_allowance_usd": None,  # SPEC-0303: spend over the cap a close may give resolver runs; None ⇒ resolver budget × 2
         "pr": {"labels": [], "reviewers": [], "title_prefix": ""},
     },

@@ -368,7 +368,7 @@ def gather(cfg, *, progress=None) -> tuple:
         progress()
         _add_schedule_facts(entries[state["id"]], state, by_id.get(state["id"]))
     slots = Q.slots_for(cfg)
-    busy = sum(job["take"] == "running" and job["st"].get("state") in Q.SLOT_STATES for job in jobs)
+    busy = sum(job["take"] == "running" and Q.needs_claude(job["st"]) for job in jobs)
 
     merge = {p: _merge_settings(cfg, p) for p in {e["project"] for e in entries.values()}}
     repo_files = _add_files(cfg, entries, states, merge, progress)

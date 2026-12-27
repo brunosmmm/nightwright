@@ -321,7 +321,7 @@ def test_replay_of_episode_34_merges_the_fix_and_none_of_the_others(tmp_path, mo
     held = [_merge(cfg, n) for n in names]
     for _ in range(6):
         Q.tick(cfg)
-    def closing():                      # the campaign slots let two close at a time
+    def closing():                      # held closes take no campaign slot (SPEC-0772)
         states = {c: _state(cfg, c)["state"] for c in held}
         assert set(states.values()) <= {"QUEUED", "OPENING", "CLOSING"}, states
         return [c for c, s in states.items() if s == "CLOSING"]

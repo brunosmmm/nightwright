@@ -1053,6 +1053,11 @@ body.home.phone #h-strip { height: auto; flex-wrap: wrap; padding: 8px 14px; gap
 body.home.phone #h-strip h1 { flex: 1 0 100%; white-space: normal; }
 body.home.phone button.fact { min-height: 44px; min-width: 44px; height: auto; background: var(--card); border: 1px solid var(--line); flex: 1 0 auto; justify-content: center; }
 body.home.phone button.fact.bad { background: var(--c-fail); }
+/* SPEC-0772: the slot counts are a sentence; it wraps where a narrow screen cannot hold it */
+body.home button.fact:has(b.counts) { height: auto; min-height: 28px; min-width: 0; flex-shrink: 1; }
+body.home .fact b.counts { min-width: 0; white-space: normal; text-align: left; }
+body.home:not(.phone) .fact b.counts { max-width: 19rem; font-size: 0.85em; line-height: 1.2; }
+body.home.phone button.fact:has(b.counts) { min-height: 44px; flex: 1 1 100%; }
 body.home.phone button.fact.warn { background: var(--c-wait); }
 body.home.phone button { min-height: 44px; min-width: 44px; }
 body.home.phone a, body.home.phone select { min-height: 44px; min-width: 44px; }

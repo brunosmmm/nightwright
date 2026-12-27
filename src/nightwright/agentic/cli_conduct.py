@@ -198,7 +198,7 @@ def attach(queue_group):
             "[yellow]no conductor armed[/]"
         c = st["counts"]
         console.print(f"[bold]Conduct status[/] · {lease_txt} · {cond} · "
-                      f"active {c['active']} · queued {c['queued']} · parked {c['parked']}")
+                      f"{st['slots']['text']} · queued {c['queued']} · parked {c['parked']}")
         if st["stewards"]:
             console.print("stewards: " + ", ".join(
                 f"{s['address']} (pid {s['pid']}, lag {s['lag']})" for s in st["stewards"]),

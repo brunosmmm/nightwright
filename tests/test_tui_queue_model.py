@@ -50,7 +50,8 @@ def test_load_queue_groups_order_and_cells(tmp_path):
     assert merged.time_text.startswith("finished ") and merged.time_text.endswith(" ago")
     assert merged.actions == () and merged.pri == ""
     assert by[("delivered", "SPEC-0001-pr")].state == "MERGED"
-    assert header.startswith("runner down · hb -s · slots 1/")      # SPEC-0395: the GATING item holds none
+    assert header.startswith("runner down · hb -s · Claude working ")     # SPEC-0772
+    assert " · testing 1 · " in header                                    # the GATING item
 
 
 def test_view_uses_recent_20_for_delivered(tmp_path, monkeypatch):

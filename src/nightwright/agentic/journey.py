@@ -175,10 +175,11 @@ def waiting_for(state: dict, ledger: list, occupancy=None, *, busy=None, total=N
     `{"kind": "campaign_slot", resume_to, busy, total}` or
     `{"kind": "dependency", on: [...]}`."""
     cid, st = state.get("id"), state.get("state")
-    if st == "WAITING":
-        return {"kind": "campaign_slot", "resume_to": (state.get("waiting") or {}).get("resume_to"),
-                "busy": busy, "total": total,
-                "since": (state.get("waiting") or {}).get("since")}
+    ungranted = state.get("slot_wait")          # SPEC-0772: waits in its own state
+    if st == "WAITING" or ungranted:
+        wait = (ungranted or state.get("waiting")) or {}
+        return {"kind": "campaign_slot", "resume_to": st if ungranted else wait.get("resume_to"),
+                "busy": busy, "total": total, "since": wait.get("since")}
     if st == "QUEUED":
         on = list((state.get("backlog") or {}).get("blocked_by") or [])
         return {"kind": "dependency", "on": on} if on else None

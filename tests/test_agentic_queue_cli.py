@@ -77,7 +77,8 @@ def test_list_json_shape_and_filters(tmp_path, monkeypatch):
     d = json.loads(r.output)
     assert d["schema"] == "nw.queue.v1"
     assert set(d["lease"]) >= {"held", "pid", "heartbeat_age_s", "ttl_s", "stale"}
-    assert d["slots"] == {"total": 2, "busy": 0}
+    assert (d["slots"]["total"], d["slots"]["busy"]) == (2, 0)
+    assert d["slots"]["text"].startswith("Claude working 0 of 2 · ")   # SPEC-0772
     item = d["items"][0]
     assert item["campaign"] == cid and item["state"] == "QUEUED" and item["loops"] == "0/3"
     assert item["cost_usd"] == 0.0 and item["cap_usd"] == 10.0 and item["park"] is None
@@ -91,7 +92,7 @@ def test_list_json_shape_and_filters(tmp_path, monkeypatch):
     assert json.loads(r.output)["items"] == []
     r = run_cli(cfg, monkeypatch, ["queue", "list", "--project", "Meta-Tools"])
     assert r.exit_code == 0 and cid in r.output and "no loop running" in r.output
-    assert "Active (0/2)" in r.output and "Backlog (1)" in r.output and "ready" in r.output
+    assert "Claude working 0 of 2" in r.output and "Backlog (1)" in r.output and "ready" in r.output
 
 
 def test_park_resume_abandon_dry_runs_and_errors(tmp_path, monkeypatch):

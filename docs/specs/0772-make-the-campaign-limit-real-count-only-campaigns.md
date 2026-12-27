@@ -2,7 +2,7 @@
 id: SPEC-0772
 title: "A campaign slot means Claude is working on it: a real limit, a cap on finished work waiting to merge, and counts that say what the rest are doing"
 short_title: "A real campaign limit"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -201,34 +201,34 @@ is free. `ready_not_admitted` does not fire for an item held by the project cap.
 
 ## Acceptance criteria
 
-- [ ] AC1. Campaigns in `GATING`, or in `CLOSING` with no conflict to resolve, hold no slot: with
+- [x] AC1. Campaigns in `GATING`, or in `CLOSING` with no conflict to resolve, hold no slot: with
       four of them and a limit of 4, a ready item is admitted (project cap aside).
-- [ ] AC2. A campaign that returns from `GATING` or `CLOSING` to a Claude state while all slots are
+- [x] AC2. A campaign that returns from `GATING` or `CLOSING` to a Claude state while all slots are
       held starts no agent run and keeps its state. No sequence of ticks raises the held count over
       the limit, outside the deploy and lowered-limit cases of the Design.
-- [ ] AC3. It gets the next free slot before new work of the same priority, the longest waiting
+- [x] AC3. It gets the next free slot before new work of the same priority, the longest waiting
       first; a higher-priority item goes before it.
-- [ ] AC4. A conflict resolution in `CLOSING` starts only with a slot, and waiting for it keeps the
+- [x] AC4. A conflict resolution in `CLOSING` starts only with a slot, and waiting for it keeps the
       campaign's `closing` record.
-- [ ] AC5. With every slot held, the repair of a red project gets the first slot that frees, ahead
+- [x] AC5. With every slot held, the repair of a red project gets the first slot that frees, ahead
       of higher priorities, and the count stays within the limit. A `--fixes-red` merge request is
       admitted at once.
-- [ ] AC6. A project with `merge.max_finished` campaigns in `CLOSING` starts no new idea or spec
+- [x] AC6. A project with `merge.max_finished` campaigns in `CLOSING` starts no new idea or spec
       campaign, while another project's item, the repair and a merge request are admitted. The
       default is 4.
-- [ ] AC7. A grant is dropped on `GATING`, on `CLOSING` without a conflict, on a park and on a
+- [x] AC7. A grant is dropped on `GATING`, on `CLOSING` without a conflict, on a park and on a
       terminal state, and kept between consecutive Claude states.
-- [ ] AC8. `nw queue status`, watch, the dashboard, the TUI, `nw conduct` and the events report the
+- [x] AC8. `nw queue status`, watch, the dashboard, the TUI, `nw conduct` and the events report the
       same working, testing, waiting-to-merge and waiting-for-a-slot numbers, with the same words
       where they print text; no campaign is in two buckets.
-- [ ] AC9. A campaign waiting for a slot raises no stuck or dead alarm, and its wait is recorded as
+- [x] AC9. A campaign waiting for a slot raises no stuck or dead alarm, and its wait is recorded as
       `campaign_slot`; an item held by the project cap is recorded as `other` / `merge_pile`.
-- [ ] AC10. Forecast, order suggestions, roadmap counts and resume previews give gating and closing
+- [x] AC10. Forecast, order suggestions, roadmap counts and resume previews give gating and closing
       campaigns no slot.
-- [ ] AC11. A campaign that needs a slot, has neither `slot` nor `slot_wait` and has no run in flight
+- [x] AC11. A campaign that needs a slot, has neither `slot` nor `slot_wait` and has no run in flight
       (`IMPLEMENTING`, or `CLOSING` with a conflict) gets a grant on the first admitting tick with a
       free slot.
-- [ ] AC12. A draining tick grants a free slot to a campaign back from gating; a tick with
+- [x] AC12. A draining tick grants a free slot to a campaign back from gating; a tick with
       `admit=False` grants none.
 
 ## Test plan
@@ -253,6 +253,34 @@ is free. `ready_not_admitted` does not fire for an item held by the project cap.
   and confirm the header fact and slot panel show the line at desktop and phone width.
 - **Regression guard:** the queue's close gate (fast, tui, integration); `python3 tools/spec_lint.py`.
 
+### Test record (2026-12-27)
+
+- New: `tests/test_campaign_limit.py` (92 passed) and `tests/test_campaign_limit_integration.py`
+  (13 passed).
+- The updated files the Test plan lists, run together: 446 passed. After that, `test_redmain.py`,
+  `test_redmain_e2e.py`, `test_agentic_queue_cli.py`, `test_tui_queue_model.py` passed with their
+  updates, as did the three `admission_blocked` tests of `test_agentic_exit_paths.py`.
+- Last run, all the files above together with `test_agentic_exit_paths.py`: 767 passed.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
+- Manual: `nw serve --dashboard` on a copy of the live data, headless Chromium at 1440 and 390
+  wide. The header fact and the slot panel show the line. The first pass clipped it on the phone and
+  cut the running summary on the desktop; both are fixed in `app.css`.
+- The affected-test selection and the close suite were left to gating.
+
+### As shipped
+
+- The stuck and silent alarms skip a campaign that has `slot_wait` (the field), not every campaign
+  that needs a slot and holds none. The tick writes the field on its first pass, so the two differ
+  only for a state no tick has seen, which should still alarm.
+- The forecast treats a campaign with `slot_wait` as `waiting`: it is planned to take a slot and is
+  not counted as holding one.
+- The dashboard header fact with the line wraps (`dashboard/static/app.css`): it does not fit on one
+  row at phone width.
+- `tui.agentic_model.header_line` and the watch header keep the `n/m` form for a payload without
+  `text`.
+- A backlog row held by the project cap carries `project_cap`; the dashboard wait line reads
+  "<project> has too much finished work to merge".
+
 ## Rollout / migration
 
 1. Land in one change. No data migration: the first tick picks up states without `slot` by the
@@ -267,11 +295,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual step performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual step performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

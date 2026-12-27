@@ -50,6 +50,12 @@ def _waiting(cfg, cid, since=0, resume_to="IMPLEMENTING"):
     return cid
 
 
+def _granted(cfg, cid):
+    """A campaign Claude works on, with its grant (SPEC-0772)."""
+    _campaign(cfg, cid, state="IMPLEMENTING")
+    _set_state(cfg, cid, slot={"since": iso(0)})
+
+
 def _of(events, type_):
     return [e for e in events if e["type"] == type_]
 
@@ -62,7 +68,7 @@ A, B, C = ("SPEC-0901-20261025-aaaa", "SPEC-0902-20261025-bbbb", "SPEC-0903-2026
 def test_waiting_not_admitted_after_grace(tmp_path, held):
     cfg = _cfg(tmp_path)
     held(cfg, slot_freed_at=iso(0), tick_at=iso(0), poll_interval_s=20)
-    _campaign(cfg, A, state="IMPLEMENTING")
+    _granted(cfg, A)
     _waiting(cfg, B, since=0)
     assert _of(E.sync(cfg, now=at(30)), "waiting_not_admitted") == []
     out = _of(E.sync(cfg, now=at(90)), "waiting_not_admitted")
@@ -92,8 +98,8 @@ def test_waiting_not_admitted_quiet_at_exactly_the_grace(tmp_path, held):
 
 def test_waiting_not_admitted_counts_in_flight(tmp_path, held):
     cfg = _cfg(tmp_path)
-    held(cfg, slot_freed_at=iso(0), in_flight=[C])        # C parked, its run still in flight
-    _campaign(cfg, A, state="IMPLEMENTING")
+    held(cfg, slot_freed_at=iso(0), in_flight=[C], agent_flights=[C])        # C parked, its run still in flight
+    _granted(cfg, A)
     _campaign(cfg, C, state="PARKED")
     _waiting(cfg, B, since=0)
     assert E.waiting_not_admitted_items(cfg, at(300), E.settings(cfg)) == []
@@ -102,13 +108,13 @@ def test_waiting_not_admitted_counts_in_flight(tmp_path, held):
 
 def test_ready_not_admitted_counts_in_flight(tmp_path, held):
     cfg = _cfg(tmp_path)
-    lease = held(cfg, in_flight=[C])
-    _campaign(cfg, A, state="IMPLEMENTING")
+    lease = held(cfg, in_flight=[C], agent_flights=[C])
+    _granted(cfg, A)
     _campaign(cfg, C, state="PARKED")
     _campaign(cfg, B, state="QUEUED")
     _set_state(cfg, B, backlog={"ready": True, "blocked_by": [], "since": iso(0)})
     assert E.ready_not_admitted_items(cfg, at(300), E.settings(cfg)) == []
-    lease.update_info(in_flight=[])
+    lease.update_info(in_flight=[], agent_flights=[])
     (row,) = E.ready_not_admitted_items(cfg, at(300), E.settings(cfg))
     assert row["active"] == 1 and row["campaign"] == B
 
@@ -161,8 +167,8 @@ def test_ready_not_admitted_without_lease_uses_ready_age(tmp_path):
 def test_waiting_not_admitted_quiet_when_full_or_park_requested(tmp_path, held):
     cfg = _cfg(tmp_path)
     held(cfg, slot_freed_at=iso(0))
-    _campaign(cfg, A, state="IMPLEMENTING")
-    _campaign(cfg, C, state="CLOSING")                     # two active: both slots taken (GATING takes none, SPEC-0395)
+    _granted(cfg, A)
+    _granted(cfg, C)                                       # two grants: both slots taken
     _waiting(cfg, B, since=0)
     assert E.waiting_not_admitted_items(cfg, at(300), E.settings(cfg)) == []
     _set_state(cfg, C, state="MERGED")                     # a slot is free again...
@@ -402,8 +408,8 @@ def test_silence_threshold_uses_the_lease_interval_then_cfg(tmp_path, held):
 def test_active_counts_in_flight_ids_that_are_not_active_campaigns(tmp_path, held):
     cfg = _cfg(tmp_path)
     cfg["agentic"]["profiles"] = {"balanced": {"slots": 3}}
-    held(cfg, slot_freed_at=iso(0), in_flight=[C])         # C parked, its run still in flight
-    _campaign(cfg, A, state="IMPLEMENTING")
+    held(cfg, slot_freed_at=iso(0), in_flight=[C], agent_flights=[C])         # C parked, its run still in flight
+    _granted(cfg, A)
     _campaign(cfg, C, state="PARKED")
     _waiting(cfg, B, since=0)
     (row,) = E.waiting_not_admitted_items(cfg, at(300), E.settings(cfg))

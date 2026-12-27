@@ -171,7 +171,10 @@ def queued(cfg, iid, state="QUEUED") -> str:
     """An idea campaign for `iid`, put in `state`."""
     cid = Q.apply_add_idea(cfg, Q.plan_add_idea(cfg, iid))["id"]
     path = S.campaigns_dir(cfg) / cid / "state.json"
-    path.write_text(json.dumps({**json.loads(path.read_text()), "state": state}))
+    st = {**json.loads(path.read_text()), "state": state}
+    if Q.needs_claude(st):                                 # SPEC-0772: with its grant
+        st["slot"] = {"since": S.now_iso()}
+    path.write_text(json.dumps(st))
     return cid
 
 

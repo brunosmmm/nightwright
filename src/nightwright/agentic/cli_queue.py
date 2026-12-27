@@ -243,7 +243,7 @@ def _queue_table(payload: dict, width: int | None = None) -> Group:
             _col("size", "size", rank=7), _col("tone", "tone", rank=7),
             _col("profile", "profile", rank=7), _col("age", "age")]
     rows = WN.grouped(list(zip(active + remote, rows)))
-    parts = [LV.render(f"Active ({slots['busy']}/{slots['total']}) · {lease_txt}", cols, rows,
+    parts = [LV.render(f"{slots['text']} · {lease_txt}", cols, rows,
                        width)]
     needs_you = [it for it in active if it["state"] == "PARKED"
                  and (it.get("park") or {}).get("owner") == "human"]
@@ -658,7 +658,8 @@ def _dash_header(p: dict, width=None) -> Panel:
                                ("  (nw queue run)", "dim"))
     busy, total = slots.get("busy", 0), slots.get("total", 0) or 1
     slot_txt = Text.assemble(("campaigns ", "dim"), _bar(busy / total, width=max(total * 3, 6),
-                                                        style="cyan"), f" {busy}/{slots.get('total')}")
+                                                        style="cyan"),
+                             f" {slots.get('text') or f'{busy}/{total}'}")
     over = slots.get("over", max(0, busy - total))
     if over:                        # SPEC-0326: the limit was lowered under running campaigns
         slot_txt.append(f" over by {over}, no admissions until ≤{slots.get('total')}",

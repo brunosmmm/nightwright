@@ -343,7 +343,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) Flow V5a: per-loop artifact dataflow summary on the review edges — done
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
   - [x] [SPEC-0716](./specs/0716-dashboard-pages-open-empty-after-a-quiet-spell.md) Dashboard: after a quiet spell, show the last data at once, marked as old — done
-- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (38/40 done · 6 breakdown open · 5 remainders open)
+- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (39/40 done · 6 breakdown open · 5 remainders open)
   - [x] [SPEC-0655](./specs/0655-a-runner-restart-after-a-merge-does-not-wait-for.md) A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them — done
   - [x] [SPEC-0664](./specs/0664-see-where-campaign-time-goes-working-against.md) See where campaign time goes: working against waiting, split by cause, per campaign and project — done
   - [x] [SPEC-0665](./specs/0665-split-scope-silently-disappears-when-the-queue-s.md) Split remainders are accounted: an epic cannot close over open scope — done
@@ -380,7 +380,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0769](./specs/0769-a-steward-s-reply-that-waits-on-the-user-reaches.md) A steward's reply that waits on the user reaches the dashboard — done
   - [x] [SPEC-0770](./specs/0770-let-finished-items-merge-while-main-is-red-only.md) Let finished items merge while main is red only from scheduled tests they do not touch — done
   - [ ] [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) A spec writer keeps running through a runner restart — in-progress
-  - [ ] [SPEC-0772](./specs/0772-make-the-campaign-limit-real-count-only-campaigns.md) A campaign slot means Claude is working on it: a real limit, a cap on finished work waiting to merge, and counts that say what the rest are doing — accepted
+  - [x] [SPEC-0772](./specs/0772-make-the-campaign-limit-real-count-only-campaigns.md) A campaign slot means Claude is working on it: a real limit, a cap on finished work waiting to merge, and counts that say what the rest are doing — done
   - [x] [SPEC-0773](./specs/0773-run-the-remote-worker-tests-before-merge-when-a.md) Every close that changes code runs the remote-worker tests before it merges — done (pending post-merge: AC7)
   - [x] [SPEC-0774](./specs/0774-a-correct-conflict-resolution-is-rejected-when.md) A correct conflict resolution is accepted when the campaign branch holds a merge commit — done
   - [x] [SPEC-0776](./specs/0776-an-order-reports-a-queued-item-as-not-queued-when.md) An order judges a wait on a built idea by its open split-off parts — done
@@ -446,7 +446,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
-| [SPEC-0772](./specs/0772-make-the-campaign-limit-real-count-only-campaigns.md) | A campaign slot means Claude is working on it: a real limit, a cap on finished work waiting to merge, and counts that say what the rest are doing | feature | accepted | M9: agentic workflow | 2026-12-27 |
 
 ## Done
 
@@ -810,7 +809,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0392](./specs/0392-gate-timeout-not-enforced-under-xdist-uv-run.md) | A gate's timeout_s is a hard wall-clock bound: kill the whole process tree, reap with a bound, and always return | feature | done | — | 2026-11-02 |
 | [SPEC-0393](./specs/0393-wtfug-spec-0304-20261030-7a4f-spec-0304-review.md) | SPEC-0304 review follow-ups: mvp-report edge cases in E4, E5 and E6, and the tests that pin them | feature | done | M10: agentic MVP | 2026-11-02 |
 | [SPEC-0394](./specs/0394-declared-persona-run-settings-routing-and-requests.md) | Declared personas: run settings, reviewer routing metadata and run requests (rework of SPEC-0296 on the persona registry) | feature | done | M9: agentic workflow | 2026-11-03 |
-| [SPEC-0395](./specs/0395-gating-does-not-hold-a-profile-slot.md) | GATING campaigns do not count against the profile slots | feature | done | M10: agentic MVP | 2026-11-02 |
 | [SPEC-0396](./specs/0396-campaign-export-treatment-aware-difficulty.md) | Campaign export: treatment-aware difficulty metrics (per-reviewer-run findings, first-round blockers, active time net of close) | feature | done | — | 2026-11-02 |
 | [SPEC-0397](./specs/0397-record-the-wt-code-version-runner-git-sha-and.md) | Record the nw code version and resolved-profile hash on each campaign open, and export them | feature | done | M9: agentic workflow | 2026-11-02 |
 | [SPEC-0398](./specs/0398-quiet-follower-delivers-campaign-silent-for.md) | The quiet follower holds `campaign_silent` / `state_stuck` for a GATING campaign that waits for a gate slot, runs a gate, or has its gate deferred | feature | done | M10: agentic MVP | 2026-11-02 |
@@ -1140,6 +1138,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0768](./specs/0768-no-command-updates-a-parked-campaign-s-branch.md) | A resume is refused when the campaign's worktree is half merged or holds uncommitted work | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0769](./specs/0769-a-steward-s-reply-that-waits-on-the-user-reaches.md) | A steward's reply that waits on the user reaches the dashboard | feature | done | — | 2026-12-27 |
 | [SPEC-0770](./specs/0770-let-finished-items-merge-while-main-is-red-only.md) | Let finished items merge while main is red only from scheduled tests they do not touch | feature | done | — | 2026-12-27 |
+| [SPEC-0772](./specs/0772-make-the-campaign-limit-real-count-only-campaigns.md) | A campaign slot means Claude is working on it: a real limit, a cap on finished work waiting to merge, and counts that say what the rest are doing | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0773](./specs/0773-run-the-remote-worker-tests-before-merge-when-a.md) | Every close that changes code runs the remote-worker tests before it merges | feature | done (pending post-merge: AC7) | — | 2026-12-27 |
 | [SPEC-0774](./specs/0774-a-correct-conflict-resolution-is-rejected-when.md) | A correct conflict resolution is accepted when the campaign branch holds a merge commit | feature | done | — | 2026-12-27 |
 | [SPEC-0776](./specs/0776-an-order-reports-a-queued-item-as-not-queued-when.md) | An order judges a wait on a built idea by its open split-off parts | feature | done | M9: agentic workflow | 2026-12-27 |
@@ -1172,6 +1171,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0355](./specs/0355-faster-code-gating.md) | Faster code gating: narrow affected-test fallbacks, close reuse of a green loop gate, failed-first reruns | feature | superseded | M9: agentic workflow | 2026-11-01 |
 | [SPEC-0361](./specs/0361-herdr-reporter-nw-herdr-watch-pushes-queue-tokens.md) | herdr reporter: nw herdr watch pushes queue tokens and notifications | feature | superseded | — | 2026-11-01 |
 | [SPEC-0364](./specs/0364-herdr-run-panes-one-pane-per-active-campaign-in.md) | herdr run panes: one pane per active campaign in an nw runs tab, running nw campaign tail, agent state + display agent | feature | superseded | — | 2026-11-01 |
+| [SPEC-0395](./specs/0395-gating-does-not-hold-a-profile-slot.md) | GATING campaigns do not count against the profile slots | feature | superseded | M10: agentic MVP | 2026-12-27 |
 | [SPEC-0414](./specs/0414-dashboard-server-nw-serve-dashboard-spec-0400.md) | Dashboard server, loopback: nw serve --dashboard with token auth and GET /api/snapshot | feature | superseded | M9: agentic workflow | 2026-11-04 |
 | [SPEC-0444](./specs/0444-conductor-follower-acks-before-advancing.md) | The conductor follower commits an event only after the session acks it | feature | superseded | — | 2026-11-08 |
 | [SPEC-0469](./specs/0469-release-red-hold-when-base-moves.md) | Release the red-base hold once the base moves past the red sha | feature | superseded | — | 2026-12-26 |

@@ -102,10 +102,14 @@ STATES = ("QUEUED", "WAITING", "OPENING", "SPEC_WRITING", "SPEC_REVIEW", "IMPLEM
 TERMINAL_STATES = store.TERMINAL_STATES
 ACTIVE_STATES = frozenset({"OPENING", "SPEC_WRITING", "SPEC_REVIEW", "IMPLEMENTING", "GATING", "TRIAGING", "REVIEWING",
                            "DIVERGENCE_TRIAGE", "CLOSING"})
-# SPEC-0394: GATING costs no Claude spend (it waits on / runs box gates, whose concurrency is
-# bounded by the gate slot pools, gate_slots.py), so it does not count against the profile
-# `slots`. Every other active state does.
-SLOT_STATES = ACTIVE_STATES - {"GATING"}
+# SPEC-0772: a slot is a grant (`slot`) on a campaign Claude works on. These states need one, as
+# does CLOSING with a conflict to resolve; `merge` and `revert` campaigns only for the latter.
+CLAUDE_STATES = ACTIVE_STATES - {"GATING", "CLOSING"}
+NO_CLAUDE_KINDS = ("merge", "revert")
+# the plan steps that start an agent run, so only for a campaign that holds a slot
+AGENT_STEP_KINDS = frozenset({"write_spec", "spec_review", "implement", "triage", "review",
+                              "divergence", "resolve"})
+MAX_FINISHED_DEFAULT = 4        # SPEC-0772: `merge.max_finished`
 RESUMABLE_STATES = ("SPEC_WRITING", "SPEC_REVIEW", "IMPLEMENTING", "GATING", "REVIEWING",
                     "DIVERGENCE_TRIAGE", "CLOSING", "QUEUED")
 PARK_REASONS = frozenset({
@@ -400,32 +404,156 @@ class _ReviewGroup:
         return bool(self.results or self.meta)
 
 
+def needs_claude(state: dict) -> bool:
+    """Pure (SPEC-0772): does this campaign need a slot?"""
+    if state.get("state") == "CLOSING":
+        return bool((state.get("closing") or {}).get("resolve"))
+    return state.get("state") in CLAUDE_STATES and state.get("kind") not in NO_CLAUDE_KINDS
+
+
+def _needs_in(state: dict, to: str) -> bool:
+    """`needs_claude` of `state` once it is in `to`: entering CLOSING starts a new `closing`."""
+    closing = state.get("closing") if state.get("state") == "CLOSING" else None
+    return needs_claude({**state, "state": to, "closing": closing})
+
+
+def _wants_slot(state: dict) -> bool:
+    """SPEC-0772: it needs a slot and holds none, with or without `slot_wait`."""
+    return needs_claude(state) and not state.get("slot")
+
+
+def sync_slot(state: dict) -> None:
+    """SPEC-0772: keep at most one of `slot` / `slot_wait`, and neither without need. Never gives
+    a grant."""
+    if not needs_claude(state):
+        state.pop("slot", None)
+        state.pop("slot_wait", None)
+    elif state.get("slot"):
+        state.pop("slot_wait", None)
+    elif not state.get("slot_wait"):
+        state["slot_wait"] = {"since": store.now_iso()}
+
+
+def _write_slot(cfg, state: dict, *, grant: bool) -> bool:
+    """The tick's write of a grant, or of the `slot_wait` of a campaign that lacks it. Mutates
+    `state`; False when nothing was written."""
+    if not grant and state.get("slot_wait"):
+        return False
+    with store.item_lock(cfg, state["id"]):
+        if _moved_since(cfg, state):
+            return False
+        current = store.read_state(cfg, state["id"])
+        if not needs_claude(current):
+            return False
+        if grant:
+            current["slot"] = {"since": store.now_iso()}
+        sync_slot(current)
+        store.write_state(cfg, state["id"], current)
+    for key in ("slot", "slot_wait"):
+        state.pop(key, None)
+        if key in current:
+            state[key] = current[key]
+    return True
+
+
 def slot_ids(rows, flying=()) -> set:
-    """Ids occupying a profile slot (SPEC-0394): campaigns in a SLOT_STATES state plus
-    in-flight ids, except those whose campaign is GATING."""
-    gating = {r["id"] for r in rows if r.get("state") == "GATING"}
-    return {r["id"] for r in rows if r.get("state") in SLOT_STATES} | (set(flying) - gating)
+    """Ids occupying a profile slot (SPEC-0772): campaigns holding a grant they still need, plus
+    `flying`, the campaigns with an agent run in flight (never a gate, close or judge flight)."""
+    return {r["id"] for r in rows if r.get("slot") and needs_claude(r)} | set(flying)
+
+
+def _agent_flights(lease) -> set:
+    """The agent-run flights a live runner published in its lease."""
+    lease = lease or {}
+    return set(lease.get("agent_flights") or ()) if lease.get("held", True) else set()
 
 
 def _active_count(cfg) -> int:
-    return sum(1 for s in store.list_campaigns(cfg) if s.get("state") in SLOT_STATES)
+    return len(slot_ids(store.list_campaigns(cfg), _agent_flights(L.lease_status(cfg))))
 
 
-def slot_counts(cfg, states=None) -> dict:
-    """SPEC-0724: `{total, busy, free}` for the roadmap header and the add previews. `states`
-    defaults to the listed campaigns' states."""
-    if states is None:
-        states = [s.get("state") for s in store.list_campaigns(cfg)]
-    total = slots_for(cfg)
-    busy = sum(s in SLOT_STATES for s in states)
-    return {"total": total, "busy": busy, "free": max(0, total - busy)}
+def max_finished(project_cfg) -> int:
+    """SPEC-0772: the project's `merge.max_finished`; anything but an integer >= 1 means 4."""
+    v = ((project_cfg or {}).get("merge") or {}).get("max_finished")
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 1 else MAX_FINISHED_DEFAULT
+
+
+def finished_count(rows, project) -> int:
+    """SPEC-0772: the project's finished work not merged yet: its CLOSING campaigns."""
+    project = project or INTERNAL_PROJECT
+    return sum(1 for r in rows if r.get("state") == "CLOSING"
+               and (r.get("project") or INTERNAL_PROJECT) == project)
+
+
+def _is_repair(cfg, state: dict) -> bool:
+    """A repair of a red project: ranks first, and the project cap does not hold it."""
+    return _fixes_red_base(state) and RM.is_red(cfg, state.get("project"))
+
+
+def held_by_project_cap(cfg, state: dict, rows, project_cfg=None) -> bool:
+    """SPEC-0772: a QUEUED campaign its project's finished work keeps from starting."""
+    if state.get("state") != "QUEUED" or state.get("kind") in NO_CLAUDE_KINDS:
+        return False
+    count = finished_count(rows, state.get("project"))
+    if not count:
+        return False
+    if project_cfg is None:
+        try:
+            project_cfg = P.project_config(cfg, state.get("project"))
+        except ValueError:
+            project_cfg = None
+    return count >= max_finished(project_cfg) and not _is_repair(cfg, state)
+
+
+def slot_summary(cfg, rows, *, lease=None, now=None, project=None) -> dict:
+    """SPEC-0772: what every campaign is doing, each in at most one bucket. `rows`: the listed
+    campaigns; `project` narrows the counts, `total` stays the host's limit."""
+    import datetime as dt
+    from . import events as EV
+    now = now or dt.datetime.now().astimezone()
+    lease = L.lease_status(cfg, now=now) if lease is None else lease
+    agent = _agent_flights(lease)
+    flying = set(lease.get("in_flight") or ()) if lease.get("held", True) else set()
+    rows = list(rows)
+    if project:
+        rows = [r for r in rows if (r.get("project") or INTERNAL_PROJECT) == project]
+        agent &= {r["id"] for r in rows}
+    working = slot_ids(rows, agent)
+    holds = PG.read_holds(cfg, now)
+    testing = merge_waiting = slot_waiting = held = 0
+    for r in rows:
+        state = r.get("state")
+        if r["id"] in working:          # held: its run is kept back by the dispatch gate
+            if r["id"] not in agent and PG.held_by(cfg, r, now, holds) \
+                    and not EV._open_run(cfg, r["id"]):
+                held += 1
+        elif state == "WAITING" or _wants_slot(r):
+            slot_waiting += 1
+        elif state == "GATING" or (state == "CLOSING" and r["id"] in flying):
+            testing += 1
+        elif state == "CLOSING":
+            merge_waiting += 1
+    total, busy = slots_for(cfg), len(working)
+    text = (f"Claude working {busy} of {total}" + (f" ({held} held)" if held else "")
+            + f" · testing {testing} · waiting to merge {merge_waiting}"
+            f" · waiting for a slot {slot_waiting}")
+    return {"total": total, "busy": busy, "free": max(0, total - busy),
+            "over": max(0, busy - total), "testing": testing, "merge_waiting": merge_waiting,
+            "slot_waiting": slot_waiting, "held": held, "text": text}
+
+
+def slot_counts(cfg, rows=None) -> dict:
+    """SPEC-0724: `{total, busy, free}` for the roadmap header and the add previews, from
+    `slot_summary`. `rows` defaults to the listed campaigns."""
+    summary = slot_summary(cfg, store.list_campaigns(cfg) if rows is None else rows)
+    return {k: summary[k] for k in ("total", "busy", "free")}
 
 
 def _enter_slot_or_wait(cfg, st: dict, to: str, reason: str, *, by="tick", busy=None,
                         slots=None, extra_events=()) -> dict:
     """Move a started campaign to `to`, or to WAITING when `to` needs a slot and none is free
     (SPEC-0200). `busy`/`slots` default to the live counts."""
-    if to in SLOT_STATES:
+    if _needs_in(st, to):
         busy = _active_count(cfg) if busy is None else busy
         slots = slots_for(cfg) if slots is None else slots
         if busy >= slots:
@@ -1319,17 +1447,18 @@ def pick_admissions(backlog, busy: int, slots: int, readiness) -> list:
 def slot_key(state: dict, backlog: bool) -> tuple:
     """Pure: where `slot_order` puts one campaign. `backlog`: a `QUEUED` one, not `WAITING`."""
     priority, created, cid = admission_key(state)
-    since = None if backlog else (state.get("waiting") or {}).get("since")
+    since = None if backlog else (state.get("waiting") or state.get("slot_wait") or {}).get("since")
     return (priority, int(backlog), since or created, cid)
 
 
-def slot_order(waiting, queued) -> list:
+def slot_order(waiting, queued, first=()) -> list:
     """Pure (SPEC-0666): the order the tick hands free slots out in, over `WAITING` campaigns and
     ready `QUEUED` ones: highest priority first; among equals `WAITING` first, longest waiting
-    first, then `QUEUED`, oldest first."""
+    first, then `QUEUED`, oldest first. SPEC-0772: `waiting` also holds campaigns that wait for a
+    slot in their own state, and the ids of `first` (repairs of a red project) go before all."""
     rows = ([(slot_key(st, False), st) for st in waiting]
             + [(slot_key(st, True), st) for st in queued])
-    return [st for _key, st in sorted(rows, key=lambda row: row[0])]
+    return [st for _key, st in sorted(rows, key=lambda row: (row[1].get("id") not in first, row[0]))]
 
 
 def has_no_spec(st: dict) -> bool:
@@ -1978,6 +2107,16 @@ def dependency_met(specs_dir, dep_id, dep_fm, seen) -> tuple[bool, str]:
 
 
 @read_once()                                # SPEC-0663: one org load, not one per queued idea
+def _mark_project_cap(cfg, rows: list[dict], listed) -> list[dict]:
+    """SPEC-0772: flag the backlog rows their project's cap holds (`project_cap`)."""
+    by_id = {s["id"]: s for s in listed}
+    for row in rows:
+        st = by_id.get(row.get("campaign"))
+        if st and row.get("ready") is not False and held_by_project_cap(cfg, st, listed):
+            row["project_cap"] = True
+    return rows
+
+
 def backlog_view(cfg, *, readiness=None, campaigns=None) -> list[dict]:
     """Every QUEUED campaign in admission order with its live readiness (`nw queue backlog`,
     the `backlog` object of `nw.queue.v1`). `campaigns`: an unfiltered listing the caller has."""
@@ -2000,7 +2139,7 @@ def backlog_view(cfg, *, readiness=None, campaigns=None) -> list[dict]:
         rows[-1].update(priority_set=st.get("priority_set"),            # SPEC-0669
                         after_set=after_entries(st),
                         after_removed=list(st.get("after_removed") or []))
-    return rows
+    return _mark_project_cap(cfg, rows, listed)
 
 
 def _part_notices(cfg, st: dict) -> list[str]:
@@ -2108,6 +2247,7 @@ def _transition(cfg, state: dict, to: str, reason: str, *, by="tick", extra_even
             state["state"] = to
             tr = store.append_event(cfg, cid, "transition",
                                     {"from": frm, "to": to, "reason": reason}, by=by)
+        sync_slot(state)                         # SPEC-0772
         store.write_state(cfg, cid, state)
         if to in TERMINAL_STATES:
             # SPEC-0253/0287: no child of a dead campaign needs it (HANDED_OFF too)
@@ -6956,10 +7096,11 @@ class StepPool:
         return set(self.flights)
 
     def slot_flights(self) -> set:
-        """Flights that occupy a campaign slot: all but a parked campaign's judge (SPEC-0710),
-        which is a persona run and no more."""
+        """Flights that occupy a campaign slot: the agent runs (SPEC-0772). Gate and close
+        flights and a parked campaign's judge (SPEC-0710) do not."""
         return {cid for cid, fl in self.flights.items()
-                if not (fl.tasks and fl.tasks[0][0].kind == PJ.STEP)}
+                if not (fl.tasks and fl.tasks[0][0].kind in ("gate", "close", "finalize_split",
+                                                             PJ.STEP))}
 
     def any_done(self) -> bool:
         return any(fl.done() for fl in self.flights.values())
@@ -7898,7 +8039,7 @@ def _relay_hosts(cfg) -> None:
 
 # SPEC-0664: the rows of the tick's `wait` table, in order; the first that matches a campaign wins
 _WAIT_ORDER = (("runner_restart", "draining"), ("dependency", None), ("other", "temp_pressure"),
-               ("campaign_slot", None), ("parked", None), ("merge_held", "red_base"),
+               ("other", "merge_pile"), ("campaign_slot", None), ("parked", None), ("merge_held", "red_base"),
                ("merge_held", "close_train"), ("gate_slot", "exclusive"),
                ("other", "rate_limited"), ("other", "persona_cap"),
                ("other", "backend_unavailable"))
@@ -8385,9 +8526,7 @@ def _auto_resume_step(cfg, flying, *, busy_count, slots, report) -> list:
                 cfg, cid, "resume", rule, f"scheduled automatic resume reached ({note})",
                 action=f"resume to {plan['to']}" + (f" raise cap to ${cap:.2f}" if cap else ""))
             try:
-                # states resumed earlier in this step are not in the tick's `busy` yet
-                taken = sum(1 for r in resumed if r["state"] in SLOT_STATES)
-                after = apply_resume(cfg, plan, busy=busy_count() + taken, slots=slots)
+                after = apply_resume(cfg, plan, busy=busy_count(), slots=slots)
             except ValueError as e:
                 error = str(e)
         if error is not None:
@@ -8402,9 +8541,8 @@ def _auto_resume_step(cfg, flying, *, busy_count, slots, report) -> list:
         resumed.append(after)
     # SPEC-0422: `cost_cap` parks the policy has not decided yet (before the deploy, or while
     # the policy was off) are re-evaluated: resumed (raised when needed) or escalated once
-    resumed += _cost_policy_parked(
-        cfg, flying, report=report, slots=slots,
-        busy_count=lambda: busy_count() + sum(1 for r in resumed if r["state"] in SLOT_STATES))
+    resumed += _cost_policy_parked(cfg, flying, report=report, slots=slots,
+                                   busy_count=busy_count)
     return resumed
 
 
@@ -8432,7 +8570,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     ctx.progress()
     _refresh_ordering(cfg, pool, ctx.progress)      # SPEC-0751: before admission and any slot grant
     flying = pool.ids()
-    judging = flying - pool.slot_flights()       # SPEC-0710
+    agent = pool.slot_flights()                  # SPEC-0772: the flights that hold a slot
     window = draining and pool.restart_window_open()             # SPEC-0678: asked once a tick
     for st in store.list_campaigns(cfg):          # SPEC-0253: residue of a killed runner
         ctx.progress()
@@ -8448,8 +8586,8 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     busy = [s for s in items if s.get("state") in ACTIVE_STATES]
     queued = [s for s in items if s.get("state") == "QUEUED"]
 
-    def n_busy() -> int:              # SPEC-0200 slots; in-flight campaigns always count
-        return len(slot_ids(busy, flying - judging))
+    def n_busy() -> int:              # SPEC-0200 slots; an agent run in flight always counts
+        return len(slot_ids(busy, agent))
 
     # 0. campaigns parked on a bad project config resume once it loads (SPEC-0194) — into a
     #    free slot only, so a recovery never runs more campaigns than the profile allows
@@ -8506,6 +8644,12 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             if hold_of(st):
                 _match_wait(found, st, "parked", hold_of(st).get("reason"))
 
+    # SPEC-0772, admitting or not: a campaign with a run in flight holds a grant whatever the
+    # count (it starts nothing new); any other that needs one waits for it from now
+    for st in busy:
+        if _wants_slot(st):
+            _write_slot(cfg, st, grant=st["id"] in agent)
+
     # 1. hand out the free slots (serial), by priority across the started campaigns waiting for
     #    one and the ready backlog (SPEC-0666). A WAITING one goes first within its priority and
     #    continues where it stopped — no re-open — so its branch does not go stale behind new
@@ -8520,37 +8664,58 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
         backlog = [s for s in queued if s["id"] not in flying]
         candidates = pick_admissions(backlog, 0, len(backlog), lambda s: ready[s["id"]])
     waiting = [s for s in items if s.get("state") == "WAITING"]
+    # SPEC-0772: and those that wait for a slot in their own state
+    waiting += [s for s in busy if _wants_slot(s) and s["id"] not in flying
+                and not s.get("park_requested")]
+    repairs = {s["id"] for s in waiting + candidates if _is_repair(cfg, s)}
+    capped: set = set()              # SPEC-0772: queued items their project's cap holds
     free = slots - n_busy()
-    fixing = any(_fixes_red_base(s) and s.get("state") in SLOT_STATES for s in busy)
-    for st in slot_order(waiting, candidates):
+    for st in slot_order(waiting, candidates, repairs):
         ctx.progress()
         if not admit or ctx.stop.is_set():
             break
-        if free <= 0:
-            # SPEC-0708: held closes can fill every slot; the fix they wait for takes one over
-            if fixing or not _fixes_red_base(st) or not RM.is_red(cfg, st.get("project")):
-                continue
-            fixing = True
         if st.get("state") == "WAITING":
             if st.get("park_requested") or st["id"] in flying:
                 continue
             to = (st.get("waiting") or {}).get("resume_to") or "IMPLEMENTING"
+            need = _needs_in(st, to)
+            if need and free <= 0:
+                continue
             with store.item_lock(cfg, st["id"]):
                 if _moved_since(cfg, st):
                     continue
                 st.pop("waiting", None)
+                if need:
+                    st["slot"] = {"since": store.now_iso()}
                 _transition(cfg, st, to, "slot_free")
-            free -= to in SLOT_STATES           # GATING holds no slot (SPEC-0394)
+            free -= need
             report.steps.append({"campaign": st["id"], "from": "WAITING", "to": to,
                                  "action": "continue", "reason": "slot_free",
                                  "run_id": None, "cost_usd": None})
             busy.append(st)
             continue
+        if st.get("state") != "QUEUED":          # it keeps its state; step 2 may start it now
+            if free > 0 and _write_slot(cfg, st, grant=True):
+                free -= 1
+            continue
+        need = st.get("kind") not in NO_CLAUDE_KINDS
+        if need:
+            try:
+                pcfg = ctx.project(st)
+            except ValueError:
+                pcfg = {}                        # the open reports the config
+            if held_by_project_cap(cfg, st, busy, pcfg):
+                capped.add(st["id"])
+                _match_wait(found, st, "other", "merge_pile")
+                continue
+            if free <= 0:
+                continue
+            st["slot"] = {"since": store.now_iso()}
         with store.item_lock(cfg, st["id"]):
             if _moved_since(cfg, st):
                 continue
             _transition(cfg, st, "OPENING", "admitted")
-        free -= 1                               # spent even when the open fails
+        free -= need                            # spent even when the open fails
         report.admitted += 1
         admitted_ids.add(st["id"])
         report.steps.append(_apply(ctx, st, _do_open(ctx, st)))
@@ -8558,7 +8723,10 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             busy.append(st)
     waiting_ready = sorted(s["id"] for s in queued if s["id"] not in admitted_ids
                            and s["id"] not in flying and ready[s["id"]][0]
-                           and not s.get("park_requested"))
+                           and s["id"] not in capped and not s.get("park_requested"))
+    for st in busy:                  # SPEC-0772: still without the grant it needs
+        if _wants_slot(st) and st["id"] not in agent:
+            _match_wait(found, st, "campaign_slot")
     holder_rows: dict[str, dict] = {}
     if report.admission_paused == "temp_pressure" or (admit and n_busy() >= slots):
         for st in queued:
@@ -8571,9 +8739,12 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             and n_busy() >= slots:                              # SPEC-0268: say why they wait
         state_of = {s["id"]: s.get("state") for s in store.list_campaigns(cfg)}   # flights may be parked
         holder_rows = {cid: {"campaign": cid, "state": state_of.get(cid), "deferred": False}
-                       for cid in sorted({s["id"] for s in busy} | flying)}
+                       for cid in sorted(slot_ids(busy, agent))}
+        now_is = slot_summary(cfg, store.list_campaigns(cfg),
+                              lease={"agent_flights": agent, "in_flight": flying})
         report.blocked = {"ready": waiting_ready, "slots": slots, "occupied": n_busy(),
-                          "holders": list(holder_rows.values())}
+                          "holders": list(holder_rows.values()),
+                          **{k: now_is[k] for k in ("testing", "merge_waiting", "slot_waiting")}}
 
     # 2. plan every active item without a step in flight (never a second step: SPEC-0213)
     pending_agent = []       # (state, step, run_id, req, budget, review group) to submit
@@ -8623,6 +8794,8 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
                 continue
         if step.kind == "none":
             continue
+        if step.kind in AGENT_STEP_KINDS and not st.get("slot"):
+            continue                                 # SPEC-0772: it waits for a slot
         if step.kind == "park":
             row = _park_row(cfg, st, step)
             if row:
@@ -9563,8 +9736,7 @@ def _cost_policy_parked(cfg, flying, *, busy_count, slots, report) -> list:
         if not _record_queue_decision(cfg, cid, "resume", CP.RULE, rationale, action=action):
             continue
         try:
-            after = apply_resume(cfg, plan, busy=busy_count() + sum(
-                1 for r in resumed if r["state"] in SLOT_STATES), slots=slots)
+            after = apply_resume(cfg, plan, busy=busy_count(), slots=slots)
         except ValueError as e:
             journal(cfg, "cost_policy_resume_failed", campaign=cid, error=str(e))
             continue
@@ -9999,7 +10171,8 @@ class _SlotWatch:
             # so the watchdog never reads a slot freed since as older than this look
             info["slots_full_at"] = store.now_iso() if now >= slots else None
         self.last = now
-        lease.update_info(in_flight=sorted(self.pool.ids()), **info)
+        lease.update_info(in_flight=sorted(self.pool.ids()),
+                          agent_flights=sorted(self.pool.slot_flights()), **info)
 
 
 _STOP_BOUND_S = 30.0               # SPEC-0229: how long a stop or a crash waits for in-process work
@@ -10069,7 +10242,8 @@ def _drain(cfg, pool: StepPool, lease, *, reason: str = "signal",
                     if slots is not None:
                         slots.check(lease)
                     else:
-                        lease.update_info(in_flight=sorted(pool.ids()))
+                        lease.update_info(in_flight=sorted(pool.ids()),
+                                          agent_flights=sorted(pool.slot_flights()))
     finally:
         lease.pop_info("draining")
     lease.heartbeat()
@@ -10091,7 +10265,7 @@ def _crash_sweep(cfg, pool: StepPool, bound_s: float) -> tuple:
             _harvest(pool, rep, guard=True)
             if rep.steps or rep.errors:
                 journal(cfg, "tick", tick=None, steps=rep.steps, admitted=0, errors=rep.errors,
-                        started=[], in_flight=[], drain=True)
+                        started=[], in_flight=[], agent_flights=[], drain=True)
         except Exception as e:
             journal(cfg, "harvest_error", campaign=None, error=f"{type(e).__name__}: {e}")
 
@@ -10442,7 +10616,8 @@ def run(cfg, *, once=False, max_ticks=None, poll_interval_s=None, until_idle=Fal
             if report.steps or report.admitted or report.errors or report.started:
                 journal(cfg, "tick", tick=ticks, steps=report.steps, admitted=report.admitted,
                         errors=report.errors, started=report.started,
-                        in_flight=report.in_flight, drain=report.drain)
+                        in_flight=report.in_flight, drain=report.drain,
+                                          agent_flights=sorted(pool.slot_flights()))
             if on_tick:
                 on_tick(report)
 
@@ -10743,8 +10918,6 @@ def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=
     rows = [r for r in listed
             if (not project or (r.get("project") or INTERNAL_PROJECT) == project)
             and (not state or r.get("state") == state)]
-    slots = slots_for(cfg)
-    busy = sum(1 for r in rows if r.get("state") in SLOT_STATES)
     backlog = {b["campaign"]: b for b in backlog_view(cfg, campaigns=listed)}
     held = L.is_held(cfg)
     holds = PG.read_holds(cfg, now)                  # SPEC-0345
@@ -10828,7 +11001,8 @@ def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=
             if item["campaign"] in deferred:
                 item["restart_wait"] = text
     return {"schema": "nw.queue.v1", "lease": lease,
-            "slots": {"total": slots, "busy": busy}, "items": items,
+            "slots": slot_summary(cfg, listed, lease=lease, now=now, project=project),
+            "items": items,
             "personas": {"max_personas": PG.max_personas(cfg),                # SPEC-0345
                          "rate_limit": {"until": rl["until"], "backoff_s": rl["backoff_s"],
                                         "active": PG.backoff_until(cfg, now) is not None}}}
@@ -14239,7 +14413,10 @@ def plan_resume(cfg, campaign, *, to=None, note=None, raise_cap=None, reset_loop
         raise ValueError(f"cannot resume to {target!r}; one of {', '.join(RESUMABLE_STATES)}")
     _refuse_rework_target(campaign, st, target)
     _refuse_broken_worktree(st, target)                    # SPEC-0768: the dry run shows it
-    waits = target in SLOT_STATES and _active_count(cfg) >= slots_for(cfg)
+    waits = False
+    if _needs_in(st, target):                 # SPEC-0772: held plus waiting fill the limit
+        now_is = slot_summary(cfg, store.list_campaigns(cfg))
+        waits = now_is["busy"] + now_is["slot_waiting"] >= now_is["total"]
     return {"campaign": campaign, "from": "PARKED", "to": target, "note": note,
             "raise_cap": raise_cap, "reset_loops": bool(reset_loops),
             "park": park, "cap_usd": (st.get("cost") or {}).get("cap_usd"),

@@ -98,6 +98,8 @@ def history(cfg, n=5, **kw):
 
 
 def running(cfg, cid, state="IMPLEMENTING", since=-10, **kw):
+    if Q.needs_claude({"state": state, **kw}):
+        kw.setdefault("slot", {"since": ts(since)})
     return camp(cfg, cid, state, [move(since, "QUEUED", state)], created=since, **kw)
 
 
@@ -493,7 +495,7 @@ def test_a_past_spec_writing_visit_selects_the_writing_samples(cfg, runner):
 
 @pytest.mark.parametrize("state, since, kind, why, starts", [
     ("IMPLEMENTING", -900, "implement", "beyond_history", 40),     # the median of later stages
-    ("CLOSING", 0, "merge", "kind_not_forecast", 10)])
+    ("CLOSING", 0, "merge", "kind_not_forecast", 0)])      # SPEC-0772: it holds no slot
 def test_a_holder_without_a_time_still_occupies_its_slot(cfg, runner, state, since, kind, why,
                                                          starts):
     history(cfg)

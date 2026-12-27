@@ -277,6 +277,8 @@ function queueWaits(snap, dead) {
         out.target = waitTarget(refs[first], first, row.project);
         out.say = N.workName(out.target.identity, first);
       } else out.say = row.why || "blocked";
+    } else if (row.project_cap) {
+      out.kind = "why"; out.say = row.project + " has too much finished work to merge";
     } else if (free > 0) {
       free -= 1;
       out.kind = "next"; out.say = dead ? "runner stopped" : "starts next";
@@ -878,7 +880,7 @@ function createHome(h) {
     },
     slots: function () {
       var s = view.snap.slots || {};
-      return [h3((s.busy || 0) + " of " + (s.total || 0) + " campaign slots busy"),
+      return [h3(s.text || (s.busy || 0) + " of " + (s.total || 0) + " campaign slots busy"),
         kv(view.cards.filter(function (c) { return c.kind === "active"; }).slice(0, 12).map(function (c) {
           return [steps(c), c.identity ? el("span", "sm hd", who(c.identity, c.id, "")) : el("span", "el sm", c.id),
                   el("span", "sm", c.say)];
@@ -1065,7 +1067,8 @@ function createHome(h) {
     if (t.stewardDown) fact("runner:", "warn", el("b", "", "! steward down"));
     var s = snap.slots || {};
     if (isErr(s)) fact("slots:", "", "slots unavailable");
-    else fact("slots:", "", ["slots ", pips(s.busy || 0, s.total || 0), " ", el("b", "", (s.busy || 0) + "/" + (s.total || 0))]);
+    else fact("slots:", "", [s.text ? "" : "slots ", pips(s.busy || 0, s.total || 0), " ",
+      el("b", s.text ? "counts" : "", s.text || (s.busy || 0) + "/" + (s.total || 0))]);
     if (isErr(snap.gate_pools) || isErr(snap.gate_slots)) fact("gates:", "", "checks unavailable");
     else {
       var pools = pooled();

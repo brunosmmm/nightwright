@@ -123,6 +123,7 @@ def test_a_slot_taken_after_the_preview_keeps_the_token(world, monkeypatch):
     assert plan["slots"]["free"] == 1
     S.create_campaign(cfg, {
         "id": "SPEC-0099-other", "state": "IMPLEMENTING", "spec_id": "SPEC-0099",
+        "slot": {"since": "2026-01-01T00:00:00+00:00"},
         "project": "Meta-Tools",
         "repo": {"root": str(world["repo"]), "base": "main", "branch": "nw/other"}})
     assert Q.slot_counts(cfg)["free"] == 0
@@ -162,6 +163,7 @@ def test_an_add_reads_one_row_scans_once_and_asks_for_one_plan(world, monkeypatc
     from nightwright.agentic import queue as Q
     S.create_campaign(world["cfg"], {
         "id": "SPEC-0099-other", "state": "IMPLEMENTING", "spec_id": "SPEC-0099",
+        "slot": {"since": "2026-01-01T00:00:00+00:00"},
         "project": "Meta-Tools",
         "repo": {"root": str(world["repo"]), "base": "main", "branch": "nw/other"}})
     calls = counted(monkeypatch, (RV, "build"), (Q, "backlog_view"), (Q, "plan_add"), (S, "_scan"))

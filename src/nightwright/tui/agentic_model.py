@@ -313,8 +313,9 @@ def header_line(payload, followers) -> str:
     stewards = sorted(f["reader"][len(prefix):] for f in followers
                       if f.get("reader", "").startswith(prefix) and f.get("held"))
     spend = (payload.get("totals") or {}).get("spend_today_usd") or 0
+    counts = slots.get("text") or f"slots {slots.get('busy', 0)}/{slots.get('total', 0)}"
     line = (f"runner {runner} · hb {'-' if hb is None else f'{hb:g}'}s · "
-            f"slots {slots.get('busy', 0)}/{slots.get('total', 0)} · conductor {conductor} · "
+            f"{counts} · conductor {conductor} · "
             f"stewards {', '.join(stewards) or 'none'} · today ${float(spend):.2f}")
     if lease.get("draining"):
         line += " · draining"

@@ -678,7 +678,7 @@ def _build(cfg, with_map: bool = True, save_colors: bool = True) -> dict:
             "running": sum(s in Q.ACTIVE_STATES for s in states),
             "parked": states.count("PARKED"),
             "queued": states.count("QUEUED") + states.count("WAITING"),
-            "slots": Q.slot_counts(cfg, states),
+            "slots": Q.slot_counts(cfg, campaigns),
             "finished": sum(str(fm.get("status") or "") == "done" for fm, _ in specs.values()),
             "ideas": _open_ideas(cfg),
         },

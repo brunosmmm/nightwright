@@ -471,7 +471,7 @@ class _Order:
             return [("unneeded_wait", v["unneeded"][0], "dependency")]
         if st and gate_slots.waiting(cfg, cid, run.now):
             return [("no_slot", "gate", "gate_slot")]
-        if state == "WAITING" or (
+        if state == "WAITING" or Q._wants_slot(st or {}) or (
                 state == "QUEUED" and E._occupied(run.rows, run.lease) >= Q.slots_for(cfg)
                 and Q.backlog_readiness(cfg, st)[0]):
             return [("no_slot", "campaign", "campaign_slot")]

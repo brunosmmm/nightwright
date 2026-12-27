@@ -1,16 +1,17 @@
 ---
 id: SPEC-0395
 title: "GATING campaigns do not count against the profile slots"
-status: done
+status: superseded
 owner: user
 created: 2026-11-02
-updated: 2026-11-02
+updated: 2026-12-27
 milestone: "M10: agentic MVP"
 kind: feature
 depends_on: [SPEC-0200]
 tags: [agentic, queue, slots, gates]
 source_idea: none
 parent: none
+superseded_by: SPEC-0772
 ---
 
 ## Context

@@ -314,7 +314,7 @@ def simulate(jobs, slots, side) -> dict:
     ends, running, free = {}, {}, int(slots)        # running: id -> holds a slot
     for job in jobs:
         if job["take"] == "running":
-            cid, holds = job["st"]["id"], job["st"].get("state") in Q.SLOT_STATES
+            cid, holds = job["st"]["id"], Q.needs_claude(job["st"])
             ends[cid], running[cid] = end_of(job, 0.0), holds
             free -= holds
     pending = Q.slot_order([j["st"] for j in jobs if j["take"] == "waiting"],
@@ -323,13 +323,17 @@ def simulate(jobs, slots, side) -> dict:
     now, finished = 0.0, set()
     while True:
         for job in list(pending):
-            if free <= 0:
-                break
             if not job["after"] <= finished:
                 continue
             st = job["st"]
-            to = (st.get("waiting") or {}).get("resume_to") if st.get("state") == "WAITING" else None
-            holds = to != "GATING"                  # GATING holds no slot (SPEC-0394)
+            if st.get("state") in ("QUEUED", "WAITING"):    # the state it goes to when taken
+                to = (st.get("waiting") or {}).get("resume_to") if st.get("state") == "WAITING" \
+                    else "OPENING"
+                holds = Q.needs_claude({**st, "state": to or "IMPLEMENTING", "closing": None})
+            else:
+                holds = Q.needs_claude(st)          # SPEC-0772: it waits in its own state
+            if holds and free <= 0:
+                continue
             ends[st["id"]], running[st["id"]] = end_of(job, now), holds
             free -= holds
             pending.remove(job)
@@ -413,6 +417,8 @@ def _job(cfg, st, live, samples, evidence, now) -> dict:
         job["no_time"] = _no("held", "held")
         return job
     job["take"] = {"QUEUED": "queued", "WAITING": "waiting"}.get(state, "running")
+    if st.get("slot_wait"):                                 # SPEC-0772
+        job["take"] = "waiting"
     broken = False
     try:
         _, ledger, runs, _ = WT._read(cfg, st["id"], now)

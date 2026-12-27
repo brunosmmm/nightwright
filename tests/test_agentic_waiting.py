@@ -32,7 +32,10 @@ def two(tmp_path, monkeypatch):
 
 
 def _set(cfg, cid, **fields):
-    S.write_state(cfg, cid, {**S.read_state(cfg, cid), **fields})
+    st = {**S.read_state(cfg, cid), **fields}
+    if Q.needs_claude(st):                      # SPEC-0772: a running campaign holds its grant
+        st.setdefault("slot", {"since": S.now_iso()})
+    S.write_state(cfg, cid, st)
 
 
 def _started_parked(cfg, cid):
