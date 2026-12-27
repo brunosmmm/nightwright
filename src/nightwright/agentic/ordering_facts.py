@@ -159,7 +159,9 @@ def _entry(cfg, state: dict, aliases: list, newest_of_idea) -> dict:
 # ---- waits and estimates (SPEC-0759) ----------------------------------------------------------
 
 def _add_waits(cfg, entries: dict, states: dict, ids: dict, progress) -> None:
-    """`waits` of the live campaigns: for each `after` entry, the refs it still waits for."""
+    """`waits` of the live campaigns: for each `after` entry, the refs it still waits for;
+    `dep_waits`, the `depends_on` ids readiness holds unmet; and `spec_parts`, the `spec` lines
+    of the split remainders (`remainders` has the other ones)."""
     read: dict = {}
 
     def lines_of(at, _kind, ref):
@@ -180,8 +182,13 @@ def _add_waits(cfg, entries: dict, states: dict, ids: dict, progress) -> None:
     for cid, entry in entries.items():
         progress()
         if entry["state"] not in _GONE:
-            entry["waits"] = {e["ref"]: SPL.waited(cfg, states[cid], e, lines_of)
-                              for e in entry["after"]}
+            st = states[cid]
+            entry["waits"] = {e["ref"]: SPL.waited(cfg, st, e, lines_of) for e in entry["after"]}
+            entry["dep_waits"] = [d for d in entry["depends_on"]
+                                  if Q._dep_blocker(cfg, st, str(d), entry["spec_id"])]
+            entry["spec_parts"] = [
+                {"ref": line["ref"], "built": Q._spec_after_met(cfg, st, line["ref"])[0]}
+                for line in SM.parse_remainders(entry["body"])[0] if line["kind"] == "spec"]
 
 
 def _add_scout(cfg, entries: dict, problems: list) -> dict:

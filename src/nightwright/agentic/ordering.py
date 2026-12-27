@@ -11,7 +11,8 @@ ref, spec_id, campaign, built}`) and `aliases` (the other idea ids whose `:SPEC:
 
 For the footprints and `drop_wait` (SPEC-0759) a live entry also holds `resume_to` (the state a
 `WAITING` or `PARKED` one goes back to), `scout_files` (the order scout's files, None without)
-and `waits` (`{after ref: [the refs of the work it still waits for]}`), and the facts hold
+`waits` (`{after ref: [the refs of the work it still waits for]}`), `dep_waits` (the unmet
+`depends_on` ids) and `spec_parts` (`{ref, built}` of the `spec` split lines), and the facts hold
 `needs` (`{waiting: {waited on: "yes"|"no"|"unsure"}}`).
 
 For the priority rules a live entry also holds `duration` (seconds, None unknown), `slot_item`,
@@ -130,8 +131,14 @@ def _after_nodes(campaigns: dict, entry: dict) -> dict:
     return out
 
 
+def _unmet_deps(entry: dict) -> list:
+    """The `depends_on` ids still waited for; facts without `dep_waits` wait for all of them."""
+    unmet = entry.get("dep_waits")
+    return list((entry.get("depends_on") if unmet is None else unmet) or ())
+
+
 def _dep_nodes(campaigns: dict, entry: dict) -> set:
-    return {n for n in _nodes(campaigns, entry, entry.get("depends_on") or ())
+    return {n for n in _nodes(campaigns, entry, _unmet_deps(entry))
             if not _is_merged(campaigns, n)}
 
 
@@ -406,7 +413,8 @@ def _drop_wait(facts, entry, graph, prints, after, wait: dict):
     cid, ref = entry["id"], wait["ref"]
     nodes = after.get(ref) or set()
     deps = _dep_nodes(campaigns, entry)
-    if not nodes or nodes & deps:
+    # what `depends_on` names, met or not, is the spec's own statement
+    if not nodes or nodes & _nodes(campaigns, entry, entry.get("depends_on") or ()):
         return None
     others = deps.union(*(found for r, found in after.items() if r != ref))
     live = [c for c, e in campaigns.items() if e.get("state") not in GONE]
@@ -433,7 +441,7 @@ def _drop_wait(facts, entry, graph, prints, after, wait: dict):
         if any(other != y and y in _reach(cut, other) for other in kept):
             kept.remove(y)
     stays = [r for r, found in after.items() if r != ref and found]
-    stays += [d for d in entry.get("depends_on") or () if _nodes(campaigns, entry, [d]) & deps]
+    stays += [d for d in _unmet_deps(entry) if _nodes(campaigns, entry, [d]) & deps]
     stays = list(dict.fromkeys(str(s) for s in stays + kept))
     result = _result(
         "drop_wait", entry, ref, kept,
@@ -492,7 +500,8 @@ def _would_wait(campaigns: dict, entry: dict, ref: str, kind: str) -> list:
         return []
     parts, todo = [], [found] if kind == "idea" else []
     while todo:
-        for part in (campaigns.get(todo.pop()) or {}).get("remainders") or ():
+        holder = campaigns.get(todo.pop()) or {}
+        for part in [*(holder.get("remainders") or ()), *(holder.get("spec_parts") or ())]:
             part_ref = part.get("ref")
             if part_ref and not part.get("built") and part_ref not in (ref, *parts):
                 parts.append(part_ref)

@@ -259,14 +259,28 @@ The record, events, `dismiss` and `stats` of SPEC-0751 take the new rule as it i
   campaigns were on `IMPLEMENTING` ones and already met. So no chained pair was kept, and no
   removal could be judged against its specs on live data. Nothing was applied.
 
+### Test record (2026-12-27, after review)
+
+- Added tests for a met and an unmet `depends_on` through `gather`, the split parts of an unmerged
+  prerequisite read from its worktree and split record, `resume_to` of `WAITING` and `PARKED`,
+  `with_edit` on a split idea, the recomputation after an added wait, and a wait a person sets
+  between computation and apply.
+- `uv run pytest -q` over `test_order_drop_wait.py`, `test_order_drop_wait_integration.py`,
+  `test_order_suggestions.py`, `test_order_suggestions_integration.py`, `test_order_scout.py`,
+  `test_order_scout_integration.py`, `test_order_priority.py` and `test_split_parts.py`: 284 passed.
+  The affected-test selection was left to gating.
+
 ### As shipped (2026-12-27)
 
 - The unfiled-remainder rule reads "through an idea wait" broadly: the wait is kept when the
   unmerged campaign with the unfiled line is reached from any idea wait on the lost path, not only
   through the last link.
-- `ordering.with_edit` gives an added wait in a dry run the ref and the filed, unbuilt idea
-  remainders that the facts hold. It does not read `spec` remainder lines, which the facts lack, so
-  a dry run of an `add_wait` on work split into specs can differ from `--yes`.
+- `ordering.with_edit` gives an added wait in a dry run the ref and the filed, unbuilt idea and
+  spec remainders that the facts hold (`remainders`, `spec_parts`). It does not follow the split of
+  a part that is already built, which `--yes` does when it gathers again.
+- The facts give `dep_waits`, the `depends_on` ids that admission's own rule (`queue._dep_blocker`)
+  holds unmet; only those are edges of the wait graph. An `after` entry that leads to anything
+  `depends_on` names, met or not, is still no candidate.
 - `ordering.wait_graph` reads facts without `waits` (hand-built ones) as each `after` ref waiting
   for itself while its campaign is not merged.
 - The split-part exclusions are tested in `tests/test_order_drop_wait.py` through

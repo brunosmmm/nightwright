@@ -7,9 +7,11 @@ import pytest
 from click.testing import CliRunner
 
 from nightwright import org_write as OW
+from nightwright.agentic import ordering as O
 from nightwright.agentic import ordering_facts as F
 from nightwright.agentic import ordering_scout as SC
 from nightwright.agentic import ordering_store as ST
+from nightwright.agentic import remainders as RM
 from nightwright.agentic import runner as R
 from nightwright.agentic import store as S
 from nightwright.cli import cli
@@ -40,7 +42,7 @@ def env(tmp_path, monkeypatch):
     for spec in SPECS:
         nw("add", spec, "--yes")
     cids = [next(s["id"] for s in S.list_campaigns(cfg, spec_id=spec)) for spec in SPECS]
-    return SimpleNamespace(cfg=cfg, ideas=ideas, cids=cids)
+    return SimpleNamespace(cfg=cfg, repo=repo, ideas=ideas, cids=cids)
 
 
 def nw(*args):
@@ -176,3 +178,99 @@ def test_facts_carry_scout_answers_of_the_current_texts_only(env):
     spec.write_text(spec.read_text() + "\nChanged.\n")
     facts = F.collect(env.cfg)
     assert facts["campaigns"][a]["scout_files"] is None and a not in facts["needs"]
+
+
+def set_front(env, spec_file, line):
+    path = env.repo / "docs" / "specs" / spec_file
+    text = path.read_text()
+    assert text.startswith("---\n")
+    path.write_text(f"---\n{line}\n" + text[4:])
+
+
+@pytest.mark.parametrize("status,suggested", [("done", True), ("accepted", False)])
+def test_a_prerequisites_met_dependency_does_not_block_the_removal(env, status, suggested):
+    _write(env.repo, "docs/specs/0009-old.md",
+           f"---\nid: SPEC-0009\ntitle: old\nstatus: {status}\n---\n\nBuilt by hand.\n")
+    (first,) = (env.repo / "docs" / "specs").glob("0001-*.md")
+    set_front(env, first.name, "depends_on: [SPEC-0009]")
+    wait(env, 1, 0)
+    scouted(env, set())
+    facts = F.collect(env.cfg)
+    graph = O.wait_graph(facts["campaigns"])
+    assert facts["campaigns"][env.cids[0]]["depends_on"] == ["SPEC-0009"]
+    assert graph[env.cids[0]] == (set() if suggested else {"ref:SPEC-0009"})
+    found = [(r["rule"], r["target"]) for r in listing()["suggestions"]]
+    assert found == ([("drop_wait", env.cids[1])] if suggested else [])
+
+
+def start(env, n):
+    """Open the campaign's planned branch and worktree; returns its spec file there."""
+    st = S.read_state(env.cfg, env.cids[n])
+    where = st["repo"]
+    _git(env.repo, "worktree", "add", "-q", "-b", where["branch"], where["worktree"], "main")
+    S.write_state(env.cfg, st["id"], {**st, "state": "IMPLEMENTING"})
+    return S.Path(where["worktree"]) / st["spec"]["rel_path"]
+
+
+def split(spec, *lines):
+    text = spec.read_text().split("\n## Split remainders\n")[0]
+    spec.write_text(text + "\n## Split remainders\n\n" + "".join(f"- {x}\n" for x in lines))
+
+
+def test_the_parts_of_an_unmerged_prerequisite_are_read_from_its_worktree(env):
+    one, two, three = env.ideas[:3]
+    deeper = OW.add_idea(env.cfg, "a part of a part")[2]
+    wait(env, 3, 0)
+    # `two` is a filed line, `three` is filed only in the split record, `deeper` is a part of `two`
+    split(start(env, 0), f"{two} — Two — scope", "Third part — scope")
+    record = S.campaign_dir(env.cfg, env.cids[0]) / RM.RECORD
+    record.write_text(json.dumps(
+        {"parts": {"third part": {"title": "Third part", "idea_id": three}}}))
+    second = start(env, 1)
+    split(second, f"{deeper} — Deeper — scope")
+
+    def waited():
+        return F.collect(env.cfg)["campaigns"][env.cids[3]]["waits"][one]
+
+    def removed():
+        return [r["target"] for r in listing()["suggestions"] if r["rule"] == "drop_wait"]
+
+    scouted(env, set())
+    assert waited() == [one, two, three, deeper]
+    assert removed() == []                                  # `deeper` has no campaign
+    split(second)
+    scouted(env, set())
+    assert waited() == [one, two, three]
+    assert removed() == [env.cids[3]]
+    scouted(env, {(3, 2)})                                  # the part only the record files
+    assert removed() == []
+
+
+@pytest.mark.parametrize("state,key", [("WAITING", "waiting"), ("PARKED", "park")])
+def test_facts_read_where_a_stopped_campaign_resumes(env, state, key):
+    st = S.read_state(env.cfg, env.cids[0])
+    S.write_state(env.cfg, st["id"], {**st, "state": state, key: {"resume_to": "GATING"}})
+    facts = F.collect(env.cfg)["campaigns"]
+    assert facts[env.cids[0]]["resume_to"] == "GATING"
+    assert facts[env.cids[1]]["resume_to"] is None
+
+
+@pytest.mark.parametrize("write", [False, True])
+def test_a_wait_a_person_sets_after_the_computation_is_skipped(env, monkeypatch, write):
+    chain(env)
+    real = ST.compute
+
+    def then_a_person(*args, **kw):
+        out = real(*args, **kw)
+        monkeypatch.setattr(ST, "compute", real)
+        st = S.read_state(env.cfg, env.cids[1])
+        S.write_state(env.cfg, st["id"],
+                      {**st, "after": [{**e, "by": "human"} for e in st["after"]]})
+        return out
+
+    monkeypatch.setattr(ST, "compute", then_a_person)
+    first, second = apply(*(["--yes"] if write else []))
+    assert (first["target"], first["status"]) == (env.cids[1], "skipped")
+    assert first["reason"] == "locked; name its id to apply it"
+    assert second["status"] == ("applied" if write else "would apply")
+    assert after(env, 1) == [env.ideas[0]]

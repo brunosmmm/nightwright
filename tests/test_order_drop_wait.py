@@ -246,6 +246,54 @@ def test_with_edit_adds_the_waits():
     assert added["campaigns"]["C1"]["waits"] == {"IDEA-3": ["IDEA-3"]}
 
 
+def split_one(**five):
+    """C1 (IDEA-1) is split into IDEA-50 (C5, itself split into IDEA-52), the built IDEA-51 and
+    SPEC-60."""
+    one = camp(1, remainders=[part(campaign="C5"), part("Done", "IDEA-51", built=True)],
+               spec_parts=[{"ref": "SPEC-60", "built": False}])
+    five = camp(5, idea={"id": "IDEA-50"}, remainders=[part("Deeper", "IDEA-52")], **five)
+    return facts(one, camp(3), five)
+
+
+@pytest.mark.parametrize("waiter,five,waited", [
+    ("C3", {}, ["IDEA-1", "IDEA-50", "SPEC-60", "IDEA-52"]),
+    ("C5", {}, ["IDEA-1"]),                                 # a part of the split
+    ("C3", {"after": ["C3"]}, ["IDEA-1", "SPEC-60", "IDEA-52"]),    # IDEA-50 waits for C3
+])
+def test_with_edit_adds_a_split_ideas_parts(waiter, five, waited):
+    f = split_one(**five)
+    out = O.with_edit(f, {"add_wait": {"campaign": waiter, "ref": "IDEA-1"}}, AUTO)
+    assert out["campaigns"][waiter]["waits"]["IDEA-1"] == waited
+
+
+def test_a_dry_run_computes_a_removal_again_after_an_added_wait(monkeypatch):
+    # C3 names a file C2 adds and needs C1; C5, a split part of C2, waits after C1
+    new = {"diff": ["src/new.py"], "added": ["src/new.py"]}
+    f = facts(camp(1), camp(2, remainders=[part(campaign="C5")], **new),
+              camp(3, named=["src/new.py"]), camp(5, idea={"id": "IDEA-50"}, after=["IDEA-1"]),
+              yes=[(3, 1)])
+    found = O.compute(f)
+    add, removal = found["suggestions"]
+    assert (add["rule"], add["target"], removal["target"]) == ("add_wait", "C3", "C5")
+    monkeypatch.setattr(ST, "_apply_one", lambda *a, **k: None)
+    given = {"project": None, "write": False, "by": "conductor", "why": None, "for_human": False}
+    items = ST._apply_found(None, {"entries": {}}, f, found, [], **given)
+    assert [i["status"] for i in items] == ["would apply", "skipped"]
+    assert items[1]["reason"] == "no longer safe after an earlier edit"
+
+
+def test_a_met_dependency_gives_no_edge_and_is_still_no_candidate():
+    one = camp(1, depends_on=["SPEC-77"], dep_waits=[])
+    two = camp(2, after=["IDEA-1"], depends_on=["SPEC-88"], dep_waits=[])
+    (r,) = removals(facts(one, two))
+    assert "waits for nothing" in r["reason"] and "SPEC-88" not in r["reason"]
+    one["dep_waits"] = ["SPEC-77"]
+    assert removals(facts(one, two)) == []
+    one["dep_waits"] = []
+    two["depends_on"] = ["SPEC-1"]                          # named by the spec, though met
+    assert removals(facts(one, two)) == []
+
+
 def test_two_removals_safe_alone_and_not_together():
     f = facts(camp(1), camp(2, after=["IDEA-1"]), camp(3, after=["IDEA-1"]),
               camp(4, after=["IDEA-2", "IDEA-3"]), yes=[(4, 1), (2, 1), (3, 1)])
