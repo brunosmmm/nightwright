@@ -428,7 +428,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0789](./specs/0789-ideas-page-open-ideas-from-every-dashboard-page.md) Ideas page: open ideas from every dashboard page, and add an idea to the queue from it — done
   - [x] [SPEC-0790](./specs/0790-ideas-page-read-one-idea-in-full.md) Ideas page: read one idea in full — done
   - [x] [SPEC-0797](./specs/0797-ideas-page-shows-hours-old-data-on-the-first.md) Ideas page: the server builds the ideas data once after it starts — done (pending post-merge: AC9)
-- **[SPEC-0785](./specs/0785-architecture-and-design-pictures.md) — Architecture and design pictures in specs and ideas** · accepted · (6/7 done · 5 breakdown open · 2 remainders open)
+- **[SPEC-0785](./specs/0785-architecture-and-design-pictures.md) — Architecture and design pictures in specs and ideas** · accepted · (6/7 done · 5 breakdown open · 3 remainders open)
   - [x] [SPEC-0787](./specs/0787-pictures-in-specs-step-1-the-block-in-the-spec.md) Pictures in specs, step 1: the block in the spec text and its check — done
   - [x] [SPEC-0788](./specs/0788-pictures-in-specs-step-2-nightwright-s-system-map.md) Pictures in specs, step 2: nightwright's system map and its check — done
   - [x] [SPEC-0791](./specs/0791-pictures-in-specs-step-4-agents-write-check-and.md) Pictures in specs, step 4: agents write, check and correct the pictures — done (pending post-merge: AC8)

@@ -23,6 +23,8 @@ run around the whole drawing, the label at the right edge is cut to one letter, 
 The approved mockup (`MAP.system` and `MAP.runs` in `docs/design/spec-pictures/pictures.js`) is clear because its places were
 set by hand. The live map files also hold a few `uses`, found in the imports, that the mockup does not draw.
 
+SPEC-0800's post-merge check AC12 stays pending as written there; it is not a step of this spec.
+
 ```nw-picture
 part: Dashboard
 picture: none
@@ -87,7 +89,7 @@ missing key as empty, so a saved build from before still draws.
 
 ### Placing (`static/pictures.js`)
 
-`map()` takes the rows of the shown view. When there are rows, a new pure function (exported beside `layout`) places the
+`map()` takes the rows of the shown view and, beside all the view's links, the links to show. When there are rows, a new pure function (exported beside `layout`) places the
 boxes:
 
 - place `j` of row `i` is column `j`, row `i`, with the left edge as column 0 (not centered);
@@ -98,8 +100,10 @@ Without rows for a view, `layout` places it as today.
 
 ### Arrows
 
-`drawn()` in `map_view.js` also takes the selected entry. It leaves out a link named in `quiet` unless the selected entry is
-one of its ends. Which boxes a view draws, pale ones included, is still decided from all `uses`, so selecting moves no box.
+`drawn()` in `map_view.js` also takes the selected entry and returns all the view's links, and apart from them the ones to
+show: a link named in `quiet` is shown only when the selected entry is one of its ends. Placing (`layout` or the rows), the
+grid's classes and which boxes are drawn, pale ones included, use all links; only arrows and their labels use the shown ones.
+So selecting moves no box, with or without rows.
 
 Two boxes side by side in one row are joined by one straight horizontal line. The map grid gets its own class (`map`) with a
 column gap wide enough, as in the mockup, for the label of such a line to stand above it.
@@ -157,7 +161,8 @@ The "System map" section of `docs/specs/SCHEMA.md` describes `rows` and `quiet`.
       from the rows; the map document carries both, and a map without them has them empty.
 - [ ] A view with rows places each named entry at its row and place, leaves empty places empty and no gap for a row with
       nothing to draw, and draws every unnamed entry below; a view without rows is placed as before.
-- [ ] A quiet `uses` has no arrow until one of its two entries is selected, has one then, and selecting moves no box.
+- [ ] A quiet `uses` has no arrow until one of its two entries is selected, has one then, and selecting moves no box, in a view
+      with rows and in one without.
 - [ ] nightwright's `_map.yaml` has no format problem and puts every box of the mockup's `MAP.system` and `MAP.runs` in the
       mockup's column and row; unselected, the whole system and Agent runs show no arrow that the mockup lacks.
 - [ ] In a browser with the repository's real map files, at desktop widths, on the whole system and inside Agent runs, without
@@ -167,10 +172,6 @@ The "System map" section of `docs/specs/SCHEMA.md` describes `rows` and `quiet`.
 - [ ] At a phone width the same holds inside the drawing's scroll area, the leftmost box starts at the frame's left edge, the
       drawing scrolls inside its frame and the page does not scroll sideways.
 - [ ] `docs/specs/SCHEMA.md` describes `rows` and `quiet`, and a picture block in a spec still accepts neither.
-- [ ] (post-merge) The live map of nightwright looks like the mockup for the whole system and for Agent runs, on a desktop and
-      a phone. Check: open "System map" on the running dashboard, select a part and open Agent runs, and compare with the page
-      built by `docs/design/spec-pictures/build.py`; record the result with `nw spec postmerge` for this criterion and for
-      AC12 of SPEC-0800.
 
 ## Test plan
 
@@ -180,15 +181,16 @@ The "System map" section of `docs/specs/SCHEMA.md` describes `rows` and `quiet`.
   - `tests/test_dashboard_ideas_integration.py`: the map document carries `rows` and `quiet`, empty for a map without them.
   - `tests/js/pictures.test.js`: placing by rows (empty place, empty row, unnamed entries below, no rows), the straight line
     between neighbours.
-  - `tests/js/map_view.test.js`: quiet links by selection, the same boxes with and without a selection, rows of the shown view
-    passed on, a document without the two keys.
+  - `tests/js/map_view.test.js`: quiet links by selection, the same boxes with and without a selection, in a view without rows
+    the places are the same with and without a selection that shows a quiet link, rows of the shown view passed on, a document
+    without the two keys.
   - `tests/test_dashboard_layout.py`: a new case that builds the map document from the repository's `docs/specs/map/` through
     `system_map.load_map` and `ideas_build._map_doc`, at 1440, 1300 and 390 px. Views: the whole system unselected and with
     "Dashboard", "Command line and terminal app", "Agent runs" and "Tests" selected; inside "Agent runs" unselected and with
     "Launcher" selected. It takes the expected links from the document, samples each arrow path against every box, and checks
     label bounds, label overlaps, the left edge and sideways scroll. The case must run, not skip, in the implementer's run:
     set `NW_CHROMIUM` if the browser is not found.
-- **Manual verification:** none before merge. The post-merge criterion compares the live map with the mockup.
+- **Manual verification:** N/A — the map tests and the layout test check the places, arrows and labels.
 - **Regression guard:** the existing picture and map cases of these files pass unchanged; `tools/system_map.py` and
   `tools/spec_lint.py` exit 0; the project's gates pass.
 
@@ -199,7 +201,8 @@ new code and builds once.
 
 ## Split remainders
 
-None.
+- IDEA-1941 — Run post-merge check AC12 of SPEC-0800 — compare the live map, whole system and Agent runs, with the mockup
+  (needs: this)
 
 ## Definition of done
 
