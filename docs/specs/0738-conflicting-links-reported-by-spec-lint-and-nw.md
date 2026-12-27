@@ -215,6 +215,9 @@ The `nw-orient` text about links at creation is brought in line.
   `parent: none`; the line was removed.
 - Manual, real outbox: `nw spec lint` reports 0 errors and 3 `link-conflict` warnings, one conflict
   (IDEA-450) under each of JEROME-0002, JEROME-0007 and JEROME-0008. All three files have the line.
+- After review: added tests for a stamp on a truncated remainder title, `--set-epic` / `--no-epic`
+  against a Breakdown on an old idea, and the default base with a stale local `main`.
+  `test_link_conflicts.py` passes (45 tests), and each group fails when its behavior is removed.
 
 ### As shipped (2026-12-27)
 

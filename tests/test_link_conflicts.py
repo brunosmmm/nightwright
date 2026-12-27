@@ -16,7 +16,7 @@ from nightwright.agentic import store as S
 from nightwright.specmeta import split_frontmatter
 from nightwright.specs import outbox_dir
 from test_agentic_e2e import run_cli
-from test_links_at_creation import NEW, OLD, env, idea, write_epic, write_spec  # noqa: F401
+from test_links_at_creation import NEW, OLD, env, idea, prop, write_epic, write_spec  # noqa: F401
 
 pytestmark = pytest.mark.fast
 
@@ -163,6 +163,19 @@ def test_a_stamp_on_a_wrapped_title_is_unchanged(repo, capsys):
     assert warned(repo.run(capsys))
 
 
+def test_a_stamp_on_a_truncated_title_is_unchanged(repo, capsys):
+    """The close step stamps only the first physical line, which may hold part of the title."""
+    path = repo.write("0002", source_idea="IDEA-007", parent="SPEC-0010",
+                      extra="## Split remainders\n\n- A long remainder\n  title — the scope\n\n")
+    repo.commit()
+    path.write_text(path.read_text().replace("- A long remainder\n",
+                                             "- IDEA-900 — A long remainder\n"))
+    assert warned(repo.run(capsys))
+    # the id is all that may differ: dropping the rest of the line with it is an edit
+    path.write_text(path.read_text().replace("\n  title — the scope", ""))
+    assert repo.run(capsys)[0] == 1
+
+
 @pytest.mark.parametrize("old,new", [
     ("source_idea: IDEA-007\n", "source_idea: IDEA-007\ndepends_on: [SPEC-0010]\n"),
     ("- A long remainder", "- IDEA-900 — Another remainder")])
@@ -199,6 +212,16 @@ def test_base_option(repo, capsys):
     assert warned(repo.run(capsys, "--base", "HEAD"))
     code, err = repo.run(capsys, "--base", "no-such-ref")
     assert code == 1 and "--base no-such-ref" in err
+
+
+def test_a_stale_local_main_does_not_move_the_default_base_back(repo, capsys):
+    repo.commit()
+    repo.write("0002", source_idea="IDEA-007", parent="SPEC-0010")
+    git(repo.root, "add", "-A")
+    git(repo.root, "commit", "-qm", "child")
+    assert repo.run(capsys)[0] == 1
+    git(repo.root, "update-ref", "refs/remotes/origin/main", "HEAD")   # `main` stays behind
+    assert warned(repo.run(capsys))
 
 
 @pytest.mark.parametrize("kind,why", [("no_git", "not a git repository"),
@@ -298,6 +321,19 @@ def test_a_conflict_is_refused_at_any_age(env, monkeypatch, command, created):
                                            "Breakdown line of SPEC-0011 that names it")
     write_epic(specs, "SPEC-0010", iid)
     refused(cfg, monkeypatch, specs, args, "from all but one of SPEC-0010, SPEC-0011")
+
+
+@pytest.mark.parametrize("command", COMMANDS, ids=["queue", "new", "reserve"])
+@pytest.mark.parametrize("flags", [["--set-epic", "SPEC-0010"], ["--no-epic"]],
+                         ids=["set", "none"])
+def test_an_epic_flag_against_a_breakdown_is_refused_on_an_old_idea(env, monkeypatch, command,
+                                                                    flags):
+    cfg, specs, _ = env
+    iid = idea(cfg, OLD)
+    write_epic(specs, "SPEC-0011", iid)
+    args = [iid if a == "@" else a for a in command]
+    refused(cfg, monkeypatch, specs, args + flags, "conflicting epics (breakdown SPEC-0011, :EPIC:")
+    assert prop(cfg, iid) is None
 
 
 @pytest.mark.parametrize("command", COMMANDS[1:], ids=["new", "reserve"])
