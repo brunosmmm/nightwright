@@ -69,14 +69,16 @@ schedule is passed in. Nothing about the queue is written.
 A target is `QUEUED` and its project's mode is `suggest`. A rule compares across projects, because
 slots and priorities are shared. Every edit is `{"prioritize": {"campaign": id, "priority": n}}`.
 
+**Passed.** For a `QUEUED` target T (a slot item or not) and a new priority p, `passed(p)` are the
+slot items that sort before T's slot key now and after it with p.
+
 **(a) `inherit_priority`.** A campaign in P's chain, other than P, has `priority_locked` and
 priority 1 or 2 that is better (lower) than P's: suggest P takes the best such priority. P need not
 be a slot item. `other` is the first such dependent in slot order.
 
-**Moving B ahead** (rules b and c). B is a `QUEUED` slot item. For a new priority p below B's
-number, `passed(p)` are the slot items ahead of B in slot order now and behind it with p. The
-priorities are tried from B's minus 1 down to 1. A rule that finds no p suggests nothing. `other` is
-the first campaign of `passed(p)` in slot order.
+**Moving B ahead** (rules b and c). The target B is a `QUEUED` slot item. The new priorities p are
+tried from B's number minus 1 down to 1. A rule that finds no p suggests nothing. `other` is the
+first campaign of `passed(p)` in slot order.
 
 **(b) `chain_first`.** All must hold:
 - slot items outnumber free slots;
@@ -96,10 +98,11 @@ one that passes the most, and of equals the smallest raise. When there is no suc
 A target gets at most one priority suggestion (or the (c) notice), the first of (a), (c), (b). Each
 is computed against the current facts, not against other suggestions.
 
-**Locked.** Every suggestion gets `locked: bool`. It is true for a priority suggestion when the
-target, or a campaign in `passed(p)`, has `priority_locked`: the change would alter a value or an
-order a person set. It is false for waits (a wait a person removed is not suggested at all).
-IDEA-1793 must never apply a locked suggestion by itself.
+**Locked.** Every suggestion gets `locked: bool`. It is true for a priority suggestion, of rules
+(a), (b) and (c) alike, when the target, or a campaign in `passed(p)` for the suggested p, has
+`priority_locked`: the change would alter a value or an order a person set. It is false for waits (a
+wait a person removed is not suggested at all). IDEA-1793 must never apply a locked suggestion by
+itself.
 
 **Id.** `ordering.result_id` as before; the deciding facts are the new priority and, for (a), the
 sorted dependents that carry it, for (b) and (c), the sorted `passed(p)`. Durations are left out, so
@@ -111,6 +114,8 @@ an id does not change as time passes.
 of all live campaigns (samples, per-campaign job, blockers, red-main floor). `build` calls it and
 keeps the prune, the lease check, the simulation and the rounding; its output does not change.
 `jobs` does not prune. With `keep_samples=False` it reads the sample cache and does not write it.
+`ordering_facts` calls `forecast.jobs(cfg, now, keep_samples=False)`: the sample cache is
+`<data_dir>/forecast/samples.json`, which `list` must not write.
 
 `queue.slot_key(state, backlog)` is taken out of `slot_order`, which uses it.
 
@@ -142,8 +147,9 @@ priority edit. Both that command and the `after` one are dry runs without `--yes
 `nw queue order apply` (IDEA-1810) exists when this is built, it applies a `prioritize` edit through
 `queue.apply_prioritize`.
 
-`list` changes no campaign, idea, spec, ledger or data-dir file. Derived caches under the cache
-directory may be filled, as `nw queue forecast` does.
+`list` changes no campaign, idea, spec, ledger or data-dir file. The evidence caches under the
+cache directory may be filled; the forecast sample cache, which is in the data dir, is read and not
+written.
 
 ## Alternatives considered
 
@@ -183,13 +189,17 @@ directory may be filled, as `nw queue forecast` does.
     2/3, free slots, 2700 s, half, and 600 s. Also: indirect dependent; unlocked dependent; passed
     for_human chain; unknown chain total; (c) through a dependent, its notice, and the choice of p;
     precedence; mode `off`; a non-`QUEUED` target; `locked` from the target and from a passed
-    campaign; ids unchanged when only durations change.
+    campaign; `locked` for an `inherit_priority` suggestion whose target is unlocked and passes a
+    locked campaign, both for a target that is a slot item and for one that still waits; ids
+    unchanged when only durations change.
   - `tests/test_order_suggestions.py`: an estimate and `locked: false` on wait suggestions, null
     with no schedule and with a ref that has no campaign; the no-I/O scan still passes.
   - `tests/test_order_suggestions_integration.py`: a temporary data dir with past campaigns. Facts
     and estimates from real states, including `ordered`, a parked chain member and too little
     history; `list` and `list --json` show a priority suggestion, its command and estimate, and it is
-    gone after `nw queue prioritize --yes`; the data dir and repo are unchanged by `list`.
+    gone after `nw queue prioritize --yes`; the data dir and repo are unchanged by `list`. That last
+    check runs with at least one closed campaign that has no cached sample, so that a `list` which
+    writes the sample cache fails it.
   - `tests/test_forecast.py`: passes unchanged, plus a case that `jobs(keep_samples=False)` writes
     no sample cache. A `slot_order` case covering `slot_key` for `WAITING` and `QUEUED`.
   - `python3 tools/test_tiers.py --check` exits 0 when `tools/test_tiers.py` exists.
