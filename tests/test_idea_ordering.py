@@ -116,11 +116,47 @@ def test_dry_run_shows_after_and_writes_nothing(env, monkeypatch):
     assert len(S.list_campaigns(cfg)) == 1
 
 
-def test_merge_campaigns_ignore_after(env):
+def _merge_request(cfg, repo, **kw):
+    cid = S.new_campaign_id(cfg, "MERGE")
+    S.create_campaign(cfg, {"schema": "nw.campaign.v1", "id": cid, "kind": "merge",
+                            "project": "Meta-Tools", "state": "QUEUED", "created_at": S.now_iso(),
+                            "repo": {"root": str(repo), "branch": "main"}, **kw}, by="t")
+    return cid
+
+
+def test_a_merge_request_waits_until_released(env, monkeypatch):           # IDEA-1802
     cfg, repo = env
-    st = {"kind": "merge", "repo": {"root": str(repo), "branch": "main"},
-          "after": [{"ref": "IDEA-1", "kind": "idea"}]}
-    assert Q.backlog_readiness(cfg, st) == (True, [])
+    a = capture(cfg, "First")
+    ca, cid = add_idea_campaign(cfg, monkeypatch, a), _merge_request(cfg, repo)
+    assert Q.backlog_readiness(cfg, _state(cfg, cid)) == (True, [])
+    r = run_cli(cfg, monkeypatch, ["queue", "after", cid, "--add", ca, "--yes"])
+    assert r.exit_code == 0, r.output
+    wait = f"waiting on {ca} (after: campaign {ca} is QUEUED)"
+    assert Q.backlog_readiness(cfg, _state(cfg, cid)) == (False, [wait])
+    st = _state(cfg, cid)
+    gone = {**st, "repo": {**st["repo"], "branch": "gone"}}
+    assert Q.backlog_readiness(cfg, gone) == (False, ["branch gone missing", wait])
+    r = run_cli(cfg, monkeypatch, ["queue", "after", cid, "--remove", ca, "--yes"])
+    assert r.exit_code == 0 and Q.backlog_readiness(cfg, _state(cfg, cid)) == (True, [])
+    run_cli(cfg, monkeypatch, ["queue", "after", cid, "--add", ca, "--yes"])
+    _merge(cfg, ca)
+    assert Q.backlog_readiness(cfg, _state(cfg, cid)) == (True, [])
+    r = run_cli(cfg, monkeypatch, ["queue", "after", cid, "--add", cid, "--yes"])
+    assert r.exit_code != 0 and "itself" in r.output
+
+
+@pytest.mark.parametrize("red", [{"fixes_red": True}, {"kind": "fixforward"}, {"kind": "revert"}])
+def test_a_red_base_fix_refuses_a_wait(env, monkeypatch, red):             # IDEA-1802
+    cfg, repo = env
+    a = capture(cfg, "First")
+    add_idea_campaign(cfg, monkeypatch, a)
+    old = [{"ref": a, "kind": "idea"}]
+    cid = _merge_request(cfg, repo, **red, after=old)
+    assert Q.backlog_readiness(cfg, _state(cfg, cid)) == (True, [])        # a wait set earlier
+    r = run_cli(cfg, monkeypatch, ["queue", "after", cid, "--add", a, "--yes"])
+    assert r.exit_code != 0 and "red base" in r.output
+    r = run_cli(cfg, monkeypatch, ["queue", "after", cid, "--remove", a, "--yes"])
+    assert r.exit_code == 0 and "after" not in _state(cfg, cid)
 
 
 def test_spec_campaign_after_wins_over_spec_checks(env, monkeypatch):

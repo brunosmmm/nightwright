@@ -1609,16 +1609,17 @@ def backlog_readiness(cfg, state: dict) -> tuple[bool, list[str]]:
     resolved in the base specs directory. The spec must still be `accepted` (`in-progress` for a
     `--force` add) and every dependency `done` or `superseded`. Unknown ids block. An idea
     campaign without a spec (SPEC-0209) is ready while its idea is still open. A merge request
-    (SPEC-0233) is ready while its branch exists."""
+    (SPEC-0233) is ready while its branch exists and its `after` waits are met; a fix of a red
+    base never waits (`never_waits`)."""
     if state.get("kind") in RM.RED_KINDS:          # SPEC-0420: no spec, opened by the queue
         return True, []
+    after_blocked = [] if never_waits(state) else _after_blocked(cfg, state)       # SPEC-0423
     if state.get("kind") == "merge":
         repo = state.get("repo") or {}
         branch = repo.get("branch") or ""
-        if branch and git.branch_exists(repo.get("root") or ".", branch):
-            return True, []
-        return False, [f"branch {branch} missing"]
-    after_blocked = _after_blocked(cfg, state)         # SPEC-0423: any non-merge campaign
+        if not (branch and git.branch_exists(repo.get("root") or ".", branch)):
+            after_blocked = [f"branch {branch} missing", *after_blocked]
+        return not after_blocked, after_blocked
     if after_blocked:
         return False, after_blocked
     if has_no_spec(state):
@@ -1699,6 +1700,11 @@ def _dep_blocker(cfg, state: dict, dep: str, spec_id=None) -> str | None:
     if (camp or {}).get("state") == "HANDED_OFF":
         why += f"; PR open, campaign {camp.get('id')} handed off"
     return f"waiting on {dep} ({why})"
+
+
+def never_waits(state: dict) -> bool:
+    """A campaign that takes no `after`: it fixes a red base, which holds every other merge."""
+    return _fixes_red_base(state)
 
 
 def after_entries(state: dict) -> list[dict]:
@@ -12935,9 +12941,14 @@ def plan_after(cfg, campaign, *, add=(), remove=(), by="human", why=None,
     if st.get("state") not in ("QUEUED", "PARKED"):
         raise ValueError(f"{campaign} is {st.get('state')}; only QUEUED or PARKED campaigns can "
                          f"change their `after`")
+    if add and never_waits(st):
+        raise ValueError(f"{campaign} fixes the red base of {st.get('project')}, which holds the "
+                         "other merges; it cannot wait")
     cur = after_entries(st)
     new = resolve_after(cfg, add, project=st.get("project"),
                         own=_idea_id_of(st) or st.get("spec_id"))
+    if any(e["ref"] == st.get("id") for e in new):
+        raise ValueError(f"--after {campaign}: a campaign cannot wait on itself")
     drop = {_canon_id(r) for r in remove or ()} | {str(r) for r in remove or ()}
     missing = [r for r in remove or () if not any(e["ref"] in (r, _canon_id(r)) for e in cur)]
     if missing:
