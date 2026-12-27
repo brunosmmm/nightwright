@@ -330,7 +330,7 @@ part is built.
 
 ## Split remainders
 
-- Applying park judgements — `auto` mode, the `apply` list, the defer, implement and rework actions, stale check, `apply-judgement`, `undo-judgement`, decision records and the conductor row. Every choice, `defer` included, applies at most once per campaign; an undone judgement stops all further auto-apply on that campaign; list the states undo accepts, `HANDED_OFF` included; say whether unmarked criteria may be auto-deferred and how the listing shows the judge's reason. (needs: this)
+- IDEA-1752 — Applying park judgements — `auto` mode, the `apply` list, the defer, implement and rework actions, stale check, `apply-judgement`, `undo-judgement`, decision records and the conductor row. Every choice, `defer` included, applies at most once per campaign; an undone judgement stops all further auto-apply on that campaign; list the states undo accepts, `HANDED_OFF` included; say whether unmarked criteria may be auto-deferred and how the listing shows the judge's reason. (needs: this)
 
 ## Definition of done
 
