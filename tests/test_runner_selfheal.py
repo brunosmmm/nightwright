@@ -59,9 +59,12 @@ def test_apply_error_parks_only_that_campaign_and_closes_its_run(tmp_path, monke
     parked = [e for e in E.sync(cfg) if e["type"] == "parked" and e.get("campaign") == cid]
     assert parked and parked[-1]["data"]["reason"] == "apply_error"
     # a later runner leaves it parked and does not crash
-    n = len(S.read_ledger(cfg, cid))
+    def events():    # SPEC-0740: a runner may record a forecast of a parked campaign
+        return [e for e in S.read_ledger(cfg, cid) if e["type"] != "forecast"]
+
+    n = len(events())
     Q.run(cfg, max_ticks=2, poll_interval_s=0.01)
-    assert S.read_state(cfg, cid)["state"] == "PARKED" and len(S.read_ledger(cfg, cid)) == n
+    assert S.read_state(cfg, cid)["state"] == "PARKED" and len(events()) == n
     assert not journal(cfg, "crash")
 
 

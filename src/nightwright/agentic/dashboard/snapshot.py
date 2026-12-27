@@ -25,7 +25,8 @@ from .lastdoc import MAX_AGE_S
 SCHEMA = "nw.dashboard.v1"
 TOP_KEYS = ("schema", "generated_at", "rev", "health", "totals", "slots", "gate_pools",
             "active", "needs_you", "conductor_handling", "waiting", "backlog", "delivered",
-            "recent_events", "inbox", "flow_definition", "gate_slots", "spec_reviews", "main", "project_slots")
+            "recent_events", "inbox", "flow_definition", "gate_slots", "spec_reviews", "main", "project_slots",
+            "forecast")
 RECENT_TYPES = ("merged", "handed_off", "abandoned", "run_failed", "parked", "resumed",
                 "escalation", "escalation_answered", "escalation_withdrawn", "runner_dead",
                 "lease_stale", "cost_warning", "worker_failed")

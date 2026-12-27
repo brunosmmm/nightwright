@@ -266,6 +266,18 @@ unknown project exits non-zero, as without `--accuracy`.
   `forecast` on 15 live rows and top-level `{generated_at: null, stale: true, accuracy: null}`
   (no runner on this code has written `latest.json` yet).
 
+### Test record (2026-12-27, after the first gate)
+
+- The gate failed on `test_dashboard_home_data.py`: the new top-level `forecast` key was missing from
+  `snapshot.TOP_KEYS`. It is added.
+- `uv run pytest -q tests/test_dashboard_*.py tests/test_agentic_dashboard*.py tests/test_forecast*.py`:
+  1233 passed, 3 skipped.
+- The other test files that use the changed code (48, without `perf` and `remote`): 1668 passed,
+  2 failed. `test_runner_selfheal.py` counted every ledger entry of a parked campaign across a later
+  runner, which may now record a forecast; it counts the other entries. The re-exec drain test of
+  `test_agentic_nonblocking.py` failed once at `-n 16` and passed six times after that.
+- `python3 tools/test_tiers.py --check` exits 0. The affected-test selection was left to gating.
+
 ### As shipped (2026-12-27)
 
 - The `start` rule, the `seen` moment, `recent_lines`, `latest.json`'s keys and the accuracy kinds
