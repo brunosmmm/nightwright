@@ -215,6 +215,10 @@ rule and status, with totals. With no record it prints zeros.
   campaigns' state, priority and waits hashed the same before and after, and no `ordering.json`
   was written.
 - The affected tests were left to gating.
+- After review: added tests for the refresh before admission, a new notice's event, `--for-human`
+  on both edit kinds, naming an applied or expired id, `apply --project`, each change-key input,
+  the lock, a wrong-schema record and multi-row `stats`; both order suggestion test files passed.
+  Removing each guarded behavior from the source made a test fail.
 
 ### As shipped
 

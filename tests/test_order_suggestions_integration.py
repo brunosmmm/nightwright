@@ -525,6 +525,7 @@ def test_apply_records_who_and_why(env, by):
     assert [i["status"] for i in out["items"]] == ["applied"]
     (wait,) = after_of(cfg)
     assert wait["by"] == by and wait["why"].startswith(f"order suggestion {rid}: ")
+    assert wait["for_human"] is False
     entry = record(cfg)["entries"][rid]
     assert (entry["status"], entry["by"], entry["result"]["target"]) == ("applied", by, b)
     assert "no suggestions" in order("apply", "--yes")
@@ -539,6 +540,82 @@ def test_apply_a_priority_edit(env, monkeypatch):
     assert st["priority"] == 1 and st["priority_set"]["why"] == "urgent"
     assert st["priority_set"]["by"] == "conductor"
     assert record(cfg)["entries"]["p1"]["status"] == "applied"
+
+
+def test_apply_for_human_is_recorded_on_both_edits(env, monkeypatch):
+    cfg, *_ = needed(env)
+    b = campaign(cfg, "SPEC-0002")["id"]
+    order("apply", the_id(), "--yes", "--by", "conductor", "--for-human")
+    (wait,) = after_of(cfg)
+    assert wait["by"] == "conductor" and wait["for_human"] is True
+    computes(monkeypatch, made("p1", b, {"prioritize": {"campaign": b, "priority": 1}}))
+    order("apply", "p1", "--yes", "--by", "conductor", "--for-human")
+    assert campaign(cfg, "SPEC-0002")["priority_set"]["for_human"] is True
+
+
+@pytest.mark.parametrize("status", ["applied", "expired"])
+def test_apply_refuses_a_recorded_id_that_is_no_longer_current(env, status):
+    cfg, *_ = needed(env)
+    rid = the_id()
+    if status == "applied":
+        order("apply", rid, "--yes")
+    else:
+        ST.refresh(cfg)
+        set_state(cfg, "SPEC-0001", "MERGED")
+    before = after_of(cfg)
+    out = order("apply", rid, "--yes", code=1)
+    assert "no longer a current suggestion" in out
+    assert after_of(cfg) == before and record(cfg)["entries"][rid]["status"] == status
+    if status == "expired":
+        assert "it is expired" in order("dismiss", rid, code=1)
+        assert record(cfg)["entries"][rid]["status"] == "expired"
+
+
+def test_apply_project_leaves_other_projects_alone(env, monkeypatch):
+    cfg, *_ = env
+    a, b = campaign(cfg, "SPEC-0001")["id"], campaign(cfg, "SPEC-0002")["id"]
+    old = Q._priority(campaign(cfg, "SPEC-0001"))
+    computes(monkeypatch,
+             made("theirs", a, {"prioritize": {"campaign": a, "priority": 1}}, project="Other"),
+             made("mine", b, {"prioritize": {"campaign": b, "priority": 1}}))
+    out = json.loads(order("apply", "--project", Q.INTERNAL_PROJECT, "--yes", "--json"))
+    assert [(i["id"], i["status"]) for i in out["items"]] == [("mine", "applied")]
+    assert campaign(cfg, "SPEC-0002")["priority"] == 1
+    refused = order("apply", "theirs", "--project", Q.INTERNAL_PROJECT, "--yes", code=1)
+    assert f"not a suggestion of {Q.INTERNAL_PROJECT}" in refused
+    assert Q._priority(campaign(cfg, "SPEC-0001")) == old != 1
+    assert record(cfg)["entries"]["theirs"]["status"] == "open"
+
+
+def test_apply_and_dismiss_write_under_the_lock(env, monkeypatch):
+    cfg, *_ = needed(env)
+    rid = the_id()
+    held, real = [], ST._save
+
+    def save(cfg, rec):
+        with ST._locked(cfg, wait=False) as free:
+            held.append(not free)
+        real(cfg, rec)
+
+    monkeypatch.setattr(ST, "_save", save)
+    order("apply", rid, "--yes")                 # the refresh's write, then the applied one
+    order("dismiss", "nothing", code=1)          # the refresh's write, then the dismissal's
+    assert held == [True] * 4
+
+
+def test_stats_counts_each_rule_apart(env, monkeypatch):
+    cfg, *_ = env
+    b = campaign(cfg, "SPEC-0002")["id"]
+    computes(monkeypatch, made("x", b, {}, rule="one"), made("y", b, {}, rule="two"),
+             made("z", b, {}, rule="two"))
+    order("dismiss", "z")
+    out = json.loads(order("stats", "--json"))
+    none = {"open": 0, "applied": 0, "dismissed": 0, "expired": 0}
+    assert out["rules"] == {"one": {**none, "open": 1},
+                            "two": {**none, "open": 1, "dismissed": 1}}
+    assert out["totals"] == {**none, "open": 2, "dismissed": 1}
+    text = order("stats")
+    assert "one  open 1" in text and "two  open 1" in text and "total  open 2" in text
 
 
 def test_apply_refusals_do_not_stop_the_others(env, monkeypatch):
@@ -591,7 +668,8 @@ def test_dismiss_stays_until_the_facts_change(env):
     assert the_id() != rid
 
 
-def test_dismiss_a_notice_and_stats(env):
+def noticed(env):
+    """0001 (parked) and 0002 change the same file, which makes a notice: `cfg`."""
     cfg, repo = env
     spec = Path(repo) / "docs/specs/0002-second.md"
     spec.write_text(spec.read_text() + "\nEdits `pyproject.toml`.\n")
@@ -600,6 +678,11 @@ def test_dismiss_a_notice_and_stats(env):
     _git(tree, "add", "-A")
     _git(tree, "commit", "-q", "-m", "shared file")
     set_state(cfg, "SPEC-0001", "PARKED")
+    return cfg
+
+
+def test_dismiss_a_notice_and_stats(env):
+    cfg = noticed(env)
     assert "total  open 0  applied 0  dismissed 0  expired 0" in order("stats")
     assert not ST.record_path(cfg).exists()
     rid = the_id("notices")
@@ -612,17 +695,19 @@ def test_dismiss_a_notice_and_stats(env):
     assert json.loads(order("stats", "--project", "Other", "--json"))["rules"] == {}
 
 
-def test_a_corrupt_record_is_left_as_it_is(env):
+@pytest.mark.parametrize("content", [
+    "{not json", '{"schema": "other", "watched": [], "entries": {}}'])
+def test_a_corrupt_record_is_left_as_it_is(env, content):
     cfg, *_ = needed(env)
     path = ST.record_path(cfg)
-    path.write_text("{not json")
+    path.write_text(content)
     out = order("list")
     assert "order record unreadable" in out and str(path) in out and "add_wait" in out
     for args in (["apply", "--yes"], ["dismiss", "x"], ["stats"]):
         assert str(path) in order(*args, code=1)
     with pytest.raises(ST.RecordError):
         ST.refresh(cfg)
-    assert path.read_text() == "{not json" and not after_of(cfg)
+    assert path.read_text() == content and not after_of(cfg)
 
 
 # ---- SPEC-0751: the tick -----------------------------------------------------------------------
@@ -678,6 +763,67 @@ def test_tick_sees_a_split_part_queued_at_its_end(env, collects, monkeypatch):
     monkeypatch.setattr(RM, "settle_remainders", queues_a_part)
     Q.tick(cfg, admit=False)
     assert len(collects) == 1
+
+
+def test_tick_refreshes_before_it_admits(env, monkeypatch):
+    cfg, *_ = needed(env, "PARKED")
+    seen, real = [], Q._transition
+
+    def transition(cfg, state, to, reason, **kw):
+        if reason == "admitted":
+            seen.append(len(events(cfg)))
+        return real(cfg, state, to, reason, **kw)
+
+    monkeypatch.setattr(Q, "_transition", transition)
+    pool = Q.StepPool()
+    try:
+        Q.tick(cfg, pool=pool)
+    finally:
+        pool.wait_all()
+        pool.shutdown()
+    # once admitted 0002 gets no result, so only a refresh ahead of admission can have one
+    assert seen == [1]
+
+
+def test_a_new_notice_raises_one_event(env):
+    cfg = noticed(env)
+    ST.refresh(cfg)
+    (ev,) = events(cfg)
+    assert ev["data"]["kind"] == "notice"
+    assert ev["campaign"] == campaign(cfg, "SPEC-0002")["id"]
+    ST.refresh(cfg)
+    assert len(events(cfg)) == 1
+
+
+def test_change_key_moves_with_each_input(env):
+    cfg, repo = env
+    keys = [ST.change_key(cfg)]
+
+    def moved():
+        keys.append(ST.change_key(cfg))
+        return keys[-1] != keys[-2]
+
+    def edit(**values):
+        st = campaign(cfg, "SPEC-0002")
+        S.write_state(cfg, st["id"], {**st, **values})
+
+    assert not moved()
+    edit(priority=1)
+    assert moved()
+    edit(priority_set={"by": "human"})
+    assert moved()
+    edit(after=[{"ref": "SPEC-0001", "kind": "spec"}])
+    assert moved()
+    edit(after_removed=[{"ref": "SPEC-0009"}])
+    assert moved()
+    cfg["agentic"]["ordering"] = {"mode": "off"}
+    assert moved()
+    cfg["agentic"]["project_ordering"] = {Q.INTERNAL_PROJECT: {"mode": "suggest"}}
+    assert moved()
+    _write(repo, "src/on_main.py", "x = 1\n")
+    _git(repo, "add", "src/on_main.py")
+    _git(repo, "commit", "-q", "-m", "base moves")
+    assert moved()
 
 
 def test_tick_skips_a_held_lock(env, collects):
