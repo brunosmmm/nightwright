@@ -400,7 +400,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) | Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow | epic | accepted | M9: agentic workflow | 2026-12-21 |
 | [SPEC-0651](./specs/0651-nw-scheduling.md) | nw scheduling: what runs when, why work waits, and a better order | epic | accepted | M9: agentic workflow | 2026-12-25 |
 | [SPEC-0676](./specs/0676-work-identity.md) | Every item shows its project, epic, idea and spec, from one checked record | epic | accepted | M9: agentic workflow | 2026-12-26 |
-| [SPEC-0685](./specs/0685-fix-round-tests-the-delta.md) | A fix round tests only what changed since the last green round | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0687](./specs/0687-fast-cli-and-watchers.md) | Fast nw commands and watchers: parse once, read what changed, load on demand | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0694](./specs/0694-speed-the-nw-cli-on-large-data.md) | Speed the nw CLI on large data | epic | in-progress | — | 2026-12-26 |
 | [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) | Ideas and specs commands read each spec and org file once | feature | in-progress | — | 2026-12-26 |
@@ -1016,6 +1015,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0682](./specs/0682-show-an-idea-and-its-spec-together-everywhere.md) | Project tag and both numbers on the queue, campaign and ideas terminal surfaces | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0683](./specs/0683-repair-old-records-that-lack-an-idea-epic-or.md) | Repair old records that lack an idea, epic or project link | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0684](./specs/0684-gate-runs-use-24-cpus.md) | Gate test runs use 24 cpus | feature | done | — | 2026-12-26 |
+| [SPEC-0685](./specs/0685-fix-round-tests-the-delta.md) | A fix round tests only what changed since the last green round | feature | done | — | 2026-12-26 |
 | [SPEC-0686](./specs/0686-a-merged-red-base-fix-clears-the-red-flag-at-once.md) | A merged red-base fix clears the red flag at once when its close gate already passed the same job on the same commit; otherwise the dashboard says it is re-checking | feature | done | — | 2026-12-26 |
 | [SPEC-0688](./specs/0688-triager-sorts-every-minor-finding.md) | Review triager sorts every minor finding: fix now, later or waive | feature | done | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0689](./specs/0689-two-unreliable-tests-fail-campaigns-status-all.md) | Two unreliable tests fail campaigns: status all hosts, stale server.json | feature | done | — | 2026-12-26 |

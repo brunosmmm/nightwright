@@ -2,7 +2,7 @@
 id: SPEC-0685
 title: "A fix round tests only what changed since the last green round"
 short_title: "Fix rounds test the delta"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-26
 kind: feature
@@ -78,7 +78,7 @@ the rebased tree.
 
 ## Acceptance criteria
 
-- [ ] A round after a green round selects from that round's head, locally and on a worker.
+- [x] A round after a green round selects from that round's head, locally and on a worker.
 - [x] Each case listed above selects from the whole branch.
 - [x] A delta round never stands for the close gate without a proven chain to a whole-branch round.
 - [x] The gate event says which selection ran and from which base.
@@ -99,10 +99,13 @@ the rebased tree.
   an older one).
 - GATEJOB-5093: the affected fast tier and the guards passed on the worker in 162 s, whole-branch
   selection (the worker's build does not know the key yet).
-- Open: the manual check on the real worker, once it runs a build with this change. The first
-  acceptance criterion waits for it.
+- Live on the worker, 2026-12-26: eight campaigns recorded green rounds with `selection: delta`
+  (IDEA-1693, 1694, 1695, 1696, 1697, 1699, 1703, 1711). Seven took 65 to 92 s including spec-lint; the one
+  of IDEA-1697 took 159 s. These replace the planned check at `ef21d26f`, whose file count was not taken.
+- Locally at `6816372d`: with `NW_GREEN_BASE` one commit back the selector took 43 of 455 test files plus
+  14 guards and reported `delta`; from a base 12 commits back it took 409 and reported `branch`.
 
 ## Definition of done
 
-- [ ] Acceptance criteria met and the test plan executed.
-- [ ] `docs/LEDGER.md` regenerated and `python3 tools/spec_lint.py` passes.
+- [x] Acceptance criteria met and the test plan executed.
+- [x] `docs/LEDGER.md` regenerated and `python3 tools/spec_lint.py` passes.
