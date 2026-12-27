@@ -109,17 +109,23 @@ line, files the spec path. The finding changes no campaign state. A rejected run
 - `personas/spec_writer.md` states the rule: every spec carries the section; every part of the idea
   that is left out is a line there, not only a Non-goals bullet; `None.` when nothing is left out;
   things that are not part of the idea stay in Non-goals; never write `dropped:` or `deferred:`;
-  never remove a tracked line.
+  never remove a tracked line. It also says: "Another part of the same split is not left-out scope:
+  it gets no line, in any mode. It is listed under Non-goals as "part of the split of SPEC-NNNN"."
+  `SPEC-NNNN` is the split's original spec. A sibling is recognised by that Non-goals mark, or as a
+  spec whose `supersedes` names the same original as this one.
 - `write_rules` adds to each mode's text:
   - write, revise, amend: the section is required, with the rule above in one sentence.
   - split part 1: copy every line of the original's section into this part.
-  - split, all parts: the other parts of the split get no line.
+  - split, all parts: the other parts of the split get no line, and each is listed under Non-goals
+    as "part of the split of SPEC-NNNN", with the original's id.
   - revise after a split review: the sentence "list the rest under Non-goals" is replaced by "add
-    one `## Split remainders` line for each other suggested split (at least N-1 new lines)".
+    one `## Split remainders` line for each other suggested split (at least N-1 new lines)". These
+    suggested splits have no spec yet, so they are not siblings.
 - `personas/spec_reviewer.md` gains a check, **Left-out scope**: a part of the source idea that the
   spec neither delivers nor declares in `## Split remainders` is a `major` finding, also when it is
   listed under Non-goals. Another part of the same split, and things that are not part of the idea,
-  are not left-out scope.
+  are not left-out scope. The check also says: "A sibling is a Non-goals bullet marked as part of a
+  split, or a spec whose `supersedes` names the same original as this one."
 - `docs/specs/SCHEMA.md`, *Split remainders*: a spec written by the queue writer must carry the
   section. The linter's reading of a spec without it is unchanged.
 
@@ -135,8 +141,9 @@ line, files the spec path. The finding changes no campaign state. A rejected run
 ## Acceptance criteria
 
 - [ ] `spec_writer.md` and the `write_rules` text of all four modes state the rule of Design 4,
-      including the split and split-review sentences; `SCHEMA.md` says the queue writer must write
-      the section.
+      including the split and split-review sentences. `spec_writer.md` exempts split siblings in
+      every mode and says how one is recognised, and the split text requires the "part of the split
+      of SPEC-NNNN" Non-goals mark. `SCHEMA.md` says the queue writer must write the section.
 - [ ] A spec with a missing section, or one `parse_remainders` reports a problem in, is rejected in
       write, revise, split and amend mode; `None.` and valid lines are accepted.
 - [ ] A `dropped:` or `deferred:` line the writer added or reworded is rejected; one present at the
@@ -154,7 +161,8 @@ line, files the spec path. The finding changes no campaign state. A rejected run
       yields none.
 - [ ] A `spec_write` record without `remainders_before` is validated for the section and grammar
       only.
-- [ ] `spec_reviewer.md` makes undeclared left-out scope a `major` finding, as in Design 4.
+- [ ] `spec_reviewer.md` makes undeclared left-out scope a `major` finding, exempts split siblings
+      and says how one is recognised, as in Design 4.
 
 ## Test plan
 
@@ -162,7 +170,9 @@ line, files the spec path. The finding changes no campaign state. A rejected run
   - `tests/test_spec_write_remainders.py` (new, `pytestmark = pytest.mark.fast`): in temporary git
     repos, the baseline `snapshot` records per mode; each rule of Design 2 with a rejected and an
     accepted case; the record without `remainders_before`; the `write_rules` text per mode; the
-    rule's key words in both persona files and `SCHEMA.md`.
+    rule's key words in both persona files and `SCHEMA.md`, the split-sibling exemption and how a
+    sibling is recognised in both persona files, and the "part of the split of" mark in the split
+    `write_rules` text.
   - `tests/test_agentic_spec_writer.py` (extend): a revise after a split review that declares too
     few lines is rolled back, retried and then accepted; a committed revise that removes an unfiled
     line records the finding and goes on to the same state; an amend does the same.
