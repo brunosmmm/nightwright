@@ -2,10 +2,11 @@
 id: SPEC-0724
 title: "Add to queue preview for an idea: open in under half a second, plain wait sentences, one slot count"
 short_title: "Fast, plain Add to queue preview"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1759
 parent: none
 ---
