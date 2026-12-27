@@ -238,6 +238,14 @@ Tests per criterion (`tests/test_system_map.py` unless named):
   manual run above and the loop gate, by design)
 - AC12: `::test_schema_doc_describes_the_map`
 
+Added after review (89 passed in `tests/test_system_map.py`):
+
+- Default base (AC3, AC6): `::test_a_remote_ref_ahead_of_a_stale_main_is_the_base`,
+  `::test_every_resolving_ref_counts_not_only_the_first`,
+  `::test_a_remote_ref_alone_is_enough_for_a_base`. Each fails when `origin/HEAD`, `origin/main`
+  or all but the first resolving ref is dropped from `_merge_base`.
+- `spec_lint --outbox` does not run the check: `::test_spec_lint_outbox_does_not_run_the_check`.
+
 ### As shipped
 
 The map's `uses` against the mockup and the code's imports. Every mockup connection is kept;

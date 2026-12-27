@@ -312,6 +312,56 @@ def test_no_ref_skips_the_file_rules(tmp_path):
     assert errors(repo, "trunk")                       # a given base is used
 
 
+def remote_ref(repo, name, target):
+    """Point `origin/<name>` at `target`, without a remote."""
+    git(repo, "update-ref", f"refs/remotes/origin/{name}", target)
+
+
+def origin_head(repo, name, target):
+    """`origin/HEAD` -> `origin/<name>` at `target`."""
+    remote_ref(repo, name, target)
+    git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", f"refs/remotes/origin/{name}")
+
+
+def ahead_of_main(repo):
+    """Commit a large unplaced file on `work`: `main` stays behind it."""
+    put(repo, "src/big.py", lines(400))
+    commit(repo, "merged by others")
+
+
+@pytest.mark.parametrize("point", [
+    lambda repo: remote_ref(repo, "main", "work"),
+    lambda repo: origin_head(repo, "trunk", "work")], ids=["origin/main", "origin/HEAD"])
+def test_a_remote_ref_ahead_of_a_stale_main_is_the_base(tmp_path, point):
+    repo = make(tmp_path)
+    ahead_of_main(repo)
+    assert errors(repo)                                # only the stale main: the file is new
+    point(repo)
+    git(repo, "checkout", "-q", "-b", "item")
+    assert SM.check(repo) == {"errors": [], "warnings": [], "unplaced": []}
+
+
+def test_every_resolving_ref_counts_not_only_the_first(tmp_path):
+    repo = make(tmp_path)
+    origin_head(repo, "main", "main")                  # the remote refs are the stale ones
+    ahead_of_main(repo)
+    git(repo, "branch", "-f", "main", "work")
+    assert SM.check(repo) == {"errors": [], "warnings": [], "unplaced": []}
+
+
+@pytest.mark.parametrize("point", [
+    lambda repo: remote_ref(repo, "main", "trunk"),
+    lambda repo: origin_head(repo, "trunk", "trunk")], ids=["origin/main", "origin/HEAD"])
+def test_a_remote_ref_alone_is_enough_for_a_base(tmp_path, point):
+    repo = make(tmp_path, branch="trunk")              # no `main`
+    point(repo)
+    put(repo, "src/big.py", lines(400))
+    result = SM.check(repo)
+    assert result["warnings"] == []
+    [error] = result["errors"]
+    assert "src/big.py (400 lines)" in error
+
+
 def test_bad_base_is_an_error(tmp_path):
     repo = make(tmp_path)
     [error] = errors(repo, "no-such-ref")
@@ -431,6 +481,15 @@ def test_spec_lint_reports_both_kinds_of_error(tmp_path):
     res = run()
     assert res.returncode == 1 and "problem(s)" in res.stderr and "src/big.py" in res.stdout
     assert run("--no-map").returncode == 1
+
+
+def test_spec_lint_outbox_does_not_run_the_check(tmp_path):
+    repo, run = lint_tree(tmp_path)
+    put(repo, "src/big.py", lines(500))
+    (tmp_path / "outbox").mkdir()
+    res = run("--outbox", str(tmp_path / "outbox"))
+    assert res.returncode == 0, res.stderr
+    assert "system map" not in res.stdout + res.stderr
 
 
 def test_spec_lint_without_a_map_is_unchanged(tmp_path):
