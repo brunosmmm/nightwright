@@ -2,7 +2,7 @@
 id: SPEC-0797
 title: "Ideas page: the server builds the ideas data once after it starts"
 short_title: "Ideas data current after a restart"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -112,21 +112,21 @@ while the startup build runs waits for no build; it gets the restored view.
 
 ## Acceptance criteria
 
-- [ ] `nw serve --dashboard` starts one ideas build without any request, after the first snapshot
+- [x] `nw serve --dashboard` starts one ideas build without any request, after the first snapshot
       and roadmap builds ended or failed; `make_server` alone starts none.
-- [ ] The startup build's process runs with a niceness 10 above the server's (at most 19); a
+- [x] The startup build's process runs with a niceness 10 above the server's (at most 19); a
       build that a request starts runs at the server's niceness.
-- [ ] While the startup build runs, a request is answered at once with the saved document marked
+- [x] While the startup build runs, a request is answered at once with the saved document marked
       `restored`.
-- [ ] After the startup build ended, the first request gets its document with `restored: false`,
+- [x] After the startup build ended, the first request gets its document with `restored: false`,
       including a change made after the saved file was written.
-- [ ] When a request started a build before the warm-up reached the ideas cache, the warm-up
+- [x] When a request started a build before the warm-up reached the ideas cache, the warm-up
       starts no second one.
-- [ ] A request within `MIN_GAP_S` of the startup build's start starts no other build, unless a
+- [x] A request within `MIN_GAP_S` of the startup build's start starts no other build, unless a
       dashboard write expired the cache.
-- [ ] A failed startup build keeps the saved document, the list carries `error`, and a request
+- [x] A failed startup build keeps the saved document, the list carries `error`, and a request
       after `MIN_GAP_S` starts a build at the server's niceness.
-- [ ] A failing `after` callable of `warm()` is reported and leaves no cache warming.
+- [x] A failing `after` callable of `warm()` is reported and leaves no cache warming.
 - [ ] (post-merge) On the live dashboard, the first visit to the Ideas page a few minutes after a
       restart shows no restored warning and data built after that restart. Check: after the next
       restart, wait two minutes without opening the page, then open it and compare `built_at` of
@@ -158,6 +158,27 @@ while the startup build runs waits for no build; it gets the restored view.
   tests/test_dashboard_warm_start.py` passes, including the existing checks that snapshot and
   roadmap builds import no ideas module; the project's gates pass.
 
+### Test record (2026-12-27)
+
+`uv run pytest -q tests/test_dashboard_ideas_integration.py tests/test_dashboard_cache.py
+tests/test_dashboard_serve_cli.py tests/test_dashboard_server.py
+tests/test_dashboard_warm_start.py`: 166 passed, 2 skipped. The affected tests of the gated tiers
+were left to gating. No manual step before merge.
+
+- AC1: tests/test_dashboard_serve_cli.py::test_serve_dashboard_warms_the_cache_once,
+  tests/test_dashboard_cache.py::test_warm_calls_after_once_when_the_snapshot_and_roadmap_were_attempted,
+  tests/test_dashboard_ideas_integration.py::test_make_server_starts_no_ideas_build
+- AC2: tests/test_dashboard_ideas_integration.py::test_only_a_build_asked_to_be_nice_runs_at_a_lower_priority,
+  ::test_the_startup_build_runs_unasked_while_requests_get_the_saved_document,
+  ::test_a_refused_niceness_does_not_stop_the_build
+- AC3, AC4: tests/test_dashboard_ideas_integration.py::test_the_startup_build_runs_unasked_while_requests_get_the_saved_document,
+  ::test_a_startup_build_that_ends_first_is_not_replaced_by_a_restored_view
+- AC5: tests/test_dashboard_ideas_integration.py::test_warm_starts_no_build_after_a_request_started_one,
+  ::test_a_second_warm_starts_no_build
+- AC6: tests/test_dashboard_ideas_integration.py::test_the_startup_build_counts_for_the_spacing
+- AC7: tests/test_dashboard_ideas_integration.py::test_a_failed_startup_build_keeps_the_saved_document_and_is_tried_again
+- AC8: tests/test_dashboard_cache.py::test_a_failing_after_of_warm_is_reported_and_leaves_no_cache_warming
+
 ## Rollout / migration
 
 No data moves and no setting. It takes effect when the dashboard restarts after the merge.
@@ -169,10 +190,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

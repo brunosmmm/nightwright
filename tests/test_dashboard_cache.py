@@ -491,6 +491,45 @@ def test_a_queue_view_loads_the_org_ideas_once(fx, monkeypatch, view, queued):
     assert len(loads) == 1
 
 
+@pytest.mark.parametrize("snapshot_fails", [False, True], ids=["built", "failed"])
+def test_warm_calls_after_once_when_the_snapshot_and_roadmap_were_attempted(monkeypatch,
+                                                                            snapshot_fails):
+    """SPEC-0797."""
+    c, road, _clock, order, release, blocked = _with_roadmap()
+    monkeypatch.setattr(SN, "warn", lambda msg: None)
+
+    def boom(cfg):
+        release.wait()
+        raise ValueError("no snapshot")
+    c.builder = boom if snapshot_fails else blocked("snapshot")
+    road.builder = blocked("roadmap")
+    seen = []
+    c.warm(after=lambda: seen.append((list(order), c._warming, road._warming)))
+    try:
+        assert not seen
+    finally:
+        release.set()
+    assert until(lambda: seen)
+    built = ["roadmap"] if snapshot_fails else ["snapshot", "roadmap"]
+    assert seen == [(built, False, False)]
+
+
+@pytest.mark.parametrize("error", [ValueError, SystemExit])
+def test_a_failing_after_of_warm_is_reported_and_leaves_no_cache_warming(monkeypatch, error):
+    """SPEC-0797."""
+    c, road, _clock, order, release, blocked = _with_roadmap()
+    said = []
+    monkeypatch.setattr(SN, "warn", said.append)
+    release.set()
+
+    def after():
+        raise error("no ideas")
+    c.warm(after=after)
+    assert until(lambda: said)
+    assert said == [f"nw serve: dashboard warm-up failed: {error.__name__}: no ideas"]
+    assert not c._warming and not road._warming
+
+
 def test_a_warning_that_cannot_be_written_does_not_end_the_warm_up(monkeypatch):
     """SPEC-0663: Rich exits on a broken stderr; no cache may stay warming."""
     c, road, _clock, order, release, blocked = _with_roadmap()

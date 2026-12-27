@@ -7,6 +7,7 @@ its interpreter lock, and writes one file in `agentic/dashboard/`; no org, spec 
 is written."""
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import json
 import logging
@@ -286,9 +287,12 @@ def write(cfg, path) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def child(cfg, path, conn) -> None:
+def child(cfg, path, conn, nice: int = 0) -> None:
     """The build process: send None, or what failed, over `conn`."""
     try:
+        if nice:
+            with contextlib.suppress(OSError):  # then at the inherited priority
+                os.nice(nice)
         write(cfg, path)
         fileindex.flush()                       # a `multiprocessing` child runs no `atexit`
         conn.send(None)

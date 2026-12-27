@@ -2,9 +2,9 @@
 `/api/ideas/search`, answered in memory from the last finished build.
 
 A request never waits for a build and never reads org: a build (`ideas_build`, in its own
-process) starts in the background, only when a request finds that a source has changed. One cache
-serves both listeners, beside the snapshot cache. Not imported by the snapshot or roadmap
-builds, nor by any queue-side module."""
+process) starts in the background, only when a request finds that a source has changed, and once
+when the server has started (`warm`, SPEC-0797). One cache serves both listeners, beside the
+snapshot cache. Not imported by the snapshot or roadmap builds, nor by any queue-side module."""
 from __future__ import annotations
 
 import gzip
@@ -31,6 +31,7 @@ FILE = "ideas-build.json"
 MIN_GAP_S = 60                  # between two build starts
 MAX_AGE_S = 300                 # rebuilt even when the watermark did not move
 BUILD_TIMEOUT_S = 300
+STARTUP_NICE = 10               # the build nobody asked for gives way (SPEC-0797)
 LIMIT_DEFAULT, LIMIT_MAX, QUERY_MAX = 50, 200, 200
 ID_RE = re.compile(r"IDEA-[0-9]{1,12}")
 _REF_RE = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+")
@@ -63,15 +64,15 @@ def watermark(cfg) -> tuple:
     return tuple(sorted(out))
 
 
-def spawn_build(cfg, path, *, timeout_s: float = BUILD_TIMEOUT_S) -> None:
+def spawn_build(cfg, path, *, timeout_s: float = BUILD_TIMEOUT_S, nice: int = 0) -> None:
     """Run `ideas_build` in a `spawn` process and wait for it; raise when it failed, died or ran
-    over `timeout_s` (it is killed)."""
+    over `timeout_s` (it is killed). `nice` raises that process's niceness."""
     from . import ideas_build
 
     ctx = multiprocessing.get_context("spawn")
     recv, send = ctx.Pipe(duplex=False)
-    proc = ctx.Process(target=ideas_build.child, args=(cfg, str(path), send), daemon=True,
-                       name="nw-ideas-build")
+    args = (cfg, str(path), send) + ((nice,) if nice else ())
+    proc = ctx.Process(target=ideas_build.child, args=args, daemon=True, name="nw-ideas-build")
     try:
         proc.start()
         send.close()
@@ -176,7 +177,8 @@ def _read(path) -> dict | None:
 
 
 class IdeasCache:
-    """`builder(cfg, path)` writes the build file or raises; it runs on a daemon thread."""
+    """`builder(cfg, path)` writes the build file or raises; it runs on a daemon thread. The
+    startup build passes it `nice` as well."""
 
     def __init__(self, cfg, *, clock=time.monotonic, wall=time.time, builder=spawn_build,
                  watermark_fn=watermark, refresh_s=None):
@@ -197,6 +199,16 @@ class IdeasCache:
     def expire(self) -> None:
         """After a dashboard write: the next request checks now, whatever the spacing."""
         self._expired = True
+
+    def warm(self) -> None:
+        """Start the server's startup build at low priority, unless a build was ever started
+        (SPEC-0797). Does not wait for it."""
+        with self._lock:
+            # restore first: a later restore would read this build's file and mark it `restored`
+            if not self._loaded:
+                self._restore()
+            if self._last_start is None:
+                self._maybe_start(nice=STARTUP_NICE)
 
     def get(self) -> View:
         """The current view, at once; may start a build. Raises `Loading` before the first
@@ -227,7 +239,7 @@ class IdeasCache:
         except Exception:                   # noqa: BLE001 - counts as a move
             return object()
 
-    def _maybe_start(self) -> None:
+    def _maybe_start(self, nice: int = 0) -> None:
         if self._thread is not None and self._thread.is_alive():
             return
         t = self.clock()
@@ -245,14 +257,14 @@ class IdeasCache:
             return
         self._expired = False
         self._last_start = self._last_check = t
-        self._thread = threading.Thread(target=self._run, args=(wm,), daemon=True,
+        self._thread = threading.Thread(target=self._run, args=(wm, nice), daemon=True,
                                         name="nw-dashboard-ideas")
         self._thread.start()
 
-    def _run(self, wm) -> None:
+    def _run(self, wm, nice: int = 0) -> None:
         try:
             path = dashboard_dir(self.cfg) / FILE
-            self.builder(self.cfg, path)
+            self.builder(self.cfg, path, **({"nice": nice} if nice else {}))
             build = _read(path)
             if build is None:
                 raise RuntimeError("the ideas build wrote no readable document")

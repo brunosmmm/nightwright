@@ -702,6 +702,168 @@ def test_a_build_over_its_time_is_killed(tmp_path, monkeypatch):
                 or p.name == "nw-ideas-build"]
 
 
+# --- SPEC-0797: the startup build ---------------------------------------------------------------
+
+class Niced(Builder):
+    """A `Builder` that records the keywords of each call; blocked while `release` is clear."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.kws, self.release = [], threading.Event()
+        self.release.set()
+
+    def __call__(self, cfg, path, **kw):
+        self.kws.append(kw)
+        assert self.release.wait(waits.WAIT_S)
+        super().__call__(cfg, path)
+
+
+STARTUP = {"nice": I.STARTUP_NICE}
+
+
+def _saved(cfg):
+    """The file the previous server left."""
+    IB.write(cfg, I.dashboard_dir(cfg) / I.FILE)
+
+
+def _warmed(cache):
+    cache.warm()
+    _join_build(cache)
+
+
+def test_the_startup_build_runs_unasked_while_requests_get_the_saved_document(tmp_path):
+    cfg = _cfg(tmp_path)
+    _saved(cfg)
+    with open(cfg["org_ideas_file"], "a") as f:
+        f.write(_idea("IDEA", "IDEA-009", "added after the save", day=9))
+    release, kws = threading.Event(), []
+
+    def builder(cfg, path, **kw):
+        kws.append(kw)
+        assert release.wait(waits.WAIT_S)
+        IB.write(cfg, path)
+    cache = _cache(cfg, clock=Clock(), builder=builder)
+    try:
+        cache.warm()                                        # returns while the build is blocked
+        running = cache._thread
+        assert running.is_alive()
+        doc = json.loads(cache.get().body)
+        assert doc["restored"] is True and "IDEA-009" not in {r["id"] for r in doc["ideas"]}
+        assert running.is_alive() and cache._thread is running
+    finally:
+        release.set()
+    _join_build(cache)
+    doc = json.loads(_get(cache).body)
+    assert doc["restored"] is False and doc["error"] == "none"
+    assert "IDEA-009" in {r["id"] for r in doc["ideas"]}
+    assert kws == [STARTUP] and I.STARTUP_NICE == 10
+
+
+def test_a_startup_build_that_ends_first_is_not_replaced_by_a_restored_view(tmp_path):
+    cfg = _cfg(tmp_path)
+    _saved(cfg)
+    cache = _cache(cfg, clock=Clock(), builder=Niced(wall=I.time.time))
+    _warmed(cache)
+    doc = json.loads(_get(cache).body)
+    assert doc["restored"] is False and doc["built_at"] == "t1"
+
+
+def test_warm_starts_no_build_after_a_request_started_one(tmp_path):
+    clock, builder = Clock(), Niced()
+    cache = _cache(_cfg(tmp_path), clock=clock, builder=builder)
+    builder.release.clear()
+    try:
+        with pytest.raises(SNAP.Loading):
+            cache.get()
+        cache.warm()
+    finally:
+        builder.release.set()
+    _join_build(cache)
+    clock.t += 400                                          # past the spacing and the age
+    _warmed(cache)
+    assert builder.kws == [{}]
+
+
+def test_a_second_warm_starts_no_build(tmp_path):
+    clock, builder = Clock(), Niced()
+    cache = _cache(_cfg(tmp_path), clock=clock, builder=builder)
+    _warmed(cache)
+    clock.t += 400
+    _warmed(cache)
+    assert builder.kws == [STARTUP]
+
+
+def test_the_startup_build_counts_for_the_spacing(tmp_path):
+    clock, builder, wm = Clock(), Niced(), [0]
+    cache = _cache(_cfg(tmp_path), clock=clock, builder=builder, watermark_fn=lambda c: wm[0])
+    _warmed(cache)
+    wm[0] = 1
+    clock.t += I.MIN_GAP_S - 1
+    _get(cache)
+    assert builder.kws == [STARTUP]
+    cache.expire()                                          # a dashboard write
+    _get(cache)
+    assert builder.kws == [STARTUP, {}]
+
+
+def test_a_failed_startup_build_keeps_the_saved_document_and_is_tried_again(tmp_path):
+    cfg = _cfg(tmp_path)
+    _saved(cfg)
+    clock, builder = Clock(), Niced(wall=I.time.time)
+    builder.fail = "boom"
+    cache = _cache(cfg, clock=clock, builder=builder)
+    _warmed(cache)
+    doc = json.loads(_get(cache).body)
+    assert doc["restored"] is True and doc["error"] == "boom" and len(doc["ideas"]) == 8
+    builder.fail = None
+    clock.t += I.MIN_GAP_S - 1
+    _get(cache)
+    assert builder.kws == [STARTUP]
+    clock.t += 1
+    _get(cache)
+    assert builder.kws == [STARTUP, {}]
+    doc = json.loads(cache.get().body)
+    assert doc["restored"] is False and doc["error"] == "none"
+
+
+def _record_priority(cfg, path, conn, *nice):
+    """The real build child, in the build process, with a build that only records the priority
+    it runs at."""
+    IB.write = lambda cfg, path: Path(path).write_text(str(os.getpriority(os.PRIO_PROCESS, 0)))
+    IB.child(cfg, path, conn, *nice)
+
+
+def test_only_a_build_asked_to_be_nice_runs_at_a_lower_priority(tmp_path, monkeypatch):
+    monkeypatch.setattr(IB, "child", _record_priority)      # the build process has the real one
+    mine = os.getpriority(os.PRIO_PROCESS, 0)
+    path = tmp_path / "priority"
+    I.spawn_build({}, path, nice=10)
+    assert int(path.read_text()) == min(mine + 10, 19)
+    I.spawn_build({}, path)
+    assert int(path.read_text()) == mine
+    assert os.getpriority(os.PRIO_PROCESS, 0) == mine       # never the server
+
+
+def test_a_refused_niceness_does_not_stop_the_build(monkeypatch):
+    built, sent = [], []
+
+    def refused(n):
+        raise PermissionError("not allowed")
+    monkeypatch.setattr(IB.os, "nice", refused)
+    monkeypatch.setattr(IB, "write", lambda cfg, path: built.append(path))
+    monkeypatch.setattr(IB.fileindex, "flush", lambda: None)
+    IB.child({}, "p", SimpleNamespace(send=sent.append, close=lambda: None), I.STARTUP_NICE)
+    assert built == ["p"] and sent == [None]
+
+
+def test_make_server_starts_no_ideas_build(tmp_path):
+    srv = DS.make_server(_cfg(tmp_path), "127.0.0.1:0")
+    try:
+        assert srv.ideas._thread is None and srv.ideas._last_start is None
+    finally:
+        srv.server_close()
+
+
 # --- routes -------------------------------------------------------------------------------------
 
 class Served:

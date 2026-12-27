@@ -592,9 +592,10 @@ class SnapshotCache:
         finally:
             self._lock.release()
 
-    def warm(self) -> None:
+    def warm(self, after=None) -> None:
         """Build this cache, then its `roadmap` cache, on one thread (SPEC-0663). Both are marked
-        warming before it returns; each stops when its own attempt ends."""
+        warming before it returns; each stops when its own attempt ends. The thread then calls
+        `after`, when given (SPEC-0797)."""
         caches = [c for c in (self, self.roadmap) if c is not None]
         for cache in caches:
             if cache.last is not None and cache._cached is None:
@@ -602,17 +603,25 @@ class SnapshotCache:
                 cache._restored = None if doc is None else cache._restore(doc)
             cache._warming = True
 
+        def report(e):
+            try:
+                warn(f"nw serve: dashboard warm-up failed: {type(e).__name__}: {e}")
+            except (Exception, SystemExit):             # noqa: BLE001 - a dead stderr (Rich
+                pass                                    # exits on it) must not end the warm-up
+
         def run():
             for cache in caches:
                 try:
                     cache.get()
                 except (Exception, SystemExit) as e:    # noqa: BLE001 - the next still builds
-                    try:
-                        warn(f"nw serve: dashboard warm-up failed: {type(e).__name__}: {e}")
-                    except (Exception, SystemExit):     # noqa: BLE001 - a dead stderr (Rich
-                        pass                            # exits on it) must not end the warm-up
+                    report(e)
                 finally:
                     cache._warming = False
+            if after is not None:
+                try:
+                    after()
+                except (Exception, SystemExit) as e:    # noqa: BLE001 - reported, nothing more
+                    report(e)
 
         threading.Thread(target=run, daemon=True, name="nw-dashboard-warm").start()
 

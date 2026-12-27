@@ -251,7 +251,8 @@ def test_signal_handlers_are_installed_before_server_json_is_written(fx, monkeyp
 
 def test_serve_dashboard_warms_the_cache_once(tmp_path, monkeypatch):
     """SPEC-0663: one call over the whole life of the command. In process: the signal handlers
-    are collected, not installed, and the first record refresh raises SIGTERM's."""
+    are collected, not installed, and the first record refresh raises SIGTERM's. SPEC-0797: the
+    warm-up then warms the server's ideas cache."""
     calls, handlers = [], {}
 
     class Refresher:
@@ -262,8 +263,12 @@ def test_serve_dashboard_warms_the_cache_once(tmp_path, monkeypatch):
             handlers[signal.SIGTERM]()
     monkeypatch.setattr(signal, "signal", handlers.__setitem__)
     monkeypatch.setattr(LC, "RecordRefresher", Refresher)
-    monkeypatch.setattr(SnapshotCache, "warm", lambda cache: calls.append(cache))
+    monkeypatch.setattr(SnapshotCache, "warm",
+                        lambda cache, after=None: calls.append((cache, after)))
     r = CliRunner().invoke(serve_cmd, ["--dashboard", "--bind", "127.0.0.1:0", "--no-code-watch"],
                            obj=seed(tmp_path)["cfg"])
     assert r.exit_code == 0 and "dashboard on" in r.output, r.output
-    assert len(calls) == 1 and calls[0].roadmap is not None and calls[0].builds == 0
+    assert len(calls) == 1
+    cache, after = calls[0]
+    assert cache.roadmap is not None and cache.builds == 0
+    assert after == cache.ideas.warm
