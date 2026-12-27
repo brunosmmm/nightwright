@@ -2,9 +2,10 @@
 id: SPEC-0726
 title: "Adding a campaign without its idea or epic link is refused or recorded"
 short_title: "Queue add requires links"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 parent: SPEC-0676
 source_idea: IDEA-1764
