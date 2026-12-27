@@ -172,7 +172,8 @@ def test_an_add_leaves_what_the_cli_leaves_and_mails_once(world, monkeypatch):
     EX.set_summary(cfg, iid, "Do the thing.")
     shutil.copytree(cfg["data_dir"], tmp / "twin")
     shutil.copytree(tmp / "org", tmp / "twin-org")
-    twin = {**cfg, "data_dir": str(tmp / "twin"), "org_files": [str(tmp / "twin-org")],
+    twin = {**cfg, "specs_dir": cfg["specs_dir"], "data_dir": str(tmp / "twin"),
+            "org_files": [str(tmp / "twin-org")],
             "org_ideas_file": str(tmp / "twin-org" / "ideas.org"),
             "org_capture_file": str(tmp / "twin-org" / "inbox.org")}
     st, out = confirm(world, preview(world))

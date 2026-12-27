@@ -188,6 +188,9 @@ failed mail does not undo the add.
   `tests/test_dashboard_idea_actions.py` and `tests/test_dashboard_audit.py`: 28 passed.
 - `python3 tools/test_tiers.py --check` exits 0.
 - The affected-test selection and the full suite were left to the queue's gates.
+- The first gate failed `tests/test_specs_dir.py`'s fixture scan on the new test file, which did
+  not name `specs_dir`. After naming it, that file and `tests/test_dashboard_idea_actions.py`:
+  30 passed.
 
 ### As shipped
 
