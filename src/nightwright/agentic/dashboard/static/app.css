@@ -1187,6 +1187,7 @@ body.is-run #drill-pane { font-size: 14px; line-height: 1.35; }
 body.is-run .item-head { padding: 9px 12px 4px; }
 body.is-run .item-body { padding: 0 12px 8px; }
 body.is-run .item-body p { margin: 0 0 7px; }
+body.is-run #drill-pane .item-body .row { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); column-gap: 0.75rem; }
 body.is-run .item-body h3 { font-size: 12.5px; margin: 10px 0 4px; }
 body.is-run .item-body .it-title h3 { font-size: 16px; margin: 0; }
 body.is-run .item-body .it-sub { margin: 2px 0 8px 22px; }

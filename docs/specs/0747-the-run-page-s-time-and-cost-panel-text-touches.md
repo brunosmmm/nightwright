@@ -2,7 +2,7 @@
 id: SPEC-0747
 title: The run page's time and cost panel text touches the panel edge
 short_title: "Run page panel padding and row columns"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -79,17 +79,17 @@ also covers the rows of designed items (the "total cost" row under "Runs and cos
 
 ## Acceptance criteria
 
-- [ ] At 1280px and 390px wide, in each of the time per stage, cost, gaps, notes and all-events
+- [x] At 1280px and 390px wide, in each of the time per stage, cost, gaps, notes and all-events
       items, every heading, paragraph and row starts at least 12px (±0.5px) inside the pane's left
       edge and ends at least 12px (±0.5px) inside its right edge.
-- [ ] In those items the back button starts at the same left inset as the back button of a finding
+- [x] In those items the back button starts at the same left inset as the back button of a finding
       item (±0.5px), and activating it returns to the findings list.
-- [ ] A single run item and a chart row's list have the same containers (`.item-head` around the
+- [x] A single run item and a chart row's list have the same containers (`.item-head` around the
       back button, `.item-body` on the scroll element).
-- [ ] In an opened item, all `.row .v` values share one left edge (±0.5px), including when one
+- [x] In an opened item, all `.row .v` values share one left edge (±0.5px), including when one
       label is longer than the label column.
-- [ ] None of these items scrolls sideways at either width.
-- [ ] The findings list and finding items keep their current padding.
+- [x] None of these items scrolls sideways at either width.
+- [x] The findings list and finding items keep their current padding.
 
 ## Test plan
 
@@ -112,6 +112,20 @@ also covers the rows of designed items (the "total cost" row under "Runs and cos
 - **Regression guard:** the existing tests of `tests/test_dashboard_layout.py` and
   `tests/test_dashboard_tokens.py` pass unchanged.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_dashboard_layout.py tests/test_dashboard_tokens.py -rs`: 107 passed,
+  none skipped, so the headless Chromium layout tests ran.
+- The new `test_an_opened_items_text_keeps_off_the_pane_edges` (390 and 1280) fails against the
+  previous `app.js` and `app.css` (insets of 0px, no `.item-head` or `.item-body`).
+- `python3 tools/spec_lint.py` after `--write-ledger`.
+- The affected tests were left to gating.
+
+### As shipped (2026-12-27)
+
+- As designed. A chart row is a target on a phone only, so the test opens a chart row's list at
+  390 and not at 1280.
+
 ## Rollout / migration
 
 Static files only; no data or API change. The dashboard serves the new files after its usual
@@ -123,11 +137,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

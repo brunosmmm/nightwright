@@ -4060,10 +4060,12 @@ function createApp(env) {
       itemsLib.fit(host);
     } else if (entry) {
       var back = keyed("back", button(dv.stack.length > 1 ? "← Back" : "← Findings", "tl-toggle pane-back", closeItem));
-      scroll = el("div", "pane-scroll");
+      var top = el("div", "pane-head item-head");     /* the designed items' containers and padding */
+      top.appendChild(back);
+      scroll = el("div", "pane-scroll item-body");
       nodes.forEach(function (n) { scroll.appendChild(n); });
       scroll.nwEntry = entry;
-      putKeepingFocus("drill-pane", [back, scroll]);
+      putKeepingFocus("drill-pane", [top, scroll]);
     } else {
       var both = paneList(pane);
       scroll = both[1];

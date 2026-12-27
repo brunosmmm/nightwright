@@ -381,6 +381,11 @@ def test_full_texts_show_on_focus_and_hover_does_not_move_them():
     assert not re.search(r"\.it-(tag|ac):hover", stylesheet())
 
 
+def test_an_opened_items_rows_share_one_value_column():
+    row = declared("body.is-run #drill-pane .item-body .row")
+    assert (row["display"], row["grid-template-columns"]) == ("grid", "8.5rem minmax(0, 1fr)")
+
+
 def test_an_opened_item_has_touch_targets_and_no_sideways_scroll():
     narrow = "".join(re.findall(r"@media \(max-width: 820px\) \{(.*?)\n\}", stylesheet(), re.S))
     assert (".item-body button, .item-body summary, .item-head button, .item-body .it-tag, .item-body .it-ac "

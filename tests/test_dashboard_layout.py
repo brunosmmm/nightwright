@@ -673,6 +673,80 @@ def test_all_events_scrolls_inside_the_pane(header_snapshot, campaign_doc, tmp_p
             assert min(heights) >= 44, (name, heights)
 
 
+PADDING_MEASURE = """
+window.onerror = function (m) { window.parent.postMessage(JSON.stringify({ error: String(m) }), "*"); };
+setTimeout(function () {
+  var one = function (s) { return document.querySelector(s); };
+  var all = function (s) { return Array.from(document.querySelectorAll(s)); };
+  var tap = function (s) { one(s).dispatchEvent(new MouseEvent("click", { bubbles: true })); };
+  var listed = function () { return !one("#drill-pane .pane-back") && !!one("#drill-pane .pane-all"); };
+  var seen = function () {
+    var pane = one("#drill-pane").getBoundingClientRect(), scroll = one("#drill-pane .pane-scroll");
+    var back = one("#drill-pane .pane-back");
+    var parts = all("#drill-pane .pane-scroll :is(h2, h3, p, .row, .pane-row, .tl, .tl-bar, .tl-loop)")
+      .filter(function (e) { return e.getClientRects().length; }).map(function (e) {
+        var r = e.getBoundingClientRect();
+        return { what: e.tagName + " " + e.className + " " + e.textContent.slice(0, 30),
+                 left: r.left - pane.left, right: pane.right - r.right };
+      });
+    return { parts: parts, back: back && back.getBoundingClientRect().left - pane.left,
+             head: !!back && back.parentElement.classList.contains("item-head"),
+             body: scroll.classList.contains("item-body"),
+             wide: scroll.scrollWidth - scroll.clientWidth };
+  };
+  var leave = function () { tap("#drill-pane .pane-back"); return listed(); };
+  var got = { list: seen(), items: {}, returned: [] };
+  tap('#drill-pane .pane-row[data-k^="f:"]');
+  got.finding = seen();
+  got.returned.push(leave());
+  ["ident-time", "ident-cost", "ident-gaps", "ident-notes"].forEach(function (k) {
+    tap('[data-k="' + k + '"]');
+    got.items[k] = seen();
+    if (k === "ident-time") {
+      one("#drill-pane .row .k").textContent = "a label much longer than the label column";
+      got.values = all("#drill-pane .row .v").map(function (e) { return e.getBoundingClientRect().left; });
+      got.long = seen();
+    }
+    got.returned.push(leave());
+  });
+  tap(".pane-all");
+  got.items.all = seen();
+  tap("#drill-pane .pane-run");
+  got.run = seen();
+  tap("#drill-pane .pane-back");
+  got.returned.push(leave());
+  if (one(".tc-row")) {                       /* a chart row is a target on a phone only */
+    tap(".tc-row");
+    got.row = seen();
+    got.returned.push(leave());
+  }
+  window.parent.postMessage(JSON.stringify(got), "*");
+}, 500);
+"""
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_an_opened_items_text_keeps_off_the_pane_edges(header_snapshot, campaign_doc, tmp_path, width):
+    """SPEC-0747: every item has the finding item's side padding and one column of row values."""
+    doc = {**campaign_doc, "flow": {**campaign_doc["flow"], "findings": [finding(0)],
+                                    "gaps": ["one line unreadable " * 5],
+                                    "unplaced": {"runs": 2, "cost_usd": 1.5}}}
+    got, = framed(header_snapshot, tmp_path, doc, PADDING_MEASURE, [[width, 844]])
+    assert not got["list"]["body"], got["list"]
+    assert got["finding"]["head"] and got["finding"]["body"], got["finding"]
+    assert all(got["returned"]), got["returned"]
+    for name, seen in {**got["items"], "long label": got["long"]}.items():
+        assert seen["head"] and seen["body"] and seen["parts"], (name, seen)
+        for part in seen["parts"]:
+            assert part["left"] >= 11.5 and part["right"] >= 11.5, (name, part)
+        assert abs(seen["back"] - got["finding"]["back"]) <= 0.5, (name, seen["back"], got["finding"]["back"])
+        assert seen["wide"] <= 0, (name, seen["wide"])
+    assert len(got["values"]) > 1 and max(got["values"]) - min(got["values"]) <= 0.5, got["values"]
+    for name in ["run"] + (["row"] if width == 390 else []):
+        assert got[name]["head"] and got[name]["body"], (name, got[name])
+        assert got[name]["wide"] <= 0, (name, got[name])
+
+
 
 # ---- SPEC-0662: one screen, no page scroll ----
 
