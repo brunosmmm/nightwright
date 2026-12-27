@@ -2,9 +2,10 @@
 id: SPEC-0728
 title: "Park judge auto mode: the queue and the conductor apply the judgement choices a person listed"
 short_title: "Park judge auto mode"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 source_idea: IDEA-1762
 parent: none
