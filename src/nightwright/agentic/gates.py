@@ -554,6 +554,8 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
     exit_code = None
     interrupted = False
     cut_hit = False
+    from . import local_memory as LM            # SPEC-0721: a local gate's own memory limit
+    argv, scope = LM.wrap(["/bin/sh", "-c", cmd], gate.get(LM.KEY), child_env, policy="kill")
     with log:
         proc = None
         try:
@@ -565,7 +567,7 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
                     interrupted = True
                     error = "not started: the run was cut"
                 else:
-                    proc = _MeteredPopen(cmd, shell=True, cwd=str(cwd), env=child_env,
+                    proc = _MeteredPopen(argv, cwd=str(cwd), env=child_env,
                                          stdout=log, stderr=subprocess.STDOUT,
                                          start_new_session=True)
                     t_wall = time.time()
@@ -593,6 +595,10 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
                 interrupted = True
                 error = "interrupted: the runner is stopping; process group killed"
     duration = round(time.monotonic() - started, 3)
+    oom = None                                  # SPEC-0721
+    if scope and exit_code in LM.SIGKILLED and not timed_out and not interrupted:
+        oom = LM.oom_error(scope, gate[LM.KEY])
+        error = oom or error
     ok = proc is not None and exit_code == 0 and not timed_out and not cut_hit
     summary = None
     if proc is not None and not interrupted:        # SPEC-0284: never decides `ok`
@@ -602,10 +608,14 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
     cg = meter.end(duration)                    # SPEC-0514: the job cgroup's, when there is one
     if cg is not None and proc is not None:
         resources["used"] = cg
+    if scope:
+        resources["limit"] = dict(gate[LM.KEY])
     result = GateResult(gate["name"], bool(gate.get("required", True)), ok, exit_code,
                         timed_out, duration, log_rel or str(log_path), tail(log_path),
                         cmd=cmd, cwd=str(cwd), interrupted=interrupted, summary=summary,
                         report=read_report(report_path), resources=resources)
+    if oom:
+        result = replace(result, infra="oom", tail=f"{result.tail}\n{oom}".lstrip("\n"))
     try:
         _write_sidecar(log_path, result, timeout_s=timeout_s, started_at=started_at, error=error,
                        attempt=attempt)
@@ -787,6 +797,8 @@ def _run_ladder(gate: dict, worktree, env: dict, log_path, placeholders: dict, *
     retries = 1 if only_failing else int(gate.get("retries") or 0)
     if first.ok or first.interrupted or first.timed_out or retries <= 0:
         return first
+    if first.infra:                     # SPEC-0721: out of memory; the queue decides
+        return first
     ids = _targeted_ids(gate, first.summary, first.cmd)
     if only_failing and (not ids or first.exit_code != 1):
         return first
@@ -839,7 +851,7 @@ def _run_ladder(gate: dict, worktree, env: dict, log_path, placeholders: dict, *
     flaky = tuple(ids) if (verdict.ok and targeted_passed) else ()
     final = replace(first, ok=verdict.ok, exit_code=verdict.exit_code, tail=verdict.tail,
                     summary=verdict.summary, interrupted=last.interrupted or stopped,
-                    timed_out=last.timed_out,
+                    timed_out=last.timed_out, infra=verdict.infra,
                     duration_s=round(sum(a["duration_s"] for a in attempts), 3),
                     attempts=tuple(attempts), flaky=flaky)
     final = _with_used(final, runs)
@@ -1102,6 +1114,7 @@ def _yielded(seq, why: dict, waited) -> GateRun:
 
 def _run_all_held(project_cfg, campaign_state, cfg, cid, worktree, seq, stop, tier) -> GateRun:
     """The local run under a held slot and the caller's `gate-<seq>` claim."""
+    from . import local_memory as LM
     from . import gate_resources as GR
     env = gate_env(cfg, campaign_state, seq)
     # SPEC-0509: what the gates size their parallelism from (the job's request)
@@ -1129,6 +1142,7 @@ def _run_all_held(project_cfg, campaign_state, cfg, cid, worktree, seq, stop, ti
             break
         rel = f"gates/{seq:03d}-{gate['name']}.log"
         gate = {**gate, GR.REQUEST_KEY: GR.gate_request(gate, cfg)}    # SPEC-0504
+        gate = LM.limited(gate, cfg)                                   # SPEC-0721
         results.append(run_gate_with_retries(gate, worktree, env, cdir / rel, ph,
                                              log_rel=rel, stop=stop, deadline=deadline,
                                              previous=(previous.get(gate["name"])

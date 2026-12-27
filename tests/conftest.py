@@ -132,6 +132,13 @@ def _no_runner_unit(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _no_local_memory_scope(monkeypatch):
+    """SPEC-0721: no test starts its gates in scopes of the human's systemd user manager; the
+    tests of the limit turn it on."""
+    monkeypatch.setenv("NW_LOCAL_MEMORY_OFF", "1")
+
+
+@pytest.fixture(autouse=True)
 def _no_ambient_herdr_env(monkeypatch):
     """SPEC-0365: pytest run from a herdr pane inherits HERDR_*; a conductor follower under test
     would then auto-start a real `nw herdr watch` against the human's herdr. Tests that want a

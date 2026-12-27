@@ -559,6 +559,7 @@ def main(argv=None) -> int:
             except OSError:
                 pass
 
+    from . import local_memory as LM
     signal.signal(signal.SIGTERM, on_term)
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     me = os.getpid()
@@ -593,6 +594,8 @@ def main(argv=None) -> int:
                     open(run_dir / ("stream.jsonl" if stream else "result.json"), "wb") as out, \
                     open(run_dir / "stderr.log", "wb") as err:
                 argv, env = with_agent(launch["argv"], env)     # SPEC-0389 / SPEC-0436
+                # SPEC-0721: the agent alone is in the scope, so this wrapper outlives an OOM kill
+                argv, _ = LM.wrap(argv, launch.get("memory_limit"), env, policy="continue")
                 child = subprocess.Popen(argv, stdin=stdin, stdout=out, stderr=err,
                                          cwd=launch.get("cwd"), env=env, process_group=0)
         except OSError as e:

@@ -51,6 +51,12 @@ A single `nw queue run` holds the runner lease (`queue.lock` + `queue.lease.json
 heartbeat); a second runner is refused and names the holder. A heartbeat older than
 `agentic.lease_ttl_s` is reported as `stale`, never taken over.
 
+Each gate and persona run that the runner starts on its own machine has a memory limit, so one
+runaway process is killed alone. `agentic.local_memory_max` in the user config sets it: a share of
+RAM (`50%`, the default), a size (`8G`) or `off`. A quarter of it is allowed as swap on top. It
+needs a systemd user session; without one there is no limit. Worker jobs keep the memory limit of
+their own Slurm job.
+
 ### Outbound projects
 
 An outbound spec (`ACME-0001`, authored in the outbox) is queued like any other once it has

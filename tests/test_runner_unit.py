@@ -1,6 +1,7 @@
 """SPEC-0483: nw-runner.service — rendering, systemctl delegation, the foreground refusal."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -60,6 +61,7 @@ def test_render_unit_has_supervision_and_no_credentials(monkeypatch):
     env = RU.unit_env({**os.environ, "PATH": "/w/.venv/bin:/home/x/.local/bin"})
     text = RU.render_unit(nw_bin="/opt/nw", env=env)
     for line in ("ExecStart=/opt/nw queue run", "Restart=always", "KillMode=process",
+                 "OOMPolicy=continue",
                  "OnFailure=nw-runner-failed.service", f"StartLimitBurst={RU.START_LIMIT_BURST}",
                  "Environment=NW_RUNNER_UNIT=nw-runner.service", "WantedBy=default.target",
                  "Environment=GNUPGHOME=/home/x/.gnupg", "StandardOutput=journal"):
@@ -166,6 +168,46 @@ def test_unit_failed_escalates_once(tmp_path):
     assert "result: start-limit-hit" in rec["facts"]
     assert RU.escalate_failed(cfg, run=sc) is None
     assert len([r for r in ESC.list_all(cfg, "open") if r["kind"] == "runner_unit_failed"]) == 1
+    assert "started 5 times within 15 minutes" in rec["question"]
+
+
+def _states(*states):
+    """A `systemctl show` that answers each (ActiveState, Result) in turn, the last one forever."""
+    left = list(states)
+
+    def run(argv, **kw):
+        state, result = left.pop(0) if len(left) > 1 else left[0]
+        return subprocess.CompletedProcess(
+            argv, 0, f"LoadState=loaded\nActiveState={state}\nNRestarts=1\nResult={result}\n", "")
+    return run
+
+
+def test_unit_failed_only_records_a_runner_that_comes_back(tmp_path):
+    """SPEC-0721: systemd runs the OnFailure hook while the restart is still pending."""
+    cfg = _cfg(tmp_path)
+    run = _states(("activating", "oom-kill"), ("activating", "oom-kill"), ("active", "success"))
+    assert RU.escalate_failed(cfg, run=run, sleep=lambda s: None) is None
+    assert ESC.list_all(cfg, "open") == []
+    recs = [json.loads(ln) for ln in Q.runner_journal_path(cfg).read_text().splitlines()]
+    assert [(r["kind"], r["result"], r["state"]) for r in recs] == [
+        ("runner_unit_restarted", "oom-kill", "active")]
+
+
+def test_unit_failed_escalates_when_the_pending_restart_is_the_last(tmp_path):
+    cfg = _cfg(tmp_path)
+    run = _states(("activating", "exit-code"), ("failed", "start-limit-hit"))
+    rec = RU.escalate_failed(cfg, run=run, sleep=lambda s: None)
+    assert "started 5 times within 15 minutes" in rec["question"]
+
+
+def test_unit_failed_names_another_cause_and_an_unreachable_systemd(tmp_path):
+    rec = RU.escalate_failed(_cfg(tmp_path / "a"), run=_states(("failed", "resources")))
+    assert "failed (resources)" in rec["question"] and "15 minutes" not in rec["question"]
+
+    def gone(argv, **kw):
+        raise OSError("no systemctl")
+    rec = RU.escalate_failed(_cfg(tmp_path / "b"), run=gone)
+    assert "cannot be asked" in rec["question"]
 
 
 def test_install_dry_run_prints_both_units(tmp_path, monkeypatch):

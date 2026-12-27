@@ -37,6 +37,7 @@ from ..export import _atomic_write
 from . import events as E
 from . import gate_slots
 from . import gates as G
+from . import local_memory as LM
 from . import gitops as git
 from . import project as P
 from . import store
@@ -760,8 +761,9 @@ def _run_locked(cfg, project, *, project_cfg, stop, now, cut, hooks, tested,
                     interrupted = True
                     break
                 rel = f"{seq:03d}-{gate['name']}.log"
-                results.append(G.run_gate_with_retries(gate, wt, env, logs / rel, ph,
-                                                       log_rel=rel, stop=stop, cut=cut))
+                results.append(G.run_gate_with_retries(
+                    LM.limited(gate, cfg), wt, env, logs / rel, ph, log_rel=rel, stop=stop,
+                    cut=cut))
     shutil.rmtree(tmp, ignore_errors=True)
     return _outcome(cfg, project, pcfg, root, sha, results, interrupted, logs, now, hooks)
 

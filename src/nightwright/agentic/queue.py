@@ -62,6 +62,7 @@ from . import gate_slots
 from . import gates as G
 from . import gitops as git
 from . import lease as L
+from . import local_memory as LM
 from . import packet as PK
 from . import persona_gate as PG
 from . import personas as PS
@@ -585,6 +586,12 @@ def _infra_gates(run_payload: dict, code: str | None = None) -> list:
             and (code is None or r.get("infra") == code)]
 
 
+def _local_limit(gates: list) -> dict | None:
+    """Pure (SPEC-0721): the local memory limit a gate in `gates` ran under, None on a worker."""
+    return next((r["resources"]["limit"] for r in gates
+                 if (r.get("resources") or {}).get("limit")), None)
+
+
 def suggested_mem_mb(mem_mb: int) -> int:
     """SPEC-0515: `mem_mb` x `MEM_BOOST`, rounded up to 256 MB (the boosted request, and the
     value a `gate_oom` park suggests after the boosted run OOMed too)."""
@@ -606,6 +613,11 @@ def decide_gate_infra(state: dict, mem_mb: int | None = None) -> Step:
         if int(counters.get("oom_retries") or 0) < OOM_RETRY_MAX:
             return Step("gate", reason="gate_oom_regate")
         names = ", ".join(str(r.get("name")) for r in oom)
+        local = _local_limit(oom)
+        if local:                       # SPEC-0721: `resources.mem` does not size this limit
+            return Step("park", reason="gate_oom", resume_to="GATING",
+                        detail=f"gate {names} ran out of memory on this machine twice (limit: "
+                               f"{LM.describe(local)}); fix what grows, or raise {LM.SETTING}")
         used = f"> {int(mem_mb)} MB" if mem_mb else "more memory than its request"
         tip = f"suggested: {suggested_mem_mb(mem_mb)}M; " if mem_mb else ""
         return Step("park", reason="gate_oom", resume_to="GATING",
@@ -4766,7 +4778,8 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
             codes = sorted({str(r.get("infra")) for r in _infra_gates(payload)})
             if decision.reason == "gate_oom_regate":
                 counters["oom_retries"] = int(counters.get("oom_retries") or 0) + 1
-                state["mem_boost"] = MEM_BOOST
+                if not _local_limit(_infra_gates(payload, "oom")):     # a bigger worker job
+                    state["mem_boost"] = MEM_BOOST
             elif decision.reason == "gate_node_fail_regate":
                 counters["node_fail_regates"] = int(counters.get("node_fail_regates") or 0) + 1
             elif decision.reason == "gate_node_fail_local":

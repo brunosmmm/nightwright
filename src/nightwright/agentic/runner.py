@@ -748,9 +748,11 @@ class ClaudeRunner:
 
     detachable = True
 
-    def __init__(self, spawn_timeout_s: float = 30.0, stream: bool = True):
+    def __init__(self, spawn_timeout_s: float = 30.0, stream: bool = True,
+                 memory_limit: dict | None = None):
         self.spawn_timeout_s = spawn_timeout_s
         self.stream = stream                        # SPEC-0362: stream-json capture
+        self.memory_limit = memory_limit            # SPEC-0721: a local agent's
 
     def _launch_argv(self, req: RunRequest) -> list[str]:
         return build_argv(req, stream=self.stream)
@@ -776,6 +778,8 @@ class ClaudeRunner:
                           "env": dict(req.env)}
                 if _CHILD_BASE.get() is not None:
                     launch["base_env"] = child
+                elif self.memory_limit:             # SPEC-0721: never a worker's
+                    launch["memory_limit"] = self.memory_limit
                 if self.stream:
                     launch["stream"] = True         # fixed at launch (SPEC-0360 invariant 9)
                 launch_path = run_dir / "launch.json"
@@ -1226,10 +1230,12 @@ def select_runner(cfg, runner=None) -> PersonaRunner:
         return FakeRunner(script)
     timeout = float(agentic.get("spawn_timeout_s") or 30.0)
     stream = bool(agentic.get("stream_runs", True))
+    from . import local_memory as LM
+    lim = LM.limit(cfg)
     if kind == "cursor":
-        return CursorRunner(timeout, stream=stream)
+        return CursorRunner(timeout, stream=stream, memory_limit=lim)
     if kind == "pi":
-        return PiRunner(timeout, stream=stream)
+        return PiRunner(timeout, stream=stream, memory_limit=lim)
     if kind != "claude":
         raise ValueError(f"unknown agentic.runner {kind!r} (expected claude, cursor, pi or fake)")
-    return ClaudeRunner(timeout, stream=stream)
+    return ClaudeRunner(timeout, stream=stream, memory_limit=lim)

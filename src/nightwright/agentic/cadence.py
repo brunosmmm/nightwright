@@ -26,6 +26,7 @@ from . import events as E
 from . import flaky as FL
 from . import gate_slots
 from . import gates as G
+from . import local_memory as LM
 from . import project as P
 from . import remote_jobs as RJ
 from . import sentinel as SN
@@ -547,8 +548,9 @@ def _run_job(cfg, project, job, *, project_cfg, stop, now, reason, cut, durable)
                 interrupted = True
             else:
                 rel = f"{seq:03d}-{gate['name']}.log"
-                results.append(G.run_gate_with_retries(gate, wt, env, logs / rel, ph,
-                                                       log_rel=rel, stop=stop, cut=cut))
+                results.append(G.run_gate_with_retries(
+                    LM.limited(gate, cfg), wt, env, logs / rel, ph, log_rel=rel, stop=stop,
+                    cut=cut))
         shutil.rmtree(tmp, ignore_errors=True)
         interrupted = interrupted or any(r.interrupted for r in results)
     except RG.Detached:                         # SPEC-0655: `inflight` stays for the adoption

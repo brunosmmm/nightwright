@@ -2558,10 +2558,12 @@ def attach(queue_group):
     @click.option("--unit", default=None, help="the failed unit (default nw-runner.service)")
     @click.pass_obj
     def queue_unit_failed(cfg, unit):
-        """nw-runner-failed.service (OnFailure=): file one escalation (SPEC-0483)."""
+        """nw-runner-failed.service (OnFailure=): file one escalation when systemd gave up
+        restarting the runner (SPEC-0483, SPEC-0721)."""
         from . import runner_unit as RU
         rec = RU.escalate_failed(cfg, unit=unit)
-        click.echo(f"escalated {rec['id']}" if rec else "an escalation is already open")
+        click.echo(f"escalated {rec['id']}" if rec else
+                   "no escalation: the runner is back, or one is already open")
 
     @queue_group.command("runner-job", hidden=True)
     @click.argument("job_dir", type=click.Path(file_okay=False))
