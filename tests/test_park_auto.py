@@ -12,9 +12,11 @@ from test_park_judge import CID, DEFER, ESCALATE, REL, Runner, _commit
 
 from nightwright.agentic import auto_decisions as AD
 from nightwright.agentic import decisions as DEC
+from nightwright.agentic import escalations as ESC
 from nightwright.agentic import park_apply as PA
 from nightwright.agentic import park_judge as PJ
 from nightwright.agentic import queue as Q
+from nightwright.agentic import quiet as QT
 from nightwright.agentic import store
 from nightwright.cli import cli
 
@@ -119,6 +121,24 @@ def test_auto_judges_and_files_escalations_as_suggest_does(world):
     assert world.state()["state"] == "PARKED" and not PA.entries(world.state())
 
 
+def test_a_failed_escalation_is_refiled_in_auto(world, monkeypatch):
+    auto(world, *ALL)
+    world.park()
+
+    def boom(*_a):
+        raise OSError("disk")
+
+    with monkeypatch.context() as m:
+        m.setattr(ESC, "apply_escalate", boom)
+        world.tick(Runner(ESCALATE))
+    rec = world.record()
+    assert "disk" in rec["escalation_error"] and rec["announced"] and not world.escalations()
+    runner = world.tick(Runner())                   # no new run
+    world.tick(runner)
+    [esc] = world.escalations()
+    assert world.record()["escalation_id"] == esc["id"] and not runner.requests
+
+
 def test_a_judgement_of_suggest_mode_is_applied_after_the_switch(world):
     world.judged()
     auto(world, "defer")
@@ -150,6 +170,36 @@ def test_a_tick_applies_nothing_with_no_config(world):
     world.configure({})
     world.tick(Runner())
     untouched(world)
+
+
+def _woken(world):
+    ev = {"type": "park_judged", "campaign": CID, "data": {}}
+    return QT.classify(world.cfg, ev, QT.Ctx(world.cfg, "conductor"))
+
+
+@pytest.mark.parametrize("override,conductor,woken", [
+    ({"mode": "suggest"}, ["not_human", "mode"], "hold"),
+    ({"mode": "off"}, ["not_human", "mode"], "hold"),
+    ({"apply": []}, ["not_listed"], "wake"),
+])
+def test_a_project_that_opts_out_is_not_applied(world, override, conductor, woken):
+    world.judged()
+    world.configure({"mode": "auto", "apply": ["defer"]},
+                    project_auto_decisions={"demo": override})
+    runner = world.tick(Runner())
+    world.tick(runner)
+    untouched(world)
+    assert world.blocked(by="conductor") == conductor
+    assert _woken(world) == woken
+
+
+@pytest.mark.parametrize("host", [{"mode": "off"}, {"mode": "suggest", "apply": ["defer"]},
+                                  {"mode": "auto", "apply": []}])
+def test_a_project_that_opts_in_is_applied(world, host):
+    world.configure(host, project_auto_decisions={"demo": {"mode": "auto", "apply": ["defer"]}})
+    world.judged()
+    world.tick(Runner())
+    _applied_by_queue(world, "defer", "CLOSING")
 
 
 def _applied_by_queue(world, choice, to):

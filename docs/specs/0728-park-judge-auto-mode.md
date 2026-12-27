@@ -271,6 +271,12 @@ undo stops automatic applying on that campaign, and that undo stays a person's. 
   root repo had no campaign branch. A finished campaign's page is covered by the automated test
   only.
 
+- After review (loop 1): added to `test_park_auto` the refiling of a failed escalation in `auto`,
+  and tick tests with `project_auto_decisions` opting a project out (with the wake rule) and in.
+  `test_park_auto`: 69 passed. The new tests fail when the refiling check is put back to
+  `suggest` only, or the apply check or tick step reads the host's settings instead of the
+  project's. The manual run above was not repeated.
+
 ### As shipped
 
 - `park_apply.auto_apply` journals `park_judge_apply_failed` itself; `_tick` also guards the call.
