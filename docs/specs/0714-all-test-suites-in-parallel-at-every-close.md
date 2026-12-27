@@ -2,13 +2,13 @@
 id: SPEC-0714
 title: Every close that changes code runs the fast, tui and integration suites in parallel, and reruns only failing tests once
 short_title: "All test suites at every close"
-status: in-progress
+status: done
 owner: user
 kind: feature
 source_idea: IDEA-1728
 parent: SPEC-0651
 created: 2026-12-26
-updated: 2026-12-26
+updated: 2026-12-27
 milestone: "M9: agentic workflow"
 tags: [agentic, gates, close, cadence]
 depends_on: [SPEC-0289, SPEC-0350, SPEC-0504, SPEC-0600, SPEC-0686, SPEC-0708]
@@ -106,7 +106,7 @@ runs only affected tests). Its selector, still used by the loop gate, stands, so
 - [x] A docs-only change runs none of the three suites; a reused gate leaves the rest of its group running.
 - [x] A merge resets the cadence of the jobs its close gate ran green at that commit, and no other.
 - [x] This repository's close list, run by the worker code on the worker, is green, with its time below.
-- [ ] (post-merge) A code-changing close on the live queue runs `pytest`, `pytest-tui` and
+- [x] (post-merge) A code-changing close on the live queue runs `pytest`, `pytest-tui` and
       `pytest-integration` in one job. Check: the `gate` event of such a campaign lists the three, and its
       `duration_s` is near the longest of them.
 
@@ -135,6 +135,13 @@ runs only affected tests). Its selector, still used by the loop gate, stands, so
 - `remote` tier (GATEJOB-5193): 9 failed, 561 passed. The same 9 fail on main without this change
   (GATEJOB-5195).
 
+### Live check (2026-12-27)
+
+The first code-changing close with this configuration, MERGE-20261227-1481, ran `docs-tests`, `pytest`,
+`pytest-tui` and `pytest-integration` in one worker job. Its `gate` event took 199.5 s, and its longest gate
+197.1 s. `pytest` was red: one test had a stale expectation, was rerun alone, and failed again. The other two
+suites ran to the end.
+
 ### Known limits
 
 - `tests/test_history_fixture.py` has a budget of 20 s of test time and took 26 s on the full worker
@@ -145,7 +152,7 @@ runs only affected tests). Its selector, still used by the loop gate, stands, so
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met (the post-merge one is open).
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
