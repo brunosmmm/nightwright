@@ -31,7 +31,7 @@ line in either log.
 
 **Goals**
 - A failed gate without parsed test names gives a stable key when its log names what failed.
-- Parks after a timeout of the same gates give a stable key.
+- Parks after a timeout of the same gates that name the same failures, or none, give a stable key.
 - Projects need no configuration for either.
 
 **Non-goals**
@@ -89,6 +89,10 @@ gate's lines are taken on the worker, against the worker's checkout, and travel 
 send the field has none. Nothing reads the log after the run, so a key does not change when a log
 is removed.
 
+With retries (`_run_ladder`), the final result takes `failure_lines` from the verdict attempt, as it
+does `summary`. A result that ends ok or interrupted has none, also when the ladder replaces attempt
+0's result (a retry that passes, or a stop before or during a retry).
+
 ### 3. The gate key
 
 `steward_questions._gate_key` still takes the newest gate run before the park, and every required
@@ -106,9 +110,11 @@ The hash is unchanged, `gate-<12 hex>` of the park reason and the sorted pairs, 
 test names alone is the same as before this spec. The order of precedence (`--cause`, gate key,
 text hash) is unchanged.
 
-A timeout key says only "these gates did not finish, for this park reason". Two parks can share it
-although one branch hangs and another is slow. This is accepted: they are listed together in one
-question, and SPEC-0778 §2 never applies an answer to a park newer than the answer.
+A timeout key with no names says only "these gates did not finish, for this park reason". Two parks
+can share it although one branch hangs and another is slow. This is accepted: they are listed
+together in one question, and SPEC-0778 §2 never applies an answer to a park newer than the answer.
+Timed-out runs that name different failures get different keys, also when one of them only got
+further than the other before it was killed.
 
 ## Alternatives considered
 
@@ -130,14 +136,17 @@ question, and SPEC-0778 §2 never applies an answer to a park newer than the ans
 - [ ] Two logs that differ only in worktree path, durations, color codes, line order or line and
       column of a tsc error give the same list; a different failing test gives a different list.
 - [ ] `run_gate` records `failure_lines` on a failed gate without test names, also a timed-out one,
-      and the `gate` payload has no such key for a passing gate or one with `summary.failing`.
+      and the `gate` payload has no such key for a passing gate or one with `summary.failing`. With
+      retries, a gate that passes on a retry has no `failure_lines`, one that fails again has those
+      of the verdict attempt, and an interrupted result has none.
 - [ ] A remote result's `failure_lines` reach the coordinator's `GateResult`, and a result without
       the field is accepted.
 - [ ] The vitest lines of BOARDWRIGHT-0007, 0008 and 0019 give three parks with differently worded
       details one gate key, one record, and no record after an answer about one of them; 0018's two
       failing tests give another key.
-- [ ] Two parks with the same reason after a timeout of the same gate share a key although their
-      details differ; another gate or another reason does not.
+- [ ] Two parks with the same reason after a timeout of the same gate, whose logs name the same
+      failures or none, share a key although their details differ; different named failures,
+      another gate or another reason do not.
 - [ ] A required failed result with no test names, no failure lines and no timeout, or with `infra`
       or `infra_error`, gives no gate key.
 - [ ] A gate key built from test names alone equals the key SPEC-0778 built from the same input.
@@ -150,10 +159,13 @@ question, and SPEC-0778 §2 never applies an answer to a park newer than the ans
     the invariance cases, with log excerpts in `tmp_path`.
   - `tests/test_agentic_gates.py`: `run_gate` on a command that prints a failure line and exits 1,
     one that exits 0, one with `results:` that names the test, and one that times out; the
-    `as_payload` output of each.
+    `as_payload` output of each. With `retries` and no `results:`: a command that passes on the
+    retry has no `failure_lines`, one that fails again with another line has the retry's line, and
+    a stop that cuts the ladder leaves none.
   - `tests/test_remote_gates.py`: rebuilding a result with and without `failure_lines`.
   - `tests/test_steward_questions.py`: synthetic `gate` events for the BOARDWRIGHT replay, the
-    timeout cases, the no-key cases and one pinned literal key for a names-only run. The SPEC-0778
+    timeout cases (also two timed-out runs that name different failures and get different keys),
+    the no-key cases and one pinned literal key for a names-only run. The SPEC-0778
     assertions that a timeout gives no shared key are updated to §3.
 - `python3 tools/test_tiers.py --check` exits 0; `python3 tools/spec_lint.py` exits 0.
 - **Manual verification:** none needed; every behavior is observable in the tests.
