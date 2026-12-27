@@ -26,6 +26,7 @@ from . import store
 KIND = "steward_unwatched"
 BY = "tick"
 RETRY_S = 60                # a failed wake is retried no sooner than this
+GAP_MIN_S = 60              # a shorter pause between ticks is never a gap, whatever the delay
 WAKE_TIMEOUT_S = 30
 OPTIONS = ("I will get the steward watching again",
            "leave it until the mailbox is followed again")
@@ -68,9 +69,9 @@ def _age(entry: dict, key: str, now) -> float | None:
 
 def _run_wake(cfg, addr) -> dict:
     """`{woken, why}` of `nw mailbox wake` in a child process: the child imports herdr."""
-    proc = subprocess.run([sys.executable, "-m", "nightwright", "mailbox", "wake", "--to", addr,
-                           "--json"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                          timeout=WAKE_TIMEOUT_S)
+    proc = subprocess.run([sys.executable, "-P", "-m", "nightwright", "mailbox", "wake", "--to",
+                           addr, "--json"], stdin=subprocess.DEVNULL, capture_output=True,
+                          text=True, timeout=WAKE_TIMEOUT_S)
     if proc.returncode != 0:
         said = (proc.stderr or "").strip().splitlines()
         raise RuntimeError(f"nw mailbox wake exit {proc.returncode}: {said[-1] if said else ''}")
@@ -114,14 +115,13 @@ def _end(cfg, entries, addr, records, reason) -> None:
 
 
 def _lapse(cfg, entries, addr, project, states, records, now, delay, item_after, wake) -> None:
-    entry = entries.get(addr)
-    if entry is not None:
-        unseen = _age(entry, "seen_at", now)
-        if unseen is None or unseen > delay or DEC.parse_ts(entry.get("since")) is None:
-            entry = None                                    # the runner was not watching
-    if entry is None:
+    entry = entries.get(addr) or {}
+    unseen = _age(entry, "seen_at", now)
+    if unseen is None or unseen > max(delay, GAP_MIN_S) or DEC.parse_ts(entry.get("since")) is None:
+        # new, or the runner was not watching. Only `_end` forgets the record: a lapse nobody
+        # saw end files no second one, also after its record was answered or withdrawn
         entry = {"since": store.now_iso(now), "tried_at": None, "woken_at": None, "why": None,
-                 "escalation_id": None}
+                 "escalation_id": entry.get("escalation_id")}
     entries[addr] = entry
     entry["seen_at"] = store.now_iso(now)
     if records and not entry.get("escalation_id"):

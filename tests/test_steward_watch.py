@@ -186,6 +186,55 @@ def test_a_gap_in_ticking_starts_the_episode_again(lapse):
     assert [r["id"] for r in records(lapse)] == [old["id"]]
 
 
+@pytest.mark.parametrize("closed", ["answered", "withdrawn"])
+def test_a_gap_in_ticking_files_nothing_after_the_record_was_closed(lapse, closed):
+    wake = Wake(woken=True)
+    run(lapse, 900, wake)
+    rec, = records(lapse)
+    if closed == "answered":
+        ESC._mutate(lapse, rec["id"], lambda r: r.update(status="answered"))
+    else:
+        ESC.withdraw(lapse, rec["id"], "seen", "human")
+    tick(lapse, 5000, wake)
+    run(lapse, 6000, wake, start=5030)
+    assert [r["id"] for r in records(lapse, None)] == [rec["id"]]
+    assert W.load(lapse)[ADDR]["escalation_id"] == rec["id"]
+    with follower(lapse):                                   # seen to end: forgotten
+        tick(lapse, 6030, wake)
+    run(lapse, 6960, wake, start=6060)
+    assert len(records(lapse, None)) == 2
+
+
+@pytest.mark.parametrize("delay", [1, 45])
+def test_a_delay_shorter_than_the_tick_interval_still_wakes_and_files(lapse, delay):
+    lapse["agentic"] = {"events": {"steward_unfollowed_s": delay,
+                                   "steward_unfollowed_item_s": 120}}
+    wake = Wake(woken=True)
+    run(lapse, 120, wake, step=50)
+    assert wake.calls == [ADDR] and len(records(lapse)) == 1
+    assert W.load(lapse)[ADDR]["since"] == S.now_iso(T0)
+
+
+def test_an_older_dead_row_does_not_hide_a_live_session(cfg):
+    campaign(cfg)
+    register(cfg, pid=2 ** 22 + 7, sid="old")
+    register(cfg, sid="new")
+    wake = Wake(woken=True)
+    run(cfg, 300, wake)
+    assert wake.calls == [ADDR]
+
+
+def test_each_project_gets_its_own_record(lapse):
+    lapse["outbox_targets"]["Other"] = {"repo_path": lapse["data_dir"]}
+    campaign(lapse, "OT-0002", project="Other")
+    CC.record_session(lapse, "steward:Other", {}, session_id="o", extra={"claude_pid": PID})
+    run(lapse, 2000, Wake(woken=True))
+    assert sorted(r["project"] for r in records(lapse, None)) == ["Demo", "Other"]
+    with follower(lapse):
+        tick(lapse, 2030, Wake())
+    assert [r["project"] for r in records(lapse)] == ["Other"]
+
+
 def test_a_failing_wake_runner_is_journaled_and_the_item_still_files(lapse, monkeypatch):
     seen = []
     monkeypatch.setattr(Q, "journal", lambda cfg, event, **kw: seen.append((event, kw)))
@@ -247,8 +296,8 @@ def test_default_wake_runner_runs_the_hidden_command(cfg, monkeypatch):
 
     monkeypatch.setattr(W.subprocess, "run", fake)
     assert W._run_wake(cfg, ADDR) == {"woken": True, "why": "typed"}
-    assert seen["argv"] == [sys.executable, "-m", "nightwright", "mailbox", "wake", "--to", ADDR,
-                            "--json"]
+    assert seen["argv"] == [sys.executable, "-P", "-m", "nightwright", "mailbox", "wake", "--to",
+                            ADDR, "--json"]
     assert seen["timeout"] == 30
     monkeypatch.setattr(W.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(
         argv, 1, "", "Error: nope\n"))
@@ -535,8 +584,8 @@ def test_preflight_runs_mailbox_list_with_the_root_options(monkeypatch, code, ok
     monkeypatch.setattr(CM.sys, "argv", ["nw", "--split", "mailbox", "follow", "--to", ADDR])
     monkeypatch.setattr(CM.subprocess, "run", fake)
     assert CM._preflight(ADDR) is ok
-    assert seen["argv"] == [sys.executable, "-m", "nightwright", "--split", "mailbox", "list",
-                            "--to", ADDR, "--json"]
+    assert seen["argv"] == [sys.executable, "-P", "-m", "nightwright", "--split", "mailbox",
+                            "list", "--to", ADDR, "--json"]
     assert seen["timeout"] == 60 and "env" not in seen
 
 
@@ -555,10 +604,22 @@ def test_cli_reexecutes_or_says_code_changed(cfg, monkeypatch, raises):
     monkeypatch.setattr(CM.sys, "argv", ["nw", "mailbox", "follow", "--to", ADDR])
     res = CliRunner().invoke(CM.mailbox_group, ["follow", "--to", ADDR], obj=cfg)
     assert res.exit_code == 0, res.output
-    assert execs == [(sys.executable, [sys.executable, "-m", "nightwright", "mailbox", "follow",
-                                       "--to", ADDR])]
+    assert execs == [(sys.executable, [sys.executable, "-P", "-m", "nightwright", "mailbox",
+                                       "follow", "--to", ADDR])]
     assert [json.loads(x)["type"] for x in res.output.splitlines()] == (
         ["code_changed"] if raises else [])
+
+
+@pytest.mark.parametrize("args,key,value", [([], "preflight", CM._preflight),
+                                            (["--no-code-watch"], "code_root", None)])
+def test_cli_follow_passes_the_preflight_unless_the_watch_is_off(cfg, monkeypatch, args, key,
+                                                                 value):
+    seen = []
+    monkeypatch.setattr(M, "follow", lambda *a, **kw: seen.append(kw) or 0)
+    res = CliRunner().invoke(CM.mailbox_group, ["follow", "--to", ADDR, *args], obj=cfg)
+    assert res.exit_code == 0, res.output
+    assert seen[0][key] is value
+    assert ("preflight" in seen[0]) is (key == "preflight")
 
 
 # ---- the skills ------------------------------------------------------------------------------

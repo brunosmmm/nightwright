@@ -237,23 +237,32 @@ After the first gate run, `_reexec`'s raw write of the follower line was listed 
 `tests/test_dashboard_roadmap.py`, each a 304 where a 200 was expected) passed when run again alone
 on a less loaded machine.
 
-- AC1: `tests/test_steward_watch.py::test_wake_runs_at_300s_and_not_before`
-- AC2: `tests/test_steward_watch.py::test_no_lapse_is_recorded`
+After the review, `tests/test_steward_watch.py`, `tests/test_mailbox_follow_reload_e2e.py`,
+`tests/test_agentic_mailbox.py`, `tests/test_steward_questions.py` and `tests/test_rich_output_guard.py`: 279
+passed.
+
+- AC1: `tests/test_steward_watch.py::test_wake_runs_at_300s_and_not_before`,
+  `tests/test_steward_watch.py::test_a_delay_shorter_than_the_tick_interval_still_wakes_and_files`
+- AC2: `tests/test_steward_watch.py::test_no_lapse_is_recorded`,
+  `tests/test_steward_watch.py::test_an_older_dead_row_does_not_hide_a_live_session`
 - AC3: `tests/test_steward_watch.py::test_failed_wake_retries_after_60s_and_success_is_final`
 - AC4: `tests/test_steward_watch.py::test_wake_command_uses_the_placement_socket_and_binary`,
   `tests/test_steward_watch.py::test_wake_command_types_nothing_and_says_why`,
   `tests/test_steward_watch.py::test_wake_command_reports_an_older_placement`
 - AC5: `tests/test_steward_watch.py::test_item_at_900s_with_its_text_and_options`,
   `tests/test_steward_watch.py::test_item_shows_under_needs_you_and_hides_no_park_card`,
-  `tests/test_steward_watch.py::test_item_delay_settings`
+  `tests/test_steward_watch.py::test_item_delay_settings`,
+  `tests/test_steward_watch.py::test_each_project_gets_its_own_record`
 - AC6: `tests/test_steward_watch.py::test_record_is_withdrawn_when_the_lapse_ends`,
-  `tests/test_steward_watch.py::test_no_second_record_in_an_episode_but_one_in_the_next`
+  `tests/test_steward_watch.py::test_no_second_record_in_an_episode_but_one_in_the_next`,
+  `tests/test_steward_watch.py::test_a_gap_in_ticking_files_nothing_after_the_record_was_closed`
 - AC7: `tests/test_steward_watch.py::test_the_watch_changes_no_campaign`,
   `tests/test_steward_watch.py::test_a_failing_scan_is_journaled_and_retried`,
   `tests/test_steward_watch.py::test_importing_the_watch_loads_no_herdr_module`
 - AC8: `tests/test_mailbox_follow_reload_e2e.py::test_follower_restarts_in_place_then_exits_on_broken_code`,
   `tests/test_steward_watch.py::test_unsafe_change_exits_with_code_changed`,
-  `tests/test_steward_watch.py::test_cli_reexecutes_or_says_code_changed`
+  `tests/test_steward_watch.py::test_cli_reexecutes_or_says_code_changed`,
+  `tests/test_steward_watch.py::test_cli_follow_passes_the_preflight_unless_the_watch_is_off`
 - AC9: `tests/test_steward_watch.py::test_skills_say_what_the_spec_says`
 
 ### As shipped
@@ -264,9 +273,14 @@ As designed, with these additions from the spec review:
   and the open `steward_unwatched` records. An open record is found by kind and project: it is
   adopted into a lapse's entry instead of filing a second one, and withdrawn when its project has no
   lapse, with or without an entry, also when `steward_unfollowed_s` is 0.
-- An entry also holds `seen_at`. One not seen for more than `steward_unfollowed_s` is treated as
-  ended: `since`, `tried_at` and `woken_at` start again and the open record is kept. A runner tick
-  held longer than that (a long close gate) therefore delays the wake.
+- An entry also holds `seen_at`. One not seen for more than `steward_unfollowed_s`, and at least
+  60 s, starts its timer again: `since`, `tried_at`, `woken_at` and the last wake result are new.
+  Its `escalation_id` is kept, also when that record was answered or withdrawn, so a gap files no
+  second record; only a tick that sees the lapse end drops it. A runner tick held longer than that
+  (a long close gate) therefore delays the wake. The 60 s floor keeps a delay shorter than the
+  tick interval from restarting the timer on every tick.
+- The `-m nightwright` child processes (wake, preflight, restart) also get `-P`, so the steward's
+  working directory is not on `sys.path`.
 
 ```nw-picture
 part: Questions

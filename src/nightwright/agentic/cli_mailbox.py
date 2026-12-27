@@ -240,12 +240,13 @@ PREFLIGHT_TIMEOUT_S = 60
 
 def _preflight(addr) -> bool:
     """SPEC-0792 §4: the code on disk loads, reads the config and lists `addr`'s inbox (which
-    moves no cursor). The same environment and root options as this process."""
+    moves no cursor). The same environment and root options as this process. `-P` keeps the
+    session's directory off `sys.path`, as for the `nw` script."""
     argv = sys.argv[1:]
     root = argv[:argv.index("mailbox")] if "mailbox" in argv else []
     try:
-        proc = subprocess.run([sys.executable, "-m", "nightwright", *root, "mailbox", "list",
-                               "--to", addr, "--json"], stdin=subprocess.DEVNULL,
+        proc = subprocess.run([sys.executable, "-P", "-m", "nightwright", *root, "mailbox",
+                               "list", "--to", addr, "--json"], stdin=subprocess.DEVNULL,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                               timeout=PREFLIGHT_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired):
@@ -305,7 +306,7 @@ def _reexec(cfg, to, change, as_json) -> None:
     running; the persisted cursor resumes). When that fails, say `code_changed` and return."""
     sys.stdout.flush()
     try:
-        os.execv(sys.executable, [sys.executable, "-m", "nightwright", *sys.argv[1:]])
+        os.execv(sys.executable, [sys.executable, "-P", "-m", "nightwright", *sys.argv[1:]])
     except OSError:
         from . import events as E
         reader = f"mailbox:{M.validate_address(cfg, to)}"
