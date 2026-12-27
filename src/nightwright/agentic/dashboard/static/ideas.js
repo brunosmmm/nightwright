@@ -229,7 +229,7 @@
       list.setAttribute("aria-label", "Ideas");
       add(list, ui.stale, add(el("div", "tools"), ui.find, ui.tabs, ui.sub), ui.rows);
       put(host, [ui.projects, add(el("div", "desk"), list, ui.reader), reader.card()]);
-      ui.reader.addEventListener("scroll", function () { reader.hide(); });
+      ui.reader.addEventListener("scroll", function () { reader.scrolled(); });
       ui.find.addEventListener("input", onSearch);
       ui.rows.addEventListener("scroll", function () {
         var r = ui.rows;

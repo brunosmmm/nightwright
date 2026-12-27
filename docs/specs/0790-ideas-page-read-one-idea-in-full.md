@@ -271,7 +271,19 @@ three selectors (the open question's "?" in `--c-wait`, the major and must-fix f
 968 passed, 3 skipped, 2 failed on a loaded box (a roadmap and a snapshot refresh timing test) and
 passed run by themselves.
 
-`R` is `tests/js/ideas_reader.test.js`.
+After the review: `ideas_reader.test.js` (35) and `ideas.test.js` (27) passed. Every
+`tests/test_dashboard_*.py` with the gate's mark exclusions: 969 passed, 3 skipped, 2 failed with the
+box at a load average near 19 (`test_dashboard_roadmap.py::test_a_spec_file_edit_shows_after_max_stale`,
+`test_dashboard_server.py::test_snapshot_serves_full_inbox`, both refresh timing tests of server code
+the review fixes did not touch; both had passed in the gate). Both also fail on the base commit's
+code (c82c7bfe) on this box under that load.
+
+`R` is `tests/js/ideas_reader.test.js`. Added after the review:
+AC2 `R::a waiting retry ends with its idea or its view, and an answer after closing is dropped`;
+AC5 `R::time logged has the terminal's two decimals`; AC6 `R::a wait is read by its kind and its project`,
+`tests/test_dashboard_assets.py::test_the_ideas_reader_knows_which_project_owns_a_bare_spec_id`;
+AC9 `R::org markers need a non-space just inside, and a URL may end in a paired bracket`;
+AC10 `R::every side-column entry has the card`, `R::the scroll that a focus causes keeps the card; …`.
 
 - AC1: `tests/test_dashboard_ideas_integration.py::test_terminal_and_detail_agree_for_every_bucket`
 - AC2: `R::the detail is asked on open and on a new rev, with the last tag of that idea`,
@@ -316,7 +328,10 @@ Manual (read only, headless Chromium; see *As shipped* for the server used):
 
 1. Over the local ideas, an open idea with questions, a built epic, a follow-up and a dropped idea at
    1800, 1300 and 390 px, light and dark: no horizontal overflow of the page or the reader, no CSP or
-   script errors. Screenshots looked at (the open one beside the mockup at 1300 px) matched.
+   script errors. Run again after the review fixes, with the first screen of all 24 beside the built
+   mockup: the same layout, colors and words. The differences are the intended ones (no "Add to
+   queue", the extra Details rows, "not recorded" where the mockup says "none", inline code by Org's
+   rule) and the stand-in's "offline" banner.
 2. IDEA-1409, IDEA-792 and IDEA-672: the detail document agrees with the terminal's view model
    (title, state, summary, Log, question counts, time, open clock, next step, spec, runs);
    `nw idea show` headers agree.
@@ -333,6 +348,20 @@ As designed, with these points:
 - A finding row of a ticked line starts its second part with "Done.".
 - Details values are shown as they are, with ids as references; only the close reason is formatted.
 - A phone switches to the reader once the list is there, so its loading and failure words stay visible.
+- Waits for reads each wait by its kind and project. A campaign reads "<id> queue run, <project>" and
+  another project's bare `SPEC-NNNN` "<id> spec, <project>", with nothing looked up by the id; either
+  reads "not found" when its project is not recorded.
+- Unlike `mock.js`, a code or bold marker needs a non-space just inside (a code span also does not
+  start or end with "="), so `x = 1, y = 2` and `*.py and *.js` keep their characters. A bare URL
+  keeps a paired closing bracket.
+- Time logged is rounded to two decimals, as in the terminal.
+- The scroll that a keyboard focus itself causes moves the hover card with its reference; any other
+  scroll hides it.
+- SPEC-0789 landed first, so the reader also carries its links and actions, and its rules replace
+  the ones here where they differ: the row of actions has "Open its run" and "Add to queue"; a queue
+  run is a link reading its day (the campaign id without one), followed by the state and the id; the
+  Epic or Parts section links the epic on the roadmap; a spec that two ideas claim leads to neither;
+  and Details says "Queue runs: none" when there are none.
 
 ## Rollout / migration
 

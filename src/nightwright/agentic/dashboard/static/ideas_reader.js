@@ -10,8 +10,10 @@
   ["IMPLEMENTING", "GATING", "TRIAGING", "REVIEWING", "DIVERGENCE_TRIAGE", "CLOSING"].forEach(function (s) {
     SPEC_STEP[s] = ["accepted", true];
   });
-  var PARTS = 8, FOLD_PX = 230;
-  var TOKEN = /\[\[([^\[\]]+)\](?:\[([^\[\]]+)\])?\]|(https?:\/\/[^\s<>"'`\]]*[^\s<>"'`\].,;:!?)*])|(?<=^|[\s(\[,;:\/])(?:~=?|=|`)([^~`\n]{1,160}?)(?:=?~|=|`)(?=$|[\s).,;:!?'\]\/])|(?<=^|\s)\*([^*\n]{2,80})\*(?=$|[\s.,:;])|(?<![A-Za-z0-9_-])([A-Z][A-Z0-9]*-\d+)(?![A-Za-z0-9_]|-\d)/gi;
+  var PARTS = 8, FOLD_PX = 230, FOCUS_SCROLL_MS = 100;
+  /* rules.INTERNAL_PROJECT: the only project whose bare SPEC-NNNN the list's `specs` holds */
+  var OWN_PROJECT = "Meta-Tools";
+  var TOKEN = /\[\[([^\[\]]+)\](?:\[([^\[\]]+)\])?\]|(https?:\/\/[^\s<>"'`\]]*[^\s<>"'`\].,;:!?*])|(?<=^|[\s(\[,;:\/])(?:~=?|=|`)(?![\s=])([^~`\n]{1,160}?)(?<![\s=])(?:=?~|=|`)(?=$|[\s).,;:!?'\]\/])|(?<=^|\s)\*(?!\s)([^*\n]{2,80})(?<!\s)\*(?=$|[\s.,:;])|(?<![A-Za-z0-9_-])([A-Z][A-Z0-9]*-\d+)(?![A-Za-z0-9_]|-\d)/gi;
   var ID = /(?<![A-Za-z0-9_-])([A-Z][A-Z0-9]*-\d+)(?![A-Za-z0-9_]|-\d)/g;
   var LIST = /^\s*(?:[-+]|(\d+)[.)])\s+(?:\[([ xX])\]\s+)?(.*)/;
   var FIND = /^- \[([ xX])\] \w+:\w+ (\w+) ([^:]+): (.*)$/;
@@ -75,6 +77,13 @@
     return out;
   }
 
+  /* a bare URL without the punctuation and the unpaired ")" that follow it */
+  function bare(url) {
+    while (/[.,;:!?*]$/.test(url) || (/\)$/.test(url) && url.split(")").length > url.split("(").length))
+      url = url.slice(0, -1);
+    return url;
+  }
+
   /* [{t: "text"|"code"|"bold"|"link"|"id", ...}] */
   function inline(text) {
     var s = String(text), out = [], at = 0, m;
@@ -89,7 +98,11 @@
         var target = m[1], label = m[2] === undefined ? target : m[2];
         if (/^https?:\/\//i.test(target)) out.push({ t: "link", href: target, text: label });
         else out = out.concat(mentions(label === target ? label : label + " (" + target + ")"));
-      } else if (m[3] !== undefined) out.push({ t: "link", href: m[3], text: m[3] });
+      } else if (m[3] !== undefined) {
+        var url = bare(m[3]);
+        at = re.lastIndex = m.index + url.length;
+        out.push({ t: "link", href: url, text: url });
+      }
       else if (m[4] !== undefined) out.push({ t: "code", text: m[4] });
       else if (m[5] !== undefined) out.push({ t: "bold", parts: inline(m[5]) });
       else out.push({ t: "id", text: m[6] });
@@ -200,7 +213,7 @@
     var rows = [["Kind", say(d.kind)], ["Priority", say(d.priority)], ["Tags", list(d.tags)],
       ["Bucket", say(d.bucket)], ["State", say(d.state)], ["Created", date(d.created, now)],
       ["Last change", date(d.updated, now)],
-      ["Time logged", typeof d.clocked_hours !== "number" ? say(d.clocked_hours) : d.clocked_hours ? d.clocked_hours + " h" : "none"],
+      ["Time logged", typeof d.clocked_hours !== "number" ? say(d.clocked_hours) : d.clocked_hours ? Number(d.clocked_hours.toFixed(2)) + " h" : "none"],
       ["Open clock", yes(d.clock_open)], ["Workstream", say(d.workstream)], ["Handed off", say(d.handed_off)],
       ["Explored", explored], ["Folded into", say(d.folded_into)], ["Superseded by", say(d.superseded_by)],
       ["Close reason", say(d.close_reason)], ["Research", found]];
@@ -222,7 +235,7 @@
 
   function createReader(opts) {
     var doc = opts.doc, env = opts.env;
-    var cur = null, cache = new Map(), card = null;
+    var cur = null, cache = new Map(), card = null, focused = null;
     var keep = null, model = null, bodies = [], seen = null, address = null;
 
     function el(tag, cls, text) {
@@ -246,6 +259,11 @@
     /* ---- hover card ---- */
 
     function hide() { if (card) card.classList.add("hidden"); }
+    /* a focus scrolls its node into view: that scroll places the card again, any other hides it */
+    function scrolled() {
+      if (focused && doc.activeElement === focused.node) show(focused.ref, focused.node);
+      else hide();
+    }
     function tag(project) {
       var slot = own(model.slots, project);
       return el("span", "pj" + (slot ? " pj-s" + slot : ""), project);
@@ -275,7 +293,11 @@
     function hovers(node, ref) {
       var on = function () { show(ref, node); };
       node.addEventListener("mouseenter", on);
-      node.addEventListener("focus", on);
+      node.addEventListener("focus", function () {
+        var mine = focused = { ref: ref, node: node };
+        env.setTimeout(function () { if (focused === mine) focused = null; }, FOCUS_SCROLL_MS);
+        on();
+      });
       node.addEventListener("mouseleave", hide);
       node.addEventListener("blur", hide);
       return node;
@@ -555,6 +577,17 @@
       return add(el("li"), kept(hovers(a, ref), "side:" + ref.id));
     }
 
+    /* a campaign id, or another project's bare SPEC-NNNN, names nothing in the list */
+    function waitEntry(w) {
+      var run = w.ref_kind === "campaign";
+      if (!run && !(w.ref_kind === "spec" && /^SPEC-/.test(w.ref) && w.project !== OWN_PROJECT)) {
+        var ref = reference(model, w.ref), owner = ref ? null : ownerOf(model, w.ref);   /* a `via` */
+        return entryLink(owner ? reference(model, owner.id) : ref, w.ref);
+      }
+      if (missing(w.project)) return entryLink(null, w.ref);
+      return add(el("li"), text(w.ref + " "), el("span", "st", (run ? "queue run, " : "spec, ") + w.project));
+    }
+
     function bar(roll) {
       var fill = el("i");
       fill.style.width = (roll.total ? 100 * roll.built / roll.total : 0) + "%";
@@ -610,10 +643,7 @@
         add(home, add(el("p"), el("span", "st", "On the roadmap: "), kept(to, "epic")));
       }
       var waits = Array.isArray(d.prerequisites) ? d.prerequisites : [];
-      has.waits = entries("Waits for", waits.map(function (w) {
-        var ref = reference(model, w.ref), owner = ref ? null : ownerOf(model, w.ref);   /* a `via` */
-        return entryLink(owner ? reference(model, owner.id) : ref, w.ref);
-      }));
+      has.waits = entries("Waits for", waits.map(waitEntry));
       var held = Array.isArray(d.waited_on_by) ? d.waited_on_by : [];
       entries("Holds back", held.map(function (w) { return entryLink(reference(model, w.id), w.id); }));
       var runs = Array.isArray(d.runs) ? d.runs : [];
@@ -681,7 +711,7 @@
       return card;
     }
 
-    return { select: select, listed: listed, pause: pause, close: close, nodes: nodes, after: after, settle: settle,
+    return { scrolled: scrolled, select: select, listed: listed, pause: pause, close: close, nodes: nodes, after: after, settle: settle,
              hide: hide, card: cardNode };
   }
 

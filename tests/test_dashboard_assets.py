@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from nightwright.agentic import flow
+from nightwright.rules import INTERNAL_PROJECT
 from nightwright.agentic.dashboard import assets
 
 pytestmark = pytest.mark.fast
@@ -386,6 +387,11 @@ def test_the_ideas_reader_styles_are_with_the_ideas_styles():
     assert "#ideas .text, #ideas .talk, #ideas .side { grid-column: 1; grid-row: auto; }" in reader
     assert all(q.endswith("em") for q in re.findall(r"@media \((?:min|max)-width: ([^)]+)\)", reader))
     assert not re.search(r"""\bstyle\s*=|["'`]style["'`]""", shipped("ideas_reader.js"))
+
+
+def test_the_ideas_reader_knows_which_project_owns_a_bare_spec_id():
+    """SPEC-0790: a wait on another project's SPEC-NNNN is not looked up in this repo's specs."""
+    assert f'var OWN_PROJECT = "{INTERNAL_PROJECT}";' in shipped("ideas_reader.js")
 
 
 def test_no_ideas_data_or_built_mockup_is_committed():

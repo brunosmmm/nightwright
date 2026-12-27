@@ -279,7 +279,8 @@ test("the side column: every section, the runs as links, and none left empty", a
   kids[9].spec = linked("SPEC-0002", "done");
   const me = row(1, { epic: "SPEC-0001", runs: [run("IMPLEMENTING"), run("HANDED_OFF", { day: "not recorded" })] });
   const p = await open({ rows: [me, epic, ...kids], details: { "IDEA-001": detail(me, {
-    prerequisites: [{ ref: "IDEA-002", ref_kind: "idea" }, { ref: "SPEC-0009", ref_kind: "spec" }, { ref: "IDEA-888", ref_kind: "idea" }],
+    prerequisites: [{ ref: "IDEA-002", ref_kind: "idea", project: "Meta-Tools" },
+      { ref: "SPEC-0009", ref_kind: "spec", project: "Meta-Tools" }, { ref: "IDEA-888", ref_kind: "idea", project: "not recorded" }],
     waited_on_by: [{ id: "IDEA-010", title: "x" }], close_reason: "too big", folded_into: "IDEA-002", superseded_by: "IDEA-010" }) } });
   assert.deepEqual(p.names(), ["Epic", "Waits for", "Holds back", "Queue runs", "Closed", "Details"]);
   assert.equal(p.one("link", p.section("Epic")).textContent, "the epicIDEA-002 / SPEC-0001, epic, 1 of 4 built");
@@ -648,4 +649,98 @@ test("an answer that is no idea is a failure; an idea that goes away says not fo
   p.w.rev = "c";
   await p.tick();
   assert.equal(p.body().textContent, "IDEA-001 was not found");
+});
+
+test("a wait is read by its kind and its project", async () => {
+  const other = row(2, { title: "this repo's idea", spec: linked("SPEC-0002", "done") });
+  const p = await open({ rows: [row(1, {}), other], details: { "IDEA-001": detail(row(1, {}), { prerequisites: [
+    { ref: "IDEA-002-20261227-abcd", ref_kind: "campaign", project: "jerome" },
+    { ref: "gone-run", ref_kind: "campaign", project: "not recorded" },
+    { ref: "SPEC-0002", ref_kind: "spec", project: "jerome" },
+    { ref: "SPEC-0009", ref_kind: "spec", project: "not recorded" },
+    { ref: "SPEC-0002", ref_kind: "spec", project: "Meta-Tools" },
+    { ref: "SPEC-0009", ref_kind: "spec", project: "Meta-Tools" },
+    { ref: "JEROME-0007", ref_kind: "spec", project: "jerome" }] }) } });
+  const waits = p.tags("li", p.section("Waits for"));
+  assert.deepEqual(texts(waits), ["IDEA-002-20261227-abcd queue run, jerome", "gone-run not found", "SPEC-0002 spec, jerome",
+    "SPEC-0009 not found", "a featureSPEC-0002, done", "nobody'sSPEC-0009, draft", "JEROME-0007 not found"]);
+  assert.deepEqual(waits.map((li) => p.by("link", li).map((a) => a.href || null)),
+                   [[], [], [], [], ["#/ideas/IDEA-002"], [null], []]);
+});
+
+test("org markers need a non-space just inside, and a URL may end in a paired bracket", () => {
+  for (const plain of ["x = 1, y = 2", "a == b or c == d", "edit *.py and *.js files", "run ` x ` now", "2 * 3 * 4", "=a = b"])
+    assert.deepEqual(R.inline(plain), [{ t: "text", text: plain }], plain);
+  assert.deepEqual(R.inline("=a = b= *c d*").map((p) => p.t), ["code", "text", "bold"]);
+  const url = (s) => R.inline(s).map((p) => p.href || p.text);
+  assert.deepEqual(url("https://a.example/Foo_(bar)"), ["https://a.example/Foo_(bar)"]);
+  assert.deepEqual(url("(see https://a.example/Foo_(bar))."), ["(see ", "https://a.example/Foo_(bar)", ")."]);
+  assert.deepEqual(url("(https://a.example/x.) IDEA-3"), ["(", "https://a.example/x", ".) ", "IDEA-3"]);
+});
+
+test("every side-column entry has the card", async () => {
+  const epic = row(2, { title: "the epic", spec: linked("SPEC-0001", "accepted"), rollup: { built: 0, total: 1 } });
+  const me = row(1, { epic: "SPEC-0001" });
+  const p = await open({ rows: [me, epic, row(3, {})], details: { "IDEA-001": detail(me, {
+    prerequisites: [{ ref: "IDEA-003", ref_kind: "idea" }], waited_on_by: [{ id: "IDEA-003", title: "x" }] }) } });
+  const card = p.one("pop");
+  const shows = (name, words) => {
+    const entry = p.one("link", p.section(name));
+    for (const [on, off] of [["mouseenter", "mouseleave"], ["focus", "blur"]]) {
+      entry.fire(on);
+      assert.equal(card.classList.contains("hidden"), false, name + " " + on);
+      assert.match(card.textContent, words);
+      entry.fire(off);
+      assert.equal(card.classList.contains("hidden"), true, name + " " + off);
+    }
+  };
+  shows("Epic", /the epic/);
+  shows("Waits for", /idea 3/);
+  shows("Holds back", /idea 3/);
+  await p.go("#/ideas/IDEA-002");
+  shows("Parts", /idea 1/);
+});
+
+test("the scroll that a focus causes keeps the card; a later scroll hides it", async () => {
+  const p = await open(rich());
+  const card = p.one("pop");
+  const ref = p.by("ref", p.one("text"))[0];
+  let top = 900;
+  p.doc.layout = () => ({ left: 0, top, bottom: top + 20 });
+  ref.focus();
+  ref.fire("focus");
+  top = 100;
+  p.reader().fire("scroll");
+  assert.deepEqual([card.classList.contains("hidden"), card.style.top], [false, "126px"]);
+  await p.tick(100);
+  p.reader().fire("scroll");
+  assert.equal(card.classList.contains("hidden"), true);
+  ref.fire("mouseenter");                                            // a pointer's card goes at once
+  p.reader().fire("scroll");
+  assert.equal(card.classList.contains("hidden"), true);
+});
+
+test("a waiting retry ends with its idea or its view, and an answer after closing is dropped", async () => {
+  for (const leave of ["#/ideas/IDEA-002", "#/"]) {
+    const p = await open({ rows: [row(1, {}), row(2, {})], reply: (id) => id === "IDEA-001"
+      ? answer(503, {}, { "Retry-After": "2" }) : answer(200, detail(row(2, {}))) });
+    await p.go(leave);
+    const asked = p.asked.length;
+    await p.tick(5000);
+    assert.equal(p.asked.length, asked, leave);
+    assert.equal(p.clock.armed.filter((t) => t.ms === 2000).length, 0, leave);
+  }
+  let settle;
+  const q = await open({ reply: () => new Promise((resolve) => { settle = resolve; }) });
+  await q.go("#/");
+  const before = q.host.dump();
+  settle(answer(200, detail(row(1, {}), { summary: "too late" })));
+  await flush();
+  assert.equal(q.host.dump(), before);
+  assert.doesNotMatch(q.host.textContent, /too late/);
+});
+
+test("time logged has the terminal's two decimals", () => {
+  const time = (clocked_hours) => R.details(detail(row(1, {}), { clocked_hours }), {}, NOW).find((r) => r[0] === "Time logged")[1];
+  assert.deepEqual([1.2833, 2.5, 3, 0].map(time), ["1.28 h", "2.5 h", "3 h", "none"]);
 });
