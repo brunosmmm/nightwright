@@ -181,6 +181,10 @@
     var sheet = null, stale = false;    /* SPEC-0789: the open idea's view; an add wants the list again */
     var listRev = null;
     var readers = typeof window !== "undefined" ? window.nwIdeaReader : require("./ideas_reader.js");
+    var maps = typeof window !== "undefined" ? window.nwMapView : require("./map_view.js");
+    var mapAt = null, lastIdea = null, mapShown = null;                    /* SPEC-0800 */
+    var mapView = maps.createMapView({ doc: doc, env: env, request: opts.request, go: go,
+                                       open: function () { return open; }, repaint: function () { paint(); } });
     var reader = readers.createReader({ doc: doc, env: env, request: opts.request,
                                         open: function () { return open; }, repaint: function () { paint(); } });
 
@@ -373,6 +377,11 @@
 
     /* the reader's content. An idea view already there is not taken out and put back */
     function paintReader() {
+      if (mapAt) {
+        sheet = null;
+        put(ui.reader, mapNodes());
+        return;
+      }
       if (!wanted) {
         sheet = null;
         put(ui.reader, overview());
@@ -381,6 +390,34 @@
       var box = ideaView(current);
       if (box.parentNode === ui.reader) keep(sheet.bar.children[0], "back");
       else put(ui.reader, [sheet.bar = backBar(), box]);
+    }
+
+    function go(hash) {
+      env.location.hash = hash;
+      route(env.location.hash);
+    }
+
+    function backHash() { return "#/ideas" + (lastIdea ? "/" + lastIdea : ""); }
+
+    /* SPEC-0800: the map in place of the reader */
+    function mapNodes() {
+      var bar = backBar(), back = bar.children[0];
+      if (lastIdea) {
+        back.href = backHash();
+        back.children[1].textContent = "Back to " + lastIdea;
+      }
+      return [bar, mapView.nodes(m, keep)];
+    }
+
+    /* SPEC-0800: the "System map" links of the chosen project, or of every project with a map */
+    function mapLinks() {
+      var all = m.doc.maps || {}, names = Object.keys(all).sort(function (a, b) { return a.localeCompare(b); });
+      if (view.p !== null) names = own(all, view.p) ? [view.p] : [];
+      return names.map(function (p) {
+        var a = link("plain sysmap", maps.href(p), "map:" + p);
+        a.textContent = view.p === null && names.length > 1 ? "System map: " + p : "System map";
+        return a;
+      });
     }
 
     function overview() {
@@ -411,7 +448,9 @@
       });
       if (!move.children.length) add(move, el("span", "muted", "No new or built ideas."));
       var title = "What changed lately" + (view.p === null ? "" : " in " + view.p);
-      return [add(el("div", "over"), el("h1", "", title),
+      var head = el("h1", "", title), links = mapLinks();
+      if (links.length) head = add.apply(null, [el("div", "oh"), head].concat(links));
+      return [add(el("div", "over"), head,
                   add(el("div", "cols"), feed, add(el("section"), el("h2", "", "Last 7 days"), move)))];
     }
 
@@ -424,7 +463,7 @@
       var line = m ? oldData(m.doc, env.now()) || retrying : "";
       ui.stale.textContent = line;
       ui.stale.classList.toggle("hidden", !line);
-      if (doc.body) doc.body.classList.toggle("reading", !!(m && wanted));   /* a phone shows the list's words until then */
+      if (doc.body) doc.body.classList.toggle("reading", !!(m && (wanted || mapAt)));   /* a phone shows the list's words until then */
       if (!m) {
         shown = [];
         sheet = null;
@@ -436,8 +475,14 @@
       paintList();
       reader.select(current ? current.id : wanted);
       reader.hide();
+      mapView.select(mapAt);
       paintReader();
       if (wanted) reader.after();
+      if (mapAt) mapView.after();
+      /* another view of the map starts at its top; a selection or a redraw keeps the place */
+      var shows = mapAt ? mapView.key() : null;
+      if (mapAt && shows !== mapShown) readerTop = 0;
+      mapShown = shows;
       ui.rows.scrollTop = listTop;
       ui.reader.scrollTop = readerTop;
       ui.projects.scrollLeft = across;
@@ -503,11 +548,13 @@
         if (reveal) { reveal = false; revealed = true; show(); }
         else current = wanted ? m.find(wanted) : null;
         reader.listed(fresh);
+        mapView.listed();
       } else if (res.status === 304) {
         changed = retrying !== "";
         retrying = "";
         if (view.q.trim() && !view.ids) search();   /* an answer lost by leaving the view */
         reader.listed(false);
+        mapView.listed();
       } else {
         var after = res.status === 503 && res.headers ? Number(res.headers.get("Retry-After")) : 0;
         if (after > 0) wait = after * 1000;
@@ -547,7 +594,8 @@
 
     /* the view's part of the router; true while the ideas page is open */
     function route(hash) {
-      var found = /^#\/ideas(?:\/([^&/]*))?$/.exec(String(hash || ""));
+      var at = maps.address(hash);
+      var found = at ? [] : /^#\/ideas(?:\/([^&/]*))?$/.exec(String(hash || ""));
       var was = open;
       open = !!found;
       if (doc.body) doc.body.classList.toggle("ideas", open);
@@ -560,6 +608,8 @@
           gen += 1;
           busy = false;
           reader.close();
+          mapView.close();
+          mapShown = null;
           if (doc.body) doc.body.classList.remove("reading");
           doc.title = "nightwright";
         }
@@ -567,10 +617,12 @@
       }
       if (!ui) build();
       wanted = found[1] || null;
+      mapAt = at;
+      if (!at) lastIdea = wanted;                   /* what the map's "Back" returns to */
       reveal = !!wanted && !(m && m.find(wanted));  /* shown when a list first has it */
       if (m) show();
       else doc.title = number(wanted) ? wanted + " \u00b7 nightwright" : "nightwright";
-      ui.reader.scrollTop = 0;
+      if (!at) ui.reader.scrollTop = 0;
       settle();
       if (!was) load();
       return true;
@@ -588,7 +640,8 @@
         !(ev.target.getAttribute && ev.target.getAttribute("type") === "checkbox");
       if (ev.key === "Escape") {
         if (typing) ev.target.blur();
-        else if (wanted) { env.location.hash = "#/ideas"; route(env.location.hash); }
+        else if (mapAt) go(backHash());
+        else if (wanted) go("#/ideas");
         return;
       }
       if (typing) return;

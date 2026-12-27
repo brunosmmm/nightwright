@@ -36,7 +36,7 @@ import socket
 import sys
 import threading
 import time
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import answers as ANS
 from . import assets as AS
@@ -390,7 +390,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self._send(200, raw=doc.body, headers=[etag])
 
     def _ideas(self, path, q):
-        """SPEC-0715: the three ideas documents, from the last finished build."""
+        """SPEC-0715: the ideas documents and SPEC-0800's maps, from the last finished build."""
         name = path[len("/api/ideas/"):]
         query, limit = "", IDEAS.LIMIT_DEFAULT
         if name == "search":
@@ -401,11 +401,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if not (raw.isascii() and raw.isdigit() and len(raw) <= 9 and int(raw) > 0):
                 return self._send(400, {"error": "limit must be a positive number"})
             limit = int(raw)
-        elif path != "/api/ideas" and not IDEAS.ID_RE.fullmatch(name):
+        elif (path != "/api/ideas" and not name.startswith("map/")
+              and not IDEAS.ID_RE.fullmatch(name)):
             return self._send(404, {"error": "not found"})
         try:
             view = self.server.ideas.get()
             found = ((view.rev, view.body) if path == "/api/ideas" else
+                     # SPEC-0800: the decoded name is only a key, never a path
+                     view.map_doc(unquote(name[4:])) if name.startswith("map/") else
                      view.detail(name) if name != "search" else
                      view.search_ids(query) if q.get("ids") == ["1"] else    # SPEC-0780
                      view.search(query, limit))

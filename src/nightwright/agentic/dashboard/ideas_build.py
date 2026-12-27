@@ -17,18 +17,19 @@ from pathlib import Path
 
 from ... import fileindex, project_colors
 from ... import ideas_board as B
-from ... import pictures
+from ... import pictures, system_map
 from ...idea_desk import _dedupe_idea_tasks, idea_facts
 from ...ideas_queue import idea_key
 from ...identity import CONFLICT, NONE, UNKNOWN, Index
 from ...org import load_tasks
 from ...org_markup import from_org_body
 from ...report import _idea_freshness_key
-from .ideas import BUILD_SCHEMA, DETAIL_SCHEMA, LIST_SCHEMA
+from .ideas import BUILD_SCHEMA, DETAIL_SCHEMA, LIST_SCHEMA, MAP_SCHEMA, map_roots
 
 log = logging.getLogger(__name__)
 
 _SENTINEL_KEYS = {B.ALL: "all", B.NO_PROJECT: "none"}
+UNPLACED_MAX = 200                  # the unplaced files a map document lists
 _EXPLICIT = ("workstream", "handed_off", "explored_at", "folded_into", "superseded_by",
              "close_reason")
 
@@ -219,6 +220,69 @@ def _project_slots(cfg, rows) -> dict:
         return {}
 
 
+def _owned_file(owns) -> str:
+    """The file a map entry is, when its one `owns` pattern ends in a plain name."""
+    last = owns[0].split("/")[-1] if len(owns) == 1 else ""
+    return last if last and "*" not in last and "?" not in last else NONE
+
+
+def _built_time(stamp) -> float:
+    try:
+        return dt.datetime.fromisoformat(stamp).timestamp()
+    except ValueError:
+        return float("-inf")
+
+
+def _map_doc(project, found, unplaced, rows, details) -> dict:
+    """SPEC-0800: the map document of one project. `rows` are the list's, in its order."""
+    entries: dict = {}
+    for entry in found["entries"]:
+        if entry["name"] is not None:
+            entries.setdefault(entry["name"], entry)
+    # one level only: an `in` naming itself, no entry or an inner entry counts as none
+    parents = {name: e["in"] if e["in"] != name and e["in"] in entries
+               and entries[e["in"]]["in"] is None else NONE for name, e in entries.items()}
+    live = [r for r in rows if r["project"] == project and r["bucket"] != "dropped"]
+    parts = {r["id"]: details[r["id"]].get("picture", {}).get("part") for r in live}
+
+    def ideas(name):
+        held = {name, *(n for n, parent in parents.items() if parent == name)}
+        named = [r for r in live if parts[r["id"]] in held]
+        built = sorted((r for r in named if r["bucket"] == "built"), reverse=True,
+                       key=lambda r: _built_time(details[r["id"]]["built_at"]))
+        return [r["id"] for r in built + [r for r in named if r["bucket"] != "built"]]
+
+    largest = sorted(unplaced, key=lambda f: (f[1] is None, -(f[1] or 0), f[0]))[:UNPLACED_MAX]
+    return {
+        "schema": MAP_SCHEMA, "project": project,
+        "title": found["title"] or f"{project}: the system map",
+        "entries": [{"name": name, "does": e["does"] or NONE, "in": parents[name],
+                     "kind": e["kind"],
+                     "uses": {k: v for k, v in e["uses"].items() if k in entries and k != name},
+                     "file": _owned_file(e["owns"]), "ideas": ideas(name)}
+                    for name, e in entries.items()],
+        "unplaced": {"total": len(unplaced),
+                     "files": [{"path": p, "lines": NONE if n is None else n} for p, n in largest]},
+        "problems": found["problems"],
+    }
+
+
+def _maps(cfg, rows, details) -> dict:
+    """`{project: map document}`; a project whose root or map cannot be read is left out."""
+    def failed(project, e):
+        log.warning("dashboard system map of %s left out: %s: %s", project, type(e).__name__, e)
+
+    out = {}
+    for project, root in map_roots(cfg, failed):
+        try:
+            found = system_map.load_map(root)
+            if found is not None:
+                out[project] = _map_doc(project, found, system_map.unplaced(root), rows, details)
+        except Exception as e:                      # noqa: BLE001 - a map never fails a build
+            failed(project, e)
+    return out
+
+
 def _facts(cfg, task) -> dict:
     """`idea_facts`. An org file written during the build moves its ideas (the read then raises
     `drift`), so a moved idea is found again."""
@@ -257,6 +321,7 @@ def build(cfg) -> dict:
         search[item.id] = {"key": list(_idea_freshness_key(item.task)),
                            "heading": item.task.heading or "", "summary": facts["summary"],
                            "questions": facts["questions"], "log": facts["log"]}
+    maps = _maps(cfg, ideas, details)
     built_at = dt.datetime.now().astimezone(cfg.get("_tz")).isoformat(timespec="seconds")
     listing = {
         "schema": LIST_SCHEMA, "built_at": built_at, "ideas": ideas, "projects": _projects(board),
@@ -267,9 +332,11 @@ def build(cfg) -> dict:
         "specs": {sid: {"title": info.title or UNKNOWN, "status": info.status or UNKNOWN,
                         "kind": info.kind or UNKNOWN} for sid, info in board.specs.items()},
         "project_slots": _project_slots(cfg, ideas),
+        "maps": {p: {"title": d["title"], "parts": [e["name"] for e in d["entries"]]}
+                 for p, d in maps.items()},
     }
     return {"schema": BUILD_SCHEMA, "built_at": built_at, "saved_at": time.time(),
-            "list": listing, "details": details, "search": search}
+            "list": listing, "details": details, "search": search, "maps": maps}
 
 
 def write(cfg, path) -> None:

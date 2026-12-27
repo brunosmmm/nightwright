@@ -22,6 +22,7 @@
   /* ideas.js and this file use each other, so it is looked up when first needed */
   function base() { return typeof window !== "undefined" ? window.nwIdeas : require("./ideas.js"); }
   function drawer() { return typeof window !== "undefined" ? window.nwPictures : require("./pictures.js"); }
+  function maps() { return typeof window !== "undefined" ? window.nwMapView : require("./map_view.js"); }
   function own(map, key) { return map && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined; }
   function missing(v) { return v === undefined || v === null || v === "" || v === "unknown" || v === "not recorded"; }
   /* an absent fact is said in words */
@@ -676,6 +677,25 @@
 
     /* what is under the back bar, around the row of actions: `item` the list's row, `m` the list's model, `names` the
        header's first line, `keeper` what keeps the focus */
+    /* SPEC-0800: "See it on the map" of a design change drawn on the system map or a part of it */
+    function onMap(picture, project, map) {
+      var at = picture.inside;
+      if (!map || picture.type !== "design change" || (at !== "system" && map.parts.indexOf(at) < 0)) return null;
+      var a = el("a", "see");
+      a.href = at === "system" ? maps().href(project) : maps().href(project, at, true);
+      a.textContent = "See it on the map";
+      return kept(a, "see");
+    }
+
+    /* SPEC-0800: the part line; a link when the project's map has that part */
+    function partLine(part, project, map) {
+      if (!map || map.parts.indexOf(part) < 0) return el("p", "where", "Part of " + part);
+      var a = el("a", "ref");
+      a.href = maps().href(project, part);
+      a.textContent = part;
+      return add(el("p", "where"), text("Part of "), kept(a, "part"));
+    }
+
     function nodes(item, m, names, keeper) {
       model = m;
       keep = keeper;
@@ -701,11 +721,13 @@
           ? Object.assign({}, d.spec, item.row.spec) : item ? item.row.spec : d.spec });
       var followup = item ? item.followup : false;
       var pic = d.picture;
-      drawn = pic ? pictures.section(pic, pic.stage, cur.folds, function (s) { return kept(s, "second"); }) : null;
+      var project = item ? item.project : d.project, map = own(model.doc.maps, project);
+      drawn = pic ? pictures.section(pic, pic.stage, cur.folds, function (s) { return kept(s, "second"); },
+                                     function (p) { return onMap(p, project, map); }) : null;
       var main = add(el("div", "text"), drawn && drawn.node, summary(d, followup));
       var talk = add(el("div", "talk"), questions(d), log(d));
       var acts = actions(now);
-      if (pic) out.before.push(el("p", "where", "Part of " + pic.part));
+      if (pic) out.before.push(partLine(pic.part, project, map));
       out.before.push(path(now));
       out.why = acts.why;
       out.copy = acts.copy;

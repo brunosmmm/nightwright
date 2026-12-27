@@ -816,3 +816,37 @@ test("the arrows are drawn once the idea is on the page, and again on resize", a
     delete Element.prototype.offsetWidth;
   }
 });
+
+/* SPEC-0800: the part line and "See it on the map" */
+async function onMap(picture, maps) {
+  const r = row(1, {});
+  const p = page({ details: { [r.id]: detail(r, { picture: { source: "spec", stage: "built", ...picture } }) },
+                   listReply: () => answer(200, { built_at: "2026-12-27T11:00:00", error: "none", restored: false,
+                     ideas: [r], specs: {}, project_slots: {}, projects: [], activity: [], rev: "a", maps }, { ETag: "a" }) });
+  await p.go("#/ideas/IDEA-001");
+  return { where: p.one("where"), links: p.tags("a", p.one("where")).map((a) => a.href),
+           see: p.by("see").map((a) => [a.textContent, a.href]), p };
+}
+const shape = (inside, title) => ({ type: "design change", title: title || inside, inside,
+                                     parts: [{ name: "A", mark: "new" }, { name: "B" }], links: [["A", "B"]] });
+const MAPS = { "Meta-Tools": { title: "m", parts: ["Dashboard", "Run wrapper"] } };
+const M = "#/ideas/map/Meta-Tools";
+
+test("the part line links to the map only when the project's map has the part", async () => {
+  const linked_ = await onMap({ part: "Run wrapper", picture: "none" }, MAPS);
+  assert.deepEqual(linked_.links, [M + "/Run%20wrapper"]);
+  assert.equal(linked_.where.textContent, "Part of Run wrapper");
+  for (const maps of [undefined, {}, { jerome: MAPS["Meta-Tools"] }]) {
+    const plain = await onMap({ part: "Run wrapper", pictures: [shape("system")] }, maps);
+    assert.deepEqual([plain.links, plain.see, plain.where.textContent], [[], [], "Part of Run wrapper"]);
+  }
+  assert.deepEqual((await onMap({ part: "Elsewhere", picture: "none" }, MAPS)).links, []);
+});
+
+test("See it on the map: the system, inside a part, never another name or another type", async () => {
+  const two = await onMap({ part: "Dashboard", pictures: [shape("system"), shape("Run wrapper")] }, MAPS);
+  assert.deepEqual(two.see, [["See it on the map", M], ["See it on the map", M + "/Run%20wrapper/inside"]]);
+  assert.deepEqual((await onMap({ part: "Dashboard", pictures: [shape("Unknown")] }, MAPS)).see, []);
+  const order = { type: "order of events", title: "o", inside: "system", actors: ["x", "y"], steps: [] };
+  assert.deepEqual((await onMap({ part: "Dashboard", pictures: [order] }, MAPS)).see, []);
+});

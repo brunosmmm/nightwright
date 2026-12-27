@@ -20,7 +20,7 @@ from waits import WAIT_S
 pytestmark = pytest.mark.fast
 
 STATIC = Path(__file__).resolve().parent.parent / "src/nightwright/agentic/dashboard/static"
-SCRIPTS = ("flow.js", "worknames.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "home.js", "pictures.js", "ideas_reader.js", "ideas.js", "app.js")
+SCRIPTS = ("flow.js", "worknames.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "home.js", "pictures.js", "map_view.js", "ideas_reader.js", "ideas.js", "app.js")
 MEASURE = """
 setTimeout(function () {
   var box = function (e) {
@@ -1641,3 +1641,75 @@ def test_pictures_have_their_arrows_fit_a_phone_and_follow_the_theme(header_snap
     for width in (1440, 390):
         for light, dark in zip(colors["light", width], colors["dark", width]):
             assert light and dark and light[0] != dark[0] and light[1] != dark[1], (width, light, dark)
+
+
+MAP_MEASURE = """
+setTimeout(function () {
+  var d = document.documentElement, reader = document.querySelector("#ideas .reader");
+  var view = document.querySelector("#ideas .mapv"), box = view.querySelector("button.bx");
+  var meets = function (a, b) {
+    return a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+  };
+  var boxes = Array.from(view.querySelectorAll(".bx"), function (b) { return b.getBoundingClientRect(); });
+  var got = { view: d.clientWidth, scroll: d.scrollWidth, over: reader.scrollWidth - reader.clientWidth,
+    lines: view.querySelectorAll("path.w").length, tips: view.querySelectorAll("path.tp").length,
+    boxes: boxes.length,
+    covering: Array.from(view.querySelectorAll(".lb")).filter(function (l) {
+      var r = l.getBoundingClientRect();
+      return boxes.some(function (b) { return meets(r, b); });
+    }).length,
+    colors: [getComputedStyle(box).backgroundColor, getComputedStyle(box).borderTopColor,
+             getComputedStyle(box).color] };
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify(got);
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+}, 500);
+"""
+
+
+def map_fixture(at):
+    """The (list, map document) of a map with a main part, a store and an outside thing; `id` is
+    the address after `#/ideas/`, which `page` opens."""
+    def entry(name, inside="none", uses=None, kind="part", file="none"):
+        return {"name": name, "does": f"{name} does its job, said in a few words", "in": inside,
+                "kind": kind, "uses": uses or {}, "file": file, "ideas": []}
+
+    entries = [entry("Command line", uses={"Queue": "starts", "Dashboard": "serves"}),
+               entry("Dashboard", uses={"Queue": "reads", "Store": "reads"}),
+               entry("Queue", uses={"Store": "writes", "Git": "merges with"}),
+               entry("Store", kind="store"), entry("Git", kind="outside"),
+               entry("Picking", "Queue", {"Opening": "hands over"}, file="a_rather_long_file_name.py"),
+               entry("Opening", "Queue", {"Store": "writes"}, file="open.py")]
+    listing = {"built_at": "2026-12-02T11:00:00", "error": "none", "restored": False, "ideas": [],
+               "specs": {}, "project_slots": {}, "projects": [], "activity": [],
+               "maps": {"p": {"title": "p", "parts": [e["name"] for e in entries]}}}
+    return listing, {"id": at, "schema": "nw.dashboard.map.v1", "project": "p",
+                     "title": "The parts", "entries": entries, "problems": [],
+                     "unplaced": {"total": 1, "files": [{"path": "src/" + "long" * 40, "lines": 3}]}}
+
+
+@pytest.mark.parametrize("at,links,boxes", [("map/p", 6, 5), ("map/p/Queue/inside", 2, 3)])
+def test_the_system_map_draws_every_link_and_never_scrolls_sideways(header_snapshot, tmp_path,
+                                                                    at, links, boxes):
+    """SPEC-0800: at phone and desktop widths, in both themes."""
+    colors = {}
+    for scheme in ("light", "dark"):
+        folder = tmp_path / scheme
+        folder.mkdir()
+        doc = page(header_snapshot, MAP_MEASURE, stored=scheme, idea=map_fixture(at))
+        (folder / "map.html").write_text(doc, encoding="utf-8")
+        for width in (1300, 390):
+            frame = folder / f"frame{width}.html"
+            frame.write_text(
+                '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+                'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+                'p.textContent = e.data; });</script>'
+                f'<iframe src="map.html" style="border:0;width:{width}px;height:844px"></iframe></body>',
+                encoding="utf-8")
+            got = measure(frame, max(width, 800), scrollbars=False)
+            assert got["scroll"] <= got["view"] and got["over"] <= 0, (width, got)
+            assert (got["lines"], got["tips"], got["boxes"]) == (links, links, boxes), (width, got)
+            assert got["covering"] == 0, (width, got)
+            colors[scheme] = got["colors"]
+    assert all(a != b for a, b in zip(colors["light"], colors["dark"])), colors

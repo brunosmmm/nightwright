@@ -314,3 +314,12 @@ def test_idea_queue_entry_card_and_buttons_are_styled():
     hovers = [s for selectors, decls in css_rules() for s in selectors
               if ":hover" in s and "display" in decls and re.search("road-(idea|act)", s)]
     assert not hovers
+
+
+def test_map_view_under_node():
+    """SPEC-0800: the system map view (static/map_view.js, tests/js/map_view.test.js)."""
+    node = shutil.which("node")
+    assert node, "node is required to run tests/js/map_view.test.js"
+    r = subprocess.run([node, "--test", str(ROOT / "tests" / "js" / "map_view.test.js")], cwd=ROOT,
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, f"node --test map_view.test.js failed:\n{r.stdout}\n{r.stderr}"

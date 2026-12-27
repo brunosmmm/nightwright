@@ -2,7 +2,7 @@
 id: SPEC-0800
 title: "Pictures in specs, step 3b: the dashboard shows a project's system map"
 short_title: "Dashboard shows the system map"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -161,25 +161,25 @@ places), and its arrows are drawn, redrawn and scrolled in a frame as for a desi
 
 ## Acceptance criteria
 
-- [ ] For a project with a map, the list document's `maps` names it with its title and parts, and
+- [x] For a project with a map, the list document's `maps` names it with its title and parts, and
       `GET /api/ideas/map/<project>` answers the map document described above, `304` for its `ETag` and `404` for a project
       without a map or a name that is a path.
-- [ ] Each part lists the ideas of that project that name it, a main part also those of the entries in it, without dropped
+- [x] Each part lists the ideas of that project that name it, a main part also those of the entries in it, without dropped
       ones; `uses` labels are kept.
-- [ ] Editing, adding or removing a map file changes the watermark.
-- [ ] A project whose map cannot be read, or whose root does not resolve, does not fail the build.
-- [ ] The whole system shows the entries with no `in` and their `uses`; a selected part shows its ideas "In progress" by the
+- [x] Editing, adding or removing a map file changes the watermark.
+- [x] A project whose map cannot be read, or whose root does not resolve, does not fail the build.
+- [x] The whole system shows the entries with no `in` and their `uses`; a selected part shows its ideas "In progress" by the
       "In flight" rule and "Built lately" as the newest five with `bucket` `built`.
-- [ ] Inside a part shows its entries, the outer entries they touch in pale boxes, and the links with an end inside.
-- [ ] Unplaced files and format problems are shown as described, and a map with problems still draws what it can.
-- [ ] The three addresses open their views directly and after a reload; Back and `Escape` leave the map; an unknown project
+- [x] Inside a part shows its entries, the outer entries they touch in pale boxes, and the links with an end inside.
+- [x] Unplaced files and format problems are shown as described, and a map with problems still draws what it can.
+- [x] The three addresses open their views directly and after a reload; Back and `Escape` leave the map; an unknown project
       or part shows what *Addresses* says; an address naming an inner entry shows it selected inside its main part, and one
       naming an `outside` entry shows the whole system with nothing selected.
-- [ ] The part line links to the map, "See it on the map" and the "System map" button appear only in the cases of *Ways in*,
+- [x] The part line links to the map, "See it on the map" and the "System map" button appear only in the cases of *Ways in*,
       and a project without a map shows none of them.
-- [ ] Map text holding HTML shows as characters, the new code uses no `innerHTML`, `insertAdjacentHTML` or `style`
+- [x] Map text holding HTML shows as characters, the new code uses no `innerHTML`, `insertAdjacentHTML` or `style`
       attribute, the content security policy is unchanged, and `index.html` loads `map_view.js` before `ideas_reader.js`.
-- [ ] In a browser, each link of the fixture map has its arrow, the page does not scroll sideways at a phone width, and box
+- [x] In a browser, each link of the fixture map has its arrow, the page does not scroll sideways at a phone width, and box
       colors differ between the light and dark themes.
 - [ ] (post-merge) The live dashboard's map of nightwright looks like the mockup's in light and dark, on a desktop and a
       phone, with readable arrows and labels. Check: open "System map" on the running dashboard, select a part and open Agent
@@ -205,6 +205,47 @@ places), and its arrows are drawn, redrawn and scrolled in a frame as for a desi
 - **Regression guard:** the existing ideas page and dashboard tests pass unchanged except where they list assets, scripts or
   the plain part line; the project's gates pass.
 
+### Test record (2026-12-27)
+
+Run by the implementer: `node --test` on `tests/js/{map_view,ideas,ideas_reader,pictures}.test.js` (all pass), and
+`uv run pytest -n 4` on `test_dashboard_ideas_integration.py`, `test_dashboard_page_logic.py`, `test_dashboard_layout.py`,
+`test_dashboard_assets.py`, `test_dashboard_server_assets.py` and `test_dashboard_packaging.py` (248 passed; 3 cases of
+`test_an_app_js_edit_selects_the_node_driving_tests` hit their 60 s subprocess limit under that load, and all 8 cases passed
+when run alone). The integration file, extended after that run, was run again (67 passed). `tools/system_map.py` and
+`tools/spec_lint.py` pass. The affected tests are left to gating. The map of this repository was also drawn in headless
+Chromium and looked at (whole system light, inside Agent runs dark).
+
+- AC1: `tests/test_dashboard_ideas_integration.py::test_the_map_documents`, `::test_the_map_route`,
+  `::test_a_saved_build_without_maps_has_none`
+- AC2: `::test_the_map_documents`, `::test_built_ideas_come_first_newest_first_and_an_undated_one_last`
+- AC3: `::test_watermark_sees_a_map_file_edited_added_and_removed`
+- AC4: `::test_a_map_that_cannot_be_read_or_reached_is_left_out`,
+  `::test_an_unresolvable_root_fails_neither_the_build_nor_the_watermark`
+- AC5: `tests/js/map_view.test.js` "the whole system: …", "a selected part: …"
+- AC6: `tests/js/map_view.test.js` "inside a part: …"
+- AC7: `tests/js/map_view.test.js` "not placed yet: …", "format problems …";
+  `tests/test_dashboard_ideas_integration.py::test_a_broken_map_is_tidied_in_its_document`, `::test_map_problems_are_in_the_document`
+- AC8: `tests/js/map_view.test.js` "the addresses …", "an address naming an inner entry …", "an outside entry …",
+  "a project without a map says so; …", "Back and Escape …", "a list load while the map is open …";
+  `tests/js/ideas.test.js` "a map address opens the map …"
+- AC9: `tests/js/ideas_reader.test.js` "the part line links …", "See it on the map: …"; `tests/js/ideas.test.js` "the System
+  map button: …"
+- AC10: `tests/js/map_view.test.js` "map text holding HTML …", "the script writes no markup …";
+  `tests/test_dashboard_assets.py::test_app_js_forbidden_tokens`, `::test_csp_is_one_line_and_exact`;
+  `tests/test_dashboard_server_assets.py::test_map_view_script_is_served_and_loaded_before_the_reader`
+- AC11: `tests/test_dashboard_layout.py::test_the_system_map_draws_every_link_and_never_scrolls_sideways`
+
+### As shipped
+
+- "See it on the map" and "System map" are links (`a`), not buttons. For a name other than `system`, "See it on the map"
+  links to `…/<name>/inside`, which shows the entry selected when nothing is in it.
+- A project with no repository root (no `repo_path`) has no map and is not logged; a warning is logged when resolving a
+  root or reading a map raises.
+- A configured `nw_checkout` that is not a checkout still fails the ideas build when there are Meta-Tools ideas: the idea
+  facts the build already reads raise for it, before the map is looked at. That is unchanged.
+- In `pictures.js`, the label of an arrow that passes a row may now slide along its own line when every earlier position
+  meets a box (seen on the map of this repository).
+
 ## Rollout / migration
 
 No data moves. The map appears after the running dashboard's first build with the new code.
@@ -216,10 +257,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

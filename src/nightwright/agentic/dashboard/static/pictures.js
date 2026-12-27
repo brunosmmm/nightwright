@@ -143,15 +143,46 @@
       var data = picture.type === "stored data", items = data ? picture.records : picture.parts;
       var links = picture.links || [], names = items.map(function (i) { return i.name; });
       var marked = items.some(function (i) { return !!i.mark; });
+      var changed = new Set(items.filter(function (i) { return !!i.mark; }).map(function (i) { return i.name; }));
+      return board(names, links, changed, marked, function (i, at) { return box(items[i], data, marked, at); });
+    }
+
+    /* SPEC-0800: one box of the system map; pale ones and outside things are not buttons */
+    function mapBox(item, at, press, keeper) {
+      var on = item.kind !== "outside" && !item.pale;
+      var e = el(on ? "button" : "div", "bx" + (item.kind === "store" ? " store" : "") +
+                 (item.kind === "outside" ? " out" : "") + (item.pale ? " dim" : ""));
+      add(e, el("b", "", item.name));
+      if (!item.pale) {
+        if (item.does) add(e, el("span", "", item.does));
+        if (item.file) add(e, el("code", "", item.file));
+        if (item.count) add(e, el("u", "", item.count + " in progress"));
+      }
+      if (on) {
+        e.setAttribute("type", "button");
+        e.addEventListener("click", function () { press(item.name); });
+        keeper(e, "map:" + item.name);
+      }
+      if (item.selected) e.setAttribute("aria-current", "true");
+      return cell(e, at[0] + " / span 2", at[1]);
+    }
+
+    /* SPEC-0800: the system map, or what is inside one of its parts: {node, wire} */
+    function map(items, links, press, keeper) {
+      var names = items.map(function (i) { return i.name; });
+      return board(names, links, new Set(), false, function (i, at) { return mapBox(items[i], at, press, keeper); });
+    }
+
+    /* boxes placed by `layout` with their arrows, in a frame that scrolls sideways */
+    function board(names, links, changed, marked, boxAt) {
       var placed = layout(names, links), at = placed.at;
       var chain = new Set(names.map(function (n) { return at.get(n)[1]; })).size === 1;
       var g = el("div", "g" + (marked ? " chg" : "") + (chain ? " chain" : ""));
       g.style.setProperty("--n", placed.cols);
-      var nodes = new Map(), changed = new Set();
-      items.forEach(function (item) {
-        var e = box(item, data, marked, at.get(item.name));
-        nodes.set(item.name, e);
-        if (item.mark) changed.add(item.name);
+      var nodes = new Map();
+      names.forEach(function (n, i) {
+        var e = boxAt(i, at.get(n));
+        nodes.set(n, e);
         add(g, e);
       });
       var drawn = [];
@@ -161,7 +192,7 @@
         if (!g.offsetWidth) return;                             /* hidden: drawn when it is shown */
         arrows(g, links, names, nodes, at, changed, drawn);
       }
-      return { node: g, wire: wire };
+      return { node: add(el("div", "frame"), g), wire: wire };
     }
 
     /* one lane for each source in the gap between two rows, so lines of one source share a trunk
@@ -193,14 +224,14 @@
       function tip(x, y, dx, dy, hot) {
         path("tp", dx ? "M" + x + " " + y + "l" + (-7 * dx) + " -4v8z" : "M" + x + " " + y + "l-4 " + (-7 * dy) + "h8z", hot);
       }
-      function label(text, x, y, way, hot) {
+      function label(text, x, y, way, hot, reach) {      /* reach: the line's run above and below y */
         if (!text) return;
         var e = el("span", "lb " + way + (hot || !marked ? "" : " dimw"), text);
         e.style.left = x + "px";
         e.style.top = y + "px";
         add(g, e);
         drawn.push(e);
-        labels.push({ e: e, x: x, y: y, vt: way === "vt" });
+        labels.push({ e: e, x: x, y: y, vt: way === "vt", reach: reach || 0 });
       }
       function free(x, y1, y2) {
         return all.every(function (b) { return b.x > x + 6 || b.x + b.w < x - 6 || b.y > y2 - 4 || b.y + b.h < y1 + 4; });
@@ -223,7 +254,7 @@
         put("M" + x1 + " " + (P.y + P.h + (up ? 5 : 0)) + "V" + y1 + "H" + x + "V" + y2 + "H" + x2 + "V" + (Q.y - (up ? 0 : 5)), hot);
         if (up) tip(x1, P.y + P.h, 0, -1, hot);
         else tip(x2, Q.y, 0, 1, hot);
-        label(text, x, (y1 + y2) / 2, "vt", hot);
+        label(text, x, (y1 + y2) / 2, "vt", hot, Math.abs(y2 - y1) / 2);
       }
       var down = links.filter(function (l) { return B.get(l[1]).r > B.get(l[0]).r; });
       links.forEach(function (l) {
@@ -256,6 +287,7 @@
         var w = x.e.offsetWidth;
         var tries = [[0, 0]].concat(x.vt ? [[-w - 12, 0], [0, -15], [-w - 12, -15], [0, -30], [-w - 12, -30], [0, 28], [-w - 12, 28]]
           : [[0, -14], [0, 17]]);
+        for (var d = 45; d <= x.reach; d += 15) tries.push([0, -d], [-w - 12, -d], [0, d], [-w - 12, d]);
         function move(dx, dy) {
           x.e.style.left = (x.x + dx) + "px";
           x.e.style.top = (x.y + dy) + "px";
@@ -292,19 +324,21 @@
 
     /* the drawing of one picture, in a frame that scrolls sideways when it is too wide */
     function drawing(picture) {
-      var made = picture.type === "order of events" ? order(picture) : grid(picture);
+      if (picture.type !== "order of events") return grid(picture);
+      var made = order(picture);
       return { node: add(el("div", "frame"), made.node), wire: made.wire };
     }
 
     /* the pictures of a block, the second one closed: {node, wire}, or null when there is none.
-       `folds` remembers that it was opened; `keep` marks its summary to keep the focus */
-    function section(content, stage, folds, keep) {
+       `folds` remembers that it was opened; `keep` marks its summary to keep the focus; `see` gives
+       a picture's link to the system map, or null (SPEC-0800) */
+    function section(content, stage, folds, keep, see) {
       var list = content.pictures || [];
       if (!list.length) return null;
       var first = list[0], second = list[1], a = drawing(first), b = null;
       var out = el("section", "pics");
       var caption = add(el("figcaption"), el("h2", "", first.title),
-                        el("span", "muted", TYPES[first.type] + ". " + stamp(stage) + "."));
+                        el("span", "muted", TYPES[first.type] + ". " + stamp(stage) + "."), see && see(first));
       add(out, add(el("figure", "pic"), caption, a.node));
       function wire() {
         a.wire();
@@ -319,12 +353,12 @@
           if (fold.open) folds.add("second"); else folds.delete("second");
           b.wire();
         });
-        add(out, add(fold, keep(summary), b.node));
+        add(out, add(fold, keep(summary), see && see(second), b.node));
       }
       return { node: out, wire: wire };
     }
 
-    return { section: section, drawing: drawing };
+    return { section: section, drawing: drawing, map: map };
   }
 
   var api = { createPictures: createPictures, layout: layout, stamp: stamp };

@@ -1088,3 +1088,217 @@ def test_a_spec_file_that_cannot_be_read_gives_no_picture(tmp_path):
     info = B.SpecInfo(id="SPEC-0009", status="accepted", path=tmp_path / "gone.md")
     item = SimpleNamespace(link=B.SpecLink("SPEC-0009", "accepted", info=info))
     assert IB._picture(item, "#+begin_src nw-picture\npart: Q\npicture: none\n#+end_src") is None
+
+
+# --- SPEC-0800: the system map --------------------------------------------------------------------
+
+def _sketch(part):
+    return f"** Summary\n#+begin_src nw-picture\npart: {part}\npicture: none\n#+end_src\n"
+
+
+def _map_file(folder, stem, **keys):
+    (folder / f"{stem}.yaml").write_text(json.dumps(keys))          # JSON is YAML
+
+
+def _map_cfg(tmp_path):
+    """`jerome` has a map (a repository, so it has unplaced files); `plain` has none."""
+    cfg = _cfg(tmp_path)
+    checkout = tmp_path / "checkout"                              # Meta-Tools, without a map
+    (checkout / "src" / "nightwright").mkdir(parents=True)
+    (checkout / "pyproject.toml").write_text("")
+    cfg["nw_checkout"] = str(checkout)
+    (tmp_path / "plain-repo").mkdir()
+    cfg["outbox_targets"]["plain"] = {"repo_path": str(tmp_path / "plain-repo")}
+    repo = tmp_path / "jerome-repo"
+    folder = repo / "docs" / "specs" / "map"
+    folder.mkdir(parents=True)
+    _map_file(folder, "_map", title="Jerome's parts", covers=["src/**"])
+    _map_file(folder, "queue", name="Queue", does="holds work",
+              uses={"Store": "writes", "Git": ""})
+    _map_file(folder, "runner", name="Runner", does="runs it", owns=["src/runner.py"],
+              **{"in": "Queue"})
+    _map_file(folder, "store", name="Store", does="keeps it", kind="store", owns=["src/db/**"])
+    _map_file(folder, "git", name="Git", does="elsewhere", kind="outside")
+    (repo / "src").mkdir()
+    for name, data in (("runner.py", b"x\n"), ("small.py", b"a\n"), ("large.py", b"a\n" * 9),
+                       ("blob.bin", b"\0\1")):
+        (repo / "src" / name).write_bytes(data)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    ideas = Path(cfg["org_ideas_file"])
+    with ideas.open("a") as f:
+        for iid, state, project, part, day in (
+                ("IDEA-021", "IDEA", "jerome", "Queue", 1),
+                ("IDEA-022", "IDEA", "jerome", "Runner", 2),
+                ("IDEA-023", "SHIPPED", "jerome", "Queue", 3),
+                ("IDEA-024", "DROPPED", "jerome", "Queue", 4),
+                ("IDEA-025", "IDEA", "Meta-Tools", "Queue", 5),
+                ("IDEA-026", "SHIPPED", "jerome", "Runner", 6)):
+            f.write(_idea(state, iid, f"map {iid}", project=project, body=_sketch(part), day=day))
+    return cfg
+
+
+def test_the_map_documents(tmp_path):
+    cfg = _map_cfg(tmp_path)
+    doc = IB.build(cfg)
+    assert doc["list"]["maps"] == {
+        "jerome": {"title": "Jerome's parts", "parts": ["Git", "Queue", "Runner", "Store"]}}
+    found = doc["maps"]["jerome"]
+    assert (found["schema"], found["project"], found["title"], found["problems"]) == (
+        I.MAP_SCHEMA, "jerome", "Jerome's parts", [])
+    entries = {e["name"]: e for e in found["entries"]}
+    assert entries["Queue"]["uses"] == {"Store": "writes", "Git": ""}
+    assert {n: (e["in"], e["kind"], e["file"]) for n, e in entries.items()} == {
+        "Queue": ("none", "part", "none"), "Runner": ("Queue", "part", "runner.py"),
+        "Store": ("none", "store", "none"), "Git": ("none", "outside", "none")}
+    assert entries["Queue"]["does"] == "holds work"
+    # built first, newest first; then the rest in list order; no dropped or other-project idea
+    order = [r["id"] for r in doc["list"]["ideas"]]
+    queue = entries["Queue"]["ideas"]
+    assert set(queue) == {"IDEA-021", "IDEA-022", "IDEA-023", "IDEA-026"}
+    when = {i: doc["details"][i]["built_at"] for i in ("IDEA-023", "IDEA-026")}
+    assert queue[:2] == sorted(when, key=lambda i: IB._built_time(when[i]), reverse=True)
+    assert queue[2:] == sorted(queue[2:], key=order.index)
+    assert entries["Runner"]["ideas"] == [i for i in queue if i in ("IDEA-022", "IDEA-026")]
+    assert entries["Store"]["ideas"] == []
+    assert found["unplaced"] == {"total": 3, "files": [
+        {"path": "src/large.py", "lines": 9}, {"path": "src/small.py", "lines": 1},
+        {"path": "src/blob.bin", "lines": "none"}]}
+
+
+@pytest.mark.parametrize("owns,file", [
+    (["a/b.py"], "b.py"), (["b.py"], "b.py"), ([], "none"), (["a/b.py", "c.py"], "none"),
+    (["tools/x/**"], "none"), (["tools/x/"], "none"), (["a/*.py"], "none"), (["a/b?.py"], "none")])
+def test_the_file_of_a_map_entry(owns, file):
+    assert IB._owned_file(owns) == file
+
+
+def _entry(name, inside=None, uses=None):
+    return {"name": name, "does": None, "in": inside, "kind": "part", "uses": uses or {},
+            "owns": []}
+
+
+def test_a_broken_map_is_tidied_in_its_document():
+    entries = [_entry("A", "A", {"A": "self", "Ghost": "no", "B": ""}), _entry("B", "Ghost"),
+               _entry("C", "B"), _entry("D", "C"), _entry(None),
+               _entry("A", uses={"C": "second"})]
+    doc = IB._map_doc("p", {"title": None, "entries": entries, "problems": ["bad"]},
+                      [(f"f{n:03d}", n) for n in range(203)], [], {})
+    assert doc["title"] == "p: the system map" and doc["problems"] == ["bad"]
+    assert [e["name"] for e in doc["entries"]] == ["A", "B", "C", "D"]
+    assert {e["name"]: e["in"] for e in doc["entries"]} == {
+        "A": "none", "B": "none", "C": "none", "D": "none"}
+    assert doc["entries"][0]["uses"] == {"B": ""} and doc["entries"][0]["does"] == "none"
+    assert doc["unplaced"]["total"] == 203 and len(doc["unplaced"]["files"]) == 200
+    assert doc["unplaced"]["files"][0] == {"path": "f202", "lines": 202}
+
+
+def test_a_map_that_cannot_be_read_or_reached_is_left_out(tmp_path, caplog):
+    cfg = _map_cfg(tmp_path)
+    bad = tmp_path / "plain-repo" / "docs" / "specs" / "map"
+    bad.mkdir(parents=True)
+    (bad / "_map.yaml").write_text("covers: ['**']\n")
+    (bad / "locked.yaml").write_text("name: x\n")
+    real = Path.read_bytes
+
+    def read_bytes(self):
+        if self.name == "locked.yaml":
+            raise PermissionError("locked")
+        return real(self)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Path, "read_bytes", read_bytes)
+        doc = IB.build(cfg)
+    assert sorted(doc["maps"]) == ["jerome"] and "plain" in caplog.text
+
+
+def test_an_unresolvable_root_fails_neither_the_build_nor_the_watermark(tmp_path, monkeypatch,
+                                                                       caplog):
+    from nightwright import rules
+
+    cfg = _map_cfg(tmp_path)
+    real = rules.resolve_research_context
+
+    def resolve(cfg, project=None):
+        if project == "plain":
+            raise ValueError("bad nw_checkout")
+        return real(cfg, project)
+
+    monkeypatch.setattr(rules, "resolve_research_context", resolve)
+    assert I.watermark(cfg)
+    assert sorted(IB.build(cfg)["maps"]) == ["jerome"]
+    assert "bad nw_checkout" in caplog.text
+
+
+def test_watermark_sees_a_map_file_edited_added_and_removed(tmp_path):
+    cfg = _map_cfg(tmp_path)
+    folder = tmp_path / "jerome-repo" / "docs" / "specs" / "map"
+    seen = [I.watermark(cfg)]
+    with (folder / "queue.yaml").open("a") as f:
+        f.write("\n")
+    seen.append(I.watermark(cfg))
+    _map_file(folder, "new", name="New")
+    seen.append(I.watermark(cfg))
+    (folder / "git.yaml").unlink()
+    seen.append(I.watermark(cfg))
+    assert len(set(seen)) == 4
+
+
+def test_the_map_route(tmp_path):
+    cfg = _map_cfg(tmp_path)
+    s = Served(cfg)
+    try:
+        status, headers, body = s.request("/api/ideas/map/jerome")
+        assert status == 503 and json.loads(body)["loading"]
+        _join_build(s.ideas)
+        status, headers, body = s.request("/api/ideas/map/jerome")
+        doc = json.loads(body)
+        assert status == 200 and doc["schema"] == I.MAP_SCHEMA and doc["project"] == "jerome"
+        assert headers["ETag"] == f'"{doc["rev"]}"'
+        assert s.request("/api/ideas/map/jerome", **{"If-None-Match": headers["ETag"]})[0] == 304
+        assert s.request("/api/ideas/map/j%65rome")[0] == 200       # decoded once
+        for name in ("plain", "nobody", "", "j%2565rome", "jerome/x", "..%2Fjerome", "%2Fetc"):
+            assert s.request(f"/api/ideas/map/{name}")[0] == 404, name
+        assert s.request("/api/ideas/map/jerome", "POST")[0] == 405
+    finally:
+        s.close()
+
+
+def test_a_saved_build_without_maps_has_none(tmp_path):
+    doc = IB.build(_cfg(tmp_path))
+    del doc["maps"]
+    assert I.View(doc, error=None, restored=True).map_doc("jerome") is None
+    doc["maps"] = ["damaged"]
+    assert I.View(doc, error=None, restored=True).map_doc("jerome") is None
+
+
+def test_map_problems_are_in_the_document(tmp_path):
+    cfg = _map_cfg(tmp_path)
+    _map_file(tmp_path / "jerome-repo" / "docs" / "specs" / "map", "odd", name="Odd", does="x",
+              uses={"Ghost": ""}, owns=["src/runner.py"])
+    found = IB.build(cfg)["maps"]["jerome"]
+    assert any("'uses' names no entry: 'Ghost'" in p for p in found["problems"])
+    assert {e["name"]: e["uses"] for e in found["entries"]}["Odd"] == {}
+
+
+def test_built_ideas_come_first_newest_first_and_an_undated_one_last():
+    rows = [{"id": i, "project": "p", "bucket": b} for i, b in
+            (("open", "open"), ("undated", "built"), ("old", "built"), ("new", "built"))]
+    built = {"open": "none", "undated": "none", "old": "2026-01-01T00:00:00+00:00",
+             "new": "2026-02-01T00:00:00+00:00"}
+    details = {i: {"built_at": at, "picture": {"part": "A"}} for i, at in built.items()}
+    doc = IB._map_doc("p", {"title": "t", "entries": [_entry("A")], "problems": []}, [], rows,
+                      details)
+    assert doc["entries"][0]["ideas"] == ["new", "old", "undated", "open"]
+
+
+def test_the_watermark_passes_over_a_map_folder_it_cannot_list(tmp_path, monkeypatch):
+    cfg = _map_cfg(tmp_path)
+    real = Path.glob
+
+    def glob(self, pattern, *a, **kw):
+        if self.name == "map":
+            raise PermissionError("locked")
+        return real(self, pattern, *a, **kw)
+
+    monkeypatch.setattr(Path, "glob", glob)
+    assert not [p for p, *_ in I.watermark(cfg) if "docs/specs/map" in p]

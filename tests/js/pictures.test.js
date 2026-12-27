@@ -220,3 +220,43 @@ test("HTML in author text shows as characters; no markup or style attribute is w
   const source = fs.readFileSync(FILE, "utf-8");
   assert.deepEqual(["innerHTML", "insertAdjacentHTML", 'setAttribute("style"'].filter((t) => source.includes(t)), []);
 });
+
+/* SPEC-0800 */
+test("the system map: kinds, pale and selected boxes, buttons that select, and an arrow for each link", () => {
+  const d = doc(), pressed = [], kept = [];
+  const items = [{ name: "A", does: "a does", kind: "part", count: 2, file: "a.py", selected: true },
+                 { name: "S", does: "keeps", kind: "store" }, { name: "O", does: "far", kind: "outside" },
+                 { name: "P", does: "hidden", kind: "part", pale: true, file: "p.py" }];
+  const made = P.createPictures(d).map(items, [["A", "S", "writes"], ["A", "O", ""], ["P", "A", "asks"]],
+                                       (n) => pressed.push(n), (node, key) => kept.push(key));
+  made.wire();
+  const boxes = made.node.find(has("bx"));
+  assert.deepEqual(boxes.map((b) => [b.tag, b.textContent]), [["button", "Aa doesa.py2 in progress"],
+    ["button", "Skeeps"], ["div", "Ofar"], ["div", "P"]]);
+  assert.deepEqual(boxes.map((b) => ["store", "out", "dim"].filter((c) => b.classList.contains(c))),
+                   [[], ["store"], ["out"], ["dim"]]);
+  assert.deepEqual(boxes.map((b) => b.attrs["aria-current"]), ["true", undefined, undefined, undefined]);
+  assert.deepEqual(kept, ["map:A", "map:S"]);
+  boxes.forEach((b) => b.click());
+  assert.deepEqual(pressed, ["A", "S"]);
+  const lines = () => made.node.find((e) => e.tag === "path" && /^w\b/.test(e.attrs.class));
+  assert.equal(lines().length, 3);
+  assert.ok(lines().every((p) => p.attrs.class === "w"));       /* no link is greyed */
+  assert.deepEqual(texts(made.node.find(has("lb"))).sort(), ["asks", "writes"]);
+  made.wire();
+  assert.equal(lines().length, 3);                              /* drawn again, not twice */
+  assert.ok(made.node.classList.contains("frame"));
+});
+
+test("a picture's link to the system map stands in its caption, the second one's inside its fold", () => {
+  const d = doc(), seen = [];
+  const see = (p) => { seen.push(p.title); const a = d.createElement("a"); a.classList.add("see"); return a; };
+  const out = P.createPictures(d).section({ pictures: [change({ title: "one" }), change({ title: "two" })] },
+                                          "built", new Set(), (s) => s, see).node;
+  assert.deepEqual(seen, ["one", "two"]);
+  const caption = out.find(tag("figcaption"))[0], fold = out.find(tag("details"))[0];
+  assert.equal(caption.find(has("see")).length, 1);
+  assert.deepEqual(fold.children.map((c) => c.tag), ["summary", "a", "div"]);
+  const none = P.createPictures(d).section({ pictures: [change()] }, "built", new Set(), (s) => s, () => null).node;
+  assert.equal(none.find(has("see")).length, 0);
+});

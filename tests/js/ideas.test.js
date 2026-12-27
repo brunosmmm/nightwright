@@ -809,3 +809,40 @@ test("a refusal from the preview is shown as it was said, and cancel drops a pre
   assert.match(t.host().textContent, /No longer applicable: a spec claims this idea/);
   assert.equal(t.asked.filter((a) => a[0].endsWith("/apply")).length, 0);
 });
+
+/* SPEC-0800 */
+function mapped(maps, more) {
+  return page("#/ideas", (p) => p.startsWith("/api/ideas/map/") ? answer(404, { error: "not found" })
+    : p.startsWith("/api/ideas/") ? detail(p.slice("/api/ideas/".length))
+    : answer(200, listDoc({ maps, ...more }), { ETag: '"a"' }));
+}
+const sysmaps = (p) => p.by("sysmap").map((a) => [a.textContent, a.href]);
+const aMap = { title: "t", parts: [] };
+
+test("the System map button: the chosen project's, the one map, or one for each", async () => {
+  const none = mapped(undefined);
+  await none.go("#/ideas");
+  assert.deepEqual([sysmaps(none), none.by("oh").length], [[], 0]);
+  const one = mapped({ "Meta-Tools": aMap });
+  await one.go("#/ideas");
+  assert.deepEqual(sysmaps(one), [["System map", "#/ideas/map/Meta-Tools"]]);
+  one.one("projects").children[1].click();                     /* jerome has no map */
+  assert.deepEqual(sysmaps(one), []);
+  const two = mapped({ jerome: aMap, "Meta-Tools": aMap });
+  await two.go("#/ideas");
+  assert.deepEqual(sysmaps(two), [["System map: jerome", "#/ideas/map/jerome"],
+                                  ["System map: Meta-Tools", "#/ideas/map/Meta-Tools"]]);
+  two.one("projects").children[1].click();
+  assert.deepEqual(sysmaps(two), [["System map", "#/ideas/map/jerome"]]);
+});
+
+test("a map address opens the map in the ideas view, and Escape leaves it", async () => {
+  const p = mapped({});
+  assert.equal(await p.go("#/ideas/map/no%20such"), true);
+  assert.equal(p.one("mapv").textContent, "No system map for no such.");
+  assert.ok(p.asked.some((a) => a[0] === "/api/ideas/map/no%20such"));
+  p.press("Escape");
+  assert.equal(p.env.location.hash, "#/ideas");
+  assert.equal(p.one("mapv"), undefined);
+  assert.equal(await p.go("#/elsewhere"), false);
+});

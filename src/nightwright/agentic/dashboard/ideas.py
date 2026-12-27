@@ -1,5 +1,5 @@
-"""The ideas cache and its documents (SPEC-0715): `GET /api/ideas`, `/api/ideas/<IDEA-N>` and
-`/api/ideas/search`, answered in memory from the last finished build.
+"""The ideas cache and its documents (SPEC-0715): `GET /api/ideas`, `/api/ideas/<IDEA-N>`,
+`/api/ideas/map/<project>` (SPEC-0800) and `/api/ideas/search`, answered in memory from the last finished build.
 
 A request never waits for a build and never reads org: a build (`ideas_build`, in its own
 process) starts in the background, only when a request finds that a source has changed, and once
@@ -16,6 +16,7 @@ import threading
 import time
 from pathlib import Path
 
+from ... import system_map
 from ...ideas_queue import idea_key
 from ...report import rank_idea_hits, tokenize_idea_query
 from .. import store
@@ -27,6 +28,7 @@ BUILD_SCHEMA = "nw.dashboard.ideas.build.v1"
 LIST_SCHEMA = "nw.dashboard.ideas.v1"
 DETAIL_SCHEMA = "nw.dashboard.idea.v1"
 SEARCH_SCHEMA = "nw.dashboard.ideas.search.v1"
+MAP_SCHEMA = "nw.dashboard.map.v1"
 FILE = "ideas-build.json"
 MIN_GAP_S = 60                  # between two build starts
 MAX_AGE_S = 300                 # rebuilt even when the watermark did not move
@@ -41,9 +43,28 @@ class BuildFailed(Exception):
     """There is no document, and the last build failed."""
 
 
+def map_roots(cfg, failed=None) -> list[tuple[str, Path]]:
+    """`(project, root)` of every registered project whose repository root resolves (SPEC-0800),
+    for the build and the watermark; `failed(project, error)` hears of a root that raised."""
+    from ...rules import registered_projects, resolve_research_context
+
+    out = []
+    for project in registered_projects(cfg):
+        try:
+            root = resolve_research_context(cfg, project).get("root")
+        except Exception as e:              # noqa: BLE001 - that project has no map
+            if failed:
+                failed(project, e)
+            continue
+        if root:
+            out.append((project, Path(root)))
+    return out
+
+
 def watermark(cfg) -> tuple:
     """Path, mtime and size of the org sources, the internal and outbox spec files (the outbox
-    `PROVENANCE.md` files included) and the campaign state files. `stat()` only."""
+    `PROVENANCE.md` files included), the campaign state files and each project's system map files.
+    Under a project's root it only calls `stat()`."""
     from ...org import _iter_org_paths
     from ...specs import _specs_dir, outbox_dir
 
@@ -54,6 +75,11 @@ def watermark(cfg) -> tuple:
         pass
     paths += outbox_dir(cfg).glob("*/*.md")
     paths += store.campaigns_dir(cfg).glob("*/state.json")
+    for _project, root in map_roots(cfg):
+        try:
+            paths += (root / system_map.MAP_DIR).glob("*.yaml")
+        except OSError:
+            pass
     out = []
     for path in paths:
         try:
@@ -114,6 +140,8 @@ class View:
     def __init__(self, build: dict, *, error: str | None, restored: bool):
         self.prefix = REV_PREFIX if restored else ""
         self.details, self.search_texts = build["details"], build["search"]
+        maps = build.get("maps")            # a saved build may predate them (SPEC-0800)
+        self.maps = maps if isinstance(maps, dict) else {}
         self.by_number = {idea_key(i): i for i in self.details if idea_key(i)}
         doc = {**build["list"], "error": error or "none", "restored": restored,
                "saved_at": build["saved_at"] if restored else "none"}
@@ -133,6 +161,11 @@ class View:
     def detail(self, ident: str):
         """`(rev, body)` of one idea, ids compared by number; None when no idea has it."""
         doc = self.details.get(ident) or self.details.get(self.by_number.get(idea_key(ident)))
+        return None if doc is None else self._answer(doc)
+
+    def map_doc(self, project: str):
+        """`(rev, body)` of one project's system map; None when it has none."""
+        doc = self.maps.get(project)
         return None if doc is None else self._answer(doc)
 
     def _hits(self, tokens, with_ids: bool = False) -> list[tuple]:

@@ -1600,3 +1600,29 @@ body.ideas #legend { display: none; }
   #ideas .ord { font-size: .8rem; }
   #ideas .ord b { padding: .3rem .4rem; text-align: center; }
 }
+
+/* SPEC-0800: the system map view and the ways to it, from docs/design/spec-pictures. */
+#ideas .oh { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .5rem 1rem; }
+#ideas .see { display: inline-block; min-height: 24px; margin-left: .4rem; }
+#ideas .second .see { margin: .5rem 0 0; }
+#ideas .mapv { padding: 1.25rem 2rem 3rem; max-width: 72rem; min-width: 0; overflow-wrap: anywhere; }
+#ideas .mapv .mt { display: flex; flex-wrap: wrap; gap: .3rem 1.5rem; align-items: baseline; }
+#ideas .mapv h1 { font-size: 1.35rem; margin: 0 0 .5rem; }
+#ideas .mapv .problems { margin: 0 0 1rem; padding-left: 1.1rem; color: var(--muted); font-size: .88rem; }
+#ideas button.bx { font-family: inherit; color: inherit; cursor: pointer; }
+#ideas .bx.store { border-radius: 2px; }
+#ideas .bx.out { background: none; border-color: var(--line); }
+#ideas .bx u { text-decoration: none; font-size: .8rem; font-weight: 600; color: var(--c-ok); }
+#ideas button.bx:hover { border-color: var(--fg); }
+#ideas button.bx[aria-current] { border: 2.5px solid var(--fg); }
+#ideas .pw { margin-top: 1.75rem; border-top: 1px solid var(--line); padding-top: 1rem; max-width: 44rem; }
+#ideas .pw h2 { font-size: 1.1rem; margin: 0 0 .5rem; }
+#ideas .pw h3 { font-size: .95rem; margin: .9rem 0 .2rem; }
+#ideas .pw ul, #ideas .unplaced ul { list-style: none; margin: 0; padding: 0; }
+#ideas .pw li a { display: inline-block; min-height: 24px; }
+#ideas .unplaced { margin-top: 1.5rem; max-width: 44rem; font-size: .9rem; }
+#ideas .unplaced summary { cursor: pointer; min-height: 28px; font-weight: 600; }
+#ideas .unplaced li span { color: var(--muted); margin-left: .5rem; }
+@media (max-width: 47.5em) {         /* 760px */
+  #ideas .mapv { padding: .75rem .9rem 3rem; }
+}
