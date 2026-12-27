@@ -47,6 +47,8 @@ async function main() {
     process.exit(0);
   }
   await until(() => app.liveMode() === "live", 20000, "live");
+  // the stream can open before the page has drawn that no runner is there
+  await until(() => text("live") === "stopped", 5000, "the stopped runner in the indicator");
   const first = app.rev();
   say({ at: "live", indicator: text("live"), rev: first, urls });
   await until(() => app.rev() !== first, 20000, "second snapshot");
