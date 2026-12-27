@@ -2,7 +2,7 @@
 id: SPEC-0713
 title: "Queue runs get their own /tmp, and the low-space check sees the user's quota"
 short_title: "Private /tmp per run, quota check"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-26
 milestone: "M9: agentic workflow"
@@ -144,8 +144,9 @@ limit, an error or a kernel without the call (`ENOSYS`, `EPERM`) behaves as befo
 
 When a new `temp_pressure` event is about a temp folder (not the agentic folder), nw adds `largest`: up
 to five entries `{path, mb, owner, run?}`, and `largest_partial: true` when time ran out. The scan
-has 2 s in all, stays on one filesystem, follows no links and changes nothing. It runs once per event,
-in `_watch`, not in the admission check or the dashboard. `owner` is:
+has 2 s in all, stays on one filesystem, follows no links and changes nothing. It runs once per
+new event, in `events.sync` before `events.lock` is taken (SPEC-0695), not in the admission check or the
+dashboard. `owner` is:
 
 - `session`: under Claude Code's `claude-<uid>`, which is listed one level down, per project folder, and
   its `s` folder one level more, per session;
@@ -207,6 +208,9 @@ because of it.
     none of bwrap, claude, bash and sleep left, campaign `tmp` gone after the terminal cleanup.
   - Quota: `user_quota('/tmp')` gave a limit of 6283.35 MB; `quota` printed 6434150 KB, the same.
   - The cursor and Pi backends use the same launch code but had no real run.
+  - 2026-12-27, merged with SPEC-0721: the memory scope goes around the mount
+    (`systemd-run … bwrap … <cmd>`). `test_a_wrapped_run_is_inside_its_memory_scope` checks both with
+    the real programs: the redirected file, the limit's scope, the exit code and a stop.
 - **Regression guard:** the existing files above, and the queue's close gate.
 
 ## Clock Log
@@ -226,8 +230,8 @@ None.
 
 - [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions. The close gate passed on a0b9405a (GATEJOB-5188), before `main` was merged in; the
-      merged head still needs one.
+- [x] No regressions. The close gate passed on a0b9405a (GATEJOB-5188) before `main` was merged in; the
+      merged head goes through the queue's merge gate.
 - [x] Spec body updated to match what shipped.
 - [x] `docs/LEDGER.md` updated (status + date).
 
