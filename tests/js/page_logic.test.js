@@ -4130,6 +4130,13 @@ test("home queueWaits: each kind, several blockers, the same id in another proje
   assert.equal(HOME.queueWaits(s, true)[3].say, "runner stopped");
 });
 
+test("home queueWaits: SPEC-0772 a row its project's cap holds is not next and takes no free slot", () => {
+  const q = (n, over = {}) => ({ campaign: `Q${n}`, position: n, label: `SPEC-9${n}`, spec_id: `SPEC-9${n}`, project: "P", blocked_by: [], ready: true, ...over });
+  const s = hsnap({ slots: { busy: 3, total: 4 }, backlog: { rows: [q(1, { project_cap: true }), q(2)] } });
+  assert.deepEqual(HOME.queueWaits(s).map((r) => [r.kind, r.say]),
+    [["why", "P has too much finished work to merge"], ["next", "starts next"]]);
+});
+
 test("home troubleModel: each state", () => {
   const t = (over, conn = "ok") => HOME.troubleModel(hsnap(over), conn);
   const h = hsnap().health;

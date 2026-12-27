@@ -302,7 +302,7 @@ def occupancy(samples, pos) -> tuple | None:
 def simulate(jobs, slots, side) -> dict:
     """Pure: `{campaign: seconds from now until it ends}` of every job that starts, `inf` for one
     that never ends. A job is `{st, after, take, took, floor}`: `take` is `running` (holds a slot
-    in a `SLOT_STATES` state), `waiting` or `queued` (take one in `queue.slot_order`) or None
+    when `queue.needs_claude`), `waiting` or `queued` (take one in `queue.slot_order`) or None
     (neither); `after` the campaigns it waits for; `took` the `(low, high)` durations (None: no
     end); `floor` the `(low, high)` earliest ends; `side` picks low (0) or high (1)."""
     def end_of(job, at):

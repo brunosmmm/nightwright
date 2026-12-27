@@ -6,6 +6,7 @@ from nightwright.agentic import cli_queue as CQ
 from nightwright.agentic import events as E
 from nightwright.agentic import forecast as FC
 from nightwright.agentic import lease as L
+from nightwright.agentic import ordering_facts as OF
 from nightwright.agentic import queue as Q
 from nightwright.agentic import store as S
 from nightwright.agentic.dashboard import snapshot as SNAP
@@ -181,3 +182,16 @@ def test_forecast_gives_gating_and_closing_no_slot(state, starts):
     ends = FC.simulate([job("a", {"state": state}, "running"),
                         job("b", {"state": "QUEUED"}, "queued")], 1, 0)
     assert ends["b"] == starts + 100.0
+
+
+def test_order_suggestions_give_gating_and_closing_no_slot(tmp_path, monkeypatch):    # AC10
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr(Q, "slots_for", lambda *a, **kw: 4)
+    for cid, state, fields in (("SPEC-0901-x", "GATING", {}),
+                               ("SPEC-0902-x", "CLOSING", {"closing": {}}),
+                               ("SPEC-0903-x", "CLOSING", {"closing": RESOLVE, "slot": GRANT}),
+                               ("SPEC-0904-x", "IMPLEMENTING", {"slot": GRANT})):
+        _campaign(cfg, cid, state=state)
+        _set_state(cfg, cid, **fields)
+    facts, _schedule = OF.gather(cfg)
+    assert facts["free_slots"] == 2                  # the resolver and the implementer

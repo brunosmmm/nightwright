@@ -2,6 +2,7 @@
 capped by project. Agent runs, opens, gates and closes are faked at the tick's own seams."""
 import copy
 import datetime as dt
+from concurrent.futures import Future
 
 import pytest
 
@@ -9,6 +10,7 @@ from nightwright.agentic import events as E
 from nightwright.agentic import queue as Q
 from nightwright.agentic import store as S
 from nightwright.agentic import waits as WT
+from nightwright.agentic.dashboard import snapshot as SNAP
 from test_agentic_events import _cfg
 
 pytestmark = pytest.mark.integration
@@ -171,6 +173,11 @@ def test_a_project_with_too_much_finished_work_starts_nothing_new(w):     # AC6,
     later = dt.datetime.now().astimezone() + dt.timedelta(hours=1)
     assert E.ready_not_admitted_items(w.cfg, later, sett) == []
     assert [r.get("project_cap") for r in Q.backlog_view(w.cfg)] == [True]
+    # ...and it reaches the page, with the reason in words
+    for rows in (Q.dashboard_payload(w.cfg)["backlog"], SNAP.build(w.cfg)["backlog"]["rows"]):
+        (row,) = rows
+        assert row["campaign"] == "new" and row["project_cap"] is True
+        assert row["why"] == "P has too much finished work to merge"
     w.red = {"P"}
     w.add("repair", "QUEUED", fixes_red=True)
     w.tick()
@@ -228,12 +235,37 @@ def test_a_waiting_campaign_resumes_with_a_grant(w):
     assert w.get("wait")["state"] == "IMPLEMENTING" and "slot" in w.get("wait")
 
 
-def test_a_run_slot_is_counted_until_it_ends(w):
-    """The wait rows name the slot, never a dead or stuck alarm (AC9)."""
+def test_a_campaign_waiting_for_a_slot_raises_no_stuck_or_silent_alarm(w):    # AC9
     w.slots = 0
-    w.add("late", "IMPLEMENTING")
+    w.add("waits", "IMPLEMENTING")
     w.tick()
-    assert WT.in_force(S.read_ledger(w.cfg, "late"))["cause"] == "campaign_slot"
+    assert WT.in_force(S.read_ledger(w.cfg, "waits"))["cause"] == "campaign_slot"
+    sett = E.settings(w.cfg)
+    later = dt.datetime.now().astimezone() + dt.timedelta(seconds=sett["silent_after_s"] + 7200)
+    w.granted("old-grant")
+    w.add("new-grant", "IMPLEMENTING",                  # granted a moment before `later`
+          slot={"since": (later - dt.timedelta(seconds=10)).isoformat()})
+
+    def alarmed(type_):
+        return sorted(c[2] for c in E.watchdog_checks(w.cfg, later) if c[1] == type_)
+
+    assert alarmed("campaign_silent") == ["old-grant"]
+    assert [r["campaign"] for r in E.stuck_items(w.cfg, later, sett)] == ["old-grant"]
+    assert E.waiting_not_admitted_items(w.cfg, later, sett) == []          # no slot is free
+
+
+def test_a_run_in_flight_is_granted_whatever_the_count(w):              # AC2, the deploy case
     w.slots = 1
-    sett = {**E.settings(w.cfg), "waiting_grace_s": 0}
-    assert E.waiting_not_admitted_items(w.cfg, dt.datetime.now().astimezone(), sett) == []
+    w.granted("holder")
+    w.add("running", "IMPLEMENTING")             # from before the change: its run still goes
+    w.add("waits", "IMPLEMENTING")
+    w.add("queued", "QUEUED")
+    pool = Q.StepPool()
+    pool.adopted = True
+    pool.flights["running"] = Q._Flight(w.get("running"), None,
+                                        tasks=[(Q.Step("implement"), Future(), None)])
+    Q.tick(w.cfg, pool=pool)
+    assert "slot" in w.get("running") and "slot_wait" not in w.get("running")
+    assert "slot" not in w.get("waits") and "slot_wait" in w.get("waits")
+    assert w.get("queued")["state"] == "QUEUED" and w.runs == ["holder"]       # nothing new
+    assert w.held() == {"holder", "running"}                     # over, until the run ends

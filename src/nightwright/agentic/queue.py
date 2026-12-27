@@ -10984,6 +10984,8 @@ def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=
         b = backlog.get(r.get("id"))
         if b and r.get("state") == "QUEUED":
             items[-1]["backlog"] = {k: b[k] for k in ("position", "priority", "ready", "blocked_by")}
+            if b.get("project_cap"):                                    # SPEC-0772
+                items[-1]["backlog"]["project_cap"] = True
         rv = row_view(cfg, r, b, remote=r.get("state") == "GATING", now=now)   # SPEC-0356
         items[-1].update({k: v for k, v in rv.items() if k not in ("priority", "cost_usd", "cap_usd")})
         hb = PG.held_by(cfg, r, now, holds) if r.get("state") in ACTIVE_STATES else None
@@ -11972,8 +11974,12 @@ def dashboard_payload(cfg, *, project=None, recent=5, recent_hours=24, now=None)
             b = backlog[-1]
             b["waiting_for"] = JY.waiting_for({"state": "QUEUED",
                                                "backlog": {"blocked_by": b["blocked_by"]}}, [])
-            b["why"] = JY.why({"state": "QUEUED"}, [], b["waiting_for"]) if b["waiting_for"] \
-                else "ready: admitted at the next free slot"
+            if b["waiting_for"]:
+                b["why"] = JY.why({"state": "QUEUED"}, [], b["waiting_for"])
+            elif b.get("project_cap"):                                  # SPEC-0772
+                b["why"] = f"{b['project']} has too much finished work to merge"
+            else:
+                b["why"] = "ready: admitted at the next free slot"
             continue
         ledger = _view_ledger(cfg, it["campaign"])
         if state == "PARKED" or it["park_requested"]:

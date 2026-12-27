@@ -278,6 +278,18 @@ is free. `ready_not_admitted` does not fire for an item held by the project cap.
 - Every changed test file, run together: 24 files, 1210 passed. The tier check exits 0.
 - The affected-test selection as a whole was not run; it is left to gating.
 
+### Test record (2026-12-27, after review)
+
+- Review found that `queue_payload` dropped `project_cap`, so the dashboard's project-cap wait line
+  never showed. Fixed: the flag reaches `dashboard_payload`, the snapshot and `home.js`, and the
+  row's `why` names the cap.
+- Tests added for that flag (payload, snapshot and a `queueWaits` case), for order suggestions
+  (AC10), for no silent or stuck alarm while waiting for a slot (AC9) and for the grant of a run
+  already in flight (AC2).
+- The changed test files and the dashboard payload files, run together: 1346 passed, 1 failed.
+  The failure, `test_tui_queue_tab.py::test_paint_error_keeps_the_app_alive`, passed when its file
+  was run alone (38 passed). `test_dashboard_page_logic.py` passed in an earlier run.
+
 ### As shipped
 
 - The stuck and silent alarms skip a campaign that has `slot_wait` (the field), not every campaign
