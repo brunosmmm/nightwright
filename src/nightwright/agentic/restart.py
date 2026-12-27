@@ -267,6 +267,13 @@ def _resume(cfg, plan, *, by):
                     or park.get("restart_id") != rid or Q.hold_of(st):   # SPEC-0631
                 continue
             to = park.get("resume_to") or "IMPLEMENTING"
+            try:
+                Q._refuse_broken_worktree(st, to)           # SPEC-0768: it stays parked
+            except ValueError as e:
+                Q.journal(cfg, "restart_resume_refused", campaign=cid, error=str(e))
+                plan.setdefault("skipped", []).append(
+                    {"campaign": cid, "state": "PARKED", "why": str(e)})
+                continue
             st["park"] = None
             ev = ("resume", {"to": to, "note": f"{MARK} {rid}", "cap_usd": None,
                              "loops_reset": False})

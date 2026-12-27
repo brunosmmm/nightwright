@@ -130,6 +130,13 @@ campaign, as a ledger note, so a park counts as decided.
 
 An event with no `host` field is local: use the decision table, including `nw queue park` and `nw queue resume`. An event with a `host` field is remote. Do not call `nw queue park`, `nw queue resume`, or any other local queue write for it. A remote park or resume is `nw mailbox send --to steward:<P>@<host> --action park|resume --campaign <id>`. Anything else is plain mail to `steward:<P>@<host>` or `human@<host>`, with no `--action`. Tell the human about `host_mail_rejected` in the turn that event arrives. Do not escalate `host_unreachable` from that event. A delivered `conductor_ping` whose `data.federation` row has `kind` `host_unreachable` is the escalation: the `since` is at least 30 minutes old, and the human gets one line with the host and that `since`.
 
+**A refused resume (SPEC-0768).** `nw queue resume` and both waivers refuse a campaign worktree with
+an unfinished git operation or unmerged files, and, except into `IMPLEMENTING`, `DIVERGENCE_TRIAGE`
+or `QUEUED`, one with uncommitted changes to tracked files. Do not retry it as it is, whatever a row
+below says. Send the worktree repair (finish or abort the operation, commit or discard the changes)
+to a sub-agent, then resume. Where only tracked changes block, you may resume to `IMPLEMENTING`
+instead, if the park allows that target.
+
 | rule id | event `type` | action |
 |---|---|---|
 | `runner_dead` | `runner_dead` | start the loop: `nw queue run --detach` (step 2; a `stop` first is a no-op, "no runner"). With `nw-runner.service` installed (SPEC-0483) systemd restarts a crashed runner by itself and `--detach` / `stop` / `restart` go through `systemctl --user`; a `runner_dead` that lasts past one minute then means the unit gave up (an escalation `runner_unit_failed` is filed) or is stopped: `systemctl --user status nw-runner.service`. If it dies again within minutes, read `nw queue runner-log --tail 30` (a `crash` record carries the error) and escalate |

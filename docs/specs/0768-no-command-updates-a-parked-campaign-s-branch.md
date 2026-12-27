@@ -2,7 +2,7 @@
 id: SPEC-0768
 title: A resume is refused when the campaign's worktree is half merged or holds uncommitted work
 short_title: "Resume refuses a broken worktree"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -85,6 +85,22 @@ leave the campaign parked and finish the tick.
 worktree repair (finish or abort the operation, commit or discard the changes) to a sub-agent, then
 resumes. Where only tracked changes block, it may resume to `IMPLEMENTING` instead.
 
+### As shipped
+
+- The check is `queue._refuse_broken_worktree`; `gitops.operations_in_progress` names the
+  operation. A checkout counts as on disk when `<worktree>/.git` exists.
+- Two more paths leave `PARKED` without going through `apply_resume`, and are checked too: the
+  `config_invalid` recovery in the tick (journals `config_resume_refused`) and the resume phase of
+  `nw queue restart` (journals `restart_resume_refused` and lists the campaign under `skipped`).
+- A refused scheduled auto-resume takes the existing give-up path (`auto_resume_failed`). A refused
+  cost-cap policy resume journals `cost_policy_resume_failed`, on every tick while it stays blocked.
+- In both waivers the spec file's uncommitted text is left to the waiver's own stricter dirty check,
+  so a retry that finds its waiver subsection uncommitted still works.
+- Existing tests that resumed a dirty worktree now expect the refusal: `test_park_apply` (an edit
+  between check and write; a `judgement_undone` park with uncommitted changes), `test_park_rework`
+  (an uncommitted reworked spec), `test_agentic_spec_writer` (a resume after a failed rollback) and
+  `test_agentic_spec_review_loop` (the tick's own dirty check now needs the edit after the resume).
+
 ## Alternatives considered
 
 - **Refuse all uncommitted changes**: would block resuming an interrupted implementer, whose next
@@ -96,21 +112,21 @@ resumes. Where only tracked changes block, it may resume to `IMPLEMENTING` inste
 
 ## Acceptance criteria
 
-- [ ] With an unfinished merge or rebase, or unmerged files, a resume is refused for every target,
+- [x] With an unfinished merge or rebase, or unmerged files, a resume is refused for every target,
       with and without `--yes`. The message names the worktree and the files, and campaign state,
       ledger, decision records and worktree are unchanged.
-- [ ] The same holds for an unfinished cherry-pick, revert, sequence or bisect.
-- [ ] Uncommitted changes to tracked files refuse a resume into `SPEC_WRITING`, `SPEC_REVIEW`,
+- [x] The same holds for an unfinished cherry-pick, revert, sequence or bisect.
+- [x] Uncommitted changes to tracked files refuse a resume into `SPEC_WRITING`, `SPEC_REVIEW`,
       `GATING`, `REVIEWING` or `CLOSING`, naming the files and how to clear them.
-- [ ] The same changes do not refuse a resume into `IMPLEMENTING` or `DIVERGENCE_TRIAGE`, or into
+- [x] The same changes do not refuse a resume into `IMPLEMENTING` or `DIVERGENCE_TRIAGE`, or into
       `QUEUED`, where the open step's rule applies as before.
-- [ ] A clean worktree, one with only untracked files, and a campaign with no checkout on disk
+- [x] A clean worktree, one with only untracked files, and a campaign with no checkout on disk
       resume as before.
-- [ ] A spec-review waiver and an advisory waiver on a blocked worktree are refused before any
+- [x] A spec-review waiver and an advisory waiver on a blocked worktree are refused before any
       decision record or waiver commit is written.
-- [ ] A refused park-judge apply records no applied judgement.
-- [ ] A refused automatic resume leaves the campaign parked, is journaled, and the tick completes.
-- [ ] `skills/nw-conduct/SKILL.md` states the rule under *Skill*.
+- [x] A refused park-judge apply records no applied judgement.
+- [x] A refused automatic resume leaves the campaign parked, is journaled, and the tick completes.
+- [x] `skills/nw-conduct/SKILL.md` states the rule under *Skill*.
 
 ## Test plan
 
@@ -129,6 +145,24 @@ resumes. Where only tracked changes block, it may resume to `IMPLEMENTING` inste
   Nothing is written.
 - **Regression guard:** existing resume, waiver, park-judge and SPEC-0668 open tests pass; the
   queue's gates run the fast, tui and integration suites.
+
+### Test record (2026-12-27)
+
+- `tests/test_queue_resume_worktree.py` (new, 46 tests): passed.
+- Passed after the updates listed under *As shipped*: `test_park_apply`, `test_park_rework`,
+  `test_agentic_spec_writer`, `test_agentic_spec_review_loop`.
+- Also passed, run as the existing resume, waiver, park-judge, restart, auto-resume and SPEC-0668
+  regression set: `test_advisory_waiver`, `test_park_auto`, `test_park_judge`, `test_skills`,
+  `test_identity`, `test_roadmap_map`, `test_queue_conflict_resolve`, `test_dashboard_parked`,
+  `test_tui_queue_tab`, `test_federation_actions`, `test_federation_mail`, `test_campaign_hold`,
+  `test_deferred_park_escalation`, `test_thrash_brakes`, `test_cost_policy_e2e` and the
+  `test_agentic_*` files that resume a campaign.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Manual: no campaign was parked on this machine, so the dry run ran on a copy of a real campaign's
+  state (IDEA-1842, its real clean checkout), set to `PARKED` in a temporary data dir.
+  `uv run nw queue resume <id>` without `--yes` printed the plan, said `not written`, and changed
+  no file in that data dir.
+- The affected tests and the no-regressions suites were left to gating.
 
 ## Rollout / migration
 
@@ -168,11 +202,11 @@ once. A parked campaign with a blocked worktree needs the repair before its next
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

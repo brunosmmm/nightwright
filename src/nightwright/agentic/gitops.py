@@ -457,6 +457,19 @@ def bisect_in_progress(worktree) -> bool:
     return _git_path_exists(worktree, ("BISECT_LOG", "BISECT_START"))
 
 
+def operations_in_progress(worktree) -> list[str]:
+    """The unfinished git operations of `worktree`, by name (SPEC-0768)."""
+    out = ["rebase"] if rebase_in_progress(worktree) else []
+    if sequencer_in_progress(worktree):
+        out += [name for marker, name in (("MERGE_HEAD", "merge"),
+                                          ("CHERRY_PICK_HEAD", "cherry-pick"),
+                                          ("REVERT_HEAD", "revert"), ("sequencer", "sequence"))
+                if _git_path_exists(worktree, (marker,))]
+    if bisect_in_progress(worktree):
+        out.append("bisect")
+    return out
+
+
 def head_ref(worktree) -> str | None:
     """Full ref HEAD is attached to (`refs/heads/x`), or None when detached."""
     r = git(worktree, "symbolic-ref", "-q", "HEAD", check=False)

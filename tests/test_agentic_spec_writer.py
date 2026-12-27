@@ -801,8 +801,12 @@ def test_failed_rollback_parks_at_once_and_a_dirty_worktree_parks_again(tmp_path
     assert park["reason"] == "spec_write_failed"
     assert park["detail"] == "rollback failed; clean the worktree, then resume"
     assert S.read_state(cfg, cid)["counters"].get("spec_write_retries", 0) == 0
+    with pytest.raises(ValueError, match="worktree is dirty"):   # SPEC-0768
+        resume(cfg, cid)
+    _git(wtree(cfg, cid), "checkout", "--", "gates/test.sh")
     resume(cfg, cid)
-    Q.tick(cfg)                                           # still dirty: parked again, no run
+    (wtree(cfg, cid) / "gates/test.sh").write_text("changed\n")
+    Q.tick(cfg)                                           # dirtied again: parked, no run
     park = parked(cfg, cid)
     assert park["reason"] == "spec_write_failed" and "uncommitted changes" in park["detail"]
     assert S.read_state(cfg, cid)["counters"]["runs"] == 1

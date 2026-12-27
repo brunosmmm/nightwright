@@ -269,6 +269,9 @@ def test_resume_and_the_phase_pick_stay_in_the_spec_phase(world):
     (world.wt / REL).write_text(proposed(TICKED))
     world.write_state(pending_brief=None)
     assert Q.worktree_resume_state(world.state(), world.wt) == ("SPEC_REVIEW", None)
+    with pytest.raises(ValueError, match="worktree is dirty"):      # SPEC-0768
+        Q.plan_resume(world.cfg, CID, to="SPEC_REVIEW")
+    _commit(world.wt, REL, proposed(TICKED))
     Q.apply_resume(world.cfg, Q.plan_resume(world.cfg, CID, to="SPEC_REVIEW"))
     assert world.state()["state"] == "SPEC_REVIEW"
 

@@ -204,12 +204,13 @@ def test_the_criteria_rows(world, code, verdict, old, new):
     assert code in world.blocked()
 
 
-@pytest.mark.parametrize("change", [
-    lambda w: (w.wt / REL).write_text(w.spec() + "\nedited\n"),
-    lambda w: w.repark("spec_status"),
-    lambda w: w.write(last_gate={"gate_seq": 9, "ok": True}),
+@pytest.mark.parametrize("change,says", [
+    # SPEC-0768: the worktree check under the lock comes before the blockers
+    (lambda w: (w.wt / REL).write_text(w.spec() + "\nedited\n"), "worktree is dirty"),
+    (lambda w: w.repark("spec_status"), "stale"),
+    (lambda w: w.write(last_gate={"gate_seq": 9, "ok": True}), "stale"),
 ])
-def test_a_change_between_check_and_write_prevents_the_apply(world, monkeypatch, change):
+def test_a_change_between_check_and_write_prevents_the_apply(world, monkeypatch, change, says):
     world.judged()
     write, after = Q._write_decision, []
 
@@ -219,9 +220,8 @@ def test_a_change_between_check_and_write_prevents_the_apply(world, monkeypatch,
         after.append(world.snapshot())
 
     monkeypatch.setattr(Q, "_write_decision", during)
-    with pytest.raises(PA.Blocked) as e:
+    with pytest.raises(ValueError, match=says):
         world.apply()
-    assert "stale" in e.value.codes
     assert [world.snapshot()] == after              # state, ledger, spec, HEAD, decisions
     assert DEC.read(world.cfg, campaign=CID) == []
     st = world.state()
@@ -505,6 +505,10 @@ def test_any_change_since_apply_parks_judgement_undone(world, change):
     for to in ("CLOSING", "IMPLEMENTING"):
         with pytest.raises(ValueError, match="resume to GATING"):
             Q.plan_resume(world.cfg, CID, to=to)
+    if change is _uncommitted:                      # SPEC-0768: GATING takes a clean tree
+        with pytest.raises(ValueError, match="worktree is dirty"):
+            Q.plan_resume(world.cfg, CID)
+        _git(world.wt, "commit", "-q", "-a", "-m", "keep the change")
     Q.apply_resume(world.cfg, Q.plan_resume(world.cfg, CID))
     assert world.state()["state"] == "GATING"
 

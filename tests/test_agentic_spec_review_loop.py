@@ -694,8 +694,9 @@ def test_a_dirty_worktree_wins_over_an_accepted_head(tmp_path, monkeypatch):
                         lambda *a, **k: "disk")
     Q.tick(cfg)
     monkeypatch.setattr(Q, "_replace_spec_at_open_snapshot", real)
-    (wt / SPEC).write_text((wt / SPEC).read_text() + "\nhand edit\n")
+    edited = (wt / SPEC).read_text() + "\nhand edit\n"
     resume(cfg, cid)
+    (wt / SPEC).write_text(edited)          # after the resume: SPEC-0768 refuses a dirty one
     Q.tick(cfg)
     assert parked(cfg, cid)["detail"] == "commit or discard the worktree changes, then resume"
 

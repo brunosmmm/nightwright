@@ -8410,6 +8410,11 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
         with store.item_lock(cfg, st["id"]):
             if _moved_since(cfg, st) or hold_of(store.read_state(cfg, st["id"])):
                 continue
+            try:
+                _refuse_broken_worktree(st, to)             # SPEC-0768
+            except ValueError as e:
+                journal(cfg, "config_resume_refused", campaign=st["id"], error=str(e))
+                continue
             st["park"] = None
             _enter_slot_or_wait(cfg, st, to, "config_recovered", busy=n_busy(), slots=slots)
         # outside the item lock (`record` takes the decisions lock first), and only once resumed
@@ -9493,7 +9498,8 @@ def _cost_policy_parked(cfg, flying, *, busy_count, slots, report) -> list:
         try:
             plan = plan_resume(cfg, cid, by="queue", raise_cap=new_cap,
                                event_note=f"queue: {CP.RULE}")
-        except ValueError:
+        except ValueError as e:                                 # SPEC-0768: e.g. a broken tree
+            journal(cfg, "cost_policy_resume_failed", campaign=cid, error=str(e))
             continue
         plan.update(bump_counters=bumps, extra_events=extra)
         if not _record_queue_decision(cfg, cid, "resume", CP.RULE, rationale, action=action):
@@ -13821,6 +13827,8 @@ def plan_waive_advisory(cfg, campaign, *, by="conductor") -> dict:
         _refuse_rework_waiver(cfg, st, clf, by=by)
         # the preview refuses the actor `--yes` would refuse
         DEC.validate_request("resume", _waiver_rule(st, clf), _WAIVER_LEDGER_NOTE, by)
+        _refuse_broken_worktree(st, clf["target"],          # SPEC-0768
+                                allow={(st.get("spec") or {}).get("rel_path")})
         _refuse_dirty_for_waiver(st, clf, by=by)
     return {"campaign": campaign, "by": by, "classification": clf,
             "park_reason": (st.get("park") or {}).get("reason")}
@@ -13910,6 +13918,7 @@ def _waive_spec_review_finish(cfg, campaign, *, by: str, park_key, request, busy
     with store.item_lock(cfg, campaign):
         _check_same_park(cfg, campaign, park_key, decided=request)
         st = store.read_state(cfg, campaign)
+        _refuse_broken_worktree(st, "IMPLEMENTING")             # SPEC-0768
         worktree = Path(st["repo"]["worktree"])
         spec = st["spec"]
         spec_rel = spec["rel_path"]
@@ -13974,6 +13983,8 @@ def _apply_waive_advisory(cfg, campaign, *, by, busy, slots, landed) -> dict:
             raise ValueError(clf["message"])
         worktree = Path(st["repo"]["worktree"])
         _refuse_rework_waiver(cfg, st, clf, by=by)
+        _refuse_broken_worktree(st, clf["target"],          # SPEC-0768: before any write
+                                allow={(st.get("spec") or {}).get("rel_path")})
         _refuse_dirty_for_waiver(st, clf, by=by)
         spec_rel = st["spec"]["rel_path"]
         request = DEC.validate_request("resume", _waiver_rule(st, clf), _WAIVER_LEDGER_NOTE, by)
@@ -14064,6 +14075,7 @@ def _apply_waive_advisory(cfg, campaign, *, by, busy, slots, landed) -> dict:
                 "classification": clf, "state": st}
     if spec_review_request is not None:
         _check_same_park(cfg, campaign, park_key)
+        _refuse_broken_worktree(store.read_state(cfg, campaign), "IMPLEMENTING")    # SPEC-0768
         _write_decision(cfg, campaign, spec_review_request)
         landed["wrote"] = True
         st = _waive_spec_review_finish(cfg, campaign, by=by, park_key=park_key,
@@ -14107,6 +14119,47 @@ def _refuse_rework_target(cid: str, state: dict, target: str) -> None:
                          f"SPEC_REVIEW, or undo the rework, not {target}")
 
 
+# SPEC-0768: the next step of these takes up uncommitted changes, or (QUEUED) rules on them itself
+_DIRTY_RESUME_TARGETS = frozenset({"IMPLEMENTING", "DIVERGENCE_TRIAGE", "QUEUED"})
+
+
+def _refuse_broken_worktree(state: dict, target: str, *, allow=()) -> None:
+    """SPEC-0768: ValueError when the campaign's checkout cannot take a resume to `target`: an
+    unfinished git operation or unmerged files (every target), or uncommitted changes to tracked
+    files (all but `_DIRTY_RESUME_TARGETS`; `allow`: paths a waiver commits itself). A campaign
+    with no checkout on disk is not checked."""
+    path = (state.get("repo") or {}).get("worktree")
+    if not path or not (Path(path) / ".git").exists():
+        return
+    cid = state["id"]
+    try:
+        ops = git.operations_in_progress(path)
+        entries = git.git(path, "ls-files", "-u", "-z").stdout.split("\0")
+        unmerged = sorted({e.split("\t", 1)[1] for e in entries if "\t" in e})
+        changed = sorted(git.status_porcelain_paths(path, untracked=False) - set(unmerged))
+    except GitError as e:
+        raise ValueError(f"{cid}: cannot tell whether the worktree is dirty or half done: "
+                         f"{path}: {e.tail or e}") from e
+    if not ops and not unmerged and (target in _DIRTY_RESUME_TARGETS
+                                     or not set(changed) - set(allow)):
+        return
+    found = [f"an unfinished {' and '.join(ops)}"] if ops else []
+    if unmerged:
+        found.append(f"unmerged files: {', '.join(unmerged)}")
+    if changed:
+        found.append(f"uncommitted changes to tracked files: {', '.join(changed)}")
+    if ops:
+        what, clear = "is half done", "finish or abort the operation"
+    elif unmerged:
+        what, clear = "has unmerged files", "resolve and commit them, or discard them"
+    else:
+        what = "is dirty"
+        clear = ("commit or discard the changes, or resume to IMPLEMENTING where the park "
+                 "allows that target, which takes them up")
+    raise ValueError(f"{cid}: cannot resume to {target}: worktree {what}: {path} has "
+                     f"{'; '.join(found)}. To clear it, {clear}.")
+
+
 def plan_resume(cfg, campaign, *, to=None, note=None, raise_cap=None, reset_loops=False,
                 by="human", auto_rule=None, event_note=None, decision=None,
                 skip_allowlist=False) -> dict:
@@ -14127,6 +14180,7 @@ def plan_resume(cfg, campaign, *, to=None, note=None, raise_cap=None, reset_loop
     if target not in RESUMABLE_STATES:
         raise ValueError(f"cannot resume to {target!r}; one of {', '.join(RESUMABLE_STATES)}")
     _refuse_rework_target(campaign, st, target)
+    _refuse_broken_worktree(st, target)                    # SPEC-0768: the dry run shows it
     waits = target in SLOT_STATES and _active_count(cfg) >= slots_for(cfg)
     return {"campaign": campaign, "from": "PARKED", "to": target, "note": note,
             "raise_cap": raise_cap, "reset_loops": bool(reset_loops),
@@ -14139,7 +14193,10 @@ def apply_resume(cfg, plan: dict, *, busy=None, slots=None) -> dict:
     cid, by = plan["campaign"], plan.get("by") or "human"
     if plan.get("expect_park"):             # SPEC-0540: resume this park only, not a later one
         _check_same_park(cfg, cid, plan["expect_park"])
-    _refuse_held(cid, store.read_state(cfg, cid), by)     # before a decision is recorded
+    cur = store.read_state(cfg, cid)
+    _refuse_held(cid, cur, by)                            # before a decision is recorded
+    if cur.get("state") == "PARKED":                      # SPEC-0768: as is this
+        _refuse_broken_worktree(cur, plan["to"])
     _write_decision(cfg, cid, plan.get("decision"))
     if plan.get("expect_park"):
         plan["decision_written"] = bool(plan.get("decision"))
@@ -14147,6 +14204,8 @@ def apply_resume(cfg, plan: dict, *, busy=None, slots=None) -> dict:
         if plan.get("expect_park"):
             _check_same_park(cfg, cid, plan["expect_park"], decided=plan.get("decision"))
         st = store.read_state(cfg, cid)
+        if st.get("state") == "PARKED":     # SPEC-0768: the tree may have broken since the plan
+            _refuse_broken_worktree(st, plan["to"])
         if plan.get("under_lock"):          # SPEC-0719: re-check, then record in the same write
             plan["under_lock"](st)
         if st.get("state") != "PARKED":
