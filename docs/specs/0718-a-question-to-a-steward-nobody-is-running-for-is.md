@@ -269,6 +269,9 @@ to each. `skills/nw-steward/SKILL.md`: answer with `--re`.
   other tests that render the queue list, `tests/test_completion.py` and the new tests: 1861 passed
   and 1 failed (a pinned JS test count), fixed; `tests/test_dashboard_parked.py` and
   `tests/test_dashboard_page_logic.py` then passed (61). The affected selection is left to the gates.
+- After the second gate run (a failing open-records read of escalations also failed the parks
+  section, SPEC-0403; fixed): `tests/test_dashboard_snapshot.py`, `test_steward_questions.py`,
+  `test_dashboard_inbox.py`, `test_dashboard_parked.py` and `test_agentic_dashboard.py`: 152 passed.
 
 ### As shipped
 

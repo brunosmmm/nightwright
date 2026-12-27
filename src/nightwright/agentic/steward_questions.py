@@ -378,8 +378,12 @@ def waits_for(cfg, st: dict, owner: str, rows: dict, due: dict, *, answered=None
         out["followed"] = E.reader_holder(cfg, "conductor") is not None
     if silent and silent.get("status") == "open":
         out["escalation_id"] = silent["id"]
-    elif out["who"] == "human" and (rec := ESC.open_for(cfg, cid)):
-        out["escalation_id"] = rec["id"]
+    elif out["who"] == "human":
+        # not `open_for`: it reads the open records alone, and a failing open-records read must
+        # fail only the escalations section, not the payload the parks come from (SPEC-0403)
+        rec = next((r for r in ESC.list_all(cfg) if r.get("status") == "open"
+                    and r.get("campaign") == cid and ESC._live(cfg, r)), None)
+        out["escalation_id"] = rec["id"] if rec else None
     return out
 
 
