@@ -191,6 +191,11 @@ tests/test_park_apply.py tests/test_dashboard_parked.py tests/test_agentic_perso
 tests/test_agentic_persona_registry.py tests/test_agentic_persona_defs.py` — 329 passed.
 `python3 tools/test_tiers.py --check` exits 0. The affected tests are left to gating.
 
+Loop 1: the loop gate found one stale assertion, the key set of `review_context` in
+`tests/test_spec_review_store.py`, which now holds `approval_rules` and `human_notes` (Design §4).
+`uv run pytest -q tests/test_spec_review_store.py` — 23 passed. That gate stopped at its first
+failure; the affected tests it did not reach are left to gating.
+
 - AC1: `tests/test_approval_rules.py::test_rules_file_states_the_rule`
 - AC2: `tests/test_approval_rules.py::test_a_campaign_prompt_holds_the_rules_exactly_once[spec_writer]`
 - AC3: `tests/test_approval_rules.py::test_a_campaign_prompt_holds_the_rules_exactly_once[spec_reviewer]`,

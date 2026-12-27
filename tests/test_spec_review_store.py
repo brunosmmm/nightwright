@@ -252,7 +252,8 @@ def test_outbound_spec_unloadable_project_falls_back_to_meta_tools_root(   # SPE
 def test_review_context_keys_and_payload_rejects_must_fix(tmp_path):
     repo, cfg = _setup(tmp_path, [])
     ctx = SR.review_context(_spec(repo), "SPEC-0001", idea_text="idea", root=repo)
-    assert set(ctx) == {"spec_id", "spec_rel_path", "spec_text", "schema_text", "idea_text"}
+    assert set(ctx) == {"spec_id", "spec_rel_path", "spec_text", "schema_text", "idea_text",
+                        "approval_rules", "human_notes"}
     assert ctx["spec_rel_path"] == "docs/specs/0001-trivial.md" and ctx["idea_text"] == "idea"
     with pytest.raises(ValueError, match="must_fix"):
         SR.review_payload("SPEC-0001", "abc", model="m", cost_usd=0.1, verdict=MUST_FIX, root=repo)
