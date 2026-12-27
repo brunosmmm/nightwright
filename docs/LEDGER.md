@@ -410,7 +410,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0714](./specs/0714-all-test-suites-in-parallel-at-every-close.md) | Every close that changes code runs the fast, tui and integration suites in parallel, and reruns only failing tests once | feature | in-progress | M9: agentic workflow | 2026-12-26 |
-| [SPEC-0723](./specs/0723-nwfug-idea-1697-20261226-4715-spec-0707-review.md) | Test the untested branches of amend mode's link-idea lookup (SPEC-0707 review follow-ups) | feature | accepted | — | 2026-12-27 |
 
 ## Done
 
@@ -1050,6 +1049,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0718](./specs/0718-a-question-to-a-steward-nobody-is-running-for-is.md) | A park question a steward does not answer goes to the human | feature | done | — | 2026-12-27 |
 | [SPEC-0719](./specs/0719-applying-park-judgements-an-optional-auto-mode.md) | Applying park judgements by hand: apply and undo the park judge's implement and defer choices | feature | done | — | 2026-12-27 |
 | [SPEC-0721](./specs/0721-a-runaway-child-dies-alone.md) | A runaway child process dies alone: a memory limit on local gates and persona runs, and a runner unit that survives an out-of-memory kill | feature | done | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0723](./specs/0723-nwfug-idea-1697-20261226-4715-spec-0707-review.md) | Test the untested branches of amend mode's link-idea lookup (SPEC-0707 review follow-ups) | feature | done | — | 2026-12-27 |
 
 ## Superseded / rejected
 

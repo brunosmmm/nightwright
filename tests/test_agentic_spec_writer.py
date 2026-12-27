@@ -1231,12 +1231,15 @@ def test_amend_mode_rules_and_frontmatter_guard(tmp_path, monkeypatch):
     assert probs == ["front matter: owner was removed (an amend may change only `updated`)"]
 
 
-def _spec_idea(cfg, *, epic="SPEC-0100", text="the spec's idea"):
-    """An org idea linked to the amended spec through `:SPEC:`, older than the spec."""
+def _spec_idea(cfg, *, epic="SPEC-0100", text="the spec's idea", spec="SPEC-0005",
+               created="[2026-10-20 Tue 10:00]", project=None):
+    """An org idea linked to the amended spec through `:SPEC:` (unless `spec` is None), by
+    default older than the spec."""
     from nightwright import org as ORG
     _, _, iid = OW.add_idea(cfg, text)
-    for key, value in (("CREATED", "[2026-10-20 Tue 10:00]"), ("SPEC", "SPEC-0005"),
-                       ("EPIC", epic)):
+    for key, value in (("CREATED", created), ("SPEC", spec), ("EPIC", epic), ("PROJECT", project)):
+        if value is None:
+            continue
         ORG.invalidate_tasks_cache()
         OW.set_property(cfg, Q._idea_task(cfg, iid), key, value)
     ORG.invalidate_tasks_cache()
@@ -1249,16 +1252,18 @@ def _lacking(**links):
     return amended(fm={"updated": "2026-10-27", **links}, drop_fm=drop)
 
 
-def _amend_spec_campaign(tmp_path, monkeypatch, ideas):
+def _amend_spec_campaign(tmp_path, monkeypatch, ideas, *, names_idea=False):
     """SPEC-0707: a spec campaign (no `state["idea"]`) amending a spec without link lines, with
-    the org ideas `ideas(cfg)` creates."""
+    the org ideas `ideas(cfg)` creates. With `names_idea`, `ideas(cfg)` returns one id and the
+    spec has it as its `source_idea` (SPEC-0723)."""
     repo = make_project(tmp_path, with_epic=True)
-    _write(repo, AMEND_PATH, _spec_md(5, None, status="accepted",
-                                      drop_fm=("source_idea", "parent")))
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", "an accepted spec without links")
     cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
     made = ideas(cfg)
+    drop = ("parent",) if names_idea else ("source_idea", "parent")
+    _write(repo, AMEND_PATH, _spec_md(5, made if names_idea else None, status="accepted",
+                                      drop_fm=drop))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "an accepted spec without links")
     from test_agentic_e2e import added, write_review
     write_review(cfg, repo / AMEND_PATH, "SPEC-0005", "revise", findings=AMEND_FINDINGS)
     cid = added(cfg, monkeypatch, "SPEC-0005")
@@ -1301,6 +1306,84 @@ def test_amend_without_one_spec_idea(tmp_path, monkeypatch, claimants):
     else:
         assert "`source_idea: none` and `parent: none`" in rules
         assert st["counters"].get("spec_write_retries", 0) == 0
+
+
+def test_amend_takes_the_parent_from_the_spec_source_idea(tmp_path, monkeypatch):
+    """SPEC-0723: the spec names its idea, which no `:SPEC:` scan would find."""
+    cfg, cid, iid = _amend_spec_campaign(
+        tmp_path, monkeypatch, lambda cfg: _spec_idea(cfg, spec=None), names_idea=True)
+    script(tmp_path, [_lacking(source_idea=iid, parent="none"),
+                      _lacking(source_idea=iid, parent="SPEC-0100")])
+    Q.tick(cfg)
+    Q.tick(cfg)                                                 # the false `none` is rejected
+    st = S.read_state(cfg, cid)
+    assert st["counters"]["spec_write_retries"] == 1
+    assert "it must be 'SPEC-0100'" in "\n".join(st["pending_brief"]["write_problems"])
+    Q.tick(cfg)
+    assert "parent: SPEC-0100\n" in (wtree(cfg, cid) / AMEND_PATH).read_text()
+    assert S.read_state(cfg, cid)["state"] != "PARKED"
+
+
+@pytest.mark.parametrize("other", [{"created": "[2026-10-26 Mon 10:00]"}, {"project": "Elsewhere"}],
+                         ids=["newer", "other-project"])
+def test_amend_ignores_an_idea_that_cannot_claim_the_spec(tmp_path, monkeypatch, other):
+    """SPEC-0723: a second idea naming the spec is no claimant when it is newer than the spec or
+    belongs to another project."""
+    def ideas(cfg):
+        iid = _spec_idea(cfg)
+        _spec_idea(cfg, text="not a claimant", epic="SPEC-0200", **other)
+        return iid
+
+    cfg, cid, iid = _amend_spec_campaign(tmp_path, monkeypatch, ideas)
+    script(tmp_path, [_lacking(source_idea=iid, parent="SPEC-0100")])
+    Q.tick(cfg)
+    Q.tick(cfg)
+    st = S.read_state(cfg, cid)
+    assert st["state"] != "PARKED", st.get("park")
+    assert st["counters"].get("spec_write_retries", 0) == 0
+    text = (wtree(cfg, cid) / AMEND_PATH).read_text()
+    assert f"source_idea: {iid}\n" in text and "parent: SPEC-0100\n" in text
+
+
+def _link_idea_fx(tmp_path, spec_text):
+    """SPEC-0723: `(cfg, state, worktree)` for a direct `_amend_link_idea` call, the worktree
+    holding `spec_text` as the amended spec (None: no file)."""
+    repo = make_repo(tmp_path)
+    if spec_text is not None:
+        _write(repo, AMEND_PATH, spec_text)
+    cfg = make_cfg(tmp_path, repo, script(tmp_path, []))
+    return cfg, {"spec": {"id": "SPEC-0005", "rel_path": AMEND_PATH}}, repo
+
+
+def test_amend_link_idea_is_unknown_for_an_ambiguous_source_idea(tmp_path, monkeypatch):
+    fx = _link_idea_fx(tmp_path, _spec_md(5, "IDEA-1", drop_fm=("parent",)))
+    monkeypatch.setattr(Q.SP, "source_idea_task",
+                        lambda cfg, fm: (None, "flag-ambiguous: two ideas"))
+    assert Q._amend_link_idea(*fx) == {"unknown": True}
+
+
+def test_amend_link_idea_is_unknown_for_an_unreadable_spec(tmp_path):
+    assert Q._amend_link_idea(*_link_idea_fx(tmp_path, None)) == {"unknown": True}
+
+
+def test_amend_link_idea_is_unknown_when_ideas_cannot_be_read(tmp_path, monkeypatch):
+    def unreadable(cfg):
+        raise OSError("cannot read the ideas")
+
+    fx = _link_idea_fx(tmp_path, _spec_md(5, None, drop_fm=("source_idea",)))
+    monkeypatch.setattr(Q, "_ideas", unreadable)
+    assert Q._amend_link_idea(*fx) == {"unknown": True}
+
+
+def test_amend_link_idea_is_empty_when_no_idea_carries_the_source_idea(tmp_path):
+    fx = _link_idea_fx(tmp_path, _spec_md(5, "IDEA-999", drop_fm=("parent",)))
+    assert Q._amend_link_idea(*fx) == {}
+
+
+def test_amend_link_idea_does_not_look_past_source_idea_none(tmp_path):
+    fx = _link_idea_fx(tmp_path, _spec_md(5, None, drop_fm=("parent",)))
+    _spec_idea(fx[0])
+    assert Q._amend_link_idea(*fx) == {}
 
 
 def test_amend_body_and_updated_only_is_valid(tmp_path, monkeypatch):
