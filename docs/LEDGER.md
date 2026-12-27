@@ -435,7 +435,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0796](./specs/0796-pictures-in-specs-step-3-the-dashboard-draws.md) Pictures in specs, step 3a: the dashboard draws an idea's part line and pictures — done
   - [x] [SPEC-0800](./specs/0800-pictures-in-specs-step-3b-the-dashboard-shows-a.md) Pictures in specs, step 3b: the dashboard shows a project's system map — done (pending post-merge: AC12)
   - [x] [SPEC-0801](./specs/0801-pictures-on-a-phone-start-too-far-right-and-are.md) Pictures on a phone start at the left edge and are not cut off — done
-  - [ ] [SPEC-0805](./specs/0805-system-map-place-the-boxes-as-in-the-approved.md) System map: place the boxes as in the approved mockup — proposed
+  - [ ] [SPEC-0805](./specs/0805-system-map-place-the-boxes-as-in-the-approved.md) System map: place the boxes as in the approved mockup — accepted
 
 ## Active & planned
 
@@ -468,7 +468,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
-| [SPEC-0805](./specs/0805-system-map-place-the-boxes-as-in-the-approved.md) | System map: place the boxes as in the approved mockup | feature | proposed | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0805](./specs/0805-system-map-place-the-boxes-as-in-the-approved.md) | System map: place the boxes as in the approved mockup | feature | accepted | M9: agentic workflow | 2026-12-27 |
 
 ## Done
 

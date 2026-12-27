@@ -2,9 +2,10 @@
 id: SPEC-0805
 title: "System map: place the boxes as in the approved mockup"
 short_title: "System map placed as in the mockup"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1943
 parent: SPEC-0785
 kind: feature
