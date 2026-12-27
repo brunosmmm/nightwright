@@ -10,7 +10,7 @@ kind: feature
 milestone: "M9: agentic workflow"
 tags: [agentic, queue, scheduling]
 source_idea: IDEA-1635
-parent: none
+parent: SPEC-0651
 ---
 
 ## Context

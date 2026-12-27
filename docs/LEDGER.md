@@ -343,19 +343,22 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) Flow V5a: per-loop artifact dataflow summary on the review edges — done
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
   - [x] [SPEC-0716](./specs/0716-dashboard-pages-open-empty-after-a-quiet-spell.md) Dashboard: after a quiet spell, show the last data at once, marked as old — done
-- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (11/11 done · 9 breakdown open · 11 remainders open)
+- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (14/14 done · 9 breakdown open · 13 remainders open)
   - [x] [SPEC-0655](./specs/0655-a-runner-restart-after-a-merge-does-not-wait-for.md) A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them — done
+  - [x] [SPEC-0664](./specs/0664-see-where-campaign-time-goes-working-against.md) See where campaign time goes: working against waiting, split by cause, per campaign and project — done
   - [x] [SPEC-0665](./specs/0665-split-scope-silently-disappears-when-the-queue-s.md) Split remainders are accounted: an epic cannot close over open scope — done
   - [x] [SPEC-0666](./specs/0666-gate-slot-grant-ignores-campaign-priority-a-pri-2.md) Gate slots and campaign slots are granted by priority, then wait time — done
   - [x] [SPEC-0668](./specs/0668-a-campaign-queued-after-another-dependency-starts.md) A campaign that reopens its existing checkout rebases it onto the current base before the next step — done
   - [x] [SPEC-0669](./specs/0669-detect-bad-queue-ordering-in-active-projects-and.md) Record who set each wait and priority, and why — done
+  - [x] [SPEC-0671](./specs/0671-forecast-when-each-queued-and-running-campaign.md) Forecast when each queued and running campaign will land, in the CLI — done
+  - [x] [SPEC-0678](./specs/0678-spec-0229-code-changed-drain-starves-freshly.md) While a running close already blocks a code-change restart, the runner still starts gates, spec writers and spec reviews, and says why other steps wait — done
   - [x] [SPEC-0679](./specs/0679-a-green-manual-sentinel-run-nw-queue-sentinel-run.md) A manual sentinel run also runs the cadence job that opened the red episode, so a green base ends it — done
   - [x] [SPEC-0680](./specs/0680-sentinel-runs-are-starved-and-restarted-by-merge.md) A sentinel or cadence run that a red episode waits on is not starved: it starts despite waiting campaigns, ranks first for a gate slot and is retried soon after a failure — done
   - [x] [SPEC-0701](./specs/0701-someone-owns-a-person-s-order-until-it-is-live.md) Someone owns a person's order until it is live: the order register and live status — done
   - [x] [SPEC-0708](./specs/0708-a-red-base-holds-merges-until-it-is-green.md) A red base holds merges until it is green, whatever else lands on it — done
   - [x] [SPEC-0714](./specs/0714-all-test-suites-in-parallel-at-every-close.md) Every close that changes code runs the fast, tui and integration suites in parallel, and reruns only failing tests once — done
   - [x] [SPEC-0718](./specs/0718-a-question-to-a-steward-nobody-is-running-for-is.md) A park question a steward does not answer goes to the human — done
-- **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (11/12 done · 6 remainders open)
+- **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · accepted · (12/12 done · 6 remainders open)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
   - [x] [SPEC-0682](./specs/0682-show-an-idea-and-its-spec-together-everywhere.md) Project tag and both numbers on the queue, campaign and ideas terminal surfaces — done
@@ -367,7 +370,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0706](./specs/0706-roadmap-ideas-bounded-group-folded-idea-chains.md) Roadmap ideas: bounded group, folded idea chains, hover card — done
   - [x] [SPEC-0707](./specs/0707-require-idea-and-epic-links-in-specs.md) Require idea and epic links in specs — done
   - [x] [SPEC-0709](./specs/0709-roadmap-selector-headings-epic-labels-as.md) Roadmap: project buttons, headings and epic labels as approved — done
-  - [ ] [SPEC-0725](./specs/0725-roadmap-show-an-open-idea-inside-the-epic-it.md) Roadmap: show an open idea inside the epic it names, and stop listing closed ideas as open — accepted
+  - [x] [SPEC-0725](./specs/0725-roadmap-show-an-open-idea-inside-the-epic-it.md) Roadmap: show an open idea inside the epic it names, and stop listing closed ideas as open — done
 - **[SPEC-0694](./specs/0694-speed-the-nw-cli-on-large-data.md) — Speed the nw CLI on large data** · in-progress · (4/6 done · 2 breakdown open · 1 remainders open)
   - [x] [SPEC-0695](./specs/0695-event-log-reads-bounded-by-what-is-new.md) Event log: append, idle poll and followers read only what is new — done
   - [ ] [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) Ideas and specs commands read each spec and org file once — in-progress
@@ -410,7 +413,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) | Ideas and specs commands read each spec and org file once | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
-| [SPEC-0725](./specs/0725-roadmap-show-an-open-idea-inside-the-epic-it.md) | Roadmap: show an open idea inside the epic it names, and stop listing closed ideas as open | feature | accepted | M9: agentic workflow | 2026-12-27 |
 
 ## Done
 
@@ -1053,6 +1055,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0721](./specs/0721-a-runaway-child-dies-alone.md) | A runaway child process dies alone: a memory limit on local gates and persona runs, and a runner unit that survives an out-of-memory kill | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0722](./specs/0722-apply-and-undo-the-rework-park-judgement.md) | Apply and undo the rework park judgement | feature | done | — | 2026-12-27 |
 | [SPEC-0723](./specs/0723-nwfug-idea-1697-20261226-4715-spec-0707-review.md) | Test the untested branches of amend mode's link-idea lookup (SPEC-0707 review follow-ups) | feature | done | — | 2026-12-27 |
+| [SPEC-0725](./specs/0725-roadmap-show-an-open-idea-inside-the-epic-it.md) | Roadmap: show an open idea inside the epic it names, and stop listing closed ideas as open | feature | done | M9: agentic workflow | 2026-12-27 |
 
 ## Superseded / rejected
 

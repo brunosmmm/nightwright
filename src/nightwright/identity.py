@@ -703,7 +703,8 @@ class Index:
         for task in self._all_ideas():
             if not self.idea_specs.get(id(task)) and names(None, task) \
                     and self._claimed(task) not in listed:      # its work is already counted
-                state = {"PROMOTED": "finished", "DROPPED": "dropped"}.get(task.state, "open")
+                state = {"PROMOTED": "finished", "DROPPED": "dropped",
+                         "RESEARCHED": "dropped"}.get(task.state, "open")
                 out.append({"record": self._idea_record(task), "state": state})
         return out
 

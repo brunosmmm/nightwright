@@ -11,7 +11,7 @@ milestone: "M9: agentic workflow"
 tags: [agentic, queue, scheduling]
 depends_on: [SPEC-0664]
 source_idea: IDEA-1636
-parent: none
+parent: SPEC-0651
 ---
 
 ## Context

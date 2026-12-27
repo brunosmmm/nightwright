@@ -235,6 +235,43 @@ def test_spec_0651_and_an_outbox_epic(store):
     assert (out["row"], out["finished"], out["total"]) == ("none", 0, 0)
 
 
+def test_an_open_idea_is_an_item_of_the_unfinished_epic_it_names(store):
+    store.epic("SPEC-0100", "existing IDEA-1002", "existing IDEA-1006")
+    store.epic("SPEC-0200", status="done")
+    store.epic("SPEC-0300", status="rejected")
+    store.idea("IDEA-1001", epic="SPEC-0100", project=BW)           # by `:EPIC:`
+    store.idea("IDEA-1002", project=BW)                             # by the Breakdown only
+    store.idea("IDEA-1003", project=BW)                             # no epic
+    store.idea("IDEA-1004", epic="SPEC-0200", project=BW)           # a done epic
+    store.idea("IDEA-1005", epic="SPEC-0300", project=BW)           # a rejected epic
+    store.idea("IDEA-1006", epic="SPEC-0200", project=BW)           # two epics: conflict
+
+    doc = build(store)
+    got = items(doc)
+    assert sorted(got) == [f"{BW}/IDEA-1001", f"{BW}/IDEA-1002"]
+    for item in got.values():
+        assert (item["kind"], item["section"], item["epic"], item["holds"]) == (
+            "idea", "idea", f"{MT}/SPEC-0100", 0)
+    assert sorted(i["id"] for i in doc["ideas"]) == [f"IDEA-100{n}" for n in (3, 4, 5, 6)]
+    assert [(p["name"], p["items"], p["ideas"]) for p in doc["projects"]] == [(BW, 2, 4)]
+
+
+def test_a_researched_idea_is_closed_and_dropped_from_its_epic(store):
+    store.epic("SPEC-0100")
+    store.idea("IDEA-1001", state="RESEARCHED", epic="SPEC-0100")
+    store.idea("IDEA-1002", state="RESEARCHED", after="IDEA-1003")
+    store.idea("IDEA-1003", epic="SPEC-0100")
+    store.spec("SPEC-0001", depends_on=["IDEA-1001"])
+
+    doc = build(store)
+    got = items(doc)
+    assert sorted(got) == [f"{MT}/SPEC-0001", "not recorded/IDEA-1003"]
+    assert got[f"{MT}/SPEC-0001"]["other_waits"] == [{"ref": "IDEA-1001", "why": "not on the map"}]
+    assert doc["ideas"] == []
+    epic = by_key(doc["map"]["epics"])[f"{MT}/SPEC-0100"]
+    assert (epic["finished"], epic["dropped"], epic["total"]) == (0, 1, 1)
+
+
 def test_ideas_and_projects(store):
     store.idea("IDEA-1001", created="2026-12-01", title="old", project=BW)
     store.idea("IDEA-1002", created="2026-12-01", title="nwfu:abc a finding", explored="2")

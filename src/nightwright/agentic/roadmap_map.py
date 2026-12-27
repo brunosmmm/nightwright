@@ -14,7 +14,7 @@ from . import queue as Q
 from . import roadmap_view as RV
 from . import store
 
-IDEA_CLOSED = ("PROMOTED", "EXPORTED", "SHIPPED", "DROPPED")
+IDEA_CLOSED = ("PROMOTED", "EXPORTED", "SHIPPED", "DROPPED", "RESEARCHED")
 SPEC_DROPPED = ("rejected", "superseded")
 TITLE_MAX = 160
 _FOLLOW_UP = (FU.MARKER, FU.GROUP_MARKER, FU.LEGACY_MARKER, FU.LEGACY_GROUP_MARKER)
@@ -219,7 +219,10 @@ def _items(m: _Map, rows: dict) -> list[dict]:
                 joined |= {piece, target}
     on_map = set(m.live) | joined
     on_map |= {p for p in specs if not _is_epic(m, p)}
-    on_map |= {p for p in ideas if p in found}
+    # SPEC-0725: an idea that names an unfinished epic is part of it (the resolver names only
+    # `kind: epic` specs, so `none`, `not recorded` and `conflict` never match)
+    on_map |= {p for p in ideas
+               if p in found or (records[p][0]["epic_project"], records[p][0]["epic"]) in m.unfinished}
 
     by_campaign = {row["campaign"]: row for row in rows.values() if row["campaign"]}
     items = {p: _item(m, p, records[p], rows, by_campaign) for p in on_map}

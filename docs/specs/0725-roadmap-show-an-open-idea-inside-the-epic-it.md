@@ -2,7 +2,7 @@
 id: SPEC-0725
 title: "Roadmap: show an open idea inside the epic it names, and stop listing closed ideas as open"
 short_title: "Roadmap ideas inside their epic"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -118,21 +118,21 @@ files changes. `docs/LEDGER.md` is regenerated.
 
 ## Acceptance criteria
 
-- [ ] An open idea with no spec, no wait and no campaign that names an unfinished epic, by `:EPIC:`
+- [x] An open idea with no spec, no wait and no campaign that names an unfinished epic, by `:EPIC:`
       or by the epic's Breakdown, is in `map.items` with `kind` `idea` and that `epic`, and is not
       in `ideas`.
-- [ ] An open idea with no epic, a closed epic or conflicting epics, and no wait and no campaign,
+- [x] An open idea with no epic, a closed epic or conflicting epics, and no wait and no campaign,
       is in `ideas` and not in `map.items`.
-- [ ] The project's `items` and `ideas` counts include each moved idea under `items` only.
-- [ ] In the page model, such an idea is in its epic's lane when the epic has one, and otherwise in
+- [x] The project's `items` and `ideas` counts include each moved idea under `items` only.
+- [x] In the page model, such an idea is in its epic's lane when the epic has one, and otherwise in
       "No dependencies" with that epic as its own.
-- [ ] A `RESEARCHED` idea with no spec and no campaign is in neither `map.items` nor `ideas`, even
+- [x] A `RESEARCHED` idea with no spec and no campaign is in neither `map.items` nor `ideas`, even
       when it names an epic or has a wait.
-- [ ] An item that waits on a researched idea has it in `other_waits` as `not on the map`.
-- [ ] A researched idea of an epic is counted in that epic's `dropped`, not in its `total`.
-- [ ] SPEC-0664, SPEC-0671 and SPEC-0678 have `parent: SPEC-0651`, and `python3 tools/spec_lint.py`
+- [x] An item that waits on a researched idea has it in `other_waits` as `not on the map`.
+- [x] A researched idea of an epic is counted in that epic's `dropped`, not in its `total`.
+- [x] SPEC-0664, SPEC-0671 and SPEC-0678 have `parent: SPEC-0651`, and `python3 tools/spec_lint.py`
       exits 0 with the ledger regenerated.
-- [ ] No file under `src/nightwright/agentic/dashboard/static/` changes.
+- [x] No file under `src/nightwright/agentic/dashboard/static/` changes.
 
 ## Test plan
 
@@ -154,6 +154,19 @@ files changes. `docs/LEDGER.md` is regenerated.
 - **Regression guard:** `tests/test_roadmap_view.py`, `tests/test_dashboard_roadmap.py` and
   `tests/test_dashboard_roadmap_actions.py` pass, as does the queue's close gate.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_roadmap_map.py tests/test_dashboard_page_logic.py
+  tests/test_roadmap_view.py tests/test_dashboard_roadmap.py tests/test_dashboard_roadmap_actions.py`:
+  159 passed. The new `model` case was also run under `node --test` with the built fixture
+  (1 passed, not skipped).
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
+- Manual, `uv run nw queue roadmap --json` on the branch: SPEC-0651 has no open idea without a
+  spec today (its one open member is a spec), so that check holds with nothing to move. Over all
+  epics, 122 open ideas with no spec name an unfinished epic: all are in `map.items` with that
+  epic's key and none is in `ideas`. No researched idea (18) is in either.
+- The affected tests and the other suites are left to the queue's gates.
+
 ## Rollout / migration
 
 One change; no stored data moves. The roadmap reads the new rule at its next build.
@@ -164,11 +177,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

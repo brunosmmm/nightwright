@@ -1905,6 +1905,21 @@ test("model: lanes and No dependencies go parked, running, queued, then the rest
   assert.deepEqual(view.quiet.map(id), ["q3", "q4", "q2", "q0", "q1"]);
 });
 
+test("model: an epic's idea is in its lane, else in No dependencies as its own", ROAD_SKIP, () => {
+  const epic = (id) => ({ key: `${MT}/${id}`, project: MT, id, title: id, short_title: id,
+    finished: 0, started: 0, dropped: 0, total: 2, row: "none" });
+  const of = (id) => ({ epic: `${MT}/${id}` });
+  const idea = (id, e) => mapItem(id, { kind: "idea", section: "idea", idea_id: id, spec_id: "none", ...of(e) });
+  const items = [mapItem("S1", of("E1")), mapItem("S2", { needs: ["S1"], ...of("E1") }), idea("I1", "E1"),
+    mapItem("S3", { section: "can_start", ...of("E2") }), idea("I2", "E2")];
+  const m = LANES.model({ ...mapped(), sections: [], map: { items, epics: [epic("E1"), epic("E2")] } }, MT);
+  const view = m.views[0], keys = (...ids) => ids.map((id) => `${MT}/${id}`);
+  assert.deepEqual(view.lanes.map((l) => l.ids.slice().sort()), [keys("I1", "S1", "S2")]);
+  assert.deepEqual(view.quiet.slice().sort(), keys("I2", "S3"));
+  assert.deepEqual(keys("I1", "I2").map((k) => m.blocks.get(k).own), keys("E1", "E2"));
+  assert.deepEqual(view.cards.map((c) => c.epic.id), ["E2"], "the quiet epic keeps its card");
+});
+
 /* ---- SPEC-0706: ideas without a spec, folded idea chains, the hover card and the key ---- */
 
 const ideasDoc = () => roadDocs().ideas;
