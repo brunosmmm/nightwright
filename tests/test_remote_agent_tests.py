@@ -9,37 +9,46 @@ import sys
 import pytest
 import waits
 from click.testing import CliRunner
-from remote_support import Remote, World
+from remote_support import Remote, World, _git
 from remote_support import _short_runtime_dir  # noqa: F401 -- autouse
 
 from nightwright.agentic import gate_agent_tests as AT
 from nightwright.agentic import gate_jobs as J
 from nightwright.agentic import private_tmp as PT
-from nightwright.agentic import project as P
 from nightwright.cli import cli
 
 pytestmark = pytest.mark.remote
 
 
+def _configure(w, setup):
+    (w.repo / ".nw").mkdir(exist_ok=True)
+    (w.repo / ".nw" / "project.yaml").write_text(json.dumps({
+        "schema": "nw.project.v1", "project": "demo",
+        "agent_tests": {"heavy": ["sh t.sh"], "setup": setup}}))
+
+
 @pytest.fixture
 def world(tmp_path, monkeypatch):
+    """A registered project whose campaign works in a linked worktree (`w.wt`), as a real one
+    does; the command finds the project itself."""
     w = World(tmp_path)
     r = Remote(w)
     r.register()
     cfg_dir = tmp_path / "cfg"
     cfg_dir.mkdir(exist_ok=True)
     (cfg_dir / "config.yaml").write_text(json.dumps({"agentic": w.cfg["agentic"]}))
-    pcfg = {"project": "demo", "base": "main", "remote_gates": True, "gates": [],
-            "merge": {"base": "main"}, "worktrees": {"setup": []},
-            "agent_tests": {"heavy": ["sh t.sh"], "setup": ["echo from-setup > setup.out"]}}
-    # the parent reads the project; the child needs only the job record
-    monkeypatch.setattr(P, "find_project_for_cwd", lambda c, cwd=None: "demo")
-    monkeypatch.setattr(P, "project_config", lambda c, n: pcfg)
+    _configure(w, ["echo from-setup > setup.out"])
+    _git(w.repo, "add", ".nw")
+    _git(w.repo, "commit", "-q", "-m", "config")
+    w.wt = tmp_path / "worktrees" / "campaign"
+    _git(w.repo, "worktree", "add", "-q", "-b", "agent", str(w.wt))
+    w.cfg["outbox_targets"] = {"demo": {"repo_path": str(w.repo)}}
     monkeypatch.setattr("nightwright.cli.load_config", lambda: w.cfg)
     monkeypatch.setenv("NW_DATA_DIR", w.cfg["data_dir"])
     monkeypatch.setenv("NW_CONFIG_DIR", w.cfg["config_dir"])
     for var in ("NW_CAMPAIGN", "NW_RUN_ID", "NW_BASE", "NW_MAILBOX_ADDR"):
         monkeypatch.delenv(var, raising=False)
+    monkeypatch.chdir(w.wt)
     return w
 
 
@@ -49,22 +58,22 @@ def _test(w, *args):
 
 
 def test_a_dirty_tree_with_an_untracked_failing_test_fails_then_passes(world):
-    repo = world.repo
+    repo = world.wt
     (repo / "t.sh").write_text("cat setup.out\necho marker-broken\nexit 1\n")     # untracked
-    r = _test(world, "--worktree", str(repo), "--cmd", "sh t.sh")
+    r = _test(world, "--cmd", "sh t.sh")
     assert r.exit_code == 1, r.output
     assert "from-setup\nmarker-broken" in r.output and "test-1: FAIL" in r.output
     assert "setup-1: ok" in r.output
     assert not (repo / "setup.out").exists()                    # nothing ran here
     (repo / "t.sh").write_text("cat setup.out\n")
-    r = _test(world, "--worktree", str(repo), "--cmd", "sh t.sh")
+    r = _test(world, "--cmd", "sh t.sh")
     assert r.exit_code == 0, r.output
     assert "passed on box" in r.output
 
 
-def test_a_failing_setup_step_runs_no_command_on_the_worker(world, monkeypatch):
-    P.project_config(world.cfg, "demo")["agent_tests"]["setup"] = ["echo setup-broke; exit 9"]
-    r = _test(world, "--worktree", str(world.repo), "--cmd", "echo command-ran-$((1+1))")
+def test_a_failing_setup_step_runs_no_command_on_the_worker(world):
+    _configure(world, ["echo setup-broke; exit 9"])       # read from the registered checkout
+    r = _test(world, "--cmd", "echo command-ran-$((1+1))")
     assert r.exit_code == 2, r.output
     assert "setup failed: setup-1" in r.output and "setup-broke" in r.output
     assert "command-ran-2" not in r.output

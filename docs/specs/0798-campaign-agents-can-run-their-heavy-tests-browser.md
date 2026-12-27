@@ -251,6 +251,15 @@ they are listed in its `ALLOWED` table (plain status and verbatim log lines for 
 agent), and one output test was added. `tests/test_rich_output_guard.py`,
 `tests/test_agentic_agent_tests.py` and the other `tree_guard` files then passed (718 before that
 last test was added).
+
+After review: the project lookup was fixed for linked worktrees, and the review's smaller findings
+were addressed. `uv run pytest -q -n 4 tests/test_agentic_agent_tests.py
+tests/test_remote_agent_tests.py tests/test_rich_output_guard.py tests/test_gate_jobs.py`: 180
+passed. A read-only call of the lookup on this computer's registry found the project of real
+boardwright, comfort-assistant and Meta-Tools campaign worktrees.
+One test was added after that run; `tests/test_agentic_agent_tests.py`,
+`tests/test_remote_agent_tests.py`, `tests/test_rich_output_guard.py`, `tests/test_test_waits.py`
+and `tests/test_test_tiers.py` then passed (109).
 `tests/test_agentic_project.py` passed in an earlier run of the same session. `python3
 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0. The affected tests are left
 to gating. `tests/test_gate_jobs.py` is unchanged.
@@ -265,7 +274,8 @@ Tests per criterion (`A` = `tests/test_agentic_agent_tests.py`, `R` =
   `A::test_a_continued_session_and_its_fresh_fallback_both_get_the_section`
 - AC4: `A::test_persona_sections_differ_and_the_files_say_nothing`
 - AC5: `A::test_snapshot_holds_the_files_as_they_are_and_changes_nothing`,
-  `A::test_snapshot_mid_rebase_holds_the_conflicted_file`
+  `A::test_snapshot_mid_rebase_holds_the_conflicted_file`,
+  `A::test_snapshot_of_a_linked_worktree_changes_nothing`
 - AC6: `R::test_a_dirty_tree_with_an_untracked_failing_test_fails_then_passes`,
   `R::test_a_failing_setup_step_runs_no_command_on_the_worker`,
   `A::test_the_block_sets_setup_resources_timeout_and_the_flags_override`,
@@ -274,16 +284,21 @@ Tests per criterion (`A` = `tests/test_agentic_agent_tests.py`, `R` =
   `A::test_a_failing_setup_step_is_reported_as_setup_with_exit_2`,
   `A::test_a_failing_command_exits_1_with_the_last_200_lines_and_path`,
   `A::test_an_infra_failure_is_labelled_and_a_missing_log_is_said`
-- AC7: `A::test_a_job_outlasting_block_s_exits_5_and_attach_returns_its_result`
+- AC7: `A::test_a_job_outlasting_block_s_exits_5_and_attach_returns_its_result`,
+  `A::test_block_s_defaults_to_less_than_the_tool_timeout`
 - AC8: `A::test_no_placeable_worker_exits_3_and_nothing_runs`,
   `A::test_no_slot_within_wait_s_exits_3`, `A::test_transport_failure_exits_4`,
+  `A::test_a_linked_worktree_finds_its_project_in_the_registry`,
+  `A::test_a_git_dir_kept_elsewhere_maps_to_no_project`,
   `A::test_refusals_exit_2_with_the_run_here_line`, `A::test_lost_exits_4_and_cancelled_exits_130`
 - AC9: `A::test_a_campaign_job_has_the_campaign_requester_and_only_the_agent_token`,
   `A::test_the_agent_line_never_covers_every_slot`,
   `A::test_agent_jobs_take_no_requester_cap_and_leave_the_last_slot`,
-  `A::test_an_agent_job_yields_to_a_waiting_campaign_gate`
+  `A::test_an_agent_job_yields_to_a_waiting_campaign_gate`,
+  `A::test_a_worker_in_cooldown_adds_no_agent_slots`
 - AC10: `A::test_removing_a_runs_tmpdir_cancels_that_runs_jobs_only`;
-  `tests/test_remote_personas.py` asserts `NW_RUN_ID` on a re-run and an adopted run
+  `A::test_a_reused_pid_is_flagged_but_not_signaled`; `tests/test_remote_personas.py` asserts
+  `NW_RUN_ID` on a re-run and an adopted run
 - AC11: `A::test_a_terminal_campaign_cancels_all_its_agent_jobs`
 - AC12 (post-merge): not run.
 
@@ -296,9 +311,16 @@ Tests per criterion (`A` = `tests/test_agentic_agent_tests.py`, `R` =
   marker in the job's `TMPDIR`, and every later step first checks it. A failed setup step runs no
   command; `nw gate test` prints `setup failed: <step>` and exits 2. The job record itself says
   `failed`, so `nw gate status` on that job exits 1.
+- Without `--project`, the project is the registered one rooted at the worktree, else the one
+  rooted at its main checkout, so a campaign's linked worktree finds it
+  (`R::test_a_dirty_tree_with_an_untracked_failing_test_fails_then_passes` runs that way).
+- The agent slot cap counts the slots of placeable workers that are not in cooldown.
+- Cleanup signals a recorded process only while its command line is that job's `gate _exec`; a
+  child that has not started yet reads the cancel flag on its record itself.
+- A log's last 200 lines are taken from its last 256 KiB.
 - The job id and the `--attach` line are printed as soon as the job exists. A project without
   `agent_tests`, an unknown `--attach` id (or the id of a `nw gate run` job) and a job that cannot
-  be started exit 2; a `lost` job exits 4; each with the run-it-here line.
+  be started or recorded exit 2; a `lost` job exits 4; each with the run-it-here line.
 - With no placeable worker the command exits 3 before it looks at the project, so a run on a
   worker gets exit 3 even when the project is not registered there.
 - `NW_RUN_ID` is in `runner.ENV_RESET`: it does not travel to a worker's persona job.

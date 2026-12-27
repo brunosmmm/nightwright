@@ -8,6 +8,7 @@ re-attached. Agent jobs have a slot line of their own (`gate_jobs.agent_slots`),
 of a run are cancelled when its private TMPDIR is removed."""
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -29,6 +30,7 @@ RUN_HERE = "not run on a worker: run the command on this computer instead"
 DEFAULT_TIMEOUT_S = 1200
 DEFAULT_BLOCK_S = 540.0
 TAIL_LINES = 200
+TAIL_BYTES = 256 * 1024          # the most of a log that is read for its last lines
 EXIT_RUNNING = 5
 SETUP = "setup-"
 POLL_S = 0.5
@@ -102,6 +104,19 @@ def snapshot(top) -> str:
 
 # ---- the job ---------------------------------------------------------------------------------
 
+def project_of(cfg, top) -> str | None:
+    """The registered project of the checkout at `top`: the one rooted there, else the one
+    rooted at its main checkout (the parent of the shared `.git`), so a linked campaign worktree
+    finds its project."""
+    name = P.find_project_for_cwd(cfg, top)
+    if name:
+        return name
+    common = J._git(top, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if not common or Path(common).name != ".git":
+        return None
+    return P.find_project_for_cwd(cfg, Path(common).parent)
+
+
 def steps(setup: list, cmds: list, *, timeout_s: int, resources: dict | None) -> tuple:
     """`(gates, labels)`: the setup commands, then each test command. A worker runs every gate
     whatever the earlier ones did, so each step first checks that the setup steps before it
@@ -138,7 +153,7 @@ def resolve(cfg, *, cmds, project=None, worktree=None, base=None, timeout_s=None
     top = J._git(wt, "rev-parse", "--show-toplevel") if wt.is_dir() else None
     if top is None:
         raise J.JobError(2, f"{wt} is not inside a git repository")
-    name = project or P.find_project_for_cwd(cfg, top)
+    name = project or project_of(cfg, top)
     if not name:
         raise J.JobError(2, "no registered project here; pass --project")
     try:
@@ -187,11 +202,18 @@ def _spawn(cfg, job_id: str, wait_s: float) -> subprocess.Popen:
 # ---- follow and report -----------------------------------------------------------------------
 
 def _tail(path) -> str:
+    """The last `TAIL_LINES` lines of a log, reading at most its last `TAIL_BYTES` bytes."""
     try:
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
+        with open(path, "rb") as f:
+            start = max(0, f.seek(0, os.SEEK_END) - TAIL_BYTES)
+            f.seek(start)
+            data = f.read(TAIL_BYTES)
     except (OSError, TypeError):
         return "(no log)"
-    return "\n".join(text.splitlines()[-TAIL_LINES:])
+    lines = data.decode("utf-8", errors="replace").splitlines()
+    if start and len(lines) > 1:
+        lines = lines[1:]                       # the first one is most likely cut
+    return "\n".join(lines[-TAIL_LINES:])
 
 
 def report(cfg, rec: dict) -> int:
@@ -263,15 +285,17 @@ def run(cfg, *, cmds=(), attach=None, project=None, worktree=None, base=None, wa
         return _refuse(2, "gate jobs are disabled (agentic.gate_jobs.enabled: false)")
     if not J.worker_pools(cfg):
         return _refuse(3, "no placeable gate worker (nw workers list)")
-    J.gc(cfg)
     try:
+        J.gc(cfg)
         target = resolve(cfg, cmds=cmds, project=project, worktree=worktree, base=base,
                          timeout_s=timeout_s)
+        campaign = target["campaign"]
+        by = f"campaign:{campaign}" if campaign else J.requester(None, target["project"])
+        rec, reused = J.create(cfg, target, by)
     except J.JobError as e:
         return _refuse(e.code, e.message)
-    campaign = target["campaign"]
-    by = f"campaign:{campaign}" if campaign else J.requester(None, target["project"])
-    rec, reused = J.create(cfg, target, by)
+    except OSError as e:                        # a full or read-only data dir is not exit 1
+        return _refuse(2, f"cannot create the job: {e}")
     job_id = rec["id"]
     click.echo(f"{job_id}: {'already running' if reused else 'created'}; if this call ends "
                f"first: nw gate test --attach {job_id}")
@@ -281,6 +305,7 @@ def run(cfg, *, cmds=(), attach=None, project=None, worktree=None, base=None, wa
         try:
             child = _spawn(cfg, job_id, float(wait_s))
         except OSError as e:
-            J.update(cfg, job_id, status="error", exit=2, error=f"cannot start the job: {e}")
+            with contextlib.suppress(OSError):
+                J.update(cfg, job_id, status="error", exit=2, error=f"cannot start the job: {e}")
             return _refuse(2, f"cannot start the job: {e}", target["project"])
     return follow(cfg, job_id, block_s, child)

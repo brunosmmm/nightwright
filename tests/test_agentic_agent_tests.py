@@ -29,6 +29,7 @@ pytestmark = pytest.mark.fast
 
 CID = "SPEC-0900-20261227-ab12"
 TOLD = ("implementer", "conflict_resolver")
+REAL_FIND, REAL_CONFIG = P.find_project_for_cwd, P.project_config
 OTHERS = ("spec_writer", "conformance_reviewer", "test_reviewer", "gate_triager")
 
 
@@ -245,6 +246,19 @@ def test_snapshot_mid_rebase_holds_the_conflicted_file(tmp_path):
     assert _show(repo, commit, "new.txt") == "untracked\n"
 
 
+def test_snapshot_of_a_linked_worktree_changes_nothing(tmp_path):
+    main = _repo(tmp_path / "main")
+    wt = tmp_path / "linked"
+    _git(main, "worktree", "add", "-q", "-b", "feat", str(wt))
+    (wt / "a.txt").write_text("modified\n")
+    (wt / "new.txt").write_text("untracked\n")
+    before = _state_of(wt)
+    commit = AT.snapshot(wt)
+    assert _state_of(wt) == before
+    assert _show(wt, commit, "a.txt") == "modified\n"
+    assert _show(wt, commit, "new.txt") == "untracked\n"
+
+
 # ---- the steps: setup before the commands ---------------------------------------------------
 
 def _run_steps(tmp_path, gates) -> list:
@@ -443,6 +457,8 @@ def test_no_slot_within_wait_s_exits_3(gw):
     ("no_commit", "git commit-tree failed"),
     ("no_snapshot", "cannot snapshot the worktree: disk full"),
     ("no_spawn", "cannot start the job: no memory"),
+    ("no_gc", "cannot create the job: read-only"),
+    ("no_create", "cannot create the job: read-only"),
 ])
 def test_refusals_exit_2_with_the_run_here_line(gw, monkeypatch, case, says):
     args = ["--worktree", str(gw["repo"]), "--cmd", "npm test"]
@@ -483,6 +499,10 @@ def test_refusals_exit_2_with_the_run_here_line(gw, monkeypatch, case, says):
         def fail(*a, **kw):
             raise OSError("disk full" if case == "no_snapshot" else "no memory")
         monkeypatch.setattr(AT, "snapshot" if case == "no_snapshot" else "_spawn", fail)
+    elif case in ("no_gc", "no_create"):
+        def readonly(*a, **kw):
+            raise OSError("read-only")
+        monkeypatch.setattr(J, case.removeprefix("no_"), readonly)
     r = _test(gw, *args)
     assert r.exit_code == 2, r.output
     assert says in r.output and _last(r) == AT.RUN_HERE
@@ -500,6 +520,57 @@ def test_a_job_outlasting_block_s_exits_5_and_attach_returns_its_result(gw):
     gw["b"]["block"].set()
     done = _test(gw, "--attach", "GATEJOB-0001")
     assert done.exit_code == 1 and "test-1: FAIL" in done.output, done.output
+
+
+def test_a_linked_worktree_finds_its_project_in_the_registry(gw, monkeypatch):
+    monkeypatch.setattr(P, "find_project_for_cwd", REAL_FIND)
+    monkeypatch.setattr(P, "project_config", REAL_CONFIG)
+    repo = gw["repo"]
+    (repo / ".nw").mkdir()
+    (repo / ".nw" / "project.yaml").write_text(json.dumps({
+        "schema": "nw.project.v1", "project": "demo",
+        "agent_tests": {"heavy": ["npm test"], "setup": ["echo registered"]}}))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "config")
+    wt = gw["tmp"] / "worktrees" / "campaign"
+    _git(repo, "worktree", "add", "-q", "-b", "nw/x", str(wt))
+    gw["cfg"]["outbox_targets"] = {"demo": {"repo_path": str(repo)}}
+    (wt / "new.txt").write_text("only in the worktree\n")
+    monkeypatch.chdir(wt)
+    r = _test(gw, "--cmd", "npm test")
+    assert r.exit_code == 0, r.output
+    assert "setup-1: ok 1.5s  (echo registered)" in r.output
+    rec = J.read(gw["cfg"], "GATEJOB-0001")
+    assert rec["project"] == "demo" and rec["worktree"] == str(wt)      # the worktree is tested
+    assert _show(repo, rec["commit"], "new.txt") == "only in the worktree\n"
+    gw["cfg"]["outbox_targets"] = {}
+    r = _test(gw, "--cmd", "npm test")
+    assert r.exit_code == 2 and "no registered project" in r.output, r.output
+
+
+def test_a_git_dir_kept_elsewhere_maps_to_no_project(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(P, "find_project_for_cwd", lambda c, cwd=None: seen.append(cwd))
+    repo = tmp_path / "r"
+    _git(tmp_path, "init", "-q", f"--separate-git-dir={tmp_path / 'store'}", str(repo))
+    assert AT.project_of({}, str(repo)) is None
+    assert seen == [str(repo)]                  # no guess at a main checkout
+
+
+def test_a_long_log_is_read_from_its_end(tmp_path, monkeypatch):
+    log = tmp_path / "x.log"
+    log.write_text("".join(f"line {i:04d}\n" for i in range(1000)))
+    monkeypatch.setattr(AT, "TAIL_BYTES", 95)           # nine whole 10-byte lines and a half
+    assert AT._tail(log).splitlines() == [f"line {i:04d}" for i in range(991, 1000)]
+    log.write_text("x" * 500)                           # one line longer than the bound
+    assert AT._tail(log) == "x" * 95
+    log.write_text("")
+    assert AT._tail(log) == ""
+
+
+def test_block_s_defaults_to_less_than_the_tool_timeout():
+    option = next(p for p in cli.commands["gate"].commands["test"].params if p.name == "block_s")
+    assert option.default == AT.DEFAULT_BLOCK_S == 540.0 < 600
 
 
 def test_a_second_call_on_the_same_files_reuses_the_live_job(gw):
@@ -568,6 +639,10 @@ def test_a_campaign_job_has_the_campaign_requester_and_only_the_agent_token(gw, 
     monkeypatch.setenv("NW_RUN_ID", "002-implementer")
     assert _run(gw).exit_code == 0
     assert J.read(gw["cfg"], "GATEJOB-0002")["key"] != rec["key"]
+    monkeypatch.setenv("NW_RUN_ID", "001-implementer")
+    monkeypatch.setenv("NW_CAMPAIGN", "SPEC-0901-20261227-cd34")    # only the campaign differs
+    assert _run(gw).exit_code == 0
+    assert J.read(gw["cfg"], "GATEJOB-0003")["key"] != rec["key"]
 
 
 @pytest.mark.parametrize("slots, cap", [(1, 1), (2, 1), (4, 3), (16, 4)])
@@ -575,6 +650,14 @@ def test_the_agent_line_never_covers_every_slot(tmp_path, slots, cap):
     cfg = {"data_dir": str(tmp_path / "data")}
     _workers(cfg, ("box", slots))
     assert J.agent_slots(cfg) == cap
+
+
+def test_a_worker_in_cooldown_adds_no_agent_slots(tmp_path):
+    cfg = {"data_dir": str(tmp_path / "data")}
+    _workers(cfg, ("box", 4), ("cold", 4))
+    assert J.agent_slots(cfg) == 4
+    RG.set_cooldown(cfg, "cold")
+    assert J.agent_slots(cfg) == 3
 
 
 def test_max_running_setting_and_bad_values(tmp_path):
@@ -631,8 +714,8 @@ def test_an_agent_job_yields_to_a_waiting_campaign_gate(gw, monkeypatch):
 def sleepers():
     procs = []
 
-    def start():
-        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+    def start(*argv):
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", *argv])
         procs.append(p)
         return p
 
@@ -642,17 +725,22 @@ def sleepers():
         p.wait()
 
 
+def _as_child(gw, sleepers, rec):
+    """A sleeper with the command line of `rec`'s `_exec` child, recorded as its process."""
+    proc = sleepers("_exec", rec["id"])
+    return proc, J.update(gw["cfg"], rec["id"], pid=proc.pid)
+
+
 def _jobs(gw, monkeypatch, sleepers):
     """Live jobs: two runs of CID, one run of another campaign, one `nw gate run` job."""
     out = {}
     for name, run, campaign in (("mine", "001-implementer", CID),
                                 ("sibling", "002-conflict_resolver", CID),
                                 ("other", "001-implementer", "SPEC-0901-20261227-cd34")):
-        p = sleepers()
-        out[name] = (p, _agent_job(gw, monkeypatch, f"echo {name}", run, campaign, pid=p.pid))
-    p = sleepers()
+        rec = _agent_job(gw, monkeypatch, f"echo {name}", run, campaign)
+        out[name] = _as_child(gw, sleepers, rec)
     target = J.resolve(gw["cfg"], worktree=str(gw["repo"]), cmds=["true"])
-    out["plain"] = (p, J.create(gw["cfg"], target, f"campaign:{CID}", pid=p.pid)[0])
+    out["plain"] = _as_child(gw, sleepers, J.create(gw["cfg"], target, f"campaign:{CID}")[0])
     return out
 
 
@@ -699,6 +787,16 @@ def test_a_terminal_campaign_cancels_all_its_agent_jobs(gw, monkeypatch, sleeper
     assert not _dead(jobs["other"][0]) and not _dead(jobs["plain"][0])
 
 
+def test_a_reused_pid_is_flagged_but_not_signaled(gw, monkeypatch, sleepers):
+    cfg = gw["cfg"]
+    proc = sleepers("_exec", "GATEJOB-9999")            # some other process got the pid
+    rec = _agent_job(gw, monkeypatch, "true", pid=proc.pid)
+    assert J.cancel_agent_jobs(cfg, CID) == []
+    assert J.read(cfg, rec["id"])["cancel_requested"] is True
+    assert not _dead(proc)
+    assert not J._runs_job(2 ** 30, rec["id"])          # no such process
+
+
 def test_a_job_cancelled_before_it_started_runs_nothing(gw, monkeypatch):
     rec = _agent_job(gw, monkeypatch, "true")
     J.update(gw["cfg"], rec["id"], cancel_requested=True)
@@ -708,8 +806,7 @@ def test_a_job_cancelled_before_it_started_runs_nothing(gw, monkeypatch):
 
 def test_cancel_leaves_ended_jobs_and_an_empty_campaign_alone(gw, monkeypatch, sleepers):
     cfg = gw["cfg"]
-    proc = sleepers()
-    rec = _agent_job(gw, monkeypatch, "true", pid=proc.pid)
+    proc, rec = _as_child(gw, sleepers, _agent_job(gw, monkeypatch, "true"))
     assert J.cancel_agent_jobs(cfg, "") == []
     J.update(cfg, rec["id"], status="passed")
     assert J.cancel_agent_jobs(cfg, CID) == []

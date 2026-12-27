@@ -164,8 +164,9 @@ def max_slots(cfg) -> int:
 
 def agent_slots(cfg) -> int:
     """SPEC-0798: the cap of the agent jobs' own token line: `agent.max_running`, and never
-    every placeable worker slot while there is more than one."""
-    total = sum(w["slots"] for w in WK.load(cfg) if WK.placeable(w))
+    every placeable worker slot while there is more than one. A worker in cooldown takes no job,
+    so its slots do not count."""
+    total = sum(n for _name, n in worker_pools(cfg))
     return min(agent_settings(cfg)["max_running"], max(1, total - 1))
 
 
@@ -509,6 +510,16 @@ def agent_tokens(cfg) -> Path:
     return root(cfg) / "tokens" / AGENT_KIND
 
 
+def _runs_job(pid: int, job_id: str) -> bool:
+    """Whether process `pid` is the `gate _exec` child of `job_id`: a recorded pid can have been
+    reused by another process."""
+    try:
+        argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return False
+    return b"_exec" in argv and job_id.encode() in argv
+
+
 def cancel_agent_jobs(cfg, campaign_id: str, run_id: str | None = None) -> list[str]:
     """SPEC-0798: stop the live agent test jobs of one run of a campaign (`run_id`), or of the
     whole campaign (None), as `nw gate cancel` does. Best effort: never raises. The ids
@@ -526,9 +537,11 @@ def cancel_agent_jobs(cfg, campaign_id: str, run_id: str | None = None) -> list[
                 or status_of(rec) in FINAL + ("lost",):
             continue
         try:
+            # a child not yet running reads the flag itself (`execute`)
             rec = update(cfg, rec["id"], cancel_requested=True) or rec
-            os.kill(int(rec["pid"]), signal.SIGTERM)
-            out.append(rec["id"])
+            if _runs_job(int(rec["pid"]), rec["id"]):
+                os.kill(int(rec["pid"]), signal.SIGTERM)
+                out.append(rec["id"])
         except (OSError, TypeError, ValueError):
             continue
     return out
