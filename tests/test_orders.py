@@ -550,7 +550,7 @@ def test_a_failing_refresh_does_not_stop_the_tick(env, monkeypatch):
         called.append(1)
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(O, "refresh", boom)
+    monkeypatch.setattr(O, "_refresh", boom)
     Q.tick(cfg)
     assert called
 
@@ -731,3 +731,46 @@ def test_an_order_with_nothing_left_is_closed(env):
     out = nw("order", "add", b, "--why", "w")
     assert f"opened order {b}" in out and f"dropped: no part left: {b}" in out
     assert orders(cfg)[b]["dropped"]["by"] == "queue"
+
+
+# ---- SPEC-0764: one look at the history ---------------------------------------------------------
+
+def test_the_done_commits_are_read_once_until_the_base_moves(env, monkeypatch):
+    cfg, repo, _ = env
+    done = {}
+    for n in range(1, 5):
+        spec(repo, f"SPEC-000{n}", status="done")
+        done[f"SPEC-000{n}"] = commit(repo)
+    logs, real = [], O.G.git
+    monkeypatch.setattr(O.G, "git", lambda root, *a, **k: (
+        logs.append(a) if "log" in a else None) or real(root, *a, **k))
+
+    def read():
+        world = O._World(cfg)
+        return {sid: O._done_commit(world, P, sid)[0] for sid in done}
+    assert read() == done and read() == done and len(logs) == 1
+    spec(repo, "SPEC-0002", status="accepted")
+    commit(repo)
+    spec(repo, "SPEC-0002", status="done")
+    done["SPEC-0002"] = commit(repo)
+    assert read() == done and len(logs) == 2
+    assert O._done_commit(O._World(cfg), P, "SPEC-0999") is None
+
+
+def test_a_commit_the_server_has_is_found_without_a_git_call_each(env, monkeypatch):
+    _, repo, _ = env
+    old, new = commit(repo), commit(repo)
+    calls, real = [], O.G.git
+    monkeypatch.setattr(O.G, "git", lambda *a, **k: calls.append(a) or real(*a, **k))
+    assert all(O._contains(repo, sha, new) for sha in (old, new, old)) and len(calls) == 1
+    assert not O._contains(repo, new, old) and not O._contains(repo, "f" * 40, new)
+
+
+def test_a_tick_refreshes_once(env, monkeypatch):
+    cfg, _, _ = env
+    seen, real = [], O._refresh
+    monkeypatch.setattr(O, "_refresh", lambda *a: seen.append(1) or real(*a))
+    O.tick(cfg)
+    assert len(seen) == 1 and O.load(cfg)["evaluated_at"]       # judged, which refreshes
+    O.tick(cfg)
+    assert len(seen) == 2                                       # not due: refreshed only

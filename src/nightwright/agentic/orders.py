@@ -149,6 +149,7 @@ class _World:
                 self.by_origin.setdefault(str(origin), []).append(st)
             self.by_node.setdefault(_own_node(st), []).append(st)
         self._ideas = None
+        self.done_commits = {}      # (root, base, folder) -> `_done_commits`, for one refresh
         self.set_aside = set()      # SPEC-0762: the folded or closed ideas this refresh met
 
     def aside(self, iid) -> tuple[bool, str | None]:
@@ -270,6 +271,18 @@ def _cached(key, ask):
     return _git_cache[key]
 
 
+def _newest(what, root, commit, ask):
+    """`ask()` for `commit`, kept in place of the answer for the commit before it."""
+    key = what, str(root)
+    held = _git_cache.get(key)
+    if held is None or held[0] != commit:
+        got = ask()
+        if got is None:
+            return None
+        held = _git_cache[key] = commit, got
+    return held[1]
+
+
 def _pr_before(root, close: dict, branch) -> tuple[str, str]:
     """`(before, after)` of a PR's own change. `target_sha` is the base at push time, and others
     may have landed before the merge. A merge commit or squash is read against its first parent;
@@ -318,6 +331,37 @@ def _commit_time(root, sha):
     return None if root is None else _cached(("time", str(root), sha), ask)
 
 
+def _contains(root, sha, code) -> bool:
+    """`sha` is `code` or before it. The commits of the newest `code` are listed once (SPEC-0764)."""
+    def ask():
+        r = G.git(root, "rev-list", code, check=False)
+        return frozenset(r.stdout.split()) if r.returncode == 0 else None
+    known = _newest("commits", root, code, ask)
+    return bool(known and sha in known) or G.is_ancestor(root, sha, code)
+
+
+def _done_commits(root, base, folder) -> dict:
+    """`{path: (sha, time)}` of the newest commit on `base` that brought `status: done` to each spec
+    in `folder`: one look at the history for all of them, repeated when `base` moves (SPEC-0764)."""
+    tip = G.git(root, "rev-parse", "--verify", "-q", base, check=False).stdout.strip()
+    if not tip:
+        return {}
+
+    def ask():
+        r = G.git(root, "-c", "core.quotePath=false", "log", "--first-parent",
+                  "--diff-merges=first-parent", "--no-renames", "--name-only", "--format=%x00%H %cI",
+                  "-G", "^status: *done", tip, "--", folder, check=False)
+        if r.returncode != 0:
+            return None
+        found = {}
+        for entry in r.stdout.split("\0")[1:]:
+            head, *paths = [line for line in entry.splitlines() if line]
+            for path in paths:
+                found.setdefault(path, tuple(head.split()))
+        return found
+    return _newest(f"done:{folder}", root, tip, ask) or {}
+
+
 def _done_commit(world: _World, project, sid) -> tuple[str, str] | None:
     """`(sha, time)` of the commit that brought the spec's `status: done` to the base branch."""
     root, spec = world.root(project), world.spec_paths.get((project, sid))
@@ -329,10 +373,11 @@ def _done_commit(world: _World, project, sid) -> tuple[str, str] | None:
     except (ValueError, OSError):
         return None
     base = (conf.get("merge") or {}).get("base") or conf.get("base") or "main"
-    r = G.git(root, "log", "-1", "--first-parent", "--diff-merges=first-parent",
-              "--format=%H %cI", "-G", "^status: *done", base, "--", rel, check=False)
-    line = (r.stdout.strip().splitlines() or [""])[0].split() if r.returncode == 0 else []
-    return (line[0], line[1]) if len(line) == 2 else None
+    folder = str(Path(rel).parent)
+    key = str(root), base, folder
+    if key not in world.done_commits:
+        world.done_commits[key] = _done_commits(root, base, folder)
+    return world.done_commits[key].get(rel)
 
 
 def _after(a, b) -> bool:
@@ -369,7 +414,7 @@ def _served(world: _World, project, st: dict, sid=None) -> bool:
     if not LC.record_live(rec):
         return False
     if sha and rec.get("code_sha"):
-        return G.is_ancestor(root, sha, rec["code_sha"])
+        return _contains(root, sha, rec["code_sha"])
     if sha:
         merged_at = close.get("merged_at") or _close_time(world.cfg, st) or _commit_time(root, sha)
     else:
@@ -377,7 +422,7 @@ def _served(world: _World, project, st: dict, sid=None) -> bool:
         if done and code:
             # SPEC-0763: the server restarts only for code, so it serves a spec closed later too
             # when no code came in between
-            if G.is_ancestor(root, done[0], code):
+            if _contains(root, done[0], code):
                 return True
             changed = _merged_paths(root, {"merged_sha": done[0], "target_sha": code})
             return changed is not None and not any(p.startswith("src/") for p in changed)
@@ -765,8 +810,13 @@ def raise_due(cfg, now=None) -> list[dict]:
     return them. Nothing when tracking is off or the last evaluation is under 60 s old;
     `EventsLocked` when the events lock stays held, and then nothing is recorded. It takes
     the orders lock, then the events lock: never call it under the events lock."""
+    return _raise_due(cfg, now) or []
+
+
+def _raise_due(cfg, now=None) -> list[dict] | None:
+    """`raise_due`; None when it did not refresh."""
     if not enabled(cfg):
-        return []
+        return None
     from . import order_actions as OA
     from . import order_late as OL
     now = store.now_iso(now) if isinstance(now, dt.datetime) else now or store.now_iso()
@@ -783,7 +833,7 @@ def raise_due(cfg, now=None) -> list[dict]:
         if last:
             age = (at - dt.datetime.fromisoformat(last).astimezone()).total_seconds()
             if 0 <= age < EVALUATE_EVERY_S:
-                return []
+                return None
         world, doc = _refresh(cfg, now)
         OL.evaluate(cfg, world, doc, at, emit)
         # before the save, and all or none: with the events lock held nothing is recorded, so the
@@ -800,10 +850,11 @@ def raise_due(cfg, now=None) -> list[dict]:
 
 
 def tick(cfg) -> None:
-    """`refresh` and `raise_due` for the runner: a failure is logged and never breaks the tick."""
+    """`raise_due`, which refreshes, or else `refresh`, for the runner: a failure is logged and never
+    breaks the tick."""
     try:
-        refresh(cfg)
-        raise_due(cfg)
+        if _raise_due(cfg) is None:
+            refresh(cfg)
     except (Exception, SystemExit):                          # noqa: BLE001
         log.exception("order refresh failed")
 
