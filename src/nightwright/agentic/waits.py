@@ -614,38 +614,77 @@ def project_report(cfg, project, *, since=None, until=None, now=None) -> dict:
 # ---- dashboard rows -------------------------------------------------------------------------
 
 _ROWS: dict = {}      # campaign dir -> (signature, (state, ledger, runs))
-# campaign dir -> (signature, (drains, stops, admissions, red), fields): closed campaigns only,
-# whose fields move with those alone (SPEC-0705)
+# campaign dir -> (signature, (drains, stops, admissions, red), (state, segments)): closed
+# campaigns only, whose segments move with those alone (SPEC-0705)
 _CLOSED: dict = {}
 
 
+def _campaign_segments(cfg, cid, evidence, now) -> tuple:
+    """`(state, segments)` of one campaign, for `row_fields` and `today`."""
+    key = str(store.campaign_dir(cfg, cid))
+    sig = H.campaign_signature(cfg, cid)
+    # `_cached` keeps an equal value as the same object
+    source = (evidence.drains, evidence.stops, evidence.admissions, evidence.red)
+    done = _CLOSED.get(key)
+    if done and done[0] == sig and all(a is b for a, b in zip(done[1], source)):
+        return done[2]
+    hit = _ROWS.get(key)
+    if not hit or hit[0] != sig:
+        state, ledger = store.read_state(cfg, cid), store.shared_ledger(cfg, cid)
+        runs = H.campaign_run_rows(cfg, cid, state, ledger, now=now)[0]
+        hit = _ROWS[key] = (sig, (state, ledger, runs))
+    state, ledger, runs = hit[1]
+    out = state, segments(state, ledger, runs, evidence, now)
+    if state.get("state") in store.TERMINAL_STATES \
+            and H.visit_bounds(state, ledger, H._aware(now))[1]:        # it does not end at `now`
+        _CLOSED[key] = (sig, source, out)
+    return out
+
+
 def row_fields(cfg, cid, evidence, now) -> dict:
-    """`{wait_now, wait_totals}` of one dashboard row; both None when it cannot be computed.
-    The totals stop where the open segment starts, so they change only when a segment ends."""
+    """`{wait_now, wait_totals, work_since}` of one dashboard row; all None when it cannot be
+    computed. The totals stop where the open segment starts, so they change only when a segment
+    ends; `work_since` is where an open work segment started."""
     try:
-        key = str(store.campaign_dir(cfg, cid))
-        sig = H.campaign_signature(cfg, cid)
-        hit = _ROWS.get(key)
-        if not hit or hit[0] != sig:
-            state, ledger = store.read_state(cfg, cid), store.shared_ledger(cfg, cid)
-            runs = H.campaign_run_rows(cfg, cid, state, ledger, now=now)[0]
-            hit = _ROWS[key] = (sig, (state, ledger, runs))
-        state, ledger, runs = hit[1]
-        # `_cached` keeps an equal value as the same object
-        source = (evidence.drains, evidence.stops, evidence.admissions, evidence.red)
-        done = _CLOSED.get(key)
-        if done and done[0] == sig and all(a is b for a, b in zip(done[1], source)):
-            return dict(done[2])
-        segs = segments(state, ledger, runs, evidence, now)
-        current, wait_now = _current(state, segs), None
+        state, segs = _campaign_segments(cfg, cid, evidence, now)
+        current, wait_now, work_since = _current(state, segs), None, None
         if current and current["kind"] == "wait":
             wait_now = {"cause": current["cause"], "label": CAUSES[current["cause"]],
                         "detail": current["detail"], "since": current["since"],
                         "waited_s": int((segs[-1]["end"] - segs[-1]["start"]).total_seconds())}
-        out = {"wait_now": wait_now, "wait_totals": totals(segs[:-1] if current else segs)}
-        if state.get("state") in store.TERMINAL_STATES \
-                and H.visit_bounds(state, ledger, H._aware(now))[1]:    # it does not end at `now`
-            _CLOSED[key] = (sig, source, out)
-        return dict(out)
+        elif current:
+            work_since = current["since"]
+        return {"wait_now": wait_now, "wait_totals": totals(segs[:-1] if current else segs),
+                "work_since": work_since}
     except Exception:                                       # noqa: BLE001 - one row
-        return {"wait_now": None, "wait_totals": None}
+        return {"wait_now": None, "wait_totals": None, "work_since": None}
+
+
+def today(cfg, evidence, now) -> dict:
+    """Each project's time of the current local day, up to the whole minute (SPEC-0794):
+    `held_s` is the waiting that is neither parked nor `dependency`, which is `turn_s`. Every
+    open campaign counts and every campaign closed today; one that cannot be computed does not."""
+    now = H._aware(now)
+    local = now.astimezone()
+    day = dt.datetime.combine(local.date(), dt.time()).astimezone()
+    until = local.replace(second=0, microsecond=0)
+    found: dict = {}
+    for st in store.list_campaigns(cfg, include_terminal=True):
+        closed = st.get("state") in store.TERMINAL_STATES and H._parse_ts(st.get("updated_at"))
+        if closed and closed < day:         # `updated_at` is never before the close
+            continue
+        try:
+            row = totals(_campaign_segments(cfg, st["id"], evidence, now)[1], day, until)
+        except Exception:                                   # noqa: BLE001 - one campaign
+            continue
+        found.setdefault(st.get("project") or store.INTERNAL_PROJECT, []).append(row)
+    projects = []
+    for project in sorted(found):
+        total = _sum(found[project])
+        causes = {c: v for c, v in total["causes"].items() if c not in ("parked", "dependency")}
+        row = {"project": project, "work_s": total["work_s"],
+               "held_s": round(sum(causes.values()), 3),
+               "turn_s": total["causes"]["dependency"], "causes": causes}
+        if row["work_s"] or row["held_s"] or row["turn_s"]:
+            projects.append(row)
+    return {"day_start": _iso(day), "until": _iso(until), "projects": projects}

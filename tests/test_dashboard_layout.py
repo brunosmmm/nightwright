@@ -167,6 +167,7 @@ setTimeout(function () {
   var queue = all(".dock .cols:first-child .q, .dock .panel:first-child .q");
   out.textContent = JSON.stringify({ tall: d.scrollHeight - window.innerHeight, wide: d.scrollWidth - window.innerWidth,
     landing: queue.filter(function (n) { return n.textContent.indexOf("lands ") >= 0; }).length,
+    held: document.getElementById("h-strip").textContent.indexOf("held up 100%") >= 0,
     over: queue.filter(function (n) { return n.scrollHeight > n.clientHeight + 1; }).length,
     inner: main.scrollHeight - main.clientHeight, cut: cut, small: small, cards: all(".it").length,
     more: all(".more").length });
@@ -179,6 +180,8 @@ def crowded(base, n, needs, queued):
     """`base` with `n` running items, `needs` escalations, `queued` rows and as many delivered."""
     row = dict((base["active"] or [{}])[0])
     snap = json.loads(json.dumps(base))
+    snap["waits_today"] = {"day_start": snap["generated_at"], "until": snap["generated_at"], "projects": [
+        {"project": "P", "work_s": 0, "held_s": 60, "turn_s": 0, "causes": {}}]}      # SPEC-0794
     snap["active"] = [dict(row, campaign=f"C{i}", spec_id=f"SPEC-{i:04d}", state="IMPLEMENTING",
                            spec_title="A long title " * 8, state_since=snap["generated_at"]) for i in range(n)]
     snap["inbox"] = {"escalations": [{"id": f"E{i}", "campaign": f"N{i}", "question": "Which way? " * 30,
@@ -235,6 +238,7 @@ def test_home_fits_one_screen_and_stacks_on_a_phone(header_snapshot, tmp_path, w
         got = measure(frame, max(width, 800))
         what = (n, needs, queued, got)
         assert got["wide"] <= 0 and not got["cut"], what
+        assert got["held"], what                    # the status line carries the fact (SPEC-0794)
         if timed and queued:                        # the times are drawn, and no row overlaps
             assert got["landing"] and not got["over"], what
         if width > 820:

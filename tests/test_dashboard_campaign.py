@@ -1,5 +1,6 @@
 """SPEC-0430: the campaign drilldown (`GET /api/campaigns/<cid>`) and the live run tail (`GET
 /api/campaigns/<cid>/tail`) over real sockets, against `nw campaign log` / `nw campaign tail`."""
+import datetime as dt
 import hashlib
 import http.client
 import json
@@ -343,3 +344,24 @@ def test_the_endpoint_says_who_waived_a_finding_and_why(world):
                    "odd": (None, None), "none": (None, None)}
     for title in ("by human", "none"):       # the others' packets say `status` waived
         assert rows[title]["status"] == status[title], title
+
+
+def test_the_waits_section_is_the_campaigns_totals_and_fails_alone(world, monkeypatch):
+    """SPEC-0794: `waits` is `waits.campaign_report`'s totals, the open segment included."""
+    cfg = world["cfg"]
+    status, body = get(world["port"], f"/api/campaigns/{ACTIVE}")
+    assert status == 200
+    doc = json.loads(body)["waits"]
+    assert set(doc) == {"work_s", "wait_s", "parked_s", "causes"}
+    now = dt.datetime.now().astimezone()
+    whole = CP.WT.campaign_report(cfg, ACTIVE, now=now)
+    created = dt.datetime.fromisoformat(S.read_state(cfg, ACTIVE)["created_at"])
+    lived = (now - created).total_seconds()
+    assert whole["current"] and 0 <= lived - (doc["work_s"] + doc["wait_s"]) < 30
+
+    def boom(*a, **k):
+        raise ValueError("no waits")
+    monkeypatch.setattr(CP.WT, "campaign_report", boom)
+    d = CP.build(cfg, ACTIVE)
+    assert d["waits"] == {"error": "ValueError: no waits"}
+    assert d["state"]["state"] == "IMPLEMENTING" and d["runs"]

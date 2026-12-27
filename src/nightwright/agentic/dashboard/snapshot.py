@@ -26,7 +26,7 @@ SCHEMA = "nw.dashboard.v1"
 TOP_KEYS = ("schema", "generated_at", "rev", "health", "totals", "slots", "gate_pools",
             "active", "needs_you", "conductor_handling", "waiting", "backlog", "delivered",
             "recent_events", "inbox", "flow_definition", "gate_slots", "spec_reviews", "main", "project_slots",
-            "forecast")
+            "forecast", "waits_today")
 RECENT_TYPES = ("merged", "handed_off", "abandoned", "run_failed", "parked", "resumed",
                 "escalation", "escalation_answered", "escalation_withdrawn", "runner_dead",
                 "lease_stale", "cost_warning", "worker_failed")
@@ -172,13 +172,16 @@ def _strip(obj):
 def compute_rev(doc: dict) -> str:
     """First 16 hex chars of the sha256 of the canonical JSON of `doc` without `generated_at`,
     `rev`, every age key at any depth and the runner's clock stamps (`LEASE_CLOCK_KEYS` of
-    `health.runner.lease`): an age- or tick-only rebuild keeps the same rev."""
+    `health.runner.lease`) and `waits_today.until`: an age- or tick-only rebuild keeps the same
+    rev. The day's seconds count, so while they grow the clock moves it once a minute."""
     body = _strip({k: v for k, v in doc.items() if k not in ("generated_at", "rev")})
     lease = ((body.get("health") or {}).get("runner") or {}).get("lease") \
         if isinstance((body.get("health") or {}).get("runner"), dict) else None
     if isinstance(lease, dict):
         body["health"]["runner"]["lease"] = {k: v for k, v in lease.items()
                                              if k not in LEASE_CLOCK_KEYS}
+    if isinstance(body.get("waits_today"), dict):   # SPEC-0794: moves every minute
+        body["waits_today"] = {k: v for k, v in body["waits_today"].items() if k != "until"}
     if isinstance(body.get("forecast"), dict):      # SPEC-0740: moves with each computation
         body["forecast"] = {k: v for k, v in body["forecast"].items() if k != "generated_at"}
     runner = (body.get("health") or {}).get("runner")
@@ -362,8 +365,8 @@ def _build(cfg, now) -> dict:
                 for row in rows_]
 
     def backlog(dp):
-        rows_ = with_forecast(dp.get("backlog") or [])
-        return {"count": len(rows_), "top": with_waits(rows_[:BACKLOG_TOP]), "rows": rows_}
+        rows_ = with_waits(dp.get("backlog") or [])        # the home page draws every row
+        return {"count": len(rows_), "top": rows_[:BACKLOG_TOP], "rows": rows_}
 
     # SPEC-0610: the card sections' rows with their flow overlay; the inbox keeps `dp`'s rows
     cards = dp if _failed(dp) else _safe(FC.decorate, cfg, dp)
@@ -374,7 +377,7 @@ def _build(cfg, now) -> dict:
     def with_waits(rows_):
         out = []
         for row in with_forecast(rows_):
-            empty = {"wait_now": None, "wait_totals": None}
+            empty = {"wait_now": None, "wait_totals": None, "work_since": None}
             out.append({**row, **(empty if _failed(evidence)
                                   else WT.row_fields(cfg, row.get("campaign"), evidence, now))})
         return out
@@ -403,6 +406,7 @@ def _build(cfg, now) -> dict:
         "spec_reviews": _dp_section(dp, _spec_reviews),
         "main": _safe(_main_red, cfg),
         "forecast": {k: forecast[k] for k in ("generated_at", "stale", "accuracy")},
+        "waits_today": evidence if _failed(evidence) else _safe(WT.today, cfg, evidence, now),
     }
     doc = ID.annotate(cfg, doc)                     # SPEC-0692
     doc["rev"] = compute_rev(doc)

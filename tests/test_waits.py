@@ -386,10 +386,132 @@ def test_snapshot_rows(tmp_path, monkeypatch):
                                          "epic": "not recorded", "epic_project": "not recorded",
                                          "waits": "not recorded", "conflicts": []}    # SPEC-0729
     assert delivered == {"campaign": HELD, "keep": "delivered", "wait_now": None, "forecast": None,
-                         "wait_totals": whole}
+                         "wait_totals": whole, "work_since": None}
     assert whole["work_s"] + whole["wait_s"] > 0
     assert SN._strip(one) == SN._strip(two) and one != two
     assert "wait_now" not in payload["active"][0]
 
     (S.agentic_dir(cfg) / "runner.jsonl").unlink()
     assert places(SN.build(cfg, now=at(120)))["active"][0]["wait_totals"]
+
+
+# ---- SPEC-0794: today's totals and the open work stretch -------------------------------------
+
+def midnight():
+    return dt.datetime.combine(BASE.date(), dt.time()).astimezone()
+
+
+def stamp(hours):
+    """A timestamp `hours` after today's local midnight (negative: yesterday)."""
+    return (midnight() + dt.timedelta(hours=hours)).isoformat(timespec="seconds")
+
+
+def noon(minute=0, second=0):
+    return midnight() + dt.timedelta(hours=12, minutes=minute, seconds=second)
+
+
+def put(cfg, cid, st, project, created, events=(), updated=None, **more):
+    """A campaign written as files, so that `updated_at` is the one given."""
+    d = S.campaign_dir(cfg, cid)
+    d.mkdir(parents=True)
+    (d / "state.json").write_text(json.dumps(
+        {"id": cid, "state": st, "project": project, "created_at": stamp(created),
+         "updated_at": stamp(created if updated is None else updated), **more}))
+    (d / "ledger.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+
+
+def gate_at(hours, took_s):
+    return {"ts": stamp(hours + took_s / 3600), "type": "gate", "started_at": stamp(hours),
+            "duration_s": took_s}
+
+
+def moved(hours, frm, to):
+    return {"ts": stamp(hours), "type": "transition", "from": frm, "to": to, "reason": "x"}
+
+
+def today_cfg(tmp_path):
+    cfg = make_cfg(tmp_path, tmp_path, tmp_path / "none.json")
+    # began yesterday: 2h of work from 23:00, then waiting for a slot
+    put(cfg, "over", "WAITING", "P", -1,
+        [gate_at(-1, 7200), moved(1, "IMPLEMENTING", "WAITING")])
+    put(cfg, "parked", "PARKED", "Q", 0, [moved(0, "IMPLEMENTING", "PARKED")])
+    put(cfg, "blocked", "QUEUED", "R", 11, backlog={"blocked_by": ["x"]})
+    put(cfg, "done", "MERGED", "S", 8, [gate_at(8, 1800), moved(9, "CLOSING", "MERGED")], updated=9)
+    put(cfg, "old", "MERGED", "S", -16, [gate_at(-16, 1800), moved(-15, "CLOSING", "MERGED")],
+        updated=-15)
+    return cfg
+
+
+def test_today_counts_the_current_day_by_project_and_cause(tmp_path, monkeypatch):
+    cfg = today_cfg(tmp_path)
+    seen, real = [], WT._campaign_segments
+    monkeypatch.setattr(WT, "_campaign_segments",
+                        lambda c, cid, *a: seen.append(cid) or real(c, cid, *a))
+    doc = WT.today(cfg, WT.load_evidence(cfg), noon())
+    assert sorted(seen) == ["blocked", "done", "over", "parked"]     # `old` closed before today
+    assert doc["day_start"] == stamp(0) and doc["until"] == stamp(12)
+    rows = {r["project"]: r for r in doc["projects"]}
+    assert [r["project"] for r in doc["projects"]] == ["P", "R", "S"]   # Q is parked time only
+    none = dict.fromkeys(("campaign_slot", "gate_slot", "runner_restart", "merge_held", "other"), 0)
+    # from midnight, not from 23:00 yesterday
+    assert rows["P"] == {"project": "P", "work_s": 3600, "held_s": 11 * 3600, "turn_s": 0,
+                         "causes": {**none, "campaign_slot": 11 * 3600}}
+    assert rows["R"] == {"project": "R", "work_s": 0, "held_s": 0, "turn_s": 3600, "causes": none}
+    assert rows["S"] == {"project": "S", "work_s": 1800, "held_s": 1800, "turn_s": 0,
+                         "causes": {**none, "other": 1800}}
+
+
+def test_today_is_cut_to_the_minute_and_leaves_out_what_it_cannot_compute(tmp_path, monkeypatch):
+    cfg = today_cfg(tmp_path)
+    evidence = WT.load_evidence(cfg)
+    first = WT.today(cfg, evidence, noon(0, 5))
+    assert WT.today(cfg, evidence, noon(0, 55)) == first and first["until"] == stamp(12)
+    assert WT.today(cfg, evidence, noon(1, 5))["projects"][0]["held_s"] == 11 * 3600 + 60
+    real = WT._campaign_segments
+
+    def broken(c, cid, *a):
+        if cid == "over":
+            raise ValueError("torn")
+        return real(c, cid, *a)
+    monkeypatch.setattr(WT, "_campaign_segments", broken)
+    assert [r["project"] for r in WT.today(cfg, evidence, noon())["projects"]] == ["R", "S"]
+
+
+def test_today_with_no_campaign_and_at_midnight(tmp_path):
+    empty = make_cfg(tmp_path, tmp_path, tmp_path / "none.json")
+    assert WT.today(empty, WT.load_evidence(empty), noon())["projects"] == []
+    (tmp_path / "full").mkdir()
+    cfg = today_cfg(tmp_path / "full")
+    assert WT.today(cfg, WT.load_evidence(cfg), midnight() + dt.timedelta(seconds=30))[
+        "projects"] == []
+
+
+def test_a_closed_campaign_is_computed_once(tmp_path, monkeypatch):
+    cfg = today_cfg(tmp_path)
+    rows = [{"campaign": "done"}]
+    payload = {"active": [{"campaign": "over"}], "needs_you": [], "conductor_handling": [],
+               "waiting": [], "backlog": [], "delivered": rows}
+    monkeypatch.setattr(Q, "dashboard_payload", lambda *a, **k: payload)
+    monkeypatch.setattr(FC, "decorate", lambda cfg_, p: p)
+    computed, real = [], WT.segments
+    monkeypatch.setattr(WT, "segments",
+                        lambda st, *a: computed.append(st["id"]) or real(st, *a))
+    for minute in (0, 5):                                   # two builds: rows and today
+        doc = SN.build(cfg, now=noon(minute))
+        assert doc["delivered"][0]["wait_totals"] and doc["waits_today"]["projects"]
+    assert computed.count("done") == 1
+    assert computed.count("over") > 1                       # an open one is not kept
+
+
+def test_work_since_is_the_open_work_stretch(tmp_path):
+    cfg = today_cfg(tmp_path)
+    put(cfg, "busy", "GATING", "P", 9)
+    evidence = WT.load_evidence(cfg)
+    evidence.holding["busy"] = {"since": stamp(10)}             # a gate is running
+    busy = WT.row_fields(cfg, "busy", evidence, noon())
+    assert busy["work_since"] == stamp(10) and busy["wait_now"] is None
+    waiting = WT.row_fields(cfg, "over", evidence, noon())
+    assert waiting["work_since"] is None and waiting["wait_now"]["cause"] == "campaign_slot"
+    assert WT.row_fields(cfg, "done", evidence, noon())["work_since"] is None
+    assert WT.row_fields(cfg, "nope", evidence, noon()) == {
+        "wait_now": None, "wait_totals": None, "work_since": None}

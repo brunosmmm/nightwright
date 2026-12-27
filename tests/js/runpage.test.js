@@ -561,3 +561,21 @@ test("previews: a gate triage of the final checks is timed under Closing", () =>
   assert.equal(got.Gates, 60);
   assert.equal(got.Closing, 360);
 });
+
+test("SPEC-0794 waiting time: without parked time, never above the total, nothing without the section", () => {
+  const waiting = (waits, change = () => {}) => {
+    const d = document_([{ review: "pass", close: true }]);          // the total is 1h
+    if (waits) d.waits = waits;
+    change(d);
+    return RUN.runModel(d, null).identity.waiting;
+  };
+  const causes = { campaign_slot: 600, gate_slot: 400, parked: 400, other: 5 };
+  assert.deepEqual(waiting({ work_s: 10, wait_s: 1405, parked_s: 400, causes }),
+    { text: "17m", causes: [["For a free slot", "10m"], ["For a test slot", "7m"]] });
+  assert.deepEqual(waiting({ wait_s: 9000, parked_s: 0, causes: { dependency: 9000 } }),
+    { text: "1h 0m", causes: [["For other work", "1h 0m"]] });
+  assert.deepEqual(waiting({ wait_s: 400, parked_s: 400, causes: { parked: 400 } }), { text: "under 1m", causes: [] });
+  assert.equal(waiting(null), null);
+  assert.equal(waiting({ error: "ValueError: x" }), null);
+  assert.equal(waiting({ wait_s: 60, parked_s: 0, causes: {} }, (d) => { d.flow = { error: "x" }; }), null);
+});

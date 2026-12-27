@@ -6254,3 +6254,120 @@ test("SPEC-0789: no page script writes markup or sets a style attribute", () => 
       assert.ok(!js.includes(bad), `${file}: ${bad}`);
   }
 });
+
+
+// ---- SPEC-0794: working against waiting ------------------------------------------------------
+
+const day = (projects) => ({ day_start: at(36000), until: at(0), projects });
+const dayRow = (project, work_s, held_s, turn_s = 0, causes = {}) => ({ project, work_s, held_s, turn_s, causes });
+const spent = (causes, work_s = 600) => ({ work_s, wait_s: Object.values(causes).reduce((n, s) => n + s, 0),
+  parked_s: causes.parked || 0, causes });
+const queuedRow = (over) => ({ campaign: "Q1", position: 1, spec_id: "S-Q1", spec_title: "Queued one", project: "P",
+  blocked_by: [], ready: true, ...over });
+const hover = async (body, key, id = "h-body") => {
+  const t = await homePage(body);
+  t.trigger(key, id).click();
+  return t.text("h-pv");
+};
+
+test("SPEC-0794 words: causes from 30 seconds on, the longest first, never parked; whole minutes", () => {
+  assert.deepEqual(NAMES.waitCauses({ other: 29, gate_slot: 30, dependency: 90, parked: 9999, campaign_slot: 60,
+    runner_restart: 40, merge_held: 50 }).map((c) => c[0]),
+    ["for other work", "for a free slot", "for main to be green", "for a runner restart", "for a test slot"]);
+  assert.deepEqual(NAMES.waitCauses({ other: 31 }), [["between steps", 31]]);
+  assert.deepEqual(NAMES.waitCauses(undefined), []);
+  assert.deepEqual([0, 29, 960, 3600, 3900].map(NAMES.waitDur), ["under 1m", "under 1m", "16m", "1h 0m", "1h 5m"]);
+});
+
+test("SPEC-0794 status line: held up N% before today's spend; unavailable; nothing without the section", async () => {
+  const strip = async (waits_today) => (await homePage(hsnap(waits_today === undefined ? {} : { waits_today }))).text("h-strip");
+  const two = day([dayRow("P", 3600, 1200, 999), dayRow("R", 0, 600)]);
+  assert.ok((await strip(two)).includes("held up 33%today $1.00"), await strip(two));
+  assert.ok((await strip(day([dayRow("P", 1000, 2000)]))).includes("held up 67%"));
+  assert.ok((await strip(day([]))).includes("held up 0%"));
+  assert.ok((await strip(day([dayRow("R", 0, 0, 600)]))).includes("held up 0%"));
+  const t = await homePage(hsnap({ waits_today: two }));
+  assert.equal(t.trigger("waits:", "h-strip").find((e) => e.tag === "b")[0].textContent, "33%");
+  const bad = await homePage(hsnap({ waits_today: { error: "ValueError: x" } }));
+  assert.ok(bad.text("h-strip").includes("held up unavailable"), bad.text("h-strip"));
+  assert.ok(bad.text("reason").includes("1 section in error"), bad.text("reason"));
+  assert.ok(!(await strip(undefined)).includes("held up"));
+  assert.equal((await homePage(hsnap())).trigger("waits:", "h-strip"), undefined);
+});
+
+test("SPEC-0794 status hover: bars and causes per project, the turn line, the parked note", async () => {
+  const pv = await hover(hsnap({ waits_today: day([
+    dayRow("Alpha", 3600, 1500, 60, { campaign_slot: 300, gate_slot: 1200, merge_held: 10 }),
+    dayRow("Beta", 120, 0, 59)]) }), "waits:", "h-strip");
+  assert.ok(pv.startsWith("Where the time went today"), pv);
+  assert.ok(pv.includes("AlphaWorking1h 0mWaiting25mfor a test slot20mfor a free slot5m" +
+    "1m waiting their turn behind other work, not countedBetaWorking2mWaitingunder 1m" +
+    "Parked time is not counted either."), pv);
+  const none = await hover(hsnap({ waits_today: day([]) }), "waits:", "h-strip");
+  assert.ok(none.includes("Where the time went todayNothing yet today."), none);
+  const bad = await hover(hsnap({ waits_today: { error: "E: x" } }), "waits:", "h-strip");
+  assert.ok(bad.includes("Where the time went todayunavailable"), bad);
+});
+
+test("SPEC-0794 status hover: a document that lost the section says so no longer", () => {
+  assert.deepEqual(HOME.previewModel("waits:", HOME.homeView(hsnap())), { gone: true });
+  assert.equal(HOME.previewModel("waits:", HOME.homeView(hsnap({ waits_today: day([]) }))).kind, "waits");
+});
+
+test("SPEC-0794 Time so far: a campaign card, with the open work stretch and without parked time", async () => {
+  const forecast = { low: "2026-11-04T11:00:00Z", high: "2026-11-04T12:00:00Z", no_time: null };
+  const totals = spent({ gate_slot: 300, parked: 100, campaign_slot: 20 });
+  const pv = await hover(hsnap({ active: [item("A", { forecast, wait_totals: totals, work_since: at(300), wait_now: null })] }), "item:A");
+  assert.ok(pv.includes("Time so farWorking15mWaiting5mfor a test slot5mCost"), pv);
+  assert.ok(pv.indexOf("Expected to land") >= 0 && pv.indexOf("Expected to land") < pv.indexOf("Time so far"), pv);
+});
+
+test("SPEC-0794 Time so far: a queued row with an open wait, before its place in the queue", async () => {
+  const row = queuedRow({ wait_totals: spent({}, 0), work_since: null,
+    wait_now: { cause: "dependency", since: at(3900) } });
+  const pv = await hover(hsnap({ backlog: { count: 1, rows: [row] } }), "q:Q1");
+  assert.ok(pv.includes("Time so farWorkingunder 1mWaiting1h 5mfor other work1h 5mPlace in the queue"), pv);
+  const waiting = await hover(hsnap({ waiting: [item("W", { state: "WAITING", activity: null,
+    wait_totals: spent({ campaign_slot: 60 }), wait_now: { cause: "campaign_slot", since: at(120) } })] }), "item:W");
+  assert.ok(waiting.includes("Time so farWorking10mWaiting3mfor a free slot3mCost"), waiting);
+});
+
+test("SPEC-0794 Time so far: none without totals, and none in the hover of a park or an escalation", async () => {
+  for (const over of [{ wait_totals: null, wait_now: null, work_since: null }, {}]) {
+    assert.ok(!(await hover(hsnap({ active: [item("A", over)] }), "item:A")).includes("Time so far"));
+    assert.ok(!(await hover(hsnap({ backlog: { count: 1, rows: [queuedRow(over)] } }), "q:Q1")).includes("Time so far"));
+  }
+  const totals = { wait_totals: spent({ gate_slot: 300 }), wait_now: null };
+  const body = hsnap({ needs_you: [item("A", totals), item("B", totals)],
+    inbox: { escalations: [{ ...E1("e"), campaign: "A" }], parks: [{ campaign: "B", spec_id: "S-B", park: { reason: "x" }, ...totals }] } });
+  for (const key of ["esc:e", "park:B"]) {
+    const t = await homePage(body);
+    t.trigger(key).click();
+    assert.ok(t.text("h-pv").length && !t.text("h-pv").includes("Time so far"), key + ": " + t.text("h-pv"));
+  }
+});
+
+test("SPEC-0794 run page: the waiting time beside the total and its causes in the panel", DRILL_SKIP, async () => {
+  const run = async (waits) => {
+    const d = drillDoc();
+    d.flow.time = { ...d.flow.time, wall_s: 7200 };
+    if (waits === undefined) delete d.waits; else d.waits = waits;
+    const t = await openDrill(d);
+    const label = identOf(t, "ident-time").attrs["aria-label"];
+    identOf(t, "ident-time").click();
+    return { t, label, line: t.doc.getElementById("drill-ident").textContent, panel: paneText(t) };
+  };
+  const got = await run(spent({ gate_slot: 400, campaign_slot: 600, parked: 400, other: 5 }));
+  assert.ok(got.line.includes("2h 0m 17m of it waiting"), got.line);
+  assert.equal(got.label, "Total time 2h 0m, 17m of it waiting; time per stage");
+  const muted = identOf(got.t, "ident-time").find((e) => e.classList.contains("muted"))[0];
+  assert.equal(muted.textContent, " 17m of it waiting");
+  assert.ok(got.panel.includes("Waiting 17mFor a free slot10mFor a test slot7m"), got.panel);
+  assert.ok(!/between steps|parked for/i.test(got.panel), got.panel);
+  assert.ok(got.panel.indexOf("Time per stage") < got.panel.indexOf("Waiting 17m"), got.panel);
+  for (const without of [undefined, { error: "ValueError: no" }]) {
+    const none = await run(without);
+    assert.equal(none.label, "Total time 2h 0m; time per stage");
+    assert.ok(!none.line.includes("of it waiting") && !none.panel.includes("Waiting 17m") && !none.panel.includes("For a free slot"), none.panel);
+  }
+});

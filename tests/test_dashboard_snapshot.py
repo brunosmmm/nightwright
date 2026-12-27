@@ -20,6 +20,7 @@ from nightwright.agentic import mailbox as M
 from nightwright.agentic import queue as Q
 from nightwright.agentic import schemas as SC
 from nightwright.agentic import store as S
+from nightwright.agentic import waits as WT
 from nightwright.agentic.dashboard import settings
 from nightwright.agentic.dashboard import snapshot as SN
 from waits import WAIT_S, join
@@ -128,8 +129,15 @@ def _payload(age):
             "delivered": [{"campaign": "D", "finished_age_s": age}]}
 
 
+def _still_waits(monkeypatch):
+    """`waits.today` moves with the minute (SPEC-0794); these `rev` tests must not."""
+    monkeypatch.setattr(WT, "today", lambda cfg, evidence, now: {
+        "day_start": "d", "until": now.isoformat(), "projects": []})
+
+
 def test_rev_ignores_ages_and_generated_at(fx, monkeypatch):
     cfg = fx["cfg"]
+    _still_waits(monkeypatch)
     monkeypatch.setattr(Q, "dashboard_payload", lambda cfg, now=None, recent=5: _payload(3))
     a = SN.build(cfg, now=fx["now"])
     monkeypatch.setattr(Q, "dashboard_payload", lambda cfg, now=None, recent=5: _payload(900))
@@ -147,8 +155,9 @@ def test_rev_changes_when_an_escalations_options_change(fx):
     assert again["rev"] != first["rev"]
 
 
-def test_rev_changes_with_cost(fx):
+def test_rev_changes_with_cost(fx, monkeypatch):
     cfg = fx["cfg"]
+    _still_waits(monkeypatch)
     r0 = SN.build(cfg)["rev"]
     assert SN.build(cfg)["rev"] == r0
     st = S.read_state(cfg, ACTIVE)
@@ -690,3 +699,46 @@ def test_a_build_that_exits_is_raised_as_an_error():
         h.cache.peek(wait_s=0)
     h.open.set()
     h.settle()
+
+
+# ---- SPEC-0794: today's waiting time and the wait fields --------------------------------------
+
+def test_waits_today_is_a_section_that_fails_alone(fx, monkeypatch):
+    doc = SN.build(fx["cfg"], now=fx["now"])
+    assert set(doc["waits_today"]) == {"day_start", "until", "projects"}
+    assert "waits_today" in SN.TOP_KEYS
+
+    def boom(*a, **k):
+        raise ValueError("no day")
+    monkeypatch.setattr(WT, "today", boom)
+    doc = SN.build(fx["cfg"], now=fx["now"])
+    assert doc["waits_today"] == {"error": "ValueError: no day"}
+    assert doc["active"] and doc["backlog"]["rows"] is not None
+
+    monkeypatch.setattr(WT, "load_evidence", boom)
+    doc = SN.build(fx["cfg"], now=fx["now"])
+    assert doc["waits_today"] == {"error": "ValueError: no day"}
+    assert doc["active"][0]["work_since"] is None
+
+
+def test_every_backlog_row_has_the_wait_fields(fx, monkeypatch):
+    payload = _payload(3)
+    payload["backlog"] = [{"campaign": ACTIVE, "n": i} for i in range(SN.BACKLOG_TOP + 2)]
+    monkeypatch.setattr(Q, "dashboard_payload", lambda cfg, now=None, recent=5: payload)
+    doc = SN.build(fx["cfg"], now=fx["now"])
+    rows = doc["backlog"]["rows"]
+    assert len(rows) == SN.BACKLOG_TOP + 2 == doc["backlog"]["count"]
+    assert doc["backlog"]["top"] == rows[:SN.BACKLOG_TOP]
+    for row in rows:
+        assert {"wait_now", "wait_totals", "work_since"} <= set(row)
+        assert row["wait_totals"] is not None
+
+
+def test_rev_counts_the_days_seconds_and_not_until():
+    def rev(day="d1", until="u1", work=1, turn=1, cause=1):
+        return SN.compute_rev({"waits_today": {"day_start": day, "until": until, "projects": [
+            {"project": "P", "work_s": work, "held_s": cause, "turn_s": turn,
+             "causes": {"campaign_slot": cause}}]}})
+    assert rev() == rev(until="u2")
+    for moved in (rev(day="d2"), rev(work=2), rev(turn=2), rev(cause=2)):
+        assert moved != rev()

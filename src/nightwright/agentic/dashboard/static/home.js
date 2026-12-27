@@ -70,7 +70,7 @@ function titleOf(r) {
 function errorList(snap) {
   var h = snap.health || {}, inbox = snap.inbox || {};
   return [h.runner, h.conductor, h.stewards, h.herdr_watch, snap.totals, snap.slots, snap.gate_pools,
-    snap.gate_slots, snap.spec_reviews, snap.main, snap.active, snap.needs_you, snap.conductor_handling,
+    snap.gate_slots, snap.spec_reviews, snap.main, snap.waits_today, snap.active, snap.needs_you, snap.conductor_handling,
     snap.waiting, snap.backlog, snap.delivered, inbox.escalations, inbox.parks].filter(isErr);
 }
 
@@ -115,6 +115,26 @@ function troubleModel(snap, conn, needs) {
 }
 
 /* ---- cards ---- */
+
+/* SPEC-0794: a row's working and waiting time up to `generated_at`: its `wait_totals` plus the
+   open stretch. Waiting leaves out parked time. null without totals. */
+function timeSoFar(row, genMs) {
+  var t = row.wait_totals;
+  if (!t) return null;
+  var work = num(t.work_s) || 0, causes = {}, open = row.wait_now;
+  Object.keys(t.causes || {}).forEach(function (k) { causes[k] = num(t.causes[k]) || 0; });
+  if (open) causes[open.cause] = (causes[open.cause] || 0) + (since(open.since, genMs) || 0);
+  else if (row.work_since) work += since(row.work_since, genMs) || 0;
+  var wait = Object.keys(causes).reduce(function (n, k) { return k === "parked" ? n : n + causes[k]; }, 0);
+  return { work: work, wait: wait, causes: causes };
+}
+
+/* the percent of today's work and held-up time that was held up */
+function heldShare(projects) {
+  var work = 0, held = 0;
+  list(projects).forEach(function (p) { work += num(p.work_s) || 0; held += num(p.held_s) || 0; });
+  return work + held ? Math.round(held / (work + held) * 100) : 0;
+}
 
 /* what one row of the grid says; `kind` is "active", "waiting" or "conductor" */
 function cardModel(row, kind, ctx) {
@@ -187,7 +207,7 @@ function cardModel(row, kind, ctx) {
 
   return {
     key: "item:" + row.campaign, campaign: row.campaign, kind: kind, id: shortId(row), title: titleOf(row),
-    identity: row.identity || null, forecast: row.forecast || null,
+    identity: row.identity || null, forecast: row.forecast || null, time: timeSoFar(row, ctx.genMs),
     project: row.project || "", size: row.size || null, state: row.state, age: num(row.age_s),
     stateAge: stateAge, say: short, sayLong: long, why: why, held: held, frozen: !!ctx.dead && live,
     hold: kind === "conductor" ? null : row.hold || null,
@@ -257,7 +277,8 @@ function queueWaits(snap, dead) {
     }
     var out = { key: "q:" + row.campaign, campaign: row.campaign, pos: row.position, id: shortId(row),
                 title: titleOf(row), project: row.project, ageS: num(row.age_s), on: null, why: row.why,
-                identity: row.identity || null, forecast: row.forecast || null, target: null };
+                identity: row.identity || null, forecast: row.forecast || null, target: null,
+                time: timeSoFar(row, Date.parse(snap.generated_at)) };
     var you = yours.filter(named)[0], run = running.filter(named)[0];
     var other = rows.filter(function (q) { return q !== row && named(q); })[0];
     var hit = you || run || other;
@@ -402,6 +423,7 @@ function previewModel(key, view) {
     var d = view.delivered.filter(function (x) { return x.campaign === id; })[0];
     return d ? { kind: kind, d: d } : { gone: true };
   }
+  if (kind === "waits" && !snap.waits_today) return { gone: true };
   return { kind: kind, arg: id };
 }
 
@@ -759,6 +781,19 @@ function createHome(h) {
     return [h4("Expected to land"), time ? el("div", "", el("b", "", time)) : el("div", "mu", "No time yet: " + why),
             changed ? el("div", "sm mu", changed) : null, past ? el("div", "sm mu", past) : null];
   }
+  /* SPEC-0794: the Working and Waiting bars, then one indented bar per cause */
+  function timeBars(work, wait, causes) {
+    var top = Math.max(work, wait, 1);
+    return kv([[el("span", "", "Working"), gauge(work / top * 100, "t wide"), el("b", "sm", N.waitDur(work))],
+               [el("span", "", "Waiting"), gauge(wait / top * 100, "wide held"), el("b", "sm", N.waitDur(wait))]]
+      .concat(N.waitCauses(causes).map(function (c) {
+        return [el("span", "sm mu cause", c[0]), gauge(c[1] / top * 100, "wide held"),
+                el("span", "sm mu", N.waitDur(c[1]))];
+      })));
+  }
+  function timeNodes(time) {
+    return time ? [h4("Time so far"), timeBars(time.work, time.wait, time.causes)] : [];
+  }
   function costRow(c) {
     return el("div", "r", [el("b", "", usd(c.cost)), el("span", "g", costGauge(c, "wide")),
       el("span", "sm mu nw1", capText(c) + ", " + counted(c.runs, "run"))]);
@@ -812,7 +847,7 @@ function createHome(h) {
                                  nowText(m.now, "sm nw1")]));
         if (m.model) out.push(el("div", "sm mu", m.model));
       } else out.push(h4(c.kind === "waiting" ? "Waiting for" : "Parked"), el("div", "", m.wait));
-      out = out.concat(landNodes(c.forecast, c.project));
+      out = out.concat(landNodes(c.forecast, c.project), timeNodes(c.time));
       out.push(h4("Cost"), costRow(c), h4("Last moves"));
       m.moves.forEach(function (x) {
         out.push(el("div", "r sm", [aged("mu ago", x.age, "", " ago"),
@@ -863,7 +898,8 @@ function createHome(h) {
       var place_ = el("span", "pips");
       for (var i = 1; i <= m.total; i++) place_.appendChild(el("i", i === q.pos ? "me" : ""));
       return [headRow(q.identity, q.id, q.identity ? "" : q.project || "", q.ageS === null ? null : aged("", q.ageS, "queued ")), h3(q.title),
-              h4("Waits for")].concat(waits, landNodes(q.forecast, q.project), h4("Place in the queue"),
+              h4("Waits for")].concat(waits, landNodes(q.forecast, q.project), timeNodes(q.time),
+              h4("Place in the queue"),
               el("div", "r", [place_, el("span", "sm", q.pos + " of " + m.total)]),
               foot(btn("btn", "Open on the roadmap", goto("#/roadmap"))));
     },
@@ -878,6 +914,18 @@ function createHome(h) {
             [el("span", "mu", "Cost"), gauge((num(d.cost_usd) || 0) / 15 * 100, "wide"), el("span", "", usd(d.cost_usd))]]),
         h4("Send-backs"), el("b", loops ? "rp" : "", loops === null ? "unavailable" : loops ? "\u21a9 " + loops : "None"),
         foot(campaignLink(d.campaign))];
+    },
+    waits: function () {       /* SPEC-0794: today's time by project */
+      var w = view.snap.waits_today, out = [h3("Where the time went today")];
+      if (isErr(w)) return out.concat(el("div", "mu", "unavailable"), foot());
+      list(w.projects).forEach(function (p) {
+        out.push(el("div", "r hd proj", tag(p.project)), timeBars(p.work_s, p.held_s, p.causes));
+        if (p.turn_s >= 60) {
+          out.push(el("div", "sm mu", N.waitDur(p.turn_s) + " waiting their turn behind other work, not counted"));
+        }
+      });
+      if (!list(w.projects).length) out.push(el("div", "mu", "Nothing yet today."));
+      return out.concat(el("div", "sm mu note", "Parked time is not counted either."), foot());
     },
     cost: function () {
       var rows = view.cards.map(function (c) { return [c.id, c.cost, c.identity]; })
@@ -1089,6 +1137,9 @@ function createHome(h) {
       fact("gates:", "", ["checks: laptop ", el("b", "", pools.local.held + "/" + pools.local.slots),
                           on.length ? " server " : null, on.length ? el("b", "", held + "/" + total) : null]);
     }
+    var w = snap.waits_today;              /* an older server's document has none */
+    if (isErr(w)) fact("waits:", "", "held up unavailable");
+    else if (w) fact("waits:", "", ["held up ", el("b", "", heldShare(w.projects) + "%")]);
     if (isErr(snap.totals)) fact("cost:", "", "today unavailable");
     else fact("cost:", "", ["today ", el("b", "", usd(view.totals.spend_today_usd))]);
     if (isErr(snap.spec_reviews)) fact("reviews:", "", "spec reviews unavailable");

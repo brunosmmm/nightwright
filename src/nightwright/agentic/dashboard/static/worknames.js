@@ -114,8 +114,32 @@ function pastText(accuracy, project) {
     (m >= 60 ? Math.floor(m / 60) + "h" + two(m % 60) + "m" : m + "m") + " off";
 }
 
+/* SPEC-0794: the words of a waiting cause; parked time has none and is never listed */
+var WAIT_WORDS = {
+  dependency: "for other work",
+  campaign_slot: "for a free slot",
+  gate_slot: "for a test slot",
+  runner_restart: "for a runner restart",
+  merge_held: "for main to be green",
+  other: "between steps"
+};
+/* `[words, seconds]` of the causes from 30 seconds on, the longest first */
+function waitCauses(causes) {
+  var all = causes || {};
+  return Object.keys(all).filter(function (k) {
+    return Object.prototype.hasOwnProperty.call(WAIT_WORDS, k) && all[k] >= 30;
+  }).sort(function (a, b) { return all[b] - all[a]; })
+    .map(function (k) { return [WAIT_WORDS[k], all[k]]; });
+}
+/* `under 1m`, `16m` or `1h 5m` */
+function waitDur(s) {
+  var m = Math.round(s / 60);
+  return m < 1 ? "under 1m" : m < 60 ? m + "m" : Math.floor(m / 60) + "h " + (m % 60) + "m";
+}
+
 var api = { has: has, workName: workName, nameNode: nameNode, tagNode: tagNode,
             ideaLink: ideaLink,
+            waitCauses: waitCauses, waitDur: waitDur,
             landsText: landsText, noTimeText: noTimeText,
             changedText: changedText, pastText: pastText };
 if (typeof window !== "undefined") window.nwNames = api;

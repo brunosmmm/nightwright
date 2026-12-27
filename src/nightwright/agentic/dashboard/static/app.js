@@ -3638,7 +3638,9 @@ function createApp(env) {
       who[1].classList.add("ident-name");
     }
     putKeepingFocus("drill-ident", who.concat([title, el("span", "ident-state", i.state),
-      identButton("time", "ident-time", i.timeText, "Total time " + i.wall + "; time per stage", [el("b", "", i.wall)]),
+      identButton("time", "ident-time", i.timeText, "Total time " + i.wall +
+        (i.waiting ? ", " + i.waiting.text + " of it waiting" : "") + "; time per stage",
+        [el("b", "", i.wall)].concat(i.waiting ? [el("span", "ident-wait muted", " " + i.waiting.text + " of it waiting")] : [])),
       identButton("cost", "ident-cost", i.costDetail, "Cost " + i.cost + "; cost, cap and typical cost", gauge)]
       .concat(i.gaps.length ? [identButton("gaps", "ident-gaps msg err", "ledger incomplete: " + i.gaps.join("; "),
                                            "ledger incomplete; the gaps", [el("span", "", "ledger incomplete")])] : [])));
@@ -3991,6 +3993,10 @@ function createApp(env) {
       i.time.forEach(function (r) {
         out.push(row(r.name, flowLib.duration(r.seconds) + (r.name === "Parked" ? " · not in the total" : "")));
       });
+      if (i.waiting) {                     /* SPEC-0794 */
+        out.push(el("h3", "", "Waiting " + i.waiting.text));
+        i.waiting.causes.forEach(function (c) { out.push(row(c[0], c[1])); });
+      }
       return out;
     }
     if (name === "cost") {

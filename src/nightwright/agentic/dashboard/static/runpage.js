@@ -5,6 +5,7 @@
 (function () {
   "use strict";
 
+  var N = typeof module !== "undefined" && module.exports ? require("./worknames.js") : window.nwNames;
   var SVG_NS = "http://www.w3.org/2000/svg";
 
   var BUILD = ["implement", "gate", "review", "close"];
@@ -60,6 +61,16 @@
     }, 0);
   }
 
+  /* SPEC-0794: how much of the total time `wall` was waiting, without parked time and never above
+     it; null without the `waits` section or a total */
+  function waitingOf(waits, wall) {
+    if (!good(waits) || wall === null) return null;
+    var total = Math.max(0, Math.min((num(waits.wait_s) || 0) - (num(waits.parked_s) || 0), wall));
+    return { text: N.waitDur(total), causes: N.waitCauses(waits.causes).map(function (c) {
+      return [capital(c[0]), N.waitDur(Math.min(c[1], total))];
+    }) };
+  }
+
   function identity(doc) {
     var s = good(doc.state) ? doc.state : null;
     var flow = good(doc.flow) ? doc.flow : null;
@@ -90,7 +101,7 @@
       label: s ? s.label || doc.campaign : doc.campaign, title: s ? s.title || "" : "",
       identity: s && s.identity ? s.identity : null, specId: s ? s.spec_id || null : null,
       state: s ? capital(words(s.state).toLowerCase()) : "state not available",
-      wall: wall === null ? "time not available" : dur(wall),
+      wall: wall === null ? "time not available" : dur(wall), waiting: waitingOf(doc.waits, wall),
       time: time, timeText: timeText, cost: costText,
       spent: cost === null ? "cost not available" : usd(cost), of: cap === null ? "no cap" : "of $" + cap,
       costDetail: costText + (typical === null ? "" : " · typical campaign " + usd(typical)),

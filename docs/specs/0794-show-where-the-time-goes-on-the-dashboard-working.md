@@ -2,7 +2,7 @@
 id: SPEC-0794
 title: "Show where the time goes on the dashboard: working against waiting, by cause"
 short_title: "Waiting time on the dashboard"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -165,27 +165,27 @@ When the section is absent or an error, the run page is as it is now.
 
 ## Acceptance criteria
 
-- [ ] `today` returns, per project, work, held, turn and per-cause seconds of the current day only:
+- [x] `today` returns, per project, work, held, turn and per-cause seconds of the current day only:
       a segment that began yesterday counts from midnight, parked time is in no number,
       `dependency` time is in `turn_s` and not in `held_s`, a campaign closed today is counted and
       one closed before today is not.
-- [ ] Two calls of `today` within one minute, with no new ledger event, return the same numbers,
+- [x] Two calls of `today` within one minute, with no new ledger event, return the same numbers,
       and the segments of a closed campaign are computed once across repeated snapshot builds.
-- [ ] A change of `waits_today.until` alone leaves the snapshot's `rev` as it was; a change of
+- [x] A change of `waits_today.until` alone leaves the snapshot's `rev` as it was; a change of
       `day_start` or of a project's work, turn or cause seconds moves it.
-- [ ] The snapshot has `waits_today`, and every row of `backlog.rows` has `wait_now`,
+- [x] The snapshot has `waits_today`, and every row of `backlog.rows` has `wait_now`,
       `wait_totals` and `work_since`, also beyond the first `BACKLOG_TOP` rows.
-- [ ] `work_since` is the start of the open work segment of a working campaign and null for a
+- [x] `work_since` is the start of the open work segment of a working campaign and null for a
       waiting or closed one.
-- [ ] The status line shows `held up N%` before today's spend with the stated formula, and
+- [x] The status line shows `held up N%` before today's spend with the stated formula, and
       `held up unavailable` when the section is an error.
-- [ ] Its hover shows, per project, the bars, the causes, the turn line from 60 seconds on, and the
+- [x] Its hover shows, per project, the bars, the causes, the turn line from 60 seconds on, and the
       parked note, in the words above.
-- [ ] The hovers of a campaign card and of a queued row show "Time so far" in the stated place,
+- [x] The hovers of a campaign card and of a queued row show "Time so far" in the stated place,
       including the open stretch and without parked time; a row without totals shows none.
-- [ ] The run page shows "<duration> of it waiting" and the panel's "Waiting" heading and cause
+- [x] The run page shows "<duration> of it waiting" and the panel's "Waiting" heading and cause
       rows, without parked time and never above the total; without the section it is unchanged.
-- [ ] The home page's layout sizes still hold with the new status fact, on desktop and phone.
+- [x] The home page's layout sizes still hold with the new status fact, on desktop and phone.
 
 ## Test plan
 
@@ -209,6 +209,58 @@ When the section is absent or an error, the run page is as it is now.
 - **Regression guard:** the dashboard and wait test files named above pass;
   `python3 tools/spec_lint.py` exits 0; `python3 tools/test_tiers.py --check` exits 0.
 
+### Test record (2026-12-27)
+
+Run and passing:
+
+- `uv run pytest -q tests/test_waits.py tests/test_dashboard_snapshot.py tests/test_dashboard_campaign.py`
+- `uv run pytest -q tests/test_dashboard_page_logic.py`: 18 passed and 4 cases of
+  `test_an_app_js_edit_selects_the_node_driving_tests` timed out on a loaded machine (load about 25);
+  those cases passed when run again alone.
+- `node --test tests/js/page_logic.test.js` (264, with the pytest fixture) and
+  `node --test tests/js/runpage.test.js` (37)
+- `uv run pytest -q tests/test_dashboard_layout.py`: 81 passed. The first run failed four
+  `test_a_narrow_computer_window_keeps_one_screen` cases, which led to the narrow window rule under
+  As shipped.
+- `python3 tools/spec_lint.py`, `python3 tools/test_tiers.py --check`
+
+The affected tests beyond these files were left to gating.
+
+Tests per acceptance criterion:
+
+- AC1: `tests/test_waits.py::test_today_counts_the_current_day_by_project_and_cause`,
+  `::test_today_with_no_campaign_and_at_midnight`
+- AC2: `tests/test_waits.py::test_today_is_cut_to_the_minute_and_leaves_out_what_it_cannot_compute`,
+  `::test_a_closed_campaign_is_computed_once`
+- AC3: `tests/test_dashboard_snapshot.py::test_rev_counts_the_days_seconds_and_not_until`
+- AC4: `tests/test_dashboard_snapshot.py::test_waits_today_is_a_section_that_fails_alone`,
+  `::test_every_backlog_row_has_the_wait_fields`
+- AC5: `tests/test_waits.py::test_work_since_is_the_open_work_stretch`
+- AC6: `tests/js/page_logic.test.js` "SPEC-0794 status line"
+- AC7: `tests/js/page_logic.test.js` "SPEC-0794 status hover", "SPEC-0794 words"
+- AC8: `tests/js/page_logic.test.js` "SPEC-0794 Time so far" (three tests)
+- AC9: `tests/js/page_logic.test.js` "SPEC-0794 run page", `tests/js/runpage.test.js`
+  "SPEC-0794 waiting time", `tests/test_dashboard_campaign.py::test_the_waits_section_is_the_campaigns_totals_and_fails_alone`
+- AC10: `tests/test_dashboard_layout.py::test_home_fits_one_screen_and_stacks_on_a_phone`
+
+Manual check against `docs/design/time-and-order` (read, not rendered side by side): the cause
+words, "held up N%" before today's spend, the hover's title, turn line and note, "Time so far"
+between "Expected to land" and "Cost" or "Place in the queue", "of it waiting" and the panel's
+"Waiting" rows are those of `build.py` and `mock.js`.
+
+### As shipped
+
+- In a computer window of 821 to 1100 px the run page's identity line does not show "<duration> of
+  it waiting": the line has no room and the page scrolled sideways. The time button's spoken label
+  and its panel still say it. Wider windows and the phone layout show it.
+- "Time so far" is in every `item` hover, as in the mockup, so also in that of a parked campaign the
+  conductor handles. The escalation and park hovers have none.
+- A `waits_today` error counts in the health line's "sections in error", like the other sections.
+  Its hover says "unavailable". "Parked time is not counted either." also follows "Nothing yet
+  today.".
+- When the run page has no total time, it shows no waiting time. A cause row is never above the
+  waiting total.
+
 ## Rollout / migration
 
 No data moves and no setting. The snapshot and run page documents only gain keys. The additions
@@ -220,11 +272,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass; the project's gates pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass; the project's gates pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
