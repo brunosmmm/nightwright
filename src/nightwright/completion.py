@@ -126,6 +126,8 @@ UNCOMPLETED_EXEMPT: dict[str, str] = {
     "ideas list:tag": _WIRING,
     "ideas list:epic": _WIRING,
     "mailbox send:re_": _WIRING,
+    "mailbox send:cause": _FREE,
+    "mailbox send:options": _FREE,
     "mailbox thread:msg_id": _WIRING,
     "next:tag": _WIRING,
     "override:topic": _WIRING,

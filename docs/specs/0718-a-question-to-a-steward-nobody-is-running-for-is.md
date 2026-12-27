@@ -265,6 +265,10 @@ to each. `skills/nw-steward/SKILL.md`: answer with `--re`.
   `conductor (nobody following)`. The card was checked in the data the page renders and the
   rendering by the JS tests; the dashboard was not opened in a browser.
 - Both `SKILL.md` diffs read against §6; `steward_answer_timeout_s` is gone from the skills.
+- After the first gate run: the Test plan's mailbox, escalation, park view and inbox files, the
+  other tests that render the queue list, `tests/test_completion.py` and the new tests: 1861 passed
+  and 1 failed (a pinned JS test count), fixed; `tests/test_dashboard_parked.py` and
+  `tests/test_dashboard_page_logic.py` then passed (61). The affected selection is left to the gates.
 
 ### As shipped
 
@@ -277,6 +281,9 @@ to each. `skills/nw-steward/SKILL.md`: answer with `--re`.
 - Besides `campaigns` and `cause_key`, the record stores `steward`, `asked_at`, `questions`,
   `parks`, `intro` and `asked`, so it is pruned and its text rebuilt from the record itself.
 - Rows and the drilldown also carry `waits_for_text`, so the CLI and the page show the same words.
+- `nw queue list` shows the words in their own `waits for` column. When the table does not fit, it
+  is the first to fold into the title, so no other column is pushed out. The width snapshots under
+  `tests/data/queue_visibility/` were regenerated for it.
 - The wake needs the session's pid among the pane's foreground processes.
 - Work "waits behind" a group when a queued campaign that is not ready names one of its campaigns,
   ideas or specs. That is the first link of any chain of campaigns; a chain through a spec that has

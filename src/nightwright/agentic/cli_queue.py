@@ -214,8 +214,8 @@ def _queue_table(payload: dict, width: int | None = None) -> Group:
         rows.append({"campaign": _campaign_cell(it, stacked=stacked), "state": cell,
                      "title": _list_title(it), "blocked_by": _blocked_cell(it, stacked),
                      "park": Text(" · ".join(filter(None, (str(it.get("park_reason") or ""),
-                                                          it.get("waits_for_text"),
                                                           it.get("hold")))), style="yellow"),
+                     "waits": Text(str(it.get("waits_for_text") or "")),       # SPEC-0718
                      "pri": str(it.get("priority")), "cost": _cost_cell(it),
                      "loops": str(it["loops"]),
                      "size": it.get("size") or "-", "tone": it.get("tone") or "-",
@@ -225,7 +225,7 @@ def _queue_table(payload: dict, width: int | None = None) -> Group:
         rows.append({"campaign": _campaign_cell(it, stacked=stacked),
                      "state": Text(str(it.get("state") or "?")),
                      "title": Text("—"), "blocked_by": Text(),
-                     "park": Text(), "pri": "", "cost": "", "loops": "", "size": "-",
+                     "park": Text(), "waits": Text(), "pri": "", "cost": "", "loops": "", "size": "-",
                      "tone": "-", "profile": Text(), "age": "",
                      "host": Text(str(it["host"]) + (" stale" if it.get("stale") else ""))})
     cols = [_col("campaign", "campaign", fixed=True), _col("state", "state", fixed=True),
@@ -233,6 +233,8 @@ def _queue_table(payload: dict, width: int | None = None) -> Group:
             _col("title", "title", flex=True),
             _blocked_col(local, "blocked by"),
             _col("park", "park", fold="[{}] ", hide_empty=True),
+            # SPEC-0718: folds first when narrow, so it pushes no other column out
+            _col("waits", "waits for", rank=LV.RANK["age"] + 1, fold="[{}] ", hide_empty=True),
             _col("pri", "pri", justify="right"), _col("cost", "cost"),
             _col("loops", "loops"),
             _col("size", "size", rank=7), _col("tone", "tone", rank=7),
