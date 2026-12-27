@@ -2,7 +2,7 @@
 id: SPEC-0796
 title: "Pictures in specs, step 3a: the dashboard draws an idea's part line and pictures"
 short_title: "Dashboard draws a spec's pictures"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -193,6 +193,10 @@ No data moves. The pictures appear when the dashboard runs the new code; ideas w
 - Stored data view of the whole system — the map's "Stored data" tab of the mockup: a source for a project's records, which
   the map files do not hold, and its drawing (needs: Pictures in specs, step 3b: the dashboard shows a project's system map)
   (project: Meta-Tools)
+
+## Post-merge checks
+
+- AC8 — pending — IDEA-1894-20261227-e995 — open an idea with a picture on the running dashboard and compare with the page built by `docs/design/spec-pictures/build.py`.
 
 ## Definition of done
 
