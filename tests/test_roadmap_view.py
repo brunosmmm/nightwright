@@ -786,6 +786,9 @@ def one_row_world(cfg):
     spec(cfg, 21, source_idea="IDEA-21")
     camp(cfg, "c-idea-old", "ABANDONED", kind="idea", idea={"id": "IDEA-21", "heading": "h"})
     spec(cfg, 22, deps=(900,))                                      # no such dependency
+    spec(cfg, 23, "done", source_idea="IDEA-23")                    # a finished spec's claim
+    spec(cfg, 24, source_idea="IDEA-23")                            # does not count
+    camp(cfg, "c-idea-done", "QUEUED", kind="idea", idea={"id": "IDEA-23", "heading": "h"})
 
 
 def test_the_one_row_reader_answers_an_add_as_the_build_does(cfg, admit):
@@ -793,7 +796,7 @@ def test_the_one_row_reader_answers_an_add_as_the_build_does(cfg, admit):
     one_row_world(cfg)
     refuse[S(19)] = ValueError("no spec review")
     built = {r["id"]: r for r in flat(RV.build(cfg)) if r["spec_status"] is not None}
-    assert sorted(built) == [S(n) for n in range(1, 23) if n not in (5, 7, 20)]
+    assert sorted(built) == [S(n) for n in range(1, 25) if n not in (5, 7, 20, 23)]
     answers = {}
     for sid, full in built.items():
         row = RV.add_row(cfg, sid)
@@ -807,12 +810,15 @@ def test_the_one_row_reader_answers_an_add_as_the_build_does(cfg, admit):
     assert {sid for sid, why in answers.items() if why is None} == \
         {S(1), S(6), S(9), S(15), S(16), S(21)}
     assert "live campaign c-idea " in answers[S(14)] and "cycle" not in answers[S(10)]
+    assert "live campaign c-idea-done " in answers[S(24)]
     for sid in (S(0), S(5), S(20), S(999), "IDEA-14"):
         assert RV.add_row(cfg, sid) is None, sid
 
 
 def test_the_one_row_reader_reads_only_what_it_needs(cfg, admit, monkeypatch):
     one_row_world(cfg)
+    contract = Path(cfg["specs_dir"], "0001-s1.contract.md")
+    contract.write_text(f"---\nid: {S(1)}\nstatus: done\n---\n")
     read, real = [], RV._read_spec
     monkeypatch.setattr(RV, "_read_spec", lambda p: (read.append(p.name), real(p))[1])
 
@@ -826,3 +832,12 @@ def test_the_one_row_reader_reads_only_what_it_needs(cfg, admit, monkeypatch):
         read.clear()
         assert RV.add_row(cfg, S(n))
         assert read == files, n
+
+
+def test_the_one_row_reader_needs_a_specs_directory(cfg, monkeypatch):
+    def none(_cfg):
+        raise ValueError("cannot locate the internal specs directory")
+
+    monkeypatch.setattr("nightwright.specs._specs_dir", none)
+    with pytest.raises(ValueError, match="internal specs directory"):
+        RV.add_row(cfg, S(1))

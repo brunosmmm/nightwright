@@ -177,6 +177,10 @@ it is reused while the files it was built from are unchanged, and `apply` never 
 - Equivalence on the same corpus: the add answer from `add_row` (and `needs` without a live
   campaign) against `action_blocker` on the built row, 28 listed specs compared, 0 differences.
 - Not run here: the post-merge browser check.
+- After review: the equivalence fixture also has an idea claimed by one listed spec and one done
+  spec, and the one-row tests cover a `*.contract.md` file and a missing specs directory.
+  `tests/test_roadmap_view.py`: 68 passed; the new claim case fails when the `_listed` filter in
+  `add_row` is removed.
 
 ## Rollout / migration
 
