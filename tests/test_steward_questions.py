@@ -2203,14 +2203,69 @@ def test_the_answers_are_capped(cfg, monkeypatch, same, other, shown_same, shown
         assert rec["question"].endswith(f"({more} more answers not shown)")
 
 
-def test_only_the_newest_answers_are_looked_at(cfg):
-    a = park(cfg, "BW-0001")
+def test_only_the_newest_answers_are_looked_at(cfg, monkeypatch):
+    to = clock(monkeypatch)
+    d = park(cfg, "BW-0009")
+    to(1)
+    answer(cfg, campaign=d)                 # the oldest of 51, of the cause: it would be shown
+    to(5)
+    a = park(cfg, "BW-0001")                                # d's text key
+    to(6)
     ask(cfg, a)
-    for _ in range(SQ.SCANNED + 1):
-        answer(cfg)
-    SQ.tick(cfg, later(601))
+    rest = []
+    for i in range(SQ.SCANNED):
+        to(7 + i)
+        rest.append(answer(cfg))
+    SQ.tick(cfg, to(90))
     rec, = silent(cfg)
-    assert SQ.SCANNED == 50 and rec["answers_more"] == 50 - 3 and len(rec["answers"]) == 3
+    assert SQ.SCANNED == 50 and SAME not in rec["question"]
+    assert section(rec, OTHER) == [said(rest[i], 7 + i) for i in (49, 48, 47)]
+    assert rec["answers_more"] == 50 - 3
+
+
+def test_the_earliest_of_two_listed_parks_bounds_the_other_answers(cfg, monkeypatch):
+    to = clock(monkeypatch)
+    to(1)
+    answer(cfg)                                             # before both parks
+    to(5)
+    a = park(cfg, "BW-0001")
+    to(10)
+    between = answer(cfg)
+    to(15)
+    b = park(cfg, "BW-0002")                                # one text key
+    to(16)
+    ask(cfg, a)
+    ask(cfg, b)
+    SQ.tick(cfg, to(40))
+    rec, = silent(cfg)
+    assert rec["campaigns"] == [a, b]
+    assert section(rec, OTHER) == [said(between, 10)] and rec["answers_more"] == 0
+
+
+def test_a_change_of_the_pending_ask_alone_is_written(cfg, monkeypatch):
+    to = clock(monkeypatch)
+    d = park(cfg, "BW-0009")
+    to(1)
+    msg = answer(cfg, campaign=d)
+    to(5)
+    a = park(cfg, "BW-0001")                                # d's text key
+
+    def asked(why):
+        DEC.record(cfg, kind="ask_steward", rule="parked.x", rationale=why, campaign=a)
+    to(6)
+    asked("first")
+    SQ.tick(cfg, to(30))
+    rec, = silent(cfg)
+    assert section(rec, SAME) == [said(msg, 1, d)]
+    to(40)
+    link(cfg, a, answered=msg["id"])                        # covers the first ask
+    to(41)
+    asked("second")
+    SQ.tick(cfg, to(42))                                    # no mail to join, the same answers
+    got, = silent(cfg)
+    line, = section(got, UNANSWERED)
+    assert f"recorded at {stamp(41)} " in line and "second" in line
+    assert (got["answers"], got["answers_more"]) == (rec["answers"], rec["answers_more"])
 
 
 def outside(cfg, monkeypatch):
@@ -2298,7 +2353,9 @@ def test_the_refresh_keeps_the_asks_of_a_park_with_nothing_pending(cfg):
         assert silent(cfg)[0] == rec
 
 
-def test_a_record_of_the_old_form_keeps_its_text(cfg):
+def test_a_record_of_the_old_form_keeps_its_text(cfg, monkeypatch):
+    failures = []
+    monkeypatch.setattr(Q, "journal", lambda c, event, **kw: failures.append(event))
     a = park(cfg, "BW-0001")
     ask(cfg, a)
     SQ.tick(cfg, later(601))
@@ -2328,3 +2385,4 @@ def test_a_record_of_the_old_form_keeps_its_text(cfg):
     SQ.tick(cfg, later(603))                                # pruned
     text(b)
     assert "followed" not in silent(cfg)[0] and "answers" not in silent(cfg)[0]
+    assert "steward_question_failed" not in failures       # the refresh passes it by

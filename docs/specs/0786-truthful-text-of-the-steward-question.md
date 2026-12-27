@@ -205,7 +205,7 @@ None of these files a record, sends a mail, appends an `escalation` event or cal
 
 ### Test record (2026-12-27)
 
-`uv run pytest -q tests/test_steward_questions.py`: 154 passed. `python3 tools/test_tiers.py
+`uv run pytest -q tests/test_steward_questions.py`: 156 passed. `python3 tools/test_tiers.py
 --check` and `python3 tools/spec_lint.py` exit 0. The affected-test selection was left to the
 queue's gates. All tests are in `tests/test_steward_questions.py`:
 
@@ -217,9 +217,12 @@ queue's gates. All tests are in `tests/test_steward_questions.py`:
 - AC5: `::test_an_answer_of_the_same_cause_before_the_park_is_shown`,
   `::test_an_answer_reaches_through_a_link_to_a_departed_campaign`,
   `::test_an_answer_an_answered_by_link_names_is_of_the_same_cause`
-- AC6: `::test_other_answers_count_from_the_earliest_listed_park`
+- AC6: `::test_other_answers_count_from_the_earliest_listed_park`,
+  `::test_the_earliest_of_two_listed_parks_bounds_the_other_answers`
 - AC7: `::test_the_answers_are_capped`, `::test_only_the_newest_answers_are_looked_at`
-- AC8: `::test_a_later_answer_appears_without_a_second_notification`
+- AC8: `::test_a_later_answer_appears_without_a_second_notification`,
+  `::test_a_change_of_the_pending_ask_alone_is_written`,
+  `::test_only_the_newest_answers_are_looked_at`
 - AC9: `::test_a_record_of_the_old_form_keeps_its_text`,
   `::test_a_linked_silent_record_merges_into_the_asks_record`,
   `::test_yes_reply_files_steward_asks_record`
