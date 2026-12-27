@@ -1,0 +1,190 @@
+---
+id: SPEC-0716
+title: "Dashboard: after a quiet spell, show the last data at once, marked as old"
+short_title: "Last data at once after a quiet spell"
+status: proposed
+owner: user
+created: 2026-12-26
+source_idea: IDEA-1745
+parent: SPEC-0608
+kind: feature
+milestone: "M9: agentic workflow"
+tags: [dashboard, performance]
+depends_on: [SPEC-0673, SPEC-0705]
+---
+
+## Context
+
+The dashboard builds its documents only while somebody asks for them. After a quiet spell the held
+document is old, and the first request starts a refresh. `SnapshotCache.peek()`
+(`src/nightwright/agentic/dashboard/snapshot.py`) waits 1 s for it
+([SPEC-0659](./0659-dashboard-requests-never-wait-for-a-refresh.md)). If the refresh is still
+running and the held document is over the hold limit, `max(60, 2 * max_stale_s)` seconds
+([SPEC-0673](./0673-main-page-leftovers-theme-picker-size-full.md)), it raises `Loading`: a 503
+with `loading: true`. A newly opened page holds nothing, so it stays empty until the rebuild ends.
+Seen on 2026-12-26 on the roadmap.
+
+[SPEC-0705](./0705-dashboard-content-at-once-and-cheap-builds.md) solved the same thing after a
+restart: the last document is returned at once, marked `restored`. Its buttons are safe because
+every plan and apply route reads the live files and a plan token is bound to the live record.
+
+## Goals / Non-goals
+
+**Goals**
+- After a quiet spell the main page and the roadmap show the last document within the 1 s peek
+  wait, plainly marked with its time, and replace it when the rebuild ends.
+- Old data never passes for current, on a request or on the live stream.
+
+**Non-goals**
+- Faster builds, or building while nobody asks.
+- Changing the hold limit, the peek wait or `max_stale_s`.
+- Changing what a restarted server serves, or the words of SPEC-0705.
+- The campaign, aggregate and tail routes: they do not serve from these two caches.
+
+## Decision
+
+A document over the hold limit and at most a day old is served **marked** instead of answering
+"loading". This replaces that one rule of SPEC-0673 (section 4, "Server"); its aim, that old data
+is never presented as current, is kept by the mark. A document over a day old is never served. A
+refresh that fails still answers with its error. The page says `Data from HH:MM, updating.` and
+does not say that the dashboard restarted.
+
+## Design
+
+### Server (`snapshot.py`)
+
+**Age.** The age of a held document is the larger of the monotonic and the wall-clock time since
+its build ended, so a suspend counts (as today). The document and the times of its build are
+stored and read as one value: a reader never judges one build's document by another's time.
+
+| Age | What `get()` and `peek()` may hand out |
+|---|---|
+| up to the hold limit | the document, unmarked (as today) |
+| over the limit, at most `lastdoc.MAX_AGE_S` (24 h) | the marked document |
+| over 24 h | nothing: the caller waits for a build or gets `Loading` |
+
+**The mark.** A copy of the document with `held: true`, `saved_at` (epoch seconds of the end of
+its build) and `rev: "held-<saved_at as int>-<rev>"`. The held document itself is not changed, and
+`save_last()` writes the unmarked one. No build produces such a `rev`, so an ETag never confirms
+the copy as current, and the next build's document is sent even when its `rev` equals the one
+before the quiet spell. The time in the `rev` keeps `DashboardServer.encode()`, which caches bytes
+by `rev`, from serving the bytes of an earlier spell. The roadmap cache (`roadmap.py`,
+`_RoadmapCache`) marks its `Roadmap` the same way: `held` and `saved_at` in the document, the body
+encoded again, the `rev` prefixed. The key is `held`, not `restored`, so the page can tell the two
+apart.
+
+**`peek()`.** It starts the refresh and waits `wait_s` as today, then, in this order:
+1. The refresh failed within the wait: raise its error.
+2. The document is within the hold limit: return it.
+3. The refresh before this one failed, with no successful build since: raise that error. So a
+   refresh that keeps failing shows its error, also when it fails slowly: the first request gets
+   the marked document, the next ones the error, and the page keeps what it shows, greyed.
+4. The document is at most 24 h old: return the marked copy.
+5. Raise `Loading`.
+
+**`get()`.** The live stream's thread calls `get()`, and while another thread builds, `get()`
+returns the held document at once. That must not hand out an old one unmarked:
+- while another build runs, a document over the limit is returned marked, and one over 24 h is
+  not returned: the caller waits for the lock and then goes through the normal checks;
+- a document over the limit is due for a rebuild, also when only the wall clock says so (today
+  `get()` can keep it after a suspend). `peek()` then no longer needs to move `_built_at` back.
+
+A stream that is open across a suspend therefore receives the marked document and then the new
+one.
+
+The first document of a process (`_cached is None`, `warm()`, the `restored` document) is
+unchanged.
+
+### Page (`static/app.js`, `static/home.js`)
+
+- `updating()` is true for `restored === true` or `held === true`, with the same conditions as
+  today. The grey dot, reason `updating`, greyed cards and the 2 s poll follow from it.
+- The words depend on the mark. `restored`: unchanged, `The dashboard restarted. Data from HH:MM,
+  updating.`. `held`: `Data from HH:MM, updating.`, in `#banner` and, on the main page, in the
+  alarm bar. `home.update` is told which of the two it is.
+- The roadmap takes `saved_at` from a `held` document as it does from a `restored` one and shows
+  its existing line `Data from HH:MM, updating…`, asking again after 2 s until a new document
+  arrives.
+
+No action changes: plans and applies read the live records, as SPEC-0705 describes.
+
+## Alternatives considered
+
+- **Reuse `restored: true` and drop "The dashboard restarted" for both** - changes SPEC-0705's
+  words, which were not asked for.
+- **Return the marked document without waiting** - a quick refresh would show the old data and its
+  mark for a moment on every first request.
+- **Keep rebuilding while nobody watches** - spends cpu on a loaded host for no reader.
+- **Raise the hold limit** - old data would pass for current.
+
+## Acceptance criteria
+
+- [ ] With a held document over the hold limit and at most 24 h old, and a refresh slower than the
+      peek wait, `/api/snapshot` and `/api/roadmap` answer 200 with `held: true`, `saved_at` and a
+      `rev` starting `held-`; after the build they answer with the new document, without `held`.
+- [ ] A document over 24 h old is served by neither cache: `peek()` raises `Loading` while it is
+      refreshed, and `get()` waits for the build.
+- [ ] A suspend (only the wall clock advances) counts for the mark and for the 24 h bound, and
+      `get()` rebuilds such a document.
+- [ ] No `get()` or `peek()` result over the hold limit is unmarked, including `get()` during a
+      running build, so the live stream never sends old data as current.
+- [ ] After the rebuild the stream sends the new document, also when its `rev` equals the one
+      before the quiet spell.
+- [ ] A refresh that fails within the wait answers with its error; one that fails later answers
+      with its error from the next request on, for as long as it keeps failing.
+- [ ] For a `held` document the main page's alarm bar and the banner elsewhere say
+      `Data from HH:MM, updating.`, never "restarted", with the stale look; the mark clears with
+      the first new document.
+- [ ] The roadmap shows `Data from HH:MM, updating…` for a `held` document until the new one
+      arrives.
+- [ ] A `restored` document is served and worded as before.
+
+## Test plan
+
+All in existing modules; each keeps its one speed-tier marker. `python3 tools/test_tiers.py
+--check` exits 0 when `tools/test_tiers.py` exists.
+
+- **Automated tests:**
+  - `tests/test_dashboard_snapshot.py` (injected clocks, blocked builder):
+    `test_peek_never_serves_a_document_over_the_hold_limit` becomes the marked case, for passed
+    time and for a suspend, with the held document left unmutated; over 24 h, both ways, `peek()`
+    raises `Loading` and `get()` waits; a refresh that fails fast raises; one that fails slowly
+    gives the marked document once and then the error; `get()` during a running build returns the
+    marked copy; `get()` rebuilds a document only the wall clock calls old.
+  - `tests/test_dashboard_cache.py`: the roadmap cache with the same clocks: the marked body and
+    `rev`, the new document after the build, and over 24 h `Loading`.
+  - `tests/test_dashboard_stream.py`: on the real server with a blocked builder and aged
+    documents, `/api/snapshot`, `/api/roadmap` and the stream give the marked document, the stream
+    keeps it marked across a snapshotter tick, then sends the new one with an unchanged build
+    `rev`.
+  - `tests/js/page_logic.test.js` (run by `tests/test_dashboard_page_logic.py`): a `held` snapshot
+    gives the exact words on the main page and elsewhere, none containing "restarted", with chip
+    `updating` and greyed content, cleared by the next document; a `held` roadmap shows its line;
+    the existing SPEC-0705 cases still pass.
+  - Existing assertions that expect 503 "loading" for a document over the hold limit and under
+    24 h old are updated to the marked answer.
+- **Manual verification:** none before merge; the server and page tests above drive the real
+  server and page code.
+- **Regression guard:** the affected tests at the queue's gates, including the SPEC-0705 warm
+  start and read-only dashboard tests.
+
+## Rollout / migration
+
+None. No new files, settings or routes. A page loaded before the merge is reloaded by the restart
+that the merge causes.
+
+## Split remainders
+
+None.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; affected tests green.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated.
+
+## Open questions
+
+None.

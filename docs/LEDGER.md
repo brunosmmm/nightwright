@@ -334,13 +334,14 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [ ] [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) — accepted
   - [x] [SPEC-0596](./specs/0596-delta-rule-never-demotes-major-or-must-fix.md) Delta rule never demotes a major or must_fix finding (basis_outside_delta marker) — done
   - [x] [SPEC-0597](./specs/0597-security-major-always-blocks.md) A security major from any reviewer always blocks — done
-- **[SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) — Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow** · accepted · (6/6 done · 6 breakdown open)
+- **[SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) — Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow** · accepted · (6/7 done · 6 breakdown open)
   - [x] [SPEC-0609](./specs/0609-flow-v1-flow-definition-and-campaign-overlay.md) Flow V1: flow definition and campaign overlay — done
   - [x] [SPEC-0610](./specs/0610-flow-v2-run-cards-on-the-dashboard.md) Flow V2: run cards on the dashboard — done
   - [x] [SPEC-0611](./specs/0611-flow-v3-campaign-flow-graph-in-the-drilldown.md) Flow V3: campaign flow graph in the drilldown — done
   - [x] [SPEC-0612](./specs/0612-flow-v4-queue-roadmap-by-dependency-depth.md) Flow V4: queue roadmap by dependency depth — superseded
   - [x] [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) Flow V5a: per-loop artifact dataflow summary on the review edges — done
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
+  - [ ] [SPEC-0716](./specs/0716-dashboard-pages-open-empty-after-a-quiet-spell.md) Dashboard: after a quiet spell, show the last data at once, marked as old — proposed
 - **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (9/9 done · 9 breakdown open · 11 remainders open)
   - [x] [SPEC-0655](./specs/0655-a-runner-restart-after-a-merge-does-not-wait-for.md) A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them — done
   - [x] [SPEC-0665](./specs/0665-split-scope-silently-disappears-when-the-queue-s.md) Split remainders are accounted: an epic cannot close over open scope — done
@@ -405,6 +406,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) | Ideas and specs commands read each spec and org file once | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
+| [SPEC-0716](./specs/0716-dashboard-pages-open-empty-after-a-quiet-spell.md) | Dashboard: after a quiet spell, show the last data at once, marked as old | feature | proposed | M9: agentic workflow | 2026-12-26 |
 
 ## Done
 
