@@ -190,7 +190,7 @@ open whose spec lacks a key gets the lint error at its next gate and may add the
 - [x] Every file in the repair's `changes[].path` is under the campaign worktree, and
       `git -C <main checkout> status --porcelain` shows nothing new; the only write outside the
       worktree is the repair's backup under `<data_dir>/link-repair/`.
-- [ ] (post-merge) The real outbox specs have no `link-keys` error. Check: run
+- [x] (post-merge) The real outbox specs have no `link-keys` error. Check: run
       `nw links repair --only outbox --yes`, then `nw spec lint` reports no `link-keys` finding.
 
 ## Test plan
@@ -313,11 +313,11 @@ None.
 
 ## Post-merge checks
 
-- AC13 — pending — IDEA-1697-20261226-4715 — run `nw links repair --only outbox --yes`, then `nw spec lint` reports no `link-keys` finding.
+- AC13 — passed 2026-12-26 — IDEA-1697-20261226-4715 — run `nw links repair --only outbox --yes`, then `nw spec lint` reports no `link-keys` finding. — evidence: 2026-12-26 22:39: outbox repaired in the same run; nw spec lint then reported 53 specs, 0 errors, no link-keys finding
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass; manual steps performed.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
