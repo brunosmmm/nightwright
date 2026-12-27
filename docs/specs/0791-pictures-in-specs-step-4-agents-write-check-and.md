@@ -206,6 +206,11 @@ block. nightwright's `_map.yaml` gets `pictures: true`, and `prompt-builder.yaml
 - AC7: `tests/test_skills.py::test_explore_skill_describes_the_sketch_and_its_example_is_valid`
 - AC8: post-merge, not checked.
 
+After the first review: `test_the_conformance_prompt_lists_the_mismatches` now has `main` moved on
+after the branch point (AC6), `tests/test_skills.py::test_explore_skill_passes_a_sketch_through_a_quoted_heredoc`
+(AC7) and `tests/test_picture_notes.py::test_a_red_base_fix_has_no_comparison_section` were added,
+and `uv run pytest -q tests/test_picture_notes.py tests/test_skills.py` passed.
+
 ### As shipped (2026-12-27)
 
 - The picture in Context left out that a spec review run by hand (`spec_review.py`, part `Queue`)
@@ -215,6 +220,10 @@ block. nightwright's `_map.yaml` gets `pictures: true`, and `prompt-builder.yaml
 - `note` never raises for the comparison: an unreadable or missing spec also yields the "not
   compared" line.
 - The conformance note holds the role's text, then the comparison, then the shared rules.
+- A campaign with no spec (a red-base fix) gets no comparison section, and the conformance
+  reviewer is told not to ask it to edit `docs/specs/`.
+- The `nw-explore` step has the agent pass a Summary with a sketch through a quoted heredoc,
+  because bash runs a backtick fence inside double quotes as a command.
 
 ```nw-picture
 part: Agent runs

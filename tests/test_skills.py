@@ -4,6 +4,8 @@ thinness guard (skills name nightwright commands + defer to --help, never hardco
 ALL installs here use a tmp --dest — never the real ~/.claude/skills."""
 import json
 import re
+import subprocess
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -803,3 +805,19 @@ def test_explore_skill_describes_the_sketch_and_its_example_is_valid():      # S
     content, problems = pictures.read(text)
     assert problems == [] and content["pictures"][0]["type"] == "design change"
     assert pictures.sketch_problems(text) == []
+
+
+def test_explore_skill_passes_a_sketch_through_a_quoted_heredoc(tmp_path):   # SPEC-0791
+    text = (REPO_SKILLS_DIR / "nw-explore" / "SKILL.md").read_text(encoding="utf-8")
+    assert 'Never pass a Summary that holds this fence in a plain double-quoted `--set "…"`' \
+        in " ".join(text.split())
+    command = textwrap.dedent(re.search(r"^   ```sh\n(.*?)^   ```$", text, re.M | re.S).group(1))
+    assert command.startswith("""nw idea summary <ID> --set "$(cat <<'EOF'\n""")
+    assert command.endswith('\nEOF\n)"\n')
+    # run it in bash, with `nw` printing its Summary argument: the fence arrives as written
+    summary = "Sketch:\n\n```nw-picture\npart: Queue -> worker; $(touch ran) | it's\n```"
+    script = "nw() { printf '%s' \"$5\"; }\n" + command.replace("<ID>", "IDEA-1").replace(
+        "the whole Summary, with the sketch", summary)
+    out = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True,
+                         check=True).stdout
+    assert out == summary and list(tmp_path.iterdir()) == []

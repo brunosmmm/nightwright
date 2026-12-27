@@ -82,7 +82,9 @@ def test_the_role_texts_ask_for_what_the_design_says():
         assert needle in implementer
     conformance = _flat(_read("pictures_conformance_reviewer.md"))
     for needle in ("A false fact in a picture, or a part description that is no longer true, is "
-                   "`must_fix`", "`### As shipped`", "not findings"):
+                   "`must_fix`", "`### As shipped`", "not findings",
+                   "A red-base fix has no spec and so no picture to check",
+                   "do not ask it to edit `docs/specs/`"):
         assert needle in conformance
     rules = _read("picture_rules.md")
     assert '"Picture blocks" section of `docs/specs/SCHEMA.md`' in _flat(rules)
@@ -219,7 +221,8 @@ PARTS = ("name: Committed, mark: changed, file: committed.py",
 
 
 def _work(tmp_path, spec):
-    """The state's worktree: `main`, then a commit, an edit and an untracked file on `nw/x`."""
+    """The state's worktree: a commit, an edit and an untracked file on `nw/x`, and `main` moved
+    on after the branch point."""
     st = _state(tmp_path, state="REVIEWING")
     wt = Path(st["repo"]["worktree"])
 
@@ -233,6 +236,10 @@ def _work(tmp_path, spec):
     git("add", "-A")
     git("commit", "-q", "-m", "base")
     git("checkout", "-q", "-b", "nw/x")
+    git("checkout", "-q", "main")                   # others land on `main`: not this branch's
+    (wt / "idle.py").write_text("landed on main\n")
+    git("commit", "-q", "-a", "-m", "landed")
+    git("checkout", "-q", "nw/x")
     (wt / "committed.py").write_text("changed\n")
     (wt / "silent.py").write_text("changed\n")
     git("mv", "old_name.py", "new_name.py")
@@ -278,8 +285,16 @@ def test_without_a_design_change_picture_the_list_is_left_out(tmp_path, spec):
     assert note.startswith(_read("pictures_conformance_reviewer.md"))
 
 
-@pytest.mark.parametrize("broken", ["base", "worktree", "spec", "no spec path", "not utf-8",
-                                    "file list"])
+def test_a_red_base_fix_has_no_comparison_section(tmp_path):
+    st = _state(tmp_path, state="REVIEWING", kind="fixforward", spec={"rel_path": None},
+                spec_id=None, red_episode=1, red_brief="fix it")
+    _switch(tmp_path / "root")
+    prompt = _request(tmp_path, "conformance_reviewer", tmp_path / "root", st).prompt
+    assert _read("pictures_conformance_reviewer.md") in prompt
+    assert "\n### Picture against changed files" not in prompt and NOT_COMPARED not in prompt
+
+
+@pytest.mark.parametrize("broken", ["base", "worktree", "spec", "not utf-8", "file list"])
 def test_what_cannot_be_read_is_not_compared_and_does_not_raise(tmp_path, monkeypatch, broken):
     st, wt = _work(tmp_path, _block(*PARTS))
     _switch(tmp_path)
@@ -290,8 +305,6 @@ def test_what_cannot_be_read_is_not_compared_and_does_not_raise(tmp_path, monkey
         args["worktree"] = tmp_path / "gone"
     elif broken == "spec":
         args["spec_path"] = wt / "gone.md"
-    elif broken == "no spec path":
-        args["spec_path"] = None
     elif broken == "file list":
         monkeypatch.setattr(PN.system_map, "_current_files", lambda root: None)
     else:

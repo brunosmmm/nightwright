@@ -47,8 +47,11 @@ def _changed(worktree, base) -> dict:
 
 
 def _against(worktree, base, spec_path) -> str:
-    """The comparison section, or "" for a spec with no `design change` picture. It never
-    raises: whatever cannot be read leaves the files not compared."""
+    """The comparison section, or "" without a spec (a red-base fix) or for a spec with no
+    `design change` picture. It never raises: whatever cannot be read leaves the files not
+    compared."""
+    if spec_path is None:
+        return ""
     try:
         content, _ = pictures.read(Path(spec_path).read_text(encoding="utf-8"))
         if not any(p["type"] == "design change" for p in (content or {}).get("pictures", [])):

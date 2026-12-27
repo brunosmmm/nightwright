@@ -56,6 +56,17 @@ If the idea is already explored (non-empty Summary) and you want an accepted spe
          - [Launcher, Run wrapper, starts]
          - [Run wrapper, Private /tmp, sets up]
    ```
+
+     Never pass a Summary that holds this fence in a plain double-quoted `--set "…"`: bash runs
+     the block as a command substitution and the sketch is silently lost. Pass it through a
+     quoted heredoc instead:
+
+   ```sh
+   nw idea summary <ID> --set "$(cat <<'EOF'
+   the whole Summary, with the sketch
+   EOF
+   )"
+   ```
 6. **Record the pass (SPEC-0081):** `nw idea mark-explored <ID>`. This is the only thing that marks
    an idea as explored — nothing else writes `:EXPLORED:`, so an `INCUBATE` idea without it is
    one that was *seeded* with context but never researched. Repeat explorations increment it.
