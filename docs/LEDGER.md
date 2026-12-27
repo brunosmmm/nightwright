@@ -376,7 +376,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0762](./specs/0762-an-order-counts-a-part-whose-idea-was-closed-as-a.md) An order follows a folded idea to the idea it went into and leaves out a dropped one — done (pending post-merge: AC10)
   - [x] [SPEC-0763](./specs/0763-a-spec-closed-without-code-is-served.md) A spec closed without code counts as served, and a finished part waits for nobody — done
   - [ ] [SPEC-0764](./specs/0764-order-tracking-reads-the-done-commits-once.md) Order tracking looks at the git history once, not once per finished spec — in-progress
-  - [ ] [SPEC-0768](./specs/0768-no-command-updates-a-parked-campaign-s-branch.md) A resume is refused when the campaign's worktree is half merged or holds uncommitted work — proposed
+  - [ ] [SPEC-0768](./specs/0768-no-command-updates-a-parked-campaign-s-branch.md) A resume is refused when the campaign's worktree is half merged or holds uncommitted work — accepted
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · done · (21/21 done)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
@@ -439,7 +439,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0764](./specs/0764-order-tracking-reads-the-done-commits-once.md) | Order tracking looks at the git history once, not once per finished spec | feature | in-progress | — | 2026-12-27 |
-| [SPEC-0768](./specs/0768-no-command-updates-a-parked-campaign-s-branch.md) | A resume is refused when the campaign's worktree is half merged or holds uncommitted work | feature | proposed | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0768](./specs/0768-no-command-updates-a-parked-campaign-s-branch.md) | A resume is refused when the campaign's worktree is half merged or holds uncommitted work | feature | accepted | M9: agentic workflow | 2026-12-27 |
 
 ## Done
 

@@ -2,9 +2,10 @@
 id: SPEC-0768
 title: A resume is refused when the campaign's worktree is half merged or holds uncommitted work
 short_title: "Resume refuses a broken worktree"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1788
 parent: SPEC-0651
 kind: feature
