@@ -2,7 +2,7 @@
 id: SPEC-0740
 title: "Record forecasts, explain changes, check accuracy and serve both in the web API"
 short_title: "Forecast records and accuracy"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -303,6 +303,10 @@ for them. `latest.json` and the cache may be deleted at any time.
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC12 — pending — IDEA-1794-20261227-9821 — after the runner restarted on the merged code, `ledger.jsonl` of a live campaign has a `forecast` entry, `<data_dir>/forecast/latest.json` is younger than 15 minutes, and after one delivery `uv run nw queue forecast --accuracy` lists it.
 
 ## Definition of done
 
