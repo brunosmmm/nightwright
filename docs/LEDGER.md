@@ -418,10 +418,11 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0698](./specs/0698-nw-startup-loads-only-what-a-command-needs.md) nw startup: lazy imports for short commands, no heavy imports at decoration, nw --version — done
   - [x] [SPEC-0699](./specs/0699-spec-lint-and-spec-numbering-run-fast.md) Spec lint and numbering: one schema validator, one git batch, no scan under the lock — done
   - [x] [SPEC-0700](./specs/0700-derived-sqlite-index-for-ideas-and-specs.md) Derived SQLite index for ideas and specs, org and markdown stay the source — done
-- **[SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) — Ideas page in the web dashboard: every idea in full detail** · accepted · (3/3 done · 3 breakdown open · 1 remainders open)
+- **[SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) — Ideas page in the web dashboard: every idea in full detail** · accepted · (3/4 done · 3 breakdown open · 1 remainders open)
   - [x] [SPEC-0715](./specs/0715-ideas-page-data-list-full-detail-and-search.md) Ideas page, data: list, full detail and search documents shared with the terminal desk — done
   - [x] [SPEC-0780](./specs/0780-ideas-page-browse-by-project-and-read-one-idea-in.md) Ideas page: browse and search ideas by project, with state pills — done
   - [x] [SPEC-0789](./specs/0789-ideas-page-open-ideas-from-every-dashboard-page.md) Ideas page: open ideas from every dashboard page, and add an idea to the queue from it — done
+  - [ ] [SPEC-0790](./specs/0790-ideas-page-read-one-idea-in-full.md) Ideas page: read one idea in full — proposed
 - **[SPEC-0785](./specs/0785-architecture-and-design-pictures.md) — Architecture and design pictures in specs and ideas** · accepted · (3/3 done · 5 breakdown open · 1 remainders open)
   - [x] [SPEC-0787](./specs/0787-pictures-in-specs-step-1-the-block-in-the-spec.md) Pictures in specs, step 1: the block in the spec text and its check — done
   - [x] [SPEC-0788](./specs/0788-pictures-in-specs-step-2-nightwright-s-system-map.md) Pictures in specs, step 2: nightwright's system map and its check — done
@@ -458,6 +459,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0790](./specs/0790-ideas-page-read-one-idea-in-full.md) | Ideas page: read one idea in full | feature | proposed | — | 2026-12-27 |
 
 ## Done
 
