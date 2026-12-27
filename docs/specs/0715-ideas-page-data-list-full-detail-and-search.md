@@ -2,9 +2,10 @@
 id: SPEC-0715
 title: "Ideas page, data: list, full detail and search documents shared with the terminal desk"
 short_title: "Ideas page data documents"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 source_idea: IDEA-1735
 parent: SPEC-0711
 tags: [dashboard, ideas]
