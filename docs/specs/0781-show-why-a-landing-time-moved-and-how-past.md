@@ -2,9 +2,10 @@
 id: SPEC-0781
 title: "Show why a landing time moved and how past forecasts did"
 short_title: "Why a time moved, past forecasts"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 source_idea: IDEA-1879
 parent: SPEC-0651
