@@ -35,5 +35,6 @@ RESUMABLE_STATES = ("SPEC_WRITING", "SPEC_REVIEW", "IMPLEMENTING", "GATING", "RE
 # personas (sorted builtin names)
 PERSONA_NAMES = ("adversarial_reviewer", "conflict_resolver", "conformance_reviewer",
                  "divergence_triager", "findings_collator", "gate_triager", "implementer",
+                 "park_judge",
                  "review_marshal", "review_triager", "spec_reviewer", "spec_writer",
                  "test_reviewer")
