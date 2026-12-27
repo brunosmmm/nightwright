@@ -55,11 +55,21 @@ def _walk(obj, tmp: str):
 def comparable(obj):
     """The snapshot the golden comparison uses. Masking is done in `snapshot`; `review_outcome`
     and the stable fields (`head`, `tree`, `seq`) are kept, so a change in any of them fails.
-    The one thing dropped is SPEC-0505's additive `placement` on `gate` events (a no-workers run
-    records where=local with a reason); the pre-epic fixture predates it."""
+    Dropped: SPEC-0505's additive `placement` on `gate` events (a no-workers run records
+    where=local with a reason), and SPEC-0740's `forecast` events (the runner writes them from
+    a background thread, so whether and where one lands depends on timing). The pre-epic
+    fixture predates both. A later event's `seq` moves down by the forecasts dropped before it,
+    so any other gap in `seq` still fails."""
     if isinstance(obj, dict) and isinstance(obj.get("events"), list):
-        events = [{k: v for k, v in e.items() if not (e.get("type") == "gate" and k == "placement")}
-                  for e in obj["events"]]
+        events, dropped = [], 0
+        for e in obj["events"]:
+            if e.get("type") == "forecast" and e.get("by") == "tick":
+                dropped += 1
+                continue
+            e = {k: v for k, v in e.items() if not (e.get("type") == "gate" and k == "placement")}
+            if dropped:
+                e["seq"] -= dropped
+            events.append(e)
         return {**obj, "events": events}
     return obj
 

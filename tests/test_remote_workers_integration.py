@@ -766,9 +766,11 @@ def test_forged_worker_frames_are_refused_and_append_nothing(tmp_path, monkeypat
         assert all("job_id" not in m for m in marks)
     allowed = {"open", "backlog", "transition", "run.start", "run.end", "cost", "commit", "gate",
                "review_outcome", "note", "close", "worker_failed", "worker_job_lost",
-               "worker_job_retried", "finding"}
+               "worker_job_retried", "finding", "forecast"}
     evs = ledger(c)
     assert {e["type"] for e in evs} <= allowed, [e["type"] for e in evs]
+    # SPEC-0740: a `forecast` is the runner's own record
+    assert all(e.get("by") == "tick" for e in evs if e["type"] == "forecast")
     # a forged merge/close/park never took effect: one `close`, written by the queue itself
     (close,) = [e for e in evs if e["type"] == "close"]
     assert not str(close.get("by", "")).startswith("worker")
