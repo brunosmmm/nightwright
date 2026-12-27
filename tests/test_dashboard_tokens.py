@@ -234,7 +234,8 @@ def test_wait_and_fail_are_used_only_where_stated():
         "body.is-run .item-body .it-step.is-there",           # SPEC-0672: the campaign page's look
         "body.is-run .item-body .it-step.is-there::before",
         "body.is-run .tc-mark:hover .tc-diamond",             # SPEC-0672: the mockup's hovered decision
-        "#ideas .p-stop", "#ideas .p-wait", "#ideas .q"}      # SPEC-0780: the mockup's waiting marks
+        "#ideas .p-stop", "#ideas .p-wait", "#ideas .q",      # SPEC-0780: the mockup's waiting marks
+        "#ideas .qs li::before"}                             # SPEC-0790: an open question's "?"
     assert {s for s in users_of("--c-fail") if not s.startswith("body.home")} == {".pane-sev.is-hi", ".tc-bar.is-bad .tc-fill",     # SPEC-0650
                                     ".dot.red", "progress.crit", ".live.is-offline", ".msg.err",
                                     ".tone-bad", ".tl-kid.tone-bad",
@@ -248,6 +249,7 @@ def test_wait_and_fail_are_used_only_where_stated():
                                     ".it-tile.is-fail b", ".it-fail",
                                     ".it-call", ".it-fill.is-fail", ".it-steps li.is-bad .it-icon",
                                     "body.is-run .it-col-fill.is-fail",      # SPEC-0672: a failed round's column
+                                    "#ideas .find-row .sev.major", "#ideas .find-row .sev.must_fix",  # SPEC-0790
                                     TIMEOUT_BOX}
     assert not (users_of("--c-wait") | users_of("--c-fail")) & set(NOTICES)
 

@@ -264,6 +264,13 @@ After the first gate (the layout harness did not inline `ideas_reader.js`): `ide
 `tests/test_dashboard_server_assets.py` (171 passed; two `page_logic` tests timed out on a loaded
 box and passed run by themselves).
 
+After the second gate: the token allowlists of
+`tests/test_dashboard_tokens.py::test_wait_and_fail_are_used_only_where_stated` gained the reader's
+three selectors (the open question's "?" in `--c-wait`, the major and must-fix finding severities in
+`--c-fail`, all as in the mockup). Every `tests/test_dashboard_*.py` with the gate's mark exclusions:
+968 passed, 3 skipped, 2 failed on a loaded box (a roadmap and a snapshot refresh timing test) and
+passed run by themselves.
+
 `R` is `tests/js/ideas_reader.test.js`.
 
 - AC1: `tests/test_dashboard_ideas_integration.py::test_terminal_and_detail_agree_for_every_bucket`
