@@ -221,6 +221,35 @@ def test_ping_cap_fingerprint_and_classify(env):
     assert quiet.classify(env.cfg, ping, ctx) == "hold"
 
 
+def test_a_condition_gone_without_progress_is_not_current(env):
+    cid, event = late_on(env, "runner_restart")             # fired at 16
+    env.lease["draining"] = None                            # no new milestone
+    assert env.reasons(18) == ["stalled"]
+    held = [r for o in O.load(env.cfg)["orders"] for r in o["late_state"].values()]
+    assert ["runner_restart", "draining"] in held[0]["fired"]
+    env.at(30)
+    assert [r["reason"] for r in rows(env)] == ["stalled"]
+    with pytest.raises(ValueError, match="not current"):
+        OA.act(env.cfg, event["id"], "queue has it", queue_owns=True)
+    OA.act(env.cfg, event["id"], "the drain is over")
+    assert [a["action"] for a in record(env, event["id"])["actions"]] == ["the drain is over"]
+    assert events(env, "order_action")[-1]["data"]["ended"] is False
+
+
+@pytest.mark.parametrize("close", ["dropped", "live_at"])
+def test_a_closed_order_gives_no_ping_rows(env, close):
+    stall(env)
+    env.at(30)
+    assert len(rows(env)) == 1
+    if close == "dropped":
+        O.drop(env.cfg, "SPEC-0001", "not wanted")
+    else:
+        doc = O.load(env.cfg)
+        doc["orders"][0]["live_at"] = env.now.isoformat()
+        O._save(env.cfg, doc)
+    assert rows(env) == []
+
+
 # ---- records ---------------------------------------------------------------------------------
 
 def old_register(env):
@@ -262,6 +291,7 @@ def test_records_follow_a_part_into_an_epic_order(env):
     doc = O.load(env.cfg)
     assert [o["ref"] for o in doc["orders"]] == ["SPEC-0100"]
     assert OA._record(doc, event["id"])[0]["ref"] == "SPEC-0100"
+    assert doc["orders"][0]["late_told"] == "stalled"       # the episode's line was sent
 
 
 # ---- file ------------------------------------------------------------------------------------
@@ -325,6 +355,17 @@ def test_file_needs_and_hand_written_idea(env):
     stamped = {t.properties["ID"]: t for t in ideas(env)}
     assert stamped[two].properties["AFTER"] == hand
     assert "Split from SPEC-0100." in EX.idea_summary_text(env.cfg, stamped[two])
+
+
+def test_file_in_the_project_its_note_names(env, tmp_path):
+    env.cfg["outbox_targets"]["other"] = {"repo_path": str(tmp_path / "other")}
+    epic(env, "## Split remainders\n\n- Far — away (needs: none) (project: other)\n")
+    assert [p["state"] for p in parts(env)] == ["unfiled"]
+    got = OA.file(env.cfg, "SPEC-0100")
+    idea, = ideas(env)
+    assert (idea.properties["PROJECT"], idea.properties["EPIC"]) == ("other", "none")   # no epic
+    assert [(p["idea"], p["state"]) for p in parts(env)] == [(got["idea"], "not_queued")]
+    assert OA.file(env.cfg, "SPEC-0100")["idea"] == got["idea"] and len(ideas(env)) == 1
 
 
 def test_file_refusals(env, monkeypatch):
@@ -395,6 +436,25 @@ def test_the_tick_and_sync_send_with_no_reader(env, lines, look):
     env.at(16)
     look(env.cfg)
     assert len(lines) == 1 and len(mail(env)) == 1
+
+
+@pytest.mark.parametrize("reasons, named", [
+    (("stalled", "no_slot"), "stalled"),                    # the oldest
+    (("stalled", "waiting_human"), "waiting_human"),        # first, though newer
+])
+def test_one_line_names_one_of_several_latenesses(reasons, named):
+    at = T0 + dt.timedelta(minutes=30)
+    parts_, state = [], {}
+    for n, reason in enumerate(reasons):
+        sid = f"SPEC-000{n}"
+        parts_.append({"id": sid, "idea": None, "spec": sid, "node": sid, "state": "active"})
+        state[sid] = {"rows": [[reason, "x"]],
+                      "late": {"since": (T0 + dt.timedelta(minutes=n)).isoformat()},
+                      "records": [{"key": [reason, "x"], "fired_at": at.isoformat()}]}
+    order = {"ref": "SPEC-0100", "project": P, "live_at": None, "dropped": None,
+             "parts": parts_, "late_state": state}
+    got, = OA.due_lines({"orders": [order]}, [], at)
+    assert f" {named} for " in got[2] and order["late_told"] == named
 
 
 def test_a_failing_channel_breaks_nothing(env, lines, monkeypatch):

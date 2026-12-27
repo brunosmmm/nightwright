@@ -285,6 +285,13 @@ runs `nw order act --by steward:<Project>` only for something it did itself.
   (20 passed).
 - After the fix, the guard, skill, `main_dirty_plan` and order action files: 613 passed.
 
+### Test record (2026-12-27, after review)
+
+- Added to `tests/test_order_actions.py`: a lateness whose condition goes away without progress, a
+  closed order in the ping, a remainder filed in the project its note names, the line's choice
+  among several latenesses and `late_told` across the fold into an epic order. 33 passed. Each
+  named behaviour was broken in the source once, its new test failed, and the source was restored.
+
 ### As shipped
 
 - `act`, the ping rows, `file` and the lines are in `agentic/order_actions.py`.
