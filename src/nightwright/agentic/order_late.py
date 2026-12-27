@@ -316,6 +316,11 @@ class _Order:
             idle = _newest(seen, released)
         if st:
             rec.pop("since", None)
+        if unit["state"] == "merged":
+            # SPEC-0761: "merged" means not served now, which any restart of the server is for some
+            # seconds. The clock starts when that is first seen, not at a merge long ago.
+            idle = _newest(idle, rec.setdefault("unserved_since",
+                                                run.now.isoformat(timespec="seconds")))
         idle = idle or run.now
         late = (run.now - idle).total_seconds() >= STALL_S
         return {"progress": not repeat and not late, "late": late, "idle": idle, "repeat": repeat}
@@ -395,6 +400,8 @@ class _Order:
     def part(self, unit: dict, emit) -> None:
         run, rec, part = self.run, self.rec(unit), unit["part"]
         rec["late"] = None
+        if unit["state"] != "merged" and rec.pop("unserved_since", None):    # served again
+            rec["fired"] = [k for k in rec.get("fired") or [] if k[0] != "not_served"]
         if not self.judged(unit):
             return
         past = self.forecast(unit, rec)
@@ -454,12 +461,23 @@ def evaluate(cfg, world, doc: dict, now: dt.datetime, emit) -> None:
         if found:
             emit("orders_unconfirmed", {"orders": found})
     run = _Run(cfg, world, now)
+    unserved = []
+
+    def one_unserved(type_, data, **envelope):
+        """One server serves every part, so one evaluation reports it once (SPEC-0761)."""
+        if type_ == "order_late" and data["reason"] == "not_served":
+            unserved.append((data, envelope))
+        else:
+            emit(type_, data, **envelope)
     for order in orders:
         try:
             if order.get("live_at") and order.get("live_reported") != order["live_at"]:
                 emit("order_live", {"order": order["ref"]}, project=order["project"])
                 order["live_reported"] = order["live_at"]
             if O._is_open(order):
-                _Order(run, order).evaluate(emit)
+                _Order(run, order).evaluate(one_unserved)
         except (Exception, SystemExit):                 # noqa: BLE001
             log.exception("order %s: lateness evaluation failed", order.get("ref"))
+    if unserved:
+        data, envelope = min(unserved, key=lambda u: u[0]["idle_s"])        # the newest merge
+        emit("order_late", {**data, "parts": len(unserved)}, **envelope)

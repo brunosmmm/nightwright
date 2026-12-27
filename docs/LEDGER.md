@@ -1112,6 +1112,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0756](./specs/0756-pause-on-claudes-limit-until-its-reset.md) | The queue pauses on Claude's 5-hour limit until the reset it names, and no step spends a retry on it | feature | done | — | 2026-12-27 |
 | [SPEC-0757](./specs/0757-order-scout-and-removal-of-unneeded-waits.md) | Order scout: cached file and needs estimates under a daily limit | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0758](./specs/0758-a-hung-test-ends-and-fails.md) | A hung test ends after five minutes and fails by name | feature | done | — | 2026-12-27 |
+| [SPEC-0761](./specs/0761-a-restarting-dashboard-raises-no-late-orders.md) | A restarting dashboard raises no late orders, and one that stays down is reported once | feature | done | — | 2026-12-27 |
 
 ## Superseded / rejected
 

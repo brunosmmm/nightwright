@@ -383,7 +383,38 @@ def test_not_served_carries_the_action(env, monkeypatch):
     got = [e for e in O.raise_due(env.cfg) if e["type"] == "order_late"]
     assert [(e["data"]["reason"], e["data"]["subject"]) for e in got] == \
         [("not_served", "SPEC-0001")]
-    assert "nw dashboard status" in got[0]["data"]["action"]
+    assert "nw dashboard status" in got[0]["data"]["action"] and got[0]["data"]["parts"] == 1
+
+
+def test_a_restarting_server_makes_no_merged_part_late(env, monkeypatch):
+    """SPEC-0761: the clock starts when a part is first seen unserved, and starts over once it was
+    served; a server that stays down is reported once for all parts."""
+    served = [True]
+    monkeypatch.setattr(O, "_served", lambda *a, **k: served[0])
+    monkeypatch.setattr(O, "_merged_product", lambda world, st: st.get("state") == "MERGED")
+    for n in (1, 2, 3):
+        env.work(f"SPEC-000{n}", "MERGED", status="done",
+                 close={"merged_sha": f"{n}" * 40, "merged_at": T0.isoformat()})
+    env.spec("SPEC-0009", "accepted")
+    doc = O.load(env.cfg)                       # one open order holds all three
+    parts = [p for o in doc["orders"] for p in o["parts"]]
+    doc["orders"] = [{**doc["orders"][0], "live_at": None, "parts": parts,
+                      "members": [m for o in doc["orders"] for m in o["members"]]}]
+    O._save(env.cfg, doc)
+    monkeypatch.setattr(O, "_is_open", lambda order: True)
+    env.raised(6000)
+    for at, up in ((6010, False), (6012, True), (6030, False), (6040, False)):
+        served[0] = up
+        assert env.raised(at) == [], at
+    env.at(6046)
+    got = [e["data"] for e in O.raise_due(env.cfg) if e["type"] == "order_late"]
+    assert [(d["reason"], d["parts"], d["idle_s"]) for d in got] == [("not_served", 3, 960)]
+    assert env.raised(6060) == []
+    served[0] = True
+    assert env.raised(6070) == []
+    served[0] = False
+    env.raised(6080)
+    assert env.reasons(6096) == ["not_served"]              # a new outage is a new event
 
 
 # ---- once, clearing, part keys ----------------------------------------------------------------
