@@ -253,6 +253,11 @@ markup into HTML.
   now waits with `waits.join` on the build thread, so a build still running after the bound fails
   the test, and the unused `IdeasCache.join` was removed. `tests/test_test_waits.py` with the new
   file: 32 passed. `pytest -m tree_guard`: 471 passed.
+- After review, tests were added for: an id held by two headings; the search limit default (50),
+  cap (200) and `limit=0`; every detail property against the terminal; every row value, project
+  count and activity entry against the board; an unmet and a spec-kind prerequisite; one build at
+  a time; and the kill of a build over its time. No production change. The new file with
+  `tests/test_test_waits.py`: 38 passed. Breaking each guarded line by hand made a test fail.
 
 ### As shipped (2026-12-26)
 

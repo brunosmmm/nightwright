@@ -1,7 +1,9 @@
 """SPEC-0715: the ideas documents (list, detail, search), their cache and their routes."""
 import gzip
+import datetime as dt
 import http.client
 import json
+import multiprocessing
 import os
 import pickle
 import subprocess
@@ -23,6 +25,7 @@ from nightwright.agentic.dashboard import ideas as I
 from nightwright.agentic.dashboard import ideas_build as IB
 from nightwright.agentic.dashboard import server as DS
 from nightwright.agentic.dashboard import snapshot as SNAP
+from nightwright.rules import resolve_research_context
 
 pytestmark = pytest.mark.integration
 
@@ -65,30 +68,41 @@ def _cfg(tmp_path):
         "org_ideas_file": str(org / "ideas.org"),
         "specs_dir": str(specs),
         "config_dir": str(tmp_path / "config"),
+        "outbox_targets": {"jerome": {"repo_path": str(tmp_path / "jerome-repo")}},
     }
+    (tmp_path / "jerome-repo").mkdir()
     _spec(specs, "0001-epic.md", "SPEC-0001", "accepted", "kind: epic\n")
     _spec(specs, "0002-child.md", "SPEC-0002", "done", "parent: SPEC-0001\n")
     _spec(specs, "0003-other.md", "SPEC-0003", "accepted", "kind: epic\n")
     _spec(specs, "0004-two.md", "SPEC-0004", "in-progress",
           "parent: SPEC-0001\ndepends_on: [SPEC-0002]\n")
+    _spec(specs, "0005-old.md", "SPEC-0005", "superseded", "superseded_by: SPEC-0002\n")
     _spec(data / "outbox" / "jerome", "JEROME-0001-x.md", "JEROME-0001", "accepted")
     log = "".join(f"*** [2026-11-05 Thu 10:{n:02d}]\nentry {n} {'long ' * 40}\n"
                   for n in range(59, -1, -1))
     body = (f"** Summary\n{SUMMARY}\n** Open questions\n*** OPEN [#A] why needle?\n"
             f"because of this\n*** RESOLVED how?\n** Log\n{log}")
+    work = (":LOGBOOK:\nCLOCK: [2026-11-05 Thu 12:00]\n"
+            "CLOCK: [2026-11-05 Thu 09:00]--[2026-11-05 Thu 11:00] =>  2:00\n:END:\n"
+            "** Ext Meta-Tools\n   :PROPERTIES:\n   :TICKET: T-7\n   :END:\n")
+    worked = ("  :AFTER: IDEA-002\n  :KIND: bug\n  :WORKSTREAM: web\n  :HANDED_OFF: PR-9\n"
+              "  :EXPLORED: 2\n  :EXPLORED_AT: [2026-11-04 Wed 10:00]\n")
+    closed = ("  :AFTER: none\n  :FOLDED_INTO: IDEA-001\n  :SUPERSEDED_BY: IDEA-002\n"
+              "  :CLOSE_REASON: not worth it\n")
     (org / "ideas.org").write_text(
         "#+TODO: IDEA INCUBATE SPECCED | PROMOTED EXPORTED SHIPPED DROPPED RESEARCHED\n\n"
         + _idea("SPECCED", "IDEA-001", "the epic", props="  :SPEC: SPEC-0001\n", body=body)
         + _idea("PROMOTED", "IDEA-002", "the child", props="  :SPEC: SPEC-0002\n", day=2)
-        + _idea("IDEA", "IDEA-003", "a loose needle", props="  :AFTER: IDEA-002\n", day=3)
+        + _idea("IDEA", "IDEA-003", "[#B] a loose needle :ui:web:", props=worked, body=work,
+                day=3)
         + _idea("EXPORTED", "IDEA-004", "handed over", project="jerome",
                 props="  :SPEC: JEROME-0001\n  :AFTER: IDEA-003\n", day=4)
-        + _idea("DROPPED", "IDEA-005", "a dead one", project="jerome",
-                props="  :AFTER: none\n", day=5)
+        + _idea("DROPPED", "IDEA-005", "a dead one", project="jerome", props=closed, day=5)
         + _idea("SPECCED", "IDEA-006", "two epics",
                 props="  :SPEC: SPEC-0004\n  :EPIC: SPEC-0003\n", day=6)
         + _idea("IDEA", "IDEA-007", "no epic", project="", props="  :EPIC: none\n", day=7)
-        + _idea("IDEA", "", "nobody can address this needle", day=8))
+        + _idea("IDEA", "", "nobody can address this needle", day=8)
+        + _idea("PROMOTED", "IDEA-008", "replaced spec", props="  :SPEC: SPEC-0005\n", day=9))
     run = store.campaigns_dir(cfg) / "IDEA-001-20261105-aaaa"
     run.mkdir(parents=True)
     (run / "state.json").write_text(json.dumps({
@@ -147,7 +161,7 @@ def test_terminal_and_detail_agree_for_every_bucket(tmp_path):
             assert got["spec"] == item.spec_text
         else:
             assert (got["spec"]["id"], got["spec"]["status"]) == (item.link.id, item.link.status)
-            assert got["spec"]["title"] == f"title of {item.link.id}"
+            assert got["spec"]["title"] == f"title of {item.link.via or item.link.id}"
         assert [r["id"] for r in got["runs"]] == [r.id for r in board.campaigns_for(iid)]
     assert doc["details"]["IDEA-001"]["runs"] == [
         {"id": "IDEA-001-20261105-aaaa", "state": "MERGED", "day": "2026-11-05"}]
@@ -156,11 +170,66 @@ def test_terminal_and_detail_agree_for_every_bucket(tmp_path):
     assert doc["details"]["IDEA-004"]["spec"]["outbound"] is True
 
 
+def _meta(got):
+    """The terminal's meta lines, rebuilt from a detail document."""
+    meta = [f"kind {got['kind']}"]
+    if got["project"] != "(no project)":
+        meta.append(got["project"])
+    if isinstance(got["spec"], dict):
+        meta.append(got["spec"]["id"])
+    if got["workstream"] != "none":
+        meta.append(f"workstream {got['workstream']}")
+    if got["priority"] != "none":
+        meta.append(f"priority {got['priority']}")
+    if got["explored"]:
+        meta.append(f"explored {got['explored']}× (latest {got['explored_at']})")
+    for label, key in (("→ folded into ", "folded_into"), ("→ superseded by ", "superseded_by"),
+                       ("close reason: ", "close_reason")):
+        if got[key] != "none":
+            meta.append(label + got[key])
+    research = got["research"]
+    meta.append(f"research {research['root']} ({research['source']})"
+                if research["root"] != "none" else f"research (none) — {research['note']}")
+    return meta
+
+
+def test_detail_properties_agree_with_the_terminal(tmp_path):
+    cfg = _cfg(tmp_path)
+    doc, _ = _built(cfg)
+    board = B.load_board(cfg)
+    details = doc["details"]
+    for iid, got in details.items():
+        item = board.by_id[iid]
+        assert _meta(got) == D.load_detail(cfg, item.task).meta, iid
+        assert got["project"] == (item.row.project or "(no project)")
+        assert got["priority"] == (item.row.priority or "none")
+        assert got["kind"] == item.row.kind
+        assert got["rollup"] == ({"built": item.rollup[0], "total": item.rollup[1]}
+                                 if item.rollup else "none")
+        if item.link is not None:
+            assert got["spec"]["via"] == (item.link.via or "none")
+        want = resolve_research_context(cfg, item.row.project or None)
+        assert got["research"] == {k: v or "none" for k, v in want.items()}
+
+    worked, closed = details["IDEA-003"], details["IDEA-005"]
+    assert (worked["priority"], worked["kind"], worked["tags"]) == ("B", "bug", ["ui", "web"])
+    assert (worked["workstream"], worked["handed_off"]) == ("web", "PR-9")
+    assert (worked["explored"], worked["explored_at"]) == (2, "[2026-11-04 Wed 10:00]")
+    assert (worked["clock_open"], worked["clocked_hours"]) == (True, 2.0)
+    assert worked["extensions"] == {"Meta-Tools": {"TICKET": "T-7"}}
+    assert (closed["folded_into"], closed["superseded_by"], closed["close_reason"]) == (
+        "IDEA-001", "IDEA-002", "not worth it")
+    assert closed["extensions"] == [] and closed["handed_off"] == "none"
+    assert closed["research"]["source"] == "outbox_targets"
+    assert details["IDEA-001"]["rollup"] == {"built": 1, "total": 2}
+    assert details["IDEA-008"]["spec"]["via"] == "SPEC-0002"
+
+
 def test_list_has_one_row_per_idea_with_counts_and_no_body(tmp_path):
     cfg = _cfg(tmp_path)
     doc, rows = _built(cfg)
     listing = doc["list"]
-    assert sorted(rows) == [f"IDEA-00{n}" for n in range(1, 8)]
+    assert sorted(rows) == [f"IDEA-00{n}" for n in range(1, 9)]
     assert listing["unaddressable"] == 1
     for row in rows.values():
         assert set(row) == ROW_KEYS and "" not in row.values()
@@ -181,6 +250,53 @@ def test_list_has_one_row_per_idea_with_counts_and_no_body(tmp_path):
     assert "alert" not in text and "entry 59" not in text and "why needle" not in text
 
 
+def test_list_values_counts_and_activity_are_the_boards(tmp_path):
+    cfg = _cfg(tmp_path)
+    today = dt.date.today() - dt.timedelta(days=1)
+    recent = f"  :CREATED: [{today} 10:00]\n  :UPDATED: [{today} 11:00]\n  :END:\n"
+    with open(cfg["org_ideas_file"], "a") as f:
+        for state, iid, project in (("SHIPPED", "IDEA-009", "jerome"),
+                                    ("IDEA", "IDEA-010", "Meta-Tools"),
+                                    ("IDEA", "IDEA-011", "Meta-Tools")):
+            f.write(f"* {state} recent\n  :PROPERTIES:\n  :ID: {iid}\n"
+                    f"  :PROJECT: {project}\n{recent}")
+    doc, rows = _built(cfg)
+    board = B.load_board(cfg)
+    for iid, row in rows.items():
+        item = board.by_id[iid]
+        assert row["title"] == item.row.heading
+        assert row["project"] == (item.row.project or "(no project)")
+        assert (row["state"], row["kind"], row["bucket"]) == (
+            item.row.state, item.row.kind, item.bucket)
+        assert row["tags"] == sorted(item.task.tags)
+        assert row["priority"] == (item.row.priority or "none")
+        assert row["rollup"] == ({"built": item.rollup[0], "total": item.rollup[1]}
+                                 if item.rollup else "none")
+        assert (row["open_questions"], row["clock_open"]) == (
+            item.row.open_questions, item.row.clock_open)
+        assert (row["created"], row["updated"]) == (
+            item.created.isoformat(), item.updated.isoformat())
+        assert row["runs"] == [{"id": r.id, "state": r.state, "day": r.day}
+                               for r in board.campaigns_for(iid)]
+
+    scores = {s.key: s for s in board.scoreboard}
+    sentinels = {B.ALL: "all", B.NO_PROJECT: "none"}
+    assert doc["list"]["projects"] == [
+        {"key": sentinels.get(e.key, e.key), "label": e.label, "sentinel": e.key in sentinels,
+         "open": e.open, "in_flight": e.in_flight, "built": e.built, "dropped": e.dropped,
+         "new_recent": scores[e.key].new_recent, "built_recent": scores[e.key].built_recent}
+        for e in board.rail]
+    moved = {p["key"]: (p["new_recent"], p["built_recent"]) for p in doc["list"]["projects"]}
+    assert moved == {"all": (3, 1), "jerome": (1, 1), "Meta-Tools": (2, 0), "none": (0, 0)}
+
+    ids = {i.id for i in board.items if i.task.properties.get("ID")}
+    assert doc["list"]["activity"] == [
+        {"when": a.when.isoformat(), "kind": a.kind,
+         "id": a.item.id if a.item.id in ids else "none", "text": a.text}
+        for a in board.activity]
+    assert {"none", "IDEA-001"} <= {a["id"] for a in doc["list"]["activity"]}
+
+
 def test_epic_and_prerequisites_are_the_resolvers(tmp_path):
     cfg = _cfg(tmp_path)
     doc, rows = _built(cfg)
@@ -193,6 +309,10 @@ def test_epic_and_prerequisites_are_the_resolvers(tmp_path):
     assert details["IDEA-003"]["prerequisites"] == [
         {"ref": "IDEA-002", "ref_kind": "idea", "project": "Meta-Tools", "met": True}]
     assert rows["IDEA-003"]["after"] == ["IDEA-002"]
+    assert details["IDEA-004"]["prerequisites"] == [
+        {"ref": "IDEA-003", "ref_kind": "idea", "project": "Meta-Tools", "met": False}]
+    assert details["IDEA-006"]["prerequisites"] == [
+        {"ref": "SPEC-0002", "ref_kind": "spec", "project": "Meta-Tools", "met": True}]
     assert details["IDEA-005"]["prerequisites"] == "none"
     assert details["IDEA-007"]["prerequisites"] == "not recorded"
     assert sorted((w["id"], w["ref"]) for w in details["IDEA-002"]["waited_on_by"]) == [
@@ -213,6 +333,46 @@ def test_search_is_nw_idea_search(tmp_path, query):
     assert [(h["id"], h["score"], h["snippet"]) for h in got["hits"]] == want
     assert got["total"] == len(want)
     assert len(json.loads(view.search(query, 1)[1])["hits"]) == min(1, len(want))
+
+
+def test_an_id_held_by_two_headings_appears_once(tmp_path):
+    cfg = _cfg(tmp_path)
+    (Path(cfg["org_files"][0]) / "ideas-old.org").write_text(
+        "#+TODO: IDEA INCUBATE SPECCED | PROMOTED EXPORTED SHIPPED DROPPED RESEARCHED\n\n"
+        + _idea("IDEA", "IDEA-003", "an older needle copy, ancientword"))
+    assert len([t for t, _, _ in R.search_idea_tasks(cfg, "needle", limit=0)
+                if t.properties.get("ID") == "IDEA-003"]) == 2    # the store does hold it twice
+    doc, rows = _built(cfg)
+    assert [r["id"] for r in doc["list"]["ideas"]].count("IDEA-003") == 1
+    assert rows["IDEA-003"]["title"] == doc["details"]["IDEA-003"]["title"] == "a loose needle"
+    assert len(doc["details"]) == len(rows) == 8
+    view = I.View(doc, error=None, restored=False)
+    found = json.loads(view.search("needle", 50)[1])
+    assert [h["id"] for h in found["hits"]].count("IDEA-003") == 1
+    assert json.loads(view.search("ancientword", 50)[1])["total"] == 0
+
+
+def test_search_limit_defaults_to_50_and_is_capped_at_200(tmp_path):
+    def many(cfg, path):
+        texts = {f"IDEA-{n}": {"key": [False, False, -n, "h"], "heading": "needle",
+                               "summary": "", "questions": "", "log": ""} for n in range(250)}
+        Path(path).write_text(json.dumps({
+            "schema": I.BUILD_SCHEMA, "saved_at": 5000.0, "built_at": "t",
+            "list": {"schema": I.LIST_SCHEMA, "built_at": "t", "ideas": []},
+            "details": {}, "search": texts}))
+
+    s = Served(_cfg(tmp_path), ideas={"builder": many})
+    try:
+        s.request("/api/ideas")
+        _join_build(s.ideas)
+        for limit, shown in (("", 50), ("&limit=999", 200), ("&limit=200", 200),
+                             ("&limit=201", 200), ("&limit=3", 3)):
+            status, _, body = s.request(f"/api/ideas/search?q=needle{limit}")
+            found = json.loads(body)
+            assert (status, len(found["hits"]), found["total"]) == (200, shown, 250), limit
+        assert s.request("/api/ideas/search?q=needle&limit=0")[0] == 400
+    finally:
+        s.close()
 
 
 def test_an_idea_moved_during_the_build_is_found_again(tmp_path, monkeypatch):
@@ -282,6 +442,40 @@ def test_cache_builds_on_a_change_no_sooner_than_the_spacing(tmp_path):
     cache.expire()
     _get(cache)
     assert builder.calls == 4                               # expired: no spacing
+
+
+def test_one_build_at_a_time_and_requests_do_not_wait_for_it(tmp_path):
+    release = threading.Event()
+    release.set()
+
+    class Held(Builder):
+        def __call__(self, cfg, path):
+            super().__call__(cfg, path)
+            release.wait(waits.WAIT_S)
+
+    clock, builder, wm = Clock(), Held(), [0]
+    cache = _cache(_cfg(tmp_path), clock=clock, builder=builder, watermark_fn=lambda c: wm[0])
+    with pytest.raises(SNAP.Loading):
+        _get(cache)
+    release.clear()
+    try:
+        wm[0] = 1
+        clock.t += 60
+        old = cache.get()
+        running = cache._thread
+        assert running.is_alive()
+        wm[0] = 2
+        clock.t += 400                                      # past the spacing and the age
+        assert cache.get().rev == old.rev and cache._thread is running
+        cache.expire()
+        assert cache.get().rev == old.rev and cache._thread is running
+        assert running.is_alive()                           # no request waited for it
+    finally:
+        release.set()
+    _join_build(cache)
+    assert builder.calls == 2
+    _get(cache)                                             # the change made meanwhile
+    assert builder.calls == 3
 
 
 def test_a_failed_build_keeps_the_document_and_changes_the_rev(tmp_path):
@@ -369,9 +563,40 @@ def test_a_real_spawn_build_and_its_failure(tmp_path):
     path = tmp_path / "build.json"
     I.spawn_build(cfg, path)
     assert os.stat(path).st_mode & 0o777 == 0o600
-    assert len(json.loads(path.read_text())["details"]) == 7
+    assert len(json.loads(path.read_text())["details"]) == 8
     with pytest.raises(RuntimeError, match="FileNotFoundError"):
         I.spawn_build(cfg, tmp_path / "missing" / "build.json")
+
+
+def _hang(cfg, path, conn):
+    """A build child that leaves a half-written file and never ends."""
+    Path(f"{path}.{os.getpid()}.tmp").write_text("half")
+    Path(f"{path}.hung").touch()
+    threading.Event().wait(600)
+
+
+class _HungProcess(multiprocessing.context.SpawnProcess):
+    """`start` returns once the child hangs, so the timeout always finds it that far."""
+
+    def start(self):
+        hung = Path(f"{self._args[1]}.hung")        # `start` drops the arguments
+        super().start()
+        assert waits.until(hung.exists)
+
+
+def test_a_build_over_its_time_is_killed(tmp_path, monkeypatch):
+    real = multiprocessing.get_context("spawn")
+    monkeypatch.setattr(I.multiprocessing, "get_context",
+                        lambda kind: SimpleNamespace(Pipe=real.Pipe, Process=_HungProcess))
+    monkeypatch.setattr(IB, "child", _hang)
+    path = tmp_path / "build.json"
+    path.write_text("previous")
+    with pytest.raises(RuntimeError, match="was killed"):
+        I.spawn_build(_cfg(tmp_path), path, timeout_s=0.01)
+    assert path.read_text() == "previous"
+    assert not list(tmp_path.glob("*.tmp"))
+    assert not [p for p in multiprocessing.active_children() if p.name.startswith("_Hung")
+                or p.name == "nw-ideas-build"]
 
 
 # --- routes -------------------------------------------------------------------------------------
