@@ -358,7 +358,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0708](./specs/0708-a-red-base-holds-merges-until-it-is-green.md) A red base holds merges until it is green, whatever else lands on it — done
   - [x] [SPEC-0714](./specs/0714-all-test-suites-in-parallel-at-every-close.md) Every close that changes code runs the fast, tui and integration suites in parallel, and reruns only failing tests once — done
   - [x] [SPEC-0718](./specs/0718-a-question-to-a-steward-nobody-is-running-for-is.md) A park question a steward does not answer goes to the human — done
-  - [x] [SPEC-0740](./specs/0740-record-forecasts-explain-changes-check-accuracy.md) Record forecasts, explain changes, check accuracy and serve both in the web API — done (pending post-merge: AC12)
+  - [x] [SPEC-0740](./specs/0740-record-forecasts-explain-changes-check-accuracy.md) Record forecasts, explain changes, check accuracy and serve both in the web API — done
   - [x] [SPEC-0741](./specs/0741-queue-order-suggestions-from-known-facts-in-the.md) Queue order suggestions from known facts, in the CLI — done
   - [x] [SPEC-0742](./specs/0742-repeated-test-failures-and-doubled-stage-times.md) Repeated test failures and doubled stage times file bugs — done
   - [x] [SPEC-0743](./specs/0743-a-merge-request-waits-for-what-it-was-told-to.md) A merge request waits for what it was told to wait for — done
@@ -1089,7 +1089,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0736](./specs/0736-a-stewards-own-hold-is-not-an-unanswered-question.md) | A steward's own hold is not an unanswered question | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0737](./specs/0737-an-epic-with-unbuilt-ideas-is-not-ready-to-close.md) | Roadmap: an epic with unbuilt ideas is not ready to close | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0738](./specs/0738-conflicting-links-reported-by-spec-lint-and-nw.md) | Conflicting links reported by spec_lint and nw spec lint | feature | done | M9: agentic workflow | 2026-12-27 |
-| [SPEC-0740](./specs/0740-record-forecasts-explain-changes-check-accuracy.md) | Record forecasts, explain changes, check accuracy and serve both in the web API | feature | done (pending post-merge: AC12) | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0740](./specs/0740-record-forecasts-explain-changes-check-accuracy.md) | Record forecasts, explain changes, check accuracy and serve both in the web API | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0741](./specs/0741-queue-order-suggestions-from-known-facts-in-the.md) | Queue order suggestions from known facts, in the CLI | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0742](./specs/0742-repeated-test-failures-and-doubled-stage-times.md) | Repeated test failures and doubled stage times file bugs | feature | done | — | 2026-12-27 |
 | [SPEC-0743](./specs/0743-a-merge-request-waits-for-what-it-was-told-to.md) | A merge request waits for what it was told to wait for | feature | done | M9: agentic workflow | 2026-12-27 |

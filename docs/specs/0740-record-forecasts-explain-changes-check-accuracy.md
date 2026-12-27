@@ -210,7 +210,7 @@ unknown project exits non-zero, as without `--accuracy`.
 - [x] `/api/snapshot` and the roadmap document carry the keys of section 6 from `latest.json`, with
       `stale` and null forecasts when it is old, missing or unreadable, and their builds compute no
       forecast and write no forecast file.
-- [ ] (post-merge) The live runner records forecasts. Check: after the runner restarted on the merged
+- [x] (post-merge) The live runner records forecasts. Check: after the runner restarted on the merged
       code, `ledger.jsonl` of a live campaign has a `forecast` entry, `<data_dir>/forecast/latest.json`
       is younger than 15 minutes, and after one delivery `uv run nw queue forecast --accuracy` lists it.
 
@@ -306,11 +306,11 @@ None.
 
 ## Post-merge checks
 
-- AC12 — pending — IDEA-1794-20261227-9821 — after the runner restarted on the merged code, `ledger.jsonl` of a live campaign has a `forecast` entry, `<data_dir>/forecast/latest.json` is younger than 15 minutes, and after one delivery `uv run nw queue forecast --accuracy` lists it.
+- AC12 — passed 2026-12-27 — IDEA-1794-20261227-9821 — after the runner restarted on the merged code, `ledger.jsonl` of a live campaign has a `forecast` entry, `<data_dir>/forecast/latest.json` is younger than 15 minutes, and after one delivery `uv run nw queue forecast --accuracy` lists it. — evidence: 2026-12-27 04:36: IDEA-1809-20261227-709d has forecast events, forecast/latest.json is written, and --accuracy lists it: forecast 04:30 to 04:55, landed 04:35, within
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass; manual steps performed.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
