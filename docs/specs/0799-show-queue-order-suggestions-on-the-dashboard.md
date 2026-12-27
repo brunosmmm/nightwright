@@ -2,7 +2,7 @@
 id: SPEC-0799
 title: "Show queue order suggestions on the dashboard"
 short_title: "Order suggestions on the dashboard"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -160,31 +160,31 @@ result id is a fingerprint of the deciding facts, so changed facts give another 
 
 ## Acceptance criteria
 
-- [ ] `/api/snapshot` has `ordering.suggestions` with the fields above for every open suggestion of
+- [x] `/api/snapshot` has `ordering.suggestions` with the fields above for every open suggestion of
       the record whose target is queued, and leaves out notices, dismissed, applied and expired
       entries and targets that are no longer queued.
-- [ ] Building the section computes no ordering and writes no file; an unreadable record makes only
+- [x] Building the section computes no ordering and writes no file; an unreadable record makes only
       this section an error; and a change to the order record alone rebuilds the snapshot at the
       next check after an expiry.
-- [ ] The Queued head reads `1 suggestion` or `N suggestions` before the "more" trigger, is
+- [x] The Queued head reads `1 suggestion` or `N suggestions` before the "more" trigger, is
       unchanged with none, and reads `suggestions unavailable` when the section is an error.
-- [ ] The panel shows each card with the words and buttons of the table for `add_wait`,
+- [x] The panel shows each card with the words and buttons of the table for `add_wait`,
       `drop_wait` and `prioritize`, the saving line only with `saved_s` over 60, and "None left."
       when the last card goes.
-- [ ] One click on a card's button posts `plan` and then `apply` with no confirm step; the card
+- [x] One click on a card's button posts `plan` and then `apply` with no confirm step; the card
       leaves on success, and on a refusal it shows the server's reason with working buttons.
-- [ ] Applying through the routes edits the campaign as `nw queue order apply <id> --yes` does,
+- [x] Applying through the routes edits the campaign as `nw queue order apply <id> --yes` does,
       with `by` `human`, marks the entry `applied`, and also works for a `locked` or
       `never_automatic` suggestion.
-- [ ] Dismissing through the routes sets the entry to `dismissed` and edits no campaign.
-- [ ] A `plan` edits no campaign. An apply with no, a wrong or another person's token, or a missing
+- [x] Dismissing through the routes sets the entry to `dismissed` and edits no campaign.
+- [x] A `plan` edits no campaign. An apply with no, a wrong or another person's token, or a missing
       or wrong CSRF value, or from another origin, changes nothing.
-- [ ] A suggestion that is no longer current is answered with 409 and its reason, edits no
+- [x] A suggestion that is no longer current is answered with 409 and its reason, edits no
       campaign, and is no longer `open` in the record after the refused `plan`.
-- [ ] Every apply-route and plan-route request is in the dashboard audit with its result and
+- [x] Every apply-route and plan-route request is in the dashboard audit with its result and
       `suggestion_id`.
-- [ ] An applied suggestion sends the conductor one `info` mail; a dismissal sends none.
-- [ ] The roadmap page and document are unchanged, and the home page fits its existing sizes with
+- [x] An applied suggestion sends the conductor one `info` mail; a dismissal sends none.
+- [x] The roadmap page and document are unchanged, and the home page fits its existing sizes with
       the trigger shown.
 
 ## Test plan
@@ -212,6 +212,59 @@ result id is a fingerprint of the deciding facts, so changed facts give another 
 - **Regression guard:** the test files named above and `tests/test_dashboard_roadmap_actions.py`
   pass; `python3 tools/spec_lint.py` exits 0; `python3 tools/test_tiers.py --check` exits 0.
 
+### Test record (2026-12-27)
+
+Run in the campaign worktree. `test_dashboard_suggestion_actions.py` (22), `test_dashboard_snapshot.py`,
+`test_dashboard_page_logic.py` (node tests), `test_dashboard_assets.py`,
+`test_dashboard_roadmap_actions.py`, `test_dashboard_audit.py` and `test_dashboard_layout.py` (86)
+passed. `test_the_sent_mark_survives_a_restart_and_gives_way_to_the_answer` failed in runs made on a
+loaded machine and passed on every run after (it gives the roadmap rebuild 0.1 s).
+`tools/test_tiers.py --check` exits 0. The affected tests are left to gating.
+
+Manual: the words and places were compared with `docs/design/time-and-order` in a headless Chromium
+screenshot of the open panel. They match but for the saving line (as the Design says) and the
+differences under As shipped.
+
+- AC1: `tests/test_dashboard_snapshot.py::test_ordering_lists_each_edit_kind_in_first_seen_order`,
+  `::test_ordering_leaves_out_what_is_not_an_open_suggestion_of_a_queued_campaign`
+- AC2: `::test_ordering_computes_nothing_and_writes_nothing`,
+  `::test_an_unreadable_record_fails_only_the_ordering_section`,
+  `::test_a_change_to_the_order_record_alone_rebuilds_after_an_expiry`
+- AC3: `tests/js/page_logic.test.js` "SPEC-0799 the Queued head"
+- AC4: same file, "SPEC-0799 the cards of the three edits" and "one click posts plan then apply"
+- AC5: same file, "one click posts plan then apply" and "a refusal and a timeout"
+- AC6: `tests/test_dashboard_suggestion_actions.py::test_apply_edits_the_campaign_as_the_cli_does`,
+  `::test_apply_takes_a_locked_priority_suggestion_as_human`,
+  `::test_apply_takes_a_never_automatic_suggestion`
+- AC7: `::test_dismiss_edits_no_campaign_and_sends_no_mail`
+- AC8: `::test_apply_edits_the_campaign_as_the_cli_does` (plan),
+  `::test_apply_without_a_good_token_changes_nothing`,
+  `::test_another_persons_or_an_expired_token_changes_nothing`, `::test_csrf_and_origin_are_required`
+- AC9: `::test_a_gone_suggestion_is_refused_and_leaves_the_record_after_the_plan`,
+  `::test_a_gone_suggestion_is_refused_at_the_dismiss_apply`
+- AC10: `::test_every_request_is_audited_with_the_suggestion_id`
+- AC11: `::test_apply_edits_the_campaign_as_the_cli_does`,
+  `::test_dismiss_edits_no_campaign_and_sends_no_mail`
+- AC12: `::test_the_roadmap_document_has_no_ordering`,
+  `tests/test_dashboard_layout.py::test_home_fits_one_screen_and_stacks_on_a_phone`
+
+### As shipped (2026-12-27)
+
+Built to the Design, with these differences, most from the spec review's open findings:
+
+- A `drop_wait` with `keeps` reads "It then also waits for <refs>, in its place.", because the
+  target may keep other waits.
+- A snapshot entry also has `locked`; its card reads "This replaces an order set by hand."
+- The head's trigger is wrapped in a span, so that `sayMore` does not remove it.
+- Both routes load the record first: an unreadable one is a 409 with its message, with no refresh.
+- For the form `dismiss`, a gone suggestion passes `plan` and leaves `open` at the refused `apply`.
+- A bad or expired token keeps `check_token`'s status, with its own words.
+- A request the server's host and origin gate turns away before any route (a foreign `Origin`) is
+  audited as for every write, without `suggestion_id`.
+- An `ordering` section in error also counts in the status line's "sections in error".
+- Two existing tests gained the new member: the audit line's key set (`suggestion_id`) and the empty
+  watermark (the order record).
+
 ## Rollout / migration
 
 No data moves. The section and routes appear when the dashboard runs the new code. A project with
@@ -223,11 +276,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; the named tests pass; manual step performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; the named tests pass; manual step performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

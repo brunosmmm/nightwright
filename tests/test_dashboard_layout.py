@@ -165,7 +165,11 @@ setTimeout(function () {
   var out = document.body.appendChild(document.createElement("pre"));
   out.id = "layout";
   var queue = all(".dock .cols:first-child .q, .dock .panel:first-child .q");
-  out.textContent = JSON.stringify({ tall: d.scrollHeight - window.innerHeight, wide: d.scrollWidth - window.innerWidth,
+  out.textContent = JSON.stringify({ order: (function () {
+      var b = document.querySelector(".panel h2 .order button");
+      if (!b) return false;
+      var r = b.getBoundingClientRect(), h = b.closest("h2").getBoundingClientRect();
+      return r.width > 0 && r.right <= h.right + 1 && r.height <= h.height + 1; })(), tall: d.scrollHeight - window.innerHeight, wide: d.scrollWidth - window.innerWidth,
     landing: queue.filter(function (n) { return n.textContent.indexOf("lands ") >= 0; }).length,
     held: document.getElementById("h-strip").textContent.indexOf("held up 100%") >= 0,
     over: queue.filter(function (n) { return n.scrollHeight > n.clientHeight + 1; }).length,
@@ -214,6 +218,53 @@ def forecasted(snap):
     return snap
 
 
+def suggested(count):
+    """SPEC-0799: `count` open order suggestions, with long names."""
+    work = {"ref": "IDEA-1", "campaign": "IDEA-1", "title": "A long title " * 8,
+            "identity": {"project": "comfort-assistant", "kind": "work", "idea_id": "IDEA-1600",
+                         "spec_id": "SPEC-0001"}}
+    return {"suggestions": [{"id": f"{i:012x}", "project": "comfort-assistant", "edit": "add_wait",
+                             "reason": "x change the same files: " + "src/a_long_file_name.py, " * 5,
+                             "priority": None, "keeps": [], "saved_s": 3600, "locked": True,
+                             "target": work, "other": work} for i in range(count)]}
+
+
+PANEL_MEASURE = """
+setTimeout(function () {
+  document.querySelector("[data-pv='order:']").click();
+  var pv = document.getElementById("h-pv"), r = pv.getBoundingClientRect(), list = pv.querySelector(".sugs");
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify({ left: r.left, top: r.top, width: r.width,
+    right: window.innerWidth - r.right, below: window.innerHeight - r.bottom,
+    wide: list.scrollWidth - list.clientWidth, scrolls: list.scrollHeight > list.clientHeight });
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+}, 500);
+"""
+
+
+@pytest.mark.parametrize("width,height", [(1280, 680), (1920, 1080), (390, 844)])
+def test_the_suggestions_panel_is_inside_the_window_and_its_list_scrolls(header_snapshot, tmp_path,
+                                                                        width, height):
+    """SPEC-0799."""
+    snap = crowded(header_snapshot, 4, 0, 15)
+    snap["ordering"] = suggested(12)
+    (tmp_path / "home.html").write_text(page(snap, PANEL_MEASURE), encoding="utf-8")
+    frame = tmp_path / "panel.html"
+    frame.write_text(
+        '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+        'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+        'p.textContent = e.data; });</script>'
+        f'<iframe src="home.html" style="border:0;width:{width}px;height:{height}px"></iframe></body>',
+        encoding="utf-8")
+    got = measure(frame, max(width, 800))
+    assert min(got["left"], got["top"], got["right"], got["below"]) >= -1, got
+    assert got["width"] <= (520 if width > 820 else width) + 0.5 and got["wide"] <= 0, got
+    assert got["scrolls"], got
+    if width > 820:
+        assert got["width"] >= 519, got
+
+
 @pytest.mark.parametrize("timed", [False, True], ids=["untimed", "forecast"])
 @pytest.mark.parametrize("width,height", [(1280, 680), (1440, 900), (1920, 1080), (390, 844)])
 def test_home_fits_one_screen_and_stacks_on_a_phone(header_snapshot, tmp_path, width, height, timed):
@@ -221,6 +272,7 @@ def test_home_fits_one_screen_and_stacks_on_a_phone(header_snapshot, tmp_path, w
     for n, needs, queued, trouble in ((0, 0, 0, False), (1, 0, 0, False), (4, 2, 15, False),
                                       (8, 1, 0, True), (12, 3, 15, True), (20, 3, 15, False)):
         snap = crowded(header_snapshot, n, needs, queued)
+        snap["ordering"] = suggested(3)                         # SPEC-0799: in the Queued head
         if timed:
             forecasted(snap)
         if trouble:                                             # a dead runner and a red main
@@ -239,6 +291,7 @@ def test_home_fits_one_screen_and_stacks_on_a_phone(header_snapshot, tmp_path, w
         what = (n, needs, queued, got)
         assert got["wide"] <= 0 and not got["cut"], what
         assert got["held"], what                    # the status line carries the fact (SPEC-0794)
+        assert got["order"], what                   # SPEC-0799: drawn inside the Queued head
         if timed and queued:                        # the times are drawn, and no row overlaps
             assert got["landing"] and not got["over"], what
         if width > 820:

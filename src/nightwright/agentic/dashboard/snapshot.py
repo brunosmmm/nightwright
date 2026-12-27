@@ -26,7 +26,7 @@ SCHEMA = "nw.dashboard.v1"
 TOP_KEYS = ("schema", "generated_at", "rev", "health", "totals", "slots", "gate_pools",
             "active", "needs_you", "conductor_handling", "waiting", "backlog", "delivered",
             "recent_events", "inbox", "flow_definition", "gate_slots", "spec_reviews", "main", "project_slots",
-            "forecast", "waits_today")
+            "forecast", "waits_today", "ordering")
 RECENT_TYPES = ("merged", "handed_off", "abandoned", "run_failed", "parked", "resumed",
                 "escalation", "escalation_answered", "escalation_withdrawn", "runner_dead",
                 "lease_stale", "cost_warning", "worker_failed")
@@ -140,6 +140,7 @@ def watermark(cfg) -> tuple:
     from .. import forecast_log as FLOG
     from .. import herdr_autowatch as AW
     from .. import mailbox as M
+    from .. import ordering_store as OS
     from .. import redmain as RM
     from .. import spec_review as SR
     lease = _stat(L.lease_path(cfg))
@@ -150,7 +151,8 @@ def watermark(cfg) -> tuple:
              liveness_signature(cfg)),
             tuple((p.parent.name, _stat(p)) for p in
                   sorted((store.agentic_dir(cfg) / "projects").glob(f"*/{RM.FILE}"))),
-            _stat(SR.journal_path(cfg)), _stat(FLOG.latest_path(cfg)))
+            _stat(SR.journal_path(cfg)), _stat(FLOG.latest_path(cfg)),
+            _stat(OS.record_path(cfg)))
 
 
 # ---- rev ---------------------------------------------------------------------------------
@@ -318,6 +320,49 @@ def _dp_section(dp, fn):
     return dp if _failed(dp) else _safe(fn, dp)
 
 
+def _ordering(cfg) -> dict:
+    """SPEC-0799: the open queue order suggestions whose target is queued, read from the order
+    record. Computes no ordering, takes no lock and writes nothing."""
+    from .. import ordering as O
+    from .. import ordering_facts as OF
+    from .. import ordering_store as OS
+    from .. import queue as Q
+    found = sorted(((rid, e) for rid, e in OS.load(cfg)["entries"].items()
+                    if e["status"] == "open" and e.get("kind") == "suggestion"),
+                   key=lambda x: (str(x[1].get("first_seen") or ""), x[0]))
+    if not found:
+        return {"suggestions": []}
+    states = OF.ref_states(cfg)
+    campaigns = OF.ref_entries(cfg, states)
+
+    def work(ref, cid) -> dict:
+        out = {"ref": ref}
+        if cid:
+            st = states[cid]
+            out.update(campaign=cid, title=Q._spec_title(st) or Q.campaign_label(st))
+        return out
+
+    rows = []
+    for rid, entry in found:
+        result = entry["result"]
+        target = result.get("target")
+        if (states.get(target) or {}).get("state") != "QUEUED":
+            continue
+        ((edit, args),) = result["edit"].items()
+        other = None
+        if edit in OS.WAIT_EDITS:
+            ref = args["ref"]
+            other = work(ref, O.resolve(campaigns, ref, result["project"], target))
+        estimate = result.get("estimate")
+        rows.append({"id": rid, "project": result["project"], "edit": edit,
+                     "reason": result["reason"], "priority": args.get("priority"),
+                     "keeps": list(args["add"]) if edit == "drop_wait" else [],
+                     "saved_s": estimate["before_s"] - estimate["after_s"] if estimate else None,
+                     "locked": bool(result.get("locked")),
+                     "target": work(target, target), "other": other})
+    return {"suggestions": rows}
+
+
 def _require_data_dir(cfg) -> None:
     """The build itself cannot run without a config naming an existing data dir: raise, so
     `nw dashboard snapshot` exits 1 instead of printing a document of error sections."""
@@ -407,6 +452,7 @@ def _build(cfg, now) -> dict:
         "main": _safe(_main_red, cfg),
         "forecast": {k: forecast[k] for k in ("generated_at", "stale", "accuracy")},
         "waits_today": evidence if _failed(evidence) else _safe(WT.today, cfg, evidence, now),
+        "ordering": _safe(_ordering, cfg),
     }
     doc = ID.annotate(cfg, doc)                     # SPEC-0692
     doc["rev"] = compute_rev(doc)

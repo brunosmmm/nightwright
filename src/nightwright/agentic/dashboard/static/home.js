@@ -71,7 +71,7 @@ function errorList(snap) {
   var h = snap.health || {}, inbox = snap.inbox || {};
   return [h.runner, h.conductor, h.stewards, h.herdr_watch, snap.totals, snap.slots, snap.gate_pools,
     snap.gate_slots, snap.spec_reviews, snap.main, snap.waits_today, snap.active, snap.needs_you, snap.conductor_handling,
-    snap.waiting, snap.backlog, snap.delivered, inbox.escalations, inbox.parks].filter(isErr);
+    snap.waiting, snap.backlog, snap.delivered, snap.ordering, inbox.escalations, inbox.parks].filter(isErr);
 }
 
 function needsOf(snap, gone) {
@@ -424,18 +424,23 @@ function previewModel(key, view) {
     return d ? { kind: kind, d: d } : { gone: true };
   }
   if (kind === "waits" && !snap.waits_today) return { gone: true };
+  if (kind === "order" && (!snap.ordering || isErr(snap.ordering))) return { gone: true };
   return { kind: kind, arg: id };
 }
 
 /* ---- drawing ---- */
 
-/* h: {doc, env, serverNow, forms(entry, auto), flash(), navigate(hash), retry()} */
+/* h: {doc, env, serverNow, forms(entry, auto), flash(), navigate(hash), retry(),
+   suggest(id, form) -> Promise of {ok, error}, refetch()} */
 function createHome(h) {
   var doc = h.doc, env = h.env;
   var view = null, last = { conn: "none", gone: {}, sinceMs: null };
   /* `triggers`: the first page button of each preview key, `twins`: all of them, in page order */
   var triggers = {}, twins = {}, filling = false, pageTicks = [], pvTicks = [], ticks = pageTicks;
   var pv = { key: null, pinned: false, timer: null, quiet: false };
+  /* SPEC-0799: per suggestion id: being answered, the refusal to show, answered and not yet gone
+     from the document */
+  var sug = { busy: {}, err: {}, done: {} };
 
   function $(id) { return doc.getElementById(id); }
   function width() { return env.innerWidth ? env.innerWidth() : 1280; }
@@ -696,7 +701,7 @@ function createHome(h) {
       if (a && a !== box && box.contains(a)) held = { key: keyOf(a), from: a.selectionStart, to: a.selectionEnd };
       walk(box, function (n) {
         if (tagOf(n) === "details") opened[escOf(n) + n.textContent] = !!n.open || n.getAttribute("open") !== null;
-        if (n.classList.contains("ls")) listScroll = n.scrollTop;
+        if (n.classList.contains("ls") || n.classList.contains("sugs")) listScroll = n.scrollTop;
       });
     }
     var model = previewModel(pv.shown, view);
@@ -721,7 +726,7 @@ function createHome(h) {
     if (keep) {
       walk(box, function (n) {
         if (tagOf(n) === "details" && opened[escOf(n) + n.textContent]) n.setAttribute("open", "");
-        if (n.classList.contains("ls")) n.scrollTop = listScroll;
+        if (n.classList.contains("ls") || n.classList.contains("sugs")) n.scrollTop = listScroll;
         if (held && keyOf(n) === held.key) {
           n.focus({ preventScroll: true });
           if (n.setSelectionRange && typeof held.from === "number") n.setSelectionRange(held.from, held.to);
@@ -823,6 +828,68 @@ function createHome(h) {
     var ages = view.trouble.red.map(function (r) { return since(r.opened_at, view.genMs); })
       .filter(function (a) { return a !== null; });
     return ages.length ? Math.max.apply(null, ages) : null;
+  }
+
+  /* ---- SPEC-0799: the queue order suggestions ---- */
+
+  function suggestions() {
+    var o = view.snap.ordering;
+    return o && !isErr(o) ? list(o.suggestions).filter(function (s) { return !sug.done[s.id]; }) : [];
+  }
+  /* a span around the trigger: `sayMore` removes a bare last button of the head */
+  function orderHead() {
+    if (isErr(view.snap.ordering)) return el("span", "order mu", "suggestions unavailable");
+    var n = suggestions().length;
+    return n ? el("span", "order", trig("", "order:", counted(n, "suggestion"))) : null;
+  }
+  function answer(id, form) {
+    if (sug.busy[id]) return;
+    sug.busy[id] = true;
+    delete sug.err[id];
+    draw();
+    h.suggest(id, form).then(function (res) {
+      delete sug.busy[id];
+      if (res.ok) sug.done[id] = true;
+      else sug.err[id] = res.error;
+      draw();
+      h.refetch();
+    });
+  }
+  function workLine(w) {
+    return el("div", "r hd", w.identity ? who(w.identity, w.ref, "", true).concat([el("span", "el", w.title)]) :
+      [el("b", "", w.ref)]);
+  }
+  function sugButton(id, form, cls, text) {
+    var b = btn(cls, text, function () { answer(id, form); });
+    b.nwKey = "sug:" + id + ":" + form;
+    if (sug.busy[id]) b.setAttribute("disabled", "");
+    return b;
+  }
+  function sugCard(s) {
+    var files = /change the same files: (.*)$/.exec(s.reason || ""), keeps = list(s.keeps);
+    var say, why, take;
+    if (s.edit === "add_wait") {
+      say = "should wait for";
+      why = files ? "Both change " + files[1] + ", so side by side they would collide." : s.reason;
+      take = "Let it wait";
+    } else if (s.edit === "drop_wait") {
+      say = "does not need to wait for";
+      why = "They share no files, and neither needs the other." +
+        (keeps.length ? " It then also waits for " + keeps.join(", ") + ", in its place." : "");
+      take = "Stop waiting";
+    } else {
+      say = "should get priority " + s.priority;
+      why = s.reason;
+      take = "Set priority " + s.priority;
+    }
+    return el("div", "sug", [workLine(s.target), el("div", "sm", say), s.other ? workLine(s.other) : null,
+      el("div", "sm mu", why),
+      num(s.saved_s) > 60 ? el("div", "sm", "It and the work waiting for it finish about " +
+                                             N.waitDur(s.saved_s) + " sooner.") : null,
+      s.locked ? el("div", "sm mu", "This replaces an order set by hand.") : null,
+      sug.err[s.id] ? el("p", "msg err", sug.err[s.id]) : null,
+      el("div", "r do", [sugButton(s.id, "apply", "btn pri", take),
+                         sugButton(s.id, "dismiss", "btn", "Not this one")])]);
   }
 
   var DRAW = {
@@ -1051,6 +1118,11 @@ function createHome(h) {
           el("p", "sm mu", ["answered by " + e.answered_by + " ",
             aged("", since(e.answered_at, view.genMs), "", " ago"), ": " + (e.answer || "")])]);
       }), foot());
+    },
+    order: function () {
+      var open_ = suggestions();
+      if (!open_.length) return [h3("Suggestions"), el("div", "mu", "None left."), foot()];
+      return [h3(counted(open_.length, "suggestion")), el("div", "sugs", open_.map(sugCard)), foot()];
     },
     list: function (m) {
       var title, rows;
@@ -1282,7 +1354,7 @@ function createHome(h) {
     var snap = view.snap, ph = phone();
     var L = dockLayout(H, width(), view.queue.length, view.delivered.length, ph);
     function panel(title, count, more, key, label, body) {
-      var head = el("h2", "", [title, el("em", "", count)]);
+      var head = el("h2", "", [title, el("em", "", count), key === "list:q" ? orderHead() : null]);
       if (more) head.appendChild(trig("", key, more + " more"));
       var s = el("section", "panel", [head, body]);
       s.setAttribute("aria-label", label);
@@ -1503,6 +1575,14 @@ function createHome(h) {
       last = opts;
       last.lost = opts.conn === "stale" ? "stale" : opts.conn === "error" ? "offline" : opts.conn === "denied" ? "denied" : null;
       view = snap ? homeView(snap, opts) : null;
+      var o = snap && snap.ordering;
+      if (o && !isErr(o)) {             /* an answered card that left the document is forgotten */
+        var open_ = {};
+        list(o.suggestions).forEach(function (s) { open_[s.id] = true; });
+        [sug.done, sug.err].forEach(function (kept) {
+          Object.keys(kept).forEach(function (id) { if (!open_[id]) delete kept[id]; });
+        });
+      }
       draw();
     },
     redraw: function () { draw(); },

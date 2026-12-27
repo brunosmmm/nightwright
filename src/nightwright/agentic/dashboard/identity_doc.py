@@ -105,6 +105,9 @@ def _named(cfg, doc: dict, links=None) -> tuple[dict, list]:
         out["backlog"] = _within(out["backlog"], _BACKLOG, b.row)
     if "inbox" in out:
         out["inbox"] = _within(out["inbox"], _INBOX, b.row)
+    if "ordering" in out:                           # SPEC-0799: each suggestion's two names
+        out["ordering"] = _within(out["ordering"], ("suggestions",), lambda s: {
+            **s, "target": b.row(s["target"]), "other": b.row(s["other"])})
     if "spec_reviews" in out:
         out["spec_reviews"] = _each(out["spec_reviews"], b.review)
     state = out.get("state")                        # the campaign document

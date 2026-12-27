@@ -280,7 +280,9 @@ function createApp(env) {
     forms: function (e, auto) { return escNode(e, auto, !auto); },
     flash: function () { return flash; },
     navigate: function (hash) { env.location.hash = hash; route(); chrome(); },
-    retry: function () { onOnline(); }
+    retry: function () { onOnline(); },
+    suggest: function (id, form) { return answerSuggestion(id, form); },
+    refetch: function () { refetch(); }
   });
 
   var ideas = ideasLib.createIdeas({
@@ -533,6 +535,20 @@ function createApp(env) {
     if (r.status === 403) return "This device may not answer (" + (b.reason || "forbidden") + ").";
     if (r.status === 0) return b.error || MSG_ERR;
     return (b.error || (r.status >= 500 ? "The dashboard failed" : "Refused")) + " (" + r.status + ")";
+  }
+
+  /* SPEC-0799: one click on a suggestion: the plan, then the apply with its token. After a
+     `bad_csrf` both are posted once more, for the token is signed with the same secret */
+  async function answerSuggestion(id, form) {
+    var path = "/api/order/" + encodeURIComponent(id);
+    async function both() {
+      var r = await post(path + "/plan", { form: form });
+      if (r.status !== 200) return r;
+      return post(path + "/apply", { form: form, plan_token: r.body.plan_token });
+    }
+    var r = await both();
+    if (badCsrf(r) && await refreshCsrf()) r = await both();
+    return r.status === 200 ? { ok: true } : { ok: false, error: r.body.error || refusalText(r) };
   }
 
   /* `notice` (SPEC-0434): shown with the new confirm panel when the page re-plans by itself */

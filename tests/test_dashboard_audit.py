@@ -10,7 +10,7 @@ pytestmark = pytest.mark.fast
 
 KEYS = {"schema", "ts", "action", "reason", "status", "method", "path", "login", "node",
         "node_ip", "user_agent", "detail", "esc_id", "campaign", "spec_id", "idea_id",
-        "form", "summary", "result"}
+        "suggestion_id", "form", "summary", "result"}
 
 
 def lines(tmp_path, name="audit.jsonl"):

@@ -10,13 +10,17 @@ import threading
 
 import pytest
 
-from fixtures.dashboard_data import ACTIVE, DIRTY, DECISION, OFF_BASE, seed
+from fixtures.dashboard_data import (ACTIVE, DIRTY, DECISION, OFF_BASE, _campaign,
+                                     seed)
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import events as E
 from nightwright.agentic import gate_slots as GS
 from nightwright.agentic import herdr_autowatch as AW
 from nightwright.agentic import lease as L
 from nightwright.agentic import mailbox as M
+from nightwright.agentic import ordering as O
+from nightwright.agentic import ordering_facts as OF
+from nightwright.agentic import ordering_store as OS
 from nightwright.agentic import queue as Q
 from nightwright.agentic import schemas as SC
 from nightwright.agentic import store as S
@@ -310,7 +314,7 @@ def test_state_replace_new_campaign_escalation_and_lease_move_watermark(fx):
 
 def test_watermark_on_an_empty_data_dir(tmp_path):
     cfg = {"data_dir": str(tmp_path / "nothing")}
-    assert SN.watermark(cfg) == (None, (), None, (), ((), (), (), None, ()), (), None, None)
+    assert SN.watermark(cfg) == (None, (), None, (), ((), (), (), None, ()), (), None, None, None)
     assert not (tmp_path / "nothing").exists()
 
 
@@ -742,3 +746,120 @@ def test_rev_counts_the_days_seconds_and_not_until():
     assert rev() == rev(until="u2")
     for moved in (rev(day="d2"), rev(work=2), rev(turn=2), rev(cause=2)):
         assert moved != rev()
+
+
+# ---- SPEC-0799: the queue order suggestions ------------------------------------------------
+
+Q1, Q2, Q3 = ("SPEC-0951-20261103-aaaa", "SPEC-0952-20261103-bbbb",
+              "SPEC-0953-20261103-cccc")
+
+
+def _suggestion(rid, target, edit, args, *, project="Meta-Tools", first_seen="2026-12-01",
+                status="open", kind="suggestion", **result):
+    return rid, {"status": status, "kind": kind, "first_seen": first_seen, "by": None,
+                 "result": {"id": rid, "rule": edit, "project": project, "target": target,
+                            "other": args.get("ref"), "reason": f"reason {rid}",
+                            "edit": {edit: {"campaign": target, **args}}, **result}}
+
+
+def _record(cfg, *entries):
+    OS.record_path(cfg).write_text(json.dumps(
+        {"schema": OS.SCHEMA, "key": None, "watched": [], "entries": dict(entries)}))
+
+
+@pytest.fixture
+def queued(fx):
+    cfg, now = fx["cfg"], dt.datetime.now().astimezone()
+    for cid in (Q1, Q2, Q3):
+        _campaign(cfg, cid, "QUEUED", now)
+    return cfg
+
+
+def suggestions(cfg):
+    return SN.build(cfg)["ordering"]["suggestions"]
+
+
+def test_ordering_lists_each_edit_kind_in_first_seen_order(queued):
+    cfg = queued
+    _record(cfg,
+            _suggestion("c", Q3, "prioritize", {"priority": 2}, first_seen="2026-12-02",
+                        locked=True),
+            _suggestion("b", Q2, "drop_wait", {"ref": Q1, "add": [Q3]},
+                        estimate={"before_s": 5000, "after_s": 3000}),
+            _suggestion("a", Q2, "add_wait", {"ref": "IDEA-99999"}))
+    a, b, c = suggestions(cfg)
+    assert [a["id"], b["id"], c["id"]] == ["a", "b", "c"]
+    assert (a["edit"], a["priority"], a["keeps"], a["saved_s"], a["locked"]) == (
+        "add_wait", None, [], None, False)
+    assert a["other"] == {"ref": "IDEA-99999"}               # names no campaign
+    assert (b["edit"], b["keeps"], b["saved_s"], b["project"], b["reason"]) == (
+        "drop_wait", [Q3], 2000, "Meta-Tools", "reason b")
+    assert b["target"]["ref"] == b["target"]["campaign"] == Q2 and b["target"]["title"]
+    assert b["other"]["campaign"] == Q1 and b["other"]["identity"]["project"] == "Meta-Tools"
+    assert b["target"]["identity"]["spec_id"] == "SPEC-0952"
+    assert (c["edit"], c["priority"], c["other"], c["locked"]) == ("prioritize", 2, None, True)
+
+
+def test_ordering_leaves_out_what_is_not_an_open_suggestion_of_a_queued_campaign(queued):
+    args = {"priority": 2}
+    _record(queued,
+            _suggestion("n", Q1, "prioritize", args, kind="notice"),
+            _suggestion("d", Q1, "prioritize", args, status="dismissed"),
+            _suggestion("p", Q1, "prioritize", args, status="applied"),
+            _suggestion("e", Q1, "prioritize", args, status="expired"),
+            _suggestion("r", ACTIVE, "prioritize", args),
+            _suggestion("g", "SPEC-0999-20261103-zzzz", "prioritize", args),
+            _suggestion("k", Q1, "prioritize", args))
+    assert [s["id"] for s in suggestions(queued)] == ["k"]
+
+
+def test_ordering_is_empty_without_a_record(fx):
+    assert SN.build(fx["cfg"])["ordering"] == {"suggestions": []}
+
+
+def test_a_ref_resolves_to_the_suggestions_own_project(queued):
+    now = dt.datetime.now().astimezone()
+    mine, theirs = "SPEC-0960-20261103-aaaa", "SPEC-0960-20261103-bbbb"
+    _campaign(queued, mine, "QUEUED", now, created_min=60)
+    _campaign(queued, theirs, "QUEUED", now, created_min=5, project="Other")     # newer
+    _record(queued, _suggestion("a", Q1, "add_wait", {"ref": "SPEC-0960"}),
+            _suggestion("b", Q1, "add_wait", {"ref": "SPEC-0960"}, project="Third"))
+    a, b = suggestions(queued)
+    assert a["other"]["campaign"] == mine
+    assert b["other"] == {"ref": "SPEC-0960"}         # a spec id never names another project's
+
+
+def test_ordering_computes_nothing_and_writes_nothing(queued, monkeypatch):
+    _record(queued, _suggestion("a", Q1, "add_wait", {"ref": Q2}))
+    for mod, name in ((O, "compute"), (OF, "gather"), (OS, "compute"), (OS, "refresh")):
+        monkeypatch.setattr(mod, name, lambda *a, **k: pytest.fail("the ordering was computed"))
+    root = S.agentic_dir(queued).parent
+
+    def files():
+        return {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+    before = files()
+    assert [s["id"] for s in SN._ordering(queued)["suggestions"]] == ["a"]     # the section alone
+    assert files() == before
+    first = SN.build(queued)
+    assert SN.build(queued)["rev"] == first["rev"]     # an unchanged record, an unchanged rev
+
+
+def test_an_unreadable_record_fails_only_the_ordering_section(queued):
+    OS.record_path(queued).write_text("{nope")
+    doc = SN.build(queued)
+    assert doc["ordering"]["error"].startswith("RecordError: order record unreadable")
+    assert [k for k, v in doc.items() if isinstance(v, dict) and set(v) == {"error"}] == [
+        "ordering"]
+
+
+def test_a_change_to_the_order_record_alone_rebuilds_after_an_expiry(queued):
+    _record(queued, _suggestion("a", Q1, "add_wait", {"ref": Q2}))
+    cache = SN.SnapshotCache(queued, refresh_s=3600, max_stale_s=3600)
+    assert [s["id"] for s in cache.get()["ordering"]["suggestions"]] == ["a"]
+    mark = SN.watermark(queued)
+    _record(queued, _suggestion("a", Q1, "add_wait", {"ref": Q2}, status="dismissed"))
+    _bump(OS.record_path(queued))
+    assert SN.watermark(queued) != mark
+    cache.expire(wrote=True)
+    assert cache.get()["ordering"]["suggestions"] == []

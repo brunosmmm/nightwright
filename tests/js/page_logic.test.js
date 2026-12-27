@@ -6371,3 +6371,146 @@ test("SPEC-0794 run page: the waiting time beside the total and its causes in th
     assert.ok(!none.line.includes("of it waiting") && !none.panel.includes("Waiting 17m") && !none.panel.includes("For a free slot"), none.panel);
   }
 });
+
+// ---- SPEC-0799: the queue order suggestions ---------------------------------------------
+
+const sugWork = (ref, title) => ({ ref, campaign: ref, title, identity: { project: "P", kind: "work", idea_id: ref, spec_id: null } });
+const SUG = (id, over = {}) => ({ id, project: "P", edit: "add_wait", reason: "A and B change the same files: x.py", priority: null,
+  keeps: [], saved_s: null, locked: false, target: sugWork("IDEA-1", "First thing"), other: sugWork("IDEA-2", "Second thing"), ...over });
+const SUGS = [SUG("a"), SUG("b", { edit: "drop_wait", reason: "remove it", keeps: ["IDEA-3", "IDEA-4"], saved_s: 3720, other: { ref: "SPEC-7" } }),
+  SUG("c", { edit: "prioritize", reason: "a person waits for it", priority: 2, saved_s: 60, locked: true, other: null })];
+const sugSnap = (suggestions, over = {}) => hsnap({ ordering: { suggestions }, ...over });
+const sugPage = async (suggestions) => {
+  const t = await homePage(sugSnap(suggestions));
+  t.trigger("order:").click();
+  const cards = () => t.cls("h-pv", "sug");
+  const button = (i, label) => cards()[i].find((e) => e.tag === "button" && e.textContent === label)[0];
+  const say = (status, body) => t.script.push(() => resp(status, body));
+  const reload = (next, rev) => t.script.push(ok({ ...sugSnap(next), rev }, GEN + 6000));
+  const posted = () => posts(t).map((p) => [p.url, JSON.parse(p.opts.body)]);
+  return { ...t, cards, button, say, reload, posted, pv: () => t.text("h-pv") };
+};
+const sugHead = (t) => t.find("h-body", (e) => e.attrs && e.attrs["aria-label"] === "Queued")[0].children[0];
+
+test("SPEC-0799 the Queued head: a count, nothing with none, unavailable on an error", async () => {
+  const order = (t) => byClass(sugHead(t), "order");
+  for (const [list, words] of [[SUGS.slice(0, 1), "1 suggestion"], [SUGS, "3 suggestions"]]) {
+    const t = await homePage(sugSnap(list));
+    assert.equal(order(t)[0].textContent, words);
+    assert.equal(order(t)[0].tag, "span", "a span, so that sayMore keeps it");
+  }
+  const rows = Array.from({ length: 200 }, (_, i) => ({ campaign: `Q${i}`, spec_id: `S-${i}`, spec_title: `T${i}`, project: "P", position: i + 1 }));
+  const full = await homePage(sugSnap(SUGS, { backlog: { count: 200, rows } }));
+  assert.match(sugHead(full).textContent, /3 suggestions\d+ more$/, "before the more trigger");
+  const plain = await homePage(hsnap());
+  const none = await homePage(sugSnap([]));
+  assert.equal(sugHead(none).textContent, sugHead(plain).textContent);
+  assert.equal(order(none).length, 0);
+  const bad = await homePage(hsnap({ ordering: { error: "RecordError: x" } }));
+  assert.equal(order(bad)[0].textContent, "suggestions unavailable");
+  assert.ok(order(bad)[0].classList.contains("mu"));
+});
+
+test("SPEC-0799 the cards of the three edits, the saving line and a locked one", async () => {
+  const t = await sugPage(SUGS);
+  assert.ok(t.pv().startsWith("3 suggestions"), t.pv());
+  const [add, drop, prio] = t.cards().map((c) => c.textContent);
+  assert.match(add, /First thing.*should wait for.*Second thing.*Both change x\.py, so side by side they would collide\./);
+  assert.match(add, /Let it waitNot this one$/);
+  assert.ok(!add.includes("sooner") && !add.includes("by hand"));
+  assert.match(drop, /does not need to wait for.*SPEC-7.*They share no files, and neither needs the other\. It then also waits for IDEA-3, IDEA-4, in its place\./);
+  assert.match(drop, /It and the work waiting for it finish about 1h 2m sooner\.Stop waitingNot this one$/);
+  assert.match(prio, /should get priority 2a person waits for it/);
+  assert.match(prio, /This replaces an order set by hand\.Set priority 2Not this one$/);
+  assert.ok(!prio.includes("sooner"), "60 s is not over 60");
+  const other = await sugPage([SUG("a", { reason: "A names x, which B adds" }), SUG("b", { edit: "drop_wait", saved_s: 61 })]);
+  assert.ok(other.cards()[0].textContent.includes("A names x, which B adds"));
+  assert.ok(!other.cards()[1].textContent.includes("also waits"));
+  assert.ok(other.cards()[1].textContent.includes("sooner"));
+});
+
+test("SPEC-0799 one click posts plan then apply; the card leaves and the snapshot is read again", async () => {
+  for (const [label, form] of [["Let it wait", "apply"], ["Not this one", "dismiss"]]) {
+    const t = await sugPage([SUG("a")]);
+    let release;
+    t.say(200, { plan_token: "tok" });
+    t.script.push(() => new Promise((r) => { release = r; }));
+    t.button(0, label).click();
+    await settled(t);
+    assert.deepEqual(t.posted(), [["/api/order/a/plan", { form }], ["/api/order/a/apply", { form, plan_token: "tok" }]]);
+    for (const name of ["Let it wait", "Not this one"]) assert.ok("disabled" in t.button(0, name).attrs, name);
+    t.button(0, label).click();
+    assert.equal(posts(t).length, 2, "nothing more while it runs");
+    const reads = t.calls.length;
+    t.reload([SUG("a")], "r2");                       // a document from before the write
+    release(resp(200, { summary: "done" }));
+    await settled(t);
+    assert.ok(t.calls.length > reads, "the snapshot is fetched again");
+    assert.ok(t.pv().includes("Suggestions") && t.pv().includes("None left."), t.pv());
+    assert.ok(!sugHead(t).textContent.includes("suggestion"));
+  }
+});
+
+test("SPEC-0799 a refusal and a timeout show on the card, with working buttons, over an update", async () => {
+  const t = await sugPage([SUG("a")]);
+  t.say(409, { error: "IDEA-1 is IMPLEMENTING", status: "not_applied" });
+  t.reload([SUG("a")], "r2");
+  t.button(0, "Let it wait").click();
+  await settled(t);
+  assert.equal(posts(t).length, 1, "a refused plan is not applied");
+  assert.ok(t.cards()[0].textContent.includes("IDEA-1 is IMPLEMENTING"), t.pv());
+  assert.ok(!("disabled" in t.button(0, "Let it wait").attrs));
+  t.reload([SUG("a"), SUG("b")], "r3");
+  await t.clock.advance(15000, settle);
+  assert.equal(t.cards().length, 2);
+  assert.ok(t.cards()[0].textContent.includes("IDEA-1 is IMPLEMENTING"), "kept over an update");
+
+  t.say(200, { plan_token: "tok" });
+  t.script.push(() => new Promise(() => {}));
+  t.button(0, "Let it wait").click();
+  await settled(t);
+  assert.ok("disabled" in t.button(0, "Not this one").attrs);
+  t.reload([SUG("a"), SUG("b")], "r4");
+  await t.clock.advance(21000, settle);
+  assert.ok(t.cards()[0].textContent.includes("No reply from the dashboard within 20 s."), t.pv());
+  assert.ok(!("disabled" in t.button(0, "Not this one").attrs));
+});
+
+test("SPEC-0799 a stale CSRF value is read again and both are posted once more", async () => {
+  const t = await sugPage([SUG("a")]);
+  t.say(200, { plan_token: "old" });
+  t.say(403, { reason: "bad_csrf" });
+  t.script.push(() => ({ status: 200, headers: { get: () => null }, text: async () => '<meta name="nw-csrf" content="c2">' }));
+  t.say(200, { plan_token: "new" });
+  t.say(200, { summary: "done" });
+  t.reload([], "r2");
+  t.button(0, "Let it wait").click();
+  await settled(t);
+  assert.deepEqual(t.posted().map(([url, b]) => [url.split("/").pop(), b.plan_token]),
+    [["plan", undefined], ["apply", "old"], ["plan", undefined], ["apply", "new"]]);
+  assert.equal(posts(t)[3].opts.headers["X-NW-CSRF"], "c2");
+  assert.ok(t.pv().includes("None left."), t.pv());
+});
+
+test("SPEC-0799 an answered card that left the document shows again if it returns", async () => {
+  const t = await sugPage([SUG("a")]);
+  t.say(200, { plan_token: "tok" });
+  t.say(200, { summary: "done" });
+  t.reload([], "r2");
+  t.button(0, "Let it wait").click();
+  await settled(t);
+  assert.ok(t.pv().includes("None left."), t.pv());
+  t.reload([SUG("a")], "r3");
+  await t.clock.advance(15000, settle);
+  assert.equal(t.cards().length, 1);
+  assert.ok(sugHead(t).textContent.includes("1 suggestion"));
+});
+
+test("SPEC-0799 a section that turns into an error closes the open panel and is counted", async () => {
+  const t = await sugPage([SUG("a")]);
+  t.script.push(ok(hsnap({ ordering: { error: "RecordError: x" }, rev: "r2" }), GEN + 6000));
+  await t.clock.advance(15000, settle);
+  assert.equal(t.pv(), "");
+  assert.ok(sugHead(t).textContent.includes("suggestions unavailable"));
+  assert.match(t.text("reason"), /1 section in error/);
+});

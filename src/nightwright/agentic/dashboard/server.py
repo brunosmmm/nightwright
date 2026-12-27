@@ -15,6 +15,7 @@
 - SPEC-0715: `GET /api/ideas`, `/api/ideas/<IDEA-N>` and `/api/ideas/search` from the ideas cache.
 - SPEC-0637: `POST /api/roadmap/<SPEC-NNNN>/plan|apply` (`roadmap_actions`), audited.
 - SPEC-0712: `POST /api/ideas/<IDEA-n>/plan|apply` (`idea_actions`), audited.
+- SPEC-0799: `POST /api/order/<result id>/plan|apply` (`suggestion_actions`), audited.
 - SPEC-0614: `GET /api/flow/aggregate`, the flow across campaigns (`aggregate.py`, lazy).
 - SPEC-0430: `GET /api/campaigns/<cid>` and the live run tail `GET /api/campaigns/<cid>/tail`.
 - SPEC-0432: the default bind `auto[:PORT]`, one process with a loopback listener (mode `local`)
@@ -59,6 +60,7 @@ DEFAULT_TAIL_POLL_S = 1.0
 _ESC_ROUTE = re.compile(r"^/api/escalations/([^/]+)/(plan|answer)$")
 _ACT_ROUTE = re.compile(r"^/api/campaigns/([^/]+)/(plan|apply)$")      # SPEC-0629
 _ROAD_ROUTE = re.compile(r"^/api/roadmap/([^/]+)/(plan|apply)$")       # SPEC-0637
+_ORDER_ROUTE = re.compile(r"^/api/order/([0-9a-f]{12})/(plan|apply)$")    # SPEC-0799
 _IDEA_ROUTE = re.compile(r"^/api/ideas/(IDEA-\d+)/(plan|apply)$")     # SPEC-0712
 _CAMPAIGN_ROUTE = re.compile(r"^/api/campaigns/([^/]+)(/tail)?$")
 
@@ -313,6 +315,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self._refuse(405, "method_not_allowed", "method not allowed",
                                     headers=[("Allow", "POST")])
             return self._post_answer(m.group(1), m.group(2), n, body, roadmap=True)
+        m = _ORDER_ROUTE.match(path)
+        if m:
+            if method != "POST":
+                return self._refuse(405, "method_not_allowed", "method not allowed",
+                                    headers=[("Allow", "POST")])
+            return self._post_answer(m.group(1), m.group(2), n, body, order=True)
         m = _IDEA_ROUTE.match(path)
         if m:
             if method != "POST":
@@ -455,14 +463,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     # ---- writes (SPEC-0428 checks, SPEC-0429 routes) ----------------------------------------
 
     def _post_answer(self, target, action, n, raw, *, campaign=False, roadmap=False,
-                     idea=False):
+                     idea=False, order=False):
         """One checked write: an escalation's plan / answer, (`campaign`, SPEC-0629) a parked
-        campaign's plan / apply, (`roadmap`, SPEC-0637) a roadmap row's, or (`idea`,
-        SPEC-0712) an idea's."""
+        campaign's plan / apply, (`roadmap`, SPEC-0637) a roadmap row's, (`idea`,
+        SPEC-0712) an idea's, or (`order`, SPEC-0799) an order suggestion's."""
         srv = self.server
         tag = ({"campaign": target[:100]} if campaign else
                {"spec_id": target[:40]} if roadmap else
-               {"idea_id": target[:40]} if idea else {"esc_id": target[:40]})
+               {"idea_id": target[:40]} if idea else
+               {"suggestion_id": target} if order else {"esc_id": target[:40]})
         ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
         if n is None or n > POST_MAX:
             return self._refuse(413, "body_too_large", f"the body is over {POST_MAX} bytes",
@@ -494,12 +503,22 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         elif idea:
             from . import idea_actions as IA
             fn = IA.plan if action == "plan" else IA.apply
+        elif order:
+            from . import suggestion_actions as SA
+            fn = SA.plan if action == "plan" else SA.apply
         else:
             fn = ANS.plan if action == "plan" else ANS.answer
         nostore = [("Cache-Control", "no-store")]
+        def expire():
+            fn_ = getattr(srv.cache, "expire", None)
+            if fn_ is not None:                 # SPEC-0434: the page's next poll sees the answer
+                fn_(wrote=True)
+
         try:
             out = fn(srv.cfg, target, body, self._who, srv.csrf)
         except ANS.Refusal as r:
+            if order:                           # SPEC-0799: the refusal may have moved the record
+                expire()
             AU.audit(srv.cfg, **base, result=r.result, status=r.status,
                      detail=r.body.get("error"))
             return self._send(r.status, r.body, headers=nostore)
@@ -507,9 +526,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             AU.audit(srv.cfg, **base, result="500", status=500, detail=str(e))
             return self._send(500, {"error": f"{type(e).__name__}: {e}"}, headers=nostore)
         if action != "plan":
-            expire = getattr(srv.cache, "expire", None)
-            if expire is not None:              # SPEC-0434: the page's next poll sees the answer
-                expire(wrote=True)
+            expire()
         summary = out.get("summary") or (out.get("plan") or {}).get("summary")
         AU.audit(srv.cfg, **base, result="ok", status=200, summary=summary,
                  detail=out.get("event_error") or out.get("mail_error"))

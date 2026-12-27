@@ -346,7 +346,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) Flow V5a: per-loop artifact dataflow summary on the review edges — done
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
   - [x] [SPEC-0716](./specs/0716-dashboard-pages-open-empty-after-a-quiet-spell.md) Dashboard: after a quiet spell, show the last data at once, marked as old — done
-- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (43/45 done · 6 breakdown open · 3 remainders open)
+- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (44/45 done · 6 breakdown open · 2 remainders open)
   - [x] [SPEC-0655](./specs/0655-a-runner-restart-after-a-merge-does-not-wait-for.md) A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them — done
   - [x] [SPEC-0664](./specs/0664-see-where-campaign-time-goes-working-against.md) See where campaign time goes: working against waiting, split by cause, per campaign and project — done
   - [x] [SPEC-0665](./specs/0665-split-scope-silently-disappears-when-the-queue-s.md) Split remainders are accounted: an epic cannot close over open scope — done
@@ -391,7 +391,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0777](./specs/0777-draw-the-forecast-on-the-dashboard.md) Draw the forecast on the dashboard: landing times on cards, queue rows, hovers and the roadmap — done (pending post-merge: AC10)
   - [x] [SPEC-0781](./specs/0781-show-why-a-landing-time-moved-and-how-past.md) Show why a landing time moved and how past forecasts did — done (pending post-merge: AC9)
   - [x] [SPEC-0794](./specs/0794-show-where-the-time-goes-on-the-dashboard-working.md) Show where the time goes on the dashboard: working against waiting, by cause — done
-  - [ ] [SPEC-0799](./specs/0799-show-queue-order-suggestions-on-the-dashboard.md) Show queue order suggestions on the dashboard — accepted
+  - [x] [SPEC-0799](./specs/0799-show-queue-order-suggestions-on-the-dashboard.md) Show queue order suggestions on the dashboard — done
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · done · (21/21 done)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
@@ -465,7 +465,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
 | [SPEC-0785](./specs/0785-architecture-and-design-pictures.md) | Architecture and design pictures in specs and ideas | epic | accepted | M9: agentic workflow | 2026-12-27 |
-| [SPEC-0799](./specs/0799-show-queue-order-suggestions-on-the-dashboard.md) | Show queue order suggestions on the dashboard | feature | accepted | — | 2026-12-27 |
 
 ## Done
 
@@ -1183,6 +1182,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0796](./specs/0796-pictures-in-specs-step-3-the-dashboard-draws.md) | Pictures in specs, step 3a: the dashboard draws an idea's part line and pictures | feature | done (pending post-merge: AC8) | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0797](./specs/0797-ideas-page-shows-hours-old-data-on-the-first.md) | Ideas page: the server builds the ideas data once after it starts | feature | done (pending post-merge: AC9) | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0798](./specs/0798-campaign-agents-can-run-their-heavy-tests-browser.md) | Campaign agents can run their heavy tests (browser tests, whole-suite runs) on the worker box | feature | done (pending post-merge: AC12) | — | 2026-12-27 |
+| [SPEC-0799](./specs/0799-show-queue-order-suggestions-on-the-dashboard.md) | Show queue order suggestions on the dashboard | feature | done | — | 2026-12-27 |
 | [SPEC-0800](./specs/0800-pictures-in-specs-step-3b-the-dashboard-shows-a.md) | Pictures in specs, step 3b: the dashboard shows a project's system map | feature | done (pending post-merge: AC12) | M9: agentic workflow | 2026-12-27 |
 
 ## Superseded / rejected

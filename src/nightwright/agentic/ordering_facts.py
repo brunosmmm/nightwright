@@ -321,13 +321,27 @@ def collect(cfg) -> dict:
 
 
 @Q.read_once()                                 # one org load for the whole computation
+def ref_states(cfg) -> dict:
+    """`{id: state}` of every campaign a ref can mean: all but the abandoned ones."""
+    return {s["id"]: s for s in store.list_campaigns(cfg, include_terminal=True)
+            if s.get("state") != "ABANDONED"}
+
+
+def ref_entries(cfg, states: dict) -> dict:
+    """What `ordering.resolve` reads, for `ref_states`' campaigns."""
+    spec_ideas = _spec_ideas(cfg)
+    return {cid: {"id": cid, "state": s.get("state"), "project": _project_of(s),
+                  "order": Q.admission_key(s), "idea": {"id": Q._idea_id_of(s)},
+                  "aliases": _aliases(spec_ideas, s), "spec_id": RM._spec_id(s) or None}
+            for cid, s in states.items()}
+
+
 def gather(cfg, *, progress=None) -> tuple:
     """`(facts, schedule)`; the schedule is None when every project's mode is off. `progress` is
     called once per campaign in the loops that take long, so the runner's tick can say it is
     alive (SPEC-0313)."""
     progress = progress or (lambda: None)
-    states = {s["id"]: s for s in store.list_campaigns(cfg, include_terminal=True)
-              if s.get("state") != "ABANDONED"}
+    states = ref_states(cfg)
     live = [s for s in states.values() if s.get("state") != "MERGED"]
     modes, problems = {}, []
     for project in sorted({_project_of(s) for s in live}):
@@ -337,11 +351,7 @@ def gather(cfg, *, progress=None) -> tuple:
         return {"campaigns": {}, "modes": modes, "generated": {}, "repo_files": {},
                 "problems": problems}, None
 
-    spec_ideas = _spec_ideas(cfg)
-    ids = {cid: {"id": cid, "state": s.get("state"), "project": _project_of(s),
-                 "order": Q.admission_key(s), "idea": {"id": Q._idea_id_of(s)},
-                 "aliases": _aliases(spec_ideas, s), "spec_id": RM._spec_id(s) or None}
-           for cid, s in states.items()}
+    ids = ref_entries(cfg, states)
 
     def newest_of_idea(ref):
         own = [e for e in ids.values()
