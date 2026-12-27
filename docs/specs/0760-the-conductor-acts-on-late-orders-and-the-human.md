@@ -58,8 +58,10 @@ used `--queue-owns`. A lateness is **current** while its key is both fired and i
 the part progresses. The records move with the per-part state (`adopt_part_state`). Event ids come
 from `events.append_all`, so `raise_due` writes them before it saves the register.
 
-A key fired before this spec shipped has no record. The first evaluation removes such keys, except
-`past_forecast`, so each raises once more and gets one.
+`rows` holds each pair as its fired key holds it: the subject of `past_forecast` is empty.
+
+A key fired before this spec shipped has no record. The first evaluation removes every such key,
+`past_forecast` included, so each raises once more and gets one.
 
 `order_late` data gains `action` for every reason (the text of section 6, kept in
 `order_late.ACTIONS`; `not_served` keeps its text) and `again: true` when it follows an expired
@@ -122,8 +124,12 @@ the part turns `not_queued` on the next refresh and a second `file` reports the 
 refused call (no such order, no unfiled part, an unknown or ambiguous title, a malformed line,
 tracking off) exits non-zero and files nothing.
 
-The command does not edit the spec or queue the idea. It prints the tracked form of the line
-(`- IDEA-NNN — TITLE — SCOPE`), which the conductor lands (section 6).
+The command does not edit the spec or queue the idea. It prints the tracked form of the line, which
+the conductor lands (section 6):
+
+- for a *Split remainders* line: `- IDEA-NNN — TITLE — SCOPE`;
+- for a *Breakdown / sub-specs* line: `- [ ] existing IDEA-NNN — <the line's text>`, keeping the
+  unticked box, because `orders._breakdown` reads only unticked lines.
 
 ### 5. Lines to the human
 
@@ -210,7 +216,8 @@ runs `nw order act --by steward:<Project>` only for something it did itself.
       none more until it recovers except for a first `waiting_human`; a live order sends one; both
       happen with no conductor; a failing channel breaks nothing; `notify: none` sends no desktop
       line.
-- [ ] Latenesses fired before this shipped raise once more and can be acted on.
+- [ ] Latenesses fired before this shipped and still there, `past_forecast` included, raise once
+      more and can be acted on.
 - [ ] `nw order status` shows the event, last action and `owns_until` of a late part.
 - [ ] The conductor skill has one action for each reason of `order_late.ACTIONS`, its `red_main`,
       `red_main_fix_opened` and `close_held` rows yield to `order_late`, and the steward skill
@@ -229,10 +236,11 @@ runs `nw order act --by steward:<Project>` only for something it did itself.
     reset after progress, a lateness that ends before expiry;
   - ping: the 600 s edge, with and without action, an expired and a running `--queue-owns`, the row
     cap and count, the fingerprint across 30-minute periods, `quiet.classify`;
-  - records: keys without a record re-raise once, `past_forecast` does not; records follow a part
-    into an epic order;
+  - records: keys without a record re-raise, `past_forecast` too, and only once; a `past_forecast`
+    lateness is current; records follow a part into an epic order;
   - `file`: remainder and Breakdown line, `(needs:)`, project note, existing marked and hand-written
-    ideas, a second call, refusals, the part's state afterwards, spec files unchanged;
+    ideas, a second call, refusals, the part's state afterwards, spec files unchanged; after each
+    printed line replaces the original in the spec, the order still holds the part;
   - lines: one per episode, the `waiting_human` exception, live, from the tick and from `sync`
     with no follower reader, `notify: none`, each channel failing, `EventsLocked` sends nothing;
   - status text and JSON;
