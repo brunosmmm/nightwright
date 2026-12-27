@@ -2,7 +2,7 @@
 id: SPEC-0792
 title: A steward that stops watching its mailbox while campaigns are open or parked is noticed and woken
 short_title: "Wake a steward that stops watching"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -304,6 +304,10 @@ their sessions re-read the skill and re-arm. A placement gets its herdr keys at 
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC10 — pending — IDEA-1844-20261227-0e1e — in a steward pane confirm its entry in `herdr_panes.json` has `socket_path` and `herdr_bin`, stop its follower while a campaign of the project is open, wait 300 s and see the §2 line submitted and the follower armed.
 
 ## Definition of done
 
