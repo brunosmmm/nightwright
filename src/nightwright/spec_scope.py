@@ -115,16 +115,12 @@ def project_checkout_for_cwd(cfg, cwd):
     return None
 
 
-def foreign_scope_path(cfg, spec_id, *, campaign=None, cwd=None):
-    """`(path, origin)` when a bare `spec_id` is scoped to a non-wt project (a non-wt campaign in
-    `$NW_CAMPAIGN`, or `cwd` in a checkout of a non-wt project), `None` when wt's own store
-    applies. Raises ValueError when the scope cannot supply the id; never reads wt's store."""
-    from . import specs as SP
+def _scope(cfg, campaign, cwd):
+    """`(cid, state, checkout)` naming the non-wt scope of a bare id: `state` is the live non-wt
+    campaign `cid` (argument or `$NW_CAMPAIGN`), `checkout` is `project_checkout_for_cwd`'s answer.
+    Each is None when it does not apply."""
     from .agentic import store
 
-    if not is_bare_spec_id(spec_id):
-        return None
-    spec_id = spec_id.strip()
     cid = campaign if campaign is not None else os.environ.get("NW_CAMPAIGN", "")
     if cid:
         try:
@@ -133,17 +129,32 @@ def foreign_scope_path(cfg, spec_id, *, campaign=None, cwd=None):
             state = None
         project = (state or {}).get("project") or INTERNAL_PROJECT
         if state and project != INTERNAL_PROJECT and state.get("state") not in store.TERMINAL_STATES:
-            if str(state.get("spec_id") or "").upper() == spec_id.upper():
-                return campaign_spec_path(cfg, state), f"campaign {cid}"
-            repo = state.get("repo") or {}
-            for base in (repo.get("worktree"), repo.get("root")):
-                if base and Path(base).is_dir():
-                    try:
-                        return SP._find_spec(Path(base) / SPEC_DIR_REL, spec_id), f"campaign {cid}"
-                    except ValueError:
-                        continue
-            raise _refusal(spec_id, project)
-    found = project_checkout_for_cwd(cfg, cwd if cwd is not None else Path.cwd())
+            return cid, state, None
+    return cid, None, project_checkout_for_cwd(cfg, cwd if cwd is not None else Path.cwd())
+
+
+def foreign_scope_path(cfg, spec_id, *, campaign=None, cwd=None):
+    """`(path, origin)` when a bare `spec_id` is scoped to a non-wt project (a non-wt campaign in
+    `$NW_CAMPAIGN`, or `cwd` in a checkout of a non-wt project), `None` when wt's own store
+    applies. Raises ValueError when the scope cannot supply the id; never reads wt's store."""
+    from . import specs as SP
+
+    if not is_bare_spec_id(spec_id):
+        return None
+    spec_id = spec_id.strip()
+    cid, state, found = _scope(cfg, campaign, cwd)
+    if state:
+        project = state["project"]
+        if str(state.get("spec_id") or "").upper() == spec_id.upper():
+            return campaign_spec_path(cfg, state), f"campaign {cid}"
+        repo = state.get("repo") or {}
+        for base in (repo.get("worktree"), repo.get("root")):
+            if base and Path(base).is_dir():
+                try:
+                    return SP._find_spec(Path(base) / SPEC_DIR_REL, spec_id), f"campaign {cid}"
+                except ValueError:
+                    continue
+        raise _refusal(spec_id, project)
     if found:
         project, top = found
         try:
@@ -163,3 +174,100 @@ def resolve_in_scope(cfg, spec_id, *, campaign=None, cwd=None) -> Path:
         raise ValueError("spec id is required")
     hit = foreign_scope_path(cfg, spec_id, campaign=campaign, cwd=cwd)
     return hit[0] if hit else SP.resolve_spec_path(cfg, spec_id)
+
+
+# ---- specs that are only on a campaign branch (SPEC-0732) ------------------------------------
+
+def _owns_spec(state, spec_id) -> bool:
+    ids = [state.get("spec_id"), (state.get("spec") or {}).get("id")]
+    ids += [p.get("spec_id") for p in (state.get("split") or {}).get("parts") or []]
+    return spec_id in (str(i or "").upper() for i in ids)
+
+
+def find_on_campaigns(cfg, spec_id, *, campaign=None, cwd=None) -> dict | None:
+    """`{"path", "text", "branch", "campaign"}` of a bare `spec_id` held by a live campaign
+    worktree or a local `nw/*` branch of the scoped project, for a read after the normal lookup
+    failed; None when there is none or the id is not bare. An owning campaign's copy wins over
+    others. Raises ValueError when the winning copies have different file names. Never writes."""
+    from . import spec_numbers as SN
+    from . import specs as SP
+    from .agentic import project as P
+    from .agentic import store
+
+    if not is_bare_spec_id(spec_id):
+        return None
+    spec_id = spec_id.strip().upper()
+    num = spec_id.split("-", 1)[1]
+    _cid, state, found = _scope(cfg, campaign, cwd)
+    project = state["project"] if state else found[0] if found else INTERNAL_PROJECT
+
+    def has_number(name):
+        m = SP._NUM_RE.match(name)
+        return bool(m) and m.group(1) == num and name.endswith(".md")
+
+    try:
+        specs_dir = (Path(SP._specs_dir(cfg)) if project == INTERNAL_PROJECT
+                     else P.project_root(cfg, project) / SPEC_DIR_REL).resolve()
+    except ValueError:
+        return None
+    probe = specs_dir
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    checkout = SP._git_checkout(probe)
+    top = checkout[0] if checkout else None
+    rel_dir = specs_dir.relative_to(top).as_posix() if top else SPEC_DIR_REL
+    try:
+        campaigns = store.list_campaigns(cfg, project=project, include_terminal=True)
+    except KeyError:                            # no data dir configured
+        campaigns = []
+
+    hits = []                                   # (rank, file name, result), newest first per rank
+    for st in campaigns:
+        repo = st.get("repo") or {}
+        if st.get("state") in store.TERMINAL_STATES or not repo.get("worktree"):
+            continue
+        for path in sorted(Path(repo["worktree"], rel_dir).glob("*.md")):
+            if not has_number(path.name):
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError:
+                break
+            hits.append((0 if _owns_spec(st, spec_id) else 2, path.name,
+                         {"path": str(path.resolve()), "text": text,
+                          "branch": repo.get("branch"), "campaign": st.get("id")}))
+            break
+
+    if top:
+        out = SN._git(top, "for-each-ref", "--sort=-committerdate",
+                      "--format=%(refname) %(objectname)", "refs/heads/nw/") or ""
+        refs = [line.split(" ", 1) for line in out.splitlines()]
+        trees: dict = {}
+        SN._read_trees(top, rel_dir, [sha for _ref, sha in refs], trees)
+        owner_of: dict = {}                     # branch -> its newest campaign
+        for st in campaigns:
+            owner_of.setdefault((st.get("repo") or {}).get("branch"), st)
+        for ref, sha in refs:
+            name = next((n for n in sorted(trees[sha]) if has_number(n)), None)
+            if not name:
+                continue
+            branch = SN._short_ref(ref)
+            st = owner_of.get(branch)
+            rel = name if rel_dir == "." else f"{rel_dir}/{name}"
+            text = SN._git(top, "show", f"{sha}:{rel}")
+            if text is None:
+                continue
+            hits.append((1 if st and _owns_spec(st, spec_id) else 3, name,
+                         {"path": f"{branch}:{rel}", "text": text, "branch": branch,
+                          "campaign": st.get("id") if st else None}))
+
+    if not hits:
+        return None
+    best = min(rank for rank, _name, _hit in hits)
+    winners = [(name, hit) for rank, name, hit in hits if rank == best]
+    if len({name for name, _hit in winners}) > 1:
+        listing = "; ".join(f"{name} on {hit['branch']} "
+                            f"({'campaign ' + hit['campaign'] if hit['campaign'] else 'no campaign'})"
+                            for name, hit in winners)
+        raise ValueError(f"{spec_id} is used by different files: {listing}")
+    return winners[0][1]

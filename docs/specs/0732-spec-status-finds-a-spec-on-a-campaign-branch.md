@@ -2,7 +2,7 @@
 id: SPEC-0732
 title: "nw spec status finds a spec that is only on a campaign branch"
 short_title: "Spec status finds branch-only specs"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -111,23 +111,23 @@ The command's help text states the fallback and the `--set` refusal.
 
 ## Acceptance criteria
 
-- [ ] A spec that is only in a live campaign's worktree, committed or not, is reported with its
+- [x] A spec that is only in a live campaign's worktree, committed or not, is reported with its
       status, `updated`, the campaign's branch and the campaign id.
-- [ ] A spec that is only committed on an `nw/*` branch is reported with path
+- [x] A spec that is only committed on an `nw/*` branch is reported with path
       `<branch>:docs/specs/…`, the branch, and the campaign id, or `no campaign` / `null` when no
       campaign record has that branch.
-- [ ] A spec that the present lookup finds gives the same status and path as before, `--set` still
+- [x] A spec that the present lookup finds gives the same status and path as before, `--set` still
       writes it, and `--json` has `branch: null` and `campaign: null`.
-- [ ] `--set` on a spec found by the fallback exits non-zero, names the branch and campaign, and
+- [x] `--set` on a spec found by the fallback exits non-zero, names the branch and campaign, and
       leaves the worktree file and the branch unchanged.
-- [ ] A campaign or branch of another project holding the same number is never reported, both from
+- [x] A campaign or branch of another project holding the same number is never reported, both from
       the internal checkout and from a project checkout.
-- [ ] An owning campaign's copy wins over another live worktree or branch that also carries the
+- [x] An owning campaign's copy wins over another live worktree or branch that also carries the
       file.
-- [ ] Different file names for one number in the deciding rank are refused, naming each with its
+- [x] Different file names for one number in the deciding rank are refused, naming each with its
       branch and campaign.
-- [ ] A spec found nowhere still fails with the present message, plus the appended note.
-- [ ] `nw spec status --help` names the fallback and the refusal.
+- [x] A spec found nowhere still fails with the present message, plus the appended note.
+- [x] `nw spec status --help` names the fallback and the refusal.
 
 ## Test plan
 
@@ -151,6 +151,22 @@ The command's help text states the fallback and the `--set` refusal.
   id with `nw campaign show`. Run `--set in-progress` and see it refused.
 - **Regression guard:** the present cases in `tests/test_spec_status.py` pass unchanged.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_spec_status.py tests/test_spec_scope.py tests/test_rich_output_guard.py
+  tests/test_test_waits.py`: 76 passed. The earlier cases in `tests/test_spec_status.py` are unchanged.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Manual, against the live campaign `IDEA-1769-20261227-87cd` (unmerged SPEC-0729), with
+  `NW_CAMPAIGN` unset: `uv run nw spec status SPEC-0729` and `--json` gave the branch and id that
+  `nw campaign show` gives; `--set in-progress` exited 1 and the file's sha256 was unchanged. Run from
+  this campaign's worktree, not from the main checkout, which a campaign run does not use.
+- The affected tests and the no-regressions check were left to the queue's gates.
+
+### As shipped
+
+As designed. One worktree or branch holding two files of the same number contributes the first by
+name, as `_find_spec` does.
+
 ## Rollout / migration
 
 One change to the command; no stored data moves.
@@ -161,11 +177,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

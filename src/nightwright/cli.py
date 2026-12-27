@@ -2313,6 +2313,10 @@ def spec_status_cmd(cfg, spec_id, new_status, as_json):
     A pencil, not a judge: no lifecycle validation (`nw spec verify` and the linter own that)
     and no ledger regeneration (run `python3 tools/spec_lint.py --write-ledger`).
 
+    A `SPEC-NNNN` that the usual lookup does not find is searched for on the same project's live
+    campaign worktrees and local nw/* branches, and shown with its branch and campaign. --set is
+    refused on such a copy.
+
     \b
     nw spec status SPEC-0179
     nw spec status SPEC-0179 --set in-progress
@@ -2321,23 +2325,41 @@ def spec_status_cmd(cfg, spec_id, new_status, as_json):
     import json as _json
     import sys
 
-    from .spec_scope import resolve_in_scope             # SPEC-0327
-    from .specs import set_spec_status, spec_status
+    from .spec_scope import find_on_campaigns, is_bare_spec_id, resolve_in_scope   # SPEC-0327
+    from .specs import set_spec_status, spec_status, spec_status_text
     try:
-        path = resolve_in_scope(cfg, spec_id)
-        old = None
-        if new_status:
-            old, _ = set_spec_status(path, new_status)
-        info = spec_status(path)
+        old = branch = campaign = None
+        try:
+            path = resolve_in_scope(cfg, spec_id)
+        except ValueError as e:
+            hit = find_on_campaigns(cfg, spec_id)            # SPEC-0732
+            if hit is None:
+                if not is_bare_spec_id(spec_id):
+                    raise
+                raise ValueError(f"{e}; not on a live campaign worktree or nw/* branch either")
+            path, branch, campaign = hit["path"], hit["branch"], hit["campaign"]
+            where = f"campaign {campaign}" if campaign else "no campaign"
+            if new_status:
+                raise ValueError(f"{spec_id} is only on branch {branch} ({where}); "
+                                 f"--set does not write there")
+            info = spec_status_text(hit["text"])
+        else:
+            if new_status:
+                old, _ = set_spec_status(path, new_status)
+            info = spec_status(path)
     except ValueError as e:
         raise click.ClickException(str(e))
     if as_json:
         _json.dump({"schema": "nw.spec.status.v1", "id": spec_id, "path": str(path),
-                    "status": info["status"], "updated": info["updated"]},
+                    "status": info["status"], "updated": info["updated"],
+                    "branch": branch, "campaign": campaign},
                    sys.stdout, indent=2, ensure_ascii=False)
         sys.stdout.write("\n")
     elif new_status:
         console.print(f"{spec_id}  {old} → {new_status}  [dim]{path}[/]")
+    elif branch:
+        console.print(f"{spec_id}  {info['status']}  branch {branch} · {where}",
+                      markup=False, highlight=False, soft_wrap=True)
     else:
         console.print(f"{spec_id}  {info['status']}")
 

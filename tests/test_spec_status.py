@@ -1,6 +1,8 @@
 """SPEC-0179: `set_spec_status` / `spec_status` and `nw spec status`."""
 import json
+import os
 import pathlib
+import subprocess
 
 import click
 import pytest
@@ -131,3 +133,199 @@ def test_set_option_is_choice_of_schema_enum():
     cmd = cli.commands["spec"].commands["status"]
     opt = next(p for p in cmd.params if p.name == "new_status")
     assert isinstance(opt.type, click.Choice) and tuple(opt.type.choices) == SPEC_STATUSES
+
+
+# ---- SPEC-0732: a spec that is only on a campaign branch -------------------------------------
+
+def _git(cwd, *args):
+    r = subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                       capture_output=True, text=True, check=True)
+    return r.stdout.strip()
+
+
+def _write_spec(checkout, name, status="accepted"):
+    path = checkout / "docs/specs" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"---\nid: SPEC-{name[:4]}\nstatus: {status}\ncreated: 2026-10-01\n"
+                    f"updated: 2026-10-02\n---\nbody\n", encoding="utf-8")
+    return path
+
+
+def _commit(checkout, when="2026-10-03T00:00:00"):
+    _git(checkout, "add", "-A")
+    subprocess.run(["git", "-C", str(checkout), "-c", "user.name=t", "-c", "user.email=t@t",
+                    "commit", "-qm", "x", "--allow-empty"], check=True,
+                   env={**os.environ, "GIT_COMMITTER_DATE": when})
+
+
+class World:
+    def __init__(self, tmp_path, cfg):
+        self.tmp, self.cfg = tmp_path, cfg
+        self.repos = {"Meta-Tools": tmp_path / "internal", "Other": tmp_path / "other"}
+        for repo in self.repos.values():
+            repo.mkdir()
+            _git(repo, "init", "-q", "-b", "main")
+            _write_spec(repo, "0001-base.md", "done")
+            _commit(repo, "2026-10-01T00:00:00")
+
+    def worktree(self, branch, project="Meta-Tools"):
+        path = self.tmp / "wt" / project / branch.replace("/", "-")
+        _git(self.repos[project], "worktree", "add", "-q", "-b", branch, str(path))
+        return path
+
+    def campaign(self, cid, project="Meta-Tools", *, state="IMPLEMENTING", spec_id=None,
+                 created="2026-10-02", branch=None, **extra):
+        """A campaign record with a real worktree on `nw/<cid>`; returns the worktree."""
+        branch = branch or f"nw/{cid}"
+        wt = self.worktree(branch, project)
+        record = {"id": cid, "project": project, "state": state, "spec_id": spec_id,
+                  "created_at": created, "repo": {"root": str(self.repos[project]),
+                                                  "worktree": str(wt), "branch": branch},
+                  **extra}
+        path = pathlib.Path(self.cfg["data_dir"]) / "agentic/campaigns" / cid / "state.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(record), encoding="utf-8")
+        return wt
+
+    def remove(self, wt, project="Meta-Tools"):
+        _git(self.repos[project], "worktree", "remove", "--force", str(wt))
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    c = {"specs_dir": str(tmp_path / "internal/docs/specs"), "outbox_dir": str(tmp_path / "outbox"),
+         "data_dir": str(tmp_path / "data"), "config_dir": str(tmp_path / "config"),
+         "outbox_targets": {"Other": {"repo_path": str(tmp_path / "other")}}}
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: c)
+    monkeypatch.delenv("NW_CAMPAIGN", raising=False)
+    w = World(tmp_path, c)
+    monkeypatch.chdir(w.repos["Meta-Tools"])
+    return w
+
+
+def _status(*args, spec_id="SPEC-0002"):
+    return CliRunner().invoke(cli, ["spec", "status", spec_id, *args])
+
+
+def _json(spec_id="SPEC-0002"):
+    r = _status("--json", spec_id=spec_id)
+    assert r.exit_code == 0, r.output
+    return json.loads(r.output)
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_live_worktree_hit(world, committed):
+    wt = world.campaign("c1", spec_id="SPEC-0002")
+    path = _write_spec(wt, "0002-new.md", "proposed")
+    if committed:
+        _commit(wt)
+    d = _json()
+    assert (d["status"], d["updated"], d["branch"], d["campaign"]) == (
+        "proposed", "2026-10-02", "nw/c1", "c1")
+    assert d["path"] == str(path.resolve())
+    r = _status()
+    assert r.exit_code == 0, r.output
+    assert r.output == "SPEC-0002  proposed  branch nw/c1 · campaign c1\n"
+
+
+def test_branch_only_hit(world):
+    done = world.campaign("c1", state="MERGED", spec_id="SPEC-0002")
+    _write_spec(done, "0002-new.md", "done")
+    _commit(done)
+    world.remove(done)
+    d = _json()
+    assert (d["status"], d["branch"], d["campaign"]) == ("done", "nw/c1", "c1")
+    assert d["path"] == "nw/c1:docs/specs/0002-new.md"
+
+    loose = world.worktree("nw/loose")
+    _write_spec(loose, "0003-loose.md")
+    _commit(loose)
+    world.remove(loose)
+    d = _json("SPEC-0003")
+    assert (d["branch"], d["campaign"]) == ("nw/loose", None)
+    assert d["path"] == "nw/loose:docs/specs/0003-loose.md"
+    r = _status(spec_id="SPEC-0003")
+    assert r.output == "SPEC-0003  accepted  branch nw/loose · no campaign\n"
+
+
+def test_checkout_hit_is_unchanged_and_writable(world):
+    wt = world.campaign("c1", spec_id="SPEC-0001")
+    _write_spec(wt, "0001-base.md", "proposed")
+    path = world.repos["Meta-Tools"] / "docs/specs/0001-base.md"
+    d = _json("SPEC-0001")
+    assert (d["status"], d["path"], d["branch"], d["campaign"]) == ("done", str(path), None, None)
+    r = _status("--set", "in-progress", spec_id="SPEC-0001")
+    assert r.exit_code == 0, r.output
+    assert spec_status(path)["status"] == "in-progress"
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_set_is_refused_on_a_fallback_hit(world, live):
+    wt = world.campaign("c1", state="IMPLEMENTING" if live else "ABANDONED", spec_id="SPEC-0002")
+    path = _write_spec(wt, "0002-new.md")
+    _commit(wt)
+    before, head = path.read_bytes(), _git(world.repos["Meta-Tools"], "rev-parse", "nw/c1")
+    if not live:
+        world.remove(wt)
+    r = _status("--set", "done")
+    assert r.exit_code != 0
+    assert ("SPEC-0002 is only on branch nw/c1 (campaign c1); --set does not write there"
+            in r.output)
+    assert _git(world.repos["Meta-Tools"], "rev-parse", "nw/c1") == head
+    if live:
+        assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("own, foreign", [("Meta-Tools", "Other"), ("Other", "Meta-Tools")])
+def test_other_project_is_never_reported(world, monkeypatch, own, foreign):
+    theirs = world.campaign("theirs", foreign, spec_id="SPEC-0002")
+    _write_spec(theirs, "0002-theirs.md")
+    _commit(theirs)
+    monkeypatch.chdir(world.repos[own])
+    r = _status()
+    assert r.exit_code != 0 and "theirs" not in r.output, r.output
+
+    mine = world.campaign("mine", own, spec_id="SPEC-0002")
+    _write_spec(mine, "0002-mine.md", "draft")
+    d = _json()
+    assert (d["campaign"], d["status"]) == ("mine", "draft")
+
+
+@pytest.mark.parametrize("claim", [
+    {"spec_id": "SPEC-0002"}, {"spec": {"id": "SPEC-0002"}},
+    {"split": {"parts": [{"spec_id": "SPEC-0002"}]}}])
+@pytest.mark.parametrize("live", [True, False])
+def test_owner_outranks_other_copies(world, claim, live):
+    owner = world.campaign("own", state="IMPLEMENTING" if live else "MERGED",
+                           created="2026-10-02", **claim)
+    _write_spec(owner, "0002-new.md", "in-progress")
+    _commit(owner, "2026-10-02T00:00:00")
+    if not live:
+        world.remove(owner)
+    other = world.campaign("later", created="2026-10-09")
+    _write_spec(other, "0002-new.md", "draft")
+    _commit(other, "2026-10-09T00:00:00")
+    d = _json()
+    assert (d["campaign"], d["status"]) == ("own", "in-progress")
+
+
+def test_different_file_names_are_refused(world):
+    for cid, name in (("c1", "0002-one.md"), ("c2", "0002-two.md")):
+        _write_spec(world.campaign(cid, spec_id="SPEC-0002"), name)
+    r = _status()
+    assert r.exit_code != 0
+    out = " ".join(r.output.split())
+    assert "0002-one.md on nw/c1 (campaign c1)" in out
+    assert "0002-two.md on nw/c2 (campaign c2)" in out
+
+
+def test_found_nowhere_and_help(world):
+    world.campaign("c1")
+    r = _status(spec_id="SPEC-9999")
+    out = " ".join(r.output.split())
+    assert r.exit_code != 0 and "no spec file found for 'SPEC-9999'" in out
+    assert "not on a live campaign worktree or nw/* branch either" in out
+    r = CliRunner().invoke(cli, ["spec", "status", "--help"])
+    out = " ".join(r.output.split())
+    assert "live campaign worktrees and local nw/* branches" in out
+    assert "--set is refused on such a copy" in out

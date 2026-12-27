@@ -771,7 +771,12 @@ def set_spec_status(path, status, *, today=None):
 
 def spec_status(path):
     """`{"status", "updated"}` from a spec's frontmatter (values as strings, or None)."""
-    fm, _ = split_frontmatter(Path(path).read_text(encoding="utf-8"))
+    return spec_status_text(Path(path).read_text(encoding="utf-8"))
+
+
+def spec_status_text(text):
+    """`spec_status` of a spec's text, for a copy that is not a file (SPEC-0732)."""
+    fm, _ = split_frontmatter(text)
     if fm is None:
         raise ValueError("no frontmatter")
     status, updated = fm.get("status"), fm.get("updated")
