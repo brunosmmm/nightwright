@@ -3,6 +3,7 @@ does: "nw, for you and for agents"
 uses:
   Ideas and specs: writes
   Queue: adds work
+  Tests: starts a test job
 owns:
   - src/nightwright/cli.py
   - src/nightwright/__main__.py

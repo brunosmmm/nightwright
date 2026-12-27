@@ -334,6 +334,7 @@ def test_build_request_implementer(tmp_path):
                        "NW_CONFIG_DIR": cfg["config_dir"], "NW_SPEC_ID": "SPEC-0001",
                        "NW_WORKTREE": st["repo"]["worktree"], "NW_BASE": "main",
                        "NW_PERSONA_RUN": "1", "NW_PERSONA": "implementer",   # SPEC-0425
+                           "NW_RUN_ID": "001-implementer",                       # SPEC-0798
                        "TMPDIR": tmp, "TEMP": tmp, "TMP": tmp}
     assert req.system_append.startswith("## nw queue invariants")
     assert req.prompt.endswith(req.system_append + "\n")

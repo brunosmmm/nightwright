@@ -1163,6 +1163,10 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
         permission_mode = agents.get("permission_mode") or settings.get("permission_mode") \
             or "bypassPermissions"
         allowed = tuple(list(agents.get("allowed_tools") or []) + _gate_tool_patterns(project_cfg))
+    from . import gate_agent_tests as AT                    # SPEC-0798
+    heavy_tests = AT.prompt_section(cfg, project_cfg, persona)
+    if heavy_tests:
+        allowed = (*allowed, AT.ALLOWED_TOOL)
     extra = {**(persona_extra(state, persona, project_cfg) or {}), **(extra or {})} or None
     is_rev = persona in _tables()["REVIEWER_PERSONAS"] or (p.declared is not None and p.role == "reviewer")
     pk = None
@@ -1191,6 +1195,7 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
     cid = str(state.get("id") or "")
     if cid:           # SPEC-0253: a private TMPDIR per run, removed when its result is recorded
         env.update(tmp_env(store.child_tmp(cfg, cid, f"run-{Path(run_dir).name}", create=True)))
+        env["NW_RUN_ID"] = Path(run_dir).name     # SPEC-0798: owns the run's agent test jobs
     if persona == "conflict_resolver":
         env["NW_REBASE_TARGET"] = str(ctx.get("rebase_target") or "")
     alias = str(settings.get("model") or "sonnet")
@@ -1288,6 +1293,10 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
         prompt = _PN.append(prompt, pictures)
         if sess.get("fresh_prompt"):
             sess["fresh_prompt"] = _PN.append(sess["fresh_prompt"], pictures)
+    if heavy_tests:         # SPEC-0798: after `shape`, as the picture note above
+        prompt = prompt.rstrip("\n") + "\n\n" + heavy_tests + "\n"
+        if sess.get("fresh_prompt"):
+            sess["fresh_prompt"] = sess["fresh_prompt"].rstrip("\n") + "\n\n" + heavy_tests + "\n"
     return RunRequest(
         persona=persona,
         prompt=prompt,

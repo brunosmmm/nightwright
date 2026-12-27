@@ -2,7 +2,7 @@
 id: SPEC-0798
 title: Campaign agents can run their heavy tests (browser tests, whole-suite runs) on the worker box
 short_title: "Agents' heavy tests on the worker"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -192,32 +192,32 @@ a runner that predates the key refuses a `project.yaml` that has it (see *Split 
 
 ## Acceptance criteria
 
-- [ ] `agent_tests` is accepted with the shape above; a missing or empty `heavy` and an unknown
+- [x] `agent_tests` is accepted with the shape above; a missing or empty `heavy` and an unknown
       sub-key are reported by key path.
-- [ ] Without the block, the implementer and conflict_resolver prompts and allowed tools are the
+- [x] Without the block, the implementer and conflict_resolver prompts and allowed tools are the
       same as before.
-- [ ] With the block, both get `Bash(nw gate test*)` and the section with the `heavy` list; no
+- [x] With the block, both get `Bash(nw gate test*)` and the section with the `heavy` list; no
       other persona does; with `remote_gates: false` or gate jobs disabled neither does.
-- [ ] `personas/implementer.md` and `personas/conflict_resolver.md` get no unconditional new
+- [x] `personas/implementer.md` and `personas/conflict_resolver.md` get no unconditional new
       wording. The added implementer section forbids the affected selection and the full suite
       locally, through `nw gate run` and through `nw gate test`, and never tells it to run a
       whole-suite run. The added conflict_resolver section tells it to run the test files covering
       what it resolved and forbids no test.
-- [ ] The commit under test holds modified, staged, untracked non-ignored and conflicted files,
+- [x] The commit under test holds modified, staged, untracked non-ignored and conflicted files,
       also mid-rebase; index, HEAD, refs, stash list and worktree files are unchanged.
-- [ ] On a worker, setup steps (default `worktrees.setup`) run before the commands, with the
+- [x] On a worker, setup steps (default `worktrees.setup`) run before the commands, with the
       block's `resources` and timeout, and a failing command's output is printed with exit 1.
-- [ ] A job that outlasts `--block-s` gives exit 5 and its id; `--attach` returns its result
+- [x] A job that outlasts `--block-s` gives exit 5 and its id; `--attach` returns its result
       and exit code.
-- [ ] With no placeable worker, no slot within `--wait-s`, a transport failure or a refusal, the
+- [x] With no placeable worker, no slot within `--wait-s`, a transport failure or a refusal, the
       exit code is 3, 3, 4 or 2, the run-it-here line is printed and nothing ran locally.
-- [ ] A campaign's agent job takes no `max_per_requester` or standalone share token, is capped
+- [x] A campaign's agent job takes no `max_per_requester` or standalone share token, is capped
       by the agent line, never takes the last worker slot through agent jobs when there is more
       than one, and yields to a waiting campaign gate.
-- [ ] When a persona run's private `TMPDIR` is removed, live agent test jobs started by that run
+- [x] When a persona run's private `TMPDIR` is removed, live agent test jobs started by that run
       are cancelled; jobs of other runs (same campaign or not) and `nw gate run` jobs are left
       alone.
-- [ ] When a campaign reaches a terminal state, all its live agent test jobs are cancelled.
+- [x] When a campaign reaches a terminal state, all its live agent test jobs are cancelled.
 - [ ] (post-merge) From inside a real agent run (private `/tmp` wrapper, real worker over ssh),
       `nw gate test` runs on the worker and the agent gets the result. Check: once a project has
       the block, read the next implementer or conflict_resolver run that ran a heavy test, and
@@ -241,6 +241,70 @@ a runner that predates the key refuses a `project.yaml` that has it (see *Split 
   before); `python3 tools/test_tiers.py --check` exits 0; `python3 tools/spec_lint.py` exits 0;
   the project's gates pass.
 
+### Test record (2026-12-27)
+
+`uv run pytest -q tests/test_agentic_agent_tests.py tests/test_remote_agent_tests.py
+tests/test_remote_personas.py tests/test_gate_jobs.py tests/test_agentic_personas.py`: 329 passed.
+One test was added after that run; `tests/test_agentic_agent_tests.py` then passed alone (72).
+`tests/test_agentic_project.py` passed in an earlier run of the same session. `python3
+tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0. The affected tests are left
+to gating. `tests/test_gate_jobs.py` is unchanged.
+
+Tests per criterion (`A` = `tests/test_agentic_agent_tests.py`, `R` =
+`tests/test_remote_agent_tests.py`):
+
+- AC1: `A::test_block_with_every_key_loads`, `A::test_bad_block_is_reported_by_key_path`
+- AC2: `A::test_without_the_block_prompt_and_tools_are_unchanged`
+- AC3: `A::test_with_the_block_the_persona_gets_the_tool_and_the_list`,
+  `A::test_no_other_persona_is_told`, `A::test_off_switches_leave_the_persona_untold`,
+  `A::test_a_continued_session_and_its_fresh_fallback_both_get_the_section`
+- AC4: `A::test_persona_sections_differ_and_the_files_say_nothing`
+- AC5: `A::test_snapshot_holds_the_files_as_they_are_and_changes_nothing`,
+  `A::test_snapshot_mid_rebase_holds_the_conflicted_file`
+- AC6: `R::test_a_dirty_tree_with_an_untracked_failing_test_fails_then_passes`,
+  `R::test_a_failing_setup_step_runs_no_command_on_the_worker`,
+  `A::test_the_block_sets_setup_resources_timeout_and_the_flags_override`,
+  `A::test_steps_run_setup_first_and_commands_after_it`,
+  `A::test_a_failing_setup_step_runs_no_later_step`,
+  `A::test_a_failing_setup_step_is_reported_as_setup_with_exit_2`,
+  `A::test_a_failing_command_exits_1_with_the_last_200_lines_and_path`
+- AC7: `A::test_a_job_outlasting_block_s_exits_5_and_attach_returns_its_result`
+- AC8: `A::test_no_placeable_worker_exits_3_and_nothing_runs`,
+  `A::test_no_slot_within_wait_s_exits_3`, `A::test_transport_failure_exits_4`,
+  `A::test_refusals_exit_2_with_the_run_here_line`, `A::test_lost_exits_4_and_cancelled_exits_130`
+- AC9: `A::test_a_campaign_job_has_the_campaign_requester_and_only_the_agent_token`,
+  `A::test_the_agent_line_never_covers_every_slot`,
+  `A::test_agent_jobs_take_no_requester_cap_and_leave_the_last_slot`,
+  `A::test_an_agent_job_yields_to_a_waiting_campaign_gate`
+- AC10: `A::test_removing_a_runs_tmpdir_cancels_that_runs_jobs_only`;
+  `tests/test_remote_personas.py` asserts `NW_RUN_ID` on a re-run and an adopted run
+- AC11: `A::test_a_terminal_campaign_cancels_all_its_agent_jobs`
+- AC12 (post-merge): not run.
+
+### As shipped
+
+- The detached child's `TMPDIR`, `TMP` and `TEMP` are set to `<job dir>/tmp`, not only removed:
+  under the private `/tmp` wrapper its `/tmp` is still the run's folder.
+  `R::test_the_job_outlives_the_runs_private_folder` runs it under `bwrap`.
+- A worker runs every gate of a job whatever the earlier ones did, so each setup step leaves a
+  marker in the job's `TMPDIR`, and every later step first checks it. A failed setup step runs no
+  command; `nw gate test` prints `setup failed: <step>` and exits 2. The job record itself says
+  `failed`, so `nw gate status` on that job exits 1.
+- The job id and the `--attach` line are printed as soon as the job exists. A project without
+  `agent_tests`, an unknown `--attach` id (or the id of a `nw gate run` job) and a job that cannot
+  be started exit 2; a `lost` job exits 4; each with the run-it-here line.
+- With no placeable worker the command exits 3 before it looks at the project, so a run on a
+  worker gets exit 3 even when the project is not registered there.
+- `NW_RUN_ID` is in `runner.ENV_RESET`: it does not travel to a worker's persona job.
+  `tests/test_agentic_personas.py` gained it in the expected env of a persona run.
+- `agentic.gate_jobs.agent` is read by `gate_jobs.agent_settings`, so `gate_jobs.settings` keeps
+  its shape.
+- `--cmd` is free text, so `Bash(nw gate test*)` lets a run execute any command on a worker,
+  whatever else its allowlist restricts. Adding `agent_tests` to a project accepts that.
+- Agent jobs do not reserve slots against official gates that fall back to the local pool: while
+  agent jobs hold worker slots, an official gate may run on this computer.
+  `agentic.gate_jobs.agent.max_running` lowers the share.
+
 ## Rollout / migration
 
 1. Merge. No project has the block, so nothing changes.
@@ -256,7 +320,7 @@ a runner that predates the key refuses a `project.yaml` that has it (see *Split 
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).

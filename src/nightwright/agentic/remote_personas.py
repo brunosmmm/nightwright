@@ -504,6 +504,7 @@ def adopted_request(cfg, state: dict, rec: dict, run_dir):
         if cid:          # SPEC-0253: the run's private TMPDIR
             env.update(G.tmp_env(store.child_tmp(cfg, cid, f"run-{Path(run_dir).name}",
                                                  create=True)))
+            env["NW_RUN_ID"] = Path(run_dir).name                    # SPEC-0798
         return R.request_from_job(doc, wt, run_dir, env=env)
     except (KeyError, TypeError, ValueError, OSError):
         return None

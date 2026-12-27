@@ -16,6 +16,7 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -43,8 +44,10 @@ EXIT = {"passed": 0, "failed": 1, "error": 2, "unavailable": 3, "transport_error
 TIERS = ("loop", "close", "all")
 DEFAULT_WAIT_S = 1800.0                 # SPEC-0500: `agentic.gate_jobs.wait_s` default
 ADHOC_DEFAULTS = {"max_cpus": 8, "max_mem": "16G", "licenses": []}   # SPEC-0571
+AGENT_DEFAULTS = {"max_running": 4, "wait_s": 300.0}                # SPEC-0798: `nw gate test`
 DEFAULTS = {"enabled": True, "max_per_requester": 2, "max_slots": None, "retention_days": 7,
             "wait_s": DEFAULT_WAIT_S, "adhoc": ADHOC_DEFAULTS}
+AGENT_KIND = "agent"                    # SPEC-0798: the record `kind` of an agent's test job
 POLL_S = 1.0
 SEQ = 1                                 # one gate run per job: logs are `gates/001-<gate>.log`
 
@@ -79,6 +82,20 @@ def settings(cfg) -> dict:
         if isinstance(r, (int, float)) and not isinstance(r, bool) and math.isfinite(r) and r > 0:
             out[k] = r
     out["adhoc"] = _adhoc_caps(raw.get("adhoc"))
+    return out
+
+
+def agent_settings(cfg) -> dict:
+    """SPEC-0798: `AGENT_DEFAULTS` overlaid with `agentic.gate_jobs.agent`, the same way."""
+    raw = ((cfg.get("agentic") or {}).get("gate_jobs")) or {}
+    raw = raw.get("agent") if isinstance(raw, dict) else None
+    raw = raw if isinstance(raw, dict) else {}
+    out = dict(AGENT_DEFAULTS)
+    if _pos_int(raw.get("max_running")):
+        out["max_running"] = raw["max_running"]
+    r = raw.get("wait_s")
+    if isinstance(r, (int, float)) and not isinstance(r, bool) and math.isfinite(r) and r > 0:
+        out["wait_s"] = r
     return out
 
 
@@ -143,6 +160,13 @@ def max_slots(cfg) -> int:
         return s
     total = sum(w["slots"] for w in WK.load(cfg) if WK.placeable(w))
     return max(1, total // 2 if campaign_active(cfg) else total)
+
+
+def agent_slots(cfg) -> int:
+    """SPEC-0798: the cap of the agent jobs' own token line: `agent.max_running`, and never
+    every placeable worker slot while there is more than one."""
+    total = sum(w["slots"] for w in WK.load(cfg) if WK.placeable(w))
+    return min(agent_settings(cfg)["max_running"], max(1, total - 1))
 
 
 def worker_pools(cfg) -> list:
@@ -313,19 +337,30 @@ def resolve(cfg, *, project=None, worktree=None, branch=None, base=None, tier="l
         except RG.RemoteFailure as e:
             raise JobError(2, f"cannot cut the commit under test: {e.error}")
         label, worktree_s = _git(wt, "rev-parse", "--abbrev-ref", "HEAD") or "HEAD", str(wt)
+    return build_target(cfg, project=name, repo=repo, worktree=worktree_s, branch=label,
+                        commit=commit, base=base, tier=tier, gates=gates, skipped=skipped,
+                        adhoc=bool(cmds))
+
+
+def build_target(cfg, *, project, repo, worktree, branch, commit, base, tier, gates, skipped=(),
+                 adhoc=True, key_extra=()) -> dict:
+    """The target of a job whose commit and gates are settled: checks the base and the job
+    header, adds `tree` and the reuse `key` (`key_extra` joins it)."""
     if _git(repo, "rev-parse", "--verify", f"{base}^{{commit}}") is None:
         raise JobError(2, f"cannot resolve base {base!r} in {repo}")
+    name = project
     tree = _git(repo, "rev-parse", f"{commit}^{{tree}}")
     pcfg_job = {"project": name, "gates": gates}
     state = _state(f"{PREFIX}0000", name, repo, base, commit)
     refusal = RG.header_refusal(pcfg_job, state, cfg, SEQ)
     if refusal is not None:
         raise JobError(2, f"the worker would refuse this job: {refusal}")
-    key = hashlib.sha256(json.dumps([os.path.realpath(repo), name, tree, base, gates],
+    key = hashlib.sha256(json.dumps([os.path.realpath(repo), name, tree, base, gates,
+                                     *key_extra],
                                     sort_keys=True, default=str).encode()).hexdigest()[:16]
-    return {"project": name, "repo": str(repo), "worktree": worktree_s, "branch": label,
+    return {"project": name, "repo": str(repo), "worktree": worktree, "branch": branch,
             "commit": commit, "tree": tree, "base": base, "tier": tier, "gates": gates,
-            "skipped": skipped, "key": key, "adhoc": bool(cmds)}
+            "skipped": list(skipped), "key": key, "adhoc": adhoc}
 
 
 def _state(job_id, project, repo, base, commit) -> dict:
@@ -361,6 +396,8 @@ def create(cfg, target: dict, by: str, pid: int | None = None) -> tuple[dict, bo
                **{k: target[k] for k in ("key", "project", "repo", "worktree", "branch",
                                          "commit", "tree", "base", "tier", "skipped")},
                "adhoc": bool(target.get("adhoc")),      # SPEC-0599: the telemetry tier label
+               **{k: target[k] for k in ("kind", "campaign", "run_id", "labels")  # SPEC-0798
+                  if k in target},
                "gates": [g["name"] for g in target["gates"]], "gate_cfg": target["gates"],
                "worker": None, "result": [], "failing": [], "changed": None, "error": None}
         (job_dir(cfg, job_id) / "gates").mkdir(parents=True, exist_ok=True)
@@ -468,6 +505,35 @@ def share_tokens(cfg) -> Path:
     return root(cfg) / "tokens" / "share"
 
 
+def agent_tokens(cfg) -> Path:
+    return root(cfg) / "tokens" / AGENT_KIND
+
+
+def cancel_agent_jobs(cfg, campaign_id: str, run_id: str | None = None) -> list[str]:
+    """SPEC-0798: stop the live agent test jobs of one run of a campaign (`run_id`), or of the
+    whole campaign (None), as `nw gate cancel` does. Best effort: never raises. The ids
+    signaled."""
+    out = []
+    if not campaign_id:
+        return out
+    try:
+        jobs = list_jobs(cfg)
+    except OSError:
+        return out
+    for rec in jobs:
+        if rec.get("kind") != AGENT_KIND or rec.get("campaign") != campaign_id \
+                or (run_id is not None and rec.get("run_id") != run_id) \
+                or status_of(rec) in FINAL + ("lost",):
+            continue
+        try:
+            rec = update(cfg, rec["id"], cancel_requested=True) or rec
+            os.kill(int(rec["pid"]), signal.SIGTERM)
+            out.append(rec["id"])
+        except (OSError, TypeError, ValueError):
+            continue
+    return out
+
+
 def campaign_waiting(cfg) -> bool:
     """A live waiter marker that is not a standalone job's (a campaign, the sentinel)."""
     d = GS.slots_dir(cfg)
@@ -551,6 +617,8 @@ def execute(cfg, job_id: str, *, stop: threading.Event | None = None,
     rec = update(cfg, job_id, pid=os.getpid(), status="waiting")
     if rec is None:
         raise ValueError(f"no gate job {job_id}")
+    if rec.get("cancel_requested"):             # SPEC-0798: cancelled before this process began
+        return _finish(cfg, job_id, "cancelled", error="cancelled before it started")
     OT.record_adhoc(rec)                        # SPEC-0599: once per ad-hoc job, never raises
     pools = worker_pools(cfg)
     if not pools:
@@ -566,10 +634,14 @@ def execute(cfg, job_id: str, *, stop: threading.Event | None = None,
                      daemon=True).start()
     fds = []
     try:
-        lines = (("requester", requester_tokens(cfg, by),
-                  lambda: settings(cfg)["max_per_requester"], f"per requester {by}"),
-                 ("share", share_tokens(cfg), lambda: max_slots(cfg),
-                  "standalone jobs box-wide"))
+        if rec.get("kind") == AGENT_KIND:       # SPEC-0798: a line of its own, no other token
+            lines = (("agent", agent_tokens(cfg), lambda: agent_slots(cfg),
+                      "agent test jobs"),)
+        else:
+            lines = (("requester", requester_tokens(cfg, by),
+                      lambda: settings(cfg)["max_per_requester"], f"per requester {by}"),
+                     ("share", share_tokens(cfg), lambda: max_slots(cfg),
+                      "standalone jobs box-wide"))
         for what, d, cap, scope in lines:
             fd, ahead, n = _wait_token(cfg, rec, d, cap, wait_ev, poll_s)
             if fd is None:

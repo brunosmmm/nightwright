@@ -1177,6 +1177,7 @@ def _assert_full(w, got, want, run_dir):
     assert env["NW_SPEC_ID"] == "SPEC-0900" and env["NW_BASE"] == "main"
     assert env["NW_WORKTREE"] == str(wt) and env["NW_DATA_DIR"] == str(w.cfg["data_dir"])
     assert env["NW_CONFIG_DIR"] == str(w.cfg["config_dir"]) and env["TMPDIR"]
+    assert env["NW_RUN_ID"] == run_dir.name                             # SPEC-0798
 
 
 def test_lost_adopted_job_runs_locally_with_the_full_request(tmp_path, monkeypatch):
@@ -1214,6 +1215,7 @@ def _assert_own_tmp(w, local):
     got, = local.reqs
     tmp = S.child_tmp(w.cfg, CID, "run-002-implementer")
     assert {got.env[k] for k in ("TMPDIR", "TEMP", "TMP")} == {str(tmp)}
+    assert got.env["NW_RUN_ID"] == "002-implementer"     # SPEC-0798: the re-run's own jobs
     assert local.tmp_existed == [True]                   # it existed when the runner started
     assert not S.child_tmp(w.cfg, CID, "run-001-implementer").exists()   # the failed run's
 

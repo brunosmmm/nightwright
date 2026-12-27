@@ -34,6 +34,7 @@ PROJECT_DEFAULTS = {
     "gates": [],
     "cadence": [],               # SPEC-0491: heavy-test jobs run on a cadence, not per campaign
     "remote_gates": True,        # SPEC-0338: false keeps every gate run of the project local
+    "agent_tests": None,         # SPEC-0798: heavy tests campaign agents send to a worker
     "merge": {
         "policy": "merge",
         "base": None,            # None ⇒ top-level base
@@ -384,6 +385,30 @@ def cadence_gate(job) -> dict:
     return g
 
 
+AGENT_TESTS_KEYS = ("heavy", "setup", "resources", "timeout_s")
+
+
+def _check_agent_tests(problems, doc):
+    """SPEC-0798: the optional `agent_tests` block."""
+    if "agent_tests" not in doc or doc["agent_tests"] is None:
+        return
+    at = doc["agent_tests"]
+    if not _check_mapping(problems, at, "agent_tests", AGENT_TESTS_KEYS):
+        return
+    heavy = at.get("heavy")
+    if not isinstance(heavy, list) or not heavy or not all(_is_str(x) for x in heavy):
+        problems.append("agent_tests.heavy: required non-empty list of strings")
+    if "setup" in at:
+        setup = at["setup"]
+        if not isinstance(setup, list) or not all(_is_str(x) for x in setup):
+            problems.append("agent_tests.setup: must be a list of non-empty strings")
+    if "resources" in at:
+        from . import gate_resources as GR
+        GR.check(problems, at["resources"], "agent_tests.resources")
+    if "timeout_s" in at:
+        _check_number(problems, at["timeout_s"], "agent_tests.timeout_s", minimum=1)
+
+
 def validate(doc):
     """Collect every problem in `doc` and raise one ValueError naming them by key path."""
     problems = []
@@ -458,6 +483,7 @@ def validate(doc):
     _check_bool(problems, doc.get("remote_gates"), "remote_gates")      # SPEC-0338
     _check_close_sections(problems, doc)                                # SPEC-0359
     _check_cadence(problems, doc, all_names)                            # SPEC-0491
+    _check_agent_tests(problems, doc)                                   # SPEC-0798
 
     merge = doc.get("merge")
     if merge is not None and _check_mapping(problems, merge, "merge",
@@ -517,6 +543,7 @@ def _with_defaults(doc):
     out["gates"] = [{**GATE_DEFAULTS, **g} for g in doc.get("gates", [])]
     out["cadence"] = copy.deepcopy(doc.get("cadence") or [])
     out["remote_gates"] = doc.get("remote_gates", True) is not False
+    out["agent_tests"] = copy.deepcopy(doc.get("agent_tests"))
     for g in out["gates"]:
         if g.get("on_fail") == "warn":          # SPEC-0289: the spelled-out `required: false`
             g["required"] = False

@@ -1,0 +1,105 @@
+"""SPEC-0798: `nw gate test` end to end against a loopback worker: the detached child, the
+snapshot bundle, the setup step and the failure output."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+import pytest
+import waits
+from click.testing import CliRunner
+from remote_support import Remote, World
+from remote_support import _short_runtime_dir  # noqa: F401 -- autouse
+
+from nightwright.agentic import gate_agent_tests as AT
+from nightwright.agentic import gate_jobs as J
+from nightwright.agentic import private_tmp as PT
+from nightwright.agentic import project as P
+from nightwright.cli import cli
+
+pytestmark = pytest.mark.remote
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    w = World(tmp_path)
+    r = Remote(w)
+    r.register()
+    cfg_dir = tmp_path / "cfg"
+    cfg_dir.mkdir(exist_ok=True)
+    (cfg_dir / "config.yaml").write_text(json.dumps({"agentic": w.cfg["agentic"]}))
+    pcfg = {"project": "demo", "base": "main", "remote_gates": True, "gates": [],
+            "merge": {"base": "main"}, "worktrees": {"setup": []},
+            "agent_tests": {"heavy": ["sh t.sh"], "setup": ["echo from-setup > setup.out"]}}
+    # the parent reads the project; the child needs only the job record
+    monkeypatch.setattr(P, "find_project_for_cwd", lambda c, cwd=None: "demo")
+    monkeypatch.setattr(P, "project_config", lambda c, n: pcfg)
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: w.cfg)
+    monkeypatch.setenv("NW_DATA_DIR", w.cfg["data_dir"])
+    monkeypatch.setenv("NW_CONFIG_DIR", w.cfg["config_dir"])
+    for var in ("NW_CAMPAIGN", "NW_RUN_ID", "NW_BASE", "NW_MAILBOX_ADDR"):
+        monkeypatch.delenv(var, raising=False)
+    return w
+
+
+def _test(w, *args):
+    return CliRunner().invoke(cli, ["gate", "test", *args, "--block-s", str(waits.WAIT_S)],
+                              catch_exceptions=False)
+
+
+def test_a_dirty_tree_with_an_untracked_failing_test_fails_then_passes(world):
+    repo = world.repo
+    (repo / "t.sh").write_text("cat setup.out\necho marker-broken\nexit 1\n")     # untracked
+    r = _test(world, "--worktree", str(repo), "--cmd", "sh t.sh")
+    assert r.exit_code == 1, r.output
+    assert "from-setup\nmarker-broken" in r.output and "test-1: FAIL" in r.output
+    assert "setup-1: ok" in r.output
+    assert not (repo / "setup.out").exists()                    # nothing ran here
+    (repo / "t.sh").write_text("cat setup.out\n")
+    r = _test(world, "--worktree", str(repo), "--cmd", "sh t.sh")
+    assert r.exit_code == 0, r.output
+    assert "passed on box" in r.output
+
+
+def test_a_failing_setup_step_runs_no_command_on_the_worker(world, monkeypatch):
+    P.project_config(world.cfg, "demo")["agent_tests"]["setup"] = ["echo setup-broke; exit 9"]
+    r = _test(world, "--worktree", str(world.repo), "--cmd", "echo command-ran-$((1+1))")
+    assert r.exit_code == 2, r.output
+    assert "setup failed: setup-1" in r.output and "setup-broke" in r.output
+    assert "command-ran-2" not in r.output
+    assert r.output.rstrip().endswith(AT.RUN_HERE)
+    (log,) = (J.job_dir(world.cfg, "GATEJOB-0001") / "gates").glob("*test-1.log")
+    assert "command-ran-2" not in log.read_text()
+
+
+@pytest.mark.skipif(not shutil.which("bwrap"), reason="bwrap is not installed")
+def test_the_job_outlives_the_runs_private_folder(world):
+    """Started inside the private /tmp wrapper with a short block; the run's folder is then
+    removed, and the job still ends with its result."""
+    run_tmp = world.tmp / "run-tmp"
+    run_tmp.mkdir()
+    env = {**os.environ, "TMPDIR": str(run_tmp), "TMP": str(run_tmp), "TEMP": str(run_tmp)}
+    probe = subprocess.run([shutil.which("bwrap"), "--dev-bind", "/", "/", "true"],
+                           capture_output=True)
+    if probe.returncode != 0:
+        pytest.skip("bwrap cannot make a namespace here")
+    go = world.tmp / "go"
+    target = J.build_target(
+        world.cfg, project="demo", repo=str(world.repo), worktree=str(world.repo),
+        branch="x", commit=AT.snapshot(world.repo), base="main", tier="loop",
+        gates=AT.steps([], [f"while [ ! -e {go} ]; do sleep 0.1; done"], timeout_s=60,
+                       resources=None)[0])
+    rec, _ = J.create(world.cfg, {**target, "kind": J.AGENT_KIND}, "t")
+    start = ("import sys; from nightwright.agentic import gate_agent_tests as AT; "
+             "AT._spawn({'data_dir': sys.argv[1]}, sys.argv[2], 60.0)")
+    mount = world.tmp / "mnt"
+    mount.mkdir()
+    info = {"dir": str(run_tmp), "target": str(mount)}      # not /tmp: the test lives there
+    subprocess.run([*PT.bwrap_args(shutil.which("bwrap"), info, []), sys.executable, "-c",
+                    start, world.cfg["data_dir"], rec["id"]], env=env, check=True)
+    assert waits.until(lambda: J.read(world.cfg, rec["id"])["status"] == "running")
+    shutil.rmtree(run_tmp)
+    go.write_text("")
+    assert waits.until(lambda: J.read(world.cfg, rec["id"])["status"] in J.FINAL)
+    assert J.read(world.cfg, rec["id"])["status"] == "passed"

@@ -2279,6 +2279,8 @@ def _transition(cfg, state: dict, to: str, reason: str, *, by="tick", extra_even
         if to in TERMINAL_STATES:
             # SPEC-0253/0287: no child of a dead campaign needs it (HANDED_OFF too)
             store.clear_campaign_tmp(cfg, cid)
+            from . import gate_jobs as GJ           # SPEC-0798: its agent test jobs end too
+            GJ.cancel_agent_jobs(cfg, cid)
             # SPEC-0232: nobody will answer a dead campaign
             from . import escalations as ESC
             ESC.withdraw_for_campaign(cfg, cid, withdraw_reason or f"campaign {to}", by)
@@ -4390,7 +4392,8 @@ def _rerun_locally(ctx: _Ctx, state: dict, step: Step, run_id: str, req, budget:
             # gets its own, removed in turn by its own `run.end`. Created before the re-run's
             # `run.start`, so a failure here (a symlinked tmp dir, mkdir) leaves no open run:
             # the step fails with the failed run already closed.
-            tmp_env = G.tmp_env(store.child_tmp(cfg, cid, f"run-{new_id}", create=True))
+            tmp_env = {**G.tmp_env(store.child_tmp(cfg, cid, f"run-{new_id}", create=True)),
+                       "NW_RUN_ID": new_id}             # SPEC-0798
         excluded = list(state.get("remote_excluded") or [])
         if failed.worker and failed.worker not in excluded and not fallback:
             excluded.append(failed.worker)

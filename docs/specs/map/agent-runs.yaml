@@ -2,3 +2,4 @@ name: Agent runs
 does: Start and follow each agent
 uses:
   "Claude, Cursor or Pi": starts
+  Command line and terminal app: asks to test

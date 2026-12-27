@@ -14,6 +14,7 @@ import sys
 import click
 
 from . import cli_constants as K
+from . import gate_agent_tests as AT
 from ..console import console
 from ..report import _dump_json
 from . import gate_jobs as J
@@ -32,6 +33,7 @@ def gate_group():
     nw gate status GATEJOB-0001        a job's state (--json: nw.gatejob.v1)
     nw gate logs GATEJOB-0001 [GATE]   its gate logs
     nw gate cancel GATEJOB-0001        stop a waiting or running job
+    nw gate test --cmd CMD             an agent's heavy tests, on its current files
     nw gate cadence run JOB            force a cadence job on the runner's next start
     """
 
@@ -165,6 +167,38 @@ def gate_run(cfg, project, worktree, branch, base, tier, cmds, cpus, mem, licens
     with _stop_on_signals() as stop:
         rec = J.execute(cfg, rec["id"], stop=stop, wait_s=wait_s)
     sys.exit(_report(cfg, rec, as_json))
+
+
+@gate_group.command("test")
+@click.option("--cmd", "cmds", multiple=True, help="test command to run on a worker (repeatable)")
+@click.option("--attach", default=None, metavar="GATEJOB-N",
+              help="follow a test job that was still running")
+@click.option("--project", default=None, help="registered project (default: the cwd's)")
+@click.option("--worktree", default=None, type=click.Path(file_okay=False),
+              help="worktree whose files are tested (default: cwd)")
+@click.option("--base", default=None,
+              help="base ref for NW_BASE (default: $NW_BASE, else merge.base)")
+@click.option("--wait-s", type=float, default=None,
+              help="seconds to wait for a worker slot before exit 3 (default: "
+                   "agentic.gate_jobs.agent.wait_s, 300)")
+@click.option("--timeout-s", type=click.IntRange(min=1), default=None,
+              help="per-step timeout (default: agent_tests.timeout_s, 1200)")
+@click.option("--block-s", type=float, default=AT.DEFAULT_BLOCK_S, show_default=True,
+              help="seconds to follow the job before exit 5")
+@click.pass_obj
+@_in_session("gate")
+def gate_test(cfg, cmds, attach, project, worktree, base, wait_s, timeout_s, block_s):
+    """Run heavy tests of this worktree's current files on a worker box (SPEC-0798).
+
+    Uncommitted and untracked files are included; the worktree is not changed. Runs the
+    project's `agent_tests.setup` first. Never runs anything on this computer.
+
+    \b
+    Exit 0 passed, 1 failed, 2 cannot start, 3 no worker or slot, 4 transport failure,
+    5 still running (re-attach), 130 cancelled.
+    Example: nw gate test --cmd 'npm test'   then: nw gate test --attach GATEJOB-0007"""
+    sys.exit(AT.run(cfg, cmds=cmds, attach=attach, project=project, worktree=worktree,
+                    base=base, wait_s=wait_s, timeout_s=timeout_s, block_s=block_s))
 
 
 @gate_group.command("_exec", hidden=True)

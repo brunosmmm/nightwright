@@ -963,9 +963,10 @@ class NotRemotable(ValueError):
 ENV_VERBATIM = frozenset({"NW_CAMPAIGN", "NW_SPEC_ID", "NW_BASE", "NW_PERSONA_RUN",
                           "NW_REBASE_TARGET"})
 # `NW_PERSONA` (SPEC-0425) is re-set from the job's `persona`, so a worker on older code that
-# would refuse an unknown key still takes the job
+# would refuse an unknown key still takes the job. `NW_RUN_ID` (SPEC-0798) names the coordinator's
+# run for its own agent test jobs; a run on a worker starts none, so it is not re-set there
 ENV_RESET = frozenset({"NW_WORKTREE", "NW_DATA_DIR", "NW_CONFIG_DIR", "TMPDIR", "TEMP", "TMP",
-                       "NW_PERSONA"})
+                       "NW_PERSONA", "NW_RUN_ID"})
 TREE_TOKEN = "${NW_TREE}"                     # a worktree-relative path in `allowed_tools`
 _ROOT_END = r"""(?=[/\s()*'"`,;|&<>:]|$)"""     # a path separator or the end of the token
 _TREE_PATH_RE = re.compile(re.escape(TREE_TOKEN) + r"""([^\s()*'"`,;|&<>]*)""")
