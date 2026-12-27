@@ -1,6 +1,6 @@
 """SPEC-0494: ideas board ↔ queue campaigns — matching rules and the `w` popup.
 
-The matching half (`nightwright.tui.ideas_queue`) imports no Textual and is tested over plain
+The matching half (`nightwright.ideas_queue`) imports no Textual and is tested over plain
 `state.json`-shaped dicts. One pilot test boots the desk on a throwaway org + campaign store and
 checks `w` opens `CampaignDetail` for the selected idea and Escape returns to the board.
 """
@@ -10,8 +10,8 @@ import datetime as dt
 from test_tui_ideas_board import _cfg, _row, _spec, _task, _write_corpus
 from waits import pilot_until
 
-from nightwright.tui import ideas_board as B
-from nightwright.tui import ideas_queue as IQ
+from nightwright import ideas_board as B
+from nightwright import ideas_queue as IQ
 
 import pytest
 

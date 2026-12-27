@@ -353,6 +353,22 @@ def idea_match_snippet(tokens, heading, summary, questions, log, *, width=80) ->
     return " ".join((heading or "").split())[:width]
 
 
+def rank_idea_hits(tokens, candidates) -> list[tuple]:
+    """`[(item, score, snippet)]` of the matching candidates, by descending score, then
+    freshness (SPEC-0715: the command and the dashboard rank with this one function).
+
+    `candidates` are `(item, freshness_key, heading, summary, questions, log)`."""
+    hits = []
+    for item, freshness, heading, summary, questions, log in candidates:
+        score = score_idea_match(tokens, heading, summary, questions, log)
+        if score is None:
+            continue
+        snip = idea_match_snippet(tokens, heading, summary, questions, log)
+        hits.append((item, score, snip, freshness))
+    hits.sort(key=lambda h: (-h[1], h[3]))
+    return [h[:3] for h in hits]
+
+
 def search_idea_tasks(cfg, query, *, state=None, kind=None, tag=None, project=None,
                       workstream=None, priority=None, limit=25, epic=None):
     """Ranked idea hits for `--query` (SPEC-0086). Always scans open+closed ideas.
@@ -371,17 +387,13 @@ def search_idea_tasks(cfg, query, *, state=None, kind=None, tag=None, project=No
     tasks = collect_idea_tasks(cfg, state=state, all_done=True, kind=kind, tag=tag,
                                project=project, workstream=workstream, priority=priority,
                                epic=epic)
-    hits = []
-    for task in tasks:
-        en = read_idea_enrichment(cfg, task)
-        score = score_idea_match(
-            tokens, task.heading, en["summary"], en["questions"], en["log"])
-        if score is None:
-            continue
-        snip = idea_match_snippet(
-            tokens, task.heading, en["summary"], en["questions"], en["log"])
-        hits.append((task, score, snip))
-    hits.sort(key=lambda h: (-h[1], _idea_freshness_key(h[0])))
+    def candidates():
+        for task in tasks:
+            en = read_idea_enrichment(cfg, task)
+            yield (task, _idea_freshness_key(task), task.heading, en["summary"], en["questions"],
+                   en["log"])
+
+    hits = rank_idea_hits(tokens, candidates())
     if limit and limit > 0:
         hits = hits[:limit]
     return hits

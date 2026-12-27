@@ -57,7 +57,9 @@ def _idea_content_start(lines, task) -> tuple[int, int, int]:
 
 def read_idea_extensions(cfg, task) -> dict[str, dict[str, str]]:
     """All Ext namespaces on an idea: `{project: {KEY: value}}`."""
-    lines = open(task.file).read().splitlines(keepends=True)
+    from .explore import _file_lines
+
+    lines = _file_lines(task.file)      # SPEC-0715: a walk over many ideas reads a file once
     _, content_start, body_end = _idea_content_start(lines, task)
     out: dict[str, dict[str, str]] = {}
     for idx, project in _iter_ext_headlines(lines, content_start, body_end):

@@ -2,7 +2,7 @@
 id: SPEC-0715
 title: "Ideas page, data: list, full detail and search documents shared with the terminal desk"
 short_title: "Ideas page data documents"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -182,29 +182,29 @@ markup into HTML.
 
 ## Acceptance criteria
 
-- [ ] `ideas_board`, `ideas_queue` and `idea_desk` live outside `tui/` with no copy left, and
+- [x] `ideas_board`, `ideas_queue` and `idea_desk` live outside `tui/` with no copy left, and
       importing the dashboard's ideas modules imports neither `textual` nor `nightwright.tui`.
-- [ ] For an idea of each bucket, the detail document and the terminal's `load_detail`,
+- [x] For an idea of each bucket, the detail document and the terminal's `load_detail`,
       `BoardItem` and `campaigns_for` agree on every fact they give (`epic` is the resolver's).
-- [ ] The list has one row per idea with the fields above, the per-project counts and the
+- [x] The list has one row per idea with the fields above, the per-project counts and the
       activity, and no body text.
-- [ ] `epic`, `prerequisites` and `waited_on_by` match the identity resolver (an idea whose spec
+- [x] `epic`, `prerequisites` and `waited_on_by` match the identity resolver (an idea whose spec
       has a `parent` and that has no `:EPIC:` shows that epic), and `"none"` differs from
       `"not recorded"`.
-- [ ] Search returns the ids, scores, snippets and order of `nw idea search` for the same store
+- [x] Search returns the ids, scores, snippets and order of `nw idea search` for the same store
       without duplicate ids, and keeps the limit rules.
-- [ ] With a document built, the three routes answer while `org.load_tasks` in the server
+- [x] With a document built, the three routes answer while `org.load_tasks` in the server
       process raises; before the first document they answer 503 without waiting (loading, or the
       error after a failed first build).
-- [ ] A changed org file, spec or campaign state starts one new build, not sooner than 60 s
+- [x] A changed org file, spec or campaign state starts one new build, not sooner than 60 s
       after the last one unless expired; without a request no build runs.
-- [ ] A restart serves the saved document marked `restored`; a failed build keeps the old one,
+- [x] A restart serves the saved document marked `restored`; a failed build keeps the old one,
       sets `error` and changes the ETag.
-- [ ] A request that fails the identity check gets 403, another method 405, an unknown id 404.
-- [ ] Summary text with HTML tags and org links comes back unchanged, as `application/json`.
-- [ ] The snapshot and roadmap builds import no ideas module, and on the live store a snapshot
+- [x] A request that fails the identity check gets 403, another method 405, an unknown id 404.
+- [x] Summary text with HTML tags and org links comes back unchanged, as `application/json`.
+- [x] The snapshot and roadmap builds import no ideas module, and on the live store a snapshot
       build beside an ideas build takes at most 10% longer than alone.
-- [ ] On the live store the build ends within 30 s, the list is at most 1.5 MB (300 KB
+- [x] On the live store the build ends within 30 s, the list is at most 1.5 MB (300 KB
       gzipped), and each route answers from memory within 0.3 s. The measured figures are
       written under *As shipped*.
 
@@ -236,6 +236,55 @@ markup into HTML.
 - **Regression guard:** the existing ideas board, ideas tab, idea search and dashboard tests
   pass with only their import paths changed.
 
+### Test record (2026-12-26)
+
+- `uv run pytest -q tests/test_dashboard_ideas_integration.py`: 27 passed.
+- With `-n 4`: that file, the ideas board, ideas tab, idea search, idea link, TUI search /
+  resilience / highlight / mutation, `test_ideas.py`, clock parity and the dashboard server,
+  cache, warm start, restart, roadmap, imports, read-only and dual-listen files: 375 passed,
+  1 skipped. `test_idea_ext.py`, `test_sheet_sync.py`, `test_outbox_migrate.py` and
+  `test_project_registry.py`: 45 passed. `python3 tools/test_tiers.py --check` exits 0.
+- The affected-test selection and the full suite were left to gating (SPEC-0645).
+- Manual, live store, read only: the three steps, as measured under *As shipped*. Step 3 used
+  `server.make_server` on a free loopback port, not `nw serve`, so the running dashboard's
+  `server.json` was not replaced. IDEA-1735, IDEA-495 and IDEA-1041 matched `nw idea show`. The
+  build file that the run left in the live dashboard directory was removed.
+
+### As shipped (2026-12-26)
+
+Built as designed, with these details and additions:
+
+- `_dedupe_scored_idea_tasks` stays in `tui/model.py`; only the terminal uses it.
+- `after` holds the refs of `prerequisites`, or its `none` / `not recorded`.
+- In the detail document, `title`, `outbound` and `exported` of the spec are inside `spec`.
+- `extensions` is `[]` when there are none.
+- Search leaves out headings without `:ID:`. A `limit` that is not a positive number is 400.
+- `saved_at` is epoch seconds, as in the other restored documents.
+- An org file written while a build runs moves its ideas. A live run hit this and lost the whole
+  build, so the build finds a moved idea again and retries.
+- Two readers now use the existing read caches, to keep the build inside 30 s:
+  `read_idea_extensions` no longer reads the whole org file once per idea, and
+  `load_spec_index` reads specs with `specmeta.read_spec`.
+- `test_idea_link.py` now looks for `idea_show_payload` and `next_step_for_idea` in
+  `idea_desk.idea_facts`; this is more than an import path change.
+
+**Measured on the live store** (1747 ideas, 8 cores, other work running):
+
+| Measure | Result |
+|---|---|
+| `build(cfg)`, new process | 17.6 s at load 7; 22.7 s at load 24 |
+| the server's spawned build, load 25 | 16.8 and 19.8 s; 25.2 s with cold spec caches |
+| list, plain / gzipped | 1.06 MB / 189 KB |
+| list / detail / search, from memory | under 0.1 s / under 0.01 s / 0.07 to 0.2 s |
+| first request after a restart (reads the saved file) | 0.44 and 0.67 s at load 18 to 24 |
+| snapshot build alone / beside, median of 9, load 20 | 1.37 s / 1.49 s (+8.5%) |
+| snapshot build alone / beside, median of 3, load 18 | 1.76 s / 1.87 s (+6%) |
+| snapshot build alone / beside, median of 3, load 24 | 1.57 s / 2.23 s (+42%) |
+
+The last row is noise: its three runs alone ranged from 0.77 to 2.36 s. The box was never idle,
+so the snapshot figures are only as good as that. The first request after a restart is not an
+answer from memory and can take over 0.3 s.
+
 ## Rollout / migration
 
 One change. No data moves. The routes change nothing visible until the page lands. The
@@ -247,11 +296,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

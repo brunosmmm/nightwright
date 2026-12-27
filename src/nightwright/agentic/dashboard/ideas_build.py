@@ -1,0 +1,239 @@
+"""The ideas documents (SPEC-0715): every idea's list row, full detail and search text, built at
+once from the code the terminal's ideas tab uses (`ideas_board`, `idea_desk`) and the identity
+resolver (SPEC-0677). This module computes no bucket, status, run or link itself.
+
+It runs in its own `spawn` process (`ideas.spawn_build`), so the server's threads never wait on
+its interpreter lock, and writes one file in `agentic/dashboard/`; no org, spec or campaign file
+is written."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import time
+from pathlib import Path
+
+from ... import fileindex
+from ... import ideas_board as B
+from ...idea_desk import _dedupe_idea_tasks, idea_facts
+from ...ideas_queue import idea_key
+from ...identity import CONFLICT, NONE, UNKNOWN, Index
+from ...org import load_tasks
+from ...report import _idea_freshness_key
+from .ideas import BUILD_SCHEMA, DETAIL_SCHEMA, LIST_SCHEMA
+
+_SENTINEL_KEYS = {B.ALL: "all", B.NO_PROJECT: "none"}
+_EXPLICIT = ("workstream", "handed_off", "explored_at", "folded_into", "superseded_by",
+             "close_reason")
+
+
+def _known(value):
+    """`value` with every absent or empty string as `"none"`."""
+    if isinstance(value, dict):
+        return {k: _known(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_known(v) for v in value]
+    return NONE if value is None or value == "" else value
+
+
+def _stamp(value) -> str:
+    return value.isoformat() if value is not None else UNKNOWN
+
+
+def _epic(records) -> str:
+    named = {(r["epic_project"], r["epic"]) for r in records if r["epic"] not in (NONE, UNKNOWN)}
+    if len(named) > 1 or any(r["epic"] == CONFLICT for r in records):
+        return CONFLICT
+    if named:
+        return named.pop()[1]
+    return UNKNOWN if not records or any(r["epic"] == UNKNOWN for r in records) else NONE
+
+
+def _waits(records) -> list[dict]:
+    """The waits of all of an idea's records, each once."""
+    out = {}
+    for record in records:
+        for w in record["waits"] if isinstance(record["waits"], list) else []:
+            out.setdefault((w["ref_kind"], w["project"], w["ref"]), w)
+    return list(out.values())
+
+
+def _prerequisites(records):
+    waits = _waits(records)
+    if waits:
+        return [{"ref": w["ref"], "ref_kind": w["ref_kind"], "project": w["project"],
+                 "met": UNKNOWN if w["met"] is None else w["met"]} for w in waits]
+    return UNKNOWN if not records or any(r["waits"] == UNKNOWN for r in records) else NONE
+
+
+def _waited_on_by(records: dict, titles: dict) -> dict:
+    """`{idea id: [{id, title, ref}]}`: the waits for an idea or one of its specs, inverted."""
+    by_number: dict = {}
+    by_spec: dict = {}
+    for iid, recs in records.items():
+        by_number.setdefault(idea_key(iid) or iid, []).append(iid)
+        for r in recs:
+            if r["spec_id"] not in (NONE, UNKNOWN):
+                by_spec.setdefault((r["project"], r["spec_id"]), []).append(iid)
+    out: dict = {}
+    for waiter, recs in records.items():
+        for w in _waits(recs):
+            if w["ref_kind"] == "idea":
+                targets = by_number.get(idea_key(w["ref"]), [])
+            elif w["ref_kind"] == "spec":
+                targets = [*by_spec.get((w["project"], w["spec_id"]), []),
+                           *by_number.get(idea_key(w["idea_id"]), [])]
+            else:
+                continue
+            for target in dict.fromkeys(targets):
+                if target != waiter:
+                    out.setdefault(target, []).append(
+                        {"id": waiter, "title": titles[waiter], "ref": w["ref"]})
+    return out
+
+
+def _spec(item):
+    link = item.link
+    if link is None:
+        return item.spec_text
+    return {"id": link.id, "status": link.status, "via": link.via or NONE}
+
+
+def _row(board, item, records) -> dict:
+    row, prerequisites = item.row, _prerequisites(records)
+    return {
+        "id": item.id,
+        "title": row.heading or NONE,
+        "project": row.project or B.NO_PROJECT_LABEL,
+        "epic": _epic(records),
+        "state": row.state or UNKNOWN,
+        "kind": row.kind,
+        "tags": sorted(item.task.tags),
+        "priority": row.priority or NONE,
+        "bucket": item.bucket,
+        "spec": _spec(item),
+        "rollup": {"built": item.rollup[0], "total": item.rollup[1]} if item.rollup else NONE,
+        "open_questions": row.open_questions,
+        "clock_open": row.clock_open,
+        "created": _stamp(item.created),
+        "updated": _stamp(item.updated),
+        "after": ([p["ref"] for p in prerequisites] if isinstance(prerequisites, list)
+                  else prerequisites),
+        "runs": [{"id": r.id, "state": r.state or UNKNOWN, "day": r.day or UNKNOWN}
+                 for r in board.campaigns_for(item.id)],
+    }
+
+
+def _question(q) -> dict:
+    out = {"text": q.get("text") or NONE, "priority": q.get("priority") or NONE}
+    if q.get("body"):
+        out["rationale"] = q["body"]
+    return out
+
+
+def _detail(row, item, facts, records, waited_on_by) -> dict:
+    questions = facts.get("question_items") or []
+    resolved = [q for q in questions if q.get("state") == "resolved"]
+    doc = {"schema": DETAIL_SCHEMA, **row}
+    if item.link is not None:
+        info = item.link.info
+        doc["spec"] = {**row["spec"], "title": (info.title if info else "") or UNKNOWN,
+                       "outbound": bool(info and info.outbound),
+                       "exported": bool(info and info.exported)}
+    doc.update({key: facts.get(key) or NONE for key in _EXPLICIT})
+    doc.update({
+        "summary": facts.get("summary") or NONE,
+        "open_questions": [_question(q) for q in questions if q.get("state") != "resolved"],
+        "resolved_questions": [_question(q) for q in resolved],
+        "log": facts["log_entries"],
+        "clocked_hours": float(facts.get("clocked_hours") or 0.0),
+        "next": facts["next"] or NONE,
+        "explored": facts.get("explored") or 0,
+        "research": _known(facts.get("research") or NONE),
+        "extensions": _known(facts.get("extensions") or []),
+        "prerequisites": _prerequisites(records),
+        "waited_on_by": waited_on_by,
+    })
+    return doc
+
+
+def _projects(board) -> list[dict]:
+    scores = {s.key: s for s in board.scoreboard}
+    return [{"key": _SENTINEL_KEYS.get(e.key, e.key), "label": e.label,
+             "sentinel": e.key in _SENTINEL_KEYS, "open": e.open, "in_flight": e.in_flight,
+             "built": e.built, "dropped": e.dropped, "new_recent": scores[e.key].new_recent,
+             "built_recent": scores[e.key].built_recent} for e in board.rail]
+
+
+def _facts(cfg, task) -> dict:
+    """`idea_facts`. An org file written during the build moves its ideas (the read then raises
+    `drift`), so a moved idea is found again."""
+    for _ in range(3):
+        try:
+            return idea_facts(cfg, task)
+        except ValueError:
+            iid = task.properties["ID"]
+            found = _dedupe_idea_tasks(cfg, [t for t in load_tasks(cfg)
+                                             if t.is_idea and t.properties.get("ID") == iid])
+            if not found:
+                raise
+            task = found[0]
+    return idea_facts(cfg, task)
+
+
+def build(cfg) -> dict:
+    """The `nw.dashboard.ideas.build.v1` document: the list, the details and search texts by id."""
+    if cfg.get("cache_dir"):
+        fileindex.use(cfg["cache_dir"])         # SPEC-0700; `cache_dir` also serves SPEC-0652
+    board = B.load_board(cfg)
+    index = Index(cfg)
+    items = [i for i in board.items if (i.task.properties or {}).get("ID")]
+    with index._read_once():
+        records = {i.id: index.of_idea(i.id) for i in items}
+    waited = _waited_on_by(records, {i.id: i.row.heading or NONE for i in items})
+    ideas, details, search = [], {}, {}
+    for item in items:
+        facts = _facts(cfg, item.task)
+        row = _row(board, item, records[item.id])
+        ideas.append(row)
+        details[item.id] = _detail(row, item, facts, records[item.id], waited.get(item.id, []))
+        search[item.id] = {"key": list(_idea_freshness_key(item.task)),
+                           "heading": item.task.heading or "", "summary": facts["summary"],
+                           "questions": facts["questions"], "log": facts["log"]}
+    built_at = dt.datetime.now().astimezone(cfg.get("_tz")).isoformat(timespec="seconds")
+    listing = {
+        "schema": LIST_SCHEMA, "built_at": built_at, "ideas": ideas, "projects": _projects(board),
+        "activity": [{"when": a.when.isoformat(), "kind": a.kind,
+                      "id": a.item.id if (a.item.task.properties or {}).get("ID") else NONE,
+                      "text": a.text} for a in board.activity],
+        "unaddressable": len(board.items) - len(items),
+    }
+    return {"schema": BUILD_SCHEMA, "built_at": built_at, "saved_at": time.time(),
+            "list": listing, "details": details, "search": search}
+
+
+def write(cfg, path) -> None:
+    """Build and replace `path` atomically, mode 0600."""
+    data = json.dumps(build(cfg))
+    path = Path(path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.unlink(missing_ok=True)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def child(cfg, path, conn) -> None:
+    """The build process: send None, or what failed, over `conn`."""
+    try:
+        write(cfg, path)
+        fileindex.flush()                       # a `multiprocessing` child runs no `atexit`
+        conn.send(None)
+    except BaseException as e:                  # noqa: BLE001 - the parent reports it
+        conn.send(f"{type(e).__name__}: {e}")
+    finally:
+        conn.close()

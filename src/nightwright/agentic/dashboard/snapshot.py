@@ -447,6 +447,7 @@ class SnapshotCache:
         self._refresh_lock = threading.Lock()
         self._refresh = None                # the running `peek()` refresh, if any
         self.roadmap = None                 # SPEC-0635: expired with this cache
+        self.ideas = None                   # SPEC-0715: likewise
         self._warming = False               # SPEC-0663: `warm()` still owes this cache a build
         self.last = last                    # SPEC-0705: a `lastdoc.LastDoc`, only in the server
         self._restored = None               # its document, served until the first build ends
@@ -538,6 +539,8 @@ class SnapshotCache:
         self._expired = True
         if self.roadmap is not None:
             self.roadmap.expire()
+        if self.ideas is not None:
+            self.ideas.expire()
 
     def get(self) -> dict:
         built = self._built

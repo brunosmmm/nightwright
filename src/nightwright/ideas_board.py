@@ -1,6 +1,6 @@
 """View model for the ideas board (SPEC-0495): project rail, Open / In flight / Built buckets.
 
-No Textual import, same rule as `model.py`: every bucketing, join and count decision lives here
+No Textual import, same rule as `idea_desk.py`: every bucketing, join and count decision lives here
 so it is testable on a base install, and `app.py` only renders it.
 
 The board answers three questions the old flat table could not: *what is still open*, *what
@@ -14,7 +14,7 @@ from __future__ import annotations
 import datetime as dt
 from dataclasses import dataclass, field
 
-from ..spec_links import link_value
+from .spec_links import link_value
 from .ideas_queue import CampaignIndex, load_campaign_index
 
 ALL = "\x00all"
@@ -85,8 +85,8 @@ def load_spec_index(cfg) -> dict[str, SpecInfo]:
     Same sources as `hub_payload` (`_specs_dir` glob + `_outbound_specs`), so the board and
     `nw hub` cannot disagree about a status. A missing specs dir or outbox reads as empty.
     """
-    from ..specmeta import split_frontmatter
-    from ..specs import _outbound_specs, _specs_dir, outbox_dir
+    from .specmeta import read_spec
+    from .specs import _outbound_specs, _specs_dir, outbox_dir
 
     out: dict[str, SpecInfo] = {}
     try:
@@ -96,7 +96,7 @@ def load_spec_index(cfg) -> dict[str, SpecInfo]:
     if specs_dir is not None and specs_dir.exists():
         for path in sorted(specs_dir.glob("[0-9]*.md")):
             try:
-                fm, _ = split_frontmatter(path.read_text(encoding="utf-8"))
+                fm, _ = read_spec(path)
             except (OSError, ValueError):
                 continue
             info = _info(fm or {}, outbound=False)
@@ -184,7 +184,7 @@ def classify(state: str, link: SpecLink | None) -> str:
 
 @dataclass
 class BoardItem:
-    row: object                     # model.DeskRow
+    row: object                     # idea_desk.DeskRow
     task: object
     bucket: str
     project_key: str
@@ -206,6 +206,11 @@ class BoardItem:
         if (self.row.state or "").upper() in _SPEC_CLAIMING_STATES:
             return "no spec link"
         return ""
+
+    @property
+    def spec_text(self) -> str:
+        """`spec_label`, and the words for an idea without a spec (SPEC-0715)."""
+        return self.spec_label or "no spec yet"
 
     @property
     def rollup_label(self) -> str:
@@ -343,8 +348,8 @@ def build_board(pairs, specs: dict[str, SpecInfo], *, now: dt.datetime) -> Board
     Pure: no org or spec reads (those happen in `load_board`), so the rules are unit-testable.
     `task` only needs `.properties` (CREATED / UPDATED) and `.closed`.
     """
-    from ..org_write import parse_inactive_stamp
-    from ..rules import INTERNAL_PROJECT
+    from .org_write import parse_inactive_stamp
+    from .rules import INTERNAL_PROJECT
 
     now = now.replace(tzinfo=None)
     items: list[BoardItem] = []
@@ -453,9 +458,9 @@ def load_board(cfg, *, filters: dict | None = None, now: dt.datetime | None = No
     minus `project`, which selects a rail entry instead of narrowing the load. One open-question
     pass reads each org file once (`open_question_counts`), which is what keeps ~1100 ideas fast.
     """
-    from .. import report as R
-    from ..explore import open_question_counts
-    from . import model as M
+    from . import idea_desk as M
+    from . import report as R
+    from .explore import open_question_counts
 
     now = now or dt.datetime.now(tz=cfg.get("_tz"))
     narrow = {k: v for k, v in (filters or {}).items() if v and k != "project"}

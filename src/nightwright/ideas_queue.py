@@ -43,7 +43,7 @@ class CampaignRef:
 
     @property
     def terminal(self) -> bool:
-        from ..agentic.store import TERMINAL_STATES
+        from .agentic.store import TERMINAL_STATES
         return self.state in TERMINAL_STATES
 
     @property
@@ -62,7 +62,7 @@ class CampaignRef:
 
 
 def _ref(st: dict) -> CampaignRef:
-    from ..rules import INTERNAL_PROJECT
+    from .rules import INTERNAL_PROJECT
 
     idea = st.get("idea") if isinstance(st.get("idea"), dict) else {}
     spec = st.get("spec") if isinstance(st.get("spec"), dict) else {}
@@ -95,7 +95,7 @@ class CampaignIndex:
 
     def for_item(self, item) -> list[CampaignRef]:
         """Every campaign for a `BoardItem`, newest first (by open time), each once."""
-        from ..rules import INTERNAL_PROJECT
+        from .rules import INTERNAL_PROJECT
 
         project = (getattr(item.row, "project", "") or "").strip() or INTERNAL_PROJECT
         found = {r.id: r for r in self.by_idea.get(idea_key(item.id), ())}
@@ -113,7 +113,7 @@ class CampaignIndex:
 
 def load_campaign_index(cfg) -> CampaignIndex:
     """All campaigns, terminal ones included. A missing / unreadable store reads as empty."""
-    from ..agentic import store
+    from .agentic import store
 
     try:
         states = store.list_campaigns(cfg, include_terminal=True)

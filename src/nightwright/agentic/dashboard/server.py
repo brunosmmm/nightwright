@@ -12,6 +12,7 @@
 - SPEC-0434: the CSRF / plan-token secret persists under `agentic/dashboard/secret`, so a page
   outlives a restart; a successful answer expires the snapshot cache's watermark check.
 - SPEC-0635: `GET /api/roadmap` from the roadmap cache beside the snapshot cache.
+- SPEC-0715: `GET /api/ideas`, `/api/ideas/<IDEA-N>` and `/api/ideas/search` from the ideas cache.
 - SPEC-0637: `POST /api/roadmap/<SPEC-NNNN>/plan|apply` (`roadmap_actions`), audited.
 - SPEC-0712: `POST /api/ideas/<IDEA-n>/plan|apply` (`idea_actions`), audited.
 - SPEC-0614: `GET /api/flow/aggregate`, the flow across campaigns (`aggregate.py`, lazy).
@@ -43,6 +44,7 @@ from . import auth as A
 from . import audit as AU
 from . import campaign as CP
 from . import dashboard_dir, settings
+from . import ideas as IDEAS
 from . import lifecycle as LC
 from . import roadmap as ROAD
 from . import stream as ST
@@ -77,6 +79,7 @@ class DashboardServer(http.server.ThreadingHTTPServer):
                  csrf=None):
         self.cfg, self.cache = cfg, cache
         self.roadmap = ROAD.beside(cfg, cache)      # SPEC-0635
+        self.ideas = IDEAS.beside(cfg, cache)       # SPEC-0715
         self.mode = mode or A.bind_mode(addr[0])
         if self.mode not in ("local", "whois"):
             raise ValueError(f"unknown auth mode {self.mode!r}")
@@ -185,6 +188,14 @@ def _etag_matches(header: str | None, rev: str) -> bool:
             tag = tag[2:]
         if tag == f'"{rev}"':
             return True
+    return False
+
+
+def _accepts_gzip(header: str | None) -> bool:
+    for part in (header or "").lower().split(","):
+        coding, _, params = part.partition(";")
+        if coding.strip() == "gzip":
+            return params.replace(" ", "") not in ("q=0", "q=0.0", "q=0.00", "q=0.000")
     return False
 
 
@@ -329,6 +340,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._snapshot()
         if path == "/api/roadmap":
             return self._roadmap()
+        if path == "/api/ideas" or path.startswith("/api/ideas/"):
+            return self._ideas(path, parse_qs(parts.query))
         if path == "/api/flow/aggregate":
             q = parse_qs(parts.query)               # an empty parameter is dropped: no bound
             return self._aggregate(**{key: (q.get(key) or [None])[0]
@@ -373,6 +386,42 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if _etag_matches(self.headers.get("If-None-Match"), doc.rev):
             return self._send(304, headers=[etag])
         self._send(200, raw=doc.body, headers=[etag])
+
+    def _ideas(self, path, q):
+        """SPEC-0715: the three ideas documents, from the last finished build."""
+        name = path[len("/api/ideas/"):]
+        query, limit = "", IDEAS.LIMIT_DEFAULT
+        if name == "search":
+            query = (q.get("q") or [""])[0]
+            raw = (q.get("limit") or [str(limit)])[0]
+            if len(query) > IDEAS.QUERY_MAX:
+                return self._send(400, {"error": f"q is over {IDEAS.QUERY_MAX} characters"})
+            if not (raw.isascii() and raw.isdigit() and len(raw) <= 9 and int(raw) > 0):
+                return self._send(400, {"error": "limit must be a positive number"})
+            limit = int(raw)
+        elif path != "/api/ideas" and not IDEAS.ID_RE.fullmatch(name):
+            return self._send(404, {"error": "not found"})
+        try:
+            view = self.server.ideas.get()
+            found = ((view.rev, view.body) if path == "/api/ideas" else
+                     view.search(query, limit) if name == "search" else view.detail(name))
+        except Loading as e:
+            return self._loading(e)
+        except Exception as e:                  # noqa: BLE001 - keep serving
+            return self._send(503, {"error": str(e) if isinstance(e, IDEAS.BuildFailed)
+                                    else f"{type(e).__name__}: {e}"})
+        if found is None:
+            return self._send(404, {"error": "not found"})
+        rev, data = found
+        headers = [("ETag", f'"{rev}"')]
+        if path == "/api/ideas":
+            headers.append(("Vary", "Accept-Encoding"))
+        if _etag_matches(self.headers.get("If-None-Match"), rev):
+            return self._send(304, headers=headers)
+        if path == "/api/ideas" and _accepts_gzip(self.headers.get("Accept-Encoding")):
+            data = view.gzipped()
+            headers.append(("Content-Encoding", "gzip"))
+        self._send(200, raw=data, headers=headers)
 
     def _aggregate(self, **filters):
         try:

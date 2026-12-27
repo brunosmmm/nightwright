@@ -1,6 +1,6 @@
 """Ideas board (SPEC-0495): bucketing, spec-status join, rail counts, scoreboard and activity.
 
-The model half (`nightwright.tui.ideas_board`) imports no Textual, so the rules are tested as
+The model half (`nightwright.ideas_board`) imports no Textual, so the rules are tested as
 pure functions over hand-built rows. One pilot smoke test boots the real desk on a throwaway
 org and checks the tab renders rail + buckets and that a mutation key still lands on the
 selected idea.
@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from waits import pilot_until
 
-from nightwright.tui import ideas_board as B
+from nightwright import ideas_board as B
 from nightwright.tui import model as M
 
 pytestmark = pytest.mark.tui

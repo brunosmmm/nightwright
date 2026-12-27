@@ -20,8 +20,8 @@ from textual.widgets.option_list import Option
 
 from .. import report as R
 from .. import worknames as WN
-from . import ideas_board as B
-from . import ideas_queue as IQ
+from .. import ideas_board as B
+from .. import ideas_queue as IQ
 from . import model as M
 from .campaign_detail import CampaignDetail, OpenCampaign
 from .digest_tab import DigestView
@@ -726,7 +726,7 @@ class IdeaDesk(App):
             label.append(a.when.strftime("%Y-%m-%d") + "  ", style="dim")
             label.append(f"{a.text:<20.20} ", style=style[a.kind])
             label.append(f"{a.item.id:<10}", style="dim")
-            label.append(f"{a.item.spec_label or 'no spec yet'} ", style="dim")
+            label.append(f"{a.item.spec_text} ", style="dim")
             label.append_text(self._project_tag(a.item))
             label.append(" " + R._clip(a.item.row.heading, 60))
             feed.add_leaf(label, data=a.item.id)
@@ -738,7 +738,7 @@ class IdeaDesk(App):
             node = tree.root.add(head, data=("bucket", bucket),
                                  expand=self._expanded.get(bucket, True),
                                  allow_expand=bool(items))
-            spec_w = max((len(i.spec_label or "no spec yet") for i in items), default=0)
+            spec_w = max((len(i.spec_text) for i in items), default=0)
             for item in items:
                 node.add_leaf(self._item_label(item, spec_w), data=item.id)
 
@@ -751,7 +751,7 @@ class IdeaDesk(App):
         text.append(f"{row.id:<10}", style="dim")
         # SPEC-0693: the spec, or that there is none, beside the id; the tag across projects
         status = item.link.status if item.link else ""
-        text.append(f"{item.spec_label or 'no spec yet':<{spec_w}} ",
+        text.append(f"{item.spec_text:<{spec_w}} ",
                     style=_STATUS_STYLE.get(status,
                                             "red" if not item.link and item.spec_label else "dim"))
         if self.project == B.ALL:
@@ -784,7 +784,7 @@ class IdeaDesk(App):
             item = self._board.by_id[row.id]
             label = Text()
             label.append(f"{row.id:<10}", style="dim")
-            label.append(f"{item.spec_label or 'no spec yet'} ", style="dim")
+            label.append(f"{item.spec_text} ", style="dim")
             label.append(f"{B.BUCKET_LABELS[item.bucket]:<10}",
                          style=_BUCKET_STYLE[item.bucket])
             label.append_text(self._project_tag(item))
@@ -1502,7 +1502,7 @@ def _spec_lines(item) -> list[str]:
     style = _BUCKET_STYLE[item.bucket]
     link = item.link
     if link is None:
-        what = escape(item.spec_label or "no spec yet")
+        what = escape(item.spec_text)
         lines = [f"[bold dim]spec[/] [dim]{what}[/]  [{style}]{bucket}[/]"]
     else:
         status = escape(link.status or "?")

@@ -1071,7 +1071,7 @@ def test_ideas_and_hub_keep_idea_row(tmp_path, monkeypatch):
     from nightwright.explore import idea_show_payload
 
     assert len(inspect.signature(idea_show_payload).parameters) == 2
-    from nightwright.tui import model as TM
+    from nightwright import idea_desk as TM
     from nightwright.agentic import queue as Q
     from nightwright.agentic import spec_review as SR
 
@@ -1111,10 +1111,10 @@ def test_ideas_and_hub_keep_idea_row(tmp_path, monkeypatch):
         assert all(len(c.args) == 2 and not c.keywords for c in calls)
 
     load_calls = _show_payload_calls(tm_tree)
-    assert load_calls, "expected idea_show_payload call in load_detail"
+    assert load_calls, "expected idea_show_payload call in idea_facts"
     assert all(len(c.args) == 2 and not c.keywords for c in load_calls)
 
-    load_names = _func_body_names(tm_tree, "load_detail")
+    load_names = _func_body_names(tm_tree, "idea_facts")
     assert "next_step_for_idea" in load_names
 
 
