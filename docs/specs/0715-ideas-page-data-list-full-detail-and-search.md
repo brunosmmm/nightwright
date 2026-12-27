@@ -249,6 +249,10 @@ markup into HTML.
   `server.make_server` on a free loopback port, not `nw serve`, so the running dashboard's
   `server.json` was not replaced. IDEA-1735, IDEA-495 and IDEA-1041 matched `nw idea show`. The
   build file that the run left in the live dashboard directory was removed.
+- After the gate's `test_test_waits.py` guard failed on numeric `.join(N)` calls: the test file
+  now waits with `waits.join` on the build thread, so a build still running after the bound fails
+  the test, and the unused `IdeasCache.join` was removed. `tests/test_test_waits.py` with the new
+  file: 32 passed. `pytest -m tree_guard`: 471 passed.
 
 ### As shipped (2026-12-26)
 

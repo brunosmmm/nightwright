@@ -173,12 +173,6 @@ class IdeasCache:
         """After a dashboard write: the next request checks now, whatever the spacing."""
         self._expired = True
 
-    def join(self, timeout: float | None = None) -> None:
-        """Wait for a running build (tests)."""
-        thread = self._thread
-        if thread is not None:
-            thread.join(timeout)
-
     def get(self) -> View:
         """The current view, at once; may start a build. Raises `Loading` before the first
         document, `BuildFailed` when that build failed."""

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
+import waits
 
 from nightwright import idea_desk as D
 from nightwright import ideas_board as B
@@ -108,6 +109,13 @@ def _cache(cfg, **kw):
     kw.setdefault("builder", IB.write)
     kw.setdefault("refresh_s", 5)
     return I.IdeasCache(cfg, **kw)
+
+
+def _join_build(cache):
+    """Wait for the cache's running build, if any; fail when it outlives the bound."""
+    thread = cache._thread
+    if thread is not None:
+        waits.join(thread)
 
 
 def _built(cfg):
@@ -246,7 +254,7 @@ def _get(cache):
     try:
         return cache.get()
     finally:
-        cache.join(30)
+        _join_build(cache)
 
 
 def test_cache_builds_on_a_change_no_sooner_than_the_spacing(tmp_path):
@@ -400,7 +408,7 @@ def served(tmp_path):
 def test_routes_answer_from_memory(served, monkeypatch):
     status, headers, body = served.request("/api/ideas")
     assert status == 503 and json.loads(body)["loading"] and headers["Retry-After"] == "2"
-    served.ideas.join(60)
+    _join_build(served.ideas)
 
     def boom(*a, **kw):
         raise AssertionError("the server read org")
@@ -446,12 +454,12 @@ def test_old_etag_gets_200_after_a_failed_build(tmp_path):
     s = Served(_cfg(tmp_path), ideas={"builder": builder, "watermark_fn": lambda c: wm[0]})
     try:
         s.request("/api/ideas")
-        s.ideas.join(30)
+        _join_build(s.ideas)
         etag = s.request("/api/ideas")[1]["ETag"]
         wm[0], builder.fail = 1, "boom"
         s.clock.t += 60
         s.request("/api/ideas")
-        s.ideas.join(30)
+        _join_build(s.ideas)
         status, _, body = s.request("/api/ideas", **{"If-None-Match": etag})
         assert status == 200 and json.loads(body)["error"] == "boom"
     finally:
@@ -464,7 +472,7 @@ def test_failed_first_build_answers_503_with_the_error(tmp_path):
     s = Served(_cfg(tmp_path), ideas={"builder": builder})
     try:
         s.request("/api/ideas")
-        s.ideas.join(30)
+        _join_build(s.ideas)
         status, _, body = s.request("/api/ideas/IDEA-001")
         assert status == 503 and json.loads(body) == {"error": "boom"}
     finally:
