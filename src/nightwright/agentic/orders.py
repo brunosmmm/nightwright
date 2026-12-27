@@ -40,6 +40,9 @@ _git_cache: dict = {}           # (question, root, sha) -> answer; only definite
 
 
 def enabled(cfg) -> bool:
+    """`agentic.orders.enabled` (default true). Its neighbour `agentic.orders.file_repeats`
+    (default true, SPEC-0742, `repeats.py`) switches the repeated-failure and doubled-stage bugs,
+    independently of this one."""
     raw = (cfg.get("agentic") or {}).get("orders")
     return not (isinstance(raw, dict) and raw.get("enabled") is False)
 

@@ -7733,6 +7733,8 @@ def tick(cfg, *, stop: threading.Event | None = None, runner=None, admit=True,
         _relay_hosts(cfg)
         from . import orders as ORD                # SPEC-0701: it imports this module
         ORD.tick(cfg)
+        from . import repeats as REP               # SPEC-0742: it imports this module
+        REP.tick(cfg)
         from . import steward_questions as SQ      # SPEC-0718: outside every item lock
         SQ.tick(cfg)
     finally:

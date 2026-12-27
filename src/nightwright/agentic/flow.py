@@ -397,24 +397,35 @@ def _seconds_of(row):
     return value if isinstance(value, (int, float)) else None
 
 
-def node_durations(ledger, runs, leaf_of_persona) -> dict:
-    """`{leaf: [seconds]}` of finished work (SPEC-0622): one sample per ended agent run, and on
-    `gate_run` one per ended GATING visit, the sum of its gates' positive durations (one gate
-    command alone would mix a fast check with the test suite)."""
+def node_samples(ledger, runs, leaf_of_persona) -> dict:
+    """`{leaf: [(ended_at, seconds)]}` of finished work (SPEC-0622, SPEC-0742): one sample per
+    ended agent run, and on `gate_run` one per ended GATING visit, the sum of its gates' positive
+    durations (one gate command alone would mix a fast check with the test suite). `ended_at` is
+    the ledger's ISO stamp: the `run.end` (else the run's start), or the transition that left
+    GATING."""
     out: dict = {}
+    ends = {e.get("run_id"): e.get("ts") for e in ledger if e.get("type") == "run.end"}
     for run in runs:
         leaf, took = leaf_of_persona.get(run.get("persona")), _seconds_of(run)
         if leaf and took is not None and run.get("status") != "running":
-            out.setdefault(leaf, []).append(took)
+            ended = ends.get(run.get("run_id")) or run.get("started_at")
+            out.setdefault(leaf, []).append((ended, took))
     gating, total = False, 0.0
     for event in ledger:
         if event.get("type") == "transition":
             if total:
-                out.setdefault("gate_run", []).append(total)
+                out.setdefault("gate_run", []).append((event.get("ts"), total))
             gating, total = event.get("to") == "GATING", 0.0
         elif gating and event.get("type") == "gate":
             total += max(0, _seconds_of(event) or 0)
     return out
+
+
+def node_durations(ledger, runs, leaf_of_persona) -> dict:
+    """`{leaf: [seconds]}`: `node_samples` without the times, so a stage time has one
+    definition."""
+    return {leaf: [seconds for _, seconds in found]
+            for leaf, found in node_samples(ledger, runs, leaf_of_persona).items()}
 
 
 def compare_durations(own, project) -> dict:

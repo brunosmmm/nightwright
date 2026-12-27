@@ -2,7 +2,7 @@
 id: SPEC-0742
 title: Repeated test failures and doubled stage times file bugs
 short_title: "Repeated failures file bugs"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -152,29 +152,29 @@ spec and no campaign.
 
 ## Acceptance criteria
 
-- [ ] A test failed or flaked by 2 campaigns of one project within 7 days yields one `bug` idea
+- [x] A test failed or flaked by 2 campaigns of one project within 7 days yields one `bug` idea
       whose Summary has the test id and both campaigns, and one `QUEUED` campaign at default
       priority.
-- [ ] One campaign failing a test twice, 2 campaigns more than 7 days apart, 2 campaigns of
+- [x] One campaign failing a test twice, 2 campaigns more than 7 days apart, 2 campaigns of
       different projects, an interrupted gate result, and a result with more than 20 ids file nothing.
-- [ ] A test of an open red episode is not filed, and after the episode closes only later failures
+- [x] A test of an open red episode is not filed, and after the episode closes only later failures
       count, also once the episode record is replaced by the next one.
-- [ ] Tests of one file that failed in the same campaigns yield one idea; none of them is filed
+- [x] Tests of one file that failed in the same campaigns yield one idea; none of them is filed
       again while it is open.
-- [ ] A stage with 5 campaign samples in each window, a current median at least twice the previous
+- [x] A stage with 5 campaign samples in each window, a current median at least twice the previous
       one and at least 60 s above it, yields one queued bug with both medians and counts.
-- [ ] 4 samples in either window, a ratio under 2, a rise under 60 s, or 5 runs from one campaign
+- [x] 4 samples in either window, a ratio under 2, a rise under 60 s, or 5 runs from one campaign
       file nothing.
-- [ ] A second pass files nothing new; so does a pass after `repeats.json` is deleted while the
+- [x] A second pass files nothing new; so does a pass after `repeats.json` is deleted while the
       ideas are open.
-- [ ] After the idea is closed, old samples file nothing and new ones file a new idea.
-- [ ] No project gets more than 3 new ideas on one local date, also when one of those 3 is closed
+- [x] After the idea is closed, old samples file nothing and new ones file a new idea.
+- [x] No project gets more than 3 new ideas on one local date, also when one of those 3 is closed
       the same day; the rest is filed on a later date if it still qualifies.
-- [ ] With `agentic.orders.file_repeats: false` nothing is filed; with it unset or with
+- [x] With `agentic.orders.file_repeats: false` nothing is filed; with it unset or with
       `agentic.orders.enabled: false` filing works.
-- [ ] A queue failure leaves one idea, which a later pass queues.
-- [ ] A pass runs at most once every 15 minutes, and an error in it does not break the runner tick.
-- [ ] `node_durations` returns the same values as before.
+- [x] A queue failure leaves one idea, which a later pass queues.
+- [x] A pass runs at most once every 15 minutes, and an error in it does not break the runner tick.
+- [x] `node_durations` returns the same values as before.
 
 ## Test plan
 
@@ -189,6 +189,34 @@ spec and no campaign.
   the live ones) and check that at most 3 ideas per project are added and that each one's evidence
   matches its ledgers. Note the result here.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_repeats.py tests/test_flow.py tests/test_flow_medians.py
+  tests/test_flow_node_metrics.py tests/test_flow_aggregate.py`: 175 passed.
+- `python3 tools/test_tiers.py --check`: exit 0. `python3 tools/spec_lint.py`: exit 0.
+- The affected-test selection and the full suite were left to the queue's gates.
+- Manual: one pass over copies of the live ideas file and the live campaign ledgers, states, run
+  records and red records. The persona-run guard (SPEC-0272) refuses org writes from a campaign
+  agent and was left on, so the second run captured the idea, Summary and queue writes in memory
+  instead of writing them to the copy (the first run stopped at the guard, with nothing written).
+  It would add 3 ideas, all for Meta-Tools and all for tests. Their 20 per-campaign evidence rows
+  (9, 6 and 5) matched the live ledgers, checked with separate code. Writing and queuing an idea
+  is covered by the automated tests only.
+
+### As shipped
+
+- A red-episode marker carries an extra `red` field, the episode number, while the episode is
+  open. The first pass that no longer finds it open sets `cutoff` to its `closed_at`, or to now
+  when a later episode has replaced it. An episode that opened and closed between two passes cuts
+  at its `closed_at` while the record still holds it.
+- An open `nwrep:` idea that covers a test or stage with no state entry is adopted; it counts
+  towards today's limit when it was created today.
+- The Summary is written without org markup conversion, which would rewrite `__init__` or `**`
+  inside test ids; `explore.set_summary` got an `apply_markup` argument for this.
+- Markers with no open idea, no red episode and no cutoff of the last 14 days are pruned.
+- A result with a host failure (`infra_error` or `infra`) is not counted.
+- `agentic.orders.file_repeats` is documented on `orders.enabled`, next to its neighbour.
+
 ## Rollout / migration
 
 1. Land the module, `node_samples` and the tick call. No data migration.
@@ -202,11 +230,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

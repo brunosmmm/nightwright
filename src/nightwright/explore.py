@@ -358,11 +358,11 @@ def _replace_section_body(cfg, task, section_name, body_text, *, apply_markup=Tr
     return task.file
 
 
-def set_summary(cfg, selector, text):
+def set_summary(cfg, selector, text, *, apply_markup=True):
     task = resolve_selector(cfg, selector)
     if not task.is_idea:
         raise ValueError(f"{selector!r} is not an idea")
-    return _replace_section_body(cfg, task, SECTION_SUMMARY, text)
+    return _replace_section_body(cfg, task, SECTION_SUMMARY, text, apply_markup=apply_markup)
 
 
 def read_idea_questions(cfg, task, *, lines=None) -> list[dict]:
