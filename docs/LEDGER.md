@@ -1105,6 +1105,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0751](./specs/0751-apply-dismiss-stats-and-tick-events-for-queue.md) | Apply, dismiss, stats and tick events for queue order suggestions | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0752](./specs/0752-roadmap-boxes-show-campaign-ids-in-their-waiting.md) | Roadmap boxes word waits without campaign ids | feature | done | — | 2026-12-27 |
 | [SPEC-0753](./specs/0753-an-unmerged-spec-shows-as-no-spec-yet-next-to-its.md) | Name an idea's unmerged spec in questions, messages and campaign rows instead of 'no spec yet' | feature | done | — | 2026-12-27 |
+| [SPEC-0756](./specs/0756-pause-on-claudes-limit-until-its-reset.md) | The queue pauses on Claude's 5-hour limit until the reset it names, and no step spends a retry on it | feature | done | — | 2026-12-27 |
 
 ## Superseded / rejected
 

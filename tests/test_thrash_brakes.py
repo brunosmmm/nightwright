@@ -1,5 +1,6 @@
 """SPEC-0468: usage pause, adversarial follow-ups, resume targets, one loop
 auto-resume, and a cursor review-round budget."""
+import datetime as dt
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -362,3 +363,106 @@ def test_park_judge_auto_mode_conductor_rows():                                 
     undone = row("parked.judgement_undone")
     assert "never run either" not in undone
     assert "only as in the `parked.spec_status` row" in undone
+
+
+# ---- SPEC-0756: the claude CLI's limit, until its reset ------------------------------------------
+
+LIMIT = "You've hit your 5-hour limit \u00b7 resets 5:20am (America/New_York)"
+AT = dt.datetime(2026, 12, 27, 9, 57, tzinfo=dt.timezone.utc).timestamp()      # 4:57 in New York
+RESET = dt.datetime(2026, 12, 27, 10, 20, tzinfo=dt.timezone.utc).timestamp()
+
+
+def _failed(text, **more):
+    return SimpleNamespace(**{"is_error": True, "interrupted": False, "timed_out": False,
+                              "result_text": text, "raw_path": None, "exit_code": 1, **more})
+
+
+@pytest.mark.parametrize("text,want", [
+    (LIMIT, True),
+    ("Claude AI usage limit reached|1700000000", True),
+    ("You've hit your session limit \u00b7 resets 3am", True),
+    ("Weekly limit reached \u00b7 resets 3pm", True),
+    ("You've hit your Opus limit", False),              # the other models still answer
+    ("Opus weekly limit reached", False),
+    ("API Error: 429 You have hit your rate limit for requests per minute", False),
+    ("FAILED tests/test_x.py: 3 errors", False),
+    (f"I added a test for this message:\n{LIMIT}", False),
+])
+def test_the_claude_wordings_of_an_account_limit(text, want):
+    assert PG.is_usage_exhausted(_failed(text)) is want
+    assert not PG.is_usage_exhausted(_failed(text, is_error=False))
+
+
+def test_a_timed_out_run_that_mentions_a_limit_is_not_one():
+    assert not PG.is_usage_exhausted(_failed("the 5-hour limit is handled", timed_out=True))
+
+
+@pytest.mark.parametrize("text,now,want", [
+    (LIMIT, AT, RESET + PG.RESET_MARGIN_S),
+    (LIMIT, RESET + 30, RESET + PG.RESET_MARGIN_S),     # within the margin
+    (LIMIT, RESET + 120, None),                         # the next 5:20 is a day away
+    ("5-hour limit reached \u00b7 resets 1am (America/New_York)", AT, None),
+    ("5-hour limit reached \u00b7 resets 12pm (UTC)", AT, AT + 123 * 60 + PG.RESET_MARGIN_S),
+    ("5-hour limit reached \u00b7 resets 5am (Not/AZone)", AT, None),
+    ("5-hour limit reached \u00b7 resets 15pm (UTC)", AT, None),
+    ("You've hit your 5-hour limit", AT, None),
+    (f"Claude AI usage limit reached|{int(RESET)}", AT, RESET + PG.RESET_MARGIN_S),
+])
+def test_the_pause_ends_at_the_named_reset(tmp_path, text, now, want):
+    cfg = {"data_dir": str(tmp_path)}
+    assert PG.reset_at(_failed(text), now) == want
+    PG.note_usage(cfg, now=now, result=_failed(text))
+    assert PG.usage_until(cfg, now=now) == (want or now + PG.USAGE_PAUSE_S)
+
+
+def _cut_off():
+    from dataclasses import replace
+    return replace(_usage_rr(), result_text=LIMIT)
+
+
+def test_a_cut_off_implementer_keeps_its_commit_and_its_brief(opened):
+    cfg, cid, ctx = opened
+    st = S.read_state(cfg, cid)
+    brief = {"source": "review", "fix_brief": "do it", "must_fix": ["a"], "human_notes": []}
+    S.write_state(cfg, cid, dict(st, pending_brief=brief))
+    row, st = _apply(ctx, cfg, cid, "implement", persona="implementer", run_id="002-implementer",
+                     run_result=_cut_off(), budget=1.0, commit_sha="a" * 40, commit_message="part")
+    assert (row["to"], row["reason"]) == ("IMPLEMENTING", "usage_paused")
+    assert st["pending_brief"] == brief and st["repo"]["head"] == "a" * 40
+    assert PG.usage_until(cfg) is not None
+
+
+@pytest.mark.parametrize("kind,persona,state,counter,extra", [
+    ("triage", "gate_triager", "TRIAGING", "triage_retries", {}),
+    ("divergence", "divergence_triager", "DIVERGENCE_TRIAGE", "divergence_retries", {}),
+    ("resolve", "conflict_resolver", "CLOSING", None, {"resolution": {"failed": "no"}}),
+    ("write_spec", "spec_writer", "SPEC_WRITING", "spec_write_retries",
+     {"write": {"blocked": [], "problems": ["no spec written"]}}),
+    ("spec_review", "spec_reviewer", "SPEC_REVIEW", "spec_review_retries",
+     {"spec_review": {"sha": "a" * 64}}),
+])
+def test_a_cut_off_step_stays_where_it_is_and_spends_no_retry(opened, kind, persona, state,
+                                                              counter, extra):
+    cfg, cid, ctx = opened
+    S.write_state(cfg, cid, dict(S.read_state(cfg, cid), state=state))
+    for n in range(3):
+        row, st = _apply(ctx, cfg, cid, kind, persona=persona, run_id=f"00{n + 2}-{persona}",
+                         run_result=_cut_off(), budget=0.5, **extra)
+        assert (row["to"], row["reason"]) == (state, "usage_paused")
+    assert not (counter and st["counters"].get(counter))
+    assert "resolve_attempts" not in (st.get("closing") or {})
+    assert PG.usage_until(cfg) is not None
+
+
+@pytest.mark.parametrize("text,own,want", [(LIMIT, False, True), ("You're out of usage", True, True),
+                                           ("You're out of usage", False, False),
+                                           ("You've hit your usage limit", False, False)])
+def test_which_pauses_hold_a_spec_review(tmp_path, text, own, want):
+    """Another account's pause does not hold it, unless a spec review ran into that one."""
+    cfg = {"data_dir": str(tmp_path)}
+    assert PG.Gate(cfg, ["c1"], now=AT).usage_holds({"id": "c1"}) is False
+    PG.note_usage(cfg, now=AT, result=_failed(text), spec_review=own)
+    PG.note_usage(cfg, now=AT + 1, result=_failed("You're out of usage"))     # keeps what it holds
+    gate = PG.Gate(cfg, ["c1"], now=AT + 100)
+    assert gate.usage_holds({"id": "c1"}) is want
+    assert (gate.holds.get("c1") or {}).get("held_by") == ("usage_pause" if want else None)

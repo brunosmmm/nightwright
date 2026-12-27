@@ -26,6 +26,7 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from . import store
 
@@ -60,6 +61,18 @@ _ACCOUNT_LIMIT_RE = re.compile(r"usage[_ ]limit|session limit|weekly limit|\b\d+
 # or an error result whose only signal is `feature_unavailable`. Not a rate-limit episode.
 _USAGE_RE = re.compile(r"out of usage|usage[_ ]limit|hit your usage limit|feature_unavailable")
 USAGE_PAUSE_S = 900
+# SPEC-0756: a claude limit of one model leaves the others usable, so it never pauses the host
+_MODEL_LIMIT_RE = re.compile(r"\b(?:opus|sonnet|haiku|fable)\b[^\n]{0,20}\blimit\b")
+# "resets 5:20am (America/New_York)", "resets at 3 pm"; "limit reached|<epoch>"
+_RESET_CLOCK_RE = re.compile(r"\bresets (?:at )?(\d{1,2})(?::(\d\d))?\s*([ap])\.?m\b\.?"
+                             r"(?:\s*\(([\w+/-]+)\))?", re.IGNORECASE)
+_RESET_EPOCH_RE = re.compile(r"limit reached\|(\d{10})\b", re.IGNORECASE)
+# what only the claude CLI says; "hit your usage limit" is Cursor's too
+_CLAUDE_LIMIT_RE = re.compile(r"claude|\bresets\b|\b(?:session|weekly|\d+[- ]hour) limit\b",
+                              re.IGNORECASE)
+RESET_MARGIN_S = 60                 # the account may open a moment after the time it names
+MAX_RESET_WAIT_S = 6 * 3600         # a reset further out (a weekly limit) is polled instead
+LIMIT_MESSAGE_MAX = 300             # the CLI's limit message is one short line, not a report
 
 
 # ---- config -----------------------------------------------------------------------------------
@@ -167,15 +180,73 @@ def usage_until(cfg, now=None) -> float | None:
     return until if until is not None and _now_epoch(now) < until else None
 
 
-def note_usage(cfg, now=None) -> None:
-    """Start or refresh a `USAGE_PAUSE_S` pause. A later end is left alone."""
+def note_usage(cfg, now=None, result=None, spec_review: bool = False) -> None:
+    """Start or refresh a pause until the reset the failed run's message names, else of
+    `USAGE_PAUSE_S`. A later end is left alone. The pause also holds spec reviews when it is the
+    claude account's, or a spec review ran into it (SPEC-0756)."""
     now_e = _now_epoch(now)
-    until = now_e + USAGE_PAUSE_S
+    until = reset_at(result, now_e) or now_e + USAGE_PAUSE_S
     with _rate_lock(cfg):
-        current = _epoch(_read_json(usage_path(cfg)).get("until"))
+        doc = _read_json(usage_path(cfg))
+        current = _epoch(doc.get("until"))
+        running = current is not None and current > now_e
+        every = spec_review or _is_claude_limit(result) or (running and doc.get("every") is True)
         if current is not None and current >= until:
-            return
-        _write_json(usage_path(cfg), {"until": _iso(until), "reason": "usage_exhausted"})
+            if not every or doc.get("every") is True:
+                return
+            until = current
+        _write_json(usage_path(cfg), {"until": _iso(until), "reason": "usage_exhausted",
+                                      **({"every": True} if every else {})})
+
+
+def _is_claude_limit(result) -> bool:
+    if result is None:
+        return False
+    msg = _limit_message(result, _raw_result(getattr(result, "raw_path", None)) or {})
+    return bool(_CLAUDE_LIMIT_RE.search(msg))
+
+
+def _limit_message(result, obj: dict) -> str:
+    """The message of a run that ended on an account limit in the claude CLI's wording
+    (SPEC-0756), else "". One short line, never of a timed-out run: an agent's own text may
+    talk about limits."""
+    msg = obj.get("result") if isinstance(obj.get("result"), str) else \
+        str(getattr(result, "result_text", "") or "")
+    msg, low = msg.strip(), msg.strip().lower()
+    if getattr(result, "timed_out", False) or "\n" in msg or len(msg) > LIMIT_MESSAGE_MAX \
+            or not _ACCOUNT_LIMIT_RE.search(low) or _MODEL_LIMIT_RE.search(low):
+        return ""
+    return msg
+
+
+def reset_at(result, now=None) -> float | None:
+    """When the account limit that ended the run is lifted (epoch, with `RESET_MARGIN_S`), None
+    when its message names no time within `MAX_RESET_WAIT_S`. A clock time is the next one, in
+    the zone the message names, else the local one."""
+    if result is None:
+        return None
+    msg, now_e = _limit_message(result, _raw_result(getattr(result, "raw_path", None)) or {}), \
+        _now_epoch(now)
+    epoch, clock = _RESET_EPOCH_RE.search(msg), _RESET_CLOCK_RE.search(msg)
+    if epoch:
+        at = float(epoch.group(1))
+    elif clock:
+        hour, minute = int(clock.group(1)), int(clock.group(2) or 0)
+        if not 1 <= hour <= 12 or minute > 59:
+            return None
+        try:
+            zone = ZoneInfo(clock.group(4)) if clock.group(4) else None
+        except (ValueError, OSError, KeyError):     # KeyError: ZoneInfoNotFoundError
+            return None
+        here = dt.datetime.fromtimestamp(now_e, tz=zone)
+        day = here.replace(hour=hour % 12 + (12 if clock.group(3).lower() == "p" else 0),
+                           minute=minute, second=0, microsecond=0)
+        at = day.timestamp()
+        if at + RESET_MARGIN_S <= now_e:
+            at = (day + dt.timedelta(days=1)).timestamp()
+    else:
+        return None
+    return at + RESET_MARGIN_S if now_e < at + RESET_MARGIN_S <= now_e + MAX_RESET_WAIT_S else None
 
 
 def is_usage_exhausted(result) -> bool:
@@ -183,7 +254,8 @@ def is_usage_exhausted(result) -> bool:
 
     Reads `result_text` and, when present, the raw result's `error_message` / empty
     `result` plus `cost_error: feature_unavailable`. A successful run is never one,
-    even when its cost fetch reports `feature_unavailable`."""
+    even when its cost fetch reports `feature_unavailable`. SPEC-0756: the claude CLI's
+    wordings ("You've hit your 5-hour limit") count too, but not a limit of one model."""
     if result is None or not getattr(result, "is_error", False) \
             or getattr(result, "interrupted", False):
         return False
@@ -194,7 +266,9 @@ def is_usage_exhausted(result) -> bool:
     blob = "\n".join(parts).lower()
     if obj.get("cost_error") == "feature_unavailable" and not str(obj.get("result") or "").strip():
         return True
-    return bool(_USAGE_RE.search(blob))
+    if _MODEL_LIMIT_RE.search(blob) and len(blob) <= LIMIT_MESSAGE_MAX:
+        return False
+    return bool(_USAGE_RE.search(blob) or _limit_message(result, obj))
 
 
 def _raw_result(raw_path) -> dict | None:
@@ -453,6 +527,14 @@ class Gate:
 
     def _hold(self, cid, why: str, waiting=()) -> None:
         self.holds[cid] = {"held_by": why, **({"waiting": list(waiting)} if waiting else {})}
+
+    def usage_holds(self, state: dict) -> bool:
+        """Hold a step outside `GATED_KINDS` (the spec review) while the account is out of
+        usage (SPEC-0756)."""
+        if self.usage_until is None or _read_json(usage_path(self.cfg)).get("every") is not True:
+            return False
+        self._hold(state["id"], "usage_pause")
+        return True
 
     def admit(self, state: dict, step):
         from dataclasses import replace

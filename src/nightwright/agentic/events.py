@@ -139,7 +139,7 @@ EVENT_OPTIONAL = {
 # transient run failures: account limits, overload, network-ish API errors.
 # SPEC-0468: Cursor says "out of usage" / "usage limit", not the claude "usage_limit" token.
 _TRANSIENT_MARKERS = ("usage_limit", "out of usage", "usage limit", "hit your usage limit",
-                      "feature_unavailable", "session limit", "rate limit", "429",
+                      "feature_unavailable", "session limit", "-hour limit", "weekly limit", "rate limit", "429",
                       "overloaded", "529", "api_error", "timed out connecting",
                       "write-back:")        # SPEC-0344: a remote run's failed write-back
 # SPEC-0345: the subset that is an account rate limit (`persona_gate.is_rate_limit` matches them

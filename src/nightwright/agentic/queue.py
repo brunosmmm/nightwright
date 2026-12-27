@@ -863,6 +863,18 @@ def _maybe_loop_auto_resume(state: dict, counters: dict, items) -> bool:
     return True
 
 
+def _usage_paused(cfg, rr, *, spec_review: bool = False) -> bool:
+    """The run failed because the account is out of usage; the pause is then noted (SPEC-0468).
+    The step stays where it is and spends no retry (SPEC-0756)."""
+    if rr is None or not PG.is_usage_exhausted(rr):
+        return False
+    try:
+        PG.note_usage(cfg, result=rr, spec_review=spec_review)
+    except (OSError, ValueError):
+        pass
+    return True
+
+
 def _usage_holds_review(reviews, state: dict, profile: dict) -> bool:
     """Every reviewer still missing a verdict failed because the account is out of usage."""
     valid = _valid_verdicts(state, profile)
@@ -3381,7 +3393,8 @@ def _prepare_spec_write(ctx: _Ctx, state: dict) -> dict:
     except GitError as e:
         raise ValueError(e.tail or str(e)) from e
     prior = state.get("spec_write") or {}
-    if counters.get("spec_write_retries", 0) and prior.get("untracked_before") is not None:
+    if (counters.get("spec_write_retries", 0) or prior.get("cut_off")) \
+            and prior.get("untracked_before") is not None:
         sw["untracked_before"] = prior["untracked_before"]      # a failed attempt's leftovers
     if path in sw["untracked_before"]:      # the spec file is never setup output: a leftover of
         sw["untracked_before"].remove(path)                     # an earlier attempt is removed,
@@ -4046,7 +4059,7 @@ def _note_rate_limit(ctx: _Ctx, state: dict, outcome, started, persona=None) -> 
         return
     try:
         if PG.is_usage_exhausted(outcome):
-            PG.note_usage(cfg)
+            PG.note_usage(cfg, result=outcome)
         PG.note_run(cfg, outcome, started, campaign=state.get("id"))
     except (OSError, ValueError) as e:
         journal(cfg, "rate_limit_note_failed", campaign=state.get("id"),
@@ -4728,6 +4741,11 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
                 _write_snapshot(cfg, cid, state)
             row["to"], row["reason"] = res.from_state, "interrupted"
             return row
+        if kind == "resolve" and not (res.resolution or {}).get("verified") \
+                and _usage_paused(cfg, rr):
+            return finish("CLOSING", "usage_paused")
+        if kind == "divergence" and _usage_paused(cfg, rr):
+            return finish("DIVERGENCE_TRIAGE", "usage_paused")
         if kind == "resolve":
             return _apply_resolve(state, counters, res, rr, row, events, finish)
         if kind == "divergence":
@@ -4737,6 +4755,8 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
                 events.append(("commit", {"sha": res.commit_sha, "message": res.commit_message}))
                 if res.commit_sha:
                     state.setdefault("repo", {})["head"] = res.commit_sha
+            if _usage_paused(cfg, rr):      # cut off: what it did is kept, and so is its brief
+                return finish("IMPLEMENTING", "usage_paused")
             state["pending_brief"] = None
             status = (rr.verdict or {}).get("status") if isinstance(rr.verdict, dict) else None
             if status == "blocked":
@@ -4766,11 +4786,7 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
             return finish("CLOSING", "spec_renamed")
         decision = decide_triage(state, profile, rr.verdict, rr.verdict_ok)
         if decision.kind == "none":                      # malformed verdict, retry allowed
-            if rr is not None and PG.is_usage_exhausted(rr):
-                try:
-                    PG.note_usage(cfg)
-                except (OSError, ValueError):
-                    pass
+            if _usage_paused(cfg, rr):
                 return finish("TRIAGING", "usage_paused")
             counters["triage_retries"] += 1
             return finish("TRIAGING", "triage_retry")
@@ -5623,6 +5639,9 @@ def _apply_spec_write(ctx, state, counters, res, row, events, finish):
         return finish("PARKED", "spec_write_failed", park={
             "reason": "spec_write_failed", "detail": "spec writer returned no write result",
             **park_back})
+    if w["problems"] and _usage_paused(cfg, rr):
+        state["spec_write"] = {**(state.get("spec_write") or {}), "cut_off": True}
+        return finish("SPEC_WRITING", "usage_paused")
     if w["blocked"]:
         return finish("PARKED", "spec_write_failed", park={
             "reason": "spec_write_failed", "detail": "blocked: " + "; ".join(w["blocked"]),
@@ -5772,6 +5791,8 @@ def _apply_spec_review(ctx, state, profile, counters, res, row, events, finish):
             _write_snapshot(cfg, cid, state)
         row["to"], row["reason"] = res.from_state, "interrupted"
         return row
+    if not sr.get("modified") and _usage_paused(cfg, rr, spec_review=True):
+        return finish("SPEC_REVIEW", "usage_paused")
     spec = state.get("spec") or {}
     worktree = (state.get("repo") or {}).get("worktree")
     payload = failure = None
@@ -6489,10 +6510,8 @@ def _apply_reviews(ctx, state, profile, counters, res, row, events, finish):
                                         "wait for a free persona slot", "author": "queue"}))
         return finish("REVIEWING", "persona_cap")
     if _usage_holds_review(res.reviews, state, profile):
-        try:
-            PG.note_usage(cfg)
-        except (OSError, ValueError):
-            pass
+        for r in res.reviews:
+            _usage_paused(cfg, r.run_result)
         return finish("REVIEWING", "usage_paused")
     return _route_reviews(ctx, state, profile, counters, row, events, finish)
 
@@ -8598,6 +8617,8 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             pending_agent.append((st, step, None, None, 0.0, None))
             continue
         if ctx.stop.is_set():
+            continue
+        if step.kind == "spec_review" and pgate.usage_holds(st):
             continue
         if step.kind in PG.GATED_KINDS:
             # SPEC-0345: the rate-limit backoff and the persona cap hold the step pending (it is
