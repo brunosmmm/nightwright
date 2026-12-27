@@ -2,9 +2,10 @@
 id: SPEC-0776
 title: "An order judges a wait on a built idea by its open split-off parts"
 short_title: "Orders judge waits on split-off parts"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1862
 parent: SPEC-0651
 kind: feature
