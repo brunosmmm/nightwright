@@ -580,6 +580,12 @@ def test_a_refresh_that_fails_slowly_gives_the_marked_document_once_then_its_err
     for _ in range(2):
         with pytest.raises(RuntimeError):
             h.cache.peek(wait_s=0)
+    h.open.set()
+    h.settle()                                               # the second one fails too
+    h.open.clear()
+    h.pass_time(10)
+    with pytest.raises(RuntimeError):
+        h.cache.peek(wait_s=0)
     h.fail = None
     h.open.set()
     h.settle()

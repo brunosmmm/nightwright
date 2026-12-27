@@ -219,6 +219,16 @@ All in existing modules; each keeps its one speed-tier marker. `python3 tools/te
 - The affected tests are left to the queue's gates. No existing assertion outside the changed
   modules expected 503 "loading" for a document under 24 h old.
 
+### Test record (2026-12-26, after review)
+
+- Added assertions: the exact banner and alarm bar words for a `restored` snapshot; a marked copy
+  `get()` returns during another build does not count in `builds_published`; a second slow failure
+  in a row still raises. No production code changed.
+- `uv run pytest tests/test_dashboard_snapshot.py tests/test_dashboard_stream.py`: 64 passed.
+- `tests/test_dashboard_page_logic.py::test_page_logic_under_node`: passed;
+  `node --test tests/js/page_logic.test.js` with its fixture: 209 passed, 0 skipped.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
+
 ### As shipped
 
 As Design, with these points from the spec review:

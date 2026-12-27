@@ -442,6 +442,24 @@ def test_a_stream_open_across_a_suspend_gets_the_marked_document_then_the_new_on
     assert q.s.hub.builds_published == published    # the mark is not a build
 
 
+def test_a_marked_copy_from_get_during_another_build_is_not_counted(mk):
+    q = Quiet(mk)
+    c = q.s.stream()
+    assert c.event()["id"] == "a"
+    assert until(lambda: q.s.hub._last_rev == "a")
+    published, got, get = q.s.hub.builds_published, [], q.s.cache.get
+
+    def spy():
+        got.append(get())
+        return got[-1]
+    with q.s.cache._lock:                           # another thread's build
+        q.s.cache.get = spy
+        q.offset = OLD_S
+        # two marked ones: the first has then been through the hub's count
+        assert until(lambda: sum(bool(d.get("held")) for d in got) >= 2)
+        assert q.s.hub.builds_published == published
+
+
 def test_a_stream_open_across_more_than_a_day_is_ended_without_the_old_document(mk):
     q = Quiet(mk)
     c = q.s.stream()

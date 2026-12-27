@@ -3758,12 +3758,14 @@ test("SPEC-0705: a restored snapshot is shown at once as old and updating, then 
   for (let i = 0; i < 2; i += 1) {                          // also after a 304
     assert.ok(t.text("h-strip").includes("today $3.50"), t.text("h-strip"));
     assert.equal(chip(t), "updating");
-    assert.ok(banner(t).endsWith(from), banner(t));
+    assert.equal(banner(t), `The dashboard restarted. ${from}`);            // elsewhere
+    assert.equal(t.text("h-alarm"), `The dashboard restarted.${from}`);      // the main page
     assert.ok(t.doc.getElementById("main").classList.contains("greyed"));
     await t.clock.advance(2000, settle);                    // asks again soon
   }
   assert.equal(t.calls.length, 3);
   assert.equal(banner(t), "");
+  assert.equal(t.text("h-alarm"), "");
   assert.notEqual(chip(t), "updating");
   assert.ok(!t.doc.getElementById("main").classList.contains("greyed"));
 });
