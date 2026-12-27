@@ -96,6 +96,13 @@ It holds (`allowed: false`) at the first of these, and `why` names it:
 Otherwise `allowed: true`, and `why` reads for example `red only from the scheduled remote run;
 the change matches none of its paths and reaches none of its 6 failing tests`.
 
+`decide` never raises: any exception, including one not listed in rules 1 to 7, returns
+`allowed: false` with the error in `why`. Once `redmain.holding` has found an open, holding episode,
+no exception from the verdict path (`decide`, reading or recording the verdict, matching it, or
+building the held text) may reach the `except (OSError, ValueError): return None` in
+`close.close_hold`, which means not held; it holds. An error verdict is reused like any other. One
+whose `episode`, `causes` or `head` could not be read never matches.
+
 The selector is the worktree's own, run as
 `<python> tools/affected_tests.py --repo <worktree> --json --hot-threshold 1000000 --changed P …`.
 The large threshold turns off hot-module narrowing (SPEC-0492), so the wider selection counts.
@@ -166,7 +173,8 @@ the area for later closes.
       `sentinel`, `cadence:integration`, `cadence:tui`, `cadence:fast-full`, an unknown job or a
       job whose command a gate runs; a third red source is recorded and counts.
 - [ ] A deferred source's green removes it, and the eligible remainder can allow a merge again.
-- [ ] Each undecidable case of rules 2 and 4 to 6 holds the close.
+- [ ] Each undecidable case of rules 2 and 4 to 6, and any unexpected error in the decision, holds
+      the close.
 - [ ] A verdict that no longer matches the episode, causes or head at `finish_close` holds the
       close, and `finish_close` starts no selector process.
 - [ ] The runner's main thread never runs the selector, and an unchanged held item runs it once.
@@ -182,7 +190,8 @@ the area for later closes.
     config with shared and unshared commands; each of rules 1 to 7 and the allowed case, on a temp
     git repo with a stub `tools/affected_tests.py` that records its calls; verdict reuse; the
     setting; `deferred_reds` through `on_red`, `on_green` and promotion; `close_train` ordering with
-    a held head.
+    a held head; a selector that cannot be started, and a `decide` that raises `ValueError` or
+    `OSError`, both hold the close through `close.close_hold`.
   - The same module runs the real selector once on this repo: `runner.py` as the changed path
     selects `tests/test_remote_workers_integration.py`.
   - Extend `tests/test_redmain_e2e.py`: during a `cadence:remote` episode, one item merges with
