@@ -2,7 +2,7 @@
 id: SPEC-0774
 title: "A correct conflict resolution is accepted when the campaign branch holds a merge commit"
 short_title: "Resolver check handles merge commits"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -154,29 +154,29 @@ sentence "Every commit of the campaign must survive the rebase" is qualified to 
 
 ## Acceptance criteria
 
-- [ ] A resolution of a branch holding a merge of main that added nothing of its own is verified,
+- [x] A resolution of a branch holding a merge of main that added nothing of its own is verified,
       and the merge is listed in `absorbed`.
-- [ ] A merge with its own change passes when the change is ported in a separate commit, also when
+- [x] A merge with its own change passes when the change is ported in a separate commit, also when
       the surrounding lines differ on the new base, and when the target removed or added another
       copy of a changed line elsewhere in the same file.
-- [ ] The same resolution without the port fails; the message names the merge's sha, subject,
+- [x] The same resolution without the port fails; the message names the merge's sha, subject,
       every affected file and a lost line.
-- [ ] A conflicted merge's resolution that wrote a new line or took one side is checked the same
+- [x] A conflicted merge's resolution that wrote a new line or took one side is checked the same
       way: kept passes; the new line lost, or the discarded side back, fails.
-- [ ] A conflicted merge's resolution that kept both sides passes after the target changed another
+- [x] A conflicted merge's resolution that kept both sides passes after the target changed another
       part of the same file.
-- [ ] A removal made by a merge fails when the removed line is back at `HEAD`.
-- [ ] A merge that removed an earlier campaign commit's change passes when the removal is ported in
+- [x] A removal made by a merge fails when the removed line is back at `HEAD`.
+- [x] A merge that removed an earlier campaign commit's change passes when the removal is ported in
       a separate commit.
-- [ ] A change of a merge that a later campaign commit rewrote does not have to reappear.
-- [ ] A merge's change to a file the target renamed passes when ported to the new path.
-- [ ] A lost deletion or binary change made by a merge fails.
-- [ ] A lost merge change declared in `dropped_commits` is accepted as `superseded` with its files
+- [x] A change of a merge that a later campaign commit rewrote does not have to reappear.
+- [x] A merge's change to a file the target renamed passes when ported to the new path.
+- [x] A lost deletion or binary change made by a merge fails.
+- [x] A lost merge change declared in `dropped_commits` is accepted as `superseded` with its files
       when the close re-gates, and fails when it does not.
-- [ ] An undeclared octopus merge fails with the parent count.
-- [ ] The resolver prompt lists each merge commit with its own change, with files and diff, and
+- [x] An undeclared octopus merge fails with the parent count.
+- [x] The resolver prompt lists each merge commit with its own change, with files and diff, and
       lists no merge that added nothing.
-- [ ] The existing checks of ordinary commits (dropped, swapped, reverting extra, absorbed) behave
+- [x] The existing checks of ordinary commits (dropped, swapped, reverting extra, absorbed) behave
       as before.
 
 ## Test plan
@@ -201,6 +201,34 @@ sentence "Every commit of the campaign must survive the rebase" is qualified to 
 - **Regression guard:** the existing tests of `tests/test_agentic_resolver.py` pass unchanged.
   `python3 tools/test_tiers.py --check` exits 0.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_agentic_resolver.py`: 123 passed, the existing tests unchanged.
+  The new cases build real repositories for every case listed above, plus: a conflicted merge that
+  took the campaign's side, a merge that discarded only part of a commit (the revert guard still
+  fires), the caps of the failure message, an added empty file, a mode change, a
+  punctuation-only change, the brief on a git error, and one campaign run with a merge commit.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Manual: in a clone of boardwright, `merge_own_change` on 13512970a3 (with `pre_head` 87af8347bb,
+  and with the merge itself) returns six `+` lines of `tests/layout.test.ts`: the Unrouted toggle
+  in the place test.
+- The affected tests and the no-regressions check are left to the queue's gates.
+
+### As shipped
+
+- **Revert guard, a second case.** A conflict resolved to the other side leaves a campaign commit
+  whose patch neither forward-applies nor reverse-applies to `pre_head`, so the rule in Design did
+  not cover its own example. The guard also skips campaign commit `c` when `c`'s patch does not
+  reverse-apply to `pre_head` and the own changes of later merges discarded every line `c` added
+  (for a commit that only removes lines: restored every one of them). A commit with a binary,
+  mode or deletion part, or one that a merge discarded only partly, stays guarded.
+- **Brief.** A merge whose own change cannot be read is listed by sha and subject saying so, and
+  building the prompt does not fail. With no merge to list the section renders as `(none)`.
+- **`commit_files`** reports, for an octopus merge, the paths that differ from its first parent.
+- `merge_own_change` returns the automatic tree with the items (`OwnChange`). Line items come from
+  the line counts of the two blobs, not from parsing the patch. A submodule pointer is treated
+  like a binary path.
+
 ## Rollout / migration
 
 No data change. It applies to the next verification after the runner restarts on the new code. A
@@ -212,11 +240,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

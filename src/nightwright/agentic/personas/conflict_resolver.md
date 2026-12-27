@@ -35,6 +35,17 @@ Use these meanings in your `strategy` values, not git's.
 
 {{landed}}
 
+## Changes made by merge commits
+
+A rebase drops merge commits. Each change listed here is what a merge commit of this campaign
+changed itself, beyond the automatic merge (the diff starts at that automatic merge, so it may
+show conflict markers). Port each one onto the rebased branch, in a replayed commit or a new one.
+Where a merge removed what an earlier campaign commit added, replay that commit without emptying
+it and remove the change in a later commit. `dropped_commits` is for a merge's change the target
+made obsolete.
+
+{{merge_changes}}
+
 ## Generated files (never hand-edit)
 
 {{regenerate}}
@@ -59,8 +70,8 @@ Use these meanings in your `strategy` values, not git's.
 7. If the two sides' intents contradict and no honest merge exists, run `git rebase --abort`
    and report `gave_up` with `questions`. Do not guess.
 
-Every commit of the campaign must survive the rebase: do not drop, squash or skip commits. The
-one exception: a commit whose intent the target already delivered a different way (a different
+Every commit of the campaign must survive the rebase (of a merge commit, its own changes
+listed above): do not drop, squash or skip commits. The one exception: a commit whose intent the target already delivered a different way (a different
 edit of the same lines), so that keeping it would be wrong. Do not port it. Run
 `git rebase --skip` for it (only for such a commit) and list it in `dropped_commits` with a
 one-sentence reason. Never use this to avoid a conflict you could resolve: the full gates run

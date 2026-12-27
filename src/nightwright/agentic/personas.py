@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -350,7 +351,7 @@ PLACEHOLDERS = ("campaign", "spec_id", "spec_rel_path", "spec_text", "worktree",
                 "loop", "loop_max", "context_files", "gate_results", "pending_brief",
                 "previous_verdicts", "diff", "test_files", "tests_touched", "changed_files",
                 "schema_text", "idea_text", "triage_input", "divergence_input", "rebase_target", "conflicts",
-                "campaign_diff", "base_diff", "landed", "regenerate", "template_text",
+                "campaign_diff", "base_diff", "landed", "merge_changes", "regenerate", "template_text",
                 "write_problems", "write_rules", "epic_text", "human_overrides", "flaky_history",
                 "packet_path", "review_mode", "marshal_input", "prior_findings",
                 "packet_loop", "collator_input", "packet_view",
@@ -921,7 +922,41 @@ def resolve_context(state, resolve, project_cfg) -> dict:
                       _cut(text, _RESOLVE_SPEC_MAX_LINES, f"git show {target_sha}:{path}"),
                       "```"]
     out["landed"] = "\n".join(lines) if lines else None
+    out["merge_changes"] = _merge_changes(worktree, fork, pre_head)
     return out
+
+
+def _merge_changes(worktree, fork, pre_head) -> str | None:
+    """SPEC-0774: each merge commit of the campaign with a change of its own (the rebase drops
+    it), with its files and diff; None when there is none. A merge that cannot be read, or has
+    more than two parents, is listed by sha and subject, and never fails the prompt."""
+    blocks = []
+    log = _git_text(worktree, "log", "-z", "--reverse", "--min-parents=2",
+                    "--format=%H%x09%P%x09%s", f"{fork}..{pre_head}")
+    for rec in filter(None, log.split("\0")):
+        sha, parents, subject = rec.split("\t", 2)
+        head = f"### Merge commit {sha[:10]} {subject}"
+        if len(parents.split()) > 2:
+            blocks.append(f"{head}\n\n{len(parents.split())} parents: its own change cannot "
+                          "be computed.")
+            continue
+        try:
+            change = git.merge_own_change(worktree, sha, pre_head)
+            if not change.items:
+                continue
+            paths = sorted({i.path for i in change.items})
+            diff = git.git(worktree, "--literal-pathspecs", "diff-tree", "-r", "-p",
+                           "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv",
+                           "--src-prefix=a/", "--dst-prefix=b/", change.tree, f"{sha}^{{tree}}",
+                           "--", *paths, binary=True).stdout.decode("utf-8", "replace")
+        except git.GitError:
+            blocks.append(f"{head}\n\nIts own change could not be read.")
+            continue
+        files = "\n".join(f"- {os.fsencode(p).decode('utf-8', 'replace')}" for p in paths)
+        hint = f"git show --remerge-diff {sha}"
+        blocks.append(f"{head}\n\n{files}\n\n```diff\n"
+                      f"{_cut(diff, _RESOLVE_DIFF_MAX_LINES, hint)}\n```")
+    return "\n\n".join(blocks) or None
 
 
 def persona_extra(state, persona, project_cfg) -> dict | None:

@@ -1768,3 +1768,370 @@ def test_adopted_resolver_a_human_moved_past_leaves_the_worktree_alone(live, mon
     st = _adopt_until(live, lambda s: _resolver_ends(live))
     assert st["state"] == "PARKED" and touched == []
     assert not live.ledger("rebase_resolved")
+
+
+# ---- merge commits on the campaign branch (SPEC-0774) ----------------------------------------
+
+def _text(*lines):
+    return "".join(f"{ln}\n" for ln in lines)
+
+
+M_BASE = _text("def one():", "    return None", "", "keep_a", "keep_b", "keep_c", "keep_d",
+               "keep_e", "keep_f", "", "def two():", "    return 2")
+
+
+def _edit(text, old, new):
+    assert old in text, old
+    return text.replace(old, new, 1)
+
+
+class Merged:
+    """`main` and `nw/x` off a base holding `files`. `commit` writes files (None deletes) and
+    commits on the current branch; `merge` merges main into nw/x with the given resolution and
+    records `pre`; `rebase` replays the branch on main's tip."""
+
+    def __init__(self, tmp_path, files):
+        self.r = tmp_path / "m"
+        self.r.mkdir()
+        _sh(self.r, "git init -q -b main && git config user.email t@t "
+                    "&& git config user.name t")
+        self.commit("base", files)
+        self.fork = self.sha()
+        _sh(self.r, "git checkout -q -b nw/x")
+
+    def sha(self, rev="HEAD"):
+        return _git(self.r, "rev-parse", rev)
+
+    def write(self, files):
+        for name, data in files.items():
+            path = self.r / name
+            if data is None:
+                path.unlink()
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data if isinstance(data, bytes) else data.encode())
+
+    def commit(self, msg, files):
+        self.write(files)
+        _git(self.r, "add", "-A")
+        _git(self.r, "commit", "-q", "--allow-empty", "-m", msg)
+        return self.sha()
+
+    def on_main(self, msg, files):
+        _git(self.r, "checkout", "-q", "main")
+        self.commit(msg, files)
+        _git(self.r, "checkout", "-q", "nw/x")
+
+    def merge(self, files=None, msg="Merge main into nw/x"):
+        self.fork = self.sha("main")
+        subprocess.run(["git", "merge", "--no-ff", "--no-commit", "main"], cwd=self.r,
+                       capture_output=True)
+        self.merged = self.commit(msg, files or {})
+        assert len(_git(self.r, "rev-list", "--parents", "-n", "1", "HEAD").split()) == 3
+        self.pre = self.merged
+        return self.merged
+
+    def rebase(self, *resolutions):
+        """Rebase onto main; each conflicted step takes the next of `resolutions`."""
+        self.pre = self.sha()
+        r = subprocess.run(["git", "rebase", "main"], cwd=self.r, capture_output=True)
+        queue = list(resolutions)
+        while r.returncode:
+            self.write(queue.pop(0))
+            _git(self.r, "add", "-A")
+            r = subprocess.run(["git", "rebase", "--continue"], cwd=self.r, capture_output=True,
+                               env={**os.environ, "GIT_EDITOR": "true"})
+        assert not queue
+
+    def check(self, **kw):
+        return G.verify_resolution(self.r, "nw/x", self.sha("main"), self.fork, self.pre, **kw)
+
+
+def _assert_lost(check, m, *needles):
+    assert check.failed, "verified although the merge's change is lost"
+    head = (f"merge commit {m.merged[:10]} (Merge main into nw/x) made changes of its own that "
+            "are missing after the resolution: ")
+    assert check.failed.startswith(head), check.failed
+    for needle in needles:
+        assert needle in check.failed, check.failed
+
+
+def _absorbed_merge(check, m):
+    assert check.failed is None, check.failed
+    assert m.merged in [a["sha"] for a in check.absorbed]
+
+
+def _own_change(tmp_path, *, content=None, main=None):
+    """A clean merge of main that also adds `extra_line` to app.txt."""
+    m = Merged(tmp_path, {"app.txt": M_BASE, "b.txt": "b\n"})
+    m.commit("mine", {"mine.txt": "mine\n"})
+    m.on_main("theirs", {"b.txt": "b\nmain\n", **(main or {})})
+    m.merge({"app.txt": content or _edit(M_BASE, "keep_c\n", "keep_c\nextra_line\n"),
+             "other.txt": "other_line\n"})
+    return m
+
+
+def test_merge_that_added_nothing_is_absorbed(tmp_path):
+    m = Merged(tmp_path, {"app.txt": M_BASE})
+    m.commit("mine", {"mine.txt": "mine\n"})
+    m.on_main("theirs", {"theirs.txt": "theirs\n"})
+    m.merge()
+    m.on_main("later", {"later.txt": "later\n"})
+    m.rebase()
+    _absorbed_merge(m.check(), m)
+    assert G.merge_own_change(m.r, m.merged, m.pre).items == []
+
+
+def test_merge_change_ported_with_drifted_context_passes(tmp_path):
+    m = _own_change(tmp_path)
+    drifted = _edit(M_BASE, "keep_c\nkeep_d\n", "keep_c2\nkeep_d2\n")
+    m.on_main("drift", {"app.txt": drifted})
+    m.rebase()
+    m.commit("port", {"app.txt": _edit(drifted, "keep_c2\n", "keep_c2\nextra_line\n"),
+                      "other.txt": "other_line\n"})
+    check = m.check()
+    _absorbed_merge(check, m)
+    assert [e["subject"] for e in check.extra] == ["port"]
+
+
+def test_merge_change_lost_names_merge_files_and_a_line(tmp_path):
+    m = _own_change(tmp_path)
+    m.on_main("later", {"later.txt": "later\n"})
+    m.rebase()
+    _assert_lost(m.check(), m, "app.txt: +extra_line", "other.txt: +other_line")
+    assert G.commit_files(m.r, [m.merged]) == ["app.txt", "other.txt"]
+
+
+def test_merge_lost_message_is_capped(tmp_path):
+    m = Merged(tmp_path, {"base.txt": "base\n"})
+    m.commit("mine", {"mine.txt": "mine\n"})
+    m.on_main("theirs", {"theirs.txt": "theirs\n"})
+    m.merge({f"n{i:02}.txt": f"line_{i:02}_" + "x" * 100 + "\n" for i in range(12)})
+    m.rebase()
+    failed = m.check().failed
+    assert all(f"n{i:02}.txt" in failed for i in range(10)) and "n10.txt" not in failed
+    assert failed.endswith("; 2 more file(s)") and failed.count(": +line_") == 3
+    assert "+line_00_" + "x" * 72 + ";" in failed                       # cut at 80 characters
+
+
+def test_merge_added_line_passes_after_target_removed_another_copy(tmp_path):
+    m = _own_change(tmp_path, content=_edit(M_BASE, "keep_c\n", "keep_c\n    return None\n"))
+    moved = _edit(M_BASE, "    return None\n", "    pass\n")
+    m.on_main("drop a copy", {"app.txt": moved})
+    m.rebase()
+    check = m.check()
+    _assert_lost(check, m, "app.txt: +    return None")
+    m.commit("port", {"app.txt": _edit(moved, "keep_c\n", "keep_c\n    return None\n"),
+                      "other.txt": "other_line\n"})
+    _absorbed_merge(m.check(), m)
+
+
+def test_merge_removal_passes_after_target_added_another_copy(tmp_path):
+    base = _text("a_line", "dup_line", "b1", "b2", "b3", "b4", "b5", "b6", "c_line")
+    m = Merged(tmp_path, {"app.txt": base})
+    m.commit("mine", {"mine.txt": "mine\n"})
+    m.on_main("theirs", {"theirs.txt": "theirs\n"})
+    m.merge({"app.txt": _edit(base, "dup_line\n", "")})
+    more = base + "dup_line\n"
+    m.on_main("add a copy", {"app.txt": more})
+    m.rebase()
+    _assert_lost(m.check(), m, "app.txt: -dup_line")             # the removed line is back
+    m.commit("port", {"app.txt": _edit(more, "dup_line\n", "")})
+    _absorbed_merge(m.check(), m)
+
+
+def _conflicted_merge(tmp_path, resolution):
+    base = _text("top", "f1", "f2", "f3", "line_c", "g1", "g2", "g3", "bottom")
+    m = Merged(tmp_path, {"app.txt": base})
+    m.commit("mine", {"app.txt": _edit(base, "line_c", "line_branch")})
+    target = _edit(base, "line_c", "line_main")
+    m.on_main("theirs", {"app.txt": target})
+    m.merge({"app.txt": _edit(base, "line_c", resolution)})
+    return m, target
+
+
+@pytest.mark.parametrize("resolution,lost", [
+    ("line_branch line_main", "+line_branch line_main"),        # wrote a new line
+    ("line_main", "-line_branch"),                              # took one side
+])
+def test_conflicted_merge_resolution(tmp_path, resolution, lost):
+    m, target = _conflicted_merge(tmp_path, resolution)
+    bad = {"app.txt": _edit(target, "line_main", "line_branch")}
+    good = {"app.txt": _edit(target, "line_main", resolution)}
+    m.on_main("later", {"later.txt": "later\n"})
+    pre = m.sha()
+    m.rebase(bad)                                               # the discarded side is back
+    # "took one side": the line lost is the discarded one, back at HEAD
+    _assert_lost(m.check(), m, "app.txt: " + ("-line_branch" if lost[0] == "-" else lost))
+    _git(m.r, "reset", "-q", "--hard", pre)
+    # the campaign commit is replayed as it was; the port is a commit of its own
+    m.rebase(bad)
+    m.commit("port", good)
+    check = m.check()
+    assert check.failed is None, check.failed                   # passes the revert guard too
+    assert m.merged in [a["sha"] for a in check.absorbed]
+
+
+def test_conflicted_merge_that_took_the_campaign_side(tmp_path):
+    m, target = _conflicted_merge(tmp_path, "line_branch")
+    pre = m.sha()
+    m.on_main("later", {"later.txt": "later\n"})
+    m.rebase({"app.txt": _edit(target, "line_main", "line_branch")})
+    _absorbed_merge(m.check(), m)
+    _git(m.r, "reset", "-q", "--hard", pre)
+    m.rebase({"app.txt": _edit(target, "line_main", "line_branch\nline_main")})
+    _assert_lost(m.check(), m, "app.txt: -line_main")
+
+
+def test_revert_guard_stays_for_a_commit_a_merge_only_partly_discarded(tmp_path):
+    base = _text("a_line", "b1", "b2", "b3", "b4", "b5", "b6", "c_line")
+    m = Merged(tmp_path, {"app.txt": base})
+    both = _edit(base, "b3\n", "b3\nkept_line\ndropped_line\n")
+    m.commit("add two lines", {"app.txt": both})
+    m.on_main("theirs", {"theirs.txt": "theirs\n"})
+    m.merge({"app.txt": _edit(both, "dropped_line\n", "")})
+    m.rebase()
+    m.commit("port", {"app.txt": base})
+    assert "reverts campaign commit" in m.check().failed
+
+
+def test_conflicted_merge_that_kept_both_sides_passes_on_a_moved_target(tmp_path):
+    m, target = _conflicted_merge(tmp_path, "line_branch\nline_main")
+    moved = _edit(target, "bottom", "bottom_moved")
+    m.on_main("elsewhere", {"app.txt": moved})
+    assert G.merge_own_change(m.r, m.merged, m.sha()).items == []
+    m.rebase({"app.txt": _edit(moved, "line_main", "line_branch\nline_main")})
+    _absorbed_merge(m.check(), m)
+
+
+def test_merge_that_removed_a_campaign_commits_change_ported_separately(tmp_path):
+    base = _text("a_line", "b1", "b2", "b3", "b4", "b5", "b6", "c_line")
+    m = Merged(tmp_path, {"app.txt": base})
+    m.commit("add a line", {"app.txt": _edit(base, "b3\n", "b3\nadded_line\n")})
+    m.on_main("theirs", {"theirs.txt": "theirs\n"})
+    m.merge({"app.txt": base})
+    m.on_main("later", {"later.txt": "later\n"})
+    m.rebase()
+    _assert_lost(m.check(), m, "app.txt: -added_line")
+    m.commit("port", {"app.txt": base})
+    check = m.check()
+    _absorbed_merge(check, m)
+    assert [e["subject"] for e in check.extra] == ["port"]
+
+
+def test_merge_change_rewritten_by_a_later_commit_need_not_reappear(tmp_path):
+    m = _own_change(tmp_path)
+    m.commit("rewrite", {"app.txt": _edit(M_BASE, "keep_c\n", "keep_c\nbetter_line\n"),
+                         "other.txt": None})
+    final = (m.r / "app.txt").read_text()
+    m.on_main("later", {"later.txt": "later\n"})
+    assert G.merge_own_change(m.r, m.merged, m.sha()).items == []
+    # the replayed rewrite meets the base without the merge's line
+    m.rebase({"app.txt": final})
+    check = m.check()
+    assert check.failed is None, check.failed
+    assert m.merged in [a["sha"] for a in check.absorbed]
+
+
+def test_merge_change_to_a_file_the_target_renamed(tmp_path):
+    m = _own_change(tmp_path)
+    m.on_main("rename", {"app.txt": None, "moved.txt": M_BASE})
+    m.rebase()
+    m.commit("add", {"other.txt": "other_line\n"})
+    _assert_lost(m.check(), m, "app.txt: +extra_line")
+    m.commit("port", {"moved.txt": _edit(M_BASE, "keep_c\n", "keep_c\nextra_line\n")})
+    _absorbed_merge(m.check(), m)
+
+
+def test_merge_lost_deletion_binary_mode_and_empty_file(tmp_path):
+    m = Merged(tmp_path, {"gone.txt": "gone\n", "blob.bin": b"\0\1old", "run.sh": "run\n"})
+    m.commit("mine", {"mine.txt": "mine\n"})
+    m.on_main("theirs", {"theirs.txt": "theirs\n"})
+    (m.r / "run.sh").chmod(0o755)
+    m.merge({"gone.txt": None, "blob.bin": b"\0\1new", "empty.txt": ""})
+    m.rebase()
+    check = m.check()
+    _assert_lost(check, m, *(f"{n} (file content, mode or deletion)"
+                             for n in ("gone.txt", "blob.bin", "run.sh", "empty.txt")))
+    (m.r / "run.sh").chmod(0o755)
+    m.commit("port", {"gone.txt": None, "blob.bin": b"\0\1new", "empty.txt": ""})
+    _absorbed_merge(m.check(), m)
+
+
+def test_merge_punctuation_only_change_asks_for_nothing(tmp_path):
+    m = _own_change(tmp_path, content=M_BASE + "}\n")
+    assert [i.path for i in G.merge_own_change(m.r, m.merged, m.pre).items] == ["other.txt"]
+
+
+def test_merge_declared_drop_is_superseded(tmp_path):
+    m = _own_change(tmp_path)
+    m.rebase()
+    declared = [(m.merged[:12], "made obsolete")]
+    check = m.check(declared_dropped=declared)
+    assert check.failed is None, check.failed
+    assert [(e["sha"], e["reason"]) for e in check.superseded] == [(m.merged, "made obsolete")]
+    assert G.commit_files(m.r, [m.merged]) == ["app.txt", "other.txt"]
+    _assert_lost(m.check(), m)          # not declared (the close does not re-gate)
+
+
+def test_octopus_merge_fails_unless_declared(tmp_path):
+    m = Merged(tmp_path, {"base.txt": "base\n"})
+    m.commit("mine", {"mine.txt": "mine\n"})
+    for side in ("s1", "s2"):
+        _sh(m.r, f"git checkout -q -b {side} main && " + _commit_file(f"{side}.txt"))
+    _sh(m.r, "git checkout -q nw/x && git merge -q --no-ff -m octopus s1 s2")
+    merged = m.sha()
+    m.on_main("later", {"later.txt": "later\n"})
+    _git(m.r, "rebase", "-q", "main")
+    m.pre = merged
+    assert m.check().failed == (f"merge commit {merged[:10]} (octopus) has 3 parents and cannot "
+                                "be checked")
+    check = m.check(declared_dropped=[(merged, "r")])
+    assert check.failed is None, check.failed
+    assert G.commit_files(m.r, [merged]) == ["s1.txt", "s2.txt"]
+
+
+def test_resolver_prompt_lists_merges_with_their_own_change(tmp_path, monkeypatch):
+    m = _own_change(tmp_path)
+    m.on_main("plain", {"plain.txt": "plain\n"})
+    m.merge(msg="Merge that added nothing")
+    pre = m.sha()
+    m.on_main("later", {"later.txt": "later\n"})
+    first = _git(m.r, "log", "--format=%H", "--grep=^Merge main into", "nw/x")
+    state = {"repo": {"worktree": str(m.r)}, "spec": {}}
+    resolve = {"fork": _git(m.r, "merge-base", "main", pre), "pre_head": pre,
+               "target_sha": m.sha("main"), "conflicts": ["app.txt"]}
+    # the range starts at the first merge's base so that it holds both merges
+    resolve["fork"] = _git(m.r, "rev-parse", f"{first}^2")
+    text = PS.resolve_context(state, resolve, {})["merge_changes"]
+    assert f"Merge commit {first[:10]} Merge main into nw/x" in text
+    assert "- app.txt" in text and "- other.txt" in text and "+extra_line" in text
+    assert "Merge that added nothing" not in text
+    none = {**resolve, "fork": first}
+    assert PS.resolve_context(state, none, {})["merge_changes"] is None
+
+    def broken(*a, **kw):
+        raise G.GitError(["git", "merge-tree"], 129, "unknown option")
+    monkeypatch.setattr(PS.git, "merge_own_change", broken)
+    text = PS.resolve_context(state, resolve, {})["merge_changes"]
+    assert first[:10] in text and "could not be read" in text
+
+
+def test_campaign_with_a_merge_commit_is_resolved_and_merged(tmp_path, monkeypatch):
+    port = "printf 'toggle_on\\n' > toggle.txt && git add toggle.txt && git commit -q -m port"
+    w = basic(tmp_path, monkeypatch,
+              resolver(shell=(CONTINUE, port), edits=True))
+    w.open_and_conflict(main_edit=False)
+    wt = w.st()["repo"]["worktree"]
+    w.drive(lambda s: s["state"] == "REVIEWING")
+    _write(w.repo, "side.txt", "side\n")
+    _git(w.repo, "add", "-A")
+    _git(w.repo, "commit", "-q", "-m", "side")
+    _sh(wt, "git merge -q --no-ff --no-commit main && echo toggle_on > toggle.txt "
+            "&& git add toggle.txt && git commit -q -m 'Merge main into the campaign'")
+    merged = _git(wt, "rev-parse", "HEAD")
+    w.main_conflict()
+    ev, = _merged(w)
+    assert merged in [c["sha"] for c in ev["absorbed_commits"]]
+    assert (w.repo / "toggle.txt").read_text() == "toggle_on\n"
+    assert (w.repo / "src" / "app.py").read_text() == APP_MERGED

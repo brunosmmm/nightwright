@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -553,6 +554,25 @@ def _patch_applies(worktree, commit, tree, reverse) -> bool:
     return False
 
 
+def _already_undone(worktree, commit, pre_head, merges) -> bool:
+    """Whether the branch had undone `commit` by `pre_head` (SPEC-0774), so that undoing it again
+    after the rebase loses nothing: its patch forward-applies there and does not reverse-apply,
+    or a later merge of `merges` (`(sha, own-change items)`) discarded every line it added (for a
+    removal, restored every line it removed), as a conflict resolved to the other side does."""
+    if _patch_applies(worktree, commit, pre_head, reverse=True):
+        return False
+    if _patch_applies(worktree, commit, pre_head, reverse=False):
+        return True
+    own = _own_items(worktree, commit, f"{commit}^^{{tree}}")
+    if any(i.kind not in ("+", "-") for i in own):
+        return False
+    kind, undo = ("+", "-") if any(i.kind == "+" for i in own) else ("-", "+")
+    lines = {(i.path, i.line) for i in own if i.kind == kind}
+    gone = {(i.path, i.line) for sha, items in merges if is_ancestor(worktree, commit, sha)
+            for i in items if i.kind == undo}
+    return bool(lines) and lines <= gone
+
+
 def _is_empty(worktree, commit) -> bool:
     return git(worktree, "rev-parse", f"{commit}^{{tree}}").stdout \
         == git(worktree, "rev-parse", f"{commit}^^{{tree}}").stdout
@@ -564,13 +584,237 @@ def _commit_entry(worktree, sha) -> dict:
 
 
 def commit_files(worktree, shas) -> list:
-    """Sorted paths the commits `shas` touch (SPEC-0259: the files of a dropped commit)."""
+    """Sorted paths the commits `shas` touch (SPEC-0259: the files of a dropped commit). For a
+    two-parent merge, the paths where its tree differs from the automatic merge (SPEC-0774); for
+    an octopus merge, the paths that differ from its first parent."""
     paths: set = set()
     for sha in shas:
+        parents = commit_parents(worktree, sha)
+        if len(parents) == 2:
+            trees = [auto_merge_tree(worktree, sha), f"{sha}^{{tree}}"]
+        elif parents[2:]:
+            trees = [parents[0], sha]
+        else:
+            trees = ["--root", sha]
         out = git(worktree, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z",
-                  "--root", sha, binary=True).stdout
+                  "--no-renames", *trees, binary=True).stdout
         paths.update(p.decode("utf-8", "replace") for p in out.split(b"\0") if p)
     return sorted(paths)
+
+
+# ---- a merge commit's own change (SPEC-0774) ----------------------------------------------
+
+_GITLINK = "160000"
+
+
+@dataclass(frozen=True)
+class OwnItem:
+    """One piece of a merge commit's own change. `kind` is `+` or `-` (a line the merge holds
+    more or fewer times than the automatic tree: `a` times there, `m` times in the merge), or the
+    entry kinds `binary`, `deleted`, `mode` and `added` (an empty file). `entry` is the merge's
+    `(mode, oid)` of the path, None for a deletion."""
+    path: str
+    kind: str
+    entry: tuple | None
+    line: bytes = b""
+    a: int = 0
+    m: int = 0
+
+
+@dataclass
+class OwnChange:
+    """`tree` is the automatic merge of the two parents, `items` what the branch still carried."""
+    tree: str
+    items: list = field(default_factory=list)
+
+
+def commit_parents(worktree, commit) -> list[str]:
+    return git(worktree, "rev-list", "--parents", "-n", "1", commit).stdout.split()[1:]
+
+
+def auto_merge_tree(worktree, merge) -> str:
+    """The tree git's automatic merge of the two parents of `merge` writes, conflict markers and
+    all (what `git show --remerge-diff` computes). Exit 1 means conflicts; anything else but 0
+    raises `GitError` (fail closed)."""
+    cmd = ("-c", "merge.conflictStyle=merge", "merge-tree", "--write-tree",
+           *commit_parents(worktree, merge))
+    r = git(worktree, *cmd, check=False)
+    lines = r.stdout.splitlines()
+    if r.returncode not in (0, 1) or not lines:
+        raise GitError(["git", *cmd], r.returncode, _tail(r.stderr or r.stdout))
+    return lines[0].strip()
+
+
+def _nul_fields(worktree, *args) -> list[str]:
+    out = git(worktree, *args, binary=True).stdout
+    return [os.fsdecode(f) for f in out.split(b"\0") if f]
+
+
+class _TreeView:
+    """Lookups of the paths of `merge` in another tree, following files renamed since."""
+
+    def __init__(self, worktree, merge, tree):
+        self.worktree = worktree
+        self.entries: dict = {}             # path -> (mode, oid)
+        for rec in _nul_fields(worktree, "ls-tree", "-r", "-z", "--full-tree", tree):
+            meta, path = rec.split("\t", 1)
+            mode, _type, oid = meta.split()
+            self.entries[path] = (mode, oid)
+        self.renames: dict = {}
+        fields = iter(_nul_fields(worktree, "diff-tree", "-r", "-z", "-M", "--name-status",
+                                  f"{merge}^{{tree}}", f"{tree}^{{tree}}"))
+        for status in fields:
+            path = next(fields)
+            if status.startswith("R"):
+                self.renames[path] = next(fields)
+        self._counts: dict = {}
+
+    def entry(self, path):
+        return self.entries.get(self.renames.get(path, path))
+
+    def counts(self, path) -> Counter:
+        entry = self.entry(path)
+        if entry is None or entry[0] == _GITLINK:
+            return Counter()
+        if entry[1] not in self._counts:
+            self._counts[entry[1]] = _line_counts(self.worktree, entry[1])
+        return self._counts[entry[1]]
+
+
+def _line_counts(worktree, oid) -> Counter:
+    lines = git(worktree, "cat-file", "blob", oid, binary=True).stdout.split(b"\n")
+    if lines[-1] == b"":
+        lines.pop()
+    return Counter(lines)
+
+
+def _countable(line: bytes, parents) -> bool:
+    """False for a conflict marker line `merge-tree` wrote and for a line without a letter or
+    digit: neither says anything a merge commit has to keep."""
+    text = line.decode("utf-8", "replace").rstrip("\r")
+    if text == "=======":
+        return False
+    if text[:8] in ("<<<<<<< ", ">>>>>>> ") and \
+            any(text[8:] == p or text[8:].startswith(p + ":") for p in parents):
+        return False
+    return any(ch.isalnum() for ch in text)
+
+
+def _own_items(worktree, merge, tree) -> list:
+    """Every `OwnItem` of the difference between the automatic `tree` and `merge`'s tree."""
+    raw = _nul_fields(worktree, "diff-tree", "-r", "-z", "--no-renames", "--full-index",
+                      tree, f"{merge}^{{tree}}")
+    if not raw:
+        return []
+    binary = set()
+    for rec in _nul_fields(worktree, "diff-tree", "-r", "-z", "--numstat", "--no-renames",
+                           "--no-ext-diff", "--no-textconv", tree, f"{merge}^{{tree}}"):
+        added, _deleted, path = rec.split("\t", 2)
+        if added == "-":
+            binary.add(path)
+    parents = commit_parents(worktree, merge)
+    items = []
+    for meta, path in zip(raw[0::2], raw[1::2]):
+        old_mode, new_mode, old_oid, new_oid, status = meta.lstrip(":").split()
+        if status == "D":
+            items.append(OwnItem(path, "deleted", None))
+            continue
+        entry = (new_mode, new_oid)
+        if status != "A" and old_mode != new_mode:
+            items.append(OwnItem(path, "mode", entry))
+        if status != "A" and old_oid == new_oid:
+            continue
+        if path in binary or new_mode == _GITLINK or (status != "A" and old_mode == _GITLINK):
+            items.append(OwnItem(path, "binary", entry))
+            continue
+        before = Counter() if status == "A" else _line_counts(worktree, old_oid)
+        after = _line_counts(worktree, new_oid)
+        if status == "A" and not after:
+            items.append(OwnItem(path, "added", entry))
+        for line in dict.fromkeys([*after, *before]):
+            a, m = before[line], after[line]
+            if a != m and _countable(line, parents):
+                items.append(OwnItem(path, "+" if m > a else "-", entry, line, a, m))
+    return items
+
+
+def _item_holds(view, item, bound) -> bool:
+    """Whether the tree of `view` holds `item`; `bound` is the least (`+`) or most (`-`) number
+    of times its line may occur there."""
+    entry = view.entry(item.path)
+    if entry == item.entry:
+        return True
+    if item.kind == "+":
+        return view.counts(item.path)[item.line] >= bound
+    if item.kind == "-":
+        return view.counts(item.path)[item.line] <= bound
+    if item.kind == "mode":
+        return entry is not None and entry[0] == item.entry[0]
+    if item.kind == "added":
+        return entry is not None
+    return False            # `binary` and `deleted` hold only as the same (or absent) entry
+
+
+def merge_own_change(worktree, merge, pre_head) -> OwnChange:
+    """The own change of the two-parent commit `merge` (SPEC-0774): what its tree changed from
+    the automatic merge of its parents, cut to the part `pre_head` still carried. Something the
+    branch rewrote afterwards is left out: that commit is checked in its own right."""
+    tree = auto_merge_tree(worktree, merge)
+    items = _own_items(worktree, merge, tree)
+    if items:
+        view = _TreeView(worktree, merge, pre_head)
+        items = [i for i in items if _item_holds(view, i, i.m)]
+    return OwnChange(tree, items)
+
+
+def _lost_items(worktree, merge, items, target_sha) -> list:
+    """The `items` of `merge` that `HEAD` does not hold. The merge's version sits on the old
+    base, so a line's count is judged against the rebase target's: a copy the target removed or
+    added elsewhere in the file does not reject a correct port."""
+    if not items:
+        return []
+    head = _TreeView(worktree, merge, rev_parse(worktree))
+    target = _TreeView(worktree, merge, target_sha)
+    lost = []
+    for i in items:
+        bound = i.m
+        if i.kind in "+-" and head.entry(i.path) != i.entry:
+            t = target.counts(i.path)[i.line]
+            bound = min(i.m, t + (i.m - i.a)) if i.kind == "+" else max(i.m, t - (i.a - i.m))
+        if not _item_holds(head, i, bound):
+            lost.append(i)
+    return lost
+
+
+_LOST_MAX_FILES = 10
+_LOST_MAX_LINES = 3
+_LOST_LINE_MAX_CHARS = 80
+
+
+def _shown(text) -> str:
+    raw = text if isinstance(text, bytes) else os.fsencode(text)
+    return raw.decode("utf-8", "replace")
+
+
+def _describe_lost(lost) -> str:
+    """`<path>: <+|-><line>; …`: every file up to 10 and then a count, at most 3 lines quoted."""
+    by_path: dict = {}
+    for i in lost:
+        by_path.setdefault(i.path, []).append(i)
+    parts, quoted = [], 0
+    for path, items in list(by_path.items())[:_LOST_MAX_FILES]:
+        lines = [i for i in items if i.kind in "+-"]
+        if not lines:
+            parts.append(f"{_shown(path)} (file content, mode or deletion)")
+            continue
+        take = lines[:1] if quoted < _LOST_MAX_LINES else []
+        quoted += len(take)
+        parts.append(f"{_shown(path)}: " + ", ".join(
+            i.kind + _shown(i.line)[:_LOST_LINE_MAX_CHARS] for i in take) if take
+            else _shown(path))
+    if len(by_path) > _LOST_MAX_FILES:
+        parts.append(f"{len(by_path) - _LOST_MAX_FILES} more file(s)")
+    return "; ".join(parts)
 
 
 def verify_resolution(worktree, branch, target_sha, fork, pre_head,
@@ -579,8 +823,10 @@ def verify_resolution(worktree, branch, target_sha, fork, pre_head,
     failed check, None when the branch is attached, rebased onto `target_sha`, still accounts
     for every campaign commit and is tracked-clean. A campaign commit is accounted for when
     range-diff pairs it, `git cherry` finds it in the target, it was empty, or its change
-    reverse-applies to `HEAD` (absorbed). New unpaired commits are allowed (`extra`) unless one
-    reverts a campaign commit. SPEC-0259: `declared_dropped` is `(sha, reason)` pairs the resolver
+    reverse-applies to `HEAD` (absorbed). A merge commit (SPEC-0774) is accounted for when `HEAD`
+    holds its own change (`merge_own_change`), which is none for a plain merge of the target. New
+    unpaired commits are allowed (`extra`) unless one reverts a campaign commit the branch had
+    not already undone at `pre_head`. SPEC-0259: `declared_dropped` is `(sha, reason)` pairs the resolver
     declared superseded; a commit nothing else accounts for is accepted on that declaration
     (`superseded`), an undeclared one still fails."""
     def fail(why):
@@ -623,7 +869,26 @@ def verify_resolution(worktree, branch, target_sha, fork, pre_head,
             declared.setdefault(full, reason)
     absorbed, superseded = [], []
     guarded = []                        # (old campaign sha, commit whose patch to guard)
+    merges = []                         # (two-parent merge sha, its own-change items)
     for c in old_commits:
+        parents = commit_parents(worktree, c)
+        if len(parents) > 1:            # a rebase never replays a merge commit (SPEC-0774)
+            if len(parents) == 2:
+                items = merge_own_change(worktree, c, pre_head).items
+                merges.append((c, items))
+                lost = _lost_items(worktree, c, items, target_sha)
+                if not lost:
+                    absorbed.append(_commit_entry(worktree, c))
+                    continue
+            if c in declared:
+                superseded.append({**_commit_entry(worktree, c), "reason": declared[c]})
+                continue
+            subject = _commit_entry(worktree, c)["subject"]
+            if len(parents) > 2:
+                return fail(f"merge commit {c[:10]} ({subject}) has {len(parents)} parents and "
+                            "cannot be checked")
+            return fail(f"merge commit {c[:10]} ({subject}) made changes of its own that are "
+                        f"missing after the resolution: {_describe_lost(lost)}")
         empty = _is_empty(worktree, c)
         if c in paired:
             # a resolution may have rewritten the patch (`!`): guard the new one, which is
@@ -646,7 +911,8 @@ def verify_resolution(worktree, branch, target_sha, fork, pre_head,
     for e in added:
         for c, patch in guarded:
             if _patch_applies(worktree, patch, f"{e}^", reverse=True) \
-                    and _patch_applies(worktree, patch, e, reverse=False):
+                    and _patch_applies(worktree, patch, e, reverse=False) \
+                    and not _already_undone(worktree, c, pre_head, merges):
                 return fail(f"extra commit {e[:10]} ({_commit_entry(worktree, e)['subject']}) "
                             f"reverts campaign commit {c[:10]}")
         extra.append(_commit_entry(worktree, e))
