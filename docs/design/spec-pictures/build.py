@@ -1,6 +1,6 @@
 """Build the mockup: the Ideas page mockup with pictures in it.
 
-    python3 docs/design/spec-pictures/build.py DATA.json SCREEN.jpg OUT.html
+    python3 docs/design/spec-pictures/build.py DATA.json SCREEN.jpg OUT.html [AGENTS.js]
 
 The data holds real idea text of every project, so neither it nor the built page is committed."""
 import base64
@@ -32,6 +32,8 @@ for old, new in JS:
     js = js.replace(old, new)
 screen = "data:image/jpeg;base64," + base64.b64encode(pathlib.Path(sys.argv[2]).read_bytes()).decode()
 lib = (here / "pictures.js").read_text() + (here / "pictures-draw.js").read_text().replace('"use strict";', "")
+if len(sys.argv) > 4:
+    lib += pathlib.Path(sys.argv[4]).read_text()
 cut = js.index("addEventListener(\"hashchange\", route); route();")
 js = js[:cut] + f'const SCREEN_IMG = "{screen}";\n' + lib.replace('"use strict";', "") + js[cut:]
 for mark, text in (("/*APPCSS*/", css.read_text()), ("/*APPJS*/", js),
@@ -39,7 +41,7 @@ for mark, text in (("/*APPCSS*/", css.read_text()), ("/*APPJS*/", js),
     page = page.replace(mark, text, 1)
 note = '<span class="mocknote muted">mockup, real ideas from Dec 27</span>'
 assert page.count(note) == 1
-page = page.replace(note, """<span class="mocknote muted">mockup, try: <button class="ref" data-map="system">system map</button>,
+page = page.replace(note, """<span class="mocknote muted">mockup, try: <button class="ref" data-map="system">system map</button>, <button class="ref" data-map="agents">pictures by agents</button>,
 <a class="ref" data-ref="IDEA-1732" href="#/ideas/IDEA-1732">design change</a>, <a class="ref" data-ref="IDEA-1860" href="#/ideas/IDEA-1860">behavior</a>,
 <a class="ref" data-ref="IDEA-1736" href="#/ideas/IDEA-1736">sketch</a>, <a class="ref" data-ref="IDEA-1840" href="#/ideas/IDEA-1840">no picture</a></span>""")
 page = page.replace("</style></head>", (here / "pictures.css").read_text() + "</style></head>", 1)

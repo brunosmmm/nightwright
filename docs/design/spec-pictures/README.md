@@ -16,3 +16,12 @@ How much is shown:
 
 The maps are hand-picked main connections, checked against the imports in the code on 2026-12-27: drawing every import
 makes every part depend on every other. Built pages hold real idea text, so `built.html` is not committed.
+
+## Pictures written by agents
+
+`agent_pictures.py` turns pictures that agents wrote as YAML into the page's data, and `layout.py` places the boxes, because
+the authors give no positions. The header link "pictures by agents" shows them uncorrected, each with the result of a
+separate fact check (`checked.json` beside the output file).
+
+    python3 agent_pictures.py AGENTS.js DATA.json NNNN.yaml ...
+    python3 build.py DATA.json SCREEN.jpg built.html AGENTS.js

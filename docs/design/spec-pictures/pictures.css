@@ -6,7 +6,7 @@
 .g svg { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
 .w { fill: none; stroke: var(--fg); stroke-width: 1.4; stroke-linejoin: round; } .tp { fill: var(--fg); }
 .w.dimw { stroke: var(--grey); opacity: .6; } .tp.dimw { fill: var(--grey); opacity: .6; } .lb.dimw { opacity: .75; }
-.lb { position: absolute; font-size: .78rem; line-height: 1.15; color: var(--muted); white-space: nowrap; pointer-events: none; }
+.lb { position: absolute; z-index: 1; font-size: .78rem; line-height: 1.15; color: var(--muted); white-space: nowrap; pointer-events: none; }
 .lb.vt { transform: translate(6px, -100%); } .lb.hz { transform: translate(-50%, -100%); }
 .bx { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: .15rem; text-align: left; padding: .55rem .7rem; border: 1.5px solid var(--grey); border-radius: 8px; background: var(--bg); font-size: .86rem; line-height: 1.3; min-width: 0; overflow-wrap: anywhere; }
 .bx b { font-size: .95rem; font-weight: 600; } .bx span { color: var(--muted); } .bx code { font-size: .76rem; color: var(--muted); } .bx i { font-style: normal; color: var(--muted); font-size: .8rem; }
@@ -14,7 +14,11 @@
 .bx.ent { padding: 0; } .bx.ent b { padding: .45rem .7rem 0; } .bx.ent i { padding: 0 .7rem .4rem; } .bx.ent ul { align-self: stretch; margin: 0; padding: .4rem .7rem .5rem; list-style: none; border-top: 1px solid var(--line); background: var(--card); }
 .bx.dim { border-color: var(--line); background: none; } .bx.dim b { font-weight: 400; color: var(--muted); }
 .bx.mk { background: var(--c-time-1); border: 2.5px solid var(--c-time-4); } .bx.mk span { color: var(--fg); } .bx.mk-removed b { text-decoration: line-through; } .bx.mk-removed { border-style: dashed; }
-.g.chg { row-gap: 3rem; column-gap: 3.2rem; }
+.g.half { grid-template-columns: repeat(calc(var(--n) * 2), minmax(0, 1fr)); column-gap: 1.6rem; }
+.g.half .bx { margin: 0 .5rem; }
+.g.half.chain { min-width: calc(var(--n) * 14rem); } .g.half.chain .bx { margin: 0 2.2rem; }
+.ord .hot { border-bottom-width: 3px; }
+.g.chg { row-gap: 3.2rem; } .g.chg:not(.half) { column-gap: 3.2rem; }
 .bx em { display: inline-block; white-space: nowrap; font-style: normal; font-size: .74rem; font-weight: 600; line-height: 1.2rem; padding: 0 .45rem; border-radius: 3px; background: var(--c-time-3); color: var(--fg); }
 .bx.mk-new em { background: var(--fg); color: var(--card); }
 .bx u { text-decoration: none; font-size: .8rem; font-weight: 600; color: var(--c-ok); }
@@ -30,5 +34,8 @@ button.bx:hover { border-color: var(--fg); } button.bx[aria-current] { border: 2
 .second { margin-top: 1.1rem; border-top: 1px solid var(--line); padding-top: .5rem; } .second summary { cursor: pointer; min-height: 28px; font-weight: 600; } .second summary span { font-weight: 400; margin-left: .4rem; } .second img { width: 100%; margin-top: .6rem; border: 1px solid var(--line); border-radius: 6px; display: block; }
 .mapv { padding: 1.25rem 2rem 3rem; max-width: 72rem; } .mapv .mt { display: flex; flex-wrap: wrap; gap: .3rem 1.5rem; align-items: baseline; } .mapv h1 { font-size: 1.35rem; margin: 0; } .mapv > p { margin: .3rem 0 1.4rem; }
 .pw { margin-top: 1.75rem; border-top: 1px solid var(--line); padding-top: 1rem; max-width: 44rem; } .pw h2 { font-size: 1.1rem; margin: 0 0 .5rem; } .pw h3 { font-size: .95rem; margin: .9rem 0 .2rem; } .pw ul { list-style: none; margin: 0; padding: 0; }
+.ags section { border-top: 1px solid var(--line); padding: 1.1rem 0 1.8rem; max-width: 50rem; } .ags section > h2 { font-size: 1.15rem; margin: 0; } .ags section > p { margin: 0 0 1rem; } .ags .pic + .pic { margin-top: 2.2rem; } .ags .pic h2 { font-size: 1.02rem; } .ags ul { list-style: none; padding: 0; margin: .6rem 0 0; }
+.ags .ck { border-left: 3px solid var(--grey); padding-left: .7rem; }
 .oh { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .5rem 1rem; }
-@media (max-width: 760px) { .pic, .mapv .pic { overflow-x: auto; } .g { min-width: calc(var(--n) * 11.5rem); column-gap: 3.8rem; } .mapv { padding: .75rem .9rem 3rem; } .ord { font-size: .8rem; } .ord b { padding: .3rem .4rem; text-align: center; } }
+@media (max-width: 760px) { .pic, .mapv .pic { overflow-x: auto; } .g { min-width: calc(var(--n) * 11.5rem); column-gap: 3.8rem; } .g.half { column-gap: 1rem; } .mapv { padding: .75rem .9rem 3rem; } .ord { font-size: .8rem; } .ord b { padding: .3rem .4rem; text-align: center; } }
+.half .lb { background: var(--card); padding: 0 .15rem; }
