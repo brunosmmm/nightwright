@@ -325,7 +325,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [-] [SPEC-0519](./specs/0519-retire-count-slots-and-gate-job-tokens.md) Retire nw's gate-job tokens and line: Slurm orders waiting jobs; nw keeps one in-flight limit per worker — rejected
   - [x] [SPEC-0520](./specs/0520-retire-placement-cooldown-retry-drain-lost-paths.md) Retire the cross-worker gate retry and the synchronous gate-job path — done
   - [x] [SPEC-0521](./specs/0521-retire-pull-workers.md) Retire pull workers: remove the coordinator job API, pull_jobs, pull_worker and nw serve --jobs — done
-- **[SPEC-0552](./specs/0552-leaner-agentic-campaign-loop.md) — Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions)** · accepted · (7/10 done · 7 breakdown open)
+- **[SPEC-0552](./specs/0552-leaner-agentic-campaign-loop.md) — Leaner agentic campaign loop (role tiers, review packet, findings collator, resumable sessions)** · accepted · (8/10 done · 7 breakdown open)
   - [x] [SPEC-0553](./specs/0553-role-tiers-backend-mapping-and-size-tone-cap.md) Role tiers (marshal/judge/deep), per-backend tier mapping and the hand-only size/tone cap — done
   - [x] [SPEC-0554](./specs/0554-marshal-review-packet-and-delta-reviews.md) Marshal review packet (packet-loop-N.json) and delta reviews from loop 2 — done
   - [x] [SPEC-0555](./specs/0555-findings-collator-and-auto-follow-up-ideas.md) Findings collator (marshal) and automatic follow-up ideas for out-of-scope findings — done
@@ -335,7 +335,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [ ] [SPEC-0572](./specs/0572-lean-spec-phase-sessions.md) Lean spec phase — resumable spec writer and delta spec re-review (`spec_sessions`) — accepted
   - [x] [SPEC-0596](./specs/0596-delta-rule-never-demotes-major-or-must-fix.md) Delta rule never demotes a major or must_fix finding (basis_outside_delta marker) — done
   - [x] [SPEC-0597](./specs/0597-security-major-always-blocks.md) A security major from any reviewer always blocks — done
-  - [ ] [SPEC-0779](./specs/0779-tell-the-implementer-the-test-rules-its-reviewer.md) Tell the implementer the test rules its reviewer applies, and have it check its diff against them before reporting done — in-progress
+  - [x] [SPEC-0779](./specs/0779-tell-the-implementer-the-test-rules-its-reviewer.md) Tell the implementer the test rules its reviewer applies, and have it check its diff against them before reporting done — done (pending post-merge: AC8)
 - **[SPEC-0608](./specs/0608-flow-visualization-in-the-web-dashboard.md) — Flow visualization in the web dashboard: campaign flow graphs, queue roadmap and artifact dataflow** · accepted · (7/7 done · 6 breakdown open)
   - [x] [SPEC-0609](./specs/0609-flow-v1-flow-definition-and-campaign-overlay.md) Flow V1: flow definition and campaign overlay — done
   - [x] [SPEC-0610](./specs/0610-flow-v2-run-cards-on-the-dashboard.md) Flow V2: run cards on the dashboard — done
@@ -449,7 +449,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
-| [SPEC-0779](./specs/0779-tell-the-implementer-the-test-rules-its-reviewer.md) | Tell the implementer the test rules its reviewer applies, and have it check its diff against them before reporting done | feature | in-progress | — | 2026-12-27 |
 
 ## Done
 
@@ -1148,6 +1147,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0775](./specs/0775-a-resume-updates-a-parked-campaign-s-branch.md) | A resume updates a parked campaign's branch | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0776](./specs/0776-an-order-reports-a-queued-item-as-not-queued-when.md) | An order judges a wait on a built idea by its open split-off parts | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0777](./specs/0777-draw-the-forecast-on-the-dashboard.md) | Draw the forecast on the dashboard: landing times on cards, queue rows, hovers and the roadmap | feature | done (pending post-merge: AC10) | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0779](./specs/0779-tell-the-implementer-the-test-rules-its-reviewer.md) | Tell the implementer the test rules its reviewer applies, and have it check its diff against them before reporting done | feature | done (pending post-merge: AC8) | — | 2026-12-27 |
 
 ## Superseded / rejected
 

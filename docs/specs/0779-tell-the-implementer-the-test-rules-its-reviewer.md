@@ -2,7 +2,7 @@
 id: SPEC-0779
 title: "Tell the implementer the test rules its reviewer applies, and have it check its diff against them before reporting done"
 short_title: "Implementer gets the test rules"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -264,6 +264,10 @@ EOF
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC8 — pending — IDEA-1870-20261227-d3fb — run the script in Rollout / migration with the merge time.
 
 ## Definition of done
 
