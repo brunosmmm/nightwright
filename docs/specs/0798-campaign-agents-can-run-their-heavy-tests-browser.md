@@ -264,6 +264,12 @@ and `tests/test_test_tiers.py` then passed (109).
 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0. The affected tests are left
 to gating. `tests/test_gate_jobs.py` is unchanged.
 
+Then the shell-completion guard (`tests/test_completion.py`) failed on the new command: its
+`--project`, `--base` and `--attach` options got completers (`--attach` offers agent test jobs,
+`A::test_attach_completes_agent_test_jobs_only_newest_first`) and `--cmd` is listed as free text,
+which also retired the `gate run:cmds` exemption. `uv run pytest -q -n 4 tests/test_completion.py
+tests/test_agentic_agent_tests.py tests/test_rich_output_guard.py`: 135 passed.
+
 Tests per criterion (`A` = `tests/test_agentic_agent_tests.py`, `R` =
 `tests/test_remote_agent_tests.py`):
 

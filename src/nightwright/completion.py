@@ -56,6 +56,7 @@ REQUIRED_SHELL_COMPLETE_NAMES = frozenset({
 # here (genuinely free text) or carry a reasoned UNCOMPLETED_EXEMPT entry.
 FREE_TEXT_NAMES = frozenset({
     "text",
+    "cmds",          # ad-hoc shell commands (`nw gate run/test --cmd`)
     "title",
     "note",
     "reason",
@@ -249,7 +250,6 @@ UNCOMPLETED_EXEMPT: dict[str, str] = {
     "escalations answer:waive": _CLOSED,
     "escalations answer:attest": _CLOSED,
     "gate logs:gate": _CLOSED,
-    "gate run:cmds": _CLOSED,
     "gate run:mem": _CLOSED,
     "gate run:licenses": _CLOSED,
     "herdr watch:parent": _CLOSED,
@@ -537,6 +537,15 @@ def complete_campaign_id(ctx, param, incomplete):
     done_ids = [r["id"] for r in rows if r.get("state") in store.TERMINAL_STATES]
     helps = {r["id"]: f"{r.get('state')} {r.get('spec_id')}" for r in rows}
     return _items(open_ids + done_ids, incomplete, helps=helps)
+
+
+@_soft
+def complete_gate_job(ctx, param, incomplete):
+    """Ids of agent test jobs, newest first (SPEC-0798): `nw gate test --attach` takes no other."""
+    from .agentic import gate_jobs as J
+    helps = {r["id"]: f"{J.status_of(r)} {r.get('project')}"
+             for r in reversed(J.list_jobs(_cfg_from_ctx(ctx))) if r.get("kind") == J.AGENT_KIND}
+    return _items(list(helps), incomplete, helps=helps)
 
 
 @_soft

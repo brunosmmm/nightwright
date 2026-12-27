@@ -6,11 +6,13 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from click.testing import CliRunner
 
 import waits
+from nightwright import completion as C
 from nightwright.agentic import gate_agent_tests as AT
 from nightwright.agentic import gate_jobs as J
 from nightwright.agentic import gate_slots as GS
@@ -555,6 +557,17 @@ def test_a_git_dir_kept_elsewhere_maps_to_no_project(tmp_path, monkeypatch):
     _git(tmp_path, "init", "-q", f"--separate-git-dir={tmp_path / 'store'}", str(repo))
     assert AT.project_of({}, str(repo)) is None
     assert seen == [str(repo)]                  # no guess at a main checkout
+
+
+def test_attach_completes_agent_test_jobs_only_newest_first(gw, monkeypatch):
+    ctx = SimpleNamespace(obj=gw["cfg"], parent=None)
+    assert C.complete_gate_job(ctx, None, "") == []                 # no jobs yet
+    J.create(gw["cfg"], J.resolve(gw["cfg"], worktree=str(gw["repo"]), cmds=["true"]), "a")
+    for cmd in ("echo 1", "echo 2"):
+        _agent_job(gw, monkeypatch, cmd)
+    assert [i.value for i in C.complete_gate_job(ctx, None, "")] == ["GATEJOB-0003",
+                                                                    "GATEJOB-0002"]
+    assert [i.value for i in C.complete_gate_job(ctx, None, "GATEJOB-0002")] == ["GATEJOB-0002"]
 
 
 def test_a_long_log_is_read_from_its_end(tmp_path, monkeypatch):

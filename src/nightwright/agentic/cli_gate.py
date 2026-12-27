@@ -15,6 +15,7 @@ import click
 
 from . import cli_constants as K
 from . import gate_agent_tests as AT
+from .. import completion as C
 from ..console import console
 from ..report import _dump_json
 from . import gate_jobs as J
@@ -171,12 +172,13 @@ def gate_run(cfg, project, worktree, branch, base, tier, cmds, cpus, mem, licens
 
 @gate_group.command("test")
 @click.option("--cmd", "cmds", multiple=True, help="test command to run on a worker (repeatable)")
-@click.option("--attach", default=None, metavar="GATEJOB-N",
+@click.option("--attach", default=None, metavar="GATEJOB-N", shell_complete=C.complete_gate_job,
               help="follow a test job that was still running")
-@click.option("--project", default=None, help="registered project (default: the cwd's)")
+@click.option("--project", default=None, shell_complete=C.complete_project,
+              help="registered project (default: the cwd's)")
 @click.option("--worktree", default=None, type=click.Path(file_okay=False),
               help="worktree whose files are tested (default: cwd)")
-@click.option("--base", default=None,
+@click.option("--base", default=None, shell_complete=C.complete_git_ref,
               help="base ref for NW_BASE (default: $NW_BASE, else merge.base)")
 @click.option("--wait-s", type=float, default=None,
               help="seconds to wait for a worker slot before exit 3 (default: "
