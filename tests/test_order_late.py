@@ -592,3 +592,17 @@ def test_first_matching_reason_wins(env, setup, first):
 def test_quiet_never_holds_these(env):
     for kind in ("order_late", "order_live", "orders_unconfirmed"):
         assert quiet.classify(env.cfg, {"type": kind, "data": {}}, None) == "wake"
+
+
+def test_a_held_events_lock_records_nothing_and_the_next_look_raises_it(env, monkeypatch):
+    """`sync` calls this: it gives up as `sync` does, and never loses or repeats an event."""
+    env.work()
+    assert env.raised(0) == []
+    before = O.load(env.cfg)
+    monkeypatch.setattr(E, "LOCK_DEADLINE_S", 0.05)
+    env.at(16)
+    with E._locked(E._lock_path(env.cfg)), pytest.raises(E.EventsLocked):
+        O.raise_due(env.cfg)
+    assert O.load(env.cfg)["evaluated_at"] == before["evaluated_at"]
+    assert [e["type"] for e in O.raise_due(env.cfg)] == ["order_late"]
+    assert O.raise_due(env.cfg) == []

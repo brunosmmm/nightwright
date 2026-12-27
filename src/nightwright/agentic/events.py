@@ -528,6 +528,17 @@ def _append_locked(cfg, type_, *, campaign=None, spec_id=None, project=None, by,
     return rec
 
 
+def append_all(cfg, events: list[tuple[str, dict]]) -> list[dict]:
+    """Append `(type, append's keywords)` events under one lock, or none: `EventsLocked` when it
+    stays held. For a caller that tries again later."""
+    if not events:
+        return []
+    with _locked(_lock_path(cfg)):
+        return [_append_locked(cfg, type_, **{"campaign": None, "spec_id": None, "project": None,
+                                              "by": "nw", "data": {}, **kw})
+                for type_, kw in events]
+
+
 def append(cfg, type_, *, campaign=None, spec_id=None, project=None, by="nw", data=None,
            source=None, host=None, origin=None, ts=None) -> dict:
     """Validate and append one event (flock + O_APPEND + single write; monotonic `id`). Waits for
@@ -1633,10 +1644,12 @@ def _save_projector(cfg, proj: dict, before: dict) -> None:
 
 def _order_events(cfg, now) -> list[dict]:
     """SPEC-0739: late and live orders, also when no runner ticks; a failure breaks no
-    follower."""
+    follower. A held events lock is raised as `sync` raises it: the next look judges again."""
     try:
         from . import orders                       # lazy: `orders` imports this module
         return orders.raise_due(cfg, now)
+    except EventsLocked:
+        raise
     except (Exception, SystemExit):                # noqa: BLE001
         logging.getLogger("orders").exception("order lateness failed")
         return []

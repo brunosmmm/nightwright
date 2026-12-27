@@ -655,17 +655,18 @@ def refresh(cfg, now=None) -> dict | None:
 
 def raise_due(cfg, now=None) -> list[dict]:
     """SPEC-0739: refresh, judge how late every open order's parts are, append the events and
-    return them. Nothing when tracking is off or the last evaluation is under 60 s old. It takes
+    return them. Nothing when tracking is off or the last evaluation is under 60 s old;
+    `EventsLocked` when the events lock stays held, and then nothing is recorded. It takes
     the orders lock, then the events lock: never call it under the events lock."""
     if not enabled(cfg):
         return []
     from . import order_late as OL
     now = store.now_iso(now) if isinstance(now, dt.datetime) else now or store.now_iso()
     at = dt.datetime.fromisoformat(now).astimezone()
-    out: list = []
+    due: list = []
 
     def emit(type_, data, **envelope):
-        out.append(E.append(cfg, type_, data=data, by="queue", **envelope))
+        due.append((type_, {"data": data, "by": "queue", **envelope}))
 
     with _lock(cfg), Q.read_once(reuse_parsed=True):
         last = (load(cfg) or {}).get("evaluated_at")
@@ -675,6 +676,9 @@ def raise_due(cfg, now=None) -> list[dict]:
                 return []
         world, doc = _refresh(cfg, now)
         OL.evaluate(cfg, world, doc, at, emit)
+        # before the save, and all or none: with the events lock held nothing is recorded, so the
+        # next look raises them
+        out = E.append_all(cfg, due)
         doc["evaluated_at"] = now
         _save(cfg, doc)
     return out
