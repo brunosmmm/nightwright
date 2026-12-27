@@ -3,6 +3,9 @@ first forecast. It reads the queue and writes only what it keeps on each order o
 (`late_state`, `live_reported`, `unconfirmed`); events go out through `emit`, and a fired key is
 recorded after its event, so a crash can repeat an event but not lose it.
 
+SPEC-0760: a *lateness* is a fired key. Its record (`records` of the part's state) holds the event,
+the actions taken on it and `owns_until`; `rows` holds the pairs the last evaluation produced.
+
 A *unit* is what gets judged: a part of the order, or a blocker outside it."""
 from __future__ import annotations
 
@@ -26,6 +29,28 @@ _MILESTONES = ("transition", "run.start", "run.end", "gate")
 _QUIET_UNCONFIRMED = ("not_queued", "unfiled_remainder")
 NOT_SERVED_ACTION = ("check `nw dashboard status`, restart the server, ask the human if that fails "
                      "or the checkout is not on the commit")
+# SPEC-0760: what to do about each reason; `skills/nw-conduct/SKILL.md` has the same rows
+ACTIONS = {
+    "waiting_human": "make sure the human has been asked, else file an escalation; never answer "
+                     "for them",
+    "unfiled_remainder": "`nw order file`, land the printed line with `nw queue merge <branch> "
+                         "--docs-only`, then queue the idea",
+    "not_queued": "`nw queue add` it with the waits it needs; if it cannot be queued, escalate",
+    "red_main": "a fix in flight and progressing: `--queue-owns`; a stuck red-base fix: a "
+                "sub-agent fixes the test and `nw queue merge <branch> --fixes-red`",
+    "not_served": NOT_SERVED_ACTION,
+    "merge_held": "check which close is ahead; `--queue-owns` if it will finish, else a sub-agent "
+                  "unblocks that campaign",
+    "repeat_test": "a sub-agent fixes the failing test on a branch and `nw queue merge`s it "
+                   "(`--fixes-red` while main is red)",
+    "runner_restart": "draining: `--queue-owns`; stopped or a second event: see to the runner",
+    "unneeded_wait": "`nw queue after <campaign> --remove <ref> --by conductor`",
+    "no_slot": "record what holds the slots; never raise a cap, slot count or a person's priority",
+    "parked": "decide the park",
+    "past_forecast": "check the campaign is progressing and record what remains",
+    "stalled": "a sub-agent checks the campaign and unblocks it",
+}
+OWNS_S = 900                    # SPEC-0760: how long `--queue-owns` keeps a lateness quiet
 
 log = logging.getLogger("orders")
 
@@ -40,6 +65,47 @@ def _ts(value) -> dt.datetime | None:
 
 def _newest(*values) -> dt.datetime | None:
     return max(filter(None, map(_ts, values)), default=None)
+
+
+# ---- latenesses (SPEC-0760) ----------------------------------------------------------------------
+
+def _key(reason: str, subject: str) -> list:
+    return [reason, "" if reason == "past_forecast" else subject]
+
+
+def record_of(rec: dict, key: list) -> dict | None:
+    return next((r for r in rec.get("records") or [] if r["key"] == key), None)
+
+
+def _forget(rec: dict, keep) -> None:
+    """Drop the fired keys `keep` refuses, and their records with them."""
+    rec["fired"] = [k for k in rec.get("fired") or [] if keep(k)]
+    rec["records"] = [r for r in rec.get("records") or [] if r["key"] in rec["fired"]]
+
+
+def _stays(rec: dict, key: list, now: dt.datetime) -> bool:
+    """False for a key with no record (fired before SPEC-0760) and for one whose `--queue-owns`
+    has run out: both raise again when the lateness is still there."""
+    record = record_of(rec, key)
+    until = _ts(record.get("owns_until")) if record else None
+    return bool(record) and not (until and now >= until)
+
+
+def latenesses(order: dict):
+    """`(part, state, record)` of each current lateness of an open order: fired and in the last
+    evaluation's rows."""
+    if not O._is_open(order):
+        return
+    keys = O.part_keys(order["parts"])
+    state = dict(order.get("late_state") or {})
+    O.adopt_part_state(state, order["parts"], keys)
+    for key, part in zip(keys, order["parts"]):
+        rec = state.get(key) or {}
+        if part["state"] == "live":
+            continue
+        for record in rec.get("records") or []:
+            if record["key"] in (rec.get("rows") or []):
+                yield part, rec, record
 
 
 # ---- evidence of progress ------------------------------------------------------------------------
@@ -170,6 +236,9 @@ class _Order:
         self.state = order.setdefault("late_state", {})
         keys = O.part_keys(order["parts"])
         O.adopt_part_state(self.state, order["parts"], keys)
+        for rec in self.state.values():
+            if rec.get("fired"):
+                _forget(rec, lambda k, rec=rec: _stays(rec, k, run.now))
         self.units = [_unit(run, k, part=p, st=run.states.get(p["campaign"]),
                             project=p["project"] or order["project"], spec=p["spec"],
                             idea=p["idea"])
@@ -399,21 +468,23 @@ class _Order:
 
     def part(self, unit: dict, emit) -> None:
         run, rec, part = self.run, self.rec(unit), unit["part"]
-        rec["late"] = None
+        rec["late"], rec["rows"] = None, []
         if unit["state"] != "merged" and rec.pop("unserved_since", None):    # served again
-            rec["fired"] = [k for k in rec.get("fired") or [] if k[0] != "not_served"]
+            _forget(rec, lambda k: k[0] != "not_served")
         if not self.judged(unit):
             return
         past = self.forecast(unit, rec)
         v = self.judge(unit)
-        fired = rec.setdefault("fired", [])
         if v["progress"]:
-            fired[:] = [k for k in fired if k[0] == "past_forecast"]
+            _forget(rec, lambda k: k[0] == "past_forecast")
+            rec["owns_used"] = []
             rows = [("past_forecast", unit["key"], self._wait_cause(unit["st"]))] if past else []
         else:
             rows = self.reasons(v, past) if v["late"] or past else []
+        fired = rec.setdefault("fired", [])
         if not rows:
             return
+        rec["rows"] = [_key(r, s) for r, s, _ in rows]
         reason, subject, cause = rows[0]
         since = (v["idle"] + dt.timedelta(seconds=STALL_S) if v["late"] and not v["progress"]
                  else _ts(rec["first_forecast"]["high"]) if past else run.now)
@@ -424,18 +495,23 @@ class _Order:
         for reason, subject, cause in rows:
             if self.order.get("unconfirmed") and reason in _QUIET_UNCONFIRMED:
                 continue
-            fire = [reason, "" if reason == "past_forecast" else subject]
+            fire = _key(reason, subject)
             if fire in fired:
                 continue
             idle = v["idle"] if not v["progress"] else run.now
             data = {"order": self.order["ref"], "part": part["id"], "reason": reason,
                     "subject": subject, "cause": cause,
                     "idle_s": max(0, int((run.now - idle).total_seconds()))}
-            if reason == "not_served":
-                data["action"] = NOT_SERVED_ACTION
-            emit("order_late", data, campaign=part["campaign"], spec_id=part["spec"],
-                 project=unit["project"])
+            data["action"] = ACTIONS[reason]
+            if reason in (rec.get("owns_used") or []):
+                data["again"] = True
+            record = {"key": fire, "part": part["id"], "event": None,
+                      "fired_at": run.now.isoformat(timespec="seconds"), "actions": [],
+                      "owns_until": None}
+            emit("order_late", data, records=[record], campaign=part["campaign"],
+                 spec_id=part["spec"], project=unit["project"])
             fired.append(fire)
+            rec.setdefault("records", []).append(record)
 
     def evaluate(self, emit) -> None:
         self.picked = self.chosen()
@@ -447,8 +523,9 @@ class _Order:
 
 
 def evaluate(cfg, world, doc: dict, now: dt.datetime, emit) -> None:
-    """Judge the register: `emit(type, data, **envelope)` for every new event. A failure on one
-    order does not stop the others."""
+    """Judge the register: `emit(type, data, **envelope)` for every new event, an `order_late`
+    with the `records` the caller gives the event's id. A failure on one order does not stop the
+    others."""
     orders = doc["orders"]
     if not doc.get("evaluated_at"):                     # the first evaluation
         found = []
@@ -480,4 +557,6 @@ def evaluate(cfg, world, doc: dict, now: dt.datetime, emit) -> None:
             log.exception("order %s: lateness evaluation failed", order.get("ref"))
     if unserved:
         data, envelope = min(unserved, key=lambda u: u[0]["idle_s"])        # the newest merge
-        emit("order_late", {**data, "parts": len(unserved)}, **envelope)
+        # SPEC-0760: the one event is the lateness of each of those parts
+        records = [r for _, e in unserved for r in e["records"]]
+        emit("order_late", {**data, "parts": len(unserved)}, **{**envelope, "records": records})

@@ -263,7 +263,8 @@ def _filed_after(state: dict, part: dict, parts: dict, rec: dict) -> str:
 
 def _file_one(cfg, state: dict, front: dict, part: dict, after: str) -> str:
     title_key, sid = part["key"], _spec_id(state)
-    summary = f"{part['scope']}\n\nSplit from {sid} (campaign {state['id']})."
+    campaign = f" (campaign {state['id']})" if state.get("id") else ""
+    summary = f"{part['scope']}\n\nSplit from {sid}{campaign}."
     epic = None
     if part["project"] == _project(state):
         epic = sid if front.get("kind") == "epic" else link_value(front, "parent")
@@ -288,6 +289,33 @@ def _file_one(cfg, state: dict, front: dict, part: dict, after: str) -> str:
         ORG.invalidate_tasks_cache()
         EX.set_summary(cfg, idea_id, summary)
     return idea_id
+
+
+def file_line(cfg, project: str, sid: str, front: dict, entries: list, title: str) -> str:
+    """SPEC-0760: the idea of the unfiled line `title` of spec `sid`, filed with no campaign;
+    `entries` are the lines its `needs` note may name. ValueError when the line cannot be
+    filed."""
+    state = {"spec_id": sid, "project": project,
+             "idea": {"id": link_value(front, "source_idea")}}
+    parts = analyze(state, entries)
+    part = parts[SM._title_key(title)]
+    if part["held"]:
+        raise ValueError(f"malformed line: {part['held']}")
+    ideas = _fresh_ideas(cfg)
+
+    def marked(key):
+        markers = _markers(state, front, key)
+        return next((t for t in ideas if t.properties.get("REMAINDER") in markers), None)
+
+    rec = {"parts": {}}
+    for key in part["siblings"]:
+        if parts[key]["entry"]["kind"] == "unfiled":
+            found = marked(key)
+            if found is None and marked(part["key"]) is None:
+                raise ValueError(f"{part['title']} needs {parts[key]['title']}, which is not "
+                                 "filed; file that first")
+            rec["parts"][key] = {"idea_id": found and _id_of(found)}
+    return _file_one(cfg, state, front, part, _filed_after(state, part, parts, rec))
 
 
 def file(cfg, state: dict, front: dict, parts: dict, keys, rec: dict) -> None:

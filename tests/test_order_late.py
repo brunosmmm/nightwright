@@ -9,6 +9,7 @@ import pytest
 from click.testing import CliRunner
 
 from nightwright import org_write as OW
+from nightwright.agentic import escalations as ESC
 from nightwright.agentic import events as E
 from nightwright.agentic import forecast as F
 from nightwright.agentic import gate_slots as GS
@@ -43,6 +44,7 @@ class Env:
         monkeypatch.setattr(GS, "holding", lambda cfg, cid: self.holds.get(cid))
         monkeypatch.setattr(GS, "waiting", lambda cfg, cid, now=None: self.waiting.get(cid))
         monkeypatch.setattr(RM, "read", lambda cfg, project: self.red)
+        monkeypatch.setattr(ESC, "notify", lambda cfg, rec, **kw: {"via": "test"})
 
     def at(self, minutes):
         self.now = T0 + dt.timedelta(minutes=minutes)
@@ -569,7 +571,8 @@ def test_status_shows_lateness_in_text_and_json(env):
     r = CliRunner().invoke(cli, ["order", "status", "SPEC-0001", "--json"])
     part = json.loads(r.output)["orders"][0]["parts"][0]
     assert part["late"] == {"reason": "stalled", "subject": cid, "cause": "other",
-                            "since": (T0 + dt.timedelta(minutes=15)).isoformat()}
+                            "since": (T0 + dt.timedelta(minutes=15)).isoformat(),
+                            "event": 1, "action": None, "owns_until": None}
     assert part["first_forecast"] is None
     text = CliRunner().invoke(cli, ["order", "status"], env={"COLUMNS": "200"}).output
     assert "stalled" in text and "first forecast" in text

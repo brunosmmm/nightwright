@@ -78,6 +78,7 @@ RULES = {
     "host_event": "wake", "host_unreachable": "wake", "host_reachable": "wake",
     "host_cursor_reset": "wake", "host_mail_rejected": "wake",
     "order_late": "wake", "order_live": "wake", "orders_unconfirmed": "wake",     # SPEC-0739
+    "order_action": "hold",                                                       # SPEC-0760
 }
 
 DEFAULTS = {"enabled": True, "readers": ["conductor"], "digest_interval_s": 1800}
@@ -161,6 +162,10 @@ def ping_fingerprint(data: dict, live_specs=frozenset()) -> list:
             fp.add((cat, str(it.get("campaign"))))
     for cat in ("revise_pending", "parked"):                # SPEC-0497; SPEC-0695: both shapes
         fp.update((cat, i) for i in E.ping_ids(data, cat))
+    late = data.get("late_orders")                        # SPEC-0760: again every 30 min
+    for it in late if isinstance(late, list) else []:
+        if isinstance(it, dict) and isinstance(it.get("age_s"), int):
+            fp.add(("late_order", f"{it.get('event')}:{(it['age_s'] - 600) // 1800}"))
     runner = data.get("runner")
     if runner:
         fp.add(("runner", str(runner.get("pid"))))

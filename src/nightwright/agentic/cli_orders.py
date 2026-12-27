@@ -1,6 +1,8 @@
 """`nw order`: show and edit the order register (SPEC-0701)."""
 from __future__ import annotations
 
+import os
+
 import click
 from rich.table import Table
 from rich.text import Text
@@ -8,6 +10,8 @@ from rich.text import Text
 from .. import completion as C
 from ..console import console
 from ..report import _dump_json
+from . import mailbox as M
+from . import order_actions as OA
 from . import orders as O
 
 _OFF = "order tracking is off (agentic.orders.enabled: false)"
@@ -16,6 +20,17 @@ _OFF = "order tracking is off (agentic.orders.enabled: false)"
 def _age(seconds: int) -> str:
     days, rest = divmod(seconds, 86400)
     return f"{days}d {rest // 3600}h" if days else f"{rest // 3600}h {rest % 3600 // 60}m"
+
+
+def _late(late: dict) -> str:
+    text = f"{late['reason']} {late['subject']} ({late['cause']}) since {late['since']}"
+    if late["event"]:                                               # SPEC-0760
+        act = late["action"]
+        text += f"; event {late['event']}; " + (
+            f"action: {act['action']} (by {act['by']} at {act['at']})" if act else "no action")
+        if late["owns_until"]:
+            text += f"; queue owns until {late['owns_until']}"
+    return text
 
 
 @click.group("order")
@@ -58,8 +73,7 @@ def order_status(cfg, ref, project, as_json):
                                   if p["abandoned_by"] else "")
             late, first = p["late"], p["first_forecast"]
             table.add_row(Text(part), Text(state), Text(p["campaign"] or "-"),
-                          Text(f"{late['reason']} {late['subject']} ({late['cause']}) since "
-                               f"{late['since']}" if late else "-"),
+                          Text(_late(late) if late else "-"),
                           Text(f"{first['low']} to {first['high']}" if first else "-"),
                           Text(p["title"] or ""))
         console.print(table)
@@ -97,3 +111,41 @@ def order_drop(cfg, ref, why, by, project):
     except (ValueError, OSError) as e:
         raise click.ClickException(str(e))
     console.print(f"dropped order {got['ref']} ({got['project']})", markup=False)
+
+
+@order_group.command("act")
+@click.argument("event_id", type=int)
+@click.argument("text")
+@click.option("--queue-owns", "queue_owns", is_flag=True,
+              help="the queue is already resolving it: quiet for 15 minutes, once")
+@click.option("--by", default=None, shell_complete=C.complete_actor,
+              help="who acts (default: $NW_MAILBOX_ADDR, then human)")
+@click.pass_obj
+def order_act(cfg, event_id, text, queue_owns, by):
+    """Record what was done about the order_late event EVENT_ID (SPEC-0760)."""
+    try:
+        by = M.validate_address(cfg, by or os.environ.get("NW_MAILBOX_ADDR") or "human")
+        got = OA.act(cfg, event_id, text, queue_owns=queue_owns, by=by)
+    except (ValueError, OSError) as e:
+        raise click.ClickException(str(e))
+    d = got["data"]
+    console.print(f"recorded on {d['order']} {d['part']} ({d['reason']})"
+                  + (", which has ended" if d["ended"] else ""), markup=False, soft_wrap=True)
+
+
+@order_group.command("file")
+@click.argument("ref", metavar="ORDER", shell_complete=C.complete_any_spec_id)
+@click.option("--title", default=None, help="which unfiled part, when there are several")
+@click.option("--json", "as_json", is_flag=True, help="print the result as JSON")
+@click.pass_obj
+def order_file(cfg, ref, title, as_json):
+    """File ORDER's unfiled part as an idea and print the line that tracks it (SPEC-0760)."""
+    try:
+        got = OA.file(cfg, ref, title=title)
+    except (ValueError, OSError) as e:
+        raise click.ClickException(str(e))
+    if as_json:
+        _dump_json(got)
+        return
+    click.echo(got["idea"])
+    click.echo(got["line"])

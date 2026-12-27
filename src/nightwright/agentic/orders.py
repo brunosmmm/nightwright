@@ -19,6 +19,7 @@ import yaml
 from .. import specs as SP
 from ..rules import INTERNAL_PROJECT, registered_projects
 from ..spec_links import link_value
+from .. import specmeta as SM
 from ..specmeta import open_remainders, parse_remainders, sections, split_frontmatter
 from . import events as E
 from . import gitops as G
@@ -197,6 +198,13 @@ class _World:
     def title(self, iid):
         task = self.ideas().get(iid)
         return task.heading if task is not None else None
+
+    def marked_idea(self, project, markers: set) -> str | None:
+        """SPEC-0760: the idea of `project` whose `:REMAINDER:` marker is one of `markers`."""
+        return next((iid for iid, t in self.ideas().items()
+                     if t.properties.get("REMAINDER") in markers
+                     and (t.properties.get("PROJECT") or INTERNAL_PROJECT).casefold()
+                     == str(project).casefold()), None)
 
     def root(self, project):
         if project not in self.roots:
@@ -447,15 +455,28 @@ def _breakdown(body: str):
             yield "unfiled", None, item
 
 
-def _expand(world: _World, members: list) -> tuple[list[dict], list[str]]:
-    """`(parts, nodes)` reached from `members`."""
+def _expand(world: _World, members: list, lines: dict | None = None) \
+        -> tuple[list[dict], list[str]]:
+    """`(parts, nodes)` reached from `members`. SPEC-0760: `lines` collects the unfiled lines
+    met, for `nw order file`; a line whose idea is filed is that idea."""
     todo, nodes, parts, unfiled = list(members), {}, {}, {}
     joins = {}                              # join an order by these; they are not expanded
 
-    def add_unfiled(project, sid, title):
+    def add_unfiled(project, sid, title, entry=None, siblings=(), breakdown=False):
         key = " ".join(title.split()).casefold()
         node = _node("unfiled", project, sid, key)
-        unfiled[key] = _part(world, node, [], project=project, title=title)
+        fm = world.specs.get(project, {}).get(sid, ({}, ""))[0]
+        where = entry and SM.remainder_notes(entry)["project"] or project
+        iid = world.marked_idea(where, {f"{s} {key}"
+                                        for s in (sid, *SM._id_list(fm.get("supersedes")))})
+        if lines is not None:
+            lines[node] = {"key": key, "title": title, "project": project, "spec": sid,
+                           "entry": entry, "entries": list(siblings), "idea": iid,
+                           "breakdown": breakdown}
+        if iid:
+            todo.append(_idea_node(iid))
+        else:
+            unfiled[key] = _part(world, node, [], project=project, title=title)
 
     while todo:
         node = todo.pop(0)
@@ -491,16 +512,21 @@ def _expand(world: _World, members: list) -> tuple[list[dict], list[str]]:
                     if not got:
                         add_unfiled(project, owner, line.lstrip("- "))
                     elif got[0]["kind"] == "unfiled":
-                        add_unfiled(project, owner, got[0]["title"])
+                        section = parse_remainders(found.get(owner, ({}, ""))[1] or "")[0]
+                        add_unfiled(project, owner, got[0]["title"], got[0], section)
             if epic:
                 todo += [_spec_node(project, c) for c in world.children.get((project, sid), [])]
-                for what, ref, item in _breakdown(body):
+                items = list(_breakdown(body))
+                plain = [{"kind": "unfiled", "ref": None, "title": item, "scope": item}
+                         for what, _, item in items if what == "unfiled"]
+                for what, ref, item in items:
                     if what == "idea":
                         todo.append(_idea_node(ref))
                     elif what == "spec":
                         todo.append(_spec_node(project, ref))
                     else:
-                        add_unfiled(project, sid, item)
+                        entry = next(e for e in plain if e["title"] == item)
+                        add_unfiled(project, sid, item, entry, plain, breakdown=True)
             elif status == "superseded":
                 todo += [_spec_node(project, s) for s, (f, _) in found.items()
                          if sid in _ids(f.get("supersedes"))]
@@ -699,6 +725,8 @@ def _fold(world: _World, doc: dict) -> None:
                 if state := order.get("late_state"):
                     for key, rec in state.items():
                         epic.setdefault("late_state", {}).setdefault(key, rec)
+                if order.get("late_told"):                  # SPEC-0760: one line per episode
+                    epic.setdefault("late_told", order["late_told"])
                 doc["orders"].remove(order)
                 break
 
@@ -739,13 +767,16 @@ def raise_due(cfg, now=None) -> list[dict]:
     the orders lock, then the events lock: never call it under the events lock."""
     if not enabled(cfg):
         return []
+    from . import order_actions as OA
     from . import order_late as OL
     now = store.now_iso(now) if isinstance(now, dt.datetime) else now or store.now_iso()
     at = dt.datetime.fromisoformat(now).astimezone()
     due: list = []
+    recorded: list = []
 
-    def emit(type_, data, **envelope):
+    def emit(type_, data, records=(), **envelope):
         due.append((type_, {"data": data, "by": "queue", **envelope}))
+        recorded.append(records)
 
     with _lock(cfg), Q.read_once(reuse_parsed=True):
         last = (load(cfg) or {}).get("evaluated_at")
@@ -758,8 +789,13 @@ def raise_due(cfg, now=None) -> list[dict]:
         # before the save, and all or none: with the events lock held nothing is recorded, so the
         # next look raises them
         out = E.append_all(cfg, due)
+        for event, records in zip(out, recorded):
+            for record in records:
+                record["event"] = event["id"]
+        lines = OA.due_lines(doc, out, at)          # SPEC-0760: its flags are saved with it
         doc["evaluated_at"] = now
         _save(cfg, doc)
+    OA.send_lines(cfg, lines)                       # outside the orders lock; at most once
     return out
 
 
@@ -872,6 +908,20 @@ def owner(cfg, project) -> str:
     return "conductor"
 
 
+def _late_view(rec: dict) -> dict | None:
+    """A part's `late` with the event, last action and `owns_until` of its lateness
+    (SPEC-0760)."""
+    from . import order_late as OL
+    late = rec.get("late")
+    if not late:
+        return late
+    record = OL.record_of(rec, OL._key(late["reason"], late["subject"])) or {}
+    last = (record.get("actions") or [None])[-1]
+    return {**late, "event": record.get("event"),
+            "action": last and {k: last[k] for k in ("action", "by", "at")},
+            "owns_until": record.get("owns_until")}
+
+
 def status(cfg, ref=None, *, project=None, now=None) -> dict:
     """The `nw.order.status.v1` document: the open orders, or those `ref` finds."""
     on = enabled(cfg)
@@ -893,7 +943,7 @@ def status(cfg, ref=None, *, project=None, now=None) -> dict:
             rec = state.get(key) or {}
             parts.append({**{k: v for k, v in p.items() if k != "node"},
                           "late": None if p["state"] == "live" or o["live_at"] or o["dropped"]
-                          else rec.get("late"),
+                          else _late_view(rec),
                           "first_forecast": rec.get("first_forecast")})
         rows.append({**{k: o[k] for k in ("ref", "project", "source", "opened_at", "why",
                                           "live_at", "dropped")},

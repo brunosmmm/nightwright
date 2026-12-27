@@ -131,6 +131,19 @@ the `--resume` command it names, once; never relaunch or stop yourself.
    or a superseding spec) if asked, but you are never required to; tell the conductor what to
    queue.
 
+## Orders you own (SPEC-0760)
+
+For the orders `nw order status` shows as owned by this steward:
+
+- relay a late or live line from your mail to the human in one line;
+- follow each open order until it is live;
+- check that each lateness has an action (`nw order status`) and give the conductor the project
+  judgment or queue request it needs;
+- tell the human when an order waits for them.
+
+Run `nw order act <event id> "what was done" --by steward:<Project>` only for something you did
+yourself.
+
 ## Conductor-relayed human decisions are authoritative
 
 When a conductor message quotes or relays a human decision or OK ("the human said land all",

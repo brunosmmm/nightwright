@@ -372,7 +372,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0751](./specs/0751-apply-dismiss-stats-and-tick-events-for-queue.md) Apply, dismiss, stats and tick events for queue order suggestions — done
   - [x] [SPEC-0757](./specs/0757-order-scout-and-removal-of-unneeded-waits.md) Order scout: cached file and needs estimates under a daily limit — done
   - [x] [SPEC-0759](./specs/0759-removal-of-unneeded-waits-footprint-hub-files.md) Removal of unneeded waits: footprint, hub files, drop_wait and apply — done
-  - [ ] [SPEC-0760](./specs/0760-the-conductor-acts-on-late-orders-and-the-human.md) The conductor acts on late orders and the human is told — accepted
+  - [ ] [SPEC-0760](./specs/0760-the-conductor-acts-on-late-orders-and-the-human.md) The conductor acts on late orders and the human is told — in-progress
   - [x] [SPEC-0762](./specs/0762-an-order-counts-a-part-whose-idea-was-closed-as-a.md) An order follows a folded idea to the idea it went into and leaves out a dropped one — done (pending post-merge: AC10)
   - [x] [SPEC-0763](./specs/0763-a-spec-closed-without-code-is-served.md) A spec closed without code counts as served, and a finished part waits for nobody — done
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · done · (21/21 done)
@@ -436,7 +436,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) | Ideas and specs commands read each spec and org file once | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
-| [SPEC-0760](./specs/0760-the-conductor-acts-on-late-orders-and-the-human.md) | The conductor acts on late orders and the human is told | feature | accepted | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0760](./specs/0760-the-conductor-acts-on-late-orders-and-the-human.md) | The conductor acts on late orders and the human is told | feature | in-progress | M9: agentic workflow | 2026-12-27 |
 
 ## Done
 

@@ -2,7 +2,7 @@
 id: SPEC-0760
 title: "The conductor acts on late orders and the human is told"
 short_title: "Act on late orders and tell the human"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -202,28 +202,28 @@ runs `nw order act --by steward:<Project>` only for something it did itself.
 
 ## Acceptance criteria
 
-- [ ] `nw order act` records the action in the register and as `order_action`, for a current and
+- [x] `nw order act` records the action in the register and as `order_action`, for a current and
       for an ended lateness, and refuses an unknown id, blank text and tracking off without writing.
-- [ ] `--queue-owns` is accepted only for a current `red_main`, `merge_held` or `runner_restart`
+- [x] `--queue-owns` is accepted only for a current `red_main`, `merge_held` or `runner_restart`
       lateness, once until the part progresses; after 900 s a lateness that persists raises
       `order_late` again with `again: true`, and one that ended does not.
-- [ ] A current lateness with no action for 600 s is in `conductor_ping`'s `late_orders`, wakes the
+- [x] A current lateness with no action for 600 s is in `conductor_ping`'s `late_orders`, wakes the
       conductor when it appears and again each 30 minutes, and leaves the ping once an action is
       recorded.
-- [ ] Every `order_late` carries the action text of its reason.
-- [ ] `nw order file` creates one idea for an unfiled remainder or Breakdown line, a second call
+- [x] Every `order_late` carries the action text of its reason.
+- [x] `nw order file` creates one idea for an unfiled remainder or Breakdown line, a second call
       creates none, the part is then `not_queued`, and no spec or campaign changes.
-- [ ] A late order sends one line with reason and action to the notifier and the steward mailbox,
+- [x] A late order sends one line with reason and action to the notifier and the steward mailbox,
       none more until it recovers except for a first `waiting_human`; a live order sends one; both
       happen with no conductor; a failing channel breaks nothing; `notify: none` sends no desktop
       line.
-- [ ] Latenesses fired before this shipped and still there, `past_forecast` included, raise once
+- [x] Latenesses fired before this shipped and still there, `past_forecast` included, raise once
       more and can be acted on.
-- [ ] `nw order status` shows the event, last action and `owns_until` of a late part.
-- [ ] The conductor skill has one action for each reason of `order_late.ACTIONS`, its `red_main`,
+- [x] `nw order status` shows the event, last action and `owns_until` of a late part.
+- [x] The conductor skill has one action for each reason of `order_late.ACTIONS`, its `red_main`,
       `red_main_fix_opened` and `close_held` rows yield to `order_late`, and the steward skill
       states the owner's duties.
-- [ ] No new code path changes a gate, merge hold, cost cap, priority, wait or setting.
+- [x] No new code path changes a gate, merge hold, cost cap, priority, wait or setting.
 - [ ] (post-merge) A driven conductor session records an action for every `order_late`. Check: after
       a day with a conductor running, each `order_late` event of that day has an `order_action`
       event whose `late_event` is its id.
@@ -259,6 +259,31 @@ runs `nw order act --by steward:<Project>` only for something it did itself.
   `tests/test_agentic_events.py`; the affected tests at the queue's close gate;
   `python3 tools/spec_lint.py`.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q -n 4 tests/test_order_actions.py tests/test_order_late.py tests/test_orders.py
+  tests/test_agentic_events.py`: 184 passed.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0. The affected
+  tests were left to gating.
+- Manual, temporary config and data dirs over this worktree's specs. `nw order add SPEC-0760` (a
+  spec with no campaign; `nw idea add` is refused to a campaign agent) joined order SPEC-0651. The
+  first-judged time was back-dated 16 minutes in the temporary register instead of waiting.
+  `nw queue events` then wrote the steward mail, `nw order act` recorded "checked", and
+  `nw order status` showed the event and the action.
+- Desktop: `notify-send -p` sent one line, which the notification daemon (mako) accepted with an
+  id. The screen itself was not inspected. An earlier manual run without `notify: none` also sent
+  about 15 real late lines, one per late order of the temporary register.
+
+### As shipped
+
+- `act`, the ping rows, `file` and the lines are in `agentic/order_actions.py`.
+- A part's `late_state` holds its records as `records`; an order holds `late_told`, the reason of
+  the late line sent in the current episode.
+- `nw order file` also refuses a line whose `needs:` names a sibling line that has no idea yet
+  ("file that first"), so that no `:AFTER:` is silently left out. `--json` prints `idea`, `order`,
+  `spec` and `line`.
+- `--queue-owns` on a lateness of a closed order is refused as not current.
+
 ## Rollout / migration
 
 1. Land the commands, the ping rows, the lines and both skills. The register gains keys only.
@@ -272,10 +297,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

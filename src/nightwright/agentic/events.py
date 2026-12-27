@@ -134,6 +134,9 @@ EVENT_TYPES = {
     "order_late": ("order", "part", "reason", "subject", "cause", "idle_s"),
     "order_live": ("order",),
     "orders_unconfirmed": ("orders",),
+    # SPEC-0760: what was done about an `order_late`
+    "order_action": ("order", "part", "reason", "subject", "late_event", "by", "action",
+                     "queue_owns", "ended"),
 }
 
 # type -> {optional data key: accepted type(s)}
@@ -1275,7 +1278,9 @@ def ping_digest(cfg, now=None, *, reviews=True) -> dict:
     from . import escalations as ESC                          # SPEC-0232
     esc = ESC.digest_rows(cfg, now)
     counts["escalations_open"] = len(esc)
-    return {"blocked": blocked, "parked": parked, "stuck": stuck, "waiting": waiting,
+    late = _late_orders(cfg, now)                             # SPEC-0760
+    counts["late_unacted"] = len(late)
+    return {"late_orders": late, "blocked": blocked, "parked": parked, "stuck": stuck, "waiting": waiting,
             "federation": federation_rows(cfg, now),
             "ready_not_admitted": rna, "waiting_not_admitted": wna, "escalations_open": esc,
             **({"revise_pending": revise_pending_items(cfg)} if reviews else {}),
@@ -1285,6 +1290,16 @@ def ping_digest(cfg, now=None, *, reviews=True) -> dict:
 PING_IDS_MAX = 50            # SPEC-0695: ids a stored ping lists per kind
 
 
+def _late_orders(cfg, now) -> list[dict]:
+    """SPEC-0760: the latenesses with no action; a failure breaks no ping."""
+    try:
+        from . import order_actions                 # lazy: it imports this module
+        return order_actions.unacted(cfg, now)
+    except (Exception, SystemExit):                 # noqa: BLE001
+        logging.getLogger("orders").exception("late orders not listed")
+        return []
+
+
 def compact_ping(data: dict) -> dict:
     """A ping as it is stored (SPEC-0695): `revise_pending` and `parked` as counts and at most
     `PING_IDS_MAX` ids instead of full rows; the rest is one `nw` read away. `parked` lists the
@@ -1292,6 +1307,8 @@ def compact_ping(data: dict) -> dict:
     hash of the ids left out, so a change among them still shows. Accepts both shapes (the log
     holds both); anything unreadable in a hand-edited record is dropped."""
     out = dict(data)
+    if isinstance(out.get("late_orders"), list):      # SPEC-0760; `counts` has the number
+        out["late_orders"] = out["late_orders"][:PING_IDS_MAX]
     for kind, id_key in (("revise_pending", "spec_id"), ("parked", "campaign")):
         rows = data.get(kind)
         if not isinstance(rows, list):
@@ -1969,7 +1986,8 @@ def summary_line(ev: dict, names=None) -> str:
                 f"stuck={len(d.get('stuck') or [])} waiting={c.get('waiting', 0)} "
                 f"ready_not_admitted={len(d.get('ready_not_admitted') or [])} "
                 f"revise_pending={(compact_ping(d).get('revise_pending') or {}).get('count', 0)} "
-                f"active={c.get('active', 0)} queued={c.get('queued', 0)}")
+                f"active={c.get('active', 0)} queued={c.get('queued', 0)}"
+                + (f" late_unacted={c['late_unacted']}" if c.get("late_unacted") else ""))
     if found := WN.resolve(names, ev.get("campaign")):
         who = f"{who} ({WN.plain_name(found)})"
     return f"#{evid} {ev['type']} {who} {bits}".strip()
