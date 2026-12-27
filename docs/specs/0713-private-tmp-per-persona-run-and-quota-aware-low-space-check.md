@@ -2,7 +2,7 @@
 id: SPEC-0713
 title: "Queue runs get their own /tmp, and the low-space check sees the user's quota"
 short_title: "Private /tmp per run, quota check"
-status: done
+status: in-progress
 owner: user
 created: 2026-12-26
 milestone: "M9: agentic workflow"
@@ -226,7 +226,8 @@ None.
 
 - [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass; manual steps performed.
-- [x] No regressions.
+- [ ] No regressions. The close gate passed on a0b9405a (GATEJOB-5188), before `main` was merged in; the
+      merged head still needs one.
 - [x] Spec body updated to match what shipped.
 - [x] `docs/LEDGER.md` updated (status + date).
 
