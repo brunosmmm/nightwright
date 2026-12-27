@@ -1,5 +1,6 @@
 """SPEC-0719: a person applies the park judge's `implement`, `defer` or `rework` suggestion, and
-undoes it. `rework` (SPEC-0722) sets `state.judge_rework` until the rewrite is accepted: it is
+undoes it. In `mode: auto` (SPEC-0728) the queue (`auto_apply`) and the conductor apply the
+choices listed in `apply` too; undo stays a person's. `rework` (SPEC-0722) sets `state.judge_rework` until the rewrite is accepted: it is
 reviewed beside the old criteria and `rework_problems` runs on every accept path.
 
 `apply_blockers` is read-only and says why the latest judgement may not be applied. `apply` goes
@@ -122,8 +123,16 @@ def apply_blockers(cfg, state: dict, record: dict | None, by: str) -> list[str]:
     rec = record or {}
     park = state.get("park") or {}
     out = []
-    if by != "human":
-        out.append("not_human")
+    if by != "human":                                               # SPEC-0728
+        auto = PJ.settings(cfg, state.get("project"))
+        if by not in ("queue", "conductor") or auto["mode"] != "auto":
+            out.append("not_human")
+        if auto["mode"] != "auto":
+            out.append("mode")
+        if record and rec.get("choice") not in auto["apply"]:
+            out.append("not_listed")
+        if any(e.get("status") == "undone" for e in entries(state)):
+            out.append("auto_stopped")
     if rec.get("status") != "suggested":
         out.append("not_suggested")
     choice = rec.get("choice")
@@ -572,6 +581,30 @@ def apply(cfg, cid: str, *, by: str = "human", write: bool = False) -> dict:
     return {**out, "written": True, "state": store.read_state(cfg, cid).get("state")}
 
 
+def auto_apply(cfg, flying=()) -> None:
+    """The tick's step (SPEC-0728): apply, as `queue`, each current, announced, listed suggestion
+    of a `spec_status` park. It keeps no state of its own. One campaign's error is journaled and
+    never stops the others."""
+    from . import queue as Q
+    for st in store.list_campaigns(cfg, state="PARKED"):
+        cid = st["id"]
+        if cid in flying:
+            continue
+        try:
+            rec = PJ.latest(st)
+            if (st.get("park") or {}).get("reason") != "spec_status" or not rec \
+                    or not rec.get("announced") \
+                    or PJ.settings(cfg, st.get("project"))["mode"] != "auto" \
+                    or apply_blockers(cfg, st, rec, "queue"):
+                continue
+            apply(cfg, cid, by="queue", write=True)
+        except Blocked:
+            continue
+        except Exception as e:                  # noqa: BLE001 — the next tick tries again
+            Q.journal(cfg, "park_judge_apply_failed", campaign=cid,
+                      error=f"{type(e).__name__}: {e}")
+
+
 # ---- undo -------------------------------------------------------------------------------------
 
 def undo_blockers(cfg, state: dict, by: str) -> list[str]:
@@ -609,6 +642,10 @@ _HINTS = {
     "merged": "record the check with `nw spec postmerge`, or revert the merge",
     "worktree_dirty": "commit or discard the worktree's tracked changes",
     "abandoned": "nothing will merge",
+    "mode": "agentic.auto_decisions.mode is not auto, so only a person applies (--by human)",
+    "not_listed": "the choice is not in agentic.auto_decisions.apply",
+    "auto_stopped": "a judgement was undone on this campaign, so only a person applies "
+                    "(--by human)",
 }
 
 

@@ -237,7 +237,7 @@ def test_each_blocker_changes_nothing(world, code, change):
 
 def test_only_a_person_applies(world):
     world.judged()
-    assert world.blocked(by="conductor") == ["not_human"]
+    assert world.blocked(by="conductor") == ["not_human", "mode", "not_listed"]
 
 
 def test_a_change_under_the_lock_prevents_the_apply(world, monkeypatch):

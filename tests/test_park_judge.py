@@ -159,7 +159,7 @@ def world(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("key,good,bad,fallback", [
     ("accept_postmerge", True, "yes", False),
-    ("mode", "suggest", "auto", "off"),
+    ("mode", "suggest", "apply", "off"),
     ("tier", "judge", "huge", "deep"),
     ("model", "claude-x", "", None),
     ("budget_usd", 3.5, 0, 2.0),

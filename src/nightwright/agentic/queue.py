@@ -8526,6 +8526,11 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
         pending_agent.append((st, step, run_id, req, budget, None))
 
     if admit_new and not draining:          # SPEC-0710: judge new `spec_status` parks
+        try:                                # SPEC-0728: first, the listed choices of `auto` mode
+            from . import park_apply as PA
+            PA.auto_apply(cfg, flying)
+        except Exception as e:           # noqa: BLE001 — never let it cost the tick
+            journal(cfg, "park_judge_apply_failed", error=f"{type(e).__name__}: {e}")
         for st in store.list_campaigns(cfg, state="PARKED"):
             ctx.progress()
             if st["id"] not in flying:
@@ -13867,7 +13872,8 @@ def plan_resume(cfg, campaign, *, to=None, note=None, raise_cap=None, reset_loop
     if st.get("state") != "PARKED":
         raise ValueError(f"{campaign} is {st.get('state')}, not PARKED")
     _refuse_held(campaign, st, by)
-    decision = _require_decision(cfg, st, by, decision)
+    if not skip_allowlist:      # SPEC-0728: apply records its own decision, after the state write
+        decision = _require_decision(cfg, st, by, decision)
     park = st.get("park") or {}
     target = to or park.get("resume_to") or "IMPLEMENTING"
     if not skip_allowlist:                  # SPEC-0719: only apply-judgement skips it

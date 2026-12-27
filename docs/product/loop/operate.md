@@ -39,14 +39,39 @@ budget; `spec_status` (close failed only because the spec is not `done`) resumes
 ## Applying a park judgement
 
 When the park judge suggests `defer`, `implement` or `rework` for a `spec_status` park
-(`nw queue auto-decisions` shows it), you can carry it out, once per choice, and take it back:
+(`nw queue auto-decisions` shows it), you can carry it out, once per choice, and take it back.
+
+`agentic.auto_decisions.mode` says who else may:
+
+- `off` (the default): no judge runs. A suggestion recorded earlier is yours alone to apply.
+- `suggest`: the judge records a suggestion for each such park; only you apply it.
+- `auto`: as `suggest`, and the queue applies a current suggestion whose choice is listed in
+  `apply`, once. The conductor may apply under the same limits.
+
+```yaml
+agentic:
+  auto_decisions: {mode: auto, apply: [defer, implement]}
+```
+
+`apply` takes `defer`, `implement` and `rework` and is empty by default. A list with any other
+item reads as empty and is reported as a config problem. Three more reasons block the queue and
+the conductor, and only `--by human` skips them:
+
+- `mode`: the mode is not `auto`.
+- `not_listed`: the choice is not in `apply`.
+- `auto_stopped`: a judgement was undone on this campaign. Any undo stops all automatic applying
+  on it.
+
+Every other reason binds you as well. A criterion with no `(post-merge)` marker is never
+deferred, and a scope or product question is never answered for you. The campaign page lists each
+applied judgement with who applied it, its reason and how to undo it.
 
 ```
 nw queue apply-judgement <id>          # preview; add --yes to apply
 nw queue undo-judgement <id>           # preview; add --yes to undo
 ```
 
-Both are for a person only. Undo returns the campaign to the park it replaced, or parks it
+Undo stays a person's in every mode. It returns the campaign to the park it replaced, or parks it
 `judgement_undone` when anything but the ledger changed since. After a pull request was opened it
 only records the undo: close the PR or edit its branch yourself.
 

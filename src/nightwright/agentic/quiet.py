@@ -57,8 +57,9 @@ RULES = {
     "queue_job_governed": "hold",
     # SPEC-0345: a rate-limit backoff episode began (dispatch resumes on its own at `until`)
     "rate_limited": "hold",
-    # SPEC-0710: a suggestion; a scope or product choice arrives as an escalation
-    "park_judged": "hold",
+    # SPEC-0710: a suggestion; a scope or product choice arrives as an escalation.
+    # SPEC-0728: in `auto` mode it wakes when the queue will not apply it
+    "park_judged": "cond",
     # SPEC-0719: what a person did themselves
     "judgement_applied": "hold",
     "judgement_undone": "hold",
@@ -336,6 +337,24 @@ def backlog_resolved(data) -> bool:
     return all(_benign(b) for b in blocked)
 
 
+def _judgement_left(cfg, cid) -> bool:
+    """SPEC-0728: in `auto` mode, the campaign's `spec_status` park has a judgement the queue
+    will not apply. A state or check that cannot be read counts as one."""
+    from . import park_apply as PA
+    from . import park_judge as PJ
+    try:
+        state = store.read_state(cfg, cid)
+        if PJ.settings(cfg, state.get("project"))["mode"] != "auto":
+            return False
+        if state.get("state") != "PARKED" \
+                or (state.get("park") or {}).get("reason") != "spec_status":
+            return False                    # e.g. the queue has applied it already
+        return bool(PA.apply_blockers(cfg, state, PJ.latest(state), "queue"))
+    except Exception:                       # noqa: BLE001 — when in doubt, wake
+        log.warning("park_judged of %s cannot be checked; waking", cid, exc_info=True)
+        return True
+
+
 def classify(cfg, ev, ctx) -> str:
     """`"wake"` or `"hold"` for one event. Unknown or new types wake."""
     t, data = ev.get("type"), ev.get("data") or {}
@@ -347,6 +366,8 @@ def classify(cfg, ev, ctx) -> str:
         return "hold" if not fp or fp == ctx.digest.last_ping_fp else "wake"
     if t == "runner_draining":
         return "hold" if _drain_hold(cfg, data) else "wake"
+    if t == "park_judged":
+        return "wake" if _judgement_left(cfg, ev.get("campaign")) else "hold"
     if t in ("campaign_silent", "state_stuck"):
         return "hold" if _silent_hold(ev, ctx) else "wake"
     if t == "backlog":

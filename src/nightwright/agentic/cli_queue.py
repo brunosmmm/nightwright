@@ -2196,28 +2196,31 @@ def attach(queue_group):
         for line in out:
             console.print(Text(line), highlight=False, soft_wrap=True)
 
-    def _judgement_options(fn):
-        for opt in reversed((
-                click.argument("campaign", shell_complete=C.complete_campaign_id),
-                click.option("--by", type=click.Choice(["human", "conductor"]), default=None,
-                             help="who acts (default: $NW_MAILBOX_ADDR, then human); only a "
-                                  "human may"),
-                click.option("--yes", "do_write", is_flag=True, help="apply (default is dry-run)"),
-                click.option("--json", "as_json", is_flag=True,
-                             help="emit nw.queue.judgement.v1 JSON"),
-                click.pass_obj)):
-            fn = opt(fn)
-        return fn
+    def _judgement_options(who):
+        def decorate(fn):
+            for opt in reversed((
+                    click.argument("campaign", shell_complete=C.complete_campaign_id),
+                    click.option("--by", type=click.Choice(["human", "conductor"]), default=None,
+                                 help=f"who acts (default: $NW_MAILBOX_ADDR, then human); {who}"),
+                    click.option("--yes", "do_write", is_flag=True,
+                                 help="apply (default is dry-run)"),
+                    click.option("--json", "as_json", is_flag=True,
+                                 help="emit nw.queue.judgement.v1 JSON"),
+                    click.pass_obj)):
+                fn = opt(fn)
+            return fn
+        return decorate
 
     @queue_group.command("apply-judgement")
-    @_judgement_options
+    @_judgement_options("a conductor may apply only a choice listed in "
+                        "agentic.auto_decisions.apply, in mode auto")
     def queue_apply_judgement(cfg, campaign, by, do_write, as_json):
         """Apply the park judge's latest `implement`, `defer` or `rework` suggestion (SPEC-0719,
-        SPEC-0722). For a person only."""
+        SPEC-0722)."""
         _judgement(cfg, "apply", campaign, by, do_write, as_json)
 
     @queue_group.command("undo-judgement")
-    @_judgement_options
+    @_judgement_options("only a human may")
     def queue_undo_judgement(cfg, campaign, by, do_write, as_json):
         """Undo the latest applied park judgement (SPEC-0719). For a person only."""
         _judgement(cfg, "undo", campaign, by, do_write, as_json)

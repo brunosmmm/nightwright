@@ -11,6 +11,7 @@ from click.testing import CliRunner
 
 from nightwright.agentic import codewatch as CW
 from nightwright.agentic import events as E
+from nightwright.agentic import queue
 from nightwright.agentic import quiet as QT
 from nightwright.agentic import store
 from nightwright.cli import cli
@@ -1237,6 +1238,64 @@ def test_decision_table_informational_rows_covered_by_rules():
     assert all(t not in QT.RULES for t in INFORMATIONAL_EXEMPT)
     fake = "| `foo_event` | `foo_event` | none: informational |\n| `merged` | `merged` | none |"
     assert uncovered_informational_types(fake) == {"foo_event"}
+
+
+# ---- park_judged (SPEC-0728) --------------------------------------------------------------
+
+def _judged_cfg(tmp_path, monkeypatch, mode, record=None, **state):
+    """A parked campaign and its judgement; the apply check's facts of a repo are stubbed."""
+    from nightwright.agentic import park_apply as PA
+    cfg = _cfg(tmp_path)
+    cfg["agentic"]["auto_decisions"] = {"mode": mode, "apply": ["defer"]}
+    monkeypatch.setattr(queue, "_park_key", lambda _cfg, _st: ["k"])
+    monkeypatch.setattr(PA.PJ, "cause_key", lambda _st: "c")
+    monkeypatch.setattr(PA.PJ, "_spec_text", lambda _st: None)
+    monkeypatch.setattr(PA, "_dirty", lambda _st: False)
+    rec = {"status": "suggested", "choice": "defer", "cause": "c", "park_key": ["k"],
+           **(record or {})}
+    st = {"id": "c1", "project": "demo", "state": "PARKED",
+          "park": {"reason": "spec_status"}, "judgements": [rec], **state}
+    store.campaign_dir(cfg, "c1").mkdir(parents=True, exist_ok=True)
+    store.write_state(cfg, "c1", st)
+    return cfg
+
+
+def _judged(cfg):
+    return QT.classify(cfg, _ev("park_judged", "c1"), _ctx(cfg))
+
+
+@pytest.mark.parametrize("record", [
+    {"choice": "implement"}, {"status": "refused"}, {"status": "failed", "choice": None},
+    {"choice": "escalate", "human": {"topic": "scope"}, "escalation_id": "ESC-0001"},
+])
+def test_park_judged_wakes_in_auto_when_the_queue_will_not_apply(tmp_path, monkeypatch, record):
+    cfg = _judged_cfg(tmp_path, monkeypatch, "auto", record)
+    assert QT.RULES["park_judged"] == "cond" and _judged(cfg) == "wake"
+
+
+@pytest.mark.parametrize("mode", ["off", "suggest"])
+def test_park_judged_is_held_outside_auto(tmp_path, monkeypatch, mode):
+    assert _judged(_judged_cfg(tmp_path, monkeypatch, mode, {"status": "refused"})) == "hold"
+
+
+def test_park_judged_is_held_for_what_the_queue_applies_or_has_applied(tmp_path, monkeypatch):
+    assert _judged(_judged_cfg(tmp_path, monkeypatch, "auto")) == "hold"
+    applied = [{"choice": "defer", "status": "applied"}]
+    cfg = _judged_cfg(tmp_path, monkeypatch, "auto", state="CLOSING", park=None,
+                      applied_judgements=applied)
+    assert _judged(cfg) == "hold"
+
+
+def test_park_judged_wakes_when_the_state_or_the_check_cannot_be_read(tmp_path, monkeypatch):
+    from nightwright.agentic import park_apply as PA
+    assert _judged(_cfg(tmp_path)) == "wake"                  # no such campaign
+    cfg = _judged_cfg(tmp_path, monkeypatch, "auto")
+
+    def boom(*_a):
+        raise OSError("unreadable")
+
+    monkeypatch.setattr(PA, "apply_blockers", boom)
+    assert _judged(cfg) == "wake"
 
 
 def test_parked_auto_is_held(tmp_path):

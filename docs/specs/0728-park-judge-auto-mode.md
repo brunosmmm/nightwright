@@ -2,7 +2,7 @@
 id: SPEC-0728
 title: "Park judge auto mode: the queue and the conductor apply the judgement choices a person listed"
 short_title: "Park judge auto mode"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -192,28 +192,28 @@ undo stops automatic applying on that campaign, and that undo stays a person's. 
 
 ## Acceptance criteria
 
-- [ ] `mode: auto` is accepted and judges parks and files escalations as `suggest` does; `apply`
+- [x] `mode: auto` is accepted and judges parks and files escalations as `suggest` does; `apply`
       defaults to `[]`, and a non-list or a list with any other item reads as `[]` with a config
       problem, per project too.
-- [ ] With no config, `off` or `suggest`, or `auto` with an empty `apply`, a tick applies nothing,
+- [x] With no config, `off` or `suggest`, or `auto` with an empty `apply`, a tick applies nothing,
       and in `off` or `suggest` a `conductor` apply is blocked with at least `not_human` and
       `mode` (also `not_listed` when the choice is not in `apply`).
-- [ ] In `auto` mode one tick applies a current, announced, listed `defer`, `implement` or
+- [x] In `auto` mode one tick applies a current, announced, listed `defer`, `implement` or
       `rework` suggestion as `queue`, with the entry, event and decision record.
-- [ ] `queue` and `conductor` are blocked by `not_listed` for an unlisted choice and by
+- [x] `queue` and `conductor` are blocked by `not_listed` for an unlisted choice and by
       `auto_stopped` after any undo, a record-only one included; `--by human` passes `mode`,
       `not_listed` and `auto_stopped`.
-- [ ] In `auto` mode a `conductor` apply of a listed choice succeeds without an earlier decision
+- [x] In `auto` mode a `conductor` apply of a listed choice succeeds without an earlier decision
       record; a blocked one writes nothing; any actor but `human`, `queue` and `conductor` gets
       `not_human`; undo by `queue` or `conductor` is blocked.
-- [ ] Every other apply-check code still blocks `queue`; an unmarked criterion is never deferred.
-- [ ] A tick interrupted before the state write applies on a later tick; a restart after it does
+- [x] Every other apply-check code still blocks `queue`; an unmarked criterion is never deferred.
+- [x] A tick interrupted before the state write applies on a later tick; a restart after it does
       not apply again; an apply error is journaled and the tick completes.
-- [ ] A draining or non-admitting tick applies nothing.
-- [ ] `nw queue auto-decisions` and `nw campaign show` show the `apply` list in `auto` mode.
-- [ ] The campaign document and page list every applied judgement with its reason and undo, a
+- [x] A draining or non-admitting tick applies nothing.
+- [x] `nw queue auto-decisions` and `nw campaign show` show the `apply` list in `auto` mode.
+- [x] The campaign document and page list every applied judgement with its reason and undo, a
       `defer` with the assertion words, on live and finished campaigns.
-- [ ] `park_judged` wakes the conductor only as in *Conductor wake rule*; the skill's
+- [x] `park_judged` wakes the conductor only as in *Conductor wake rule*; the skill's
       `parked.spec_status`, `park_judged` and `parked.judgement_undone` rows, its *Quiet stream*
       paragraph and `operate.md` describe the mode as in *Design*.
 
@@ -248,6 +248,38 @@ undo stops automatic applying on that campaign, and that undo stays a person's. 
 - **Regression guard:** `tests/test_park_judge.py`, `tests/test_park_rework.py`,
   `tests/test_park_apply.py` and `tests/test_postmerge_checks.py` pass.
 
+### Test record (2026-12-27)
+
+- New `tests/test_park_auto.py` (`fast`); updated `test_park_apply`, `test_park_rework` (codes of
+  a `conductor` apply), `test_park_judge` (`auto` is no longer a bad `mode` value),
+  `test_dashboard_campaign`, `test_agentic_quiet` and `test_thrash_brakes`.
+- Last run, 606 passed: `test_park_auto`, `test_park_apply`, `test_park_rework`,
+  `test_park_judge`, `test_postmerge_checks`, `test_dashboard_campaign`, `test_agentic_quiet`,
+  `test_thrash_brakes` and `test_skills` (the skill-mirror test).
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
+- The affected-test selection and the full suite were left to gating.
+- Manual verification on scratch config, data dirs and repos with `mode: auto`,
+  `apply: [defer]` and the real `claude` backend (`claude-opus-5-5`, judge budget $1). The
+  `spec_status` parks were set up directly, not reached through a real close. Each of two
+  campaigns was judged `defer` on the first `nw queue tick` ($0.08, $0.07) and applied `by queue`
+  on the second. First: `auto-decisions` showed `by queue`, reason and undo, and the document of a
+  served dashboard listed the entry, drawn by the served `app.js`'s `appliedBlock` run under
+  `node` (no browser rendering). Second: `park`, `undo-judgement --yes` (back to the
+  `spec_status` park), then `apply-judgement --by conductor` reported `auto_stopped` (with
+  `stale`, `held`, `already_applied`), and a further tick applied nothing. A later tick tried to
+  close the first campaign and parked `open_failed`: the scratch worktree was a clone, so the
+  root repo had no campaign branch. A finished campaign's page is covered by the automated test
+  only.
+
+### As shipped
+
+- `park_apply.auto_apply` journals `park_judge_apply_failed` itself; `_tick` also guards the call.
+  An automatic apply adds no step line to the tick report.
+- The *Quiet stream* paragraph states `park_judged`'s fact without backticks, because the mirror
+  test reads every backticked word there as an event type.
+- `AD.JUDGING` names the modes in which the judge runs, and `AD.APPLY_CHOICES` the values of
+  `apply`.
+
 ## Rollout / migration
 
 No state migration. The new mode and list are opt-in; existing configs behave as before.
@@ -258,11 +290,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

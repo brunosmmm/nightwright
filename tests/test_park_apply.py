@@ -124,7 +124,7 @@ def test_a_tick_applies_nothing_and_the_conductor_is_blocked(world, mode):
     runner = world.tick(Runner())
     world.tick(runner)
     assert world.state()["state"] == "PARKED" and not PA.entries(world.state())
-    assert world.blocked(by="conductor") == ["not_human"]
+    assert world.blocked(by="conductor") == ["not_human", "mode", "not_listed"]
     world.apply()
     world.repark()
     assert world.blocked(world.undo, by="conductor") == ["not_human"]

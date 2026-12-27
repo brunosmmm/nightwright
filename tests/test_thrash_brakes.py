@@ -342,3 +342,23 @@ def test_judgement_undone_park_and_its_conductor_row():                         
     [row] = [ln for ln in skill.read_text().splitlines()
              if ln.startswith("| `parked.judgement_undone` |")]
     assert "do not resume" in row and "undo-judgement" in row
+
+
+def test_park_judge_auto_mode_conductor_rows():                                  # SPEC-0728
+    text = (Path(__file__).parents[1] / "skills" / "nw-conduct" / "SKILL.md").read_text()
+
+    def row(name):
+        [got] = [ln for ln in text.splitlines() if ln.startswith(f"| `{name}` |")]
+        return got
+
+    status = row("parked.spec_status")
+    for part in ("`off` and `suggest`", "do not resume and record no decision", "`park_judged`",
+                 "`park_undecided`", "nw queue apply-judgement <id> --by conductor",
+                 "`auto_stopped`, `human_choice` or `escalation_open`",
+                 "Never pass `--by human`"):
+        assert part in status, part
+    judged = row("park_judged")
+    assert "`auto`" in judged and "`parked.spec_status`" in judged
+    undone = row("parked.judgement_undone")
+    assert "never run either" not in undone
+    assert "only as in the `parked.spec_status` row" in undone

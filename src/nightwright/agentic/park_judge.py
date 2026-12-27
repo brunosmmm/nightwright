@@ -101,7 +101,7 @@ def candidate(cfg, state: dict) -> bool:
     from . import queue as Q
     park = state.get("park") or {}
     return (state.get("state") == "PARKED" and park.get("reason") == "spec_status"
-            and settings(cfg, state.get("project"))["mode"] == "suggest"
+            and settings(cfg, state.get("project"))["mode"] in AD.JUDGING
             and not Q.hold_of(state) and not state.get("park_requested")
             and not park.get("red_main") and state.get("kind") not in Q.RM.RED_KINDS)
 
@@ -448,7 +448,7 @@ def settle(cfg, flying=()) -> list:
                         _settle_record(cfg, cid, rec["cause"])
                 elif not rec.get("announced") or (
                         _wants_escalation(rec)
-                        and settings(cfg, st.get("project"))["mode"] == "suggest"):
+                        and settings(cfg, st.get("project"))["mode"] in AD.JUDGING):
                     _settle_record(cfg, cid, rec["cause"])
         except (ValueError, OSError) as e:
             errors.append((cid, f"{type(e).__name__}: {e}"))
@@ -458,8 +458,11 @@ def settle(cfg, flying=()) -> list:
 # ---- views ------------------------------------------------------------------------------------
 
 def settings_text(s: dict) -> str:
-    return (f"mode {s['mode']} · tier {s['tier']} · model {s['model'] or '(tier map)'} · "
-            f"budget ${s['budget_usd']:.2f}")
+    out = (f"mode {s['mode']} · tier {s['tier']} · model {s['model'] or '(tier map)'} · "
+           f"budget ${s['budget_usd']:.2f}")
+    if s["mode"] == "auto":                                             # SPEC-0728
+        out += f" · apply {', '.join(s['apply']) or '(none)'}"
+    return out
 
 
 def describe(rec: dict) -> list[str]:

@@ -21,8 +21,11 @@ from . import store
 from .persona_registry import TIERS
 
 DEFAULTS = {"accept_postmerge": False, "mode": "off", "tier": "deep", "model": None,
-            "budget_usd": 2.0}                                        # SPEC-0710: all but the first
-MODES = ("off", "suggest")
+            "budget_usd": 2.0,                                        # SPEC-0710: all but the first
+            "apply": []}                                              # SPEC-0728
+MODES = ("off", "suggest", "auto")
+JUDGING = ("suggest", "auto")           # SPEC-0728: the modes in which the park judge runs
+APPLY_CHOICES = ("defer", "implement", "rework")
 PROMPT_NOTE = """## `accept_postmerge` is on (SPEC-0675)
 
 A criterion marked `(post-merge)` can only be checked after merge. Leave its box unticked, and
@@ -40,6 +43,10 @@ def _checked(key: str, value) -> tuple:
     if key == "accept_postmerge":
         return value is True, None if isinstance(value, bool) else \
             f"{value!r} is not a boolean; using false"
+    if key == "apply":                          # SPEC-0728: one bad item empties the whole list
+        if isinstance(value, list) and all(v in APPLY_CHOICES for v in value):
+            return list(value), None
+        return [], f"{value!r} is not a list of {', '.join(APPLY_CHOICES)}; using []"
     if key == "mode":
         if value is False:                       # an unquoted `off` loads as false
             return "off", None
@@ -62,7 +69,7 @@ def effective(cfg, project) -> tuple[dict, list[str]]:
     """The settings for `project` and a list of problems. Only the user config is read (campaign
     agents can edit a repo's `.nw/project.yaml`); each key is checked on its own (`_checked`)."""
     agentic = (cfg or {}).get("agentic") or {}
-    out, problems = dict(DEFAULTS), []
+    out, problems = {**DEFAULTS, "apply": []}, []
     layers = [("agentic.auto_decisions", agentic.get("auto_decisions"))]
     per = agentic.get("project_auto_decisions")
     if isinstance(per, dict):

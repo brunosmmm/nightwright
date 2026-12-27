@@ -162,7 +162,12 @@ def build(cfg, cid, reader=None) -> dict | None:
         rec = PJ.latest(st)
         return _cleaned({**{k: rec.get(k) for k in JUDGEMENT_KEYS},
                          "note": PJ.ASSERTION if rec.get("choice") == "defer" else None})
+
+    def applied():                              # SPEC-0728
+        from .. import park_apply as PA
+        return _cleaned(PA.listing(cfg, st))
     for key, fn in (*([("judgement", judgement)] if st.get("judgements") else []),
+                    *([("applied_judgements", applied)] if st.get("applied_judgements") else []),
                     ("state", lambda: _state(cfg, st)), ("handover", handover), ("timeline", lambda: _timeline(cfg, cid)),
                     ("runs", lambda: runs()[:RUNS_N]), ("older_runs", lambda: runs()[RUNS_N:]),
                     ("flow_definition", FL.full_definition), ("flow", overlay),

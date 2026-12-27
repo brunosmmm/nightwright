@@ -106,6 +106,34 @@ def test_the_latest_park_judgement_is_shown_only_when_there_is_one(world):      
     assert got["note"] == "judge's assertion: not observable before merge"
 
 
+@pytest.mark.parametrize("state", ["IMPLEMENTING", "MERGED"])
+def test_applied_judgements_are_listed_on_live_and_finished_campaigns(world, state):  # SPEC-0728
+    cfg = world["cfg"]
+    assert "applied_judgements" not in CP.build(cfg, ACTIVE)
+    st = S.read_state(cfg, ACTIVE)
+    entry = {"choice": "defer", "by": "queue", "at": "2026-12-27T10:00:00+00:00",
+             "status": "applied", "run_id": "003-park_judge", "reason": "later\x1b[31m",
+             "acs": [{"ac": "AC2"}]}
+    st.update(state=state, applied_judgements=[entry])
+    S.write_state(cfg, ACTIVE, st)
+    [row] = CP.build(cfg, ACTIVE)["applied_judgements"]
+    assert (row["choice"], row["by"], row["at"], row["status"], row["run_id"], row["acs"]) == (
+        "defer", "queue", entry["at"], "applied", "003-park_judge", ["AC2"])
+    assert row["reason"] == "later[31m"
+    assert row["assertion"] == "judge's assertion: not observable before merge"
+    assert ("revert the merge" if state == "MERGED" else "undo-judgement") in row["undo"]
+
+
+def test_the_page_draws_applied_judgements():                                    # SPEC-0728
+    js = (Path(CP.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
+    assert js.count("n.push(appliedBlock(d.applied_judgements))") == 2     # both page shapes
+    assert "d.judgement, d.applied_judgements]" in js                     # the redraw signature
+    block = js[js.index("function appliedBlock("):]
+    block = block[:block.index("\n  }\n")]
+    for field in ("choice", "by", "at", "status", "acs", "reason", "assertion", "undo"):
+        assert f"r.{field}" in block
+
+
 def test_a_story_failure_fails_alone(world, monkeypatch):
     def boom(*a, **k):
         raise ValueError("no story")

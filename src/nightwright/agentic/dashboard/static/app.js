@@ -3002,6 +3002,7 @@ function createApp(env) {
       if (dv.act.done) n.unshift(keyed("act-msg", el("p", "msg ok", dv.act.done)));
       if (s1.park) n.push(parkBlock(d, s1.park));
       if (d.judgement && !isErr(d.judgement)) n.push(judgeBlock(d.judgement));
+      if (d.applied_judgements && !isErr(d.applied_judgements)) n.push(appliedBlock(d.applied_judgements));
       return n;
     }));
     renderSwap();
@@ -3053,6 +3054,20 @@ function createApp(env) {
     return box;
   }
 
+  /* SPEC-0728: every applied judgement, with its reason and how to take it back */
+  function appliedBlock(rows) {
+    var box = el("div", "park-word");
+    box.appendChild(el("p", "muted", "Applied judgements"));
+    rows.forEach(function (r) {
+      var acs = (r.acs || []).length ? " \u2014 " + r.acs.join(", ") : "";
+      box.appendChild(el("p", "park-text", r.choice + " by " + r.by + " at " + r.at + ": " + r.status + acs));
+      box.appendChild(el("p", "park-text", "judge's reason: " + r.reason));
+      if (r.assertion) box.appendChild(el("p", "park-text", r.assertion));
+      box.appendChild(el("p", "park-text muted", "undo: " + r.undo));
+    });
+    return box;
+  }
+
   /* ---- a parked campaign's card and actions (SPEC-0629) ---- */
 
   function newAct() {
@@ -3075,7 +3090,7 @@ function createApp(env) {
     var age = h.parked_at ? Math.max(0, (serverNow() - Date.parse(h.parked_at)) / 1000) : null;
     var ageText = age === null ? "" : age >= 172800 ? Math.floor(age / 86400) + " days" : formatAge(age);
     /* with a form open, a ticking age is no reason to rebuild it */
-    var sig = JSON.stringify([h, s, a.open ? "" : ageText, d.flow_medians, a.open, a.busy, a.msg, a.confirm, d.judgement]);
+    var sig = JSON.stringify([h, s, a.open ? "" : ageText, d.flow_medians, a.open, a.busy, a.msg, a.confirm, d.judgement, d.applied_judgements]);
     if (sig === dv.cardSig) return;
     dv.cardSig = sig;
     var n = [el("p", "park-cause", parkCause(s.park, h))];       /* the identity line has the title and cost */
@@ -3090,6 +3105,7 @@ function createApp(env) {
     if (num(h.estimated_usd) > 0) side.push(el("p", "muted", "Runs with no recorded cost add an estimated " + formatUsd(h.estimated_usd) + "."));
     if (s.park.detail) n.push(remembered("park-text", "park-full", "Full park text", [el("div", "park-text", s.park.detail)]));
     if (d.judgement && !isErr(d.judgement)) n.push(judgeBlock(d.judgement));
+    if (d.applied_judgements && !isErr(d.applied_judgements)) n.push(appliedBlock(d.applied_judgements));
     var card = el("div", "handover"), left = el("div", "handover-main"), right = el("div", "handover-side");
     n.forEach(function (x) { left.appendChild(x); });
     side.forEach(function (x) { right.appendChild(x); });
