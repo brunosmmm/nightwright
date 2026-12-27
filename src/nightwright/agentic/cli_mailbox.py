@@ -206,7 +206,7 @@ def _parked_of_reply(cfg, project, campaigns, re_, body, no_campaign) -> list:
     replied = (M.find_message(cfg, re_) if re_ else None) or {}
     more = replied.get("campaigns")
     named = [*campaigns, replied.get("campaign"), *(more if isinstance(more, list) else [])]
-    named = list(dict.fromkeys(c for c in named if c))
+    named = list(dict.fromkeys(c for c in named if isinstance(c, str) and c))
     if not named and not no_campaign:
         named = [c for c in [S.sole_campaign_named(cfg, body)] if c]
     out = []

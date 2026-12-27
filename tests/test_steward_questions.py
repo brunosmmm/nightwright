@@ -840,3 +840,24 @@ def test_asks_record_shown_to_human(cfg):
     assert row["park"]["answered"] == esc_id and row["waits_for"]["who"] == "conductor"
     again = reply(cfg, "--campaign", a)                 # an answered record is not open
     assert again["escalations"] != [esc_id] and len(asks_records(cfg)) == 1
+
+
+def spoil(cfg, to, msg, **fields):
+    """Rewrite a stored message as a hand edit or a foreign writer would leave it."""
+    path = M._inbox_path(cfg, to)
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    path.write_text("".join(json.dumps({**r, **fields} if r["id"] == msg["id"] else r) + "\n"
+                            for r in lines))
+
+
+@pytest.mark.parametrize("bad", [123, ["x"], {"a": 1}])
+def test_a_non_string_stored_campaign_is_ignored(cfg, bad):
+    a = park(cfg, "BW-20261227-aaaa")
+    odd = M.send(cfg, to=ADDR, frm="conductor", kind="question", text="?")
+    spoil(cfg, ADDR, odd, campaign=bad, campaigns=[bad, bad])
+    assert reply(cfg, "--re", odd["id"], text=f"{a} waits")["escalations"]
+    no = M.send(cfg, to="conductor", frm=ADDR, kind="answer", text="ok", needs_user="no")
+    spoil(cfg, "conductor", no, campaign=bad)
+    SQ.tick(cfg, later(5))
+    rec, = asks_records(cfg)
+    assert rec["campaigns"] == [a]

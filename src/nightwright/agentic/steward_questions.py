@@ -46,8 +46,11 @@ def _since(value, start) -> bool:
 
 
 def _campaigns_of(msg: dict) -> list:
+    """The campaign ids a message carries; a non-string value of a hand-edited or foreign-written
+    line is no id."""
     got = msg.get("campaigns")
-    return list(got) if isinstance(got, list) and got else [msg.get("campaign")]
+    named = got if isinstance(got, list) and got else [msg.get("campaign")]
+    return [c for c in named if isinstance(c, str) and c]
 
 
 _CACHE: dict = {}

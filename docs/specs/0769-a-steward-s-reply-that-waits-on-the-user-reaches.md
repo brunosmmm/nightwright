@@ -220,6 +220,9 @@ reply command examples show the flag.
   `test_yes_reply_files_steward_asks_record` (`test_concurrent_replies_leave_one_record`,
   `test_named_human_record_covers_the_reply`).
 - The affected tests and the no-regressions suites were left to the queue's gates.
+- After the first gate run (a non-string campaign on the `--re` message raised `TypeError`; such
+  values are now ignored): `uv run pytest -q tests/test_agentic_mailbox.py
+  tests/test_steward_questions.py` passed.
 
 ### As shipped
 
