@@ -236,7 +236,7 @@ with their states. `REF` also finds a closed order, and the order that holds a p
 
 ## Split remainders
 
-- Late orders raise order_late — Depends on SPEC-0701. A part progresses while a run or gate is
+- IDEA-1796 — Late orders raise order_late — Depends on SPEC-0701. A part progresses while a run or gate is
   running and not overdue, or within 15 minutes of a milestone, and not when its last two failed
   gates share a test. A part behind a needed blocker takes the blocker's verdict. An order is late
   on 15 minutes without progress or past its first forecast (stored once). One `order_late` event
@@ -257,7 +257,7 @@ with their states. `REF` also finds a closed order, and the order that holds a p
   unreported park), naming the order ref of each, and nothing for progressing parts; the fixture is
   hand-built from these facts when the ledgers cannot be read. The weeks of gates using 3 of 112
   cpus are not detected.
-- The conductor acts on late orders and the human is told — Depends on the late orders part.
+- IDEA-1797 — The conductor acts on late orders and the human is told — Depends on the late orders part.
   `nw order act` records each action; `--queue-owns` is accepted once, for 15 minutes, only for
   `red_main`, `merge_held` and `runner_restart`, then `order_late` fires again. A lateness with no
   action appears in `conductor_ping` and wakes the conductor. `nw order file` files an unfiled part
@@ -268,7 +268,7 @@ with their states. `REF` also finds a closed order, and the order that holds a p
   live, by desktop notifier and steward mail, with or without a conductor. It never weakens a gate,
   merges past a red main, raises a cost cap or changes a person's setting. Post-merge check: a
   driven conductor session records an action for every `order_late`.
-- Repeated test failures and doubled stage times file bugs — Independent of the order register. The
+- IDEA-1798 — Repeated test failures and doubled stage times file bugs — Independent of the order register. The
   same test failing in 2 campaigns within 7 days, or a stage whose 7-day median is at least twice
   the previous 7 days' (5 samples each), files one bug idea with the evidence and queues it at
   default priority; deduplicated by marker, at most 3 per project per day, switched by

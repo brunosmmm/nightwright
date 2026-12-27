@@ -169,6 +169,13 @@ remainders of the children are open. Checked against the live ledgers, runner jo
 - Manual: waiting by cause before and after IDEA-1630 is under criterion 2. There are no suggestions
   to read.
 
+**Filed on 2026-12-27.** The lines that were never filed are now IDEA-1788 to IDEA-1798, each named on its
+line. In the queue: IDEA-1790 and IDEA-1791 (order suggestions, model pass), IDEA-1794 (recorded forecasts and
+accuracy), IDEA-1796 and IDEA-1797 (late orders), IDEA-1798 and IDEA-1789. Not queued: the parts that change
+approved pages wait for a mockup (IDEA-1792, IDEA-1795, IDEA-1799), automatic reordering (IDEA-1793) waits
+for the first of them, and IDEA-1788 waits for an answer of the human. New faults: IDEA-1800 (Slurm waits),
+IDEA-1801 (dependents of split-off parts), IDEA-1802 (`after` on a merge request).
+
 ## Rollout / sequencing
 
 Each child lands alone and is useful alone. Suggestions ship before the automatic mode, which is off

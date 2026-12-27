@@ -299,8 +299,8 @@ is installed. The samples cache may be deleted at any time.
 
 ## Split remainders
 
-- Record forecasts, explain changes, check accuracy and serve both in the web API — the tick records a forecast ledger event at first queueing, start and each change, without counting as activity for watchdogs or queue events; a changed forecast says why, with a tolerance so that normal progress is no change and a named reason when a time appears or disappears; `nw queue forecast --accuracy` compares start records with landing times, from rows cached with the samples; the dashboard snapshot and the roadmap document carry forecast and accuracy; builds on SPEC-0671 (project: Meta-Tools)
-- Draw the forecast on the dashboard — show each campaign's expected landing range or why there is none, its change reasons and the past error on the home page and the roadmap page, after the web API carries them (project: Meta-Tools)
+- IDEA-1794 — Record forecasts, explain changes, check accuracy and serve both in the web API — the tick records a forecast ledger event at first queueing, start and each change, without counting as activity for watchdogs or queue events; a changed forecast says why, with a tolerance so that normal progress is no change and a named reason when a time appears or disappears; `nw queue forecast --accuracy` compares start records with landing times, from rows cached with the samples; the dashboard snapshot and the roadmap document carry forecast and accuracy; builds on SPEC-0671 (project: Meta-Tools)
+- IDEA-1795 — Draw the forecast on the dashboard — show each campaign's expected landing range or why there is none, its change reasons and the past error on the home page and the roadmap page, after the web API carries them (project: Meta-Tools)
 
 ## Definition of done
 

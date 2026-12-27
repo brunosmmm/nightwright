@@ -201,7 +201,7 @@ Campaigns already queued with a stale checkout are rebased at their next open.
 
 ## Split remainders
 
-- Rebase a stale branch when a parked campaign resumes straight into an active state — `nw queue resume` into IMPLEMENTING, GATING, REVIEWING or CLOSING skips the open step, so a long-parked branch stays behind until close (seen on SPEC-0476, 165 commits behind, resumed to GATING without the newer test gates) (project: Meta-Tools)
+- IDEA-1788 — Rebase a stale branch when a parked campaign resumes straight into an active state — `nw queue resume` into IMPLEMENTING, GATING, REVIEWING or CLOSING skips the open step, so a long-parked branch stays behind until close (seen on SPEC-0476, 165 commits behind, resumed to GATING without the newer test gates) (project: Meta-Tools)
 
 ## Definition of done
 

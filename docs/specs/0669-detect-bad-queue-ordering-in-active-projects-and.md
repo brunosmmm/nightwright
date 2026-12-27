@@ -221,7 +221,7 @@ picks up the change by its usual code restart.
 
 ## Split remainders
 
-- Queue order suggestions from known facts, in the CLI — A user-config-only setting
+- IDEA-1790 — Queue order suggestions from known facts, in the CLI — A user-config-only setting
   `agentic.ordering.mode` (`off`, `suggest` default) with per-project override. A pure
   `agentic/ordering.py` over facts from the branch diff, spec paths and `depends_on`, with
   `add_wait`, `incomplete_prereq` and `priority` rules, a list-schedule time estimate, no cycles,
@@ -236,7 +236,7 @@ picks up the change by its usual code restart.
   tick recomputes before granting slots after a merge, and the spec says whether a needed unfiled
   remainder only warns or blocks; a named idea without a campaign is said to block until queued.
   Depends on SPEC-0669.
-- Order scout and removal of unneeded waits — A cheap read-only model pass estimating files and
+- IDEA-1791 — Order scout and removal of unneeded waits — A cheap read-only model pass estimating files and
   needs, cached per campaign under its title, summary and body and per pair under both texts (the
   repo file list is not in the key), only missing entries sent, with a daily spending limit. Hub
   files are removed from every source first; before a build finishes the footprint is the union of
@@ -246,10 +246,10 @@ picks up the change by its usual code restart.
   fixture states the original chain in order, files per campaign, needs verdicts, slot count and the
   four resulting `after` lists, and yields IDEA-1627 with IDEA-1628, then IDEA-1629 with IDEA-1606.
   Includes one live run of the real model. Depends on the suggestions part.
-- Show queue order suggestions on the dashboard — An `ordering` key in the snapshot and roadmap
+- IDEA-1792 — Show queue order suggestions on the dashboard — An `ordering` key in the snapshot and roadmap
   documents, blocks on the home and roadmap pages with apply and dismiss, and plan and apply write
   routes with CSRF, plan token and audit. Depends on the suggestions part.
-- Automatic reordering with undo — Mode `auto`, applying only changes `provenance.edit_locked`
+- IDEA-1793 — Automatic reordering with undo — Mode `auto`, applying only changes `provenance.edit_locked`
   allows, written as `by: ordering`, logged as `reorder` decisions, listed on the dashboard with
   Undo, and `nw queue order undo`. An applied change is not reversed on unchanged facts, and a person
   changing or removing a value that ordering wrote dismisses that suggestion; a test removes an

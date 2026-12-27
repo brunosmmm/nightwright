@@ -215,7 +215,7 @@ forces that step.
 
 ## Split remainders
 
-- Queue writers declare split remainders — The writer prompts for write, revise, split and amend
+- IDEA-1789 — Queue writers declare split remainders — The writer prompts for write, revise, split and amend
   require the section and put every left-out part there, not only under Non-goals.
   `_content_problems` and `snapshot` reject a missing or malformed section, a writer-added
   `dropped:` or `deferred:` line, a self-reference and a removed tracked line. Split mode carries
@@ -224,12 +224,7 @@ forces that step.
   suggested splits. Each unfiled line present at the starting commit and gone after a revise or
   amend run is a `major` `bookkeeping` finding naming its title. `spec_writer.md` states the rule,
   and `spec_reviewer.md` makes undeclared left-out scope a `major` finding. Depends on SPEC-0665.
-- File declared remainders as tracked ideas — `file_remainders` adds one INCUBATE idea per unfiled
-  line, under the spec's epic, with a `:REMAINDER:` identity so that retries file nothing twice,
-  and stamps the id into the line. It runs in the accept, amend and split-finalize commits, records
-  note events, and reports a failure or unknown idea id as a `bookkeeping` finding without blocking.
-  `nw spec file-remainders` runs it by hand, within the live-campaign limit of SPEC-0665 Design 1.
-  `nw queue add --epic` picks the ideas up. Depends on SPEC-0665.
+- SPEC-0702 — File declared remainders as tracked ideas
 
 ## Definition of done
 
