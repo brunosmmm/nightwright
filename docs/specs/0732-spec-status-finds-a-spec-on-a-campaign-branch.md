@@ -161,6 +161,9 @@ The command's help text states the fallback and the `--set` refusal.
   `nw campaign show` gives; `--set in-progress` exited 1 and the file's sha256 was unchanged. Run from
   this campaign's worktree, not from the main checkout, which a campaign run does not use.
 - The affected tests and the no-regressions check were left to the queue's gates.
+- After review, added cases for `$NW_CAMPAIGN` project selection, a lower-rank copy under another
+  file name, the order within and between the non-owner ranks, a terminal campaign's leftover
+  worktree and an outbound id: `uv run pytest -q tests/test_spec_status.py`, 34 passed.
 
 ### As shipped
 

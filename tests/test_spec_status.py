@@ -309,6 +309,65 @@ def test_owner_outranks_other_copies(world, claim, live):
     assert (d["campaign"], d["status"]) == ("own", "in-progress")
 
 
+def test_project_of_nw_campaign_wins_over_cwd(world, monkeypatch):
+    for cid, project in (("mine", "Other"), ("theirs", "Meta-Tools")):
+        wt = world.campaign(cid, project, spec_id="SPEC-0002")
+        _write_spec(wt, f"0002-{cid}.md")
+    world.campaign("runner", "Other", created="2026-10-01")    # does not hold the spec itself
+    monkeypatch.setenv("NW_CAMPAIGN", "runner")
+    assert _json()["campaign"] == "mine"
+
+
+def test_lower_rank_file_name_is_ignored(world):
+    _write_spec(world.campaign("own", spec_id="SPEC-0002"), "0002-new.md", "in-progress")
+    other = world.campaign("later", created="2026-10-09")
+    _write_spec(other, "0002-other.md", "draft")
+    _commit(other)
+    d = _json()
+    assert (d["campaign"], d["status"]) == ("own", "in-progress")
+
+
+def test_newest_campaign_wins_among_other_worktrees(world):
+    for cid, created, status in (("z-old", "2026-10-02", "draft"),
+                                 ("a-new", "2026-10-09", "proposed")):
+        _write_spec(world.campaign(cid, created=created), "0002-new.md", status)
+    d = _json()
+    assert (d["campaign"], d["status"]) == ("a-new", "proposed")
+
+
+def test_newest_commit_wins_among_other_branches(world):
+    # refname order is the reverse of commit order, so only the date decides
+    for branch, when, status in (("nw/a-old", "2026-10-02T00:00:00", "draft"),
+                                 ("nw/z-new", "2026-10-09T00:00:00", "proposed")):
+        wt = world.worktree(branch)
+        _write_spec(wt, "0002-new.md", status)
+        _commit(wt, when)
+        world.remove(wt)
+    d = _json()
+    assert (d["branch"], d["status"]) == ("nw/z-new", "proposed")
+
+
+def test_other_live_worktree_beats_other_branch(world):
+    branch = world.worktree("nw/loose")
+    _write_spec(branch, "0002-new.md", "draft")
+    _commit(branch, "2026-10-09T00:00:00")
+    world.remove(branch)
+    _write_spec(world.campaign("c1"), "0002-new.md", "proposed")
+    d = _json()
+    assert (d["campaign"], d["status"]) == ("c1", "proposed")
+
+
+@pytest.mark.parametrize("state", ["MERGED", "ABANDONED"])
+def test_leftover_worktree_of_a_terminal_campaign_is_not_read(world, state):
+    wt = world.campaign("c1", state=state, spec_id="SPEC-0002")
+    _write_spec(wt, "0002-new.md", "draft")
+    assert _status().exit_code != 0                  # uncommitted only: nowhere to be found
+    _commit(wt)
+    _write_spec(wt, "0002-new.md", "proposed")       # newer, but only in the leftover worktree
+    d = _json()
+    assert (d["path"], d["status"]) == ("nw/c1:docs/specs/0002-new.md", "draft")
+
+
 def test_different_file_names_are_refused(world):
     for cid, name in (("c1", "0002-one.md"), ("c2", "0002-two.md")):
         _write_spec(world.campaign(cid, spec_id="SPEC-0002"), name)
@@ -325,6 +384,8 @@ def test_found_nowhere_and_help(world):
     out = " ".join(r.output.split())
     assert r.exit_code != 0 and "no spec file found for 'SPEC-9999'" in out
     assert "not on a live campaign worktree or nw/* branch either" in out
+    r = _status(spec_id="PROJ-0002")                 # not a bare id: the message is unchanged
+    assert r.exit_code != 0 and "nw/*" not in r.output, r.output
     r = CliRunner().invoke(cli, ["spec", "status", "--help"])
     out = " ".join(r.output.split())
     assert "live campaign worktrees and local nw/* branches" in out
