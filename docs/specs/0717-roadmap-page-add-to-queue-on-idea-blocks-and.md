@@ -2,9 +2,10 @@
 id: SPEC-0717
 title: "Roadmap page: Add to queue on idea blocks and group ideas"
 short_title: "Add to queue on roadmap ideas"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-26
+updated: 2026-12-26
 source_idea: IDEA-1747
 parent: none
 kind: feature
