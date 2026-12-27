@@ -87,6 +87,11 @@ keeps it. It is cleared by writing `None`, and is among the keys `_apply` copies
 
 ### The update step
 
+`update` declares the lease `busy` as the open step does (`_do_open`), with the same
+`open_budget_s`, under the kind `update`, which is added to `queue.GUARDED_BUSY`. So
+`nw queue stop` and `nw queue restart` wait for it (SPEC-0291). A runner that is killed hard
+mid-rebase leaves the operation in place; step 1 then parks `open_failed`.
+
 1. When the worktree has an unfinished git operation or unmerged files, or the campaign branch is
    not checked out there, fail. Nothing is aborted.
 2. Resolve the start ref with `_open_start` (under `pr` and `draft-pr` this fetches).
@@ -148,8 +153,10 @@ or ledger event type.
   requires is still a repair.
 - An open escalation that only asked about such a merge is withdrawn with
   `nw escalations withdraw`, and the campaign is resumed.
-- A `rebase_conflict` park is resumed to its `resume_to`, not always to `CLOSING`. The row's
-  other rules for a resolver that failed stay; an escalation is about the conflict's content.
+- A `rebase_conflict` or `base_moving` park is resumed to its `resume_to`, not always to
+  `CLOSING`; both rows (`parked.rebase_conflict`, `parked.base_moving`) say that the park can also
+  come from a base update in another state. The rows' other rules stay; an escalation is about the
+  conflict's content.
 
 ## Alternatives considered
 
@@ -183,7 +190,8 @@ or ledger event type.
       same allowance as at close. Each has `resume_to` the state, and the branch is at the
       pre-rebase head.
 - [ ] A resolver running during an update is adopted by a new runner, and `nw queue restart` does
-      not park that campaign.
+      not park that campaign. `nw queue stop` and `nw queue restart` wait for a running `update`
+      step.
 - [ ] Leftover operation, failed fetch, failed setup and failed regeneration park `open_failed`
       with `resume_to` the state; the next resume runs setup and regeneration again.
 - [ ] A `REVIEWING` target whose head changed is gated and then reviewed, also when an earlier
@@ -204,6 +212,9 @@ or ledger event type.
   - conflict: verified resolution, `merge.resolver: false`, two failed runs, spent runs with a
     verified last one, cost cap, adoption by a new pool, restart parking;
   - leftover rebase, unreachable remote, setup and regeneration failing once then succeeding;
+  - stop guard: while an `update` step runs (a blocking setup stub), the lease `busy` has kind
+    `update` and `open_budget_s`, and `close_guard` returns it within the budget, so stop and
+    restart wait;
   - `REVIEWING` with a changed head (gate, then review), after a parked attempt and a hand rebase,
     and with an unchanged head.
   `tests/test_skills.py` asserts the skill text. `tests/test_queue_conflict_resolve.py` covers
