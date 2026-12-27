@@ -2,7 +2,7 @@
 id: SPEC-0781
 title: "Show why a landing time moved and how past forecasts did"
 short_title: "Why a time moved, past forecasts"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -222,6 +222,10 @@ a time.
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC9 — pending — IDEA-1879-20261227-107e — with the runner and dashboard on the merged code, compare the hover of a campaign that has a `changed` entry and its roadmap panel with `<data_dir>/forecast/latest.json`, in local time.
 
 ## Definition of done
 
