@@ -2,9 +2,10 @@
 id: SPEC-0759
 title: "Removal of unneeded waits: footprint, hub files, drop_wait and apply"
 short_title: "Remove unneeded waits"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 milestone: "M9: agentic workflow"
 tags: [agentic, queue, scheduling]
