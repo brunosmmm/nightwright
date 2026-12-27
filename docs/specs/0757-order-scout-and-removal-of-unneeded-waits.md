@@ -2,9 +2,10 @@
 id: SPEC-0757
 title: "Order scout: cached file and needs estimates under a daily limit"
 short_title: "Order scout"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 milestone: "M9: agentic workflow"
 tags: [agentic, queue, scheduling]
