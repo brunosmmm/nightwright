@@ -212,7 +212,7 @@ specs are left for the remainder, which commits them together with the lint rule
       exits 1 and writes nothing.
 - [x] `restore --yes` returns every unchanged file to its exact earlier bytes, also after an
       interrupted run, and leaves and reports a file edited since, with exit 1.
-- [ ] (post-merge) The real outbox, idea and campaign records are repaired. Check: run
+- [x] (post-merge) The real outbox, idea and campaign records are repaired. Check: run
       `nw links repair --only outbox,ideas,campaigns --yes`, then the same plan shows no changes.
 
 ## Test plan
@@ -301,11 +301,11 @@ Land the command, then run it on the real store as in *Applying it*. Undo with `
 
 ## Post-merge checks
 
-- AC9 — pending — IDEA-1674-20261226-1a65 — run `nw links repair --only outbox,ideas,campaigns --yes`, then the same plan shows no changes.
+- AC9 — passed 2026-12-26 — IDEA-1674-20261226-1a65 — run `nw links repair --only outbox,ideas,campaigns --yes`, then the same plan shows no changes. — evidence: 2026-12-26 22:39: 255 changes applied with the human's OK (ESC-0091), backup link-repair/20261227T033920Z; the same plan then showed 0 changes, 874 skipped
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass; manual steps performed.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
