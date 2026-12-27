@@ -188,24 +188,12 @@ def test_later_split_parts_carry_nothing(tmp_path):
 
 @pytest.mark.parametrize("retry", [False, True])
 def test_a_revise_after_a_split_review_declares_the_other_splits(tmp_path, retry):
-    brief = {"suggested_splits": [{"title": t} for t in "abc"], "notes_at_split": 0,
-             "human_notes": [], **({"write_problems": ["x"]} if retry else {})}
+    brief = {"suggested_splits": [{"title": t} for t in "abc"], "human_notes": ["try again"],
+             **({"write_problems": ["x"]} if retry else {})}
     sw = record(tmp_path, [UNFILED], brief=brief)
     two = [UNFILED, "- b — second", "- c — third"]
     assert check(sw, two) == []
     rejected(check(sw, two[:2]), "at least 2 new lines", "got 1")
-
-
-def test_a_later_human_note_waives_the_split_count(tmp_path):
-    brief = {"suggested_splits": [{"title": "a"}, {"title": "b"}], "notes_at_split": 1,
-             "human_notes": ["before the review"]}
-    assert SW._suggested_splits(brief) == 2
-    brief["human_notes"].append("keep it whole")
-    assert SW._suggested_splits(brief) == 0
-    sw = record(tmp_path, [], brief=brief)
-    assert check(sw, []) == []
-    rules = SW.write_rules("revise", {**sw, "path": PATH}, IDEA, brief)
-    assert "keep the spec whole" in rules
 
 
 def test_a_record_without_a_baseline_checks_section_and_grammar_only():
@@ -224,6 +212,14 @@ def test_gone_lines(tmp_path):
     assert [g["title"] for g in SW.gone_remainders(sw, spec([IDEA_LINE]))] == [
         "CSV export", "Sync", "- only a title"]
     assert SW.gone_remainders({**sw, "mode": "split"}, spec([])) == []
+
+
+@pytest.mark.parametrize("before", [[], ["None.", UNFILED]])
+def test_an_empty_section_or_a_stray_none_is_not_a_removed_line(tmp_path, before):
+    repo = make_repo(tmp_path, {PATH: "## Split remainders\n\n" + "\n".join(before) + "\n"})
+    sw = SW.snapshot(repo, mode="revise", number=2, path=PATH)
+    assert [b["kind"] for b in sw["remainders_before"]] == ["unfiled"] * bool(before)
+    assert SW.gone_remainders(sw, spec(before[1:])) == []
 
 
 # ---- the prompts -------------------------------------------------------------------------------
@@ -257,7 +253,8 @@ def test_write_rules_after_a_split_review():
     assert ("add one `## Split remainders` line for each other suggested split (at least 2 new "
             "lines)") in rules
     assert "list the rest under Non-goals" not in rules and "not siblings" in rules
-    assert "keep the spec whole" not in rules
+    one = SW.write_rules("revise", {"path": PATH}, IDEA, {"suggested_splits": [{"title": "a"}]})
+    assert "not siblings" in one and "new lines" not in one
 
 
 def test_the_personas_and_the_schema_state_the_rule():

@@ -182,6 +182,46 @@ def test_split_verdict_gives_the_writer_the_narrowing_rule(tmp_path, monkeypatch
     assert len(reviews(cfg, cid)) == 1
 
 
+# ---- SPEC-0746: the split count and a person's way out ------------------------------------------------
+
+def _parked_after_a_split_review(tmp_path, monkeypatch, *then):
+    """A real split review, then a writer that declares no line for the other split, twice."""
+    cfg, repo, iid, cid = begin(tmp_path, monkeypatch, [
+        reviewed("split", findings=[finding("major", "too big")],
+                 splits=[{"title": "Part A"}, {"title": "Part B"}]),
+        writes, writes, *then])
+    for _ in range(3):
+        Q.tick(cfg)
+    assert parked(cfg, cid)["reason"] == "spec_write_failed"
+    assert "at least 1 new lines" in parked(cfg, cid)["detail"]
+    return cfg, cid
+
+
+def test_a_resume_note_does_not_waive_the_split_count(tmp_path, monkeypatch):
+    cfg, cid = _parked_after_a_split_review(tmp_path, monkeypatch, writes)
+    wt = wtree(cfg, cid)
+    head = _git(wt, "rev-parse", "HEAD")
+    resume(cfg, cid, note="try again")
+    Q.tick(cfg)
+    brief = S.read_state(cfg, cid)["pending_brief"]
+    assert "try again" in brief["human_notes"]
+    assert "at least 1 new lines" in brief["write_problems"][0]
+    assert _git(wt, "rev-parse", "HEAD") == head
+
+
+def test_a_person_keeps_the_spec_whole_by_editing_it_and_resuming_to_review(tmp_path, monkeypatch):
+    cfg, cid = _parked_after_a_split_review(tmp_path, monkeypatch)
+    wt = wtree(cfg, cid)
+    path = wt / SPEC
+    path.write_text(path.read_text().replace("How.", "How. It stays one spec."))
+    _git(wt, "commit", "-q", "-am", "keep it whole")
+    resume(cfg, cid, to="SPEC_REVIEW")
+    Q.tick(cfg)                                     # no writer and no second review runs
+    assert S.read_state(cfg, cid)["state"] == "IMPLEMENTING"
+    assert "It stays one spec." in path.read_text() and "status: accepted" in path.read_text()
+    assert len(reviews(cfg, cid)) == 1
+
+
 # ---- SPEC-0638: a spec with a `short_title` ---------------------------------------------------------
 
 def name_spec(wt, name="Short name"):

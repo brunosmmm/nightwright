@@ -95,17 +95,6 @@ def _baseline_remainders(worktree, rel) -> list:
                   for p in problems if p["line"] not in ("(empty section)", "None.")]
 
 
-def _suggested_splits(brief) -> int:
-    """SPEC-0746: how many splits the writer's brief suggests; 0 once a human added a note after
-    that review, which may tell the writer to keep the spec whole."""
-    from .park_apply import other_notes
-    brief = brief or {}
-    seen = brief.get("notes_at_split")
-    if seen is not None and len(other_notes({"pending_brief": brief})) > seen:
-        return 0
-    return len(brief.get("suggested_splits") or [])
-
-
 def snapshot(worktree, *, mode, number, path, original=None, brief=None) -> dict:
     """The `state.spec_write` record taken before the writer runs. `untracked_before` is
     filled by the caller (first attempt only). `split` (SPEC-0290) is validated like `write`
@@ -119,7 +108,8 @@ def snapshot(worktree, *, mode, number, path, original=None, brief=None) -> dict
           "head_before": git.rev_parse(worktree), "untracked_before": untracked(worktree),
           "refused_links": _refused_links(worktree),
           "remainders_before": _baseline_remainders(worktree, base) if base else [],
-          "suggested_splits": _suggested_splits(brief) if mode == "revise" else 0}
+          "suggested_splits": (len((brief or {}).get("suggested_splits") or [])
+                               if mode == "revise" else 0)}
     if mode == "amend":
         text = git.git(worktree, "show", f"HEAD:{path}").stdout
         fm, _ = split_frontmatter(text)
@@ -706,11 +696,9 @@ def write_rules(mode, spec_write, idea, brief) -> str:
         rules += " Keep `source_request` when the idea has one."
     splits = len((brief or {}).get("suggested_splits") or [])
     if splits:
+        least = f" (at least {splits - 1} new lines)" if splits >= 2 else ""
         rules += (" The review suggests splitting: narrow the spec to the first suggested split "
                   "(or the one a human note names) and add one `## Split remainders` line for each "
-                  f"other suggested split (at least {splits - 1} new lines). These suggested splits "
-                  "have no spec yet, so they are not siblings.")
-        if spec_write.get("suggested_splits") == 0:
-            rules += (" A human note was added after that review: where it says otherwise, for "
-                      "example to keep the spec whole, follow the note.")
+                  f"other suggested split{least}. These suggested splits have no spec yet, so they "
+                  "are not siblings.")
     return rules

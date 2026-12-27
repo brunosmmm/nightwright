@@ -5838,9 +5838,7 @@ def _spec_review_brief(state: dict, review: dict) -> dict:
              "must_fix": must_fix,
              "human_notes": list((state.get("pending_brief") or {}).get("human_notes") or [])}
     if review["verdict"] == "split":
-        from . import park_apply as PA
         brief["suggested_splits"] = list(review.get("suggested_splits") or [])
-        brief["notes_at_split"] = len(PA.other_notes(state))           # SPEC-0746
     return brief
 
 

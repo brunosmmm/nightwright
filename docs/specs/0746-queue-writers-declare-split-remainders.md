@@ -197,6 +197,10 @@ line, files the spec path. The finding changes no campaign state. A rejected run
   section, or the line a split revise now needs. Fixed, and covered by the second run above.
 - `python3 tools/test_tiers.py --check` exits 0; `python3 tools/spec_lint.py` exits 0.
 - The affected tests and the full suites are left to the queue's gates.
+- After the review (loop 1): `uv run pytest -q -n auto tests/test_spec_write_remainders.py
+  tests/test_agentic_spec_review_loop.py tests/test_agentic_spec_writer.py`: 251 passed. It covers,
+  through a real split review and park, that a resume note keeps the N-1 rule and that an edited
+  spec resumed to `SPEC_REVIEW` is accepted.
 
 ### As shipped (2026-12-27)
 
@@ -207,10 +211,14 @@ The Design, plus these points from the spec review:
 - A baseline line that does not parse is recorded with the kind `malformed`. A revise or amend that
   leaves its text in no remainder line records the removal finding. The empty-section marker and a
   stray `None.` are not recorded. Split part 1 is not required to keep such a line.
-- **Deviation from Design 1 and 2:** a human note added after the split review waives the N-1 rule,
-  so a person can answer a split recommendation with `nw queue resume --note "keep it whole"`.
-  `_spec_review_brief` records `notes_at_split`, and `suggested_splits` is then 0. Without this a
-  rework parked on a split could not be kept whole. The park judge's own rework note does not count.
+- A human note does not waive the split-review rule; `suggested_splits` counts as Design 1 says. An
+  earlier build waived it for any later note and was removed in review: an unrelated resume note
+  would have dropped the split-off scope with no trace. To keep a parked spec whole, a person commits
+  their edit of the spec in the campaign worktree and runs
+  `nw queue resume <campaign> --to SPEC_REVIEW`: the edited text is accepted with no writer run and
+  no second review. A rework parked on a split is reviewed again instead, so the reviewer decides;
+  `nw queue undo-judgement <campaign> --yes` drops the rework.
+- With one suggested split, the revise text of `write_rules` names no line count.
 
 ## Rollout / migration
 
