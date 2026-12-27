@@ -2,9 +2,10 @@
 id: SPEC-0733
 title: Idea campaigns of request-linked ideas are named after the request
 short_title: "Request-named idea campaigns"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 parent: SPEC-0676
 source_idea: IDEA-1773
