@@ -332,13 +332,29 @@ def test_idea_campaign_without_a_spec_is_matched_by_its_summary(env):
 
 # ---- priority rules and estimates (SPEC-0749) -------------------------------------------------
 
-def one_slot(cfg):
-    cfg["agentic"]["profiles"]["balanced"]["slots"] = 1
+def set_slots(cfg, n):
+    cfg["agentic"]["profiles"]["balanced"]["slots"] = n
+
+
+def add_third(cfg, repo):
+    path = _write(repo, "docs/specs/0003-third.md",
+                  SPEC_ACCEPTED.format(id="SPEC-0003", extra=""))
+    write_review(cfg, path, "SPEC-0003")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "third spec")
+    nw("add", "SPEC-0003", "--yes")
+    return cid(cfg, "SPEC-0003")
+
+
+def set_waiting(cfg, spec_id, resume_to="IMPLEMENTING", since="2026-12-01T10:00:00+00:00"):
+    st = campaign(cfg, spec_id)
+    S.write_state(cfg, st["id"], {**st, "state": "WAITING",
+                                  "waiting": {"resume_to": resume_to, "since": since}})
 
 
 def test_priority_suggestion_with_an_estimate_until_prioritized(env):
     cfg, repo = env
-    one_slot(cfg)
+    set_slots(cfg, 1)
     history(cfg, project="Meta-Tools")                  # 100 minutes each, none cached yet
     first, second = cid(cfg, "SPEC-0001"), cid(cfg, "SPEC-0002")
     nw("prioritize", second, "3", "--for-human", "--yes")
@@ -379,13 +395,7 @@ def test_no_estimate_with_a_parked_chain_member(env):
     cfg, repo = env
     history(cfg, project="Meta-Tools")
     second = cid(cfg, "SPEC-0002")
-    path = _write(repo, "docs/specs/0003-third.md",
-                  SPEC_ACCEPTED.format(id="SPEC-0003", extra=""))
-    write_review(cfg, path, "SPEC-0003")
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", "third spec")
-    nw("add", "SPEC-0003", "--yes")
-    nw("after", cid(cfg, "SPEC-0003"), "--add", "SPEC-0002", "--yes")
+    nw("after", add_third(cfg, repo), "--add", "SPEC-0002", "--yes")
     nw("prioritize", second, "3", "--for-human", "--yes")
     (r,) = [r for r in listing()["suggestions"] if r["target"] == second]
     assert r["estimate"] is not None
@@ -394,3 +404,57 @@ def test_no_estimate_with_a_parked_chain_member(env):
     assert facts["duration"] is None and facts["slot_item"] is False
     (r,) = [r for r in listing()["suggestions"] if r["target"] == second]
     assert r["estimate"] is None
+
+
+def test_slot_items_and_free_slots_from_real_states(env):
+    cfg, repo = env
+    set_slots(cfg, 2)
+    third = add_third(cfg, repo)
+    first, second = cid(cfg, "SPEC-0001"), cid(cfg, "SPEC-0002")
+
+    def collected():
+        facts = F.collect(cfg)
+        return ({c: facts["campaigns"][c]["slot_item"] for c in (first, second, third)},
+                facts["free_slots"])
+
+    assert collected() == ({first: True, second: True, third: True}, 2)
+    nw("after", second, "--add", "SPEC-0001", "--yes")                  # an unmet wait
+    set_waiting(cfg, "SPEC-0003", resume_to="GATING")
+    assert collected() == ({first: True, second: False, third: False}, 2)
+    set_waiting(cfg, "SPEC-0003", resume_to="REVIEWING")
+    assert collected() == ({first: True, second: False, third: True}, 2)
+    set_state(cfg, "SPEC-0001", "IMPLEMENTING")                         # holds a slot
+    assert collected() == ({first: False, second: False, third: True}, 1)
+    set_state(cfg, "SPEC-0001", "GATING")                               # holds none
+    assert collected()[1] == 2
+    set_state(cfg, "SPEC-0001", "IMPLEMENTING")
+    set_state(cfg, "SPEC-0003", "REVIEWING")
+    set_slots(cfg, 1)                                                   # more running than slots
+    assert collected()[1] == 0
+
+
+def test_passed_campaigns_follow_the_slot_order_of_waiting_ones(env):
+    """WAITING ones are ahead of a QUEUED one of equal priority, the longest waiting first."""
+    cfg, repo = env
+    third = add_third(cfg, repo)                                        # the newest of the three
+    first, second = cid(cfg, "SPEC-0001"), cid(cfg, "SPEC-0002")
+    set_waiting(cfg, "SPEC-0001", since="2026-12-02T10:00:00+00:00")
+    set_waiting(cfg, "SPEC-0003", since="2026-12-01T10:00:00+00:00")
+    nw("prioritize", second, "3", "--for-human", "--yes")
+
+    (r,) = listing()["suggestions"]
+    assert (r["rule"], r["target"], r["other"]) == ("for_human_first", second, third)
+    assert r["edit"] == {"prioritize": {"campaign": second, "priority": 2}}
+    assert r["reason"].endswith(f"goes ahead of {third}, {first}")
+
+
+def test_wait_estimate_from_the_real_schedule(env):
+    cfg, repo = env
+    set_slots(cfg, 2)
+    history(cfg, project="Meta-Tools")                  # 100 minutes each
+    share_a_file(repo)
+    (r,) = listing()["suggestions"]
+    assert (r["rule"], r["target"]) == ("add_wait", cid(cfg, "SPEC-0002"))
+    # both run at once now; with the wait the second starts when the first ends
+    assert r["estimate"] == {"before_s": 6000, "after_s": 12000}
+    assert "estimate: 1h40m -> 3h20m" in nw("order")

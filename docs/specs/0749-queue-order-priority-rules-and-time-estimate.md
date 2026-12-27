@@ -223,6 +223,15 @@ written.
   ahead of it. The wait's `estimate: none` matches `nw queue forecast`: its chain root is parked.
   The sample cache's modification time did not change.
 
+### Test record (2026-12-27, after review)
+
+- Added three integration cases on real states: slot items and free slots, the slot order of
+  `WAITING` campaigns in `passed(p)`, and a wait estimate from the real schedule.
+  `uv run pytest -q tests/test_order_suggestions_integration.py`: 21 passed.
+- Each of these faults in `ordering_facts.py`, put in one at a time, failed one test: no unmet
+  wait check, no `GATING` exclusion, free slots not reduced or not floored at 0, the wrong
+  `backlog` flag, no `slot`, and added waits dropped from the schedule.
+
 ### As shipped (2026-12-27)
 
 - `ordering_facts.gather(cfg)` returns `(facts, schedule)`; `collect` still returns the facts.
