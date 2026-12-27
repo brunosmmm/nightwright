@@ -62,7 +62,8 @@ added when a document is emitted and are never stored.
 ### One lookup
 
 `identity.py` gains `Index.of_item(*, campaign=None, project=None, spec_id=None, idea_id=None,
-spec_path=None) -> dict | None`, so no caller joins ids. The first rule that applies wins:
+spec_path=None) -> dict | None`, so no caller joins ids. An argument that is None, empty, `none`,
+`not recorded` or `conflict` counts as not set. The first rule that applies wins:
 
 1. `campaign` is the id of a campaign the index loaded (ended ones included): `of_campaign`.
 2. `spec_id` is set: the project is that of the indexed spec with this id at `spec_path`; else
@@ -71,7 +72,8 @@ spec_path=None) -> dict | None`, so no caller joins ids. The first rule that app
    `"not recorded"`.
 3. `idea_id` is set: the `of_idea` record. An unknown idea keeps the asked `idea_id`, and the other
    fields read `"not recorded"` (`kind` reads `work`).
-4. Otherwise None, and the row gets no `identity`.
+4. Otherwise None, and the object gets no `identity`. A dashboard row that already has SPEC-0692's
+   `identity` follows the rule under *Documents* instead.
 
 The queue side imports only `identity.py`, never the dashboard. The index is built on the first row
 that needs it, and each document build runs inside `Q.read_once(reuse_parsed=True)`.
@@ -100,13 +102,22 @@ as it is today: no new keys, and SPEC-0692's four-key `identity` stays.
   `nw spec reviews` rows have none.
 - **Dashboard documents:** `identity_doc.annotate` keeps the four name keys and `refs` as SPEC-0692
   computes them and adds `epic`, `epic_project`, `waits` and `conflicts` from `of_item`, looked up
-  with the row's campaign, else its four name keys. A row from another host (`host` set) is never
-  resolved against local data: `epic`, `epic_project` and `waits` read `"not recorded"` and
-  `conflicts` is `[]`. `identity_doc.projects` does not descend into `waits` or `conflicts`, so
-  `project_slots` keeps its present entries and numbers.
+  by passing the row's campaign and the `project`, `spec_id` and `idea_id` of its name keys
+  together. When it returns None, `epic`, `epic_project` and `waits` read `"not recorded"` and
+  `conflicts` is `[]`. A row from another host (`host` set) is never resolved against local data
+  and reads the same four values. `identity_doc.projects` does not descend into `waits` or
+  `conflicts`, so `project_slots` keeps its present entries and numbers.
+- **Display rules:** the dashboard documents' `project`, `kind`, `idea_id` and `spec_id` keep
+  SPEC-0682's two display rules (`names_of_campaign`), so they can differ from `of_campaign` for a
+  campaign whose spec id has no file, or whose spec has no idea of its own while the state names
+  one.
 - **Roadmap:** `roadmap_map.build` uses its own `Index`. A `map.items` entry and an `ideas` entry
   take the record the map already resolved for that piece. A section row takes the record of its
-  live campaign, else of its spec, else of its idea.
+  live campaign, else of its spec, else of its idea. A `map.items` entry describes the piece, not
+  one campaign. For an idea campaign its `identity` can differ from that campaign's record in the
+  other documents and in the section row (`project`, `spec_id`, epic): the map counts it as the one
+  unfinished spec that names the idea, when there is exactly one, and an idea with no `:PROJECT:`
+  reads `"not recorded"` there, while `of_campaign` gives the campaign's project.
 
 ### `members` on roadmap epic rows
 
@@ -149,8 +160,17 @@ remainder.
 - [ ] Each document in the table carries `identity` with all eight keys on each object listed there,
       for a campaign, a spec and, where the document can hold one, an idea without a spec.
 - [ ] A cross-project wait, an epic conflict and items with no epic, idea or project read in every
-      document as `Index` reports them, and one campaign's `identity` is equal in the snapshot,
-      campaign, backlog, escalation, `campaign show` and roadmap documents (`refs` aside).
+      document as `Index` reports them, except where *Display rules* and the `map.items` rule say a
+      place differs.
+- [ ] For a live spec campaign whose spec has a file and settles its own idea, `identity` is equal
+      in the snapshot, campaign, backlog, escalation and `campaign show` documents, the roadmap
+      section row and `map.items` (`refs` aside).
+- [ ] In the two display-rule cases the dashboard documents keep SPEC-0692's four values.
+- [ ] For an idea campaign, the roadmap section row carries the campaign's record and `map.items`
+      carries the piece's record.
+- [ ] An idea-only dashboard row carries its idea's epic and waits, and a dashboard row that
+      `of_item` cannot resolve keeps its four values with `epic`, `epic_project` and `waits`
+      `"not recorded"` and `conflicts` `[]`.
 - [ ] With `identity`'s new keys and `members` removed, each document equals the one built without
       this change, `project_slots` included.
 - [ ] Each section epic row and `map.epics` entry has `members` equal to `epic_members`, and each
@@ -169,12 +189,18 @@ remainder.
 
 - **Automated tests:** new `tests/test_identity_documents.py`, with
   `pytestmark = pytest.mark.fast`, on the `tests/identity_fixtures.py` store with two projects.
-  - `of_item`: each of its four rules, the unknown spec and idea, and the path match for an id two
-    projects hold.
+  - `of_item`: each of its four rules, each sentinel argument read as not set, the unknown spec and
+    idea, and the path match for an id two projects hold.
+  - Display rules: a campaign whose spec id has no file, and one whose spec has no idea of its own
+    while the state names one. The dashboard documents keep SPEC-0692's four values.
+  - Dashboard rows: an idea-only row, a row whose campaign no longer exists but whose spec does,
+    and one where neither the campaign, the spec nor the idea can be resolved.
   - Every document in the table, through `CliRunner` or its build function: keys, values, equality
     across documents, existing content against a build with the lookup disabled, `Index`
     construction count, the raising index, the remote row, and stored files byte for byte.
   - Roadmap: `members` on both kinds of epic row, nested `children`, `ideas`, `with_map=False`.
+    Idea campaigns, one whose idea exactly one unfinished spec names and one whose idea has no
+    `:PROJECT:`: the section row has `of_campaign`'s record and `map.items` has the piece's.
 - **Automated tests:** new `tests/test_request_privacy_integration.py`, with
   `pytestmark = pytest.mark.integration`. It builds both campaigns with a private idea linked by
   `:REQ:`, using the `request_only_state` helper of `tests/test_request_source.py`, runs the writer
