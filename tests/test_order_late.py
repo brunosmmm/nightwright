@@ -872,3 +872,34 @@ def test_a_spec_of_another_project_is_looked_up_there(env):
     waiter = order.units[0]
     assert order.resolve(waiter, "SPEC-0007", "Other")["st"]["id"] == cids["Other"]
     assert order.resolve(waiter, "SPEC-0007")["st"]["id"] == cids[P]
+
+
+def test_a_spec_part_of_another_project_is_judged_in_that_project(env, tmp_path):
+    """The built idea and the spec part it split off are in "Other"; this project has a spec with
+    the part's number too, whose campaign progresses."""
+    other = tmp_path / "other"
+    there = {"project": "Other", "repo": {"root": str(other), "base": "main"}}
+    iid = env.idea("built")
+    _write(other, "docs/specs/0001-s.md",
+           f"---\nid: SPEC-0001\ntitle: t\nstatus: done\nsource_idea: {iid}\n---\n\n"
+           "## Split remainders\n\n- SPEC-0007 — Part\n")
+    _write(other, "docs/specs/0007-s.md",
+           "---\nid: SPEC-0007\ntitle: t\nstatus: accepted\n---\n\n")
+    env.camp("MERGED", sid="SPEC-0001", idea=iid, kind="idea", **there)
+    env.spec("SPEC-0007")
+    env.run(env.camp(sid="SPEC-0007"))
+    pc = env.camp(sid="SPEC-0007", **there)
+    waiter_on(env, iid)
+    assert env.raised(0) == []
+    assert env.raised(20) == [("SPEC-0002", "stalled", pc), ("SPEC-0003", "stalled", pc)]
+
+
+@pytest.mark.parametrize("direct_first", [False, True])
+def test_a_part_two_waits_lead_to_is_needed_if_either_is(env, direct_first):
+    part = env.idea("part")
+    iid = built(env, part_line(part))
+    after = [{"ref": iid, "kind": "idea", "by": "human"},
+             {"ref": part, "kind": "idea", "by": "conductor"}]
+    env.work("SPEC-0002", "QUEUED", after=after[::-1] if direct_first else after)
+    assert env.raised(0) == []
+    assert env.raised(20) == [("SPEC-0002", "not_queued", part)]

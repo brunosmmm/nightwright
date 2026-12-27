@@ -140,6 +140,11 @@ so `latenesses()` no longer yields it.
   unbuilt-idea tests pass, as they keep the old behavior.
 - `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
 - The affected tests were left to gating. No manual verification.
+- After review: added a test where the built idea and its split-off spec part are in another
+  project, and one where a needed and an unneeded wait lead to the same part (both orders). The same
+  two files: 87 passed. Each of these changes to `order_late.py` makes a new test fail: no project
+  for a part in `_blockers`, `judge` not passing the project on, and a later wait overwriting
+  `needed`.
 
 ## Rollout / migration
 
