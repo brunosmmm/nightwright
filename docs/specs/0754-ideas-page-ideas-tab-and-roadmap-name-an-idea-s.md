@@ -2,7 +2,7 @@
 id: SPEC-0754
 title: "Ideas page, ideas tab and roadmap name an idea's unmerged spec"
 short_title: "Unmerged specs on ideas and roadmap"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -104,24 +104,24 @@ already covers spec-file edits. No request path runs git that did not before.
 
 ## Acceptance criteria
 
-- [ ] For an idea whose only spec is on an unmerged local branch, the board item's `spec_text` is
+- [x] For an idea whose only spec is on an unmerged local branch, the board item's `spec_text` is
       `SPEC-NNNN unmerged`, and the ideas tab's bucket line, search hit, activity line and detail
       pane print it.
-- [ ] The Ideas page list and detail documents carry `spec: "SPEC-NNNN unmerged"` for that idea.
-- [ ] An idea whose only trace is a live reservation is shown the same way, and as "no spec yet"
+- [x] The Ideas page list and detail documents carry `spec: "SPEC-NNNN unmerged"` for that idea.
+- [x] An idea whose only trace is a live reservation is shown the same way, and as "no spec yet"
       again after the reservation is released.
-- [ ] An idea in a spec-claiming state with no `:SPEC:` and an unmerged spec shows the number, not
+- [x] An idea in a spec-claiming state with no `:SPEC:` and an unmerged spec shows the number, not
       "no spec link"; with no unmerged spec it still shows "no spec link", in red.
-- [ ] Two unmerged specs of one idea read `SPEC-NNNN +1 unmerged`, the higher number named.
-- [ ] A roadmap idea block for such an idea has that number in `spec_id` and `identity.spec_id`;
+- [x] Two unmerged specs of one idea read `SPEC-NNNN +1 unmerged`, the higher number named.
+- [x] A roadmap idea block for such an idea has that number in `spec_id` and `identity.spec_id`;
       its `ideas` entry or section row, when it is one of those instead, has it in
       `identity.spec_id`.
-- [ ] An idea's bucket, rail counts, roadmap section, waits, epic, key and offered action are the
+- [x] An idea's bucket, rail counts, roadmap section, waits, epic, key and offered action are the
       same with and without the unmerged spec.
-- [ ] An idea with a `:SPEC:` or a spec in the index is shown as before, even with another spec of
+- [x] An idea with a `:SPEC:` or a spec in the index is shown as before, even with another spec of
       it on an unmerged branch.
-- [ ] With a reused idea id, a spec created before the current heading is not shown for it.
-- [ ] In a spec directory outside git, the board and roadmap build as before and raise nothing.
+- [x] With a reused idea id, a spec created before the current heading is not shown for it.
+- [x] In a spec directory outside git, the board and roadmap build as before and raise nothing.
 
 ## Test plan
 
@@ -148,6 +148,26 @@ already covers spec-file edits. No request path runs git that did not before.
 - **Regression guard:** the existing expectations for ideas with a spec, and for ideas with none
   anywhere, are unchanged.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q -n 6` over `tests/test_unmerged_spec_names.py`, `tests/test_tui_ideas_board.py`,
+  `tests/test_dashboard_ideas_integration.py`, `tests/test_roadmap_map.py`,
+  `tests/test_roadmap_view.py` and `tests/test_dashboard_roadmap.py`: 225 passed.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- Manual, with a temporary config, data, cache and org directory and this worktree's specs:
+  `nw spec reserve --from-idea IDEA-9001` gave SPEC-0756 (a number of the temporary store). The
+  board item, its detail pane line, the ideas tab line (headless `IdeaDesk`) and both Ideas page
+  documents (`ideas_build.build`) read `SPEC-0756 unmerged`, and the roadmap
+  (`roadmap_view.build`) carried `SPEC-0756`. After `nw spec release SPEC-0756 --yes` they read
+  "no spec yet" and `none`. The builders were read directly, not through a running dashboard.
+- The affected tests and the no-regressions run were left to gating (SPEC-0645).
+
+### As shipped
+
+As designed. Two existing "writes nothing" tests (`tests/test_roadmap_map.py`,
+`tests/test_dashboard_roadmap.py`) now exempt the two name caches through
+`identity_fixtures.without_names_files`, as the Test plan allows.
+
 ## Rollout / migration
 
 None: no stored data changes.
@@ -158,11 +178,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

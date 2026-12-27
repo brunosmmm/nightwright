@@ -5,7 +5,7 @@ import json
 import pytest
 from click.testing import CliRunner
 
-from identity_fixtures import Store
+from identity_fixtures import Store, without_names_files
 from nightwright import project_colors as PC
 from nightwright.agentic import roadmap_map as RM
 from nightwright.agentic import roadmap_view as RV
@@ -613,7 +613,8 @@ def test_the_marking_admits_nothing_and_writes_nothing(store, monkeypatch):
     (store.repo / ".nw" / "project.yaml").write_text("schema: nw.project.v1\nproject: Meta-Tools\n")
 
     def files():
-        return {str(p): p.read_bytes() for p in sorted(store.root.rglob("*")) if p.is_file()}
+        return without_names_files(
+            {str(p): p.read_bytes() for p in sorted(store.root.rglob("*")) if p.is_file()})
 
     before = files()
     doc = RM.build(store.cfg, {}, save_colors=False)

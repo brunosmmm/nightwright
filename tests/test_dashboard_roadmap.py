@@ -10,6 +10,7 @@ import pytest
 from click.testing import CliRunner
 
 from fixtures.dashboard_data import _campaign, roadmap_cid, seed_roadmap
+from identity_fixtures import without_names_files
 from nightwright.agentic import queue as Q
 from nightwright.agentic import roadmap_view as RV
 from nightwright.agentic import store as S
@@ -121,9 +122,9 @@ def test_serving_writes_nothing(s):
     root = Path(s.cfg["data_dir"]).parent
 
     def tree():
-        return {str(p): hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else ""
-                for p in root.rglob("*")             # SPEC-0681: the color slots and their lock
-                if not p.name.startswith("project-colors.json")}
+        return without_names_files(             # SPEC-0681: the color slots and their lock
+            {str(p): hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else ""
+             for p in root.rglob("*")})         # SPEC-0754: and the name caches
     before = tree()
     for query in ("", "?project=other"):
         assert get(s, query)[0] == 200

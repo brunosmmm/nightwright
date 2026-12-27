@@ -364,6 +364,9 @@ def _checkout(store):
     """Make the repo pass as a nightwright checkout: an idea's facts and `action` need one."""
     (store.repo / "src" / "nightwright").mkdir(parents=True, exist_ok=True)
     (store.repo / "pyproject.toml").touch()
+    (store.repo / ".nw").mkdir(exist_ok=True)
+    (store.repo / ".nw" / "project.yaml").write_text(
+        "schema: nw.project.v1\nproject: Meta-Tools\n")
 
 
 def _page_doc(store):
