@@ -50,36 +50,34 @@ So the committed branch has to be read too.
 
 ## Decision
 
-The link map gets a gap filler. For an idea with **no spec in the index and no `:SPEC:`**, it records
-the idea's unmerged specs, found in this order of authority:
+The names taken from the link map get a gap filler, an **unmerged overlay** kept apart from the map
+itself. For an idea with **no spec in the index and no `:SPEC:`**, the overlay supplies the idea's
+unmerged specs from two sources:
 
-1. spec files on local branches not merged into the checkout's `HEAD`, matched by front matter
-   `source_idea`;
-2. live spec-number reservations that name the idea.
+- spec files on local branches not merged into the checkout's `HEAD`, matched by front matter
+  `source_idea`;
+- live spec-number reservations that name the idea.
 
-The names functions of the link map use that list only where they would otherwise say the idea has
-no spec. An idea with a spec in the index or a `:SPEC:` is named as before. The result is computed at
-display time and stored nowhere but the link cache.
+The names functions of the link map use it only where they would otherwise say the idea has no spec.
+An idea with a spec in the index or a `:SPEC:` is named as before. The overlay has its own signature
+and cache, and refreshing it never rebuilds the link map. Nothing else is stored.
 
 ## Design
 
 ### Finding unmerged specs (`src/nightwright/spec_numbers.py`)
 
-Two read-only functions that take no lock and write nothing:
+Read-only functions that take no lock and write nothing:
 
-- `unmerged_heads(specs_dir)`: `[(ref, sha)]` from one
+- `unmerged_heads(specs_dir)`: the `HEAD` sha, and `(ref, sha, commit time)` from one
   `git for-each-ref --no-merged=HEAD refs/heads/`, skipping `nw/<campaign>` branches of campaigns
   that have a state (a live one is already read through its worktree; an abandoned one must not name
   a spec).
-- `unmerged_specs(specs_dir, heads, have_ids)`: the spec files of those heads whose spec id is not in
-  `have_ids`, as `(spec_id, front matter)`. It lists the trees in one batch (`_read_trees`) and reads
-  only the remaining blobs, in one `git cat-file --batch`. `*.contract.md` files are skipped.
-
-`have_ids` makes the checkout win: a stale branch cannot rename or replace a spec that is already
-there.
-
-A third, `peek_reservations(cfg, specs_dir)`, returns the reservations stored under that spec
-directory's key without pruning them.
+- `unmerged_specs(specs_dir, head_sha, heads)`: `(spec_id, front matter)` for each spec id that a
+  head holds and `HEAD`'s tree does not. It lists the trees in one batch (`_read_trees`), picks one
+  file per id by the rule below and reads only those blobs, in one `git cat-file --batch`.
+  `*.contract.md` files are skipped.
+- `peek_reservations(cfg, specs_dir)`: the reservations stored under that spec directory's key,
+  without pruning them.
 
 A spec directory that is not in a git repository, a failing git command, an unreadable blob or a bad
 reservation store yields nothing for that source. It does not raise and does not mark the map
@@ -87,44 +85,63 @@ reservation store yields nothing for that source. It does not raise and does not
 
 ### Matching an idea
 
-The spec directories are those `Index` already reads for the internal project and each registered
-project.
+The spec directories are those `Index` reads for the internal project and each registered project.
 
-- A branch spec belongs to the idea named by its `source_idea` (ids compared with `_canon`), if
-  `_idea_predates_spec` accepts the heading, so a reused idea id does not take an old spec.
+- A branch spec belongs to the idea named by its `source_idea` (ids compared with `_canon`); its date
+  is its `created`.
 - A reservation belongs to the idea in its `idea` field, else to the single distinct `IDEA-n` in its
-  `note`. A note naming two ideas, or only a campaign id (`IDEA-n-date-suffix`), names none.
-  Reservations with a `campaign` are skipped (the campaign state carries the number). A reservation
-  whose id is in the index or was found on a branch is skipped.
+  `note`; its date is the day of its `at`. A note naming two ideas, or only a campaign id
+  (`IDEA-n-date-suffix`), names none. Reservations with a `campaign` are skipped (the campaign state
+  carries the number).
+- A candidate is dropped when its spec id is already in `links["specs"]` for that project, so the
+  checkout wins over a stale branch or reservation.
+- A candidate is dropped unless the named heading's `created` in the map entry is on or before the
+  candidate's date (the rule of `_idea_predates_spec`; a missing date fails it), so a reused idea id
+  does not take an old spec.
+- **Order:** each `(project, spec_id)` is listed once. When heads disagree on its front matter, the
+  head with the newest commit wins (equal times: first ref name). Reservations are used only for an
+  idea that has no matching branch spec. Within one source, the highest number comes first.
 - `nw spec reserve --from-idea` now stores the idea's id in the new optional `idea` field of the
   reservation record. Today it stores no idea unless `--for` also names it.
 
-Several unmerged specs of one idea are all listed, highest number first, so single-name surfaces show
-the newest.
+### The overlay (`src/nightwright/identity.py`)
 
-### Link map (`src/nightwright/identity.py`)
+`_build_links`, `_links_signature`, `_holds`, `_LINKS_CACHE_SCHEMA` and `identity-links.json` do not
+change, and neither do `links["specs"]` and `Index.specs`.
 
-- `_build_links` adds `"unmerged": [[project, spec_id], …]` to each idea entry (older headings of a
-  reused id included). It is empty when the entry has `specs` or `spec`. `links["specs"]` and
-  `Index.specs` are not changed.
-- `names_of_idea`: with no `specs` and no `spec`, return one name per `unmerged` pair.
+- A new overlay function returns the candidates by idea id. Its own signature covers, for each spec
+  directory, the path, the `HEAD` sha and the `unmerged_heads`, plus the reservation store file. A
+  change recomputes only the overlay, never `_build_links`. It is cached in memory and in
+  `<data_dir>/cache/identity-unmerged.json` (atomic write, none in a persona run). Finding the spec
+  directories uses the project registry and lists or reads no spec file.
+- `link_map` returns the map with one more top-level key, `unmerged`, without changing the memoized
+  or cached map:
+  - after the signature check or a rebuild (`known` is None or not in the cache), with the overlay
+    brought up to date;
+  - when `known` is an idea answered from the cached map and its entry, or an older heading's, has no
+    `specs` and no `spec`: only the overlay is refreshed and the cached map is returned, with no
+    signature check and no rebuild;
+  - otherwise (a known spec, or an idea that has a number) the overlay is not touched and no git
+    command runs.
+- `names_of_idea`: the heading is chosen as today (`carrier`, `older`); with no `specs` and no
+  `spec`, return one name per candidate that passes the rules above.
 - `names_of_campaign`: with no `spec_id` in the state and an idea that has no `specs` and no `spec`,
-  use the first `unmerged` spec.
+  use the first such candidate.
 - `names_of_wait` needs no change (it falls back to `names_of_idea`).
-- `_links_signature` also covers each spec directory's `unmerged_heads` and the reservation store
-  file, so a new commit or reservation rebuilds the map. `_LINKS_CACHE_SCHEMA` goes to
-  `nw.identitylinks.v3`.
-- `_holds`, for an idea id, is true only when the cached entry has `specs`, `spec` or `unmerged`.
-  An idea cached without a number therefore goes on to the signature check, so a message sent after
-  the spec was committed names it. Unchanged files still cost no rebuild.
+
+As today, a message answered from the cached map does not see a spec merged since the map was built;
+the next screen that checks the signature does.
 
 No page or formatter changes: `worknames` and `worknames.js` already print what `identity` carries.
 
 ## Alternatives considered
 
 - **Reservation only** — pruned at the first commit, so it misses the case that was seen.
+- **Put unmerged specs in the link map and its signature** — any commit on an unmerged branch would
+  rebuild the whole map, and naming a spec-less idea would have to run the full signature check, also
+  on message paths under the campaign lock (SPEC-0693).
 - **Scan the worktrees' working trees** — the repository had 171 worktrees on 2026-12-27; listing
-  every spec directory on each signature check costs too much. Committed specs are on branches, and
+  every spec directory on each overlay check costs too much. Committed specs are on branches, and
   uncommitted ones are reserved.
 - **Add unmerged specs to `Index.specs`** — would change waits, epic membership and link checks on
   the strength of unmerged work.
@@ -148,6 +165,12 @@ No page or formatter changes: `worknames` and `worknames.js` already print what 
       current heading name nothing.
 - [ ] After a map was cached with no number for the idea, committing the spec on a branch or
       reserving a number makes the next `worknames.message_names` call name it.
+- [ ] Naming an idea that has no spec, after an org or spec file changed, returns from the cached
+      map without calling `_build_links`.
+- [ ] A commit on an unmerged branch that touches no spec file causes no `_build_links` call.
+- [ ] A spec present on two unmerged branches is named once, matched by the `source_idea` of the
+      branch with the newest commit, and an idea with both a branch spec and a higher reserved number
+      is named by the branch spec.
 - [ ] `identity.Index.of_idea` and `nw links check` give the same result with and without the
       unmerged branch.
 - [ ] A spec directory outside git, or a corrupt reservation store, leaves names as before and
@@ -159,8 +182,10 @@ No page or formatter changes: `worknames` and `worknames.js` already print what 
   `pytestmark = pytest.mark.fast`, over a temporary git repository, data dir and org file. It covers
   every acceptance criterion: the ESC-0093 shape (branch spec, question with `--idea` only) through
   `escalations` naming and the dashboard `identity` annotation; reservation via `--for` and
-  `--from-idea`; campaign row and wait entry; each excluded case; cache staleness; unchanged
-  `of_idea` and `check()`; non-git directory and corrupt store.
+  `--from-idea`; campaign row and wait entry; each excluded case; overlay staleness; duplicate
+  branches and source precedence; unchanged `of_idea` and `check()`; non-git directory and corrupt
+  store. A spy on `_build_links` asserts no call when a spec-less idea is named after an org or spec
+  file changed, and after a commit that touches no spec file.
 - **Affected existing tests:** `tests/test_identity.py`, `tests/test_spec_numbers.py`,
   `tests/test_work_names_messages.py`, `tests/test_work_names_everywhere.py` and
   `tests/test_dashboard_identity.py` pass.
@@ -168,8 +193,9 @@ No page or formatter changes: `worknames` and `worknames.js` already print what 
 - **Manual verification:** in the real checkout, pick an idea with no `:SPEC:`, reserve a number with
   `uv run nw spec reserve --from-idea IDEA-n`, confirm with `uv run nw escalations show` on a
   question about that idea (or the dashboard question bar) that both numbers appear, then
-  `uv run nw spec release` it. Note the time of the first and second `nw queue list` after it, to
-  confirm only the first rebuilds the map.
+  `uv run nw spec release` it. With no org or spec file changed in between, confirm that the
+  reservation and the release leave the modification time of `<data_dir>/cache/identity-links.json`
+  unchanged, while `identity-unmerged.json` is rewritten by the next screen.
 - **Regression guard:** the existing name tables in the tests above are unchanged.
 
 ## Split remainders
