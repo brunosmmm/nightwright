@@ -6,6 +6,7 @@ import os
 import shutil
 import signal
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -353,6 +354,14 @@ def test_sync_keeps_the_installed_values_and_the_second_start_changes_nothing(un
     assert RU.sync_installed(unit_cfg, run=sc) is False and sc.calls == ["show"]
 
 
+def test_sync_applies_a_base_path_change_to_the_installed_path(unit_cfg, monkeypatch):
+    main, _ = _installed_units()
+    monkeypatch.setattr(RU, "BASE_PATH", (*RU.BASE_PATH, "/opt/extra/bin"))
+    assert RU.sync_installed(unit_cfg, run=UnitSystemd()) is True
+    env = {**ENV, "PATH": ENV["PATH"] + ":/opt/extra/bin"}
+    assert main.read_text() == RU.render_unit(nw_bin=NW, env=env)
+
+
 @pytest.mark.parametrize("change", ["added", "removed"])
 def test_sync_takes_fixed_environment_lines_from_the_template(unit_cfg, monkeypatch, change):
     plain = RU.render_unit(nw_bin=NW, env=ENV)
@@ -423,8 +432,18 @@ def _inject(step, monkeypatch):
     return UnitSystemd(fail=step if step in ("verify", "daemon-reload", "restart") else None)
 
 
-@pytest.mark.parametrize("step", ["read", "round trip", "verify", "write", "daemon-reload",
-                                  "restart"])
+# one attempt's calls; once a unit was rewritten it ends with a reload of the restored texts
+FAILURE_CALLS = {
+    "read": ["show"],
+    "round trip": ["show"],
+    "verify": ["show", "verify"],
+    "write": ["show", "verify", "daemon-reload"],
+    "daemon-reload": ["show", "verify", "daemon-reload", "daemon-reload"],
+    "restart": ["show", "verify", "daemon-reload", "reset-failed", "restart", "daemon-reload"],
+}
+
+
+@pytest.mark.parametrize("step", list(FAILURE_CALLS))
 def test_sync_failure_keeps_the_old_units_and_mails_the_conductor_once(unit_cfg, monkeypatch,
                                                                        step):
     old_main = _old(RU.render_unit(nw_bin=NW, env=ENV))
@@ -436,6 +455,7 @@ def test_sync_failure_keeps_the_old_units_and_mails_the_conductor_once(unit_cfg,
         sc = _inject(step, broken)
         for _ in range(2):                                 # the second start retries
             assert RU.sync_installed(unit_cfg, run=sc) is False
+    assert sc.calls == FAILURE_CALLS[step] * 2
     assert main.read_text() == old_main and failed.read_text() == old_failed
     assert [(r["kind"], r["step"]) for r in _records(unit_cfg)] == [
         ("runner_unit_update_failed", step)] * 2
@@ -448,6 +468,20 @@ def test_sync_failure_keeps_the_old_units_and_mails_the_conductor_once(unit_cfg,
     assert RU._notice_path(unit_cfg).exists()
     assert RU.sync_installed(unit_cfg, run=UnitSystemd()) is True
     assert not RU._notice_path(unit_cfg).exists()
+
+
+def test_sync_mails_again_for_another_step_or_other_new_texts(unit_cfg):
+    old = _old(RU.render_unit(nw_bin=NW, env=ENV))
+    _installed_units(main=old)
+
+    def mails(step):
+        assert RU.sync_installed(unit_cfg, run=UnitSystemd(fail=step)) is False
+        return len(_mail(unit_cfg, "conductor"))
+    assert mails("verify") == 1
+    assert mails("daemon-reload") == 2                       # another step, the same texts
+    assert mails("daemon-reload") == 2
+    _installed_units(main=_old(RU.render_unit(nw_bin="/new/nw", env=ENV)), nw="/new/nw")
+    assert mails("daemon-reload") == 3                       # the same step, other new texts
 
 
 def test_sync_removes_a_new_failed_unit_when_the_reload_fails(unit_cfg):
@@ -499,8 +533,13 @@ def _run_queue(cfg, monkeypatch, sc, **kw):
 
 def test_queue_run_stops_for_the_restart_before_any_tick(unit_cfg, monkeypatch):
     _installed_units(main=_old(RU.render_unit(nw_bin=NW, env=ENV)))
-    sc = UnitSystemd(on_restart=lambda: os.kill(os.getpid(), signal.SIGTERM))
-    assert _run_queue(unit_cfg, monkeypatch, sc) == []
+    # like systemd's, the SIGTERM arrives after `restart --no-block` has returned
+    term = threading.Timer(0.5, os.kill, (os.getpid(), signal.SIGTERM))
+    sc = UnitSystemd(on_restart=term.start)
+    try:
+        assert _run_queue(unit_cfg, monkeypatch, sc) == []
+    finally:
+        term.cancel()                                   # never outlives queue.run's handler
     assert "restart" in sc.calls
     assert [r["reason"] for r in _records(unit_cfg, "stop")] == ["signal"]
     assert _records(unit_cfg, "runner_unit_restart_missed") == []

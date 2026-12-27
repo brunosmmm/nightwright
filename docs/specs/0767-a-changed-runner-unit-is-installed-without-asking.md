@@ -215,6 +215,10 @@ rollout step.
 - Manual, `systemd-analyze --user verify --recursive-errors=no`: exit 1 for a broken `ExecStart`
   and for an unknown directive. Without the flag the unknown directive exits 0.
 - The affected tests were left to gating.
+- After review, four tests were tightened: the SIGTERM arrives after the restart request returns,
+  the reload after a restore is asserted, another failure is mailed again, and a `BASE_PATH`
+  change reaches the installed `PATH`. `tests/test_runner_unit.py`: 41 passed. Each guarded line
+  was broken in turn and a test failed every time.
 
 ### As shipped (2026-12-27)
 
