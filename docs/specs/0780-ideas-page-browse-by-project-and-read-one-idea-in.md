@@ -2,9 +2,10 @@
 id: SPEC-0780
 title: "Ideas page: browse and search ideas by project, with state pills"
 short_title: "Ideas page: browse and search"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1736
 parent: SPEC-0711
 kind: feature
