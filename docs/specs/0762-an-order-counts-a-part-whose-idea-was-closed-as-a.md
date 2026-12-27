@@ -167,6 +167,9 @@ orders, and closed orders keep the parts they had.
   144 passed. `tests/test_split_parts.py` is unchanged.
 - `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
 - The affected tests were left to gating.
+- After review, tests were added for a set-aside idea's reserved spec in flight, its spec file
+  beside an abandoned campaign, and a specs-only merge. `uv run pytest -q tests/test_orders.py`:
+  76 passed, and each of the three guards, removed in turn, failed them.
 
 ### As shipped (2026-12-27)
 

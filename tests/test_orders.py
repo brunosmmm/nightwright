@@ -679,6 +679,37 @@ def test_split_children_of_set_aside_work_stay_parts(env, real_work):
     assert states(orders(cfg)["SPEC-0710"]) == {**expected, "SPEC-0710": "live"}
 
 
+@pytest.mark.parametrize("folded", [True, False])
+@pytest.mark.parametrize("state, expected", [("QUEUED", "queued"), ("IMPLEMENTING", "active")])
+def test_a_set_aside_ideas_reserved_spec_in_flight_stays_a_part(env, state, expected, folded):
+    cfg, repo, (a, b, _, _) = env
+    epic(repo, a)
+    camp(cfg, state, idea=a, spec_id="SPEC-0720")
+    idea(cfg, a, "DROPPED", **({"FOLDED_INTO": b} if folded else {}))
+    assert states(orders(cfg)["SPEC-0100"]) == {
+        "SPEC-0720": expected, **({b: "not_queued"} if folded else {})}
+
+
+@pytest.mark.parametrize("folded", [True, False])
+def test_a_set_aside_ideas_spec_file_outlives_its_abandoned_campaign(env, folded):
+    cfg, repo, (a, b, _, _) = env
+    epic(repo, a)
+    spec(repo, "SPEC-0300", source_idea=a)
+    camp(cfg, "ABANDONED", idea=a, spec_id="SPEC-0300")
+    idea(cfg, a, "DROPPED", **({"FOLDED_INTO": b} if folded else {}))
+    assert states(orders(cfg)["SPEC-0100"]) == {
+        "SPEC-0300": "not_queued", **({b: "not_queued"} if folded else {})}
+
+
+@pytest.mark.parametrize("folded", [True, False])
+def test_a_specs_only_merge_is_no_work_of_a_set_aside_idea(env, folded):
+    cfg, repo, (a, b, _, _) = env
+    epic(repo, a)
+    camp(cfg, "MERGED", idea=a, sha=commit(repo, "docs/specs/note.md"))
+    idea(cfg, a, "DROPPED", **({"FOLDED_INTO": b} if folded else {}))
+    assert states(orders(cfg)["SPEC-0100"]) == ({b: "not_queued"} if folded else {})
+
+
 def test_an_open_ideas_reserved_spec_is_still_a_part(env):
     cfg, repo, (a, _, _, _) = env
     epic(repo, a)
