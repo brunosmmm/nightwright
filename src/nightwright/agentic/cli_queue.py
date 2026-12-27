@@ -2071,7 +2071,13 @@ def attach(queue_group):
             forecasts, failed = FC.build(cfg), None
         except Exception as e:                            # noqa: BLE001 - the roadmap still prints
             forecasts, failed = None, f"{type(e).__name__}: {e}"
-        for line in RV.text_lines(doc, forecasts):
+        namer = WN.Namer(cfg)
+
+        def name(row):
+            return WN.plain_name(namer.campaign(row["campaign"], row) if row["campaign"]
+                                 else namer.spec(row["project"], row["id"]))
+
+        for line in RV.text_lines(doc, forecasts, name):
             console.print(Text(line), soft_wrap=True)     # a full title is never cut
         if failed:
             console.print(Text(f"the forecast failed, no landing times: {failed}"), soft_wrap=True)

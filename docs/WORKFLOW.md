@@ -168,7 +168,8 @@ priority, depends_on, blocked_by, waiting_on, park_reason, cost_usd, cap_usd`.
 per unfinished internal spec, epics included, plus every live campaign without one, in the
 sections Running, Parked, Queued, Can start, Started but nobody working on it, Stopped earlier,
 Needs acceptance, Blocked, Projects to close and Open projects. A waiting row sits under the
-dependency that frees the most (`Frees N`); its other blockers are `also needs`. Read-only.
+dependency that frees the most (`Frees N`); its other blockers are `also needs`. Each row starts
+with its project and both numbers, `Meta-Tools IDEA-1630 / SPEC-0655` (SPEC-0676). Read-only.
 The JSON document also carries `projects`, `map` and `ideas` (SPEC-0681): every project's
 unfinished items with their unmet waits (`needs`, `remote_waits`, `other_waits`, and `holds`, how
 many items wait on each) and epics, the open ideas with no spec that are not items, and each

@@ -582,11 +582,11 @@ def _build(cfg, with_map: bool = True, save_colors: bool = True) -> dict:
     return doc
 
 
-def _text_row(row: dict, nested: bool, forecasts: dict) -> str:
+def _text_row(row: dict, nested: bool, forecasts: dict, name=None) -> str:
     live = row["state"] and row["state"] not in store.TERMINAL_STATES
-    bits = [row["id"], row["title"] or "—",
+    bits = [name(row) if name else row["id"], row["title"] or "—",
             str(row["state"] if live else row["spec_status"])]
-    if row["project"] != INTERNAL_PROJECT:
+    if not name and row["project"] != INTERNAL_PROJECT:
         bits.append(row["project"])
     if row["frees"]:
         bits.append(f"Frees {row['frees']}")
@@ -616,9 +616,10 @@ def _text_row(row: dict, nested: bool, forecasts: dict) -> str:
     return "  ".join(" ".join(str(b).split()) for b in bits)     # one row, one line
 
 
-def text_lines(doc: dict, forecasts: dict | None = None) -> list[str]:
+def text_lines(doc: dict, forecasts: dict | None = None, name=None) -> list[str]:
     """`nw queue roadmap` without `--json`; titles are never cut. `forecasts` (`forecast.build`,
-    SPEC-0671) adds each live row's landing range."""
+    SPEC-0671) adds each live row's landing range. `name(row)` gives a row's project and both
+    numbers (SPEC-0676); without it a row starts with its id."""
     s = doc["summary"]
     queued = f"{s['queued']} queued" if s["queued"] else "nothing queued"
     out = [f"{s['running']} running · {s['slots']['free']} free slots · {queued}"]
@@ -627,7 +628,7 @@ def text_lines(doc: dict, forecasts: dict | None = None) -> list[str]:
         stack = [(r, 1) for r in reversed(section["rows"])]
         while stack:
             row, depth = stack.pop()
-            out.append("  " * depth + _text_row(row, depth > 1, forecasts or {}))
+            out.append("  " * depth + _text_row(row, depth > 1, forecasts or {}, name))
             stack += [(c, depth + 1) for c in reversed(row["children"])]
     ideas = "unknown" if s["ideas"] is None else s["ideas"]
     return out + ["", f"{s['finished']} finished · open ideas: {ideas}"]

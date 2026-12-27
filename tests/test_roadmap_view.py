@@ -286,21 +286,23 @@ def test_cli_text_and_json_write_nothing(cfg, tmp_path, monkeypatch):
     after.pop(FC.samples_path(cfg), None)      # SPEC-0671: the forecast's one cache file
     for name in (PC.FILE, f"{PC.FILE}.lock"):  # SPEC-0681: the map's one write, and its lock
         after.pop(Path(cfg["data_dir"]) / name)
+    after.pop(Path(cfg["data_dir"]) / "cache" / "identity-links.json")     # the names (SPEC-0676)
     assert after == before
     lines = text.output.splitlines()
     free = Q.slots_for(cfg)
     assert lines[0] == f"0 running · {free} free slots · 2 queued"
-    assert f"  {S(6)}  Spec 6  accepted  Frees 1  cycle with {S(7)}" in lines
-    held = next(l for l in lines if l.startswith(f"  {S(8)}"))
+    named = "Meta-Tools no idea / "
+    assert f"  {named}{S(6)}  Spec 6  accepted  Frees 1  cycle with {S(7)}" in lines
+    held = next(l for l in lines if l.startswith(f"  {named}{S(8)}"))
     assert "park requested by pat: wait for me" in held, held
-    assert f"  {S(1)}  {' '.join(title.split())}  accepted  Frees 1" in lines
-    child = next(l for l in lines if l.startswith(f"    {S(2)}"))
+    assert f"  {named}{S(1)}  {' '.join(title.split())}  accepted  Frees 1" in lines
+    child = next(l for l in lines if l.startswith(f"    {named}{S(2)}"))
     for piece in ("QUEUED", "also needs SPEC-0900", "  queued  ", "blocked: waiting on SPEC-0001",
                   "ticked, not closed"):
         assert piece in child, child
-    assert "  OTHR-0001  —  PARKED  other  parked: budget_cap  no estimate (parked)" in lines
-    assert "  SPEC-0003  Spec 3  accepted  1/1 parts finished" in lines
-    assert "  SPEC-0004  Spec 4  accepted  campaign abandoned" in lines
+    assert "  other no idea / OTHR-0001  —  PARKED  parked: budget_cap  no estimate (parked)" in lines
+    assert f"  {named}SPEC-0003  Spec 3  accepted  1/1 parts finished" in lines
+    assert f"  {named}SPEC-0004  Spec 4  accepted  campaign abandoned" in lines
     assert lines[-1] == "1 finished · open ideas: 0"
 
 

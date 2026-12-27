@@ -47,27 +47,29 @@ resolver. The approved look and its rules are in
 
 ## Breakdown / sub-specs
 
-- [ ] existing IDEA-1673 — One checked record of project, epic, idea, spec and waits
-- [ ] existing IDEA-1674 — Repair old records (after IDEA-1673)
-- [ ] existing IDEA-1669 — Tags and both numbers on the main page, campaign page, terminal and
+- [x] existing IDEA-1673 — One checked record of project, epic, idea, spec and waits
+- [x] existing IDEA-1674 — Repair old records (after IDEA-1673)
+- [x] existing IDEA-1669 — Tags and both numbers on the main page, campaign page, terminal and
       messages (after IDEA-1673)
-- [ ] existing IDEA-1675 — Roadmap by project, with every real wait and a bounded ideas group
+- [x] existing IDEA-1675 — Roadmap by project, with every real wait and a bounded ideas group
       (after IDEA-1673)
-- [ ] existing IDEA-1692 — Roadmap page by project (split off IDEA-1675)
-- [ ] existing IDEA-1693 — Roadmap lane layout (split off IDEA-1675)
-- [ ] existing IDEA-1694 — Roadmap ideas group (split off IDEA-1675, after IDEA-1692)
-- [ ] existing IDEA-1695 — Dashboard tags and both numbers (split off IDEA-1669)
-- [ ] existing IDEA-1696 — Messages and remaining terminal views (split off IDEA-1669)
-- [ ] existing IDEA-1697 — Require idea and epic links in specs (split off IDEA-1674)
+- [x] existing IDEA-1692 — Roadmap page by project (split off IDEA-1675)
+- [x] existing IDEA-1693 — Roadmap lane layout (split off IDEA-1675)
+- [x] existing IDEA-1694 — Roadmap ideas group (split off IDEA-1675, after IDEA-1692)
+- [x] existing IDEA-1695 — Dashboard tags and both numbers (split off IDEA-1669)
+- [x] existing IDEA-1696 — Messages and remaining terminal views (split off IDEA-1669)
+- [x] existing IDEA-1697 — Require idea and epic links in specs (split off IDEA-1674)
+
+A later child, SPEC-0709 (roadmap look as approved), has no line above.
 
 Sequencing: IDEA-1673 first. The other three need only it, and can run side by side.
 
 ## Acceptance criteria
 
-- [ ] Every surface the audits listed names an item by project, idea and spec, or says which is
+- [x] Every surface the audits listed names an item by project, idea and spec, or says which is
       missing.
 - [ ] The roadmap shows SPEC-0651's items inside it, with an arrow for each recorded wait.
-- [ ] A wait between two projects is visible on the roadmap.
+- [x] A wait between two projects is visible on the roadmap.
 - [ ] Creating a spec or campaign without its links is refused or recorded as a decision.
 - [ ] No broken link is left unreported.
 
@@ -79,6 +81,45 @@ Sequencing: IDEA-1673 first. The other three need only it, and can run side by s
 - **Manual verification:** compare the live pages with the captures, and follow one item through the
   terminal, the main page, the roadmap and a notification.
 
+### Test record (2026-12-27)
+
+All eleven child specs are `done`. Two of the five criteria hold, so the epic stays open.
+
+- **Integration test:** `tests/test_work_names_everywhere.py`, on one store with two projects. The
+  roadmap, main page, campaign and ideas documents, the page's `worknames.js`, six terminal commands
+  and an event line name each item alike. It covers epic members recorded by `parent`, by `:EPIC:`
+  and by a Breakdown line, a cross-project wait, and items with no project, idea, spec or epic.
+- **Every surface: true after a fix.** `nw queue roadmap` (text) showed one number, and no project
+  for Meta-Tools: SPEC-0681 and SPEC-0682 had each left it to the other. Its rows now start with the
+  project and both numbers. The ids after `blocked:` and `also needs` are still bare. The other
+  surfaces rest on the tables and tests of SPEC-0682, SPEC-0690, SPEC-0692 and SPEC-0693; the audits
+  are not in this repository.
+- **SPEC-0651's items: false.**
+  - An open idea that names an epic but is in no recorded wait and has no campaign is listed under
+    "Ideas without a spec", without its epic, while the epic counts it. IDEA-1727 was such a member
+    of SPEC-0651.
+  - SPEC-0664, SPEC-0671 and SPEC-0678 record `parent: none`, although the text of the first two
+    puts them under SPEC-0651. So they are not in its count.
+  - `roadmap_map.IDEA_CLOSED` lacks `RESEARCHED`, so ideas closed as researched are listed as open.
+  - Arrows: SPEC-0651 has one item on the live map, SPEC-0714, and no unmet wait. The arrow per wait
+    is shown by the fixtures only.
+- **A wait between two projects: true, on fixtures.** The new test finds it in the document, and
+  SPEC-0690's page tests cover the link. The live data has no such wait today.
+- **Creation without links: false for campaigns.** Specs are covered by SPEC-0707. `nw queue add` of
+  an accepted, reviewed spec with neither key creates the campaign without a word (tried on a
+  fixture). This was in SPEC-0677's split remainder on links set at creation (`--set-epic`,
+  `--no-epic`), and SPEC-0707 did not take that part.
+- **No broken link unreported: false.** `nw links check` reports 456 findings for Meta-Tools
+  (322 `missing_epic`, 130 `reused_id_mismatch`, 2 `conflicting_epic`, 2 `unresolved_spec`). It does
+  not report a Breakdown line that names no idea (tried on a fixture, none live), nor a campaign
+  whose spec or idea names nothing. Ten ended campaigns have such a spec.
+- **Open split remainders:** the ledger counts six. Three are in SPEC-0677 (links at creation,
+  identity in machine documents, `nw spec status` on a campaign branch). Two in SPEC-0682 and one in
+  SPEC-0683 match SPEC-0692, SPEC-0693 and SPEC-0707, but their lines do not name those specs.
+- **Manual, read-only:** IDEA-1761 / SPEC-0722 reads the same in `nw queue status`,
+  `nw campaign show`, the main page, campaign, ideas and roadmap documents, and
+  `nw queue events --text`. The live pages were not compared with the captures in a browser.
+
 ## Rollout / sequencing
 
 Each child lands alone. Until the repair lands, old gaps read "not recorded".
@@ -89,10 +130,10 @@ None.
 
 ## Definition of done
 
-- [ ] All child specs `done`, `superseded` or `rejected`, not all rejected (the linter gates this).
+- [x] All child specs `done`, `superseded` or `rejected`, not all rejected (the linter gates this).
 - [ ] Integration test plan executed.
 - [ ] Acceptance criteria met; epic body reflects what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 
