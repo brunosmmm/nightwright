@@ -11,9 +11,11 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+import waits
 from test_agentic_e2e import _git, _write, make_cfg, make_repo, script
 from test_agentic_idea_campaign import add_idea_campaign, capture, idea
 from nightwright import org_write as OW
@@ -21,11 +23,12 @@ from nightwright import spec_numbers as SN
 from nightwright.agentic import personas as PS
 from nightwright.agentic import profiles as PR
 from nightwright.agentic import queue as Q
+from nightwright.agentic import runproc as RP
 from nightwright.agentic import schemas as SC
 from nightwright.agentic import spec_write as SW
 from nightwright.agentic import store as S
 from nightwright.agentic.gitops import GitError
-from nightwright.agentic.runner import FakeRunner
+from nightwright.agentic.runner import ClaudeRunner, FakeRunner
 from nightwright import specmeta
 
 pytestmark = pytest.mark.integration
@@ -1727,6 +1730,101 @@ def test_adopted_open_write_spec_run_finishes_through_the_spec_writer_path(tmp_p
     finally:
         release.set()
         old.shutdown()
+
+
+# ---- SPEC-0771: a spec writer outlives the runner -------------------------------------------------
+
+@pytest.fixture
+def live(tmp_path, monkeypatch):
+    """A campaign in SPEC_WRITING and a real `ClaudeRunner` on the fake `claude`: the writer
+    leaves its spec in the worktree and ends once released."""
+    cfg, repo, iid, cid = start(tmp_path, monkeypatch, [])
+    entry = spec_written(2, iid)
+    (tmp_path / "bin").mkdir(exist_ok=True)
+    (tmp_path / "bin" / "claude").symlink_to(ROOT / "tests" / "fixtures" / "fake_claude.py")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")
+    monkeypatch.setattr(RP, "GRACE_S", 1.0)
+    monkeypatch.setenv("NW_RUNPROC_GRACE_S", "1")
+    release = tmp_path / "release-writer"
+    for key, value in {"RELEASE": str(release), "SLEEP_S": "120",
+                       "SHELL": "rm -f child.pid",      # the fake's own file, not the writer's
+                       "VERDICT": json.dumps(entry["verdict"]),
+                       "EDITS": json.dumps(entry["edits"])}.items():
+        monkeypatch.setenv(f"FAKE_CLAUDE_{key}", value)
+    spec, pools = wtree(cfg, cid) / "docs/specs/0002-add-a-thing.md", []
+
+    def pool():
+        pools.append(Q.StepPool())
+        return pools[-1]
+
+    w = SimpleNamespace(cfg=cfg, cid=cid, spec=spec, pool=pool, runner=ClaudeRunner(),
+                        release=lambda: release.write_text(""))
+    first = pool()
+    Q.tick(cfg, runner=w.runner, pool=first)
+    assert waits.until(spec.exists)
+    assert waits.until(lambda: first.try_detach_all())      # what the exec does
+    assert spec.exists() and not ledger(cfg, cid, "run.end")
+    yield w
+    w.release()
+    for p in pools:
+        p.detach_force()
+        p.shutdown()
+    for d in S.runs_dir(cfg, cid).glob("*spec_writer"):
+        RP.terminate_run(d)
+        RP.terminate_run(d, kill=True)
+
+
+def _next_runner(w, *, polls=1):
+    """The next runner attaches; the writer is released and its result applied."""
+    pool = w.pool()
+    for _ in range(polls):
+        Q.tick(w.cfg, runner=w.runner, pool=pool, draining=False)
+    assert w.spec.exists(), "adoption touched the worktree of a live writer"
+    w.release()
+
+    def step():
+        report = Q.tick(w.cfg, runner=w.runner, pool=pool, admit=False, draining=True)
+        assert not report.errors
+        return ledger(w.cfg, w.cid, "run.end")
+    assert waits.until(step)
+
+
+def test_a_restart_leaves_the_writer_and_the_next_runner_commits_its_spec(live):
+    _next_runner(live, polls=2)
+    in_review(live.cfg, live.cid)
+    assert S.read_state(live.cfg, live.cid)["spec_id"] == "SPEC-0002"
+    assert len(ledger(live.cfg, live.cid, "run.start")) == 1
+    assert _git(wtree(live.cfg, live.cid), "status", "--porcelain", "-uno") in ("", None)
+
+
+def test_a_second_restart_leaves_an_adopted_writer_too(live):
+    pool = live.pool()
+    Q.tick(live.cfg, runner=live.runner, pool=pool)
+    assert waits.until(lambda: pool.try_detach_all())
+    _next_runner(live)
+    in_review(live.cfg, live.cid)
+    assert len(ledger(live.cfg, live.cid, "run.start")) == 1
+
+
+def test_an_adopted_writer_a_human_moved_past_leaves_the_worktree_alone(live, monkeypatch):
+    Q.apply_park(live.cfg, Q.plan_park(live.cfg, live.cid, "stop here"))
+    touched = []
+    for name in ("rollback", "commit_staged"):
+        monkeypatch.setattr(SW, name, lambda *a: touched.append(a))
+    _next_runner(live)
+    assert S.read_state(live.cfg, live.cid)["state"] == "PARKED"
+    assert touched == [] and live.spec.exists()
+
+
+def test_a_writer_that_cannot_be_attached_to_is_killed_before_the_rollback(live, monkeypatch):
+    order, real = [], SW.rollback
+    monkeypatch.setattr(ClaudeRunner, "run", lambda *a, **k: (_ for _ in ()).throw(OSError("x")))
+    monkeypatch.setattr(ClaudeRunner, "_kill", lambda self, d: order.append("kill"),
+                        raising=False)
+    monkeypatch.setattr(SW, "rollback", lambda *a: order.append("rollback") or real(*a))
+    pool = live.pool()
+    Q.tick(live.cfg, runner=live.runner, pool=pool)
+    assert waits.until(lambda: order == ["kill", "rollback"])
 
 
 def test_spec_write_without_a_write_result_parks_instead_of_raising(tmp_path, monkeypatch):

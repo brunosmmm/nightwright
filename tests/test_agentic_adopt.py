@@ -118,8 +118,8 @@ def tick_until(w, pool, cond, n=None, steps=None, timeout=None):
 
 
 def test_adopt_registry_complete():
-    # spec_reviewer and spec_writer run in-process; a conflict_resolver's `run.start` always
-    # records its step (SPEC-0750)
+    # a spec_reviewer runs in-process; the `run.start` of a conflict_resolver (SPEC-0750) and a
+    # spec_writer (SPEC-0771) always records its step
     assert set(PS.PERSONAS) - {"spec_reviewer", "conflict_resolver", "spec_writer"} \
         <= set(PS.ADOPT_REGISTRY)
     assert PS.ADOPT_REGISTRY["review_triager"] == ("review", ("review_triager",))

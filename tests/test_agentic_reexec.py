@@ -571,13 +571,26 @@ def test_drain_window_stays_shut_for_cadence_run_and_attached_gate(drain, monkey
     drain.pool.sentinel = ("demo", drain.pool.submit(release.wait), "tui")
     try:
         assert drain.pool.mark_restart_set() == []
-        for cid, kind in {"C-gate": "gate", "C-write": "write_spec",
-                          "C-review": "spec_review"}.items():
+        for cid, kind in {"C-gate": "gate", "C-review": "spec_review"}.items():
             drain.add(cid, kind)
         assert drain.tick() == []
-        assert sorted(drain.report.restart_deferred) == ["C-gate", "C-review", "C-write"]
+        assert sorted(drain.report.restart_deferred) == ["C-gate", "C-review"]
     finally:
         release.set()
+
+
+def test_a_spec_writer_neither_holds_the_restart_nor_waits_for_it(drain):
+    """SPEC-0771: it starts in a drain, window or not, and the exec leaves it running."""
+    drain.runner = _Detachable()
+    assert drain.begin("C-write", "write_spec") == []
+    (_step, _fut, hooks), = drain.pool.flights["C-write"].tasks
+    assert drain.pool.try_detach_all() is None              # still starting: seconds
+    drain.add("C-write2", "write_spec")
+    drain.add("C-review", "spec_review")
+    assert drain.tick() == ["C-write2"] and drain.report.restart_deferred == ["C-review"]
+    hooks.spawned()
+    drain.pool.flights["C-write2"].tasks[0][2].spawned()
+    assert sorted(d["campaign"] for d in drain.pool.try_detach_all()) == ["C-write", "C-write2"]
 
 
 @pytest.mark.parametrize("detachable", [False, True])

@@ -3535,9 +3535,13 @@ def _read_text(path) -> str | None:
 
 
 def _do_write_spec(ctx: _Ctx, state: dict, step: Step, run_id: str, req,
-                   budget: float) -> StepResult:
+                   budget: float, hooks: RunHooks | None = None,
+                   adopted: dict | None = None) -> StepResult:
     """Worker thread (SPEC-0215): run the spec writer, validate what it left, regenerate the
-    project's generated files, then commit — or roll the worktree back to where it was."""
+    project's generated files, then commit — or roll the worktree back to where it was.
+    With `hooks` (SPEC-0771) the run may be detached by the pool: the worktree is then left to
+    the live writer. `adopted` marks a run found open by a new runner; one a human moved past is
+    recorded only."""
     res = StepResult(state["id"], step, state["state"], run_id=run_id, budget=budget)
     worktree = (state.get("repo") or {}).get("worktree")
     sw = dict(state["spec_write"])
@@ -3548,6 +3552,7 @@ def _do_write_spec(ctx: _Ctx, state: dict, step: Step, run_id: str, req,
     branch = (state.get("repo") or {}).get("branch")
     env_interrupt = False
     off_branch: list[str] = []
+    runner = None
 
     def on_branch():
         """A reset must only ever hit the campaign branch: the writer runs with full permissions
@@ -3579,12 +3584,25 @@ def _do_write_spec(ctx: _Ctx, state: dict, step: Step, run_id: str, req,
             raise
 
     try:
-        started = time.time()
-        res.run_result = rr = _gated_runner(ctx, req, state).run(req)
+        started = time.time() if adopted is None else None
+        runner = _gated_runner(ctx, req, state)
+        rr = runner.run(req, hooks=hooks) if hooks else runner.run(req)
+        if rr is DETACHED:
+            res.detached = True
+            return res
+        res.run_result = rr
+        if adopted is not None:
+            if state.get("_superseded"):
+                return res
+            # a killed runner may have left index.lock
+            res.lock_cleanup = git.clear_stale_index_lock(worktree)
         if _spec_resume_failed(ctx, req, rr):                          # SPEC-0572
             roll_back()                 # what the failed resume left, before the fresh run
             res.run_id, req, rr = _spec_session_fallback(ctx, state, step, run_id, req, budget,
-                                                         rr, started)
+                                                         rr, started, hooks)
+            if rr is DETACHED:
+                res.detached = True
+                return res
             res.run_result = rr
             started = time.time()
         fault = BP.env_fault(rr)
@@ -3601,7 +3619,7 @@ def _do_write_spec(ctx: _Ctx, state: dict, step: Step, run_id: str, req,
             if BP.env_fault_text(getattr(rr, "result_text", "") or ""):
                 env_interrupt = True
         _note_rate_limit(ctx, state, rr, started, _run_persona(req, step))      # SPEC-0345
-        if not res.interrupted:
+        if not res.interrupted and hooks is None:       # with hooks a stop detaches instead
             res.interrupted = ctx.stop.is_set()
         verdict = rr.verdict if isinstance(rr.verdict, dict) else {}
         if res.interrupted or rr.interrupted:
@@ -3644,6 +3662,9 @@ def _do_write_spec(ctx: _Ctx, state: dict, step: Step, run_id: str, req,
                 w["head"] = git.rev_parse(worktree)
                 w["gone_remainders"] = gone
     except Exception as e:                      # nothing may leave the worktree unrolled
+        if hooks and hooks.phase in ("spawning", "wait") \
+                and callable(getattr(runner, "_kill", None)):
+            runner._kill(hooks.run_dir or req.run_dir)      # never roll back under a live writer
         if not env_interrupt:
             res.error = getattr(e, "tail", None) or str(e)
             if not isinstance(e, (GitError, ValueError, OSError)):
@@ -3657,6 +3678,9 @@ def _do_write_spec(ctx: _Ctx, state: dict, step: Step, run_id: str, req,
         if w["rollback_failed"] and not env_interrupt:
             res.error = off_branch[0] if off_branch else \
                 "rollback failed; clean the worktree, then resume"
+    finally:
+        if hooks:
+            hooks.done()
     return res
 
 
@@ -3803,12 +3827,12 @@ def _spec_resume_failed(ctx: _Ctx, req, rr) -> bool:
 
 
 def _spec_session_fallback(ctx: _Ctx, state: dict, step: Step, run_id: str, req, budget: float,
-                           failed, started: float):
+                           failed, started: float, hooks: RunHooks | None = None):
     """SPEC-0572: the failed resume is recorded and the step runs once more, in the same step,
     as today's fresh run (`_rerun_locally(fallback=True)`: a `session_fallback` event, a new run
     id). The fallback is never a resume, so it cannot loop. Returns (run_id, req, result)."""
     _note_rate_limit(ctx, state, failed, started, _run_persona(req, step))
-    return _rerun_locally(ctx, state, step, run_id, req, budget, failed, None, fallback=True)
+    return _rerun_locally(ctx, state, step, run_id, req, budget, failed, hooks, fallback=True)
 
 
 def _save_worktree_changes(worktree, cid: str, run_id: str, head: str) -> list[str]:
@@ -6793,7 +6817,7 @@ class StepPool:
 
     def try_detach_all(self) -> list | None:
         """Atomically detach every remaining persona run, so the loop can exec. None when any
-        unfinished task is in-process (gate / close / spec writer / FakeRunner) or in `spawning` /
+        unfinished task is in-process (gate / close / spec reviewer / FakeRunner) or in `spawning` /
         `collect`; otherwise `pool.flights` is empty afterwards and the result lists
         `{campaign, run_ids}` of the runs left running. SPEC-0341: a gate step attached to an
         async remote job counts as detachable too; it is told to detach and its job record
@@ -7058,8 +7082,10 @@ def _submit(ctx: _Ctx, pool: StepPool, report: TickReport, pending_agent: list,
             rows[st["id"]]["run_ids"].append(run_id)
             fl.runs.append((run_id, getattr(req, "timeout_s", None)))
         elif step.kind == "write_spec":
+            # SPEC-0771: detachable like any persona run; a FakeRunner's stays in-process
+            hooks = pool.hooks(req.run_dir) if _runner_detachable(ctx) else None
             fl.tasks.append((step, pool.submit(_do_write_spec, ctx, st, step, run_id, req,
-                                               budget), None))
+                                               budget, hooks), hooks))
             rows[st["id"]]["run_ids"].append(run_id)
             fl.runs.append((run_id, getattr(req, "timeout_s", None)))
         elif step.kind == "spec_review":
@@ -8579,11 +8605,11 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
         behind = step.kind == "close" and bool(_repo_root(st)) \
             and _repo_root(st) in close_roots.values()
         if draining and not behind \
-                and (step.kind in ("gate", "close", "write_spec", "spec_review", "finalize_split")
+                and (step.kind in ("gate", "close", "spec_review", "finalize_split")
                          or not getattr(ctx.runner, "detachable", False)) \
                 and not (window and step.kind in _DRAIN_WINDOW_KINDS):
-            # SPEC-0229 / SPEC-0678: no in-process work, except in the window. A resolver is
-            # detachable (SPEC-0750), so it starts like any persona run
+            # SPEC-0229 / SPEC-0678: no in-process work, except in the window. A resolver
+            # (SPEC-0750) and a spec writer (SPEC-0771) start like any persona run
             _defer_for_restart(report, found, holder_rows, st)
             continue
         if step.kind == "close" and any(exclusive_held.values()) and _close_regates(st, pcfg):
@@ -8936,10 +8962,10 @@ def _adopt(cfg, ctx: _Ctx, pool: StepPool, report: TickReport) -> None:
             else:
                 step = Step(cls[0], persona=persona)
             if step.kind == "write_spec":
-                # SPEC-0441: in-process like `_submit`'s; `_do_write_spec` fills `res.write`,
-                # which `_do_persona` never does (it would kill the runner at harvest)
+                # SPEC-0441: `_do_write_spec` fills `res.write`, which `_do_persona` never does
+                # (it would kill the runner at harvest); SPEC-0771: it can be detached again
                 fl.tasks.append((step, pool.submit(_do_write_spec, ctx, snap, step, rid, req,
-                                                   budget), None))
+                                                   budget, hooks, adopted), hooks))
             elif step.kind == "resolve":                    # SPEC-0750
                 fl.tasks.append((step, pool.submit(_do_resolve, ctx, snap, step, rid, req,
                                                    budget, hooks, adopted), hooks))

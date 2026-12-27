@@ -2,7 +2,7 @@
 id: SPEC-0764
 title: "Order tracking looks at the git history once, not once per finished spec"
 short_title: "Quick order tracking"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -57,7 +57,7 @@ In `agentic/orders.py`:
       are then read again.
 - [x] A tick refreshes once.
 - [x] On the real data the parts and states are the same as before.
-- [ ] (post-merge) An idle tick of the live runner takes under 5 s. Check: `last_tick_s` in
+- [x] (post-merge) An idle tick of the live runner takes under 5 s. Check: `last_tick_s` in
       `nw queue status --json`, several times, with nothing in flight.
 
 ## Test plan
@@ -70,10 +70,12 @@ In `agentic/orders.py`:
 - All `tests/test_order*.py`: 495 passed.
 - `_refresh` on the real data: 18.8, 15.7 and 15.7 s before; 4.9, 0.9 and 0.8 s after. The list of orders,
   parts and states has the same hash.
+- Live after the merge, nothing in flight, six ticks from 07:20:05 to 07:21:55: 1.8 to 2.2 s (19 to 35 s
+  before).
 
 ## Definition of done
 
-- [x] Acceptance criteria all met, but for the post-merge one.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass; manual steps performed.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
