@@ -436,3 +436,47 @@ def test_a_scheduled_only_red_lets_an_untouched_item_merge(tmp_path, monkeypatch
     RM.on_green(cfg, PROJ, tip, source="sentinel")
     _tick_until(cfg, lambda: all(_state(cfg, c)["state"] == "MERGED" for c in (third, late)))
     assert _state(cfg, old)["state"] == "CLOSING"
+
+
+@pytest.mark.parametrize("reaches", [False, True])
+def test_a_rebased_head_is_decided_again_before_the_merge(tmp_path, monkeypatch, reaches):
+    """SPEC-0770: the base moved after the branch was cut, so the close rebases it. The verdict
+    that `finish_close` acts on is the rebased head's, on the first pass."""
+    repo = _repo(tmp_path)
+    cfg = _cfg(tmp_path, repo, [], fixforward_attempts=0, revert=False)
+    _commit_main(repo, "tools/affected_tests.py", "# stubbed below\n", "add the selector")
+    _commit_main(repo, ".nw/project.yaml", YAML + "cadence:\n  - {name: remote, cmd: "
+                 "'true', every_n_merges: 100}\n", "add the remote job")
+    _branch(tmp_path, repo, "work/x", {"x.txt": "x\n"})
+    cut = _git(repo, "rev-parse", "work/x")
+    tip = _commit_main(repo, "moved.txt", "x\n", "main moves on")
+    calls = []
+
+    def select(worktree, changed):
+        calls.append(tuple(changed))
+        hit = reaches and len(calls) > 1        # the rebased head reaches the failing test
+        return {"full": False, "tests": ["tests/test_t.py"] if hit else []}
+    monkeypatch.setattr(RA, "_select", select)
+    monkeypatch.setattr(Q, "_sentinel_step", lambda *a: None)
+    RM.on_red(cfg, PROJ, tip, ["tests/test_t.py::test_a"], root=str(repo),
+              source="cadence:remote")
+    real, finished = Q.CL.finish_close, []
+
+    def spy(cfg_, st, pcfg, prepared, **kw):
+        finished.append((prepared, real(cfg_, st, pcfg, prepared, **kw)))
+        return finished[-1][1]
+    monkeypatch.setattr(Q.CL, "finish_close", spy)
+    cid = _merge(cfg, "work/x")
+    _tick_until(cfg, lambda: bool(finished))
+    prepared, outcome = finished[0]
+    assert prepared.head != cut and prepared.red_area["head"] == prepared.head
+    assert prepared.red_area["allowed"] is not reaches and len(calls) == 2
+    if not reaches:
+        assert outcome.next_state == "MERGED" and _state(cfg, cid)["state"] == "MERGED"
+        assert (repo / "x.txt").exists()
+        return
+    assert outcome.held
+    Q.tick(cfg)
+    Q.tick(cfg)
+    assert _state(cfg, cid)["state"] == "CLOSING" and not (repo / "x.txt").exists()
+    assert len(calls) == 2, "the held verdict of the rebased head is reused"

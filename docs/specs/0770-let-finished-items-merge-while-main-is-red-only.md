@@ -220,6 +220,15 @@ the area for later closes.
   `docs/LEDGER.md` as the changed paths it reports `full: false` and does not list that file.
 - The affected tests were left to gating.
 
+### Test record (2026-12-27, after review)
+
+- Added tests for three safety paths: the new decision on the rebased head in `prepare_close`
+  (allowed and held), a worktree HEAD off the branch tip, and `redmain.hold_info` raising during an
+  open episode. Also a verdict of another episode. No production change.
+- `uv run pytest -q tests/test_redmain_area.py tests/test_redmain_e2e.py`: 59 passed.
+- With each of the three guards removed in turn, its new tests failed.
+- `python3 tools/test_tiers.py --check`: exit 0.
+
 ### As shipped (2026-12-27)
 
 - A verdict is also held when the worktree HEAD is not at the branch tip, since the selector would

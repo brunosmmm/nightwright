@@ -186,12 +186,40 @@ def test_rule_5_holds(w, failing):
     ({"sleep": 5}, "TimeoutExpired"),
     ({"tests": ["tests/test_remote_x.py"]}, "reaches the failing tests/test_remote_x.py")])
 def test_rules_6_and_7_hold(w, monkeypatch, mode, why):
-    monkeypatch.setattr(RA, "SELECTOR_TIMEOUT_S", 2)
+    if "sleep" in mode:     # only this case: a loaded box must not time the others out
+        monkeypatch.setattr(RA, "SELECTOR_TIMEOUT_S", 2)
     w.change()
     w.red()
     w.mode(**mode)
     v = w.decide()
     assert not v.allowed and why in v.why
+
+
+def test_a_worktree_off_the_branch_tip_holds_and_is_not_reused(w):
+    w.change()
+    w.red()
+    _git(w.wt, "checkout", "-q", "--detach", "main")      # the branch tip is one commit ahead
+    seen = []
+    assert "not at the branch tip" in w.hold(compute=True, seen=seen)
+    assert seen[-1]["allowed"] is False and seen[-1]["head"] is None and not w.calls()
+    w.state["closing"]["red_area"] = seen[-1]
+    _git(w.wt, "checkout", "-q", "nw/x")
+    assert w.hold(compute=True) is None and len(w.calls()) == 1, "decided again"
+
+
+@pytest.mark.parametrize("error", [ValueError, OSError])
+@pytest.mark.parametrize("compute", [False, True])
+def test_a_held_text_that_cannot_be_built_still_holds(w, monkeypatch, error, compute):
+    w.change()
+    w.red()
+    w.mode(tests=["tests/test_remote_x.py"])            # the verdict, when computed, holds
+
+    def boom(*a, **kw):
+        raise error("boom")
+    monkeypatch.setattr(RM, "hold_info", boom)
+    held = w.hold(compute=compute)
+    assert held is not None and "is red (episode 1)" in held and "boom" in held
+    assert len(w.calls()) == int(compute)
 
 
 def test_a_selector_that_cannot_start_holds_the_close(w, monkeypatch):
@@ -221,6 +249,9 @@ def test_a_verdict_is_reused_until_the_head_or_the_causes_change(w):
     assert w.hold(compute=True, seen=seen) is None
     w.state["closing"]["red_area"] = seen[-1]
     assert w.hold(compute=True) is None and w.hold() is None and len(w.calls()) == 1
+    w.state["closing"]["red_area"] = {**seen[-1], "episode": seen[-1]["episode"] + 1}
+    assert w.hold() and len(w.calls()) == 1, "another episode"
+    w.state["closing"]["red_area"] = seen[-1]
     w.change("src/b.py")
     assert w.hold() and len(w.calls()) == 1, "a new head"
     w.mode(tests=["tests/test_remote_x.py"])
