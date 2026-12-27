@@ -107,8 +107,12 @@ covering time used by `_judge` is the later of the message time and the link rec
 and `ask_steward` decisions up to it are answered, newer ones start a new clock. The coverage holds
 for that park only, not for the rest of its class. It acts like any other coverage: the tick drops
 the park from a `steward_silent` record and withdraws an empty one. It ends no `steward_asks` record,
-which still ends only on a `--needs-user no` reply (SPEC-0769). That reply ends such a record also
-when its causes meet the keys of a park the record lists.
+which still ends only on a `--needs-user no` reply (SPEC-0769).
+
+That reply also ends such a record when its causes meet the keys of a listed park through a link.
+When the class of a listed park holds a link, every match by cause (the record's `cause_key` or the
+keys of a listed park) ends the record only if no park it lists is newer than the reply. Matches by
+`re` or by a named campaign, and records whose classes hold no link, are matched as today.
 
 ### 4. Open records
 
@@ -161,13 +165,18 @@ an older answer to a newer park, which needs `--answered-by`.
 - [ ] A campaign that resumes and parks again is not linked by the earlier link.
 - [ ] `--answered-by` covers the named park with an older answer, drops it from a `steward_silent`
       record and covers no other park of its class; a later question starts a new clock.
-- [ ] `--answered-by` withdraws no `steward_asks` record; a `--needs-user no` reply about a park
-      linked to a listed one does.
+- [ ] `--answered-by` withdraws no `steward_asks` record. A `--needs-user no` reply about a park
+      linked to a listed one ends the record when no listed park is newer than the reply; a reply
+      older than a park the record lists does not end the record through a link.
 - [ ] Two open `steward_silent` records connected by a link become one on the next tick: the oldest
       lists all campaigns, the other is withdrawn as `merged into ESC-N`, no record is filed and no
       mail goes to `human`.
 - [ ] A linked `steward_silent` record merges into a `steward_asks` record; two linked
       `steward_asks` records both stay.
+- [ ] A park linked to a park of an open record, with a different base key, joins that record on
+      the next tick (a `steward_asks` record before a `steward_silent` one), and no new record or
+      `human` mail is made; a `--needs-user yes` reply about two linked parks files one
+      `steward_asks` record.
 - [ ] `skills/nw-conduct/SKILL.md` states the two flags and that a link alone does not apply an
       older answer to a newer park.
 - [ ] The replay of the 2026-12-26 parks (Test plan) gives the stated records.
@@ -182,7 +191,12 @@ an older answer to a newer park, which needs `--answered-by`.
     - cause classes: linked, linked with a `--cause` slug, linked plus equal base key, departed
       named campaign, re-park;
     - answers: newer and older than a linked park; `--answered-by` with an older answer, then a new
-      question; its effect on `steward_asks` records;
+      question; its effect on `steward_asks` records; a `--needs-user no` reply about a linked
+      park, and one older than a park the record lists, which joined it through a link and keeps
+      the record open;
+    - join: a linked park with a different base key joins an open record (`steward_asks` before
+      `steward_silent`) with no new record or `human` mail; a `--needs-user yes` reply about two
+      linked parks files one `steward_asks` record;
     - merge: silent into silent, silent into asks, asks beside asks; human mail and record counts;
       a second tick changes nothing;
     - the skill phrases, added to `test_the_skills_say_how_park_questions_work`.
