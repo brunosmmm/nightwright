@@ -301,6 +301,9 @@ runs `nw order act --by steward:<Project>` only for something it did itself.
   ("file that first"), so that no `:AFTER:` is silently left out. `--json` prints `idea`, `order`,
   `spec` and `line`.
 - `--queue-owns` on a lateness of a closed order is refused as not current.
+- With SPEC-0761, one `not_served` event stands for every unserved part: each of their records holds
+  its id, `act` on it covers them all, the ping has one row per event, and only the order the event
+  names gets a late line for it.
 
 ## Rollout / migration
 

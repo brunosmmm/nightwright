@@ -175,7 +175,7 @@ def due_lines(doc: dict, events: list, now: dt.datetime) -> list[tuple[str, str,
                 continue
             raised = [(rec["late"]["since"], record["key"][0], part)
                       for part, rec, record in current if record["fired_at"] == fired_at
-                      and outage.get(record["event"], order["ref"]) == order["ref"]]
+                      and outage.get(record.get("event"), order["ref"]) == order["ref"]]
             if not raised:
                 continue
             human = sorted((r for r in raised if r[1] == "waiting_human"), key=lambda r: r[0])
