@@ -975,7 +975,7 @@ def links_group():
 @click.option("--strict", is_flag=True, help="exit 1 when there is any finding")
 @click.pass_obj
 def links_check_cmd(cfg, project, as_json, strict):
-    """List every broken link over all projects' specs and open ideas. Read-only."""
+    """List every broken link over all projects' specs, open ideas and campaigns. Read-only."""
     from .identity import Index
 
     index = Index(cfg)

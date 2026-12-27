@@ -342,9 +342,10 @@ class Index:
                     self.ideas[_canon(head.id)].append(head)
 
     def projects(self) -> set:
-        """Every project that is registered, holds a spec or is named by an idea."""
+        """Every project that is registered, holds a spec or is named by an idea or campaign."""
         named = (link_value(t.properties, "PROJECT") for t in self._all_ideas())
-        return {*self.registered, *(p for p, _ in self.specs), *filter(None, named)}
+        return {*self.registered, *(p for p, _ in self.specs), *filter(None, named),
+                *(st.get("project") or INTERNAL_PROJECT for st in self.campaigns)}
 
     # ---- links ------------------------------------------------------------------------------
 
@@ -439,6 +440,7 @@ class Index:
     def _link_breakdowns(self):
         self.breakdowns = defaultdict(list)         # id(heading) -> epic specs naming it
         self._listed = {}                           # id(heading) -> heading
+        self.unlisted = {}                          # (epic key, idea id naming no idea) -> epic
         for spec in self.specs.values():
             if not self._is_epic(spec.key):
                 continue
@@ -446,6 +448,8 @@ class Index:
             for item in _bullet_items(text):
                 iid = parse_breakdown_existing(item)
                 carriers = self.ideas.get(_canon(iid), []) if iid else []
+                if iid and not carriers:
+                    self.unlisted[spec.key, _canon(iid)] = spec
                 if len(carriers) > 1:
                     picked = _pick_idea(carriers, _as_date(spec.fm.get("created")))[0]
                     carriers = [picked] if picked is not None else []
@@ -711,9 +715,31 @@ class Index:
     # ---- broken links -----------------------------------------------------------------------
 
     def check(self) -> dict:
-        """The `nw.links.v1` document: every broken link over all specs and open ideas."""
+        """The `nw.links.v1` document: every broken link over all specs, open ideas, campaigns
+        and epic Breakdown lines."""
         with self._read_once():
             return self._check()
+
+    def _check_campaign(self, st, add):
+        """The spec and idea a campaign names. A live one reserves its spec number before the
+        file exists, so a missing spec counts only once the campaign has ended."""
+        from .agentic import queue as Q, store
+        project = st.get("project") or INTERNAL_PROJECT
+        state, spec_id, idea = st.get("state"), st.get("spec_id"), st.get("idea") or {}
+        source = store.campaign_dir(self.cfg, st.get("id") or "") / "state.json"
+        if state in Q.TERMINAL_STATES and spec_id \
+                and self._find_key(_canon(spec_id), project) is None:
+            root = (st.get("repo") or {}).get("root")
+            rel = (st.get("spec") or {}).get("rel_path")
+            # an absent checkout reports nothing; `os.path` never raises
+            if root and os.path.isdir(root) \
+                    and not (rel and os.path.isfile(os.path.join(root, rel))):
+                add("unresolved_campaign_spec", project, st.get("id"), source,
+                    f"{state}: spec_id {spec_id} names no spec")
+        iid = idea.get("id")                        # SPEC-0541: a `REQ-` id is no org idea
+        if iid and not idea.get("request_only") and not self.ideas.get(_canon(iid)):
+            add("unresolved_campaign_idea", project, st.get("id"), source,
+                f"{state}: idea {iid} names no idea")
 
     def _check(self) -> dict:
         findings, items, waits_unknown = [], 0, 0
@@ -779,6 +805,11 @@ class Index:
             if not ids & reported:
                 add("conflicting_epic", project, _canon(task.id), task.file,
                     f"listed by {', '.join(e.id for e in epics)}; remove the Breakdown line")
+        for st in self.campaigns:
+            self._check_campaign(st, add)
+        for (_key, iid), epic in self.unlisted.items():
+            add("unresolved_breakdown", epic.project, epic.id, epic.path,
+                f"Breakdown names {iid}, which is no idea")
         return {"schema": LINKS_SCHEMA, "findings": findings,
                 "summary": {"items": items, "findings": len(findings),
                             "waits_not_recorded": waits_unknown}}

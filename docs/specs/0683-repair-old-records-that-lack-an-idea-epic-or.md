@@ -287,17 +287,7 @@ Land the command, then run it on the real store as in *Applying it*. Undo with `
 
 ## Split remainders
 
-- Require idea and epic links in specs — after this spec. `spec_lint` and `outbox_lint` report a
-  missing `source_idea` (unless `source_request` has a value) or `parent` (unless the spec is an
-  epic) as an error for every status, `none` being a value; `SCHEMA.md` says so. Every writer of
-  new specs writes both keys (`nw spec new` in all variants, both templates, spec writing including
-  amend and split). A spec with `source_request` and no local idea omits `source_idea`: no writer or
-  template substitution writes `source_idea: none` beside `source_request`. The close step and
-  amend mode accept the addition of an absent link key. This repository's specs are repaired with
-  `uv run nw links repair --only internal` and land with the rule, with `specs_dir` set to the
-  campaign worktree's docs/specs, every planned path checked to be under the worktree before
-  `--yes`, and the main checkout not read as a second project. Specs the repair skips are filled by
-  hand with the reason recorded. Effects on spec review hashes and on exports are checked.
+- SPEC-0707 — Require idea and epic links in specs
 
 ## Post-merge checks
 

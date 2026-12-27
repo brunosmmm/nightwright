@@ -102,3 +102,103 @@ def test_strict_is_clean_without_findings(store):
     result = run("--strict")
     assert result.exit_code == 0, result.output
     assert result.output.startswith("0 broken link(s)")
+
+
+def ended(store, cid, *, state="MERGED", spec_id="SPEC-0900", rel="docs/specs/0900-gone.md", **kw):
+    """A campaign as the queue writes it; `repo` and `spec` may be overridden."""
+    fields = {"spec_id": spec_id, "repo": {"root": str(store.repo)}, "spec": {"rel_path": rel}}
+    return store.campaign(cid, state=state, **{**fields, **kw})
+
+
+def findings(*args):
+    result = run("--json", *args)
+    assert result.exit_code == 0, result.output
+    return json.loads(result.output)["findings"]
+
+
+@pytest.mark.parametrize("state", ["MERGED", "HANDED_OFF", "ABANDONED"])
+def test_ended_campaign_that_names_no_spec(store, state):
+    ended(store, "c-1", state=state)
+    [found] = findings()
+    path = store.root / "data" / "agentic" / "campaigns" / "c-1" / "state.json"
+    assert found == {"code": "unresolved_campaign_spec", "project": "Meta-Tools", "id": "c-1",
+                     "source": str(path), "detail": f"{state}: spec_id SPEC-0900 names no spec"}
+
+
+def test_ended_campaign_without_rel_path(store):
+    ended(store, "c-1", spec={})
+    assert [f["code"] for f in findings()] == ["unresolved_campaign_spec"]
+
+
+def test_campaign_spec_exclusions(store):
+    store.spec("SPEC-0001", source_idea="none", parent="none")
+    elsewhere = store.repo / "kept" / "0900-kept.md"
+    elsewhere.parent.mkdir()
+    elsewhere.write_text("kept")
+    ended(store, "live", state="QUEUED")
+    ended(store, "no-spec-id", spec_id=None)
+    ended(store, "known", spec_id="SPEC-0001")
+    ended(store, "file-in-root", rel="kept/0900-kept.md")
+    ended(store, "no-checkout", repo={"root": str(store.root / "absent")})
+    ended(store, "no-root", repo={})
+    assert findings() == []
+
+
+def test_campaign_that_names_no_idea(store):
+    store.idea("IDEA-001", project="Meta-Tools", epic="none")
+    store.idea("IDEA-002", state="PROMOTED", project="Meta-Tools")
+    store.campaign("missing", idea={"id": "IDEA-404"})
+    store.campaign("missing-ended", state="ABANDONED", idea={"id": "IDEA-405"})
+    store.campaign("open", idea={"id": "IDEA-001"})
+    store.campaign("closed", state="MERGED", idea={"id": "IDEA-2"})
+    store.campaign("request", idea={"id": "REQ-0001", "request_only": True})
+    store.campaign("no-idea", idea={})
+    found = {f["id"]: (f["code"], f["detail"]) for f in findings()}
+    assert found == {
+        "missing": ("unresolved_campaign_idea", "QUEUED: idea IDEA-404 names no idea"),
+        "missing-ended": ("unresolved_campaign_idea", "ABANDONED: idea IDEA-405 names no idea")}
+
+
+def test_campaign_with_both_findings_in_another_project(store):
+    ended(store, "c-1", project="boardwright", spec_id="BOARDWRIGHT-0009",
+          repo={"root": str(store.board)}, idea={"id": "IDEA-404"})
+    assert [(f["code"], f["project"], f["id"]) for f in findings("--project", "boardwright")] == [
+        ("unresolved_campaign_spec", "boardwright", "c-1"),
+        ("unresolved_campaign_idea", "boardwright", "c-1")]
+
+
+def test_breakdown_line_that_names_no_idea(store):
+    path = store.epic("SPEC-0001", "existing IDEA-404", "existing IDEA-404 again",
+                      "existing IDEA-001", "existing IDEA-002", "supersedes IDEA-405",
+                      parent="none", source_idea="none", status="done")
+    store.idea("IDEA-001", project="Meta-Tools")
+    store.idea("IDEA-002", state="DROPPED", project="Meta-Tools")
+    [found] = findings()
+    assert found == {"code": "unresolved_breakdown", "project": "Meta-Tools", "id": "SPEC-0001",
+                     "source": str(path), "detail": "Breakdown names IDEA-404, which is no idea"}
+
+
+def test_new_codes_text_strict_project_and_writes_nothing(store):
+    store.spec("BOARDWRIGHT-0001", where=store.outbox / "boardwright", source_idea="none",
+               parent="none")
+    store.epic("SPEC-0001", parent="none", source_idea="none")
+    items = json.loads(run("--json").output)["summary"]["items"]
+    store.epic("SPEC-0002", "existing IDEA-404", parent="none", source_idea="none")
+    ended(store, "c-1", idea={"id": "IDEA-405"})
+
+    def snapshot():
+        return {p: p.read_bytes() for p in store.root.rglob("*") if p.is_file()}
+
+    before = snapshot()
+    codes = {"unresolved_campaign_spec", "unresolved_campaign_idea", "unresolved_breakdown"}
+    doc = json.loads(run("--json").output)
+    assert {f["code"] for f in doc["findings"]} == codes
+    assert doc["summary"]["items"] == items + 1          # the second epic only, no campaign or line
+    text = run("--strict")
+    assert text.exit_code == 1, text.output
+    assert "unresolved_campaign_spec  Meta-Tools  c-1  " in text.output
+    assert "3 broken link(s): " in text.output
+    assert {f["code"] for f in findings("--project", "Meta-Tools")} == codes
+    other = run("--project", "boardwright", "--strict")
+    assert other.exit_code == 0, other.output
+    assert snapshot() == before

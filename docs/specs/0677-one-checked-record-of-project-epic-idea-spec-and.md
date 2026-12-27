@@ -274,25 +274,9 @@ rewritten; old gaps read `"not recorded"` until IDEA-1674 repairs them.
 
 ## Split remainders
 
-- Links set at creation and enforced by the lint — `nw spec new`, `nw spec reserve`, `nw queue add`,
-  spec writing, templates and skill text, `spec_lint` and `nw spec lint` rules (missing and
-  conflicting links in new or changed specs; old ones warn), and the close-step exception.
-  On `nw queue add`, an idea's epic is written with `--set-epic ID` or `--no-epic`; the existing
-  `--epic ID` (queue an epic's children) keeps its meaning, each item it expands to is checked like
-  any other, and `--set-epic` with `--epic` is refused. Items created before the ship date queue
-  with a warning. A spec counts as changed only if it differs from the base after the close step's
-  normalization (`close._normalize_spec`: `status`, `updated`, checkbox ticks, `### Test record`,
-  `### As shipped`, `## Clock Log`), also ignoring `superseded_by`, `short_title`, `size` and `tone`;
-  the rule lives in `spec_links.py`, shared by linter and close step, and each case is tested.
-  Spec writing accepts the addition of an absent `parent` or `source_idea` key in amend mode. In
-  split mode each part carries `parent` (the original's, else `none`) and `source_idea` (the
-  original's, else `none` when it has no `source_request`). The close step accepts the same addition.
-- Identity in machine documents — the record as a nested `identity` object in the snapshot,
-  backlog, escalation, spec review, campaign and roadmap documents (existing keys unchanged),
-  `members` on roadmap epic rows, one index per document, and a test that a request-sourced
-  campaign's commits, branch and PR title carry no idea id.
-- Spec status finds a spec on a campaign branch — `nw spec status` looks in live campaign worktrees
-  and `nw/*` branches of the same project, reports `branch` and `campaign`, and refuses `--set`.
+- SPEC-0727 — Links set at creation and enforced by the lint
+- SPEC-0727 — Identity in machine documents
+- SPEC-0727 — Spec status finds a spec on a campaign branch
 
 ## Definition of done
 

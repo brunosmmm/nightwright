@@ -2,7 +2,7 @@
 id: SPEC-0727
 title: "nw links check: report campaigns and Breakdown lines that name a missing spec or idea"
 short_title: "Links check: missing targets"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -124,20 +124,20 @@ spec that a line leads to are accounted too (SPEC-0665).
 
 ## Acceptance criteria
 
-- [ ] An ended campaign (`MERGED`, `HANDED_OFF` or `ABANDONED`) whose `spec_id` names no spec and
+- [x] An ended campaign (`MERGED`, `HANDED_OFF` or `ABANDONED`) whose `spec_id` names no spec and
       whose `rel_path` is not in its repo root gives one `unresolved_campaign_spec` finding that
       shows the campaign id, state, spec id and `state.json` path.
-- [ ] No `unresolved_campaign_spec` finding is given for a campaign that is not ended, has no
+- [x] No `unresolved_campaign_spec` finding is given for a campaign that is not ended, has no
       `spec_id`, names a spec the index knows, has its `rel_path` file in the repo root, or whose
       repo root is not a directory.
-- [ ] A campaign in any state whose idea id names no idea gives one `unresolved_campaign_idea`
+- [x] A campaign in any state whose idea id names no idea gives one `unresolved_campaign_idea`
       finding; an open or closed idea gives none. A campaign whose `idea.request_only` is true gives
       no `unresolved_campaign_idea` finding.
-- [ ] An epic's `existing IDEA-NNN` Breakdown line naming no idea gives one `unresolved_breakdown`
+- [x] An epic's `existing IDEA-NNN` Breakdown line naming no idea gives one `unresolved_breakdown`
       finding on that epic; a line naming an open or closed idea gives none.
-- [ ] The new codes appear in text and `--json` output, make `--strict` exit 1 when they are the only
+- [x] The new codes appear in text and `--json` output, make `--strict` exit 1 when they are the only
       findings, follow `--project`, leave `summary.items` unchanged, and the command writes nothing.
-- [ ] The six lines in SPEC-0682, SPEC-0683 and SPEC-0677 read as in Design 3, and
+- [x] The six lines in SPEC-0682, SPEC-0683 and SPEC-0677 read as in Design 3, and
       `python3 tools/spec_lint.py` exits 0.
 
 ## Test plan
@@ -159,6 +159,22 @@ spec that a line leads to are accounted too (SPEC-0665).
   `python3 tools/spec_lint.py`.
 - **Regression guard:** the existing tests of `tests/test_links_check.py` and
   `tests/test_identity.py` pass unchanged.
+
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_links_check.py tests/test_identity.py`: 49 passed. The tests already
+  in both files are unchanged.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- `uv run nw links check --json` on the live store: 763 findings over 1520 items.
+  `unresolved_campaign_spec` 10 (seven `ABANDONED`, three `MERGED`, as named in Context),
+  `unresolved_campaign_idea` 0, `unresolved_breakdown` 0.
+- `python3 tools/spec_lint.py`: exit 0.
+- The affected tests and the suites were left to gating.
+
+### As shipped
+
+`Index.projects()` also counts a campaign's project, so `--project` accepts a project that only a
+campaign names.
 
 ## Rollout / migration
 
@@ -188,11 +204,11 @@ the ten old campaigns until those records change.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual step performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual step performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -295,8 +295,8 @@ links read `no idea` or `no spec yet`.
 
 ## Split remainders
 
-- Message and remaining terminal surfaces — escalations, mailbox, notifications, mail, digest, events, herdr and TUI use the shared name. Includes block layouts for `nw escalations list` and `nw mailbox list` below 120 columns, `{project}`, `{idea}`, `{spec}` and `{work}` in a command notifier, the conductor tables and wake digest, close and red-main messages, the cost-cap question, the steward notice and the timeline header.
-- Dashboard project tag and both numbers — identity objects, worknames.js, home, campaign page and older views, color variables and layout tests. Includes the needs-you bar, hover cards, resume and abandon forms and the browser tab title, at 1440 and 390 px, with existing JSON values unchanged.
+- SPEC-0693 — Message and remaining terminal surfaces
+- SPEC-0692 — Dashboard project tag and both numbers
 
 ## Definition of done
 
