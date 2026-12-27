@@ -819,8 +819,9 @@ def test_draining_tick_admits_while_a_gate_blocks_exec(tmp_path, monkeypatch):
 
 
 def _idle_holders(monkeypatch):
-    """SPEC-0772: grant holders (SPEC_WRITING with a `slot`) that start nothing until the drain,
-    which then defers their in-process step."""
+    """SPEC-0772: grant holders (SPEC_REVIEW with a `slot`) that start nothing until the drain,
+    which then defers their in-process step. Not a spec writer: the drain starts those
+    (SPEC-0771)."""
     seen = {}
     tick, plan = Q._tick, Q.plan_step
 
@@ -829,13 +830,13 @@ def _idle_holders(monkeypatch):
         return tick(*a, **kw)
 
     def planned(st, *a, **kw):
-        if st.get("state") != "SPEC_WRITING":
+        if st.get("state") != "SPEC_REVIEW":
             return plan(st, *a, **kw)
-        return Q.Step("write_spec", persona="spec_writer") if seen.get("draining") \
+        return Q.Step("spec_review", persona="spec_reviewer") if seen.get("draining") \
             else Q.Step("none")
 
     monkeypatch.setattr(Q, "_tick", spy)
-    # write_spec may start in the restart window (SPEC-0678); keep it shut
+    # spec_review may start in the restart window (SPEC-0678); keep it shut
     monkeypatch.setattr(Q.StepPool, "restart_window_open", lambda self: False)
     monkeypatch.setattr(Q, "plan_step", planned)
 
@@ -858,7 +859,7 @@ def test_admission_blocked_journaled_once_per_change(tmp_path, monkeypatch):
     def hold(spec):                        # a grant holder, made before the next tick
         cid = added(cfg, monkeypatch, spec)
         st = S.read_state(cfg, cid)
-        st.update(state="SPEC_WRITING", slot={"since": S.now_iso()})
+        st.update(state="SPEC_REVIEW", slot={"since": S.now_iso()})
         S.write_state(cfg, cid, st)
         return cid
 
@@ -887,7 +888,7 @@ def test_admission_blocked_journaled_once_per_change(tmp_path, monkeypatch):
     assert rec["ready"] == [seen["c"]] and rec["slots"] == 1 and rec["occupied"] == 1
     assert rec["draining"] is True
     held = {h["campaign"]: h for h in rec["holders"]}              # grant holders only: not A
-    assert set(held) == {seen["b"]} and held[seen["b"]]["state"] == "SPEC_WRITING"
+    assert set(held) == {seen["b"]} and held[seen["b"]]["state"] == "SPEC_REVIEW"
     assert held[seen["b"]]["deferred"] is True
     assert len(second) == 2 and {h["campaign"] for h in second[1]["holders"]} == {seen["d"]}
 
@@ -916,7 +917,7 @@ def test_admission_blocked_journaled_again_when_the_condition_recurs(tmp_path, m
         if "changed" not in seen and pid_file(tmp_path):         # A is in its held gate
             seen["changed"] = True
             seen["b"] = added(cfg, monkeypatch, "SPEC-0002")
-            set_state(seen["b"], "SPEC_WRITING", slot={"since": S.now_iso()})
+            set_state(seen["b"], "SPEC_REVIEW", slot={"since": S.now_iso()})
             seen["c"] = added(cfg, monkeypatch, "SPEC-0003")     # ready, no slot
             return
         if "changed" not in seen:

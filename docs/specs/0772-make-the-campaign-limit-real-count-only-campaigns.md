@@ -290,6 +290,17 @@ is free. `ready_not_admitted` does not fire for an item held by the project cap.
   The failure, `test_tui_queue_tab.py::test_paint_error_keeps_the_app_alive`, passed when its file
   was run alone (38 passed). `test_dashboard_page_logic.py` passed in an earlier run.
 
+### Test record (2026-12-27, after the rebase onto SPEC-0771)
+
+- The close gate failed two SPEC-0268 `admission_blocked` tests. The branch had been rebased onto a
+  `main` with SPEC-0771, where a draining tick starts a spec writer instead of deferring it. The
+  tests' idle grant holders relied on that deferral, so they started a writer with no worktree and
+  were parked. The product was right; the holders are now in `SPEC_REVIEW`, which the drain still
+  defers.
+- `test_agentic_exit_paths.py`, `test_campaign_limit_integration.py` and `test_campaign_limit.py`,
+  run together with `-n 4`: 151 passed. The `admission_blocked` tests then passed three more times.
+  The tier check and `spec_lint.py` exit 0.
+
 ### As shipped
 
 - The stuck and silent alarms skip a campaign that has `slot_wait` (the field), not every campaign
