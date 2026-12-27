@@ -2,9 +2,10 @@
 id: SPEC-0719
 title: "Applying park judgements by hand: apply and undo the park judge's implement and defer choices"
 short_title: "Park judge, apply and undo"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 source_idea: IDEA-1683
 parent: none
