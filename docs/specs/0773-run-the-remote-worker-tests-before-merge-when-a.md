@@ -2,9 +2,10 @@
 id: SPEC-0773
 title: Every close that changes code runs the remote-worker tests before it merges
 short_title: "Remote tests run at every code close"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1852
 parent: SPEC-0651
 kind: feature
