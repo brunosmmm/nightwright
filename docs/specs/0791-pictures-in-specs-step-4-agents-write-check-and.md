@@ -2,9 +2,10 @@
 id: SPEC-0791
 title: "Pictures in specs, step 4: agents write, check and correct the pictures"
 short_title: "Agents write the pictures"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1895
 parent: SPEC-0785
 kind: feature
