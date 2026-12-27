@@ -234,6 +234,8 @@ rule and status, with totals. With no record it prints zeros.
 - `list` prints `nw queue prioritize` for a priority edit, as SPEC-0749 says.
 - The change key has no `ordered` record, slot count or past durations, which SPEC-0749 reads. A
   change to only these is recorded at the next queue change; `list` and `apply` compute fresh.
+- The tick passes its lease progress callback through the refresh, called once per campaign
+  (SPEC-0313). The `--by` options and result ids have shell completers.
 
 ## Rollout / migration
 

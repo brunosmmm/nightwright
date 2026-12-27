@@ -531,6 +531,16 @@ def complete_campaign_id(ctx, param, incomplete):
 
 
 @_soft
+def complete_order_result_id(ctx, param, incomplete):
+    """Ids of the open queue order results in the record (SPEC-0751)."""
+    from .agentic import ordering_store
+    entries = ordering_store.load(_cfg_from_ctx(ctx))["entries"]
+    helps = {rid: f"{e['kind']} {e['result'].get('target')}" for rid, e in entries.items()
+             if e["status"] == "open"}
+    return _items(list(helps), incomplete, helps=helps)
+
+
+@_soft
 def complete_campaign_state(ctx, param, incomplete):
     """Campaign state names (SPEC-0171/0176)."""
     states = ["QUEUED", "WAITING", "OPENING", "SPEC_WRITING", "SPEC_REVIEW", "IMPLEMENTING", "GATING", "TRIAGING",

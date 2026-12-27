@@ -458,10 +458,11 @@ def _rounded(now, offset, up) -> str:
     return WT._iso(dt.datetime.fromtimestamp(at, dt.timezone.utc))
 
 
-def jobs(cfg, now=None, keep_samples=True, *, states=None) -> list[dict]:
+def jobs(cfg, now=None, keep_samples=True, *, states=None, progress=None) -> list[dict]:
     """The simulation jobs (see `simulate`) of all live campaigns, with their `no_time`, `samples`
     and `main_red`. Without `keep_samples` the sample cache is read and not written (SPEC-0749).
-    `states`: all campaigns, when the caller has read them."""
+    `states`: all campaigns, when the caller has read them. `progress` is called after each
+    campaign (SPEC-0313)."""
     now = H._aware(now or dt.datetime.now().astimezone())
     if states is None:
         states = store.list_campaigns(cfg, include_terminal=True)
@@ -470,7 +471,11 @@ def jobs(cfg, now=None, keep_samples=True, *, states=None) -> list[dict]:
     evidence = WT.load_evidence(cfg, live)
     samples = load_samples(cfg, closed, evidence, now, keep=keep_samples)
     with Q.read_once():
-        out = [_job(cfg, st, live, samples, evidence, now) for st in live]
+        out = []
+        for st in live:
+            out.append(_job(cfg, st, live, samples, evidence, now))
+            if progress:
+                progress()
 
     red = {p: red_wait(evidence.red, p, red_since(cfg, p, now), now)
            for p in {_project(s) for s in live}}

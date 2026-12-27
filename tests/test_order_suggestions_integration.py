@@ -2,10 +2,12 @@
 `nw queue order list`; SPEC-0751: the record, `apply`, `dismiss`, `stats` and the tick."""
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from click.testing import CliRunner
 
+from nightwright import completion as C
 from nightwright import config as CFG
 from nightwright import explore as EX
 from nightwright import org_write as OW
@@ -681,6 +683,21 @@ def noticed(env):
     return cfg
 
 
+def test_open_ids_complete(env):
+    cfg = noticed(env)
+    ctx = SimpleNamespace(obj=cfg, parent=None)
+
+    def completed():
+        return [item.value for item in C.complete_order_result_id(ctx, None, "")]
+
+    assert completed() == []
+    rid = the_id("notices")
+    ST.refresh(cfg)
+    assert completed() == [rid]
+    order("dismiss", rid)
+    assert completed() == []
+
+
 def test_dismiss_a_notice_and_stats(env):
     cfg = noticed(env)
     assert "total  open 0  applied 0  dismissed 0  expired 0" in order("stats")
@@ -715,7 +732,7 @@ def test_a_corrupt_record_is_left_as_it_is(env, content):
 @pytest.fixture
 def collects(monkeypatch):
     calls, real = [], F.gather
-    monkeypatch.setattr(F, "gather", lambda cfg: (calls.append(1), real(cfg))[1])
+    monkeypatch.setattr(F, "gather", lambda cfg, **kw: (calls.append(1), real(cfg, **kw))[1])
     return calls
 
 
@@ -838,7 +855,7 @@ def test_tick_skips_a_held_lock(env, collects):
 def test_a_failing_ordering_leaves_admission_and_is_journaled_once(env, monkeypatch):
     cfg, *_ = env
 
-    def boom(cfg):
+    def boom(cfg, **kw):
         raise RuntimeError("no facts")
 
     monkeypatch.setattr(F, "gather", boom)

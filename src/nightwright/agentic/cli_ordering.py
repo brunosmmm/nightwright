@@ -139,10 +139,11 @@ def attach(queue_group):
         _show(cfg, project, as_json)
 
     @queue_order.command("apply")
-    @click.argument("ids", nargs=-1)
+    @click.argument("ids", nargs=-1, shell_complete=C.complete_order_result_id)
     @_options
     @click.option("--yes", "do_write", is_flag=True, help="apply (default is dry-run)")
-    @click.option("--by", default=None, help="who acts (default: $NW_MAILBOX_ADDR, then human)")
+    @click.option("--by", default=None, shell_complete=C.complete_actor,
+                  help="who acts (default: $NW_MAILBOX_ADDR, then human)")
     @click.option("--why", default=None, metavar="TEXT", help="why, recorded with the edit")
     @click.option("--for-human", "for_human", is_flag=True,
                   help="relaying a person's order: automatic reordering leaves it alone")
@@ -170,8 +171,9 @@ def attach(queue_group):
             raise SystemExit(1)
 
     @queue_order.command("dismiss")
-    @click.argument("ids", nargs=-1, required=True)
-    @click.option("--by", default=None, help="who acts (default: $NW_MAILBOX_ADDR, then human)")
+    @click.argument("ids", nargs=-1, required=True, shell_complete=C.complete_order_result_id)
+    @click.option("--by", default=None, shell_complete=C.complete_actor,
+                  help="who acts (default: $NW_MAILBOX_ADDR, then human)")
     @click.option("--json", "as_json", is_flag=True, help=f"emit {DISMISS_SCHEMA} JSON")
     @click.pass_obj
     def queue_order_dismiss(cfg, ids, by, as_json):

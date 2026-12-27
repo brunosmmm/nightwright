@@ -182,11 +182,12 @@ def _written_paths(body: str) -> set[str]:
     return {t.removeprefix("./").rstrip(".") for t in _PATH_RE.findall(body)}
 
 
-def _add_files(cfg, entries: dict, states: dict, merge: dict) -> None:
+def _add_files(cfg, entries: dict, states: dict, merge: dict, progress) -> None:
     """Fill `diff`, `added` and `named` of the live campaigns."""
     base_files: dict = {}
     existing: dict = {}                       # id -> the files of its base
     for cid, entry in entries.items():
+        progress()
         if entry["state"] in _GONE:
             continue
         repo = states[cid].get("repo") or {}
@@ -253,8 +254,11 @@ def collect(cfg) -> dict:
 
 
 @Q.read_once()                                 # one org load for the whole computation
-def gather(cfg) -> tuple:
-    """`(facts, schedule)`; the schedule is None when every project's mode is off."""
+def gather(cfg, *, progress=None) -> tuple:
+    """`(facts, schedule)`; the schedule is None when every project's mode is off. `progress` is
+    called once per campaign in the loops that take long, so the runner's tick can say it is
+    alive (SPEC-0313)."""
+    progress = progress or (lambda: None)
     states = {s["id"]: s for s in store.list_campaigns(cfg, include_terminal=True)
               if s.get("state") != "ABANDONED"}
     live = [s for s in states.values() if s.get("state") != "MERGED"]
@@ -278,6 +282,7 @@ def gather(cfg) -> tuple:
         return max(hits, key=lambda e: e["order"][1:], default=None)
 
     def entry_of(state):
+        progress()
         return _entry(cfg, state, ids[state["id"]]["aliases"], newest_of_idea)
 
     entries = {s["id"]: entry_of(s) for s in live}
@@ -288,15 +293,16 @@ def gather(cfg) -> tuple:
                 entries[found] = entry_of(states[found])
 
     # the sample cache is in the data dir, which a listing does not write
-    jobs = FC.jobs(cfg, keep_samples=False)
+    jobs = FC.jobs(cfg, keep_samples=False, progress=progress)
     by_id = {job["st"]["id"]: job for job in jobs}
     for state in live:
+        progress()
         _add_schedule_facts(entries[state["id"]], state, by_id.get(state["id"]))
     slots = Q.slots_for(cfg)
     busy = sum(job["take"] == "running" and job["st"].get("state") in Q.SLOT_STATES for job in jobs)
 
     merge = {p: _merge_settings(cfg, p) for p in {e["project"] for e in entries.values()}}
-    _add_files(cfg, entries, states, merge)
+    _add_files(cfg, entries, states, merge, progress)
     for entry in entries.values():
         del entry["body"]
     facts = {"campaigns": entries, "modes": modes,

@@ -112,9 +112,9 @@ def dismissed(rec: dict) -> set[str]:
     return {rid for rid, e in rec["entries"].items() if e["status"] == "dismissed"}
 
 
-def compute(cfg, rec: dict | None) -> tuple[dict, dict]:
+def compute(cfg, rec: dict | None, *, progress=None) -> tuple[dict, dict]:
     """`(facts, computation)` now, without the results `rec` has as dismissed."""
-    facts, schedule = F.gather(cfg)
+    facts, schedule = F.gather(cfg, progress=progress)
     facts["dismissed"] = dismissed(rec) if rec else set()
     return facts, O.compute(facts, schedule)
 
@@ -157,12 +157,12 @@ def change_key(cfg, watched=()) -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
-def _refresh_locked(cfg) -> dict:
+def _refresh_locked(cfg, progress=None) -> dict:
     """Compute, merge, append the events, then write the record (a crash between the last two
     repeats an event; none is lost). The caller holds the lock."""
     rec = load(cfg)
     key = change_key(cfg, rec["watched"])          # before the facts: a later change shows
-    facts, found = compute(cfg, rec)
+    facts, found = compute(cfg, rec, progress=progress)
     rec["entries"], new = merge(rec["entries"], found, store.now_iso())
     rec["key"], rec["watched"] = key, sorted(facts["campaigns"])
     for rid in new:
@@ -177,13 +177,13 @@ def _refresh_locked(cfg) -> dict:
     return {"record": rec, "found": found, "problems": facts.get("problems") or [], "new": new}
 
 
-def refresh(cfg, *, wait: bool = True) -> dict | None:
+def refresh(cfg, *, wait: bool = True, progress=None) -> dict | None:
     """Bring the record up to date; None when not `wait` and the lock is held."""
     with _locked(cfg, wait) as held:
-        return _refresh_locked(cfg) if held else None
+        return _refresh_locked(cfg, progress) if held else None
 
 
-def on_tick(cfg, pool) -> None:
+def on_tick(cfg, pool, progress=None) -> None:
     """The runner's refresh: only when the change key moved, never waiting for the lock, never
     raising. A key that failed is kept on the pool and not tried again."""
     key = ""
@@ -195,7 +195,7 @@ def on_tick(cfg, pool) -> None:
         key = change_key(cfg, rec["watched"] if rec else ())
         if key == pool.ordering_failed or (rec and key == rec.get("key")):
             return
-        refresh(cfg, wait=False)
+        refresh(cfg, wait=False, progress=progress)
     except Exception as e:                          # noqa: BLE001 — never let it cost the tick
         if key != pool.ordering_failed:
             Q.journal(cfg, "ordering_failed", error=f"{type(e).__name__}: {e}")
