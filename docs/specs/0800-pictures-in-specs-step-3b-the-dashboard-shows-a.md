@@ -2,7 +2,7 @@
 id: SPEC-0800
 title: "Pictures in specs, step 3b: the dashboard shows a project's system map"
 short_title: "Dashboard shows the system map"
-status: in-progress
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -253,6 +253,10 @@ No data moves. The map appears after the running dashboard's first build with th
 ## Split remainders
 
 None.
+
+## Post-merge checks
+
+- AC12 — pending — IDEA-1929-20261227-2077 — open "System map" on the running dashboard, select a part and open Agent runs, and compare with the page built by `docs/design/spec-pictures/build.py`.
 
 ## Definition of done
 
