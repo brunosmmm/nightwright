@@ -423,7 +423,7 @@ def test_idea_search_and_campaign_show_json_keys(store, monkeypatch):
     state = json.loads(json.dumps(S.read_state(store.cfg, CID)))
     doc = json.loads(_run("campaign", "show", CID, "--json"))
     assert set(doc) == {*state, "schema", "last_events", "worktree_present", "remote_gate",
-                        "cost_by_worker", "auto_decisions", "story"}
+                        "cost_by_worker", "auto_decisions", "judgements", "story"}       # SPEC-0710
     assert {k: doc[k] for k in state if k != "schema"} == \
         {k: v for k, v in state.items() if k != "schema"}
 

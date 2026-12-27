@@ -13,7 +13,9 @@ import yaml
 from nightwright.agentic import effort_ceiling as EC
 from nightwright.agentic import personas as PS
 from nightwright.agentic import runner as R
+from nightwright.agentic import tiers as T
 from nightwright.agentic.cursor_map import load_sdk_models, sdk_selection
+from nightwright.agentic.model_sets import cursor_id
 from nightwright.agentic.profiles import EFFORTS, known_profiles, resolve_profile
 
 pytestmark = pytest.mark.fast
@@ -243,7 +245,6 @@ def test_explicit_cursor_id_lowered_records_clamped_from_without_effort_change(e
 
 
 def test_tier_overlay_effort_is_clamped(env, monkeypatch):
-    from nightwright.agentic import tiers as T
     row = {"model": "claude-sonnet-5-5", "effort": "xhigh"}
     monkeypatch.setattr(T, "tier_model", lambda *a, **k: row)
     req = _req(env, "adversarial_reviewer", profile="balanced", lean=True)
@@ -272,13 +273,21 @@ def test_null_ceiling_is_identity(env, backend):
             st = PS.persona_settings(prof, persona)
             alias, effort = str(st.get("model") or "sonnet"), st.get("effort")
             ag = {**cfg["agentic"], **backend}
-            model, _ = R.mapped_model({**cfg, "agentic": ag}, alias, effort,
-                                      cursor_model=st.get("cursor_model"))
+            if persona == "park_judge":     # SPEC-0710: the `deep` tier row, never the profile
+                row = T.tier_model(cfg, backend["runner"], "deep", env[1])
+                effort = row["effort"] or effort
+                model = cursor_id(row["model"], effort) if backend["runner"] == "cursor" \
+                    else row["model"]
+                thinking = effort or "high"
+            else:
+                model, _ = R.mapped_model({**cfg, "agentic": ag}, alias, effort,
+                                          cursor_model=st.get("cursor_model"))
+                if backend["runner"] == "pi":
+                    thinking = R.map_pi_model(alias, effort, cfg)["thinking"]
             assert (req.model, req.effort) == (model, effort), (name, persona)
             assert req.effort_clamped_from is None
             if backend["runner"] == "pi":
-                row = R.map_pi_model(alias, effort, cfg)
-                assert req.pi_thinking == row["thinking"]
+                assert req.pi_thinking == thinking, (name, persona)
 
 
 def test_default_config_clamps_the_same_request(env):

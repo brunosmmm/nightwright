@@ -275,6 +275,10 @@ merge".
 - Passed: `test_postmerge_checks.py`, `test_agentic_close.py`,
   `test_agentic_config_reload.py`, `test_flow.py`, `test_agentic_quiet.py`.
 - `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
+- After the first loop gate: `test_agentic_effort_ceiling.py` now expects `park_judge`'s model
+  and effort from the `deep` tier row on every backend, and `test_work_names.py` expects the
+  `judgements` key of `nw campaign show --json`. The test files that enumerate personas,
+  profiles, event types or these settings were run: one failure (that key), since fixed.
 - The affected-test selection and the full suite were left to gating.
 - Manual, scratch config, data dir and repo, `uv run nw queue tick`, real backend
   (`claude-opus-5-5`, effort high, budget $0.60):
