@@ -17,6 +17,9 @@ pytestmark = pytest.mark.fast
 
 STATIC = Path(__file__).resolve().parents[1] / "src/nightwright/agentic/dashboard/static"
 FOUR = ("project", "kind", "idea_id", "spec_id")
+#: SPEC-0729's keys for work with no epic and no wait
+UNLINKED = {"epic": "not recorded", "epic_project": "not recorded", "waits": "not recorded",
+            "conflicts": []}
 
 
 @pytest.fixture
@@ -67,13 +70,14 @@ def test_rows_refs_and_slots(store):
     out = ID.annotate(store.cfg, doc())
     links = I.link_map(store.cfg)
     run = out["active"][0]["identity"]
-    assert run == {k: I.names_of_campaign(links, {
-        "project": "Meta-Tools", "spec_id": "SPEC-1001", "idea": {"id": "IDEA-001"}})[k] for k in FOUR}
+    assert run == {**{k: I.names_of_campaign(links, {
+        "project": "Meta-Tools", "spec_id": "SPEC-1001", "idea": {"id": "IDEA-001"}})[k] for k in FOUR},
+        **UNLINKED}
     assert run["idea_id"] == "IDEA-001" and run["spec_id"] == "SPEC-1001"
     assert out["needs_you"][0]["identity"]["kind"] == "repair"
     assert out["conductor_handling"][0]["identity"]["kind"] == "merge"
     assert out["delivered"][0]["identity"] == {"project": "elsewhere", "kind": "work",
-                                               "idea_id": None, "spec_id": "SPEC-9"}
+                                               "idea_id": None, "spec_id": "SPEC-9", **UNLINKED}
     assert out["inbox"]["escalations"][0]["identity"] == run
     assert out["recent_events"][0]["identity"] == run and "identity" not in out["recent_events"][1]
     assert out["waiting"][0]["identity"] == run and "identity" not in out["main"]["red"][0]
@@ -144,7 +148,7 @@ def test_a_damaged_colors_file_fails_nothing(store):
 def test_the_campaign_document_names_its_state(store):
     out = CA.build(store.cfg, "IDEA-001-20261220-aaaa")
     assert out["state"]["identity"] == {"project": "Meta-Tools", "kind": "work",
-                                        "idea_id": "IDEA-001", "spec_id": "SPEC-1001"}
+                                        "idea_id": "IDEA-001", "spec_id": "SPEC-1001", **UNLINKED}
     assert out["project_slots"]["Meta-Tools"]
 
 

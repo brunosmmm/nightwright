@@ -407,6 +407,8 @@ def test_json_is_what_the_builder_returned(store, monkeypatch, args, builder, wr
     prefix = "nightwright." if module == "report" else "nightwright.agentic."
     made = _record(monkeypatch, importlib.import_module(prefix + module), name)
     doc = json.loads(_run(*args, "--json"))
+    if args == ("queue", "backlog"):                    # SPEC-0729: added when emitted
+        assert all(item.pop("identity")["kind"] for item in doc["items"])
     assert made and doc == wrap(made)
 
 
@@ -423,7 +425,8 @@ def test_idea_search_and_campaign_show_json_keys(store, monkeypatch):
     state = json.loads(json.dumps(S.read_state(store.cfg, CID)))
     doc = json.loads(_run("campaign", "show", CID, "--json"))
     assert set(doc) == {*state, "schema", "last_events", "worktree_present", "remote_gate",
-                        "cost_by_worker", "auto_decisions", "judgements", "story"}       # SPEC-0710
+                        "cost_by_worker", "auto_decisions", "judgements", "story",       # SPEC-0710
+                        "identity"}                                                      # SPEC-0729
     assert {k: doc[k] for k in state if k != "schema"} == \
         {k: v for k, v in state.items() if k != "schema"}
 

@@ -306,6 +306,7 @@ def test_ideas_and_projects(store):
     got = {i["id"]: i for i in ideas}
     assert got["IDEA-1003"]["title"] == "t" * 160
     assert got["IDEA-999"]["title"] == "tagged" and got["IDEA-999"]["explored"]
+    assert got["IDEA-1002"].pop("identity")["idea_id"] == "IDEA-1002"       # SPEC-0729
     assert got["IDEA-1002"] == {"id": "IDEA-1002", "project": "not recorded",
                                 "title": "nwfu:abc a finding", "explored": True,
                                 "follow_up": True, "updated": "[2026-12-01 Tue 10:00]"}
@@ -330,6 +331,11 @@ def test_sections_are_unchanged_and_two_builds_match(store):
     assert not slot_file(store).exists()
     first, second = build(store), build(store)
     assert json.dumps(first) == json.dumps(second)
+    todo = [r for section in first["sections"] for r in section["rows"]]
+    while todo:                                         # SPEC-0729 adds only `identity` here
+        row = todo.pop()
+        assert row.pop("identity")["project"]
+        todo += row["children"]
     assert {k: first[k] for k in plain} == plain
 
 

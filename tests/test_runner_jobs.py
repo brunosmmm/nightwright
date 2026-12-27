@@ -123,6 +123,7 @@ def test_cli_round_trip_via_the_runner(tmp_path, monkeypatch):
     out = json.loads(r.stdout)
     side = SR.load_review(cfg, "SPEC-0001", SR.spec_sha256(_spec(repo)))
     out.pop("profile", None)
+    out.pop("identity")                                                 # SPEC-0729
     assert out == side and len(spawn.envs) == 1
 
 

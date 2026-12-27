@@ -87,6 +87,7 @@ def test_show_text_and_json_and_unknown(two, monkeypatch):
     assert "2. no" in r.output and "gate green" in r.output
     assert "loop_exhausted → IMPLEMENTING" in r.output
     rec = json.loads(run(cfg, monkeypatch, "escalations", "show", "ESC-0001", "--json").output)
+    assert rec.pop("identity")["project"]                          # SPEC-0729: never stored
     assert rec == ESC.read(cfg, "ESC-0001")
     r = run(cfg, monkeypatch, "escalations", "show", "ESC-0099")
     assert r.exit_code != 0 and "no escalation ESC-0099" in r.output

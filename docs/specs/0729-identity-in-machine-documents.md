@@ -2,7 +2,7 @@
 id: SPEC-0729
 title: "The identity record in machine documents"
 short_title: "Identity in JSON documents"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -158,31 +158,31 @@ remainder.
 
 ## Acceptance criteria
 
-- [ ] Each document in the table carries `identity` with all eight keys on each object listed there,
+- [x] Each document in the table carries `identity` with all eight keys on each object listed there,
       for a campaign, a spec and, where the document can hold one, an idea without a spec.
-- [ ] A cross-project wait, an epic conflict and items with no epic, idea or project read in every
+- [x] A cross-project wait, an epic conflict and items with no epic, idea or project read in every
       document as `Index` reports them, except where *Display rules* and the `map.items` rule say a
       place differs.
-- [ ] For a live spec campaign whose spec has a file and settles its own idea, `identity` is equal
+- [x] For a live spec campaign whose spec has a file and settles its own idea, `identity` is equal
       in the snapshot, campaign, backlog, escalation and `campaign show` documents, the roadmap
       section row and `map.items` (`refs` aside).
-- [ ] In the two display-rule cases the dashboard documents keep SPEC-0692's four values.
-- [ ] For an idea campaign, the roadmap section row carries the campaign's record and `map.items`
+- [x] In the two display-rule cases the dashboard documents keep SPEC-0692's four values.
+- [x] For an idea campaign, the roadmap section row carries the campaign's record and `map.items`
       carries the piece's record.
-- [ ] An idea-only dashboard row carries its idea's epic and waits, and a dashboard row that
+- [x] An idea-only dashboard row carries its idea's epic and waits, and a dashboard row that
       `of_item` cannot resolve keeps its four values with `epic`, `epic_project` and `waits`
       `"not recorded"` and `conflicts` `[]`.
-- [ ] With `identity`'s new keys and `members` removed, each document equals the one built without
+- [x] With `identity`'s new keys and `members` removed, each document equals the one built without
       this change, `project_slots` included.
-- [ ] Each section epic row and `map.epics` entry has `members` equal to `epic_members`, and each
+- [x] Each section epic row and `map.epics` entry has `members` equal to `epic_members`, and each
       `map.epics` entry's `finished`, `dropped` and `total` agree with its `members`.
-- [ ] One document build constructs at most one `Index` for its records (with a warm link map, one
+- [x] One document build constructs at most one `Index` for its records (with a warm link map, one
       in all), and none when it has no row to name.
-- [ ] When the index raises, each command and build still succeeds with its present content.
-- [ ] A row from another host is not resolved against local specs or ideas.
-- [ ] `state.json`, escalation records and stored reviews are unchanged after the documents are
+- [x] When the index raises, each command and build still succeeds with its present content.
+- [x] A row from another host is not resolved against local specs or ideas.
+- [x] `state.json`, escalation records and stored reviews are unchanged after the documents are
       emitted.
-- [ ] A `request_only` campaign with a linked private idea, and a spec campaign of a
+- [x] A `request_only` campaign with a linked private idea, and a spec campaign of a
       `source_request` spec, have no idea id in their branch name, in any commit message on the
       branch or in the PR title.
 
@@ -217,6 +217,36 @@ remainder.
   `tests/test_identity.py` pass. Only assertions that compare a whole `identity` object or roadmap
   row are widened to include the new keys.
 
+### Test record (2026-12-27)
+
+- `uv run pytest tests/test_identity_documents.py tests/test_request_privacy_integration.py
+  tests/test_dashboard_identity.py`: 23 passed. The regression guard
+  (`test_work_names_everywhere.py`, `test_dashboard_roadmap.py`, `test_identity.py`, with these)
+  passed once the two `identity` comparisons in `test_dashboard_identity.py` were widened.
+- The other test files changed here (`test_agentic_escalations_cli.py`,
+  `test_agentic_spec_review.py`, `test_runner_jobs.py`, `test_work_names.py`,
+  `test_roadmap_map.py`) pass.
+- `python3 tools/test_tiers.py --check` exits 0. The affected tests are left to the gates.
+- Manual, on the live store with the worktree's code: `nw campaign show IDEA-1769-20261227-87cd
+  --json`, `nw queue backlog --json` (14 of 14 items with `identity`), `nw escalations list --all
+  --json` (52 of 97; none of the other 45 names a campaign, spec or idea),
+  `nw spec reviews --json` (381 of 381) and `nw queue roadmap --json` (50 section rows, 58
+  `map.items` and 728 ideas, all with it; 14 section epic rows and 21 `map.epics` with `members`).
+  Every object with `identity` had all eight keys. This campaign's section row, its `map.items`
+  entry and its stored review equal `campaign show`. A warm snapshot build spent 0.77 s on 136
+  records.
+
+### As shipped (2026-12-27)
+
+- `identity.py` also gains `records_for(cfg, asks)` and `with_identity(cfg, objs, asks=None)`, the
+  one-`Index`, one-warning wrapper every document uses.
+- An object that carries no campaign, spec or idea id (an escalation or a dashboard row about a
+  project only) gets no `identity`, by rule 4.
+- `of_item` matches `spec_path` against every copy read for a spec (outbox and repo), and takes the
+  first of an idea's `of_idea` records.
+- Besides the regression guard files, tests that compare a whole CLI document or idea entry were
+  widened: the five files named in the Test record.
+
 ## Rollout / migration
 
 No data moves. The dashboard serves the new keys after it restarts on the new code. Pages ignore keys
@@ -231,11 +261,11 @@ they do not read.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual step performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual step performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

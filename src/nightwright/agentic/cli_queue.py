@@ -24,6 +24,7 @@ from rich.text import Text
 
 from . import cli_constants as K
 from .. import completion as C
+from .. import identity as I
 from .. import render as R
 from .. import worknames as WN
 from ..config import load_config
@@ -2049,7 +2050,8 @@ def attach(queue_group):
         """The inactive backlog in admission order: priority, then age; what each item waits on."""
         items = Q.backlog_view(cfg)
         if as_json:
-            _dump_json({"schema": "nw.queue.backlog.v1", "items": items})
+            _dump_json({"schema": "nw.queue.backlog.v1",
+                        "items": I.with_identity(cfg, items)})
             return
         rows = [{"campaign": b["campaign"], "spec_id": b["spec_id"], "idea_id": b.get("idea_id"),
                  "kind": b.get("kind"), "label": b.get("label"), "project": b.get("project"),

@@ -2469,6 +2469,7 @@ def spec_review_cmd(cfg, spec_id, path, as_json, force, show, profile):
     import sys
     from pathlib import Path
 
+    from . import identity as I
     from .agentic.spec_review import (latest_review, reviewer_run_settings, reviewing_line,
                                       run_spec_review, show_payload, spec_root, would_pick)
     from .specmeta import split_frontmatter
@@ -2493,6 +2494,8 @@ def spec_review_cmd(cfg, spec_id, path, as_json, force, show, profile):
             if shown is None:
                 raise click.ClickException(
                     f"{spec_id} has no stored review; run nw spec review {spec_id}")
+            if as_json:
+                shown = I.with_identity(cfg, [shown])[0]        # SPEC-0729
             _show_review(shown, as_json)
             return
         prior = latest_review(cfg, spec_id, spec_path)                # SPEC-0230
@@ -2530,8 +2533,8 @@ def spec_review_cmd(cfg, spec_id, path, as_json, force, show, profile):
     except ValueError as e:
         raise click.ClickException(str(e))
     if as_json:
-        _json.dump({**review, "profile": pick["profile"] if pick else None}, sys.stdout,
-                   indent=2, ensure_ascii=False)
+        out = I.with_identity(cfg, [{**review, "profile": pick["profile"] if pick else None}])[0]
+        _json.dump(out, sys.stdout, indent=2, ensure_ascii=False)
         sys.stdout.write("\n")
         return
     _print_review(review, pick)
@@ -2558,12 +2561,13 @@ def spec_reviews_cmd(cfg, verdict, as_json):
     import json as _json
     import sys
 
+    from . import identity as I
     from .agentic.spec_review import all_latest_reviews
     every = all_latest_reviews(cfg)
     rows = [r for r in every if not verdict or r["verdict"] == verdict]
     if as_json:
-        _json.dump({"schema": "nw.spec.reviews.v1", "reviews": rows}, sys.stdout, indent=2,
-                   ensure_ascii=False)
+        _json.dump({"schema": "nw.spec.reviews.v1", "reviews": I.with_identity(cfg, rows)},
+                   sys.stdout, indent=2, ensure_ascii=False)
         sys.stdout.write("\n")
         return
     from rich.table import Table

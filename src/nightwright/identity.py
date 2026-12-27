@@ -10,6 +10,7 @@ import copy
 import datetime
 import hashlib
 import json
+import logging
 import os
 import re
 from collections import defaultdict
@@ -28,6 +29,8 @@ from .spec_scope import SPEC_DIR_REL, campaign_spec_path, idea_project
 from .specmeta import read_spec, sections
 from .specs import (_as_date, _bullet_items, _idea_created, _idea_predates_spec, _pick_idea,
                     _specs_dir, outbox_dir, parse_breakdown_existing)
+
+log = logging.getLogger(__name__)
 
 UNKNOWN = "not recorded"
 CONFLICT = "conflict"
@@ -136,6 +139,11 @@ def _record(*, project=UNKNOWN, kind="work", epic=UNKNOWN, epic_project=UNKNOWN,
             spec_id=UNKNOWN, waits=UNKNOWN, conflicts=()):
     return {"project": project, "kind": kind, "epic": epic, "epic_project": epic_project,
             "idea_id": idea_id, "spec_id": spec_id, "waits": waits, "conflicts": list(conflicts)}
+
+
+def _given(value):
+    """`value`, or None when it names nothing: empty, or one of a record's own unknown values."""
+    return None if value in (None, "", NONE, UNKNOWN, CONFLICT) else value
 
 
 def _campaign_kind(state) -> str:
@@ -683,6 +691,31 @@ class Index:
         record.update(project=project, spec_id=self._campaign_ids(state)[1])
         return record
 
+    def of_item(self, *, campaign=None, project=None, spec_id=None, idea_id=None,
+                spec_path=None) -> dict | None:
+        """SPEC-0729: the record of one object of a machine document, from the ids it carries: a
+        loaded campaign, else the spec, else the idea. None when no id is set."""
+        campaign, project, spec_id, idea_id = map(_given, (campaign, project, spec_id, idea_id))
+        if campaign:
+            st = next((s for s in self.campaigns if s.get("id") == campaign), None)
+            if st is not None:
+                return self.of_campaign(st)
+        if spec_id:
+            sid = _canon(spec_id)
+            owners = self.by_sid.get(sid) or []
+            there = None
+            if _given(spec_path):
+                path = Path(spec_path).resolve()
+                there = next((p for p in owners if any(
+                    c.path.resolve() == path for c in self.specs[p, sid].copies)), None)
+            if there is None:
+                there = owners[0] if project not in owners and len(owners) == 1 else project
+            return {**self.of_spec(there, sid), "spec_id": sid}
+        if idea_id:
+            records = self.of_idea(idea_id)
+            return records[0] if records else _record(idea_id=_canon(idea_id))
+        return None
+
     def _read_once(self):
         """One read of each dependency spec file and campaign list over a bulk call."""
         from .agentic import queue as Q
@@ -821,6 +854,42 @@ class Index:
         return {"schema": LINKS_SCHEMA, "findings": findings,
                 "summary": {"items": items, "findings": len(findings),
                             "waits_not_recorded": waits_unknown}}
+
+
+# ---- records on machine documents (SPEC-0729) ---------------------------------------------
+
+_ASK_KEYS = ("campaign", "project", "spec_id", "idea_id", "spec_path")      # `of_item`'s
+
+
+def records_for(cfg, asks: list) -> list | None:
+    """`of_item` for each of one document's `asks` (its keyword arguments; None asks nothing),
+    through one `Index`, built for the first that names something. None, with one warning, when
+    the index or a record fails."""
+    from .agentic import queue as Q
+    try:
+        with Q.read_once(reuse_parsed=True):
+            index, out = None, []
+            for ask in asks:
+                record = None
+                if ask and any(_given(ask.get(k)) for k in ("campaign", "spec_id", "idea_id")):
+                    index = index or Index(cfg)
+                    record = index.of_item(**ask)
+                out.append(record)
+            return out
+    except (Exception, SystemExit) as e:            # noqa: BLE001 - never fails a document
+        log.warning("identity records unavailable: %s: %s", type(e).__name__, e)
+        return None
+
+
+def with_identity(cfg, objs: list, asks: list | None = None) -> list:
+    """Copies of `objs` with `identity` added, for output only; `asks` defaults to each object's
+    own ids. An object that names no piece of work, and every one after a failure, is as given."""
+    if asks is None:
+        asks = [{k: o.get(k) for k in _ASK_KEYS} for o in objs]
+    records = records_for(cfg, asks)
+    if records is None:
+        return objs
+    return [{**o, "identity": r} if r else o for o, r in zip(objs, records)]
 
 
 # ---- links for display (SPEC-0682) ----------------------------------------------------------

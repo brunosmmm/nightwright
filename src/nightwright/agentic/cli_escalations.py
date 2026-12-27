@@ -8,6 +8,7 @@ from rich.table import Table
 from rich.text import Text
 
 from .. import completion as C
+from .. import identity as I
 from .. import render as R
 from .. import worknames as WN
 from ..console import console
@@ -90,7 +91,8 @@ def escalations_list(cfg, show_all, as_json):
     """Escalations, newest first (open ones unless --all)."""
     recs = ESC.list_all(cfg, None if show_all else "open")
     if as_json:
-        _dump_json({"schema": "nw.escalation.list.v1", "escalations": recs})
+        _dump_json({"schema": "nw.escalation.list.v1",
+                    "escalations": I.with_identity(cfg, recs)})
         return
     if not recs:
         console.print("[dim]no escalations[/]" if show_all else "[dim]no open escalations[/]")
@@ -142,7 +144,7 @@ def escalations_show(cfg, esc_id, as_json):
     except ValueError as e:
         raise click.ClickException(str(e))
     if as_json:
-        _dump_json(rec)
+        _dump_json(I.with_identity(cfg, [rec])[0])
         return
     console.print(Text.assemble((f"{rec['id']}  ", "bold"), (rec.get("status", "?"), "cyan"),
                                 f"  by {rec.get('by')}  {rec.get('created')}"), highlight=False)

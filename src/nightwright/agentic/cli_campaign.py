@@ -14,6 +14,7 @@ from rich.text import Text
 
 from . import cli_constants as K
 from .. import completion as C
+from .. import identity as I
 from .. import render as R
 from .. import worknames as WN
 from ..console import console
@@ -606,7 +607,9 @@ def attach(campaign_group):
                              now=store.now_iso())
         if as_json:
             st["story"] = story
-            _dump_json(st)
+            ask = {"campaign": campaign, "project": st.get("project"),
+                   "spec_id": st.get("spec_id"), "idea_id": (st.get("idea") or {}).get("id")}
+            _dump_json(I.with_identity(cfg, [st], [ask])[0])        # SPEC-0729
             return
         r = _summary(st)
         namer = WN.Namer(cfg)

@@ -4,6 +4,8 @@ unfinished items, their unmet waits, their epics and the open ideas, all resolve
 imports the dashboard. The one write is `project_colors`'."""
 from __future__ import annotations
 
+import logging
+
 from .. import identity as ID
 from .. import project_colors
 from ..explore import explored_count
@@ -13,6 +15,8 @@ from . import project as P
 from . import queue as Q
 from . import roadmap_view as RV
 from . import store
+
+log = logging.getLogger(__name__)
 
 IDEA_CLOSED = ("PROMOTED", "EXPORTED", "SHIPPED", "DROPPED", "RESEARCHED")
 SPEC_DROPPED = ("rejected", "superseded")
@@ -59,9 +63,17 @@ class _Map:
                            for group in self.live.values() for st in group
                            if st.get("kind") == "idea"}
         self._loads: dict = {}                  # project -> its config loads
+        self.resolved: dict = {}                # piece -> its records, set by `_items`
+        self.pieces: dict = {}                  # `map.items` key -> piece
+        self._members: dict = {}                # (project, epic id) -> its members
 
     def specs_of(self, task) -> list:
         return self.idx.specs_of(task)
+
+    def members(self, project, sid) -> list[dict]:
+        if (project, sid) not in self._members:
+            self._members[project, sid] = self.idx.epic_members(project, sid)
+        return self._members[project, sid]
 
     def _config_loads(self, project) -> bool:
         if project not in self._loads:
@@ -201,7 +213,7 @@ def _items(m: _Map, rows: dict) -> list[dict]:
     specs = {("spec", *key) for key in m.unfinished}
     ideas = {("idea", iid) for iid in m.open_ideas}
     candidates = specs | ideas | set(m.live)
-    records = {piece: m.records(piece) for piece in candidates}
+    records = m.resolved = {piece: m.records(piece) for piece in candidates}
     found: dict = {}                            # piece -> [(wait, target pieces, why)]
     joined = set()                              # either end of a wait between two pieces
     for piece, recs in records.items():
@@ -253,6 +265,7 @@ def _items(m: _Map, rows: dict) -> list[dict]:
                     seen.add(waiter)
                     todo.append(waiter)
         item["holds"] = len(seen) - 1
+    m.pieces = {item["key"]: piece for piece, item in items.items()}
     return sorted(items.values(), key=lambda i: i["key"])
 
 
@@ -262,7 +275,7 @@ def _epics(m: _Map, items: list, rows: dict) -> list[dict]:
     named |= {key for key in m.unfinished if m.idx._is_epic(key)}
     out = []
     for project, sid in sorted(named):
-        states = [member["state"] for member in m.idx.epic_members(project, sid)]
+        states = [member["state"] for member in m.members(project, sid)]
         dropped = states.count("dropped")
         left = len(states) - dropped - states.count("finished")
         started = sum(i["started"] for i in items if i["epic"] == f"{project}/{sid}")
@@ -320,10 +333,39 @@ def _projects(cfg, items: list, ideas: list, save_colors: bool) -> list[dict]:
     return [{"name": n, "slot": slot.get(n, "none"), **counts[n]} for n in order]
 
 
+def _identify(m: _Map, doc: dict, rows: dict) -> None:
+    """SPEC-0729: `identity` on every item, idea and section row (`rows` holds the nested ones
+    too) and `members` on epic rows. All are computed first and assigned only when all succeed."""
+    new = []                                    # (entry, key, value)
+    for item in doc["map"]["items"]:
+        new.append((item, "identity", m.resolved[m.pieces[item["key"]]][0]))
+    for idea in doc["ideas"]:
+        new.append((idea, "identity", m.resolved["idea", idea["id"]][0]))
+    for row in rows.values():
+        live = row["state"] and row["state"] not in store.TERMINAL_STATES
+        record = m.idx.of_item(campaign=row["campaign"] if live else None,
+                               project=row["project"],
+                               spec_id=row["id"] if row["spec_status"] else None)
+        if record:
+            new.append((row, "identity", record))
+        if row["kind"] == "epic":
+            new.append((row, "members", m.members(row["project"], row["id"])))
+    for epic in doc["map"]["epics"]:
+        new.append((epic, "members", m.members(epic["project"], epic["id"])))
+    for entry, key, value in new:
+        entry[key] = value
+
+
 def build(cfg, rows: dict, save_colors: bool = True) -> dict:
-    """The added keys; `rows` are `roadmap_view`'s, which `row` points into."""
+    """The added keys; `rows` are `roadmap_view`'s, which `row` points into. Each row also gains
+    its `identity` (SPEC-0729)."""
     m = _Map(cfg, ID.Index(cfg))
     items = _items(m, rows)
     ideas = _ideas(m, items)
-    return {"projects": _projects(cfg, items, ideas, save_colors),
-            "map": {"items": items, "epics": _epics(m, items, rows)}, "ideas": ideas}
+    doc = {"projects": _projects(cfg, items, ideas, save_colors),
+           "map": {"items": items, "epics": _epics(m, items, rows)}, "ideas": ideas}
+    try:
+        _identify(m, doc, rows)
+    except (Exception, SystemExit) as e:        # noqa: BLE001 - the map still serves
+        log.warning("identity records unavailable: %s: %s", type(e).__name__, e)
+    return doc

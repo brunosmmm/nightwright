@@ -48,6 +48,7 @@ def test_review_writes_valid_sidecar(tmp_path, monkeypatch):
     out = json.loads(r.stdout)
     side = SR.load_review(cfg, "SPEC-0001", SR.spec_sha256(_spec(repo)))
     assert not (repo / "docs" / "specs" / "reviews").exists()
+    assert out.pop("identity")["spec_id"] == "SPEC-0001"           # SPEC-0729: not stored
     assert out.pop("profile") == "balanced" and out == side        # SPEC-0219: not stored
     assert side["schema"] == "nw.spec.review.v1" and side["spec_id"] == "SPEC-0001"
     assert side["verdict"] == "approve" and side["cost_usd"] == 0.42
@@ -297,6 +298,7 @@ def test_review_stores_size_tone_rationale(tmp_path, monkeypatch):
     side = SR.load_review(cfg, "SPEC-0001", SR.spec_sha256(_spec(repo)))
     assert (side["size"], side["tone"], side["rationale"]) == ("m", "high-end", SIZED["rationale"])
     assert side["schema"] == "nw.spec.review.v1"
+    assert out.pop("identity")["spec_id"] == "SPEC-0001"         # SPEC-0729: not stored
     assert out.pop("profile") == "balanced" and out == side      # would-pick, not stored
     assert "profile" not in side
 
