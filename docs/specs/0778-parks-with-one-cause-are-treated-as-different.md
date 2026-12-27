@@ -210,16 +210,16 @@ even when their key is now a gate key.
 
 ## Split remainders
 
-- Stable key for a failed gate that names no tests — a gate without parsed test results (as
+- IDEA-1886 — Stable key for a failed gate that names no tests — a gate without parsed test results (as
   BOARDWRIGHT's `test` gate was on 2026-12-26) or a timeout still groups by the text hash unless
   the conductor links the parks. (needs: this)
-- Recorded links between parks and answers — the conductor records that a park has the cause of
+- IDEA-1887 — Recorded links between parks and answers — the conductor records that a park has the cause of
   another, or that a steward answer covers it (`nw queue decision --same-cause-as` and
   `--answered-by`, with refusals), bound to those parks; grouping and answer counting use the links,
   a link alone never applies an older answer to a newer park, linked open records merge without a
   second notification (never merging a `steward_asks` record away), the `nw-conduct` skill says so,
   and a replay of the 2026-12-26 parks proves it. (needs: this)
-- Truthful text of the steward question — the card says what is unanswered and since when instead of
+- IDEA-1888 — Truthful text of the steward question — the card says what is unanswered and since when instead of
   "has not answered for N min", keeps its `Unanswered` entries as data so that join, prune and merge
   leave exactly those of the listed campaigns, and shows the steward's answers that do not cover the
   parks, first those for linked campaigns, capped and updated without a second notification.
