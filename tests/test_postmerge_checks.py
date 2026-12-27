@@ -142,7 +142,7 @@ def _prepare(cfg, root, state):
 # ---- settings -----------------------------------------------------------------------------------
 
 def test_settings_merge_and_reload(env):
-    assert AD.effective(env(), "demo") == ({"accept_postmerge": False}, [])
+    assert AD.effective(env(), "demo") == (AD.DEFAULTS, [])
     cfg = env(True, project_auto_decisions={"demo": {"accept_postmerge": False}})
     assert AD.effective(cfg, "demo")[0]["accept_postmerge"] is False
     assert AD.effective(cfg, "other")[0]["accept_postmerge"] is True
@@ -157,7 +157,7 @@ def test_settings_merge_and_reload(env):
 @pytest.mark.parametrize("on", [None, False])
 def test_default_off_writes_nothing_and_the_project_file_cannot_turn_it_on(env, tmp_path, on):
     cfg = env(on)
-    assert AD.effective(cfg, "demo") == ({"accept_postmerge": False}, [])
+    assert AD.effective(cfg, "demo") == (AD.DEFAULTS, [])
     root, wt, state = _world(tmp_path, cfg)
     path = root / ".nw" / "project.yaml"
     other = tmp_path / "asks.yaml"

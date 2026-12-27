@@ -2,7 +2,7 @@
 id: SPEC-0710
 title: "Park judge in suggest mode: a read-only judge recommends the next step for a spec_status park"
 short_title: "Park judge, suggest mode"
-status: accepted
+status: done
 owner: user
 created: 2026-12-26
 updated: 2026-12-26
@@ -221,28 +221,28 @@ merge".
 
 ## Acceptance criteria
 
-- [ ] With no config, or `mode: off` written quoted or unquoted, a `spec_status` park starts no
+- [x] With no config, or `mode: off` written quoted or unquoted, a `spec_status` park starts no
       run, writes no judgement and emits no `park_judged`.
-- [ ] The new keys follow the *Settings* table: project values override key by key, each bad
+- [x] The new keys follow the *Settings* table: project values override key by key, each bad
       value is a listed problem with the stated fallback, `.nw/project.yaml` is ignored, and a
       change applies without a restart.
-- [ ] The run uses `tier`'s tier-map model (with `lean.tiers` off too) unless `model` is set, its
+- [x] The run uses `tier`'s tier-map model (with `lean.tiers` off too) unless `model` is set, its
       cap is `budget_usd`, and it is read-only; its input holds the spec, the open criteria, the
       review findings and the full `spec-dod` tail.
-- [ ] One cause is judged once, across ticks, a resume with nothing changed and a runner
+- [x] One cause is judged once, across ticks, a resume with nothing changed and a runner
       restart; a changed spec, gate or review gets a new judgement.
-- [ ] No run starts for another park reason, under a hold, with an open escalation, for a
+- [x] No run starts for another park reason, under a hold, with an open escalation, for a
       red-base fix, when the tick is not admitting, or when the cost cap blocks it.
-- [ ] Each row of the *Verdict check* table refuses a verdict with its code.
-- [ ] For every outcome, the spec file, the worktree, the loop counters and `resume_to` are
+- [x] Each row of the *Verdict check* table refuses a verdict with its code.
+- [x] For every outcome, the spec file, the worktree, the loop counters and `resume_to` are
       unchanged, and `state` stays PARKED with `reason: spec_status` unless an escalation is filed.
-- [ ] A scope or product `human` block opens exactly one human-only escalation with no
+- [x] A scope or product `human` block opens exactly one human-only escalation with no
       auto-apply; a filing error is retried, after a runner restart too, with the question,
       options and recommended option stored in the record; a stale result files none; a
       withdrawn escalation is not filed again.
-- [ ] A failed or malformed run records `failed` without retry or `apply_error` park; an
+- [x] A failed or malformed run records `failed` without retry or `apply_error` park; an
       interrupted or rate-limited run is run again.
-- [ ] `park_judged`, `nw campaign show`, the campaign page and `nw queue auto-decisions` show the
+- [x] `park_judged`, `nw campaign show`, the campaign page and `nw queue auto-decisions` show the
       records as described, and a `defer` carries the "judge's assertion" words.
 
 ## Test plan
@@ -266,6 +266,46 @@ merge".
 - **Regression guard:** `tests/test_postmerge_checks.py`, `tests/test_agentic_close.py` and
   `tests/test_agentic_config_reload.py` pass.
 
+### Test record (2026-12-26)
+
+- `tests/test_park_judge.py` (new, `fast`): 58 passed. It adds cases for a restarted runner
+  adopting an open judge run and for a `"null"` string in `human`.
+- Extended: the persona registry, persona CLI, persona, tier, lean opt-in, event
+  (`test_agentic_events.py`), completion, dashboard campaign and post-merge settings tests.
+- Passed: `test_postmerge_checks.py`, `test_agentic_close.py`,
+  `test_agentic_config_reload.py`, `test_flow.py`, `test_agentic_quiet.py`.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py`: exit 0.
+- The affected-test selection and the full suite were left to gating.
+- Manual, scratch config, data dir and repo, `uv run nw queue tick`, real backend
+  (`claude-opus-5-5`, effort high, budget $0.60):
+  - Run 1 ($0.15): `defer`, but `human` came back as the string `"null"`, so it was `refused`
+    (`schema`). The output schema now types `human`, and the string is read as no question.
+  - Run 2 ($0.15, after a spec file change): `suggested`, `defer` of AC2, `human` null. The
+    campaign stayed `spec_status` and the worktree was clean.
+  - `nw campaign show` and `nw queue auto-decisions` showed the records. The campaign page's
+    document carried the judgement (checked on run 1). Its render function was run against a
+    stub DOM; the page was not viewed in a browser.
+
+### As shipped (2026-12-26)
+
+- **Open findings** (`defer_open_finding`) also leave out findings waived by
+  `state.human_overrides.waive` or listed in `last_review.waived`.
+- **No hold** means neither `park.park_request` nor a pending `state.park_requested`.
+- **`park_judged`** is emitted once, after the first filing attempt. `escalation_id` is null when
+  none was filed, and a later successful retry does not emit again. The record has one extra
+  key, `announced`.
+- **Side effects of `suggest` mode:** the record; an escalation for a scope or product choice;
+  the run's cost, counted against the campaign's cost cap; and a delayed next run for a campaign
+  resumed while its judge is in flight. A judge counts against `max_personas` but takes no
+  campaign slot.
+- A restart drain or a temp-pressure pause starts no judge. Filing is retried only while `mode`
+  is `suggest`. An escalation is filed as `conductor`.
+- The run records its `tier` only on a campaign with `lean.tiers` on, so other requests stay as
+  before.
+- `judge` is in `persona_registry.ADOPT_STEPS`. Profiles need not list `park_judge`
+  (`DEFAULTED_PERSONAS`), it sits off the flow chart (`flow.OFF_FLOW_PERSONAS`), and
+  `park_judged` is held by the conductor's quiet stream.
+
 ## Rollout / migration
 
 Ship with `mode: off`. No state migration: `state.judgements` and `park.dod_tail` are new and
@@ -279,11 +319,11 @@ part is built.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

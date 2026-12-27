@@ -44,6 +44,7 @@ from ..spec_scope import idea_project
 from ..specmeta import split_frontmatter
 from .. import yamlio
 from . import auto_decisions as AD
+from . import park_judge as PJ
 from . import autopark as AP
 from . import backend_preflight as BP
 from . import credentials as CR
@@ -3204,6 +3205,8 @@ def _prepare_run(ctx: _Ctx, state: dict, persona: str, step: Step | None = None)
             **PK.run_marks(state, persona, step.kind if step else None),  # SPEC-0554
         })
         counters["runs"] = run_no
+        if persona == PJ.NAME:          # SPEC-0710: the record the caller appended
+            state["judgements"][-1]["run_id"] = run_id
         try:
             _write_snapshot(cfg, cid, state)
         except (ValueError, OSError) as e:
@@ -4369,6 +4372,10 @@ def _contain_apply_error(ctx, state: dict, res, exc: BaseException) -> dict:
     journal(cfg, "apply_error", campaign=cid, action=action, from_state=row["from"],
             run_ids=run_ids, error=err, traceback=traceback.format_exc()[-3000:])
     try:
+        if action == PJ.STEP:              # SPEC-0710: the judgement fails, the park stays
+            PJ.fail(cfg, res, err)
+            row["to"] = row["from"]
+            return row
         with store.item_lock(cfg, cid):
             current = store.read_state(cfg, cid)
             events = _close_result_runs(cfg, current, res, err)
@@ -4404,6 +4411,8 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
     """`_apply`'s body (SPEC-0484 keeps the name `_apply` for the contained entry point)."""
     cfg = ctx.cfg
     cid = state["id"]
+    if res.step.kind == PJ.STEP:           # SPEC-0710: never a transition, never a park
+        return PJ.apply(cfg, res)
     if res.step.kind == "review" and not res.reviews and not res.error:
         # one reviewer's bare result (SPEC-0201): the aggregate path is the only code path
         res = StepResult(res.campaign, res.step, res.from_state, reviews=[res])
@@ -4486,8 +4495,9 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
                 return row
             if park:
                 extra = {}
-                if park.get("escalated_from"):
-                    extra["escalated_from"] = park["escalated_from"]
+                for k in ("escalated_from", "dod_tail"):
+                    if park.get(k):
+                        extra[k] = park[k]
                 _park(cfg, current, park["reason"], park["detail"], park["resume_to"],
                       extra_events=events, extra=extra or None, auto_ok=not park.get("no_auto"))
                 row["to"], row["reason"] = "PARKED", park["reason"]
@@ -4898,6 +4908,7 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
                     tail = str(oc.synthetic_gate.get("tail") or "spec is not done").strip()
                     return finish("PARKED", "spec_status", park={
                         "reason": "spec_status", "resume_to": "CLOSING",
+                        "dod_tail": tail,               # SPEC-0710: the judge reads all of it
                         "detail": "only the spec status gate failed; mark the spec done "
                                   "or waive it, then resume close: " + tail[:500]})
                 state["last_gate"] = {"gate_seq": None, "ok": False, "started_at": store.now_iso(),
@@ -6700,6 +6711,12 @@ class StepPool:
     def ids(self) -> set:
         return set(self.flights)
 
+    def slot_flights(self) -> set:
+        """Flights that occupy a campaign slot: all but a parked campaign's judge (SPEC-0710),
+        which is a persona run and no more."""
+        return {cid for cid, fl in self.flights.items()
+                if not (fl.tasks and fl.tasks[0][0].kind == PJ.STEP)}
+
     def any_done(self) -> bool:
         return any(fl.done() for fl in self.flights.values())
 
@@ -8113,6 +8130,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     _harvest(pool, report)            # finished steps first: their slots are free this tick
     ctx.progress()
     flying = pool.ids()
+    judging = flying - pool.slot_flights()       # SPEC-0710
     window = draining and pool.restart_window_open()             # SPEC-0678: asked once a tick
     for st in store.list_campaigns(cfg):          # SPEC-0253: residue of a killed runner
         ctx.progress()
@@ -8129,7 +8147,7 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
     queued = [s for s in items if s.get("state") == "QUEUED"]
 
     def n_busy() -> int:              # SPEC-0200 slots; in-flight campaigns always count
-        return len(slot_ids(busy, flying))
+        return len(slot_ids(busy, flying - judging))
 
     # 0. campaigns parked on a bad project config resume once it loads (SPEC-0194) — into a
     #    free slot only, so a recovery never runs more campaigns than the profile allows
@@ -8386,6 +8404,16 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             continue
         pending_agent.append((st, step, run_id, req, budget, None))
 
+    if admit_new and not draining:          # SPEC-0710: judge new `spec_status` parks
+        for st in store.list_campaigns(cfg, state="PARKED"):
+            ctx.progress()
+            if st["id"] not in flying:
+                try:
+                    _start_judge(ctx, pgate, st, pending_agent, report)
+                except Exception as e:       # noqa: BLE001 — never let it cost the tick
+                    journal(cfg, "park_judge_failed", campaign=st["id"],
+                            error=f"{type(e).__name__}: {e}")
+
     submitted = {p[0]["id"] for p in pending_agent}
     for st in busy:                 # SPEC-0664: held by the dispatch gate with no run
         hold = pgate.holds.get(st["id"])
@@ -8449,6 +8477,11 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             journal(cfg, "postmerge_followup_failed", campaign=cid, error=error)
     except Exception as e:           # never let the repair step cost the tick
         journal(cfg, "postmerge_followup_failed", error=str(e))
+    try:
+        for cid, error in PJ.settle(cfg, pool.ids()):     # SPEC-0710: lost runs, refiling
+            journal(cfg, "park_judge_failed", campaign=cid, error=error)
+    except Exception as e:           # never let the repair step cost the tick
+        journal(cfg, "park_judge_failed", error=str(e))
     try:
         from . import remainders as RMD
         for cid, error in RMD.settle_remainders(cfg):     # SPEC-0702: early parts and retries
@@ -8653,6 +8686,43 @@ def _adopt(cfg, ctx: _Ctx, pool: StepPool, report: TickReport) -> None:
                                "run_ids": [e["run_id"] for e in members]})
     if rows:
         journal(cfg, "adopt", runs=rows)
+
+
+def _start_judge(ctx: _Ctx, pgate: PG.Gate, st: dict, pending_agent: list,
+                 report: TickReport) -> None:
+    """SPEC-0710: prepare one park-judge run when `st`'s park is due one. A blocked check
+    writes nothing, so a later tick tries again; the judge never parks a campaign."""
+    cfg, cid = ctx.cfg, st["id"]
+    if PJ.due(cfg, st) is None:
+        return
+    try:
+        profile = ctx.profile(st)
+        ctx.project(st)
+    except ValueError:
+        return
+    if _cap_blocks(st, PJ.capped_profile(cfg, st, profile), PJ.NAME,
+                   **ctx.cost_args(profile))[0]:
+        return
+    step = pgate.admit(st, Step(PJ.STEP, persona=PJ.NAME))
+    if step is None or _hold_local_backend_before_prepare(pgate, st, step.persona, step):
+        return
+    with store.item_lock(cfg, cid):
+        state = store.read_state(cfg, cid)
+        cause = PJ.due(cfg, state)
+        if cause is None:
+            return
+        state["judgements"] = PJ.records(state) + [PJ.new_record(cfg, state, cause)]
+        try:
+            run_id, req, budget = _prepare_run(ctx, state, PJ.NAME, step)
+        except _RunStarted as e:            # run.start is written: it needs a run.end
+            report.errors.append(f"{cid}: {e!r}")
+            report.steps.append(_apply(ctx, state, StepResult(
+                cid, step, "PARKED", run_id=e.run_id, budget=e.budget, error=str(e))))
+            return
+        except (ValueError, OSError) as e:
+            journal(cfg, "park_judge_failed", campaign=cid, error=f"{type(e).__name__}: {e}")
+            return
+    pending_agent.append((state, step, run_id, req, budget, None))
 
 
 def _prepare_reviews(ctx: _Ctx, pgate: PG.Gate, st: dict, step: Step, profile: dict,
@@ -9587,7 +9657,7 @@ class _SlotWatch:
         self.last = self.count()
 
     def count(self) -> int:
-        return len(slot_ids(store.list_campaigns(self.cfg), self.pool.ids()))
+        return len(slot_ids(store.list_campaigns(self.cfg), self.pool.slot_flights()))
 
     def check(self, lease, **info) -> None:
         """One `update_info` call: `info` plus `in_flight` and, when the runner went from full to

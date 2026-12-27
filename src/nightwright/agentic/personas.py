@@ -20,6 +20,7 @@ from . import gitops as git
 from . import persona_registry as PR
 from . import packet as _PK
 from . import collator as _CO
+from . import park_judge as _PJ
 from . import store
 from .gates import TARGETED_UNRESOLVED_EXITS, tmp_env
 from .profiles import SECURITY_CATEGORIES, persona_settings
@@ -318,6 +319,7 @@ class Persona:
 
 REVIEW_MARSHAL_SCHEMA = _PK.MARSHAL_SCHEMA               # SPEC-0554: the AC map only
 FINDINGS_COLLATOR_SCHEMA = _CO.SCHEMA                    # SPEC-0555: collated findings
+PARK_JUDGE_SCHEMA = _PJ.SCHEMA                           # SPEC-0710
 
 
 # SPEC-0370: the persona registry is data (`persona_defs/*.yaml`). The YAML names code objects
@@ -335,6 +337,7 @@ SCHEMAS = {
     "conflict_resolver": CONFLICT_RESOLVER_SCHEMA,
     "review_marshal": REVIEW_MARSHAL_SCHEMA,             # SPEC-0554
     "findings_collator": FINDINGS_COLLATOR_SCHEMA,       # SPEC-0555
+    "park_judge": PARK_JUDGE_SCHEMA,                     # SPEC-0710
 }
 INVARIANTS = {
     "default": INVARIANT,
@@ -350,7 +353,8 @@ PLACEHOLDERS = ("campaign", "spec_id", "spec_rel_path", "spec_text", "worktree",
                 "campaign_diff", "base_diff", "landed", "regenerate", "template_text",
                 "write_problems", "write_rules", "epic_text", "human_overrides", "flaky_history",
                 "packet_path", "review_mode", "marshal_input", "prior_findings",
-                "packet_loop", "collator_input", "packet_view")
+                "packet_loop", "collator_input", "packet_view",
+                "park_judge_input")
 
 # What the registry validator needs from this module (it cannot import it).
 KNOWN = {"output_schemas": frozenset(SCHEMAS), "invariants": frozenset(INVARIANTS),
@@ -922,6 +926,8 @@ def resolve_context(state, resolve, project_cfg) -> dict:
 
 def persona_extra(state, persona, project_cfg) -> dict | None:
     """Persona-specific prompt values built from campaign state."""
+    if persona == _PJ.NAME:                                   # SPEC-0710
+        return _PJ.context_values(state)
     if persona == "divergence_triager":
         div = state.get("divergence") if isinstance(state.get("divergence"), dict) else {}
         counters = state.get("counters") or {}
@@ -1078,6 +1084,8 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
     p = get_persona(persona, project_root, user_dir=user_dir)
     settings = persona_settings(profile, persona) if persona in _tables()["PERSONAS"] \
         else declared_settings(profile, p)
+    if persona == _PJ.NAME:          # SPEC-0710: `agentic.auto_decisions` wins over the profile
+        settings = {**settings, **_PJ.run_settings(cfg, state)}
     repo = state.get("repo") or {}
     worktree = Path(repo.get("worktree") or ".")
     agents = (project_cfg or {}).get("agents") or {}
@@ -1166,6 +1174,23 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
                 model, model_alias = row["model"], None
         if persona == "spec_writer":
             prompt += "\n\n" + LEAN_SPEC_WRITER_NOTE
+    if persona == _PJ.NAME:          # SPEC-0710: the tier map's model, `lean.tiers` on or off
+        judge = _PJ.settings(cfg, state.get("project"))
+        backend = spawn_runner or _R.resolve_runner(cfg, campaign=state,
+                                                    project=state.get("project"))
+        row = T.tier_model(cfg, backend, judge["tier"], project_root)
+        tier = judge["tier"] if tier else None      # recorded only on a lean-tiers campaign
+        effort = row["effort"] or effort
+        chosen_model = judge["model"] or row["model"]
+        if backend == "cursor":
+            from .model_sets import cursor_id
+            model, model_alias = cursor_id(chosen_model, effort), alias
+        elif backend == "pi":
+            model, model_alias = chosen_model, alias
+            pi_provider, pi_id = model.split("/", 1)
+            pi_thinking = effort or "high"
+        else:
+            model, model_alias = chosen_model, None
     from . import auto_decisions as _AD                      # SPEC-0675: "the request says so"
     if (is_rev or persona == "implementer" or p.role == "implementer") \
             and _AD.effective(cfg, state.get("project"))[0]["accept_postmerge"]:

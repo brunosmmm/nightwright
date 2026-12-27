@@ -32,6 +32,8 @@ OLD_PERSONAS = [
     ("divergence_triager", "divergence_triager.md", "DIVERGENCE_TRIAGER_SCHEMA", True, "INVARIANT"),
     ("conflict_resolver", "conflict_resolver.md", "CONFLICT_RESOLVER_SCHEMA", False,
      "RESOLVER_INVARIANT"),
+    # SPEC-0710: the park judge
+    ("park_judge", "park_judge.md", "PARK_JUDGE_SCHEMA", True, "INVARIANT"),
 ]
 OLD_REVIEWERS = ("conformance_reviewer", "test_reviewer", "adversarial_reviewer")
 OLD_ADOPT = {
@@ -41,6 +43,7 @@ OLD_ADOPT = {
     "findings_collator": ("review", ("findings_collator",)),      # SPEC-0555
     "review_triager": ("review", ("review_triager",)),
     "divergence_triager": ("divergence", ("divergence_triager",)),
+    "park_judge": ("judge", ("park_judge",)),                     # SPEC-0710
     "conformance_reviewer": ("review", None),
     "test_reviewer": ("review", None),
     "adversarial_reviewer": ("review", None),
@@ -82,7 +85,7 @@ def test_builtin_integrity():
     assert [f.stem for f in files] == sorted(r[0] for r in OLD_PERSONAS)
     assert not list((AGENTIC / "persona_defs").glob("*.yml"))
     defs = R.load_builtin(PS.KNOWN)               # raises when any builtin is invalid
-    assert len({d.order for d in defs}) == len(defs) == 12       # SPEC-0554/0555: + marshal, collator
+    assert len({d.order for d in defs}) == len(defs) == 13       # SPEC-0554/0555/0710: + marshal, collator, judge
     for d in defs:
         text = d.template_path.read_text(encoding="utf-8")
         assert d.template_path.parent == AGENTIC / "personas"

@@ -2703,6 +2703,7 @@ function createApp(env) {
       var n = [];
       if (dv.act.done) n.unshift(keyed("act-msg", el("p", "msg ok", dv.act.done)));
       if (s1.park) n.push(parkBlock(d, s1.park));
+      if (d.judgement && !isErr(d.judgement)) n.push(judgeBlock(d.judgement));
       return n;
     }));
     renderSwap();
@@ -2737,6 +2738,23 @@ function createApp(env) {
     return item;
   }
 
+  /* SPEC-0710: the park judge's latest judgement; a suggestion, nothing is applied */
+  function judgeBlock(j) {
+    var box = el("div", "park-word");
+    var said = j.choice ? (j.status === "suggested" ? ": suggests " : ": answered ") + j.choice : "";
+    box.appendChild(el("p", "muted", "Park judge (" + j.status + ")" + said));
+    if (j.note) box.appendChild(el("p", "muted", j.note));
+    if (j.reason) box.appendChild(el("p", "park-text", j.reason));
+    if ((j.problems || []).length) box.appendChild(el("p", "park-text", "Problems: " + j.problems.join(", ")));
+    (j.acs || []).forEach(function (a) {
+      var text = [a.how_to_check, a.why_not_before_merge].filter(Boolean).join("; ");
+      box.appendChild(el("p", "park-text", a.ac + (text ? ": " + text : "")));
+    });
+    if (j.escalation_id) box.appendChild(el("p", "park-text", "Escalation " + j.escalation_id));
+    else if (j.escalation_error) box.appendChild(el("p", "park-text", "Escalation not filed: " + j.escalation_error));
+    return box;
+  }
+
   /* ---- a parked campaign's card and actions (SPEC-0629) ---- */
 
   function newAct() {
@@ -2759,7 +2777,7 @@ function createApp(env) {
     var age = h.parked_at ? Math.max(0, (serverNow() - Date.parse(h.parked_at)) / 1000) : null;
     var ageText = age === null ? "" : age >= 172800 ? Math.floor(age / 86400) + " days" : formatAge(age);
     /* with a form open, a ticking age is no reason to rebuild it */
-    var sig = JSON.stringify([h, s, a.open ? "" : ageText, d.flow_medians, a.open, a.busy, a.msg, a.confirm]);
+    var sig = JSON.stringify([h, s, a.open ? "" : ageText, d.flow_medians, a.open, a.busy, a.msg, a.confirm, d.judgement]);
     if (sig === dv.cardSig) return;
     dv.cardSig = sig;
     var n = [el("p", "park-cause", parkCause(s.park, h))];       /* the identity line has the title and cost */
@@ -2772,6 +2790,7 @@ function createApp(env) {
     var side = [actionArea(s, h)];
     if (num(h.estimated_usd) > 0) side.push(el("p", "muted", "Runs with no recorded cost add an estimated " + formatUsd(h.estimated_usd) + "."));
     if (s.park.detail) n.push(remembered("park-text", "park-full", "Full park text", [el("div", "park-text", s.park.detail)]));
+    if (d.judgement && !isErr(d.judgement)) n.push(judgeBlock(d.judgement));
     var card = el("div", "handover"), left = el("div", "handover-main"), right = el("div", "handover-side");
     n.forEach(function (x) { left.appendChild(x); });
     side.forEach(function (x) { right.appendChild(x); });

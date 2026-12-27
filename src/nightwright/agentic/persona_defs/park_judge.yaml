@@ -1,0 +1,14 @@
+# builtin persona (SPEC-0710); the template is agentic/personas/park_judge.md
+schema: nw.persona.v1
+name: park_judge
+role: system
+template: park_judge.md
+description: "recommends the next step for a spec_status park; applies nothing"
+order: 95
+output_schema: park_judge
+read_only: true
+invariant: default
+adopt:
+  step: judge
+  personas: [park_judge]
+tier: deep

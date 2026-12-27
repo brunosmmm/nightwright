@@ -57,6 +57,8 @@ RULES = {
     "queue_job_governed": "hold",
     # SPEC-0345: a rate-limit backoff episode began (dispatch resumes on its own at `until`)
     "rate_limited": "hold",
+    # SPEC-0710: a suggestion; a scope or product choice arrives as an escalation
+    "park_judged": "hold",
     "backlog": "cond", "backlog_blocked_long": "cond", "conductor_ping": "cond",
     "runner_draining": "cond", "campaign_silent": "cond", "state_stuck": "cond", "parked": "cond",
     "park_undecided": "wake", "runner_dead": "wake", "lease_stale": "wake",

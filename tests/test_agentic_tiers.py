@@ -25,7 +25,8 @@ EPIC_TIERS = {"spec_writer": "judge", "spec_reviewer": "judge", "implementer": "
               "divergence_triager": "judge", "gate_triager": "marshal",
               "review_triager": "marshal",
               "review_marshal": "marshal",                       # SPEC-0554
-              "findings_collator": "marshal"}                    # SPEC-0555
+              "findings_collator": "marshal",                    # SPEC-0555
+              "park_judge": "deep"}                              # SPEC-0710
 
 
 # ---- persona tiers ---------------------------------------------------------------------------
@@ -259,7 +260,7 @@ def test_claude_runs_take_the_tier_model(env, persona, model, effort, tier):
 
 
 def test_no_persona_runs_deep_at_default(env):
-    for persona in PS.PERSONAS:
+    for persona in set(PS.PERSONAS) - {"park_judge"}:     # SPEC-0710: deep by its own setting
         assert "opus" not in _req(env, persona, lean=ON).model
 
 

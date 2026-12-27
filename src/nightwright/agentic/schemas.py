@@ -167,6 +167,9 @@ EVENT_KEYS: dict[str, tuple[str, ...]] = {
     "triage": ("persona", "run_id", "kind", "disposition", "waive"),
     # SPEC-0420: the close is held while the project's base is red (once per episode)
     "close_held": ("episode", "reason"),
+    # SPEC-0710: a park judgement left `running`
+    "park_judged": ("cause", "run_id", "choice", "status", "reason", "problems", "topic",
+                    "escalation_id"),
 }
 
 RUN_KEYS = ("schema", "campaign", "run_id", "persona", "model", "effort", "max_budget_usd",

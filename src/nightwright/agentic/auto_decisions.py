@@ -6,6 +6,7 @@ deferral record in `state.deferrals` (`{key, text, text_sha256, how_to_check, at
 and a `pending` line in the spec. Nothing here ever ticks a box."""
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 
@@ -17,8 +18,11 @@ from ..verify import verify_spec_file
 from . import decisions as DEC
 from . import gitops as git
 from . import store
+from .persona_registry import TIERS
 
-DEFAULTS = {"accept_postmerge": False}
+DEFAULTS = {"accept_postmerge": False, "mode": "off", "tier": "deep", "model": None,
+            "budget_usd": 2.0}                                        # SPEC-0710: all but the first
+MODES = ("off", "suggest")
 PROMPT_NOTE = """## `accept_postmerge` is on (SPEC-0675)
 
 A criterion marked `(post-merge)` can only be checked after merge. Leave its box unticked, and
@@ -31,9 +35,32 @@ A reviewer reports such a criterion in `ac_assessment` as not met (never as met)
 finding for it and does not answer `fix` on its account."""
 
 
+def _checked(key: str, value) -> tuple:
+    """`(value to use, problem or None)` of one setting; a bad value becomes the default."""
+    if key == "accept_postmerge":
+        return value is True, None if isinstance(value, bool) else \
+            f"{value!r} is not a boolean; using false"
+    if key == "mode":
+        if value is False:                       # an unquoted `off` loads as false
+            return "off", None
+        ok, what = isinstance(value, str) and value in MODES, " or ".join(MODES)
+    elif key == "tier":
+        ok, what = isinstance(value, str) and value in TIERS, "one of " + ", ".join(TIERS)
+    elif key == "model":
+        ok = value is None or (isinstance(value, str) and bool(value.strip()))
+        what = "null or a model id"
+    else:
+        ok = isinstance(value, (int, float)) and not isinstance(value, bool) \
+            and math.isfinite(value) and value > 0
+        what = "a finite number above 0"
+    if ok:
+        return value, None
+    return DEFAULTS[key], f"{value!r} is not {what}; using {DEFAULTS[key]!r}"
+
+
 def effective(cfg, project) -> tuple[dict, list[str]]:
     """The settings for `project` and a list of problems. Only the user config is read (campaign
-    agents can edit a repo's `.nw/project.yaml`); anything but a literal boolean is False."""
+    agents can edit a repo's `.nw/project.yaml`); each key is checked on its own (`_checked`)."""
     agentic = (cfg or {}).get("agentic") or {}
     out, problems = dict(DEFAULTS), []
     layers = [("agentic.auto_decisions", agentic.get("auto_decisions"))]
@@ -52,9 +79,9 @@ def effective(cfg, project) -> tuple[dict, list[str]]:
             if key not in DEFAULTS:
                 problems.append(f"{where}.{key}: unknown setting")
                 continue
-            if not isinstance(value, bool):
-                problems.append(f"{where}.{key}: {value!r} is not a boolean; using false")
-            out[key] = value is True
+            out[key], problem = _checked(key, value)
+            if problem:
+                problems.append(f"{where}.{key}: {problem}")
     return out, problems
 
 
@@ -374,4 +401,8 @@ def show_lines(cfg, state: dict) -> list[str]:
     out += [f"config problem: {p}" for p in problems]
     out += [f"deferred {r['key']}: follow-up {r.get('idea_id') or '(not captured yet)'}; "
             f"check: {r['how_to_check']}" for r in state.get("deferrals") or []]
+    from . import park_judge as PJ                                      # SPEC-0710
+    out.append(f"park judge: {PJ.settings_text(settings)}")
+    if PJ.latest(state):
+        out += PJ.describe(PJ.latest(state))
     return out

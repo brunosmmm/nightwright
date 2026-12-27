@@ -92,6 +92,20 @@ def test_drilldown_matches_the_cli_views(world, monkeypatch):
     } == {e["seq"] for e in events}
 
 
+def test_the_latest_park_judgement_is_shown_only_when_there_is_one(world):        # SPEC-0710
+    cfg = world["cfg"]
+    assert "judgement" not in CP.build(cfg, ACTIVE)
+    st = S.read_state(cfg, ACTIVE)
+    st["judgements"] = [{"status": "refused", "choice": "rework"},
+                        {"status": "suggested", "choice": "defer", "reason": "later",
+                         "escalation_id": "ESC-0001"}]
+    S.write_state(cfg, ACTIVE, st)
+    got = CP.build(cfg, ACTIVE)["judgement"]
+    assert (got["status"], got["reason"], got["escalation_id"]) == ("suggested", "later",
+                                                                    "ESC-0001")
+    assert got["note"] == "judge's assertion: not observable before merge"
+
+
 def test_a_story_failure_fails_alone(world, monkeypatch):
     def boom(*a, **k):
         raise ValueError("no story")

@@ -267,7 +267,7 @@ def _table(env, profile):
     cfg, root, state, tmp = env
     prof = resolve_profile(cfg, profile, project_root=root)
     out = {}
-    for name in sorted(PS.PERSONAS):
+    for name in sorted(set(PS.PERSONAS) - {"park_judge"}):   # SPEC-0710: not a lean-loop persona
         req = PS.build_request(cfg, prof, {"_root": str(root)}, dict(state), name,
                                run_dir=tmp / "runs" / f"001-{name}")
         out[name] = (req.model, req.effort, req.tier)

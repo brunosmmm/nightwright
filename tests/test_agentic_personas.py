@@ -122,6 +122,8 @@ def test_templates_and_schemas(tmp_path):
             continue
         if name == "findings_collator":   # its own context (SPEC-0555): collator_input
             continue
+        if name == "park_judge":          # its own context (SPEC-0710): park_judge_input
+            continue
         text = persona.template
         for ph in ("{{campaign}}", "{{spec_id}}", "{{worktree}}", "{{spec_text}}",
                    "{{gate_results}}", "{{pending_brief}}", "{{previous_verdicts}}"):

@@ -599,6 +599,7 @@ def attach(campaign_group):
             store.read_ledger(cfg, campaign, types=["run.end"]))
         settings, problems = AD.effective(cfg, st.get("project"))       # SPEC-0675
         st["auto_decisions"] = {**settings, "problems": problems}
+        st.setdefault("judgements", [])                                 # SPEC-0710
         story = None
         if as_json or not raw:
             story = TL.story(store.read_ledger(cfg, campaign), campaign=campaign, state=st,

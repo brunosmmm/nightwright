@@ -21,7 +21,7 @@ AGGREGATE_SCHEMA = "nw.flow.aggregate.v1"
 FLOW_ID = "default"
 
 OVERLAY_STATES = ("QUEUED", "OPENING", "WAITING", "PARKED", "ABANDONED")
-OFF_FLOW_PERSONAS: tuple = ()            # builtin personas deliberately in no leaf
+OFF_FLOW_PERSONAS: tuple = ("park_judge",)   # builtin personas deliberately in no leaf (SPEC-0710)
 RARE_TRANSITIONS = frozenset({("SPEC_WRITING", "CLOSING"), ("TRIAGING", "DIVERGENCE_TRIAGE")})
 _PORTS = {"REVIEWING": {"entry": "review_packet", "exit": "review_triage"}}
 

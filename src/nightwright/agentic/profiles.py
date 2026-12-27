@@ -724,8 +724,8 @@ def triager_enabled(profile) -> bool:
     return isinstance(review, dict) and review.get("triager") is True
 
 
-# Personas a profile need not list: their settings default in code (SPEC-0554, SPEC-0555).
-DEFAULTED_PERSONAS = ("review_marshal", "findings_collator")
+# Personas a profile need not list: their settings default in code (SPEC-0554, SPEC-0555, SPEC-0710).
+DEFAULTED_PERSONAS = ("review_marshal", "findings_collator", "park_judge")
 
 
 def followup_params(profile) -> tuple:
@@ -752,6 +752,9 @@ def persona_settings(profile, persona):
     if persona not in personas and persona == "findings_collator":   # SPEC-0555
         from .collator import SETTINGS
         return dict(SETTINGS)
+    if persona not in personas and persona == "park_judge":          # SPEC-0710
+        from .park_judge import SETTINGS as judge
+        return dict(judge)
     if persona not in personas:
         raise ValueError(f"profile {profile.get('name')!r} has no persona {persona!r}; "
                          f"known: {', '.join(sorted(personas))}")

@@ -39,6 +39,7 @@ from . import listview as LV
 from . import mailbox as M
 from . import project as P
 from . import decisions as DEC
+from . import park_judge as PJ
 from . import queue as Q
 from . import restart as RS
 from . import store
@@ -2094,6 +2095,23 @@ def attach(queue_group):
             if row:                                     # SPEC-0682: the tag leads the line
                 text = Text.assemble(WN.row_tag(row), "  ", text)
             console.print(text, soft_wrap=True)
+
+    @queue_group.command("auto-decisions")
+    @click.option("--project", shell_complete=C.complete_project, help="only this project")
+    @click.option("--all", "show_all", is_flag=True,
+                  help="list the judgements of finished campaigns too")
+    @click.option("--json", "as_json", is_flag=True,
+                  help="emit nw.queue.auto_decisions.v1 JSON")
+    @click.pass_obj
+    def queue_auto_decisions(cfg, project, show_all, as_json):
+        """The automatic-decision settings, of the host and of each project with overrides, and
+        the park judgements of live campaigns (SPEC-0710). Writes nothing."""
+        view = PJ.auto_decisions_view(cfg, project=project, include_terminal=show_all)
+        if as_json:
+            _dump_json(view)
+            return
+        for line in PJ.view_lines(view):
+            console.print(Text(line), highlight=False, soft_wrap=True)
 
     @queue_group.command("unqueued")
     @click.option("--project", shell_complete=C.complete_project, help="filter by project")

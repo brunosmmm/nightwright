@@ -54,6 +54,10 @@ def valid_cid(cid) -> bool:
     return isinstance(cid, str) and bool(CID_RE.match(cid))
 
 
+JUDGEMENT_KEYS = ("status", "choice", "reason", "acs", "problems", "topic", "escalation_id",
+                  "escalation_error", "at", "run_id")           # SPEC-0710
+
+
 def read_state(cfg, cid) -> dict | None:
     """The campaign's state, or None when `cid` is invalid or names no campaign."""
     if not valid_cid(cid):
@@ -153,7 +157,13 @@ def build(cfg, cid, reader=None) -> dict | None:
     def handover():
         from . import parked as PK                  # SPEC-0629: it reads this module
         return PK.handover(cfg, cid, st, ledger()[0])
-    for key, fn in (("state", lambda: _state(cfg, st)), ("handover", handover), ("timeline", lambda: _timeline(cfg, cid)),
+    def judgement():                            # SPEC-0710: the latest one only
+        from .. import park_judge as PJ
+        rec = PJ.latest(st)
+        return _cleaned({**{k: rec.get(k) for k in JUDGEMENT_KEYS},
+                         "note": PJ.ASSERTION if rec.get("choice") == "defer" else None})
+    for key, fn in (*([("judgement", judgement)] if st.get("judgements") else []),
+                    ("state", lambda: _state(cfg, st)), ("handover", handover), ("timeline", lambda: _timeline(cfg, cid)),
                     ("runs", lambda: runs()[:RUNS_N]), ("older_runs", lambda: runs()[RUNS_N:]),
                     ("flow_definition", FL.full_definition), ("flow", overlay),
                     ("artifacts", artifacts), ("facts", facts),

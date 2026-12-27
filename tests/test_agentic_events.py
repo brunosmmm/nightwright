@@ -757,6 +757,17 @@ def test_rebase_resolved_is_projected(tmp_path):                                
     assert len([e for e in E.read_since(cfg, 0) if e["type"] == "rebase_resolved"]) == 1
 
 
+def test_park_judged_is_projected(tmp_path):                                       # SPEC-0710
+    cfg = _cfg(tmp_path)
+    cid = _campaign(cfg, state="CLOSING")
+    data = {"cause": "c", "run_id": "001-park_judge", "choice": "defer", "status": "suggested",
+            "reason": "r", "problems": [], "topic": None, "escalation_id": None}
+    _ev(cfg, cid, "park_judged", data)
+    E.sync(cfg)
+    [hit] = [e for e in E.read_since(cfg, 0) if e["type"] == "park_judged"]
+    assert hit["data"] == data
+
+
 def test_cadence_event_keys_need_failing_only_when_red():
     """SPEC-0493: the `cadence` queue event carries `failing` when (and only when) ok is false."""
     from nightwright.agentic import schemas as SC

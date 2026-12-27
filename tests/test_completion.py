@@ -238,6 +238,12 @@ def test_idea_show_selector_wired_and_completes(tmp_path):
     assert "IDEA-001" in values
 
 
+def test_queue_auto_decisions_completes_its_project():                            # SPEC-0710
+    command = cli.commands["queue"].commands["auto-decisions"]
+    [project] = [p for p in command.params if p.name == "project"]
+    assert project._custom_shell_complete is C.complete_project
+
+
 def test_required_shell_complete_names_wired():
     """Every CLI param whose name is in REQUIRED_SHELL_COMPLETE_NAMES must have a completer."""
     missing = C.missing_required_shell_completes()
