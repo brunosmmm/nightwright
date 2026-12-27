@@ -1660,6 +1660,13 @@ CHAIN_PICTURE = {
     "parts": [{"name": "Launcher"}, {"name": "Run wrapper", "mark": "changed"}, {"name": "Private /tmp", "mark": "new"}],
     "links": [["Launcher", "Run wrapper", "starts"], ["Run wrapper", "Private /tmp", "sets up"],
               ["Run wrapper", "Launcher", "reports"]]}
+# three in a row that is not a chain: one part uses three
+FAN_PICTURE = {
+    "type": "design change", "title": "One part uses three",
+    "parts": [{"name": "Launcher", "mark": "changed"}, {"name": "Run wrapper"}, {"name": "Private /tmp"},
+              {"name": "Run folder"}],
+    "links": [["Launcher", "Run wrapper", "starts"], ["Launcher", "Private /tmp", "sets up"],
+              ["Launcher", "Run folder", "fills"]]}
 
 
 def pictured_idea(pictures):
@@ -1670,8 +1677,9 @@ def pictured_idea(pictures):
     return {**listing, "ideas": [row]}, detail
 
 
-@pytest.mark.parametrize("pictures", [(CHANGE_PICTURE, ORDER_PICTURE), (DATA_PICTURE, CHAIN_PICTURE)],
-                         ids=["change-order", "data-chain"])
+@pytest.mark.parametrize("pictures", [(CHANGE_PICTURE, ORDER_PICTURE), (DATA_PICTURE, CHAIN_PICTURE),
+                                      (FAN_PICTURE, ORDER_PICTURE)],
+                         ids=["change-order", "data-chain", "fan-order"])
 def test_pictures_have_their_arrows_fit_a_phone_and_follow_the_theme(header_snapshot, tmp_path, pictures):
     """SPEC-0796: every link of both pictures has its arrow and label at desktop and phone width, in
     both themes; the page never scrolls sideways; a marked box's colors differ between the themes."""
@@ -1699,7 +1707,7 @@ def test_pictures_have_their_arrows_fit_a_phone_and_follow_the_theme(header_snap
                 assert seen["covering"] == 0 and seen["clipped"] == 0, at
                 if width > 760:
                     assert seen["spill"] <= 0, at                 # in one look on a desktop
-                elif picture is CHAIN_PICTURE:
+                elif picture is CHAIN_PICTURE or picture is FAN_PICTURE:
                     assert seen["spill"] > 0, at       # SPEC-0801: three across still scrolls
             colors[scheme, width] = [seen["colors"] for seen in got["frames"]]
     for width in (1440, 390):
@@ -1798,7 +1806,8 @@ ONE_COLUMN = _change("One column with arrows past its rows", [
     ["Launcher", "Agent", "watches"], ["Report", "Launcher", "answers"]])
 FOUR_ROWS = _change("Two across over four rows", [
     ["Queue", "Writer", "starts"], ["Queue", "Checker", "starts"], ["Writer", "Store", "saves"],
-    ["Checker", "Store", "reads"], ["Store", "Dashboard", "feeds"], ["Queue", "Dashboard", "tells"]])
+    ["Checker", "Store", "reads"], ["Store", "Dashboard", "feeds"],
+    ["Queue", "Dashboard", "unbrokenwordunbrokenwordunbrokenword"]])          # no space to wrap at
 
 
 @pytest.mark.parametrize("pictures", [(TWO_ACROSS, TWO_CHAIN), (ONE_COLUMN, FOUR_ROWS)],

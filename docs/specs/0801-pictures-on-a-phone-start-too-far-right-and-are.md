@@ -153,7 +153,11 @@ Tests by criterion, with `L` = `tests/test_dashboard_layout.py` and `J` = `tests
 - AC4: the same test (1440 px), `L::test_the_narrow_picture_rules_stay_inside_the_media_query`, and `J`: "a narrow screen gets
   the occupied columns, each box's place in them and the classes" (inline places)
 - AC5: the same `J` test
-- AC6: `L::test_pictures_have_their_arrows_fit_a_phone_and_follow_the_theme[data-chain]`
+- AC6: `L::test_pictures_have_their_arrows_fit_a_phone_and_follow_the_theme[data-chain]` (a three-across chain) and
+  `[fan-order]` (three across that is not a chain)
+
+After review, the `fan-order` case and a long label with no spaces in the four-row fixture were added. The six picture cases
+passed; `fan-order` failed with the grid's `min-width` removed, and `column-rows` failed with `overflow-wrap` removed.
 
 ### As shipped (2026-12-27)
 
