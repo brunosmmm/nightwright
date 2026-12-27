@@ -274,6 +274,17 @@ runs `nw order act --by steward:<Project>` only for something it did itself.
   id. The screen itself was not inspected. An earlier manual run without `notify: none` also sent
   about 15 real late lines, one per late order of the temporary register.
 
+### Test record (2026-12-27, after the first gate)
+
+- The gate found one failure: the new `late_orders` row of the conductor skill started like the
+  `conductor_ping` row. The row is reworded.
+- The affected set without `-x` (`tools/affected_tests.py`, the gate's marks, `-n 8`): 6836
+  passed, 2 failed. `nw order file` wrote with `click.echo` (the Rich output guard); it now prints
+  through the console, verbatim and unwrapped.
+  `test_a_spec_file_edit_shows_after_max_stale` failed once under load and its file passes alone
+  (20 passed).
+- After the fix, the guard, skill, `main_dirty_plan` and order action files: 613 passed.
+
 ### As shipped
 
 - `act`, the ping rows, `file` and the lines are in `agentic/order_actions.py`.

@@ -350,7 +350,11 @@ def test_file_command(env):
     epic(env)
     got = CliRunner().invoke(cli, ["order", "file", "SPEC-0100", "--title", "Print it", "--json"])
     assert got.exit_code == 0, got.output
-    assert json.loads(got.output)["idea"].startswith("IDEA-")
+    idea = json.loads(got.output)["idea"]
+    text = CliRunner().invoke(cli, ["order", "file", "SPEC-0100", "--title", "Print it"],
+                              env={"COLUMNS": "40"})
+    assert text.output.splitlines() == [                  # verbatim, unwrapped
+        idea, f"- {idea} — Print it — on paper (needs: none) (project: Meta-Tools)"]
     assert CliRunner().invoke(cli, ["order", "file", "SPEC-0999"]).exit_code == 1
 
 

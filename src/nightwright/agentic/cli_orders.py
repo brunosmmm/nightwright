@@ -147,5 +147,5 @@ def order_file(cfg, ref, title, as_json):
     if as_json:
         _dump_json(got)
         return
-    click.echo(got["idea"])
-    click.echo(got["line"])
+    for text in (got["idea"], got["line"]):          # verbatim: the line goes into the spec
+        console.print(text, markup=False, emoji=False, highlight=False, soft_wrap=True)
