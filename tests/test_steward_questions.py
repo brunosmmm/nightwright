@@ -231,6 +231,23 @@ def test_a_decision_without_a_mail_starts_the_clock(cfg, kind, waits_on):
     assert rec["recommendation"] is None
 
 
+@pytest.mark.parametrize("holder,filed", [(ADDR, 0), ("steward:Other", 1), ("conductor", 1)])
+def test_a_stewards_own_hold_is_no_unanswered_question(cfg, holder, filed):
+    """SPEC-0736"""
+    a = park(cfg, "BW-0001", reason="human")
+    st = S.read_state(cfg, a)
+    st["park"]["park_request"] = {"reason": "human", "detail": "d", "at": S.now_iso(), "by": holder}
+    S.write_state(cfg, a, st)
+    DEC.record(cfg, kind="wait", rule="parked.held", rationale="left to its holder", campaign=a,
+               waits_on="steward")
+    SQ.tick(cfg, later(601))
+    assert len(silent(cfg)) == filed
+    if not filed:                                   # a question it is really asked still counts
+        ask(cfg, a)
+        SQ.tick(cfg, later(601))
+        assert len(silent(cfg)) == 1
+
+
 def test_derived_cause_groups_and_separates(cfg):
     a = park(cfg, "BW-0001", "tool 2.1.0 broke BW-0001 at 2026-12-26T23:06:00+00:00 abc1234f")
     b = park(cfg, "BW-0002", "tool 2.2.0 broke BW-0002 at 2026-12-26T23:07:00+00:00 fee9999a")

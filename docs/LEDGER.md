@@ -1069,6 +1069,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0732](./specs/0732-spec-status-finds-a-spec-on-a-campaign-branch.md) | nw spec status finds a spec that is only on a campaign branch | feature | done | — | 2026-12-27 |
 | [SPEC-0733](./specs/0733-idea-campaigns-of-request-linked-ideas-carry-the.md) | Idea campaigns of request-linked ideas are named after the request | feature | done | — | 2026-12-27 |
 | [SPEC-0734](./specs/0734-a-split-part-uses-the-idea-that-already-holds-it.md) | A split-off part uses the idea that already holds it | feature | done | M9: agentic workflow | 2026-12-27 |
+| [SPEC-0736](./specs/0736-a-stewards-own-hold-is-not-an-unanswered-question.md) | A steward's own hold is not an unanswered question | feature | done | M9: agentic workflow | 2026-12-27 |
 
 ## Superseded / rejected
 

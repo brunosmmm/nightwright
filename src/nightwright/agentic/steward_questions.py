@@ -1,8 +1,8 @@
 """Park questions a steward does not answer go to the human (SPEC-0718).
 
 A PARKED campaign has a pending ask when, since it parked, the conductor mailed its steward a
-question about it, or recorded a decision that it waits for the steward. Asks are grouped by
-project and cause. Past the deadline the runner tick files one `steward_silent` escalation per
+question about it, or recorded a decision that it waits for the steward (which asks nothing when
+the steward itself placed the hold, SPEC-0736). Asks are grouped by project and cause. Past the deadline the runner tick files one `steward_silent` escalation per
 group, adds later campaigns to it, and withdraws it when the steward answers or nothing is left.
 The tick never changes a campaign's state and writes no campaign note."""
 from __future__ import annotations
@@ -161,7 +161,9 @@ def _park_of(cfg, st: dict, all_records) -> dict | None:
              and isinstance(e.get("decision"), dict)]
     return {"cid": cid, "project": st.get("project") or Q.INTERNAL_PROJECT, "parked_at": parked_at,
             "reason": park.get("reason"), "detail": park.get("detail"),
-            "spec_id": st.get("spec_id"), "idea_id": Q._idea_id_of(st), "notes": notes}
+            "spec_id": st.get("spec_id"), "idea_id": Q._idea_id_of(st), "notes": notes,
+            "own_hold": bool(held) and Q._holder(held)
+            == f"{M._STEWARD}{st.get('project') or Q.INTERNAL_PROJECT}"}
 
 
 def _asks_steward(decision: dict) -> bool:
@@ -199,8 +201,10 @@ def parks(cfg, listed, all_records=None) -> dict:
             p["questions"] = [m for m in p.pop("all_questions")
                               if m["id"] not in replied and newer(m.get("ts"))]
             # after an answer about this park, a `wait` on the steward is a note about that
-            # answer: only a new question or `ask_steward` starts a new clock
-            decided = [e for e in p["notes"] if _asks_steward(e["decision"]) and newer(e.get("ts"))
+            # answer: only a new question or `ask_steward` starts a new clock. A hold the steward
+            # placed asks it nothing by itself (SPEC-0736): only a mailed question does
+            decided = [e for e in p["notes"] if not p["own_hold"]
+                       and _asks_steward(e["decision"]) and newer(e.get("ts"))
                        and (not covered or e["decision"].get("kind") == "ask_steward")]
             times = [(_ts(x["ts"]), x["ts"]) for x in [*p["questions"], *decided]]
             p["asked_at"] = min(times)[1] if times else None
