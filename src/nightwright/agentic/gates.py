@@ -54,6 +54,8 @@ TARGETED_UNRESOLVED_EXITS = (4, 5)
 # shell operators after which appended ids would no longer be arguments of the gate's own command
 _SHELL_OPS_RE = re.compile(r"[|&;<>()`\n]|\$\(")
 
+SHARED_KEY = "_shared"      # SPEC-0714: set on a gate that runs beside others in its job
+
 # SPEC-0229: live gate processes, so a stop can end them (gates run in their own sessions, out of
 # reach of any signal sent to the runner's group). `_stopping` makes a stop sticky until reset().
 _LOCK = threading.Lock()
@@ -142,13 +144,19 @@ def failure_placement(failure, worker: str | None = None) -> dict:
 
 def terminate_all() -> None:
     """Stop every gate: no further gate starts, and each live gate's process group gets TERM,
-    then KILL (SPEC-0229). Called from the main loop only, never from a signal handler."""
+    then KILL (SPEC-0229), all at the same time (SPEC-0714). Called from the main loop only,
+    never from a signal handler."""
     global _stopping
     with _LOCK:
         _stopping = True
         live = list(_LIVE)
-    for proc in live:
+    others = [threading.Thread(target=_kill_group, args=(p,), daemon=True) for p in live[1:]]
+    for th in others:
+        th.start()
+    for proc in live[:1]:
         _kill_group(proc)
+    for th in others:
+        th.join()
 
 
 def reset() -> None:
@@ -536,7 +544,8 @@ def run_gate(gate: dict, worktree, env: dict, log_path, placeholders: dict, *,
     child_env = {**{k: v for k, v in base.items() if k != SEL.ENV}, **env,
                  "NW_GATE_REPORT": str(report_path)}
     from . import gate_cgroup as GC             # SPEC-0514
-    meter = GC.Meter.for_job()
+    # SPEC-0714: beside other gates the job's cgroup counts them too: `wait4` only
+    meter = GC.Meter(None) if gate.get(SHARED_KEY) else GC.Meter.for_job()
     meter.begin()
     started = time.monotonic()
     started_ns = time.time_ns()     # SPEC-0284: a junit file older than this is a leftover
@@ -767,13 +776,20 @@ def _run_ladder(gate: dict, worktree, env: dict, log_path, placeholders: dict, *
     the summed `duration_s`, plus `attempts` and `flaky`. `deadline` (a `time.monotonic()` value)
     keeps the ladder inside the runner's busy budget: a full rerun does not start when it
     would, going by attempt 0's duration, end after it. A targeted rerun that exits with a
-    pytest usage/no-tests code never ran the ids, so it is not "reproduced": the ladder goes on."""
+    pytest usage/no-tests code never ran the ids, so it is not "reproduced": the ladder goes on.
+
+    SPEC-0714: with `rerun_failing` the ladder is that targeted rerun alone, and its pass is the
+    gate's: the command runs every test, so exit code 1 with a complete list of failing ids
+    means the others passed. Any other red stands at once."""
     first = run_gate(gate, worktree, env, log_path, placeholders, log_rel=log_rel,
                      inherit_env=inherit_env, cut=cut)
-    retries = int(gate.get("retries") or 0)
+    only_failing = bool(gate.get("rerun_failing"))
+    retries = 1 if only_failing else int(gate.get("retries") or 0)
     if first.ok or first.interrupted or first.timed_out or retries <= 0:
         return first
     ids = _targeted_ids(gate, first.summary, first.cmd)
+    if only_failing and (not ids or first.exit_code != 1):
+        return first
     attempts = [_attempt(0, "full", first)]
     runs = [first]                      # SPEC-0504: every attempt's usage
     verdict = last = first
@@ -805,6 +821,10 @@ def _run_ladder(gate: dict, worktree, env: dict, log_path, placeholders: dict, *
             if not r.ok:                # reproduced: the failure is real
                 break
             targeted_passed = True
+            if only_failing:            # the summary is the whole run's, the failures passed
+                s = first.summary
+                verdict = replace(r, summary={**s, "passed": (s.get("passed") or 0) + len(ids),
+                                              "failed": 0, "errors": 0, "failing": []})
             continue
         verdict = r
         if r.ok:
@@ -948,7 +968,9 @@ def _run_all(project_cfg: dict, campaign_state: dict, cfg, *, seq: int,
     cid = campaign_state["id"]
     project_cfg = {**project_cfg, "gates": P.gates_for(project_cfg, tier)}
     job = cadence_job_of(project_cfg, campaign_state) if tier == "close" else None
-    if job is not None:                         # SPEC-0493: a cadence fix re-runs its job
+    # SPEC-0493: a cadence fix re-runs its job, SPEC-0714: unless the list has its command
+    if job is not None and not any(g.get("cmd") == job["cmd"] and (g.get("cwd") or ".") == "."
+                                   for g in project_cfg["gates"]):
         project_cfg["gates"] = list(project_cfg["gates"]) + [P.cadence_gate(job)]
     worktree = (campaign_state.get("repo") or {}).get("worktree")
     if not worktree:
@@ -1083,8 +1105,9 @@ def _run_all_held(project_cfg, campaign_state, cfg, cid, worktree, seq, stop, ti
     from . import gate_resources as GR
     env = gate_env(cfg, campaign_state, seq)
     # SPEC-0509: what the gates size their parallelism from (the job's request)
-    env.update(GR.sizing_env(GR.job_request(project_cfg.get("gates") or [], cfg, time_s=0),
-                             os.environ))
+    # SPEC-0714: here a parallel group runs one gate after another, like any other gates
+    env.update(GR.sizing_env(GR.job_request(project_cfg.get("gates") or [], cfg, time_s=0,
+                                            parallel=False), os.environ))
     ph = placeholders(campaign_state)
     cdir = store.campaign_dir(cfg, cid)
     started_at = store.now_iso()

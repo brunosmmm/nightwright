@@ -92,6 +92,7 @@ gates:                         # run in order inside the campaign worktree
     required: true
     when: always               # loop (after implement / each fix) | close (the close re-gate) | always
     # paths: ["src/**"]        # optional globs: skip this gate at close when the branch changes none (SPEC-0350)
+    # parallel: suites         # optional: neighbors with the same group run at once on a worker (SPEC-0714)
 merge:
   policy: pr                   # merge | pr | draft-pr
   base: main
@@ -223,6 +224,25 @@ def _check_gate_retry(problems, gate, p):
         res = gate.get("results")
         if not (isinstance(res, dict) and res.get("format") == "pytest"):
             problems.append(f"{p}.retry_cmd: only valid with results: {{format: pytest}}")
+
+
+# SPEC-0714: options that end a pytest run at a failure, before every test ran
+_STOPS_EARLY_RE = re.compile(r"(?:^|\s)(?:-[a-wyzA-Z]*x\b|--exitfirst\b|--maxfail\b)")
+
+
+def _check_rerun_failing(problems, gate, p):
+    """SPEC-0714: `rerun_failing` is a boolean, pytest results only, instead of `retries`, on a
+    command that runs every test."""
+    _check_bool(problems, gate.get("rerun_failing"), f"{p}.rerun_failing")
+    if gate.get("rerun_failing") is not True:
+        return
+    res = gate.get("results")
+    if not (isinstance(res, dict) and res.get("format") == "pytest"):
+        problems.append(f"{p}.rerun_failing: only valid with results: {{format: pytest}}")
+    if gate.get("retries"):
+        problems.append(f"{p}.rerun_failing: cannot be combined with retries")
+    if isinstance(gate.get("cmd"), str) and _STOPS_EARLY_RE.search(gate["cmd"]):
+        problems.append(f"{p}.rerun_failing: cmd must not stop at a failure (-x, --maxfail)")
 
 
 def _check_failed_first(problems, gate, p):
@@ -387,7 +407,8 @@ def validate(doc):
         if not _check_mapping(problems, gate, p, ("name", "cmd", "cwd", "timeout_s", "required",
                                                   "results", "retries", "on_fail", "retry_cmd",
                                                   "failed_first", "when", "paths", "remote",
-                                                  "reuse_from", "writes", "resources")):
+                                                  "reuse_from", "writes", "resources",
+                                                  "parallel", "rerun_failing")):
             continue
         name = gate.get("name")
         if _is_str(name) and name.endswith(".ff") and name[:-3] in all_names:
@@ -411,6 +432,9 @@ def validate(doc):
             _check_results(problems, gate["results"], f"{p}.results")
         _check_gate_retry(problems, gate, p)
         _check_failed_first(problems, gate, p)
+        _check_rerun_failing(problems, gate, p)                         # SPEC-0714
+        if "parallel" in gate and not _is_str(gate["parallel"]):
+            problems.append(f"{p}.parallel: must be a non-empty group name")
         if "when" in gate:
             _check_enum(problems, gate["when"], f"{p}.when", GATE_WHEN)
         if "paths" in gate:
@@ -426,6 +450,9 @@ def validate(doc):
         if "resources" in gate:                                         # SPEC-0504
             from . import gate_resources as GR
             GR.check(problems, gate["resources"], f"{p}.resources")
+    from . import gate_groups as GG                                     # SPEC-0714
+    named = [g for g in gates if isinstance(g, dict)]
+    GG.check(problems, named, [gates_for({"gates": named}, t) for t in GATE_TIERS])
     _check_bool(problems, doc.get("remote_gates"), "remote_gates")      # SPEC-0338
     _check_close_sections(problems, doc)                                # SPEC-0359
     _check_cadence(problems, doc, all_names)                            # SPEC-0491

@@ -116,6 +116,20 @@ when the changed paths cannot be computed every gate runs. Globs are anchored at
 pattern with no `/` matches that name at any depth. When unsure whether a test reads a file,
 list it under the full-suite gate.
 
+Neighboring gates with the same `parallel: <group>` run at the same time inside the run's one
+worker job, which asks for the sum of their `resources`; each sees its own share as
+`NW_GATE_CPUS`. When the job got less than that sum, they take turns. All of them finish even when
+one fails. On the coordinator they run one after another like any other gates. A gate with `writes`
+cannot be in a group.
+
+A pytest gate whose command runs every test (no `-x` or `--maxfail`) may set `rerun_failing: true`
+instead of `retries`: a red run reruns its failing ids once, through `retry_cmd`, and the gate is
+green when they pass. The rerun is in `attempts` and the ids in `flaky`. More than 50 failing ids, or a
+run that ended for another reason than failing tests, is red at once.
+
+A merge whose close gate ran a cadence job's exact command green, on the merged commit, counts as a
+run of that job.
+
 A loop-tier pytest gate (`when: loop`, `results: {format: pytest}`) may set `failed_first: true`
 (default off). A round after a red round then starts by running the failing ids of the
 previous result *for that gate name* (pytest `--lf` semantics driven by the ledger), through the

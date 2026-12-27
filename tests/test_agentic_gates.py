@@ -199,7 +199,7 @@ def test_run_all_runs_everything_and_required_decides(world):
 def test_run_all_appends_the_cadence_job_gate_only_at_close(world):
     """SPEC-0493: a red-main fix of a cadence episode (`cadence_job`) re-runs that job at close."""
     cfg, st, wt = world
-    job = {"name": "tui", "cmd": "true", "timeout_s": 30, "every_hours": 24}
+    job = {"name": "tui", "cmd": "exit 0", "timeout_s": 30, "every_hours": 24}
     proj = {**_project(_gate("a", "true")), "cadence": [job]}
     fix = {**st, "cadence_job": "tui"}
     assert [r.name for r in G.run_all(proj, fix, cfg, seq=1, tier="close").results] == ["a", "tui"]

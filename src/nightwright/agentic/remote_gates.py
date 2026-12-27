@@ -348,11 +348,11 @@ def _have(worker: dict, key: str, shas: list[str], stop=None) -> list[str]:
 
 
 def job_timeout_s(cfg, gates: list) -> int:
-    """`gate_budget_s` + the sum over gates of `timeout_s` x (1 + `retries`), capped at 4 h."""
+    """`gate_budget_s` + the sum over gates of `timeout_s` x (1 + its reruns), capped at 4 h."""
     from .events import settings as events_settings
     total = float(events_settings(cfg)["gate_budget_s"])
     for g in gates:
-        total += int(g.get("timeout_s") or 1200) * (1 + int(g.get("retries") or 0))
+        total += int(g.get("timeout_s") or 1200) * (1 + int(g.get("retries") or g.get("rerun_failing") or 0))
     return int(min(total, MAX_JOB_TIMEOUT_S))
 
 

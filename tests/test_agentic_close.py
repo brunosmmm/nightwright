@@ -852,9 +852,9 @@ def _cadence_state(world):
 
 def _cad_pcfg(world, **kw):
     pcfg = _pcfg(world, **kw)
-    pcfg["cadence"] = [{"name": "full", "cmd": "true", "every_n_merges": 5,
+    pcfg["cadence"] = [{"name": "full", "cmd": "exit 0", "every_n_merges": 5,
                         "on_paths": ["docs/specs/**"]},
-                       {"name": "src", "cmd": "true", "on_paths": ["nothing/**"]}]
+                       {"name": "src", "cmd": "exit 0", "on_paths": ["nothing/**"]}]
     return pcfg
 
 
@@ -866,6 +866,39 @@ def test_merge_counts_once_and_records_matching_first_commit_path(world):
     assert jobs["full"]["paths_hit"] == ["docs/specs/0001-t.md"]      # feature.txt: no match
     assert jobs["src"]["merges_since"] == 1 and jobs["src"]["paths_hit"] == []
     assert not [f for t, f in out.events if t == "finding"]
+
+
+def test_a_green_close_gate_counts_as_the_cadence_run_of_its_command(world, monkeypatch):
+    """SPEC-0714: only a job with the command of a green close gate, and never one that an open
+    red episode waits on."""
+    from nightwright.agentic import redmain as RM
+    monkeypatch.setattr(RM, "waits_on", lambda cfg, project, source: source == "cadence:awaited")
+    pcfg = _cad_pcfg(world)
+    cmd = pcfg["gates"][0]["cmd"]
+    pcfg["cadence"] = [{"name": n, "cmd": c, "every_n_merges": 5}
+                       for n, c in (("same", cmd), ("other", "exit 0 "), ("awaited", cmd))]
+    out = CL.close_campaign(world["cfg"], world["state"], pcfg)
+    assert out.next_state == "MERGED", out
+    jobs = _cadence_state(world)["jobs"]
+    assert jobs["same"]["merges_since"] == 0 and jobs["same"]["last_ok"] is True
+    assert jobs["same"]["last_green_sha"] == out.close["merged_sha"]
+    for name in ("other", "awaited"):
+        assert jobs[name]["merges_since"] == 1 and not jobs[name].get("last_green_sha")
+
+
+def test_a_flaky_test_does_not_stop_a_close_and_is_recorded(world):
+    """SPEC-0714: the failing id passes its one rerun: the campaign merges, the id is on record."""
+    from nightwright.agentic import flaky as FL
+    pcfg = _pcfg(world)
+    pcfg["gates"] = [{"name": "t", "required": True, "rerun_failing": True, "parallel": "s",
+                      "results": {"format": "pytest"}, "retry_cmd": "true {failing}",
+                      "cmd": "echo FAILED t.py::a; echo '1 failed, 2 passed in 1.00s'; exit 1"}]
+    out = CL.close_campaign(world["cfg"], world["state"], pcfg)
+    assert out.next_state == "MERGED", out
+    (gate,) = [p for t, p in out.events if t == "gate"]
+    assert gate["results"][0]["flaky"] == ["t.py::a"] and len(gate["results"][0]["attempts"]) == 2
+    assert ("flaky_recorded", {"ids": ["t.py::a"], "source": "rerun"}) in out.events
+    assert "t.py::a" in FL.lookup(world["cfg"], "demo", ["t.py::a"])
 
 
 def test_no_cadence_means_no_state_file(world):

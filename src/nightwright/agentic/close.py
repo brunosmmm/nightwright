@@ -31,6 +31,7 @@ from ..specmeta import sections, split_frontmatter
 from ..verify import verify_spec_file
 from . import auto_decisions as AD
 from . import cadence as CAD
+from . import flaky as FL
 from . import gate_selection as SEL
 from . import gates as G
 from . import gitops as git
@@ -726,6 +727,20 @@ def _regenerate_after_rebase(worktree, regen, events, campaign_id, own=True) -> 
     return None
 
 
+def _record_flaky(cfg, state, gate_run, events) -> None:
+    """SPEC-0714: the tests a rerun passed go on the cross-campaign flaky record (SPEC-0293), as
+    from a loop gate. Best effort: a failed write is a note."""
+    ids = list(dict.fromkeys(i for r in gate_run.results for i in r.flaky or ()))
+    if not ids:
+        return
+    try:
+        FL.record(cfg, state.get("project") or "", ids, campaign=state["id"], source="rerun")
+    except (OSError, ValueError, TypeError, AttributeError) as e:
+        events.append(("note", {"text": f"could not record flaky tests: {e}", "author": "close"}))
+    else:
+        events.append(("flaky_recorded", {"ids": ids, "source": "rerun"}))
+
+
 def _skip_unaffected_gates(gate_cfg, worktree, target_sha, events):
     """SPEC-0350: drop close-tier gates whose `paths` globs match none of the paths the rebased
     branch changes against `target_sha`, recording a `gate.skipped` event for each. Fails closed:
@@ -1197,6 +1212,7 @@ def prepare_close(cfg, state: dict, project_cfg: dict, *, gate_seq=None,
     # record goes final here
     G.settle_job(cfg, state["id"], gate_run)
     events.append(("gate", G.job_payload(gate_run)))
+    _record_flaky(cfg, state, gate_run, events)
     if not gate_run.ok:
         detail = ""
         if merge_request:
@@ -1230,7 +1246,22 @@ def _record_reused_merge(cfg, state, project_cfg, root, merged, events) -> None:
                                    "detail": err, "files": []}))
 
 
-def _record_cadence_merge(cfg, state, project_cfg, root, target_sha, merged, events) -> None:
+def _count_close_gates(cfg, project, project_cfg, merged, gate_run) -> None:
+    """SPEC-0714: a cadence job whose command was green in the close gate at the merged commit
+    has run there. A job an open red episode waits on is left to `redmain.record_merge`."""
+    from . import redmain as RM
+    if gate_run is None or gate_run.interrupted or gate_run.head != merged:
+        return
+    root_gates = {g["name"] for g in project_cfg.get("gates") or [] if g.get("cwd", ".") == "."}
+    green = {r.cmd for r in gate_run.results if r.ok and r.name in root_gates}
+    for job in project_cfg["cadence"]:
+        if job["cmd"] in green \
+                and not RM.waits_on(cfg, project, f"{RM.CADENCE_PREFIX}{job['name']}"):
+            CAD.record_green(cfg, project, job["name"], merged)
+
+
+def _record_cadence_merge(cfg, state, project_cfg, root, target_sha, merged, events,
+                          gate_run=None) -> None:
     """SPEC-0491: count one ff-merge for the project's cadence jobs. Never raises: main has
     already fast-forwarded, so a failure is a minor finding, not a park."""
     if not project_cfg.get("cadence"):
@@ -1241,6 +1272,7 @@ def _record_cadence_merge(cfg, state, project_cfg, root, target_sha, merged, eve
         except GitError:
             paths = None
         CAD.record_merge(cfg, state.get("project"), merged, paths, project_cfg=project_cfg)
+        _count_close_gates(cfg, state.get("project"), project_cfg, merged, gate_run)
     except (GitError, ValueError, OSError) as e:
         events.append(("finding", {"persona": "close", "severity": "minor", "gate": "cadence",
                                    "title": "cadence merge not recorded", "detail": str(e),
@@ -1305,7 +1337,8 @@ def finish_close(cfg, state: dict, project_cfg: dict, prepared: PreparedClose, *
         if merged != prepared.head:
             return _park("base_moving", f"merged {merged[:10]} != gated HEAD {prepared.head[:10]}",
                          "CLOSING", events, no_auto=True, **extra)
-        _record_cadence_merge(cfg, state, project_cfg, root, target_sha, merged, events)
+        _record_cadence_merge(cfg, state, project_cfg, root, target_sha, merged, events,
+                              gate_run)
         _run_post_cmds(mcfg.get("post_cmds"), root, events)
         if mcfg.get("push_after_merge"):
             try:

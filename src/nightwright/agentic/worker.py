@@ -27,7 +27,7 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import asdict
 from pathlib import Path
 
@@ -1191,8 +1191,9 @@ def _run_gates(cfg, h: dict, job: Path, frames: _Frames, cancel: threading.Event
                "NW_CONFIG_DIR": str(cfg.get("config_dir") or ""), **G.tmp_env(tmp)}
         ph = {"worktree": str(tree), "base": base["name"], "spec_id": h["spec_id"],
               "campaign": h["campaign"]}
-        results, cut = [], False
+        results, cut, END = [], False, object()
         from . import cgroup_oom as CO
+        from . import gate_groups as GG
         from . import gate_resources as GR
         per_gate = (payload.get("resources") or {}).get("gates") or {}
         # SPEC-0509: the job's request (an older coordinator sends none: the gates' defaults);
@@ -1202,39 +1203,78 @@ def _run_gates(cfg, h: dict, job: Path, frames: _Frames, cancel: threading.Event
         # (`SLURM_JOB_ID`: scripts tell "inside Slurm" by it); a local job passes none
         slurm = GR.slurm_env(os.environ) if ex.name == "slurm" else {}
         env.update(slurm)
-        env.update(GR.sizing_env(req, slurm))
+        sizing = GR.sizing_env(req, slurm)
+        env.update(sizing)
+        gates = [{**g, GR.REQUEST_KEY: per_gate[g["name"]]} if g["name"] in per_gate else g
+                 for g in payload["gates"]]     # SPEC-0504: the coordinator's request
+        steps = GG.steps(gates)
+        grouped = any(len(s) > 1 for s in steps)
+        # SPEC-0714: what a parallel group shares; without Slurm no more than the machine has
+        cpus = int(sizing["NW_GATE_CPUS"])
+        budget = (cpus if slurm else min(cpus, os.cpu_count() or cpus),
+                  int(sizing["NW_GATE_MEM_MB"]))
+        single = GR.job_request(gates, cfg, time_s=0, parallel=False)
+
+        def run_one(gate, cut=None):
+            """One gate -> its result, or None when the job was cancelled before it."""
+            if cancel.is_set():
+                return None
+            stem = f"{seq:03d}-{gate['name']}"
+            genv = env
+            if grouped:                         # its own share, not the whole allocation
+                own = GR.gate_request(gate, cfg) if cut is not None else single
+                genv = {**env, **GR.sizing_env({"cpus": min(own["cpus"], budget[0]),
+                                                "mem_mb": min(own["mem_mb"], budget[1])})}
+            kw = {}
+            if cut is not None:
+                gate, kw = {**gate, G.SHARED_KEY: True}, {"cut": cut}
+            oom0 = CO.oom_kills()       # SPEC-0515: the job cgroup's OOM kills so far
+            r = G.run_gate_with_retries(gate, tree, genv, out / f"{stem}.log", ph,
+                                        log_rel=f"gates/{stem}.log", stop=cancel,
+                                        deadline=deadline, **kw)
+            return CO.classify(r, oom0)         # SIGKILLed while the counter rose: `oom`
+
+        def run_step(step):
+            if len(step) == 1:
+                yield run_one(step[0])
+                return
+            needs = [(r["cpus"], r["mem_mb"]) for r in (GR.gate_request(g, cfg) for g in step)]
+            yield from GG.run(step, needs, budget, run_one)
+
         # SPEC-0346: the child env is the dict above. Set on the gates module, not as a
         # keyword, so the call stays the signature an in-run abort's stand-in already has.
         token = G._GATE_INHERIT_ENV.set(False)
         try:
             with DiskGuard(cfg, job, cancel) as guard:
-                for gate in payload["gates"]:
+                for step in steps:
                     if cancel.is_set():
                         cut = True
                         break
-                    stem = f"{seq:03d}-{gate['name']}"
-                    frames.stage = f"gate:{gate['name']}"
-                    if gate["name"] in per_gate:    # SPEC-0504: the coordinator's request
-                        gate = {**gate, GR.REQUEST_KEY: per_gate[gate["name"]]}
-                    oom0 = CO.oom_kills()   # SPEC-0515: the job cgroup's OOM kills so far
-                    try:
-                        r = G.run_gate_with_retries(gate, tree, env, out / f"{stem}.log", ph,
-                                                    log_rel=f"gates/{stem}.log", stop=cancel,
-                                                    deadline=deadline)
-                    except Exception:
-                        # SPEC-0388: the kill can land while the gate call is still on the
-                        # stack. The error frame must say `disk`, not `gate:<name>`.
-                        if guard.aborted:
-                            frames.stage = "disk"
-                            raise DiskAbort(errno.ENOSPC, guard.aborted) from None
-                        raise
-                    if guard.aborted:           # SPEC-0388: killed for the host's sake
-                        frames.stage = "disk"
-                        raise DiskAbort(errno.ENOSPC, guard.aborted)
-                    r = CO.classify(r, oom0)    # SIGKILLed while the counter rose: `oom`
-                    results.append(r)
-                    frames.stage = "frame"
-                    frames.emit("gate", result=asdict(r), files=gate_files(out, stem))
+                    stage = "gate:" + "+".join(g["name"] for g in step)
+                    with closing(run_step(step)) as got:
+                        while True:
+                            frames.stage = stage
+                            try:
+                                r = next(got, END)
+                            except Exception:
+                                # SPEC-0388: the kill can land while the gate call is still on the
+                                # stack. The error frame must say `disk`, not `gate:<name>`.
+                                if guard.aborted:
+                                    frames.stage = "disk"
+                                    raise DiskAbort(errno.ENOSPC, guard.aborted) from None
+                                raise
+                            if r is END:
+                                break
+                            if guard.aborted:       # SPEC-0388: killed for the host's sake
+                                frames.stage = "disk"
+                                raise DiskAbort(errno.ENOSPC, guard.aborted)
+                            if r is None:           # cancelled before this one started
+                                cut = True
+                                continue
+                            results.append(r)
+                            frames.stage = "frame"
+                            frames.emit("gate", result=asdict(r),
+                                        files=gate_files(out, f"{seq:03d}-{r.name}"))
                 if guard.aborted:
                     frames.stage = "disk"
                     raise DiskAbort(errno.ENOSPC, guard.aborted)

@@ -2,13 +2,15 @@
 
 A gate may declare `resources: {cpus, mem, licenses}` in `.nw/project.yaml`; what it leaves out
 comes from the per-kind defaults below (overridable per host by
-`agentic.gates.resource_defaults`). A worker job runs its gates one after another, so its
-request is the max of their cpus and memory, the union of their licenses and the job's existing
-timeout. Requests are recorded in every gate record next to what the gate used (`gates.py`),
+`agentic.gates.resource_defaults`). A worker job runs its gates one after another, a parallel
+group (SPEC-0714) as one step, so its request is the largest step's cpus and memory, the union
+of the licenses and the job's existing timeout. Requests are recorded in every gate record next to what the gate used (`gates.py`),
 and are what a Slurm executor asks for (SPEC-0510)."""
 from __future__ import annotations
 
 import re
+
+from . import gate_groups as GG
 
 MEM_RE = re.compile(r"^\d+(\.\d+)?[MG]\Z")
 LICENSE_RE = re.compile(r"^[a-z][a-z0-9_]*(:\d+)?\Z")
@@ -106,22 +108,27 @@ def persona_request(cfg=None) -> dict:
     return {"cpus": int(d["cpus"]), "mem_mb": mem_mb(d["mem"]), "licenses": {}}
 
 
-def job_request(gates: list, cfg=None, time_s: int | None = None) -> dict:
+def job_request(gates: list, cfg=None, time_s: int | None = None, *,
+                parallel: bool = True) -> dict:
     """The request of one worker job that runs `gates` in sequence: max cpus and memory, the
-    union of licenses (max count per name), `time_s` (given, else the coordinator's own
+    union of licenses (max count per name), where a parallel group (SPEC-0714) counts as one
+    gate that needs the sum of its members (`parallel=False`: no gate overlaps another), `time_s` (given, else the coordinator's own
     deadline for such a job: `remote_gates.job_timeout_s` + `RUN_TIMEOUT_MARGIN_S`), and each
     gate's own request under `gates`."""
     per = {g["name"]: gate_request(g, cfg) for g in gates if isinstance(g, dict) and g.get("name")}
+    named = [g for g in gates if isinstance(g, dict) and g.get("name")]
+    each = [[per[g["name"]] for g in step]
+            for step in (GG.steps(named) if parallel else [[g] for g in named])]
     lic: dict[str, int] = {}
-    for r in per.values():
-        for name, n in r["licenses"].items():
-            lic[name] = max(lic.get(name, 0), n)
+    for step in each:
+        for name in {n for r in step for n in r["licenses"]}:
+            lic[name] = max(lic.get(name, 0), sum(r["licenses"].get(name, 0) for r in step))
     if time_s is None:
         from . import remote_gates as RG        # lazy: remote_gates imports gates
         time_s = int(RG.job_timeout_s(cfg or {}, gates) + RG.RUN_TIMEOUT_MARGIN_S)
     empty = _defaults(cfg)["default"]
-    return {"cpus": max((r["cpus"] for r in per.values()), default=int(empty["cpus"])),
-            "mem_mb": max((r["mem_mb"] for r in per.values()), default=mem_mb(empty["mem"])),
+    return {"cpus": max((sum(r["cpus"] for r in s) for s in each), default=int(empty["cpus"])),
+            "mem_mb": max((sum(r["mem_mb"] for r in s) for s in each), default=mem_mb(empty["mem"])),
             "licenses": lic, "time_s": int(time_s), "gates": per}
 
 
