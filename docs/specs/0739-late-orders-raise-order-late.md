@@ -57,6 +57,13 @@ The lock order is always orders lock, then events lock. Any failure is logged an
 the tick nor a follower; a failure on one order does not stop the others. An event is appended
 before the register is saved, so a crash between the two can repeat an event but not lose it.
 
+Per-part state (`idle_since`, blocker release time, first forecast, fired keys) is kept outside
+`parts`, which `refresh` rebuilds. It is kept per order under a **part key**: the part's idea id
+(its own, or its spec's `source_idea`), else spec id, else node. It is carried over when a part's
+idea gets a spec and when its order is folded into an epic order. Parts of one order that share an
+idea are keyed by spec id, else node, and the one with the lowest spec id takes over the state
+stored under the idea.
+
 ### 2. Progress
 
 Each part has an `idle_since`. It is **late** when `now - idle_since >= 900 s`, or when `now` is
@@ -69,6 +76,11 @@ past its first forecast. It **progresses** while `now - idle_since < 900 s`.
   `run.start`, `run.end`, `gate` or `backlog` that turns ready, or the merge. `wait` events are not
   milestones. A part with no campaign counts from when it became eligible (section 4) or was first
   seen.
+  `idle_since` is never earlier than the time the part's last blocker was released (the blocker
+  merged or left the close train, or the `after` entry was removed); for a part that had a blocker,
+  the 900 s start there. The register stores this time when an evaluation first sees the part
+  unblocked, unless the ledger gives it. A part had a blocker when the register or the ledger's
+  last `backlog` event says so.
 - **Repeated test.** When the campaign's last two failed gates share a failing test id, the part
   does not progress even while something runs, and `idle_since` is the second failure. "Failed
   gates" are `gate` ledger events with `ok: false` since the last passing one, without
@@ -105,14 +117,17 @@ lowest spec id first, then parts without a spec in Breakdown order.
 
 ### 5. Reasons
 
-The first row that matches a late part wins.
+The first row that matches a late part wins. A part that progresses (by its own clock or a needed
+blocker's verdict) and is past its first forecast matches only `past_forecast`; every other row
+applies only to a part that does not progress (`idle_since` 900 s old or more, or a repeated
+test).
 
 | `reason` | Matches | `cause` | `subject` |
 |---|---|---|---|
-| `waiting_human` | the park is the human's (`park_view` owner or the conductor brief's `who` is `human`), an escalation is open, a human holds it, or a person abandoned its campaigns (`abandoned_by: human`) | `parked` if parked, else `other` | park or escalation id, else part id |
+| `waiting_human` | the park is the human's (`park_view` owner or the conductor brief's `who` is `human`), an escalation is open, a human holds it, or a person abandoned its campaigns (`abandoned_by: human`) | `parked` if parked, else `other` | park or escalation id, else part key |
 | `unfiled_remainder` | part is `unfiled` | `other` | part title |
-| `not_queued` | part is `not_queued` | `other` | idea or spec id |
-| `red_main` | `redmain.holding` holds its close | `merge_held` | episode number |
+| `not_queued` | part is `not_queued` | `other` | part key |
+| `red_main` | the part's campaign has finished its work and is waiting to close (closing, or in the close train), and `redmain.holding` returns a reason for it | `merge_held` | episode number |
 | `not_served` | part is `merged`: the dashboard server is stopped or does not serve the commit | `other` | merged sha (spec id when unknown) |
 | `merge_held` | closing, with a `merge_held` wait other than the red base | `merge_held` | wait detail, else `close` |
 | `repeat_test` | the repeated test of section 2 | `other` | the test id, one event per shared id |
@@ -120,8 +135,8 @@ The first row that matches a late part wins.
 | `unneeded_wait` | section 3 | `dependency` | blocker id |
 | `no_slot` | waiting for a campaign or gate slot, or queued and ready with all slots busy | `campaign_slot` or `gate_slot` | `campaign` or `gate` |
 | `parked` | any other park | `parked` | park reason |
-| `past_forecast` | past its first forecast | cause of the wait in force, else `other` | part id |
-| `stalled` | anything else | cause of the wait in force, else `other` | campaign id, else part id |
+| `past_forecast` | past its first forecast | cause of the wait in force, else `other` | part key |
+| `stalled` | anything else | cause of the wait in force, else `other` | campaign id, else part key |
 
 Every `cause` is a key of `waits.CAUSES`.
 
@@ -137,8 +152,8 @@ Every `cause` is a key of `waits.CAUSES`.
 Both are in `EVENT_TYPES` and have the rule `wake` in `quiet.RULES`: they are never held in a
 digest.
 
-**Once.** The register keeps the fired keys per order: (part, reason, subject). A key does not fire
-again while the lateness lasts. When the part progresses, its keys are cleared, so a new stall
+**Once.** The register keeps the fired keys per order: (part key of section 1, reason, subject). A
+key does not fire again while the lateness lasts. When the part progresses, its keys are cleared, so a new stall
 fires again. `past_forecast` keys ignore the subject and are never cleared.
 
 ### 7. Epic orders that predate this
@@ -170,13 +185,17 @@ opened later are confirmed.
       second failure, also while a run is in flight.
 - [ ] A part behind a needed blocker is silent while the blocker progresses, and otherwise takes
       its verdict; a blocker in the same order gives one event, not two. An agent-set `after`
-      without a declared dependency gives `unneeded_wait`.
+      without a declared dependency gives `unneeded_wait`. A part whose blocker has just merged
+      raises nothing for 15 minutes unless past its first forecast.
 - [ ] A part with no campaign is late only when its `depends_on` is merged, one per order at a
       time in the order of section 4.
 - [ ] Each reason of section 5 is raised with its cause and subject, the first match wins, and
       `not_served` carries the action text.
 - [ ] The first forecast is stored once; passing it raises `past_forecast` at most once per part.
-- [ ] A key fires once while the lateness lasts and fires again after progress and a new stall.
+- [ ] A key fires once while the lateness lasts and fires again after progress and a new stall; a
+      part past its forecast that keeps progressing raises only `past_forecast`, once, over any
+      number of evaluations. A part whose idea gets a spec, or whose order is folded into an epic
+      order, keeps its stored forecast and fired keys.
 - [ ] A live order raises exactly one `order_live`; neither event is held in a digest.
 - [ ] Epic orders open at the first evaluation are reported once and raise no `not_queued` or
       `unfiled_remainder` until `nw order add` confirms them.
@@ -195,7 +214,13 @@ opened later are confirmed.
   `pytestmark = pytest.mark.fast`, a temporary data dir and an injected `now`:
   - progress: run and gate in flight and overdue, each milestone, `wait` events, the 900 s edge;
   - repeated test: shared and distinct ids, a passing gate in between, gates without ids;
-  - blockers: needed and unneeded, same order and outside it, a chain, a cycle;
+  - blockers: needed and unneeded, same order and outside it, a chain, a cycle; a blocker that
+    has just merged, evaluated before the runner admits the waiting part (nothing for 900 s);
+  - a part past its forecast that keeps progressing, while also matching the `runner_restart`,
+    `no_slot` or `merge_held` row, over repeated evaluations: only one `past_forecast`;
+  - with an open episode, a queued, a building and a parked campaign do not report `red_main`;
+  - part key: an idea part with a stored forecast and a fired key gets a spec, and then is folded
+    into an epic order; neither is stored or fired again;
   - no-campaign parts: unmet `depends_on`, one at a time, both orderings;
   - a table test with each reason, its cause, subject and precedence;
   - first forecast stored once; once-only, clearing and re-firing; `past_forecast` once;
