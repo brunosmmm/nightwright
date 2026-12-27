@@ -59,8 +59,9 @@ withdraws the record.
   values.
 - `--option` and `--recommend` are accepted with `--needs-user yes`, checked as for a question.
   `--cause` stays for questions only.
-- The stored message carries `needs_user`, and `options` and `recommendation` when given
-  (`mailbox.send` gains `needs_user`).
+- The stored message carries `needs_user`, `options` and `recommendation` when given, and
+  `covered_by` and `covered_campaigns` when a named record covers it (§3). `mailbox.send` gains
+  the matching arguments.
 - With `yes`, the text line and `--json` (`escalations: [ids]`) name the records opened or joined.
   When none is, because every campaign is already covered (§3), they say so.
 
@@ -70,7 +71,8 @@ was written names the record in the error; a retry joins it.
 ### 2. The record (`agentic/steward_questions.py`)
 
 `ASKS = "steward_asks"`, filed with `plan_escalate` / `apply_escalate`: no campaign,
-`project=<P>`, `frm=steward:<P>`, `topic="scope"` (human-only), `another=True`. The reply's parked
+`project=<P>`, `frm="conductor"` as for `steward_silent` (the `steward` field names the steward),
+`topic="scope"` (human-only), `another=True`. The reply's parked
 campaigns are grouped by cause, one record per (`<P>`, cause). The cause is `_park_cause` of the
 campaign: a pending question's `cause_key`, else `cause_of(reason, detail)`.
 
@@ -99,7 +101,15 @@ sends create one record.
 
 - A campaign with its own live open escalation (`escalations.open_for`) is left out.
 - When the reply text names an open human-only record without a campaign (`ESC-NNNN`) whose kind is
-  neither `steward_silent` nor `steward_asks`, for example a deferral, nothing is filed.
+  neither `steward_silent` nor `steward_asks`, for example a record from
+  `nw queue escalate --idea/--spec`, nothing is filed. A deferral belongs to its campaign, so the
+  first bullet covers it; other campaigns of the reply are filed as usual.
+- The `yes` message of such a reply is stored with `covered_by: ESC-NNNN` (the first such record the
+  text names) and `covered_campaigns`: the campaigns §2 would have listed. While that record is
+  open, or once it is answered after the park, `_settled` counts those campaigns as settled: the
+  tick files no `steward_silent` record for them, and an open one drops them (withdrawn by `tick`
+  when empty). When that record is withdrawn they are no longer settled, and the question still
+  pending is handed over again after its deadline.
 - **An open `steward_asks` record of the same cause** takes the new campaigns and question ids, with
   no second notification. A reply text not yet in `asked` is appended to it on a new line, and
   `after_seq` is advanced. When the reply brings `--option` values or a recommendation that differ
@@ -130,15 +140,17 @@ Everything SPEC-0718 does with `steward_silent` records covers `steward_asks` to
 - **Shown:** `park_view`, `parked.handover`, `waits_for` and the inbox already read
   `silent_record` and the record's `campaigns`. While open the owner is `human` and there is one
   card; once answered it is `conductor` with the `answered` marker. A human hold still wins.
-- **Answered:** unchanged from SPEC-0718: `escalation_answered` carries `campaigns`, the steward is
-  mailed, and the record is not filed again by the tick for the same park.
+- **Answered:** as in SPEC-0718: `escalation_answered` carries `campaigns`, the conductor applies
+  the answer to each listed campaign still parked, the steward gets exactly one mail, and the
+  record is not filed again by the tick for the same park.
 
 ### 5. Skill
 
 `skills/nw-steward/SKILL.md` states the rule: every reply about a parked campaign carries
 `--needs-user yes|no`; `yes` when anything waits on the user, with `--option` and `--recommend`
 where there is a choice; it opens the dashboard card; send `no` once the wait is over. After a
-deferral, the reply uses `yes` and names the `ESC-NNNN`. Its reply command examples show the flag.
+deferral or any `nw queue escalate` record, the reply uses `yes` and names the `ESC-NNNN`. Its
+reply command examples show the flag.
 
 ## Alternatives considered
 
@@ -160,14 +172,18 @@ deferral, the reply uses `yes` and names the `ESC-NNNN`. Its reply command examp
 - [ ] Two causes give two records; a second `yes` reply for one cause joins the record without a
       second notification; differing options replace it; concurrent sends leave one.
 - [ ] No record duplicates an open one: a campaign with its own open escalation is left out, a
-      named deferral files nothing, and an open `steward_silent` record is replaced.
+      named open human record without a campaign files nothing and a later tick past the deadline
+      files no `steward_silent` record for them, and an open `steward_silent` record is replaced.
+- [ ] When that named record is withdrawn, a later tick past the deadline hands the pending
+      question to the human.
 - [ ] A `yes` reply does not count as an answer under SPEC-0718, and the tick files no
       `steward_silent` record for a campaign a `steward_asks` record lists.
 - [ ] An earlier `answer` mail does not withdraw a `steward_asks` record; a later `no` reply does.
 - [ ] Pruning one of two campaigns keeps the reply text in `question`; a later parked campaign with
       a pending ask of the cause joins; an empty record is withdrawn.
 - [ ] While open, `park_view` and the parked drilldown give owner `human` and the inbox shows one
-      card; once the human answers, the owner is `conductor` and the event carries `campaigns`.
+      card; once the human answers, the owner is `conductor`, the event carries `campaigns` and the
+      steward gets one mail saying the conductor applies it.
 - [ ] The `nw-steward` skill states the flag rule and its reply examples carry the flag.
 
 ## Test plan
@@ -180,12 +196,14 @@ deferral, the reply uses `yes` and names the `ESC-NNNN`. Its reply command examp
   - `test_yes_reply_files_steward_asks_record` (all fields, default and given options, record
     present when the mail is stored)
   - `test_one_record_per_cause_join_and_replace` (two causes, join, differing options, two threads)
-  - `test_yes_reply_does_not_duplicate_open_human_record` (own escalation, named deferral, open
-    `steward_silent`)
+  - `test_yes_reply_does_not_duplicate_open_human_record` (own escalation; open `steward_silent`;
+    a named open record without a campaign: nothing filed, `tick` past the deadline files no
+    `steward_silent` record, and after the record is withdrawn `tick` files one)
   - `test_yes_reply_is_not_an_answer`
   - `test_earlier_answer_does_not_withdraw_asks_record` and `test_later_no_reply_withdraws`
   - `test_prune_one_of_two_keeps_reply_text` (also join of a later campaign and empty withdrawal)
-  - `test_asks_record_shown_to_human` (`park_view`, `parked.handover`, `park_entries`, answered)
+  - `test_asks_record_shown_to_human` (`park_view`, `parked.handover`, `park_entries`, answered;
+    exactly one mail to the steward, ending `The conductor applies it.`)
 - `tests/test_skills.py`: assert the `nw-steward` skill names `--needs-user yes|no`.
 - `python3 tools/test_tiers.py --check` exits 0.
 - **Manual verification:** none beyond the tests; no new page or layout.
