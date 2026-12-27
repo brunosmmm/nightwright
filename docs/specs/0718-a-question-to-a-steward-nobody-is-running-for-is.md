@@ -58,15 +58,25 @@ A steward is **followed** when `events.reader_holder(cfg, "mailbox:steward:<P>")
 prints `nobody is following steward:<P>` and the wake result after the usual line. With `--json`
 the output gains `reader: {followed, woken, why}`. The message is stored and the exit status is 0.
 
-**Wake** (new `agentic/steward_wake.py`). A running session is one registered under `steward:<P>`
-(`conductor_cost.sessions`) whose `claude_pid` is alive; the newest is tried first. It is woken only
-through herdr: `conductor_cost.herdr_panes(cfg)["steward:<P>"]` must name that `session_id`, and
-`herdr pane process-info` must show that pid in the pane. Then `herdr.pane_run_args` types one line:
+**Registration.** The wake needs the session's `claude_pid`, which no steward path records today:
+`mailbox.follow` calls only `record_herdr_pane`, and `nw launch` and `conductor-session add` register
+with an empty env. So `mailbox.follow` for a `steward:<P>` address also registers the session, with
+`conductor_cost.record_session(cfg, addr)` and the real environment, so the row carries
+`CLAUDE_CODE_SESSION_ID` and `CLAUDE_PID`. When a row for that session already exists (written by
+`nw launch` with no pid), its `claude_pid` is filled in, or replaced after a resume (`refresh=True`,
+`extra={"claude_pid": …}`). Without a numeric `CLAUDE_PID` no `extra` is passed, so a known pid is
+not erased. A failed registration never stops the follower.
+
+**Wake** (new `agentic/steward_wake.py`). The session to wake is the one named by
+`session_id` in `conductor_cost.herdr_panes(cfg)["steward:<P>"]`, the placement its last follower
+left; that follower having stopped is expected. It is woken only when its row in
+`conductor_cost.sessions(cfg, "steward:<P>")` has a live `claude_pid` and `herdr pane process-info`
+shows that pid in the pane. Then `herdr.pane_run_args` types one line:
 `nw: <msg_id> is waiting for steward:<P>. Arm the mailbox follower (/nw-steward) and answer it.`
-The message text is never typed. Any other case (no registered live session, no matching pane, no
-herdr, a failed call) types nothing and returns `woken: false` with the reason. A session that only
-happens to have its directory in the project is left alone, since it may be doing other work.
-`agentic.steward_wake: false` turns typing off.
+The message text is never typed. Any other case (no placement, no registered live session, a pid not
+in the pane, no herdr, a failed call) types nothing and returns `woken: false` with the reason. A
+session that has never followed the mailbox, or only happens to have its directory in the project,
+is left alone. `agentic.steward_wake: false` turns typing off.
 
 ### 2. The question carries what the human will need
 
@@ -133,8 +143,21 @@ human answered or withdrew is not filed again for the same park.
 
 ### 5. Showing whom a park waits for
 
-`park_view` returns owner `human` for a campaign listed in an open `steward_silent` record, and
-`conductor` with the `answered` marker once that record is answered. `queue_payload` and
+One helper, `steward_questions.silent_record(cfg, cid, parked_at)`, looks up the record: an open
+`steward_silent` record whose `campaigns` lists the campaign, else one answered at or after
+`parked_at`. `answered_park` cannot do this, since it covers only `human_decision` parks with a
+campaign-bound record.
+
+`park_view` returns owner `human` while the record is open, and `conductor` with the `answered`
+marker once it is answered, whatever the park reason.
+
+The parked drilldown does not go through `park_view`, so `dashboard/parked.handover` and `waits_on`
+use the same helper. While the record is open, `handover` returns owner `human`, `waits_on: you` and
+the record as `question`. Once it is answered, it returns owner `conductor`, `waits_on: conductor`
+and `answered: <ESC id>`, even when the last decision says the park waits for the steward. A human
+hold still wins over both.
+
+`queue_payload` and
 `dashboard_payload` add to each parked row:
 
 `waits_for: {who, followed, asks_human_at, escalation_id}`
@@ -172,9 +195,11 @@ to each. `skills/nw-steward/SKILL.md`: answer with `--re`.
 
 - [ ] Sending a question to an unfollowed steward says so at once, in text and `--json`; a followed
       one prints nothing extra.
-- [ ] A registered live steward session in a matching herdr pane receives exactly one wake line;
-      a dead session, a pane that does not match, no herdr, or `steward_wake: false` types nothing
-      and reports why.
+- [ ] Running `nw mailbox follow` for a steward records the session's `claude_pid`, also on a row
+      `nw launch` wrote without one.
+- [ ] After its follower stops, a live steward session in a matching herdr pane receives exactly one
+      wake line; a dead session, a pane that does not match, no herdr, or `steward_wake: false`
+      types nothing and reports why.
 - [ ] A park question unanswered for 600 s yields one open human-only escalation with the
       question's options and recommendation; with work waiting behind it, after 300 s.
 - [ ] An `ask_steward` or `wait --waits-on steward` decision without a mail starts the same clock.
@@ -188,6 +213,9 @@ to each. `skills/nw-steward/SKILL.md`: answer with `--re`.
       kind `steward_silent` is ever auto-applied.
 - [ ] `nw queue status` and the dashboard show, for each parked item, whom it waits for and whether
       that reader is followed.
+- [ ] The parked drilldown of a campaign listed in a `steward_silent` record says it waits for the
+      human while the record is open and for the conductor once it is answered, matching
+      "Needs you".
 - [ ] Both skills say what §6 says.
 
 ## Test plan
@@ -196,6 +224,12 @@ to each. `skills/nw-steward/SKILL.md`: answer with `--re`.
   `pytestmark = pytest.mark.fast`, a temporary data dir, injected clock and a fake herdr client:
   - send to a followed and an unfollowed steward (the follower is held with `events.reader_lock`);
   - each wake case, asserting the exact calls made;
+  - a session that only ran the mailbox follower, and one created by `nw launch`'s registration and
+    then followed, are both woken after the follower stops; `mailbox.follow` writes the registry and
+    placement from a patched environment, and the test seeds no `claude_pid`;
+  - `dashboard/parked.handover` for an open and for an answered record, on a park that is not
+    `human_decision` and whose last decision is `wait` with `waits_on: steward`: owner, `waits_on`,
+    `question` and `answered`;
   - both deadlines, a chained dependency, `steward_answer_s: 0`, and each excluded park;
   - replay of the 2026-12-26 case: three parks, one cause, one record, a fourth joins;
   - grouping by derived cause key when `--cause` is absent, and different causes staying apart;
@@ -204,9 +238,9 @@ to each. `skills/nw-steward/SKILL.md`: answer with `--re`.
   - `queue_payload` and `dashboard_payload` rows, `park_entries` exclusion, and campaign state
     unchanged throughout.
   - `python3 tools/test_tiers.py --check` exits 0.
-- **Manual verification:** with the real `herdr` binary, register a steward session in a pane, stop
-  its mailbox follower, send a question, and confirm the line is submitted to that session and the
-  session arms the follower. On a scratch queue with `steward_answer_s: 60`, leave a park question
+- **Manual verification:** with the real `herdr` binary, start a steward session in a pane, let it
+  arm its mailbox follower, confirm its registry row has a `claude_pid`, stop the follower, send a
+  question, and confirm the line is submitted to that session and the session arms the follower. On a scratch queue with `steward_answer_s: 60`, leave a park question
   unanswered, check the card and `nw queue status`, then answer as the steward and check that the
   card goes.
 - **Regression guard:** existing mailbox, escalation, park view and dashboard inbox tests pass at
