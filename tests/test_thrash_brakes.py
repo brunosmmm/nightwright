@@ -1,6 +1,7 @@
 """SPEC-0468: usage pause, adversarial follow-ups, resume targets, one loop
 auto-resume, and a cursor review-round budget."""
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 from nightwright.agentic import events as EV
@@ -332,3 +333,12 @@ def test_operate_page_names_the_restricted_parks_with_their_resume_targets():
         assert f"`{park}`" in para
         assert target in para
     assert "abandon" in para
+
+
+def test_judgement_undone_park_and_its_conductor_row():                          # SPEC-0719
+    assert "judgement_undone" in Q.PARK_REASONS
+    assert Q.RESUME_ALLOWLIST["judgement_undone"] == ("GATING",)
+    skill = Path(__file__).parents[1] / "skills" / "nw-conduct" / "SKILL.md"
+    [row] = [ln for ln in skill.read_text().splitlines()
+             if ln.startswith("| `parked.judgement_undone` |")]
+    assert "do not resume" in row and "undo-judgement" in row

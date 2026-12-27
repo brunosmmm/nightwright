@@ -498,11 +498,16 @@ def auto_decisions_view(cfg, *, project=None, include_terminal=False) -> dict:
         s, problems = AD.effective(cfg, name)
         return {"project": name, "settings": s, "problems": problems}
     rows = []
-    for st in store.list_campaigns(cfg, include_terminal=include_terminal):
-        if records(st) and (not project or st.get("project") == project):
+    from . import park_apply as PA                  # it imports this module
+    from .queue import TERMINAL_STATES
+    for st in store.list_campaigns(cfg, include_terminal=True):
+        # SPEC-0719: an applied entry is listed whatever the campaign's state
+        shown = include_terminal or st.get("state") not in TERMINAL_STATES
+        if (PA.entries(st) or (shown and records(st))) \
+                and (not project or st.get("project") == project):
             rows.append({"campaign": st["id"], "spec_id": st.get("spec_id"),
                          "project": st.get("project"), "state": st.get("state"),
-                         "judgements": records(st)})
+                         "judgements": records(st), "applied": PA.listing(cfg, st)})
     return {"schema": "nw.queue.auto_decisions.v1", "host": block(None),
             "projects": [block(n) for n in names], "campaigns": rows}
 
@@ -518,6 +523,8 @@ def view_lines(view: dict) -> list[str]:
         out.append(f"{row['campaign']} {row['spec_id'] or ''} ({row['project']}, {row['state']})")
         for rec in row["judgements"]:
             out += [f"  {line}" for line in describe(rec)]
+        from . import park_apply as PA
+        out += [f"  {line}" for line in PA.lines(row.get("applied") or [])]
     if not view["campaigns"]:
         out.append("no judgements")
     return out

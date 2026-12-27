@@ -96,7 +96,9 @@ def validate_request(kind, rule, rationale, by) -> dict:
     if not isinstance(rule, str) or not RULE_RE.match(rule):
         raise ValueError(f"bad rule id {rule!r}: expected <event>[.<qualifier>] matching "
                          f"{RULE_RE.pattern}")
-    if not isinstance(by, str) or not BY_RE.match(by):
+    # SPEC-0719: the park judge's apply and undo are a person's, and are on record
+    person = by == "human" and rule.startswith("park_judge.")
+    if not isinstance(by, str) or not (BY_RE.match(by) or person):
         raise ValueError(f"bad --by {by!r}: conductor, queue or steward:<P>")
     rationale = (rationale or "").strip()
     if not rationale:

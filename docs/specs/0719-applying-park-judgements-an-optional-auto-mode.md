@@ -2,7 +2,7 @@
 id: SPEC-0719
 title: "Applying park judgements by hand: apply and undo the park judge's implement and defer choices"
 short_title: "Park judge, apply and undo"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -180,27 +180,27 @@ stop applying on that campaign.
 
 ## Acceptance criteria
 
-- [ ] Without an `apply-judgement --yes` run by a person, no judgement is applied, in every
+- [x] Without an `apply-judgement --yes` run by a person, no judgement is applied, in every
       `mode`; a tick applies nothing.
-- [ ] Each row of the *Apply check* table blocks with its code, a blocked attempt changes
+- [x] Each row of the *Apply check* table blocks with its code, a blocked attempt changes
       nothing, and `--by conductor` is blocked for apply and undo in `off` and `suggest` mode.
-- [ ] A park, spec, gate or review that changed after the judgement, including between check and
+- [x] A park, spec, gate or review that changed after the judgement, including between check and
       write, prevents the apply.
-- [ ] Each choice applies at most once per campaign, `defer` included, across restarts and after
+- [x] Each choice applies at most once per campaign, `defer` included, across restarts and after
       an undo.
-- [ ] An applied `defer` reaches close with `accept_postmerge` off and produces SPEC-0675's
+- [x] An applied `defer` reaches close with `accept_postmerge` off and produces SPEC-0675's
       records, section and follow-up ideas; it never defers an unmarked or ungranted criterion.
-- [ ] An applied `implement` enters `IMPLEMENTING` with the note; the queue changes no box,
+- [x] An applied `implement` enters `IMPLEMENTING` with the note; the queue changes no box,
       criterion, cost cap or loop counter; and `nw queue resume` of a `spec_status` park still
       allows only `CLOSING`.
-- [ ] Both commands write nothing without `--yes`, and undo accepts exactly `PARKED`, `QUEUED`,
+- [x] Both commands write nothing without `--yes`, and undo accepts exactly `PARKED`, `QUEUED`,
       `WAITING` and `HANDED_OFF` (record only).
-- [ ] A full undo with no other change restores the replaced park and, for `defer`, removes the
+- [x] A full undo with no other change restores the replaced park and, for `defer`, removes the
       grant, records and section lines and restores the spec status.
-- [ ] Any other change since apply, a spec-only or uncommitted one included, makes undo park
+- [x] Any other change since apply, a spec-only or uncommitted one included, makes undo park
       `judgement_undone`, which resumes only to `GATING` and is reviewed before close; the
       conductor skill and `operate.md` describe it.
-- [ ] Every apply and undo has its decision record and event, and `nw queue auto-decisions` and
+- [x] Every apply and undo has its decision record and event, and `nw queue auto-decisions` and
       `nw campaign show` list it with the judge's reason and its undo, a `defer` with the
       assertion words.
 
@@ -229,6 +229,40 @@ stop applying on that campaign.
 - **Regression guard:** `tests/test_park_judge.py`, `tests/test_postmerge_checks.py` and
   `tests/test_agentic_close.py` pass.
 
+### Test record (2026-12-27)
+
+- `tests/test_park_apply.py` (new, `fast`) passes. Added cases in `tests/test_agentic_events.py`
+  (the two events), `tests/test_completion.py` (the two commands) and
+  `tests/test_thrash_brakes.py` (park reason, resume target, conductor row).
+- Last run, 807 passed: those files and `test_park_judge`, `test_postmerge_checks`,
+  `test_agentic_close`, `test_skills`, `test_docs_two_pillars`, `test_agentic_decisions`,
+  `test_agentic_personas`, `test_dashboard_campaign`, `test_cli_startup`, `test_agentic_quiet`.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
+- The affected-test selection and the full suite were left to gating.
+- Manual verification, on scratch config, data dir and repos with `mode: suggest` and the real
+  backend (`claude-opus-5-5`, judge budget $1): both campaigns parked `spec_status` from a real
+  close and were judged `defer` ($0.18 and $0.10). First: `apply-judgement --yes`, the close
+  merged with the pending line and `status: done`, one follow-up idea was captured, and
+  `auto-decisions --all` showed the reason and undo. Second: applied, then `nw queue park
+  --reason`, then `undo-judgement --yes`: back to `spec_status`, spec `in-progress`, worktree
+  clean.
+
+### As shipped
+
+- Decision records were `conductor`, `queue` or `steward:<P>` only. `by: human` is now accepted
+  for `park_judge.*` rules and no others (`decisions.validate_request`).
+- `--by` defaults to `$NW_MAILBOX_ADDR`, then `human`, as on `nw queue resume`, so a conductor
+  session that omits it is still blocked.
+- "Changed since apply" is the net difference from the apply-time commit, the worktree and the
+  untracked files, plus what each later commit changed. A `defer`'s own record and undo commits
+  count only through the net difference.
+- A hold made by parking the campaign before an undo stays on the restored park.
+- `implement_post_merge_only` needs at least one named criterion.
+- The grant is read through `auto_decisions.accept_on`; its `close.postmerge` record names the
+  undo command instead of the setting.
+- `nw queue auto-decisions` lists a campaign with applied entries even when it is finished.
+- Also updated: the park table in `operate-reference.md` and the conductor's "Always held" list.
+
 ## Rollout / migration
 
 No state migration: `applied_judgements` and `judge_defer` are new and optional. A suggestion
@@ -256,11 +290,11 @@ recorded before this change can be applied if it is still current.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; affected automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; affected automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

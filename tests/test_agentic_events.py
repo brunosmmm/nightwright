@@ -768,6 +768,21 @@ def test_park_judged_is_projected(tmp_path):                                    
     assert hit["data"] == data
 
 
+@pytest.mark.parametrize("kind,data", [                                          # SPEC-0719
+    ("judgement_applied", {"choice": "defer", "cause": "c", "run_id": "r", "by": "human",
+                           "to": "CLOSING", "undo": "u"}),
+    ("judgement_undone", {"choice": "defer", "cause": "c", "run_id": "r", "by": "human",
+                          "manual_step": None}),
+])
+def test_judgement_events_are_projected(tmp_path, kind, data):
+    cfg = _cfg(tmp_path)
+    cid = _campaign(cfg, state="CLOSING")
+    _ev(cfg, cid, kind, data)
+    E.sync(cfg)
+    [hit] = [e for e in E.read_since(cfg, 0) if e["type"] == kind]
+    assert hit["data"] == data
+
+
 def test_cadence_event_keys_need_failing_only_when_red():
     """SPEC-0493: the `cadence` queue event carries `failing` when (and only when) ok is false."""
     from nightwright.agentic import schemas as SC

@@ -142,6 +142,31 @@ def _numbered(state: dict, spec_text: str, criteria: list[dict]) -> dict[int, di
     return {c["n"]: c for c in criteria if listed.get(c["n"]) is c}
 
 
+def _granted(state: dict, body: str) -> bool:
+    """SPEC-0719: an applied `defer` covers every unticked criterion."""
+    have = set((state.get("judge_defer") or {}).get("sha256") or [])
+    return all(c["sha256"] in have for c in PM.criteria(body) if not c["ticked"])
+
+
+def accept_on(cfg, state: dict, body: str | None = None) -> bool:
+    """Whether `accept_postmerge` counts as on for this campaign: the setting, or a
+    `judge_defer` grant (SPEC-0719). `body` is the spec's, read from the worktree when None."""
+    if effective(cfg, state.get("project"))[0]["accept_postmerge"]:
+        return True
+    if not state.get("judge_defer"):
+        return False
+    if body is None:
+        worktree = (state.get("repo") or {}).get("worktree")
+        rel = (state.get("spec") or {}).get("rel_path")
+        if not worktree or not rel:
+            return False
+        try:
+            body = _body((Path(worktree) / rel).read_text(encoding="utf-8"))
+        except (OSError, ValueError, yaml.YAMLError):
+            return False
+    return _granted(state, body)
+
+
 def mark_postmerge(cfg, state: dict, assessment):
     """A reviewer's `ac_assessment` with `post_merge: true` on each unmet entry that names only
     criteria the close may accept unticked, so that it makes no finding. `met` stays false.
@@ -150,7 +175,7 @@ def mark_postmerge(cfg, state: dict, assessment):
         return assessment
     out = [{k: v for k, v in e.items() if k != "post_merge"} if isinstance(e, dict) else e
            for e in assessment]
-    if not effective(cfg, state.get("project"))[0]["accept_postmerge"]:
+    if not accept_on(cfg, state):
         return out
     worktree = (state.get("repo") or {}).get("worktree")
     rel = (state.get("spec") or {}).get("rel_path")
@@ -247,7 +272,8 @@ def recompute(cfg, state: dict, worktree, rel: str, base: list[str], ledger_cmd:
     text = path.read_text(encoding="utf-8")
     cid = state["id"]
     old = state.get("deferrals") or []
-    on = effective(cfg, state.get("project"))[0]["accept_postmerge"]
+    setting = effective(cfg, state.get("project"))[0]["accept_postmerge"]
+    on = accept_on(cfg, state, _body(text))
     accepted = _accepted(path, text) if on else []
     if not accepted and not old:
         return
@@ -264,7 +290,7 @@ def recompute(cfg, state: dict, worktree, rel: str, base: list[str], ledger_cmd:
     if fresh:
         _save(cfg, state, old + fresh)
     # logged before the spec write and the commit, so that neither failing can lose it
-    _log_accepted(cfg, cid, fresh, events)
+    _log_accepted(cfg, cid, fresh, events, granted=not setting)
     want = [_render(r, cid) for r in records]
     drop = {_render(r, cid) for r in old} - set(base) - set(want)
     have = set(PM.ac_lines(text))
@@ -281,26 +307,29 @@ def recompute(cfg, state: dict, worktree, rel: str, base: list[str], ledger_cmd:
         _commit(worktree, rel, cid, ledger_cmd, events)
 
 
-def _log_accepted(cfg, cid: str, new: list[dict], events: list) -> None:
+def _log_accepted(cfg, cid: str, new: list[dict], events: list, *, granted=False) -> None:
     """One `by: queue` decision for the newly accepted records. No item lock may be held:
     `record` takes its own."""
     if not new:
         return
     keys = ", ".join(r["key"] for r in new)
+    why = (f"an applied park judge defer: {keys} left pending. Undo: before merge, "
+           f"`nw queue undo-judgement {cid} --yes`") if granted else (
+        f"accept_postmerge: {keys} left pending. Undo: before merge, set "
+        "accept_postmerge: false and re-run close")
     try:
         DEC.record(cfg, campaign=cid, by="queue", kind="other", rule="close.postmerge",
                    action=f"accept {keys} as post-merge checks",
-                   rationale=f"accept_postmerge: {keys} left pending. Undo: before merge, set "
-                             "accept_postmerge: false and re-run close; after merge, run the "
-                             "check and record it with `nw spec postmerge`, or revert the "
-                             "merge.")
+                   rationale=f"{why}; after merge, run the check and record it with "
+                             "`nw spec postmerge`, or revert the merge.")
     except (ValueError, OSError) as e:
         events.append(("finding", {
             "persona": "close", "severity": "major", "gate": "bookkeeping",
             "title": "post-merge decision not recorded", "detail": str(e), "files": []}))
 
 
-def _commit(worktree, rel: str, cid: str, ledger_cmd: str | None, events: list) -> None:
+def _commit(worktree, rel: str, cid: str, ledger_cmd: str | None, events: list,
+            message: str | None = None) -> None:
     paths = [rel]
     if ledger_cmd:
         git.run_regenerate(worktree, ledger_cmd)
@@ -308,9 +337,16 @@ def _commit(worktree, rel: str, cid: str, ledger_cmd: str | None, events: list) 
     git.git(worktree, "add", "--", *paths)
     if git.git(worktree, "diff", "--cached", "--quiet", "--", *paths, check=False).returncode == 0:
         return
-    message = f"nw({cid}): record post-merge checks"
+    message = message or f"nw({cid}): record post-merge checks"
     git.git(worktree, "commit", "-q", "-m", message, "--", *paths)
     events.append(("commit", {"sha": git.rev_parse(worktree), "message": message}))
+
+
+def recordable(path, text: str, base: list[str]) -> list[dict]:
+    """The criteria a close would write a record for (SPEC-0719)."""
+    covered = {e["key"] for e in PM.entries(_body(text))
+               if e["state"] != "passed" and e["line"] in base}
+    return [c for c in _accepted(Path(path), text) if c["key"] not in covered]
 
 
 def unbacked(state: dict, path, base: list[str]) -> list[str]:
@@ -405,4 +441,6 @@ def show_lines(cfg, state: dict) -> list[str]:
     out.append(f"park judge: {PJ.settings_text(settings)}")
     if PJ.latest(state):
         out += PJ.describe(PJ.latest(state))
+    from . import park_apply as PA                                      # SPEC-0719
+    out += PA.lines(PA.listing(cfg, state))
     return out

@@ -244,6 +244,12 @@ def test_queue_auto_decisions_completes_its_project():                          
     assert project._custom_shell_complete is C.complete_project
 
 
+@pytest.mark.parametrize("name", ["apply-judgement", "undo-judgement"])          # SPEC-0719
+def test_queue_judgement_commands_complete_their_campaign(name):
+    [campaign] = [p for p in cli.commands["queue"].commands[name].params if p.name == "campaign"]
+    assert campaign._custom_shell_complete is C.complete_campaign_id
+
+
 def test_required_shell_complete_names_wired():
     """Every CLI param whose name is in REQUIRED_SHELL_COMPLETE_NAMES must have a completer."""
     missing = C.missing_required_shell_completes()

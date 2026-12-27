@@ -170,6 +170,9 @@ EVENT_KEYS: dict[str, tuple[str, ...]] = {
     # SPEC-0710: a park judgement left `running`
     "park_judged": ("cause", "run_id", "choice", "status", "reason", "problems", "topic",
                     "escalation_id"),
+    # SPEC-0719: a person applied, or undid, a park judgement
+    "judgement_applied": ("choice", "cause", "run_id", "by", "to", "undo"),
+    "judgement_undone": ("choice", "cause", "run_id", "by", "manual_step"),
 }
 
 RUN_KEYS = ("schema", "campaign", "run_id", "persona", "model", "effort", "max_budget_usd",

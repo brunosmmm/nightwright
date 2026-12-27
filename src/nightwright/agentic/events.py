@@ -61,6 +61,8 @@ EVENT_TYPES = {
     "rebase_resolved": ("conflicts",),
     "park_judged": ("cause", "run_id", "choice", "status", "reason", "problems", "topic",
                     "escalation_id"),                              # SPEC-0710
+    "judgement_applied": ("choice", "cause", "run_id", "by", "to", "undo"),   # SPEC-0719
+    "judgement_undone": ("choice", "cause", "run_id", "by", "manual_step"),
     "runner_dead": ("active", "queued"),
     "lease_stale": ("pid", "heartbeat_age_s"),
     "run_overdue": ("persona", "run_id", "age_s", "timeout_s"),
@@ -666,6 +668,8 @@ def _project_ledger_event(ev: dict, st: dict, sett: dict, warned: bool):
         return "backlog", {"ready": ev.get("ready"), "blocked_by": ev.get("blocked_by") or []}
     if t == "park_judged":                                  # SPEC-0710: informational
         return "park_judged", {k: ev.get(k) for k in EVENT_TYPES["park_judged"]}
+    if t in ("judgement_applied", "judgement_undone"):      # SPEC-0719: informational
+        return t, {k: ev.get(k) for k in EVENT_TYPES[t]}
     if t == "rebase_resolved":                              # SPEC-0221
         return "rebase_resolved", {"conflicts": ev.get("conflicts") or [],
                                    "summary": ev.get("summary")}

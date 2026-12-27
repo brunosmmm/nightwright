@@ -39,6 +39,7 @@ from . import listview as LV
 from . import mailbox as M
 from . import project as P
 from . import decisions as DEC
+from . import park_apply as PA
 from . import park_judge as PJ
 from . import queue as Q
 from . import restart as RS
@@ -2115,6 +2116,78 @@ def attach(queue_group):
             return
         for line in PJ.view_lines(view):
             console.print(Text(line), highlight=False, soft_wrap=True)
+
+    def _judgement(cfg, action, campaign, by, do_write, as_json):
+        """SPEC-0719: preview or run one of the two commands; a blocked one exits 1."""
+        doc = {"schema": "nw.queue.judgement.v1", "action": action, "campaign": campaign,
+               "written": False, "blockers": []}
+        try:
+            run = PA.apply if action == "apply" else PA.undo
+            doc.update(run(cfg, campaign, by=_actor(cfg, by), write=do_write))
+        except PA.Blocked as e:
+            doc["blockers"] = e.codes
+            if as_json:
+                _dump_json(doc)
+                raise SystemExit(1)
+            raise click.ClickException("\n".join([str(e), *PA.blocked_hints(e.codes)]))
+        except (ValueError, OSError, GitError) as e:
+            raise click.ClickException(str(e))
+        if as_json:
+            _dump_json(doc)
+            return
+        done = doc["written"]
+        if action == "apply":
+            out = [f"{campaign}: {'applied' if done else 'would apply'} {doc['choice']} "
+                   f"({', '.join(doc['acs']) or 'no named criteria'}), resume to {doc['to']}",
+                   f"  judge's reason: {' '.join(str(doc.get('reason') or '').split())}",
+                   f"  undo: {doc['undo']}"]
+            if doc["choice"] == "defer":
+                out.insert(2, f"  {PJ.ASSERTION}")
+        elif doc["record_only"]:
+            out = [f"{campaign}: {'marked' if done else 'would mark'} the {doc['choice']} "
+                   "judgement undone (record only; the PR is not touched)",
+                   f"  manual step: {doc['manual_step']}"]
+        elif done:
+            out = [f"{campaign}: undid {doc['choice']}; PARKED {doc['park']}"]
+            if doc["changed"]:
+                out.append(f"  changed since apply: {', '.join(doc['changed'])}")
+            if doc["kept_records"]:
+                out.append(f"  records kept, accept_postmerge itself supports them: "
+                           f"{', '.join(doc['kept_records'])}")
+        else:
+            out = [f"{campaign}: would undo {doc['choice']} and return to the {doc['park']} park, "
+                   "or park judgement_undone (resume to GATING) if anything but the ledger "
+                   "changed since apply"]
+        if not done:
+            out.append("  nothing was written; pass --yes to do it")
+        for line in out:
+            console.print(Text(line), highlight=False, soft_wrap=True)
+
+    def _judgement_options(fn):
+        for opt in reversed((
+                click.argument("campaign", shell_complete=C.complete_campaign_id),
+                click.option("--by", type=click.Choice(["human", "conductor"]), default=None,
+                             help="who acts (default: $NW_MAILBOX_ADDR, then human); only a "
+                                  "human may"),
+                click.option("--yes", "do_write", is_flag=True, help="apply (default is dry-run)"),
+                click.option("--json", "as_json", is_flag=True,
+                             help="emit nw.queue.judgement.v1 JSON"),
+                click.pass_obj)):
+            fn = opt(fn)
+        return fn
+
+    @queue_group.command("apply-judgement")
+    @_judgement_options
+    def queue_apply_judgement(cfg, campaign, by, do_write, as_json):
+        """Apply the park judge's latest `implement` or `defer` suggestion (SPEC-0719). For a
+        person only."""
+        _judgement(cfg, "apply", campaign, by, do_write, as_json)
+
+    @queue_group.command("undo-judgement")
+    @_judgement_options
+    def queue_undo_judgement(cfg, campaign, by, do_write, as_json):
+        """Undo the latest applied park judgement (SPEC-0719). For a person only."""
+        _judgement(cfg, "undo", campaign, by, do_write, as_json)
 
     @queue_group.command("unqueued")
     @click.option("--project", shell_complete=C.complete_project, help="filter by project")

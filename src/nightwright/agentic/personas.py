@@ -1197,7 +1197,7 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
             model, model_alias = chosen_model, None
     from . import auto_decisions as _AD                      # SPEC-0675: "the request says so"
     if (is_rev or persona == "implementer" or p.role == "implementer") \
-            and _AD.effective(cfg, state.get("project"))[0]["accept_postmerge"]:
+            and _AD.accept_on(cfg, state):
         prompt = prompt.rstrip("\n") + "\n\n" + _AD.PROMPT_NOTE + "\n"
     fin = _EC.apply(cfg, effort=effort, model=model, pi_thinking=pi_thinking,
                     runner=spawn_runner or _R.resolve_runner(

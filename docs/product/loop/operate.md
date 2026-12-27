@@ -29,10 +29,26 @@ flowchart LR
 
 Every `nw queue` command that changes something is a dry run until you add `--yes`.
 
-Three parks limit where a resume can go; every other target is rejected, and abandon always works:
+Four parks limit where a resume can go; every other target is rejected, and abandon always works:
 `diverging_rework` (the spec is the problem) resumes only to `SPEC_WRITING`; `round_budget` (a
 cursor campaign spent its review rounds) resumes only to `SPEC_WRITING`, which starts a fresh
-budget; `spec_status` (close failed only because the spec is not `done`) resumes only to `CLOSING`.
+budget; `spec_status` (close failed only because the spec is not `done`) resumes only to `CLOSING`;
+`judgement_undone` (you undid an applied park judgement and work had changed since) resumes only to
+`GATING`, so the change is gated and reviewed before close.
+
+## Applying a park judgement
+
+When the park judge suggests `defer` or `implement` for a `spec_status` park
+(`nw queue auto-decisions` shows it), you can carry it out, once per choice, and take it back:
+
+```
+nw queue apply-judgement <id>          # preview; add --yes to apply
+nw queue undo-judgement <id>           # preview; add --yes to undo
+```
+
+Both are for a person only. Undo returns the campaign to the park it replaced, or parks it
+`judgement_undone` when anything but the ledger changed since. After a pull request was opened it
+only records the undo: close the PR or edit its branch yourself.
 
 The full table (more than thirty reasons), the red-base procedure, escalations, cost handling and
 how the optional conductor resolves stops are in the reference:

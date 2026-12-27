@@ -59,6 +59,9 @@ RULES = {
     "rate_limited": "hold",
     # SPEC-0710: a suggestion; a scope or product choice arrives as an escalation
     "park_judged": "hold",
+    # SPEC-0719: what a person did themselves
+    "judgement_applied": "hold",
+    "judgement_undone": "hold",
     "backlog": "cond", "backlog_blocked_long": "cond", "conductor_ping": "cond",
     "runner_draining": "cond", "campaign_silent": "cond", "state_stuck": "cond", "parked": "cond",
     "park_undecided": "wake", "runner_dead": "wake", "lease_stale": "wake",

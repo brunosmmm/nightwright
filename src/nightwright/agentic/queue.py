@@ -122,6 +122,7 @@ PARK_REASONS = frozenset({
     "spec_status",                                     # SPEC-0468: only spec-dod failed at close
     "round_budget",                                    # SPEC-0468: cursor review rounds are spent
     "apply_error",                                     # SPEC-0484: applying a result raised
+    "judgement_undone",                                # SPEC-0719: undone with changes since
 })
 # SPEC-0222: who a park waits for. The human only for an off-base main checkout and explicit
 # escalations (`human_decision`, SPEC-0232); everything else is the conductor's. SPEC-0547:
@@ -856,7 +857,7 @@ def _round_budget_park(profile: dict, counters: dict) -> dict:
 
 # SPEC-0468: the only resume targets of these parks. Abandon is a separate action, unchecked.
 RESUME_ALLOWLIST = {"diverging_rework": ("SPEC_WRITING",), "round_budget": ("SPEC_WRITING",),
-                    "spec_status": ("CLOSING",)}
+                    "spec_status": ("CLOSING",), "judgement_undone": ("GATING",)}
 
 
 def reject_resume_target(campaign: str, reason: str, target: str) -> None:
@@ -866,7 +867,8 @@ def reject_resume_target(campaign: str, reason: str, target: str) -> None:
         return
     hint = {"diverging_rework": "the triager says the spec is the problem",
             "round_budget": "the cursor review-round budget is spent",
-            "spec_status": "only the spec status failed at close"}[reason]
+            "spec_status": "only the spec status failed at close",
+            "judgement_undone": "work changed since the undone judgement was applied"}[reason]
     raise ValueError(f"{campaign} is parked {reason} ({hint}); resume to "
                      f"{' or '.join(allowed)} or abandon, not {target}")
 
@@ -13602,7 +13604,8 @@ def _write_decision(cfg, cid, request) -> None:
 
 
 def plan_resume(cfg, campaign, *, to=None, note=None, raise_cap=None, reset_loops=False,
-                by="human", auto_rule=None, event_note=None, decision=None) -> dict:
+                by="human", auto_rule=None, event_note=None, decision=None,
+                skip_allowlist=False) -> dict:
     st = store.read_state(cfg, campaign)
     if st.get("state") != "PARKED":
         raise ValueError(f"{campaign} is {st.get('state')}, not PARKED")
@@ -13610,7 +13613,8 @@ def plan_resume(cfg, campaign, *, to=None, note=None, raise_cap=None, reset_loop
     decision = _require_decision(cfg, st, by, decision)
     park = st.get("park") or {}
     target = to or park.get("resume_to") or "IMPLEMENTING"
-    reject_resume_target(campaign, park.get("reason"), target)
+    if not skip_allowlist:                  # SPEC-0719: only apply-judgement skips it
+        reject_resume_target(campaign, park.get("reason"), target)
     if not to and park.get("reason") == "spec_review_unavailable":
         target = "SPEC_WRITING" if note else "SPEC_REVIEW"     # SPEC-0214: the note is addressed first
     if st.get("kind") == "merge" and target not in ("CLOSING", "QUEUED"):
@@ -13637,6 +13641,8 @@ def apply_resume(cfg, plan: dict, *, busy=None, slots=None) -> dict:
         if plan.get("expect_park"):
             _check_same_park(cfg, cid, plan["expect_park"], decided=plan.get("decision"))
         st = store.read_state(cfg, cid)
+        if plan.get("under_lock"):          # SPEC-0719: re-check, then record in the same write
+            plan["under_lock"](st)
         if st.get("state") != "PARKED":
             raise ValueError(f"{cid} is {st.get('state')}, not PARKED")
         _refuse_held(cid, st, by)
