@@ -213,15 +213,29 @@ sentence "Every commit of the campaign must survive the rebase" is qualified to 
   and with the merge itself) returns six `+` lines of `tests/layout.test.ts`: the Unrouted toggle
   in the place test.
 - The affected tests and the no-regressions check are left to the queue's gates.
+- After review (same day): added cases for the rendered prompt, the limits of the revert guard's
+  second case, a failing `merge-tree`, generated files, the octopus entry of the brief and the
+  marker line forms. `uv run pytest -q tests/test_agentic_resolver.py`: 137 passed.
 
 ### As shipped
 
 - **Revert guard, a second case.** A conflict resolved to the other side leaves a campaign commit
   whose patch neither forward-applies nor reverse-applies to `pre_head`, so the rule in Design did
   not cover its own example. The guard also skips campaign commit `c` when `c`'s patch does not
-  reverse-apply to `pre_head` and the own changes of later merges discarded every line `c` added
-  (for a commit that only removes lines: restored every one of them). A commit with a binary,
-  mode or deletion part, or one that a merge discarded only partly, stays guarded.
+  reverse-apply to `pre_head` and the own changes of later merges undid all of it, counted copy by
+  copy: every line `c` added was discarded, and every line it removed was restored or, for a commit
+  that also adds lines, removed by the merged side too (the merge's second parent holds no more
+  copies than `c` left, and fewer than the merge base). A commit that only removes lines needs them
+  restored. A commit with a binary, mode or deletion part, or one that a merge undid only partly,
+  stays guarded.
+- **Mode changes under either rule.** `git apply` does not check a file's old mode, so a commit
+  whose lines were undone can forward-apply while its mode change is still on the branch. A commit
+  whose mode change `pre_head` still holds stays guarded.
+- **Generated files.** A merge's own change does not include the paths under `merge.regenerate`
+  (with the implicit ledger entry, SPEC-0399): they are rebuilt after the rebase, so a correct
+  resolution cannot reproduce the merge's version. Verification and the brief both skip them, whole
+  file, so a hand-written edit a merge made in such a file is not checked. `commit_files` still
+  reports them.
 - **Brief.** A merge whose own change cannot be read is listed by sha and subject saying so, and
   building the prompt does not fail. With no merge to list the section renders as `(none)`.
 - **`commit_files`** reports, for an octopus merge, the paths that differ from its first parent.

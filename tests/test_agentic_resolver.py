@@ -1972,6 +1972,115 @@ def test_conflicted_merge_resolution(tmp_path, resolution, lost):
     assert m.merged in [a["sha"] for a in check.absorbed]
 
 
+def _guarded_port(tmp_path, base, commit, merged, *, main=None):
+    """Campaign commit `commit` (files), a merge resolved to `merged`, the rebase, then a port
+    commit that takes the branch back to `base`: a revert of the campaign commit."""
+    m = Merged(tmp_path, base)
+    m.commit("campaign", commit)
+    m.on_main("theirs", main or {"theirs.txt": "theirs\n"})
+    m.merge(merged)
+    m.rebase()
+    m.commit("port", base)
+    return m
+
+
+_HUNKS = _text("a_line", "b1", "b2", "b3", "b4", "b5", "b6", "c_line")
+
+
+def test_revert_guard_stays_when_a_merge_kept_a_removal(tmp_path):
+    """The commit adds a line and deletes another; the merge drops only the added one."""
+    added = _edit(_HUNKS, "b1\n", "b1\nadded_line\n")
+    m = _guarded_port(tmp_path, {"app.txt": _HUNKS},
+                      {"app.txt": _edit(added, "b5\n", "")},
+                      {"app.txt": _edit(_HUNKS, "b5\n", "")})
+    assert "reverts campaign commit" in m.check().failed
+
+
+def test_revert_guard_counts_the_copies_a_merge_discarded(tmp_path):
+    once = _edit(_HUNKS, "b1\n", "b1\ndup_line\n")
+    twice = _edit(once, "b5\n", "b5\ndup_line\n")
+    m = _guarded_port(tmp_path, {"app.txt": _HUNKS}, {"app.txt": twice},
+                      {"app.txt": _edit(_HUNKS, "b5\n", "b5\ndup_line\n")})
+    assert "reverts campaign commit" in m.check().failed
+
+
+@pytest.mark.parametrize("part", ["binary", "mode", "deletion"])
+def test_revert_guard_stays_for_a_commit_with_an_entry_part(tmp_path, part):
+    base = {"app.txt": _HUNKS, "blob.bin": b"\0\1old", "gone.txt": "gone\n", "run.sh": "run\n"}
+    added = _edit(_HUNKS, "b3\n", "b3\nadded_line\n")
+    m = Merged(tmp_path, base)
+    if part == "mode":
+        (m.r / "run.sh").chmod(0o755)
+    extra = {"binary": {"blob.bin": b"\0\1new"}, "mode": {}, "deletion": {"gone.txt": None}}[part]
+    m.commit("campaign", {"app.txt": added, **extra})
+    m.on_main("theirs", {"theirs.txt": "theirs\n"})
+    m.merge({"app.txt": _HUNKS})
+    m.rebase()
+    _git(m.r, "revert", "--no-edit", "HEAD")
+    assert "reverts campaign commit" in m.check().failed
+
+
+def test_revert_guard_skips_a_removal_only_commit_a_merge_restored(tmp_path):
+    """The merge puts the line back and edits its neighbour, so the commit's patch applies in
+    neither direction at `pre_head`."""
+    m = Merged(tmp_path, {"app.txt": _HUNKS})
+    m.commit("remove a line", {"app.txt": _edit(_HUNKS, "b3\n", "")})
+    m.on_main("theirs", {"theirs.txt": "theirs\n"})
+    merged = _edit(_HUNKS, "b2\n", "b2x\n")
+    m.merge({"app.txt": merged})
+    m.rebase()
+    m.commit("restore", {"app.txt": _HUNKS})
+    m.commit("edit", {"app.txt": merged})
+    _absorbed_merge(m.check(), m)
+
+
+def test_only_later_merges_lift_the_revert_guard(tmp_path):
+    m = Merged(tmp_path, {"app.txt": _HUNKS})
+    added = _edit(_HUNKS, "b3\n", "b3\nadded_line\n")
+    commit = m.commit("add", {"app.txt": added})
+    pre = m.commit("edit", {"app.txt": _edit(_HUNKS, "b2\n", "b2x\n")})
+    items = [G.OwnItem("app.txt", "-", None, b"added_line", a=1, m=0)]
+    assert G._already_undone(m.r, commit, pre, [(pre, items)])
+    assert not G._already_undone(m.r, commit, pre, [(m.fork, items)])
+
+
+def test_merge_tree_failure_is_not_an_empty_own_change(tmp_path, monkeypatch):
+    m = _own_change(tmp_path)
+    m.rebase()
+    _assert_lost(m.check(), m)
+    real = G.git
+
+    def broken(repo, *args, **kw):
+        if "merge-tree" in args:                        # exit 2 with a tree on stdout
+            return subprocess.CompletedProcess(args, 2, f"{m.merged}\n", "boom")
+        return real(repo, *args, **kw)
+    monkeypatch.setattr(G, "git", broken)
+    with pytest.raises(G.GitError, match="boom"):
+        m.check()
+
+
+def test_merge_change_to_a_generated_file_is_not_required(tmp_path):
+    m = Merged(tmp_path, {"gen.txt": "count: 1\n", "app.txt": M_BASE})
+    m.commit("mine", {"mine.txt": "mine\n"})
+    m.on_main("theirs", {"gen.txt": "count: 2\n"})
+    m.merge({"gen.txt": "count: 3\n", "app.txt": _edit(M_BASE, "keep_c\n", "keep_c\nextra_line\n")})
+    m.on_main("moved", {"gen.txt": "count: 4\n"})
+    m.rebase()
+    m.commit("regenerate", {"gen.txt": "count: 5\n"})
+    _assert_lost(m.check(), m, "gen.txt: ")
+    failed = m.check(generated=["./gen.txt"]).failed
+    assert "app.txt: +extra_line" in failed and "gen.txt" not in failed    # still checked
+    m.commit("port", {"app.txt": _edit(M_BASE, "keep_c\n", "keep_c\nextra_line\n")})
+    _absorbed_merge(m.check(generated=["gen.txt"]), m)
+
+
+@pytest.mark.parametrize("marker,counts", [
+    ("<<<<<<< abc123:old/name.txt", False), (">>>>>>> def456:new.txt\r", False),
+    ("=======", False), ("<<<<<<< other", True), (">>>>>>> abc123def", True)])
+def test_merge_own_change_marker_lines(marker, counts):
+    assert G._countable(marker.encode(), ["abc123", "def456"]) is counts
+
+
 def test_conflicted_merge_that_took_the_campaign_side(tmp_path):
     m, target = _conflicted_merge(tmp_path, "line_branch")
     pre = m.sha()
@@ -2089,6 +2198,10 @@ def test_octopus_merge_fails_unless_declared(tmp_path):
     check = m.check(declared_dropped=[(merged, "r")])
     assert check.failed is None, check.failed
     assert G.commit_files(m.r, [merged]) == ["s1.txt", "s2.txt"]
+    resolve = {"fork": m.sha("s1^"), "pre_head": merged, "target_sha": m.sha("main"),
+               "conflicts": ["base.txt"]}
+    text = PS.resolve_context({"repo": {"worktree": str(m.r)}}, resolve, {})["merge_changes"]
+    assert f"Merge commit {merged[:10]} octopus" in text and "3 parents" in text
 
 
 def test_resolver_prompt_lists_merges_with_their_own_change(tmp_path, monkeypatch):
@@ -2120,17 +2233,27 @@ def test_resolver_prompt_lists_merges_with_their_own_change(tmp_path, monkeypatc
 def test_campaign_with_a_merge_commit_is_resolved_and_merged(tmp_path, monkeypatch):
     port = "printf 'toggle_on\\n' > toggle.txt && git add toggle.txt && git commit -q -m port"
     w = basic(tmp_path, monkeypatch,
-              resolver(shell=(CONTINUE, port), edits=True))
+              resolver(shell=(CONTINUE, port), edits=True), regenerate=True)
     w.open_and_conflict(main_edit=False)
     wt = w.st()["repo"]["worktree"]
     w.drive(lambda s: s["state"] == "REVIEWING")
     _write(w.repo, "side.txt", "side\n")
     _git(w.repo, "add", "-A")
     _git(w.repo, "commit", "-q", "-m", "side")
+    # gen.txt is under `merge.regenerate`: the merge's version of it is not asked for
     _sh(wt, "git merge -q --no-ff --no-commit main && echo toggle_on > toggle.txt "
-            "&& git add toggle.txt && git commit -q -m 'Merge main into the campaign'")
+            "&& echo merge_count > gen.txt "
+            "&& git add toggle.txt gen.txt && git commit -q -m 'Merge main into the campaign'")
     merged = _git(wt, "rev-parse", "HEAD")
     w.main_conflict()
+    st = w.dispatched()
+    pcfg = P.project_config(w.cfg, st["project"])
+    prompt = PS.build_request(w.cfg, PR.resolve_profile(w.cfg, st.get("profile")), pcfg, st,
+                              "conflict_resolver", run_dir=tmp_path / "runs" / "x").prompt
+    section = prompt.split("## Changes made by merge commits")[1].split("## Generated files")[0]
+    assert f"### Merge commit {merged[:10]} Merge main into the campaign" in section
+    assert "- toggle.txt" in section and "+toggle_on" in section
+    assert "gen.txt" not in section and "{{" not in prompt
     ev, = _merged(w)
     assert merged in [c["sha"] for c in ev["absorbed_commits"]]
     assert (w.repo / "toggle.txt").read_text() == "toggle_on\n"

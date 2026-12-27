@@ -922,11 +922,13 @@ def resolve_context(state, resolve, project_cfg) -> dict:
                       _cut(text, _RESOLVE_SPEC_MAX_LINES, f"git show {target_sha}:{path}"),
                       "```"]
     out["landed"] = "\n".join(lines) if lines else None
-    out["merge_changes"] = _merge_changes(worktree, fork, pre_head)
+    from . import close as CL
+    generated = CL.effective_regenerate((project_cfg or {}).get("merge") or {}, worktree)
+    out["merge_changes"] = _merge_changes(worktree, fork, pre_head, generated)
     return out
 
 
-def _merge_changes(worktree, fork, pre_head) -> str | None:
+def _merge_changes(worktree, fork, pre_head, generated=()) -> str | None:
     """SPEC-0774: each merge commit of the campaign with a change of its own (the rebase drops
     it), with its files and diff; None when there is none. A merge that cannot be read, or has
     more than two parents, is listed by sha and subject, and never fails the prompt."""
@@ -941,7 +943,7 @@ def _merge_changes(worktree, fork, pre_head) -> str | None:
                           "be computed.")
             continue
         try:
-            change = git.merge_own_change(worktree, sha, pre_head)
+            change = git.merge_own_change(worktree, sha, pre_head, generated)
             if not change.items:
                 continue
             paths = sorted({i.path for i in change.items})

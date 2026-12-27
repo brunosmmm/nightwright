@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -554,23 +555,52 @@ def _patch_applies(worktree, commit, tree, reverse) -> bool:
     return False
 
 
-def _already_undone(worktree, commit, pre_head, merges) -> bool:
+def _removed_by_target(worktree, commit, item, merge) -> bool:
+    """Whether the side `merge` brought in (its second parent) removed the line of `item` too:
+    it holds no more copies than `commit` left, and fewer than the merge base did."""
+    ours, theirs = commit_parents(worktree, merge)
+    base = git(worktree, "merge-base", ours, theirs).stdout.strip()
+
+    def copies(tree):
+        return _TreeView(worktree, commit, tree).counts(item.path)[item.line]
+
+    return copies(theirs) <= item.m and copies(theirs) < copies(base)
+
+
+def _already_undone(worktree, commit, pre_head, merges, generated=()) -> bool:
     """Whether the branch had undone `commit` by `pre_head` (SPEC-0774), so that undoing it again
     after the rebase loses nothing: its patch forward-applies there and does not reverse-apply,
-    or a later merge of `merges` (`(sha, own-change items)`) discarded every line it added (for a
-    removal, restored every line it removed), as a conflict resolved to the other side does."""
+    or the later merges of `merges` (`(sha, own-change items)`) undid all of it, as a conflict
+    resolved to the other side does. All of it means every copy of every line it added was
+    discarded, and every copy of a line it removed was restored or, for a commit that also adds
+    lines, removed by the merged side too. A commit that only removes lines needs them restored.
+    `generated` paths do not count."""
     if _patch_applies(worktree, commit, pre_head, reverse=True):
+        return False
+    own = [i for i in _own_items(worktree, commit, f"{commit}^^{{tree}}")
+           if i.path not in generated]
+    view = _TreeView(worktree, commit, pre_head)
+    # `git apply` does not check a file's old mode, so a mode change still held is asked here
+    if any(i.kind == "mode" and (view.entry(i.path) or ("",))[0] == i.entry[0] for i in own):
         return False
     if _patch_applies(worktree, commit, pre_head, reverse=False):
         return True
-    own = _own_items(worktree, commit, f"{commit}^^{{tree}}")
     if any(i.kind not in ("+", "-") for i in own):
         return False
-    kind, undo = ("+", "-") if any(i.kind == "+" for i in own) else ("-", "+")
-    lines = {(i.path, i.line) for i in own if i.kind == kind}
-    gone = {(i.path, i.line) for sha, items in merges if is_ancestor(worktree, commit, sha)
-            for i in items if i.kind == undo}
-    return bool(lines) and lines <= gone
+    later = [(sha, items) for sha, items in merges if is_ancestor(worktree, commit, sha)]
+    undone: Counter = Counter()         # (path, line, kind) -> copies the later merges changed
+    for _sha, items in later:
+        for i in items:
+            if i.kind in ("+", "-"):
+                undone[i.path, i.line, i.kind] += abs(i.m - i.a)
+    added = [i for i in own if i.kind == "+"]
+    kept_removed = [i for i in own if i.kind == "-" and undone[i.path, i.line, "+"] < i.a - i.m]
+    if not added:
+        return bool(own) and not kept_removed
+    if any(undone[i.path, i.line, "-"] < i.m - i.a for i in added):
+        return False
+    return all(any(_removed_by_target(worktree, commit, i, sha) for sha, _items in later)
+               for i in kept_removed)
 
 
 def _is_empty(worktree, commit) -> bool:
@@ -755,12 +785,14 @@ def _item_holds(view, item, bound) -> bool:
     return False            # `binary` and `deleted` hold only as the same (or absent) entry
 
 
-def merge_own_change(worktree, merge, pre_head) -> OwnChange:
+def merge_own_change(worktree, merge, pre_head, generated=()) -> OwnChange:
     """The own change of the two-parent commit `merge` (SPEC-0774): what its tree changed from
     the automatic merge of its parents, cut to the part `pre_head` still carried. Something the
-    branch rewrote afterwards is left out: that commit is checked in its own right."""
+    branch rewrote afterwards is left out: that commit is checked in its own right. So are the
+    `generated` paths (the project's `merge.regenerate`): their content is rebuilt after the
+    rebase, so a merge's version of it cannot and need not be reproduced."""
     tree = auto_merge_tree(worktree, merge)
-    items = _own_items(worktree, merge, tree)
+    items = [i for i in _own_items(worktree, merge, tree) if i.path not in generated]
     if items:
         view = _TreeView(worktree, merge, pre_head)
         items = [i for i in items if _item_holds(view, i, i.m)]
@@ -818,7 +850,7 @@ def _describe_lost(lost) -> str:
 
 
 def verify_resolution(worktree, branch, target_sha, fork, pre_head,
-                      declared_dropped=()) -> ResolutionCheck:
+                      declared_dropped=(), generated=()) -> ResolutionCheck:
     """Runner-side check of a resolver's work (SPEC-0221, SPEC-0252): `failed` names the first
     failed check, None when the branch is attached, rebased onto `target_sha`, still accounts
     for every campaign commit and is tracked-clean. A campaign commit is accounted for when
@@ -828,9 +860,12 @@ def verify_resolution(worktree, branch, target_sha, fork, pre_head,
     unpaired commits are allowed (`extra`) unless one reverts a campaign commit the branch had
     not already undone at `pre_head`. SPEC-0259: `declared_dropped` is `(sha, reason)` pairs the resolver
     declared superseded; a commit nothing else accounts for is accepted on that declaration
-    (`superseded`), an undeclared one still fails."""
+    (`superseded`), an undeclared one still fails. `generated` are the project's regenerated
+    paths, which a merge's own change does not cover."""
     def fail(why):
         return ResolutionCheck(failed=why)
+
+    generated = frozenset(posixpath.normpath(p) for p in generated)
 
     if head_ref(worktree) != f"refs/heads/{branch}":
         return fail("HEAD is not attached to the campaign branch")
@@ -874,7 +909,7 @@ def verify_resolution(worktree, branch, target_sha, fork, pre_head,
         parents = commit_parents(worktree, c)
         if len(parents) > 1:            # a rebase never replays a merge commit (SPEC-0774)
             if len(parents) == 2:
-                items = merge_own_change(worktree, c, pre_head).items
+                items = merge_own_change(worktree, c, pre_head, generated).items
                 merges.append((c, items))
                 lost = _lost_items(worktree, c, items, target_sha)
                 if not lost:
@@ -912,7 +947,7 @@ def verify_resolution(worktree, branch, target_sha, fork, pre_head,
         for c, patch in guarded:
             if _patch_applies(worktree, patch, f"{e}^", reverse=True) \
                     and _patch_applies(worktree, patch, e, reverse=False) \
-                    and not _already_undone(worktree, c, pre_head, merges):
+                    and not _already_undone(worktree, c, pre_head, merges, generated):
                 return fail(f"extra commit {e[:10]} ({_commit_entry(worktree, e)['subject']}) "
                             f"reverts campaign commit {c[:10]}")
         extra.append(_commit_entry(worktree, e))

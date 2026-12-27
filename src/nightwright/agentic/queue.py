@@ -4275,8 +4275,10 @@ def _do_resolve(ctx: _Ctx, state: dict, step: Step, run_id: str, req, budget: fl
             except GitError:
                 pass                    # e.g. a hook rejected it: check 6 fails the dirty tree
             try:
-                check = git.verify_resolution(worktree, branch, rs["target_sha"], rs["fork"],
-                                              pre_head, _declared_drops(state, verdict, pcfg))
+                check = git.verify_resolution(
+                    worktree, branch, rs["target_sha"], rs["fork"], pre_head,
+                    _declared_drops(state, verdict, pcfg),
+                    generated=CL.effective_regenerate(pcfg.get("merge") or {}, worktree))
                 failed = check.failed
             except (GitError, KeyError) as e:
                 failed = f"verification error: {getattr(e, 'tail', None) or e}"
