@@ -341,9 +341,9 @@ Tests per criterion (`A` = `tests/test_agentic_agent_tests.py`, `R` =
 
 ## Split remainders
 
-- Turn on agent test runs for boardwright — add the `agent_tests` block to boardwright's `.nw/project.yaml`, naming its browser tests and `npm test` (project: boardwright) (needs: this)
-- Turn on agent test runs for nightwright — add the `agent_tests` block to Meta-Tools' `.nw/project.yaml`, naming its dashboard browser tests and whole-suite runs, once the queue runner runs the new code (project: Meta-Tools) (needs: this)
-- Dependency cache for agent test jobs — reuse installed dependencies between jobs on a worker, keyed on the lock file, instead of a full setup such as `npm ci` in each job (project: Meta-Tools) (needs: this)
+- IDEA-1934 — Turn on agent test runs for boardwright — add the `agent_tests` block to boardwright's `.nw/project.yaml`, naming its browser tests and `npm test` (project: boardwright) (needs: this)
+- IDEA-1935 — Turn on agent test runs for nightwright — add the `agent_tests` block to Meta-Tools' `.nw/project.yaml`, naming its dashboard browser tests and whole-suite runs, once the queue runner runs the new code (project: Meta-Tools) (needs: this)
+- IDEA-1936 — Dependency cache for agent test jobs — reuse installed dependencies between jobs on a worker, keyed on the lock file, instead of a full setup such as `npm ci` in each job (project: Meta-Tools) (needs: this)
 
 ## Post-merge checks
 
