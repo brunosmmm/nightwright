@@ -2,10 +2,11 @@
 id: SPEC-0766
 title: An answer the human gives on the dashboard is carried out without asking them again in chat
 short_title: "Dashboard answers are carried out"
-status: proposed
+status: accepted
 kind: feature
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1843
 parent: none
 ---
