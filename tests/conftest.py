@@ -88,6 +88,14 @@ def _project_colors_dir(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _queue_links_not_required(monkeypatch):
+    """SPEC-0726: `nw queue add` refuses a new spec or idea without its links. Fixtures are dated
+    "today", so put the rule out of reach; `tests/test_queue_add_links.py` sets the real day back."""
+    from nightwright import spec_links
+    monkeypatch.setattr(spec_links, "LINKS_REQUIRED_FROM", "9999-12-31")
+
+
+@pytest.fixture(autouse=True)
 def _gates_not_stopping():
     """IDEA-1727: `gates.terminate_all()` stops every later gate of the process until `reset()`. A
     test that leaves it set would fail each later test on its xdist worker that runs a gate."""

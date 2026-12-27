@@ -1511,7 +1511,9 @@ def _given(name: str, value):
 
 
 def _print_plan(title: str, plan: dict) -> None:
-    hidden = ("priority_given", "after_idea", "after_given")          # SPEC-0669 bookkeeping
+    hidden = ("priority_given", "after_idea", "after_given",          # SPEC-0669 bookkeeping
+              "link_warnings")                                        # printed below (SPEC-0726)
+    warnings = plan.get("link_warnings") or ()
     plan = {k: v for k, v in plan.items() if k not in hidden}
     rev = plan.get("revision")
     if isinstance(rev, dict) and rev.get("pending"):                   # SPEC-0279
@@ -1526,21 +1528,29 @@ def _print_plan(title: str, plan: dict) -> None:
                                            [e["ref"] for e in plan["after"]])}
         plan.pop("after_status", None)
     console.print(R.plan(title, plan), highlight=False)
+    _print_link_warnings(warnings)
+
+
+def _print_link_warnings(warnings) -> None:
+    """SPEC-0726: the links an older item was queued without."""
+    for w in warnings:
+        console.print(Text(f"! {w}", style="yellow"), highlight=False)
 
 
 def _queue_add_one(cfg, spec_id, project, profile, base, force, priority, do_write, as_json,
                     by="human", after=(), runner=None, lean_request=None, cohort=None,
-                    why=None, for_human=False):
+                    why=None, for_human=False, set_epic=None):
     """The single-id `nw queue add` (nw.queue.add.v1)."""
     try:
         if Q._IDEA_ID_RE.match((spec_id or "").strip()):
             plan = Q.plan_add_idea(cfg, spec_id, project=project, profile=profile,
                                    base=base, priority=priority, after=after, runner=runner,
                                    lean_request=lean_request, cohort=cohort, why=why,
-                                   for_human=for_human)
+                                   for_human=for_human, set_epic=set_epic)
             if do_write:
                 Q.apply_add_idea(cfg, plan, by=by)
         else:
+            Q.refuse_set_epic_on_spec(spec_id, set_epic)              # SPEC-0726
             plan = Q.plan_add(cfg, spec_id, project=project, profile=profile, base=base,
                               force=force, priority=priority, after=after, runner=runner,
                               lean_request=lean_request, cohort=cohort, why=why,
@@ -1582,6 +1592,8 @@ def _print_batch(batch: dict, do_write: bool, refused) -> None:
                       note)
     if batch["items"]:
         console.print(table)
+    for it in batch["items"]:                                          # SPEC-0726
+        _print_link_warnings((it.get("plan") or {}).get("link_warnings") or ())
     for sk in batch.get("skipped") or ():
         console.print(Text(f"skipped {sk['id']}: {sk['reason']}", style="dim"), highlight=False)
     totals = f"{batch['ok']} to queue · {batch['errors']} refused · ${batch['cap_usd_total']:g} cap total"
@@ -1803,6 +1815,13 @@ def attach(queue_group):
                        "ignored)")
     @click.option("--epic", "epic", default=None, shell_complete=C.complete_any_spec_id,
                   help="also queue the epic's accepted child specs and open, spec-less ideas")
+    @click.option("--set-epic", "set_epic", default=None, metavar="ID",
+                  shell_complete=C.complete_epic,
+                  help="SPEC-0726: record this epic spec as the queued idea's :EPIC: (ideas "
+                       "only; applies to every id of the command)")
+    @click.option("--no-epic", "no_epic", is_flag=True,
+                  help="SPEC-0726: record :EPIC: none, the idea has no epic (same as "
+                       "--set-epic none)")
     @click.option("--after", "after", multiple=True,
                   help="wait for this idea, spec or campaign id to merge first (repeatable; "
                        "applies to every id of the command)")
@@ -1839,7 +1858,7 @@ def attach(queue_group):
     @click.option("--for-human", "for_human", is_flag=True,
                   help="relaying a person's order: automatic reordering leaves it alone")
     @click.pass_obj
-    def queue_add(cfg, ids, from_file, epic, after, skip_invalid, project, profile, base, force,
+    def queue_add(cfg, ids, from_file, epic, set_epic, no_epic, after, skip_invalid, project, profile, base, force,
                   priority, do_write, as_json, by, runner, lean, lean_flags, cohort, why,
                   for_human):
         """Queue accepted specs and ideas as new campaigns (dry-run unless --yes).
@@ -1848,6 +1867,8 @@ def attach(queue_group):
         nw queue add SPEC-0170            show the plan
         nw queue add SPEC-0170 --yes      create the campaign in QUEUED
         nw queue add IDEA-063 --yes       queue an idea: its campaign opens into SPEC_WRITING
+        nw queue add IDEA-063 --set-epic SPEC-0676 --yes   record its epic while queueing
+        nw queue add IDEA-063 --no-epic --yes              record that it has none
         nw queue add SPEC-0171 SPEC-0170 --yes   a batch, created in depends_on order
         nw queue add --epic SPEC-0169 --yes      the epic's accepted children and open ideas
         nw queue add IDEA-2 --after IDEA-1 --yes wait for IDEA-1 (idea, spec or campaign id)
@@ -1858,6 +1879,11 @@ def attach(queue_group):
         if not ids and not from_file and not epic:
             raise click.UsageError("give at least one SPEC-NNNN / IDEA-NNN id, --from-file or "
                                    "--epic")
+        if set_epic is not None and no_epic:                           # SPEC-0726
+            raise click.UsageError("give --set-epic or --no-epic, not both")
+        if epic and (set_epic is not None or no_epic):
+            raise click.UsageError("--set-epic / --no-epic cannot be combined with --epic")
+        set_epic = "none" if no_epic else set_epic
         priority = _given("priority", priority)                        # SPEC-0669
         from . import tiers as TR
         try:
@@ -1870,7 +1896,7 @@ def attach(queue_group):
             return _queue_add_one(cfg, ids[0], project, profile, base, force, priority,
                                   do_write, as_json, by=actor, after=after, runner=runner,
                                   lean_request=lean_request, cohort=cohort, why=why,
-                                  for_human=for_human)
+                                  for_human=for_human, set_epic=set_epic)
         try:
             batch_ids = list(ids)
             if from_file:
@@ -1884,7 +1910,8 @@ def attach(queue_group):
             batch = Q.plan_add_batch(cfg, batch_ids, project=project, profile=profile,
                                      base=base, force=force, priority=priority, after=after,
                                      runner=runner, lean_request=lean_request, cohort=cohort,
-                                     by=actor, why=why, for_human=for_human)
+                                     by=actor, why=why, for_human=for_human,
+                                     set_epic=set_epic)
             batch["skipped"] = [s for s in skipped if s["id"] not in explicit]
             refused = None
             if do_write:

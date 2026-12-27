@@ -36,7 +36,8 @@ from pathlib import Path
 
 import yaml
 
-from ..spec_links import NONE, link_value, raw_value
+from .. import spec_links as SL
+from ..spec_links import NONE, link_value, missing_link_keys, raw_value
 from .. import specs as SP
 from .. import worknames as WN
 from ..rules import INTERNAL_PROJECT, registered_projects
@@ -11818,6 +11819,68 @@ def _campaign_lean_pin(lean_request, cohort) -> dict:
             **({"cohort": tag} if tag else {})}
 
 
+# ---- links at queue add (SPEC-0726) ---------------------------------------------------------------
+
+def _links_required(created) -> bool:
+    """True for an item created on or after `spec_links.LINKS_REQUIRED_FROM`; an undated one
+    (`created` None) counts as older."""
+    return created is not None and created.isoformat()[:10] >= SL.LINKS_REQUIRED_FROM
+
+
+def _spec_link_warnings(spec_id, fm) -> list[str]:
+    """The `link_warnings` of a spec with front matter `fm`; ValueError for a new spec that lacks
+    a link key."""
+    missing = missing_link_keys(fm)
+    if not missing:
+        return []
+    names = ", ".join(f"'{k}'" for k in missing)
+    if _links_required(SP._as_date(fm.get("created"))):
+        raise ValueError(f"{spec_id} is missing {names}: add the line(s) to its front matter "
+                         f"(`{NONE}` records that there is none), commit, and queue again")
+    return [f"{spec_id} is missing {names}; queued because it is undated or predates "
+            f"{SL.LINKS_REQUIRED_FROM}"]
+
+
+def _canon_epic(value) -> str:
+    value = str(value).strip()
+    return NONE if value.lower() == NONE else _canon_id(value)
+
+
+def _epic_link(idea_id, task, set_epic) -> tuple[str | None, list[str]]:
+    """`(:EPIC: value to write or None, link_warnings)` for queueing `task` with `set_epic`
+    (canonical, or None when not given); ValueError on a refusal. `plan_add_idea` runs it, and
+    `apply_add_idea` again on the live task."""
+    have = raw_value(task.properties, "EPIC")
+    if set_epic is None:
+        if have:
+            return None, []
+        if _links_required(SP._idea_created(task)):
+            raise ValueError(f"{idea_id} has no epic link: pass --set-epic SPEC-NNNN or "
+                             f"--no-epic (or nw idea epic {idea_id} --set SPEC-NNNN|{NONE})")
+        return None, [f"{idea_id} has no epic link; queued because it is undated or predates "
+                      f"{SL.LINKS_REQUIRED_FROM}"]
+    if not have:
+        return set_epic, []
+    if _canon_epic(have) == set_epic:
+        return None, []
+    raise ValueError(f"{idea_id} already has `:EPIC: {have}`; change it with: nw idea epic "
+                     f"{idea_id} --set {set_epic}")
+
+
+def _check_epic_id(cfg, epic, project) -> None:
+    """ValueError unless `epic` is `none` or a `kind: epic` spec of `project`."""
+    from .. import identity as ID
+    if epic != NONE and not ID.Index(cfg)._is_epic((project, epic)):
+        raise ValueError(f"--set-epic {epic}: not a spec of `kind: epic` in project {project}")
+
+
+def refuse_set_epic_on_spec(spec_id, set_epic) -> None:
+    """`--set-epic` / `--no-epic` are for ideas."""
+    if set_epic is not None:
+        raise ValueError(f"{spec_id}: --set-epic / --no-epic apply to ideas; a spec's epic is its "
+                         f"`parent:` line")
+
+
 def plan_add(cfg, spec_id, *, project=None, profile=None, base=None, force=False,
              priority=None, split_origin=None, after=(), runner=None,
              lean_request=None, cohort=None, why=None, for_human=False) -> dict:
@@ -11845,6 +11908,7 @@ def plan_add(cfg, spec_id, *, project=None, profile=None, base=None, force=False
     if status != "accepted" and not (force and status == "in-progress"):
         raise ValueError(f"{spec_id} is {status or 'missing status'!r}; only `accepted` specs are "
                          f"queued (pass --force for in-progress)")
+    link_warnings = _spec_link_warnings(spec_id, fm)                    # SPEC-0726
     if outbound:
         project = project or SP.outbound_project(path, fm)
     else:
@@ -11925,6 +11989,7 @@ def plan_add(cfg, spec_id, *, project=None, profile=None, base=None, force=False
         "spec_fm": {"source_idea": link_value(fm, "source_idea") or "",    # SPEC-0292
                     "created": str(fm.get("created") or "")},
         "split": split, "split_origin": origin["id"] if origin else None,
+        **({"link_warnings": link_warnings} if link_warnings else {}),  # SPEC-0726
         **_campaign_runner_pin(runner),
         **given,                                                        # SPEC-0669
         # SPEC-0553: the flags this campaign pins, and the `--profile` asked for (the open
@@ -12269,9 +12334,11 @@ def _open_idea_campaign(cfg, idea_id) -> dict | None:
 
 def plan_add_idea(cfg, idea_id, *, project=None, profile=None, base=None,
                   priority=None, after=(), runner=None, lean_request=None,
-                  cohort=None, why=None, for_human=False, priority_from=None) -> dict:
+                  cohort=None, why=None, for_human=False, priority_from=None,
+                  set_epic=None) -> dict:
     """`plan_add` for an idea (SPEC-0209): no writes. Refusals, first match wins: unknown idea,
-    idea with a `:SPEC:`, closed idea, open campaign for the idea, unloadable project."""
+    idea with a `:SPEC:`, closed idea, open campaign for the idea, unloadable project, epic link
+    (SPEC-0726; `set_epic` is an epic spec id or `none`)."""
     idea_id = (idea_id or "").strip()
     given = _plan_provenance(priority, why, for_human)                 # SPEC-0669
     priority = check_priority(PRIORITY_DEFAULT if priority is None else priority)
@@ -12297,6 +12364,10 @@ def plan_add_idea(cfg, idea_id, *, project=None, profile=None, base=None,
     project = project or idea_queue_project(task)
     pcfg = P.project_config(cfg, project)
     root = Path(pcfg["_root"])
+    if set_epic is not None:                                           # SPEC-0726
+        set_epic = _canon_epic(set_epic)
+        _check_epic_id(cfg, set_epic, project)
+    write_epic, link_warnings = _epic_link(idea_id, task, set_epic)
     lean, lean_off = TR.effective_lean(cfg, project, request=lean_pin.get("lean_request"))
     flag_pin = {}
     if profile and lean["tiers"]:                                      # SPEC-0553 cap
@@ -12325,6 +12396,8 @@ def plan_add_idea(cfg, idea_id, *, project=None, profile=None, base=None,
         "cap_usd": prof.get("campaign_cap_usd"), "loop_max": prof.get("loop_max"),
         "slots": prof.get("slots"), "merge_policy": (pcfg.get("merge") or {}).get("policy"),
         "profile_sha256": profile_sha256(prof),                         # SPEC-0397
+        **({"set_epic": write_epic} if write_epic else {}),             # SPEC-0726
+        **({"link_warnings": link_warnings} if link_warnings else {}),
         **_campaign_runner_pin(runner),
         **given,                                                        # SPEC-0669
         **({"priority_from": dict(priority_from)} if priority_from is not None else {}),
@@ -12337,7 +12410,8 @@ def plan_add_idea(cfg, idea_id, *, project=None, profile=None, base=None,
 
 def apply_add_idea(cfg, plan: dict, *, by="human") -> dict:
     """Create the idea campaign in `QUEUED` from a `plan_add_idea` plan and link the idea
-    (`:CAMPAIGN:`). The duplicate re-check and the create run under the queue-wide add lock."""
+    (`:CAMPAIGN:`). The duplicate re-check and the create run under the queue-wide add lock.
+    SPEC-0726: a `set_epic` plan writes `:EPIC:` first, so the campaign's idea record has it."""
     from .. import explore as EX
     from .. import org_write as OW
     idea_id = plan["idea_id"]
@@ -12353,6 +12427,10 @@ def apply_add_idea(cfg, plan: dict, *, by="human") -> dict:
         agreed = IL.load_agreed_request(cfg, task)
         if agreed and agreed.spec:
             raise ValueError(f"{agreed.req_id} already cites {agreed.spec}")
+        write_epic, _ = _epic_link(idea_id, task, plan.get("set_epic"))    # SPEC-0726
+        if write_epic:
+            OW.set_idea_epic(cfg, task.id, write_epic)
+            task = _idea_task(cfg, idea_id)
         idea = EX.idea_show_payload(cfg, task)
         if agreed:
             idea["source_request"] = agreed.req_id
@@ -12617,7 +12695,7 @@ def _cascade(items, deps_of) -> None:
 def plan_add_batch(cfg, ids, *, project=None, profile=None, base=None, force=False,
                    priority=None, split_origin=None, after=(), runner=None,
                    lean_request=None, cohort=None, by=None, why=None, for_human=False,
-                   priority_from=None) -> dict:
+                   priority_from=None, set_epic=None) -> dict:
     """SPEC-0276: plan several specs and ideas as one batch (no writes). Each id goes through
     `plan_add` / `plan_add_idea`; on top, specs are ordered by their in-batch `depends_on`
     (ideas follow), cycles and dependents of refused items are refused, and dependencies that
@@ -12628,6 +12706,7 @@ def plan_add_batch(cfg, ids, *, project=None, profile=None, base=None, force=Fal
               **_plan_provenance(priority, why, for_human),          # SPEC-0669
               **({"by": by} if by else {}),
               **({"priority_from": dict(priority_from)} if priority_from is not None else {}),
+              **({"set_epic": set_epic} if set_epic is not None else {}),   # SPEC-0726
               **_campaign_runner_pin(runner),
               **_campaign_lean_pin(lean_request, cohort)}                # SPEC-0558
     after = [str(a) for a in (after or ())]
@@ -12643,10 +12722,12 @@ def plan_add_batch(cfg, ids, *, project=None, profile=None, base=None, force=Fal
         kind = "idea" if _IDEA_ID_RE.match(i) else "spec"
         item = {"id": i, "kind": kind}
         try:
+            if kind == "spec":
+                refuse_set_epic_on_spec(i, set_epic)                    # SPEC-0726
             item["plan"] = (plan_add_idea(cfg, i, project=project, profile=profile, base=base,
                                           priority=priority, after=after, runner=runner,
                                           lean_request=lean_request, cohort=cohort, why=why,
-                                          for_human=for_human)
+                                          for_human=for_human, set_epic=set_epic)
                             if kind == "idea" else
                             plan_add(cfg, i, project=project, profile=profile, base=base,
                                      force=force, priority=priority, split_origin=split_origin,
@@ -12709,7 +12790,8 @@ def apply_add_batch(cfg, batch: dict, *, skip_invalid=False, by="human") -> dict
                                      priority=priority,
                                      after=prm.get("after") or (), runner=prm.get("runner"),
                                      lean_request=prm.get("lean_request"),
-                                     cohort=prm.get("cohort"), **given)
+                                     cohort=prm.get("cohort"), set_epic=prm.get("set_epic"),
+                                     **given)
                 apply_add_idea(cfg, {**plan, **inherited}, by=by)
             else:
                 plan = plan_add(cfg, it["id"], project=prm.get("project"),

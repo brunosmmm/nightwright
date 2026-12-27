@@ -6,6 +6,9 @@ through `link_value`; only `nightwright.identity` tells `none` from a missing li
 
 NONE = "none"
 KEYS = ("source_idea", "parent")
+# SPEC-0726: `nw queue add` refuses a missing link on an item created on or after this day; an
+# older or undated one is queued with a warning. Read at call time (tests move it).
+LINKS_REQUIRED_FROM = "2026-12-28"
 
 
 def raw_value(mapping, key) -> str:

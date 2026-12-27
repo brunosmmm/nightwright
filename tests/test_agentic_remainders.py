@@ -347,7 +347,8 @@ def test_needs_across_projects(world):
     parts = w.parts()
     first = parts["First"]
     assert set(parts) == {"First", "Second", "Done dep", "Live dep"}
-    assert parts["Second"]["project"] == "other" and "EPIC" not in w.ideas()["Second"].properties
+    assert parts["Second"]["project"] == "other"
+    assert w.ideas()["Second"].properties["EPIC"] == "none"       # SPEC-0726: recorded at queue
     assert _after(parts["Done dep"]) == [] and _after(parts["Live dep"]) == [live]
     assert "AFTER" not in w.ideas()["Live dep"].properties
     assert "SPEC-0003" in RM.load(w.cfg, CID)["parts"]["bad dep"]["error"]

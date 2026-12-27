@@ -14,7 +14,7 @@ from .. import org as ORG
 from .. import org_write as OW
 from .. import specmeta as SM
 from .. import specs as SP
-from ..spec_links import link_value
+from ..spec_links import NONE, link_value, raw_value
 from . import close as CL
 from . import escalations as ESC
 from . import gitops as git
@@ -298,7 +298,9 @@ def _queue_one(cfg, state: dict, part: dict, parts: dict, rec: dict) -> dict | N
         cfg, idea_id, project=part["project"], after=after,
         priority=state.get("priority") or Q.PRIORITY_DEFAULT,
         priority_from={k: state[k] for k in ("priority_set",) if k in state},   # SPEC-0669
-        lean_request=state.get("lean_request"), cohort=state.get("cohort"))
+        lean_request=state.get("lean_request"), cohort=state.get("cohort"),
+        # SPEC-0726: an idea filed here without an epic records that it has none
+        set_epic=None if raw_value(task.properties, "EPIC") else NONE)
     Q.apply_add_idea(cfg, plan, by="queue")
     slot.update(campaign=plan["campaign"], error=None)
     return {"idea_id": idea_id, "campaign": plan["campaign"], "after": after}

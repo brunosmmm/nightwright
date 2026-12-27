@@ -2,7 +2,7 @@
 id: SPEC-0726
 title: "Adding a campaign without its idea or epic link is refused or recorded"
 short_title: "Queue add requires links"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -119,22 +119,22 @@ value. A dry run writes nothing; its plan shows `set_epic`.
 
 ## Acceptance criteria
 
-- [ ] `nw queue add --yes` of a new accepted, reviewed spec with neither link key exits non-zero,
+- [x] `nw queue add --yes` of a new accepted, reviewed spec with neither link key exits non-zero,
       names both keys and creates no campaign; the same holds with only one key missing and with
       `--force`.
-- [ ] A spec whose keys are `none`, or with `source_request` and `parent`, queues without a warning.
-- [ ] `nw queue add IDEA-n --yes` for a new idea without `:EPIC:` is refused, naming `--set-epic`
+- [x] A spec whose keys are `none`, or with `source_request` and `parent`, queues without a warning.
+- [x] `nw queue add IDEA-n --yes` for a new idea without `:EPIC:` is refused, naming `--set-epic`
       and `--no-epic`, and leaves the idea unchanged.
-- [ ] `--no-epic` writes `:EPIC: none` and `--set-epic ID` writes the id; the campaign's
+- [x] `--no-epic` writes `:EPIC: none` and `--set-epic ID` writes the id; the campaign's
       `idea.epic` is `None` and the id respectively. Without `--yes` nothing is written.
-- [ ] `--set-epic` is refused for an unknown or non-epic id, for an idea with another `:EPIC:`
+- [x] `--set-epic` is refused for an unknown or non-epic id, for an idea with another `:EPIC:`
       value, for a spec id, and together with `--epic` or `--no-epic`.
-- [ ] A spec or idea dated before `LINKS_REQUIRED_FROM`, or undated, queues and reports
+- [x] A spec or idea dated before `LINKS_REQUIRED_FROM`, or undated, queues and reports
       `link_warnings` in text and JSON.
-- [ ] In a batch, a refused item blocks the write unless `--skip-invalid`; `--set-epic` reaches
+- [x] In a batch, a refused item blocks the write unless `--skip-invalid`; `--set-epic` reaches
       every idea in the batch, including on apply.
-- [ ] The dashboard's idea and spec add return 409 with the refusal for the same new items.
-- [ ] The remainder filer queues a part with no epic, and the idea then reads `:EPIC: none`.
+- [x] The dashboard's idea and spec add return 409 with the refusal for the same new items.
+- [x] The remainder filer queues a part with no epic, and the idea then reads `:EPIC: none`.
 
 ## Test plan
 
@@ -151,6 +151,26 @@ value. A dry run writes nothing; its plan shows `set_epic`.
 - **Regression guard:** `python3 tools/test_tiers.py --check` exits 0, `python3 tools/spec_lint.py`
   exits 0, and the existing queue add, remainder and dashboard action tests pass.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_queue_add_links.py`: 39 passed.
+- The queue add, remainder, dashboard action, idea ordering, spec review and campaign e2e test
+  files (17 files, 708 tests): 706 passed on the first run. `test_needs_across_projects` asserted
+  the old behavior (see As shipped) and passes after the update;
+  `test_reexec_drains_inflight_close` passed when run again alone.
+- After that update: the remainder, spec remainder, completion and new test files, 215 passed.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
+- Manual, dry runs on the real ideas store: `nw queue add IDEA-437` with and without
+  `--no-epic`; the ideas file's checksum did not change. No open idea is dated on or after
+  2026-12-28 yet, so the real run showed the warning (and `set_epic: none`), not the refusal; the
+  refusal is covered by the automated tests.
+- The affected tests were left to gating.
+
+### As shipped (2026-12-27)
+
+- As designed. `tests/test_agentic_remainders.py::test_needs_across_projects` now expects
+  `:EPIC: none` on a queued part of another project, where it expected no `:EPIC:`.
+
 ## Rollout / migration
 
 No stored record is rewritten. Old items keep queueing with a warning.
@@ -161,11 +181,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
