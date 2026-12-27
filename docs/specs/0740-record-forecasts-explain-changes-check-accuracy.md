@@ -78,18 +78,24 @@ samples.
 with `by: "tick"`. `moment` is:
 
 - `queued`: the first record of a campaign that is `QUEUED`;
-- `start`: the first record with a state other than `QUEUED` of a campaign that has no `start`
-  record. It is written whatever the tolerance says. A campaign never seen queued has only this;
+- `start`: the first record of a campaign that has no `start` record, whose state is neither
+  `QUEUED` nor `PARKED`, and which left the queue at most `STALE_S` (900 s) before the computation.
+  It left the queue at the `ts` of its first `transition` from `QUEUED` or `PARKED` to a state other
+  than these two, when its ledger has a `transition` from `QUEUED`; else at the `ts` of its first
+  ledger event. A `start` record is written whatever the tolerance says;
+- `seen`: the first record of a campaign that gets neither `queued` nor `start`, such as one already
+  under way at rollout. Accuracy never uses it;
 - `change`: any later forecast that differs (section 3).
 
-A campaign gets at most one `queued` and one `start` record. The reference for every comparison is
+A campaign gets at most one `queued`, one `start` and one `seen` record. The reference for every comparison is
 the last `forecast` entry in the ledger, so a restarted runner writes no duplicate. An entry is
 appended under the campaign's item lock, and only when the campaign's state still is `facts.state`
 and is not terminal. A forecast with reason `runner_not_running` is never recorded.
 
 **Not activity.** A `forecast` entry does not move the watchdog's newest activity (`events._fold`
 skips it as it skips `wait`), projects to no queue event (`events._project_ledger_event` returns
-None), and does not take one of the `recent_events` of the queue status payload. It does not write
+None), and does not take one of the `recent_events` of the queue status payload. `forecast` joins
+`journey.QUIET_EVENT_TYPES`, so it takes none of a row's `recent_lines`. It does not write
 `state.json`, so `updated_at` stays. `nw campaign story` shows it as a quiet line with its reasons.
 
 ### 3. What is a change, and why
@@ -102,7 +108,8 @@ A new forecast differs from the recorded one when:
   `max(TOL_S = 900, (recorded high - recorded low) / 4)` seconds.
 
 A range that only narrows or widens around the same midpoint, and a move to the next stage on time,
-are therefore no change. `reasons` is a list of `{code, text}`, empty for `queued` and `start`.
+are therefore no change. `reasons` is a list of `{code, text}`, empty for `queued`, `start` and
+`seen`.
 
 - A time disappears: `estimate_lost`, the text naming the new no-time reason.
 - A time appears: `estimate_appeared`, the text naming the reason that ended.
@@ -133,10 +140,12 @@ campaigns when the file is older than `STALE_S = 900` seconds. A missing or unre
 
 The samples cache becomes `nw.forecast.samples.v2` (an older one is rebuilt once) and gains
 `accuracy: {campaign: row or null}`, filled by `load_samples` in the same ledger read and kept under
-the same rules. A row exists for a `MERGED` or `HANDED_OFF` campaign of a forecast kind (`spec`,
-`idea`, `fixforward`, `revert`) that has a `start` record:
+the same rules. A row exists for a `MERGED` or `HANDED_OFF` campaign whose `kind` is in
+`forecast.SPEC_KINDS` (absent, `implement`, `spec`, `idea`) or `redmain.RED_KINDS` (`fixforward`,
+`revert`) and that has a `start` record:
 `{project, finished_at, recorded_at, low, high, no_time}`, where `finished_at` is the landing time
-and `no_time` the reason code.
+and `no_time` the reason code. `load_samples` also reads the ledger of a `RED_KINDS` campaign for
+its accuracy row; its sample stays null.
 
 The summary covers the newest `WINDOW = 30` rows of each project, and `summary` all of those
 together: `{compared, within, early, late, median_error_s, median_abs_error_s, no_estimate}`. A row
@@ -177,12 +186,15 @@ unknown project exits non-zero, as without `--accuracy`.
 
 ## Acceptance criteria
 
-- [ ] The runner loop records `queued` for a queued campaign and `start` once it has left `QUEUED`,
+- [ ] The runner loop records `queued` for a queued campaign and `start` once it has left the queue,
       each at most once, also across a runner restart; a one-shot tick records nothing.
+- [ ] A campaign first seen more than 900 s after it left the queue gets `seen`, never `start`, and
+      has no accuracy row; one parked while queued gets `start` only when it later starts.
 - [ ] A computation starts on the conditions of section 1 only, one at a time, and a slow or raising
       computation neither delays nor fails a tick.
 - [ ] A `forecast` entry changes no watchdog silence age, produces no queue event, is not among the
-      status payload's `recent_events` and leaves `state.json` unchanged.
+      status payload's `recent_events`, is not among `recent_lines` and leaves `state.json`
+      unchanged.
 - [ ] A midpoint move within the tolerance records nothing, also across a stage change; a larger one
       records `change` with the reason codes of section 3.
 - [ ] A time that disappears or appears, and a changed no-time reason, record `change` with
@@ -206,15 +218,18 @@ unknown project exits non-zero, as without `--accuracy`.
 - **Automated tests:**
   - `tests/test_forecast_log.py`, new, with the one module-level marker
     `pytestmark = pytest.mark.fast`:
-    - moments: `queued`, `start`, a campaign never seen queued, no second record after a new
+    - moments: `queued`, `start`, a campaign never seen queued, a campaign first seen long after it
+      started gets `seen` and no accuracy row, one parked while queued gets `start` only when it
+      later starts (resumed from `PARKED` or through `QUEUED`), no second record after a new
       recorder, the skips (state moved, closed, `runner_not_running`);
     - tolerance: both sides of the floor and of the quarter width, narrowing, a stage change;
     - one case for each reason code of section 3, and their order when several apply;
-    - a `forecast` entry against `events` (activity fold and projection), the status payload, the
-      timeline and `state.json`;
+    - a `forecast` entry against `events` (activity fold and projection), the status payload's
+      `recent_events` and `recent_lines` (`journey.recent_lines`), the timeline and `state.json`;
     - `latest`: fresh, stale, missing, corrupt;
     - accuracy: within, early, late, no estimate, window, medians, per project, the `v1` rebuild, no
-      second ledger read;
+      second ledger read, and a row for an `implement` campaign, one without `kind`, and a
+      `fixforward`;
     - both CLI forms through click's `CliRunner`, text and JSON, the empty case, the unknown project;
     - snapshot and roadmap documents with and without `latest.json`, with `forecast.build` patched
       to raise, and the watermark moving with the file.
@@ -235,8 +250,8 @@ unknown project exits non-zero, as without `--accuracy`.
 ## Rollout / migration
 
 No data migration. Records start when the runner restarts on the merged code. The samples cache is
-rebuilt once. Accuracy has rows only for campaigns that started after that. `latest.json` and the
-cache may be deleted at any time.
+rebuilt once. Campaigns already under way for more than 900 s get `seen`, so accuracy has no row
+for them. `latest.json` and the cache may be deleted at any time.
 
 ## Split remainders
 
