@@ -119,8 +119,11 @@ A section without content is left out, except Details.
 **Details** always lists: Kind, Priority, Tags, Bucket, State, Created, Last change, Time logged
 (`clocked_hours`), Open clock (yes/no), Workstream, Handed off, Explored (count and `explored_at`),
 Folded into, Superseded by, Close reason, Research (root and source, or its note), Extensions (one
-line per entry; an object as its keys and values), Spec title, Outbound (yes/no), Exported (yes/no).
-The three spec rows read `none` without a linked spec. When `spec.via` is not `"none"` it adds
+line per entry; an object as its keys and values), Spec status, Spec title, Outbound (yes/no),
+Exported (yes/no). The four spec rows (status, title, outbound, exported) read `none` without a linked
+spec. Spec status is `spec.status`, whatever the pill and the progress line say, so it is on the page
+for a dropped idea and during a live run; a `?` or empty status reads `not recorded`. When `spec.via`
+is not `"none"` it adds
 `Spec: <id>, superseded by <via>`. As in the mockup, "Epic: none" (or "not recorded") is listed when
 there is no Epic or Parts section, and "Waits for: nothing" (or "not recorded") when there is no
 Waits for section. An `epic` of conflicting records reads "conflicting".
@@ -199,6 +202,8 @@ scroll, on leaving and on a route change.
       same value, and an absent one reads `none` or `not recorded`.
 - [ ] The side column has the sections and Details rows of *Side column*, including the superseded-spec
       row when `via` is set, and queue runs are text with campaign id, day and state.
+- [ ] Details shows the linked spec's status in a Spec status row, also for a dropped idea and an
+      idea with a live run.
 - [ ] The Spec step follows the table of *Progress line*, including `resume_to` of parked and waiting
       runs and the fallbacks.
 - [ ] Org text is formatted as described; HTML in it shows as characters; only `http(s)` targets
@@ -221,7 +226,9 @@ scroll, on leaving and on a route change.
     `idea_desk.load_detail` and the board item on every fact the terminal's pane shows.
   - New `tests/js/ideas_reader.test.js` (node, `fakedom.js`): the progress table row by row with
     parked and waiting runs and the fallbacks; reader order, questions, Log order and folding; side
-    sections and Details rows with present, `none` and `unknown` values; org text, including HTML,
+    sections and Details rows with present, `none` and `unknown` values; a dropped idea with a
+    rejected spec and an idea with a live run over a merged spec both show the spec status; org
+    text, including HTML,
     `javascript:` and `http(s)` links and checklists; references and hover card; action sentences and
     Copy link with and without a clipboard; detail requests, late answers, 503, failure, 404 and a
     redraw keeping scroll and folds; Escape.
