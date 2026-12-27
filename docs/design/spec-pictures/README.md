@@ -1,6 +1,6 @@
 # Mockup: architecture and design pictures in ideas and specs
 
-Not approved yet, and no idea or spec exists for it yet. It is the Ideas page mockup (`docs/design/ideas-page`) with
+Approved by the human on 2026-12-27; the epic is SPEC-0785 (IDEA-1891). It is the Ideas page mockup (`docs/design/ideas-page`) with
 pictures added; `build.py` patches that page and changes nothing else in it.
 
 - `pictures.js` is content only: names, places on a grid, connections. An author cannot set a color, a size or a style.
