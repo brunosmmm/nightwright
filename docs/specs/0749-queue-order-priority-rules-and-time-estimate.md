@@ -2,9 +2,10 @@
 id: SPEC-0749
 title: "Queue order priority rules and time estimate"
 short_title: "Priority rules and time estimate"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 milestone: "M9: agentic workflow"
 tags: [agentic, queue, scheduling]
