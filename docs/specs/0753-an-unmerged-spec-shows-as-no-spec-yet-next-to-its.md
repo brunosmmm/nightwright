@@ -214,6 +214,8 @@ No page or formatter changes: `worknames` and `worknames.js` already print what 
   `worknames.message_names`; `nw escalations show` is covered by the automated tests.
 - Read-only timing with the real config (6 spec directories): 0.40 s to build the overlay, 0.06 s
   to check an unchanged one.
+- After the first gate, which failed on those tests: the changed test files, the four it listed and
+  every user of `without_names_files`: 347 passed, 1 skipped.
 
 ### As shipped
 
@@ -224,6 +226,10 @@ No page or formatter changes: `worknames` and `worknames.js` already print what 
 - Names taken from the overlay carry `unmerged: true`. The dashboard uses it to ask the resolver
   for the row's `epic` and `waits` by idea, not by a spec id the index does not hold
   (`agentic/dashboard/identity_doc.py`).
+- The tests that assert a build writes nothing under the data dir now exempt
+  `cache/identity-unmerged.json`, as they already exempted `identity-links.json`
+  (`tests/identity_fixtures.py`, `test_dashboard_campaign.py`, `test_tui_digest_tab.py`,
+  `test_roadmap_view.py`).
 
 ## Split remainders
 

@@ -60,7 +60,8 @@ class Store:
 
 
 def without_names_files(tree: dict) -> dict:
-    """A data-dir listing without what a dashboard build may write (SPEC-0692): the link cache,
-    the colors file and its lock."""
-    own = ("cache", "identity-links.json", "project-colors.json", "project-colors.json.lock")
+    """A data-dir listing without what a dashboard build may write (SPEC-0692): the link cache
+    and the unmerged-spec cache (SPEC-0753), the colors file and its lock."""
+    own = ("cache", "identity-links.json", "identity-unmerged.json", "project-colors.json",
+           "project-colors.json.lock")
     return {k: v for k, v in tree.items() if Path(k).name not in own}

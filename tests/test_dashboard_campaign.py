@@ -226,8 +226,11 @@ def test_serving_drilldowns_and_tails_writes_nothing(world):
     def tree():
         return {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob("*")
                 if p.is_file()
-                # SPEC-0692: the link cache and the colors file, with its lock
-                and p.name not in ("identity-links.json", "project-colors.json", "project-colors.json.lock") and "agentic/dashboard" not in str(p)}
+                # SPEC-0692: the link cache and the colors file, with its lock; SPEC-0753: the
+                # unmerged-spec cache
+                and p.name not in ("identity-links.json", "identity-unmerged.json",
+                                   "project-colors.json", "project-colors.json.lock")
+                and "agentic/dashboard" not in str(p)}
     (world["run"] / "exit.json").write_text("{}")
     before = tree()
     for _ in range(3):

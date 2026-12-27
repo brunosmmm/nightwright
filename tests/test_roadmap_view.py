@@ -288,6 +288,7 @@ def test_cli_text_and_json_write_nothing(cfg, tmp_path, monkeypatch):
     for name in (PC.FILE, f"{PC.FILE}.lock"):  # SPEC-0681: the map's one write, and its lock
         after.pop(Path(cfg["data_dir"]) / name)
     after.pop(Path(cfg["data_dir"]) / "cache" / "identity-links.json")     # the names (SPEC-0676)
+    after.pop(Path(cfg["data_dir"]) / "cache" / "identity-unmerged.json", None)     # SPEC-0753
     assert after == before
     lines = text.output.splitlines()
     free = Q.slots_for(cfg)

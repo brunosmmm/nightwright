@@ -463,7 +463,8 @@ def test_tab_writes_only_digest_cache_files(tmp_path):
 
     _run(drive())
     # SPEC-0693: naming the items may write the derived link map and project colors
-    derived = ("identity-links.json", "project-colors.json", "project-colors.json.lock")
+    derived = ("identity-links.json", "identity-unmerged.json", "project-colors.json",
+               "project-colors.json.lock")
     after = {k: v for k, v in _tree(tmp_path, skip).items() if not str(k).endswith(derived)}
     assert after == {k: v for k, v in before.items() if not str(k).endswith(derived)}
     digest_dir = D.cache_path(cfg, "last", None).parent
