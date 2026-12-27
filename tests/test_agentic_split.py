@@ -74,7 +74,11 @@ def split_fx(tmp_path, monkeypatch, entries=(), n=3, *, close=False, idea=False)
 def run_ticks(cfg, cid, n):
     for _ in range(n):
         Q.tick(cfg)
-    return S.read_state(cfg, cid)
+    st = S.read_state(cfg, cid)
+    if (st.get("park") or {}).get("reason") == "gates_failed":      # say why, for the caller's assert
+        for log in sorted(S.campaign_dir(cfg, cid).rglob("*.log")):
+            print(f"--- {log.name}\n{log.read_text(errors='replace')[-3000:]}")
+    return st
 
 
 def written(tmp_path, monkeypatch, **kw):
