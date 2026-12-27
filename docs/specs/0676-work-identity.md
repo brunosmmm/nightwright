@@ -89,6 +89,8 @@ All eleven child specs are `done`. Two of the five criteria hold, so the epic st
   roadmap, main page, campaign and ideas documents, the page's `worknames.js`, six terminal commands
   and an event line name each item alike. It covers epic members recorded by `parent`, by `:EPIC:`
   and by a Breakdown line, a cross-project wait, and items with no project, idea, spec or epic.
+  On the worker: the integration tier, 2054 passed and 7 skipped (GATEJOB-5217); the roadmap, page
+  and name modules, 238 passed (GATEJOB-5218).
 - **Every surface: true after a fix.** `nw queue roadmap` (text) showed one number, and no project
   for Meta-Tools: SPEC-0681 and SPEC-0682 had each left it to the other. Its rows now start with the
   project and both numbers. The ids after `blocked:` and `also needs` are still bare. The other
