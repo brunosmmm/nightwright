@@ -184,13 +184,13 @@ No data moves. The pictures appear when the dashboard runs the new code; ideas w
 
 ## Split remainders
 
-- Pictures in specs, step 3b: the dashboard shows a project's system map — each project's map and the ideas working on each
+- IDEA-1929 — Pictures in specs, step 3b: the dashboard shows a project's system map — each project's map and the ideas working on each
   part in `ideas_build.py`, `maps` in the list document, `GET /api/ideas/map/<project>`, map files in the watermark; the map
   view (whole system, selected part, inside a part, not placed yet, format problems) with its addresses, drawn by
   `pictures.js` to the mockup; the part line as a link, "See it on the map" and the "System map" button. Work built lately is
   chosen by the row's `bucket` `built` (no idea state is called Built), and `uses` keeps its link labels. It has its own
   post-merge comparison of the map with the mockup. (needs: this) (project: Meta-Tools)
-- Stored data view of the whole system — the map's "Stored data" tab of the mockup: a source for a project's records, which
+- IDEA-1930 — Stored data view of the whole system — the map's "Stored data" tab of the mockup: a source for a project's records, which
   the map files do not hold, and its drawing (needs: Pictures in specs, step 3b: the dashboard shows a project's system map)
   (project: Meta-Tools)
 
