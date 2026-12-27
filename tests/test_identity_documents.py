@@ -31,7 +31,7 @@ DASHBOARD = ("snapshot", "campaign")
 #: what moves with the clock between two builds of the same document
 CLOCK = ("generated_at", "rev", "age_s", "now", "lag_s", "idle_s", "elapsed_s", "duration_s",
          "wait_now", "wait_totals", "generated", "end", "queue_s", "off_node_wait_s", "wait_s",
-         "wall_s")
+         "wall_s", "work_s", "parked_s", "causes")          # the last three: SPEC-0794
 
 
 def campaign(s, cid, spec_id=None, *, state="QUEUED", project="Meta-Tools", **more):

@@ -224,6 +224,13 @@ Run and passing:
   As shipped.
 - `python3 tools/spec_lint.py`, `python3 tools/test_tiers.py --check`
 
+- After the gate failed `test_css_layout_rules` (a `min-width` above 360 px in `app.css`), the narrow
+  window rule was rewritten: `tests/test_dashboard_assets.py` and `tests/test_dashboard_layout.py`,
+  133 passed.
+- The dashboard and wait test files, `-n 4`, with the gate's mark filter: 1299 passed, 3 skipped,
+  and `test_dashboard_roadmap.py::test_a_spec_file_edit_shows_after_max_stale` failed. That file
+  builds no wait data and passed three times alone (20 of 20).
+
 The affected tests beyond these files were left to gating.
 
 Tests per acceptance criterion:
@@ -260,6 +267,11 @@ between "Expected to land" and "Cost" or "Place in the queue", "of it waiting" a
   today.".
 - When the run page has no total time, it shows no waiting time. A cause row is never above the
   waiting total.
+- Two more existing tests changed, because the new numbers move with the clock.
+  `test_dashboard_flow_cards.py::test_rev_is_stable_and_a_build_writes_nothing` stubs `waits.today`,
+  as the two `rev` tests of the Test plan do: its builds can straddle a minute. The clock keys of
+  `test_identity_documents.py` gain `work_s`, `parked_s` and `causes`, so the run page's `waits`
+  section is compared by its keys and not by its running seconds.
 
 ## Rollout / migration
 

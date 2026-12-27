@@ -11,6 +11,7 @@ from test_dashboard_cli import run_nw
 from test_dashboard_readonly import tree
 from nightwright.agentic import flow as FL
 from nightwright.agentic import store as S
+from nightwright.agentic import waits as WT
 from nightwright.agentic.dashboard import attempts as AT
 from nightwright.agentic.dashboard import flowcards as FC
 from nightwright.agentic.dashboard import snapshot as SN
@@ -247,7 +248,10 @@ def test_one_failing_progress_marks_that_row_only(fx, monkeypatch):
     assert all("error" not in r.get("progress", {}) for r in rows.values())
 
 
-def test_rev_is_stable_and_a_build_writes_nothing(fx):
+def test_rev_is_stable_and_a_build_writes_nothing(fx, monkeypatch):
+    # `waits.today` grows when the minute turns (SPEC-0794); the two builds may straddle one
+    monkeypatch.setattr(WT, "today", lambda cfg, evidence, now: {
+        "day_start": "d", "until": now.isoformat(), "projects": []})
     before = tree(fx["data"])
     a = SN.build(fx["cfg"], now=fx["now"])
     # seconds apart: minutes would also move the payload's park `overdue`, a real change
