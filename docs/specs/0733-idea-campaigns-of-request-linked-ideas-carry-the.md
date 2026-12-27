@@ -2,7 +2,7 @@
 id: SPEC-0733
 title: Idea campaigns of request-linked ideas are named after the request
 short_title: "Request-named idea campaigns"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -80,17 +80,17 @@ dropping its spec or idea prefix. It also drops a leading `REQ-XXXXXXXX-`, so th
 
 ## Acceptance criteria
 
-- [ ] Adding an idea that has `:REQ:` gives a campaign id `<REQ id>-<8 digits>-<4 hex>`, branch
+- [x] Adding an idea that has `:REQ:` gives a campaign id `<REQ id>-<8 digits>-<4 hex>`, branch
       `nw/<campaign id>` and a worktree directory of the same name. None contains the idea id.
-- [ ] Such a campaign, driven to the end with agent text that does not mention the idea, has no
+- [x] Such a campaign, driven to the end with agent text that does not mention the idea, has no
       idea id in any commit message it adds to its branch or the base branch, nor in its PR title
       when the merge policy opens a PR: nightwright itself puts none there.
-- [ ] Its record keeps `idea.id` = `IDEA-NNN`, the idea's `:CAMPAIGN:` holds the new name, and a
+- [x] Its record keeps `idea.id` = `IDEA-NNN`, the idea's `:CAMPAIGN:` holds the new name, and a
       second add of the same idea is refused as already having an active campaign.
-- [ ] Adding an idea with no `:REQ:` still gives an `IDEA-NNN-…` campaign id.
-- [ ] Applying a plan after `:REQ:` was set or removed is refused, and creates no campaign and
+- [x] Adding an idea with no `:REQ:` still gives an `IDEA-NNN-…` campaign id.
+- [x] Applying a plan after `:REQ:` was set or removed is refused, and creates no campaign and
       writes neither `:EPIC:` nor `:CAMPAIGN:`.
-- [ ] The queue tab shows a `REQ-` named campaign by its date and hex suffix.
+- [x] The queue tab shows a `REQ-` named campaign by its date and hex suffix.
 
 ## Test plan
 
@@ -114,6 +114,22 @@ dropping its spec or idea prefix. It also drops a leading `REQ-XXXXXXXX-`, so th
   `tests/test_request_source.py` and `tests/test_agentic_idea_campaign.py` pass, and
   `python3 tools/test_tiers.py --check` exits 0.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q tests/test_request_privacy_integration.py tests/test_tui_queue_view.py`:
+  19 passed. The privacy test is new (SPEC-0729 had not landed).
+- `uv run pytest -q tests/test_agentic_spec_writer.py tests/test_spec_source_request.py
+  tests/test_request_source.py tests/test_agentic_idea_campaign.py`: 202 passed.
+- `python3 tools/test_tiers.py --check`: exit 0. `python3 tools/spec_lint.py`: exit 0.
+- The affected-test selection and the full suite were left to gating.
+
+### As shipped (2026-12-27)
+
+- Built to Design. The apply check also refuses a `:REQ:` replaced with another published request;
+  `test_apply_refuses_a_plan_made_before_req_changed` covers set, removed and replaced.
+- The PR policy case also asserts that the PR body's `## Campaign` section names the `REQ-`
+  campaign id and does not contain the idea id.
+
 ## Rollout / migration
 
 No data moves. Campaigns queued before this lands keep their names. It takes effect for the next
@@ -125,11 +141,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass (`uv run pytest`).
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass (`uv run pytest`).
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

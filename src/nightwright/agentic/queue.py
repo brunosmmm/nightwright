@@ -12395,7 +12395,8 @@ def plan_add_idea(cfg, idea_id, *, project=None, profile=None, base=None,
         profile = pick["profile"]
     prof = resolve_profile(cfg, profile, project_root=root)
     base = base or (pcfg.get("merge") or {}).get("base") or pcfg.get("base") or "main"
-    cid = store.new_campaign_id(cfg, idea_id)
+    # SPEC-0733: the name reaches git history, so a published idea is named after its request
+    cid = store.new_campaign_id(cfg, agreed.req_id if agreed else idea_id)
     worktree = P.worktree_root(pcfg, root, project) / cid
     after = list(after or ())
     idea_refs = _idea_after_refs(task)
@@ -12428,7 +12429,8 @@ def plan_add_idea(cfg, idea_id, *, project=None, profile=None, base=None,
 def apply_add_idea(cfg, plan: dict, *, by="human") -> dict:
     """Create the idea campaign in `QUEUED` from a `plan_add_idea` plan and link the idea
     (`:CAMPAIGN:`). The duplicate re-check and the create run under the queue-wide add lock.
-    SPEC-0726: a `set_epic` plan writes `:EPIC:` first, so the campaign's idea record has it."""
+    SPEC-0726: a `set_epic` plan writes `:EPIC:` first, so the campaign's idea record has it.
+    SPEC-0733: refused when `:REQ:` no longer matches the name the plan gave the campaign."""
     from .. import explore as EX
     from .. import org_write as OW
     idea_id = plan["idea_id"]
@@ -12444,6 +12446,9 @@ def apply_add_idea(cfg, plan: dict, *, by="human") -> dict:
         agreed = IL.load_agreed_request(cfg, task)
         if agreed and agreed.spec:
             raise ValueError(f"{agreed.req_id} already cites {agreed.spec}")
+        prefix = agreed.req_id if agreed else idea_id
+        if not plan["campaign"].startswith(f"{prefix}-"):               # SPEC-0733
+            raise ValueError(f"{idea_id}'s :REQ: changed since the plan; run the add again")
         write_epic, _ = _epic_link(idea_id, task, plan.get("set_epic"))    # SPEC-0726
         if write_epic:
             OW.set_idea_epic(cfg, task.id, write_epic)

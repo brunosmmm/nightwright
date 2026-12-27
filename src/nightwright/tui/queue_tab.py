@@ -5,6 +5,7 @@ a stream. A `stat()` signature poll catches state writes; the conductor's `condu
 never competed with. Writes happen only through `agentic_model.queue_action` after a confirm.
 """
 import asyncio
+import re
 
 from rich.markup import escape
 from rich.text import Text
@@ -257,6 +258,7 @@ class QueueView(QueueActions, Vertical):
             if prefix and campaign.startswith(f"{prefix}-"):
                 campaign = campaign[len(str(prefix)) + 1:]
                 break
+        campaign = re.sub(r"^REQ-[0-9A-HJKMNP-TV-Z]{8}-", "", campaign)     # SPEC-0733
         if not r.names:
             return Text(R._clip(f"{r.spec} {campaign}".strip(), _ID_W))
         out = WN.tag_and_name(r.names, stacked=stacked)

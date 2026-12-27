@@ -1,9 +1,14 @@
 """SPEC-0410: the grouped queue table in a mounted desk (Textual pilot tests)."""
+import dataclasses
 import json
+
+from rich.text import Text
 
 from test_agentic_dashboard import _campaign, _fixture, _iso, _park_fixture
 from test_tui_queue_tab import SIZE, _desk, _run, select, settle, view
 from nightwright.agentic import store as S
+from nightwright.tui import agentic_model as AM
+from nightwright.tui.queue_tab import QueueView
 from waits import pilot_until
 import pytest
 
@@ -355,3 +360,12 @@ def test_layout_at_wide_and_narrow_sizes_clips_why_before_title(tmp_path):
             assert len(narrow[2]) + len(narrow[7]) < len(wide[2]) + len(wide[7])
 
     _run(drive())
+
+
+def test_a_request_named_campaign_shows_its_date_and_suffix():       # SPEC-0733
+    row = AM.QueueRow(group="closing", campaign="REQ-7K3M9QZX-20261227-ab12", spec="IDEA-12",
+                      title="Add a thing", project="Meta-Tools", state="CLOSING")
+    assert QueueView._ident(row, False).plain == "IDEA-12 20261227-ab12"
+    named = dataclasses.replace(row, names={"idea_id": "IDEA-12", "tag": Text("[mt]")})
+    assert QueueView._ident(named, False).plain == "[mt] 20261227-ab12"
+
