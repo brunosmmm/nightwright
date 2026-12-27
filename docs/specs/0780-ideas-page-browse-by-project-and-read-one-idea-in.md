@@ -318,7 +318,7 @@ a missing key as `"none"`.
 
 ## Split remainders
 
-- Ideas page: read one idea in full — second part of SPEC-0780, replacing its minimal view with the mockup's reader (needs: this)
+- IDEA-1902 — Ideas page: read one idea in full — second part of SPEC-0780, replacing its minimal view with the mockup's reader (needs: this)
   - Data and fetching: detail document gains `built_at` (`BoardItem.built_at` in ISO form, else `"none"`); the open idea's detail is fetched on open and again when the list's `rev` changes, a late answer for another idea is dropped, and a redraw keeps scroll and opened folds.
   - Reader: back bar that stays while scrolling, project tag, pair, pill, title, progress line, actions, Summary (Findings for a follow-up), Questions (open with priority and rationale, then answered), Log (all entries, newest first, long ones folded), side column (Epic, Parts, Waits for, Holds back, Queue runs, Closed, Suggested next step, Details); phone layout.
   - Every fact of the terminal's detail pane is shown, absent ones as `none` or `not recorded`. Queue runs are campaign id, day and state as text. Details adds `Spec: <id>, superseded by <via>` when `via` is not `"none"`, and lists state, created, workstream, handed off, explored, folded into, superseded by, close reason, research, extensions, open clock and the spec's title, outbound and exported.
