@@ -260,6 +260,8 @@ function createApp(env) {
   var lanesLib = env.lanes || (typeof window !== "undefined" ? window.nwLanes : require("./lanes.js"));
   var homeLib = env.home || (typeof window !== "undefined" ? window.nwHome : require("./home.js"));
   var namesLib = env.names || (typeof window !== "undefined" ? window.nwNames : require("./worknames.js"));
+  /* SPEC-0780: the ideas page */
+  var ideasLib = env.ideas || (typeof window !== "undefined" ? window.nwIdeas : require("./ideas.js"));
   if (env.onResize) env.onResize(function () { onRoadResize(); if (dv.cid && dv.doc) { hideTip(); renderRun(); renderChart(); renderPane(); } });
   doc.addEventListener("keydown", function (ev) { if (ev && ev.key === "Escape") { unhover(); if (!escapeCard()) closePanel(); } });
   var st = {
@@ -279,6 +281,13 @@ function createApp(env) {
     flash: function () { return flash; },
     navigate: function (hash) { env.location.hash = hash; route(); chrome(); },
     retry: function () { onOnline(); }
+  });
+
+  var ideas = ideasLib.createIdeas({
+    doc: doc, env: env,
+    request: function (path, headers) {
+      return bounded(path, { cache: "no-store", credentials: "same-origin", headers: headers }, READ_MS, readJson);
+    }
   });
 
   function hidden() { return env.visibility() === "hidden"; }
@@ -2902,12 +2911,14 @@ function createApp(env) {
     try { return decodeURIComponent(m[1]); } catch (e) { return null; }
   }
 
-  function showViews(cid) {
-    var here = !cid && !rd.open && ag.filters === null;
+  function showViews(cid, onIdeas) {
+    var here = !cid && !rd.open && ag.filters === null && !onIdeas;
     if (doc.body) doc.body.classList.toggle("home", here);
     if (!here) home.close(false);
     var main = $("main"), drill = $("drill"), road = $("road"), agg = $("agg");
-    if (main) main.classList.toggle("hidden", !!cid || rd.open || ag.filters !== null);
+    if (main) main.classList.toggle("hidden", !!cid || rd.open || ag.filters !== null || onIdeas);
+    var link = $("ideas-link");                                   /* SPEC-0780 */
+    if (link) { if (onIdeas) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current"); }
     if (agg) agg.classList.toggle("hidden", ag.filters === null);
     if (drill) drill.classList.toggle("hidden", !cid);
     if (road) road.classList.toggle("hidden", !rd.open);
@@ -2917,7 +2928,8 @@ function createApp(env) {
     routeRoad();
     routeAgg();
     var cid = routeCid();
-    showViews(cid);
+    var onIdeas = ideas.route(env.location.hash);      /* SPEC-0780: before the run page's title */
+    showViews(cid, onIdeas);
     if (cid === dv.cid) return;
     doc.title = cid ? cid + " \u00b7 nightwright" : "nightwright";     /* SPEC-0692 */
     closeTail();
@@ -4479,6 +4491,7 @@ function createApp(env) {
   }
 
   function onVisibility() {
+    ideas.visibility(hidden());
     if (hidden()) {
       clearPoll();
       clearTick();

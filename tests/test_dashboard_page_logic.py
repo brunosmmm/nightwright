@@ -33,6 +33,7 @@ PAGE_SOURCE = "app.js"                                      # .../dashboard/stat
 FLOW_SOURCE = "flow.js"                                     # SPEC-0610, beside it
 LANES_SOURCE = "lanes.js"                                   # SPEC-0638
 NAMES_SOURCE = "worknames.js"                               # SPEC-0692
+IDEAS_SOURCE = "ideas.js"                                   # SPEC-0780
 NODE_DRIVERS = ("tests/test_dashboard_page_logic.py", "tests/test_dashboard_page.py")
 
 
@@ -146,6 +147,15 @@ def test_runpage_under_node():
     r = subprocess.run([node, "--test", str(ROOT / "tests" / "js" / "runpage.test.js")], cwd=ROOT,
                        capture_output=True, text=True, timeout=WAIT_S)
     assert r.returncode == 0, f"node --test runpage.test.js failed:\n{r.stdout}\n{r.stderr}"
+
+
+def test_ideas_under_node():
+    """SPEC-0780: the ideas page's rules and view (static/ideas.js, tests/js/ideas.test.js)."""
+    node = shutil.which("node")
+    assert node, "node is required to run tests/js/ideas.test.js"
+    r = subprocess.run([node, "--test", str(ROOT / "tests" / "js" / "ideas.test.js")], cwd=ROOT,
+                       capture_output=True, text=True, timeout=WAIT_S)
+    assert r.returncode == 0, f"node --test ideas.test.js failed:\n{r.stdout}\n{r.stderr}"
 
 
 def test_runpanels_under_node():

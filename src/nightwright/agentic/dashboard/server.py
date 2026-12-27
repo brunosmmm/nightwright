@@ -406,7 +406,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         try:
             view = self.server.ideas.get()
             found = ((view.rev, view.body) if path == "/api/ideas" else
-                     view.search(query, limit) if name == "search" else view.detail(name))
+                     view.detail(name) if name != "search" else
+                     view.search_ids(query) if q.get("ids") == ["1"] else    # SPEC-0780
+                     view.search(query, limit))
         except Loading as e:
             return self._loading(e)
         except Exception as e:                  # noqa: BLE001 - keep serving

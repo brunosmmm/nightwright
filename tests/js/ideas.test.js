@@ -1,0 +1,304 @@
+"use strict";
+// SPEC-0780: the ideas page's rules and view (static/ideas.js).
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { Document, Clock } = require("./fakedom.js");
+
+const STATIC = path.join(__dirname, "..", "..", "src", "nightwright", "agentic", "dashboard", "static");
+const IDEAS = require(path.join(STATIC, "ideas.js"));
+const NOW = Date.parse("2026-12-27T12:00:00");
+
+const SPECS = { "SPEC-0001": { title: "an epic", status: "accepted", kind: "epic" },
+                "SPEC-0002": { title: "a feature", status: "accepted", kind: "feature" } };
+const linked = (id, status, via = "none") => ({ id, status, via });
+const run = (state, more) => ({ id: "c-" + state, state, day: "2026-12-27", reason: "none", resume_to: "none", ...more });
+
+function row(n, more) {
+  return { id: "IDEA-" + String(n).padStart(3, "0"), title: "idea " + n, project: "Meta-Tools", state: "IDEA",
+           bucket: "open", spec: "no spec yet", rollup: "none", open_questions: 0, priority: "none",
+           created: "2026-12-20T10:00:00", updated: "2026-12-26T10:00:00", runs: [], explored: 0,
+           waiting_on: "none", ...more };
+}
+
+test("the pill table, row by row", () => {
+  const pill = (more) => IDEAS.pill(row(1, more), SPECS);
+  const live = (state, more, rowMore) => pill({ runs: [run(state, more)], ...rowMore });
+  const cases = [
+    [live("SPEC_WRITING"), "run", "Writing the spec"], [live("SPEC_REVIEW"), "run", "Spec in review"],
+    [live("OPENING"), "run", "Starting"], [live("IMPLEMENTING"), "run", "Building"],
+    [live("GATING"), "run", "Running tests"], [live("TRIAGING"), "run", "Running tests"],
+    [live("REVIEWING"), "run", "In review"], [live("DIVERGENCE_TRIAGE"), "run", "In review"],
+    [live("CLOSING"), "run", "Closing"], [live("RESOLVING"), "run", "Resolving"],
+    [live("QUEUED"), "wait", "Waiting for a slot"],
+    [live("WAITING", {}, { waiting_on: "IDEA-009" }), "wait", "Waiting for IDEA-009"],
+    [live("PARKED", { reason: "cost_cap" }), "stop", "Stopped, cost cap"],
+    [live("PARKED", { reason: "human" }), "stop", "Stopped, parked by hand"],
+    [live("PARKED", { reason: "human_decision" }), "stop", "Stopped, needs a decision"],
+    [live("PARKED"), "stop", "Stopped, needs a decision"],
+    [pill({ bucket: "built", runs: [run("PARKED")] }), "built", "Built"],
+    [pill({ bucket: "dropped" }), "drop", "Dropped"],
+    [pill({ spec: linked("SPEC-0001", "accepted"), rollup: { built: 1, total: 3 } }), "epic", "Epic, 1 of 3 built"],
+    [pill({ spec: linked("SPEC-0001", "accepted") }), "epic", "Epic"],
+    [pill({ spec: linked("SPEC-0001", "foreign") }), "ready", "Spec status unknown"],
+    [pill({ spec: linked("SPEC-0002", "?") }), "ready", "Spec status unknown"],
+    [pill({ spec: linked("SPEC-0002", "accepted") }), "ready", "Spec ready, not queued"],
+    [pill({ spec: linked("SPEC-0009", "missing") }), "ready", "Spec missing"],
+    [pill({ spec: linked("SPEC-0002", "in-progress") }), "ready", "Spec in progress, not queued"],
+    [pill({ spec: "SPEC-0007 unmerged" }), "ready", "Spec not merged, not queued"],
+    [pill({ bucket: "in-flight", spec: "no spec link" }), "ready", "Started, not queued"],
+    [pill({ explored: 1 }), "asked", "Explored"], [pill({ state: "INCUBATE" }), "asked", "Explored"],
+    [pill({}), "idea", "New"],
+    [pill({ runs: [run("MERGED"), run("ABANDONED"), run("HANDED_OFF")] }), "idea", "New"],
+  ];
+  cases.forEach(([got, look, words]) => assert.deepEqual(got, [look, words]));
+  /* the newest run that is not over is the live one */
+  assert.deepEqual(pill({ runs: [run("ABANDONED"), run("GATING")] }), ["run", "Running tests"]);
+  /* a saved build without the new keys */
+  const old = row(1, { runs: [{ id: "c", state: "PARKED", day: "x" }] });
+  delete old.waiting_on; delete old.explored;
+  assert.deepEqual(IDEAS.pill(old, undefined), ["stop", "Stopped, needs a decision"]);
+});
+
+const view = (more) => ({ p: null, b: "open", q: "", fu: false, g: null, ids: null, ...more });
+const ids = (list) => list.shown.map((i) => i.id);
+
+test("an open idea with a live run is in flight, ordered running, waiting, stopped, the rest", () => {
+  const m = IDEAS.model({ specs: SPECS, ideas: [
+    row(1, { bucket: "in-flight", spec: linked("SPEC-0002", "accepted") }),
+    row(2, { runs: [run("PARKED")] }), row(3, { runs: [run("QUEUED")] }), row(4, { runs: [run("GATING")] }),
+    row(5, { bucket: "in-flight", runs: [run("IMPLEMENTING")] }), row(6, {}),
+    row(7, { project: "(no project)" }), row(8, { project: "jerome" })] });
+  assert.deepEqual(ids(IDEAS.listing(m, view({ b: "in-flight" }))), ["IDEA-004", "IDEA-005", "IDEA-003", "IDEA-002", "IDEA-001"]);
+  const open = IDEAS.listing(m, view());
+  assert.deepEqual(ids(open), ["IDEA-006", "IDEA-007", "IDEA-008"]);
+  assert.deepEqual(open.counts, { open: 3, "in-flight": 5, built: 0, dropped: 0 });
+  assert.deepEqual(m.projects, ["jerome", "Meta-Tools", "(no project)"]);
+  assert.deepEqual(ids(IDEAS.listing(m, view({ b: "in-flight", g: "wait" }))), ["IDEA-003"]);
+  assert.deepEqual(ids(IDEAS.listing(m, view({ p: "jerome" }))), ["IDEA-008"]);
+});
+
+test("review follow-ups are retitled and left out until asked for", () => {
+  const title = "fug:x [SPEC-0007] review follow-ups (1 finding)";
+  const m = IDEAS.model({ ideas: [row(1, { title }), row(2, {})] });
+  assert.equal(m.items[0].title, "1 review finding left over from SPEC-0007");
+  const out = IDEAS.listing(m, view());
+  assert.deepEqual([ids(out), out.followups, out.counts.open], [["IDEA-002"], 1, 2]);
+  assert.deepEqual(ids(IDEAS.listing(m, view({ fu: true }))), ["IDEA-001", "IDEA-002"]);
+});
+
+test("every word matches id, spec or title, or the server found the idea", () => {
+  const m = IDEAS.model({ ideas: [row(1, { spec: linked("SPEC-0005", "done", "SPEC-0002") }), row(2, {})] });
+  assert.deepEqual(ids(IDEAS.listing(m, view({ q: "spec-0002 idea" }))), ["IDEA-001"]);
+  assert.deepEqual(ids(IDEAS.listing(m, view({ q: "IDEA-002" }))), ["IDEA-002"]);
+  assert.deepEqual(ids(IDEAS.listing(m, view({ q: "yet" }))), []);          // "no spec yet" is not text of an idea
+  const found = IDEAS.listing(m, view({ q: "logword", ids: new Set(["IDEA-002", "IDEA-001"]) }));
+  assert.deepEqual(ids(found), ["IDEA-001", "IDEA-002"]);                    // the list's order, not the rank
+});
+
+// ---- the view ----------------------------------------------------------------------------------
+
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+const answer = (status, val, headers = {}) => ({ res: { status, headers: { get: (k) => headers[k] ?? null } }, val });
+
+function listDoc(more) {
+  return { built_at: "2026-12-27T11:00:00", error: "none", restored: false, saved_at: "none",
+           ideas: [row(1, { title: "<img src=x onerror=alert(1)>", priority: "A", open_questions: 2 }), row(2, {}),
+                   row(3, { project: "jerome", bucket: "built" })],
+           specs: {}, project_slots: { "Meta-Tools": 1, jerome: 2 },
+           projects: [{ key: "all", label: "All", new_recent: 3, built_recent: 1 },
+                      { key: "jerome", label: "jerome", new_recent: 1, built_recent: 2 }],
+           activity: [{ when: "2026-12-27T09:30:00", kind: "specced", id: "IDEA-002" }], ...more };
+}
+
+function page(hash, respond) {
+  const doc = new Document(["ideas"]);
+  const clock = new Clock(NOW);
+  const asked = [];
+  let visibility = "visible";
+  const env = { location: { hash }, now: () => clock.now(), visibility: () => visibility,
+                setTimeout: (f, ms) => clock.setTimeout(f, ms), clearTimeout: (id) => clock.clearTimeout(id) };
+  const reply = respond || ((p) => p.startsWith("/api/ideas/search")
+    ? answer(200, { ids: ["IDEA-002"] }) : answer(200, listDoc(), { ETag: '"a"' }));
+  const ctl = IDEAS.createIdeas({ doc, env, request: async (p, h) => { asked.push([p, h]); return reply(p, h); } });
+  const host = doc.byId.ideas;
+  const by = (cls) => host.find((e) => e.classList.contains(cls));
+  const one = (cls) => by(cls)[0];
+  const press = (key, more) => (doc.listeners.keydown || []).forEach((f) => f({ key, preventDefault() {}, ...more }));
+  const go = async (h) => { env.location.hash = h; const open = ctl.route(h); await flush(); return open; };
+  const rows = () => by("row").map((a) => a.href.replace("#/ideas/", ""));
+  return { doc, clock, asked, env, ctl, host, by, one, press, go, rows, show: (v) => { visibility = v; } };
+}
+
+test("the list, the overview and the minimal view of one idea", async () => {
+  const p = page("#/ideas");
+  await p.go("#/ideas");
+  assert.deepEqual(p.rows(), ["IDEA-001", "IDEA-002"]);
+  assert.equal(p.by("row")[0].find((e) => e.classList.contains("t"))[0].textContent, "<img src=x onerror=alert(1)>");
+  assert.equal(p.host.find((e) => e.tag === "img").length, 0);
+  assert.match(p.one("projects").textContent, /All projects 2 openjerome 0 openMeta-Tools 2 open/);
+  assert.match(p.one("over").textContent, /Dec 2709:30got a specidea 2IDEA-002 \/ no spec yet/);
+  assert.equal(p.one("new").style.width, (70 * 1 / 2) + "%");
+  assert.equal(p.doc.body.classList.contains("reading"), false);
+
+  await p.go("#/ideas/IDEA-1");                        // by number
+  assert.equal(p.doc.title, "IDEA-001 · nightwright");
+  assert.ok(p.doc.body.classList.contains("reading"));
+  assert.equal(p.one("back").href, "#/ideas");
+  assert.equal(p.one("back").textContent, "←Back to recent changesthe list");
+  assert.match(p.one("idea").textContent, /Meta-ToolsIDEA-001 \/ no spec yetNew<img/);
+  assert.equal(p.by("row")[0].attrs["aria-current"], "true");
+
+  await p.go("#/ideas/IDEA-999");
+  assert.equal(p.one("idea"), undefined);
+  assert.ok(p.one("over"));
+  assert.equal(p.doc.title, "nightwright");
+});
+
+test("a fresh load of an address selects what shows the row", async () => {
+  const p = page("#/ideas/IDEA-003");
+  await p.go("#/ideas/IDEA-003");
+  assert.deepEqual(p.rows(), ["IDEA-003"]);            // the Built tab
+  assert.equal(p.doc.title, "IDEA-003 · nightwright");
+  assert.match(p.one("idea").textContent, /jeromeIDEA-003/);
+});
+
+test("j, k, /, [ and ] work on the view and nowhere else", async () => {
+  const p = page("");
+  await p.go("");
+  p.press("j");
+  assert.equal(p.env.location.hash, "");
+  await p.go("#/ideas");
+  p.press("j");
+  assert.equal(p.env.location.hash, "#/ideas/IDEA-001");
+  p.press("j");
+  p.press("j");
+  assert.equal(p.env.location.hash, "#/ideas/IDEA-002");
+  p.press("k");
+  assert.equal(p.env.location.hash, "#/ideas/IDEA-001");
+  p.press("k", { ctrlKey: true });
+  p.press("j", { target: { tag: "input", getAttribute: () => "search" } });
+  assert.equal(p.env.location.hash, "#/ideas/IDEA-001");
+  p.press("/");
+  assert.equal(p.doc.activeElement, p.one("find"));
+  p.press("]");                                        // jerome: the open Meta-Tools idea closes
+  assert.equal(p.env.location.hash, "#/ideas");
+  assert.deepEqual(p.rows(), []);
+  assert.equal(p.one("empty").textContent, "No ideas here.");
+  p.press("[");
+  assert.deepEqual(p.rows(), ["IDEA-001", "IDEA-002"]);
+});
+
+test("search filters at once, then adds the server's ids and drops a stale answer", async () => {
+  const waiting = [];
+  const p = page("#/ideas", (path) => path.startsWith("/api/ideas/search")
+    ? new Promise((resolve) => waiting.push(resolve)) : answer(200, listDoc(), { ETag: '"a"' }));
+  await p.go("#/ideas");
+  const type = async (text) => {
+    p.one("find").value = text;
+    p.one("find").fire("input");
+    await p.clock.advance(200, flush);
+  };
+  await type("logword");
+  assert.deepEqual(p.rows(), []);
+  assert.equal(p.one("empty").textContent, "No open idea has “logword”. The numbers above show where it matches.");
+  assert.equal(p.asked.at(-1)[0], "/api/ideas/search?q=logword&ids=1");
+  await type("otherword");
+  waiting[0](answer(200, { ids: ["IDEA-001"] }));      // the older query
+  await flush();
+  assert.deepEqual(p.rows(), []);
+  waiting[1](answer(200, { ids: ["IDEA-002", "IDEA-003"] }));
+  await flush();
+  assert.deepEqual(p.rows(), ["IDEA-002"]);
+  assert.match(p.one("tabs").textContent, /Open 1In flight 0Built 1Dropped 0/);
+  await type("x".repeat(250));
+  assert.equal(p.asked.at(-1)[0], "/api/ideas/search?q=" + "x".repeat(200) + "&ids=1");
+});
+
+test("80 rows are drawn, more on scroll, and a redraw keeps scroll and focus", async () => {
+  let n = 0;
+  const many = () => answer(200, listDoc({ ideas: Array.from({ length: 200 }, (_, k) => row(k + 1, {})) }), { ETag: `"${n++}"` });
+  const p = page("#/ideas", many);
+  await p.go("#/ideas");
+  assert.equal(p.rows().length, 80);
+  const list = p.one("rows");
+  Object.assign(list, { scrollTop: 900, clientHeight: 500, scrollHeight: 1500 });
+  list.fire("scroll");
+  assert.equal(p.rows().length, 160);
+  p.one("find").focus();
+  await p.clock.advance(15000, flush);
+  assert.equal(p.doc.activeElement, p.one("find"));
+  assert.equal(list.scrollTop, 900);
+  p.by("row")[3].focus();
+  await p.clock.advance(15000, flush);
+  assert.equal(p.doc.activeElement, p.by("row")[3]);
+});
+
+test("loading, failed and restored data are said in words", async () => {
+  const replies = [answer(503, { loading: true }, { "Retry-After": "2" }), answer(503, { error: "boom" }),
+                   answer(200, listDoc({ error: "kaput" }), { ETag: '"a"' }),
+                   answer(200, listDoc({ restored: true, saved_at: NOW / 1000 - 3600 }), { ETag: '"b"' })];
+  const p = page("#/ideas", () => replies.shift());
+  await p.go("#/ideas");
+  assert.equal(p.one("empty").textContent, "Loading the ideas…");
+  await p.clock.advance(2000, flush);
+  assert.equal(p.one("empty").textContent, "Can't load the ideas: boom");
+  await p.clock.advance(15000, flush);
+  assert.equal(p.one("stale").textContent, "This data is old, from Dec 27 11:00: the last build failed (kaput)");
+  await p.clock.advance(15000, flush);
+  assert.equal(p.one("stale").textContent, "This data is old, from Dec 27 11:00: saved before the server restarted");
+  assert.equal(p.asked.at(-1)[1]["If-None-Match"], '"a"');
+});
+
+test("no ideas route is asked for while another view is open or the page is hidden", async () => {
+  const p = page("#/");
+  assert.equal(await p.go("#/"), false);
+  await p.go("#/roadmap");
+  assert.equal(p.asked.length, 0);
+  await p.go("#/ideas");
+  assert.equal(p.asked.length, 1);
+  p.show("hidden");
+  p.ctl.visibility(true);
+  await p.clock.advance(60000, flush);
+  assert.equal(p.asked.length, 1);
+  p.show("visible");
+  p.ctl.visibility(false);
+  await flush();
+  assert.equal(p.asked.length, 2);
+  p.one("find").value = "abc";
+  p.one("find").fire("input");
+  await p.go("#/");
+  await p.clock.advance(60000, flush);
+  assert.equal(p.asked.length, 2);
+});
+
+test("the router: the header link, the views and the title", async () => {
+  const { createApp } = require(path.join(STATIC, "app.js"));
+  const html = fs.readFileSync(path.join(STATIC, "index.html"), "utf8");
+  const doc = new Document([...html.matchAll(/ id="([\w-]+)"/g)].map((m) => m[1]));
+  const asked = [];
+  const env = { document: doc, location: { hash: "#/ideas" }, now: () => NOW, visibility: () => "visible",
+                setTimeout: () => 1, clearTimeout() {},
+                fetch: async (u) => { asked.push(u); return { status: 0 }; } };
+  const app = createApp(env);
+  app.route();
+  await flush();
+  assert.equal(doc.byId["ideas-link"].attrs["aria-current"], "page");
+  assert.ok(doc.byId.main.classList.contains("hidden"));
+  assert.ok(doc.body.classList.contains("ideas") && !doc.body.classList.contains("home"));
+  assert.deepEqual(asked, ["/api/ideas"]);
+  env.location.hash = "#/";
+  app.route();
+  assert.equal(doc.byId["ideas-link"].attrs["aria-current"], undefined);
+  assert.ok(doc.byId.ideas.classList.contains("hidden"));
+  assert.ok(!doc.byId.main.classList.contains("hidden") && !doc.body.classList.contains("ideas"));
+  assert.deepEqual(asked, ["/api/ideas"]);
+});
+
+test("the script writes no markup and sets no style attribute", () => {
+  const js = fs.readFileSync(path.join(STATIC, "ideas.js"), "utf8");
+  for (const bad of ["innerHTML", "insertAdjacentHTML", 'setAttribute("style"', "setAttribute('style'"])
+    assert.ok(!js.includes(bad), bad);
+});

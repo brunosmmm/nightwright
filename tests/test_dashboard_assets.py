@@ -18,7 +18,8 @@ FILES = {"index.html": "text/html; charset=utf-8", "app.js": "application/javasc
          "runpanels.js": "application/javascript; charset=utf-8",
          "runitems.js": "application/javascript; charset=utf-8",
          "theme.js": "application/javascript; charset=utf-8",
-         "worknames.js": "application/javascript; charset=utf-8"}
+         "worknames.js": "application/javascript; charset=utf-8",
+         "ideas.js": "application/javascript; charset=utf-8"}
 SVG_NS = "http://www.w3.org/2000/svg"                        # SPEC-0610: createElementNS only
 
 
@@ -29,13 +30,13 @@ def shipped(name):
 def test_read_asset_allow_table():
     for path, name in (("/", "index.html"), ("/app.js", "app.js"), ("/app.css", "app.css"),
                        ("/flow.js", "flow.js"), ("/lanes.js", "lanes.js"), ("/runpage.js", "runpage.js"), ("/runpanels.js", "runpanels.js"),
-                       ("/runitems.js", "runitems.js"),
+                       ("/runitems.js", "runitems.js"), ("/ideas.js", "ideas.js"),
                        ("/theme.js", "theme.js"), ("/worknames.js", "worknames.js")):
         data, ctype = assets.read_asset(path)
         assert data == shipped(name).encode("utf-8") and data
         assert ctype == FILES[name]
     assert set(assets.ROUTES) == {"/", "/app.js", "/home.js", "/app.css", "/flow.js", "/lanes.js", "/runpage.js", "/runpanels.js", "/runitems.js",
-                                  "/theme.js", "/worknames.js"}
+                                  "/theme.js", "/worknames.js", "/ideas.js"}
 
 
 @pytest.mark.parametrize("path", ["/index.html", "/../x", "/app.js?x=1", "/static/app.js", "",
@@ -53,7 +54,7 @@ FORBIDDEN_JS = ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"
                 'setAttribute("style"', "setAttribute('style'"]
 
 
-@pytest.mark.parametrize("name", ["app.js", "flow.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "theme.js", "worknames.js"])
+@pytest.mark.parametrize("name", ["app.js", "flow.js", "lanes.js", "runpage.js", "runpanels.js", "runitems.js", "theme.js", "worknames.js", "ideas.js"])
 def test_app_js_forbidden_tokens(name):
     js = shipped(name)
     assert [t for t in FORBIDDEN_JS if t in js] == []

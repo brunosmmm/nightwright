@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 import os
 import time
 from pathlib import Path
 
-from ... import fileindex
+from ... import fileindex, project_colors
 from ... import ideas_board as B
 from ...idea_desk import _dedupe_idea_tasks, idea_facts
 from ...ideas_queue import idea_key
@@ -21,6 +22,8 @@ from ...identity import CONFLICT, NONE, UNKNOWN, Index
 from ...org import load_tasks
 from ...report import _idea_freshness_key
 from .ideas import BUILD_SCHEMA, DETAIL_SCHEMA, LIST_SCHEMA
+
+log = logging.getLogger(__name__)
 
 _SENTINEL_KEYS = {B.ALL: "all", B.NO_PROJECT: "none"}
 _EXPLICIT = ("workstream", "handed_off", "explored_at", "folded_into", "superseded_by",
@@ -99,7 +102,12 @@ def _spec(item):
     return {"id": link.id, "status": link.status, "via": link.via or NONE}
 
 
-def _row(board, item, records) -> dict:
+def _waiting_on(prerequisites) -> str:
+    listed = prerequisites if isinstance(prerequisites, list) else []
+    return next((p["ref"] for p in listed if p["met"] is False), NONE)
+
+
+def _row(board, item, records, facts) -> dict:
     row, prerequisites = item.row, _prerequisites(records)
     return {
         "id": item.id,
@@ -119,8 +127,11 @@ def _row(board, item, records) -> dict:
         "updated": _stamp(item.updated),
         "after": ([p["ref"] for p in prerequisites] if isinstance(prerequisites, list)
                   else prerequisites),
-        "runs": [{"id": r.id, "state": r.state or UNKNOWN, "day": r.day or UNKNOWN}
+        "runs": [{"id": r.id, "state": r.state or UNKNOWN, "day": r.day or UNKNOWN,
+                  "reason": r.park_reason or NONE, "resume_to": r.resume_to or NONE}
                  for r in board.campaigns_for(item.id)],
+        "explored": facts.get("explored") or 0,
+        "waiting_on": _waiting_on(prerequisites),
     }
 
 
@@ -148,7 +159,6 @@ def _detail(row, item, facts, records, waited_on_by) -> dict:
         "log": facts["log_entries"],
         "clocked_hours": float(facts.get("clocked_hours") or 0.0),
         "next": facts["next"] or NONE,
-        "explored": facts.get("explored") or 0,
         "research": _known(facts.get("research") or NONE),
         "extensions": _known(facts.get("extensions") or []),
         "prerequisites": _prerequisites(records),
@@ -163,6 +173,17 @@ def _projects(board) -> list[dict]:
              "sentinel": e.key in _SENTINEL_KEYS, "open": e.open, "in_flight": e.in_flight,
              "built": e.built, "dropped": e.dropped, "new_recent": scores[e.key].new_recent,
              "built_recent": scores[e.key].built_recent} for e in board.rail]
+
+
+def _project_slots(cfg, rows) -> dict:
+    """`{project: 1..8}`, as `identity_doc.annotate`; `{}` when the colors cannot be had."""
+    names = sorted({r["project"] for r in rows} - {B.NO_PROJECT_LABEL})
+    try:
+        slots = project_colors.slots(cfg, names) if names else {}
+        return {p: n + 1 for p, n in slots.items()}
+    except Exception as e:                          # noqa: BLE001 - colors never fail a build
+        log.warning("dashboard project colors unavailable: %s: %s", type(e).__name__, e)
+        return {}
 
 
 def _facts(cfg, task) -> dict:
@@ -192,9 +213,12 @@ def build(cfg) -> dict:
         records = {i.id: index.of_idea(i.id) for i in items}
     waited = _waited_on_by(records, {i.id: i.row.heading or NONE for i in items})
     ideas, details, search = [], {}, {}
-    for item in items:
+    # SPEC-0780: the terminal's order, the all-projects buckets one after another
+    ordered = [i for _, bucket in board.buckets(B.ALL, show_dropped=True) for i in bucket
+               if (i.task.properties or {}).get("ID")]
+    for item in ordered:
         facts = _facts(cfg, item.task)
-        row = _row(board, item, records[item.id])
+        row = _row(board, item, records[item.id], facts)
         ideas.append(row)
         details[item.id] = _detail(row, item, facts, records[item.id], waited.get(item.id, []))
         search[item.id] = {"key": list(_idea_freshness_key(item.task)),
@@ -207,6 +231,9 @@ def build(cfg) -> dict:
                       "id": a.item.id if (a.item.task.properties or {}).get("ID") else NONE,
                       "text": a.text} for a in board.activity],
         "unaddressable": len(board.items) - len(items),
+        "specs": {sid: {"title": info.title or UNKNOWN, "status": info.status or UNKNOWN,
+                        "kind": info.kind or UNKNOWN} for sid, info in board.specs.items()},
+        "project_slots": _project_slots(cfg, ideas),
     }
     return {"schema": BUILD_SCHEMA, "built_at": built_at, "saved_at": time.time(),
             "list": listing, "details": details, "search": search}

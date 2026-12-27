@@ -33,7 +33,7 @@ SUMMARY = ('<script>alert("x")</script> <b>bold</b> [[https://example.org/][a li
            "needle & more")
 ROW_KEYS = {"id", "title", "project", "epic", "state", "kind", "tags", "priority", "bucket",
             "spec", "rollup", "open_questions", "clock_open", "created", "updated", "after",
-            "runs"}
+            "runs", "explored", "waiting_on"}
 
 
 def _idea(state, iid, title, *, project="Meta-Tools", props="", body="", day=1):
@@ -137,6 +137,64 @@ def _built(cfg):
     return doc, {row["id"]: row for row in doc["list"]["ideas"]}
 
 
+def _run(cfg, name, idea, state, created, **extra):
+    run = store.campaigns_dir(cfg) / name
+    run.mkdir(parents=True)
+    (run / "state.json").write_text(json.dumps({
+        "id": name, "state": state, "idea": {"id": idea}, "project": "Meta-Tools",
+        "created_at": created, "updated_at": created, **extra}))
+
+
+def test_page_facts_in_the_list(tmp_path):
+    """SPEC-0780: spec titles, project slots, explored, the awaited idea and why a run stopped."""
+    cfg = _cfg(tmp_path)
+    _run(cfg, "IDEA-003-20261106-bbbb", "IDEA-003", "PARKED", "2026-11-06T10:00:00Z",
+         park={"reason": "cost_cap", "resume_to": "IMPLEMENTING"})
+    _run(cfg, "IDEA-004-20261106-cccc", "IDEA-004", "WAITING", "2026-11-06T10:00:00Z",
+         waiting={"resume_to": "SPEC_WRITING", "reason": "x"}, park={"reason": "stale"})
+    doc, rows = _built(cfg)
+    listing = doc["list"]
+    assert listing["specs"]["SPEC-0001"] == {
+        "title": "title of SPEC-0001", "status": "accepted", "kind": "epic"}
+    assert listing["specs"]["JEROME-0001"]["status"] == "accepted"
+    assert set(listing["project_slots"]) == {"Meta-Tools", "jerome"}
+    assert all(1 <= n <= 8 for n in listing["project_slots"].values())
+    assert rows["IDEA-003"]["explored"] == 2 and rows["IDEA-001"]["explored"] == 0
+    assert doc["details"]["IDEA-003"]["explored"] == 2
+    assert rows["IDEA-004"]["waiting_on"] == "IDEA-003"             # IDEA-003 is not built
+    assert rows["IDEA-003"]["waiting_on"] == rows["IDEA-007"]["waiting_on"] == "none"
+    run = rows["IDEA-003"]["runs"][0]
+    assert (run["reason"], run["resume_to"]) == ("cost_cap", "IMPLEMENTING")
+    run = rows["IDEA-004"]["runs"][0]
+    assert (run["reason"], run["resume_to"]) == ("none", "SPEC_WRITING")
+
+
+@pytest.mark.parametrize("key", [B.ALL, "jerome"])
+def test_rows_are_in_the_terminals_order(tmp_path, key):
+    cfg = _cfg(tmp_path)
+    doc, _ = _built(cfg)
+    want = B.load_board(cfg).buckets(key, show_dropped=True)
+    for bucket, items in want:
+        got = [r["id"] for r in doc["list"]["ideas"]
+               if r["bucket"] == bucket and (key == B.ALL or r["project"] == key)]
+        assert got == [i.id for i in items if (i.task.properties or {}).get("ID")], bucket
+
+
+def test_search_ids_is_every_match_in_the_plain_order(tmp_path):
+    cfg = _cfg(tmp_path)
+    view = I.View(IB.build(cfg), error=None, restored=False)
+    plain = [h["id"] for h in json.loads(view.search("needle", 200)[1])["hits"]]
+    got = json.loads(view.search_ids("needle")[1])
+    assert (got["query"], got["ids"], got["total"]) == ("needle", plain, len(plain))
+    # an id, a spec number (with a word only in the Log) and a superseding spec are found
+    assert json.loads(view.search_ids("IDEA-007")[1])["ids"] == ["IDEA-007"]
+    assert "IDEA-003" not in json.loads(view.search_ids("SPEC-0001")[1])["ids"]
+    assert json.loads(view.search_ids("spec-0001 entry")[1])["ids"] == ["IDEA-001"]
+    assert "IDEA-008" in json.loads(view.search_ids("SPEC-0002")[1])["ids"]
+    assert json.loads(view.search("spec-0001 entry", 50)[1])["total"] == 0
+    assert json.loads(view.search_ids("")[1])["ids"] == []
+
+
 # --- documents --------------------------------------------------------------------------------
 
 def test_terminal_and_detail_agree_for_every_bucket(tmp_path):
@@ -164,7 +222,8 @@ def test_terminal_and_detail_agree_for_every_bucket(tmp_path):
             assert got["spec"]["title"] == f"title of {item.link.via or item.link.id}"
         assert [r["id"] for r in got["runs"]] == [r.id for r in board.campaigns_for(iid)]
     assert doc["details"]["IDEA-001"]["runs"] == [
-        {"id": "IDEA-001-20261105-aaaa", "state": "MERGED", "day": "2026-11-05"}]
+        {"id": "IDEA-001-20261105-aaaa", "state": "MERGED", "day": "2026-11-05",
+         "reason": "none", "resume_to": "none"}]
     assert doc["details"]["IDEA-001"]["open_questions"][0]["rationale"] == "because of this"
     assert doc["details"]["IDEA-001"]["spec"]["outbound"] is False
     assert doc["details"]["IDEA-004"]["spec"]["outbound"] is True
@@ -276,7 +335,8 @@ def test_list_values_counts_and_activity_are_the_boards(tmp_path):
             item.row.open_questions, item.row.clock_open)
         assert (row["created"], row["updated"]) == (
             item.created.isoformat(), item.updated.isoformat())
-        assert row["runs"] == [{"id": r.id, "state": r.state, "day": r.day}
+        assert row["runs"] == [{"id": r.id, "state": r.state, "day": r.day,
+                                "reason": "none", "resume_to": "none"}
                                for r in board.campaigns_for(iid)]
 
     scores = {s.key: s for s in board.scoreboard}
@@ -370,6 +430,13 @@ def test_search_limit_defaults_to_50_and_is_capped_at_200(tmp_path):
             status, _, body = s.request(f"/api/ideas/search?q=needle{limit}")
             found = json.loads(body)
             assert (status, len(found["hits"]), found["total"]) == (200, shown, 250), limit
+        status, _, body = s.request("/api/ideas/search?q=needle&ids=1")
+        found = json.loads(body)
+        assert status == 200 and set(found) == {"schema", "query", "total", "ids", "rev"}
+        assert len(found["ids"]) == found["total"] == 250
+        assert found["ids"][:200] == [
+            h["id"] for h in json.loads(s.request("/api/ideas/search?q=needle&limit=200")[2])["hits"]]
+        assert s.request("/api/ideas/search?ids=1&q=" + "a" * 201)[0] == 400
         assert s.request("/api/ideas/search?q=needle&limit=0")[0] == 400
     finally:
         s.close()

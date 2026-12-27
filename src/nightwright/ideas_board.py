@@ -280,6 +280,7 @@ class Board:
     activity: list[Activity] = field(default_factory=list)
     _buckets: dict = field(default_factory=dict, repr=False)
     campaigns: CampaignIndex = field(default_factory=CampaignIndex, repr=False)   # SPEC-0494
+    specs: dict = field(default_factory=dict, repr=False)   # SPEC-0780: what `load_board` read
 
     def __post_init__(self):
         self.by_id = {i.id: i for i in self.items}
@@ -472,7 +473,9 @@ def load_board(cfg, *, filters: dict | None = None, now: dt.datetime | None = No
     tasks = M._dedupe_idea_tasks(cfg, R.collect_idea_tasks(cfg, all_done=True, **narrow))
     oq = open_question_counts(cfg, tasks)
     pairs = [(M._row_for(cfg, t, now=now, open_questions=oq.get(id(t), 0)), t) for t in tasks]
-    board = build_board(pairs, load_spec_index(cfg), now=now)
+    specs = load_spec_index(cfg)
+    board = build_board(pairs, specs, now=now)
+    board.specs = specs
     links = link_map(cfg)                            # SPEC-0754: once per load
     for item in board.items:
         if item.link is None:

@@ -2,7 +2,7 @@
 id: SPEC-0780
 title: "Ideas page: browse and search ideas by project, with state pills"
 short_title: "Ideas page: browse and search"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -169,23 +169,23 @@ row, `/` search, `[`/`]` previous/next project.
 
 ## Acceptance criteria
 
-- [ ] The list document has `specs`, `project_slots`, `explored`, `waiting_on` and each run's
+- [x] The list document has `specs`, `project_slots`, `explored`, `waiting_on` and each run's
       `reason` and `resume_to`; rows are in the terminal's order per bucket.
-- [ ] `search?ids=1` returns every match (more than 200 when there are that many) in the rank order
+- [x] `search?ids=1` returns every match (more than 200 when there are that many) in the rank order
       of the plain search, and the plain search is unchanged.
-- [ ] The header has an `Ideas` link, and `#/ideas` shows the projects row, the four tabs, state
+- [x] The header has an `Ideas` link, and `#/ideas` shows the projects row, the four tabs, state
       pills, the follow-ups box and the overview, matching the mockup in light and dark at desktop
       and phone width, with no horizontal scrolling on the phone and no CSP errors.
-- [ ] Each row of the pill table gives that pill and group; an Open idea with a live run is under In
+- [x] Each row of the pill table gives that pill and group; an Open idea with a live run is under In
       flight; In flight is in the stated order.
-- [ ] A word that is only in an idea's Log finds it; an id or spec number finds it; tab counts
+- [x] A word that is only in an idea's Log finds it; an id or spec number finds it; tab counts
       follow the search.
-- [ ] `#/ideas/IDEA-n` shows that idea's back bar, title, pair and pill on a fresh load, Back
+- [x] `#/ideas/IDEA-n` shows that idea's back bar, title, pair and pill on a fresh load, Back
       returns, rows are links, and `j`, `k`, `/`, `[`, `]` work as described and do nothing on other
       views.
-- [ ] Loading, failed and restored data are each said in words; the view asks for no ideas route
+- [x] Loading, failed and restored data are each said in words; the view asks for no ideas route
       while another view is open.
-- [ ] Apart from the header link the other dashboard views look and behave as before, `ideas.js`
+- [x] Apart from the header link the other dashboard views look and behave as before, `ideas.js`
       uses neither `innerHTML` nor `insertAdjacentHTML` and sets no `style` attribute, and no idea
       data dump or built mockup page is committed.
 
@@ -217,6 +217,45 @@ row, `/` search, `[`/`]` previous/next project.
 - **Regression guard:** the existing dashboard page, asset, page-logic and ideas tests pass; a visual
   look at the main page, the roadmap and a run page shows only the new link.
 
+### Test record (2026-12-27)
+
+- `node --test tests/js/ideas.test.js`: 13 passed.
+- `uv run pytest` over `test_dashboard_ideas_integration`, `test_dashboard_page_logic`,
+  `test_dashboard_server_assets`, `test_dashboard_assets`, `test_dashboard_layout`,
+  `test_dashboard_packaging`, `test_dashboard_page`, `test_dashboard_theme`, `test_dashboard_server`,
+  `test_dashboard_readonly`, `test_dashboard_http_readonly`, `test_dashboard_imports`,
+  `test_tui_ideas_board` and `test_tui_ideas_queue`: all passed (one skip), after fixing four
+  failures of the first run. `python3 tools/test_tiers.py --check` exits 0,
+  `tools/dashboard_contrast.py` exits 0; `test_test_waits.py` passes.
+- The affected-test selection and the full suite were left to the queue's gates.
+- Manual, live store, read only: `server.make_server` on a free loopback port over a scratch
+  `data_dir` that linked the real campaigns and outbox, so neither `server.json` nor the running
+  dashboard's build file was touched; headless Chromium.
+  1. Compared with the built mockup at 1800, 1300 and 390 px (the page was also looked at in
+     dark at each width): same layout and words. No horizontal scroll at 390 px; no console or CSP
+     errors. Row order differs from the mockup's data, being the terminal's.
+  2. Compared with `ideas_board.load_board`, which the terminal's tab draws (the TUI itself was
+     not opened): project counts and the first rows of Open, Built and Dropped agree; Open is 798
+     against 803, the five ideas with a live run being under In flight.
+  3. A fresh load and a reload of `#/ideas/IDEA-1736`, Back, the back bar, `j`, `k`, `[`, `]`,
+     `/` and a spec-number search behaved as described, on desktop and phone width.
+  4. List size: 1,325,709 bytes plain, 226,844 gzipped (limits 1.8 MB and 350 KB).
+  - Main page and roadmap: only the new header link.
+
+### As shipped (2026-12-27)
+
+- `search?ids=1` also matches each idea's id and spec ids, so a number and a Log-only word find
+  an idea together. The plain search's hits come first, in its order; matches that need an id
+  follow. The plain search is unchanged.
+- A `foreign` or `?` spec link reads "Spec status unknown" (Not in the queue) and takes no kind
+  from `specs`.
+- The projects row counts open ideas from the rows after live-run placement.
+- In flight's "rest" is ordered by pill group, as in the mockup.
+- `runs[].resume_to` is served but not yet read; the reader uses it. Escape is left to the reader
+  too.
+- The new media queries are written in `em` and row links are set through `a.href`: the page's
+  existing CSS and script guards require both.
+
 ## Rollout / migration
 
 One change, no data moves. The dashboard server is restarted to serve the new script and keys. A
@@ -236,11 +275,11 @@ a missing key as `"none"`.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

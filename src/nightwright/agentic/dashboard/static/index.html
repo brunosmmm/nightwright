@@ -15,6 +15,7 @@
 <script src="/runpanels.js" defer></script>
 <script src="/runitems.js" defer></script>
 <script src="/home.js" defer></script>
+<script src="/ideas.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -26,6 +27,7 @@
     <span id="updated" class="tip muted" role="tooltip">waiting for data</span>
     <a class="navlink" href="#/">Campaigns</a>
     <a class="navlink" href="#/roadmap">Roadmap</a>
+    <a id="ideas-link" class="navlink" href="#/ideas">Ideas</a>
     <label class="theme muted"><span class="vh">Theme</span>
       <select id="theme" autocomplete="off">
         <option value="auto">Auto</option>
@@ -95,6 +97,7 @@
     <div id="agg-other"></div>
   </section>
 </section>
+<section id="ideas" class="hidden" aria-label="Ideas"></section>
 <details id="legend" class="card">
   <summary>Legend</summary>
   <p class="legend-item"><span class="swatch swatch-ok" aria-hidden="true"></span><span aria-hidden="true">✓</span><span>OK, current or ready</span></p>

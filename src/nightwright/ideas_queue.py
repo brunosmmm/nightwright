@@ -40,6 +40,8 @@ class CampaignRef:
     project: str = ""
     created_at: str = ""
     updated_at: str = ""
+    park_reason: str = ""          # SPEC-0780: of a PARKED campaign
+    resume_to: str = ""            # SPEC-0780: where a PARKED or WAITING campaign resumes
 
     @property
     def terminal(self) -> bool:
@@ -67,12 +69,17 @@ def _ref(st: dict) -> CampaignRef:
     idea = st.get("idea") if isinstance(st.get("idea"), dict) else {}
     spec = st.get("spec") if isinstance(st.get("spec"), dict) else {}
     cid = str(st.get("id") or "")
+    state = str(st.get("state") or "")
+    block = st.get({"PARKED": "park", "WAITING": "waiting"}.get(state, ""))
+    block = block if isinstance(block, dict) else {}
     return CampaignRef(
-        id=cid, state=str(st.get("state") or ""), kind=str(st.get("kind") or ""),
+        id=cid, state=state, kind=str(st.get("kind") or ""),
         spec_id=str(st.get("spec_id") or spec.get("id") or ""),
         idea_id=idea_key(idea.get("id") or st.get("idea_id") or cid),
         project=str(st.get("project") or INTERNAL_PROJECT),
-        created_at=str(st.get("created_at") or ""), updated_at=str(st.get("updated_at") or ""))
+        created_at=str(st.get("created_at") or ""), updated_at=str(st.get("updated_at") or ""),
+        park_reason=str(block.get("reason") or "") if state == "PARKED" else "",
+        resume_to=str(block.get("resume_to") or ""))
 
 
 @dataclass

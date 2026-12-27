@@ -33,6 +33,7 @@ MAX_AGE_S = 300                 # rebuilt even when the watermark did not move
 BUILD_TIMEOUT_S = 300
 LIMIT_DEFAULT, LIMIT_MAX, QUERY_MAX = 50, 200, 200
 ID_RE = re.compile(r"IDEA-[0-9]{1,12}")
+_REF_RE = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+")
 
 
 class BuildFailed(Exception):
@@ -98,6 +99,14 @@ def rev_of(doc: dict) -> str:
     return hashlib.sha256(json.dumps(doc, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
+def _id_text(iid: str, detail) -> str:
+    """The idea's id and the ids of its spec, and of the spec that superseded it."""
+    spec = (detail or {}).get("spec")
+    if isinstance(spec, dict):
+        spec = f"{spec.get('id')} {spec.get('via')}"
+    return " ".join([iid, *_REF_RE.findall(str(spec or ""))])
+
+
 class View:
     """One build as it is served: immutable, so a request reads it without the cache's lock."""
 
@@ -125,11 +134,27 @@ class View:
         doc = self.details.get(ident) or self.details.get(self.by_number.get(idea_key(ident)))
         return None if doc is None else self._answer(doc)
 
-    def search(self, query: str, limit: int = LIMIT_DEFAULT) -> tuple[str, bytes]:
+    def _hits(self, tokens, with_ids: bool = False) -> list[tuple]:
+        """The ranked hits; `with_ids` searches each idea's id and spec ids too (SPEC-0780)."""
+        if not tokens:
+            return []
+        return rank_idea_hits(tokens, (
+            (iid, s["key"], s["heading"], s["summary"], s["questions"],
+             f"{s['log']}\n{_id_text(iid, self.details.get(iid))}" if with_ids else s["log"])
+            for iid, s in self.search_texts.items()))
+
+    def search_ids(self, query: str) -> tuple[str, bytes]:
+        """Every matching idea id, no limit: the plain search's hits in its order, then those
+        that match only with an id or a spec id."""
         tokens = tokenize_idea_query(query)
-        hits = rank_idea_hits(tokens, (
-            (iid, s["key"], s["heading"], s["summary"], s["questions"], s["log"])
-            for iid, s in self.search_texts.items())) if tokens else []
+        ids = [hit[0] for hit in self._hits(tokens)]
+        plain = set(ids)
+        ids += [hit[0] for hit in self._hits(tokens, with_ids=True) if hit[0] not in plain]
+        return self._answer({"schema": SEARCH_SCHEMA, "query": query or "none",
+                             "total": len(ids), "ids": ids})
+
+    def search(self, query: str, limit: int = LIMIT_DEFAULT) -> tuple[str, bytes]:
+        hits = self._hits(tokenize_idea_query(query))
         return self._answer({
             "schema": SEARCH_SCHEMA, "query": query or "none", "total": len(hits),
             "hits": [{"id": iid, "score": score, "snippet": snippet or "none"}
