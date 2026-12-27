@@ -172,17 +172,30 @@ When the conductor meets a decision it must not make, it escalates: the campaign
 recommendation.
 
 ```bash
-nw escalations list                          # open escalations (--all for every status, --json)
+nw escalations list                          # open and unapplied (--all, --unapplied, --json)
 nw escalations show ESC-0001                 # question, options, recommendation, facts
 nw escalations answer ESC-0001 --choose 2 --yes        # an option, by number or label
 nw escalations answer ESC-0001 --text "use the old API" --yes
 nw escalations answer ESC-0001 --waive <finding-id> --reason "…" --yes   # override a review finding
+nw escalations applied ESC-0001 --result "…" --yes     # no campaign: record what was done
 nw escalations withdraw ESC-0001 --reason "…" --yes
 ```
 
 `answer` is a dry run without `--yes`. It records the answer and wakes the conductor, which
 applies it; the campaign stays parked until then. `--waive` and `--attest` (with `--reason`)
 override review findings or mark an unmet acceptance criterion as met.
+
+`show` says whether the answer counts as yours (`human decision: yes|no`) and where it came from.
+The agents act on an answer that counts without asking you again.
+
+A question without a campaign (`nw queue escalate` with no campaign id) names one **carrier**,
+who carries out the answer: the steward that asked, else the conductor, or the one given with
+`--carrier conductor|steward:<Project>` (the steward of the record's project). Once answered it
+shows as `answered, not yet applied` in `nw escalations list` and on the dashboard's Home page,
+until the carrier (or you) records the result with `nw escalations applied` (a dry run without
+`--yes`). While it is unapplied the queue mails the carrier again every
+`agentic.escalations.apply_remind_s` seconds (default 1800; 0 disables). It never reminds you.
+`--json` without `--all` or `--unapplied` still lists only the open records.
 
 ## Costs and profiles
 

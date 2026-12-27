@@ -47,7 +47,8 @@ the `--resume` command it names, once; never relaunch or stop yourself.
    `NW_MAILBOX_ADDR=…`: Claude Code does not strip it when matching allow rules, so the
    command falls through to the auto-mode classifier (SPEC-0320).
 2. **Catch up:** `nw mailbox list --to steward:<Project> --unanswered` and answer each (step 4).
-   `nw campaign list --project <Project>` shows the project's campaigns.
+   Run `nw escalations list --unapplied` and carry out the ones that name you (see *Answered
+   escalations*). `nw campaign list --project <Project>` shows the project's campaigns.
 3. **Arm the Monitor** on `nw mailbox follow --to steward:<Project>` with the longest timeout
    and a description like "mailbox steward:<Project>". Each stdout line is one
    `nw.message.v1` message and wakes you. The follower holds the reader lock for that
@@ -86,9 +87,9 @@ the `--resume` command it names, once; never relaunch or stop yourself.
    --from steward:<P> --yes` (`--idea`, `--spec` or both). Then ask in chat and quote the
    `ESC-NNNN`. When the human answers in chat, record it **at once**, before you act on it:
    `nw escalations answer <id> --choose <n> --human-said "<their words>" --by steward:<P>
-   --yes` (or `--text "…"`). When mail says the record was answered on the dashboard, act on
-   that answer and do not ask again: without a campaign you apply it; with one, the conductor
-   does. When the question no longer applies, run `nw escalations withdraw <id> --reason "…"
+   --yes` (or `--text "…"`). When mail says the record was answered (on the dashboard, say),
+   follow *Answered escalations* (an answer that counts: do not ask again): without a campaign its carrier applies it; with one, the
+   conductor does. When the question no longer applies, run `nw escalations withdraw <id> --reason "…"
    --from steward:<P> --yes`.
    **Deferring a parked campaign:** when a parked campaign needs the human, run
    `nw queue escalate <cid> --defer --question "…" --fact "…" --from steward:<P> --yes`
@@ -127,7 +128,8 @@ the `--resume` command it names, once; never relaunch or stop yourself.
    your session ("choose 2", "that major is wrong, ship it", "AC 4 is met, I checked"), run
    `nw escalations answer <id> … --human-said "<their words>" --by steward:<P> --yes` (`--choose`,
    `--text`, or `--waive` / `--attest` with `--reason`; dry-run first for an override), and
-   never decide on their behalf. The conductor applies the answer. Point the human at
+   never decide on their behalf. The conductor applies an answer on a campaign record; a record
+   without a campaign is applied by its carrier. Point the human at
    `nw escalations list` for the open ones. An answer the conductor auto-applied after the
    30-min timeout (`auto-applied` in the list, SPEC-0425) can be reversed the same way, once,
    when the human says so: `nw escalations answer <id> --choose <n> --human-said "…"
@@ -140,6 +142,26 @@ the `--resume` command it names, once; never relaunch or stop yourself.
    the spec is edited. When your answer is "the spec is wrong", you may rework it (`/nw-rework`
    or a superseding spec) if asked, but you are never required to; tell the conductor what to
    queue.
+
+## Answered escalations (SPEC-0766)
+
+- A notification or mail about an answer is not the approval; the **record** is. Run
+  `nw escalations show <id>` and read its `human decision:` line.
+- `human decision: yes`: it is the human's decision, wherever they gave it (dashboard, terminal,
+  chat). Do what the chosen option (or the text, or the override) says, **without asking again**
+  in chat.
+- `human decision: no`: never treat it as the human's, so it authorizes nothing that needs the
+  human's OK. On a `recovery` / `judgment` record every accepted answer (auto, conductor, steward
+  or agent session) is still applied as today, without asking the human. On a human-only record
+  (every other topic, a missing one and `kind: cost` included; a topic-less `red_main` or
+  `worker_lost` record counts as `recovery`), do not carry it out: open a new escalation and,
+  when you are the carrier, record that as the result.
+- **Limits:** only what the chosen option says; a permanent deletion is still confirmed with the
+  human; this skill's other limits (for example who pushes to `origin`) stay.
+- When you are the carrier (`carried out by:` names you), record the result, also when there was
+  nothing to do: `nw escalations applied <id> --by <you> --result "…" --yes`. If it cannot be
+  done, open a new escalation and record that as the result. A part that only the conductor may
+  do is sent to it as a `request` naming the ESC id.
 
 ## Orders you own (SPEC-0760)
 

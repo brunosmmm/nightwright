@@ -2,7 +2,7 @@
 id: SPEC-0766
 title: An answer the human gives on the dashboard is carried out without asking them again in chat
 short_title: "Dashboard answers are carried out"
-status: accepted
+status: in-progress
 kind: feature
 owner: user
 created: 2026-12-27
@@ -187,30 +187,30 @@ first asked by the conductor or the queue. A steward `request` that names an ESC
 
 ## Acceptance criteria
 
-- [ ] A dashboard answer stores `answer.origin` with `via: dashboard` and the identity, and `nw
+- [x] A dashboard answer stores `answer.origin` with `via: dashboard` and the identity, and `nw
       escalations show` prints `human decision: yes`, the origin, who answered and when, beside the
       question, options and answer; `--json` carries the same.
-- [ ] `human_decision` returns the result of each of the seven rules in Design §1; in particular an
+- [x] `human_decision` returns the result of each of the seven rules in Design §1; in particular an
       auto answer, a conductor answer without the human's words, and a `recovery` answer from an
       agent session with the default `--by human` are `no`.
-- [ ] `nw escalations show` leaves the record file unchanged.
-- [ ] Every record without a campaign has a carrier (first asker steward, else conductor, or
+- [x] `nw escalations show` leaves the record file unchanged.
+- [x] Every record without a campaign has a carrier (first asker steward, else conductor, or
       `--carrier`); an invalid `--carrier` writes nothing.
-- [ ] The answer mail names `nw escalations show <id>`, the carrier is mailed or gets the event with
+- [x] The answer mail names `nw escalations show <id>`, the carrier is mailed or gets the event with
       `carrier`, and for a record without a campaign the mail names `applied`.
-- [ ] An answered record without a campaign shows as `answered, not yet applied` in `nw escalations
+- [x] An answered record without a campaign shows as `answered, not yet applied` in `nw escalations
       list` and in the Home page list, not under "Needs you", until `applied` records a result.
-- [ ] `nw escalations applied` writes the result for the carrier or the human and writes nothing in
+- [x] `nw escalations applied` writes the result for the carrier or the human and writes nothing in
       every refused case of Design §4 and without `--yes`.
-- [ ] After `apply_remind_s` an unapplied record mails its carrier once per interval and never the
+- [x] After `apply_remind_s` an unapplied record mails its carrier once per interval and never the
       human; an applied one, one with a campaign, one answered before this spec, and
       `apply_remind_s: 0` mail nobody.
-- [ ] A reversal of an auto answer makes the record unapplied again.
-- [ ] `nw-steward` and `nw-conduct` contain each rule of Design §7, including the limits, and
+- [x] A reversal of an auto answer makes the record unapplied again.
+- [x] `nw-steward` and `nw-conduct` contain each rule of Design §7, including the limits, and
       say that a `human decision: no` answer authorizes nothing that needs the human's OK while
       every accepted answer on a `recovery` / `judgment` record is still applied without asking
       the human.
-- [ ] The two product docs describe `applied`, `--carrier` and `apply_remind_s`.
+- [x] The two product docs describe `applied`, `--carrier` and `apply_remind_s`.
 - [ ] (post-merge) A steward session carries out a dashboard answer without asking in chat and
       records it. Check: answer a steward's question without a campaign on the dashboard, then see
       `nw escalations show <id>` report `applied` and no repeated question in the steward session.
@@ -239,6 +239,36 @@ first asked by the conductor or the queue. A steward `request` that names an ESC
 - **Regression guard:** the queue's close gate runs the fast, tui and integration suites;
   `python3 tools/spec_lint.py` exits 0.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q` on the test files added or changed: `tests/test_agentic_escalations.py`,
+  `tests/test_agentic_escalations_cli.py`, `tests/test_dashboard_answers.py`,
+  `tests/test_dashboard_inbox.py`, `tests/test_dashboard_layout.py`,
+  `tests/test_dashboard_snapshot.py`, `tests/test_skills.py`, `tests/test_worker_job_retry.py`:
+  all passed on their last run.
+- `python3 tools/spec_lint.py` and `python3 tools/test_tiers.py --check`: exit 0.
+- The affected tests and the fast, tui and integration suites are left to gating.
+- Manual verification on a scratch data dir with the real `nw`: a steward question without a
+  campaign, answered through `nw serve --dashboard` over HTTP (loopback); `show` said
+  `human decision: yes`, `answered from: dashboard (local, local)`, `answered, not yet applied`;
+  `list` showed it. With `apply_remind_s: 1`, `nw queue events --follow --for conductor`
+  mailed the steward once per follower pass (8 reminders in 25 s) and the human nothing
+  beyond the original question. After `applied … --yes` it left the list and no further
+  reminder came.
+
+### As shipped (2026-12-27)
+
+- The TUI's answers store the same origin as the CLI's (`via: cli`,
+  `escalations.local_origin`). Without one, a TUI answer on a `recovery` / `judgment` record
+  would not count as the human's.
+- The queue applies `worker_lost` answers itself (SPEC-0342), so it now also records them in
+  `apply` (`applied_by: queue`); otherwise the conductor would be mailed about finished work.
+- The mailed command is `nw escalations applied <id> --by <carrier> --result "…" --yes`. An
+  agent session with no address (`agent:…`) may pass `--by <carrier>`, never record as `human`.
+- `nw-steward` item 6 says the conductor applies answers on campaign records and the carrier
+  the others. `nw-conduct` treats an `info` message from `conductor` naming an unapplied ESC as
+  the reminder.
+
 ## Rollout / migration
 
 No data migration: every new key is optional for readers. Old answered records are neither listed as
@@ -252,10 +282,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -1023,9 +1023,13 @@ def apply_answered_escalations(cfg) -> list[tuple[str, str]]:
             why = "the answer is not one of its options"
         if why:
             _global_note(cfg, f"{rec['id']}: {why}; nothing applied")
+        def done(r):
+            r.update(applied_at=now_iso(), applied=applied)
+            if isinstance(r.get("apply"), dict):    # SPEC-0766: the queue carried it out
+                r["apply"].update(applied_at=r["applied_at"], applied_by="queue",
+                                  result=f"worker {name}: {applied}")
         try:
-            ESC._mutate(cfg, rec["id"], lambda r: r.update(applied_at=now_iso(),
-                                                            applied=applied))
+            ESC._mutate(cfg, rec["id"], done)
         except (OSError, ValueError):
             continue
         out.append((rec["id"], applied))

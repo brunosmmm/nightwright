@@ -146,7 +146,8 @@ EVENT_TYPES = {
 # type -> {optional data key: accepted type(s)}
 EVENT_OPTIONAL = {
     "code_changed": {"diff_failed": bool},       # SPEC-0262: HEAD moved, `git diff` failed
-    "escalation_answered": {"askers": list},     # SPEC-0704: who asked, so who may act on it
+    # SPEC-0704: who asked, so who may act on it; SPEC-0766: who carries it out
+    "escalation_answered": {"askers": list, "carrier": str},
     # SPEC-0713: the user's quota, and the largest entries of a temp folder (a hint only)
     "temp_pressure": {"quota_free_mb": int, "quota_limit_mb": int, "largest": list,
                       "largest_partial": bool},
@@ -1728,6 +1729,7 @@ def sync(cfg, now=None, ping=False) -> list[dict]:
             ESC.remind_due(cfg, now)
         except Exception:                         # a reminder never breaks the follower
             pass
+        ESC.apply_due(cfg, now)                   # SPEC-0766; never raises
         ESC.timeouts_due(cfg, now)                # SPEC-0425; never raises
         try:                                      # SPEC-0424: ask for a relaunch, never kill
             from . import launch as LA

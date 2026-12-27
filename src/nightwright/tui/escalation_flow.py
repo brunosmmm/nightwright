@@ -37,7 +37,7 @@ async def answer_escalation(owner, cfg, row: AM.EscRow, action) -> None:
         if pick is None:
             return
         plan = await asyncio.to_thread(ESC.plan_answer, cfg, eid, choose=picks[pick],
-                                       by=AM.HUMAN)
+                                       by=AM.HUMAN, origin=ESC.local_origin(cfg))
         ans = plan["answer"]
         title = f"answer {eid}: {ans['choice']}. {ans['label']}"
     elif action == "text":
@@ -47,7 +47,8 @@ async def answer_escalation(owner, cfg, row: AM.EscRow, action) -> None:
         if not text.strip():
             app.notify("empty answer", severity="warning")
             return
-        plan = await asyncio.to_thread(ESC.plan_answer, cfg, eid, text=text, by=AM.HUMAN)
+        plan = await asyncio.to_thread(ESC.plan_answer, cfg, eid, text=text, by=AM.HUMAN,
+                                       origin=ESC.local_origin(cfg))
         title = f'answer {eid}: "{AM._first_line(plan["answer"]["text"])}"'
     else:
         reason = await app.push_screen_wait(TextPrompt("withdraw reason"))

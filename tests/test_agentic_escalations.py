@@ -1657,3 +1657,187 @@ def test_a_recovery_record_needs_no_human_words(tmp_path):
     _esc(cfg, topic="recovery")
     _, rec = _answer(cfg, choose="1", by="conductor")
     assert rec["answered_by"] == "conductor" and "human_said" not in rec["answer"]
+
+
+# ---- SPEC-0766: the human's decision, the carrier, and the result --------------------------
+
+_DASH = {"via": "dashboard", "login": "h@example", "node": "phone", "node_ip": "100.0.0.1"}
+
+
+@pytest.mark.parametrize("status,by,answer,topic,counts", [
+    ("open", None, None, "scope", False),                                       # 1
+    ("answered", "conductor", {"auto": True, "human_said": "x"}, "judgment", False),     # 2
+    ("answered", "steward:Meta-Tools", {"human_said": "ship it"}, "scope", True),        # 3
+    ("answered", "conductor", {"origin": {"via": "cli"}}, "recovery", False),            # 4
+    ("answered", "human", {"relayed_by": "agent:session"}, "scope", False),              # 5
+    ("answered", "human", {"origin": {"via": "cli", "agent": "agent:session"}},
+     "recovery", False),                                                                 # 5
+    ("answered", "human", {"origin": _DASH}, "recovery", True),                          # 6
+    ("answered", "human", {"origin": {"via": "cli", "agent": None}}, "scope", True),     # 6
+    ("answered", "human", {}, "scope", True),                                            # 7
+    ("answered", "human", {}, "recovery", False),                                        # 7
+])
+def test_human_decision_rules(status, by, answer, topic, counts):
+    got, why = ESC.human_decision({"status": status, "answered_by": by, "answer": answer,
+                                   "topic": topic})
+    assert got is counts and why
+
+
+def _loose(cfg, **kw):
+    """A question without a campaign."""
+    kw.setdefault("question", "do it?")
+    kw.setdefault("options", ["yes", "no"])
+    kw.setdefault("recommend", None)
+    return _esc(cfg, None, **kw)
+
+
+@pytest.mark.parametrize("kw,carrier", [
+    ({"frm": "steward:Meta-Tools"}, "steward:Meta-Tools"),
+    ({"frm": "conductor"}, "conductor"),
+    ({"frm": "steward:Meta-Tools", "carrier": "conductor"}, "conductor"),
+    ({"frm": "conductor", "project": "Meta-Tools", "carrier": "steward:Meta-Tools"},
+     "steward:Meta-Tools"),
+])
+def test_every_record_without_a_campaign_has_a_carrier(subj, kw, carrier):
+    cfg = subj
+    rec = _loose(cfg, **kw)
+    assert rec["carrier"] == carrier == ESC.read(cfg, rec["id"])["carrier"]
+    who = "conductor" if carrier == "conductor" else "Meta-Tools steward"
+    assert ESC.actor(rec) == f"the {who}"
+
+
+def test_an_invalid_carrier_writes_nothing(subj):
+    cfg = subj
+    for kw in ({"frm": "conductor", "carrier": "steward:Meta-Tools"},       # no project
+               {"frm": "steward:Meta-Tools", "carrier": "steward:Other"},
+               {"frm": "conductor", "carrier": "human"}):
+        with pytest.raises(ValueError, match="--carrier"):
+            _loose(cfg, **kw)
+    _parked(cfg)
+    with pytest.raises(ValueError, match="without a campaign"):
+        _esc(cfg, carrier="conductor")
+    assert ESC.list_all(cfg) == []
+
+
+def test_a_join_keeps_the_carrier_and_an_old_open_record_gets_the_default(subj):
+    cfg = subj
+    _loose(cfg, frm="steward:Meta-Tools")
+    with pytest.raises(ValueError, match="carried out by steward:Meta-Tools"):
+        _loose(cfg, frm="conductor", project="Meta-Tools", carrier="conductor")
+    joined = _loose(cfg, frm="conductor", project="Meta-Tools")
+    assert joined["existing"] and joined["carrier"] == "steward:Meta-Tools"
+    ESC._mutate(cfg, "ESC-0001", lambda r: r.pop("carrier"))
+    assert ESC.read(cfg, "ESC-0001")["carrier"] == "steward:Meta-Tools"
+    assert ESC.carrier_of({"askers": ["steward:Meta-Tools"], "campaigns": ["c"]}) == "conductor"
+
+
+def test_the_answer_writes_the_apply_block_and_mails_the_carrier(subj):
+    cfg = subj
+    _loose(cfg, frm="conductor", project="Meta-Tools", carrier="steward:Meta-Tools")
+    _, rec = _answer(cfg, choose="1", origin=_DASH)
+    assert rec["answer"]["origin"] == _DASH and ESC.unapplied(rec)
+    assert rec["apply"] == {"raised": 0, "raised_at": None, "applied_at": None,
+                            "applied_by": None, "result": None}
+    (mail,) = M.read_inbox(cfg, "steward:Meta-Tools")          # the carrier did not ask
+    assert mail["text"].endswith("check: nw escalations show ESC-0001")
+    assert ('nw escalations applied ESC-0001 --by steward:Meta-Tools --result "…" --yes'
+            in mail["text"])
+    assert "steward that asked applies it" not in mail["text"]
+    (ev,) = E.read_since(cfg, 0, types=["escalation_answered"])
+    assert ev["data"]["carrier"] == "steward:Meta-Tools"
+
+
+def test_a_campaign_answer_has_no_apply_block(subj):
+    cfg = subj
+    _parked(cfg)
+    _esc(cfg, frm="steward:Meta-Tools")
+    _, rec = _answer(cfg, choose="1")
+    assert "apply" not in rec and "carrier" not in rec and ESC.carrier_of(rec) is None
+    (mail,) = M.read_inbox(cfg, "steward:Meta-Tools")
+    assert "The conductor applies it." in mail["text"] and "applied ESC" not in mail["text"]
+    assert mail["text"].endswith("check: nw escalations show ESC-0001")
+
+
+def test_a_reversal_makes_the_record_unapplied_again(subj):
+    cfg = subj
+    _loose(cfg, frm="conductor", recommend=1, topic="judgment")
+    later = ESC._until_s(ESC.read(cfg, "ESC-0001")["auto"]["due_at"], T0)
+    when = T0 + dt.timedelta(seconds=later + 1)
+    plan = ESC.plan_answer(cfg, "ESC-0001", auto=True, by="conductor", now=when)
+    rec = ESC.apply_answer(cfg, plan)
+    assert rec["answer"]["origin"] == {"via": "auto"} and ESC.unapplied(rec)
+    ESC.apply_applied(cfg, ESC.plan_applied(cfg, "ESC-0001", result="done", env={}))
+    assert not ESC.unapplied(ESC.read(cfg, "ESC-0001"))
+    _, rec = _answer(cfg, choose="2")
+    assert ESC.unapplied(rec) and rec["apply"]["result"] is None
+
+
+def test_apply_due_raises_to_the_carrier_once_per_interval(subj, calls):
+    cfg = subj
+    _loose(cfg, frm="steward:Meta-Tools")
+    _, rec = _answer(cfg, choose="1")
+    at = dt.datetime.fromisoformat(rec["answered_at"])
+    human, steward = len(M.read_inbox(cfg, "human")), len(M.read_inbox(cfg, "steward:Meta-Tools"))
+    notified = len(calls)
+    assert ESC.apply_due(cfg, at + dt.timedelta(seconds=1799)) == []
+    due = at + dt.timedelta(seconds=1800)
+    assert ESC.apply_due(cfg, due) == [{"id": "ESC-0001", "carrier": "steward:Meta-Tools"}]
+    assert ESC.apply_due(cfg, due) == []
+    assert len(ESC.apply_due(cfg, due + dt.timedelta(seconds=1800))) == 1
+    mails = M.read_inbox(cfg, "steward:Meta-Tools")[steward:]
+    assert len(mails) == 2 and mails[0]["kind"] == "info" and mails[0]["from"] == "conductor"
+    for part in ("ESC-0001", "chose 1 (yes)", "nw escalations show ESC-0001",
+                 "nw escalations applied ESC-0001 --by steward:Meta-Tools"):
+        assert part in mails[0]["text"], part
+    assert ESC.read(cfg, "ESC-0001")["apply"]["raised"] == 2
+    assert len(M.read_inbox(cfg, "human")) == human and len(calls) == notified
+    ESC.apply_applied(cfg, ESC.plan_applied(cfg, "ESC-0001", result="done", env={}))
+    assert ESC.apply_due(cfg, due + dt.timedelta(days=1)) == []
+
+
+def test_apply_due_mails_the_conductor_carrier(subj):
+    cfg = subj
+    _loose(cfg, frm="conductor")
+    _answer(cfg, choose="1")
+    assert ESC.apply_due(cfg, T0 + dt.timedelta(days=3000)) == [
+        {"id": "ESC-0001", "carrier": "conductor"}]
+    assert M.read_inbox(cfg, "conductor")[-1]["from"] == "conductor"
+
+
+@pytest.mark.parametrize("case", ["campaign", "old", "disabled"])
+def test_apply_due_mails_nobody(subj, case):
+    cfg = subj
+    if case == "disabled":
+        cfg["agentic"]["escalations"] = {"apply_remind_s": 0}
+    if case == "campaign":
+        _parked(cfg)
+        _esc(cfg)
+    else:
+        _loose(cfg, frm="conductor")
+    _answer(cfg, choose="1")
+    if case == "old":
+        ESC._mutate(cfg, "ESC-0001", lambda r: r.pop("apply"))
+    assert ESC.apply_due(cfg, T0 + dt.timedelta(days=3000)) == []
+    assert M.read_inbox(cfg, "conductor") == []
+
+
+def test_apply_due_waits_for_the_next_interval_after_a_failed_mail(subj, monkeypatch):
+    cfg = subj
+    _loose(cfg, frm="conductor")
+    _answer(cfg, choose="1")
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(M, "send", boom)
+    due = T0 + dt.timedelta(days=3000)
+    assert ESC.apply_due(cfg, due) == []
+    assert ESC.read(cfg, "ESC-0001")["apply"]["raised"] == 1
+
+
+def test_the_follower_raises_an_unapplied_answer(subj):
+    cfg = subj
+    _loose(cfg, frm="conductor")
+    _, rec = _answer(cfg, choose="1")
+    later = dt.datetime.fromisoformat(rec["answered_at"]) + dt.timedelta(seconds=1801)
+    E.sync(cfg, now=later, ping=True)
+    assert ESC.read(cfg, "ESC-0001")["apply"]["raised"] == 1

@@ -18,6 +18,7 @@ from click.testing import CliRunner
 import waits
 from fixtures import dashboard_data as F
 from nightwright.agentic import escalations as ESC
+from nightwright.agentic import events as E
 from nightwright.agentic import store as S
 from nightwright.agentic.dashboard import answers as ANS
 from nightwright.agentic.dashboard import server as DS
@@ -146,7 +147,7 @@ def tree(cfg):
 
 def mask(o):
     if isinstance(o, dict):
-        return {k: mask(v) for k, v in o.items() if k not in ("seq", "id")}
+        return {k: mask(v) for k, v in o.items() if k not in ("seq", "id", "origin")}   # SPEC-0766
     if isinstance(o, list):
         return [mask(x) for x in o]
     return TS.sub("<ts>", o) if isinstance(o, str) else o
@@ -326,3 +327,19 @@ def test_a_dashboard_answer_mails_the_steward_that_asked(world):              # 
     assert "ESC-0007" in mail["text"] and "Accept it" in mail["text"]
     st, _, raw = world["srv"].req("GET", "/api/snapshot")
     assert "ESC-0007" not in [e["id"] for e in json.loads(raw)["inbox"]["escalations"]]
+
+
+def test_a_dashboard_answer_stores_its_origin_and_names_the_carrier(world):
+    """SPEC-0766."""
+    s = world["srv"]
+    rec = ESC.apply_escalate(s.cfg, ESC.plan_escalate(s.cfg, None, question="Tidy up?",
+                                                      frm="conductor"))
+    st, out, _ = s.answer(rec["id"], {"form": "text", "text": "go"})
+    assert st == 200, out
+    got = ESC.read(s.cfg, rec["id"])
+    origin = got["answer"]["origin"]
+    assert origin["via"] == "dashboard" and set(origin) == {"via", "login", "node", "node_ip"}
+    assert origin["login"] == "local" and ESC.human_decision(got)[0] and ESC.unapplied(got)
+    (ev,) = [e for e in E.read_since(s.cfg, 0, types=["escalation_answered"])
+             if e["data"]["escalation_id"] == rec["id"]]
+    assert ev["data"]["carrier"] == "conductor"

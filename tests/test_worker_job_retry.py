@@ -329,6 +329,9 @@ def test_after_an_answer_and_an_hour_three_new_losses_raise_a_second(two):
     _lose(aw, CID, 3, at=T0)
     (esc,) = _worker_escalations(aw)
     ESC.apply_answer(aw.cfg, ESC.plan_answer(aw.cfg, esc["id"], choose="keep"))
+    WK.apply_answered_escalations(aw.cfg)      # SPEC-0766: the queue records it as carried out
+    done = ESC.read(aw.cfg, esc["id"])
+    assert not ESC.unapplied(done) and done["apply"]["applied_by"] == "queue"
     _lose(aw, CID, 3, at=T0 + 1800)            # answered, but within the hour of escalated_at
     assert len(_worker_escalations(aw)) == 1
     _lose(aw, CID2, 3, at=T0 + 3700)           # past the hour: a second one

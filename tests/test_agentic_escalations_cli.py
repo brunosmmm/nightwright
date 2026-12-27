@@ -88,6 +88,7 @@ def test_show_text_and_json_and_unknown(two, monkeypatch):
     assert "loop_exhausted → IMPLEMENTING" in r.output
     rec = json.loads(run(cfg, monkeypatch, "escalations", "show", "ESC-0001", "--json").output)
     assert rec.pop("identity")["project"]                          # SPEC-0729: never stored
+    assert rec.pop("human_decision")["counts"] is False            # SPEC-0766: never stored
     assert rec == ESC.read(cfg, "ESC-0001")
     r = run(cfg, monkeypatch, "escalations", "show", "ESC-0099")
     assert r.exit_code != 0 and "no escalation ESC-0099" in r.output
@@ -300,3 +301,172 @@ def test_outside_an_agent_session_the_human_answers(subj, monkeypatch, quiet_env
     rec = ESC.read(subj, "ESC-0001")
     assert rec["answered_by"] == "human" and "human_said" not in rec["answer"]
     assert run(subj, monkeypatch, *ANSWER).exit_code != 0            # a second answer
+
+
+# ---- SPEC-0766 -----------------------------------------------------------------------------
+
+_AGENT_VARS = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "NW_MAILBOX_ADDR", "NW_PERSONA",
+               "NW_PERSONA_RUN")
+
+
+@pytest.fixture
+def plain(monkeypatch):
+    """A terminal without agent markers."""
+    for name in _AGENT_VARS:
+        monkeypatch.delenv(name, raising=False)
+
+
+def _asked(cfg, monkeypatch, *extra):
+    r = run(cfg, monkeypatch, "queue", "escalate", "--question", "do it?", "--option", "a",
+            "--option", "b", *extra, "--yes")
+    assert r.exit_code == 0, r.output
+
+
+def _ok(cfg, monkeypatch, *args):
+    r = run(cfg, monkeypatch, *args)
+    assert r.exit_code == 0, r.output
+    return r.output
+
+
+def _file(cfg):
+    return (ESC.escalations_dir(cfg) / "ESC-0001.json").read_bytes()
+
+
+def test_show_states_the_decision_the_origin_and_the_carrier(tmp_path, monkeypatch, plain):
+    cfg = _cfg(tmp_path)
+    _asked(cfg, monkeypatch)
+    out = _ok(cfg, monkeypatch, "escalations", "show", "ESC-0001")
+    assert "human decision: no" in out and "carried out by: conductor" in out
+    _ok(cfg, monkeypatch, "escalations", "answer", "ESC-0001", "--choose", "1", "--yes")
+    origin = ESC.read(cfg, "ESC-0001")["answer"]["origin"]
+    assert origin["via"] == "cli" and origin["host"] and origin["agent"] is None
+    before = _file(cfg)
+    out = _ok(cfg, monkeypatch, "escalations", "show", "ESC-0001")
+    for part in ("do it?", "1. a", "answered by human at ", "chose 1 (a)",
+                 "human decision: yes — given by the human", "answered from: cli on",
+                 "carried out by: conductor", "answered, not yet applied"):
+        assert part in out, part
+    d = json.loads(_ok(cfg, monkeypatch, "escalations", "show", "ESC-0001", "--json"))
+    assert d["human_decision"] == {"counts": True, "why": "given by the human"}
+    assert d["carrier"] == "conductor" and d["apply"]["applied_at"] is None
+    assert d["answer"]["origin"] == origin and d["answered_by"] == "human" and d["answered_at"]
+    assert _file(cfg) == before
+
+
+def test_show_names_a_dashboard_origin(tmp_path, monkeypatch, plain):
+    cfg = _cfg(tmp_path)
+    _asked(cfg, monkeypatch)
+    ESC.apply_answer(cfg, ESC.plan_answer(cfg, "ESC-0001", choose="1", origin={
+        "via": "dashboard", "login": "h@example", "node": "phone", "node_ip": "100.0.0.1"}))
+    out = _ok(cfg, monkeypatch, "escalations", "show", "ESC-0001")
+    assert "human decision: yes" in out and "answered from: dashboard (h@example, phone)" in out
+
+
+@pytest.mark.parametrize("env,agent", [
+    ({"CLAUDECODE": "1"}, "agent:session"),
+    ({"NW_MAILBOX_ADDR": "conductor"}, "conductor"),
+    ({"NW_MAILBOX_ADDR": "human"}, None),
+])
+def test_the_answer_marks_an_agent_session(tmp_path, monkeypatch, plain, env, agent):
+    cfg = _cfg(tmp_path)
+    _asked(cfg, monkeypatch, "--topic", "recovery")
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    _ok(cfg, monkeypatch, "escalations", "answer", "ESC-0001", "--choose", "1", "--yes")
+    rec = ESC.read(cfg, "ESC-0001")
+    assert rec["answer"]["origin"]["agent"] == agent
+    assert ESC.human_decision(rec)[0] is (agent is None)
+
+
+def test_applied_dry_run_then_yes(tmp_path, monkeypatch, plain):
+    cfg = _cfg(tmp_path)
+    _asked(cfg, monkeypatch)
+    _ok(cfg, monkeypatch, "escalations", "answer", "ESC-0001", "--choose", "1", "--yes")
+    args = ["escalations", "applied", "ESC-0001", "--result", "did it"]
+    before = _file(cfg)
+    assert "not written" in _ok(cfg, monkeypatch, *args)
+    assert json.loads(_ok(cfg, monkeypatch, *args, "--json"))["written"] is False
+    assert _file(cfg) == before
+    _ok(cfg, monkeypatch, *args, "--yes")
+    block = ESC.read(cfg, "ESC-0001")["apply"]
+    assert (block["applied_by"], block["result"]) == ("human", "did it") and block["applied_at"]
+    out = _ok(cfg, monkeypatch, "escalations", "show", "ESC-0001")
+    assert "applied by human at " in out and ": did it" in out
+    r = run(cfg, monkeypatch, *args, "--yes")
+    assert r.exit_code != 0 and "already applied" in r.output
+
+
+@pytest.mark.parametrize("env,by", [
+    ({"CLAUDECODE": "1"}, "conductor"),            # an unregistered session names the carrier
+    ({"NW_MAILBOX_ADDR": "conductor"}, None),      # the default is the session's address
+])
+def test_applied_by_the_carrier(tmp_path, monkeypatch, plain, env, by):
+    cfg = _cfg(tmp_path)
+    _asked(cfg, monkeypatch)
+    _ok(cfg, monkeypatch, "escalations", "answer", "ESC-0001", "--choose", "1", "--yes")
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    _ok(cfg, monkeypatch, "escalations", "applied", "ESC-0001", "--result", "done",
+        *(["--by", by] if by else []), "--yes")
+    assert ESC.read(cfg, "ESC-0001")["apply"]["applied_by"] == "conductor"
+
+
+@pytest.mark.parametrize("setup,env,args,msg", [
+    ("open", {}, [], "not answered"),
+    ("campaign", {}, [], "has a campaign"),
+    ("old", {}, [], "no apply block"),
+    ("answered", {}, ["--result", "  "], "empty --result"),
+    ("answered", {}, ["--by", "steward:Meta-Tools"], "carried out by conductor"),
+    ("answered", {"NW_MAILBOX_ADDR": "conductor"}, ["--by", "human"], "this session is"),
+    ("answered", {"CLAUDECODE": "1"}, [], "agent session"),
+    ("answered", {"CLAUDECODE": "1"}, ["--by", "human"], "agent session"),
+])
+def test_applied_refusals_write_nothing(tmp_path, monkeypatch, plain, setup, env, args, msg):
+    cfg = _cfg(tmp_path)
+    cfg["outbox_targets"] = {"Meta-Tools": {"repo_path": str(tmp_path)}}
+    if setup == "campaign":
+        _parked(cfg)
+        _ok(cfg, monkeypatch, *ESCALATE, "--yes")
+    else:
+        _asked(cfg, monkeypatch)
+    if setup != "open":
+        _ok(cfg, monkeypatch, "escalations", "answer", "ESC-0001", "--choose", "1", "--yes")
+    if setup == "old":
+        ESC._mutate(cfg, "ESC-0001", lambda r: r.pop("apply"))
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    before = _file(cfg)
+    r = run(cfg, monkeypatch, "escalations", "applied", "ESC-0001", "--result", "x", *args,
+            "--yes")
+    assert r.exit_code != 0 and msg in r.output, r.output
+    assert _file(cfg) == before
+
+
+def test_list_shows_the_unapplied_until_applied(tmp_path, monkeypatch, plain):
+    cfg = _cfg(tmp_path)
+    _asked(cfg, monkeypatch)
+    _ok(cfg, monkeypatch, "escalations", "answer", "ESC-0001", "--choose", "1", "--yes")
+    _ok(cfg, monkeypatch, "queue", "escalate", "--question", "still open?", "--yes")
+
+    def ids(*args):
+        d = json.loads(_ok(cfg, monkeypatch, "escalations", "list", *args, "--json"))
+        return [r["id"] for r in d["escalations"]]
+
+    assert ids() == ["ESC-0002"]                       # --json: the open ones only
+    assert ids("--unapplied") == ["ESC-0001"] and ids("--all") == ["ESC-0002", "ESC-0001"]
+    monkeypatch.setenv("COLUMNS", "100")
+    out = _ok(cfg, monkeypatch, "escalations", "list")
+    assert "ESC-0002" in out and "answered, not yet applied" in out
+    assert "conductor" in out
+    out = _ok(cfg, monkeypatch, "escalations", "list", "--unapplied")
+    assert "ESC-0001" in out and "ESC-0002" not in out
+    _ok(cfg, monkeypatch, "escalations", "applied", "ESC-0001", "--result", "done", "--yes")
+    assert "ESC-0001" not in _ok(cfg, monkeypatch, "escalations", "list")
+    assert ids("--unapplied") == []
+
+
+def test_escalate_refuses_a_bad_carrier(tmp_path, monkeypatch, plain):
+    cfg = _cfg(tmp_path)
+    r = run(cfg, monkeypatch, "queue", "escalate", "--question", "q?", "--carrier",
+            "steward:Nope", "--yes")
+    assert r.exit_code != 0 and "--carrier" in r.output and ESC.list_all(cfg) == []

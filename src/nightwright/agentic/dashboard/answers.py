@@ -188,9 +188,9 @@ def check_token(csrf, token: str, identity: Identity, rec: dict, canon: str,
 
 # ---- plan and answer ------------------------------------------------------------------------
 
-def _plan(cfg, esc_id, kw) -> dict:
+def _plan(cfg, esc_id, kw, origin=None) -> dict:
     try:
-        return ESC.plan_answer(cfg, esc_id, by=BY, **kw)
+        return ESC.plan_answer(cfg, esc_id, by=BY, origin=origin, **kw)
     except ESC.AnswerFormError as e:
         raise _bad(str(e))
     except ValueError as e:
@@ -245,7 +245,7 @@ def answer(cfg, esc_id, body, identity: Identity, csrf, now: float | None = None
     rec = read_record(cfg, esc_id)
     classify(cfg, rec)
     check_token(csrf, token, identity, rec, canon, now)
-    p = _plan(cfg, esc_id, kw)
+    p = _plan(cfg, esc_id, kw, {"via": "dashboard", **identity.audit()})     # SPEC-0766
     try:
         done = ESC.apply_answer(cfg, p)
     except ValueError as e:                 # the record or the park changed under us

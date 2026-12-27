@@ -300,3 +300,22 @@ def test_an_answered_park_is_the_conductor_s_until_it_parks_again(fx):
     st["park"]["since"] = later.isoformat(timespec="seconds")
     S.write_state(cfg, I_DEC, st)
     assert where() == ["needs_you"]
+
+
+def test_awaiting_apply_lists_unapplied_answers_outside_needs_you(tmp_path):
+    """SPEC-0766."""
+    cfg = seed_inbox(tmp_path)["cfg"]
+    before = [r["campaign"] for r in Q.dashboard_payload(cfg)["needs_you"]]
+    rec = ESC.apply_escalate(cfg, ESC.plan_escalate(cfg, None, question="Tidy up?\nmore",
+                                                    frm="conductor"))
+    ESC.apply_answer(cfg, ESC.plan_answer(cfg, rec["id"], text="go", by="human"))
+    doc = SN.build(cfg)
+    (row,) = doc["inbox"]["awaiting_apply"]
+    assert set(row) == {"id", "subject", "question", "answer", "answered_by", "answered_at",
+                        "carrier"}
+    assert (row["id"], row["question"], row["answer"], row["answered_by"], row["carrier"]) == (
+        rec["id"], "Tidy up?", "text: go", "human", "conductor")
+    assert rec["id"] not in {e["id"] for e in doc["inbox"]["escalations"]}
+    assert [r["campaign"] for r in doc["needs_you"]] == before
+    ESC.apply_applied(cfg, ESC.plan_applied(cfg, rec["id"], result="done", env={}))
+    assert IB.build_inbox(cfg, [])["awaiting_apply"] == []

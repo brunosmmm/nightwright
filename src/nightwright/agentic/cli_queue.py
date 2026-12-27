@@ -2828,11 +2828,14 @@ def attach(queue_group):
                   help="without CAMPAIGN: the spec it is about")
     @click.option("--another", is_flag=True,
                   help="open a second question on the same idea or spec (SPEC-0704)")
+    @click.option("--carrier", default=None,
+                  help="without CAMPAIGN: who carries out the answer, conductor | "
+                       "steward:<Project> (default: the asking steward, else conductor; SPEC-0766)")
     @click.option("--yes", "do_write", is_flag=True, help="apply (default is dry-run)")
     @click.option("--json", "as_json", is_flag=True, help="emit nw.queue.escalate.v1 JSON")
     @click.pass_obj
     def queue_escalate(cfg, campaign, question, options, recommend, facts, topic, frm, defer,
-                       project, idea, spec, another, do_write, as_json):
+                       project, idea, spec, another, carrier, do_write, as_json):
         """Escalate a decision to the human (SPEC-0232): an ESC record, the campaign parked as
         `human_decision`, mail to `human` and a desktop notification. Without CAMPAIGN the
         escalation parks nothing: it is about --project, --idea or --spec, or about the runner or
@@ -2843,7 +2846,7 @@ def attach(queue_group):
             plan = ESC.plan_escalate(cfg, campaign, question=question, options=options,
                                      recommend=recommend, facts=facts, frm=frm, topic=topic,
                                      defer=defer, project=project, idea=idea, spec=spec,
-                                     another=another)
+                                     another=another, carrier=carrier)
             rec = ESC.apply_escalate(cfg, plan) if do_write else None
         except (ValueError, OSError) as e:
             raise click.ClickException(str(e))
@@ -2855,6 +2858,8 @@ def attach(queue_group):
                  "park": plan["park"] and f"{plan['park']['mode']} → human_decision"}
         if not shown.get("another"):
             shown.pop("another", None)
+        if not shown.get("carrier"):
+            shown.pop("carrier", None)
         _print_plan("escalate" + (f" {campaign}" if campaign else ""), shown)
         console.print(_NOT_WRITTEN if not do_write else
                       f"[green]✓[/] {rec['id']} already asks this; nothing was sent again"

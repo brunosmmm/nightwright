@@ -177,7 +177,12 @@ nw tui --tab queue         # the same in the desk (also --tab events, --tab mail
 
 An escalation parks its campaign as `human_decision`. Your answer wakes the conductor, which
 applies it. You can answer in the steward session too; the steward records it with
-`nw escalations answer … --by steward:Acme`. Never edit the main checkout while the loop runs:
+`nw escalations answer … --by steward:Acme`. An answer you give on the dashboard or in a terminal
+is your decision: nobody asks you again in chat. A question without a campaign stays
+`answered, not yet applied` until its carrier (the asking steward or the conductor; chosen with
+`nw queue escalate … --carrier`) records the result with `nw escalations applied ID --result "…"
+--yes`, and is mailed again after `agentic.escalations.apply_remind_s` (default 30 minutes; 0
+disables). Never edit the main checkout while the loop runs:
 work on a branch in its own worktree and ask the conductor to merge it.
 
 ## Parks, resumes and merges

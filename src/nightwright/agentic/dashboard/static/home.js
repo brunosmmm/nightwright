@@ -979,6 +979,18 @@ function createHome(h) {
       if (!rows.length && !said.length) return null;
       return [h3("Auto-answered")].concat(said, rows.map(function (e) { return h.forms(e, true); }), foot());
     },
+    apply: function () {       /* SPEC-0766: answered, not yet applied; read-only */
+      var rows = applyRows();
+      if (!rows.length) return null;
+      return [h3("To apply")].concat(rows.map(function (e) {
+        return el("div", "", [
+          el("div", "r sm hd", [el("b", "nw1", e.id), el("span", "el grow", e.subject || ""),
+            el("span", "mu nw1", "carried out by " + e.carrier)]),
+          el("p", "sm", e.question || ""),
+          el("p", "sm mu", ["answered by " + e.answered_by + " ",
+            aged("", since(e.answered_at, view.genMs), "", " ago"), ": " + (e.answer || "")])]);
+      }), foot());
+    },
     list: function (m) {
       var title, rows;
       if (m.arg === "q") {
@@ -1020,6 +1032,10 @@ function createHome(h) {
   function autoRows() {
     var inbox = view.snap.inbox || {};
     return list(inbox.auto_applied).filter(function (e) { return !last.gone[e.id]; });
+  }
+  function applyRows() {
+    var inbox = view.snap.inbox || {};
+    return list(inbox.awaiting_apply);
   }
   function pooled() {
     var s = view.snap, pools = s.gate_pools && !isErr(s.gate_pools) ? s.gate_pools : null;
@@ -1064,6 +1080,7 @@ function createHome(h) {
     if (isErr(snap.spec_reviews)) fact("reviews:", "", "spec reviews unavailable");
     else if (reviewRows().length) fact("reviews:", "", ["spec reviews ", el("b", "", reviewRows().length)]);
     if (autoRows().length) fact("auto:", "", [el("b", "", autoRows().length), " auto-answered"]);
+    if (applyRows().length) fact("apply:", "", [el("b", "", applyRows().length), " to apply"]);
     return facts;
   }
 

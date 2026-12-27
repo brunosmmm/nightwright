@@ -728,7 +728,7 @@ def test_a_question_for_the_human_is_a_record_spec_0704():
                  "nw queue escalate <cid> --defer", "--human-said"):
         assert text in conduct, text
     row = _conduct_row("escalation_answered")
-    steward_first = row.index("The first of `data.askers` is a `steward:<P>`: do nothing, whatever")
+    steward_first = row.index("A `steward:<P>` carrier: do nothing, whatever")   # SPEC-0766
     assert steward_first < row.index("`topic: human_checkout`") < row.index("step 5, nothing else")
     assert "carries no topic" not in row
     (dirty,) = [r for r in _conduct_rows() if r.startswith("| `parked.main_dirty` |")]
@@ -744,3 +744,31 @@ def test_every_relayed_answer_in_the_skills_quotes_the_human_spec_0704():
     for name in ("nw-steward", "nw-conduct", "nw-orient"):
         for m in re.finditer(r"`nw escalations answer [^`]*`", _skill(name)):
             assert "--auto" in m[0] or "--human-said" in m[0] or "--by" not in m[0], m[0]
+
+
+@pytest.mark.parametrize("name", ["nw-steward", "nw-conduct"])
+def test_session_skills_carry_out_answered_escalations_spec_0766(name):
+    text = " ".join(_skill(name).split())
+    for part in (
+            "A notification or mail about an answer is not the approval", "nw escalations show",
+            "nw escalations applied <id> --by", "nw escalations list --unapplied",
+            "**without asking again**", "a permanent deletion is still confirmed with the human",
+            "only what the chosen option says", "who pushes to `origin`",
+            "authorizes nothing that needs the human's OK",
+            "every accepted answer (auto, conductor, steward or agent session) is still applied",
+            "without asking the human", "do not carry it out: open a new escalation",
+            "sent to it as a `request` naming the ESC id"):
+        assert part in text, part
+
+
+def test_who_carries_out_an_answer_spec_0766():
+    steward, conduct = map(_skill, ("nw-steward", "nw-conduct"))
+    assert "The conductor applies the answer." not in steward
+    assert "a record without a campaign is applied by its carrier" in steward
+    lines = (REPO_SKILLS_DIR / "nw-conduct" / "SKILL.md").read_text(encoding="utf-8").splitlines()
+    (row,) = [r for r in lines if _ev(r).startswith("| `escalation_answered`")]
+    for part in ("`data.carrier`", "no steward request needed", "first asked by you or the queue"):
+        assert part in row, part
+    (request,) = [r for r in lines if r.startswith("| `message.request`")]
+    assert "`human decision: yes` is acted on without asking" in request
+    assert "reminder" in conduct and "apply_remind_s" in conduct

@@ -1,7 +1,8 @@
 """Escalation records (SPEC-0232): `ESC-NNNN` question-to-the-human files under
 `<agentic_dir>/escalations/`, created by `nw queue escalate`, which also parks the campaign as
 `human_decision` (the human-owned reason of SPEC-0222), appends an `escalation` event, mails
-`human` and runs a configurable desktop notifier. Answering (SPEC-0235) only records the answer; the conductor applies it.
+`human` and runs a configurable desktop notifier. Answering (SPEC-0235) only records the answer; the conductor applies it,
+or for a record without a campaign its carrier, who records the result (SPEC-0766: `apply`).
 A record with a recommendation and a non-human-only `topic` times out (SPEC-0425): the follower
 emits `escalation_timeout` once it is due and the conductor auto-applies the recommendation
 (`answer --auto`), which a later human / steward answer may reverse.
@@ -14,6 +15,7 @@ import datetime as dt
 import json
 import os
 import re
+import socket
 import subprocess
 
 from .. import notify as _notify_mod
@@ -25,7 +27,8 @@ from . import store
 
 SCHEMA = "nw.escalation.v1"
 STATUSES = ("open", "answered", "withdrawn")
-DEFAULTS = {"notify": "auto", "remind_s": 3600, "auto_apply_after_s": 1800}
+DEFAULTS = {"notify": "auto", "remind_s": 3600, "auto_apply_after_s": 1800,
+            "apply_remind_s": 1800}
 # SPEC-0425: every escalation names what it is about; only `AUTO_TOPICS` may time out
 TOPICS = ("recovery", "judgment", "scope", "product", "spend_ceiling", "spend_diverging",
           "manual_ac", "push_main", "pr_merge", "human_checkout", "human_settings")
@@ -185,6 +188,8 @@ def read(cfg, esc_id) -> dict:
         raise ValueError(f"escalation {esc_id} is unreadable: {e}")
     if not isinstance(rec, dict):
         raise ValueError(f"escalation {esc_id} is unreadable: not an object")
+    if rec.get("status") == "open" and not rec.get("campaign") and not rec.get("carrier"):
+        rec["carrier"] = carrier_of(rec)                  # SPEC-0766: an older open record
     return rec
 
 
@@ -302,13 +307,40 @@ def askers(rec: dict) -> list[str]:
     return [rec["by"]] if rec.get("by") else []
 
 
-def actor(rec: dict) -> str:
-    """Who applies the answer, for a sentence: the conductor, or the steward that asked a
-    question without a campaign."""
+def carrier_of(rec: dict) -> str | None:
+    """SPEC-0766: who carries out the answer of a record without a campaign (None with one):
+    the stored `carrier`, else the first asker when it is a steward, else the conductor."""
+    if rec.get("campaign"):
+        return None
+    if rec.get("carrier"):
+        return str(rec["carrier"])
     first = next(iter(askers(rec)), "")
-    if not rec.get("campaign") and is_steward(first):
-        return f"the {first[len(M._STEWARD):]} steward"
+    return first if is_steward(first) and not rec.get("campaigns") else "conductor"
+
+
+def actor(rec: dict) -> str:
+    """Who applies the answer, for a sentence: the conductor, or the steward that carries a
+    question without a campaign."""
+    who = carrier_of(rec)
+    if is_steward(who):
+        return f"the {who[len(M._STEWARD):]} steward"
     return "the conductor"
+
+
+def _check_carrier(cfg, carrier, project) -> str:
+    """The checked `--carrier`: `conductor`, or the steward of the record's own project."""
+    c = str(carrier or "").strip()
+    if c == "conductor":
+        return c
+    if is_steward(c) and project:
+        try:
+            c = M.validate_address(cfg, c)
+        except ValueError as e:
+            raise ValueError(f"--carrier: {e}")
+        if c[len(M._STEWARD):].casefold() == project.casefold():
+            return c
+    raise ValueError(f"--carrier {carrier!r} is not the conductor or the steward of the "
+                     f"record's project ({project or 'it has none'})")
 
 
 def subject(cfg, rec: dict) -> str:
@@ -347,6 +379,9 @@ def _match(cfg, plan: dict) -> dict | None:
         elif rec.get("idea_id") or rec.get("spec_id"):
             continue
         if _joinable(rec, plan):
+            if plan.get("carrier") and plan["carrier"] != carrier_of(rec):
+                raise ValueError(f"{rec['id']} is carried out by {carrier_of(rec)}, not "
+                                 f"{plan['carrier']}; drop --carrier to join it")
             return rec
         other = other or rec
     if other and keys and not plan.get("another"):
@@ -469,7 +504,7 @@ def _deferral(cfg, st: dict, given: list) -> tuple[list[dict], list[str]]:
 
 def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=(),
                   frm=None, kind=None, topic=None, defer=False, project=None, idea=None,
-                  spec=None, another=False) -> dict:
+                  spec=None, another=False, carrier=None) -> dict:
     """Validate and describe an escalation (pure: writes nothing). `kind` (SPEC-0342) says
     what a record is about (`worker_lost`); None for an ordinary question. `topic` (SPEC-0425)
     is one of `TOPICS`; a recommended escalation needs one (a `RECOVERY_KINDS` kind counts as
@@ -477,7 +512,8 @@ def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=
     defers a PARKED campaign to the human: a human-only record of kind `deferral`, with default
     options when none are given. A question without a campaign names its subject with `project`,
     `idea` and `spec`; the plan's `existing` is the id of an open record that already asks the
-    same question, and `another` allows a second one on the same idea or spec (SPEC-0704)."""
+    same question, and `another` allows a second one on the same idea or spec (SPEC-0704).
+    `carrier` names who carries out the answer of a question without a campaign (SPEC-0766)."""
     from . import queue as Q
     frm = M.validate_address(cfg, frm or os.environ.get("NW_MAILBOX_ADDR") or "conductor")
     question = (question or "").strip()
@@ -497,6 +533,8 @@ def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=
         _check_recommend(recommend, opts)
     if campaign and (project or idea or spec):
         raise ValueError("--project, --idea and --spec are for a question without a campaign")
+    if campaign and carrier is not None:
+        raise ValueError("--carrier is for a question without a campaign")
     if not campaign and is_steward(frm):
         if topic in AUTO_TOPICS:
             raise ValueError(f"a steward's question without a campaign is the human's: --topic "
@@ -511,9 +549,12 @@ def plan_escalate(cfg, campaign, *, question, options=(), recommend=None, facts=
     plan = {"campaign": campaign, "spec_id": None, "project": None, "state": None,
             "park_reason_now": None, "by": frm, "question": question, "options": opts,
             "recommendation": recommend, "facts": facts, "park": None, "kind": kind,
-            "topic": topic, "idea_id": None, "existing": None, "another": bool(another)}
+            "topic": topic, "idea_id": None, "existing": None, "another": bool(another),
+            "carrier": None}
     if not campaign:
         plan.update(_subject(cfg, frm, project, idea, spec))
+        if carrier is not None:
+            plan["carrier"] = _check_carrier(cfg, carrier, plan["project"])
         same = _match(cfg, plan)
         plan["existing"] = same["id"] if same else None
         return plan
@@ -586,6 +627,8 @@ def apply_escalate(cfg, plan: dict) -> dict:
         if plan.get(key) is not None:
             fields[key] = plan[key]
     if not cid:
+        fields["carrier"] = plan.get("carrier") or carrier_of(
+            {"askers": fields["askers"], "campaigns": plan.get("campaigns")})
         rec = _create(cfg, fields, plan)
         if rec.get("existing"):
             return rec
@@ -879,13 +922,14 @@ def _check_auto(cfg, rec: dict, by: str, now) -> int:
 
 def plan_answer(cfg, esc_id, *, choose=None, text=None, waive=(), attest=(), reason=None,
                 note=None, by=None, auto=False, now=None, human_said=None,
-                relayed_by=None) -> dict:
+                relayed_by=None, origin=None) -> dict:
     """Validate and describe an answer (pure: writes nothing). Exactly one form: `choose`, `text`
     or an override (`waive` / `attest` with `reason`). `human_said` holds the human's own words
     when an agent relays the answer; a human-only record needs them from the conductor, a steward
     and any other agent session (`relayed_by`, SPEC-0704). `auto` (SPEC-0425) takes no form: it
     chooses the recommendation of a due, eligible record, by the conductor only. A human or
-    steward answer to an `answered` record whose answer was auto-applied reverses it."""
+    steward answer to an `answered` record whose answer was auto-applied reverses it.
+    `origin` (SPEC-0766) says where the answer came from; `auto` sets its own."""
     waive, attest = list(waive or ()), list(attest or ())
     if auto:
         if choose is not None or text is not None or waive or attest or reason is not None:
@@ -901,6 +945,7 @@ def plan_answer(cfg, esc_id, *, choose=None, text=None, waive=(), attest=(), rea
         plan = plan_answer(cfg, esc_id, choose=str(rec["recommendation"]), by=by,
                            note=note or auto_note)
         plan["answer"]["auto"] = True
+        plan["answer"]["origin"] = {"via": "auto"}
         plan["auto"] = True
         plan["summary"] = summarize(plan["answer"])
         return plan
@@ -928,7 +973,7 @@ def plan_answer(cfg, esc_id, *, choose=None, text=None, waive=(), attest=(), rea
     kind = forms[0]
     answer = {"kind": kind, "choice": None, "label": None, "text": None, "waive": [],
               "attest": [], "reason": None, "note": (note or "").strip() or None,
-              **said}
+              **said, **({"origin": dict(origin)} if origin else {})}
     plan = {"id": esc_id, "campaign": rec.get("campaign"), "by": by,
             "question": rec["question"], "options": rec.get("options") or [],
             "answer": answer, "override": None, "actor": actor(rec),
@@ -980,6 +1025,53 @@ def _check_relay(rec: dict, by: str, human_said, relayed_by) -> dict:
                              f"quote it: --human-said \"<the human's words>\"")
     return {**({"human_said": said} if said else {}),
             **({"relayed_by": relayed_by} if said and relayed_by else {})}
+
+
+def local_origin(cfg, env=None) -> dict:
+    """SPEC-0766: `answer.origin` of an answer given on this host (CLI, TUI). `agent` marks an
+    agent or agent session (`note_actor`); it only marks, nothing is refused for it."""
+    from .cli_campaign import note_actor
+    by = note_actor(cfg, os.environ if env is None else env)[0]
+    return {"via": "cli", "host": socket.gethostname(), "agent": None if by == "human" else by}
+
+
+def human_decision(rec: dict) -> tuple[bool, str]:
+    """SPEC-0766: `(counts, why)`: does this record's answer count as the human's decision?
+    The first rule that matches decides."""
+    a = rec.get("answer") if isinstance(rec.get("answer"), dict) else {}
+    origin = a.get("origin") if isinstance(a.get("origin"), dict) else {}
+    by = rec.get("answered_by")
+    if rec.get("status") != "answered":
+        return False, f"not answered (status {rec.get('status')})"
+    if a.get("auto"):
+        return False, "auto-applied"
+    if a.get("human_said"):
+        return True, relay_note(a, by)
+    if by != "human":
+        return False, f"answered by {by}, without the human's words"
+    agent = a.get("relayed_by") or origin.get("agent")
+    if agent:
+        return False, f"answered from an agent session ({agent}), without the human's words"
+    if origin.get("via") in ("dashboard", "cli"):
+        return True, "given by the human"
+    if not origin:
+        if human_only(rec):
+            return True, "answered before SPEC-0766; a human-only record needed the human's words"
+        return False, "answered before SPEC-0766; nothing says the human gave it"
+    return False, f"origin {origin.get('via')} is not the human's"
+
+
+def answered_from(rec: dict) -> str:
+    """Where the answer came from, for `nw escalations show`."""
+    a = rec.get("answer") if isinstance(rec.get("answer"), dict) else {}
+    origin = a.get("origin") if isinstance(a.get("origin"), dict) else {}
+    via = origin.get("via")
+    if via == "dashboard":
+        return (f"dashboard ({origin.get('login') or 'unknown'}, "
+                f"{origin.get('node') or 'unknown'})")
+    if via == "cli":
+        return f"cli on {origin.get('host') or 'unknown'}"
+    return "auto" if via == "auto" or a.get("auto") else "unknown"
 
 
 def relay_note(answer: dict, by=None) -> str:
@@ -1090,11 +1182,18 @@ def apply_answer(cfg, plan: dict) -> dict:
                     {"answer": rec.get("answer"), "answered_by": rec.get("answered_by"),
                      "answered_at": rec.get("answered_at")})
             rec.update(status="answered", answer=answer, answered_by=by, answered_at=now)
+            if not rec.get("campaign"):              # SPEC-0766: open until the carrier records
+                rec["carrier"] = carrier_of(rec)     # (a reversal starts over)
+                rec["apply"] = {"raised": 0, "raised_at": None, "applied_at": None,
+                                "applied_by": None, "result": None}
             _write(cfg, rec)
     data = {"escalation_id": esc_id, "kind": answer["kind"], "summary": plan["summary"],
             "answer": answer, "askers": askers(rec)}
     if rec.get("campaigns"):              # SPEC-0718: the conductor applies it to each
         data["campaigns"] = rec["campaigns"]
+    carrier = carrier_of(rec)
+    if carrier:
+        data["carrier"] = carrier
     if answer.get("auto"):
         data["auto"] = True
     if reverses:
@@ -1108,13 +1207,128 @@ def apply_answer(cfg, plan: dict) -> dict:
     if answer.get("auto"):
         rec = _announce_auto(cfg, rec)
     verb = "auto-applied" if answer.get("auto") else "answer reversed" if reverses else "answered"
-    then = ("The conductor applies it." if actor(rec) == "the conductor"
-            else "No campaign: the steward that asked applies it.")
-    told = rec if not rec.get("steward") else {**rec, "askers": [*askers(rec), rec["steward"]]}
+    then = ("The conductor applies it." if not carrier else
+            f"No campaign: {carrier} carries it out and records the result: "
+            f"{applied_command(esc_id, carrier)}")
+    then += f"\ncheck: nw escalations show {esc_id}"
+    also = [a for a in (rec.get("steward"), carrier) if a]
+    told = {**rec, "askers": list(dict.fromkeys([*askers(rec), *also]))}
     mail_err = _mail_askers(cfg, told, by, f"{verb} by {by}: {plan['summary']}", then)
     # the errors are never persisted
     return {**rec, **({"event_error": ev_err} if ev_err else {}),
             **({"mail_error": mail_err} if mail_err else {})}
+
+
+def applied_command(esc_id: str, carrier: str) -> str:
+    return f"nw escalations applied {esc_id} --by {carrier} --result \"…\" --yes"
+
+
+# ---- carried out (SPEC-0766) -----------------------------------------------------------------
+
+def unapplied(rec: dict) -> bool:
+    """An answered record without a campaign whose result nobody has recorded. Records answered
+    before SPEC-0766 have no `apply` block and do not count."""
+    block = rec.get("apply")
+    return (rec.get("status") == "answered" and not rec.get("campaign")
+            and isinstance(block, dict) and not block.get("applied_at"))
+
+
+def plan_applied(cfg, esc_id, *, result, by=None, env=None) -> dict:
+    """Validate the result of a carried-out answer (pure: writes nothing). `by` defaults to the
+    session's own address when it is the conductor or a steward, else `human`; it is the
+    carrier or `human`, and never another identity than the session's."""
+    from .cli_campaign import note_actor
+    me = note_actor(cfg, os.environ if env is None else env)[0]
+    by = (by or "").strip() or (me if me == "conductor" or is_steward(me) else "human")
+    by = M.validate_address(cfg, by)
+    result = " ".join(str(result or "").split())
+    rec = read(cfg, esc_id)
+    _check_applied(rec, result, by)
+    if me.startswith("agent:"):
+        if by == "human":
+            raise ValueError(f"this is an agent session, not the human; pass --by "
+                             f"{carrier_of(rec)}")
+    elif me != "human" and by != me:
+        raise ValueError(f"this session is {me}, not {by}")
+    return {"id": esc_id, "by": by, "result": result, "carrier": carrier_of(rec)}
+
+
+def _check_applied(rec: dict, result: str, by: str) -> None:
+    esc_id = rec.get("id")
+    if rec.get("campaign"):
+        raise ValueError(f"{esc_id} has a campaign: its parked state already shows the answer")
+    if rec.get("status") != "answered":
+        raise ValueError(f"{esc_id} is {rec.get('status')}, not answered")
+    block = rec.get("apply")
+    if not isinstance(block, dict):
+        raise ValueError(f"{esc_id} has no apply block (answered before SPEC-0766)")
+    if block.get("applied_at"):
+        raise ValueError(f"{esc_id} is already applied by {block.get('applied_by')} at "
+                         f"{block.get('applied_at')}")
+    if not result:
+        raise ValueError("empty --result")
+    if by not in (carrier_of(rec), "human"):
+        raise ValueError(f"{esc_id} is carried out by {carrier_of(rec)}; {by} cannot record it")
+
+
+def apply_applied(cfg, plan: dict) -> dict:
+    """Record the result per `plan_applied`, re-checked under the escalations lock."""
+    def fn(rec):
+        _check_applied(rec, plan["result"], plan["by"])
+        rec["apply"].update(applied_at=store.now_iso(), applied_by=plan["by"],
+                            result=plan["result"])
+    return _mutate(cfg, plan["id"], fn)
+
+
+def apply_due(cfg, now=None) -> list[dict]:
+    """Mail the carrier again about each unapplied record last raised (or answered) over
+    `apply_remind_s` ago; 0 disables. The record is claimed under the escalations lock before
+    the mail, so concurrent followers raise it once and a failed send waits for the next
+    interval. Never mails or notifies the human; never raises."""
+    out = []
+    try:
+        try:
+            every = float(settings(cfg)["apply_remind_s"] or 0)
+        except (TypeError, ValueError):
+            every = float(DEFAULTS["apply_remind_s"])
+        if every <= 0:
+            return out
+        now = now or dt.datetime.now().astimezone()
+        for rec in list_all(cfg, "answered"):
+            try:
+                if not unapplied(rec):
+                    continue
+                claimed = _claim_apply(cfg, rec["id"], now, every)
+                carrier = carrier_of(claimed) if claimed else None
+                if not carrier or carrier == "human":
+                    continue
+                about = subject(cfg, claimed)
+                text = (f"{claimed['id']}{f' ({about})' if about else ''} is answered, not yet "
+                        f"applied: {answer_summary(claimed)}\n"
+                        f"check: nw escalations show {claimed['id']}\n"
+                        f"record: {applied_command(claimed['id'], carrier)}")
+                M.send(cfg, to=carrier, frm="conductor", kind="info", needs_reply=False,
+                       text=text)
+                out.append({"id": claimed["id"], "carrier": carrier})
+            except Exception:                  # one bad record must not stop the pass
+                continue
+    except Exception:                          # a reminder never breaks the follower
+        pass
+    return out
+
+
+def _claim_apply(cfg, esc_id, now, every) -> dict | None:
+    with E._locked(_lock_path(cfg)):
+        rec = read(cfg, esc_id)
+        if not unapplied(rec):
+            return None
+        block = rec["apply"]
+        age = E._age_s(block.get("raised_at") or rec.get("answered_at"), now)
+        if age is None or age < every:
+            return None
+        block.update(raised_at=store.now_iso(now), raised=int(block.get("raised") or 0) + 1)
+        _write(cfg, rec)
+    return rec
 
 
 def _mail_askers(cfg, rec: dict, by, outcome: str, then: str) -> str | None:

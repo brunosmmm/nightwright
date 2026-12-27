@@ -1400,3 +1400,30 @@ def test_the_idea_group_keeps_its_height_and_the_page_its_width(header_snapshot,
             assert tip and tip["left"] >= 0 and tip["right"] >= 0, tip
         else:
             assert got["many"]["tip"] is None, got["many"]
+
+
+APPLY_MEASURE = """
+setTimeout(function () {
+  var fact = Array.from(document.querySelectorAll("#h-strip button"))
+    .filter(function (b) { return b.textContent.indexOf("to apply") >= 0; })[0];
+  if (fact) fact.click();
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify({ fact: fact ? fact.textContent : null,
+    list: document.getElementById("h-pv").textContent,
+    needs: document.querySelector(".need-bar") !== null });
+}, 500);
+"""
+
+
+def test_the_to_apply_fact_opens_a_read_only_list(header_snapshot, tmp_path):
+    """SPEC-0766."""
+    snap = crowded(header_snapshot, 1, 0, 0)
+    snap["inbox"]["awaiting_apply"] = [{
+        "id": "ESC-0093", "subject": "Meta-Tools", "question": "Tidy up?", "answer": "text: go",
+        "answered_by": "human", "answered_at": snap["generated_at"], "carrier": "conductor"}]
+    (tmp_path / "apply.html").write_text(page(snap, APPLY_MEASURE), encoding="utf-8")
+    got = measure(tmp_path / "apply.html", 1280)
+    assert got["fact"] == "1 to apply" and not got["needs"], got
+    for part in ("To apply", "ESC-0093", "Tidy up?", "text: go", "carried out by conductor"):
+        assert part in got["list"], got

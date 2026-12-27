@@ -210,6 +210,17 @@ def escalation_entries(cfg, rows: dict) -> list[dict]:
     return [_entry(cfg, r, rows) for r in recs]
 
 
+def awaiting_apply_entries(cfg) -> list[dict]:
+    """SPEC-0766: answered records without a campaign that nobody has recorded as carried out.
+    A read-only list; not part of "Needs you"."""
+    out = [{"id": r.get("id"), "subject": ESC.subject(cfg, r),
+            "question": _first_line(r.get("question")), "answer": ESC.answer_summary(r),
+            "answered_by": r.get("answered_by"), "answered_at": r.get("answered_at"),
+            "carrier": ESC.carrier_of(r)}
+           for r in ESC.list_all(cfg, "answered") if ESC.unapplied(r)]
+    return sorted(out, key=lambda r: (str(r["answered_at"] or ""), str(r["id"] or "")))
+
+
 def _root(cfg, cid) -> str:
     try:
         st = store.read_state(cfg, cid)
@@ -250,11 +261,13 @@ def _safe(fn, *a):
 
 
 def build_inbox(cfg, needs_you_rows) -> dict:
-    """`{"escalations": [...], "parks": [...], "auto_applied": [...]}`. `needs_you_rows` is `dashboard_payload`'s
+    """`{"escalations": [...], "parks": [...], "auto_applied": [...], "awaiting_apply": [...]}`.
+    `needs_you_rows` is `dashboard_payload`'s
     `needs_you` list, or its `{"error": …}` when the payload failed: then `parks` is that error
     and `escalations` still builds. Each section fails alone, and each escalation entry too."""
     failed = isinstance(needs_you_rows, dict)
     rows = {} if failed else {r.get("campaign"): r for r in needs_you_rows or []}
     return {"escalations": _safe(escalation_entries, cfg, rows),
             "parks": needs_you_rows if failed else _safe(park_entries, cfg, needs_you_rows),
-            "auto_applied": _safe(auto_applied_entries, cfg, rows)}
+            "auto_applied": _safe(auto_applied_entries, cfg, rows),
+            "awaiting_apply": _safe(awaiting_apply_entries, cfg)}
