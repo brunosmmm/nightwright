@@ -124,7 +124,7 @@ sideways inside its own frame; the page never does.
 - [x] The dashboard serves `pictures.js`, and `index.html` loads it before `ideas_reader.js`.
 - [x] In a browser, each link of the test's fixtures has its arrow and label, the page does not scroll sideways at a phone
       width, and a marked box's colors differ between the light and dark themes.
-- [ ] (post-merge) The live dashboard's pictures look like the mockup in light and dark, on a desktop and a phone, with
+- [x] (post-merge) The live dashboard's pictures look like the mockup in light and dark, on a desktop and a phone, with
       readable arrows and labels. Check: open an idea with a picture on the running dashboard and compare with the page built
       by `docs/design/spec-pictures/build.py`.
 
@@ -196,11 +196,11 @@ No data moves. The pictures appear when the dashboard runs the new code; ideas w
 
 ## Post-merge checks
 
-- AC8 — pending — IDEA-1894-20261227-e995 — open an idea with a picture on the running dashboard and compare with the page built by `docs/design/spec-pictures/build.py`.
+- AC8 — passed 2026-12-27 — IDEA-1894-20261227-e995 — open an idea with a picture on the running dashboard and compare with the page built by `docs/design/spec-pictures/build.py`. — evidence: 2026-12-27, live dashboard at 23294c9 (after IDEA-1933 / SPEC-0801): IDEA-1895, IDEA-1894 and IDEA-1844 on a 390 px phone, IDEA-1895 also in dark there, and IDEA-1895 on the desktop in light and dark (at 03a995b): the mockup's look, arrows and labels readable, no sideways scrolling.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
