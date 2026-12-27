@@ -841,7 +841,9 @@ def test_asks_record_shown_to_human(cfg):
     event = [e for e in events if e.get("type") == "escalation_answered"][-1]
     assert event["data"]["campaigns"] == [a, b]
     told, = M.read_inbox(cfg, ADDR)[mails:]
-    assert told["text"].endswith("The conductor applies it.")
+    assert told["text"].endswith(      # SPEC-0766: no `campaign`, so the conductor records it
+        f"No campaign: conductor carries it out and records the result: "
+        f"{ESC.applied_command(esc_id, 'conductor')}\ncheck: nw escalations show {esc_id}")
     SQ.tick(cfg, later(5000))
     assert len(ESC.list_all(cfg)) == 1
     shown = handover(cfg, a)
