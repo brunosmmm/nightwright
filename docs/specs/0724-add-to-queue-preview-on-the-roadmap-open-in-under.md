@@ -138,7 +138,7 @@ still replaces them when there are none.
 - [x] With a roadmap document saying 1 free slot and a plan answer saying 0, the header reads
       `0 free slots` while the idea preview is open, also after a repaint from that document, and
       reads `1 free slot` again after Cancel. The same holds for a spec row's add preview.
-- [ ] (post-merge) On the running dashboard, the roadmap's Add to queue preview for an idea shows
+- [x] (post-merge) On the running dashboard, the roadmap's Add to queue preview for an idea shows
       within 0.5 s of the click. Check: after one earlier preview, time the `…/plan` request and
       paint in the browser's network and performance panels, three times.
 
@@ -224,11 +224,11 @@ No data migration. Restart the dashboard to load the server and page changes.
 
 ## Post-merge checks
 
-- AC8 — pending — IDEA-1759-20261227-9d3c — after one earlier preview, time the `…/plan` request and paint in the browser's network and performance panels, three times.
+- AC8 — passed 2026-12-27 — IDEA-1759-20261227-9d3c — after one earlier preview, time the `…/plan` request and paint in the browser's network and performance panels, three times. — evidence: live dashboard at eac1fb5a, IDEA-1737, click to painted preview: 207, 208 and 246 ms after a first one of 532 ms
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
+- [x] Acceptance criteria all met.
 - [x] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
 - [x] No regressions.
 - [x] Spec body updated to match what shipped.
