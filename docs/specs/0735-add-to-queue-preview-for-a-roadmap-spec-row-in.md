@@ -2,10 +2,11 @@
 id: SPEC-0735
 title: "Add to queue preview for a roadmap spec row in under half a second"
 short_title: "Fast Add to queue preview for spec rows"
-status: proposed
+status: accepted
 owner: user
 kind: feature
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1777
 parent: none
 depends_on: [SPEC-0724]
