@@ -2,7 +2,7 @@
 id: SPEC-0781
 title: "Show why a landing time moved and how past forecasts did"
 short_title: "Why a time moved, past forecasts"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -134,7 +134,7 @@ open panel follows new data. Blocks are unchanged.
 
 ## Acceptance criteria
 
-- [ ] `docs/design/forecast-history/` holds `README.md`, `build.py` and `mock.js`, and no captured
+- [x] `docs/design/forecast-history/` holds `README.md`, `build.py` and `mock.js`, and no captured
       data and no built page.
 - [ ] The human approved the mockup before any live page file changed; `### As shipped` records the
       date and what they changed.
@@ -172,6 +172,13 @@ Where the approved mockup changes words or places, the tests assert the approved
   shows no captured data.
 - **Regression guard:** the existing dashboard page, asset, snapshot and roadmap tests pass
   unchanged; `python3 tools/spec_lint.py` exits 0.
+
+### Test record (2026-12-27)
+
+Mockup step only; no live page file has changed and no automated test was written yet. Built with
+`build.py` on a capture from the running dashboard and opened in headless Chromium: the card hover
+and the roadmap side panel show the lines, with no script error on either page. Waiting for the
+human's approval (section 1 of the Design).
 
 ## Rollout / migration
 
