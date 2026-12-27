@@ -2,9 +2,10 @@
 id: SPEC-0732
 title: "nw spec status finds a spec that is only on a campaign branch"
 short_title: "Spec status finds branch-only specs"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 source_idea: IDEA-1770
 parent: SPEC-0676
