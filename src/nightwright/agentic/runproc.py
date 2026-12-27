@@ -594,10 +594,23 @@ def main(argv=None) -> int:
                     open(run_dir / ("stream.jsonl" if stream else "result.json"), "wb") as out, \
                     open(run_dir / "stderr.log", "wb") as err:
                 argv, env = with_agent(launch["argv"], env)     # SPEC-0389 / SPEC-0436
+                wrapped = None
+                if isinstance(launch.get("private_tmp"), dict):         # SPEC-0713
+                    from . import private_tmp as PT
+                    info = launch["private_tmp"]
+                    wrapped, doc = PT.wrap(argv, env, launch.get("cwd"), run_dir, info)
+                    PT.record(run_dir, info, doc, _now_iso())
+                    if state["term"]:                   # stopped while the probe ran
+                        finish(-1, killed_by="signal", sig=signal.SIGTERM)
+                        return 0
+
                 # SPEC-0721: the agent alone is in the scope, so this wrapper outlives an OOM kill
-                argv, _ = LM.wrap(argv, launch.get("memory_limit"), env, policy="continue")
-                child = subprocess.Popen(argv, stdin=stdin, stdout=out, stderr=err,
-                                         cwd=launch.get("cwd"), env=env, process_group=0)
+                def in_scope(command):
+                    return LM.wrap(command, launch.get("memory_limit"), env, policy="continue")[0]
+                kw = {"stdin": stdin, "stdout": out, "stderr": err, "cwd": launch.get("cwd"),
+                      "env": env, "process_group": 0}
+                child = wrapped.popen(argv, around=in_scope, **kw) if wrapped \
+                    else subprocess.Popen(in_scope(argv), **kw)
         except OSError as e:
             (run_dir / "stderr.log").write_text(str(e), encoding="utf-8")
             finish(-1, error=str(e))
@@ -620,7 +633,7 @@ def main(argv=None) -> int:
                 kill_sent = True
                 _killpg(child.pid, signal.SIGKILL)
             time.sleep(0.05)
-        rc = child.returncode
+        rc = PT.exit_status(child.returncode) if wrapped else child.returncode
         _killpg(child.pid, signal.SIGKILL) if (timed_out or state["term"]) else None
         sig = -rc if rc < 0 else None
         if killed_by is None and state["term"]:     # we forwarded a TERM: however the child ended

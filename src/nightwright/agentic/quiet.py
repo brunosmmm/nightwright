@@ -73,6 +73,7 @@ RULES = {
     "runner_journal_silent": "wake", "temp_pressure": "wake", "runner_config_invalid": "wake",
     "code_changed": "wake", "auto_resume_failed": "wake",
     "launch_stale": "wake",                      # SPEC-0424: a relaunch request
+    "private_tmp_off": "wake",                   # SPEC-0713: runs write to the shared /tmp again
     "conductor_unresponsive": "wake",            # SPEC-0485: unacked conductor wake
     # SPEC-0530: relayed host events and host health; none is held, so the skill's held lists stay
     "host_event": "wake", "host_unreachable": "wake", "host_reachable": "wake",

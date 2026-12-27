@@ -23,7 +23,7 @@ HOLD = ["admitted", "resumed", "waiting", "abandoned", "cost_warning", "escalati
         "cadence"]   # SPEC-0493
 WAKE = ["parked", "park_undecided", "runner_dead", "lease_stale", "run_overdue", "message",
         "escalation_answered", "ready_not_admitted", "waiting_not_admitted",
-        "runner_journal_silent", "temp_pressure", "runner_config_invalid",
+        "runner_journal_silent", "temp_pressure", "private_tmp_off", "runner_config_invalid",
         "code_changed", "brand_new_type"]
 
 DATA = {"merged": {"merged_sha": "s"}, "message": {"msg_id": "1", "from": "x", "kind": "info",

@@ -80,6 +80,7 @@ class RunRequest:
     fresh_prompt: str | None = None             # the fresh-session prompt a failed resume falls back to
     session_dir: str | None = None              # pi: the campaign's session directory
     session_backend: str | None = None          # the backend the session belongs to
+    private_tmp: bool = False                   # SPEC-0713: mount `env["TMPDIR"]` over /tmp
     no_tools: bool = False                      # SPEC-0757: claude: no built-in or MCP tool
 
 
@@ -781,8 +782,12 @@ class ClaudeRunner:
                           "env": dict(req.env)}
                 if _CHILD_BASE.get() is not None:
                     launch["base_env"] = child
-                elif self.memory_limit:             # SPEC-0721: never a worker's
-                    launch["memory_limit"] = self.memory_limit
+                else:                               # local runs only
+                    if req.private_tmp:             # SPEC-0713
+                        from . import private_tmp as PT
+                        launch["private_tmp"] = PT.launch_info(req.env)
+                    if self.memory_limit:           # SPEC-0721
+                        launch["memory_limit"] = self.memory_limit
                 if self.stream:
                     launch["stream"] = True         # fixed at launch (SPEC-0360 invariant 9)
                 launch_path = run_dir / "launch.json"

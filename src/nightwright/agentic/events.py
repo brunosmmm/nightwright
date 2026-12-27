@@ -32,8 +32,10 @@ from ..export import _atomic_write
 from . import codewatch as CW
 from . import gate_slots
 from . import lease as L
+from . import private_tmp as PT
 from . import schemas as SC
 from . import store
+from . import tmp_space as TS
 
 SCHEMA = "nw.event.v1"
 
@@ -100,6 +102,8 @@ EVENT_TYPES = {
     "escalation_timeout": ("escalation_id", "recommendation", "topic"),
     # SPEC-0253
     "temp_pressure": ("path", "free_mb", "free_inodes", "free_inodes_pct", "thresholds"),
+    # SPEC-0713: persona runs cannot get a private /tmp on this host
+    "private_tmp_off": ("why", "run"),
     # SPEC-0217: the spec phase of an idea campaign
     "spec_written": ("spec_id",),
     "spec_reviewed": ("spec_id", "verdict", "round"),
@@ -143,6 +147,9 @@ EVENT_TYPES = {
 EVENT_OPTIONAL = {
     "code_changed": {"diff_failed": bool},       # SPEC-0262: HEAD moved, `git diff` failed
     "escalation_answered": {"askers": list},     # SPEC-0704: who asked, so who may act on it
+    # SPEC-0713: the user's quota, and the largest entries of a temp folder (a hint only)
+    "temp_pressure": {"quota_free_mb": int, "quota_limit_mb": int, "largest": list,
+                      "largest_partial": bool},
 }
 
 # transient run failures: account limits, overload, network-ish API errors.
@@ -214,7 +221,8 @@ def temp_pressure(cfg) -> dict | None:
     whose filesystem is short of free space or free inodes, else None. Filesystems are
     de-duplicated by `st_dev`; `path` is the checked directory (`statvfs` gives no mount
     point). A directory that cannot be stat'ed counts as no pressure; so does a filesystem
-    without a fixed inode count (`f_files == 0`)."""
+    without a fixed inode count (`f_files == 0`). SPEC-0713: the user's quota on that
+    filesystem counts too, and the smaller figure is reported."""
     sett = settings(cfg)
     seen = set()
     # Not `tempfile.gettempdir()`: it writes a probe file and, when /tmp is out of inodes or
@@ -232,11 +240,22 @@ def temp_pressure(cfg) -> dict | None:
         except OSError:
             continue
         free_mb = vfs.f_bavail * vfs.f_frsize / (1024 * 1024)
-        pct = round(100.0 * vfs.f_ffree / vfs.f_files, 2) if vfs.f_files else None
+        free_inodes = vfs.f_ffree
+        pct = round(100.0 * free_inodes / vfs.f_files, 2) if vfs.f_files else None
+        quota, extra = TS.user_quota(probe), {}
+        if quota.get("limit_mb") is not None:
+            free_mb = min(free_mb, quota["free_mb"])
+            extra = {"quota_free_mb": round(quota["free_mb"]),
+                     "quota_limit_mb": round(quota["limit_mb"])}
+        if quota.get("limit_inodes"):
+            free_inodes = min(free_inodes, quota["free_inodes"]) if vfs.f_files \
+                else quota["free_inodes"]
+            left = round(100.0 * quota["free_inodes"] / quota["limit_inodes"], 2)
+            pct = left if pct is None else min(pct, left)
         if free_mb < sett["tmp_min_free_mb"] or (
                 pct is not None and pct < sett["tmp_min_free_inodes_pct"]):
-            return {"path": path, "free_mb": round(free_mb), "free_inodes": vfs.f_ffree,
-                    "free_inodes_pct": pct,
+            return {"path": path, "free_mb": round(free_mb), "free_inodes": free_inodes,
+                    "free_inodes_pct": pct, **extra,
                     "thresholds": {"tmp_min_free_mb": sett["tmp_min_free_mb"],
                                    "tmp_min_free_inodes_pct": sett["tmp_min_free_inodes_pct"]}}
     return None
@@ -1582,6 +1601,9 @@ def watchdog_checks(cfg, now=None) -> list[tuple]:
     pressure = temp_pressure(cfg)                                            # SPEC-0253
     if pressure:
         out.append((f"temp_pressure:{pressure['path']}", "temp_pressure", None, pressure))
+    no_mount = PT.problem(cfg)                                               # SPEC-0713
+    if no_mount:
+        out.append(("private_tmp_off", "private_tmp_off", None, no_mount))
     _save_facts(cfg, [r["id"] for r in rows])
     return out
 
@@ -1605,11 +1627,17 @@ def _lease_sig(cfg, now) -> tuple:
     return lease.get("pid"), bool(lease.get("held")), bool(lease.get("stale"))
 
 
-def _look(cfg, now) -> dict:
+def _look(cfg, now, seen: dict | None = None) -> dict:
     """The expensive watchdog read, made before the lock (SPEC-0695), with what `_watch` needs to
-    tell whether it still holds."""
-    return {"campaigns": _campaign_sigs(cfg), "lease": _lease_sig(cfg, now),
+    tell whether it still holds. A new `temp_pressure` about a temp folder also gets its largest
+    entries here (SPEC-0713)."""
+    look = {"campaigns": _campaign_sigs(cfg), "lease": _lease_sig(cfg, now),
             "checks": watchdog_checks(cfg, now)}
+    for i, (key, type_, cid, data) in enumerate(look["checks"]):
+        if type_ == "temp_pressure" and key not in (seen or {}).get("conditions", ()) \
+                and data["path"] != str(store.agentic_dir(cfg)):
+            look["checks"][i] = (key, type_, cid, {**data, **TS.largest(cfg, data["path"])})
+    return look
 
 
 def _watch(cfg, proj: dict, now, seen: dict, look: dict) -> list[dict]:
@@ -1680,7 +1708,7 @@ def sync(cfg, now=None, ping=False) -> list[dict]:
     sett = settings(cfg)
     late = _order_events(cfg, now)                 # SPEC-0739: before the events lock
     seen = _load_projector(cfg)
-    look = _look(cfg, now)
+    look = _look(cfg, now, seen)
     digest = None
     if ping:
         at_ = now or dt.datetime.now().astimezone()

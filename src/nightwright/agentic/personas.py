@@ -1206,6 +1206,7 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
     effort, model, pi_thinking, clamped_from = (
         fin["effort"], fin["model"], fin["pi_thinking"], fin["clamped_from"])
     sess = {}
+    from . import private_tmp as _PT
     from . import sessions as _SS
     if _SS.managed(state, persona):                         # SPEC-0556: pinned at open
         sess = _SS.shape(cfg, state, persona, ctx, prompt,
@@ -1238,5 +1239,6 @@ def build_request(cfg, profile, project_cfg, state, persona, *, run_dir,
         runner=spawn_runner,
         tier=tier,
         effort_clamped_from=clamped_from,
+        private_tmp=bool(cid) and _PT.enabled(cfg),             # SPEC-0713
         **sess,
     )

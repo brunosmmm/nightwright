@@ -298,3 +298,35 @@ def cost_policy_on(monkeypatch):
     """SPEC-0422: the shipped default (the policy on)."""
     from nightwright.agentic import cost_policy as CP
     monkeypatch.setitem(CP.DEFAULTS, "enabled", True)
+
+
+@pytest.fixture(autouse=True)
+def _no_host_tmp_state(monkeypatch):
+    """SPEC-0713: no test may depend on the host's disk quota, scan the real /tmp or mount over
+    it. `test_private_tmp.py` and `test_tmp_quota.py` put the real functions back."""
+    from nightwright.agentic import private_tmp, tmp_space
+    monkeypatch.setattr(tmp_space, "_quota_block", lambda path: None)
+    monkeypatch.setattr(tmp_space, "largest", lambda cfg, root: {})
+    monkeypatch.setattr(private_tmp, "launch_info", lambda env: None)
+
+
+@pytest.fixture(autouse=True)
+def _own_ssh_dirs_removed(monkeypatch):
+    """SPEC-0713: a data dir with a long path puts its ssh control folder in the real /tmp
+    (`nw-ssh-<uid>-<hash>`). Remove the ones this test created, and only those."""
+    import shutil
+    from nightwright.agentic import workers
+    made, real = [], workers.ensure_ssh_dir
+
+    def ensure(cfg, extra=0):
+        want = workers.ssh_dir(cfg, extra)
+        new = want is not None and want == workers.tmp_ssh_dir(cfg) and not os.path.lexists(want)
+        d = real(cfg, extra)
+        if new:
+            made.append(d)
+        return d
+    monkeypatch.setattr(workers, "ensure_ssh_dir", ensure)
+    yield
+    for d in made:
+        if not d.is_symlink():
+            shutil.rmtree(d, ignore_errors=True)

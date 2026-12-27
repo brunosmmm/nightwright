@@ -12,6 +12,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import tempfile
 import time
@@ -24,6 +25,7 @@ from .. import specs as SP
 from ..specmeta import split_frontmatter
 from .. import yamlio
 from . import personas as PS
+from . import private_tmp as PT
 from . import project as P
 from . import store
 from .gates import tmp_env
@@ -675,6 +677,7 @@ def run_spec_review(cfg, spec_path, spec_id, *, profile=None, idea_text=None,
         pi_thinking=pi_thinking,
         runner=spawn_runner,
         effort_clamped_from=clamped_from,
+        private_tmp=PT.enabled(cfg),                    # SPEC-0713
     )
     journal_start(cfg, run_id, spec_id, req.timeout_s, req.run_dir,
                   reviewer_profile=prof.get("name"), model=req.model)
@@ -696,6 +699,8 @@ def run_spec_review(cfg, spec_path, spec_id, *, profile=None, idea_text=None,
         journal_end(cfg, run_id, spec_id, cost_usd=cost, error=str(e),
                     duration_s=round(time.monotonic() - t0, 1))
         raise
+    finally:
+        shutil.rmtree(run_tmp, ignore_errors=True)      # SPEC-0713: this run created it
     journal_end(cfg, run_id, spec_id, verdict=payload["verdict"],
                 counts=_counts(payload["findings"]), cost_usd=payload["cost_usd"],
                 duration_s=round(time.monotonic() - t0, 1), spec_sha256=sha)

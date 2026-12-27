@@ -437,7 +437,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) | Ideas and specs commands read each spec and org file once | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
-| [SPEC-0713](./specs/0713-private-tmp-per-persona-run-and-quota-aware-low-space-check.md) | Queue runs get their own /tmp, and the low-space check sees the user's quota | feature | accepted | M9: agentic workflow | 2026-12-26 |
+| [SPEC-0713](./specs/0713-private-tmp-per-persona-run-and-quota-aware-low-space-check.md) | Queue runs get their own /tmp, and the low-space check sees the user's quota | feature | in-progress | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0764](./specs/0764-order-tracking-reads-the-done-commits-once.md) | Order tracking looks at the git history once, not once per finished spec | feature | in-progress | — | 2026-12-27 |
 
 ## Done

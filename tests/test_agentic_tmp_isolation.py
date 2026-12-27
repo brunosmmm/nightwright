@@ -121,6 +121,14 @@ def _request(cfg, cid, persona, run_id):
                             run_dir=S.runs_dir(cfg, cid) / run_id)
 
 
+def test_persona_run_asks_for_a_private_tmp_unless_switched_off(tmp_path):      # SPEC-0713
+    cfg = _cfg(tmp_path)
+    cid = _campaign(cfg, worktree=tmp_path)
+    assert _request(cfg, cid, "implementer", "001-implementer").private_tmp is True
+    cfg["agentic"]["private_tmp"] = {"enabled": False}
+    assert _request(cfg, cid, "implementer", "002-implementer").private_tmp is False
+
+
 def _end(cfg, cid, run_id, persona="implementer", **over):
     """Record a finished run the way the queue does (`_record_run` → ledger)."""
     rr = RunResult(**{"exit_code": 0, "timed_out": False, "interrupted": False,
@@ -447,6 +455,7 @@ def test_pressure_pauses_admission_but_not_in_flight_campaigns(tmp_path, monkeyp
 
 # ---- docs ----------------------------------------------------------------------------------
 
-def test_conduct_skill_has_temp_pressure_row():
+@pytest.mark.parametrize("event", ["temp_pressure", "private_tmp_off"])       # SPEC-0713
+def test_conduct_skill_has_a_row(event):
     skill = Path(__file__).resolve().parents[1] / "skills" / "nw-conduct" / "SKILL.md"
-    assert any(("|" + l.split("|", 2)[-1]).startswith("| `temp_pressure`") for l in skill.read_text().splitlines())
+    assert any(("|" + l.split("|", 2)[-1]).startswith(f"| `{event}`") for l in skill.read_text().splitlines())

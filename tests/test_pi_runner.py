@@ -654,6 +654,7 @@ def test_spec_review_run_request_pi_fields(tmp_path, monkeypatch):
     class CapRunner(R.PiRunner):
         def run(self, req):
             captured.append(req)
+            assert Path(req.env["TMPDIR"]).is_dir()
             raise ValueError("stop after capture")
 
     monkeypatch.setattr("nightwright.agentic.spec_review.select_runner", lambda c: CapRunner())
@@ -670,7 +671,7 @@ def test_spec_review_run_request_pi_fields(tmp_path, monkeypatch):
     assert req.pi_thinking == "high"
     env = req.env
     assert env.get("TMPDIR") == env.get("TEMP") == env.get("TMP")
-    assert Path(env["TMPDIR"]).is_dir()
+    assert not Path(env["TMPDIR"]).exists()        # removed when the review ends (SPEC-0713)
     assert Path(env["TMPDIR"]).parent == req.run_dir
 
 

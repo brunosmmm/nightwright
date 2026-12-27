@@ -3,7 +3,8 @@
 Three sources grew without bound: finished campaigns' `runs/<n>-<persona>/stream.jsonl` (the
 replay log, the bulk of `<agentic>/campaigns`), the full-suite sentinel's `<name>.logs/`, and
 standalone gate-job records (SPEC-0381, swept only when someone ran `nw gate run`). The sweep
-removes only what is finished and old: terminal campaigns' `tmp/` and replay logs, sentinel logs
+removes only what is finished and old: terminal campaigns' `tmp/` and replay logs, a killed spec
+review's `tmp/` after one day (SPEC-0713), sentinel logs
 older than the window (the newest `KEEP_NEWEST_LOGS` files always stay so the `NNN-` sequence
 survives), and final gate jobs past `agentic.gate_jobs.retention_days`. Records that audit a
 run (`run.json`, `result.json`, `request.json`, `prompt.md`, ledger, state) are never touched, and
@@ -11,10 +12,12 @@ neither is any live campaign. Settings: `agentic.disk_clean.{enabled,run_days,lo
 from __future__ import annotations
 
 import math
+import shutil
 import time
 from pathlib import Path
 
 from . import gate_jobs as J
+from . import runproc as RP
 from . import store
 
 DEFAULTS = {"enabled": True, "run_days": 14, "log_days": 14, "interval_s": 3600}
@@ -62,6 +65,27 @@ def _sweep_campaigns(cfg, cutoff: float, out: dict) -> None:
                     out["streams"] += 1
             except OSError:
                 continue
+
+
+def _sweep_spec_reviews(cfg, cutoff: float, out: dict) -> None:
+    """SPEC-0713: the `tmp` of a spec review whose process was killed. A live run, or one newer
+    than the cutoff, keeps it."""
+    root = store.agentic_dir(cfg) / "spec-reviews"
+    if root.is_symlink():
+        return
+    for run_dir in root.glob("*"):
+        tmp = run_dir / "tmp"
+        try:
+            if run_dir.is_symlink() or tmp.is_symlink() or not tmp.is_dir() \
+                    or run_dir.stat().st_mtime >= cutoff or RP.wrapper_alive(
+                        RP.read_json(run_dir / "proc.json")) or RP.group_alive(
+                        RP.read_json(run_dir / "child.json")):
+                continue
+        except OSError:
+            continue
+        out["bytes"] += _du(tmp)
+        shutil.rmtree(tmp, ignore_errors=True)
+        out["tmp_dirs"] += 1
 
 
 def _du(p: Path) -> int:
@@ -112,6 +136,7 @@ def sweep(cfg, *, now: float | None = None, force: bool = False,
         stamp.touch()
         rd = s["run_days"] if run_days is None else run_days
         _sweep_campaigns(cfg, now - rd * 86400, out)
+        _sweep_spec_reviews(cfg, now - 86400, out)
         _sweep_sentinel_logs(cfg, now - s["log_days"] * 86400, out)
         out["gate_jobs"] = len(J.gc(cfg, now))
     except Exception as e:  # a sweep must never break the runner tick

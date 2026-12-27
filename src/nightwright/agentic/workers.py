@@ -50,13 +50,21 @@ def _ssh_dir_candidates(cfg) -> list[Path]:
     """Where the ControlPath sockets may live, best first: `<agentic_dir>/ssh/`, then (when that
     path is too long for a Unix socket) a short private dir under `$XDG_RUNTIME_DIR` or `/tmp`,
     named from a hash of the agentic dir so two data dirs never share sockets."""
-    tag = hashlib.sha1(os.fsencode(str(agentic_dir(cfg)))).hexdigest()[:8]
     out = [agentic_dir(cfg) / "ssh"]
     xdg = os.environ.get("XDG_RUNTIME_DIR")
     if xdg:
-        out.append(Path(xdg) / f"nw-ssh-{tag}")
-    out.append(Path("/tmp") / f"nw-ssh-{os.getuid()}-{tag}")
+        out.append(Path(xdg) / f"nw-ssh-{_dir_tag(cfg)}")
+    out.append(tmp_ssh_dir(cfg))
     return out
+
+
+def _dir_tag(cfg) -> str:
+    return hashlib.sha1(os.fsencode(str(agentic_dir(cfg)))).hexdigest()[:8]
+
+
+def tmp_ssh_dir(cfg) -> Path:
+    """The last candidate, under `/tmp`; a private /tmp binds it back (SPEC-0713)."""
+    return Path("/tmp") / f"nw-ssh-{os.getuid()}-{_dir_tag(cfg)}"
 
 
 def ssh_dir(cfg, extra=0) -> Path | None:

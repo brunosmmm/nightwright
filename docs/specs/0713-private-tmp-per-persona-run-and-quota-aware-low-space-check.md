@@ -2,7 +2,7 @@
 id: SPEC-0713
 title: "Queue runs get their own /tmp, and the low-space check sees the user's quota"
 short_title: "Private /tmp per run, quota check"
-status: accepted
+status: in-progress
 owner: user
 created: 2026-12-26
 milestone: "M9: agentic workflow"
@@ -54,15 +54,17 @@ quota with the `quotactl_fd` system call. Setting: `agentic.private_tmp.enabled`
 
 ### The mount
 
-`personas.build_request` and `spec_review` put the run's temp folder in a new `RunRequest` field,
-`private_tmp`, when the setting is on. `ClaudeRunner.run` copies it to `launch.json`; the cursor and
-Pi runners inherit that method, so all three backends are covered. The detached wrapper
+`personas.build_request` and `spec_review` set a new `RunRequest` field, `private_tmp`, when the
+setting is on. `ClaudeRunner.run` then writes the folder to `launch.json`, taken from the run's own
+`TMPDIR` because a re-run gets a folder of its own; the cursor and Pi runners inherit that method, so
+all three backends are covered. The detached wrapper
 (`runproc.main`) then starts, in place of `<cmd>`:
 
     bwrap --dev-bind / / --bind <run tmp> /tmp [bind-backs] [ssh copies] env --default-signal=TERM <cmd>
 
 `TMPDIR` keeps its value and is the same folder, so a file has two names inside the run and one place
-on disk. The new module `private_tmp.py` holds the settings, the argument builder and the probe.
+on disk. The new module `private_tmp.py` holds the setting, the argument builder and
+the probe; `tmp_space.py` holds the quota call and the scan of the largest entries.
 
 Checked on this host with bwrap 0.13.1 before choosing:
 
@@ -81,9 +83,11 @@ Checked on this host with bwrap 0.13.1 before choosing:
   and for every file ssh rejects it adds an in-memory copy (`--ro-bind-data`) over that path, until
   ssh accepts them. Nothing is written to disk and the resulting `ssh -G` output is the same as
   outside. If ssh works outside but not inside, the run is not wrapped.
-- **Sockets under `/tmp`.** Bound back when they exist: `/tmp/.X11-unix`; nw's fallback ssh control
-  folders `/tmp/nw-ssh-<uid>-*`; and the paths in `SSH_AUTH_SOCK`, `XAUTHORITY`, `XDG_RUNTIME_DIR` and
-  `DBUS_SESSION_BUS_ADDRESS` when they are under `/tmp`.
+- **Sockets under `/tmp`.** Bound back when they exist: `/tmp/.X11-unix`; the ssh control
+  folder of this run's own data dir, `/tmp/nw-ssh-<uid>-<hash>`; and the paths in `SSH_AUTH_SOCK`, `XAUTHORITY`, `XDG_RUNTIME_DIR` and
+  `DBUS_SESSION_BUS_ADDRESS` when they are under `/tmp`. Only the one ssh folder, not all that match:
+  this host had 8553 of them, and bwrap accepts at most 9000 arguments. The first check with the real
+  `claude` found that; the run fell back to unwrapped.
 - **Claude Code's own `/tmp/claude-<uid>`** is created inside the private folder and goes with it.
 - **Nested sandboxes** (Claude Code's own bwrap) work.
 
@@ -102,8 +106,8 @@ of reason, both written to the run's `private-tmp.json` as `{active, why, scope}
   `<agentic_dir>/private-tmp.json`. The watchdog reads that small file and appends `private_tmp_off`
   (`data`: `why`, `run`) once while the condition lasts; the next wrapped run clears it. The
   watchdog itself never runs bwrap, because the dashboard calls the same checks.
-- `run`: the worktree, run folder, data or config folder, an added folder, or the private folder is
-  itself under `/tmp`, so mounting over it would hide it. No event.
+- `run`: the worktree, run folder, data or config folder, `HOME`, nw's Python environment, the program,
+  any argument that is an existing path, or the private folder is itself under `/tmp`, so mounting over it would hide it. No event.
 
 A command that is not on `PATH` is also started unwrapped, so its error message stays the same.
 
@@ -140,8 +144,9 @@ to five entries `{path, mb, owner, run?}`, and `largest_partial: true` when time
 has 2 s in all, stays on one filesystem, follows no links and changes nothing. It runs once per event,
 in `_watch`, not in the admission check or the dashboard. `owner` is:
 
-- `session`: under Claude Code's `claude-<uid>`, which is listed one level down, per project folder;
-- `queue`: a project folder there that matches a campaign's worktree, an `nw-ssh-<uid>-*` folder, or a
+- `session`: under Claude Code's `claude-<uid>`, which is listed one level down, per project folder, and
+  its `s` folder one level more, per session;
+- `queue`: a project folder there whose name ends with a campaign id, an `nw-ssh-<uid>-*` folder, or a
   path that a campaign run's `stream.jsonl` names (newest first; `run` says which);
 - `unknown`: anything else.
 
