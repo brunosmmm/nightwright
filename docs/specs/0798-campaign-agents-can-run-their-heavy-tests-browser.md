@@ -68,7 +68,7 @@ is free within a short wait it says so, and the agent runs the command itself.
 part: Tests
 pictures:
   - type: design change
-    title: Where a project turns it on, agents run heavy tests on the server
+    title: Where turned on, coding agents can run heavy tests on the server
     inside: system
     parts:
       - {name: Agent runs, mark: changed, says: "Told which tests to send, if turned on"}
@@ -133,8 +133,8 @@ command. It builds a gate job (`gate_jobs`) whose steps are the setup commands f
 
 ### Slots
 
-- The requester of a job started in a campaign (`NW_CAMPAIGN` set) is `campaign:<id>`, and the
-  campaign id is part of the job's reuse key.
+- The requester of a job started in a campaign (`NW_CAMPAIGN` set) is `campaign:<id>`. The
+  campaign id and the run id (see *Cleanup*) are part of the job's reuse key.
 - Agent jobs take neither a `max_per_requester` token nor a standalone share token. They take a
   token of their own line, capped at `min(agentic.gate_jobs.agent.max_running,
   max(1, placeable slots - 1))`; `max_running` defaults to 4. So agent jobs never hold every
@@ -145,9 +145,12 @@ command. It builds a gate job (`gate_jobs`) whose steps are the setup commands f
 
 ### Cleanup
 
-Where the runner removes a persona run's private `TMPDIR` (SPEC-0253), it also cancels every live
-agent test job of that campaign, the way `nw gate cancel` does. So a killed, timed-out or finished
-run leaves no job running for it.
+The job records the run that started it: the run id from `NW_RUN_ID`, a new env variable that
+the runner sets for a persona run wherever it sets the run's private `TMPDIR`. Where the runner
+removes a persona run's private `TMPDIR` (SPEC-0253, on the run's `run.end`), it cancels the live
+agent test jobs of that run only, the way `nw gate cancel` does. Other runs of the campaign may
+still be alive, so their jobs are not touched. When a campaign reaches a terminal state
+(`store.TERMINAL_STATES`), all its live agent test jobs are cancelled.
 
 ### Instructions and allowlist
 
@@ -155,16 +158,20 @@ When the project has `agent_tests`, `remote_gates` is not `false` and gate jobs 
 `personas.build_request` adds for `implementer` and `conflict_resolver` only:
 
 - `Bash(nw gate test*)` to the allowed tools;
-- a prompt section: the `heavy` list; run those and any browser test or whole-suite run with
-  `nw gate test --cmd …`, with the Bash tool's timeout set to 600000 ms; on exit 5 attach again;
-  on exit 2, 3 or 4 run it here; run small test files here as before.
+- a prompt section with the `heavy` list and how to use the command: `nw gate test --cmd …`,
+  with the Bash tool's timeout set to 600000 ms; on exit 5 attach again; on exit 2, 3 or 4 run
+  the command here; run small test files here as before.
 
-Per persona (`personas/implementer.md`, `personas/conflict_resolver.md`):
+All new text is in this conditional section; `personas/implementer.md` and
+`personas/conflict_resolver.md` get no unconditional wording. What to send differs by persona:
 
-- **implementer:** the SPEC-0645 sentence also names `nw gate test`, and the section says that
-  `heavy` lists where to run a test, not which tests the implementer may run.
-- **conflict_resolver:** nothing is forbidden. It should run the test files that cover the files
-  it resolved; a whole-suite run stays its choice and goes through `nw gate test`.
+- **implementer:** "`heavy` says where to run a test, not which tests you may run. Of the tests
+  your instructions already allow, run those matching the list, and any browser test, with
+  `nw gate test --cmd …`. Do not run the affected selection or the full suite, neither locally,
+  nor through `nw gate run`, nor through `nw gate test`."
+- **conflict_resolver:** "Run the test files that cover the files you resolved. Send those
+  matching `heavy`, any browser test, and a whole-suite run if you choose one, through
+  `nw gate test`."
 
 A run whose agent already executes on a worker (`remote_personas`) has no workers of its own, so
 the command exits 3 and the agent runs the tests where it is.
@@ -190,8 +197,10 @@ a runner that predates the key refuses a `project.yaml` that has it (see *Split 
       same as before.
 - [ ] With the block, both get `Bash(nw gate test*)` and the section with the `heavy` list; no
       other persona does; with `remote_gates: false` or gate jobs disabled neither does.
-- [ ] The implementer prompt forbids the affected selection and the full suite through
-      `nw gate test` too; the conflict_resolver prompt tells it to run the test files covering
+- [ ] `personas/implementer.md` and `personas/conflict_resolver.md` get no unconditional new
+      wording. The added implementer section forbids the affected selection and the full suite
+      locally, through `nw gate run` and through `nw gate test`, and never tells it to run a
+      whole-suite run. The added conflict_resolver section tells it to run the test files covering
       what it resolved and forbids no test.
 - [ ] The commit under test holds modified, staged, untracked non-ignored and conflicted files,
       also mid-rebase; index, HEAD, refs, stash list and worktree files are unchanged.
@@ -204,8 +213,10 @@ a runner that predates the key refuses a `project.yaml` that has it (see *Split 
 - [ ] A campaign's agent job takes no `max_per_requester` or standalone share token, is capped
       by the agent line, never takes the last worker slot through agent jobs when there is more
       than one, and yields to a waiting campaign gate.
-- [ ] When a persona run's private `TMPDIR` is removed, live agent test jobs of that campaign are
-      cancelled; other campaigns' jobs and `nw gate run` jobs are left alone.
+- [ ] When a persona run's private `TMPDIR` is removed, live agent test jobs started by that run
+      are cancelled; jobs of other runs (same campaign or not) and `nw gate run` jobs are left
+      alone.
+- [ ] When a campaign reaches a terminal state, all its live agent test jobs are cancelled.
 - [ ] (post-merge) From inside a real agent run (private `/tmp` wrapper, real worker over ssh),
       `nw gate test` runs on the worker and the agent gets the result. Check: once a project has
       the block, read the next implementer or conflict_resolver run that ran a heavy test, and
@@ -219,7 +230,8 @@ a runner that predates the key refuses a `project.yaml` that has it (see *Split 
     validation; prompts and allowed tools per persona with and without the block; the snapshot
     in temporary repositories (untracked file, unmerged mid-rebase state, state unchanged);
     exit codes and output with the remote run stubbed; `--block-s` and `--attach`; requester,
-    token lines and the last-slot rule; cancel when a run's `TMPDIR` is removed.
+    token lines and the last-slot rule; cancel when a run's `TMPDIR` is removed, with a job of
+    another run of the same campaign left running; cancel at a terminal campaign state.
   - `tests/test_remote_agent_tests.py` (new, `pytestmark = pytest.mark.remote`): with a loopback
     worker, a dirty worktree with an untracked failing test runs after a setup step, exits 1 and
     prints the failure; after the fix it exits 0.
