@@ -1,0 +1,235 @@
+---
+id: SPEC-0739
+title: "Late orders raise order_late"
+short_title: "Late orders raise order_late"
+status: proposed
+owner: user
+created: 2026-12-27
+kind: feature
+parent: SPEC-0651
+milestone: "M9: agentic workflow"
+tags: [agentic, queue, scheduling, conductor]
+source_idea: IDEA-1796
+depends_on: [SPEC-0664, SPEC-0671, SPEC-0701]
+---
+
+## Context
+
+[SPEC-0701](./0701-someone-owns-a-person-s-order-until-it-is-live.md) records what a person ordered,
+its parts and whether each is live (`agentic/orders.py`). It raises no event. On 2026-12-26 agreed
+work was not live and nothing said so: finished work was held by red episode 33, two unreliable
+tests failed campaign after campaign, three independent steps were queued one behind the other, a
+split remainder (the roadmap page, IDEA-1699) was never filed, and a park waiting for the human was
+not reported for an hour.
+
+## Goals / Non-goals
+
+**Goals**
+- A part of an order that stops moving, or passes its first forecast, raises one event that says
+  why and for which order.
+- An order that becomes live raises one event.
+- Parts that are progressing raise nothing.
+
+**Non-goals**
+- The conductor's actions on these events, the skill rows and the lines sent to the human
+  (IDEA-1797).
+- Filing repeated test failures and doubled stage times as bugs (IDEA-1798).
+- Removing unneeded waits or suggesting a queue order (IDEA-1790, IDEA-1791).
+- Recording forecast history (IDEA-1794) and showing orders on the dashboard.
+- Detecting waste that delays no part, such as the weeks of gates using 3 of 112 cpus.
+
+## Decision
+
+A new module `agentic/order_late.py` judges every part of every open order and appends
+`order_late` and `order_live` events. It runs from the runner tick and from `events.sync`, so a
+stopped runner is noticed too. It reads the queue and writes only the order register and the event
+log.
+
+## Design
+
+### 1. When it runs
+
+`orders.raise_due(cfg, now)` refreshes the register, evaluates it, appends the events and returns
+them. It does nothing when `agentic.orders.enabled` is false, or when the register's
+`evaluated_at` is less than 60 s old. `orders.tick` (runner) calls it after its refresh.
+`events.sync` calls it **before** taking `events.lock` and adds the events to its return value.
+The lock order is always orders lock, then events lock. Any failure is logged and breaks neither
+the tick nor a follower; a failure on one order does not stop the others. An event is appended
+before the register is saved, so a crash between the two can repeat an event but not lose it.
+
+### 2. Progress
+
+Each part has an `idle_since`. It is **late** when `now - idle_since >= 900 s`, or when `now` is
+past its first forecast. It **progresses** while `now - idle_since < 900 s`.
+
+- While a persona run or a gate of its campaign is in flight and not overdue, `idle_since` is
+  `now`. A run is overdue after `timeout_s + overdue_grace_s`, a gate after `gate_budget_s`
+  (both from `events.settings`). A gate waiting for a slot is not in flight.
+- Otherwise `idle_since` is the newest milestone: campaign creation, a ledger `transition`,
+  `run.start`, `run.end`, `gate` or `backlog` that turns ready, or the merge. `wait` events are not
+  milestones. A part with no campaign counts from when it became eligible (section 4) or was first
+  seen.
+- **Repeated test.** When the campaign's last two failed gates share a failing test id, the part
+  does not progress even while something runs, and `idle_since` is the second failure. "Failed
+  gates" are `gate` ledger events with `ok: false` since the last passing one, without
+  interrupted or host-failed results. Test ids come from each gate's `summary.failing` and
+  `attempts[].failing`; a gate that reports no ids cannot match.
+
+A merged part that is not live (`merged`) is judged too; a `live` part is not.
+
+**First forecast.** The register stores the first `forecast.build` result with a time for a part's
+campaign, once per part, and never overwrites it, also when the part gets a new campaign. The part
+is past it when `now` is after its `high` and the part is not merged. `forecast.build` is called
+only when some open part with a campaign has no stored forecast.
+
+### 3. Blockers
+
+A part that waits on a blocker (unmet `after` or `depends_on`, or a close queued behind another
+campaign) takes the blocker's verdict when the blocker is **needed**: progress, or lateness with
+the same reason, subject and cause. A blocker is needed when any of these holds:
+- the part's spec `depends_on` names it;
+- it is the head of the close train;
+- the `after` entry is `provenance.locked` (set by a person, on a person's behalf, from an idea's
+  `:AFTER:`, or without a record) or was set by `queue`.
+
+An `after` an agent set without a declared dependency is **unneeded** and gives `unneeded_wait`.
+When the needed blocker is a part of the same order, the waiting part raises nothing of its own:
+the blocker's event stands. A blocker outside the order is judged like a part, and the event names
+the waiting part. Chains are followed; a cycle gives `stalled`.
+
+### 4. Parts with no campaign
+
+Such a part (`unfiled`, `not_queued`, or abandoned) is judged only when every entry of its spec's
+`depends_on` is merged (a part without a spec has none), and only one per order at a time: the
+lowest spec id first, then parts without a spec in Breakdown order.
+
+### 5. Reasons
+
+The first row that matches a late part wins.
+
+| `reason` | Matches | `cause` | `subject` |
+|---|---|---|---|
+| `waiting_human` | the park is the human's (`park_view` owner or the conductor brief's `who` is `human`), an escalation is open, a human holds it, or a person abandoned its campaigns (`abandoned_by: human`) | `parked` if parked, else `other` | park or escalation id, else part id |
+| `unfiled_remainder` | part is `unfiled` | `other` | part title |
+| `not_queued` | part is `not_queued` | `other` | idea or spec id |
+| `red_main` | `redmain.holding` holds its close | `merge_held` | episode number |
+| `not_served` | part is `merged`: the dashboard server is stopped or does not serve the commit | `other` | merged sha (spec id when unknown) |
+| `merge_held` | closing, with a `merge_held` wait other than the red base | `merge_held` | wait detail, else `close` |
+| `repeat_test` | the repeated test of section 2 | `other` | the test id, one event per shared id |
+| `runner_restart` | the runner is draining, or no runner holds a fresh lease | `runner_restart` | `draining` or `stopped` |
+| `unneeded_wait` | section 3 | `dependency` | blocker id |
+| `no_slot` | waiting for a campaign or gate slot, or queued and ready with all slots busy | `campaign_slot` or `gate_slot` | `campaign` or `gate` |
+| `parked` | any other park | `parked` | park reason |
+| `past_forecast` | past its first forecast | cause of the wait in force, else `other` | part id |
+| `stalled` | anything else | cause of the wait in force, else `other` | campaign id, else part id |
+
+Every `cause` is a key of `waits.CAUSES`.
+
+### 6. Events
+
+- `order_late`: data `order`, `part`, `reason`, `subject`, `cause`, `idle_s`; `campaign`,
+  `spec_id` and `project` on the envelope when known. `not_served` also carries `action`: "check
+  `nw dashboard status`, restart the server, ask the human if that fails or the checkout is not on
+  the commit".
+- `order_live`: data `order`. One each time an order gets a `live_at`. Orders already closed at the
+  first evaluation raise none.
+
+Both are in `EVENT_TYPES` and have the rule `wake` in `quiet.RULES`: they are never held in a
+digest.
+
+**Once.** The register keeps the fired keys per order: (part, reason, subject). A key does not fire
+again while the lateness lasts. When the part progresses, its keys are cleared, so a new stall
+fires again. `past_forecast` keys ignore the subject and are never cleared.
+
+### 7. Epic orders that predate this
+
+At the first evaluation, every open epic order is marked `unconfirmed`, and one
+`orders_unconfirmed` event (data `orders`: their refs; rule `wake`) reports them. Their parts raise
+no `not_queued` or `unfiled_remainder` until `nw order add <ref>` confirms the order. Epic orders
+opened later are confirmed.
+
+### 8. Status
+
+`nw order status` shows, per part, `late` (`reason`, `subject`, `cause`, `since`, or null) and
+`first_forecast` (`low`, `high`, or null), and per order `unconfirmed`. The keys are additive to
+`nw.order.status.v1` and `nw.orders.v1`.
+
+## Alternatives considered
+
+- **Raise from the runner tick only** — a stopped or draining runner would raise nothing.
+- **Count any `wait` event as a milestone** — a part that only waits would never be late.
+- **Call every agent-set `after` needed** — the three chained steps would never be reported.
+- **One event per order** — two different stalls of one order would hide each other.
+
+## Acceptance criteria
+
+- [ ] A part with a run or gate in flight and not overdue, or a milestone under 15 minutes old,
+      raises nothing unless past its first forecast or failing a repeated test; 15 minutes without
+      progress raises `order_late`.
+- [ ] A part whose last two failed gates share a test raises `repeat_test` 15 minutes after the
+      second failure, also while a run is in flight.
+- [ ] A part behind a needed blocker is silent while the blocker progresses, and otherwise takes
+      its verdict; a blocker in the same order gives one event, not two. An agent-set `after`
+      without a declared dependency gives `unneeded_wait`.
+- [ ] A part with no campaign is late only when its `depends_on` is merged, one per order at a
+      time in the order of section 4.
+- [ ] Each reason of section 5 is raised with its cause and subject, the first match wins, and
+      `not_served` carries the action text.
+- [ ] The first forecast is stored once; passing it raises `past_forecast` at most once per part.
+- [ ] A key fires once while the lateness lasts and fires again after progress and a new stall.
+- [ ] A live order raises exactly one `order_live`; neither event is held in a digest.
+- [ ] Epic orders open at the first evaluation are reported once and raise no `not_queued` or
+      `unfiled_remainder` until `nw order add` confirms them.
+- [ ] Both the runner tick and `events.sync` raise the events, also with no runner; concurrent
+      callers raise no duplicate; a failing evaluation breaks neither; with tracking off nothing is
+      raised; no gate, merge hold, cost cap, wait or priority changes.
+- [ ] A replay of 2026-12-26 raises exactly `red_main` (episode 33), `repeat_test` (each of the two
+      unreliable tests), `unneeded_wait` (the three queued steps; a running step raises nothing),
+      `unfiled_remainder` (the roadmap page, IDEA-1699) and `waiting_human` (the unreported park),
+      each naming its order ref, and nothing for progressing parts.
+- [ ] `nw order status` shows each part's lateness and first forecast, in text and JSON.
+
+## Test plan
+
+- **Automated tests:** new `tests/test_order_late.py`, with the one module-level marker
+  `pytestmark = pytest.mark.fast`, a temporary data dir and an injected `now`:
+  - progress: run and gate in flight and overdue, each milestone, `wait` events, the 900 s edge;
+  - repeated test: shared and distinct ids, a passing gate in between, gates without ids;
+  - blockers: needed and unneeded, same order and outside it, a chain, a cycle;
+  - no-campaign parts: unmet `depends_on`, one at a time, both orderings;
+  - a table test with each reason, its cause, subject and precedence;
+  - first forecast stored once; once-only, clearing and re-firing; `past_forecast` once;
+  - `order_live`, `quiet.classify` wakes, unconfirmed epics and `nw order add`;
+  - `events.sync` with no runner, two callers, the 60 s throttle, the disabled setting, a raising
+    evaluation inside the tick and `sync`; status text and JSON;
+  - the replay of 2026-12-26: a fixture hand-built from the facts in Context (the ledgers are not
+    needed), evaluated at successive times, asserting the exact set of (order, reason, subject).
+
+  `python3 tools/test_tiers.py --check` exits 0.
+- **Manual verification:** against a temporary data dir, `nw order add` an idea that has no
+  campaign, run `nw queue events` again after 15 minutes, and check one `order_late` with reason
+  `not_queued`, and the same lateness in `nw order status`. Run it once more: no second event.
+- **Regression guard:** `tests/test_orders.py` and `tests/test_agentic_events.py`; the affected
+  tests at the queue's close gate; `python3 tools/spec_lint.py`.
+
+## Rollout / migration
+
+1. Land the module, the event types and the status keys. The register gains keys only.
+2. Restart the runner. The first evaluation reports the existing epic orders once.
+3. Until IDEA-1797 ships, the events wake the conductor, which has no table row for them.
+
+## Split remainders
+
+None.
+
+## Definition of done
+
+- [ ] Acceptance criteria all met.
+- [ ] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
+- [ ] No regressions.
+- [ ] Spec body updated to match what shipped.
+- [ ] `docs/LEDGER.md` updated (status + date).
+
+## Open questions
+
+None.
