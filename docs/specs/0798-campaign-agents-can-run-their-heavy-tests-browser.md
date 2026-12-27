@@ -2,9 +2,10 @@
 id: SPEC-0798
 title: Campaign agents can run their heavy tests (browser tests, whole-suite runs) on the worker box
 short_title: "Agents' heavy tests on the worker"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1919
 parent: SPEC-0552
 kind: feature
