@@ -2,9 +2,10 @@
 id: SPEC-0742
 title: Repeated test failures and doubled stage times file bugs
 short_title: "Repeated failures file bugs"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1798
 parent: SPEC-0651
 kind: feature
