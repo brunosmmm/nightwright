@@ -239,6 +239,8 @@ or ledger event type.
   added for them, the six failing files were run again and passed.
 - In one run `tests/test_history_fixture.py` (untouched) went over its 20 s module budget on a
   loaded machine.
+- After the code review: `tests/test_queue_resume_update.py` and `tests/test_agentic_resolver.py`,
+  148 passed. The untracked-file tests fail with the set-aside switched off.
 - `python3 tools/test_tiers.py --check` exits 0.
 - The TUI tier and the affected-test selection were left to gating. No manual verification before
   merge; no live data dir or campaign worktree was used.
@@ -254,6 +256,16 @@ or ledger event type.
 - `_apply` copies `base_update` from `update` and `resolve` steps only, so the snapshot of a run that
   was already in flight cannot overwrite the record of a later resume.
 - The leftover commit carries the project's `agents.commit_trailer`, as resolver commits do.
+- Untracked files during a conflict (code review): the resolver path cleans the worktree, which at
+  close is safe only because close requires a clean tree. During a base update `_do_resolve` copies
+  the untracked, non-ignored files to `base_update_untracked/` in the campaign directory before the
+  first clean, and puts them back when the step ends. So the resolver does not see them and cannot
+  commit them. A detached run leaves them there for the adopting runner, and the next `update` also
+  puts back any it finds. Nothing is overwritten: a file whose path now holds something else stays
+  in the store, with a `major` finding that names it. The close step is unchanged.
+- A current branch with uncommitted tracked changes gets setup but no regeneration, which would
+  commit or refuse those changes. `base_sha_at_open` is then not recorded, so a later update runs
+  both (code review).
 - Effect on SPEC-0722: a park-judge resume also updates the branch. When that rebases a behind branch,
   a later undo of the judgement sees changes since the apply and parks `judgement_undone` (resume to
   `GATING`) instead of restoring the replaced park. The undo itself is unchanged. One regeneration

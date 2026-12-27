@@ -86,7 +86,11 @@ def _record(st):
 
 # ---- requesting ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("target", Q.BASE_UPDATE_STATES)
+SIX = ("SPEC_WRITING", "SPEC_REVIEW", "IMPLEMENTING", "GATING", "REVIEWING",
+       "DIVERGENCE_TRIAGE")                                     # the spec's list, literally
+
+
+@pytest.mark.parametrize("target", SIX)
 def test_a_resume_into_an_active_state_plans_the_update(tmp_path, monkeypatch, target):
     w = _world(tmp_path, monkeypatch)
     st = _park_resume(w, target)
@@ -285,7 +289,7 @@ def test_the_cost_cap_parks_the_resolver_in_the_state(tmp_path, monkeypatch, set
 
 
 def test_a_resolver_running_during_an_update_is_adopted(tmp_path, monkeypatch, setups):
-    w = _conflicting(tmp_path, monkeypatch)
+    w = _conflicting_with_untracked(tmp_path, monkeypatch)
     w.tick()                                                    # dispatch
     (tmp_path / "bin").mkdir(exist_ok=True)
     (tmp_path / "bin" / "claude").symlink_to(FAKE_CLAUDE)
@@ -309,6 +313,7 @@ def test_a_resolver_running_during_an_update_is_adopted(tmp_path, monkeypatch, s
         st = _adopt_until(w, lambda s: _resolver_ends(w))
         assert st["state"] == "IMPLEMENTING" and st["park"] is None     # not restored or parked
         assert len(w.ledger("rebase_resolved")) == 1 and len(w.run_ids()) == 1
+        _assert_untracked(w)
     finally:
         w.release()
         for pool in w.pools:
@@ -317,6 +322,82 @@ def test_a_resolver_running_during_an_update_is_adopted(tmp_path, monkeypatch, s
         for d in S.runs_dir(w.cfg, w.cid).glob("*conflict_resolver"):
             RP.terminate_run(d)
             RP.terminate_run(d, kill=True)
+
+
+UNTRACKED = {"notes.txt": "mine\n", "new/module.py": "x = 1\n"}
+
+
+def _conflicting_with_untracked(tmp_path, monkeypatch, *resolvers):
+    w = _world(tmp_path, monkeypatch, *resolvers)
+    _commit(w.wt, "src/app.py", APP_BRANCH)
+    w.pre = w.head()
+    for rel, text in UNTRACKED.items():
+        _write(w.wt, rel, text)
+    w.main_conflict()
+    _park_resume(w)
+    return w
+
+
+def _assert_untracked(w):
+    for rel, text in UNTRACKED.items():
+        assert (w.wt / rel).read_text() == text, rel
+    assert not _git(w.wt, "log", "--format=%H", "--", *UNTRACKED)       # nobody committed them
+
+
+def test_untracked_files_survive_a_verified_resolution(tmp_path, monkeypatch, setups):
+    # the fake resolver runs `git add -A`: the files must be out of its way
+    w = _conflicting_with_untracked(tmp_path, monkeypatch, resolver())
+    w.drive(lambda s: not _record(s), limit=6)
+    assert w.ledger("rebase_resolved") and (w.wt / "src" / "app.py").read_text() == APP_MERGED
+    _assert_untracked(w)
+
+
+@pytest.mark.parametrize("runs", [1, 2])
+def test_untracked_files_survive_failed_resolutions(tmp_path, monkeypatch, setups, runs):
+    w = _conflicting_with_untracked(tmp_path, monkeypatch, gave_up(), gave_up())
+    w.tick()                                                    # dispatch
+    for _ in range(runs):
+        w.tick()
+        _assert_untracked(w)
+    st = w.st()
+    assert st["state"] == ("PARKED" if runs == 2 else "IMPLEMENTING")
+    assert w.head() == w.pre and not w.findings("untracked files were not put back")
+
+
+def test_a_usage_pause_and_a_step_error_keep_the_state(tmp_path, monkeypatch, setups):
+    w = _conflicting_with_untracked(tmp_path, monkeypatch, gave_up())
+    w.tick()                                                    # dispatch
+    with monkeypatch.context() as m:
+        m.setattr(Q, "_usage_paused", lambda *a, **k: True)
+        w.tick()
+    st = w.st()
+    assert st["state"] == "IMPLEMENTING" and st["base_update"]["resolve"]
+    assert not st["base_update"]["resolve_attempts"]
+
+    def broken(*a):
+        raise Q.GitError(["git", "reset"], 1, "boom")
+
+    monkeypatch.setattr(Q.git, "restore_branch", broken)
+    w.tick()
+    st = w.st()
+    assert st["state"] == "PARKED" and st["park"]["resume_to"] == "IMPLEMENTING"
+    assert "resolve step failed" in st["park"]["detail"] and st["base_update"]
+    _assert_untracked(w)
+
+
+def test_put_back_never_overwrites(tmp_path):
+    wt, aside = tmp_path / "wt", tmp_path / "aside"
+    _git(tmp_path, "init", "-q", str(wt))
+    _write(wt, "a.txt", "old\n")
+    _write(wt, "dir/b.txt", "b\n")
+    (wt / "link").symlink_to("a.txt")
+    Q.git.save_untracked(wt, aside)
+    Q.git.clean_untracked(wt)
+    _write(wt, "a.txt", "from the base\n")
+    kept = Q.git.put_back_untracked(aside, wt)
+    assert (wt / "a.txt").read_text() == "from the base\n"
+    assert (wt / "dir" / "b.txt").read_text() == "b\n" and (wt / "link").is_symlink()
+    assert [Path(k).read_text() for k in kept] == ["old\n"]
 
 
 # ---- failures -----------------------------------------------------------------------------
@@ -328,6 +409,62 @@ def test_a_leftover_rebase_parks_and_is_not_aborted(tmp_path, monkeypatch, setup
     st = w.st()
     assert st["park"]["reason"] == "open_failed" and st["park"]["resume_to"] == "IMPLEMENTING"
     assert "unfinished rebase" in st["park"]["detail"] and Q.git.rebase_in_progress(w.wt)
+
+
+@pytest.mark.parametrize("what", ["other_branch", "unmerged", "commit"])
+def test_a_broken_checkout_or_failed_leftover_commit_parks(tmp_path, monkeypatch, setups, what):
+    w = _conflicting(tmp_path, monkeypatch) if what == "unmerged" else _world(tmp_path, monkeypatch)
+    if what == "other_branch":
+        _commit(w.repo, "upstream.txt", "base\n")
+        _park_resume(w)
+        _git(w.wt, "checkout", "-q", "-b", "elsewhere")
+        expect = "is not checked out"
+    elif what == "unmerged":
+        assert Q.git.git(w.wt, "merge", "main", check=False).returncode
+        (w.wt / _git(w.wt, "rev-parse", "--git-path", "MERGE_HEAD")).unlink()
+        expect = "unmerged files"
+    else:
+        _commit(w.wt, "mine.txt", "campaign\n")
+        _commit(w.repo, "upstream.txt", "base\n")
+        (w.wt / "mine.txt").write_text("unfinished\n")
+        _park_resume(w)
+        hook = w.repo / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\necho refused by hook >&2\nexit 1\n")
+        hook.chmod(0o755)
+        expect = "refused by hook"
+    head = w.head()
+    st = _update(w)
+    assert st["park"]["reason"] == "open_failed" and st["park"]["resume_to"] == "IMPLEMENTING"
+    assert expect in st["park"]["detail"] and w.head() == head and _record(st)
+
+
+def test_a_current_dirty_branch_is_not_regenerated(tmp_path, monkeypatch, setups):
+    w = _world(tmp_path, monkeypatch, setups=setups)
+    st = w.st()
+    st["repo"]["base_sha_at_open"] = None                       # setup is still owed
+    S.write_state(w.cfg, w.cid, st)
+    _commit(w.wt, "mine.txt", "campaign\n")
+    (w.wt / "mine.txt").write_text("unfinished\n")
+    monkeypatch.setattr(Q.CL, "_regenerate_after_rebase",
+                        lambda *a, **k: pytest.fail("regeneration on leftover changes"))
+    head = w.head()
+    _park_resume(w)
+    st = _update(w)
+    assert st["state"] == "IMPLEMENTING" and not _record(st) and len(setups) == 1
+    assert st["repo"]["base_sha_at_open"] is None and w.head() == head
+    assert (w.wt / "mine.txt").read_text() == "unfinished\n"
+
+
+def test_an_older_snapshot_does_not_overwrite_the_record(tmp_path, monkeypatch):
+    w = _world(tmp_path, monkeypatch)
+    snapshot = w.st()
+    snapshot["base_update"] = None              # a run that started before the park and resume
+    record = _record(_park_resume(w))
+    ctx = Q._Ctx(w.cfg)
+    Q._apply(ctx, snapshot, Q.StepResult(w.cid, Q.Step("implement", persona="implementer"),
+                                         "IMPLEMENTING", error="boom"))
+    st = w.st()
+    assert st["state"] == "PARKED" and st["base_update"] == record
 
 
 @pytest.mark.parametrize("what", ["setup", "regeneration"])

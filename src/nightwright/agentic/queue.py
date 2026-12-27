@@ -3244,11 +3244,16 @@ def _refresh_resumed_checkout(root: Path, worktree: Path, branch: str, pcfg: dic
     fork = git.merge_base(worktree, "HEAD", target_sha)
     if repo.get("base_sha_at_open") == fork:
         return None
+    # SPEC-0775: a current branch keeps its uncommitted changes for the next implementer, and
+    # regeneration would commit or refuse them. No sha is recorded, so it runs at a later update.
+    leftover = when == "resume" and bool(git.status_porcelain_paths(worktree, untracked=False))
     if "review_heads" in state:
         # a delta from a head reviewed on the old base would show upstream commits as the
         # campaign's: the next packet is full. Emptied, not popped: `_apply` copies present keys
         state["review_heads"] = {}
     _run_worktree_setup(pcfg, worktree)
+    if leftover:
+        return None
     problem = CL._regenerate_after_rebase(worktree, CL.effective_regenerate(mcfg, worktree),
                                           res.events_before, state["id"])
     if problem:
@@ -3298,6 +3303,8 @@ def _do_update_unwrapped(ctx: _Ctx, state: dict) -> StepResult:
             res.error = f"{branch} is not checked out in {worktree}"
         if res.error:
             return res
+        # a resolver step that a human moved past may have left files saved
+        _put_back_untracked(ctx.cfg, state["id"], worktree, res)
         start = _open_start(root, pcfg, base)
         if not git.is_ancestor(root, git.rev_parse(root, start), branch) \
                 and git.status_porcelain_paths(worktree, untracked=False):
@@ -4463,6 +4470,26 @@ def _declared_drops(state: dict, verdict: dict, pcfg: dict) -> list:
             if isinstance(d, dict) and d.get("sha")]
 
 
+def _untracked_store(cfg, cid: str) -> Path:
+    """SPEC-0775: where untracked files wait while a base update's resolver owns the worktree."""
+    return store.campaign_dir(cfg, cid) / "base_update_untracked"
+
+
+def _put_back_untracked(cfg, cid: str, worktree, res: StepResult) -> None:
+    """SPEC-0775: restore what was set aside; what cannot go back becomes a finding."""
+    aside = _untracked_store(cfg, cid)
+    try:
+        kept = git.put_back_untracked(aside, worktree)
+        problem = "a path now holds something else" if kept else None
+    except OSError as e:
+        kept, problem = [str(aside)], str(e)
+    if problem:
+        res.events_before.append(("finding", {
+            "persona": "queue", "severity": "major", "gate": "rebase",
+            "title": "untracked files were not put back",
+            "detail": f"{problem}; they are kept at: {', '.join(kept)}", "files": []}))
+
+
 def _do_resolve(ctx: _Ctx, state: dict, step: Step, run_id: str, req, budget: float,
                 hooks: RunHooks | None = None, adopted: dict | None = None) -> StepResult:
     """Worker thread (SPEC-0221): restore the campaign branch to the recorded `pre_head`, run
@@ -4471,15 +4498,24 @@ def _do_resolve(ctx: _Ctx, state: dict, step: Step, run_id: str, req, budget: fl
     discarded attempt leaves the branch as it was and writes nothing outside the worktree.
     With `hooks` (SPEC-0750) the run may be detached by the pool: the worktree is then left to
     the live resolver. `adopted` marks a run found open by a new runner: the branch is not
-    restored before attaching to it, and one a human moved past is recorded only."""
+    restored before attaching to it, and one a human moved past is recorded only.
+    SPEC-0775: during a base update the worktree may hold untracked work, which the cleans here
+    would delete. It is saved before the run and put back when the step ends; a detached run
+    leaves it saved for the adopting runner."""
     res = StepResult(state["id"], step, state["state"], run_id=run_id, budget=budget)
     repo = state.get("repo") or {}
     worktree, branch = repo.get("worktree"), repo.get("branch")
     rs = _resolver_record(state).get("resolve") or {}
     pre_head = rs.get("pre_head")
     env_interrupt = False
+    updating = PS.resolver_key(state) == "base_update"
+    unsaved = False                     # untracked files not yet saved: clean nothing
     try:
         if adopted is None:             # an adopted resolver may be at work in the worktree
+            if updating:
+                unsaved = True
+                git.save_untracked(worktree, _untracked_store(ctx.cfg, state["id"]))
+                unsaved = False
             git.restore_branch(worktree, branch, pre_head)
         crash = runner = None
         try:
@@ -4554,12 +4590,15 @@ def _do_resolve(ctx: _Ctx, state: dict, step: Step, run_id: str, req, budget: fl
         if not env_interrupt:
             res.error = getattr(e, "tail", None) or str(e)
             res.resolution = None
-        if pre_head and worktree and branch:    # a verified result that errored after is undone
+        if pre_head and worktree and branch and not unsaved:
+            # a verified result that errored after is undone
             try:
                 git.restore_branch(worktree, branch, pre_head)
             except (GitError, ValueError, OSError):
                 pass                            # the park detail already names the first error
     finally:
+        if updating and worktree and not res.detached:
+            _put_back_untracked(ctx.cfg, state["id"], worktree, res)
         if hooks:
             hooks.done()
     return res

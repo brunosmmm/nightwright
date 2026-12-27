@@ -504,6 +504,63 @@ def clean_untracked(worktree) -> None:
     git(worktree, "clean", "-fdq")
 
 
+def save_untracked(worktree, store_dir) -> None:
+    """SPEC-0775: copy the untracked, non-ignored files of `worktree` into a new numbered batch
+    under `store_dir`, ahead of a `clean_untracked`. An earlier batch is never overwritten."""
+    listed = git(worktree, "ls-files", "--others", "--exclude-standard", "-z").stdout
+    # a nested repository is listed as `dir/`; `git clean -fd` leaves it alone
+    paths = [p for p in listed.split("\0") if p and not p.endswith("/")]
+    if not paths:
+        return
+    store_dir = Path(store_dir)
+    store_dir.mkdir(parents=True, exist_ok=True)
+    taken = [int(d.name) for d in store_dir.iterdir() if d.name.isdigit()]
+    batch = store_dir / str(max(taken, default=0) + 1)
+    for rel in paths:
+        dest = batch / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(Path(worktree) / rel, dest, follow_symlinks=False)
+
+
+def _same_entry(a: Path, b: Path) -> bool:
+    if a.is_symlink() or b.is_symlink():
+        return a.is_symlink() and b.is_symlink() and os.readlink(a) == os.readlink(b)
+    return a.is_file() and b.is_file() and a.read_bytes() == b.read_bytes()
+
+
+def put_back_untracked(store_dir, worktree) -> list[str]:
+    """SPEC-0775: move what `save_untracked` kept back into `worktree`, newest batch first.
+    Nothing there is overwritten: a saved file whose path now holds something else stays in the
+    store, and its stored path is returned."""
+    store_dir, worktree = Path(store_dir), Path(worktree)
+    if not store_dir.is_dir():
+        return []
+    kept: list[str] = []
+    batches = sorted((d for d in store_dir.iterdir() if d.name.isdigit()),
+                     key=lambda d: int(d.name), reverse=True)
+    for batch in batches:
+        for root, dirs, files in os.walk(batch):
+            links = [d for d in dirs if (Path(root) / d).is_symlink()]
+            for name in [*files, *links]:
+                src = Path(root) / name
+                rel = src.relative_to(batch)
+                target = worktree / rel
+                blocked = any(os.path.lexists(worktree / p) and
+                              ((worktree / p).is_symlink() or not (worktree / p).is_dir())
+                              for p in rel.parents if p != Path("."))
+                if not blocked and not os.path.lexists(target):
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(src, target)
+                elif not blocked and _same_entry(src, target):
+                    src.unlink()
+                else:
+                    kept.append(str(src))
+    for root, _dirs, _files in os.walk(store_dir, topdown=False):
+        if not os.listdir(root):
+            os.rmdir(root)
+    return sorted(kept)
+
+
 _RANGE_DIFF_RE = re.compile(
     r"^\s*(?:-|\d+):\s+([0-9a-f]+|-+)\s+([=!<>])\s+(?:-|\d+):\s+([0-9a-f]+|-+)")
 
