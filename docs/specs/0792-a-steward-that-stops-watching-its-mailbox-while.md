@@ -2,9 +2,10 @@
 id: SPEC-0792
 title: A steward that stops watching its mailbox while campaigns are open or parked is noticed and woken
 short_title: "Wake a steward that stops watching"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 source_idea: IDEA-1844
 parent: none
