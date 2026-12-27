@@ -2,9 +2,10 @@
 id: SPEC-0739
 title: "Late orders raise order_late"
 short_title: "Late orders raise order_late"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 parent: SPEC-0651
 milestone: "M9: agentic workflow"
