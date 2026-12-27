@@ -9,10 +9,16 @@ holds `id`,
 `after`, `after_removed`, `depends_on`, `diff`, `added`, `named`, `text`, `remainders` (`{title,
 ref, spec_id, campaign, built}`) and `aliases` (the other idea ids whose `:SPEC:` names its spec).
 
+For the footprints and `drop_wait` (SPEC-0759) a live entry also holds `resume_to` (the state a
+`WAITING` or `PARKED` one goes back to), `scout_files` (the order scout's files, None without)
+and `waits` (`{after ref: [the refs of the work it still waits for]}`), and the facts hold
+`needs` (`{waiting: {waited on: "yes"|"no"|"unsure"}}`).
+
 For the priority rules a live entry also holds `duration` (seconds, None unknown), `slot_item`,
 `slot` (`queue.slot_key` without the priority), `priority_locked` and `for_human`, and the facts
 hold `free_slots`. `schedule(priorities, waits)` gives `{campaign: seconds until it ends}` with
-those priorities and added waits, without the campaigns that never end; None when unknown."""
+those priorities and added waits (a third argument `{campaign: ids}` drops waits first),
+without the campaigns that never end; None when unknown."""
 from __future__ import annotations
 
 import hashlib
@@ -28,7 +34,9 @@ GONE = (MERGED, "ABANDONED")    # not live: in no chain
 #: `chain_first` (SPEC-0749): the shortest chain it moves ahead, and the least it must gain
 CHAIN_MIN_S = 45 * 60
 SAVING_MIN_S = 10 * 60
-HUB_OVER = 3                    # a hub file is in the diff or named of more campaigns than this
+HUB_OVER = 3                    # a hub file is in the diff, named or scout of more campaigns
+#: states after the build: the diff is the whole footprint (SPEC-0759)
+BUILT = ("GATING", "TRIAGING", "REVIEWING", "DIVERGENCE_TRIAGE", "CLOSING", "HANDED_OFF")
 FILES_SHOWN = 5
 _SPEC_LIKE_RE = re.compile(r"^(?!IDEA-)[A-Z][A-Z0-9]*-\d+$")
 
@@ -88,6 +96,53 @@ def _reach(graph: dict, start: str) -> set:
     return seen
 
 
+# ---- the wait graph (SPEC-0759) ---------------------------------------------------------------
+
+def _nodes(campaigns: dict, entry: dict, waited_refs) -> set:
+    """The nodes `waited_refs` mean for `entry`, never `entry` itself."""
+    out = set()
+    for ref in waited_refs:
+        found = resolve(campaigns, ref, entry.get("project"), entry["id"])
+        if found:
+            out.add(found)
+        elif str(ref).upper() not in names(entry):
+            out.add(f"ref:{str(ref).upper()}")
+    return out
+
+
+def _is_merged(campaigns: dict, node: str) -> bool:
+    return (campaigns.get(node) or {}).get("state") == MERGED
+
+
+def _after_nodes(campaigns: dict, entry: dict) -> dict:
+    """`{after ref: the nodes it still waits for}`. Facts without `waits` wait for the ref
+    itself while its campaign is not merged."""
+    if entry.get("kind") in NO_WAIT_KINDS:
+        return {}
+    waits, out = entry.get("waits"), {}
+    for after in entry.get("after") or []:
+        ref = after["ref"]
+        if waits is not None:
+            out[ref] = _nodes(campaigns, entry, waits.get(ref) or ())
+        else:
+            out[ref] = {n for n in _nodes(campaigns, entry, [ref])
+                        if not _is_merged(campaigns, n)}
+    return out
+
+
+def _dep_nodes(campaigns: dict, entry: dict) -> set:
+    return {n for n in _nodes(campaigns, entry, entry.get("depends_on") or ())
+            if not _is_merged(campaigns, n)}
+
+
+def wait_graph(campaigns: dict) -> dict:
+    """`{id: the nodes it still waits for directly}`: campaigns, and `ref:<id>` for work no
+    campaign stands for. A merged campaign and a met wait give no edge."""
+    return {cid: set() if e.get("state") in GONE else
+            _dep_nodes(campaigns, e).union(*_after_nodes(campaigns, e).values())
+            for cid, e in campaigns.items()}
+
+
 def wanted(facts: dict) -> dict:
     """What the order scout answers (SPEC-0757): `{"campaigns": [id], "pairs": [(waiting, waited
     on)]}`, the live campaigns of the `suggest` projects and every pair of one such project where
@@ -97,7 +152,7 @@ def wanted(facts: dict) -> dict:
     ids = sorted((cid for cid, e in campaigns.items()
                   if e.get("state") not in GONE and modes.get(e.get("project")) == "suggest"),
                  key=lambda cid: (tuple(campaigns[cid].get("order") or ()), cid))
-    graph = _graph(campaigns)
+    graph = wait_graph(campaigns)
     pairs = []
     for cid in ids:
         waits = _reach(graph, cid)
@@ -115,23 +170,36 @@ def _excluded(path: str, generated) -> bool:
 
 
 def _files(facts: dict) -> dict:
-    """`{id: (diff, added, named)}` of the live campaigns, without specs, ledger, generated and
-    hub files."""
+    """`{id: (diff, added, named, scout)}` of the live campaigns, without specs, ledger,
+    generated and hub files."""
     generated = facts.get("generated") or {}
     live = {cid: e for cid, e in facts["campaigns"].items() if e.get("state") != MERGED}
     out = {cid: tuple({p for p in e.get(key) or ()
                        if not _excluded(p, generated.get(e.get("project")) or ())}
-                      for key in ("diff", "added", "named"))
+                      for key in ("diff", "added", "named", "scout_files"))
            for cid, e in live.items()}
     uses: dict = {}
-    for cid, (diff, _added, named) in out.items():
-        for path in diff | named:
+    for cid, (diff, _added, named, scout) in out.items():
+        for path in diff | named | scout:
             key = (live[cid].get("project"), path)
             uses[key] = uses.get(key, 0) + 1
     hubs = {key for key, n in uses.items() if n > HUB_OVER}
     return {cid: tuple({p for p in part if (live[cid].get("project"), p) not in hubs}
                        for part in parts)
             for cid, parts in out.items()}
+
+
+def footprint(entry: dict, files: tuple) -> tuple[set, bool]:
+    """`(files, known)` of one campaign from its `_files` parts (SPEC-0759): before the build is
+    finished, everything that is known or estimated, and known only with a spec or scout file;
+    after it, the diff."""
+    diff, _added, named, scout = files
+    state = entry.get("state")
+    if state in ("WAITING", PARKED):
+        state = entry.get("resume_to")
+    if state in BUILT:
+        return diff, bool(diff)
+    return diff | named | scout, bool(named | scout)
 
 
 def matchable(text: str) -> str:
@@ -201,17 +269,17 @@ def _removed(entry: dict, waited: dict) -> bool:
 # Each yields `(needed, result, waited)`: `waited` is what `edit_locked` and the cycle check read
 # for a suggestion, None for a notice.
 
-def _add_wait(facts, entry, graph, files):
+def _add_wait(facts, entry, graph, files, prints):
     campaigns = facts["campaigns"]
     cid = entry["id"]
-    diff, _added, named = files[cid]
+    named = files[cid][2]
     waits = _reach(graph, cid)
     for other_id in files:
         other = campaigns[other_id]
         if (other_id == cid or other.get("project") != entry.get("project")
                 or other_id in waits or cid in _reach(graph, other_id)):
             continue
-        other_diff, other_added, other_named = files[other_id]
+        other_added = files[other_id][1]
         ref = _wait_ref(other, entry)
         parked = other.get("state") == PARKED
         needed = sorted(named & other_added)
@@ -222,7 +290,7 @@ def _add_wait(facts, entry, graph, files):
                 + (" (parked)" if parked else ""),
                 ref=ref, never_automatic=parked), other
             continue
-        shared = sorted((diff | named) & (other_diff | other_named))
+        shared = sorted(prints[cid][0] & prints[other_id][0])
         if not shared or (other.get("state") == QUEUED
                           and tuple(other["order"]) > tuple(entry["order"])):
             continue
@@ -274,6 +342,168 @@ def _incomplete_prereq(facts, entry, graph):
                 + ", ".join(f'"{title}"' for title, _ref in listed)), None
 
 
+# ---- removal of waits (SPEC-0759) -------------------------------------------------------------
+
+def _names_part(campaigns: dict, entry: dict, other: dict) -> bool:
+    """Whether `entry`'s text names `other`'s idea or a split remainder `other` builds, as
+    `_incomplete_prereq` matches them: it would ask for the wait again."""
+    theirs, ids, titles = names(other), {_idea(other), *(other.get("aliases") or ())}, set()
+    for owner in campaigns.values():
+        for part in owner.get("remainders") or ():
+            if theirs & {str(i).upper() for i in
+                         (part.get("ref"), part.get("spec_id"), part.get("campaign")) if i}:
+                ids.add(part.get("ref"))
+                titles.add(part["title"])
+    text = _squash(matchable(entry.get("text")))
+    return (any(_mentions(text, i, r"[\w-]") for i in ids if i)
+            or any(_mentions(text, title) for title in titles))
+
+
+def _free(facts: dict, prints: dict, x: str, y: str) -> bool:
+    """Whether `x` can be built without waiting for `y`: both live in one project, their
+    footprints known and apart, no need between them and no text that asks for it."""
+    campaigns = facts["campaigns"]
+    if x not in prints or y not in prints:          # `prints` holds the live campaigns
+        return False
+    (files, known), (others, other_known) = prints[x], prints[y]
+    return (campaigns[x].get("project") == campaigns[y].get("project")
+            and known and other_known and not files & others
+            and ((facts.get("needs") or {}).get(x) or {}).get(y) == "no"
+            and not _names_part(campaigns, campaigns[x], campaigns[y]))
+
+
+def _lost(before: dict, after: dict, live) -> set:
+    """Every `(x, y)` where `x` waits for `y`, directly or indirectly, in `before` only."""
+    return {(x, y) for x in live for y in _reach(before, x) - _reach(after, x) if x != y}
+
+
+def _unfiled_joins(campaigns: dict, graph: dict, target: dict, after: dict, dropped: str,
+                   lost: set) -> bool:
+    """Whether a lost pair went through an idea wait to an unmerged campaign with an unfiled
+    split remainder: that part has no footprint and would join the wait once filed."""
+    nodes = after[dropped]
+
+    def idea_nodes(waits_of, waits, only=None):
+        return set().union(*(
+            waits.get(a["ref"], set()) for a in waits_of.get("after") or []
+            if only in (None, a["ref"]) and (a.get("kind") or (
+                "idea" if a["ref"].upper().startswith("IDEA-") else "spec")) == "idea"))
+
+    behind = set(nodes).union(*(_reach(graph, n) for n in nodes))
+    start = idea_nodes(target, after, only=dropped)
+    for node in behind:
+        if node in campaigns:
+            start |= idea_nodes(campaigns[node], _after_nodes(campaigns, campaigns[node]))
+    through = start.union(*(_reach(graph, n) for n in start))
+    return any(y in through and campaigns.get(y, {}).get("state") not in (None, *GONE)
+               and any(not p.get("ref") for p in campaigns[y].get("remainders") or ())
+               for _x, y in lost)
+
+
+def _drop_wait(facts, entry, graph, prints, after, wait: dict):
+    """`(result, dropped nodes, added ids)` of removing the `after` entry `wait`, or None."""
+    campaigns = facts["campaigns"]
+    cid, ref = entry["id"], wait["ref"]
+    nodes = after.get(ref) or set()
+    deps = _dep_nodes(campaigns, entry)
+    if not nodes or nodes & deps:
+        return None
+    others = deps.union(*(found for r, found in after.items() if r != ref))
+    live = [c for c, e in campaigns.items() if e.get("state") not in GONE]
+    lost = _lost(graph, {**graph, cid: others}, live)
+    if _unfiled_joins(campaigns, graph, entry, after, ref, lost):
+        return None
+    adds: set = set()
+    cut = {**graph, cid: others}
+    while True:
+        needed = {y for x, y in lost if not _free(facts, prints, x, y)}
+        if not needed:
+            break
+        if needed <= adds or any(
+                y == cid or y in nodes or y not in prints or cid in _reach(graph, y)
+                or _removed(entry, campaigns[y]) for y in needed):
+            return None
+        adds |= needed
+        cut = {**graph, cid: others | adds}
+        lost = _lost(graph, cut, live)
+    if not lost:
+        return None
+    kept = sorted(adds)
+    for y in list(kept):
+        if any(other != y and y in _reach(cut, other) for other in kept):
+            kept.remove(y)
+    stays = [r for r, found in after.items() if r != ref and found]
+    stays += [d for d in entry.get("depends_on") or () if _nodes(campaigns, entry, [d]) & deps]
+    stays = list(dict.fromkeys(str(s) for s in stays + kept))
+    result = _result(
+        "drop_wait", entry, ref, kept,
+        f"remove the wait of {cid} after {ref}: nothing it releases shares a file or is needed; "
+        + (f"{cid} keeps waiting for {_listed(stays)}" if stays else f"{cid} then waits for nothing"))
+    result["edit"] = {"drop_wait": {"campaign": cid, "ref": ref, "add": kept}}
+    result["locked"] = PV.locked(wait)
+    return result, nodes - others, kept
+
+
+def _removals(facts, targets, prints) -> list:
+    """The `drop_wait` results of the targets' `after` entries, in their order."""
+    campaigns, graph, found = facts["campaigns"], wait_graph(facts["campaigns"]), []
+    for entry in targets:
+        after = _after_nodes(campaigns, entry)
+        for wait in entry.get("after") or []:
+            got = _drop_wait(facts, entry, graph, prints, after, wait)
+            if got:
+                found.append(got)
+    return found
+
+
+def with_edit(facts: dict, edit: dict, record: dict) -> dict:
+    """`facts` as they would be after the wait edit `edit` made with the provenance `record`, for
+    a dry run; `facts` is not changed."""
+    ((kind, args),) = edit.items()
+    cid = args["campaign"]
+    campaigns = dict(facts["campaigns"])
+    entry = campaigns[cid]
+    after = list(entry.get("after") or [])
+    removed = list(entry.get("after_removed") or [])
+    waits = None if entry.get("waits") is None else dict(entry["waits"])
+    if kind == "drop_wait":
+        after = [a for a in after if a["ref"] != args["ref"]]
+        (waits or {}).pop(args["ref"], None)
+        removed.append({"ref": args["ref"], **record})
+        added = [(c, "campaign") for c in args["add"]]
+    else:
+        ref = args["ref"]
+        added = [(ref, "campaign" if ref in campaigns else
+                  "idea" if ref.upper().startswith("IDEA-") else "spec")]
+    for ref, ref_kind in added:
+        removed = [r for r in removed if r.get("ref") != ref]
+        if all(a["ref"] != ref for a in after):
+            after.append({"ref": ref, "kind": ref_kind, **record})
+        if waits is not None:
+            waits[ref] = _would_wait(campaigns, entry, ref, ref_kind)
+    campaigns[cid] = {**entry, "after": after, "after_removed": removed, "waits": waits}
+    return {**facts, "campaigns": campaigns}
+
+
+def _would_wait(campaigns: dict, entry: dict, ref: str, kind: str) -> list:
+    """The `waits` refs of a new `after` entry, from what the facts hold."""
+    found = resolve(campaigns, ref, entry.get("project"), entry["id"])
+    if found and _is_merged(campaigns, found):
+        return []
+    parts, todo = [], [found] if kind == "idea" else []
+    while todo:
+        for part in (campaigns.get(todo.pop()) or {}).get("remainders") or ():
+            part_ref = part.get("ref")
+            if part_ref and not part.get("built") and part_ref not in (ref, *parts):
+                parts.append(part_ref)
+                todo.append(resolve(campaigns, part_ref, entry.get("project"), entry["id"]))
+    if names(entry) & {p.upper() for p in parts}:
+        parts = []
+    graph = wait_graph(campaigns)
+    return [ref] + [p for p in parts if entry["id"] not in
+                    _reach(graph, resolve(campaigns, p, entry.get("project"), entry["id"]))]
+
+
 # ---- the priority rules (SPEC-0749) -----------------------------------------------------------
 
 def _chains(campaigns: dict, graph: dict) -> dict:
@@ -314,12 +544,13 @@ def _unrelated(chains: dict, a: str, b: str) -> bool:
     return b not in chains[a] and a not in chains[b]
 
 
-def _ends(schedule, chain: set, priorities=None, waits=None):
+def _ends(schedule, chain: set, priorities=None, waits=None, removed=None):
     """`(now, with the edit)`: seconds until the last campaign of `chain` ends; None when there
     is no schedule or one of them never ends."""
     if schedule is None:
         return None
-    runs = (schedule({}, {}), schedule(priorities or {}, waits or {}))
+    edit = (priorities or {}, waits or {}, *([removed] if removed else []))
+    runs = (schedule({}, {}), schedule(*edit))
     if any(run is None or not chain <= set(run) for run in runs):
         return None
     return tuple(max(run[c] for c in chain) for run in runs)
@@ -429,19 +660,21 @@ def compute(facts: dict, schedule=None) -> dict:
     """`{"suggestions": [...], "notices": [...]}`. Wait suggestions come first, needed waits
     before shared files, then in slot order of the target; one that would close a cycle with
     `after`, `depends_on` and those already kept is left out, and so is a wait a person removed.
-    The priority suggestions follow, in slot order of the target. Each suggestion has `estimate`
+    The removals (SPEC-0759) and then the priority suggestions follow, in slot order of the
+    target. Each suggestion has `estimate`
     (None when unknown) and `locked`."""
     campaigns = facts["campaigns"]
     graph = _graph(campaigns)
     files = _files(facts)
     chains = _chains(campaigns, graph)
+    prints = {cid: footprint(campaigns[cid], parts) for cid, parts in files.items()}
     targets = sorted((e for e in campaigns.values()
                       if e.get("state") == QUEUED
                       and (facts.get("modes") or {}).get(e.get("project"), "suggest") == "suggest"),
                      key=lambda e: tuple(e["order"]))
     found = []
     for entry in (e for e in targets if e.get("kind") not in NO_WAIT_KINDS):
-        found += _add_wait(facts, entry, graph, files)
+        found += _add_wait(facts, entry, graph, files, prints)
         found += _incomplete_prereq(facts, entry, graph)
     found.sort(key=lambda row: (not row[0], tuple(campaigns[row[1]["target"]]["order"]),
                                 row[1]["other"]))
@@ -471,6 +704,14 @@ def compute(facts: dict, schedule=None) -> dict:
             waits = {} if campaigns[other].get("state") == MERGED else {entry["id"]: [other]}
             ends = _ends(schedule, chains[entry["id"]], waits=waits)
         result["estimate"], result["locked"] = _estimate(ends), False
+        suggestions.append(result)
+    waiting = [e for e in targets if e.get("kind") not in NO_WAIT_KINDS]
+    for result, dropped, added_ids in _removals(facts, waiting, prints):
+        if result["id"] in dismissed:
+            continue
+        target = result["target"]
+        result["estimate"] = _estimate(_ends(
+            schedule, chains[target], waits={target: added_ids}, removed={target: dropped}))
         suggestions.append(result)
     for entry in targets:
         result = _priority_rules(facts, chains, entry, schedule, dismissed)

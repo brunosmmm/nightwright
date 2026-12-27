@@ -45,6 +45,10 @@ def _view(cfg, project) -> dict:
 def _command(result: dict) -> str:
     if move := result["edit"].get("prioritize"):
         return f"nw queue prioritize {shlex.quote(move['campaign'])} {move['priority']}"
+    if drop := result["edit"].get("drop_wait"):
+        return " ".join([f"nw queue after {shlex.quote(drop['campaign'])}",
+                         f"--remove {shlex.quote(drop['ref'])}",
+                         *(f"--add {shlex.quote(cid)}" for cid in drop["add"])])
     wait = result["edit"]["add_wait"]
     return f"nw queue after {shlex.quote(wait['campaign'])} --add {shlex.quote(wait['ref'])}"
 
@@ -87,6 +91,9 @@ def _show(cfg, project, as_json) -> None:
         _echo(result)
         _print(f"    {_estimate_text(result['estimate'])}")
         _print(f"    {_command(result)}")
+    if sum("drop_wait" in r["edit"] for r in view["suggestions"]) > 1:
+        _print("\nrun `list` again after each removal: two that are safe one at a time can "
+               "together lose a needed wait")
     if view["notices"]:
         _print("\nnotices:")
         for result in view["notices"]:
@@ -135,7 +142,7 @@ def attach(queue_group):
     @_options
     @click.pass_context
     def queue_order(ctx, project, as_json):
-        """Suggested waits and priority changes (SPEC-0741, SPEC-0749), from known facts.
+        """Suggested waits, their removal and priority changes (SPEC-0741, 0749, 0759).
 
         \b
         nw queue order [list] [--project P] [--json]    (writes nothing)

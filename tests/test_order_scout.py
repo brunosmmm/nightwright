@@ -50,7 +50,7 @@ def store_all(cache, f):
 
 def test_settings_defaults_and_invalid_values():
     assert SC.settings_for({}) == (
-        {"model": "haiku", "daily_usd": 1.0, "call_usd": 0.25, "auto": False}, [])
+        {"model": "haiku", "daily_usd": 1.0, "call_usd": 0.25, "auto": True}, [])
     cfg = {"agentic": {"ordering": {"scout": {"daily_usd": 0, "auto": True}}}}
     assert SC.settings_for(cfg)[0]["daily_usd"] == 0 and SC.settings_for(cfg)[0]["auto"] is True
     for key, bad in (("model", ""), ("daily_usd", -1), ("daily_usd", True), ("call_usd", 0),
@@ -74,6 +74,14 @@ def test_wanted_is_live_campaigns_and_waiting_pairs_of_suggest_projects():
               modes={"P": "suggest", "Off": "off"})
     assert O.wanted(f) == {"campaigns": ["c001", "c002", "c003", "c004"],
                            "pairs": [("c002", "c001"), ("c003", "c001"), ("c003", "c002")]}
+
+
+def test_wanted_asks_the_split_parts_an_idea_wait_includes():
+    waiting = {**campaign(2), "after": [{"ref": "IDEA-1", "kind": "idea"}],
+               "waits": {"IDEA-1": ["SPEC-0003"]}}                    # SPEC-0759: a part
+    f = facts(campaign(1), waiting, campaign(3))
+    assert O.wanted(f)["pairs"] == [("c002", "c003")]
+    assert SC.settings_for({"agentic": {"ordering": {"scout": {"auto": False}}}})[0]["auto"] is False
 
 
 def test_a_changed_text_asks_only_what_depends_on_it_and_the_file_list_nothing():

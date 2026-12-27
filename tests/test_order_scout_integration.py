@@ -258,7 +258,6 @@ def pool():
 
 
 def test_tick_calls_off_its_thread_and_refreshes_on_the_answer(env, monkeypatch, pool):
-    env.cfg["agentic"]["ordering"] = {"scout": {"auto": True}}
     rescript(env, answer(env))
     held = Held(monkeypatch)
     gathered = []
@@ -332,7 +331,8 @@ def test_tick_is_not_stopped_by_an_error_of_the_call(env, monkeypatch, pool):
 def test_tick_starts_none_without_auto_or_without_a_runner(env, monkeypatch, pool):
     started = []
     monkeypatch.setattr(SC, "prepare", lambda *a: started.append(a))
-    tick(env, pool)                                      # auto is off by default
+    env.cfg["agentic"]["ordering"] = {"scout": {"auto": False}}
+    tick(env, pool)
     env.cfg["agentic"]["ordering"] = {"scout": {"auto": True}}
     once = Q.StepPool()                                  # a one-shot tick
     try:

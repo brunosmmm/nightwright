@@ -1,0 +1,19 @@
+{
+  "about": "The four campaigns chained on 2026-12-25, stated by hand (SPEC-0759). Files are disjoint; IDEA-1629 and IDEA-1606 need IDEA-1628 only.",
+  "slots": 2,
+  "duration_s": 3600,
+  "campaigns": [
+    {"n": 1, "idea": "IDEA-1627", "files": ["src/one.py"], "after": []},
+    {"n": 2, "idea": "IDEA-1628", "files": ["src/two.py"], "after": ["IDEA-1627"]},
+    {"n": 3, "idea": "IDEA-1629", "files": ["src/three.py"], "after": ["IDEA-1628"]},
+    {"n": 4, "idea": "IDEA-1606", "files": ["src/four.py"], "after": ["IDEA-1629"]}
+  ],
+  "needs": [["IDEA-1629", "IDEA-1628"], ["IDEA-1606", "IDEA-1628"]],
+  "expected": {
+    "IDEA-1627": [],
+    "IDEA-1628": [],
+    "IDEA-1629": [["idea", "IDEA-1628"]],
+    "IDEA-1606": [["campaign", "IDEA-1628"]]
+  },
+  "together": [["IDEA-1627", "IDEA-1628"], ["IDEA-1629", "IDEA-1606"]]
+}

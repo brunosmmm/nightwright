@@ -343,7 +343,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) Flow V5a: per-loop artifact dataflow summary on the review edges — done
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
   - [x] [SPEC-0716](./specs/0716-dashboard-pages-open-empty-after-a-quiet-spell.md) Dashboard: after a quiet spell, show the last data at once, marked as old — done
-- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (27/28 done · 7 breakdown open · 7 remainders open)
+- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (28/28 done · 7 breakdown open · 6 remainders open)
   - [x] [SPEC-0655](./specs/0655-a-runner-restart-after-a-merge-does-not-wait-for.md) A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them — done
   - [x] [SPEC-0664](./specs/0664-see-where-campaign-time-goes-working-against.md) See where campaign time goes: working against waiting, split by cause, per campaign and project — done
   - [x] [SPEC-0665](./specs/0665-split-scope-silently-disappears-when-the-queue-s.md) Split remainders are accounted: an epic cannot close over open scope — done
@@ -371,7 +371,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0750](./specs/0750-a-conflict-resolver-survives-a-runner-restart.md) A conflict resolver keeps running through a runner restart, so finished items do not wait for it — done
   - [x] [SPEC-0751](./specs/0751-apply-dismiss-stats-and-tick-events-for-queue.md) Apply, dismiss, stats and tick events for queue order suggestions — done
   - [x] [SPEC-0757](./specs/0757-order-scout-and-removal-of-unneeded-waits.md) Order scout: cached file and needs estimates under a daily limit — done
-  - [ ] [SPEC-0759](./specs/0759-removal-of-unneeded-waits-footprint-hub-files.md) Removal of unneeded waits: footprint, hub files, drop_wait and apply — accepted
+  - [x] [SPEC-0759](./specs/0759-removal-of-unneeded-waits-footprint-hub-files.md) Removal of unneeded waits: footprint, hub files, drop_wait and apply — done
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · done · (21/21 done)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
   - [x] [SPEC-0681](./specs/0681-roadmap-by-project-true-dependency-map-project.md) Roadmap map document: every project's items, waits, epics, ideas and color slots — done
@@ -433,7 +433,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0696](./specs/0696-ideas-and-specs-read-each-file-once.md) | Ideas and specs commands read each spec and org file once | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
-| [SPEC-0759](./specs/0759-removal-of-unneeded-waits-footprint-hub-files.md) | Removal of unneeded waits: footprint, hub files, drop_wait and apply | feature | accepted | M9: agentic workflow | 2026-12-27 |
 
 ## Done
 
@@ -1114,6 +1113,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0756](./specs/0756-pause-on-claudes-limit-until-its-reset.md) | The queue pauses on Claude's 5-hour limit until the reset it names, and no step spends a retry on it | feature | done | — | 2026-12-27 |
 | [SPEC-0757](./specs/0757-order-scout-and-removal-of-unneeded-waits.md) | Order scout: cached file and needs estimates under a daily limit | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0758](./specs/0758-a-hung-test-ends-and-fails.md) | A hung test ends after five minutes and fails by name | feature | done | — | 2026-12-27 |
+| [SPEC-0759](./specs/0759-removal-of-unneeded-waits-footprint-hub-files.md) | Removal of unneeded waits: footprint, hub files, drop_wait and apply | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0761](./specs/0761-a-restarting-dashboard-raises-no-late-orders.md) | A restarting dashboard raises no late orders, and one that stays down is reported once | feature | done | — | 2026-12-27 |
 
 ## Superseded / rejected

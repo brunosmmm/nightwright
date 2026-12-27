@@ -107,44 +107,64 @@ def _of_spec(cfg, at, directory, spec_id, seen) -> Parts:
         if not entries:
             out.unfiled.append((owner, line.removeprefix("- ")))
             continue
-        kind, ref, title = entries[0]["kind"], entries[0]["ref"], entries[0]["title"]
-        if kind == "unfiled":
-            kind, ref = "idea", _filed_as(cfg, owner, title)
-        if ref is None:
-            out.unfiled.append((owner, title))
-            continue
-        out.family.add(ref)
-        if kind == "spec":
-            met, why, _live = Q._spec_after_met(cfg, at, ref)
-            part_at, part_spec = at, None
-        else:
-            task = Q._idea_task(cfg, ref)
-            if task is None:
-                out.unfiled.append((owner, name(ref, title)))
-                continue
-            for _ in range(5):              # a duplicate: the work is the idea it was folded into
-                into = Q._canon_id((task.properties.get("FOLDED_INTO") or "").strip())
-                target = Q._idea_task(cfg, into) if into.startswith("IDEA-") else None
-                if target is None:
-                    break
-                ref, task = into, target
-            out.family.add(ref)
-            met, why, part_at, part_spec = Q._idea_itself_met(cfg, at, ref)
-            spec = (task.properties.get("SPEC") or "").strip()
-            # dropped, or closed without a spec: nobody will build it
-            met = met or task.state == "DROPPED" or not (spec or Q.idea_is_open(task))
-        if not met and why.endswith(f"{ref} not found"):
+        _add_line(cfg, at, directory, owner, entries[0], out, seen)
+    return out
+
+
+def _add_line(cfg, at, directory, owner: str, line: dict, out: Parts, seen) -> None:
+    """One parsed line of `owner`'s `## Split remainders`, added to `out`."""
+    kind, ref, title = line["kind"], line["ref"], line["title"]
+    if kind == "unfiled":
+        kind, ref = "idea", _filed_as(cfg, owner, title)
+    if ref is None:
+        out.unfiled.append((owner, title))
+        return
+    out.family.add(ref)
+    if kind == "spec":
+        met, why, _live = Q._spec_after_met(cfg, at, ref)
+        part_at, part_spec = at, None
+    else:
+        task = Q._idea_task(cfg, ref)
+        if task is None:
             out.unfiled.append((owner, name(ref, title)))
-        elif not met:
-            if all(p["ref"] != ref for p in out.open):
-                out.open.append({"kind": kind, "ref": ref, "spec": part_spec, "why": why,
-                                 "at": part_at})
-        elif part_spec and (str(Q._specs_dir_of(part_at)), part_spec) not in seen:
-            # built, but its spec is not next to this one: its own parts were not followed
-            sub = of_spec(cfg, part_at, part_spec, seen)
-            out.open += [p for p in sub.open if all(p["ref"] != o["ref"] for o in out.open)]
-            out.unfiled += sub.unfiled
-            out.family |= sub.family
+            return
+        for _ in range(5):              # a duplicate: the work is the idea it was folded into
+            into = Q._canon_id((task.properties.get("FOLDED_INTO") or "").strip())
+            target = Q._idea_task(cfg, into) if into.startswith("IDEA-") else None
+            if target is None:
+                break
+            ref, task = into, target
+        out.family.add(ref)
+        met, why, part_at, part_spec = Q._idea_itself_met(cfg, at, ref)
+        spec = (task.properties.get("SPEC") or "").strip()
+        # dropped, or closed without a spec: nobody will build it
+        met = met or task.state == "DROPPED" or not (spec or Q.idea_is_open(task))
+    if not met and why.endswith(f"{ref} not found"):
+        out.unfiled.append((owner, name(ref, title)))
+    elif not met:
+        if all(p["ref"] != ref for p in out.open):
+            out.open.append({"kind": kind, "ref": ref, "spec": part_spec, "why": why,
+                             "at": part_at})
+    elif part_spec and (str(Q._specs_dir_of(part_at)), part_spec) not in seen:
+        # built, but its spec is not next to this one: its own parts were not followed
+        sub = of_spec(cfg, part_at, part_spec, seen)
+        out.open += [p for p in sub.open if all(p["ref"] != o["ref"] for o in out.open)]
+        out.unfiled += sub.unfiled
+        out.family |= sub.family
+
+
+def of_lines(cfg, at: dict, spec_id: str, body: str, filed: dict) -> Parts:
+    """SPEC-0759: the filed lines of an unmerged campaign's `## Split remainders`, as `of_spec`
+    gives the parts of a merged spec. `filed` is `{title key: idea id}` of its split record."""
+    out, directory = Parts(family={spec_id} if spec_id else set()), Q._specs_dir_of(at)
+    for line in SM.parse_remainders(body)[0]:
+        if line["ref"]:
+            out.family.add(line["ref"])
+        if line["kind"] not in ("unfiled", "idea", "spec"):
+            continue
+        if line["kind"] == "unfiled" and (ref := filed.get(SM._title_key(line["title"]))):
+            line = {**line, "kind": "idea", "ref": ref}
+        _add_line(cfg, at, directory, spec_id, line, out, set())
     return out
 
 
@@ -220,17 +240,55 @@ def _waits_for(cfg, part: dict, goals: set) -> bool:
     return False
 
 
-def holds(cfg, waiter: dict, idea_id: str, at: dict, spec_id: str) -> list[str]:
-    """Why `waiter`, which waits on the built idea `idea_id` with spec `spec_id`, still waits: one
-    text per open part. None for a waiter that is a part of the split itself, and no part that
-    waits for the waiter: either would never end."""
-    parts, own = of_spec(cfg, at, spec_id), _ids(waiter)
+def held(cfg, waiter: dict, parts: Parts) -> list[dict]:
+    """The open parts that keep `waiter` waiting. None for a waiter that is a part of the split
+    itself, and no part that waits for the waiter: either would never end."""
+    own = _ids(waiter)
     if own & parts.family:
         return []
+    return [p for p in parts.open if not (own and _waits_for(cfg, p, own))]
+
+
+def waited(cfg, waiter: dict, entry: dict, lines_of) -> list[str]:
+    """SPEC-0759: the refs of the work `waiter`'s `after` entry still waits for, [] when it is
+    met: the ref itself while that work is not built, and for an idea wait also the filed,
+    unbuilt parts split off it, and theirs in turn, as `held` keeps them. `lines_of(at, kind,
+    ref)` is `(spec id, body, {title key: idea id})` of the unmerged campaign that builds that
+    work, else None."""
+    if not Q.after_whys(cfg, waiter, entry):
+        return []
+    top, kind = entry["ref"], entry.get("kind") or "spec"
+    if kind != "idea":
+        return [top]
+    whole, built, seen = Parts(), False, {top}
+    todo = [(waiter, "idea", top)]
+    while todo:
+        at, kind, ref = todo.pop(0)
+        if kind == "idea":
+            met, _why, at, spec = Q._idea_itself_met(cfg, at, ref)
+        else:
+            met, spec = Q._spec_after_met(cfg, at, ref)[0], ref
+        if ref == top:
+            built = met
+        found = None if met else lines_of(at, kind, ref)
+        if found:
+            parts = of_lines(cfg, at, *found)
+        else:
+            parts = of_spec(cfg, at, spec) if spec else Parts()
+        whole.family |= parts.family
+        for part in parts.open:
+            if part["ref"] not in seen:
+                seen.add(part["ref"])
+                whole.open.append(part)
+                todo.append((part["at"], part["kind"], part["ref"]))
+    return ([] if built else [top]) + [p["ref"] for p in held(cfg, waiter, whole)]
+
+
+def holds(cfg, waiter: dict, idea_id: str, at: dict, spec_id: str) -> list[str]:
+    """Why `waiter`, which waits on the built idea `idea_id` with spec `spec_id`, still waits: one
+    text per part `held` keeps."""
     out, built = [], name(idea_id, spec_id)
-    for part in parts.open:
-        if own and _waits_for(cfg, part, own):
-            continue
+    for part in held(cfg, waiter, of_spec(cfg, at, spec_id)):
         ref, camp = part["ref"], _CAMPAIGN_RE.search(part["why"])
         if camp and camp[2] == "abandoned":     # no ordinary wait: the conductor must see it
             out.append(f"after {built}: its split-off part {name(ref, part['spec'])}: "

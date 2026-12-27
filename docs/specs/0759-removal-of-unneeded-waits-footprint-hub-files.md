@@ -2,7 +2,7 @@
 id: SPEC-0759
 title: "Removal of unneeded waits: footprint, hub files, drop_wait and apply"
 short_title: "Remove unneeded waits"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -175,32 +175,32 @@ The record, events, `dismiss` and `stats` of SPEC-0751 take the new rule as it i
 
 ## Acceptance criteria
 
-- [ ] Facts carry the cached scout files and `needs` verdicts of the current texts only, without a
+- [x] Facts carry the cached scout files and `needs` verdicts of the current texts only, without a
       model call or a write; `agentic.ordering.scout.auto` defaults to true and `false` stops tick
       calls.
-- [ ] Spec, ledger, `regenerate` and hub files are in no footprint; a file in more than three live
+- [x] Spec, ledger, `regenerate` and hub files are in no footprint; a file in more than three live
       campaigns (diff, spec or scout) is a hub.
-- [ ] A footprint follows the table of Design §2: a diff of only spec and ledger, a partial diff
+- [x] A footprint follows the table of Design §2: a diff of only spec and ledger, a partial diff
       alone and an empty set are unknown; after a build it is the diff.
-- [ ] The shared-file rule uses these footprint files.
-- [ ] `drop_wait` is suggested only for an `after` wait of a `QUEUED` campaign that is not also in
+- [x] The shared-file rule uses these footprint files.
+- [x] `drop_wait` is suggested only for an `after` wait of a `QUEUED` campaign that is not also in
       `depends_on`, and only when every lost pair, direct, indirect or through the target, is free.
       An unknown footprint, an overlap, a missing, `yes` or `unsure` verdict, or two projects keep
       the wait.
-- [ ] A still needed indirect prerequisite is added as a direct wait; one a person removed is never
+- [x] A still needed indirect prerequisite is added as a direct wait; one a person removed is never
       added, and then nothing is suggested.
-- [ ] A wait on an idea is compared with its unbuilt split parts, and the scout is asked about them.
+- [x] A wait on an idea is compared with its unbuilt split parts, and the scout is asked about them.
       As in the real wait, a waiter that is a part of the split has no edge to the parts, no waiter
       has an edge to a part that waits for it, and no campaign has an edge to itself.
-- [ ] An unfiled split remainder of an unmerged prerequisite, reached through an idea wait that the
+- [x] An unfiled split remainder of an unmerged prerequisite, reached through an idea wait that the
       removal would lose, keeps the wait.
-- [ ] A removal of a wait a person set is marked `locked` and applied only when its id is named.
-- [ ] `apply` removes and adds in one edit and computes again before a later removal; a dry run
+- [x] A removal of a wait a person set is marked `locked` and applied only when its id is named.
+- [x] `apply` removes and adds in one edit and computes again before a later removal; a dry run
       reports the same outcome.
-- [ ] After a removal is applied, neither `add_wait` nor `incomplete_prereq` suggests it back on
+- [x] After a removal is applied, neither `add_wait` nor `incomplete_prereq` suggests it back on
       unchanged facts.
-- [ ] A removal has the SPEC-0749 estimate, and `list` prints its command.
-- [ ] The 2026-12-25 fixture ends with these `after` lists, in chain order: none (IDEA-1627); none
+- [x] A removal has the SPEC-0749 estimate, and `list` prints its command.
+- [x] The 2026-12-25 fixture ends with these `after` lists, in chain order: none (IDEA-1627); none
       (IDEA-1628); the idea wait `IDEA-1628` (IDEA-1629, kept); a campaign wait on IDEA-1628's
       campaign (IDEA-1606, added). Its
       schedule runs IDEA-1627 with IDEA-1628, then IDEA-1629 with IDEA-1606.
@@ -242,6 +242,36 @@ The record, events, `dismiss` and `stats` of SPEC-0751 take the new rule as it i
   SPEC-0749 and SPEC-0751 ones), the split part and forecast tests and the runner tick tests pass.
   Expectations change only where this spec changes the footprint or the `auto` default.
 
+### Test record (2026-12-27)
+
+- `uv run pytest -q` over `test_order_drop_wait.py`, `test_order_drop_wait_integration.py`,
+  `test_order_suggestions.py`, `test_order_suggestions_integration.py`, `test_order_scout.py`,
+  `test_order_scout_integration.py`, `test_order_priority.py`, `test_order_provenance.py`,
+  `test_split_parts.py`, `test_orders.py`, `test_waits_tick_integration.py`,
+  `test_agentic_config_reload.py`, `test_forecast.py`, `test_agentic_split.py`,
+  `test_agentic_split_queue.py` and `test_idea_ordering.py`: 551 passed. The affected-test
+  selection and the full suite were left to gating.
+- `python3 tools/test_tiers.py --check` and `python3 tools/spec_lint.py` exit 0.
+- Manual, on the live queue: `uv run nw queue order scout` made 3 calls ($0.027) and stored 19
+  file lists and 46 `needs` verdicts. `uv run nw queue order list` then showed two `add_wait`
+  suggestions, one shared-file notice and **no removal**. There was no candidate:
+  none of the 12 `QUEUED` campaigns had an `after` entry, and the only two entries on live
+  campaigns were on `IMPLEMENTING` ones and already met. So no chained pair was kept, and no
+  removal could be judged against its specs on live data. Nothing was applied.
+
+### As shipped (2026-12-27)
+
+- The unfiled-remainder rule reads "through an idea wait" broadly: the wait is kept when the
+  unmerged campaign with the unfiled line is reached from any idea wait on the lost path, not only
+  through the last link.
+- `ordering.with_edit` gives an added wait in a dry run the ref and the filed, unbuilt idea
+  remainders that the facts hold. It does not read `spec` remainder lines, which the facts lack, so
+  a dry run of an `add_wait` on work split into specs can differ from `--yes`.
+- `ordering.wait_graph` reads facts without `waits` (hand-built ones) as each `after` ref waiting
+  for itself while its campaign is not merged.
+- The split-part exclusions are tested in `tests/test_order_drop_wait.py` through
+  `split_parts.waited`, with real idea and spec files.
+
 ## Rollout / migration
 
 No data migration. After the merge the runner starts scout calls in `suggest` projects, within the
@@ -253,11 +283,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; the manual check performed and recorded.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` regenerated.
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; the manual check performed and recorded.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` regenerated.
 
 ## Open questions
 

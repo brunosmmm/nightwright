@@ -27,6 +27,7 @@ SCHEMA = "nw.queue.order_record.v1"
 RECORD = "ordering.json"
 LOCK = "ordering.lock"
 EVENT = "order_suggested"
+WAIT_EDITS = ("add_wait", "drop_wait")
 STATUSES = ("open", "applied", "dismissed", "expired")
 UNREADABLE = "order record unreadable"
 
@@ -36,7 +37,7 @@ class RecordError(ValueError):
 
 
 class _Locked(ValueError):
-    """A person set the priority an edit would replace, and the caller named no id."""
+    """A person set the priority or the wait an edit would replace, and the caller named no id."""
 
 
 # ---- the file -----------------------------------------------------------------------------
@@ -231,12 +232,18 @@ def _plan_edit(cfg, result: dict, *, named: bool, by, why, for_human):
              "for_human": for_human}
     if kind == "add_wait":
         return Q.plan_after(cfg, cid, add=[args["ref"]], **given), Q.apply_after
+    if kind == "drop_wait":                             # SPEC-0759: one edit
+        if not named and any(PV.locked(e) for e in Q.after_entries(st)
+                             if e["ref"] == args["ref"]):
+            raise _Locked("locked; name its id to apply it")
+        return (Q.plan_after(cfg, cid, add=args["add"], remove=[args["ref"]], **given),
+                Q.apply_after)
     return Q.plan_prioritize(cfg, cid, args["priority"], **given), Q.apply_prioritize
 
 
 def _apply_one(cfg, result: dict, *, write: bool, **given) -> None:
     edit = result.get("edit")
-    if not isinstance(edit, dict) or len(edit) != 1 or not set(edit) <= {"add_wait",
+    if not isinstance(edit, dict) or len(edit) != 1 or not set(edit) <= {*WAIT_EDITS,
                                                                          "prioritize"}:
         raise ValueError(f"unknown edit {', '.join(edit or ()) or edit!r}")
     ((_kind, args),) = edit.items()
@@ -261,7 +268,11 @@ def _why_gone(rec: dict, found: dict, rid: str, project) -> str:
     return "no longer a current suggestion"
 
 
-def _apply_found(cfg, rec, found, ids, *, project, write, by, why, for_human) -> list[dict]:
+def _apply_found(cfg, rec, facts, found, ids, *, project, write, by, why,
+                 for_human) -> list[dict]:
+    """Apply one computation's suggestions. After a wait edit, a removal is computed again first
+    (SPEC-0759): from fresh facts when writing, else from `facts` with the edits made in them."""
+    edited = False
     current = {r["id"]: r for r in found["suggestions"]
                if not project or r["project"] == project}
     items = []
@@ -278,6 +289,12 @@ def _apply_found(cfg, rec, found, ids, *, project, write, by, why, for_human) ->
         if held and not ids:
             item.update(status="skipped", reason=f"{', '.join(held)}; name its id to apply it")
             continue
+        if edited and "drop_wait" in result["edit"]:
+            again = compute(cfg, rec)[1] if write else O.compute(facts)
+            result = next((r for r in again["suggestions"] if r["id"] == rid), None)
+            if result is None:
+                item.update(status="skipped", reason="no longer safe after an earlier edit")
+                continue
         try:
             _apply_one(cfg, result, write=write, named=bool(ids), by=by, why=why,
                        for_human=for_human)
@@ -288,6 +305,11 @@ def _apply_found(cfg, rec, found, ids, *, project, write, by, why, for_human) ->
             item.update(status="refused", reason=str(e))
             continue
         item["status"] = "applied" if write else "would apply"
+        if set(result["edit"]) & set(WAIT_EDITS):
+            edited = True
+            if not write:
+                facts = O.with_edit(facts, result["edit"], PV.record(
+                    by, at=store.now_iso(), why=why, for_human=for_human))
         if write:
             rec["entries"][rid].update(status="applied", by=by, changed_at=store.now_iso())
             _save(cfg, rec)
@@ -303,7 +325,8 @@ def apply(cfg, ids=(), *, project=None, write=False, by="human", why=None,
     if write:
         with _locked(cfg):
             state = _refresh_locked(cfg)
-            items = _apply_found(cfg, state["record"], state["found"], ids, **given)
+            items = _apply_found(cfg, state["record"], state["facts"], state["found"], ids,
+                                 **given)
         return {"items": items, "problems": state["problems"]}
     problems = []
     try:
@@ -311,7 +334,7 @@ def apply(cfg, ids=(), *, project=None, write=False, by="human", why=None,
     except RecordError as e:
         rec, problems = None, [str(e)]
     facts, found = compute(cfg, rec)
-    items = _apply_found(cfg, rec or {"entries": {}}, found, ids, **given)
+    items = _apply_found(cfg, rec or {"entries": {}}, facts, found, ids, **given)
     return {"items": items, "problems": problems + (facts.get("problems") or [])}
 
 

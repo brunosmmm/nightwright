@@ -31,7 +31,7 @@ LOCK = "ordering_scout.lock"
 CALL_LOCK = "ordering_scout_call.lock"
 RUNS = "ordering_runs"
 UNREADABLE = "order scout cache unreadable"
-DEFAULTS = {"model": "haiku", "daily_usd": 1.0, "call_usd": 0.25, "auto": False}
+DEFAULTS = {"model": "haiku", "daily_usd": 1.0, "call_usd": 0.25, "auto": True}
 RUNNERS = ("claude", "fake")
 
 # one call: the prompt stays under PROMPT_CHARS, which must fit in `call_usd`

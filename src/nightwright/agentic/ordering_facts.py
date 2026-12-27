@@ -13,10 +13,12 @@ from .. import specmeta as SM
 from . import forecast as FC
 from . import gitops as git
 from . import ordering as O
+from . import ordering_scout as SC
 from . import project as P
 from . import provenance as PV
 from . import queue as Q
 from . import remainders as RM
+from . import split_parts as SPL
 from . import store
 
 MODES = ("suggest", "off")
@@ -133,7 +135,9 @@ def _entry(cfg, state: dict, aliases: list, newest_of_idea) -> dict:
     text = _spec_text(state)
     front, body = _parse_spec(text) if text is not None else ({}, "")
     idea = Q._idea_id_of(state)
+    parked_in = {"WAITING": "waiting", "PARKED": "park"}.get(state.get("state"))
     entry = {
+        "resume_to": (state.get(parked_in) or {}).get("resume_to") if parked_in else None,
         "id": state["id"], "state": state.get("state"), "kind": state.get("kind") or "spec",
         "project": _project_of(state), "priority": Q._priority(state),
         "created_at": state.get("created_at"), "order": Q.admission_key(state),
@@ -150,6 +154,53 @@ def _entry(cfg, state: dict, aliases: list, newest_of_idea) -> dict:
         if text is None:
             entry["text"] = f"{entry['title']}\n{entry['summary']}"
     return entry
+
+
+# ---- waits and estimates (SPEC-0759) ----------------------------------------------------------
+
+def _add_waits(cfg, entries: dict, states: dict, ids: dict, progress) -> None:
+    """`waits` of the live campaigns: for each `after` entry, the refs it still waits for."""
+    read: dict = {}
+
+    def lines_of(at, _kind, ref):
+        cid = O.resolve(ids, ref, at.get("project") or Q.INTERNAL_PROJECT)
+        if cid is None or states[cid].get("state") == "MERGED":
+            return None
+        if cid not in read:
+            text = _spec_text(states[cid])
+            try:
+                filed = RM.load(cfg, cid)["parts"]
+            except (OSError, ValueError):
+                filed = {}
+            read[cid] = None if text is None else (
+                RM._spec_id(states[cid]), _parse_spec(text)[1],
+                {k: v.get("idea_id") for k, v in filed.items()})
+        return read[cid]
+
+    for cid, entry in entries.items():
+        progress()
+        if entry["state"] not in _GONE:
+            entry["waits"] = {e["ref"]: SPL.waited(cfg, states[cid], e, lines_of)
+                              for e in entry["after"]}
+
+
+def _add_scout(cfg, entries: dict, problems: list) -> dict:
+    """Fill `scout_files` of the live campaigns from the order scout's cache and return `needs`,
+    `{waiting: {waited on: verdict}}`; both of the current texts only. Reads only."""
+    try:
+        cache = SC.load(cfg)
+    except SC.CacheError as e:
+        problems.append(str(e))
+        cache = {"files": {}, "needs": {}}
+    keys = {cid: SC.text_key(e) for cid, e in entries.items() if e["state"] not in _GONE}
+    needs: dict = {}
+    for cid, key in keys.items():
+        entries[cid]["scout_files"] = cache["files"].get(key)
+        for other, theirs in keys.items():
+            verdict = cache["needs"].get(SC.pair_key(key, theirs))
+            if other != cid and verdict:
+                needs.setdefault(cid, {})[other] = verdict
+    return needs
 
 
 # ---- files ------------------------------------------------------------------------------------
@@ -232,12 +283,12 @@ def _add_schedule_facts(entry: dict, state: dict, job: dict | None) -> None:
 
 
 def _schedule(jobs: list, slots: int):
-    """`schedule(priorities, waits)` of `ordering.compute` over the forecast jobs, with the
-    midpoint of each range. The runner lease is not read."""
+    """`schedule(priorities, waits, removed)` of `ordering.compute` over the forecast jobs, with
+    the midpoint of each range. The runner lease is not read."""
     def middle(pair):
         return None if pair is None else (sum(pair) / 2,) * 2
 
-    def schedule(priorities: dict, waits: dict):
+    def schedule(priorities: dict, waits: dict, removed: dict | None = None):
         if any(job["take"] and job["took"] is None for job in jobs):
             return None
         run = []
@@ -245,7 +296,8 @@ def _schedule(jobs: list, slots: int):
             st = job["st"]
             if st["id"] in priorities:
                 st = {**st, "priority": priorities[st["id"]]}
-            run.append({**job, "st": st, "after": job["after"] | set(waits.get(st["id"], ())),
+            after = job["after"] - set((removed or {}).get(st["id"], ()))
+            run.append({**job, "st": st, "after": after | set(waits.get(st["id"], ())),
                         "took": middle(job["took"]), "floor": middle(job["floor"])})
         ends = FC.simulate(run, slots, 0)
         return {cid: end for cid, end in ends.items() if not math.isinf(end)}
@@ -301,6 +353,7 @@ def gather(cfg, *, progress=None) -> tuple:
             if found and found not in entries:
                 entries[found] = entry_of(states[found])
 
+    _add_waits(cfg, entries, states, ids, progress)
     # the sample cache is in the data dir, which a listing does not write
     jobs = FC.jobs(cfg, keep_samples=False, progress=progress)
     by_id = {job["st"]["id"]: job for job in jobs}
@@ -312,7 +365,8 @@ def gather(cfg, *, progress=None) -> tuple:
 
     merge = {p: _merge_settings(cfg, p) for p in {e["project"] for e in entries.values()}}
     repo_files = _add_files(cfg, entries, states, merge, progress)
-    facts = {"campaigns": entries, "modes": modes, "repo_files": repo_files,
+    needs = _add_scout(cfg, entries, problems)
+    facts = {"campaigns": entries, "modes": modes, "repo_files": repo_files, "needs": needs,
              "generated": {p: generated for p, (_base, generated) in merge.items()},
              "problems": problems, "free_slots": max(0, slots - busy)}
     return facts, _schedule(jobs, slots)
