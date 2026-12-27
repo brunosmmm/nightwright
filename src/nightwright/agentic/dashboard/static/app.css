@@ -1603,8 +1603,9 @@ body.ideas #legend { display: none; }
 #ideas .second summary span { font-weight: 400; margin-left: .4rem; }
 #ideas .second .frame { margin-top: .9rem; }
 /* SPEC-0805: the system map's boxes stand far enough apart for the label of a line between two
-   neighbors; `.few` on a narrow screen (below) keeps its own gap */
-#ideas .g.map { column-gap: 4.8rem; }
+   neighbors; `.few` on a narrow screen (below) keeps its own gap. A box is at least 8rem wide, so in a
+   window too narrow for that the drawing scrolls in its frame instead of the columns closing up */
+#ideas .g.map { column-gap: 4.8rem; min-width: calc(var(--n) * 12.8rem - 4.8rem); }
 #ideas .g.map .bx { margin: 0; }
 @media (max-width: 47.5em) {         /* 760px */
   /* SPEC-0801: only the occupied columns (--u), from the left; --c is a box's place in them */

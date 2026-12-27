@@ -213,8 +213,10 @@ three browser cases of the real map ran) and `node --test tests/js/pictures.test
 - AC4: `tests/test_system_map.py::test_own_map_has_the_mockups_places_and_quiet_arrows`. Also compared once by script
   with the mockup's links: 13 arrows on the whole system and 9 inside Agent runs, none extra and none missing.
 - AC5, AC6: `tests/test_dashboard_layout.py::test_the_repositorys_map_is_drawn_without_crossed_boxes_or_covered_labels`
-  (1440, 1300, 390); straight line also `tests/js/pictures.test.js` "neighbors in a row are joined …". Without the new
-  column gap this case fails with labels on boxes.
+  (1440, 1300, 390, and 960 and 761 for windows between the phone and desktop widths); straight line also `tests/js/pictures.test.js` "neighbors in a row are joined …". Without the new
+  column gap this case fails with labels on boxes, and without the map's desktop min-width it fails at 960 and 761
+  with closed-up columns. After the review fix, the whole of `tests/test_dashboard_layout.py` passed on a worker
+  (`nw gate test`).
 - AC7: `tests/test_pictures.py::test_the_maps_drawing_keys_are_unknown_in_a_picture`; `docs/specs/SCHEMA.md`
   "System map" read through.
 
@@ -224,6 +226,10 @@ Built to the Design. The routing of lines and the places tried for labels needed
 the map grid (`app.css`, also on a narrow screen with three or more columns) is enough for the criteria. A map at
 most two boxes across keeps the SPEC-0801 gaps and wrapped labels on a narrow screen. The placing function is
 `placeRows` in `pictures.js`.
+
+On a wider screen the map's grid also has a min-width (8rem a box): in a window too narrow for that, the drawing
+scrolls inside its frame. Without it the column gaps took the whole width and the boxes closed up. At 1440 and
+1300 px the drawing does not scroll.
 
 ## Rollout / migration
 

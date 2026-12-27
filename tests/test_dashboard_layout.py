@@ -1880,6 +1880,7 @@ function measureView() {
   });
   results.push({ view: d.clientWidth, scroll: d.scrollWidth, width: frame.clientWidth,
     content: frame.scrollWidth, height: frame.clientHeight, boxes: boxes, paths: paths,
+    grid: g.getBoundingClientRect().width,
     tips: svg.querySelectorAll("path.tp").length,
     labels: Array.from(g.querySelectorAll(".lb"), function (l) {
       return { text: l.textContent, at: rect(l.getBoundingClientRect()), height: l.offsetHeight };
@@ -1929,7 +1930,8 @@ def overlaps(a, b):
     return a[0] < b[2] - 0.5 and b[0] < a[2] - 0.5 and a[1] < b[3] - 0.5 and b[1] < a[3] - 0.5
 
 
-@pytest.mark.parametrize("width", [1440, 1300, 390])
+# 960 and 761 px: half of a wide screen, and the narrowest window that is not a phone
+@pytest.mark.parametrize("width", [1440, 1300, 960, 761, 390])
 def test_the_repositorys_map_is_drawn_without_crossed_boxes_or_covered_labels(header_snapshot,
                                                                               tmp_path, width):
     """SPEC-0805: every shown link has its arrow and label, no arrow passes through a box,
@@ -1983,11 +1985,14 @@ def test_the_repositorys_map_is_drawn_without_crossed_boxes_or_covered_labels(he
             for other in got["labels"][i + 1:]:
                 if overlaps(label["at"], other["at"]):
                     bad("labels on each other", label["text"], other["text"])
+        narrowest = min(r[2] - r[0] for r in boxes.values())
+        if max(r[2] for r in boxes.values()) > got["grid"] + 1 or narrowest < 100:
+            bad("columns closed up", got["grid"], narrowest)
         if got["scroll"] > got["view"]:
             bad("the page scrolls sideways", got["scroll"])
         if width < 760:
             if not (got["content"] > got["width"] and min(r[0] for r in boxes.values()) <= 1):
                 bad("phone frame", got["content"], got["width"], min(r[0] for r in boxes.values()))
-        elif got["content"] > got["width"]:
+        elif width >= 1300 and got["content"] > got["width"]:
             bad("the drawing scrolls", got["content"], got["width"])
     assert not wrong, "\n".join(map(str, wrong))
