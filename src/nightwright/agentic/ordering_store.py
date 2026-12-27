@@ -17,6 +17,7 @@ from . import events as E
 from . import gitops as git
 from . import ordering as O
 from . import ordering_facts as F
+from . import provenance as PV
 from . import queue as Q
 from . import remainders as RM
 from . import store
@@ -31,6 +32,10 @@ UNREADABLE = "order record unreadable"
 
 class RecordError(ValueError):
     """The record cannot be parsed. It is never overwritten."""
+
+
+class _Locked(ValueError):
+    """A person set the priority an edit would replace, and the caller named no id."""
 
 
 # ---- the file -----------------------------------------------------------------------------
@@ -204,7 +209,7 @@ def on_tick(cfg, pool, progress=None) -> None:
 
 # ---- apply and dismiss --------------------------------------------------------------------
 
-def _plan_edit(cfg, result: dict, *, by, why, for_human):
+def _plan_edit(cfg, result: dict, *, named: bool, by, why, for_human):
     """`(plan, apply function)` of a result's edit; ValueError when it cannot be made. To write
     it the caller holds the item lock of the campaign the edit names."""
     ((kind, args),) = result["edit"].items()
@@ -212,6 +217,9 @@ def _plan_edit(cfg, result: dict, *, by, why, for_human):
     st = store.read_state(cfg, cid)
     if st.get("state") != "QUEUED":
         raise ValueError(f"{cid} is {st.get('state')}; only QUEUED campaigns take a suggestion")
+    # the result's `locked` is as old as the facts: a person may have set the priority since
+    if kind == "prioritize" and not named and PV.priority_locked(st):
+        raise _Locked("locked; name its id to apply it")
     given = {"by": by, "why": why or f"order suggestion {result['id']}: {result['reason']}",
              "for_human": for_human}
     if kind == "add_wait":
@@ -264,7 +272,11 @@ def _apply_found(cfg, rec, found, ids, *, project, write, by, why, for_human) ->
             item.update(status="skipped", reason=f"{', '.join(held)}; name its id to apply it")
             continue
         try:
-            _apply_one(cfg, result, write=write, by=by, why=why, for_human=for_human)
+            _apply_one(cfg, result, write=write, named=bool(ids), by=by, why=why,
+                       for_human=for_human)
+        except _Locked as e:
+            item.update(status="skipped", reason=str(e))
+            continue
         except (ValueError, OSError, KeyError) as e:
             item.update(status="refused", reason=str(e))
             continue

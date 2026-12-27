@@ -219,6 +219,8 @@ rule and status, with totals. With no record it prints zeros.
   on both edit kinds, naming an applied or expired id, `apply --project`, each change-key input,
   the lock, a wrong-schema record and multi-row `stats`; both order suggestion test files passed.
   Removing each guarded behavior from the source made a test fail.
+- Added a test for a person's priority set during a bulk `apply`'s recompute; both order
+  suggestion test files passed.
 
 ### As shipped
 
@@ -236,6 +238,8 @@ rule and status, with totals. With no record it prints zeros.
   change to only these is recorded at the next queue change; `list` and `apply` compute fresh.
 - The tick passes its lease progress callback through the refresh, called once per campaign
   (SPEC-0313). The `--by` options and result ids have shell completers.
+- A bulk `apply` also skips a priority edit when the target's priority, read again under the item
+  lock, is one a person set: the result's `locked` can be older than that change.
 
 ## Rollout / migration
 

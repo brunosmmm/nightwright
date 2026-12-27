@@ -620,6 +620,28 @@ def test_stats_counts_each_rule_apart(env, monkeypatch):
     assert "one  open 1" in text and "two  open 1" in text and "total  open 2" in text
 
 
+def test_bulk_apply_keeps_a_priority_a_person_set_during_the_recompute(env, monkeypatch):
+    cfg, *_ = env
+    b = campaign(cfg, "SPEC-0002")["id"]
+
+    def compute(facts, schedule=None):
+        # the person's command lands after the facts are read, so the result says unlocked
+        if not campaign(cfg, "SPEC-0002").get("priority_set"):
+            Q.apply_prioritize(cfg, Q.plan_prioritize(cfg, b, 2, by="human"))
+        return {"notices": [], "suggestions": [
+            made("p1", b, {"prioritize": {"campaign": b, "priority": 1}}, locked=False)]}
+
+    monkeypatch.setattr(O, "compute", compute)
+    out = json.loads(order("apply", "--yes", "--json", "--by", "conductor"))
+    assert [(i["status"], i["reason"]) for i in out["items"]] == [
+        ("skipped", "locked; name its id to apply it")]
+    st = campaign(cfg, "SPEC-0002")
+    assert (st["priority"], st["priority_set"]["by"]) == (2, "human")
+    assert record(cfg)["entries"]["p1"]["status"] == "open"
+    order("apply", "p1", "--yes", "--by", "conductor")        # a named id still applies
+    assert campaign(cfg, "SPEC-0002")["priority"] == 1
+
+
 def test_apply_refusals_do_not_stop_the_others(env, monkeypatch):
     cfg, *_ = env
     a, b = campaign(cfg, "SPEC-0001")["id"], campaign(cfg, "SPEC-0002")["id"]
