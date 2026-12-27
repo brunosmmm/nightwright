@@ -296,13 +296,31 @@ def test_orient_carries_working_rules_and_session_skills_require_it():
     assert "review_escalated" in conduct
     row = next(r for r in conduct.splitlines() if _ev(r).startswith("| `parked` `rebase_conflict`"))
     assert "park_undecided" in conduct                                       # SPEC-0222
-    assert "resume to `CLOSING`" in row and "conflict_resolver" in row      # SPEC-0221
+    assert "resume to its `resume_to`" in row and "conflict_resolver" in row  # SPEC-0221, 0775
     assert "resume to `GATING`" not in row
     assert "follows merges by itself" in conduct and "code_changed" in conduct   # SPEC-0194
     for name in ("nw-orient", "nw-conduct"):
         text = (REPO_SKILLS_DIR / name / "SKILL.md").read_text(encoding="utf-8")
         assert "fresh sub-agent" in text, name
         assert "Never use forks" in text, name
+
+
+def test_conduct_skill_updates_a_parked_branch_spec_0775():
+    conduct = (REPO_SKILLS_DIR / "nw-conduct" / "SKILL.md").read_text(encoding="utf-8")
+    rules = conduct.split("**A branch behind the base (SPEC-0775).**", 1)[1] \
+        .split("| rule id |", 1)[0]
+    rules = " ".join(rules.split())
+    for phrase in ("updated by `nw queue resume`", "without asking the user",
+                   "decided by steward:Meta-Tools on 2026-12-27",
+                   "a park with another cause keeps that reason's row",
+                   "never updates a campaign branch with raw git (`merge`, `rebase` or `pull`)",
+                   "leftover operation", "`nw escalations withdraw`",
+                   "resumed to its `resume_to`, not always to `CLOSING`"):
+        assert phrase in rules, phrase
+    for reason in ("rebase_conflict", "base_moving"):
+        row = next(r for r in conduct.splitlines() if r.startswith(f"| `parked.{reason}` |"))
+        assert "from a base update in another state" in row, reason
+        assert "`resume_to`" in row, reason
 
 
 def test_conduct_skill_mentions_conductor_cost():

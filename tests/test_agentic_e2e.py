@@ -238,6 +238,16 @@ def added(cfg, monkeypatch, spec_id="SPEC-0001", *extra):
     return d["campaign"]
 
 
+def run_update(cfg, cid):
+    """SPEC-0775: run the `update` step a resume into an active state plans before the state's
+    own, when one is pending."""
+    st = S.read_state(cfg, cid)
+    if st.get("base_update") and st["state"] in Q.BASE_UPDATE_STATES:
+        ctx = Q._Ctx(cfg)
+        if Q.plan_step(st, ctx.profile(st), ctx.project(st)).kind == "update":
+            Q._apply(ctx, st, Q._do_update(ctx, st))
+
+
 def ledger_types(cfg, cid):
     return [e["type"] for e in S.read_ledger(cfg, cid)]
 
@@ -623,6 +633,7 @@ def test_park_deferred_while_loop_running(tmp_path, monkeypatch):
 
         r = run_cli(cfg, monkeypatch, ["queue", "resume", cid, "--yes"])
         assert r.exit_code == 0, r.output
+        run_update(cfg, cid)
 
         class ParkMidRun:                                                 # a human parks mid-step
             def __init__(self):

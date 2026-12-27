@@ -179,6 +179,9 @@ EXCLUSIVE_WAIT_MAX_S = 300
 REVIEW_RETRY_MAX = 1
 # SPEC-0221: failed conflict-resolver runs per entry into CLOSING before the rebase_conflict park.
 MAX_RESOLVE_ATTEMPTS = 2
+# SPEC-0775: the resume targets whose branch is brought onto the base before the state's step.
+BASE_UPDATE_STATES = ("SPEC_WRITING", "SPEC_REVIEW", "IMPLEMENTING", "GATING", "REVIEWING",
+                      "DIVERGENCE_TRIAGE")
 # SPEC-0303: all resolver runs (verified or not) per entry into CLOSING; a verified run that the
 # base overtakes four times parks `base_moving`, not `rebase_conflict`.
 MAX_RESOLVE_RUNS = 4
@@ -196,8 +199,8 @@ DEPENDENCY_SATISFIED = frozenset({"done", "superseded"})
 
 @dataclass(frozen=True)
 class Step:
-    """What a campaign needs next. `kind` ∈ open | write_spec | spec_review | implement | gate | triage | review |
-    close | resolve | park | none; `park` steps carry `reason` / `detail` / `resume_to`."""
+    """What a campaign needs next. `kind` ∈ open | update | write_spec | spec_review | implement | gate |
+    triage | review | close | resolve | park | none; `park` steps carry `reason` / `detail` / `resume_to`."""
     kind: str
     persona: str | None = None
     reason: str | None = None
@@ -313,6 +316,11 @@ def plan_step(state: dict, profile: dict, project_cfg: dict | None = None, *, re
         return Step("none")
     if st == "OPENING":
         return Step("open")
+    update = state.get("base_update")
+    if update and st in BASE_UPDATE_STATES:                     # SPEC-0775
+        if update.get("resolve"):
+            return _plan_resolve(state, profile, project_cfg, cap_kw)
+        return Step("update")
     if state.get("kind") in ("merge", "revert") and st != "CLOSING":
         # SPEC-0233: open goes straight to CLOSING; no persona ever runs for a merge request
         # (SPEC-0420: nor for a revert campaign, whose open runs the revert)
@@ -349,12 +357,7 @@ def plan_step(state: dict, profile: dict, project_cfg: dict | None = None, *, re
         return Step("gate")
     if st == "CLOSING":
         if (state.get("closing") or {}).get("resolve"):         # SPEC-0221
-            blocked, budget = _cap_blocks(state, profile, "conflict_resolver",
-                                          _resolver_allowance(project_cfg, profile), **cap_kw)
-            if blocked:
-                return Step("park", persona="conflict_resolver", reason="cost_cap",
-                            detail=blocked, resume_to=st, budget=budget)
-            return Step("resolve", persona="conflict_resolver")
+            return _plan_resolve(state, profile, project_cfg, cap_kw)
         return Step("close")
     if st == "REVIEWING":
         reviewers = reviewers_of(profile)
@@ -389,6 +392,27 @@ def plan_step(state: dict, profile: dict, project_cfg: dict | None = None, *, re
         return Step("park", persona=persona, reason="cost_cap", detail=blocked, resume_to=st,
                     budget=budget)
     return Step(kind, persona=persona)
+
+
+def _plan_resolve(state: dict, profile: dict, project_cfg: dict | None, cap_kw: dict) -> Step:
+    """The `resolve` step, or the `cost_cap` park that the close allowance did not avoid."""
+    blocked, budget = _cap_blocks(state, profile, "conflict_resolver",
+                                  _resolver_allowance(project_cfg, profile), **cap_kw)
+    if blocked:
+        return Step("park", persona="conflict_resolver", reason="cost_cap", detail=blocked,
+                    resume_to=state.get("state"), budget=budget)
+    return Step("resolve", persona="conflict_resolver")
+
+
+def _resolver_record(state: dict) -> dict:
+    """SPEC-0775: the conflict resolver's record and counters (`closing`, or `base_update`
+    during a base update)."""
+    return state.get(PS.resolver_key(state)) or {}
+
+
+def _awaits_gate(state: dict) -> bool:
+    """A GATING campaign whose next step is its gate, not a base update (SPEC-0775)."""
+    return state.get("state") == "GATING" and not state.get("base_update")
 
 
 class _ReviewGroup:
@@ -2243,6 +2267,8 @@ def _transition(cfg, state: dict, to: str, reason: str, *, by="tick", extra_even
                 state["closing"] = {"attempts": 0, "entered_at": store.now_iso()}
             elif frm == "CLOSING":
                 state.pop("closing", None)
+            if to in ("CLOSING", "QUEUED") and state.get("base_update"):
+                state["base_update"] = None      # SPEC-0775: close and open update the branch
             state["prev_state"] = frm
             state["state"] = to
             tr = store.append_event(cfg, cid, "transition",
@@ -2520,6 +2546,7 @@ class StepResult:
     deferred: str | None = None                      # SPEC-0341: a gate step that did nothing yet
     revert_conflict: str | None = None               # SPEC-0420: a revert open that conflicted
     resumed_to: str | None = None                    # SPEC-0463: adopt into an existing worktree
+    conflict: object = None                          # SPEC-0775: an `update` step's `_Conflict`
 
 
 _PROGRESS_MIN_INTERVAL_S = 1.0      # SPEC-0313: at most one `progress_at` lease write per second
@@ -2607,7 +2634,7 @@ class _Ctx:
 
 @contextmanager
 def _busy(lease, kind: str, *, campaign: str | None = None, budget_s: float):
-    """Declare a long main-thread step (`open` | `close` | `drain`) in the lease info for the
+    """Declare a long main-thread step (`open` | `update` | `close` | `drain`) in the lease info for the
     out-of-process watchdog (SPEC-0228): the loop cannot tick meanwhile, so a silent journal
     is not a stall within `budget_s`. Cleared in `finally`. Without a lease (one-shot ticks,
     tests) it does nothing. A new long main-thread step must use it."""
@@ -2999,8 +3026,13 @@ def _do_open_unwrapped(ctx: _Ctx, state: dict) -> StepResult:
                 return res
             elsewhere = git.worktree_for_branch(root, branch)
             if elsewhere is not None and elsewhere == worktree.resolve():
-                res.error = _refresh_resumed_checkout(root, worktree, branch, pcfg, base,
-                                                      state, res)
+                problem = _refresh_resumed_checkout(root, worktree, branch, pcfg, base,
+                                                    state, res)
+                if isinstance(problem, _Conflict):
+                    problem = (f"rebase of {branch} onto {problem.start} "
+                               f"({problem.target_sha[:12]}) conflicts in "
+                               f"{', '.join(problem.paths)}. Rebase in {worktree}, then resume.")
+                res.error = problem
                 if res.error:
                     return res
                 repo["head"] = git.rev_parse(worktree)
@@ -3169,15 +3201,26 @@ def _open_start(root: Path, pcfg: dict, base: str) -> str:
     return f"{remote}/{base}"
 
 
+@dataclass(frozen=True)
+class _Conflict:
+    """A base update's rebase conflicted: the branch is back at `pre_head` (SPEC-0775)."""
+    paths: tuple
+    start: str
+    target_sha: str
+    pre_head: str
+
+
 def _refresh_resumed_checkout(root: Path, worktree: Path, branch: str, pcfg: dict, base: str,
-                              state: dict, res: StepResult) -> str | None:
+                              state: dict, res: StepResult, *, start: str | None = None,
+                              when: str = "open") -> "str | _Conflict | None":
     """SPEC-0668: bring an existing checkout up to date before its next step. A branch that
     lacks the start ref (`_open_start`) is rebased onto it; then, when the fork point is not
     the recorded `base_sha_at_open`, setup and regeneration run, and the sha is recorded only
     once both succeed, so a failed or interrupted one runs again at the next open. Returns
-    None, or why the open fails; git and setup failures raise."""
+    None, a `_Conflict`, or why the step fails; git and setup failures raise. SPEC-0775: the
+    `update` step passes its resolved `start`, and `when` names the caller in the finding."""
     repo = state["repo"]
-    start = _open_start(root, pcfg, base)
+    start = start or _open_start(root, pcfg, base)
     target_sha = git.rev_parse(root, start)
     mcfg = pcfg.get("merge") or {}
     if not git.is_ancestor(root, target_sha, branch):
@@ -3190,11 +3233,10 @@ def _refresh_resumed_checkout(root: Path, worktree: Path, branch: str, pcfg: dic
         rebased = git.rebase(worktree, target_sha,
                              regenerate=CL.effective_regenerate(mcfg, worktree))
         if not rebased.ok:
-            return (f"rebase of {branch} onto {start} ({target_sha[:12]}) conflicts in "
-                    f"{', '.join(rebased.conflicts)}. Rebase in {worktree}, then resume.")
+            return _Conflict(tuple(rebased.conflicts), start, target_sha, before)
         res.events_before.append(("finding", {
             "persona": "queue", "severity": "info", "gate": "rebase",
-            "title": f"campaign branch rebased onto {start} at open",
+            "title": f"campaign branch rebased onto {start} at {when}",
             "detail": f"{start} is {target_sha}; the branch was {behind} commit(s) behind; "
                       f"head {before} -> {rebased.head}",
             "files": []}))
@@ -3226,6 +3268,81 @@ def _run_worktree_setup(pcfg: dict, worktree: Path) -> bool:
             out = "\n".join(((r.stdout or "") + (r.stderr or "")).splitlines()[-20:])
             raise GitError([cmd], r.returncode, f"{cmd} exited {r.returncode}:\n{out}")
     return bool(cmds)
+
+
+def _do_update(ctx: _Ctx, state: dict) -> StepResult:
+    """SPEC-0775: bring a resumed campaign's branch onto the current base before the state's own
+    step. Serial, like the open step, and declared `busy` under a guarded kind, so `nw queue
+    stop` and `restart` wait for the rebase and the setup commands."""
+    with _busy(ctx.lease, "update", campaign=state["id"],
+               budget_s=events_settings(ctx.cfg)["open_budget_s"]):
+        return _do_update_unwrapped(ctx, state)
+
+
+def _do_update_unwrapped(ctx: _Ctx, state: dict) -> StepResult:
+    res = StepResult(state["id"], Step("update"), state["state"])
+    repo = state.setdefault("repo", {})
+    try:
+        pcfg = ctx.project(state)
+        root = Path(repo["root"])
+        base = repo.get("base") or pcfg.get("base") or "main"
+        worktree = Path(repo["worktree"])
+        branch = repo["branch"]
+        # nothing is aborted: a half-done operation may be a hand resolution
+        ops = git.operations_in_progress(worktree)
+        if ops:
+            res.error = f"an unfinished {' and '.join(ops)} in {worktree}: finish or abort it"
+        elif git.git(worktree, "ls-files", "-u").stdout.strip():
+            res.error = f"unmerged files in {worktree}: resolve or discard them"
+        elif git.head_ref(worktree) != f"refs/heads/{branch}":
+            res.error = f"{branch} is not checked out in {worktree}"
+        if res.error:
+            return res
+        start = _open_start(root, pcfg, base)
+        if not git.is_ancestor(root, git.rev_parse(root, start), branch) \
+                and git.status_porcelain_paths(worktree, untracked=False):
+            message = f"nw({state['id']}): leftover changes before base update"
+            trailer = ((pcfg.get("agents") or {}).get("commit_trailer") or "").strip()
+            sha = git.commit_tracked(worktree,
+                                     f"{message}\n\n{trailer}" if trailer else message)
+            if sha:
+                res.events_before.append(("commit", {"sha": sha, "message": message}))
+        problem = _refresh_resumed_checkout(root, worktree, branch, pcfg, base, state, res,
+                                            start=start, when="resume")
+        if isinstance(problem, _Conflict):
+            res.conflict = problem
+            repo["base_sha_at_open"] = None       # setup runs after the resolution
+        elif problem:
+            res.error = problem
+            return res
+        repo["head"] = git.rev_parse(worktree)
+    except (GitError, ValueError, OSError) as e:
+        res.error = getattr(e, "tail", None) or str(e)
+        res.config_error = isinstance(e, ProjectConfigError)
+    return res
+
+
+def _apply_update(ctx: _Ctx, state: dict, res: StepResult, events: list, finish) -> dict:
+    """SPEC-0775 harvest of a successful or conflicted `update` step."""
+    st = state["state"]
+    conflict = res.conflict
+    if conflict is None:
+        from_head = (state.get("base_update") or {}).get("from_head")
+        state["base_update"] = None
+        if st == "REVIEWING" and state["repo"].get("head") != from_head:
+            return finish("GATING", "base_updated")     # no review of a head no gate has seen
+        return finish(st, "base_updated")
+    park = {"reason": "rebase_conflict", "resume_to": st, "conflicts": list(conflict.paths),
+            "target": conflict.start, "target_sha": conflict.target_sha,
+            "pre_head": conflict.pre_head,
+            "detail": f"rebase onto {conflict.start} ({conflict.target_sha[:10]}) conflicts: "
+                      f"{', '.join(conflict.paths)}"}
+    outcome = _dispatch_resolver(ctx, state, res, park, events)
+    if outcome == "dispatched":
+        return finish(st, "resolve_dispatched")
+    park = _base_moving_park(state, park) if outcome == "runs_out" \
+        else _spent_resolver_park(state, park)
+    return finish("PARKED", park["reason"], park=park)
 
 
 def _do_open_merge(ctx: _Ctx, state: dict, res: StepResult) -> StepResult:
@@ -3406,10 +3523,10 @@ def _prepare_run(ctx: _Ctx, state: dict, persona: str, step: Step | None = None)
         from . import park_apply as PA
         req = replace(req, prompt=f"{req.prompt}\n\n{PA.review_section(cfg, state)}")
     budget = float(req.max_budget_usd)
-    if persona == "conflict_resolver" and (state.get("closing") or {}).get("resolve") is not None:
+    if persona == "conflict_resolver" and _resolver_record(state).get("resolve") is not None:
         # SPEC-0303: remember whether only the close allowance let this run start (plan_step is
         # pure); the apply appends the finding. `cost.cap_usd` is never touched.
-        state["closing"]["resolve"]["on_allowance"] = \
+        _resolver_record(state)["resolve"]["on_allowance"] = \
             _cap_blocks(state, profile, persona)[0] is not None
     with store.item_lock(cfg, cid):
         store.append_event(cfg, cid, "run.start", {
@@ -4358,7 +4475,7 @@ def _do_resolve(ctx: _Ctx, state: dict, step: Step, run_id: str, req, budget: fl
     res = StepResult(state["id"], step, state["state"], run_id=run_id, budget=budget)
     repo = state.get("repo") or {}
     worktree, branch = repo.get("worktree"), repo.get("branch")
-    rs = (state.get("closing") or {}).get("resolve") or {}
+    rs = _resolver_record(state).get("resolve") or {}
     pre_head = rs.get("pre_head")
     env_interrupt = False
     try:
@@ -4756,6 +4873,10 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
                       "sessions"):                               # SPEC-0556 (lean only)
                 if k in state:
                     current[k] = state[k]
+            # SPEC-0775: only these steps change it; any other step's snapshot may predate the
+            # resume that requested the update
+            if res.step.kind in ("update", "resolve") and "base_update" in state:
+                current["base_update"] = state["base_update"]
             if "judge_rework" in state:              # SPEC-0722: its commits and review count
                 current["applied_judgements"] = state.get("applied_judgements")
                 current["judge_rework"] = state["judge_rework"]
@@ -4840,7 +4961,8 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
         resume = {"open": "QUEUED", "implement": "IMPLEMENTING", "gate": "GATING",
                   "triage": "GATING", "review": "REVIEWING",
                   "divergence": "DIVERGENCE_TRIAGE",
-                  "resolve": "CLOSING", "write_spec": "SPEC_WRITING",
+                  "resolve": res.from_state, "update": res.from_state,
+                  "write_spec": "SPEC_WRITING",
                   "spec_review": "SPEC_REVIEW",
                   "finalize_split": "SPEC_WRITING"}.get(kind, "IMPLEMENTING")
         if kind in ("resolve", "spec_review") and res.run_id:    # run.start is on the ledger: close it, run or no run
@@ -4874,6 +4996,9 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
             or bool(state.get("judge_rework"))              # SPEC-0279, SPEC-0722
         return finish("SPEC_WRITING" if has_no_spec(state) or pending else "IMPLEMENTING",
                       "opened")
+
+    if kind == "update":
+        return _apply_update(ctx, state, res, events, finish)
 
     if kind == "review":
         return _apply_reviews(ctx, state, profile, counters, res, row, events, finish)
@@ -4915,7 +5040,7 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
             return row
         if kind == "resolve" and not (res.resolution or {}).get("verified") \
                 and _usage_paused(cfg, rr):
-            return finish("CLOSING", "usage_paused")
+            return finish(state["state"], "usage_paused")
         if kind == "divergence" and _usage_paused(cfg, rr):
             return finish("DIVERGENCE_TRIAGE", "usage_paused")
         if kind == "resolve":
@@ -5656,12 +5781,14 @@ def _ideas(cfg):
 
 
 def _dispatch_resolver(ctx: _Ctx, state: dict, res: StepResult, park: dict, events: list) -> str:
-    """SPEC-0221: a close rebase conflicted on non-generated paths. With budget left (and the
-    project not opted out) record `closing.resolve` and a finding, and stay CLOSING; the next
+    """SPEC-0221: a close (or base update, SPEC-0775) rebase conflicted on non-generated paths.
+    With budget left (and the project not opted out) record `resolve` in the resolver record
+    (`PS.resolver_key`) and a finding, and stay in the state; the next
     plan is the `resolve` step. Returns `"dispatched"`, or why not: `"failed_out"` (failed
     runs reached `MAX_RESOLVE_ATTEMPTS`), `"runs_out"` (runs reached `MAX_RESOLVE_RUNS`, SPEC-0303)
     or `"no"` (opt-out, missing heads, no merge base). Anything but `"dispatched"` parks."""
-    closing = dict(state.get("closing") or {"attempts": 0})
+    key = PS.resolver_key(state)
+    closing = dict(state.get(key) or {"attempts": 0})
     if int((closing.get("resolve_failed") or {}).get("n") or 0) >= MAX_RESOLVE_ATTEMPTS:
         return "failed_out"
     if int(closing.get("resolve_attempts") or 0) >= MAX_RESOLVE_RUNS:
@@ -5669,7 +5796,7 @@ def _dispatch_resolver(ctx: _Ctx, state: dict, res: StepResult, park: dict, even
     if (ctx.project(state).get("merge") or {}).get("resolver", True) is False:
         return "no"
     repo = state.get("repo") or {}
-    pre_head = getattr(res.prepared, "pre_head", "") or ""
+    pre_head = park.get("pre_head") or getattr(res.prepared, "pre_head", "") or ""
     target_sha = park.get("target_sha") or ""
     if not (pre_head and target_sha):
         return "no"
@@ -5680,7 +5807,7 @@ def _dispatch_resolver(ctx: _Ctx, state: dict, res: StepResult, park: dict, even
     closing["resolve"] = {"target": park.get("target"), "target_sha": target_sha,
                           "conflicts": list(park["conflicts"]), "pre_head": pre_head,
                           "fork": fork, "branch": repo.get("branch")}
-    state["closing"] = closing
+    state[key] = closing
     events.append(("finding", {
         "persona": "close", "severity": "info", "gate": "rebase",
         "title": "rebase conflict; resolver dispatched",
@@ -5691,22 +5818,24 @@ def _dispatch_resolver(ctx: _Ctx, state: dict, res: StepResult, park: dict, even
 def _base_moving_park(state: dict, park: dict) -> dict:
     """SPEC-0303: the park after `MAX_RESOLVE_RUNS` resolver runs, the last one verified: nothing
     failed, the base kept moving and conflicting again, so it is `base_moving` (routine,
-    SPEC-0302) and resumes to CLOSING. An earlier failed run is named in the detail."""
-    closing = state.get("closing") or {}
+    SPEC-0302) and resumes to the campaign's state (CLOSING at close). An earlier failed run
+    is named in the detail."""
+    closing = _resolver_record(state)
     failed = closing.get("resolve_failed") or {}
     verified = int(closing.get("resolve_attempts") or 0) - int(failed.get("n") or 0)
     detail = f"{park.get('target') or 'the base'} moved and conflicted again after {verified} " \
              f"verified resolutions"
     if failed.get("n"):
         detail += f"; an earlier attempt failed: {failed.get('last')}"
-    return {"reason": "base_moving", "detail": detail, "resume_to": "CLOSING"}
+    return {"reason": "base_moving", "detail": detail,
+            "resume_to": state.get("state") or "CLOSING"}
 
 
 def _spent_resolver_park(state: dict, park: dict) -> dict:
     """The park detail after resolver runs were used up (a real failure, or a refusal): failed
     attempts are reported with the last failure, and a verified last run that the base overtook
     after an earlier failure says so, so the conductor knows which it was."""
-    closing = state.get("closing") or {}
+    closing = _resolver_record(state)
     used = int(closing.get("resolve_attempts") or 0)
     if not used:
         return park
@@ -5723,19 +5852,20 @@ def _spent_resolver_park(state: dict, park: dict) -> dict:
 
 def _apply_resolve(state: dict, counters: dict, res: StepResult, rr, row: dict, events: list,
                    finish):
-    """SPEC-0221 harvest of a `resolve` step (not interrupted). Verified: clear
-    `closing.resolve`, record `rebase_resolved` and stay CLOSING for the normal close.
-    Otherwise a `major` finding; stay CLOSING with the same `resolve` while neither the failure
+    """SPEC-0221 harvest of a `resolve` step (not interrupted). Verified: clear the record's
+    `resolve`, record `rebase_resolved` and stay in the state for the normal close (or the
+    next `update`, SPEC-0775). Otherwise a `major` finding; stay with the same `resolve` while neither the failure
     budget (`MAX_RESOLVE_ATTEMPTS`) nor the run budget (`MAX_RESOLVE_RUNS`, SPEC-0303) is spent,
     else park `rebase_conflict`. A resolve step allowed only by the close allowance appends one
     info finding."""
-    closing = dict(state.get("closing") or {"attempts": 0})
+    key, st = PS.resolver_key(state), state["state"]
+    closing = dict(state.get(key) or {"attempts": 0})
     rs = closing.get("resolve") or {}
     info = res.resolution or {}
     verdict = rr.verdict if isinstance(rr.verdict, dict) else {}
     closing["resolve_attempts"] = used = int(closing.get("resolve_attempts") or 0) + 1
     closing["resolve_last_verified"] = bool(info.get("verified"))
-    state["closing"] = closing
+    state[key] = closing
     if rs.get("on_allowance"):              # SPEC-0303: the plain cap would have refused this run
         events.append(("finding", {
             "persona": "close", "severity": "info", "gate": "rebase",
@@ -5763,7 +5893,7 @@ def _apply_resolve(state: dict, counters: dict, res: StepResult, rr, row: dict, 
                                     for c in info["superseded"]),
                 "files": info.get("superseded_files") or []}))
         state.setdefault("repo", {})["head"] = head
-        return finish("CLOSING", "rebase_resolved")
+        return finish(st, "rebase_resolved")
     why = str(verdict.get("summary") or "").strip() or str(info.get("failed") or "not resolved")
     if verdict.get("summary") and info.get("failed"):
         why += f" [{info['failed']}]"
@@ -5777,10 +5907,10 @@ def _apply_resolve(state: dict, counters: dict, res: StepResult, rr, row: dict, 
                         if questions else ""),
         "files": list(rs.get("conflicts") or [])}))
     if int(closing["resolve_failed"]["n"]) < MAX_RESOLVE_ATTEMPTS and used < MAX_RESOLVE_RUNS:
-        return finish("CLOSING", "resolve_failed")
+        return finish(st, "resolve_failed")
     paths = ", ".join(rs.get("conflicts") or [])
     return finish("PARKED", "rebase_conflict", park={
-        "reason": "rebase_conflict", "resume_to": "CLOSING",
+        "reason": "rebase_conflict", "resume_to": st,
         "detail": f"rebase onto {rs.get('target')} ({str(rs.get('target_sha'))[:10]}) conflicts: "
                   f"{paths} (resolver: {used} attempts, last: {why})"})
 
@@ -7436,7 +7566,7 @@ def _gate_starts(ctx: _Ctx, pool: StepPool, busy: list, admitted_ids: set, flyin
     ledger note) and its gate starts now as a normal one, unless an exclusive gate is running."""
     sides: dict = {}                          # SPEC-0667: the rules apply to each side apart
     for s in busy:
-        if s.get("state") == "GATING" and s["id"] not in admitted_ids and s["id"] not in flying:
+        if _awaits_gate(s) and s["id"] not in admitted_ids and s["id"] not in flying:
             sides.setdefault(_side_of(ctx, pool, s, "gate"), []).append(s)
     import datetime as dt
     now = dt.datetime.now().astimezone()
@@ -7553,7 +7683,7 @@ def _expire_exclusive(ctx: _Ctx, pool: StepPool, st: dict, now, wait_max: int,
 def _exclusive_held(ctx: _Ctx, pool: StepPool, busy: list, side: str = "local") -> list:
     """Ids of the exclusive re-gates of `side` pending or running (SPEC-0507, SPEC-0667), oldest
     first: while any, a close of that side that re-gates does not start either."""
-    held = [s for s in busy if s.get("state") == "GATING" and gate_exclusive(s)
+    held = [s for s in busy if _awaits_gate(s) and gate_exclusive(s)
             and _side_of(ctx, pool, s, "gate") == side]
     running = {cid for cid, ex, s in _gate_flights(ctx, pool) if ex and s == side}
     return sorted({s["id"] for s in held} | running)
@@ -7566,7 +7696,7 @@ def _local_gate_blockers(ctx: _Ctx, pool: StepPool, busy: list) -> list:
     now = dt.datetime.now().astimezone()
     wait_max = exclusive_wait_max_s(ctx.cfg)
     running = {cid for cid, ex, side in _gate_flights(ctx, pool) if ex and side == "local"}
-    pending = {s["id"] for s in busy if s.get("state") == "GATING" and gate_exclusive(s)
+    pending = {s["id"] for s in busy if _awaits_gate(s) and gate_exclusive(s)
                and s["id"] not in pool.flights and exclusive_waited_s(s, now) <= wait_max
                and _side_of(ctx, pool, s, "gate") == "local"}
     return sorted(running | pending)
@@ -7600,7 +7730,7 @@ def _note_gate_deferred(ctx: _Ctx, pool: StepPool, st: dict, busy: list = ()) ->
     side = _side_of(ctx, pool, st, "gate")                  # SPEC-0667: name its side only
     flights = [f for f, _ex, s in _gate_flights(ctx, pool) if s == side]
     ahead = [s["id"] for s in sorted(busy, key=_exclusive_key)
-             if s["id"] != cid and s.get("state") == "GATING" and gate_exclusive(s)
+             if s["id"] != cid and _awaits_gate(s) and gate_exclusive(s)
              and _exclusive_key(s) < _exclusive_key(st) and _side_of(ctx, pool, s, "gate") == side]
     text = (f"exclusive re-gate waiting: {len(flights)} gate step(s) in flight "
             f"({_flight_list(flights)})")
@@ -7870,7 +8000,7 @@ def _sentinel_step(ctx: _Ctx, pool: StepPool, busy: list) -> str | None:
         return _cadence_start(ctx, pool, project, job, pcfg, why, awaited=True)
     candidates = SN.projects(cfg)
     flying = pool.ids()
-    if any(s.get("state") == "GATING" and s["id"] not in flying for s in busy):
+    if any(_awaits_gate(s) and s["id"] not in flying for s in busy):
         return None
     if gate_slots.occupancy(cfg).get("waiting"):
         return None
@@ -8801,9 +8931,10 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
             if row:
                 report.steps.append(row)
             continue
-        if step.kind == "open":
+        if step.kind in ("open", "update"):
             ctx.progress()
-            report.steps.append(_apply(ctx, st, _do_open(ctx, st)))
+            do = _do_open if step.kind == "open" else _do_update     # SPEC-0775
+            report.steps.append(_apply(ctx, st, do(ctx, st)))
             continue
         # SPEC-0750: a close behind a running one of its repository waits for that, drain or not
         behind = step.kind == "close" and bool(_repo_root(st)) \
@@ -10413,12 +10544,12 @@ def detach_runner(cfg, argv, log_path, *, timeout_s=15, popen=subprocess.Popen,
         time.sleep(0.2)
 
 
-GUARDED_BUSY = ("open", "close")
+GUARDED_BUSY = ("open", "close", "update")
 
 
 def close_guard(status: dict, now=None) -> dict | None:
-    """The lease's `busy` when a SIGTERM must wait (SPEC-0291): an `open` or `close` step
-    within `since + budget_s` (a killed close can leave the main checkout mid-merge, a killed
+    """The lease's `busy` when a SIGTERM must wait (SPEC-0291): an `open`, `close` or `update`
+    (SPEC-0775: it rebases and runs setup) step within `since + budget_s` (a killed close can leave the main checkout mid-merge, a killed
     open a half-built worktree). An unparseable `since` counts as guarded. Else None."""
     busy = (status or {}).get("busy")
     if not isinstance(busy, dict) or busy.get("kind") not in GUARDED_BUSY:
@@ -14179,6 +14310,7 @@ def _waive_spec_review_finish(cfg, campaign, *, by: str, park_key, request, busy
         _drop_decision_request(cfg, st)
         st["park"] = None
         st.pop("park_requested", None)
+        _request_base_update(st, "IMPLEMENTING")                # SPEC-0775
         st = _enter_slot_or_wait(cfg, st, "IMPLEMENTING", "spec_accepted", by=by,
                                  extra_events=extra, busy=busy, slots=slots)
         from . import escalations as ESC
@@ -14495,6 +14627,7 @@ def apply_resume(cfg, plan: dict, *, busy=None, slots=None) -> dict:
         st["park"] = None
         st.pop("park_requested", None)
         st.pop("gate_retry_pending", None)          # SPEC-0293: a resumed gate run is no retry
+        _request_base_update(st, plan["to"])        # SPEC-0775: in this same locked write
         ev = ("resume", {"to": plan["to"], "note": plan.get("note") or plan.get("event_note"),
                          "cap_usd": plan.get("raise_cap"), "loops_reset": bool(plan.get("reset_loops"))})
         st = _enter_slot_or_wait(cfg, st, plan["to"], "resumed", by=by,
@@ -14503,6 +14636,29 @@ def apply_resume(cfg, plan: dict, *, busy=None, slots=None) -> dict:
         from . import escalations as ESC            # SPEC-0232: after the transition succeeded
         ESC.withdraw_for_campaign(cfg, cid, f"campaign resumed by {by}", by)
         return st
+
+
+def _request_base_update(st: dict, to: str) -> None:
+    """SPEC-0775: a resume of an opened campaign into `to` brings its branch onto the base
+    first. A record left by a parked attempt keeps its `from_head` and gets fresh resolver
+    fields, as a new entry into CLOSING does."""
+    if to not in BASE_UPDATE_STATES:
+        return                              # CLOSING / QUEUED clear it on entry
+    worktree = (st.get("repo") or {}).get("worktree")
+    previous = st.get("base_update") or {}
+    if st.get("kind") in ("merge", "split", "revert", *RM.RED_KINDS) or not worktree \
+            or not (Path(worktree) / ".git").exists():
+        if previous:
+            st["base_update"] = None
+        return
+    from_head = previous.get("from_head")
+    if not previous:
+        try:
+            from_head = git.rev_parse(worktree)
+        except (GitError, OSError):
+            from_head = None                # unknown: a REVIEWING campaign is gated again
+    st["base_update"] = {"from_head": from_head, "resolve": None, "resolve_attempts": 0,
+                         "resolve_failed": None, "resolve_last_verified": False}
 
 
 def _reset_spec_write(cfg, st: dict) -> None:

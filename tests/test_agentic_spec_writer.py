@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 import waits
-from test_agentic_e2e import _git, _write, make_cfg, make_repo, script
+from test_agentic_e2e import _git, _write, make_cfg, make_repo, run_update, script
 from test_agentic_idea_campaign import add_idea_campaign, capture, idea
 from nightwright import org_write as OW
 from nightwright import spec_numbers as SN
@@ -151,7 +151,10 @@ def ledger(cfg, cid, *types):
 
 
 def resume(cfg, cid, **kw):
-    return Q.apply_resume(cfg, Q.plan_resume(cfg, cid, **kw))
+    """Resume, then run the branch update that the resume plans (SPEC-0775)."""
+    Q.apply_resume(cfg, Q.plan_resume(cfg, cid, **kw))
+    run_update(cfg, cid)
+    return S.read_state(cfg, cid)
 
 
 def wrote(tmp_path, monkeypatch, extra_entries=(), **kw):

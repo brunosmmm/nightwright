@@ -12,6 +12,7 @@ import yaml
 from click.testing import CliRunner
 
 import waits
+from test_agentic_e2e import run_update
 
 from nightwright.agentic import auto_decisions as AD
 from nightwright.agentic import decisions as DEC
@@ -133,6 +134,7 @@ class World:
         return st
 
     def tick(self, runner, **kw):
+        run_update(self.cfg, CID)              # SPEC-0775: planned by a judgement's resume
         report = Q.tick(self.cfg, runner=runner, **kw)
         assert not report.errors, report.errors
         return runner

@@ -19,6 +19,7 @@ from pathlib import Path
 from . import lease as L
 from . import queue as Q
 from . import store
+from .personas import resolver_key
 
 SCHEMA = "nw.queue.restart.v1"
 PHASES = ("drain", "stop", "park", "resume", "start")
@@ -29,9 +30,10 @@ MARK = "nw queue restart"
 
 
 def _parks(st: dict) -> bool:
-    """Whether the restart parks `st`. SPEC-0750: not a CLOSING campaign whose conflict resolver
-    is next or running: that persona run is adopted like any other."""
-    return st.get("state") in PARK_STATES and not (st.get("closing") or {}).get("resolve")
+    """Whether the restart parks `st`. SPEC-0750: not a campaign whose conflict resolver is next
+    or running (CLOSING, or a GATING base update, SPEC-0775): that persona run is adopted like
+    any other."""
+    return st.get("state") in PARK_STATES and not (st.get(resolver_key(st)) or {}).get("resolve")
 
 
 _DROP_ENV = (L.HANDOVER_ENV, Q.RUNNER_LOG_ENV)

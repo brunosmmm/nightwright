@@ -2,7 +2,7 @@
 id: SPEC-0775
 title: A resume updates a parked campaign's branch
 short_title: "A resume updates the parked branch"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -172,32 +172,32 @@ or ledger event type.
 
 ## Acceptance criteria
 
-- [ ] A resume of an opened campaign into each of the six states, also after a spec-review waiver,
+- [x] A resume of an opened campaign into each of the six states, also after a spec-review waiver,
       sets `base_update`, and the next planned step is `update`. The same holds after a wait for a
       slot.
-- [ ] A resume into `CLOSING` or `QUEUED`, of a `merge`, `split`, `revert` or red-main campaign, or
+- [x] A resume into `CLOSING` or `QUEUED`, of a `merge`, `split`, `revert` or red-main campaign, or
       without a checkout on disk, sets no `base_update` and behaves as before.
-- [ ] A behind branch is rebased before the state's step, keeps the campaign commits, runs setup
+- [x] A behind branch is rebased before the state's step, keeps the campaign commits, runs setup
       and regeneration, sets `base_sha_at_open`, and the ledger holds a finding with the behind
       count and the old and new heads. Under `pr` it lands on the fetched `<remote>/<base>`.
-- [ ] A current branch is not rewritten, and setup does not run when `base_sha_at_open` equals the
+- [x] A current branch is not rewritten, and setup does not run when `base_sha_at_open` equals the
       fork point.
-- [ ] On a behind branch, uncommitted tracked changes are committed before the rebase with a
+- [x] On a behind branch, uncommitted tracked changes are committed before the rebase with a
       `commit` event, and untracked files are left as they were.
-- [ ] A conflict runs the resolver in the campaign's state; a verified result continues to that
+- [x] A conflict runs the resolver in the campaign's state; a verified result continues to that
       state's step with setup and regeneration done.
-- [ ] A conflict with the resolver opted out or failed out parks `rebase_conflict`, spent runs
+- [x] A conflict with the resolver opted out or failed out parks `rebase_conflict`, spent runs
       with a verified last one park `base_moving`, and the cost cap parks `cost_cap` under the
       same allowance as at close. Each has `resume_to` the state, and the branch is at the
       pre-rebase head.
-- [ ] A resolver running during an update is adopted by a new runner, and `nw queue restart` does
+- [x] A resolver running during an update is adopted by a new runner, and `nw queue restart` does
       not park that campaign. `nw queue stop` and `nw queue restart` wait for a running `update`
       step.
-- [ ] Leftover operation, failed fetch, failed setup and failed regeneration park `open_failed`
+- [x] Leftover operation, failed fetch, failed setup and failed regeneration park `open_failed`
       with `resume_to` the state; the next resume runs setup and regeneration again.
-- [ ] A `REVIEWING` target whose head changed is gated and then reviewed, also when an earlier
+- [x] A `REVIEWING` target whose head changed is gated and then reviewed, also when an earlier
       update attempt parked. An unchanged head goes straight to review.
-- [ ] `skills/nw-conduct/SKILL.md` states the four rules under *Skill*.
+- [x] `skills/nw-conduct/SKILL.md` states the four rules under *Skill*.
 
 ## Test plan
 
@@ -228,6 +228,37 @@ or ledger event type.
   SPEC-0303, SPEC-0750) and the SPEC-0768 refusal tests pass; the queue's gates run the fast, tui
   and integration suites.
 
+### Test record (2026-12-27)
+
+- `tests/test_queue_resume_update.py` (new): 35 passed.
+- `tests/test_skills.py`, `tests/test_queue_conflict_resolve.py`, `tests/test_queue_resume_worktree.py`,
+  the park, advisory-waiver and spec-writer families that share the changed helpers, and the test-tier
+  and spec-lint tests: 909 passed.
+- A wider run over the non-TUI test files that resume a campaign or name the open and resolver paths
+  found tests that expected the state's step on the first tick. After the helper `run_update` was
+  added for them, the six failing files were run again and passed.
+- In one run `tests/test_history_fixture.py` (untouched) went over its 20 s module budget on a
+  loaded machine.
+- `python3 tools/test_tiers.py --check` exits 0.
+- The TUI tier and the affected-test selection were left to gating. No manual verification before
+  merge; no live data dir or campaign worktree was used.
+
+### As shipped
+
+- `tests/test_queue_resume_update.py` is marked `integration`, not `fast`: it takes about 55 s, over
+  the 20 s module budget of a fast test (SPEC-0490).
+- The skill says "raw git (`merge`, `rebase` or `pull`)": the SPEC-0234 test forbids the text
+  `git merge` in the conductor skill, and that guard is kept.
+- The skill limits the conductor's own resume to a park whose only open matter is bringing the base
+  in; a park with another cause keeps its row (spec review finding).
+- `_apply` copies `base_update` from `update` and `resolve` steps only, so the snapshot of a run that
+  was already in flight cannot overwrite the record of a later resume.
+- The leftover commit carries the project's `agents.commit_trailer`, as resolver commits do.
+- Effect on SPEC-0722: a park-judge resume also updates the branch. When that rebases a behind branch,
+  a later undo of the judgement sees changes since the apply and parks `judgement_undone` (resume to
+  `GATING`) instead of restoring the replaced park. The undo itself is unchanged. One regeneration
+  test in `tests/test_park_rework.py` now brings its branch up to date first.
+
 ## Rollout / migration
 
 No data migration and no config. It takes effect when the runner restarts on the new code. A state
@@ -240,11 +271,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

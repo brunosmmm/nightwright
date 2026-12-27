@@ -343,7 +343,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0613](./specs/0613-flow-v5-artifact-dataflow-between-personas.md) Flow V5a: per-loop artifact dataflow summary on the review edges — done
   - [x] [SPEC-0614](./specs/0614-flow-v6-aggregate-flow-across-campaigns.md) Flow V6: aggregate flow across campaigns — done
   - [x] [SPEC-0716](./specs/0716-dashboard-pages-open-empty-after-a-quiet-spell.md) Dashboard: after a quiet spell, show the last data at once, marked as old — done
-- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (39/41 done · 6 breakdown open · 5 remainders open)
+- **[SPEC-0651](./specs/0651-nw-scheduling.md) — nw scheduling: what runs when, why work waits, and a better order** · accepted · (40/41 done · 6 breakdown open · 4 remainders open)
   - [x] [SPEC-0655](./specs/0655-a-runner-restart-after-a-merge-does-not-wait-for.md) A runner restart after a merge does not wait for remote sentinel and cadence jobs: the new runner re-attaches to them — done
   - [x] [SPEC-0664](./specs/0664-see-where-campaign-time-goes-working-against.md) See where campaign time goes: working against waiting, split by cause, per campaign and project — done
   - [x] [SPEC-0665](./specs/0665-split-scope-silently-disappears-when-the-queue-s.md) Split remainders are accounted: an epic cannot close over open scope — done
@@ -383,7 +383,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0772](./specs/0772-make-the-campaign-limit-real-count-only-campaigns.md) A campaign slot means Claude is working on it: a real limit, a cap on finished work waiting to merge, and counts that say what the rest are doing — done
   - [x] [SPEC-0773](./specs/0773-run-the-remote-worker-tests-before-merge-when-a.md) Every close that changes code runs the remote-worker tests before it merges — done (pending post-merge: AC7)
   - [x] [SPEC-0774](./specs/0774-a-correct-conflict-resolution-is-rejected-when.md) A correct conflict resolution is accepted when the campaign branch holds a merge commit — done
-  - [ ] [SPEC-0775](./specs/0775-a-resume-updates-a-parked-campaign-s-branch.md) A resume updates a parked campaign's branch — accepted
+  - [x] [SPEC-0775](./specs/0775-a-resume-updates-a-parked-campaign-s-branch.md) A resume updates a parked campaign's branch — done
   - [x] [SPEC-0776](./specs/0776-an-order-reports-a-queued-item-as-not-queued-when.md) An order judges a wait on a built idea by its open split-off parts — done
 - **[SPEC-0676](./specs/0676-work-identity.md) — Every item shows its project, epic, idea and spec, from one checked record** · done · (21/21 done)
   - [x] [SPEC-0677](./specs/0677-one-checked-record-of-project-epic-idea-spec-and.md) One resolver for project, epic, idea, spec and waits, with a check for broken links — done
@@ -447,7 +447,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0771](./specs/0771-a-spec-writer-survives-a-runner-restart.md) | A spec writer keeps running through a runner restart | feature | in-progress | — | 2026-12-27 |
-| [SPEC-0775](./specs/0775-a-resume-updates-a-parked-campaign-s-branch.md) | A resume updates a parked campaign's branch | feature | accepted | M9: agentic workflow | 2026-12-27 |
 
 ## Done
 
@@ -1143,6 +1142,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0772](./specs/0772-make-the-campaign-limit-real-count-only-campaigns.md) | A campaign slot means Claude is working on it: a real limit, a cap on finished work waiting to merge, and counts that say what the rest are doing | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0773](./specs/0773-run-the-remote-worker-tests-before-merge-when-a.md) | Every close that changes code runs the remote-worker tests before it merges | feature | done (pending post-merge: AC7) | — | 2026-12-27 |
 | [SPEC-0774](./specs/0774-a-correct-conflict-resolution-is-rejected-when.md) | A correct conflict resolution is accepted when the campaign branch holds a merge commit | feature | done | — | 2026-12-27 |
+| [SPEC-0775](./specs/0775-a-resume-updates-a-parked-campaign-s-branch.md) | A resume updates a parked campaign's branch | feature | done | M9: agentic workflow | 2026-12-27 |
 | [SPEC-0776](./specs/0776-an-order-reports-a-queued-item-as-not-queued-when.md) | An order judges a wait on a built idea by its open split-off parts | feature | done | M9: agentic workflow | 2026-12-27 |
 
 ## Superseded / rejected

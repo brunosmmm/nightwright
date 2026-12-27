@@ -864,6 +864,12 @@ def _git_text(worktree, *args) -> str:
         return ""
 
 
+def resolver_key(state) -> str:
+    """SPEC-0775: the campaign state key holding the conflict resolver's record and counters:
+    `base_update` while a resumed campaign's branch is being updated, else `closing`."""
+    return "base_update" if state.get("base_update") else "closing"
+
+
 def resolve_context(state, resolve, project_cfg) -> dict:
     """Prompt values of the conflict resolver (SPEC-0221) from git reads in the worktree,
     which sits at `resolve["pre_head"]` (the close rebase was aborted). Every range starts at
@@ -975,7 +981,8 @@ def persona_extra(state, persona, project_cfg) -> dict | None:
         return {"divergence_input": json.dumps(payload, indent=2, sort_keys=True, default=str)}
     if persona != "conflict_resolver":
         return None
-    return resolve_context(state, (state.get("closing") or {}).get("resolve"), project_cfg)
+    return resolve_context(state, (state.get(resolver_key(state)) or {}).get("resolve"),
+                           project_cfg)
 
 
 RED_FIX_MARK = "RED-BASE FIX (no spec)"           # SPEC-0420: opens a fix-forward's "spec"

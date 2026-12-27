@@ -622,6 +622,8 @@ def test_undo_reruns_the_generated_files(world):
             "gates:\n  - {name: g, cmd: 'true', timeout_s: 30, required: true}\n"
             "merge:\n  policy: merge\n  regenerate:\n"
             f"    - {{path: gen.md, cmd: 'cp {REL} gen.md'}}\n")
+    # SPEC-0775: a behind branch is rebased at the judgement's resume, which undo counts as a change
+    _git(world.wt, "rebase", "-q", "main")
     world.judged()
     _commit(world.wt, "gen.md", TICKED)
     world.apply()
