@@ -153,8 +153,12 @@ and are never raised.
   `nw escalations show <id>`.
 - `human decision: yes`: it is the human's decision, wherever they gave it. Do what the chosen
   option (or the text, or the override) says, without asking again in chat.
-- `human decision: no`: never treat it as the human's. An auto or conductor answer on a
-  `recovery` / `judgment` record is applied as today. On a human-only record, do not carry it out.
+- `human decision: no`: never treat it as the human's, so it authorizes nothing that needs the
+  human's OK. On a `recovery` / `judgment` record every accepted answer (auto, conductor, steward
+  or agent session) is still applied as today, without asking the human. On a human-only record,
+  do not carry it out: open a new escalation and, when you are the carrier, record that as the
+  result. The two classes are those of `escalations.human_only`, so a topic-less `red_main` or
+  `worker_lost` record is in the first.
 - Limits: only what the chosen option says; a permanent deletion is still confirmed with the human;
   the skill's other limits (for example who pushes to `origin`) stay.
 - When you are the carrier, record the result with `nw escalations applied`, also when there was
@@ -201,7 +205,10 @@ first asked by the conductor or the queue. A steward `request` that names an ESC
       human; an applied one, one with a campaign, one answered before this spec, and
       `apply_remind_s: 0` mail nobody.
 - [ ] A reversal of an auto answer makes the record unapplied again.
-- [ ] `nw-steward` and `nw-conduct` contain each rule of Design §7, including the limits.
+- [ ] `nw-steward` and `nw-conduct` contain each rule of Design §7, including the limits, and
+      say that a `human decision: no` answer authorizes nothing that needs the human's OK while
+      every accepted answer on a `recovery` / `judgment` record is still applied without asking
+      the human.
 - [ ] The two product docs describe `applied`, `--carrier` and `apply_remind_s`.
 - [ ] (post-merge) A steward session carries out a dashboard answer without asking in chat and
       records it. Check: answer a steward's question without a campaign on the dashboard, then see
@@ -221,7 +228,9 @@ first asked by the conductor or the queue. A steward `request` that names an ESC
   - `tests/test_dashboard_inbox.py`: `awaiting_apply` entries and their absence from "Needs you".
   - `tests/test_dashboard_layout.py`: the "N to apply" fact and its list.
   - `tests/test_skills.py`: both skills name `nw escalations show`, `applied`, `--unapplied`, the
-    "without asking again" rule and the deletion limit.
+    "without asking again" rule and the deletion limit, and state that a `human decision: no`
+    answer authorizes nothing that needs the human's OK and that every accepted answer on a
+    `recovery` / `judgment` record is still applied without asking the human.
 - **Manual verification:** on a scratch data dir, `nw queue escalate --from steward:<P> … --yes`,
   answer it on the dashboard, check `show` and `list`, set `apply_remind_s: 1`, run
   `nw queue events --follow` and see one mail in the steward's inbox and none in the human's, then
