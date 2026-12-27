@@ -2743,9 +2743,15 @@ def attach(queue_group):
         new = (f"runner pid {start.get('pid')} started, log {start.get('log')}"
                if start.get("started")
                else f"runner pid {start.get('pid')} already holds the lease")
-        console.print(f"[green]✓[/] restart {result['id']}: {old}; parked "
+        refused = [s for s in result.get("skipped") or [] if s.get("refused")]    # SPEC-0768
+        mark = "[yellow]![/]" if refused else "[green]✓[/]"
+        left = f", left parked {len(refused)}" if refused else ""
+        console.print(f"{mark} restart {result['id']}: {old}; parked "
                       f"{len(result.get('parked') or [])}, resumed "
-                      f"{len(result.get('resumed') or [])}; {new}", highlight=False)
+                      f"{len(result.get('resumed') or [])}{left}; {new}", highlight=False)
+        for s in refused:
+            console.print(Text(f"left parked {s['campaign']}: {s['why']}\nafter the repair: "
+                               f"nw queue resume {s['campaign']}"), highlight=False)
 
     @queue_group.command("runner-log")
     @click.option("--tail", type=int, default=30, show_default=True,

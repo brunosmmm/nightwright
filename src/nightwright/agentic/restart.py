@@ -252,6 +252,21 @@ def _park(cfg, plan, *, by):
     plan["parked"], plan["skipped"] = parked, skipped
 
 
+def _leave_parked(cfg, plan, st, why: str, *, by) -> None:
+    """SPEC-0768: the resume of a restart park was refused. The reason goes on the park and the
+    ledger (once, also across `--continue`) and into the plan for the CLI to print."""
+    cid = st["id"]
+    text = f"{MARK} {plan['id']}: left parked: {why}"
+    if st["park"].get("detail") != text:
+        st["park"]["detail"] = text
+        store.write_state(cfg, cid, st)
+        store.append_event(cfg, cid, "note", {"text": text, "author": "queue"}, by=by)
+        Q.journal(cfg, "restart_resume_refused", campaign=cid, error=why)
+    plan["skipped"] = [s for s in plan.get("skipped") or [] if s["campaign"] != cid] + \
+        [{"campaign": cid, "state": "PARKED", "why": why, "refused": True}]
+    _save(cfg, plan)
+
+
 def _resume(cfg, plan, *, by):
     _no_runner(cfg, "resume")
     rid = plan["id"]
@@ -270,9 +285,7 @@ def _resume(cfg, plan, *, by):
             try:
                 Q._refuse_broken_worktree(st, to)           # SPEC-0768: it stays parked
             except ValueError as e:
-                Q.journal(cfg, "restart_resume_refused", campaign=cid, error=str(e))
-                plan.setdefault("skipped", []).append(
-                    {"campaign": cid, "state": "PARKED", "why": str(e)})
+                _leave_parked(cfg, plan, st, str(e), by=by)
                 continue
             st["park"] = None
             ev = ("resume", {"to": to, "note": f"{MARK} {rid}", "cap_usd": None,
@@ -280,6 +293,9 @@ def _resume(cfg, plan, *, by):
             st = Q._enter_slot_or_wait(cfg, st, to, "resumed", by=by, extra_events=[ev])
             done[cid] = {"campaign": cid, "resume_to": to, "state": st.get("state")}
             plan["resumed"] = list(done.values())
+            if plan.get("skipped"):              # repaired before a `--continue`
+                plan["skipped"] = [s for s in plan["skipped"]
+                                   if not (s["campaign"] == cid and s.get("refused"))]
             _save(cfg, plan)                     # per campaign: a crash resumes the rest only
     plan["resumed"] = list(done.values())
 

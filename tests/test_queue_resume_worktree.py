@@ -163,7 +163,8 @@ def test_a_conflicted_merge_or_rebase_refuses_every_target(world, kind, target):
     ("bisect", "unfinished bisect"), ("unmerged", "unmerged files")])
 def test_every_unfinished_operation_refuses(world, kind, name):
     BROKEN[kind](world.wt)
-    _refused(world, "IMPLEMENTING", name)
+    more = ("f.txt", "resolve and commit them, or discard them") if kind == "unmerged" else ()
+    _refused(world, "IMPLEMENTING", name, *more)
 
 
 @pytest.mark.parametrize("target", DIRTY_REFUSED)
@@ -319,5 +320,41 @@ def test_a_refused_restart_resume_stays_parked(world):
     plan = {"id": "R-1", "targets": [{"campaign": CID}]}
     R._resume(world.cfg, plan, by="human")
     assert store.read_state(world.cfg, CID)["state"] == "PARKED" and plan["resumed"] == []
-    assert [s["campaign"] for s in plan["skipped"]] == [CID]
-    assert _journaled(world.cfg, "restart_resume_refused")
+    R._resume(world.cfg, plan, by="human")                  # `--continue`: recorded once
+    assert [(s["campaign"], s["refused"]) for s in plan["skipped"]] == [(CID, True)]
+    assert len(_journaled(world.cfg, "restart_resume_refused")) == 1
+    notes = [e["text"] for e in store.read_ledger(world.cfg, CID, types=["note"])
+             if "left parked" in e["text"]]
+    assert len(notes) == 1 and "unfinished merge" in notes[0]
+    assert store.read_state(world.cfg, CID)["park"]["detail"] == notes[0]
+    _must(world.wt, "merge", "--abort")
+    R._resume(world.cfg, plan, by="human")
+    assert store.read_state(world.cfg, CID)["state"] == "CLOSING" and plan["skipped"] == []
+
+
+def test_the_restart_command_prints_a_campaign_it_left_parked(world, monkeypatch):
+    st = store.read_state(world.cfg, CID)
+    st.update(state="GATING", park=None, created_at="2026-01-01T00:00:00+00:00")
+    store.write_state(world.cfg, CID, st)
+    _dirty(world.wt)
+    monkeypatch.setattr(R, "_start", lambda cfg, plan, **kw: plan.update(
+        start={"started": True, "pid": 1, "log": "x.log"}))
+    r = CliRunner().invoke(cli, ["queue", "restart", "--yes"])
+    assert r.exit_code == 0, r.output
+    said = "".join(r.output.split())
+    assert "✓restart" not in said, r.output
+    for part in ("left parked 1", f"left parked {CID}", "worktree is dirty", "f.txt",
+                 f"nw queue resume {CID}"):
+        assert "".join(part.split()) in said, r.output
+
+
+def test_the_conduct_skill_states_the_refused_resume_rule():
+    text = (Path(__file__).resolve().parents[1] / "skills/nw-conduct/SKILL.md").read_text()
+    start = text.index("**A refused resume (SPEC-0768).**")
+    said = " ".join(text[start:].split("\n\n", 1)[0].split())
+    for rule in ("Do not retry it as it is",
+                 "Send the worktree repair (finish or abort the operation, commit or discard the "
+                 "changes) to a sub-agent, then resume.",
+                 "Where only tracked changes block, you may resume to `IMPLEMENTING` instead, if "
+                 "the park allows that target."):
+        assert rule in said

@@ -91,7 +91,10 @@ resumes. Where only tracked changes block, it may resume to `IMPLEMENTING` inste
   operation. A checkout counts as on disk when `<worktree>/.git` exists.
 - Two more paths leave `PARKED` without going through `apply_resume`, and are checked too: the
   `config_invalid` recovery in the tick (journals `config_resume_refused`) and the resume phase of
-  `nw queue restart` (journals `restart_resume_refused` and lists the campaign under `skipped`).
+  `nw queue restart` (journals `restart_resume_refused` and lists the campaign under `skipped`,
+  marked `refused`). A refused restart resume also puts the reason in the park detail and in a
+  ledger note, once per restart, and the command's output shows `!` instead of the green check,
+  counts the campaigns left parked and prints each with its reason and `nw queue resume <id>`.
 - A refused scheduled auto-resume takes the existing give-up path (`auto_resume_failed`). A refused
   cost-cap policy resume journals `cost_policy_resume_failed`, on every tick while it stays blocked.
 - In both waivers the spec file's uncommitted text is left to the waiver's own stricter dirty check,
@@ -148,7 +151,7 @@ resumes. Where only tracked changes block, it may resume to `IMPLEMENTING` inste
 
 ### Test record (2026-12-27)
 
-- `tests/test_queue_resume_worktree.py` (new, 46 tests): passed.
+- `tests/test_queue_resume_worktree.py` (new, 48 tests): passed.
 - Passed after the updates listed under *As shipped*: `test_park_apply`, `test_park_rework`,
   `test_agentic_spec_writer`, `test_agentic_spec_review_loop`.
 - Also passed, run as the existing resume, waiver, park-judge, restart, auto-resume and SPEC-0668

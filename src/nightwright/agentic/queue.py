@@ -130,7 +130,8 @@ PARK_REASONS = frozenset({
 # escalations (`human_decision`, SPEC-0232); everything else is the conductor's. SPEC-0547:
 # `main_dirty` is the conductor's (it plans and escalates; the human clears the checkout).
 PARK_OWNERS = {"main_not_on_base": "human", "human_decision": "human",
-               "restart": "human"}            # SPEC-0375: only a crashed restart leaves one
+               # SPEC-0375: only a crashed restart leaves one, or a refused resume (SPEC-0768)
+               "restart": "human"}
 
 
 ANSWERED_WHY = "Answered; the conductor applies it"      # SPEC-0704
