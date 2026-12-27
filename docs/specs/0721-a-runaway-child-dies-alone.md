@@ -2,7 +2,7 @@
 id: SPEC-0721
 title: "A runaway child process dies alone: a memory limit on local gates and persona runs, and a runner unit that survives an out-of-memory kill"
 short_title: Runaway child dies alone
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -106,14 +106,14 @@ that the state is unknown.
 
 ## Acceptance criteria
 
-- [ ] The rendered runner unit has `OOMPolicy=continue`, and a service with that policy stays
+- [x] The rendered runner unit has `OOMPolicy=continue`, and a service with that policy stays
       active when a child is OOM-killed.
-- [ ] A local gate over its limit is killed alone and reported `infra: "oom"`, naming the limit;
+- [x] A local gate over its limit is killed alone and reported `infra: "oom"`, naming the limit;
       a worker's gate is not wrapped.
-- [ ] A persona agent survives the OOM kill of a command it started.
-- [ ] Without a usable systemd user manager, gates and persona runs work as before.
-- [ ] A group kill, a timeout and `$VAR` in the command behave the same inside a scope.
-- [ ] `nw queue unit-failed` files no escalation when the runner comes back, and a true one when
+- [x] A persona agent survives the OOM kill of a command it started.
+- [x] Without a usable systemd user manager, gates and persona runs work as before.
+- [x] A group kill, a timeout and `$VAR` in the command behave the same inside a scope.
+- [x] `nw queue unit-failed` files no escalation when the runner comes back, and a true one when
       systemd gave up.
 
 ## Test plan
@@ -129,6 +129,27 @@ that the state is unknown.
   limit, logging the state each time the hook fires.
 - **Regression guard:** the fast, integration, tui and remote tiers on the worker.
 
+## As shipped
+
+Built as designed. Evidence, 2026-12-27, systemd 262, nothing allocated above 300 MB:
+
+- Service, child over a 100 MB limit: with `OOMPolicy=stop` the unit ended `failed`, `oom-kill`;
+  with `continue` it stayed `active` and its shell reported child exit 137. A `daemon-reload`
+  changes the policy of a running unit.
+- Throwaway unit with `StartLimitBurst=3`: `OnFailure=` fired four times, three with
+  `activating` / `auto-restart` and the last with `failed` / `start-limit-hit`.
+- `tests/test_local_memory.py` and `tests/test_runner_unit.py`: 42 passed on the laptop, the
+  real-systemd tests included.
+- Worker: fast tier green (GATEJOB-5204), tui green (GATEJOB-5206). Integration (GATEJOB-5205) had
+  10 failures and remote (GATEJOB-5207) 9. The six files involved, run again on the base
+  `147f0447` (GATEJOB-5211) and on this branch (GATEJOB-5212), fail in the same 17 tests on both.
+  The other two, `test_history_perf` (a time budget, 34.9 s of 30 s) and
+  `test_dashboard_http_readonly` (a temp file that vanished), passed in both reruns.
+
+Known limits: when the kernel picks the persona agent itself rather than its command, the run ends
+as an ordinary external kill, not as out of memory. A close gate that runs out of memory still goes
+to triage, as one on a worker does (SPEC-0515); its tail names the limit.
+
 ## Rollout / migration
 
 After the merge run `nw queue install` once. It rewrites both unit files, reloads systemd and
@@ -142,11 +163,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

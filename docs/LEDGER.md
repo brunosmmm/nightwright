@@ -98,7 +98,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0156](./specs/0156-architecture-and-lifecycle-pages.md) Architecture and lifecycle pages — done
   - [x] [SPEC-0157](./specs/0157-agent-surface-guide-schemas-skills-map-json.md) Agent surface guide: schemas, skills map, JSON recipes — done
   - [x] [SPEC-0158](./specs/0158-outbound-multi-project-depth-and-wave-c-captures.md) Outbound/multi-project depth and Wave C captures — done
-- **[SPEC-0169](./specs/0169-mini-agentic-workflow-queue-campaigns-headless.md) — Mini agentic workflow: queue, campaigns, headless personas, conductor** · accepted · (109/111 done · 25 breakdown open)
+- **[SPEC-0169](./specs/0169-mini-agentic-workflow-queue-campaigns-headless.md) — Mini agentic workflow: queue, campaigns, headless personas, conductor** · accepted · (110/111 done · 25 breakdown open)
   - [x] [SPEC-0170](./specs/0170-per-project-config-wt-project-yaml-and-wt.md) Per-project config .wt/project.yaml and wt projects config|init — done
   - [x] [SPEC-0171](./specs/0171-workflow-profiles-campaign-store-ledger-locks-and.md) Workflow profiles, campaign store, ledger, locks and wt campaign commands — done
   - [x] [SPEC-0172](./specs/0172-git-worktree-and-branch-operations-for-campaigns.md) Git worktree and branch operations for campaigns (gitops) — done
@@ -209,7 +209,7 @@ progress. This is the single place to see *what has been decided* and *what is i
   - [x] [SPEC-0483](./specs/0483-runner-under-a-systemd-user-unit.md) The queue runner runs under a systemd user unit and resolves its own credentials — done
   - [x] [SPEC-0487](./specs/0487-cli-persona-runs-execute-in-the-runner.md) CLI persona runs execute in the runner, which holds the credentials — done
   - [x] [SPEC-0688](./specs/0688-triager-sorts-every-minor-finding.md) Review triager sorts every minor finding: fix now, later or waive — done
-  - [ ] [SPEC-0721](./specs/0721-a-runaway-child-dies-alone.md) A runaway child process dies alone: a memory limit on local gates and persona runs, and a runner unit that survives an out-of-memory kill — accepted
+  - [x] [SPEC-0721](./specs/0721-a-runaway-child-dies-alone.md) A runaway child process dies alone: a memory limit on local gates and persona runs, and a runner unit that survives an out-of-memory kill — done
 - **[SPEC-0298](./specs/0298-agentic-mvp-cheap-durable-quiet-conductor.md) — Agentic MVP: a cheap, durable, quiet conductor on a second project** · done · (17/17 done)
   - [x] [SPEC-0299](./specs/0299-conductor-cost-measurement.md) Conductor cost measurement: session registry, `wt queue conductor-cost`, conductor share in the export — done
   - [x] [SPEC-0300](./specs/0300-quiet-conductor-follower-digest.md) Quiet conductor: the conductor follower holds informational events, prints a digest, and counts wakeups — done
@@ -410,7 +410,6 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0697](./specs/0697-queue-side-reads-are-incremental.md) | Queue reads: terminal campaign index and incremental evidence caches | feature | in-progress | — | 2026-12-26 |
 | [SPEC-0711](./specs/0711-ideas-page-in-the-web-dashboard.md) | Ideas page in the web dashboard: every idea in full detail | epic | accepted | M9: agentic workflow | 2026-12-26 |
 | [SPEC-0714](./specs/0714-all-test-suites-in-parallel-at-every-close.md) | Every close that changes code runs the fast, tui and integration suites in parallel, and reruns only failing tests once | feature | in-progress | M9: agentic workflow | 2026-12-26 |
-| [SPEC-0721](./specs/0721-a-runaway-child-dies-alone.md) | A runaway child process dies alone: a memory limit on local gates and persona runs, and a runner unit that survives an out-of-memory kill | feature | accepted | M9: agentic workflow | 2026-12-27 |
 
 ## Done
 
@@ -1049,6 +1048,7 @@ progress. This is the single place to see *what has been decided* and *what is i
 | [SPEC-0717](./specs/0717-roadmap-page-add-to-queue-on-idea-blocks-and.md) | Roadmap page: Add to queue on idea blocks and group ideas | feature | done | — | 2026-12-27 |
 | [SPEC-0718](./specs/0718-a-question-to-a-steward-nobody-is-running-for-is.md) | A park question a steward does not answer goes to the human | feature | done | — | 2026-12-27 |
 | [SPEC-0719](./specs/0719-applying-park-judgements-an-optional-auto-mode.md) | Applying park judgements by hand: apply and undo the park judge's implement and defer choices | feature | done | — | 2026-12-27 |
+| [SPEC-0721](./specs/0721-a-runaway-child-dies-alone.md) | A runaway child process dies alone: a memory limit on local gates and persona runs, and a runner unit that survives an out-of-memory kill | feature | done | M9: agentic workflow | 2026-12-27 |
 
 ## Superseded / rejected
 
