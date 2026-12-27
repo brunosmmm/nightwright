@@ -36,6 +36,7 @@ from pathlib import Path
 
 import yaml
 
+from .. import pictures
 from .. import spec_links as SL
 from ..spec_links import NONE, link_value, missing_link_keys, raw_value
 from .. import specs as SP
@@ -6245,6 +6246,10 @@ def _commit_accept(ctx: _Ctx, state: dict, rnd, *, after_revision: bool = False)
     try:
         snap = {"head_before": git.rev_parse(worktree), "path": rel,
                 "untracked_before": SW.untracked(worktree)}
+        # SPEC-0787: also covers a spec no queue writer wrote
+        broken = pictures.read((worktree / rel).read_text(encoding="utf-8"))[1]
+        if broken:
+            raise ValueError(" ".join(broken))
         SP.set_spec_status(worktree / rel, "accepted")
         problems, generated = SW.regenerate(worktree, regen, snap)
         if problems:

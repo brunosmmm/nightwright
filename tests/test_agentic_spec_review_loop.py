@@ -964,3 +964,23 @@ def test_an_adopted_review_without_a_start_snapshot_retries(tmp_path, monkeypatc
     assert park["reason"] == "spec_review_exhausted" and park["resume_to"] == "SPEC_REVIEW"
     assert "no start snapshot" in park["detail"]
     assert not reviews(cfg, cid)
+
+
+# ---- SPEC-0787: a broken nw-picture block --------------------------------------------------------
+
+def test_an_approved_spec_with_a_broken_picture_block_is_not_accepted(tmp_path, monkeypatch):
+    cfg, repo, iid, cid = begin(tmp_path, monkeypatch, [reviewed()])
+    wt = wtree(cfg, cid)
+    # a spec no queue writer wrote: the block is committed behind the writer's validation
+    path = wt / SPEC
+    path.write_text(path.read_text() + "\n```nw-picture\npart: Queue\n```\n")
+    _git(wt, "commit", "-qam", "a hand edit")
+    head = _git(wt, "rev-parse", "HEAD")
+    Q.tick(cfg)
+    park = parked(cfg, cid)
+    assert park["reason"] == "spec_review_exhausted"
+    assert "accept failed: nw-picture block at line" in park["detail"], park["detail"]
+    assert "status: proposed" in path.read_text()
+    assert _git(wt, "rev-parse", "HEAD") == head
+    assert _git(wt, "status", "--porcelain", "--untracked-files=no") == ""
+    assert not ledger(cfg, cid, "spec_accepted")

@@ -16,10 +16,12 @@ from pathlib import Path
 
 from ... import fileindex, project_colors
 from ... import ideas_board as B
+from ... import pictures
 from ...idea_desk import _dedupe_idea_tasks, idea_facts
 from ...ideas_queue import idea_key
 from ...identity import CONFLICT, NONE, UNKNOWN, Index
 from ...org import load_tasks
+from ...org_markup import from_org_body
 from ...report import _idea_freshness_key
 from .ideas import BUILD_SCHEMA, DETAIL_SCHEMA, LIST_SCHEMA
 
@@ -142,6 +144,24 @@ def _question(q) -> dict:
     return out
 
 
+def _picture(item, summary) -> dict | None:
+    """SPEC-0787: the content of the linked spec's `nw-picture` block, else of the idea's sketch.
+    A broken spec block gives nothing rather than the sketch."""
+    info = item.link.info if item.link else None
+    if info is not None and info.path is not None and info.status != "rejected":
+        try:
+            content, problems = pictures.read(info.path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            return None
+        if content is not None:
+            stage = "built" if info.status in ("done", "shipped") else "planned"
+            return {"source": "spec", "stage": stage, **content}
+        if problems:
+            return None
+    content, _ = pictures.read(from_org_body(summary))
+    return content and {"source": "sketch", "stage": "sketch", **content}
+
+
 def _detail(row, item, facts, records, waited_on_by) -> dict:
     questions = facts.get("question_items") or []
     resolved = [q for q in questions if q.get("state") == "resolved"]
@@ -164,6 +184,9 @@ def _detail(row, item, facts, records, waited_on_by) -> dict:
         "prerequisites": _prerequisites(records),
         "waited_on_by": waited_on_by,
     })
+    picture = _picture(item, facts.get("summary") or "")
+    if picture:
+        doc["picture"] = picture
     return doc
 
 

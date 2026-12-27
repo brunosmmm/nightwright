@@ -2604,3 +2604,23 @@ def test_an_older_schema_is_not_asked_for_lines_it_refuses(tmp_path, schema, ref
              "split": {"k": 1, "n": 1, "original": "SPEC-0005",
                        "parts": [{"title": "A", "scope": "alpha"}]}}
     assert "`parent:" not in SW.write_rules("split", split, None, None)
+
+
+# ---- SPEC-0787: the nw-picture block -------------------------------------------------------------
+
+@pytest.mark.parametrize("mode", [None, "amend", "split"])
+def test_the_writer_validation_reports_a_broken_picture_block(monkeypatch, tmp_path, mode):
+    from nightwright.agentic import spec_write as SW
+
+    for name in ("_schema_problems", "_front_matter_problems", "_amend_problems",
+                 "_split_problems", "_remainder_problems"):
+        monkeypatch.setattr(SW, name, lambda *a, **kw: [])
+    spec_write = {"mode": mode, "expected_fm": {}} if mode else None
+
+    def check(body):
+        text = _spec_md(2, "IDEA-1", extra_body=f"```nw-picture\n{body}\n```")
+        return SW._content_problems(tmp_path, text, "SPEC-0002", "IDEA-1", spec_write)
+
+    assert check("part: Queue\npicture: none") == []
+    (problem,) = check("part: Queue\npicture: some")
+    assert problem.startswith("nw-picture block at line ") and "can only be `none`" in problem

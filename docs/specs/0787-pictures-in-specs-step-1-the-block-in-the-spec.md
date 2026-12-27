@@ -2,7 +2,7 @@
 id: SPEC-0787
 title: "Pictures in specs, step 1: the block in the spec text and its check"
 short_title: "Picture block and its check"
-status: accepted
+status: done
 owner: user
 created: 2026-12-27
 updated: 2026-12-27
@@ -193,23 +193,23 @@ inside an outer fence.
 
 ## Acceptance criteria
 
-- [ ] `read` returns the content of a valid block of each of the three types, of a two-picture block and of
+- [x] `read` returns the content of a valid block of each of the three types, of a two-picture block and of
       `picture: none`, and returns no content and no problem for text without a block.
-- [ ] Each of these is a problem: an unknown `type`; a title, name, `says` or link label over its limit; a count outside its
+- [x] Each of these is a problem: an unknown `type`; a title, name, `says` or link label over its limit; a count outside its
       range (including three pictures); a link or step end that does not exist or a link from a name to itself; a duplicate
       name; an unknown key, with the looks message for `color`, `size` and `position`; both or neither of `picture` and
       `pictures`; invalid YAML; an unclosed block; a second block in one place.
-- [ ] A block under As shipped is the effective one, and a `nw-picture` fence inside a longer fence is ignored.
-- [ ] The queue's writer validation reports a broken block, and the accept step leaves such a spec `proposed` with no commit.
-- [ ] `tools/spec_lint.py` fails on an internal spec with a broken block, `nw spec lint` reports error `picture` for an
+- [x] A block under As shipped is the effective one, and a `nw-picture` fence inside a longer fence is ignored.
+- [x] The queue's writer validation reports a broken block, and the accept step leaves such a spec `proposed` with no commit.
+- [x] `tools/spec_lint.py` fails on an internal spec with a broken block, `nw spec lint` reports error `picture` for an
       outbound one, and specs without a block lint as before.
-- [ ] `nw idea explore --summary` stores a valid sketch so that it reads back with the same content, and refuses a broken
+- [x] `nw idea explore --summary` stores a valid sketch so that it reads back with the same content, and refuses a broken
       one without changing the org file. It also refuses a tilde, four-backtick or nested `nw-picture` fence, one closed by a
       longer fence, and a block that would not read back from the stored text.
-- [ ] The Context prefilled from an idea or a request holds no `nw-picture` block.
-- [ ] An idea's detail has `picture` from its spec's block (`planned` or `built`), else from its sketch (`sketch`), and no
+- [x] The Context prefilled from an idea or a request holds no `nw-picture` block.
+- [x] An idea's detail has `picture` from its spec's block (`planned` or `built`), else from its sketch (`sketch`), and no
       such key with neither or with a broken spec block.
-- [ ] `docs/specs/SCHEMA.md` describes the block.
+- [x] `docs/specs/SCHEMA.md` describes the block.
 
 ## Test plan
 
@@ -228,6 +228,43 @@ inside an outer fence.
 - **Manual verification:** `python3 tools/spec_lint.py` exits 0 on the repository's own specs.
 - **Regression guard:** the existing cases of the modules above stay unchanged and pass; the project's gates pass.
 
+### Test record (2026-12-27)
+
+Run with `uv run pytest -q`, all passing: `tests/test_pictures.py`, `tests/test_explore.py`,
+`tests/test_outbox_lint.py`, `tests/test_spec_lint_validator.py`, `tests/test_dashboard_ideas_integration.py`,
+`tests/test_agentic_spec_writer.py`, `tests/test_agentic_spec_review_loop.py`. `python3 tools/test_tiers.py --check` and
+`python3 tools/spec_lint.py` (the manual step) exit 0. The affected tests were left to gating.
+
+- AC1: `tests/test_pictures.py::test_a_valid_block_reads_back`, `::test_picture_none_and_no_block`
+- AC2: `tests/test_pictures.py::test_each_broken_picture_is_a_problem`, `::test_each_broken_block_is_a_problem`,
+  `::test_three_pictures_are_a_problem`, `::test_an_unclosed_block_is_a_problem`,
+  `::test_a_second_block_in_one_place_is_a_problem`, `::test_the_values_at_the_limits_are_valid`
+- AC3: `tests/test_pictures.py::test_the_as_shipped_block_is_the_effective_one`,
+  `::test_a_fence_inside_another_fence_is_ignored`
+- AC4: `tests/test_agentic_spec_writer.py::test_the_writer_validation_reports_a_broken_picture_block`,
+  `tests/test_agentic_spec_review_loop.py::test_an_approved_spec_with_a_broken_picture_block_is_not_accepted`
+- AC5: `tests/test_spec_lint_validator.py::test_a_broken_picture_block_fails_and_none_passes`,
+  `tests/test_outbox_lint.py::test_a_broken_picture_block_is_error_picture`
+- AC6: `tests/test_explore.py::test_a_sketch_is_stored_and_reads_back`,
+  `::test_a_summary_with_an_unstorable_sketch_is_refused`, `::test_an_org_sketch_passed_as_is_is_stored_and_checked`
+- AC7: `tests/test_pictures.py::test_context_prefilled_from_an_idea_holds_no_block`,
+  `::test_context_prefilled_from_a_request_holds_no_block`
+- AC8: `tests/test_dashboard_ideas_integration.py::test_detail_picture_comes_from_the_spec_else_the_sketch`,
+  `::test_a_spec_file_that_cannot_be_read_gives_no_picture`
+- AC9: `tests/test_pictures.py::test_the_schema_example_reads_without_problems`
+
+### As shipped (2026-12-27)
+
+- `nw idea explore` had no `--summary`. The hidden alias gained it; `--note` is now optional and one of the two is
+  required. `nw idea summary --set` and `nw idea capture --summary` go through the same writer and refuse the same way.
+- Dashboard stage: `built` for a `done` or `shipped` spec, else `planned`. A `rejected` spec counts as no linked spec. For
+  a superseded spec the live successor is read. A linked spec file that cannot be read gives no `picture`.
+- An `As shipped` heading may carry a suffix such as a date.
+- `strip` removes only the opening line of a block that is never closed, so the idea's later notes are not lost from the
+  Context.
+- The summary writer also refuses a sketch after a line that would end the Summary section (a `*` or `** Log` line), as
+  part of the read-back rule.
+
 ## Rollout / migration
 
 One change, with no data to move. No agent is told to write a block until IDEA-1895 lands, so running work is not affected.
@@ -239,11 +276,11 @@ None.
 
 ## Definition of done
 
-- [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual step performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Acceptance criteria all met.
+- [x] Test plan executed; automated tests pass; manual step performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

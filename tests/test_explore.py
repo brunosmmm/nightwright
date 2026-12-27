@@ -8,6 +8,7 @@ import pytest
 from click.testing import CliRunner
 
 from nightwright import explore as EX
+from nightwright import pictures
 from nightwright import org_write as W
 from nightwright import specs as S
 from nightwright.cli import cli
@@ -247,3 +248,98 @@ def test_idea_help_lists_subcommands():
     assert "log" in r.output
     assert "show" in r.output
     assert "capture" in r.output or "Bare TEXT" in r.output
+
+
+# ---- SPEC-0787: the sketch -----------------------------------------------------------------------
+
+SKETCH = ("```nw-picture\npart: Queue\npictures:\n  - type: order of events\n"
+          "    title: The **writer** keeps `working`\n    actors: [Queue, Writer]\n    steps:\n"
+          "      - {from: Queue, to: Writer, says: starts *it*}\n"
+          "      - {at: Queue, says: new code}\n      - {at: Queue, says: stops}\n```\n")
+NONE_SKETCH = "```nw-picture\npart: Queue\npicture: none\n```\n"
+
+
+def _sketch_cfg(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    W.add_idea(cfg, "sketched")
+    monkeypatch.setattr("nightwright.cli.load_config", lambda: cfg)
+    return cfg
+
+
+def _stored(cfg):
+    from nightwright.org_markup import from_org_body
+
+    task = load_tasks(cfg)[0]
+    return pictures.read(from_org_body(EX.read_idea_enrichment(cfg, task)["summary"]))
+
+
+@pytest.mark.parametrize("args", [["idea", "explore", "IDEA-001", "--summary"],
+                                  ["idea", "summary", "IDEA-001", "--set"]])
+def test_a_sketch_is_stored_and_reads_back(tmp_path, monkeypatch, args):
+    cfg = _sketch_cfg(tmp_path, monkeypatch)
+    text = f"Finding.\n\n{SKETCH}\nMore."
+    r = CliRunner().invoke(cli, [*args, text])
+    assert r.exit_code == 0, r.output
+    assert "#+begin_src nw-picture" in open(load_tasks(cfg)[0].file).read()
+    content, problems = _stored(cfg)
+    assert problems == [] and content == pictures.read(SKETCH)[0]
+    assert content["pictures"][0]["title"] == "The **writer** keeps `working`"
+
+
+def test_an_org_sketch_passed_as_is_is_stored_and_checked(tmp_path, monkeypatch):
+    cfg = _sketch_cfg(tmp_path, monkeypatch)
+    org = "#+begin_src nw-picture\npart: Queue\npicture: none\n#+end_src\n"
+    EX.set_summary(cfg, "IDEA-001", org)
+    assert _stored(cfg)[0] == {"part": "Queue", "pictures": []}
+    before = open(load_tasks(cfg)[0].file).read()
+    with pytest.raises(ValueError, match="`picture` can only be"):
+        EX.set_summary(cfg, "IDEA-001", org.replace("none", "some"))
+    with pytest.raises(ValueError, match="a second block"):
+        EX.set_summary(cfg, "IDEA-001", org + NONE_SKETCH)
+    assert open(load_tasks(cfg)[0].file).read() == before
+
+
+@pytest.mark.parametrize("text,reason", [
+    (NONE_SKETCH.replace("none", "some"), "`picture` can only be"),
+    (NONE_SKETCH.replace("```", "~~~"), "exactly three backticks"),
+    (NONE_SKETCH.replace("```", "````"), "exactly three backticks"),
+    (NONE_SKETCH[:-1] + "`\n", "exactly three backticks"),
+    ("````\n" + NONE_SKETCH + "````\n", "inside another fence"),
+    ("~~~\n" + NONE_SKETCH + "~~~\n", "inside another fence"),
+    ("~~~\n```\n~~~\n\n" + NONE_SKETCH, "would not read back"),
+    ("* a bullet\n\n" + NONE_SKETCH, "would not read back"),
+    ("** Log\n\n" + NONE_SKETCH, "would not read back"),
+    (NONE_SKETCH + "\n" + NONE_SKETCH, "a second block"),
+    ("```nw-picture\npart: Queue\n", "never closed"),
+], ids=["broken", "tilde", "four", "longer-close", "nested", "nested-tilde", "swallowed",
+        "star-bullet", "section-line", "two", "unclosed"])
+def test_a_summary_with_an_unstorable_sketch_is_refused(tmp_path, monkeypatch, text, reason):
+    cfg = _sketch_cfg(tmp_path, monkeypatch)
+    EX.set_summary(cfg, "IDEA-001", "Old summary.")
+    path = load_tasks(cfg)[0].file
+    before = open(path).read()
+    with pytest.raises(ValueError, match=reason):
+        EX.set_summary(cfg, "IDEA-001", text)
+    assert open(path).read() == before
+    r = CliRunner().invoke(cli, ["idea", "explore", "IDEA-001", "--summary", text,
+                                 "--note", "n"])
+    assert r.exit_code == 1 and "Summary not written" in r.output
+    assert open(path).read() == before
+
+
+def test_a_summary_without_a_picture_fence_is_stored_as_before(tmp_path, monkeypatch):
+    cfg = _sketch_cfg(tmp_path, monkeypatch)
+    text = "About nw-picture blocks.\n\n~~~\nx\n~~~\n"
+    EX.set_summary(cfg, "IDEA-001", text)
+    assert EX.read_idea_enrichment(cfg, load_tasks(cfg)[0])["summary"] == text.strip()
+
+
+def test_explore_takes_a_summary_a_note_or_both(tmp_path, monkeypatch):
+    cfg = _sketch_cfg(tmp_path, monkeypatch)
+    r = CliRunner().invoke(cli, ["idea", "explore", "IDEA-001"])
+    assert r.exit_code == 2 and "--summary" in r.output
+    r = CliRunner().invoke(cli, ["idea", "explore", "IDEA-001", "--summary", "S.",
+                                 "--note", "N."])
+    assert r.exit_code == 0, r.output
+    body = EX.read_idea_enrichment(cfg, load_tasks(cfg)[0])
+    assert body["summary"] == "S." and "N." in body["log"]

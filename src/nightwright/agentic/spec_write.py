@@ -13,6 +13,7 @@ import posixpath
 import re
 from pathlib import Path
 
+from .. import pictures
 from ..spec_links import KEYS, NONE, is_none, link_value, raw_value
 from ..specmeta import first_placeholder, parse_remainders, sections, split_frontmatter
 from . import gitops as git
@@ -433,6 +434,7 @@ def _content_problems(worktree, text, spec_id, idea, spec_write=None) -> list:
     hit = first_placeholder(text)
     if hit:
         out.append(f"body: line {hit[0]} is a template placeholder: {hit[1]}")
+    out += pictures.read(text)[1]                               # SPEC-0787
     return out
 
 

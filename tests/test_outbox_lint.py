@@ -461,3 +461,17 @@ def test_module_has_no_jsonschema_import():
 def test_docs_mention_spec_lint():
     for rel in ("docs/specs/SCHEMA.md", "skills/nw-export/SKILL.md"):
         assert "nw spec lint" in (REPO / rel).read_text(), rel
+
+
+def test_a_broken_picture_block_is_error_picture(outbox_cli):
+    """SPEC-0787."""
+    tmp_path = outbox_cli[1]
+    ok = _spec(tmp_path, text=GOOD + "\n```nw-picture\npart: Queue\npicture: none\n```\n")
+    assert OL.lint_file(ok) == []
+    bad = _spec(tmp_path, text=GOOD + "\n```nw-picture\npart: Queue\n```\n")
+    (problem,) = OL.lint_file(bad)
+    assert (problem.code, problem.severity) == ("picture", "error")
+    assert "exactly one of" in problem.message
+    assert not OL.lint_outbox(tmp_path).ok
+    r = _run("--project", "acme")
+    assert r.exit_code == 1 and "error [picture]" in r.output

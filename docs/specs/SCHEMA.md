@@ -74,6 +74,74 @@ consistently and the ledger can link to stable anchors:
 Use `[[SPEC-NNNN]]`-style references in prose by linking to the file:
 `[SPEC-0001](./0001-package-refactor-and-xdg-layout.md)`.
 
+## Picture blocks
+
+A spec may carry the content of a picture as a fenced block with the info string `nw-picture`
+holding YAML ([SPEC-0787](./0787-pictures-in-specs-step-1-the-block-in-the-spec.md)). It is
+optional. It holds no looks: the dashboard decides them. Both linters, `nw spec lint`, the queue's
+writer check and its accept step refuse a block with a problem.
+
+````markdown
+```nw-picture
+part: Agent runs
+pictures:
+  - type: design change
+    title: Each agent now gets its own /tmp, removed with the run
+    inside: Agent runs
+    parts:
+      - {name: Launcher}
+      - {name: Run wrapper, mark: changed, says: Starts the agent inside it, file: runproc.py}
+      - {name: Private /tmp, mark: new, says: Puts the run's own folder in place of /tmp, file: private_tmp.py}
+    links:
+      - [Launcher, Run wrapper, starts]
+      - [Run wrapper, Private /tmp, sets up]
+```
+````
+
+A block with no picture is two lines, `part: Queue` and `picture: none`.
+
+**Format.** `part` (required) and exactly one of `picture: none` or `pictures` (a list of 1 or 2).
+Every picture has `type` and `title`, plus the keys of its type:
+
+| `type` | keys (required unless marked optional) |
+|---|---|
+| `design change` | `parts` (3 to 10 of `name`, optional `mark`, `says`, `file`); optional `links`, `inside` |
+| `stored data` | `records` (2 to 8 of `name`, optional `where`, `fields`, `mark`); optional `links` |
+| `order of events` | `actors` (2 to 4 names); `steps` (3 to 9, each `from`, `to`, `says` or `at`, `says`; optional `mark`) |
+
+**Limits**, in characters unless said otherwise:
+
+| Item | Limit |
+|---|---|
+| the whole block's content | 8000 |
+| `part`, `inside`, a part, record or actor `name` | 1 to 40 |
+| `title` | 1 to 70 |
+| `says` (part or step) | 1 to 60 |
+| `where`, one of `fields` | 1 to 60 |
+| `fields` | at most 6 |
+| `file` (a file or folder, or a file name) | 1 to 120 |
+| `links` | at most 20, each `[from, to]` or `[from, to, label]` |
+| link `label` | at most 4 words and 40 characters |
+
+- `mark` is `new`, `changed` or `removed`.
+- Both ends of a link name a part or record of the same picture and differ. A step's `from`, `to`
+  and `at` name an actor of that picture, and `from` differs from `to`.
+- Names are unique within a picture's `parts`, `records` or `actors`.
+- Every text value is a single-line string. An unknown key is an error at every level.
+
+**Where it stands.**
+
+- **Spec:** anywhere in the body. At most one block outside an `As shipped` section and at most one
+  inside it (`## As shipped` or `### As shipped`, a suffix such as a date allowed, up to the next
+  heading of level 2 or 3). The one under As shipped is the effective one: it is how an implementer
+  corrects a picture.
+- **Idea:** a sketch in the `** Summary` of the entry, at most one. `nw idea summary --set` (or
+  `nw idea explore --summary`) stores it when it is fenced with exactly three backticks. A sketch is
+  never copied into a spec.
+- A fence is found as in CommonMark (three or more backticks or tildes, indented at most three
+  spaces, closed by the same character at least as long). A `nw-picture` fence inside another
+  fence is an example and is ignored.
+
 ## Post-merge checks
 
 A criterion that cannot be observed before merge may be marked

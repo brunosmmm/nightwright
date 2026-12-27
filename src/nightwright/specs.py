@@ -159,6 +159,7 @@ def _idea_context(task):
     Markdown-native.
     """
     from .org_markup import from_org_body, strip_drawers
+    from .pictures import strip
 
     lines = open(task.file).read().splitlines()
     body = []
@@ -167,16 +168,20 @@ def _idea_context(task):
         if m and len(m.group(1)) <= task.level:
             break
         body.append(line)
-    notes = from_org_body(strip_drawers("\n".join(body)).strip("\n"))
+    # SPEC-0787: a sketch is never copied into a spec
+    notes = strip(from_org_body(strip_drawers("\n".join(body)).strip("\n"))).strip("\n")
     header = f"Promoted from idea `{task.id}` ({task.heading})."
     return f"{header}\n\n{notes}" if notes else header
 
 
 def _request_context(agreed) -> str:
     """Context from the public request file (SPEC-0535)."""
+    from .pictures import strip
+
     header = f"Promoted from request `{agreed.req_id}` ({agreed.title})."
-    if (agreed.summary or "").strip():
-        return f"{header}\n\n{agreed.summary}"
+    summary = strip(agreed.summary or "")                       # SPEC-0787
+    if summary.strip():
+        return f"{header}\n\n{summary}"
     return header
 
 

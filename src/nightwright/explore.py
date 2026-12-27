@@ -13,8 +13,9 @@ from . import fileindex
 from .org_write import (_HEADLINE_RE, _atomic_backup_write, _locate_headline, org_writer,
                         resolve_selector, set_state, file_keywords, _inactive_stamp, set_property, ensure_idea_keyword,
                         stamp_updated, parse_inactive_stamp, _INACTIVE_STAMP_RE, not_an_idea_message)
+from . import pictures
 from .org import _split_keywords
-from .org_markup import to_org_body
+from .org_markup import from_org_body, to_org_body
 
 SECTION_SUMMARY = "Summary"
 SECTION_QUESTIONS = "Open questions"
@@ -358,10 +359,34 @@ def _replace_section_body(cfg, task, section_name, body_text, *, apply_markup=Tr
     return task.file
 
 
+def _refuse_broken_sketch(task, text, apply_markup):
+    """SPEC-0787: raise ValueError for a Summary whose `nw-picture` sketch has a problem or would
+    not be stored as written."""
+    if pictures.INFO not in (text or ""):
+        return
+    stored = []                             # what would read back as the Summary section
+    for line in (to_org_body(text) if apply_markup else text).splitlines():
+        head, section = _HEADLINE_RE.match(line), _STAR_SECTION_RE.match(line)
+        if ((head and len(head.group(1)) <= task.level)
+                or (section and len(section.group(1)) >= 2)):
+            break
+        stored.append(line)
+    content, problems = pictures.read(from_org_body("\n".join(stored)))
+    written, own = pictures.read(text)
+    problems = pictures.sketch_problems(text) + (problems or own)
+    if not problems and written is not None and content != written:
+        problems = [f"the {pictures.INFO} block would not read back from the stored Summary "
+                    "with the same content (check for an unpaired ``` line or a `*` line "
+                    "before it)."]
+    if problems:
+        raise ValueError("Summary not written: " + " ".join(problems))
+
+
 def set_summary(cfg, selector, text, *, apply_markup=True):
     task = resolve_selector(cfg, selector)
     if not task.is_idea:
         raise ValueError(f"{selector!r} is not an idea")
+    _refuse_broken_sketch(task, text, apply_markup)
     return _replace_section_body(cfg, task, SECTION_SUMMARY, text, apply_markup=apply_markup)
 
 

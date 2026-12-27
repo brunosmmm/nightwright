@@ -67,3 +67,23 @@ def test_frontmatter_parses_as_yaml_safe_load_does():
         assert mod.split_frontmatter(f"---\n{front}---\nbody")[0] == yaml.safe_load(front)
     with pytest.raises(yaml.YAMLError):
         mod.split_frontmatter("---\na: [\n---\nbody")
+
+
+def test_a_broken_picture_block_fails_and_none_passes(tmp_path, monkeypatch):
+    """SPEC-0787, at any status; a tree without the module is not checked."""
+    mod = _linter()
+    _, specs = _specs(mod, tmp_path, monkeypatch, [OK])
+
+    def pictured(body):
+        specs[0]["text"] += body
+        return [p for p in mod.validate(specs) if "nw-picture" in p]
+
+    assert pictured("") == []
+    assert pictured("\n```nw-picture\npart: Queue\npicture: none\n```\n") == []
+    specs[0]["text"] = specs[0]["text"].split("```")[0]
+    (problem,) = pictured("```nw-picture\npart: Queue\n```\n")
+    assert problem.startswith("0001-a.md: nw-picture block at line ")
+    monkeypatch.setattr(mod, "PIC", None)
+    assert pictured("") == []
+    monkeypatch.setattr(mod, "ROOT", tmp_path)
+    assert mod._load_pictures() is None

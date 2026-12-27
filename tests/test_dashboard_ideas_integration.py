@@ -842,3 +842,70 @@ def test_snapshot_and_roadmap_builds_import_no_ideas_module(tmp_path):
     ideas = {"nightwright.ideas_board", "nightwright.ideas_queue", "nightwright.idea_desk",
              "nightwright.agentic.dashboard.ideas", "nightwright.agentic.dashboard.ideas_build"}
     assert not got & ideas
+
+
+# --- SPEC-0787: the picture ---------------------------------------------------------------------
+
+def _block(part):
+    return f"```nw-picture\npart: {part}\npicture: none\n```\n"
+
+
+def _sketch(part):
+    return f"** Summary\n#+begin_src nw-picture\npart: {part}\npicture: none\n#+end_src\n"
+
+
+def _add_block(cfg, sid_file, block, directory="specs_dir"):
+    base = (Path(cfg[directory]) if directory == "specs_dir"
+            else Path(cfg["data_dir"]) / "outbox" / "jerome")
+    with open(base / sid_file, "a") as f:
+        f.write("\n" + block)
+
+
+def test_detail_picture_comes_from_the_spec_else_the_sketch(tmp_path):
+    cfg = _cfg(tmp_path)
+    specs = Path(cfg["specs_dir"])
+    _spec(specs, "0006-rejected.md", "SPEC-0006", "rejected")
+    _spec(specs, "0007-broken.md", "SPEC-0007", "accepted")
+    _spec(specs, "0008-plain.md", "SPEC-0008", "accepted")
+    _add_block(cfg, "0001-epic.md", _block("Planned"))
+    _add_block(cfg, "0002-child.md", _block("Built"))
+    _add_block(cfg, "0006-rejected.md", _block("Rejected"))
+    _add_block(cfg, "0007-broken.md", "```nw-picture\npart: Broken\n```\n")
+    _add_block(cfg, "JEROME-0001-x.md", _block("Outbound"), "data_dir")
+    _spec(Path(cfg["data_dir"]) / "outbox" / "jerome", "JEROME-0002-y.md", "JEROME-0002",
+          "shipped")
+    _add_block(cfg, "JEROME-0002-y.md", _block("Shipped"), "data_dir")
+    org = Path(cfg["org_ideas_file"])
+    more = [("IDEA-021", "  :SPEC: SPEC-0006\n", _sketch("Own"), "jerome"),
+            ("IDEA-022", "  :SPEC: SPEC-0007\n", _sketch("Hidden"), "Meta-Tools"),
+            ("IDEA-023", "  :SPEC: SPEC-0008\n", _sketch("Fallback"), "Meta-Tools"),
+            ("IDEA-024", "", _sketch("Lonely"), "Meta-Tools"),
+            ("IDEA-025", "", "** Summary\n#+begin_src nw-picture\npart: x\n#+end_src\n",
+             "Meta-Tools"),
+            ("IDEA-026", "  :SPEC: JEROME-0002\n", "", "jerome")]
+    with open(org, "a") as f:
+        for iid, props, body, project in more:
+            f.write(_idea("IDEA", iid, iid, props=props, body=body, project=project))
+    details = IB.build(cfg)["details"]
+
+    def got(iid):
+        picture = details[iid].get("picture")
+        return picture and (picture["source"], picture["stage"], picture["part"],
+                            picture["pictures"])
+
+    assert got("IDEA-001") == ("spec", "planned", "Planned", [])
+    assert got("IDEA-002") == ("spec", "built", "Built", [])
+    assert got("IDEA-004") == ("spec", "planned", "Outbound", [])
+    assert got("IDEA-008") == ("spec", "built", "Built", [])     # the live successor's block
+    assert got("IDEA-026") == ("spec", "built", "Shipped", [])
+    assert got("IDEA-021") == ("sketch", "sketch", "Own", [])    # a rejected spec is no spec
+    assert got("IDEA-023") == ("sketch", "sketch", "Fallback", [])
+    assert got("IDEA-024") == ("sketch", "sketch", "Lonely", [])
+    for iid in ("IDEA-003", "IDEA-022", "IDEA-025"):
+        assert "picture" not in details[iid], iid
+
+
+def test_a_spec_file_that_cannot_be_read_gives_no_picture(tmp_path):
+    info = B.SpecInfo(id="SPEC-0009", status="accepted", path=tmp_path / "gone.md")
+    item = SimpleNamespace(link=B.SpecLink("SPEC-0009", "accepted", info=info))
+    assert IB._picture(item, "#+begin_src nw-picture\npart: Q\npicture: none\n#+end_src") is None

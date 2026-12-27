@@ -649,11 +649,21 @@ def idea_log_cmd(cfg, selector, note):
 
 @idea_group.command("explore", hidden=True)
 @click.argument("selector", shell_complete=C.complete_idea_id)
-@click.option("--note", required=True, help="finding to append under Log (date+time)")
+@click.option("--note", help="finding to append under Log (date+time)")
+@click.option("--summary", help="replace the Summary (SPEC-0787)")
 @click.pass_obj
-def idea_explore_cmd(cfg, selector, note):
+def idea_explore_cmd(cfg, selector, note, summary):
     """Deprecated alias of `nw idea log` (SPEC-0031)."""
-    _idea_log(cfg, selector, note)
+    if note is None and summary is None:
+        raise click.UsageError("Missing option '--note' or '--summary'.")
+    if summary is not None:                          # first: a refusal writes nothing
+        try:
+            path = EX.set_summary(cfg, selector, summary)
+        except ValueError as e:
+            raise click.ClickException(str(e))
+        console.print(f"[green]✓[/] summary ← {selector}  [dim]{path}[/]")
+    if note is not None:
+        _idea_log(cfg, selector, note)
 
 
 @idea_group.command("normalize-logs")

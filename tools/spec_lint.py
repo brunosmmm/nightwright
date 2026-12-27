@@ -23,6 +23,7 @@ Checks:
  13. `source_idea` and `parent` are present, `none` included (SPEC-0707)
  14. no `parent` contradicts an epic's Breakdown and no two Breakdowns name one idea: an error when
       a spec involved is new or changed against the merge base (`--base`), else a warning (SPEC-0738)
+ 15. an `nw-picture` block has no problem (SPEC-0787)
 """
 import argparse
 import collections
@@ -111,6 +112,21 @@ def _load_postmerge():
 
 
 PM = _load_postmerge()
+
+
+def _load_pictures():
+    """`nightwright.pictures`, the `nw-picture` reader shared with `nw` (SPEC-0787), loaded like
+    `_load_postmerge`; a tree without it is not checked."""
+    path = ROOT / "src" / "nightwright" / "pictures.py"
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("_nw_pictures", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+PIC = _load_pictures()
 
 
 def _normalize(o):
@@ -516,6 +532,8 @@ def validate(specs, base=None, why=None):
             err(s, f"kind '{s['kind']}' needs a real Test plan (N/A only for policy/spike)")
         post = PM.audit(s.get("body", "")) if PM else None
         for problem in (post or {}).get("problems", ()):
+            err(s, problem)
+        for problem in PIC.read(s.get("text", ""))[1] if PIC else ():
             err(s, problem)
         if s["status"] == "done":  # 5
             # SPEC-0675: a pending or failed post-merge check excuses its own box, and the

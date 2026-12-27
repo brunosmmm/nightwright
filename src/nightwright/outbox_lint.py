@@ -18,6 +18,7 @@ from typing import NamedTuple
 import yaml
 
 from . import export_schemes as ES
+from . import pictures
 from . import spec_links
 from . import specmeta
 from .export_schemes.canonical import (has_outcome_signal, missing_outcome_problem,
@@ -211,6 +212,8 @@ def lint_file(path, *, cfg=None, siblings=None):
 
     for key in missing_link_keys(fm):  # SPEC-0707
         add("error", "link-keys", missing_link_message(key))
+    for message in pictures.read(text)[1]:  # SPEC-0787
+        add("error", "picture", message)
 
     # 5 sections
     secs = specmeta.sections(body)

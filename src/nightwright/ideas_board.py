@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from .spec_links import link_value
 from .ideas_queue import CampaignIndex, load_campaign_index
@@ -52,6 +53,7 @@ class SpecInfo:
     source_idea: str = ""
     outbound: bool = False
     exported: bool = False
+    path: Path | None = None
 
 
 def _as_date(value) -> dt.date | None:
@@ -69,14 +71,14 @@ def _s(value) -> str:
     return str(value).strip() if value is not None else ""
 
 
-def _info(fm: dict, *, outbound: bool, exported: bool = False) -> SpecInfo:
+def _info(fm: dict, *, outbound: bool, exported: bool = False, path=None) -> SpecInfo:
     return SpecInfo(
         id=_s(fm.get("id")), status=_s(fm.get("status")).lower(),
         kind=_s(fm.get("kind")) or "feature", title=_s(fm.get("title")),
         parent=_s(link_value(fm, "parent")), created=_as_date(fm.get("created")),
         updated=_as_date(fm.get("updated") or fm.get("created")),
         superseded_by=_s(fm.get("superseded_by")), source_idea=_s(link_value(fm, "source_idea")),
-        outbound=outbound, exported=exported)
+        outbound=outbound, exported=exported, path=path)
 
 
 def load_spec_index(cfg) -> dict[str, SpecInfo]:
@@ -99,7 +101,7 @@ def load_spec_index(cfg) -> dict[str, SpecInfo]:
                 fm, _ = read_spec(path)
             except (OSError, ValueError):
                 continue
-            info = _info(fm or {}, outbound=False)
+            info = _info(fm or {}, outbound=False, path=path)
             if info.id:
                 out[info.id] = info
     try:
@@ -113,7 +115,7 @@ def load_spec_index(cfg) -> dict[str, SpecInfo]:
         fm = s.get("fm") or {}
         sid = _s(fm.get("id"))
         if sid:
-            out[sid] = _info(fm, outbound=True, exported=sid in provenance)
+            out[sid] = _info(fm, outbound=True, exported=sid in provenance, path=s["path"])
     return out
 
 
