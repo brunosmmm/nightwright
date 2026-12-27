@@ -2,9 +2,10 @@
 id: SPEC-0795
 title: A spec must not add a human approval step that nobody asked for
 short_title: "No unasked approval steps in specs"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1908
 parent: none
 kind: feature
