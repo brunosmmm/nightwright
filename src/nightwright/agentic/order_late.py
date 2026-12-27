@@ -174,6 +174,8 @@ class _Order:
                             project=p["project"] or order["project"], spec=p["spec"],
                             idea=p["idea"])
                       for k, p in zip(keys, order["parts"])]
+        self.picked = None              # the one part without a campaign that is judged now
+        self.waited: set = set()        # keys judged as a needed blocker: their clocks run on
 
     def rec(self, unit) -> dict:
         key = unit["key"] if unit["part"] else f"ext:{unit['key']}"
@@ -240,6 +242,12 @@ class _Order:
 
     # ---- judging -----------------------------------------------------------------------------
 
+    def judged(self, unit: dict) -> bool:
+        """Whether `unit` is a part this order judges for itself, so that it reports itself."""
+        if not unit["part"] or unit["state"] == "live":
+            return False
+        return bool(unit["st"]) or unit["state"] == "merged" or unit is self.picked
+
     def judge(self, unit: dict, chain=()) -> dict:
         """`{progress, late, idle, unit, stands, cycle, unneeded, repeat}`: `unit` is the one the
         verdict comes from, `stands` that a part of this order reports it itself."""
@@ -264,6 +272,7 @@ class _Order:
             chain = (*chain, unit["key"])
             got = []
             for _, blocker in sorted(needed, key=lambda n: n[0]):
+                self.waited.add(blocker["key"])
                 if blocker["key"] in chain:
                     return {**verdict, **self._own(unit, rec), "cycle": True}
                 sub = self.judge(blocker, chain)
@@ -274,7 +283,7 @@ class _Order:
             if not stopped:
                 return {**verdict, "progress": True, "late": False, "idle": run.now}
             sub, blocker = stopped[0]
-            return {**sub, "stands": sub["stands"] or blocker["part"] is not None}
+            return {**sub, "stands": sub["stands"] or self.judged(blocker)}
         return {**verdict, **self._own(unit, rec)}
 
     def _release(self, rec: dict, st, blocked: bool, head_since) -> None:
@@ -383,13 +392,10 @@ class _Order:
         high = _ts((rec.get("first_forecast") or {}).get("high"))
         return bool(high and self.run.now > high and unit["state"] != "merged")
 
-    def part(self, unit: dict, chosen, emit) -> None:
+    def part(self, unit: dict, emit) -> None:
         run, rec, part = self.run, self.rec(unit), unit["part"]
         rec["late"] = None
-        if unit["state"] == "live":
-            return
-        if not unit["st"] and unit["state"] != "merged" and unit is not chosen:
-            rec.pop("since", None)
+        if not self.judged(unit):
             return
         past = self.forecast(unit, rec)
         v = self.judge(unit)
@@ -425,9 +431,12 @@ class _Order:
             fired.append(fire)
 
     def evaluate(self, emit) -> None:
-        chosen = self.chosen()
+        self.picked = self.chosen()
         for unit in self.units:
-            self.part(unit, chosen, emit)
+            self.part(unit, emit)
+        for unit in self.units:         # the clock of a part nobody looks at starts over
+            if not self.judged(unit) and unit["key"] not in self.waited:
+                self.rec(unit).pop("since", None)
 
 
 def evaluate(cfg, world, doc: dict, now: dt.datetime, emit) -> None:

@@ -251,6 +251,9 @@ opened later are confirmed.
 - After the gate hung (see *As shipped*): `uv run pytest tests/test_events_incremental.py
   tests/test_order_late.py tests/test_orders.py tests/test_agentic_events.py`: 186 passed.
   `python3 tools/test_tiers.py --check`: exit 0.
+- After review: the two tests of a waiter behind a same-order part that is not judged failed
+  first (no event), then passed with the fix. The same four files: 198 passed.
+  `python3 tools/test_tiers.py --check`: exit 0.
 
 ### As shipped (2026-12-27)
 
@@ -261,7 +264,13 @@ opened later are confirmed.
 - A park has no id of its own, so the `waiting_human` subject of a parked part is its campaign id.
 - A blocker's release is recorded only for a campaign that is not parked: a park releases nothing.
 - A part whose verdict is reported by a needed blocker in the same order raises nothing, but
-  `nw order status` still shows the inherited lateness.
+  `nw order status` still shows the inherited lateness. A same-order blocker reports only when
+  the order judges it: it has a campaign, is merged and not live, or is the one part without a
+  campaign picked by Design section 4. Behind any other same-order part (unmet `depends_on`, or
+  eligible but not picked) the waiting part raises the chain's verdict itself.
+- The clock of a part without a campaign runs on while another part waits on it, picked or not,
+  so it can already be late when it is picked. It starts over only for a part that is neither
+  picked nor waited on.
 - "Host-failed" gate results are those with `infra_error` or `infra`.
 - `late.since` is the time the lateness began: 900 s after `idle_since`, or the first forecast's
   `high` for a part that is only past it.

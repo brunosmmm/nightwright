@@ -502,8 +502,10 @@ def test_off_raises_nothing_and_failures_break_nothing(env, monkeypatch, caplog)
     with caplog.at_level(logging.ERROR, "orders"):
         monkeypatch.setattr(OL, "evaluate", boom)
         O.tick(env.cfg)
+        assert "boom" in caplog.text
+        caplog.clear()
         E.sync(env.cfg)
-    assert "boom" in caplog.text
+        assert "boom" in caplog.text
     assert not E.read_since(env.cfg, 0, types=["order_late"])
 
 
@@ -531,6 +533,133 @@ def test_status_shows_lateness_in_text_and_json(env):
     assert part["first_forecast"] is None
     text = CliRunner().invoke(cli, ["order", "status"], env={"COLUMNS": "200"}).output
     assert "stalled" in text and "first forecast" in text
+
+
+# ---- a blocker in the same order that the order does not report ----------------------------------
+
+def late_events(env, minutes):
+    env.at(minutes)
+    return [(e["data"]["part"], e["data"]["reason"], e["data"]["subject"])
+            for e in O.raise_due(env.cfg) if e["type"] == "order_late"]
+
+
+def test_a_same_order_blocker_that_cannot_report_leaves_the_waiter_to_report(env):
+    env.spec("SPEC-0009")                                       # outside the epic, stalls
+    env.spec("SPEC-0100", kind="epic")
+    env.spec("SPEC-0001", parent="SPEC-0100", depends_on="[SPEC-0009]")
+    env.spec("SPEC-0002", parent="SPEC-0100", depends_on="[SPEC-0001]")
+    env.camp("QUEUED", sid="SPEC-0002")
+    O.add(env.cfg, "SPEC-0100", "asked")
+    assert env.raised(0) == []
+    assert late_events(env, 20) == [("SPEC-0002", "not_queued", "SPEC-0009")]
+    assert env.raised(25) == []
+
+
+def test_a_waiter_behind_an_eligible_part_that_is_not_the_chosen_one(env):
+    env.spec("SPEC-0100", kind="epic")
+    env.spec("SPEC-0001", parent="SPEC-0100")
+    env.spec("SPEC-0002", parent="SPEC-0100")
+    env.spec("SPEC-0003", parent="SPEC-0100", depends_on="[SPEC-0002]")
+    env.camp("QUEUED", sid="SPEC-0003")
+    O.add(env.cfg, "SPEC-0100", "asked")
+    assert env.raised(0) == [] and env.raised(10) == []
+    assert sorted(late_events(env, 20)) == [("SPEC-0001", "not_queued", "SPEC-0001"),
+                                            ("SPEC-0003", "not_queued", "SPEC-0002")]
+    assert env.raised(25) == [] and env.raised(40) == []
+    parts = {p["id"]: p for p in O.status(env.cfg)["orders"][0]["parts"]}
+    assert parts["SPEC-0003"]["late"]["subject"] == "SPEC-0002"
+
+
+# ---- the runner tick, gates seen through the lease, the close train ------------------------------
+
+def test_the_runner_tick_raises(env):
+    env.work()
+    env.at(20)
+    O.tick(env.cfg)
+    assert [e["data"]["reason"] for e in E.read_since(env.cfg, 0, types=["order_late"])] == \
+        ["stalled"]
+
+
+@pytest.mark.parametrize("state", ["GATING", "CLOSING"])
+def test_a_gate_known_from_the_runner_lease_until_its_budget(env, state):
+    cid = env.work(state=state)
+    env.log(cid, "transition", **{"from": "X", "to": state})
+    env.lease["in_flight"] = [cid]                              # no slot hold
+    assert env.raised(30) == [] and env.raised(59) == []
+    assert env.reasons(62) == ["stalled"]                       # past gate_budget_s
+
+
+def test_a_held_merge_in_the_lease_is_not_a_gate_in_flight(env):
+    cid = env.work(state="CLOSING")
+    env.log(cid, "wait", cause="merge_held", detail="dirty")
+    env.lease["in_flight"] = [cid]
+    assert env.raised(20) == [("SPEC-0001", "merge_held", "dirty")]
+
+
+def test_a_close_queued_behind_another_campaign(env):
+    head = env.work("SPEC-0001", "CLOSING", order=False)
+    env.run(head)
+    waiter = env.work("SPEC-0002", "CLOSING", closing={"queued_behind": head})
+    assert env.raised(0) == [] and env.raised(60) == []         # silent while the head moves
+    env.log(head, "run.end", run_id="001-implementer")
+    assert env.raised(80) == [("SPEC-0002", "stalled", head)]
+    env.set(head, state="MERGED")
+    env.set(waiter, closing={"head_since": (T0 + dt.timedelta(minutes=100)).isoformat()})
+    assert env.raised(110) == [] and env.raised(113) == []
+    assert env.raised(116) == [("SPEC-0002", "stalled", waiter)]    # 900 s from `head_since`
+
+
+# ---- waiting for the human -----------------------------------------------------------------------
+
+def test_an_open_escalation_waits_for_the_human(env, monkeypatch):
+    cid = env.work()
+    monkeypatch.setattr(OL.ESC, "open_for",
+                        lambda cfg, c: {"id": "ESC-7"} if c == cid else None)
+    env.at(20)
+    got = [e["data"] for e in O.raise_due(env.cfg) if e["type"] == "order_late"]
+    assert [(d["reason"], d["subject"], d["cause"]) for d in got] == \
+        [("waiting_human", "ESC-7", "other")]
+
+
+def test_a_human_hold_on_a_campaign_that_is_not_parked(env):
+    env.work(state="QUEUED", park_requested={"reason": "human", "by": "human"})
+    env.at(20)
+    got = [e["data"] for e in O.raise_due(env.cfg) if e["type"] == "order_late"]
+    assert [(d["reason"], d["subject"], d["cause"]) for d in got] == \
+        [("waiting_human", "SPEC-0001", "other")]
+
+
+def test_abandoned_by_a_human_waits_for_the_human(env):
+    cid = env.work(state="ABANDONED", order=False)
+    S.append_event(env.cfg, cid, "close", SC.with_defaults("close", {"mode": "abandoned"}),
+                   by="human")
+    O.add(env.cfg, "SPEC-0001", "asked")
+    assert env.raised(0) == []
+    env.at(20)
+    got = [e["data"] for e in O.raise_due(env.cfg) if e["type"] == "order_late"]
+    assert [(d["reason"], d["subject"], d["cause"]) for d in got] == \
+        [("waiting_human", "SPEC-0001", "other")]
+
+
+# ---- unconfirmed epics and the text status -------------------------------------------------------
+
+def test_an_unconfirmed_epic_raises_no_unfiled_remainder(env):
+    env.spec("SPEC-0100", kind="epic", body="## Breakdown / sub-specs\n\n- [ ] a remainder\n")
+    assert types(O.raise_due(env.cfg)) == ["orders_unconfirmed"]
+    assert env.raised(20) == []
+    O.add(env.cfg, "SPEC-0100", "yes")
+    assert env.raised(40) == [("SPEC-0100", "unfiled_remainder", "a remainder")]
+
+
+def test_text_status_shows_the_forecast_and_the_unconfirmed_marker(env):
+    env.spec("SPEC-0100", kind="epic")
+    env.spec("SPEC-0001", parent="SPEC-0100")
+    cid = env.camp(sid="SPEC-0001")
+    env.forecasts = {cid: forecast(30)}
+    env.raised(0)
+    text = CliRunner().invoke(cli, ["order", "status"], env={"COLUMNS": "300"}).output
+    assert forecast(30)["low"] in text and forecast(30)["high"] in text
+    assert "unconfirmed" in text
 
 
 # ---- the replay of 2026-12-26 -----------------------------------------------------------------
