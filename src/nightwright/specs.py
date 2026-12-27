@@ -27,7 +27,7 @@ import subprocess
 from functools import lru_cache
 from pathlib import Path
 
-from .spec_links import is_none, link_value
+from .spec_links import NONE, is_none, link_value
 from .render import warn
 from . import org_write as W
 from .org_write import resolve_selector
@@ -107,6 +107,38 @@ def _short_title(heading, maxlen=70):
     boundary (the full text is preserved in the scaffolded Context)."""
     h = " ".join(heading.split())
     return h if len(h) <= maxlen else (h[:maxlen].rsplit(" ", 1)[0] or h[:maxlen])
+
+
+_FRONT_MATTER_RE = re.compile(r"\A(---\n)(.*?)(\n---\n)", re.S)
+
+
+def _set_link_line(text, key, value):
+    """SPEC-0707: `text` with exactly one `key: value` front matter line: the template's line is
+    replaced, or the line is added at the end of the block when the template has none."""
+    m = _FRONT_MATTER_RE.match(text)
+    if not m:
+        return text
+    lines, done = [], False
+    for line in m.group(2).split("\n"):
+        if not re.match(rf"{key}\s*:", line):
+            lines.append(line)
+        elif not done:
+            lines.append(f"{key}: {value}")
+            done = True
+    if not done:
+        lines.append(f"{key}: {value}")
+    return m.group(1) + "\n".join(lines) + m.group(3) + text[m.end():]
+
+
+def _idea_parent(cfg, task):
+    """The `parent` of a spec scaffolded from `task`: its `:EPIC:` when that is a known epic,
+    else `none` (with a warning when an `:EPIC:` is set)."""
+    idea_epic = link_value(task.properties, "EPIC")
+    if not idea_epic or idea_epic in known_epics(cfg):
+        return idea_epic or NONE
+    warn(f"  ! idea {task.id} has :EPIC: {idea_epic!r}, which doesn't resolve to a "
+         f"known kind:epic spec; writing `parent: {NONE}`")
+    return NONE
 
 
 def _idea_context(task):
@@ -287,17 +319,12 @@ def _build_scaffold_text(cfg, task, rec, specs_dir, epic, title, agreed):
     created = dt.datetime.now(cfg.get("_tz")).strftime("%Y-%m-%d")
     text = re.sub(r"^id: SPEC-NNNN$", f"id: {spec_id}", text, count=1, flags=re.M)
     text = re.sub(r"^title: .*$", f"title: {_yaml_fm_value(title)}", text, count=1, flags=re.M)
-    extra = [f"created: {created}", f"source_idea: {task.id}"]
-    if agreed:
-        extra.append(f"source_request: {agreed.req_id}")
-    idea_epic = link_value(task.properties, "EPIC")
-    if idea_epic:
-        if idea_epic in known_epics(cfg):
-            extra.append(f"parent: {idea_epic}")
-        else:
-            warn(f"  ! idea {task.id} has :EPIC: {idea_epic!r}, which doesn't resolve to a "
-                 f"known kind:epic spec; leaving parent unset")
-    text = re.sub(r"^created: YYYY-MM-DD$", "\n".join(extra), text, count=1, flags=re.M)
+    text = re.sub(r"^created: YYYY-MM-DD$", f"created: {created}", text, count=1, flags=re.M)
+    text = _set_link_line(text, "source_idea", task.id)
+    text = _set_link_line(text, "parent", _idea_parent(cfg, task))
+    if agreed:                                  # the request id follows the idea's line
+        text = re.sub(r"^source_idea: .*$", lambda m: f"{m.group(0)}\nsource_request: "
+                      f"{agreed.req_id}", text, count=1, flags=re.M)
     context = _request_context(agreed) if agreed else _idea_context(task)
     text = _CONTEXT_RE.sub(lambda m: m.group(1) + context + m.group(2), text, count=1)
     return spec_path, text
@@ -573,9 +600,10 @@ def scaffold_outbound(cfg, project, *, from_idea=None, title=None, force=False, 
     text = re.sub(r"^title: .*$", f"title: {_yaml_fm_value(title)}", text, count=1, flags=re.M)
     extra = [f"created: {created}", f"target_project: {project}", f"target_repo: {target_repo}",
              f"target_spec_path: {target_spec_path}"]
-    if task is not None:
-        extra.append(f"source_idea: {task.id}")
     text = re.sub(r"^created: YYYY-MM-DD$", "\n".join(extra), text, count=1, flags=re.M)
+    text = _set_link_line(text, "source_idea", task.id if task is not None else NONE)
+    text = _set_link_line(text, "parent",
+                          _idea_parent(cfg, task) if task is not None else NONE)
     # Feature TEMPLATE has no kind:; epic template already has kind: epic.
     if epic and not re.search(r"^kind:\s*epic\s*$", text, flags=re.M):
         text = re.sub(r"^status: draft$", "status: draft\nkind: epic", text, count=1, flags=re.M)

@@ -9,6 +9,7 @@ source_idea: IDEA-071
 milestone: "M3: idea→spec pipeline"
 tags: [specs, export, adapters, config]
 supersedes: []
+parent: none
 ---
 
 ## Context

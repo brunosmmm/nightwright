@@ -10,6 +10,7 @@ depends_on: [SPEC-0110, SPEC-0114, SPEC-0115]
 milestone: "M5: interactive desk"
 source_idea: IDEA-168
 tags: [tui, cli, epic, bug]
+parent: none
 ---
 
 ## Context

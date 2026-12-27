@@ -11,6 +11,7 @@ parent: SPEC-0501
 tags: [agentic, workers, cleanup]
 depends_on: [SPEC-0529, SPEC-0530, SPEC-0532, SPEC-0533]
 supersedes: [SPEC-0334]
+source_idea: none
 ---
 
 ## Context

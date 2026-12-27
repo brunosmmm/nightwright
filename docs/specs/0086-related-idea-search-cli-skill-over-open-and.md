@@ -9,6 +9,7 @@ source_idea: IDEA-093
 milestone: "M4: cli ergonomics"
 kind: feature
 tags: [cli, ideas, skills, search]
+parent: none
 ---
 
 ## Context

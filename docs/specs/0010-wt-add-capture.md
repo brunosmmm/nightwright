@@ -9,6 +9,8 @@ milestone: "M2: tasks"
 kind: feature
 tags: [tasks, org, cli]
 depends_on: [SPEC-0005, SPEC-0009]
+source_idea: none
+parent: none
 ---
 
 ## Context

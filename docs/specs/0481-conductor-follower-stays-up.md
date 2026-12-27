@@ -8,6 +8,7 @@ created: 2026-11-08
 tags: [agentic, conductor]
 supersedes: [SPEC-0444]
 source_idea: IDEA-1037
+parent: SPEC-0360
 ---
 
 ## Context

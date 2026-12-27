@@ -7,6 +7,7 @@ created: 2026-11-09
 kind: feature
 tags: [agentic, conductor, review]
 source_idea: IDEA-1072
+parent: none
 ---
 
 ## Context

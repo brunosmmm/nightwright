@@ -239,11 +239,14 @@ def _epics(m: _Map, items: list, rows: dict) -> list[dict]:
     for project, sid in sorted(named):
         states = [member["state"] for member in m.idx.epic_members(project, sid)]
         dropped = states.count("dropped")
+        left = len(states) - dropped - states.count("finished")
+        started = sum(i["started"] for i in items if i["epic"] == f"{project}/{sid}")
         fm = m.status[project, sid][1]
         row = rows.get(sid) if project == ID.INTERNAL_PROJECT else None
         out.append({"key": f"{project}/{sid}", "project": project, "id": sid,
                     **_titles(fm.get("title"), fm.get("short_title"), sid),
-                    "finished": states.count("finished"), "dropped": dropped,
+                    "finished": states.count("finished"), "started": min(started, left),
+                    "dropped": dropped,
                     "total": len(states) - dropped,
                     "row": row["key"] if row and row["spec_status"] else "none"})
     return out

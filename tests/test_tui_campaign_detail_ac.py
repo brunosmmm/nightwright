@@ -14,6 +14,7 @@ from textual.widgets import DataTable
 
 import history_scale as HS
 import tui_harness as TH
+from identity_fixtures import without_names_files
 from test_agentic_dashboard import _ev, _fixture
 from test_agentic_e2e import run_cli
 from test_tui_queue_tab import SIZE, _desk, _run, press, select, settle, view
@@ -597,7 +598,7 @@ def test_popup_tour_no_writes(tmp_path):
     cfg = TH.fixture_cfg(tmp_path)
     TH.prepare_queue_window(cfg)
     data = Path(cfg["data_dir"])
-    before = _hashes(data)
+    before = without_names_files(_hashes(data))
     app = IdeaDesk(cfg, tab="queue")
 
     async def drive():
@@ -617,7 +618,7 @@ def test_popup_tour_no_writes(tmp_path):
             await settle(app, pilot)
 
     _run(drive())
-    assert _hashes(data) == before
+    assert without_names_files(_hashes(data)) == before     # SPEC-0693: the names it shows
 
 
 def _manifest_cids() -> list[str]:

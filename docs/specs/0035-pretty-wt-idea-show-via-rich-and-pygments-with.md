@@ -10,6 +10,7 @@ kind: feature
 tags: [cli, ideas, ergonomics, rich]
 source_idea: IDEA-043
 depends_on: [SPEC-0026, SPEC-0030]
+parent: none
 ---
 
 ## Context

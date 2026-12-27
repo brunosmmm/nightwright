@@ -8,6 +8,8 @@ updated: 2026-11-07
 kind: feature
 tags: [cli, rich]
 depends_on: [SPEC-0197]
+source_idea: none
+parent: none
 ---
 
 ## Context

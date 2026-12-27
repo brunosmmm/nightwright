@@ -49,7 +49,9 @@ did not fit and the fourth would wait. Measured use at 24 cpus is about 4G.
 `integration`, the job every merge waits for when it is red, took 10 minutes with 4 processes inside a
 close job that already held 24 cpus. It now uses that allocation. Measured on 32 cpus (GATEJOB-5101,
 1875 passed): 7 min 42 s and 9.6G, so a few long tests set its length, not the cpu count. A cadence job
-may now declare `resources` like a gate; no job of this repository does yet.
+may declare `resources` like a gate, and `fast-full`, `integration` and `tui` ask for the gates' 24
+cpus and 12G. At the default 3 cpus and 3G the scheduled `integration` run took 22 minutes and two
+`test_history_perf.py` workers crashed at 2.75G (red episode 34, 2026-12-26).
 
 ## Definition of done
 

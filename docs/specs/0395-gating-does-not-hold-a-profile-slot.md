@@ -9,6 +9,8 @@ milestone: "M10: agentic MVP"
 kind: feature
 depends_on: [SPEC-0200]
 tags: [agentic, queue, slots, gates]
+source_idea: none
+parent: none
 ---
 
 ## Context

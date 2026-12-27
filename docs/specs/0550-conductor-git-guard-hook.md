@@ -10,6 +10,7 @@ tags: [agentic, conductor, launch]
 depends_on: [SPEC-0549]
 supersedes: [SPEC-0544]
 source_idea: IDEA-1159
+parent: none
 ---
 
 ## Context

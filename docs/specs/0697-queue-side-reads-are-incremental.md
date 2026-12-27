@@ -72,6 +72,10 @@ As shipped:
 - **Journals:** `runner.jsonl` keeps the lifecycle rows (and the time of the row before each
   `start`, which dates a silent restart) and the malformed-timestamp gaps; `events.jsonl` keeps
   the `red_main*` rows.
+- **SPEC-0705's in-memory log reader** (`waits._Log`) landed on main while this was built and is
+  replaced by the kept extract: a new process spends about 11 ms on the two journals instead of
+  270 ms. What SPEC-0705 promises stays: only added lines are read, an equal value stays the same
+  object, and builds on several threads take turns.
 - **Campaign evidence** (`waits._read`, used by waits and forecast): one file per campaign with
   the ledger events cut to the keys that are read, and the run rows cut to `persona`,
   `started_at`, `duration_s`, `status` plus their gaps. Run rows are rebuilt for one campaign

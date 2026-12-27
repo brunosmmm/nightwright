@@ -5,6 +5,8 @@ title: <short title>
 status: draft
 owner: user
 created: YYYY-MM-DD
+source_idea: none
+parent: none
 # updated: YYYY-MM-DD
 # milestone: "M?: <phase>"
 # tags: []

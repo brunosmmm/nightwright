@@ -5,6 +5,7 @@ import click
 from rich.table import Table
 from rich.text import Text
 
+from .. import completion as C
 from ..console import console
 from ..report import _dump_json
 from . import orders as O
@@ -23,8 +24,9 @@ def order_group():
 
 
 @order_group.command("status")
-@click.argument("ref", required=False)
-@click.option("--project", default=None, help="only this project's orders")
+@click.argument("ref", required=False, shell_complete=C.complete_any_spec_id)
+@click.option("--project", default=None, shell_complete=C.complete_project,
+              help="only this project's orders")
 @click.option("--json", "as_json", is_flag=True, help="print nw.order.status.v1")
 @click.pass_obj
 def order_status(cfg, ref, project, as_json):
@@ -59,9 +61,10 @@ def order_status(cfg, ref, project, as_json):
 
 
 @order_group.command("add")
-@click.argument("ref")
+@click.argument("ref", shell_complete=C.complete_any_spec_id)
 @click.option("--why", required=True, metavar="TEXT", help="what the human asked for")
-@click.option("--project", default=None, help="which project's REF")
+@click.option("--project", default=None, shell_complete=C.complete_project,
+              help="which project's REF")
 @click.pass_obj
 def order_add(cfg, ref, why, project):
     """Record an order for REF (an idea, spec or campaign id)."""
@@ -74,10 +77,11 @@ def order_add(cfg, ref, why, project):
 
 
 @order_group.command("drop")
-@click.argument("ref")
+@click.argument("ref", shell_complete=C.complete_any_spec_id)
 @click.option("--why", required=True, metavar="TEXT", help="why it is no longer wanted")
-@click.option("--by", default="human", help="who acts")
-@click.option("--project", default=None, help="which project's REF")
+@click.option("--by", default="human", shell_complete=C.complete_actor, help="who acts")
+@click.option("--project", default=None, shell_complete=C.complete_project,
+              help="which project's REF")
 @click.pass_obj
 def order_drop(cfg, ref, why, by, project):
     """Close an order the human no longer wants."""

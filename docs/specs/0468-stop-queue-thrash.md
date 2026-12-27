@@ -8,6 +8,7 @@ updated: 2026-11-16
 tags: [agentic]
 depends_on: [SPEC-0203, SPEC-0207, SPEC-0345, SPEC-0420, SPEC-0462]
 source_idea: IDEA-1033
+parent: none
 ---
 
 ## Context

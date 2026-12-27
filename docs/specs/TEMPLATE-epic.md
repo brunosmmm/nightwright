@@ -4,6 +4,8 @@ title: <epic title>
 status: draft
 owner: user
 created: YYYY-MM-DD
+source_idea: none
+parent: none
 kind: epic
 # milestone: "M?: <phase>"
 # tags: []

@@ -21,7 +21,8 @@ pytestmark = pytest.mark.fast
 
 ROOT = Path(__file__).resolve().parent.parent
 ALLOWED_DASH_FILES = {"audit.jsonl", "audit.jsonl.1", "server.json", "server.lock",
-                      "secret"}  # secret: SPEC-0434; server.lock: SPEC-0689
+                      "secret",  # secret: SPEC-0434; server.lock: SPEC-0689
+                      "last-snapshot.json", "last-roadmap.json"}  # SPEC-0705
 CSRF_META = re.compile(rb'<meta name="nw-csrf" content="([^"]*)">')
 
 

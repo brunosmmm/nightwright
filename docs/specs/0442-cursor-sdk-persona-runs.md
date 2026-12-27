@@ -8,6 +8,8 @@ updated: 2026-11-07
 kind: feature
 tags: [agentic, runner, cursor]
 depends_on: [SPEC-0436, SPEC-0362]
+source_idea: none
+parent: none
 ---
 
 ## Context

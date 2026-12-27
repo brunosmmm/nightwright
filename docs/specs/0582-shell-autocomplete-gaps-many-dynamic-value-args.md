@@ -9,6 +9,7 @@ kind: feature
 source_idea: IDEA-605
 tags: [cli, completion]
 depends_on: [SPEC-0039]
+parent: none
 ---
 
 ## Context

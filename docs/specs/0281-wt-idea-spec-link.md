@@ -8,6 +8,7 @@ created: 2026-10-27
 source_idea: IDEA-056
 depends_on: [SPEC-0257, SPEC-0267]
 tags: [ideas, specs, reconcile, cli]
+parent: none
 ---
 
 ## Context

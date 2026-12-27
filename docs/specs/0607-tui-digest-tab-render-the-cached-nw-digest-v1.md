@@ -9,6 +9,7 @@ kind: feature
 tags: [digest, tui, textual]
 source_idea: IDEA-1498
 depends_on: [SPEC-0605, SPEC-0251]
+parent: none
 ---
 
 ## Context

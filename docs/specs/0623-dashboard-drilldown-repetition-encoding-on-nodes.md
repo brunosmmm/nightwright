@@ -9,6 +9,7 @@ updated: 2026-12-22
 source_idea: IDEA-1548
 tags: [dashboard, flow]
 depends_on: [SPEC-0619, SPEC-0620, SPEC-0622]
+parent: none
 ---
 
 ## Context

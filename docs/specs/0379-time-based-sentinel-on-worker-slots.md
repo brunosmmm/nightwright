@@ -9,6 +9,8 @@ milestone: "M9: agentic workflow"
 kind: feature
 tags: [agentic, gates, sentinel, workers]
 depends_on: [SPEC-0359, SPEC-0374, SPEC-0378]
+source_idea: none
+parent: none
 ---
 
 ## Context

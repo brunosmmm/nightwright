@@ -10,6 +10,7 @@ kind: feature
 parent: SPEC-0298
 depends_on: [SPEC-0299]
 tags: [agentic, conductor, audit, skills]
+source_idea: none
 ---
 
 ## Context

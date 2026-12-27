@@ -7,6 +7,7 @@ owner: user
 created: 2026-10-27
 source_idea: IDEA-381
 tags: [ideas, cli, agentic, safety]
+parent: none
 ---
 
 ## Context

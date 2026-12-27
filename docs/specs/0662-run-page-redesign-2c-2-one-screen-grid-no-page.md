@@ -10,6 +10,7 @@ kind: feature
 source_idea: IDEA-1647
 depends_on: [SPEC-0658]
 tags: [dashboard]
+parent: none
 ---
 
 ## Context

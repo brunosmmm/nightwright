@@ -10,6 +10,7 @@ kind: feature
 tags: [agentic, dashboard, observability, queue]
 source_idea: IDEA-1583
 depends_on: [SPEC-0620, SPEC-0632, SPEC-0635, SPEC-0636, SPEC-0637]
+parent: none
 ---
 
 ## Context

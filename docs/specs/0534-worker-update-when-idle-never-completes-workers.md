@@ -8,6 +8,7 @@ updated: 2026-11-10
 kind: feature
 source_idea: IDEA-1162
 tags: [agentic, remote, workers]
+parent: none
 ---
 
 ## Context

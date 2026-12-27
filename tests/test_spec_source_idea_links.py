@@ -25,4 +25,4 @@ def test_idea_1024_spec_is_the_periodic_resolver():
 
 
 def test_tail_cards_spec_has_no_source_idea():
-    assert "source_idea" not in _frontmatter("0458-*.md")
+    assert _frontmatter("0458-*.md")["source_idea"] == "none"

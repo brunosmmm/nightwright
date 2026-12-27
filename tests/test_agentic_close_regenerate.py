@@ -496,7 +496,7 @@ def test_real_spec_lint_passes_on_the_regenerated_ledger_of_a_rebased_conflict(w
     def spec(repo, n):
         (Path(repo) / f"docs/specs/{n:04d}-s{n}.md").write_text(
             f"---\nid: SPEC-{n:04d}\ntitle: s{n}\nstatus: draft\nowner: user\n"
-            f"created: 2026-11-02\nkind: policy\n---\n\n## Context\n\nc\n\n## Decision\n\nd\n\n"
+            f"created: 2026-11-02\nkind: policy\nsource_idea: none\nparent: none\n---\n\n## Context\n\nc\n\n## Decision\n\nd\n\n"
             f"## Acceptance criteria\n\n- [ ] a\n\n## Test plan\n\nN/A\n\n"
             f"## Definition of done\n\n- [ ] x\n")
 

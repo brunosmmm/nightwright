@@ -7,6 +7,8 @@ created: 2026-11-02
 updated: 2026-11-02
 tags: [workers, remote-gates]
 depends_on: [SPEC-0344, SPEC-0387]
+source_idea: none
+parent: none
 ---
 
 ## Context

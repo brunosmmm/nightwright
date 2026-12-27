@@ -9,6 +9,7 @@ updated: 2026-12-25
 kind: feature
 tags: [dashboard]
 source_idea: IDEA-1604
+parent: none
 ---
 
 ## Context

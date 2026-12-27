@@ -9,6 +9,8 @@ milestone: "M4: cli ergonomics"
 kind: feature
 tags: [cli, ergonomics, completion]
 depends_on: [SPEC-0022]
+source_idea: none
+parent: none
 ---
 
 ## Context

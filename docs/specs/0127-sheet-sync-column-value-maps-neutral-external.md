@@ -9,6 +9,7 @@ source_idea: IDEA-226
 milestone: "M7: sheet sync"
 tags: [ideas, sync, sheets, bugfix]
 depends_on: [SPEC-0124, SPEC-0125]
+parent: none
 ---
 
 ## Context

@@ -1257,3 +1257,72 @@ def test_the_roadmap_never_scrolls_sideways(header_snapshot, tmp_path, count, sc
         got = measure(frame, max(width, 800), scrollbars=False)
         assert (got["blocks"], got["projects"]) == (5 * count, count), got
         assert got["scroll"] <= got["view"], (width, got)
+
+
+IDEAS_MEASURE = """
+setTimeout(function () {
+  var d = document.documentElement;
+  document.querySelectorAll(".road-ideas-fold").forEach(function (b) { b.click(); });
+  var group = document.querySelector(".road-ideas");
+  var tops = Array.from(document.querySelectorAll(".road-key-item"), function (e) {
+    return Math.round(e.getBoundingClientRect().top); });
+  var blocks = document.querySelectorAll(".road-block"), tip = null;
+  if (blocks.length) {
+    blocks[blocks.length - 1].dispatchEvent(new MouseEvent("mouseenter"));
+    var card = document.getElementById("road-tip"), list = document.getElementById("road-list");
+    if (card && getComputedStyle(card).display !== "none") {
+      var c = card.getBoundingClientRect(), l = list.getBoundingClientRect();
+      tip = { left: c.left - l.left, right: l.right - c.right, width: c.width };
+    }
+  }
+  var out = document.body.appendChild(document.createElement("pre"));
+  out.id = "layout";
+  out.textContent = JSON.stringify({ view: d.clientWidth, scroll: d.scrollWidth,
+    height: group ? group.getBoundingClientRect().height : 0, tops: tops, tip: tip,
+    ideas: document.querySelectorAll(".road-idea:not(.is-gap)").length });
+  if (window.parent !== window) window.parent.postMessage(out.textContent, "*");
+}, 500);
+"""
+
+
+def ideas_road(ideas, follow_ups):
+    """One project of a long-named chain with `ideas` and `follow_ups` long, unbroken titles."""
+    doc = roadmap(["project-with-a-rather-long-name"])
+    doc["ideas"] = [{"id": f"IDEA-{n}", "project": "project-with-a-rather-long-name",
+                     "title": ("nwfu: " if n >= ideas else "") + "x" * 90 + " and words " * 6,
+                     "explored": n % 3 == 0, "follow_up": n >= ideas, "updated": "[2026-12-01 Tue]"}
+                    for n in range(ideas + follow_ups)]
+    return doc
+
+
+def road_framed(tmp_path, name, doc, width):
+    frame = tmp_path / f"{name}-{width}.html"
+    frame.write_text(
+        '<!doctype html><body style="margin:0"><script>addEventListener("message", function (e) {'
+        'var p = document.body.appendChild(document.createElement("pre")); p.id = "layout";'
+        'p.textContent = e.data; });</script>'
+        f'<iframe src="{name}.html" style="border:0;width:{width}px;height:844px"></iframe></body>',
+        encoding="utf-8")
+    (tmp_path / f"{name}.html").write_text(doc, encoding="utf-8")
+    return measure(frame, max(width, 800), scrollbars=False)
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_the_idea_group_keeps_its_height_and_the_page_its_width(header_snapshot, tmp_path, scheme):
+    """SPEC-0706: at 1440 and 390 px, with 0 and 400 ideas, and with 16 against 219 and 171
+    follow-ups; the key is one line when wide, and the card stays inside the list."""
+    cases = {"none": (0, 0), "many": (400, 0), "few": (16, 0), "both": (219, 171)}
+    pages = {name: page(header_snapshot, IDEAS_MEASURE, stored=scheme, road=ideas_road(*case))
+             for name, case in cases.items()}
+    for width, size in ((1440, 15), (390, 6)):
+        got = {name: road_framed(tmp_path, name, doc, width) for name, doc in pages.items()}
+        for name, at in got.items():
+            assert at["scroll"] <= at["view"], (width, name, at)
+            assert at["ideas"] == (0 if name == "none" else size), (width, name, at)
+        assert got["few"]["height"] == got["both"]["height"] > 0, (width, got)
+        if width == 1440:
+            assert len(got["many"]["tops"]) == 6 and len(set(got["many"]["tops"])) == 1, got["many"]
+            tip = got["many"]["tip"]
+            assert tip and tip["left"] >= 0 and tip["right"] >= 0, tip
+        else:
+            assert got["many"]["tip"] is None, got["many"]

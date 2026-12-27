@@ -30,13 +30,13 @@ import sys
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import yaml
 
-from ..spec_links import link_value
+from ..spec_links import NONE, link_value, raw_value
 from .. import specs as SP
 from .. import worknames as WN
 from ..rules import INTERNAL_PROJECT, registered_projects
@@ -1418,9 +1418,38 @@ def read_once(*, reuse_parsed=False):
     outer = getattr(_READ_ONCE, "memo", None)
     _READ_ONCE.memo = {"reuse parsed": reuse_parsed} if outer is None else outer
     try:
-        yield
+        # SPEC-0705: such a view also lists the campaigns once
+        with store.one_listing() if _READ_ONCE.memo["reuse parsed"] else nullcontext():
+            yield
     finally:
         _READ_ONCE.memo = outer
+
+
+def view_profile(cfg, name, root) -> dict:
+    """`resolve_profile`, once per (name, project root) inside `read_once` (SPEC-0705); an error
+    is kept and raised again. Callers only read the profile."""
+    memo = getattr(_READ_ONCE, "memo", None)
+    if memo is None:
+        return resolve_profile(cfg, name, project_root=root)
+    key = ("profile", name, root)
+    if key not in memo:
+        try:
+            memo[key] = resolve_profile(cfg, name, project_root=root)
+        except (ValueError, OSError) as e:
+            memo[key] = e
+    if isinstance(memo[key], Exception):
+        raise memo[key]
+    return memo[key]
+
+
+def _view_ledger(cfg, cid, types=None) -> list[dict]:
+    """`store.read_ledger`; inside a `reuse_parsed` view the shared, read-only events of an
+    unchanged file (SPEC-0705)."""
+    memo = getattr(_READ_ONCE, "memo", None)
+    if memo is None or not memo.get("reuse parsed"):
+        return store.read_ledger(cfg, cid, types=types)
+    rows = store.shared_ledger(cfg, cid)
+    return [e for e in rows if e.get("type") in types] if types else list(rows)
 
 
 def _read_frontmatter_text(path) -> dict | None:
@@ -1592,7 +1621,11 @@ def backlog_readiness(cfg, state: dict) -> tuple[bool, list[str]]:
     if status not in allowed:
         blocked.append(f"spec status is {status or 'missing'}")
     if split:                                   # SPEC-0290: writing spec files needs no dependency
-        if _spec_sha(spec_path) != (state.get("split") or {}).get("review_sha"):
+        try:                                    # SPEC-0707: an added link key is no change
+            shas = SR.matching_shas(spec_path)
+        except OSError:
+            shas = []
+        if (state.get("split") or {}).get("review_sha") not in shas:
             blocked.append("spec changed since the split review")
         return not blocked, blocked
     deps = _readiness_dep_ids(fm)
@@ -3269,6 +3302,8 @@ def _prepare_spec_write(ctx: _Ctx, state: dict) -> dict:
             sw["must_depend_on"] = _must_depend_on(ctx.cfg, state)
         if mode == "split":
             sw.update(split_sw)
+        if mode == "amend":                                     # SPEC-0707
+            sw["link_idea"] = _amend_link_idea(ctx.cfg, state, worktree)
     except GitError as e:
         raise ValueError(e.tail or str(e)) from e
     prior = state.get("spec_write") or {}
@@ -3329,6 +3364,37 @@ def _must_depend_on(cfg, state: dict) -> list[dict]:
     return out
 
 
+def _amend_link_idea(cfg, state: dict, worktree: Path) -> dict:
+    """SPEC-0707: the idea and `:EPIC:` an amend may add to the spec's absent link lines. A spec
+    campaign has no `state["idea"]`: the idea is the spec's own `source_idea`, else the one idea
+    of the campaign's project whose `:SPEC:` names the spec. `{}` when there is none,
+    `{"unknown": True}` when several claim the spec or nothing can be read."""
+    spec = state.get("spec") or {}
+    try:
+        fm, _ = split_frontmatter((worktree / spec["rel_path"]).read_text(encoding="utf-8"))
+        fm = fm or {}
+        if raw_value(fm, "source_idea"):                # `none` included: no idea to find
+            task, why = SP.source_idea_task(cfg, fm)
+            if task is None and str(why).startswith("flag-ambiguous"):
+                return {"unknown": True}
+        else:
+            project = state.get("project") or INTERNAL_PROJECT
+            created = SP._as_date(fm.get("created"))
+            claims = [t for t in _ideas(cfg)
+                      if (t.properties.get("SPEC") or "").strip() == spec["id"]
+                      and idea_project(t) == project      # a bare id is per project (SPEC-0327)
+                      and SP._idea_predates_spec(t, created)[0]]
+            if len(claims) > 1:
+                return {"unknown": True}
+            task = claims[0] if claims else None
+    except Exception:       # noqa: BLE001 — never a false `none`
+        return {"unknown": True}
+    if task is None:
+        return {}
+    return {"id": (task.properties.get("ID") or task.id or "").strip(),
+            "epic": link_value(task.properties, "EPIC") or ""}
+
+
 def _prepare_split_part(ctx: _Ctx, state: dict, worktree: Path) -> tuple:
     """SPEC-0290: the first part without a `spec_id`: allocate its number (one reservation per
     part, keyed `<campaign>#k`), fix its path and the front matter it must carry. Returns
@@ -3355,8 +3421,12 @@ def _prepare_split_part(ctx: _Ctx, state: dict, worktree: Path) -> tuple:
         deps = [parts[k - 1]["spec_id"]]
     expected = {"id": SW.spec_id_of(number), "status": "accepted", "kind": "feature",
                 "supersedes": [sp["original"]], "depends_on": deps}
-    if link_value(ofm, "parent"):
-        expected["parent"] = link_value(ofm, "parent")
+    expected["parent"] = link_value(ofm, "parent") or NONE            # SPEC-0707
+    request = raw_value(ofm, "source_request")
+    if request:
+        expected["source_request"] = request
+    if link_value(ofm, "source_idea") or not request:
+        expected.update(source_idea=link_value(ofm, "source_idea") or NONE)
     return "split", number, path, {
         "expected_fm": expected,
         "split": {"k": k + 1, "n": len(parts), "original": sp["original"],
@@ -4786,6 +4856,12 @@ def _apply_step(ctx: _Ctx, state: dict, res: StepResult) -> dict:
                     "detail": f"close step failed: {getattr(e, 'tail', None) or e}"})
             absorbed += list(oc.events)
         _absorb_close_events(state, counters, events, absorbed)
+        if oc.held:                 # SPEC-0708: the base turned red during the re-gate; no attempt
+            counters["close_attempts"] -= 1
+            closing = state.get("closing") or {}
+            tried = int(closing.get("attempts") or 0)
+            state["closing"] = {**closing, "attempts": max(0, tried - 1)}
+            return _apply_close_held(cfg, state, oc.held, events, finish)
         if oc.retry:
             events.append(("finding", {
                 "persona": "close", "severity": "info", "gate": "base",
@@ -7243,20 +7319,23 @@ def _sentinel_due(ctx: _Ctx, pool: StepPool, project: str, *, own=False) -> dict
     cfg = ctx.cfg
     try:
         pcfg = P.project_config(cfg, project)
+        awaited = RM.waits_on(cfg, project, RM.SENTINEL)
         due = SN.check_due(cfg, project, root=pcfg.get("_root"), project_cfg=pcfg)
-        if not due and (SN.interval_hours(cfg) <= 0 or not P.gates_for(pcfg, "close")
-                        or pcfg.get("cadence")):
+        clock = SN.interval_hours(cfg) > 0 and P.gates_for(pcfg, "close") \
+            and not pcfg.get("cadence")
+        if not due and not clock and not awaited:
             return None                     # the clock is off / nothing to run / cadence owns it
         if not own and SN.running(cfg, project):
             return None                                     # a CLI run holds the lock
         # an unresolvable base (renamed branch, re-cloned repo) is a failure, not a run
         base_sha = git.rev_parse(pcfg.get("_root") or P.project_root(cfg, project),
                                  SN._base(pcfg))
-        if not due and not SN.time_due(cfg, project, base_sha, root=pcfg.get("_root"),
-                                       project_cfg=pcfg):
+        # SPEC-0708: held merges wait for this run, and the base is not the commit it last saw red
+        due = due or (awaited and RM.base_moved(cfg, project, base_sha))
+        if not due and not (clock and SN.time_due(cfg, project, base_sha, root=pcfg.get("_root"),
+                                                  project_cfg=pcfg)):
             return None
-        why = SN.backoff(cfg, project, base_sha,
-                         awaited=RM.waits_on(cfg, project, RM.SENTINEL))
+        why = SN.backoff(cfg, project, base_sha, awaited=awaited)
     except (GitError, ValueError, OSError) as e:            # never out of the tick
         err = " ".join(str(e).split())[:500]
         key = ("sentinel", project, err)
@@ -7730,7 +7809,7 @@ def _red_act(ctx, pool, report, project, pcfg, red, action, why, *, own) -> None
     if action in ("open_fixforward", "open_revert"):
         st = (RM.open_fixforward if action == "open_fixforward" else RM.open_revert)(cfg, project)
         journal(cfg, "red_main_fix_opened", project=project, campaign=st["id"],
-                kind=st["kind"], episode=ep)
+                fix_kind=st["kind"], episode=ep)
         _record_queue_decision(cfg, st["id"], "other", f"red_main.{action}",
                                f"red episode {ep} of {project}: {why}",
                                action=f"open {st['kind']} {st['id']}")
@@ -8117,10 +8196,16 @@ def _tick(cfg, ctx: _Ctx, pool: StepPool, report: TickReport, *, admit: bool, ow
         candidates = pick_admissions(backlog, 0, len(backlog), lambda s: ready[s["id"]])
     waiting = [s for s in items if s.get("state") == "WAITING"]
     free = slots - n_busy()
+    fixing = any(_fixes_red_base(s) and s.get("state") in SLOT_STATES for s in busy)
     for st in slot_order(waiting, candidates):
         ctx.progress()
-        if not admit or ctx.stop.is_set() or free <= 0:
+        if not admit or ctx.stop.is_set():
             break
+        if free <= 0:
+            # SPEC-0708: held closes can fill every slot; the fix they wait for takes one over
+            if fixing or not _fixes_red_base(st) or not RM.is_red(cfg, st.get("project")):
+                continue
+            fixing = True
         if st.get("state") == "WAITING":
             if st.get("park_requested") or st["id"] in flying:
                 continue
@@ -10239,8 +10324,10 @@ def _detached_run(cfg, state: dict) -> str | None:
 
 @read_once()                                # SPEC-0663
 def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=None,
-                  terminal_spec_round=True) -> dict:
-    """`nw.queue.v1`: the lease, the slots and every in-flight item."""
+                  brief_terminal=False) -> dict:
+    """`nw.queue.v1`: the lease, the slots and every in-flight item. `brief_terminal` (the
+    dashboard, SPEC-0705) gives a closed campaign only the fields a delivered row shows, so its
+    profile, ledger and spec file are not read."""
     import datetime as dt
     from . import events as EV
     now = now or dt.datetime.now().astimezone()
@@ -10258,9 +10345,18 @@ def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=
     for r in rows:
         counters = r.get("counters") or {}
         cost = r.get("cost") or {}
+        base = {
+            "campaign": r.get("id"), "spec_id": r.get("spec_id"), "project": r.get("project"),
+            "kind": r.get("kind"), "idea_id": _idea_id_of(r), "label": campaign_label(r),
+            "merge_branch": (r.get("merge") or {}).get("branch") if r.get("kind") == "merge" else None,
+            "profile": r.get("profile"), "state": r.get("state"),
+            "cost_usd": round(float(cost.get("total_usd") or 0.0), 4)}
+        if brief_terminal and r.get("state") in TERMINAL_STATES:
+            items.append(base)
+            continue
         try:
-            loop_max = resolve_profile(cfg, r.get("profile"), project_root=(
-                r.get("repo") or {}).get("root")).get("loop_max")
+            loop_max = view_profile(cfg, r.get("profile"),
+                                    (r.get("repo") or {}).get("root")).get("loop_max")
         except (ValueError, OSError):
             loop_max = None
         repo = r.get("repo") or {}
@@ -10270,19 +10366,14 @@ def queue_payload(cfg, *, include_terminal=False, project=None, state=None, now=
             view = park_view(cfg, r, now, sett)
             park = {**(park or {}), **{k: view[k] for k in _PARK_VIEW_KEYS},
                     **({"answered": view["answered"]} if view.get("answered") else {})}
-        spec_evs = (store.read_ledger(cfg, r["id"], types=["spec_review"])
-                    if r.get("kind") == "idea"
-                    and (terminal_spec_round or r.get("state") not in TERMINAL_STATES) else [])
+        spec_evs = (_view_ledger(cfg, r["id"], types=["spec_review"])
+                    if r.get("kind") == "idea" else [])
         items.append({
-            "campaign": r.get("id"), "spec_id": r.get("spec_id"), "project": r.get("project"),
-            "kind": r.get("kind"), "idea_id": _idea_id_of(r), "label": campaign_label(r),
-            "merge_branch": (r.get("merge") or {}).get("branch") if r.get("kind") == "merge" else None,
-            "profile": r.get("profile"), "state": r.get("state"),
+            **base,
             "size": sizing.get("size"), "tone": sizing.get("tone"),
             "profile_source": sizing.get("source"),
             "loops": f"{counters.get('loops', 0)}/{loop_max if loop_max is not None else '?'}",
             "runs": counters.get("runs", 0),
-            "cost_usd": round(float(cost.get("total_usd") or 0.0), 4),
             "cap_usd": cost.get("cap_usd"),
             "cost": {"estimated_usd": round(float(cost.get("estimated_usd") or 0.0), 4)},
             "created_at": r.get("created_at"),          # SPEC-0410: the TUI's stable sort key
@@ -11233,17 +11324,16 @@ def dashboard_payload(cfg, *, project=None, recent=5, recent_hours=24, now=None)
     now = now or dt.datetime.now().astimezone()
     states = {s.get("id"): s for s in store.list_campaigns(cfg, include_terminal=True,
                                                             project=project)}
-    # SPEC-0661: no delivered row shows a spec round, so a delivered ledger is read once, below
     base = queue_payload(cfg, include_terminal=True, project=project, now=now,
-                         terminal_spec_round=False)
+                         brief_terminal=True)
     occupancy = _gate_occupancy(cfg)                  # SPEC-0326: who holds / waits for gates
     slots = {**base["slots"], "over": max(0, base["slots"]["busy"] - base["slots"]["total"])}
     active, needs_you, conductor, waiting, backlog, delivered = [], [], [], [], [], []
     spend_today = 0.0
     reviewers_cache: dict = {}
+    red_holds: dict = {}                # SPEC-0708: project -> `redmain.hold_info`
     for it in base["items"]:
         st = states.get(it["campaign"]) or {}
-        title = _spec_title(st)
         updated = st.get("updated_at") or st.get("created_at")
         try:
             if updated and dt.datetime.fromisoformat(updated).astimezone().date() == now.date():
@@ -11257,17 +11347,19 @@ def dashboard_payload(cfg, *, project=None, recent=5, recent_hours=24, now=None)
                 close = st.get("close") or {}
                 # SPEC-0410: a stable finish time (the transition into the terminal state),
                 # since `updated_at` moves with any later write to the closed campaign
-                finished = next((e.get("ts") for e in reversed(store.read_ledger(cfg, it["campaign"]))
+                finished = next((e.get("ts") for e in reversed(_view_ledger(cfg, it["campaign"]))
                                  if e.get("type") == "transition" and e.get("to") == state), None)
                 delivered.append({
-                    "campaign": it["campaign"], "spec_id": it["spec_id"], "spec_title": title,
-                    "kind": it["kind"], "merge_branch": it["merge_branch"], "label": it["label"],
+                    "campaign": it["campaign"], "spec_id": it["spec_id"],
+                    "spec_title": _spec_title(st), "kind": it["kind"],
+                    "merge_branch": it["merge_branch"], "label": it["label"],
                     "project": it["project"], "state": state,
                     "merged_sha": close.get("merged_sha"), "pr_url": close.get("pr_url"),
                     "cost_usd": it["cost_usd"],
                     "duration_s": (_age(st.get("created_at"), now) or 0) - age,
                     "finished_age_s": age, "state_since": finished or updated})   # SPEC-0410
             continue
+        title = _spec_title(st)
         if state == "WAITING":
             wf = JY.waiting_for(st, [], busy=slots["busy"], total=slots["total"], now=now)
             waiting.append({**it, "spec_title": title,
@@ -11291,7 +11383,7 @@ def dashboard_payload(cfg, *, project=None, recent=5, recent_hours=24, now=None)
             b["why"] = JY.why({"state": "QUEUED"}, [], b["waiting_for"]) if b["waiting_for"] \
                 else "ready: admitted at the next free slot"
             continue
-        ledger = store.read_ledger(cfg, it["campaign"])
+        ledger = _view_ledger(cfg, it["campaign"])
         if state == "PARKED" or it["park_requested"]:
             park = dict(it.get("park") or {})
             parked_at = park.get("parked_at")
@@ -11314,8 +11406,7 @@ def dashboard_payload(cfg, *, project=None, recent=5, recent_hours=24, now=None)
         key = (st.get("profile"), (st.get("repo") or {}).get("root"))
         if key not in reviewers_cache:
             try:
-                reviewers_cache[key] = reviewers_of(resolve_profile(
-                    cfg, key[0], project_root=key[1]))
+                reviewers_cache[key] = reviewers_of(view_profile(cfg, *key))
             except (ValueError, OSError):       # SPEC-0265: a broken profile never fails the view
                 reviewers_cache[key] = None
         reviews = _review_chips(st, ledger, reviewers_cache[key], now)
@@ -11323,7 +11414,9 @@ def dashboard_payload(cfg, *, project=None, recent=5, recent_hours=24, now=None)
         if state != "REVIEWING" and all(c["status"] == "not_run" for c in reviews):
             reviews = []
         visits, elided = JY.track(ledger, state)
-        wf = JY.waiting_for(st, ledger, occupancy, now=now)
+        if state == "CLOSING" and it["project"] not in red_holds:
+            red_holds[it["project"]] = RM.hold_info(cfg, it["project"])
+        wf = JY.waiting_for(st, ledger, occupancy, now=now, red=red_holds.get(it["project"]))
         hold = next((h for h in (occupancy or {}).get("held") or []
                      if h.get("campaign") == it["campaign"]), None)
         pool = "local" if hold else None

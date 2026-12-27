@@ -10,6 +10,7 @@ kind: feature
 tags: [tasks, org, cli]
 parent: SPEC-0004
 depends_on: [SPEC-0005, SPEC-0006]
+source_idea: none
 ---
 
 ## Context

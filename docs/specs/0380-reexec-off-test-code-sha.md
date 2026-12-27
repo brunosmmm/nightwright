@@ -6,6 +6,8 @@ owner: user
 created: 2026-11-02
 updated: 2026-11-02
 depends_on: [SPEC-0375]
+source_idea: none
+parent: none
 ---
 
 ## Context

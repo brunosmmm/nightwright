@@ -8,6 +8,7 @@ created: 2026-11-07
 updated: 2026-11-08
 source_idea: IDEA-1016
 tags: [agentic, conductor]
+parent: none
 ---
 
 ## Context

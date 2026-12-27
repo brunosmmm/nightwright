@@ -8,6 +8,7 @@ created: 2026-10-27
 updated: 2026-10-27
 source_idea: IDEA-384
 tags: [org, storage, agentic, safety, review-follow-up]
+parent: none
 ---
 
 ## Context

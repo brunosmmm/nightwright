@@ -10,6 +10,7 @@ kind: feature
 tags: [specs, export, adapters]
 parent: SPEC-0011
 depends_on: [SPEC-0015]
+source_idea: none
 ---
 
 ## Context

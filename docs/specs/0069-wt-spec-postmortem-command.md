@@ -8,6 +8,7 @@ updated: 2026-07-26
 source_idea: IDEA-082
 milestone: "M4: cli ergonomics"
 tags: [process, cli]
+parent: none
 ---
 
 ## Context

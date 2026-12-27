@@ -45,7 +45,7 @@ from . import dashboard_dir, settings
 from . import lifecycle as LC
 from . import roadmap as ROAD
 from . import stream as ST
-from .snapshot import Loading, SnapshotCache
+from .snapshot import Loading, serving_cache
 
 DEFAULT_BIND = f"127.0.0.1:{A.DEFAULT_PORT}"
 HANDLER_TIMEOUT_S = 30.0            # a connection silent this long is closed (tests patch it)
@@ -170,7 +170,7 @@ def make_server(cfg, bind: str | None = None, *, cache=None, own=None, mode=None
     d = dashboard_dir(cfg)
     if csrf is None:                            # SPEC-0434: a secret that survives restarts
         csrf = A.Csrf(A.load_secret(d))
-    return DashboardServer(cfg, (host, port), cache or SnapshotCache(cfg), mode=mode,
+    return DashboardServer(cfg, (host, port), cache or serving_cache(cfg), mode=mode,
                            gate=gate, peer=peer, hub=hub, csrf=csrf)
 
 

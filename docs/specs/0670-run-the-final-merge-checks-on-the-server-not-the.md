@@ -11,6 +11,7 @@ milestone: "M9: agentic workflow"
 tags: [agentic, remote, workers, gates]
 depends_on: [SPEC-0600, SPEC-0660]
 source_idea: IDEA-1641
+parent: none
 ---
 
 ## Context

@@ -10,6 +10,7 @@ kind: feature
 tags: [agentic, gates, slurm, measurement]
 depends_on: [SPEC-0514]
 source_idea: IDEA-1596
+parent: none
 ---
 
 ## Context

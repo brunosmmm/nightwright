@@ -10,6 +10,7 @@ kind: feature
 tags: [ideas, org, explore, ergonomics, bug]
 source_idea: IDEA-002
 supersedes: [SPEC-0030]
+parent: none
 ---
 
 ## Context

@@ -8,6 +8,7 @@ created: 2026-12-26
 tags: [agentic, dashboard, escalations, steward, conductor]
 depends_on: [SPEC-0232, SPEC-0235, SPEC-0403, SPEC-0425, SPEC-0429, SPEC-0629, SPEC-0630]
 source_idea: IDEA-1714
+parent: none
 ---
 
 ## Context

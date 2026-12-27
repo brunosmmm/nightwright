@@ -9,6 +9,7 @@ kind: feature
 tags: [agentic, queue, watch, gates]
 depends_on: [SPEC-0372, SPEC-0381]
 source_idea: IDEA-801
+parent: none
 ---
 
 ## Context

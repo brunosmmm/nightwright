@@ -9,6 +9,7 @@ milestone: "M3: idea→spec pipeline"
 kind: feature
 tags: [ideas, specs, safety, bug]
 source_idea: IDEA-012
+parent: none
 ---
 
 ## Context

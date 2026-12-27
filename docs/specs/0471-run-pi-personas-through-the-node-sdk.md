@@ -8,6 +8,7 @@ updated: 2026-11-08
 kind: feature
 tags: [agentic, runner, pi]
 source_idea: IDEA-1023
+parent: none
 ---
 
 ## Context

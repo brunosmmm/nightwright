@@ -8,8 +8,9 @@ from __future__ import annotations
 
 from .. import flow as FL
 from .. import journey as JY
+from .. import queue as Q
 from .. import store
-from ..profiles import resolve_profile, review_params
+from ..profiles import review_params
 from . import attempts as AT
 
 SECTIONS = ("needs_you", "active", "conductor_handling", "waiting", "delivered")
@@ -28,7 +29,7 @@ def _stat(path):
 
 
 def _read(cfg, campaign_id) -> tuple:
-    return store.read_state(cfg, campaign_id), store.read_ledger(cfg, campaign_id)
+    return store.read_state(cfg, campaign_id), store.shared_ledger(cfg, campaign_id)
 
 
 def _campaign(cfg, campaign_id, seen: dict) -> tuple:
@@ -49,7 +50,7 @@ def _limits(cfg, state, limits: dict) -> tuple:
     key = (state.get("profile"), (state.get("repo") or {}).get("root"))
     if key not in limits:
         try:
-            profile = resolve_profile(cfg, key[0], project_root=key[1])
+            profile = Q.view_profile(cfg, *key)
             limits[key] = (profile.get("loop_max"), review_params(profile)[0])
         except (ValueError, OSError):
             limits[key] = (None, None)

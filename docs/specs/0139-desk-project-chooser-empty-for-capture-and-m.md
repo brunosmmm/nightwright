@@ -10,6 +10,7 @@ kind: feature
 tags: [tui, bug, project]
 depends_on: [SPEC-0109, SPEC-0095]
 source_idea: IDEA-340
+parent: none
 ---
 
 ## Context

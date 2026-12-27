@@ -15,6 +15,7 @@ from . import history as H
 from . import journey as JY
 from . import packet as PK
 from . import persona_defs as PD
+from . import redmain as RM
 from . import store
 from .profiles import resolve_profile
 
@@ -37,7 +38,9 @@ def campaign_overlay(cfg, cid, state, events, *, now, gaps=(),
     except (ValueError, OSError):
         reviewers = []
     return FL.overlay(state, events, runs=runs, now=now, loop_max=loop_max,
-                      waiting=JY.waiting_for(state, events, now=now), gaps=gaps,
+                      waiting=JY.waiting_for(state, events, now=now, red=(
+                          RM.hold_info(cfg, state.get("project"))
+                          if state.get("state") == "CLOSING" else None)), gaps=gaps,
                       reviewers=reviewers, reports=_waived_reports(cfg, cid),
                       detail_max=detail_max, waivers=_waivers(cfg, cid, state))
 

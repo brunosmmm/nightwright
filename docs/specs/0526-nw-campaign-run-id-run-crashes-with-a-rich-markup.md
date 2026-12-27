@@ -8,6 +8,7 @@ updated: 2026-11-09
 kind: feature
 source_idea: IDEA-1128
 tags: [agentic, campaign, cli]
+parent: none
 ---
 
 ## Context

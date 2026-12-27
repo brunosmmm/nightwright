@@ -8,6 +8,7 @@ updated: 2026-11-12
 kind: feature
 source_idea: IDEA-1135
 tags: [specs, outbox, lint]
+parent: none
 ---
 
 ## Context

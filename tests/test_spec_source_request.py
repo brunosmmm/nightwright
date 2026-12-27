@@ -214,6 +214,7 @@ owner: user
 created: 2026-11-10
 source_idea: IDEA-0001
 source_request: {req}
+parent: none
 ---
 
 ## Context
@@ -1142,7 +1143,8 @@ def test_write_rules_and_front_matter_require_source_request():
     assert "no `source_request` key" in plain_rules
 
     fm = {"id": "SPEC-0002", "status": "proposed", "source_idea": "IDEA-001",
-          "source_request": "REQ-01234567", "owner": "user", "kind": "feature"}
+          "source_request": "REQ-01234567", "owner": "user", "kind": "feature",
+          "parent": "none"}
     assert SW._front_matter_problems(fm, "SPEC-0002", idea) == []
     assert "source_request must be 'REQ-01234567'" in "".join(
         SW._front_matter_problems({**fm, "source_request": "REQ-00000000"}, "SPEC-0002", idea))

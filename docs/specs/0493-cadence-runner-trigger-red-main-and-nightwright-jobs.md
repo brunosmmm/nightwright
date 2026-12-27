@@ -10,6 +10,7 @@ kind: feature
 parent: SPEC-0489
 tags: [agentic, gates, sentinel, cadence, redmain]
 depends_on: [SPEC-0491, SPEC-0490, SPEC-0359, SPEC-0379, SPEC-0381, SPEC-0420]
+source_idea: none
 ---
 
 ## Context

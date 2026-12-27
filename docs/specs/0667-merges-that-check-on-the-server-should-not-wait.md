@@ -10,6 +10,7 @@ updated: 2026-12-25
 source_idea: IDEA-1654
 tags: [agentic]
 depends_on: [SPEC-0507]
+parent: none
 ---
 
 ## Context

@@ -8,6 +8,7 @@ updated: 2026-07-27
 source_idea: IDEA-094
 milestone: "M4: cli ergonomics"
 tags: [org, ideas, maintenance]
+parent: none
 ---
 
 ## Context

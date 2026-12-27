@@ -8,6 +8,7 @@ updated: 2026-11-04
 source_idea: IDEA-909
 kind: feature
 tags: [tui, agentic, observability, testing]
+parent: none
 ---
 
 ## Context

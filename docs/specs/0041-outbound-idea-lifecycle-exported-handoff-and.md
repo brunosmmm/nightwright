@@ -10,6 +10,7 @@ kind: feature
 tags: [workflow, outbound, ideas, export, ergonomics]
 source_idea: IDEA-032
 depends_on: [SPEC-0014, SPEC-0015, SPEC-0023, SPEC-0033]
+parent: none
 ---
 
 ## Context

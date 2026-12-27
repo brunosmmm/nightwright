@@ -9,6 +9,7 @@ kind: feature
 tags: [agentic, conductor, queue]
 source_idea: IDEA-1159
 superseded_by: SPEC-0542
+parent: none
 ---
 
 > **Superseded** (2026-11-11, ESC-0067 "rework the spec (split / narrow)"): split into [SPEC-0542](./0542-main-dirty-plan-and-escalate.md), [SPEC-0543](./0543-main-dirty-apply-audited-verb.md) and [SPEC-0544](./0544-conductor-runs-main-dirty-apply-for-trivial.md); the campaign was abandoned and its branch `nw/IDEA-1159-20261110-02ed` never merged, so nothing below shipped to main.

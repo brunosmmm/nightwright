@@ -10,6 +10,7 @@ milestone: "M5: interactive desk"
 tags: [tui, ideas, queue, agentic]
 depends_on: [SPEC-0495, SPEC-0407]
 source_idea: IDEA-1067
+parent: none
 ---
 
 ## Context

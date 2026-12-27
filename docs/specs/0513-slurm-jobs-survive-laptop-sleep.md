@@ -10,6 +10,7 @@ milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, workers, slurm, reliability]
 depends_on: [SPEC-0510, SPEC-0341]
+source_idea: none
 ---
 
 > **Partly replaced** (2026-12-23): [SPEC-0520](./0520-retire-placement-cooldown-retry-drain-lost-paths.md) removes the pending handling of the synchronous `gate-job`; the lease stays.

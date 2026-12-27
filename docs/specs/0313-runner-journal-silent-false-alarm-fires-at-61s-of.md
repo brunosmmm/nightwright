@@ -10,6 +10,7 @@ kind: feature
 tags: [agentic, runner, watchdog, conductor, events]
 source_idea: IDEA-433
 depends_on: [SPEC-0228]
+parent: none
 ---
 
 ## Context

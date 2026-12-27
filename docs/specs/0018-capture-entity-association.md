@@ -9,6 +9,8 @@ milestone: "M3: idea→spec pipeline"
 kind: feature
 tags: [cli, ideas, tasks, org]
 depends_on: [SPEC-0010, SPEC-0012, SPEC-0013]
+source_idea: none
+parent: none
 ---
 
 ## Context

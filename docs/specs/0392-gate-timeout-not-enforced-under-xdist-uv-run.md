@@ -9,6 +9,7 @@ kind: feature
 source_idea: IDEA-552
 depends_on: [SPEC-0228, SPEC-0229]
 tags: [agentic, gates]
+parent: none
 ---
 
 ## Context

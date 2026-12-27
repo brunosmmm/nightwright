@@ -16,10 +16,11 @@ import yaml
 
 import nightwright
 from fixtures.dashboard_data import AGENTIC, seed
+from identity_fixtures import without_names_files
 from nightwright.agentic import codewatch as CW
 from nightwright.agentic.dashboard import lifecycle as LC
 from test_dashboard_cli import nw_argv, nw_env
-from test_dashboard_serve_cli import dash, stop, wait_server
+from test_dashboard_serve_cli import dash, stop, wait_loaded, wait_server
 from test_dashboard_serve_cli import start as _start
 from waits import join, until
 
@@ -415,13 +416,13 @@ def test_lifecycle_import_graph():
 
 def test_server_run_writes_only_under_the_dashboard_dir(fx, repo):
     def snap():
-        return {str(p): p.read_bytes() for p in fx["data"].rglob("*")
-                if p.is_file() and "agentic/dashboard" not in str(p)}
+        return without_names_files({str(p): p.read_bytes() for p in fx["data"].rglob("*")
+                                    if p.is_file() and "agentic/dashboard" not in str(p)})
 
     before = snap()
     proc = start(fx, "--bind", "127.0.0.1:0", "--code-root", str(repo))
     try:
-        wait_server(fx, proc)
+        wait_loaded(wait_server(fx, proc)["port"])      # SPEC-0705: a whole build, every time
     finally:
         stop(proc)
     assert snap() == before

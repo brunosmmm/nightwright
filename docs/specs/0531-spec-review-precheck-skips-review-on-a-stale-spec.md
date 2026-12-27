@@ -9,6 +9,7 @@ kind: feature
 tags: [agentic, queue]
 depends_on: [SPEC-0214]
 source_idea: IDEA-1140
+parent: none
 ---
 
 ## Context

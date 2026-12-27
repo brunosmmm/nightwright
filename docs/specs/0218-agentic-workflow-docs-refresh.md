@@ -10,6 +10,7 @@ milestone: "M8: product documentation"
 kind: feature
 parent: SPEC-0148
 tags: [docs, agentic]
+source_idea: none
 ---
 
 ## Context

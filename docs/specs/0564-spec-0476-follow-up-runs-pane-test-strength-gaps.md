@@ -9,6 +9,7 @@ kind: feature
 source_idea: IDEA-1186
 tags: [tui, agentic, tests]
 depends_on: [SPEC-0476]
+parent: none
 ---
 
 ## Context

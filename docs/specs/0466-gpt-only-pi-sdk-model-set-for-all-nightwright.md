@@ -9,6 +9,7 @@ kind: feature
 tags: [agentic, pi, models]
 depends_on: [SPEC-0465, SPEC-0455]
 source_idea: IDEA-1031
+parent: none
 ---
 
 ## Context

@@ -8,6 +8,8 @@ updated: 2026-07-16
 milestone: "M1: packaging"
 kind: feature
 tags: [infra, packaging]
+source_idea: none
+parent: none
 ---
 
 ## Context

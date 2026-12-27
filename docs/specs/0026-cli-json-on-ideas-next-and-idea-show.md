@@ -10,6 +10,7 @@ kind: feature
 tags: [cli, agents, ergonomics, json]
 source_idea: IDEA-016
 depends_on: [SPEC-0012, SPEC-0023, SPEC-0024]
+parent: none
 ---
 
 ## Context

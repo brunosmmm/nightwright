@@ -8,6 +8,9 @@ from __future__ import annotations
 import datetime as dt
 import re
 
+from . import redmain as RM
+from . import waits as WT
+
 SHORT = {"QUEUED": "queued", "OPENING": "open", "SPEC_WRITING": "spec",
          "SPEC_REVIEW": "spec review", "IMPLEMENTING": "impl", "GATING": "gates",
          "TRIAGING": "triage", "REVIEWING": "review", "DIVERGENCE_TRIAGE": "diverge",
@@ -163,11 +166,13 @@ def _last_visit(ledger: list, state: str) -> list:
 
 
 def waiting_for(state: dict, ledger: list, occupancy=None, *, busy=None, total=None,
-                now=None) -> dict | None:
+                now=None, red=None) -> dict | None:
     """What the campaign waits on when it is not running, else None:
     `{"kind": "gate_slot", slots, held: [cid], since, waited_s}` (from the live gate-slot
     `occupancy`, or the last `gate_waiting` ledger entry when no snapshot is given),
-    `{"kind": "close_train", behind}`, `{"kind": "campaign_slot", resume_to, busy, total}` or
+    `{"kind": "red_base", **red}` (SPEC-0708: the tick recorded that the red base holds this merge;
+    `red` is `redmain.hold_info`), `{"kind": "close_train", behind}`,
+    `{"kind": "campaign_slot", resume_to, busy, total}` or
     `{"kind": "dependency", on: [...]}`."""
     cid, st = state.get("id"), state.get("state")
     if st == "WAITING":
@@ -177,6 +182,10 @@ def waiting_for(state: dict, ledger: list, occupancy=None, *, busy=None, total=N
     if st == "QUEUED":
         on = list((state.get("backlog") or {}).get("blocked_by") or [])
         return {"kind": "dependency", "on": on} if on else None
+    if st == "CLOSING" and red:
+        wait = WT.in_force(ledger) or {}
+        if (wait.get("cause"), wait.get("detail")) == ("merge_held", "red_base"):
+            return {"kind": "red_base", **red}
     if st == "CLOSING" and (state.get("closing") or {}).get("queued_behind"):
         return {"kind": "close_train", "behind": state["closing"]["queued_behind"]}
     if st not in ("GATING", "CLOSING"):
@@ -204,6 +213,8 @@ def waiting_text(w: dict) -> str:
         held = w.get("held") or []
         who = f": {', '.join(short_id(c) for c in held)}" if held else ""
         return f"waiting for a gate slot ({len(held)}/{w.get('slots')} held{who})"
+    if kind == "red_base":
+        return f"merge held: {RM.hold_cause(w)}"
     if kind == "close_train":
         return f"waiting to close behind {short_id(w.get('behind'))}"
     if kind == "campaign_slot":
@@ -225,8 +236,8 @@ def _money(v) -> str:
 
 def why(state: dict, ledger: list, waiting=None, *, loops=None) -> str:
     """One plain-language sentence for where the campaign is and why, from the latest
-    transition, its context and `waiting` (see `waiting_for`): a close-train, campaign-slot or
-    dependency wait is the why; a gate-slot wait is not (the dashboard's `now` line shows it,
+    transition, its context and `waiting` (see `waiting_for`): a red base, close-train,
+    campaign-slot or dependency wait is the why; a gate-slot wait is not (the dashboard's `now` line shows it,
     the why keeps saying what the gates are for). `loops` is the `N/M` string."""
     st = state.get("state")
     if waiting and waiting.get("kind") != "gate_slot":

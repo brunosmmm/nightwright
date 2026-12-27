@@ -8,6 +8,7 @@ created: 2026-12-22
 updated: 2026-12-22
 source_idea: IDEA-1566
 depends_on: [SPEC-0232, SPEC-0235]
+parent: none
 ---
 
 ## Context

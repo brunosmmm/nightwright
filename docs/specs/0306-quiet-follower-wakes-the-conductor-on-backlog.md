@@ -10,6 +10,7 @@ kind: feature
 source_idea: IDEA-412
 depends_on: [SPEC-0300]
 tags: [agentic, conductor, quiet, events]
+parent: none
 ---
 
 ## Context

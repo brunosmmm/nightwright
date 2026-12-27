@@ -41,8 +41,8 @@ def test_fresh_campaign_header_has_lines_one_to_three(env):
     cid = _campaign(cfg, repo, "SPEC-0001-a", "IMPLEMENTING")
     lines = _plain(AM.load_campaign(cfg, cid).header)
     assert len(lines) == 3
-    assert lines[0].startswith("SPEC-0001-a  IMPLEMENTING  spec SPEC-0001 ")
-    assert "project Meta-Tools" in lines[0]
+    # SPEC-0693: the project, then the idea and spec numbers
+    assert lines[0].startswith("SPEC-0001-a  IMPLEMENTING  Meta-Tools no idea / SPEC-0001 ")
     assert lines[1].startswith("loops 1/") and "runs 1" in lines[1] and "cost $1.25" in lines[1]
     assert lines[1].endswith("/ $10.00")
     assert lines[2] == "branch nw/SPEC-0001-a  worktree /tmp/nw/SPEC-0001-a (missing)"

@@ -11,6 +11,7 @@ tags: [cli, ideas, ergonomics]
 depends_on: [SPEC-0075]
 # supersedes: []
 # superseded_by: SPEC-NNNN
+parent: none
 ---
 
 ## Context

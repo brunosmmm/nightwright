@@ -1,12 +1,15 @@
 ---
 id: SPEC-0469
 title: Release the red-base hold once the base moves past the red sha
-status: done
+status: superseded
+superseded_by: SPEC-0708
 owner: user
 created: 2026-11-08
-updated: 2026-11-08
+updated: 2026-12-26
 tags: [agentic]
 depends_on: [SPEC-0420]
+source_idea: none
+parent: none
 ---
 
 ## Context

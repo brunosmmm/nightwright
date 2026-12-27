@@ -9,6 +9,7 @@ milestone: "M4: cli ergonomics"
 kind: feature
 tags: [specs, promotion]
 source_idea: IDEA-053
+parent: none
 ---
 
 ## Context

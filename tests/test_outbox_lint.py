@@ -27,6 +27,8 @@ kind: feature
 owner: user
 created: 2026-11-12
 target_project: acme
+source_idea: none
+parent: none
 outcome: users can do the thing
 ---
 

@@ -8,6 +8,7 @@ created: 2026-11-12
 updated: 2026-11-12
 source_idea: IDEA-1312
 tags: [ideas, cli, safety]
+parent: none
 ---
 
 ## Context

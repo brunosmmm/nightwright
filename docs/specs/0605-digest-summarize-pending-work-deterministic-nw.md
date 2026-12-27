@@ -8,6 +8,7 @@ updated: 2026-11-28
 kind: feature
 tags: [digest, agentic]
 source_idea: IDEA-1496
+parent: none
 ---
 
 ## Context

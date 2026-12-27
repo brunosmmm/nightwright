@@ -10,6 +10,7 @@ updated: 2026-12-26
 source_idea: IDEA-1634
 tags: [dashboard]
 depends_on: [SPEC-0658, SPEC-0657, SPEC-0662]
+parent: none
 ---
 
 ## Context

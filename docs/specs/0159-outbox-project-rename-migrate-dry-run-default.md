@@ -10,6 +10,7 @@ kind: feature
 tags: [outbox, migration, cli]
 depends_on: [SPEC-0137]
 source_idea: IDEA-397
+parent: none
 ---
 
 ## Context

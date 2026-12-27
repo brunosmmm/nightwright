@@ -9,6 +9,7 @@ kind: feature
 milestone: "M5: interactive desk"
 source_idea: IDEA-193
 tags: [skills, specs, dod, workflow]
+parent: none
 ---
 
 ## Context

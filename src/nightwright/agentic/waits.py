@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
+import threading
 from dataclasses import dataclass, field
 
 from . import gate_slots, readcache, store
@@ -31,6 +32,7 @@ KIND_CAUSE = {
     "campaign_slot": "campaign_slot",
     "gate_slot": "gate_slot",
     "close_train": "merge_held",
+    "red_base": "merge_held",
 }
 
 _DEDUPE_TYPES = ("wait", "transition", "run.start", "gate", "gate_waiting")
@@ -127,7 +129,8 @@ class Evidence:
     gaps: list = field(default_factory=list)
 
 
-_PARSED: dict = {}      # path -> ((size, mtime_ns), parsed)
+_PARSED: dict = {}      # path -> ((size, mtime_ns, inode), parsed)
+_PARSED_LOCK = threading.Lock()                 # the dashboard builds on several threads
 _EVIDENCE_VERSION = 1   # SPEC-0697: bump when an extract below changes
 _JOURNAL_KINDS = ("draining", "start", "stop", "crash", "restart", "admission_blocked")
 _JOURNAL_FIELDS = ("ts", "kind", "pid", "reason", "phase", "old_pid", "ready")
@@ -188,28 +191,32 @@ def _journal_extract(cfg, path, name, new_data, fold) -> tuple[list, list]:
 
 
 def _cached(cfg, path, name, new_data, fold, parse, empty, gaps):
-    """`parse(rows, gaps)` of the JSONL file at `path`, cached by its size and mtime; only the
-    lines appended since any earlier run are read."""
-    try:
-        st = path.stat()
-        key = (st.st_size, st.st_mtime_ns)
-    except OSError:
-        key = None
-    hit = _PARSED.get(str(path))
-    if key is None or not hit or hit[0] != key:
-        own: list = []
+    """`parse(rows, gaps)` of the JSONL file at `path`, cached by its size, mtime and inode; only
+    the lines appended since any earlier run are read. The value stays the same object while it is
+    equal (SPEC-0705): `row_fields` keeps a closed campaign's fields by it."""
+    with _PARSED_LOCK:
         try:
-            rows, own = _journal_extract(cfg, path, name, new_data, fold)
-            value = parse(rows, own)
-        except Exception as e:                              # noqa: BLE001 - a gap, not an error
-            value = empty
-            own.append(f"{name}: {type(e).__name__}: {e}")
-        if key is None:
-            own = own or [f"{name}: missing"]
-        hit = _PARSED[str(path)] = (key, (value, own))
-    value, own = hit[1]
-    gaps.extend(own)
-    return value
+            st = path.stat()
+            key = (st.st_size, st.st_mtime_ns, st.st_ino)
+        except OSError:
+            key = None
+        hit = _PARSED.get(str(path))
+        if key is None or not hit or hit[0] != key:
+            own: list = []
+            try:
+                rows, own = _journal_extract(cfg, path, name, new_data, fold)
+                value = parse(rows, own)
+            except Exception as e:                          # noqa: BLE001 - a gap, not an error
+                value = empty
+                own.append(f"{name}: {type(e).__name__}: {e}")
+            if key is None:
+                own = own or [f"{name}: missing"]
+            if hit and hit[1][0] == value:
+                value = hit[1][0]
+            hit = _PARSED[str(path)] = (key, (value, own))
+        value, own = hit[1]
+        gaps.extend(own)
+        return value
 
 
 def _parse_journal(rows, gaps) -> tuple:
@@ -586,6 +593,9 @@ def project_report(cfg, project, *, since=None, until=None, now=None) -> dict:
 # ---- dashboard rows -------------------------------------------------------------------------
 
 _ROWS: dict = {}      # campaign dir -> (signature, (state, ledger, runs))
+# campaign dir -> (signature, (drains, stops, admissions, red), fields): closed campaigns only,
+# whose fields move with those alone (SPEC-0705)
+_CLOSED: dict = {}
 
 
 def row_fields(cfg, cid, evidence, now) -> dict:
@@ -596,15 +606,25 @@ def row_fields(cfg, cid, evidence, now) -> dict:
         sig = H.campaign_signature(cfg, cid)
         hit = _ROWS.get(key)
         if not hit or hit[0] != sig:
-            hit = _ROWS[key] = (sig, _read(cfg, cid, now)[:3])
+            state, ledger = store.read_state(cfg, cid), store.shared_ledger(cfg, cid)
+            runs = H.campaign_run_rows(cfg, cid, state, ledger, now=now)[0]
+            hit = _ROWS[key] = (sig, (state, ledger, runs))
         state, ledger, runs = hit[1]
+        # `_cached` keeps an equal value as the same object
+        source = (evidence.drains, evidence.stops, evidence.admissions, evidence.red)
+        done = _CLOSED.get(key)
+        if done and done[0] == sig and all(a is b for a, b in zip(done[1], source)):
+            return dict(done[2])
         segs = segments(state, ledger, runs, evidence, now)
         current, wait_now = _current(state, segs), None
         if current and current["kind"] == "wait":
             wait_now = {"cause": current["cause"], "label": CAUSES[current["cause"]],
                         "detail": current["detail"], "since": current["since"],
                         "waited_s": int((segs[-1]["end"] - segs[-1]["start"]).total_seconds())}
-        return {"wait_now": wait_now,
-                "wait_totals": totals(segs[:-1] if current else segs)}
+        out = {"wait_now": wait_now, "wait_totals": totals(segs[:-1] if current else segs)}
+        if state.get("state") in store.TERMINAL_STATES \
+                and H.visit_bounds(state, ledger, H._aware(now))[1]:    # it does not end at `now`
+            _CLOSED[key] = (sig, source, out)
+        return dict(out)
     except Exception:                                       # noqa: BLE001 - one row
         return {"wait_now": None, "wait_totals": None}

@@ -10,6 +10,7 @@ kind: feature
 parent: SPEC-0298
 depends_on: [SPEC-0301]
 tags: [agentic, conductor, queue, parks, cost]
+source_idea: none
 ---
 
 ## Context

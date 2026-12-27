@@ -9,6 +9,7 @@ milestone: "M10: agentic MVP"
 kind: feature
 parent: SPEC-0298
 tags: [agentic, conductor, events, cost]
+source_idea: none
 ---
 
 ## Context

@@ -222,9 +222,12 @@ def due(job, st, base_sha, now) -> str | None:
 def _due_awaited(job, st, base_sha, now) -> str | None:
     """SPEC-0680: `due` for a job a red episode waits on. After a run that failed or crashed
     (`last_run_at` set, `last_ok` None) a forced job (a fix merge) is due at once, and any
-    other after `AWAITED_RETRY_S` (`retry`), whatever its schedule or the base say."""
+    other after `AWAITED_RETRY_S` (`retry`), whatever its schedule or the base say. SPEC-0708:
+    a base that moved since the last run is due too (`base_moved`): merges wait for this job, and
+    a fix may have landed outside the queue, which counts no merge and no path."""
     if st.get("last_run_at") is None or st.get("last_ok") is not None:
-        return due(job, st, base_sha, now)
+        why, last = due(job, st, base_sha, now), st.get("last_run_sha")
+        return why or ("base_moved" if last and base_sha and last != base_sha else None)
     if st.get("forced"):
         return "forced"
     ran = _ts(st.get("last_run_at"))
@@ -587,7 +590,7 @@ def _finished(cfg, out, results, interrupted, failure, logs, root, base, started
         source = f"cadence:{job}"
         try:
             if out["ok"]:
-                RM.on_green(cfg, project, sha, now=now, source=source)
+                RM.on_green(cfg, project, sha, now=now, source=source, root=root)
             else:
                 red_logs = [str(logs / r.log) for r in results
                             if r.required and not r.ok and r.log]

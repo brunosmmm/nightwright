@@ -9,6 +9,7 @@ source_idea: IDEA-232
 milestone: "M5: interactive desk"
 tags: [tui, resilience, performance, bugfix]
 depends_on: [SPEC-0128]
+parent: none
 ---
 
 ## Context

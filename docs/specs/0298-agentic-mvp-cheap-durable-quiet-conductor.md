@@ -9,6 +9,7 @@ milestone: "M10: agentic MVP"
 kind: epic
 parent: SPEC-0169
 tags: [agentic, conductor, cost, mvp]
+source_idea: none
 ---
 
 ## Context

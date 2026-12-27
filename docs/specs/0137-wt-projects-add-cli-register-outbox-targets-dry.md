@@ -10,6 +10,7 @@ kind: feature
 milestone: "M4: cli ergonomics"
 tags: [cli, projects, config, skills, ergonomics]
 depends_on: [SPEC-0015, SPEC-0018, SPEC-0020, SPEC-0042, SPEC-0095]
+parent: none
 ---
 
 ## Context

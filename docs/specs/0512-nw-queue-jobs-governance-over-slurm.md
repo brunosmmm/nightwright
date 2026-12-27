@@ -9,6 +9,7 @@ milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, queue, slurm, governance, cli]
 depends_on: [SPEC-0510, SPEC-0511]
+source_idea: none
 ---
 
 ## Context

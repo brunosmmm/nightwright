@@ -10,7 +10,7 @@ import pytest
 from fixtures import fake_tailscale as FT
 from fixtures.dashboard_data import seed
 from test_dashboard_cli import nw_env
-from test_dashboard_serve_cli import dash, listening, run_serve, start, stop, wait_server
+from test_dashboard_serve_cli import dash, run_serve, start, stop, wait_server
 from waits import until
 
 pytestmark = pytest.mark.integration
@@ -18,9 +18,7 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture
 def fx(tmp_path):
-    d = seed(tmp_path)
-    d["port_busy"] = listening(8791)    # another server (the human's) may own 8791 already
-    return d
+    return seed(tmp_path)
 
 
 @pytest.fixture
@@ -41,8 +39,9 @@ def no_tailscale_env(fx):
 
 
 def untouched(fx):
+    """`run_serve` has returned, so the refused server is gone and holds no port. Port 8791 itself
+    says nothing: the human's server, or another test run on the worker, may take or free it."""
     assert not (dash(fx) / "server.json").exists()
-    assert listening(8791) == fx["port_busy"]
 
 
 FAILURES = [("logged_out", {"logged_out": True}, "ok"), ("fail", None, "fail"),

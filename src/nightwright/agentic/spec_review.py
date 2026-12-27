@@ -78,6 +78,29 @@ def _without_short_title(data: bytes) -> bytes:
     return b"".join(lines[:at] + lines[at + 1:]) if alone else data
 
 
+def matching_shas(path) -> list:
+    """SPEC-0707: the review hashes that count as the file's current text: `review_hash` first,
+    then that of the file without its front matter `source_idea` line, without its `parent` line
+    and without both, so that adding an absent link key voids no review."""
+    data = Path(path).read_bytes()
+    out = [review_hash(data)]
+    for keys in ((b"source_idea:",), (b"parent:",), (b"source_idea:", b"parent:")):
+        sha = review_hash(_without_lines(data, keys))
+        if sha not in out:
+            out.append(sha)
+    return out
+
+
+def _without_lines(data: bytes, keys: tuple) -> bytes:
+    """`data` without the front matter lines that start with one of `keys`."""
+    lines = data.splitlines(keepends=True)
+    if not lines or lines[0].rstrip(b"\r\n") != b"---":
+        return data
+    end = next((i for i in range(1, len(lines)) if lines[i].rstrip(b"\r\n") == b"---"), 0)
+    return b"".join(line for i, line in enumerate(lines)
+                    if not (0 < i < end and line.startswith(keys)))
+
+
 def sidecar_path(spec_path, spec_id) -> Path:
     """Legacy `<dir of the spec>/reviews/<SPEC-ID>.json` (pre-SPEC-0210)."""
     return Path(spec_path).parent / REVIEWS_DIRNAME / f"{spec_id}.json"
@@ -182,6 +205,16 @@ def latest_review(cfg, spec_id, spec_path=None):
     return reviews[-1] if reviews else None
 
 
+def _matching_review(cfg, spec_id, shas):
+    """The stored review of the current text (`matching_shas`): that of the exact hash, else the
+    newest of the others, or None."""
+    exact = load_review(cfg, spec_id, shas[0])
+    if exact:
+        return exact
+    others = [r for r in (load_review(cfg, spec_id, s) for s in shas[1:]) if r]
+    return max(others, key=_reviewed_at_key) if others else None
+
+
 def check_admissible(cfg, spec_path, spec_id) -> dict:
     """The review that admits the spec, or ValueError with the fix (SPEC-0230). An `approve`
     for the current text admits it (`admission: "approved"`; a stored review wins, a legacy
@@ -192,12 +225,13 @@ def check_admissible(cfg, spec_path, spec_id) -> dict:
     outbound spec or an edit after an `approve` is refused. SPEC-0290: a `split` of an internal
     spec for its current text with 2-5 suggested splits admits it as `"split_pending"` (a split
     campaign writes the parts)."""
-    sha = spec_sha256(spec_path)
-    review = load_review(cfg, spec_id, sha)
+    shas = matching_shas(spec_path)
+    sha = shas[0]
+    review = _matching_review(cfg, spec_id, shas)
     if not (review and review.get("verdict") == "approve"):
         legacy = load_legacy_sidecar(spec_path, spec_id)
         review = legacy if (legacy and legacy.get("verdict") == "approve"
-                            and legacy.get("spec_sha256") == sha) else None
+                            and legacy.get("spec_sha256") in shas) else None
     if review:
         return {**review, "admission": "approved", "current_sha": sha}
     latest = latest_review(cfg, spec_id, spec_path)
@@ -209,7 +243,7 @@ def check_admissible(cfg, spec_path, spec_id) -> dict:
         why = None
         if SP._is_outbound_spec_id(spec_id):
             why = "an outbound spec cannot be split automatically"
-        elif rsha != sha:
+        elif rsha not in shas:
             why = f"the review is stale (the text changed since {rsha[:12]})"
         elif not SPLIT_PARTS_MIN <= len(parts) <= SPLIT_PARTS_MAX:
             why = (f"it suggests {len(parts)} parts; a split campaign needs "
@@ -219,7 +253,7 @@ def check_admissible(cfg, spec_path, spec_id) -> dict:
         raise ValueError(f"{spec_id}: the spec review recommends a split ({rsha[:12]}); "
                          f"split the spec and queue the parts (not automatic: {why})")
     if verdict == "revise":
-        if rsha == sha:
+        if rsha in shas:
             if not SP._is_outbound_spec_id(spec_id):                   # SPEC-0279
                 return {**latest, "admission": "revise_pending", "current_sha": sha}
             raise ValueError(f"{spec_id}: the review asks for revisions that are not applied "
@@ -265,15 +299,16 @@ def show_payload(cfg, spec_path, spec_id) -> dict | None:
     stored = list_reviews(cfg, spec_id, spec_path)
     if not stored:
         return None
-    current = spec_sha256(spec_path)
-    review = load_review(cfg, spec_id, current) or stored[-1]
+    shas = matching_shas(spec_path)
+    current = shas[0]
+    review = _matching_review(cfg, spec_id, shas) or stored[-1]
     try:
         admitted = check_admissible(cfg, spec_path, spec_id)
         admission = {"ok": True, "kind": admitted["admission"], "message": None}
     except ValueError as e:
         admission = {"ok": False, "kind": None, "message": str(e)}
     return {"schema": "nw.spec.review.show.v1", "spec_id": spec_id, "spec_path": str(spec_path),
-            "current_sha": current, "matches_current": review.get("spec_sha256") == current,
+            "current_sha": current, "matches_current": review.get("spec_sha256") in shas,
             "review": review, "admission": admission, "profile": would_pick(cfg, review),
             "stored": len(stored)}
 
@@ -301,7 +336,7 @@ def all_latest_reviews(cfg) -> list:
             "tone": review.get("tone"), "counts": _counts(review.get("findings")),
             "reviewed_at": review.get("reviewed_at"), "spec_sha256": review.get("spec_sha256"),
             "matches_current": (None if path is None
-                                else review.get("spec_sha256") == spec_sha256(path)),
+                                else review.get("spec_sha256") in matching_shas(path)),
             "model": review.get("model"), "reviewer_profile": review.get("reviewer_profile"),
             "cost_usd": review.get("cost_usd")})
     return rows

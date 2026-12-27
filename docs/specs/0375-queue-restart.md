@@ -10,6 +10,7 @@ kind: feature
 tags: [agentic, runner, queue]
 depends_on: [SPEC-0171, SPEC-0194, SPEC-0229, SPEC-0291, SPEC-0341]
 source_idea: IDEA-780
+parent: none
 ---
 
 ## Context

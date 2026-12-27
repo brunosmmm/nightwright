@@ -6,6 +6,7 @@ owner: user
 created: 2026-10-27
 source_idea: IDEA-357
 kind: feature
+parent: none
 ---
 
 ## Context

@@ -9,6 +9,7 @@ kind: feature
 tags: [agentic, launch, claude-cli]
 depends_on: [SPEC-0424]
 source_idea: IDEA-945
+parent: none
 ---
 
 ## Context

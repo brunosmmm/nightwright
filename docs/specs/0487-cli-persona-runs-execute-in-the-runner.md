@@ -10,6 +10,7 @@ kind: feature
 parent: SPEC-0169
 tags: [agentic, runner, credentials, spec-review, doctor]
 depends_on: [SPEC-0483]
+source_idea: none
 ---
 
 ## Context

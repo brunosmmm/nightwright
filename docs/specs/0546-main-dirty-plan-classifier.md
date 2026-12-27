@@ -9,6 +9,7 @@ kind: feature
 tags: [agentic, queue, git]
 supersedes: [SPEC-0542]
 source_idea: IDEA-1159
+parent: none
 ---
 
 ## Context

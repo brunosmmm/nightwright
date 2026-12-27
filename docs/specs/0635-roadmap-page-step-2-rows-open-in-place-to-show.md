@@ -11,6 +11,7 @@ tags: [agentic, dashboard, observability, queue]
 source_idea: IDEA-1571
 depends_on: [SPEC-0632, SPEC-0620]
 supersedes: [SPEC-0612]
+parent: none
 ---
 
 ## Context

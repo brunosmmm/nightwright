@@ -9,6 +9,7 @@ milestone: "M9: agentic workflow"
 parent: SPEC-0501
 tags: [agentic, workers, slurm, storage]
 depends_on: [SPEC-0516, SPEC-0336, SPEC-0388]
+source_idea: none
 ---
 
 ## Rejected (2026-12-23)

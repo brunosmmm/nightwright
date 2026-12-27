@@ -9,6 +9,8 @@ milestone: "M9: agentic workflow"
 kind: feature
 tags: [agentic, queue, dashboard, rich, ux]
 depends_on: [SPEC-0185, SPEC-0309]
+source_idea: none
+parent: none
 ---
 
 ## Context

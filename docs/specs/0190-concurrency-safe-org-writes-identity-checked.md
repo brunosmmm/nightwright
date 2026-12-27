@@ -9,6 +9,7 @@ milestone: "M4: cli ergonomics"
 kind: feature
 tags: [org, concurrency, ideas]
 source_idea: IDEA-054
+parent: none
 ---
 
 ## Context

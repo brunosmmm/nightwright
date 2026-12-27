@@ -8,6 +8,7 @@ updated: 2026-11-11
 kind: feature
 tags: [public-backlog]
 source_idea: IDEA-1020
+parent: none
 ---
 
 ## Context

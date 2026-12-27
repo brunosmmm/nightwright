@@ -10,6 +10,7 @@ kind: feature
 tags: [mapping, facets, topics, ergonomics]
 source_idea: IDEA-013
 depends_on: [SPEC-0008]
+parent: none
 ---
 
 ## Context

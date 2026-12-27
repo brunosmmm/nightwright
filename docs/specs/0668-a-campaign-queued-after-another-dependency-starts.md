@@ -8,6 +8,7 @@ owner: user
 source_idea: IDEA-1173
 created: 2026-12-25
 updated: 2026-12-25
+parent: SPEC-0651
 ---
 
 ## Context

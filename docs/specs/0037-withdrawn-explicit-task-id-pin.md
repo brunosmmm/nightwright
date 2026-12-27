@@ -9,6 +9,8 @@ milestone: "M3: idea→spec pipeline"
 kind: policy
 tags: [export, privacy, withdrawn]
 superseded_by: SPEC-0161
+source_idea: none
+parent: none
 ---
 
 > **Withdrawn from the public tree** by

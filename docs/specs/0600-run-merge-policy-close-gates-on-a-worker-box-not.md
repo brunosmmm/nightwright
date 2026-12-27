@@ -9,6 +9,7 @@ updated: 2026-11-16
 source_idea: IDEA-1461
 tags: [agentic, remote, workers, gates]
 depends_on: [SPEC-0338, SPEC-0341, SPEC-0342, SPEC-0346]
+parent: none
 ---
 
 ## Context

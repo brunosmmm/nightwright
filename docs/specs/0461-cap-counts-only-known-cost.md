@@ -8,6 +8,8 @@ updated: 2026-11-07
 kind: feature
 tags: [agentic, cost]
 depends_on: [SPEC-0224, SPEC-0442]
+source_idea: none
+parent: none
 ---
 
 ## Context

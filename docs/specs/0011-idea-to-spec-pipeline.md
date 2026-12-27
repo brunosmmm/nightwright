@@ -9,6 +9,7 @@ milestone: "M3: idea→spec pipeline"
 kind: epic
 tags: [ideas, specs, org, export]
 depends_on: [SPEC-0005, SPEC-0010]
+source_idea: none
 ---
 
 ## Context

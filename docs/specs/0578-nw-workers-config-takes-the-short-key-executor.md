@@ -9,6 +9,7 @@ kind: feature
 source_idea: IDEA-1185
 tags: [workers, cli]
 depends_on: [SPEC-0538]
+parent: none
 ---
 
 ## Context

@@ -364,13 +364,12 @@ def test_spec_write_reads_none_as_no_link():
     idea = {"id": "IDEA-001"}
     assert SW._front_matter_problems({**fm, "source_idea": "IDEA-001"}, "SPEC-0001", idea) == []
     request = {"request_only": True, "source_request": "REQ-01234567"}
-    assert SW._front_matter_problems(
-        {**fm, "source_idea": "none", "source_request": "REQ-01234567"},
-        "SPEC-0001", request) == []
-    part = {"id": "SPEC-0002", "status": "proposed"}
+    assert SW._front_matter_problems(           # SPEC-0707: request-only takes no line at all
+        {**fm, "source_request": "REQ-01234567"}, "SPEC-0001", request) == []
+    part = {"id": "SPEC-0002", "status": "proposed", "source_idea": "none"}
     expected = {**part, "kind": None, "supersedes": [], "depends_on": []}
     assert SW._split_problems({**part, "parent": "none"}, expected) == []
-    assert SW._split_problems(part, {**expected, "parent": "none"}) == []
+    assert SW._split_problems({**part, "parent": "none"}, {**expected, "parent": "none"}) == []
 
 
 def test_spec_lint_accepts_none(store, monkeypatch):

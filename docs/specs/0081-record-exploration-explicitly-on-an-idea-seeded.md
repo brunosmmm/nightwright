@@ -11,6 +11,7 @@ tags: [org, ideas, workflow, skills]
 depends_on: [SPEC-0076]
 # supersedes: []
 # superseded_by: SPEC-NNNN
+parent: none
 ---
 
 ## Context

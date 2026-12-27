@@ -10,6 +10,7 @@ tags: [agentic, queue, ux, visibility]
 depends_on: [SPEC-0351]
 source_idea: IDEA-615
 updated: 2026-11-01
+parent: none
 ---
 
 ## Context

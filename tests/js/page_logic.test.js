@@ -825,13 +825,14 @@ test("roadmap: lanes, cards, counts and the first and last lines", ROAD_SKIP, as
   const [e1, quiet, closing, other] = lanesOf(t);
   assert.equal(lanesOf(t).length, 4);
   assert.deepEqual([idsIn(e1), idsIn(quiet).sort(), idsIn(other)], [["A", "B"], ["C", "L", "P"], ["O"]]);
-  assert.deepEqual(words(roadRow(t, "C"), "road-epic"), ["Epic name E2"]);
-  assert.deepEqual(words(e1, "road-name"), ["name E1 "]);
+  assert.deepEqual(words(roadRow(t, "C"), "road-epic"), ["Epic name E2, 0 of 1"]);
+  assert.deepEqual(words(e1, "road-name"), ["Epic E1 name E1 "]);
   assert.deepEqual(words(e1, "road-count"), ["2 of 5 finished"]);
-  assert.equal(byClass(e1, "road-bar")[0].attrs["aria-label"], "2 finished, 3 unfinished");
+  assert.deepEqual(words(e1, "road-rest"), ["2 started, 1 not started"]);
+  assert.equal(byClass(e1, "road-bar")[0].attrs["aria-label"], "2 finished, 2 started, 1 not started");
   assert.equal(byClass(e1, "road-bar")[0].attrs.role, "img");
   assert.deepEqual(byClass(e1, "road-bar")[0].children.map((c) => String(c.classList)),
-                   ["is-finished", "is-finished", "is-rest", "is-rest", "is-rest"]);
+                   ["is-finished", "is-finished", "is-started", "is-started", "is-rest"]);
   assert.equal(byClass(e1, "road-also")[0].textContent, "Also waits for name E2");
   assert.ok(quiet.textContent.includes("No dependencies"));
   assert.ok(closing.textContent.includes("Epics to close"));
@@ -841,10 +842,10 @@ test("roadmap: lanes, cards, counts and the first and last lines", ROAD_SKIP, as
     ["name E4", "1 of 1 finished"], ["name E2", "0 of 1 finished"],
     ["name E3", "0 of 1 finished. Waits for name E4 to close"],
     ["name E5", "No parts yet"]]);
-  assert.equal(byClass(closing, "road-counts")[0].textContent, "1 epic, 1 waiting, 2 not ready");
-  assert.equal(roadList(t).children[0].textContent.split(". ")[0],
+  assert.equal(byClass(closing, "road-counts")[0].textContent, "1 epic ready, 1 waiting, 2 not ready");
+  assert.equal(one(roadList(t), "road-first").textContent.split(". ")[0],
     "5 items have nothing in their way, 1 is waiting, 1 epic is ready to close");
-  assert.match(roadList(t).children[0].textContent, /free slots?\.$/);
+  assert.match(one(roadList(t), "road-first").textContent, /free slots?\.$/);
   assert.match(byClass(roadList(t), "road-last")[0].textContent, /finished \u00b7 open ideas: /);
 
   await redraw(t, mkDoc(t, ["open_projects", [epic("E1"), mkRow(t, "A", { ...of("E1"), needs: ["Z"] })]]));
@@ -855,9 +856,9 @@ test("roadmap: lanes, cards, counts and the first and last lines", ROAD_SKIP, as
   const closingCount = () => byClass(lanesOf(t).at(-1), "road-counts")[0].textContent;
   const done = { parts: { finished: 1, rejected: 0, total: 1, closable: true } };
   await redraw(t, mkDoc(t, ["to_close", [epic("E1", done), epic("E2", done)]]));
-  assert.equal(closingCount(), "2 epics");
+  assert.equal(closingCount(), "2 epics ready");
   await redraw(t, mkDoc(t, ["open_projects", [epic("E1", { parts: null })]]));
-  assert.equal(closingCount(), "0 epics, 1 not ready");
+  assert.equal(closingCount(), "0 epics ready, 1 not ready");
   assert.equal(roadCards(t).length, 1);
 });
 
@@ -885,7 +886,7 @@ test("roadmap: rejected parts are counted apart, and closing follows parts.closa
     [true, false, false]);
   assert.equal(words(card("E5"), "road-words-card")[0],
     "0 of 1 finished, 1 rejected. Waits for name E6 to close");
-  assert.equal(byClass(closing, "road-counts")[0].textContent, "1 epic, 1 waiting, 3 not ready");
+  assert.equal(byClass(closing, "road-counts")[0].textContent, "1 epic ready, 1 waiting, 3 not ready");
 });
 
 test("roadmap: state words, marks, Holds up, heights and colours", ROAD_SKIP, async () => {
@@ -1412,10 +1413,10 @@ test("roadmap: the project with the most rows comes first, then by id", ROAD_SKI
   const part = (id, epic, over = {}) => mkRow(t, id, { ...partOf(epic), needs: ["Z"], ...over });
   await redraw(t, mkDoc(t, ["can_start", [epicRow(t, "E2"), epicRow(t, "E3"), epicRow(t, "E1"),
     part("A", "E2"), part("B", "E1"), part("C", "E3"), part("D", "E3")]]));
-  assert.deepEqual(lanesOf(t).map((l) => words(l, "road-name")[0]), ["name E3 ", "name E2 ", "name E1 "]);
+  assert.deepEqual(lanesOf(t).map((l) => words(l, "road-name")[0]), ["Epic E3 name E3 ", "Epic E2 name E2 ", "Epic E1 name E1 "]);
   await redraw(t, mkDoc(t, ["running", [epicRow(t, "E2"), epicRow(t, "E3"),
     part("A", "E2", { section: "running" }), part("B", "E3"), part("C", "E3")]]));
-  assert.deepEqual(lanesOf(t).map((l) => words(l, "road-name")[0]), ["name E2 ", "name E3 "], "hottest first");
+  assert.deepEqual(lanesOf(t).map((l) => words(l, "road-name")[0]), ["Epic E2 name E2 ", "Epic E3 name E3 "], "hottest first");
 });
 
 test("roadmap: linked blocks without an epic are lanes, the rest has no dependencies", ROAD_SKIP, async () => {
@@ -1490,10 +1491,11 @@ async function openMapped(hash = "#/roadmap", doc = mapped()) {
   return t;
 }
 const projectsOf = (t) => byClass(roadList(t), "road-group");
-const projectBox = (t, name) => projectsOf(t).find((p) => byClass(p, "pj")[0].textContent === name);
+const projectBox = (t, name) => projectsOf(t).find((p) => byClass(p, "pj")[0].textContent === shownName(name));
 const blockNo = (t, no) => roadBlocks(t).find((b) => byClass(b, "road-id")[0].textContent.endsWith(no));
 const byTitle = (nodes, title) => nodes.find((n) => words(n, "road-title")[0] === title);
 const laneWith = (t, no) => lanesOf(t).find((l) => l.contains(blockNo(t, no)));
+const shownName = (name) => (name === "not recorded" ? "No project" : name);
 const tabs = (t) => byClass(roadList(t), "road-tab");
 
 test("model: every item and row once, the lane rules and the order", ROAD_SKIP, () => {
@@ -1587,7 +1589,7 @@ test("roadmap: headings, tags, numbers, written waits, the cross-project link an
   assert.ok(byClass(blockNo(t, "SPEC-0103"), "road-wait")[0].classList.contains("is-narrow"));
   assert.ok(blockNo(t, "IDEA-2011 / no spec yet").classList.contains("is-idea"));
   assert.ok(!blockNo(t, "IDEA-2011 / no spec yet").classList.contains("is-go"));
-  assert.match(roadList(t).children[0].textContent,
+  assert.match(one(roadList(t), "road-first").textContent,
     /^\d+ items have nothing in their way, \d+ are waiting, 0 epics are ready to close\. /);
 
   await t.go("#/roadmap/boardwright");
@@ -1668,7 +1670,7 @@ test("roadmap: the route picks the project, without a fetch", ROAD_SKIP, async (
   const n = roadCalls(t).length;
   const current = () => tabs(t).filter((a) => a.attrs["aria-current"] === "page").map((a) => a.textContent.trim());
   assert.deepEqual(tabs(t).map((a) => a.textContent.trim()),
-    ["All projects", MT, BW, "not recorded", "jerome"]);
+    ["All projects", MT, BW, "No project", "jerome"]);
   assert.deepEqual(current(), [BW]);
   tabs(t)[4].click();
   assert.equal(t.location.hash, "#/roadmap/jerome");
@@ -1762,16 +1764,16 @@ test("roadmap: parked, running and queued in the selector, the headings and the 
   doc.summary = { ...doc.summary, running: 9, queued: 8, slots: { ...doc.summary.slots, free: 7 } };
   const t = await openMapped("#/roadmap", doc);
   const names = [MT, BW, "not recorded", "jerome"];
-  const tab = (name) => tabs(t).find((a) => words(a, "pj")[0] === name);
+  const tab = (name) => tabs(t).find((a) => words(a, "road-tab-name")[0] === shownName(name));
   assert.deepEqual(names.map((n) => (tab(n) ? words(tab(n), "road-tab-count") : [])),
     [["2 parked"], [], ["5 parked"], []]);
   assert.deepEqual(byClass(roadList(t), "road-pick")[0].children.map((o) => o.textContent),
-    ["All projects", "Meta-Tools, 2 parked, 1 running", "boardwright, 4 running", "not recorded, 5 parked",
+    ["All projects", "Meta-Tools, 2 parked, 1 running", "boardwright, 4 running", "No project, 5 parked",
      "jerome"]);
   const heading = (name) => words(projectBox(t, name), "road-group-counts");
   assert.deepEqual(names.map(heading),
     [["1 running, 2 parked, 3 queued"], ["4 running"], ["5 parked"], ["nothing running"]]);
-  const first = () => roadList(t).children[0].textContent.split("ready to close. ")[1];
+  const first = () => one(roadList(t), "road-first").textContent.split("ready to close. ")[1];
   assert.equal(first(), "9 running, 8 queued, 7 free slots.");
   await t.go("#/roadmap/Meta-Tools");
   assert.equal(first(), "1 running, 3 queued, 7 free slots.");
@@ -1880,7 +1882,7 @@ test("roadmap: a project with no block and no card has no heading, and says so w
   const doc = mapped();
   doc.projects.push({ name: "ideas-only", slot: 3, parked: 0, running: 0, queued: 0, items: 0, ideas: 2 });
   const t = await openMapped("#/roadmap", doc);
-  assert.ok(tabs(t).some((a) => words(a, "pj")[0] === "ideas-only"), "it is in the selector");
+  assert.ok(tabs(t).some((a) => words(a, "road-tab-name")[0] === "ideas-only"), "it is in the selector");
   assert.ok(!projectBox(t, "ideas-only"));
   assert.ok(!roadList(t).textContent.includes("Nothing running or queued."));
   await t.go("#/roadmap/ideas-only");
@@ -1901,6 +1903,372 @@ test("model: lanes and No dependencies go parked, running, queued, then the rest
   assert.deepEqual(view.lanes.map((l) => id(l.first)), ["P1", "R1", "Q1", "A1", "B1"],
     "equal heat and size: the first key");
   assert.deepEqual(view.quiet.map(id), ["q3", "q4", "q2", "q0", "q1"]);
+});
+
+/* ---- SPEC-0706: ideas without a spec, folded idea chains, the hover card and the key ---- */
+
+const ideasDoc = () => roadDocs().ideas;
+/* every refresh is a 200 with the document the test gave last */
+async function openIdeas(hash = "#/roadmap", first = ideasDoc()) {
+  let body = first, n = 0;
+  const t = await openRoad(hash, () => resp(200, body, { etag: `"i${n}"` }));
+  t.refresh = async (next) => { body = next; n += 1; await t.bump(`s${n}`); };
+  return t;
+}
+const groupOf = (t, name) => byClass(projectBox(t, name), "road-ideas")[0];
+const groups = (t) => byClass(roadList(t), "road-ideas");
+const ideaItems = (g) => byClass(g, "road-idea").filter((i) => !i.classList.contains("is-gap"));
+const ideaIds = (g) => ideaItems(g).map((i) => words(i, "road-id")[0]);
+const gaps = (g) => byClass(g, "road-idea").filter((i) => i.classList.contains("is-gap"));
+const one = (node, cls) => byClass(node, cls)[0];
+const isHidden = (node, cls) => one(node, cls).classList.contains("hidden");
+const ideaTab = (g, word) => byClass(g, "road-idea-tab").find((b) => b.textContent.startsWith(word));
+const step = (g, word) => byClass(g, "road-idea-step").find((b) => b.textContent === word);
+const search = (g, text) => { const f = one(g, "road-idea-find"); f.value = text; f.fire("input"); };
+const numbered = (from, to) => Array.from({ length: from - to + 1 }, (_, i) => `IDEA-${from - i}`);
+const resizeTo = (t, width) => {
+  t.env.innerWidth = () => width;
+  t.doc.resize();
+  t.doc.frames.splice(0).forEach((f) => f());
+};
+
+test("model: ideas per project, `bare`, and a document without a map", ROAD_SKIP, () => {
+  const d = ideasDoc(), all = LANES.model(d, null);
+  const mine = all.views.find((v) => v.name === MT).ideas;
+  assert.deepEqual(mine.map((i) => i.id), d.ideas.filter((i) => i.project === MT).map((i) => i.id));
+  assert.deepEqual(mine.filter((i) => !i.follow_up).map((i) => i.id),
+    [...numbered(3017, 3001), "IDEA-3050", "IDEA-3051"], "newest first");
+  assert.ok(!all.blocks.has(`${MT}/IDEA-3001`), "an idea of the group is no block");
+  assert.deepEqual(all.bare.map((v) => v.name).sort(), ["quill", "vellum"]);
+  assert.deepEqual(all.bare.map((v) => v.name),
+    all.projects.map((p) => p.name).filter((n) => n === "quill" || n === "vellum"), "in project order");
+  assert.ok(!all.views.some((v) => v.name === "quill"));
+  assert.deepEqual([all.clear, all.waiting], [1, 0], "ideas are not counted and add no wait");
+  const quill = LANES.model(d, "quill");
+  assert.deepEqual([quill.views.map((v) => v.name), quill.bare], [["quill"], []]);
+  const only = LANES.model({ ...d, projects: d.projects.filter((p) => p.name !== "quill") }, null);
+  assert.ok(only.projects.some((p) => p.name === "quill"), "a project only `ideas` names");
+  assert.deepEqual(only.bare.map((v) => v.name).sort(), ["quill", "vellum"]);
+  const unmapped = LANES.model({ ...d, map: undefined, projects: undefined }, null);
+  assert.deepEqual([unmapped.bare, unmapped.views.flatMap((v) => v.ideas)], [[], []]);
+});
+
+test("model: lanes that are only ideas come after the other lanes of their heat", ROAD_SKIP, () => {
+  const idea = (id, needs = []) => mapItem(id, { kind: "idea", section: "idea", needs });
+  const items = [idea("a"), idea("b", ["a"]), idea("c", ["b"]), mapItem("y"), mapItem("z", { needs: ["y"] })];
+  const lanes = LANES.model({ ...mapped(), sections: [], ideas: [], map: { items, epics: [] } }, MT).views[0].lanes;
+  assert.deepEqual(lanes.map((l) => [l.ids.length, l.ideas]), [[2, false], [3, true]]);
+});
+
+test("roadmap: the idea group, its fold in each view and its head", ROAD_SKIP, async () => {
+  const t = await openIdeas();
+  const g = () => groupOf(t, MT);
+  assert.deepEqual([one(g(), "road-ideas-head").children[0].textContent, words(g(), "road-counts"),
+    words(g(), "road-ideas-fold")], ["Ideas without a spec", ["19, no order recorded"], ["Show"]]);
+  assert.equal(projectBox(t, MT).children.at(-1), g(), "the last part under the heading");
+  assert.equal(byClass(g(), "road-idea").length, 0, "a folded group builds no blocks");
+  assert.ok(isHidden(g(), "road-ideas-body"));
+  assert.doesNotMatch(roadList(t).textContent, /independent|only ideas/i);
+  one(g(), "road-ideas-fold").click();
+  assert.equal(ideaItems(g()).length, 15);
+  assert.equal(one(g(), "road-ideas-fold").attrs["aria-expanded"], "true");
+  await t.go(`#/roadmap/${MT}`);
+  assert.equal(one(g(), "road-ideas-fold").textContent, "Hide", "open in a project's view");
+  one(g(), "road-ideas-fold").click();
+  assert.equal(byClass(g(), "road-idea").length, 0);
+  await t.refresh(ideasDoc());
+  assert.equal(one(g(), "road-ideas-fold").textContent, "Show", "kept by a refresh");
+  await t.go("#/roadmap");
+  assert.equal(one(g(), "road-ideas-fold").textContent, "Hide", "the two views keep theirs apart");
+});
+
+test("roadmap: the three filters and the search within one", ROAD_SKIP, async () => {
+  const t = await openIdeas(`#/roadmap/${MT}`);
+  const g = groupOf(t, MT);
+  assert.deepEqual(words(g, "road-idea-tab"), ["Ideas 19", "Explored 2", "Review follow-ups 3"]);
+  const pressed = () => byClass(g, "road-idea-tab").map((b) => b.attrs["aria-pressed"]);
+  assert.deepEqual(pressed(), ["true", "false", "false"]);
+  const first = ideaItems(g)[0];
+  assert.deepEqual(words(first, "road-title"), ["Noted thought 17"]);
+  assert.equal(first.attrs.title, "Noted thought 17. Just noted, last changed [2026-12-17 Tue 10:00]");
+  assert.ok(!first.classList.contains("is-explored") && first.tag === "li");
+  assert.equal(one(g, "road-idea-find").attrs["aria-label"], `Find an idea in ${MT}`);
+  assert.equal(one(g, "road-idea-find").attrs.type, "search");
+
+  ideaTab(g, "Explored").click();
+  assert.deepEqual([pressed(), ideaIds(g)], [["false", "true", "false"], ["IDEA-3050", "IDEA-3051"]]);
+  assert.ok(ideaItems(g).every((i) => i.classList.contains("is-explored")));
+  assert.match(ideaItems(g)[0].attrs.title, /^Looked into gliders\. Explored, last changed /);
+  assert.ok(ideasDoc().ideas.some((i) => i.id === "IDEA-3062" && i.explored && i.follow_up),
+    "the fixture has an explored follow-up");
+  search(g, "tidy");
+  assert.deepEqual([ideaIds(g), words(g, "muted").includes("No idea matches.")], [[], true],
+    "an explored follow-up is not under Explored, also while searching");
+  search(g, "");
+  await t.refresh(ideasDoc());
+  assert.deepEqual([pressed(), ideaIds(g)], [["false", "true", "false"], ["IDEA-3050", "IDEA-3051"]],
+    "the chosen filter survives a refresh");
+  ideaTab(g, "Review").click();
+  assert.deepEqual(ideaIds(g).sort(), ["IDEA-3060", "IDEA-3061", "IDEA-3062"]);
+  assert.deepEqual(ideaItems(g).filter((i) => i.classList.contains("is-explored"))
+    .map((i) => words(i, "road-id")[0]), ["IDEA-3062"]);
+  search(g, "PART 2");
+  assert.deepEqual(ideaIds(g), ["IDEA-3061"]);
+  ideaTab(g, "Ideas").click();                                 /* the text stays, the filter turns */
+  assert.equal(one(g, "road-idea-grid").classList.contains("hidden"), true);
+  assert.deepEqual([ideaIds(g), words(g, "muted").includes("No idea matches.")], [[], true],
+    "a follow-up shows under its own filter only");
+  search(g, "idea-3050");
+  assert.deepEqual(ideaIds(g), ["IDEA-3050"], "by id");
+  search(g, "tidy");
+  assert.deepEqual(ideaIds(g), []);
+
+  const bare = ideasDoc();
+  bare.ideas = bare.ideas.filter((i) => !i.explored && !i.follow_up);
+  search(g, "");
+  ideaTab(g, "Ideas").click();
+  await t.refresh(bare);
+  assert.deepEqual(byClass(g, "road-idea-tab").map((b) => !!b.disabled), [false, true, true]);
+  const none = ideasDoc();
+  none.ideas = none.ideas.filter((i) => i.project !== MT || i.follow_up);
+  await t.refresh(none);
+  assert.ok(words(g, "muted").includes("No ideas here."));
+  assert.equal(ideaTab(g, "Ideas").disabled, false);
+});
+
+test("roadmap: 15 ideas a page, 6 on a phone, and what a refresh keeps", ROAD_SKIP, async () => {
+  const t = await openIdeas(`#/roadmap/${MT}`);
+  const g = groupOf(t, MT), range = () => one(g, "road-idea-foot").children[1].textContent;
+  const ends = () => [!!step(g, "Newer").disabled, !!step(g, "Older").disabled];
+  assert.deepEqual([ideaIds(g), range(), ends()], [numbered(3017, 3003), "1 to 15 of 19", [true, false]]);
+  assert.equal(gaps(g).length, 0);
+  step(g, "Older").focus();
+  step(g, "Older").click();
+  assert.deepEqual([ideaIds(g), range(), ends()],
+    [["IDEA-3002", "IDEA-3001", "IDEA-3050", "IDEA-3051"], "16 to 19 of 19", [false, true]]);
+  assert.equal(t.doc.activeElement, step(g, "Newer"), "the focus leaves a disabled button");
+  assert.equal(gaps(g).length, 11, "a short last page keeps the height");
+  assert.ok(gaps(g).every((i) => i.attrs["aria-hidden"] === "true"));
+
+  const find = one(g, "road-idea-find");
+  search(g, "thought");
+  assert.equal(range(), "1 to 15 of 17", "typing goes to the first page");
+  step(g, "Older").click();
+  find.focus();
+  await t.refresh(ideasDoc());
+  assert.equal(one(groupOf(t, MT), "road-idea-find"), find, "the same node");
+  assert.deepEqual([find.value, range(), t.doc.activeElement === find],
+    ["thought", "16 to 17 of 17", true]);
+
+  resizeTo(t, 390);
+  assert.equal(ideaItems(g).length + gaps(g).length, 6);
+  assert.equal(range(), "7 to 12 of 17", "the page number stays");
+  step(g, "Older").click();
+  assert.deepEqual([range(), ideaIds(g).length, gaps(g).length], ["13 to 17 of 17", 5, 1]);
+  ideaTab(g, "Ideas").click();
+  assert.equal(range(), "1 to 6 of 17", "changing the filter goes to the first page");
+  search(g, "");
+  for (let i = 0; i < 3; i += 1) step(g, "Older").click();
+  assert.deepEqual([range(), ideaIds(g)], ["19 to 19 of 19", ["IDEA-3051"]], "every idea is reached");
+  resizeTo(t, 1440);
+  assert.equal(range(), "16 to 19 of 19", "the page is clamped to what there is");
+
+  const fewer = ideasDoc();
+  fewer.ideas = fewer.ideas.filter((i) => i.project !== MT || i.id <= "IDEA-3003");
+  await t.refresh(fewer);
+  assert.deepEqual(ideaIds(g), ["IDEA-3003", "IDEA-3002", "IDEA-3001"]);
+  assert.ok(isHidden(g, "road-idea-foot") && !gaps(g).length, "one page has no buttons");
+});
+
+test("roadmap: the projects with nothing but ideas share one line", ROAD_SKIP, async () => {
+  const t = await openIdeas();
+  const bare = one(roadList(t), "road-bare");
+  assert.equal(bare.children[0].textContent, "Nothing running or queued");
+  const entry = (name) => byClass(bare, "road-bare-project")
+    .find((x) => words(x, "pj")[0] === name);
+  assert.equal(entry("quill").children[1].textContent, "2 ideas");
+  assert.equal(entry("vellum").children[1].textContent, "1 follow-up");
+  const kids = roadList(t).children;
+  assert.equal(kids[kids.indexOf(bare) - 1].classList.contains("road-group"), true, "after the last project");
+  assert.ok(!projectBox(t, "quill"));
+  const tagButton = one(entry("quill"), "road-bare-tag");
+  assert.equal(tagButton.tag, "button");
+  tagButton.click();
+  assert.equal(t.location.hash, "#/roadmap/quill");
+  await t.go(t.location.hash);
+  assert.deepEqual(words(projectBox(t, "quill"), "road-group-counts"), ["nothing running"]);
+  assert.ok(words(projectBox(t, "quill"), "muted").includes("Nothing running or queued."));
+  assert.equal(ideaItems(groupOf(t, "quill")).length, 2, "the group is open");
+  assert.ok(!byClass(roadList(t), "road-bare").length);
+
+  const only = ideasDoc();
+  only.sections = [];
+  only.map = { items: [], epics: [] };
+  only.ideas = only.ideas.filter((i) => i.project === "quill").slice(1);
+  await t.go("#/roadmap");
+  await t.refresh(only);
+  assert.equal(one(roadList(t), "road-bare-project").children[1].textContent, "1 idea");
+  assert.ok(!roadList(t).textContent.includes("No unfinished work."));
+  await t.refresh({ ...only, ideas: [] });
+  assert.ok(roadList(t).textContent.includes("No unfinished work."));
+  assert.ok(!byClass(roadList(t), "road-bare").length && !groups(t).length);
+});
+
+test("roadmap: idea chains are drawn in All projects and in their own", ROAD_SKIP, async () => {
+  const t = await openIdeas();
+  for (const hash of ["#/roadmap", `#/roadmap/${MT}`]) {
+    await t.go(hash);
+    const box = projectBox(t, MT), ideas = byClass(box, "road-block").filter((b) => lastNo(b) === "no spec yet");
+    assert.equal(ideas.length, 5, hash);
+    assert.ok(byClass(box, "road-lines").some((l) => l.children.length > 0), hash);
+  }
+});
+
+test("roadmap: the selector is above the first line, a button per project in its color", ROAD_SKIP, async () => {
+  const t = await openIdeas();
+  assert.ok(roadList(t).children[0].classList.contains("road-nav"));
+  assert.ok(roadList(t).children[1].classList.contains("road-first"));
+  const tab = (name) => tabs(t).find((a) => words(a, "road-tab-name")[0] === name);
+  assert.ok(tab(MT).classList.contains("is-s1") && !tab(MT).classList.contains("is-quiet"));
+  assert.ok(tab("quill").classList.contains("is-plain") && tab("quill").classList.contains("is-quiet"));
+});
+
+test("roadmap: Epics to close is folded until shown", ROAD_SKIP, async () => {
+  const t = await openMapped("#/roadmap");
+  const lane = () => byClass(roadList(t), "is-closing")[0];
+  assert.ok(lane().textContent.includes("Epics to close") && !lane().classList.contains("is-open"));
+  byClass(lane(), "road-fold")[0].click();
+  assert.ok(lane().classList.contains("is-open"));
+});
+
+test("roadmap: the key names the six styles", ROAD_SKIP, async () => {
+  const t = await openIdeas();
+  const key = one(roadList(t), "road-key");
+  assert.equal(roadList(t).children[2], key, "after the selector and the first line");
+  assert.deepEqual(words(key, "road-key-item"),
+    ["must finish first", "running", "parked", "nothing in its way", "not started", "idea"]);
+  assert.ok(byClass(key, "road-swatch").every((s) => s.attrs["aria-hidden"] === "true"));
+});
+
+const roadTip = (t) => one(roadList(t), "road-tip");
+const tipLines = (t) => roadTip(t).children.filter((c) => c.nodeType === 1).map((c) => c.textContent);
+const litNos = (t) => roadBlocks(t).filter((b) => b.classList.contains("is-lit")).map(lastNo).sort();
+
+test("roadmap: hover and focus show the card and light the chain", ROAD_SKIP, async () => {
+  const t = await openMapped();
+  const b = blockNo(t, "SPEC-0105");
+  b.fire("mouseenter");
+  const tip = roadTip(t);
+  assert.equal(tip.attrs.role, "tooltip");
+  assert.equal(tip.id, "road-tip");
+  assert.equal(b.attrs["aria-describedby"], "road-tip");
+  assert.equal(tipLines(t)[0], "Waits afar");
+  assert.match(tipLines(t)[1], /, (no epic|epic not recorded)$/);
+  assert.equal(tipLines(t)[2], `Waits for: ${BW} idea not recorded / BOARDWRIGHT-0004`);
+  assert.equal(tipLines(t)[3], "Holds up: nothing");
+  assert.ok(!roadList(t).classList.contains("is-picking"), "a wait on another project lights no chain");
+  b.fire("mouseleave");
+  blockNo(t, "SPEC-0103").fire("mouseenter");
+  assert.ok(roadList(t).classList.contains("is-picking"));
+  assert.deepEqual(litNos(t), ["SPEC-0101", "SPEC-0103", "SPEC-0104"]);
+  blockNo(t, "SPEC-0103").fire("mouseleave");
+  assert.ok(!roadTip(t) && !roadList(t).classList.contains("is-picking") && !litNos(t).length);
+  assert.equal(b.attrs["aria-describedby"], undefined);
+
+  blockNo(t, "BOARDWRIGHT-0001").fire("focus");
+  assert.equal(tipLines(t)[2], "Waits for: nothing");
+  assert.match(tipLines(t)[3], /^Holds up: .*BOARDWRIGHT-0002/);
+  assert.match(tipLines(t)[3], new RegExp(`${MT} idea not recorded / SPEC-0101`));
+  blockNo(t, "BOARDWRIGHT-0001").fire("blur");
+  assert.ok(!roadTip(t));
+
+  blockNo(t, "SPEC-0130").fire("mouseenter");
+  assert.ok(roadTip(t) && !roadList(t).classList.contains("is-picking"), "a chain of one dims nothing");
+  pressEscape(t);
+  assert.ok(!roadTip(t), "Escape");
+
+  b.fire("mouseenter");
+  b.click();
+  assert.ok(!roadTip(t) && panelOf(t), "a click selects");
+  blockNo(t, "SPEC-0130").fire("mouseenter");
+  assert.ok(!roadTip(t), "none while something is selected");
+  pressEscape(t);
+  assert.ok(!panelOf(t) && !roadTip(t), "closing the panel shows none");
+
+  namesOf(t)[0].fire("mouseenter");
+  namesOf(t)[0].fire("focus");
+  if (roadCards(t).length) roadCards(t)[0].fire("mouseenter");
+  assert.ok(!roadTip(t), "not on a head name or a card");
+  t.env.innerWidth = () => 760;
+  b.fire("mouseenter");
+  assert.ok(!roadTip(t), "no hover on a narrow screen");
+});
+
+test("roadmap: the card's second line says the state and the epic", ROAD_SKIP, async () => {
+  const items = [
+    mapItem("inside", { section: "can_start", epic: `${MT}/E` }),
+    mapItem("away", { section: "running", state: "IMPLEMENTING", epic: `${MT}/SPEC-0999` }),
+    mapItem("split", { section: "parked", epic: "conflict" }),
+    mapItem("lost", { section: "queued", epic: "not recorded" }),
+    mapItem("plain", { section: "stopped" }),
+    mapItem("after", { needs: ["plain"] })];
+  const epics = [{ key: `${MT}/E`, project: MT, id: "E", title: "The shared epic", short_title: "Shared epic",
+                   finished: 0, dropped: 0, total: 1, row: "none" }];
+  const t = await openIdeas("#/roadmap", { ...mapped(), sections: [], ideas: [], map: { items, epics } });
+  const line = (id) => {
+    const b = blockNo(t, id);
+    b.fire("mouseenter");
+    const said = tipLines(t)[1];
+    b.fire("mouseleave");
+    return said;
+  };
+  assert.deepEqual(["inside", "away", "split", "lost", "plain"].map(line), [
+    "Can start, in epic Shared epic",
+    "Running: implementing, in epic SPEC-0999",
+    "Parked, epic conflict",
+    "Queued, epic not recorded",
+    "Stopped earlier, no epic"]);
+
+  blockNo(t, "after").fire("mouseenter");
+  assert.ok(roadTip(t) && roadList(t).classList.contains("is-picking"));
+  resizeTo(t, 760);
+  assert.ok(!roadTip(t) && !roadList(t).classList.contains("is-picking") && !litNos(t).length,
+    "a narrow screen keeps no card and no light");
+});
+
+test("roadmap: the card names at most six waiters, keeps through a refresh and is placed", ROAD_SKIP, async () => {
+  const held = ["h1", "h2", "h3", "h4", "h5", "h6", "h7", "h8"];
+  const items = [mapItem("root", { section: "can_start", title: "Root block",
+    other_waits: [{ ref: "EXT-1", why: "gone" }] }), ...held.map((id) => mapItem(id, { needs: ["root"] }))];
+  const doc = { ...mapped(), sections: [], ideas: [], map: { items, epics: [] } };
+  const t = await openIdeas("#/roadmap", doc);
+  const root = () => blockNo(t, "root");
+  root().focus();
+  root().fire("focus");
+  assert.equal(tipLines(t)[2], "Waits for: EXT-1");
+  assert.equal(tipLines(t)[3], `Holds up: ${held.slice(0, 6).map((id) => `no idea / ${id}`).join(", ")}, and 2 more`);
+  assert.equal(litNos(t).length, 9);
+  await t.refresh({ ...doc, map: { items: items.map((i) => ({ ...i, title: `${i.title}!` })), epics: [] } });
+  assert.ok(roadTip(t), "the block is still drawn");
+  assert.equal(tipLines(t)[0], "Root block!");
+  assert.equal(litNos(t).length, 9);
+  await t.refresh({ ...doc, map: { items: items.slice(1).map((i) => ({ ...i, needs: [] })), epics: [] } });
+  assert.ok(!roadTip(t) && !roadList(t).classList.contains("is-picking"), "the block is gone");
+
+  t.doc.innerHeight = 600;
+  let at = { top: 100, bottom: 160, left: 900, right: 1100 };
+  t.doc.layout = (e) => {
+    if (e === roadList(t)) return { top: 20, bottom: 2000, left: 100, right: 1100, width: 1000 };
+    if (e.classList.contains("road-tip")) return { width: 336, height: 120 };
+    return e.classList.contains("road-block") ? at : null;
+  };
+  const b = roadBlocks(t)[0];
+  b.fire("mouseenter");
+  assert.deepEqual([roadTip(t).style.left, roadTip(t).style.top], ["664px", "148px"], "below, inside the right");
+  b.fire("mouseleave");
+  at = { top: 500, bottom: 560, left: 40, right: 240 };
+  b.fire("mouseenter");
+  assert.deepEqual([roadTip(t).style.left, roadTip(t).style.top], ["0px", "352px"], "above, inside the left");
 });
 
 /* ---- SPEC-0638: the lane layout (lanes.js) ---- */
@@ -3375,6 +3743,40 @@ test("SPEC-0663: an older snapshot stays on screen as loading, also with the str
   answer = () => resp(304, null, { date: httpDate(t.clock.now()) });
   await t.clock.advance(2000, settle);
   assert.notEqual(chip(t), "loading");
+});
+
+const restored = () => ({ ...snap(), rev: "last-r1", restored: true, saved_at: GEN / 1000 });
+const HHMM = (ms) => new Date(ms).toTimeString().slice(0, 5);
+
+test("SPEC-0705: a restored snapshot is shown at once as old and updating, then replaced", async () => {
+  const t = setup();
+  t.script.push(ok(restored(), GEN + 9000), () => resp(304, null, { date: httpDate(GEN + 11000) }),
+                ok(snap(), GEN + 13000));
+  t.app.start();
+  await t.app.idle();
+  const from = `Data from ${HHMM(Date.parse(restored().generated_at))}, updating.`;
+  for (let i = 0; i < 2; i += 1) {                          // also after a 304
+    assert.ok(t.text("h-strip").includes("today $3.50"), t.text("h-strip"));
+    assert.equal(chip(t), "updating");
+    assert.ok(banner(t).endsWith(from), banner(t));
+    assert.ok(t.doc.getElementById("main").classList.contains("greyed"));
+    await t.clock.advance(2000, settle);                    // asks again soon
+  }
+  assert.equal(t.calls.length, 3);
+  assert.equal(banner(t), "");
+  assert.notEqual(chip(t), "updating");
+  assert.ok(!t.doc.getElementById("main").classList.contains("greyed"));
+});
+
+test("SPEC-0705: a restored roadmap says when it is from until the new one arrives", ROAD_SKIP, async () => {
+  const t = await openRoad("#/roadmap", loading);
+  t.road = () => resp(200, { ...t.body, restored: true, saved_at: GEN / 1000 }, { etag: '"last-a"' });
+  await t.wait(2000);
+  assert.equal(roadMsg(t), `Data from ${HHMM(GEN)}, updating\u2026`);
+  assert.ok(roadBlocks(t).length > 0);
+  t.road = t.serve;
+  await t.wait(2000);
+  assert.equal(roadMsg(t), "");
 });
 
 test("SPEC-0663: any other 503 is offline, as before", async () => {

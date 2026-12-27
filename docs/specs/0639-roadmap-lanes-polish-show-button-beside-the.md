@@ -11,6 +11,7 @@ kind: feature
 tags: [agentic, dashboard]
 source_idea: IDEA-1585
 depends_on: [SPEC-0638]
+parent: none
 ---
 
 ## Context

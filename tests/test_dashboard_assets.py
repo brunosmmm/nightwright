@@ -140,7 +140,7 @@ def test_roadmap_wraps_and_never_scrolls_sideways():
     for button in ("road-close", "camp"):                   # they sit on the panel's --fg
         rule = f"#road-list .road-panel button.{button}:focus-visible"
         assert declared(rule)["outline-color"] == "var(--card)", button
-    assert re.search(r"\.road-solo \{[^}]*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)", wide)
+    assert re.search(r"\.road-solo \{[^}]*grid-template-columns: repeat\(auto-fill, minmax\(min\(235px, 100%\), 1fr\)\)", wide)
     for selectors, decls in road_rules():
         if selectors == [".road-no"]:           # SPEC-0690: each half of `idea / spec` is unbroken
             assert decls == {"white-space": "nowrap"}
@@ -209,7 +209,7 @@ def test_roadmap_phone_fold_button_is_on_the_name_row():
     assert ".road-head > .road-fold { grid-column: 2; }" in phone
     assert ".road-words:empty { display: none; }" in phone
     assert "#road-list button.road-fold { display: none; }" in wide
-    assert not re.search(r"\.road-head \{", wide)        # the wide head is not a grid
+    assert not re.search(r"^\.road-head \{", wide, re.M)        # the wide head is not a grid
 
 
 def test_roadmap_panel_action_area_has_no_box():

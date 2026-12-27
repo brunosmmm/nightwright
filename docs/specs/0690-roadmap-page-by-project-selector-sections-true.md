@@ -387,6 +387,10 @@ bordered pills.
 One change to the static page and the contrast tool; the server document is unchanged, so reverting
 restores the old page. SPEC-0638 and SPEC-0639 get a dated note pointing here.
 
+Note (2026-12-26): [SPEC-0706](./0706-roadmap-ideas-bounded-group-folded-idea-chains.md) adds the
+ideas without a spec, the line of the projects with nothing else, the folded idea-only chain in All
+projects, the hover card and the key.
+
 ## Split remainders
 
 None.

@@ -10,6 +10,7 @@ kind: feature
 tags: [cli, ergonomics, docs, workflow]
 source_idea: IDEA-010
 depends_on: [SPEC-0017, SPEC-0022]
+parent: none
 ---
 
 ## Context

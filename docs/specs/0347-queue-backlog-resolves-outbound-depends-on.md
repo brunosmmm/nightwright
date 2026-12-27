@@ -8,6 +8,7 @@ updated: 2026-11-01
 kind: feature
 tags: [agentic, queue, outbound]
 source_idea: IDEA-597
+parent: none
 ---
 
 ## Context

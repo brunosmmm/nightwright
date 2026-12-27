@@ -9,6 +9,7 @@ kind: feature
 source_idea: IDEA-666
 depends_on: [SPEC-0349]
 tags: [install, cli, diagnostics, doctor]
+parent: none
 ---
 
 ## Context

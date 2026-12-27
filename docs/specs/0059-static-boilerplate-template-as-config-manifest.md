@@ -11,6 +11,7 @@ kind: feature
 tags: [specs, export, adapters, config]
 depends_on: [SPEC-0058]
 supersedes: [SPEC-0029]
+parent: none
 ---
 
 ## Context

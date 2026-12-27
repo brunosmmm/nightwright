@@ -174,12 +174,12 @@ def test_scaffold_from_idea_valid_epic_sets_parent(tmp_path):
     assert problems == [], problems
 
 
-def test_scaffold_from_idea_unresolvable_epic_warns_and_omits_parent(tmp_path, capsys):
+def test_scaffold_from_idea_unresolvable_epic_warns_and_writes_parent_none(tmp_path, capsys):
     cfg = _cfg(tmp_path)
     W.add_idea(cfg, "adaptive logging", epic="SPEC-9999")
     path, spec_id = S.scaffold_from_idea(cfg, "adaptive logging")
     text = path.read_text()
-    assert "parent:" not in text
+    assert "\nparent: none\n" in text                        # SPEC-0707
     err = capsys.readouterr().err
     assert "doesn't resolve" in err
 

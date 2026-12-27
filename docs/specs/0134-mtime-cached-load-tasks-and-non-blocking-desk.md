@@ -9,6 +9,7 @@ source_idea: IDEA-288
 milestone: "M5: interactive desk"
 tags: [tui, performance, org]
 depends_on: [SPEC-0128, SPEC-0129]
+parent: none
 ---
 
 ## Context

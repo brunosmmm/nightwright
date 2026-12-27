@@ -10,6 +10,7 @@ kind: feature
 source_idea: IDEA-701
 tags: [agentic, gates, workers, remote]
 depends_on: ["SPEC-0338", "SPEC-0341"]
+parent: none
 ---
 
 ## Context

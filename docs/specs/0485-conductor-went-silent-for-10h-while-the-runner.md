@@ -9,6 +9,7 @@ milestone: "M9: agentic workflow"
 kind: feature
 tags: [agentic, conductor, events, watchdog]
 source_idea: IDEA-1039
+parent: none
 ---
 
 ## Context

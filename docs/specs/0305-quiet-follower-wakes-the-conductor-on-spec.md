@@ -8,6 +8,7 @@ updated: 2026-10-30
 source_idea: IDEA-411
 kind: feature
 tags: [agentic, conductor, events, cost]
+parent: none
 ---
 
 ## Context

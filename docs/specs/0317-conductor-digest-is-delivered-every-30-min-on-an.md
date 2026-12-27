@@ -10,6 +10,7 @@ kind: feature
 source_idea: IDEA-485
 tags: [agentic, conductor, events, cost]
 depends_on: [SPEC-0300]
+parent: none
 ---
 
 ## Context

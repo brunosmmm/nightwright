@@ -42,14 +42,15 @@ def good_parts(first=101):
     return [part(first, 1), part(first + 1, 2, prev=first), part(first + 2, 3, prev=first + 1)]
 
 
-def split_fx(tmp_path, monkeypatch, entries=(), n=3, *, close=False, idea=False):
+def split_fx(tmp_path, monkeypatch, entries=(), n=3, *, close=False, idea=False, orig_fm=None):
     """An accepted SPEC-0005 (parent SPEC-0100, depends on the not-done SPEC-0099) whose review is
     `split` with `n` parts, queued; one tick admits and opens it into SPEC_WRITING. `idea`: the
     original has `source_idea: IDEA-001` (an older idea that the split campaign links, SPEC-0292)."""
     repo = make_project(tmp_path, with_epic=True)
     _write(repo, ORIG, _spec_md(5, None, title="Big thing", status="accepted", epic="SPEC-0100",
                                 fm={"depends_on": "[SPEC-0099]",
-                                    **({"source_idea": "IDEA-001"} if idea else {})}))
+                                    **({"source_idea": "IDEA-001"} if idea else {}),
+                                    **(orig_fm or {})}))
     _write(repo, "feature.txt", "x\n")
     _lint_ledger(repo)
     _git(repo, "add", "-A")
@@ -74,7 +75,11 @@ def split_fx(tmp_path, monkeypatch, entries=(), n=3, *, close=False, idea=False)
 def run_ticks(cfg, cid, n):
     for _ in range(n):
         Q.tick(cfg)
-    return S.read_state(cfg, cid)
+    st = S.read_state(cfg, cid)
+    if (st.get("park") or {}).get("reason") == "gates_failed":      # say why, for the caller's assert
+        for log in sorted(S.campaign_dir(cfg, cid).rglob("*.log")):
+            print(f"--- {log.name}\n{log.read_text(errors='replace')[-3000:]}")
+    return st
 
 
 def written(tmp_path, monkeypatch, **kw):
@@ -150,6 +155,50 @@ def test_split_campaign_writes_each_part(tmp_path, monkeypatch):
     assert "part 2 of 3" in prompt and "scope of Part 2" in prompt
     assert "part 1: Part 1" in prompt and "part 3: Part 3" in prompt
     assert "`depends_on: [\"SPEC-0101\"]`" in prompt and "`supersedes: [\"SPEC-0005\"]`" in prompt
+
+
+# ---- SPEC-0707: the links a part copies from the original ----------------------------------------
+
+_REQ = {"source_request": "REQ-01234567"}
+_ORIGINALS = {          # the original's extra front matter, what every part copies from it
+    "request": (_REQ, {**_REQ, "parent": "SPEC-0100"}),
+    "idea": ({"source_idea": "IDEA-777"}, {"source_idea": "IDEA-777", "parent": "SPEC-0100"}),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_ORIGINALS))
+def test_split_parts_copy_the_original_links(tmp_path, monkeypatch, case):
+    orig, links = _ORIGINALS[case]
+    good = [part(101, 1, fm=dict(orig)), part(102, 2, prev=101, fm=dict(orig)),
+            part(103, 3, prev=102, fm=dict(orig))]
+    cfg, repo, cid = split_fx(tmp_path, monkeypatch, good, orig_fm=orig)
+    for i in range(3):
+        st = run_ticks(cfg, cid, 1)
+        expected = st["spec_write"]["expected_fm"]
+        assert {k: expected[k] for k in ("source_idea", "source_request", "parent")
+                if k in expected} == links
+        head = (wtree(cfg, cid) / st["split"]["parts"][i]["rel_path"]).read_text() \
+            .split("\n---\n")[0]
+        for key in ("source_idea", "source_request", "parent"):
+            assert (f"\n{key}: {links[key]}" in head) if key in links else (key not in head)
+    assert st["counters"].get("spec_write_retries", 0) == 0
+
+
+@pytest.mark.parametrize("case,fm,epic,problem", [
+    ("request", None, "SPEC-0100", "source_request must be 'REQ-01234567'"),     # dropped
+    ("request", {**_REQ, "source_idea": "none"}, "SPEC-0100", "source_idea must be absent"),
+    ("request", _REQ, None, "parent must be 'SPEC-0100'"),
+    ("idea", {"source_idea": "none"}, "SPEC-0100", "source_idea must be 'IDEA-777'"),
+    ("idea", {"source_idea": "IDEA-777"}, None, "parent must be 'SPEC-0100'"),
+])
+def test_split_part_with_a_wrong_link_is_rejected(tmp_path, monkeypatch, case, fm, epic, problem):
+    bad = part(101, 1, epic=epic, fm=dict(fm or {}),
+               drop_fm=("source_idea",) if fm is None else ())
+    cfg, repo, cid = split_fx(tmp_path, monkeypatch, [bad], orig_fm=_ORIGINALS[case][0])
+    st = run_ticks(cfg, cid, 1)
+    assert st["counters"]["spec_write_retries"] == 1
+    assert problem in st["pending_brief"]["write_problems"][0]
+    assert not (wtree(cfg, cid) / "docs/specs/0101-part-1.md").exists()
 
 
 @pytest.mark.parametrize("wrong", ["supersedes missing", "depends_on wrong", "parent wrong",

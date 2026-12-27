@@ -8,6 +8,7 @@ kind: feature
 parent: SPEC-0310
 depends_on: ["SPEC-0529"]
 tags: [federation, security]
+source_idea: none
 ---
 
 ## Context

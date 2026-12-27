@@ -7,6 +7,8 @@ created: 2026-11-08
 updated: 2026-11-16
 tags: [agentic]
 depends_on: [SPEC-0186, SPEC-0175]
+source_idea: none
+parent: none
 ---
 
 ## Context

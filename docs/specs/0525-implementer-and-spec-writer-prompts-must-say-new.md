@@ -10,6 +10,7 @@ kind: feature
 tags: [agentic, personas, testing]
 depends_on: [SPEC-0490]
 source_idea: IDEA-1129
+parent: none
 ---
 
 ## Context

@@ -8,6 +8,8 @@ updated: 2026-11-02
 kind: feature
 tags: [agentic, remote, workers, ops]
 depends_on: [SPEC-0369, SPEC-0354]
+source_idea: none
+parent: none
 ---
 
 ## Context

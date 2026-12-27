@@ -297,3 +297,69 @@ def test_a_cadence_fix_closes_the_episode_from_its_close_gate(tmp_path, monkeypa
     assert len(E.read_since(cfg, 0, types=["cadence"])) == 1, "no second job run"
     (ev,) = E.read_since(cfg, 0, types=["red_main_cleared"])
     assert ev["data"]["evidence"]["sha"] == merged
+
+
+def test_replay_of_episode_34_merges_the_fix_and_none_of_the_others(tmp_path, monkeypatch):
+    """SPEC-0708: the red result arrived after main had moved on, which used to lift the hold."""
+    from nightwright.agentic import cadence as CAD
+    repo = _repo(tmp_path)
+    cfg = _cfg(tmp_path, repo, [], fixforward_attempts=0)
+    _commit_main(repo, ".nw/project.yaml", YAML + "cadence:\n  - {name: heavy, cmd: "
+                 "\"grep -q 'return 1' mod.py\", every_n_merges: 100}\n", "add the heavy job")
+    tested = _commit_main(repo, "mod.py", BAD, "break main")
+    names = [f"work/{i}" for i in range(4)]
+    for n in names:
+        _branch(tmp_path, repo, n, {n.replace("/", "-"): "x\n"})
+    _branch(tmp_path, repo, "fix/red", {"mod.py": GOOD})
+    tip = _commit_main(repo, "moved.txt", "x\n", "main moves while the job runs")
+    RM.on_red(cfg, PROJ, tested, ["tests/test_t.py::test_a"], root=str(repo), base="main",
+              source="cadence:heavy")
+    monkeypatch.setattr(Q, "_sentinel_step", lambda *a: None)       # the job runs by hand below
+    held = [_merge(cfg, n) for n in names]
+    for _ in range(6):
+        Q.tick(cfg)
+    def closing():                      # the campaign slots let two close at a time
+        states = {c: _state(cfg, c)["state"] for c in held}
+        assert set(states.values()) <= {"QUEUED", "OPENING", "CLOSING"}, states
+        return [c for c, s in states.items() if s == "CLOSING"]
+    assert closing()
+    assert _git(repo, "rev-parse", "HEAD") == tip
+    pcfg = P.project_config(cfg, PROJ)
+    assert CAD.run(cfg, PROJ, "heavy", project_cfg=pcfg)["ok"] is False     # the new tip
+    fix = _merge(cfg, "fix/red", fixes_red=True)
+    _tick_until(cfg, lambda: _state(cfg, fix)["state"] == "MERGED")
+    for _ in range(3):
+        Q.tick(cfg)
+    rows = {r["campaign"]: r for r in Q.dashboard_payload(cfg)["active"]}
+    assert closing(), "until the re-check"
+    for c in closing():
+        assert rows[c]["waiting_for"]["kind"] == "red_base"
+        assert "main is failing" in rows[c]["why"]
+        assert "merged, awaiting a green cadence job heavy" in rows[c]["why"]
+        assert _state(cfg, c)["counters"]["close_attempts"] == 0
+    assert CAD.run(cfg, PROJ, "heavy", project_cfg=pcfg)["ok"] is True
+    _tick_until(cfg, lambda: all(_state(cfg, c)["state"] == "MERGED" for c in held))
+
+
+def test_a_base_that_turns_red_during_the_re_gate_holds_without_an_attempt(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    cfg = _cfg(tmp_path, repo, [], fixforward_attempts=0, revert=False)
+    monkeypatch.setattr(Q, "_sentinel_step", lambda *a: None)
+    _branch(tmp_path, repo, "feat/x", {"feature.txt": "x\n"})
+    cid, tip = _merge(cfg, "feat/x"), _git(repo, "rev-parse", "HEAD")
+    real, finished = Q.CL.finish_close, []
+
+    def red_first(*a, **kw):
+        if not finished:
+            RM.on_red(cfg, PROJ, tip, ["t::x"], root=str(repo))
+        finished.append(real(*a, **kw))
+        return finished[-1]
+    monkeypatch.setattr(Q.CL, "finish_close", red_first)
+    _tick_until(cfg, lambda: bool(finished))
+    Q.tick(cfg)
+    st = _state(cfg, cid)
+    assert finished[0].held and len(finished) == 1 and st["state"] == "CLOSING"
+    assert st["counters"]["close_attempts"] == 0 and st["closing"]["attempts"] == 0
+    assert len(_types(cfg, cid, "close_held")) == 1 and not (repo / "feature.txt").exists()
+    RM.on_green(cfg, PROJ, tip)
+    _tick_until(cfg, lambda: _state(cfg, cid)["state"] == "MERGED")

@@ -9,6 +9,7 @@ updated: 2026-12-23
 kind: feature
 tags: [specs, epic, lint, roadmap]
 source_idea: IDEA-1589
+parent: none
 ---
 
 ## Context

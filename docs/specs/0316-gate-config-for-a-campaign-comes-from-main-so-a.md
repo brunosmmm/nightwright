@@ -8,6 +8,7 @@ updated: 2026-10-31
 kind: feature
 source_idea: IDEA-438
 tags: [agentic, gates, project-config, close]
+parent: none
 ---
 
 ## Context

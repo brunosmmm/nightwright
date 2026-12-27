@@ -10,6 +10,7 @@ kind: feature
 tags: [ideas, org, config, safety, bug]
 source_idea: IDEA-014
 supersedes: [SPEC-0072]
+parent: none
 ---
 
 ## Context

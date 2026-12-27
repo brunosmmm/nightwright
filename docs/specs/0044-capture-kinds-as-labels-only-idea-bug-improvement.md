@@ -10,6 +10,7 @@ kind: feature
 tags: [ideas, capture, ergonomics]
 source_idea: IDEA-054
 depends_on: [SPEC-0012, SPEC-0018, SPEC-0023, SPEC-0026]
+parent: none
 ---
 
 ## Context

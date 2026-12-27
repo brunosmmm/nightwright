@@ -10,6 +10,7 @@ kind: feature
 source_idea: IDEA-462
 depends_on: [SPEC-0260, SPEC-0287, SPEC-0300]
 tags: [agentic, conductor, quiet, events, watchdog, close-train]
+parent: none
 ---
 
 ## Context

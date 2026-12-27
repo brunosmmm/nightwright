@@ -20,6 +20,7 @@ from textual.events import Click
 
 import history_scale as HS
 import tui_harness as TH
+from identity_fixtures import without_names_files
 from nightwright import report as R
 from nightwright.agentic import queue as Q
 from nightwright.tui import agentic_model as AM
@@ -584,7 +585,7 @@ def test_pilot_session_does_not_write_the_copy(tmp_path):
     data = Path(cfg["data_dir"])
     cache = Path(cfg["cache_dir"]).resolve()
     assert data.resolve() not in cache.parents and cache != data.resolve()
-    before = _hashes(data)
+    before = without_names_files(_hashes(data))
     app = IdeaDesk(cfg, tab="queue")
 
     async def drive():
@@ -592,7 +593,7 @@ def test_pilot_session_does_not_write_the_copy(tmp_path):
             assert await pilot_until(pilot, lambda: "delivered (8)" in TH.visible_text(app))
 
     _run(drive())
-    assert _hashes(data) == before
+    assert without_names_files(_hashes(data)) == before     # SPEC-0693: the names it shows
     proc = subprocess.run(
         [sys.executable, str(ROOT / "tools" / "capture_history_fixture.py"), "--check"],
         cwd=ROOT, capture_output=True, text=True)

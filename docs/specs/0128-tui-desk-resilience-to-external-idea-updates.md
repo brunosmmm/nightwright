@@ -8,6 +8,7 @@ updated: 2026-08-05
 source_idea: IDEA-228
 milestone: "M5: interactive desk"
 tags: [tui, resilience, bugfix]
+parent: none
 ---
 
 ## Context

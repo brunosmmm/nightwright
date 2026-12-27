@@ -8,6 +8,7 @@ updated: 2026-11-01
 kind: feature
 tags: [install, cli, diagnostics]
 source_idea: IDEA-619
+parent: none
 ---
 
 ## Context

@@ -9,6 +9,7 @@ kind: feature
 tags: [agentic, cursor]
 depends_on: [SPEC-0442]
 source_idea: IDEA-1025
+parent: none
 ---
 
 ## Context
