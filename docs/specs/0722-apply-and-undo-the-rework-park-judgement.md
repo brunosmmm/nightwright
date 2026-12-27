@@ -70,7 +70,10 @@ In one state write with the transition, apply:
 
 - appends the `applied_judgements` entry (SPEC-0719's fields, plus `commits: []` and the state
   values undo restores: `spec.sha256_at_open`, `spec_review`, `admission`);
-- saves the guard's copy as `rework_before.md` in the campaign directory;
+- saves the worktree spec at apply (governing-equal to the guard's copy, by `spec_drifted`) as
+  `rework_before.md`, and the guard's copy as `rework_guard.md`, both in the campaign directory,
+  with each file's sha256 in the entry. `rework_before.md` therefore carries the ticks present at
+  apply, which `spec_drift` ignores and the guard's copy may lack;
 - sets `state.judge_rework = {cause, run_id, acs, reason, reviews: 0}`;
 - adds the brief note: starts `Park judge (a model, not a person):`, gives the reason and the
   named criteria, and says to rewrite only those, keep what they ask for, tick nothing, add no
@@ -89,6 +92,10 @@ It never raises a cost cap or resets a loop counter.
   events newer than the apply count (no older `approve` is reused).
 - `nw queue resume`, automatic resumes and the status-based phase pick allow only
   `SPEC_WRITING` and `SPEC_REVIEW`. Abandon is unchanged.
+- Every `spec_writer` brief built while `judge_rework` is set carries the apply note again (from
+  `judge_rework.reason` and `acs`), plus the named criteria's old text from `rework_before.md`.
+  It is added once, not duplicated. A successful write clears `pending_brief`, so without this
+  the second writer run would not know the limits.
 
 **Review request.** The campaign's `spec_reviewer` context gains a section with: the judge's
 reason, marked as a model's claim; the named criteria and their text from `rework_before.md`;
@@ -104,17 +111,34 @@ the same result, and any Test plan change that no named criterion requires.
 | `approve` with a `must_fix` finding, or a failed code check | handled as `revise`; the check's problems join the brief as `must_fix` |
 | `revise` | `SPEC_WRITING` with the findings, then `SPEC_REVIEW` again |
 | `split` | park `spec_review_exhausted`, `resume_to: SPEC_WRITING` |
-| writer leaves the spec unchanged after a `revise` | park `spec_review_exhausted`, `resume_to: SPEC_WRITING` |
+| writer leaves the spec unchanged after a non-accepting review | park `spec_review_exhausted`, `resume_to: SPEC_WRITING`, detail `the revision did not change the spec` |
 
 After the second review since apply that does not accept (`REWORK_REVIEW_MAX = 2`, counted in
-`judge_rework.reviews`), the campaign parks `spec_review_exhausted`, `resume_to: SPEC_WRITING`.
-Each later resume allows one more write and review.
+`judge_rework.reviews`), the campaign parks `spec_review_exhausted`, `resume_to: SPEC_WRITING`,
+detail `rework review limit reached`, with the review's findings in the brief. Each later resume
+allows one more write and review.
 
-A waiver of that park (`_waive_spec_review_finish`) accepts only with `by: human`.
+**Unchanged rewrite.** `validate_spec_change` reports `no change made to <path>`, which today is
+retried and then parks `spec_write_failed`. While `judge_rework` is set, a `revise`-mode run
+whose only problem is that one, after a non-accepting review since apply (`reviews >= 1`), parks
+`spec_review_exhausted` as in the table, without a write retry (`_apply_spec_write`). When the
+first write after apply changes nothing, there has been no review: the existing retry and
+`spec_write_failed` park apply, and `judge_rework` stays.
+
+**Waiver** (`nw queue waive-advisory`). While `judge_rework` is set, `classify_advisory_park`
+also offers a waiver to a `spec_review_exhausted` park with `resume_to: SPEC_WRITING` from the
+review limit or an unchanged rewrite, for `by: human` only. It waives only `minor` and `nit`
+findings of the last review since apply, whose stored payload `_load_spec_review_for_park` loads
+for both details. That review's verdict must be `revise` with at least one finding, and any
+`major` or `must_fix` finding refuses, as for other advisory waivers. A `split` park is not
+waivable. The other routes out are a resume to `SPEC_WRITING` and undo. The `by` refusal and
+`rework_problems`, run on the spec text the waiver would commit (the waiver subsection applied
+in memory), happen in `_apply_waive_advisory` before the waiver subsection, the commit or the
+decision record is written.
 
 ### Code check
 
-`rework_problems(before, after, acs)` in `park_apply.py` is pure and returns a list of problems.
+`rework_problems(before, after, acs, *, reviewed: bool)` in `park_apply.py` is pure and returns a list of problems.
 `before` is `rework_before.md`; criteria are parsed with `postmerge.criteria`, by position.
 
 - `after` has at least as many criteria as `before`; new ones are only appended.
@@ -123,13 +147,18 @@ A waiver of that park (`_waive_spec_review_finish`) accepts only with `by: human
 - No criterion or Definition of done box is newly ticked; a reworded or appended criterion is
   unticked.
 - Every Definition of done box of `before` is still there, in order, with the same text.
-- The Test plan section is unchanged, unless the accept rests on a review of that exact file or
-  on a human waiver. Whether a named criterion requires the change is the reviewer's question.
+- The Test plan section is unchanged, unless `reviewed` is true: the accept rests on a review of
+  that exact file or on a human waiver. Whether a named criterion requires the change is the
+  reviewer's question.
 
-It runs on every accept path while `judge_rework` is set: approve (`_accept_spec`), amend
-(`_finish_amend` and the unreviewed `after_revision` accept, both unreachable by the rules above
-and checked anyway) and waiver. On a failure nothing is accepted and the guard's copy does not
-change; a waiver is refused with the problems and writes nothing.
+It runs on every accept path while `judge_rework` is set. On a failure nothing is accepted and
+the guard's copy does not change.
+
+| Accept path | `reviewed` | On failure |
+|---|---|---|
+| approve (`_accept_spec`) | true | handled as `revise` (table above) |
+| amend: `_finish_amend` and the unreviewed `after_revision` accept (both unreachable by the rules above, checked anyway) | false | park `spec_review_exhausted`, `resume_to: SPEC_WRITING`, problems in the detail and the brief |
+| waiver (`_apply_waive_advisory`) | true | refused with the problems; nothing is written |
 
 **Accept.** The existing path commits the spec as `accepted` and replaces `spec_at_open.md`, so
 the guard compares against the new text. It also removes `judge_rework`, and the implementer's
@@ -141,11 +170,12 @@ SPEC-0719's undo table and refusals apply unchanged. A full undo of `rework`, ac
 
 1. restores the spec file to its content at the entry's `head` and commits it
    (`nw(<campaign>): undo park judge rework`);
-2. restores `spec_at_open.md` from `rework_before.md`, and `spec.sha256_at_open`,
+2. restores `spec_at_open.md` from `rework_guard.md`, and `spec.sha256_at_open`,
    `spec_review` and `admission` from the entry;
 3. removes `judge_rework`, the note and any rework review brief.
 
-A missing or mismatching `rework_before.md` blocks with `snapshot_missing` and changes nothing.
+A missing or mismatching `rework_before.md` or `rework_guard.md` blocks with `snapshot_missing`
+and changes nothing.
 Then SPEC-0719's rule decides: any other difference since apply parks `judgement_undone`
 (`resume_to: GATING`), else the replaced park returns. The queue records in the entry's `commits`
 the shas of its own spec-write, accept, waiver and undo commits; those count only through the net
@@ -157,7 +187,8 @@ For `HANDED_OFF` undo is record only and names the PR as the manual step.
 
 SPEC-0719's decision records (`park_judge.apply.rework`, `park_judge.undo`), events
 (`judgement_applied`, `judgement_undone`) and listings cover `rework`.
-`skills/nw-conduct/SKILL.md` says a conductor must not waive a spec review of a reworked spec,
+`skills/nw-conduct/SKILL.md` says a conductor must not waive a spec review of a reworked spec
+(`--by human` only),
 and `docs/product/loop/operate.md` describes applying, reviewing and undoing a `rework`.
 
 ## Alternatives considered
@@ -178,11 +209,16 @@ and `docs/product/loop/operate.md` describes applying, reviewing and undoing a `
 - [ ] The review request holds the judge's reason, the named criteria, their old text, the diff
       and the `must_fix` instruction.
 - [ ] Only a clean `approve` or a human waiver accepts; `revise` leads to another write and
-      review, never an unreviewed accept or amend; a conductor waiver is refused.
-- [ ] `split`, an unchanged rewrite and the second non-accepting review park
-      `spec_review_exhausted`.
-- [ ] Each rule of *Code check* rejects its violation on approve, amend and waiver, leaving the
-      spec unaccepted and the guard's copy unchanged.
+      review, never an unreviewed accept or amend, and later writer briefs still carry the note
+      and old text. A waiver is offered only as *Waiver* says; a conductor's, or one failing the
+      code check, is refused before any write.
+- [ ] `split` and the second non-accepting review park `spec_review_exhausted`, as does an
+      unchanged rewrite after a non-accepting review (`_apply_spec_write`); an unchanged first
+      write parks `spec_write_failed`.
+- [ ] Each *Code check* rule other than the Test plan rule rejects its violation on approve,
+      amend and waiver; a Test plan change is rejected only on a path with no review of that file
+      and no human waiver. A rejection leaves the spec unaccepted and the guard's copy unchanged,
+      with the outcome in the accept-path table.
 - [ ] After an accept the guard's copy and `sha256_at_open` are the accepted text and close's
       spec-change guard passes.
 - [ ] A full undo, before or after accept, restores the spec and the guard's copy; with no other
@@ -198,8 +234,12 @@ and `docs/product/loop/operate.md` describes applying, reviewing and undoing a `
     data dir and the fake runner: apply and its new blockers, including a change under the lock;
     the resume and phase-pick limits; `idea` and `spec` campaigns reviewed despite an earlier
     `spec_accepted`; the review request content; each verdict row and the review limit;
-    human and conductor waivers; one case per code-check rule, on each accept path; the guard's
-    copy and close after accept; undo before accept, after accept, after an implement run, with
+    human and conductor waivers, each waivable and refused park and severity, and that a refused
+    waiver writes no subsection, commit or decision record; a rework of a spec with ticked unnamed
+    criteria and ticked Definition of done boxes is accepted with those ticks kept; the second
+    writer brief holds the note and old text once; an unchanged first write and an unchanged
+    rewrite after a `revise`; one case per code-check rule, on each accept path, and the Test plan
+    rule with `reviewed` true and false; the guard's copy and close after accept; undo before accept, after accept, after an implement run, with
     a missing snapshot and in `HANDED_OFF`; records, events and listings.
   - Update the `tests/test_park_apply.py` case that expects `rework` to be `choice_unsupported`,
     and the conductor-skill test for the new text.
