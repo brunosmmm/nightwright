@@ -2,9 +2,10 @@
 id: SPEC-0801
 title: "Pictures on a phone start at the left edge and are not cut off"
 short_title: "Pictures fit a phone"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1933
 parent: SPEC-0785
 kind: feature
