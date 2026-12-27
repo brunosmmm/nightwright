@@ -11,6 +11,8 @@ changed since. A choice applies at most once per campaign.
 from __future__ import annotations
 
 import copy
+import hashlib
+import os
 from pathlib import Path
 
 from .. import postmerge as PM
@@ -56,9 +58,18 @@ def _rel(state: dict) -> str:
     return (state.get("spec") or {}).get("rel_path") or ""
 
 
-def _untracked(worktree) -> list[str]:
+def _digest(path: Path) -> str | None:
+    try:
+        data = os.fsencode(os.readlink(path)) if path.is_symlink() else path.read_bytes()
+    except OSError:
+        return None
+    return hashlib.sha256(data).hexdigest()
+
+
+def _untracked(worktree) -> dict[str, str | None]:
+    """The untracked, non-ignored files and the sha256 of each."""
     out = git.git(worktree, "ls-files", "--others", "--exclude-standard", "-z").stdout
-    return sorted(p for p in out.split("\0") if p)
+    return {p: _digest(Path(worktree) / p) for p in sorted(out.split("\0")) if p}
 
 
 def _dirty(state: dict) -> bool:
@@ -175,9 +186,6 @@ def apply(cfg, cid: str, *, by: str = "human", write: bool = False) -> dict:
         if not codes and current.get("cause") != rec["cause"]:
             codes = ["stale"]
         if codes:
-            store.append_event(cfg, cid, "note", {
-                "text": f"the {choice} judgement was not applied: {', '.join(codes)}",
-                "author": "queue"})
             raise Blocked(cid, codes)
         wt = _worktree(st)
         fm = split_frontmatter(PJ._spec_text(st))[0] or {}
@@ -192,12 +200,13 @@ def apply(cfg, cid: str, *, by: str = "human", write: bool = False) -> dict:
                 c["sha256"] for c in PJ.criteria(PJ._spec_text(st)) if not c["ticked"]]}
 
     plan = Q.plan_resume(cfg, cid, to=to, note=note, by=by, skip_allowlist=True)
-    plan["decision"] = request
     plan["under_lock"] = under_lock
     plan["extra_events"] = [("judgement_applied", {
         "choice": choice, "cause": rec["cause"], "run_id": rec.get("run_id"), "by": by,
         "to": to, "undo": undo_command(cid)})]
     Q.apply_resume(cfg, plan)
+    # only now: an attempt blocked under the lock leaves no record of an apply
+    DEC.record(cfg, campaign=cid, **request)
     return {**out, "written": True, "state": store.read_state(cfg, cid).get("state")}
 
 
@@ -344,7 +353,8 @@ def _changed_since(state: dict, entry: dict) -> list[str]:
             sha, _, subject = line.partition("\t")
             if subject not in ours:
                 paths |= names("diff-tree", "-r", "--no-commit-id", sha)
-        paths |= set(_untracked(wt)) ^ set(entry.get("untracked") or [])
+        then, now = entry.get("untracked") or {}, _untracked(wt)
+        paths |= {p for p in {*then, *now} if p not in then or p not in now or then[p] != now[p]}
     except (git.GitError, OSError):
         return ["(the worktree cannot be compared)"]
     return sorted(paths - {IMPLICIT_LEDGER_PATH})
@@ -370,7 +380,6 @@ def undo(cfg, cid: str, *, by: str = "human", write: bool = False) -> dict:
         "other", "park_judge.undo",
         f"undid the applied {choice} judgement (run {entry.get('run_id') or '-'})"
         + (f"; record only, {manual}" if handed else ""), by)
-    Q._write_decision(cfg, cid, request)
     events: list = []
     with store.item_lock(cfg, cid):
         st = store.read_state(cfg, cid)
@@ -378,9 +387,6 @@ def undo(cfg, cid: str, *, by: str = "human", write: bool = False) -> dict:
         if not codes and (st.get("state") == "HANDED_OFF") != handed:
             codes = ["active"]
         if codes:
-            store.append_event(cfg, cid, "note", {
-                "text": f"the {choice} judgement was not undone: {', '.join(codes)}",
-                "author": "queue"})
             raise Blocked(cid, codes)
         entry = _standing(st)
         kept, changed = [], []
@@ -401,6 +407,8 @@ def undo(cfg, cid: str, *, by: str = "human", write: bool = False) -> dict:
         else:
             _repark(cfg, st, entry, changed, events, by)
             ESC.withdraw_for_campaign(cfg, cid, f"judgement undone by {by}", by)
+    # after the state write, and outside the item lock (`record` takes the decisions lock first)
+    DEC.record(cfg, campaign=cid, **request)
     park = None if handed else store.read_state(cfg, cid)["park"]["reason"]
     return {**out, "park": park, "changed": changed, "kept_records": kept, "written": True}
 

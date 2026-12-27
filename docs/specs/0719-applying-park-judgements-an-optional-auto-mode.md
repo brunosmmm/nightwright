@@ -247,6 +247,13 @@ stop applying on that campaign.
   --reason`, then `undo-judgement --yes`: back to `spec_status`, spec `in-progress`, worktree
   clean.
 
+- After review (loop 1): added cases for a state change between check and write (apply and undo
+  leave state, ledger, spec and decision log unchanged), a failed undo commit, a `defer` undone
+  after a later spec edit or a reverted commit, review marking and prompts under the grant, holds
+  on undo, listings of finished campaigns and an edited untracked file. `test_park_apply`,
+  `test_park_judge`, `test_postmerge_checks`, `test_agentic_close` and `test_agentic_decisions`:
+  308 passed. The manual run above was not repeated.
+
 ### As shipped
 
 - Decision records were `conductor`, `queue` or `steward:<P>` only. `by: human` is now accepted
@@ -256,6 +263,10 @@ stop applying on that campaign.
 - "Changed since apply" is the net difference from the apply-time commit, the worktree and the
   untracked files, plus what each later commit changed. A `defer`'s own record and undo commits
   count only through the net difference.
+- The decision record is written after the state write succeeds, so a blocked or failed apply
+  or undo leaves none, and no note.
+- The entry's `untracked` maps each untracked file to its sha256, so an edit to one counts as a
+  change.
 - A hold made by parking the campaign before an undo stays on the restored park.
 - `implement_post_merge_only` needs at least one named criterion.
 - The grant is read through `auto_decisions.accept_on`; its `close.postmerge` record names the

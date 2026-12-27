@@ -11,8 +11,12 @@ from nightwright.agentic import auto_decisions as AD
 from nightwright.agentic import decisions as DEC
 from nightwright.agentic import escalations as ESC
 from nightwright.agentic import events as E
+from nightwright.agentic import gitops as G
 from nightwright.agentic import park_apply as PA
 from nightwright.agentic import park_judge as PJ
+from nightwright.agentic import personas as PS
+from nightwright.agentic import profiles as PR
+from nightwright.agentic import project as P
 from nightwright.agentic import queue as Q
 from nightwright.agentic import store
 from nightwright.cli import cli
@@ -208,18 +212,59 @@ def test_the_criteria_rows(world, code, verdict, old, new):
 ])
 def test_a_change_between_check_and_write_prevents_the_apply(world, monkeypatch, change):
     world.judged()
-    write = Q._write_decision
+    write, after = Q._write_decision, []
 
-    def during(cfg, cid, request):
+    def during(cfg, cid, request):                  # the last step before the item lock
         write(cfg, cid, request)
         change(world)
+        after.append(world.snapshot())
 
     monkeypatch.setattr(Q, "_write_decision", during)
     with pytest.raises(PA.Blocked) as e:
         world.apply()
     assert "stale" in e.value.codes
+    assert [world.snapshot()] == after              # state, ledger, spec, HEAD, decisions
+    assert DEC.read(world.cfg, campaign=CID) == []
     st = world.state()
     assert st["state"] == "PARKED" and not PA.entries(st) and "judge_defer" not in st
+
+
+def test_a_change_between_check_and_write_prevents_the_undo(world, monkeypatch):
+    world.judged()
+    world.apply()
+    world.repark()
+    validate, after = DEC.validate_request, []
+
+    def during(*args):                              # called between the check and the lock
+        monkeypatch.setattr(DEC, "validate_request", validate)
+        request = validate(*args)
+        world.write(state="CLOSING")
+        after.append(world.snapshot())
+        return request
+
+    monkeypatch.setattr(DEC, "validate_request", during)
+    with pytest.raises(PA.Blocked) as e:
+        world.undo()
+    assert e.value.codes == ["active"] and [world.snapshot()] == after
+    assert [d["rule"] for d in DEC.read(world.cfg, campaign=CID)] == ["park_judge.apply.defer"]
+    assert PA.entries(world.state())[0]["status"] == "applied"
+
+
+def test_a_failed_undo_commit_leaves_no_undo_record(world, monkeypatch):
+    world.judged()
+    world.apply()
+    world.close_records()
+    world.repark()
+
+    def fail(*_a, **_kw):
+        raise G.GitError(["git", "commit"], 1, "commit failed")
+
+    monkeypatch.setattr(AD, "_commit", fail)
+    with pytest.raises(G.GitError):
+        world.undo()
+    assert [d["rule"] for d in DEC.read(world.cfg, campaign=CID)
+            if d["rule"].startswith("park_judge.")] == ["park_judge.apply.defer"]
+    assert PA.entries(world.state())[0]["status"] == "applied"
 
 
 # ---- the actions ------------------------------------------------------------------------------
@@ -265,6 +310,26 @@ def test_the_grant_covers_only_the_criteria_it_named(world):
         assert not AD.accept_on(world.cfg, world.state())
         world.close_records()
         assert not world.state().get("deferrals")
+
+
+def test_a_grant_marks_the_review_and_tells_the_personas(world):
+    world.judged()
+
+    def marked():
+        [entry] = AD.mark_postmerge(world.cfg, world.state(), [{"ac": "AC2", "met": False}])
+        return entry.get("post_merge", False)
+
+    def told(persona):
+        req = PS.build_request(world.cfg, PR.resolve_profile(world.cfg, "balanced"),
+                               P.load_project_config(world.root / ".nw" / "project.yaml"),
+                               world.state(), persona, run_dir=world.tmp / "runs" / persona)
+        return AD.PROMPT_NOTE in req.prompt
+
+    personas = ("implementer", "conformance_reviewer")
+    assert not marked() and not any(map(told, personas))
+    world.apply()
+    assert not AD.effective(world.cfg, "demo")[0]["accept_postmerge"]
+    assert marked() and all(map(told, personas))
 
 
 def test_implement_enters_implementing_with_the_note(world):
@@ -328,6 +393,80 @@ def test_undo_defer_removes_the_grant_records_and_lines(world):
     assert world.spec() == text and not st["deferrals"] and "judge_defer" not in st
     assert _git(world.wt, "status", "--porcelain", "--untracked-files=no") == ""
     assert _git(world.wt, "log", "-1", "--format=%s") == f"nw({CID}): undo park judge defer"
+
+
+def test_undo_defer_keeps_a_later_spec_edit(world):
+    world.judged()
+    world.apply()
+    world.close_records()
+    _commit(world.wt, REL, world.spec().replace("\nd\n", "\nd, edited later\n"))
+    world.repark()
+    got = world.undo()
+    st = world.state()
+    assert "d, edited later" in world.spec()
+    assert "## Post-merge checks" not in world.spec() and "status: in-progress" in world.spec()
+    assert not st["deferrals"] and "judge_defer" not in st
+    assert got["park"] == "judgement_undone" and got["changed"] == [REL], got
+
+
+def test_undo_defer_sees_another_commit_that_was_reverted(world):
+    world.judged()
+    world.apply()
+    world.close_records()
+    _commit(world.wt, "code.txt", "new work\n")
+    _git(world.wt, "rm", "-q", "code.txt")
+    _git(world.wt, "commit", "-q", "-m", "take it back")
+    world.repark()
+    got = world.undo()
+    assert got["park"] == "judgement_undone" and got["changed"] == ["code.txt"], got
+
+
+def test_undo_sees_an_edit_to_an_untracked_file(world):
+    world.judged(IMPLEMENT)
+    (world.wt / "scratch.txt").write_text("one\n")
+    world.apply()
+    (world.wt / "scratch.txt").write_text("two\n")
+    world.repark()
+    assert world.undo()["changed"] == ["scratch.txt"]
+
+
+# ---- holds ------------------------------------------------------------------------------------
+
+def _hold(by, detail):
+    return {"reason": "human", "detail": detail, "at": "2026-12-27T10:00:00-05:00", "by": by}
+
+
+def test_a_hold_blocks_an_undo_by_anyone_else(world):
+    world.judged()
+    world.apply()
+    world.repark()
+    world.write(park={**world.state()["park"], "park_request": _hold("human", "wait")})
+    assert world.blocked(world.undo, by="conductor") == ["not_human", "held"]
+    assert world.undo()["park"] == "spec_status"            # a person releases any hold
+
+
+@pytest.mark.parametrize("fields", [
+    lambda st: {"state": "QUEUED", "park_requested": _hold("human", "mine")},
+    lambda st: {"park": {**st["park"], "park_request": _hold("human", "mine")}},
+    lambda st: {"park": {**st["park"], "park_request": _hold("human", "mine")},
+                "park_requested": _hold("queue", "weaker")},
+])
+def test_the_restored_park_keeps_the_stronger_hold(world, fields):
+    world.judged()
+    world.apply()
+    world.repark()
+    world.write(**fields(world.state()))
+    world.undo()
+    st = world.state()
+    assert st["state"] == "PARKED" and st["park"]["reason"] == "spec_status"
+    assert st["park"]["park_request"] == _hold("human", "mine")
+    assert "park_requested" not in st
+
+
+def test_apply_is_blocked_by_a_standing_hold(world):
+    world.judged()
+    world.write(park={**world.state()["park"], "park_request": _hold("human", "wait")})
+    assert "held" in world.blocked()
 
 
 def test_undo_keeps_what_accept_postmerge_supports(world):
@@ -452,3 +591,21 @@ def test_records_events_and_listings(world):
     assert applied["undo"] == f"nw queue undo-judgement {CID} --yes"
     assert undone["manual_step"] is None and undone["run_id"] == applied["run_id"]
     assert {"judgement_applied", "judgement_undone"} <= set(E.EVENT_TYPES)
+
+
+@pytest.mark.parametrize("state,undo", [
+    ("MERGED", "record the check with `nw spec postmerge`, or revert the merge"),
+    ("ABANDONED", "nothing will merge"),
+    ("HANDED_OFF", f"nw queue undo-judgement {CID} --yes (record only); "
+                   "close the PR https://example.invalid/pr/1 or edit its branch"),
+])
+def test_applied_entries_of_finished_campaigns_are_listed(world, state, undo):
+    world.judged()
+    world.apply()
+    store.append_event(world.cfg, CID, "close", {
+        "mode": "pr", "merged_sha": None, "pr_url": "https://example.invalid/pr/1",
+        "gates_seq": None, "worktree_removed": False})
+    world.write(state=state)
+    [row] = json.loads(_nw("auto-decisions", "--json").output)["campaigns"]   # without --all
+    assert row["state"] == state and [e["undo"] for e in row["applied"]] == [undo]
+    assert f"undo: {undo}" in _nw("auto-decisions").output
