@@ -2,9 +2,10 @@
 id: SPEC-0790
 title: "Ideas page: read one idea in full"
 short_title: "Ideas page: read one idea"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1902
 parent: SPEC-0711
 kind: feature
