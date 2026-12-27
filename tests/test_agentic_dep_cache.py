@@ -422,6 +422,26 @@ def test_eviction_defaults_are_14_days_and_20_gb(tmp_path):
     assert DC.evict(cfg) == ["r/d13"]
 
 
+def test_the_configured_keep_days_alone_removes_an_old_entry(tmp_path):
+    cfg = _cfg(tmp_path, dep_cache_keep_days=3)         # far under the cap, no disk floor
+    _entry(cfg, "r", "d4", age_days=4)
+    _entry(cfg, "r", "d2", age_days=2)
+    assert DC.evict(cfg) == ["r/d4"]
+    assert (DC.root_dir(cfg) / "r" / "d2").is_dir()
+
+
+def test_a_hit_counts_as_a_use_so_eviction_keeps_the_entry(box):
+    assert box.run().rc == 0
+    key, = box.entries()
+    long_ago = time.time() - 99 * 86400
+    os.utime(box.cache / key / "manifest.json", (long_ago, long_ago))
+    before = time.time()
+    r = box.run()
+    assert r.status.startswith("reused"), r.out
+    assert (box.cache / key / "manifest.json").stat().st_mtime >= before - 5
+    assert DC.evict(box.cfg) == [] and box.entries() == [key]
+
+
 def test_low_disk_evicts_until_there_is_room_or_nothing_is_left(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, min_free_gb=5)
     for name, age in (("a", 3), ("b", 2), ("c", 1)):

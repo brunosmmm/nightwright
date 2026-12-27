@@ -255,7 +255,9 @@ The affected tests and the other suites are left to gating. No manual verificati
   `D::test_a_marked_entry_is_a_miss_until_gc_removes_it`
 - AC10: `D::test_eviction_removes_junk_then_old_then_the_least_recently_used_over_the_cap`,
   `D::test_a_repository_a_job_holds_keeps_everything`,
-  `D::test_worker_gc_trims_the_dependency_cache`
+  `D::test_worker_gc_trims_the_dependency_cache`,
+  `D::test_the_configured_keep_days_alone_removes_an_old_entry`,
+  `D::test_a_hit_counts_as_a_use_so_eviction_keeps_the_entry`
 - AC11: `A::test_the_dependencies_line_is_read_from_the_end_of_the_steps_log`
 - AC12: `python3 tools/system_map.py`
 - AC13: (post-merge), not run.
