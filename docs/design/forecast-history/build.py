@@ -63,7 +63,7 @@ APP = [
     var time = namesLib.landsText(forecast), why = time ? null : namesLib.noTimeText(forecast);
     if (time || why) {
       lines.push(["", time ? "Expected to land: " + time : "No time yet: " + why]);
-      var changed = namesLib.changedText(forecast.changed, Date.now());
+      var changed = namesLib.changedText(forecast.changed, env.now());
       if (changed) lines.push(["", changed]);
       var past = time ? namesLib.pastText(view.accuracy, project) : null;
       if (past) lines.push(["", past]);
@@ -77,6 +77,8 @@ PATCHES = {"worknames.js": NAMES, "home.js": HOME, "app.js": APP}
 def patched(name):
     text = (static / name).read_text()
     for old, new in PATCHES.get(name, []):
+        if new in text:                       # shipped since (SPEC-0781)
+            continue
         assert text.count(old) == 1, (name, text.count(old), old[:70])
         text = text.replace(old, new)
     return text.replace("</script", "<\\/script")

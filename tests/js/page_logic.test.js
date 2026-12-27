@@ -5902,3 +5902,172 @@ test("SPEC-0777 roadmap: a block with state words and a time says when it lands"
   assert.deepEqual(words(roadRow(t, "T"), "road-state"), [`Running: implementing, lands ${SPAN}`]);
   for (const id of ["N", "Z", "A"]) assert.deepEqual(words(roadRow(t, id), "road-state"), plain, id);
 });
+
+// ---- SPEC-0781: why a landing time moved and how past forecasts did ------------------------
+
+/* local times, so the words are the same in every time zone */
+const localMs = (month, day, h, m) => new Date(2026, month - 1, day, h, m).getTime();
+const changedAt = (ms, ...codes) => ({ at: new Date(ms).toISOString(), reasons: codes.map((code) => ({ code, text: `text of ${code}` })) });
+const figures = (more = {}) => ({ compared: 8, within: 7, median_abs_error_s: 720, ...more });
+
+test("SPEC-0781 words: the change line, every row of the table, the date and every null case", () => {
+  const now = localMs(12, 27, 4, 0), at_ = localMs(12, 27, 2, 14);
+  const table = [["blockers_changed", "what it waits for changed"], ["blocker_moved", "something it waits for moved"],
+    ["estimate_lost", "the time was lost"], ["estimate_appeared", "there is a time now"],
+    ["no_time_changed", "the reason for no time changed"], ["sent_back", "text of sent_back"], ["toString", "text of toString"]];
+  for (const [code, want] of table) assert.equal(NAMES.changedText(changedAt(at_, code), now), `Changed 02:14: ${want}`, code);
+  assert.equal(NAMES.changedText(changedAt(at_, "sent_back", "blocker_moved", "queue_order"), now),
+    "Changed 02:14: text of sent_back, something it waits for moved, text of queue_order", "in their order");
+  for (const [ms, when] of [[localMs(12, 27, 0, 0), "00:00"], [localMs(12, 26, 23, 59), "12-26 23:59"],
+                            [localMs(11, 27, 2, 14), "11-27 02:14"], [localMs(1, 5, 9, 7), "01-05 09:07"]]) {
+    assert.equal(NAMES.changedText(changedAt(ms, "sent_back"), now), `Changed ${when}: text of sent_back`);
+  }
+  const good = changedAt(at_, "sent_back");
+  for (const c of [null, undefined, {}, { at: good.at }, { at: good.at, reasons: [] }, { at: good.at, reasons: null },
+                   { reasons: good.reasons }, { at: "soon", reasons: good.reasons }, { at: "", reasons: good.reasons },
+                   { at: null, reasons: good.reasons }]) {
+    assert.equal(NAMES.changedText(c, now), null, JSON.stringify(c));
+  }
+});
+
+test("SPEC-0781 words: the project's past forecasts, minutes and hours, and every null case", () => {
+  const acc = (more) => ({ summary: figures({ compared: 99, within: 1 }), projects: { P: figures(more), O: figures({ compared: 3, within: 0 }) } });
+  for (const [seconds, want] of [[0, "0m"], [720, "12m"], [3569, "59m"], [3570, "1h00m"], [3600, "1h00m"], [3900, "1h05m"], [45000, "12h30m"]]) {
+    assert.equal(NAMES.pastText(acc({ median_abs_error_s: seconds }), "P"),
+      `Past forecasts: 7 of 8 in range, typically ${want} off`, `${seconds}`);
+  }
+  assert.equal(NAMES.pastText(acc(), "O"), "Past forecasts: 0 of 3 in range, typically 12m off", "that project's own");
+  for (const [a, project] of [[null, "P"], [undefined, "P"], [{}, "P"], [{ projects: null }, "P"], [{ summary: figures() }, "P"],
+      [acc(), "Q"], [acc(), "toString"], [acc(), undefined], [acc({ compared: 0, within: 0 }), "P"],
+      [acc({ median_abs_error_s: null }), "P"], [acc({ median_abs_error_s: undefined }), "P"]]) {
+    assert.equal(NAMES.pastText(a, project), null, `${JSON.stringify(a)} ${project}`);
+  }
+});
+
+const CHANGE = { at: at(0), reasons: [{ code: "sent_back", text: "sent back to build" }] };
+const CHANGE_LINE = `Changed ${hmOf(at(0))}: sent back to build`;
+const ACCURACY = { projects: { P: figures(), "Meta-Tools": figures({ compared: 20, within: 13, median_abs_error_s: 3900 }) } };
+const PAST_LINE = "Past forecasts: 7 of 8 in range, typically 12m off";
+const changedBody = (forecast, accuracy, cards = 1) => ({ ...forecastBody(forecast, cards),
+  ...(accuracy === undefined ? {} : { forecast: { accuracy } }) });
+/* the hover's section: what follows its heading up to the next one, as [text, classes]; null without it */
+const landSection = (t, key) => {
+  t.trigger(key).click();
+  const pv = t.doc.getElementById("h-pv");
+  const isHead = (e) => (e.tagName || e.tag || "").toLowerCase() === "h4";
+  const head = pv.find((e) => isHead(e) && e.textContent === "Expected to land")[0];
+  if (!head) return null;
+  const all = head.parentNode.children, out = [];
+  for (let i = all.indexOf(head) + 1; i < all.length && !isHead(all[i]); i += 1) {
+    out.push([all[i].textContent, String(all[i].classList)]);
+  }
+  return out;
+};
+const texts = (section) => section && section.map((x) => x[0]);
+
+test("SPEC-0781 hovers: the change line with a range and with no time, the past line only with a range", async () => {
+  const noTime = "No time yet: something ahead of it is parked";
+  for (const [forecast, want] of [
+    [{ ...TIMED, changed: CHANGE }, [SPAN, CHANGE_LINE, PAST_LINE]],
+    [{ ...TIMED, changed: null }, [SPAN, PAST_LINE]],
+    [{ ...PARKED_AHEAD, changed: CHANGE }, [noTime, CHANGE_LINE]],
+    [{ ...PARKED_AHEAD, changed: null }, [noTime]],
+    [{ low: null, high: null, no_time: null, changed: CHANGE }, null]]) {
+    const t = await homePage(changedBody(forecast, ACCURACY));
+    for (const key of ["item:A", "q:Q"]) {
+      const section = landSection(t, key);
+      assert.deepEqual(texts(section), want, `${key} ${JSON.stringify(forecast)}`);
+      for (const [text, cls] of (section || []).slice(1)) assert.equal(cls, "sm mu", text);
+    }
+  }
+});
+
+test("SPEC-0781 hovers: every card density, and the figures of the row's own project", async () => {
+  const forecast = { ...TIMED, changed: CHANGE };
+  for (const [width, height, n] of [[1280, 800, 1], [1440, 900, 8], [1280, 680, 20]]) {
+    const t = await homePage(changedBody(forecast, ACCURACY, n), width, height);
+    assert.deepEqual(texts(landSection(t, cardOf(t).attrs["data-pv"])), [SPAN, CHANGE_LINE, PAST_LINE], `${width}x${height} n=${n}`);
+  }
+  const body = changedBody(forecast, ACCURACY);
+  body.active[0].project = "Meta-Tools";
+  body.backlog.rows[0].project = "nothing delivered yet";
+  const t = await homePage(body);
+  assert.deepEqual(texts(landSection(t, "item:A")), [SPAN, CHANGE_LINE, "Past forecasts: 13 of 20 in range, typically 1h05m off"]);
+  assert.deepEqual(texts(landSection(t, "q:Q")), [SPAN, CHANGE_LINE]);
+});
+
+test("SPEC-0781 hovers: with no change and no figures, as an older server's page", async () => {
+  for (const changed of [null, undefined]) {
+    for (const accuracy of [null, undefined]) {
+      for (const [forecast, want] of [[TIMED, SPAN], [PARKED_AHEAD, "No time yet: something ahead of it is parked"]]) {
+        const t = await homePage(changedBody(changed === undefined ? forecast : { ...forecast, changed }, accuracy));
+        for (const key of ["item:A", "q:Q"]) {
+          assert.deepEqual(texts(landSection(t, key)), [want], `${key} changed=${changed} accuracy=${accuracy}`);
+        }
+      }
+    }
+  }
+});
+
+test("SPEC-0781 home: cards and queue rows draw the same with and without change reasons and figures", async () => {
+  for (const [width, height, n] of [[390, 800, 1], [1280, 800, 1], [1440, 900, 8], [1280, 680, 20]]) {
+    for (const forecast of [TIMED, PARKED_AHEAD]) {
+      const plain = await homePage(changedBody(forecast, undefined, n), width, height);
+      const full = await homePage(changedBody({ ...forecast, changed: CHANGE }, ACCURACY, n), width, height);
+      assert.deepEqual(drawn(full), drawn(plain), `${width}x${height} n=${n}`);
+    }
+  }
+});
+
+/* the panel's lines, in order */
+const panelLines = (t) => byClass(panelOf(t), "road-info")[0].children.map((e) => e.textContent);
+/* what the panel says about the landing time */
+const landLines = (t) => panelLines(t).filter((s) => /^(Expected to land|No time yet|Changed |Past forecasts)/.test(s));
+const changedRoad = (t, forecast, accuracy) => ({ ...mkDoc(t, ["can_start", [mkRow(t, "T",
+  { section: "running", state: "IMPLEMENTING", started: true, campaign: "T-20261227-0001",
+    ...(forecast === undefined ? {} : { forecast }) })]]), forecast: accuracy === undefined ? undefined : { accuracy } });
+const ROAD_PAST = "Past forecasts: 13 of 20 in range, typically 1h05m off";
+
+test("SPEC-0781 roadmap: the panel's time, change and past lines, and an open panel follows", ROAD_SKIP, async () => {
+  const t = await openRoad();
+  const why = "No time yet: something ahead of it is parked";
+  await redraw(t, changedRoad(t, { ...TIMED, changed: CHANGE }, ACCURACY));
+  choose(t, "T");
+  assert.deepEqual(landLines(t), [`Expected to land: ${SPAN}`, CHANGE_LINE, ROAD_PAST]);
+  assert.deepEqual(panelLines(t).slice(-4), [`Expected to land: ${SPAN}`, CHANGE_LINE, ROAD_PAST,
+    "Open campaign T-20261227-0001"], "after the other lines, before the link");
+
+  const moved = { at: at(0), reasons: [{ code: "blocker_moved", text: "T-1 moved" }] };
+  const movedLine = `Changed ${hmOf(at(0))}: something it waits for moved`;
+  await redraw(t, changedRoad(t, { ...TIMED, changed: moved }, ACCURACY));
+  assert.deepEqual(landLines(t), [`Expected to land: ${SPAN}`, movedLine, ROAD_PAST], "a new change");
+  await redraw(t, changedRoad(t, { ...TIMED, changed: moved }, { projects: { "Meta-Tools": figures() } }));
+  assert.deepEqual(landLines(t), [`Expected to land: ${SPAN}`, movedLine, PAST_LINE], "new figures");
+  await redraw(t, changedRoad(t, { ...PARKED_AHEAD, changed: moved }, ACCURACY));
+  assert.deepEqual(landLines(t), [why, movedLine], "no time: no past line");
+  await redraw(t, changedRoad(t, PARKED_AHEAD, ACCURACY));
+  assert.deepEqual(landLines(t), [why]);
+  await redraw(t, changedRoad(t, { ...TIMED, changed: CHANGE }, { projects: { P: figures() } }));
+  assert.deepEqual(landLines(t), [`Expected to land: ${SPAN}`, CHANGE_LINE], "no figures for this project");
+  for (const forecast of [{ low: null, high: null, no_time: null, changed: CHANGE }, null, undefined]) {
+    await redraw(t, changedRoad(t, forecast, ACCURACY));
+    assert.deepEqual(landLines(t), [], JSON.stringify(forecast));
+  }
+});
+
+test("SPEC-0781 roadmap: an older server gives no change or past line, and blocks do not change", ROAD_SKIP, async () => {
+  const t = await openRoad();
+  const block = () => roadRow(t, "T").all().map((e) => `${e.classList}:${leaf(e) ? e.textContent : ""}`);
+  await redraw(t, changedRoad(t, TIMED, undefined));
+  choose(t, "T");
+  const plain = block();
+  for (const changed of [null, undefined]) {
+    for (const accuracy of [null, undefined]) {
+      await redraw(t, changedRoad(t, changed === undefined ? TIMED : { ...TIMED, changed }, accuracy));
+      assert.deepEqual(landLines(t), [`Expected to land: ${SPAN}`], `changed=${changed} accuracy=${accuracy}`);
+    }
+  }
+  await redraw(t, changedRoad(t, { ...TIMED, changed: CHANGE }, ACCURACY));
+  assert.equal(landLines(t).length, 3);
+  assert.deepEqual(block(), plain);
+});

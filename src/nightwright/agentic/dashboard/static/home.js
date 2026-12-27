@@ -750,10 +750,13 @@ function createHome(h) {
     }));
   }
   /* SPEC-0777: the hover's section; nothing when the forecast says neither */
-  function landNodes(forecast) {
+  function landNodes(forecast, project) {
     var time = N.landsText(forecast), why = time ? null : N.noTimeText(forecast);
     if (!time && !why) return [];
-    return [h4("Expected to land"), time ? el("div", "", el("b", "", time)) : el("div", "mu", "No time yet: " + why)];
+    var changed = N.changedText(forecast.changed, view.genMs);
+    var past = time ? N.pastText((view.snap.forecast || {}).accuracy, project) : null;
+    return [h4("Expected to land"), time ? el("div", "", el("b", "", time)) : el("div", "mu", "No time yet: " + why),
+            changed ? el("div", "sm mu", changed) : null, past ? el("div", "sm mu", past) : null];
   }
   function costRow(c) {
     return el("div", "r", [el("b", "", usd(c.cost)), el("span", "g", costGauge(c, "wide")),
@@ -808,7 +811,7 @@ function createHome(h) {
                                  nowText(m.now, "sm nw1")]));
         if (m.model) out.push(el("div", "sm mu", m.model));
       } else out.push(h4(c.kind === "waiting" ? "Waiting for" : "Parked"), el("div", "", m.wait));
-      out = out.concat(landNodes(c.forecast));
+      out = out.concat(landNodes(c.forecast, c.project));
       out.push(h4("Cost"), costRow(c), h4("Last moves"));
       m.moves.forEach(function (x) {
         out.push(el("div", "r sm", [aged("mu ago", x.age, "", " ago"),
@@ -859,7 +862,7 @@ function createHome(h) {
       var place_ = el("span", "pips");
       for (var i = 1; i <= m.total; i++) place_.appendChild(el("i", i === q.pos ? "me" : ""));
       return [headRow(q.identity, q.id, q.identity ? "" : q.project || "", q.ageS === null ? null : aged("", q.ageS, "queued ")), h3(q.title),
-              h4("Waits for")].concat(waits, landNodes(q.forecast), h4("Place in the queue"),
+              h4("Waits for")].concat(waits, landNodes(q.forecast, q.project), h4("Place in the queue"),
               el("div", "r", [place_, el("span", "sm", q.pos + " of " + m.total)]),
               foot(btn("btn", "Open on the roadmap", goto("#/roadmap"))));
     },

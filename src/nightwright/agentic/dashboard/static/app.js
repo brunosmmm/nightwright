@@ -2206,6 +2206,7 @@ function createApp(env) {
     });
     view.rows = kept;
     view.model = m;
+    view.accuracy = (d.forecast || {}).accuracy || null;
     view.project = m.project;
     view.specs = Array.from(m.blocks.values());
     kept.forEach(function (e, key) {
@@ -2384,6 +2385,15 @@ function createApp(env) {
     else if (!r && b && b.own && b.own !== b.key) {
       var up = m.epics.get(b.own);
       lines.push(["", "Part of: " + up.id + " " + up.short_title]);
+    }
+    var forecast = r && r.forecast;
+    var time = namesLib.landsText(forecast), why = time ? null : namesLib.noTimeText(forecast);
+    if (time || why) {
+      lines.push(["", time ? "Expected to land: " + time : "No time yet: " + why]);
+      var changed = namesLib.changedText(forecast.changed, env.now());
+      if (changed) lines.push(["", changed]);
+      var past = time ? namesLib.pastText(view.accuracy, project) : null;
+      if (past) lines.push(["", past]);
     }
     var tagged = view.project === null || project !== view.project;
     var top = (tagged ? [tagFor(m, project), " "] : []).concat([["road-panel-id", id], " ", ["road-state", words]]);

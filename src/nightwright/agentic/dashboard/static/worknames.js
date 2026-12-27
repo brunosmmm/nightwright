@@ -70,8 +70,37 @@ function noTimeText(forecast) {
   return Object.prototype.hasOwnProperty.call(NO_TIME, why.reason) ? NO_TIME[why.reason] : why.text || null;
 }
 
+/* why the landing time last changed; a code whose text names ids or CLI output has words here */
+var CHANGED = {
+  blockers_changed: "what it waits for changed",
+  blocker_moved: "something it waits for moved",
+  estimate_lost: "the time was lost",
+  estimate_appeared: "there is a time now",
+  no_time_changed: "the reason for no time changed"
+};
+function two(n) { return (n < 10 ? "0" : "") + n; }
+function changedText(changed, now) {
+  var reasons = (changed && changed.reasons) || [], time = changed ? hm(changed.at) : null;
+  if (!reasons.length || !time) return null;
+  var at = new Date(changed.at);
+  var day = at.toDateString() === new Date(now).toDateString() ? "" : two(at.getMonth() + 1) + "-" + two(at.getDate()) + " ";
+  return "Changed " + day + time + ": " + reasons.map(function (r) {
+    return Object.prototype.hasOwnProperty.call(CHANGED, r.code) ? CHANGED[r.code] : r.text;
+  }).join(", ");
+}
+/* how past forecasts of this project did */
+function pastText(accuracy, project) {
+  var all = (accuracy && accuracy.projects) || {};
+  var s = Object.prototype.hasOwnProperty.call(all, project) ? all[project] : null;
+  if (!s || !s.compared || typeof s.median_abs_error_s !== "number") return null;
+  var m = Math.round(s.median_abs_error_s / 60);
+  return "Past forecasts: " + s.within + " of " + s.compared + " in range, typically " +
+    (m >= 60 ? Math.floor(m / 60) + "h" + two(m % 60) + "m" : m + "m") + " off";
+}
+
 var api = { has: has, workName: workName, nameNode: nameNode, tagNode: tagNode,
-            landsText: landsText, noTimeText: noTimeText };
+            landsText: landsText, noTimeText: noTimeText,
+            changedText: changedText, pastText: pastText };
 if (typeof window !== "undefined") window.nwNames = api;
 if (typeof module !== "undefined" && module.exports) module.exports = api;
 })();

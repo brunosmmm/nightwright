@@ -186,21 +186,27 @@ def crowded(base, n, needs, queued):
 
 def forecasted(snap):
     """A landing time on every campaign and queued row, the queued rows with `identity`, so that
-    the two-line form draws it too (SPEC-0777)."""
-    forecast = {"low": "2026-12-27T13:05:00Z", "high": "2026-12-27T14:40:00Z", "no_time": None}
+    the two-line form draws it too (SPEC-0777). With it a last change and the past forecasts of
+    every project (SPEC-0781)."""
+    changed = {"at": "2026-12-27T12:00:00Z", "reasons": [{"code": "sent_back", "text": "sent back to build"}]}
+    forecast = {"low": "2026-12-27T13:05:00Z", "high": "2026-12-27T14:40:00Z", "no_time": None,
+                "changed": changed}
     for row in snap["active"]:
         row["forecast"] = forecast
     for i, row in enumerate(snap["backlog"]["rows"]):
         row.update(forecast=forecast, project="comfort-assistant",
                    identity={"project": "comfort-assistant", "kind": "work",
                              "idea_id": f"IDEA-{1600 + i}", "spec_id": f"SPEC-{i:04d}"})
+    figures = {"compared": 8, "within": 7, "median_abs_error_s": 720}
+    rows = snap["active"] + snap["backlog"]["rows"]
+    snap["forecast"] = {"accuracy": {"projects": {str(r.get("project")): figures for r in rows}}}
     return snap
 
 
 @pytest.mark.parametrize("timed", [False, True], ids=["untimed", "forecast"])
 @pytest.mark.parametrize("width,height", [(1280, 680), (1440, 900), (1920, 1080), (390, 844)])
 def test_home_fits_one_screen_and_stacks_on_a_phone(header_snapshot, tmp_path, width, height, timed):
-    """SPEC-0661 AC1 / AC3; with forecasts, SPEC-0777."""
+    """SPEC-0661 AC1 / AC3; with forecasts, SPEC-0777; with their changes, SPEC-0781."""
     for n, needs, queued, trouble in ((0, 0, 0, False), (1, 0, 0, False), (4, 2, 15, False),
                                       (8, 1, 0, True), (12, 3, 15, True), (20, 3, 15, False)):
         snap = crowded(header_snapshot, n, needs, queued)

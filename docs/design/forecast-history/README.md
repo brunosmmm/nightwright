@@ -1,6 +1,8 @@
 # Mockup: why a landing time moved, and how past forecasts did (IDEA-1879 / SPEC-0781)
 
-Not approved yet. It is the real dashboard; cards, queue rows and roadmap blocks are unchanged.
+Approved on 2026-12-27 through ESC-0107 and shipped by SPEC-0781. It is the real dashboard; cards,
+queue rows and roadmap blocks are unchanged. `build.py` skips a patch the dashboard's files already
+hold.
 
 Two lines are added where a campaign's details are read:
 

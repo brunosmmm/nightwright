@@ -136,19 +136,19 @@ open panel follows new data. Blocks are unchanged.
 
 - [x] `docs/design/forecast-history/` holds `README.md`, `build.py` and `mock.js`, and no captured
       data and no built page.
-- [ ] The human approved the mockup before any live page file changed; `### As shipped` records the
+- [x] The human approved the mockup before any live page file changed; `### As shipped` records the
       date and what they changed.
-- [ ] `changedText` returns the line of section 2 with the words of its table, the `text` for any
+- [x] `changedText` returns the line of section 2 with the words of its table, the `text` for any
       other code, the date for another day, and null for null, no reasons or an unreadable `at`.
-- [ ] `pastText` returns the project's line with minutes and hours as stated, and null without
+- [x] `pastText` returns the project's line with minutes and hours as stated, and null without
       accuracy, without the project, with `compared` 0 or without a median.
-- [ ] The card hover and the queued row hover show the change line with a range and with
+- [x] The card hover and the queued row hover show the change line with a range and with
       `No time yet`, and the past line only with a range.
-- [ ] The roadmap side panel shows the range or the reason for none, the change line and, with a
+- [x] The roadmap side panel shows the range or the reason for none, the change line and, with a
       range, the past line; an open panel updates when they change.
-- [ ] With `forecast.changed` and `forecast.accuracy` null or absent (an older server), the hovers
+- [x] With `forecast.changed` and `forecast.accuracy` null or absent (an older server), the hovers
       are as before this change and the panel has no change or past line.
-- [ ] Cards, queue rows and roadmap blocks draw the same elements with and without change reasons
+- [x] Cards, queue rows and roadmap blocks draw the same elements with and without change reasons
       and accuracy, and the home page layout tests pass at their existing sizes.
 - [ ] (post-merge) The live pages show the recorded lines. Check: with the runner and dashboard on
       the merged code, compare the hover of a campaign that has a `changed` entry and its roadmap
@@ -175,10 +175,43 @@ Where the approved mockup changes words or places, the tests assert the approved
 
 ### Test record (2026-12-27)
 
-Mockup step only; no live page file has changed and no automated test was written yet. Built with
-`build.py` on a capture from the running dashboard and opened in headless Chromium: the card hover
-and the roadmap side panel show the lines, with no script error on either page. Waiting for the
-human's approval (section 1 of the Design).
+- `uv run pytest -q -n 4` on the dashboard page, asset, server asset, snapshot, roadmap, roadmap
+  view and map, page logic and layout test files: all pass. `python3 tools/test_tiers.py --check`
+  exits 0. The affected tests were left to gating.
+- With `home.js` and `app.js` as before this change, the two hover tests and two roadmap tests of
+  SPEC-0781 fail.
+- Manual: `build.py` on a capture from the running dashboard, before the live files changed (the
+  mockup) and after. Looked at in headless Chromium: the card hover on desktop and phone, the queued
+  row hover and the roadmap panel, in light and dark and on desktop and phone (not every
+  combination of the queued row hover). The lines are as in the mockup. `git status` shows no
+  captured data.
+
+Tests by acceptance criterion (`js` is `tests/js/page_logic.test.js`, run by
+`tests/test_dashboard_page_logic.py::test_page_logic_under_node`):
+
+- AC1: no test; a property of the committed files, checked with `git status` (only `README.md`,
+  `build.py` and `mock.js`).
+- AC2: no test; the approval is the campaign's `human_decision` event for ESC-0107.
+- AC3: js `SPEC-0781 words: the change line, every row of the table, the date and every null case`
+- AC4: js `SPEC-0781 words: the project's past forecasts, minutes and hours, and every null case`
+- AC5: js `SPEC-0781 hovers: the change line with a range and with no time, the past line only with a
+  range`; `SPEC-0781 hovers: every card density, and the figures of the row's own project`
+- AC6: js `SPEC-0781 roadmap: the panel's time, change and past lines, and an open panel follows`
+- AC7: js `SPEC-0781 hovers: with no change and no figures, as an older server's page`;
+  `SPEC-0781 roadmap: an older server gives no change or past line, and blocks do not change`
+- AC8: js `SPEC-0781 home: cards and queue rows draw the same with and without change reasons and
+  figures` (blocks: the older-server roadmap test);
+  `tests/test_dashboard_layout.py::test_home_fits_one_screen_and_stacks_on_a_phone`
+- AC9 `(post-merge)`: not checked before merge.
+
+### As shipped (2026-12-27)
+
+- Approval: ESC-0107 was answered "Approve the mockup as shown" on 2026-12-27, relayed by
+  steward:Meta-Tools. The human did not review the mockup; they asked not to be asked and to have it
+  built. No words or places changed.
+- The side panel's lines are plain text, not muted: the panel's colors are inverted and muted text
+  is hard to read there. The hover lines are muted.
+- `build.py` takes `snapshot.json` and `roadmap.json` only, and skips a patch already shipped.
 
 ## Rollout / migration
 
@@ -193,10 +226,10 @@ None.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass; manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass; manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 
