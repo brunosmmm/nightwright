@@ -65,6 +65,7 @@ is met when its campaign is merged. SPEC-0423 stays `done`.
 - `identity`: a wait record's `met` follows the same rule. A wait held only by parts also carries
   `open_parts`, and the roadmap map draws the wait to those parts.
 - The add preview says `Waits for IDEA-n: its split-off part IDEA-r / SPEC-r is not finished.`
+- `skills/nw-conduct/SKILL.md` tells the conductor what to do with such a wait.
 
 ## Alternatives considered
 
@@ -91,7 +92,8 @@ is met when its campaign is merged. SPEC-0423 stays `done`.
 
 - `tests/test_split_parts.py`: one test per rule. `tests/test_roadmap_map.py`: the map.
 - **Manual verification:** the live queue of 2026-12-27, read only. No queued campaign changed from ready
-  to held: the two campaigns with an `after` wait on ideas that are still being built. Of 211 merged idea
+  to held: the only two with an `after` wait
+  (IDEA-1791 on IDEA-1790, IDEA-1797 on IDEA-1796) wait on ideas that are still being built. Of 211 merged idea
   campaigns, a new waiter would now be held on eight ideas (IDEA-961, 1173, 1631, 1636, 1673, 1682, 1703
   and 1765), and IDEA-1670 gives a notice. IDEA-1682 is held by a part whose campaign was abandoned.
 
