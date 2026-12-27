@@ -71,23 +71,30 @@ An idea is **set aside** when `folded` leads to another idea, when its `:FOLDED_
 or when it is `closed`. The task comes from `_World.ideas()`. An id with no task is not set aside.
 The world records each set-aside id it meets.
 
+A **dead reserved spec** is a spec id with no spec file in its project, with at least one campaign,
+all of them `ABANDONED`, naming at least one idea, every one of them set aside.
+
 `_expand`, idea node:
 - A set-aside idea with a target adds the target to the nodes to expand: `idea:<id>`, or, for a
   `SPEC-` target, `spec:<the idea's project>:<id>`. A wait does not follow a spec target; an order
   does, because the idea has a target.
+- Before the `if specs` branch, dead reserved specs are removed from the idea's `specs`. An idea
+  with real work (next bullet) and no other spec therefore makes its own part from its campaigns,
+  instead of expanding only the dead spec node and losing that work.
 - If the idea has no unfinished campaign (state outside `store.TERMINAL_STATES`), no campaign for
-  which `_merged_product` is true and no spec in `_World.by_idea`, it makes no part and its specs are
-  not expanded. The split children of its campaigns (`by_origin`) are still expanded.
+  which `_merged_product` is true and no spec in `_World.by_idea`, it makes no part and its specs
+  are not expanded. The split children of its campaigns (`by_origin`) are still expanded.
 - Otherwise it is expanded as today, in addition to its target.
+- A spec id of the idea that is not expanded, dead or not, goes into `joins` (the join keys
+  `_expand` already adds to the returned nodes) as `spec:<project>:<id>`.
 
-`_expand`, spec node: when the project has no spec file for the id, the node has campaigns, all of
-them `ABANDONED`, they name at least one idea, and every idea they name is set aside, the node makes
-no part. It adds those ideas to the nodes to expand, so a fold is followed. Its split children are
-still expanded.
+`_expand`, spec node: a dead reserved spec makes no part. It adds the ideas its campaigns name to
+the nodes to expand, so a fold is followed. Its split children are still expanded.
 
-The folded idea and the reserved spec stay in `order["nodes"]`, so a command that names either still
-finds the order. A late record left under a part that is gone is not read, because lateness and
-`nw order status` go by the current parts.
+The folded idea and the reserved spec stay in `order["nodes"]`, expanded or as join keys, so
+`nw order status` and `nw order drop` that name either still find the order. A late record left
+under a part that is gone is not read, because lateness and `nw order status` go by the current
+parts.
 
 ### Closing an empty order
 
@@ -113,6 +120,7 @@ orders, and closed orders keep the parts they had.
 - [ ] With the shape of IDEA-1682 (a remainder line that names an idea folded into another, whose
       only campaign is abandoned and reserved a spec id with no file), the order's parts hold the
       target idea's part and neither the reserved spec nor the folded idea.
+      `nw order status <reserved spec id>` still finds the order.
 - [ ] That order is live once all its remaining parts are live.
 - [ ] A fold through two ideas gives the last idea's part, a `SPEC-` target gives that spec, and a
       fold cycle ends.
@@ -120,7 +128,9 @@ orders, and closed orders keep the parts they had.
       split remainder line or an epic's Breakdown line.
 - [ ] An order opened by `--for-human` on the folded idea's campaign has the target's parts.
 - [ ] A folded or dropped idea with an unfinished campaign, a merged product campaign or a spec file
-      keeps its part, and a folded one also gives the target's part.
+      keeps its part, and a folded one also gives the target's part. This holds also when an older
+      abandoned campaign of that idea reserved a spec id with no file and the unfinished campaign has
+      none yet: the idea then gives exactly one `queued` or `active` part.
 - [ ] An open idea whose only campaign is abandoned, with a reserved spec id and no spec file, is
       still a `not_queued` part.
 - [ ] An order that is not an epic's and has no part left is closed as dropped by `queue`, also when
@@ -134,12 +144,14 @@ orders, and closed orders keep the parts they had.
 - **Automated tests:** new tests in `tests/test_orders.py`, which keeps its one module-level marker
   `pytestmark = pytest.mark.fast`; no second tier is added. Idea states and `:FOLDED_INTO:` are set
   with `org_write.set_state` and `set_property`.
-  - the IDEA-1682 shape, through to `live_at`, and a command naming the reserved spec still finding
-    the order;
+  - the IDEA-1682 shape, through to `live_at`, and `nw order status <reserved spec id>` still
+    finding the order;
   - two-step fold, spec target, fold cycle;
   - dropped and closed-without-spec ideas named by a remainder line and by a Breakdown line;
   - `--for-human` on the folded idea's campaign;
-  - the three kinds of real work that keep a part;
+  - the three kinds of real work that keep a part, and, for a folded and for a dropped idea, an
+    older abandoned campaign with a reserved spec id and no file beside a newer queued or active
+    campaign with no spec id: one `queued` or `active` part;
   - the open idea with a reserved spec id;
   - the empty order closed (refresh and `add`) and the empty epic order left open.
 
