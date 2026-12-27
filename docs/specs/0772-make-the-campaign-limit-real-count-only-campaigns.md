@@ -267,6 +267,17 @@ is free. `ready_not_admitted` does not fire for an item held by the project cap.
   cut the running summary on the desktop; both are fixed in `app.css`.
 - The affected-test selection and the close suite were left to gating.
 
+### Test record (2026-12-27, after the first gate)
+
+- The gate found three tests that still counted slots by state. A wider run of the slot, resume,
+  waiting and tick test files, with their integration and TUI tests, found more of the same: fake
+  pools without `slot_flights`, fixtures without a grant, and the old `Active (n/m)` header and
+  `{total, busy}` shape (the `queue_visibility` snapshots were regenerated; only the header moved).
+- It also found one product bug, now fixed: the project-cap helper had taken `backlog_view`'s
+  `@read_once()`, so every queued idea reloaded the org files (`test_dashboard_cache.py`).
+- Every changed test file, run together: 24 files, 1210 passed. The tier check exits 0.
+- The affected-test selection as a whole was not run; it is left to gating.
+
 ### As shipped
 
 - The stuck and silent alarms skip a campaign that has `slot_wait` (the field), not every campaign

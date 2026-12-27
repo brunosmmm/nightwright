@@ -67,6 +67,8 @@ class Env:
             st["spec"] = {"id": sid, "rel_path": f"docs/specs/{sid[-4:]}-s.md"}
         if idea:
             st["idea"] = {"id": idea}
+        if Q.needs_claude(st):                  # SPEC-0772: a running campaign holds its grant
+            st.setdefault("slot", {"since": st["created_at"]})
         S.create_campaign(self.cfg, st, by="human")
         return cid
 

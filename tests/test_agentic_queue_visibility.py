@@ -78,6 +78,8 @@ def snap(tmp_path, monkeypatch):
                              "resume_to": "IMPLEMENTING", "since": "2026-10-31T10:00:00-04:00"}
         if key == "wait":
             extra["waiting"] = {"resume_to": "IMPLEMENTING"}
+        if key == "impl":                           # SPEC-0772: a running campaign holds its grant
+            extra["slot"] = {"since": "2026-10-31T10:00:00-04:00"}
         _campaign(cfg, repo, IDS[key], STATES[key], spec_id=sid, rel=rel,
                   created_min=60 - i, priority=1 + i % 3, **extra)
         p = S.campaign_dir(cfg, IDS[key]) / "state.json"

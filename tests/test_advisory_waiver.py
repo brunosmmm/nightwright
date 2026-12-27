@@ -1136,7 +1136,10 @@ def test_waive_full_slot_waits(request, tmp_path, monkeypatch, target, park):
     r = CliRunner().invoke(cli, ["queue", "waive-advisory", cid, "--yes"], env=_ENV(cfg))
     assert r.exit_code == 0, r.output
     st = S.read_state(cfg, cid)
-    assert st["state"] == "WAITING" and st["waiting"]["resume_to"] == target
+    if target == "CLOSING":                     # SPEC-0772: it needs no slot, so it goes on
+        assert st["state"] == "CLOSING" and "slot" not in st and "slot_wait" not in st
+    else:
+        assert st["state"] == "WAITING" and st["waiting"]["resume_to"] == target
 
 
 def test_waive_after_crash_between_verdict_and_resume(waiver_world, monkeypatch):

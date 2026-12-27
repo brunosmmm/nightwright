@@ -67,9 +67,8 @@ def test_run_stamps_slot_freed_at_on_drop(tmp_path, monkeypatch, spy):
     assert "slot_freed_at" in spy[0][0] and spy[0][0]["poll_interval_s"] == 0.01   # at start
     ticks = [kw for kw, _ in spy if isinstance(kw, dict) and "tick_at" in kw]
     assert ticks and "slot_freed_at" not in ticks[0]            # admission raises the count
-    assert "slot_freed_at" in ticks[-1]                          # the merge tick lowered it
-    # SPEC-0395: GATING holds no slot, so the slot frees twice: IMPLEMENTING -> GATING, and the
-    # merge (REVIEWING -> done) after the review took it again
+    # SPEC-0772: GATING and CLOSING hold no slot, so the slot frees twice: IMPLEMENTING ->
+    # GATING, and REVIEWING -> CLOSING after the review took it again
     assert sum("slot_freed_at" in kw for kw in ticks) == 2
 
 
@@ -84,7 +83,8 @@ class _Lease:
 def _slot_watch(monkeypatch, counts, slots=3):
     watch = Q._SlotWatch.__new__(Q._SlotWatch)
     seq = iter(counts)
-    watch.cfg, watch.pool = {}, type("P", (), {"ids": lambda self: set()})()
+    watch.cfg, watch.pool = {}, type("P", (), {"ids": lambda self: set(),
+                                           "slot_flights": lambda self: set()})()
     watch.count = lambda: next(seq)
     watch.last = next(seq)
     monkeypatch.setattr(Q, "slots_for", lambda cfg, name=None: slots)
@@ -367,6 +367,9 @@ def test_drain_keeps_busy_after_a_harvested_close(tmp_path, monkeypatch):
         def ids(self):
             return set(self.flights)
 
+        def slot_flights(self):
+            return set(self.flights)
+
         def try_detach_all(self):                  # SPEC-0229: every drain tries to detach
             return None
 
@@ -402,6 +405,9 @@ def test_drain_budget_counts_close_flights_as_gate_budget(tmp_path, monkeypatch)
 
     class FakePool:
         flights = {}
+
+        def slot_flights(self):
+            return set()
 
     real = Q._busy
 

@@ -343,7 +343,7 @@ def test_tick_writes_wait_record(opened, monkeypatch):
 
 def test_resume_slot_accounting(opened):
     cfg, cid, ctx = opened
-    _park(cfg, cid)
+    _park(cfg, cid, resume_to="IMPLEMENTING")
     Q._record_auto_waits(cfg)
     plan = Q.plan_resume(cfg, cid, by="queue", auto_rule=BASE)
     assert plan["auto_rule"] == BASE
@@ -353,19 +353,32 @@ def test_resume_slot_accounting(opened):
     assert report.steps[0]["to"] == "WAITING"
 
 
+def test_resume_to_closing_needs_no_slot(opened):
+    """SPEC-0772: closing tests and the merge queue hold no slot, so a full limit is no wait."""
+    cfg, cid, ctx = opened
+    _park(cfg, cid)                                         # resume_to CLOSING
+    Q._record_auto_waits(cfg)
+    _due(cfg, cid)
+    _step0a(cfg, busy=2, slots=2)
+    st = S.read_state(cfg, cid)
+    assert st["state"] == "CLOSING" and "slot" not in st and "slot_wait" not in st
+
+
 def test_resume_slot_accounting_within_one_step(opened):
-    """Two auto resumes due in one tick share the free slots: the second sees the first."""
+    """SPEC-0772: a resume gives no grant, so two resumes due with one free slot both wait for
+    the tick's grant in their state; neither counts until it has one."""
     cfg, cid, ctx = opened
     other = "C2-" + cid
     S.create_campaign(cfg, dict(S.read_state(cfg, cid), id=other))
     for c in (cid, other):
-        _park(cfg, c)
+        _park(cfg, c, resume_to="IMPLEMENTING")
         _due(cfg, c)
     Q._record_auto_waits(cfg)
-    report, resumed = _step0a(cfg, busy=1, slots=2)         # one other campaign is active
-    states = sorted(S.read_state(cfg, c)["state"] for c in (cid, other))
-    assert states == ["CLOSING", "WAITING"]
-    assert sorted(r["state"] for r in resumed) == states
+    _report, resumed = _step0a(cfg, busy=1, slots=2)        # one other campaign holds a slot
+    states = [S.read_state(cfg, c) for c in (cid, other)]
+    assert [r["state"] for r in resumed] == ["IMPLEMENTING", "IMPLEMENTING"]
+    assert all("slot_wait" in st and "slot" not in st for st in states)
+    assert Q.slot_ids(S.list_campaigns(cfg)) == set()
 
 
 def test_decide_failure_never_blocks_the_park(opened, monkeypatch):

@@ -457,10 +457,15 @@ class _Drain:
         monkeypatch.setattr(Q, "_apply", lambda ctx, st, res: {"campaign": st["id"]})
 
     def add(self, cid, kind, *, project="demo"):
-        S.write_state(self.cfg, cid, {
+        state = {
             "id": cid, "project": project, "kind": "spec", "spec_id": cid,
             "state": _STATES[kind], "created_at": S.now_iso(), "counters": {}, "cost": {},
-            "repo": {"root": str(self.repo / cid)}, "spec": {}})
+            "repo": {"root": str(self.repo / cid)}, "spec": {}}
+        if kind == "resolve":                       # SPEC-0772: what makes CLOSING a Claude state
+            state["closing"] = {"resolve": {"conflicts": ["a"]}}
+        if kind in Q.AGENT_STEP_KINDS:              # SPEC-0772: an agent step needs a grant
+            state["slot"] = {"since": S.now_iso()}
+        S.write_state(self.cfg, cid, state)
         self.plan[cid] = kind
         self.events[cid] = threading.Event()
 

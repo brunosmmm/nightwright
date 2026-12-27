@@ -550,7 +550,9 @@ def test_status_all_hosts_filters(tmp_path, monkeypatch):
     assert "box" in text and "stale" in text
     # the host column is fixed: it survives a narrow render, empty for the local row
     narrow = _render(out, 50).splitlines()
-    assert "host" in narrow[1]
+    # SPEC-0772: the title is the slot line and wraps here; the column header is above the rule
+    rule = next(i for i, ln in enumerate(narrow) if ln.startswith("─"))
+    assert "host" in narrow[rule - 1]
     loc = next(ln for ln in narrow if "LOC-1" in ln)
     assert "box" not in loc
     assert sum("box stale" in ln for ln in narrow) == 4

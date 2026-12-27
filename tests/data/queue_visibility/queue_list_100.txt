@@ -1,4 +1,4 @@
-Active (1/2) · no loop running                                                                      
+Claude working 1 of 2 · testing 1 · waiting to merge 0 · waiting for a slot 1 · no loop running     
 campaign                  state          title                   park         pri   cost       loops
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 Meta-Tools                                                                                          

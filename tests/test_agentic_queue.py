@@ -607,7 +607,7 @@ def test_admission_is_fifo_and_bounded_by_slots(tmp_path, monkeypatch):
     assert S.read_state(cfg, first)["state"] == "IMPLEMENTING"
     assert S.read_state(cfg, second)["state"] == "QUEUED"
     payload = Q.queue_payload(cfg)
-    assert payload["slots"] == {"total": 1, "busy": 1}
+    assert (payload["slots"]["total"], payload["slots"]["busy"]) == (1, 1)
     report = Q.tick(cfg)                       # first still busy → second waits
     assert report.admitted == 0 and S.read_state(cfg, second)["state"] == "QUEUED"
 

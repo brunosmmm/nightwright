@@ -2106,7 +2106,6 @@ def dependency_met(specs_dir, dep_id, dep_fm, seen) -> tuple[bool, str]:
     return True, status
 
 
-@read_once()                                # SPEC-0663: one org load, not one per queued idea
 def _mark_project_cap(cfg, rows: list[dict], listed) -> list[dict]:
     """SPEC-0772: flag the backlog rows their project's cap holds (`project_cap`)."""
     by_id = {s["id"]: s for s in listed}
@@ -2117,6 +2116,7 @@ def _mark_project_cap(cfg, rows: list[dict], listed) -> list[dict]:
     return rows
 
 
+@read_once()                                # SPEC-0663: one org load, not one per queued idea
 def backlog_view(cfg, *, readiness=None, campaigns=None) -> list[dict]:
     """Every QUEUED campaign in admission order with its live readiness (`nw queue backlog`,
     the `backlog` object of `nw.queue.v1`). `campaigns`: an unfiltered listing the caller has."""

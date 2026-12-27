@@ -215,7 +215,7 @@ def test_status_line_renders_the_header(tmp_path):
         async with app.run_test(size=SIZE) as pilot:
             await settle(app, pilot)
             text = str(app.query_one("#queue-status").render())
-            assert view(app).header.startswith("runner down · hb -s · slots ")
+            assert view(app).header.startswith("runner down · hb -s · Claude working ")   # SPEC-0772
             assert view(app).header in text
 
     _run(drive())

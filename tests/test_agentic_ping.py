@@ -201,7 +201,7 @@ def test_ready_not_admitted_silent_when_slots_full(tmp_path):
     from nightwright.agentic.queue import slots_for
     for i in range(slots_for(cfg)):
         c = _campaign(cfg, f"SPEC-09{20 + i}-20261025-aaaa", state="IMPLEMENTING")
-        _set_state(cfg, c, updated_at=iso(0))
+        _set_state(cfg, c, updated_at=iso(0), slot={"since": iso(0)})      # SPEC-0772
     _queued(cfg, "SPEC-0910-20261025-aaaa", ready=True, since=0)
     assert E.ready_not_admitted_items(cfg, at(500), E.settings(cfg)) == []
 
