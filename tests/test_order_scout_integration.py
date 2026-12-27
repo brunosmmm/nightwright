@@ -49,6 +49,14 @@ def nw(*args):
     return r.output
 
 
+@pytest.fixture(autouse=True)
+def _no_leftover_scout():
+    """`auto` is on by default, so a tick of an earlier test in this process may have left its
+    scout thread running; the thread counts here are of this test's own."""
+    for thread in scout_threads():
+        waits.join(thread)
+
+
 def cid(cfg, spec_id):
     (st,) = S.list_campaigns(cfg, spec_id=spec_id, include_terminal=True)
     return st["id"]
@@ -159,8 +167,9 @@ def test_a_base_that_cannot_be_listed_asks_nothing(env, pool):
     code, out = scout()
     assert (code, out["calls"]) == (0, [])
     assert any("no file list on the base" in p for p in out["problems"])
+    before = set(scout_threads())
     tick(env, pool)
-    assert not scout_threads()
+    assert not set(scout_threads()) - before
     assert calls(env) == [] and SC.answers(env.cfg) == [{}, {}]
 
 

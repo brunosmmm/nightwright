@@ -270,6 +270,13 @@ The record, events, `dismiss` and `stats` of SPEC-0751 take the new rule as it i
   `test_order_scout_integration.py`, `test_order_priority.py` and `test_split_parts.py`: 284 passed.
   The affected-test selection was left to gating.
 
+### Test record (2026-12-27, after the gate)
+
+- With `auto` on by default a runner tick journals `ordering_scout` records, so the two scout kinds
+  are now declared in `schemas.RUNNER_KINDS`. The scout tests count only their own threads.
+- `uv run pytest -q` over `test_agentic_logs.py`, `test_order_scout_integration.py` and
+  `test_order_scout.py`: 48 passed. The affected-test selection was left to gating.
+
 ### As shipped (2026-12-27)
 
 - The unfiled-remainder rule reads "through an idea wait" broadly: the wait is kept when the
