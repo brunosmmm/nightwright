@@ -1293,7 +1293,7 @@ body.is-run :has(> #drill-swap:not(.hidden)):has(+ #drill-state:not(.hidden)) > 
 .pj-s3 { background: var(--pj-3); } .pj-s4 { background: var(--pj-4); }
 .pj-s5 { background: var(--pj-5); } .pj-s6 { background: var(--pj-6); }
 .pj-s7 { background: var(--pj-7); } .pj-s8 { background: var(--pj-8); }
-.np { white-space: nowrap; }
+.np { white-space: nowrap; position: relative; }    /* one box, also around a link and its " /" */
 /* a line that wraps: the two parts of a name are items of it, so it breaks only between them */
 .hd, .meta, .wl { flex-wrap: wrap; row-gap: 0; }
 .hd > .nm, .meta > .nm { display: contents; }

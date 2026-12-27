@@ -210,6 +210,13 @@ the JavaScript files), `tests/test_roadmap_map.py`, `tests/test_dashboard_ideas_
 - AC9: the `preview, confirm and message` test and `ideas.test.js::an add that lands while the list is being read asks for it once more`
 - AC10: `page_logic.test.js::SPEC-0789: no page script writes markup or sets a style attribute`
 
+After the first gate: `tests/test_dashboard_layout.py` passes whole (81 tests, 1440x900 and 390x844),
+its `test_tags_and_numbers_are_whole` cases covering a linked name. The other dashboard and roadmap
+tests of the gate's tiers were run without `-x`: `test_dashboard_page_logic.py` and
+`test_dashboard_server.py::test_snapshot_serves_full_inbox` failed once under parallel load and passed
+alone. `test_dashboard_roadmap.py::test_a_spec_file_edit_shows_after_max_stale` fails here with and
+without this change, on the merge base too (`b1965c75`), and was left as it is.
+
 Manual, read only: this checkout's server on port 8799 against the live store, with its own files in a
 temporary directory (no `server.json` written), driven in headless Chromium. An id was followed from a
 main page card, a roadmap block, a roadmap epic and a run page, and Back returned each time. On the
@@ -226,6 +233,8 @@ only POSTs were three `plan` requests, `Confirm` was never pressed, and the cons
   tests are in `runitems.test.js`, and `runpanels.test.js` is unchanged.
 - A queue run's link reads its day, as in the mockup, or the campaign id when it has no day.
 - The idea view's element stays in place across redraws, which keeps the control's preview and focus.
+- `.np` in `app.css` is `position: relative`: without its own box, Chromium reports a linked name
+  part as two rectangles on one line (the link and the ` /`).
 
 ## Rollout / migration
 
