@@ -2,9 +2,10 @@
 id: SPEC-0774
 title: "A correct conflict resolution is accepted when the campaign branch holds a merge commit"
 short_title: "Resolver check handles merge commits"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 kind: feature
 source_idea: IDEA-1859
 parent: SPEC-0651
