@@ -27,12 +27,14 @@ so the public `REQ-` id is at hand.
 
 **Goals**
 
-- The campaign of a request-linked idea has no idea id in its campaign id, branch name, worktree
-  path, commit messages or PR title.
+- For the campaign of a request-linked idea, nightwright composes no campaign id, branch name,
+  worktree path, commit message or PR title with the idea id.
 - An idea with no `:REQ:` is named as today.
 
 **Non-goals**
 
+- Filtering text that agents write (spec title, run summary, their own commit messages). An idea id
+  an agent writes there is not removed.
 - Renaming campaigns that already exist. A campaign queued before its idea was published keeps its
   `IDEA-NNN-…` name, also if `:REQ:` is set while it runs.
 - The contents of committed files. The spec keeps `source_idea` beside `source_request`, as
@@ -79,8 +81,9 @@ dropping its spec or idea prefix. It also drops a leading `REQ-XXXXXXXX-`, so th
 
 - [ ] Adding an idea that has `:REQ:` gives a campaign id `<REQ id>-<8 digits>-<4 hex>`, branch
       `nw/<campaign id>` and a worktree directory of the same name. None contains the idea id.
-- [ ] Such a campaign, driven to the end, has no idea id in any commit message it adds to its
-      branch or the base branch, nor in its PR title when the merge policy opens a PR.
+- [ ] Such a campaign, driven to the end with agent text that does not mention the idea, has no
+      idea id in any commit message it adds to its branch or the base branch, nor in its PR title
+      when the merge policy opens a PR: nightwright itself puts none there.
 - [ ] Its record keeps `idea.id` = `IDEA-NNN`, the idea's `:CAMPAIGN:` holds the new name, and a
       second add of the same idea is refused as already having an active campaign.
 - [ ] Adding an idea with no `:REQ:` still gives an `IDEA-NNN-…` campaign id.
@@ -94,7 +97,8 @@ dropping its spec or idea prefix. It also drops a leading `REQ-XXXXXXXX-`, so th
   plans. Add to it if it exists. If this spec lands first, create it with the one module-level
   marker `pytestmark = pytest.mark.integration`; SPEC-0729 then adds its cases to it. Use a fixture
   repository, a published idea (as `_publish_for_campaign` in `tests/test_agentic_spec_writer.py`
-  does) and the fake runner.
+  does) and the fake runner. The fake runner's spec titles, run summaries and commit messages do
+  not mention the idea.
   - A request-linked idea campaign driven to the end, once with the merge policy that merges and
     once with the one that opens a PR (push and PR creation stubbed, title captured). It asserts
     the campaign id shape, and that the idea id is absent from the id, branch, worktree path,
