@@ -1865,6 +1865,21 @@ test("roadmap: SPEC-0752 a block drops the ordinary waits it shows, by any of th
   assert.deepEqual(marksOf(panelOf(u)), []);
 });
 
+test("roadmap: SPEC-0752 a remote wait also counts under its target's id, idea id and spec id",
+     ROAD_SKIP, async () => {
+  const t = await openMapped();
+  const far = mapItem("far", { key: "other/far", project: "other", idea_id: "IDEA-1850", spec_id: "OTHER-0007" });
+  const doc = itemsDoc(t, [mkRow(t, "B", { section: "blocked",
+    blocked_by: [waitingOn("far"), waitingOn("IDEA-1850-20261227-bbbb"), "waiting on OTHER-0007 (accepted)"] })],
+    [far, rowed("B", { remote_waits: [{ key: far.key, project: "other", ref: "OTHER-0009" }] })]);
+  const u = await openMapped("#/roadmap", doc);
+  const b = blockNo(u, "/ B");
+  assert.deepEqual(marksOf(b), []);
+  assert.ok(!b.textContent.includes("waiting on"), b.textContent);
+  b.click();
+  assert.deepEqual(marksOf(panelOf(u)), []);
+});
+
 test("roadmap: SPEC-0752 a wait the block does not show is named once by its number", ROAD_SKIP, async () => {
   const t = await openRoad();
   await redraw(t, mkDoc(t, ["blocked", [mkRow(t, "A", { section: "blocked",

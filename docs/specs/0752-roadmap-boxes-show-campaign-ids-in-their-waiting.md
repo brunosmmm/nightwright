@@ -148,6 +148,9 @@ case with `_` replaced by spaces. `campaignWords()` and `blockState()` both use 
   tests/test_dashboard_roadmap.py`: 110 passed. The node run includes six new `roadmap: SPEC-0752 …`
   cases; the existing marks case and the CLI text assertion are unchanged.
 - The affected tests beyond these files were left to gating.
+- After review: added a seventh case, for a remote wait named by its target's id, idea id or spec
+  id. `uv run pytest tests/test_dashboard_page_logic.py`: 21 passed. The case fails when the
+  `remote_waits` target lookup is removed from `shownNames`.
 
 ## Rollout / migration
 
