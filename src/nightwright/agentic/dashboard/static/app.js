@@ -1102,9 +1102,10 @@ function createApp(env) {
   var ROAD_MS = 60000, ROAD_RETRY_MS = 6000;     /* the retry: past the server's default refresh_s */
   var UNMAPPED = "Some projects, waits and counts are missing: the project map could not be built.";
   var rd = { open: false, gen: 0, etag: null, inflight: null, again: false, timer: null, view: null,
-             plans: 0, framed: false, doc: null, hash: "", pick: null, from: null, want: null,
+             framed: false, doc: null, hash: "", pick: null, from: null, want: null,
              pending: new Set() };          /* SPEC-0717: the ideas whose apply is in flight */
   var SVG_NS = "http://www.w3.org/2000/svg";
+  var planSeq = 0;                  /* SPEC-0724: the add previews, in the order they arrived */
   /* #/roadmap/<name> shows one project (SPEC-0690); an unknown name shows all */
   function routeProject() {
     var m = /^#\/roadmap\/([^&]+)$/.exec(String(env.location.hash || ""));
@@ -1801,6 +1802,7 @@ function createApp(env) {
       var set = all ? view.ideasShown : view.ideasHidden;
       if (set.has(name)) set.delete(name); else set.add(name);
       paintIdeas(name, g.list);
+      paintFirst();
     });
     [el("h3", "", "Ideas without a spec"), g.count, g.fold].forEach(function (n) { g.head.appendChild(n); });
     g.find.setAttribute("type", "search");
@@ -1944,6 +1946,7 @@ function createApp(env) {
     g.body.removeChild(g.card.box);
     g.card = null;
     markEntries(g);
+    paintFirst();
   }
   /* by the reader */
   function closeCard(g) {
@@ -1987,7 +1990,9 @@ function createApp(env) {
       seekIdea(nearIdea(id));                    /* the add may already be painted */
     }
     applied.at = function () { rd.pending.add(id); return rd.gen; };      /* at Confirm */
-    return ideaQueueControl(id, applied);
+    var c = ideaQueueControl(id, applied);
+    c.painted = paintFirst;                               /* SPEC-0724: its preview's slots */
+    return c;
   }
   /* the focus is in the idea's card or panel, on its entry or block, or nowhere */
   function nearIdea(id) {
@@ -2153,11 +2158,11 @@ function createApp(env) {
     var scrolls = [];
     view.lanes.forEach(function (lane) { scrolls.push([lane.scroll, lane.scroll.scrollLeft]); });
     var own = m.project === null ? s : m.projects.find(function (p) { return p.name === m.project; });
-    setLine(view.first, plural(m.clear, "item has", "items have") + " nothing in their way, " +
+    view.head = { slots: s.slots.free,                     /* `paintFirst` writes it, below */
+      text: plural(m.clear, "item has", "items have") + " nothing in their way, " +
             m.waiting + (m.waiting === 1 ? " is" : " are") + " waiting, " +
             plural(m.closing, "epic is", "epics are") + " ready to close. " +
-            own.running + " running, " + (own.queued ? own.queued + " queued" : "nothing queued") + ", " +
-            plural(s.slots.free, "free slot", "free slots") + ".");
+            own.running + " running, " + (own.queued ? own.queued + " queued" : "nothing queued") + ", " };
     setLine(view.last, s.finished + " finished \u00b7 open ideas: " + (s.ideas === null ? "unknown" : s.ideas));
     /* a row the project filter hides keeps its entry: a request in flight, its preview, its result */
     var kept = new Map(plan.entries);
@@ -2199,11 +2204,31 @@ function createApp(env) {
     if (view.selected) nodes.push(paintPanel());
     if (view.hover) nodes.push(view.tip);
     setKids($("road-list"), nodes);
+    paintFirst();
     paintSelection();
     scrolls.forEach(function (x) { if (x[0].scrollLeft !== x[1]) x[0].scrollLeft = x[1]; });
     restoreFocus(focus, held);
     view.patching = false;
     keepHover(plan);
+  }
+  /* SPEC-0724: in the list, and in nothing that is folded */
+  function onScreen(node) {
+    var list = $("road-list"), n = node;
+    while (n && n !== list && !n.classList.contains("hidden")) n = n.parentNode;
+    return n === list;
+  }
+  /* the first line. While an add preview is on screen, its free slots are those of the plan
+     answer that arrived last, else the document's */
+  function paintFirst() {
+    var view = rd.view, latest = null;
+    if (!view || !view.head) return;
+    function take(pre, node) {
+      if (pre && pre.res.slots && (!latest || pre.n > latest.n) && onScreen(node)) latest = pre;
+    }
+    if (view.selected) take(view.selected.preview, view.selected.act);
+    ideaControls.forEach(function (c) { take(c.preview(), c.node); });
+    var free = latest ? latest.res.slots.free : view.head.slots;
+    setLine(view.first, view.head.text + plural(free, "free slot", "free slots") + ".");
   }
   /* the card stays while its block is drawn */
   function keepHover(plan) {
@@ -2251,6 +2276,7 @@ function createApp(env) {
       var box = paintPanel();
       if (!list.contains(box)) list.appendChild(box);
     } else if (view.panel && list.contains(view.panel.box)) list.removeChild(view.panel.box);
+    paintFirst();                               /* SPEC-0724: the previews on screen changed */
     paintSelection();
     drawLines();
     if (anchor && env.scrollBy) {
@@ -2527,6 +2553,7 @@ function createApp(env) {
     var anchor = roadAnchor(null);
     var before = anchor && anchor.getBoundingClientRect().top;
     paintAct(e);
+    paintFirst();
     if (anchor && env.scrollBy) {
       var after = anchor.getBoundingClientRect().top;
       if (after !== before) env.scrollBy(0, after - before);
@@ -2548,8 +2575,7 @@ function createApp(env) {
     var to = null;
     if (r.status === 200 && r.body.plan_token) {
       if (e.action && e.action.kind === kind) {      /* else a refresh took the action away */
-        rd.plans += 1;
-        e.preview = { kind: kind, res: r.body, n: rd.plans };
+        e.preview = { kind: kind, res: r.body, n: ++planSeq };
         to = "preview";
       }
     } else {
@@ -2589,8 +2615,8 @@ function createApp(env) {
   }
   function ideaControl(ideaId) {
     var path = "/api/ideas/" + encodeURIComponent(ideaId);
-    var offered = false, added = false, busy = false, preview = null, msg = null, plans = 0, sig = null;
-    var c = { node: el("div", "road-act"), applied: null };
+    var offered = false, added = false, busy = false, preview = null, msg = null, sig = null;
+    var c = { node: el("div", "road-act"), applied: null, painted: null };
     /* the page's repaint finds the same element again in here */
     function own(n) {
       if (n.nodeType !== 1) return;
@@ -2612,6 +2638,7 @@ function createApp(env) {
       }
       var key = to || held, hit = key && c.node.isConnected && findKey(c.node, key);
       if (hit && doc.activeElement !== hit) hit.focus({ preventScroll: true });
+      if (c.painted) c.painted();                /* SPEC-0724: the roadmap's first line */
     }
     async function plan() {
       if (busy || !offered || added) return;
@@ -2624,8 +2651,7 @@ function createApp(env) {
       var to = null;
       if (offered) {                             /* else the answer is discarded */
         if (r.status === 200 && r.body.plan_token) {
-          plans += 1;
-          preview = { res: r.body, n: plans };
+          preview = { res: r.body, n: ++planSeq };
           to = "preview";
         } else {
           msg = { cls: "err", text: refusalText(r) };
@@ -2661,6 +2687,7 @@ function createApp(env) {
       paint();
     };
     c.shows = function () { return !!preview || busy || !!msg || (offered && !added); };
+    c.preview = function () { return preview; };
     return c;
   }
   /* ---- the campaign drilldown (SPEC-0430) ---- */

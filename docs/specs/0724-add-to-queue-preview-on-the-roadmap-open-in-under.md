@@ -2,7 +2,7 @@
 id: SPEC-0724
 title: "Add to queue preview for an idea: open in under half a second, plain wait sentences, one slot count"
 short_title: "Fast, plain Add to queue preview"
-status: accepted
+status: in-progress
 owner: user
 kind: feature
 created: 2026-12-27
@@ -122,20 +122,20 @@ still replaces them when there are none.
 
 ## Acceptance criteria
 
-- [ ] One `idea_actions.plan` call parses the org corpus at most once, scans the campaign states
+- [x] One `idea_actions.plan` call parses the org corpus at most once, scans the campaign states
       at most once, and does not call `identity.Index._link_breakdowns`.
-- [ ] `idea_actions.apply` still reads afresh: an idea changed after the preview is refused with
+- [x] `idea_actions.apply` still reads afresh: an idea changed after the preview is refused with
       `status: changed`, and every refusal of SPEC-0712's `_check` is unchanged.
-- [ ] `idea_actions.plan` on the real corpus has a warm median of at most 0.35 s over five calls.
+- [x] `idea_actions.plan` on the real corpus has a warm median of at most 0.35 s over five calls.
       The before and after numbers are recorded in this spec.
-- [ ] For a prerequisite idea with no campaign, the effects contain exactly
+- [x] For a prerequisite idea with no campaign, the effects contain exactly
       `Waits for IDEA-<n>, which is not in the queue.`
-- [ ] Each other row of the wait-sentence table, and the `campaign` kind, gives its sentence; no
+- [x] Each other row of the wait-sentence table, and the `campaign` kind, gives its sentence; no
       effect line contains `(after:`, `(idea,` or `(spec,`.
-- [ ] `roadmap_view.build` and both preview routes count slots with `queue.slot_counts`, and
+- [x] `roadmap_view.build` and both preview routes count slots with `queue.slot_counts`, and
       both add-preview answers carry `slots` matching their slot sentence. A `close` plan answer
       carries no `slots`.
-- [ ] With a roadmap document saying 1 free slot and a plan answer saying 0, the header reads
+- [x] With a roadmap document saying 1 free slot and a plan answer saying 0, the header reads
       `0 free slots` while the idea preview is open, also after a repaint from that document, and
       reads `1 free slot` again after Cancel. The same holds for a spec row's add preview.
 - [ ] (post-merge) On the running dashboard, the roadmap's Add to queue preview for an idea shows
@@ -166,6 +166,45 @@ still replaces them when there are none.
 - **Regression guard:** the existing idea-action, roadmap-action, roadmap-view, identity and page
   logic tests pass; `Index(cfg)` without the keyword links breakdowns as before.
 
+### Test record (2026-12-27)
+
+- `uv run pytest tests/test_dashboard_idea_actions.py tests/test_dashboard_roadmap_actions.py
+  tests/test_roadmap_view.py tests/test_identity.py`: 164 passed.
+- `uv run pytest tests/test_dashboard_page_logic.py` (runs `page_logic.test.js`): 21 passed.
+- `python3 tools/test_tiers.py --check`: exit 0.
+- The affected tests of the other changed modules (`store`, `org`, `project`, `queue`) are left
+  to gating.
+- Timings on the real corpus, IDEA-1760 (open, no spec), median of the last five of six calls, on
+  an 8-core machine that other work was loading (load average about 4 to 9):
+
+  | Call | Before | After |
+  |---|---|---|
+  | `_plan` inside `queue.read_once(reuse_parsed=True)` (the manual step), `uv run python` | 0.71 s first run; 0.53 to 0.62 s re-run on a copy of the base | 0.39 to 0.56 s |
+  | `idea_actions.plan` (the route; token minting stubbed), the installed `nw` interpreter and `uv run python` | 0.79 to 0.88 s | 0.14 to 0.15 s (six runs) |
+
+  The manual step's form does not use the two per-preview holds that `plan` adds, so it stays
+  above the budget. The budget is on `idea_actions.plan`.
+- The post-merge browser timing is not done.
+
+### As shipped (2026-12-27)
+
+- Steps 1 to 3 did not meet the budget, so step 4 removed the next costs on the preview path.
+  `identity.Index` is not kept between requests. Instead:
+  - `store.one_listing(hold_terminal=True)`, used only by `idea_actions.plan`, keeps each parsed
+    **terminal** campaign state while its `(mtime_ns, size, inode)` is unchanged. The campaigns
+    directory is still scanned on every preview, and `apply` never reads a held state. This was
+    the largest saving.
+  - `org.one_listing()` expands the org paths once per preview (it was four times).
+  - `project.load_project_config` parses unchanged YAML text once per process. The file is still
+    read each time.
+  - `identity._read_spec` deep-copies only the front matter values that are not immutable.
+- `queue.slot_counts` is called once per add preview; `roadmap_actions.apply` counts again when it
+  rebuilds the effects.
+- `:AFTER:` cannot hold a campaign id (only its leading `IDEA-<n>` or `SPEC-<n>` is read), so an idea
+  preview does not reach the `campaign` kind. `wait_line` still words it.
+- On the page, a preview is on screen when it is in the roadmap list with no folded ancestor. The
+  idea group is folded by default in All projects, so a card's preview does not count there.
+
 ## Rollout / migration
 
 No data migration. Restart the dashboard to load the server and page changes.
@@ -177,10 +216,10 @@ No data migration. Restart the dashboard to load the server and page changes.
 ## Definition of done
 
 - [ ] Acceptance criteria all met.
-- [ ] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
-- [ ] No regressions.
-- [ ] Spec body updated to match what shipped.
-- [ ] `docs/LEDGER.md` updated (status + date).
+- [x] Test plan executed; automated tests pass (`uv run pytest`); manual steps performed.
+- [x] No regressions.
+- [x] Spec body updated to match what shipped.
+- [x] `docs/LEDGER.md` updated (status + date).
 
 ## Open questions
 

@@ -559,15 +559,13 @@ def _build(cfg, with_map: bool = True, save_colors: bool = True) -> dict:
         found.setdefault(rows[key]["section"], []).append(rows[key])
 
     states = [s.get("state") for s in campaigns]
-    total = Q.slots_for(cfg)
-    busy = sum(s in Q.SLOT_STATES for s in states)
     doc = {
         "schema": SCHEMA,
         "summary": {
             "running": sum(s in Q.ACTIVE_STATES for s in states),
             "parked": states.count("PARKED"),
             "queued": states.count("QUEUED") + states.count("WAITING"),
-            "slots": {"total": total, "busy": busy, "free": max(0, total - busy)},
+            "slots": Q.slot_counts(cfg, states),
             "finished": sum(str(fm.get("status") or "") == "done" for fm, _ in specs.values()),
             "ideas": _open_ideas(cfg),
         },

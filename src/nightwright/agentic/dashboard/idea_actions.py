@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 
 from ... import explore as EX
 from ... import idea_link as IL
 from ... import identity as ID
+from ... import org as ORG
+from .. import store
 from . import answers as ANS
 from . import parked as PK
 
@@ -45,10 +48,28 @@ def plan_lines(p) -> list[str]:
             f"Base branch {p['base']}."]
 
 
-def slot_line(cfg) -> str:
-    from .. import queue as Q
-    return ("All slots are busy, so it waits for a free one."
-            if Q._active_count(cfg) >= Q.slots_for(cfg) else "A slot is free.")
+def slot_line(slots) -> str:
+    """The sentence for `queue.slot_counts`, the counts the plan answer carries (SPEC-0724)."""
+    return ("All slots are busy, so it waits for a free one." if slots["free"] == 0
+            else "A slot is free.")
+
+
+def wait_line(entry, why) -> str:
+    """One sentence for an unmet `after` entry, from `queue.after_met`'s `why` (SPEC-0724)."""
+    ref, campaign = entry["ref"], entry.get("kind") == "campaign"
+    lead = f"Waits for campaign {ref}" if campaign else f"Waits for {ref}"
+    if "no campaign queued for" in why:
+        return f"{lead}, which is not in the queue."
+    if m := re.search(r"campaign (\S+) abandoned", why):
+        return (f"{lead}, which was abandoned." if campaign
+                else f"{lead}, whose campaign {m[1]} was abandoned.")
+    if m := re.search(r"campaign (\S+) is ([A-Z_]+)\b", why):
+        state = m[2].lower().replace("_", " ")
+        return (f"{lead}, which is {state}." if campaign
+                else f"{lead}, whose campaign {m[1]} is {state}.")
+    if why.endswith("not found"):
+        return f"{lead}, which was not found."
+    return f"{lead}, which is not finished."
 
 
 def _check(cfg, idea_id) -> dict:
@@ -58,7 +79,8 @@ def _check(cfg, idea_id) -> dict:
         p = Q.plan_add_idea(cfg, idea_id)
     except (Exception, SystemExit) as e:
         raise _refused(str(e))
-    idx = ID.Index(cfg)                     # a spec may claim the idea with no `:SPEC:` on it
+    # a spec may claim the idea with no `:SPEC:` on it
+    idx = ID.Index(cfg, breakdowns=False)
     carriers = idx.ideas.get(ID._canon(idea_id))
     keys = idx.specs_of(ID._newest(carriers)) if carriers else []
     if epic := next((k for k in keys if idx._is_epic(k)), None):
@@ -83,23 +105,28 @@ def _idea(cfg, idea_id) -> tuple[str, str, str]:
     return task.heading, task.state or "", str(summary or "")
 
 
-def _effects(cfg, p, summary) -> list[str]:
+def _effects(cfg, p, summary, slots) -> list[str]:
     from .. import queue as Q
     at = {"project": p["project"], "repo": {"root": p["repo_root"]}}
-    waits = [line for e, line in zip(p.get("after") or [], p.get("after_status") or [])
-             if not Q.after_met(cfg, at, e)[0]]
+    waits = []
+    for e in p.get("after") or []:
+        met, why = Q.after_met(cfg, at, e)
+        if not met:
+            waits.append(wait_line(e, why))
     return [f"The queue writes the spec first: a campaign for {p['idea_id']} is created and "
             "opens into spec writing.",
             f"Project {p['project']}.",
             *plan_lines(p),
             *([*waits, "It is queued now and waits."] if waits else ["It waits for nothing."]),
-            slot_line(cfg),
+            slot_line(slots),
             *([] if summary.strip() else
               ["This idea has no Summary: the spec writer has only the title."])]
 
 
-def _plan(cfg, idea_id) -> tuple[dict, dict, str, list[str]]:
-    """`(add plan, what the token is bound to, summary, effects)`. Writes nothing."""
+def _plan(cfg, idea_id) -> tuple[dict, dict, str, list[str], dict]:
+    """`(add plan, what the token is bound to, summary, effects, slot counts)`. Writes
+    nothing."""
+    from .. import queue as Q
     p = _check(cfg, idea_id)
     title, state, summary = _idea(cfg, idea_id)
     sha = hashlib.sha256(json.dumps([title, state, summary]).encode("utf-8")).hexdigest()
@@ -107,16 +134,21 @@ def _plan(cfg, idea_id) -> tuple[dict, dict, str, list[str]]:
              "after": [e["ref"] for e in p.get("after") or []]}
     record = {"id": f"idea:{idea_id}", "created": sha, "status": "add",
               "answered_at": json.dumps(bound, sort_keys=True, default=str)}
-    return p, record, f"Add {idea_id} to the queue: {title}", _effects(cfg, p, summary)
+    slots = Q.slot_counts(cfg)
+    return (p, record, f"Add {idea_id} to the queue: {title}",
+            _effects(cfg, p, summary, slots), slots)
 
 
 def plan(cfg, idea_id, body, identity, csrf, now: float | None = None) -> dict:
     """`POST …/plan`: what would happen, and the token that confirms it. Writes nothing."""
+    from .. import queue as Q
     now = time.time() if now is None else now
     parse_request(body, apply=False)
-    _, record, summary, effects = _plan(cfg, idea_id)
+    # SPEC-0724: each input once; `apply` reads afresh
+    with store.one_listing(hold_terminal=True), ORG.one_listing(), Q.read_once(reuse_parsed=True):
+        _, record, summary, effects, slots = _plan(cfg, idea_id)
     token, _exp = ANS.mint_token(csrf, identity, record, "{}", now)
-    return {"summary": summary, "effects": effects, "plan_token": token}
+    return {"summary": summary, "effects": effects, "plan_token": token, "slots": slots}
 
 
 def apply(cfg, idea_id, body, identity, csrf, now: float | None = None) -> dict:
@@ -124,7 +156,7 @@ def apply(cfg, idea_id, body, identity, csrf, now: float | None = None) -> dict:
     from .. import queue as Q
     now = time.time() if now is None else now
     token = parse_request(body, apply=True)
-    p, record, _, _ = _plan(cfg, idea_id)
+    p, record, *_ = _plan(cfg, idea_id)
     try:
         ANS.check_token(csrf, token, identity, record, "{}", now)
     except ANS.Refusal as r:

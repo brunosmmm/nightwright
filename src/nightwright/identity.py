@@ -7,6 +7,7 @@ source never raises. Idea ids in records are local output only (SPEC-0535)."""
 from __future__ import annotations
 
 import copy
+import datetime
 import hashlib
 import json
 import os
@@ -83,6 +84,7 @@ def _canon(raw) -> str:
 
 
 _SPEC_READS: dict = {}          # path -> ((mtime_ns, size, inode), (front matter, body))
+_FLAT = (str, int, float, bool, type(None), datetime.date)          # immutable front matter values
 
 
 def _read_spec(path: Path):
@@ -99,7 +101,10 @@ def _read_spec(path: Path):
         if fm == {} and not body:
             return fm, body
         hit = _SPEC_READS[str(path)] = (sig, (fm, body))
-    return copy.deepcopy(hit[1][0]), hit[1][1]
+    fm = hit[1][0]
+    if isinstance(fm, dict):            # only containers need a copy (SPEC-0724: hundreds of specs)
+        fm = {k: v if type(v) in _FLAT else copy.deepcopy(v) for k, v in fm.items()}
+    return fm, hit[1][1]
 
 
 def _parse_spec(path: Path):
@@ -166,7 +171,9 @@ class _Spec:
 
 
 class Index:
-    def __init__(self, cfg):
+    def __init__(self, cfg, *, breakdowns: bool = True):
+        """`breakdowns=False` (SPEC-0724): skip the epics' breakdown links, for a caller that
+        reads only `ideas`, `specs_of` and `_is_epic`."""
         self.cfg = cfg
         self.specs: dict = {}                       # (project, id) -> _Spec
         self.campaigns: list = []                   # newest first
@@ -183,7 +190,11 @@ class Index:
         for project, sid in self.specs:
             self.by_sid[sid].append(project)
         self._link_ideas()
-        self._link_breakdowns()
+        self.breakdowns = defaultdict(list)         # id(heading) -> epic specs naming it
+        self._listed = {}                           # id(heading) -> heading
+        self.unlisted = {}                          # (epic key, idea id naming no idea) -> epic
+        if breakdowns:
+            self._link_breakdowns()
 
     # ---- loading ----------------------------------------------------------------------------
 
@@ -438,9 +449,6 @@ class Index:
         return key in self.specs and self.specs[key].fm.get("kind") == "epic"
 
     def _link_breakdowns(self):
-        self.breakdowns = defaultdict(list)         # id(heading) -> epic specs naming it
-        self._listed = {}                           # id(heading) -> heading
-        self.unlisted = {}                          # (epic key, idea id naming no idea) -> epic
         for spec in self.specs.values():
             if not self._is_epic(spec.key):
                 continue

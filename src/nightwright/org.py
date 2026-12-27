@@ -12,9 +12,11 @@ import json
 import os
 import re
 import tempfile
+import threading
 import time
 from bisect import bisect_right
 from collections import defaultdict
+from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, replace
 from glob import glob
 from pathlib import Path
@@ -169,7 +171,33 @@ def _own_org_files(cfg):
     return [q for q in (os.path.expanduser(str(x)) for x in paths if x) if os.path.isfile(q)]
 
 
+_LISTING = threading.local()
+
+
+@contextmanager
+def one_listing():
+    """For one read-only view on this thread, expand the org paths once (SPEC-0724). Each file
+    is still stat'ed and read as before."""
+    outer = getattr(_LISTING, "memo", None)
+    _LISTING.memo = {} if outer is None else outer
+    try:
+        yield
+    finally:
+        _LISTING.memo = outer
+
+
 def _iter_org_paths(cfg):
+    """`_expand_org_paths`, once per `org_files` inside `one_listing`."""
+    memo = getattr(_LISTING, "memo", None)
+    if memo is None:
+        return _expand_org_paths(cfg)
+    key = tuple(str(e) for e in cfg.get("org_files", []) or [])
+    if key not in memo:
+        memo[key] = _expand_org_paths(cfg)
+    return list(memo[key])
+
+
+def _expand_org_paths(cfg):
     """Expand cfg['org_files'] (files / dirs / globs) into a de-duped, stable list of .org
     paths. Dirs expand to **/*.org; anything under ~/.emacs.d is skipped.
 

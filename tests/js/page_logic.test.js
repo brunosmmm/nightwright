@@ -5544,3 +5544,96 @@ test("idea queue: the card stays when its group empties before the block appears
   assert.deepEqual(chosen(t), [`${MT}/IDEA-3017`]);
   assert.equal(cardsIn(t).length, 0);
 });
+
+/* ---- SPEC-0724: the first line's free slots while an add preview is on screen ---- */
+
+const freeWords = (t) => one(roadList(t), "road-first").textContent.split(", ").at(-1);
+const withFree = (doc, free) => {
+  const d = copy(doc);
+  d.summary.slots = { ...d.summary.slots, free };
+  return d;
+};
+const FULL = { total: 2, busy: 2, free: 0 };
+const fullPlan = (plan) => (url) => resp(200, url.endsWith("/plan") ? { ...plan, slots: FULL }
+  : { summary: "ok", campaign: QDONE });
+
+test("free slots: an idea preview's answer is in the first line while it is open", ROAD_SKIP, async () => {
+  const doc = withFree(queueDoc({ items: [ideaBlock("IDEA-4000", addOf("IDEA-4000"))] }), 1);
+  const t = await openQueue(`#/roadmap/${MT}`, doc);
+  t.reply = fullPlan(QPLAN);
+  const card = () => qcard(t);
+  await openCardOf(t, "IDEA-3017");
+  assert.equal(freeWords(t), "1 free slot.");
+  await use(t, btn(card(), "Add to queue"));
+  assert.equal(freeWords(t), "0 free slots.");
+  await t.refresh(copy(doc));
+  assert.equal(freeWords(t), "0 free slots.", "a repaint from the document keeps it");
+  await t.go("#/roadmap");
+  assert.equal(freeWords(t), "1 free slot.", "All projects folds the group, so it is not on screen");
+  await t.go(`#/roadmap/${MT}`);
+  await use(t, btn(card(), "Cancel"));
+  assert.equal(freeWords(t), "1 free slot.");
+
+  await use(t, btn(card(), "Add to queue"));
+  await use(t, byClass(groupOf(t, MT), "road-ideas-fold")[0]);
+  assert.equal(freeWords(t), "1 free slot.", "a folded group's preview is not on screen");
+  await use(t, byClass(groupOf(t, MT), "road-ideas-fold")[0]);
+  assert.equal(freeWords(t), "0 free slots.");
+  await use(t, btn(card(), "Close"));
+  assert.equal(freeWords(t), "1 free slot.", "nor is a closed card's");
+
+  await use(t, blockOf(t, `${MT}/IDEA-4000`));
+  await use(t, btn(panelOf(t), "Add to queue"));
+  assert.equal(freeWords(t), "0 free slots.");
+  await use(t, blockOf(t, `${MT}/IDEA-4000`));
+  assert.equal(freeWords(t), "1 free slot.", "nor is a deselected block's");
+  await use(t, blockOf(t, `${MT}/IDEA-4000`));
+  assert.equal(freeWords(t), "0 free slots.");
+  await use(t, btn(panelOf(t), "Confirm"));
+  assert.equal(freeWords(t), "1 free slot.");
+});
+
+test("free slots: of two previews on screen, the later answer's", ROAD_SKIP, async () => {
+  const doc = withFree(queueDoc({ items: [ideaBlock("IDEA-4000", addOf("IDEA-4000"))] }), 1);
+  const t = await openQueue(`#/roadmap/${MT}`, doc);
+  const free = { "IDEA-3017": 0, "IDEA-4000": 5 };
+  t.reply = (url) => resp(200, { ...QPLAN, slots: { total: 9, busy: 0, free: free[url.split("/")[3]] } });
+  await openCardOf(t, "IDEA-3017");
+  await use(t, btn(qcard(t), "Add to queue"));
+  await use(t, blockOf(t, `${MT}/IDEA-4000`));
+  await use(t, btn(panelOf(t), "Add to queue"));
+  assert.equal(freeWords(t), "5 free slots.");
+  await use(t, btn(panelOf(t), "Cancel"));
+  assert.equal(freeWords(t), "0 free slots.");
+});
+
+test("free slots: a spec row's add preview, and not a close preview", ROAD_SKIP, async () => {
+  const t = await actRoad();
+  t.body = withFree(t.body, 1);
+  await redraw(t, t.body);
+  t.reply = fullPlan(PLAN);
+  await press(t, "A", "Add to queue");
+  assert.equal(freeWords(t), "0 free slots.");
+  await redraw(t, copy(t.body));
+  assert.equal(freeWords(t), "0 free slots.", "a repaint from the document keeps it");
+  await press(t, "A", "Cancel");
+  assert.equal(freeWords(t), "1 free slot.");
+
+  await press(t, "A", "Add to queue");
+  choose(t, "C");
+  assert.equal(freeWords(t), "1 free slot.", "a deselected row's preview is not on screen");
+  choose(t, "A");
+  assert.equal(freeWords(t), "0 free slots.");
+  await press(t, "A", "Confirm");
+  assert.equal(freeWords(t), "1 free slot.");
+
+  await press(t, "A", "Add to queue");
+  assert.equal(freeWords(t), "0 free slots.");
+  await redraw(t, withFree(mkDoc(t, ["can_start", [mkRow(t, "A"), mkRow(t, "B", CLOSE())]]), 1));
+  assert.equal(freeWords(t), "1 free slot.", "a refresh took the action away");
+
+  t.reply = () => resp(200, PLAN);                     /* a close answer carries no slots */
+  await press(t, "B", "Ask the conductor to check and close");
+  assert.ok(actText(t, "B").includes(PLAN.summary));
+  assert.equal(freeWords(t), "1 free slot.");
+});

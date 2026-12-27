@@ -9,6 +9,7 @@ Validation is hand-rolled (jsonschema is dev-only), strict like `spec.schema.jso
 (`additionalProperties: false`): unknown keys fail, every problem is reported by key path in
 one ValueError. Defaults are filled per section after validation."""
 import copy
+import functools
 import os
 import re
 import subprocess
@@ -541,11 +542,18 @@ def project_has_cadence(repo_root) -> bool:
     return bool(raw_project_doc(repo_root).get("cadence"))
 
 
+@functools.lru_cache(maxsize=16)
+def _parsed_config(text: str):
+    """The YAML of one config text (SPEC-0724): a preview need not parse unchanged text again.
+    The result is shared, so copy it."""
+    return yamlio.safe_load(text)
+
+
 def load_project_config(path):
     """Parse, validate and default a `.nw/project.yaml`. Raises ValueError on any problem."""
     path = Path(path)
     try:
-        doc = yamlio.safe_load(path.read_text(encoding="utf-8"))
+        doc = copy.deepcopy(_parsed_config(path.read_text(encoding="utf-8")))
     except FileNotFoundError:
         raise ValueError(f"no project config at {path}")
     except yaml.YAMLError as e:

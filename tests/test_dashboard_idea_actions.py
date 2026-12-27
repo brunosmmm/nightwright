@@ -10,12 +10,14 @@ import pytest
 
 from nightwright import explore as EX
 from nightwright import idea_link as IL
+from nightwright import identity as ID
 from nightwright import org as ORG
 from nightwright import org_write as OW
 from nightwright.agentic import mailbox as MB
 from nightwright.agentic import queue as Q
 from nightwright.agentic import roadmap_view as RV
 from nightwright.agentic import store as S
+from nightwright.agentic.dashboard import answers as ANS
 from nightwright.agentic.dashboard import idea_actions as IA
 from test_agentic_e2e import make_cfg, make_repo, run_cli, script
 from test_dashboard_answers import Srv, mask, tree
@@ -145,13 +147,11 @@ def test_unmet_waits_are_named_and_kept_on_the_campaign(world):
     spec(world, "0002", status="done")
     prop(cfg, iid, "AFTER", f"{other} SPEC-0002")
     planned = Q.plan_add_idea(cfg, iid)
-    unmet, met = planned["after_status"]
-    assert other in unmet and "met" in met
     out = preview(world)
     fx = out["effects"]
-    at = fx.index(unmet)
+    at = fx.index(f"Waits for {other}, which is not in the queue.")
     assert fx[at + 1] == "It is queued now and waits."
-    assert met not in fx and "It waits for nothing." not in fx
+    assert not any("SPEC-0002" in line for line in fx) and "It waits for nothing." not in fx
     st, done = confirm(world, out)
     assert st == 200, done
     after = S.read_state(cfg, done["campaign"])["after"]
@@ -163,6 +163,111 @@ def test_only_met_waits_wait_for_nothing(world):
     spec(world, "0002", status="done")
     prop(world["cfg"], world["iid"], "AFTER", "SPEC-0002")
     assert "It waits for nothing." in preview(world)["effects"]
+
+
+# ---- wait sentences and slot counts (SPEC-0724) -----------------------------------------------
+
+def queued(cfg, iid, state="QUEUED") -> str:
+    """An idea campaign for `iid`, put in `state`."""
+    cid = Q.apply_add_idea(cfg, Q.plan_add_idea(cfg, iid))["id"]
+    path = S.campaigns_dir(cfg) / cid / "state.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "state": state}))
+    return cid
+
+
+def waits_of(world, ref) -> list[str]:
+    prop(world["cfg"], world["iid"], "AFTER", ref)
+    fx = preview(world)["effects"]
+    assert not any(part in line for line in fx for part in ("(after:", "(idea,", "(spec,"))
+    return [line for line in fx if line.startswith("Waits for")]
+
+
+@pytest.mark.parametrize("state,words", [
+    ("QUEUED", "whose campaign {} is queued."),
+    ("SPEC_REVIEW", "whose campaign {} is spec review."),
+    ("ABANDONED", "whose campaign {} was abandoned."),
+])
+def test_a_prerequisite_idea_with_a_campaign(world, state, words):
+    other = capture(world["cfg"], "The first thing")
+    cid = queued(world["cfg"], other, state)
+    assert waits_of(world, other) == [f"Waits for {other}, {words.format(cid)}"]
+
+
+def test_a_later_preview_reads_a_finished_campaign_that_changed(world):
+    """Terminal states are held between previews only while their file is unchanged."""
+    other = capture(world["cfg"], "The first thing")
+    cid = queued(world["cfg"], other, "ABANDONED")
+    assert waits_of(world, other) == [f"Waits for {other}, whose campaign {cid} was abandoned."]
+    path = S.campaigns_dir(world["cfg"]) / cid / "state.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "state": "MERGED"}))
+    assert waits_of(world, other) == []
+
+
+@pytest.mark.parametrize("state,words", [
+    ("QUEUED", "which is queued."), ("ABANDONED", "which was abandoned.")])
+def test_a_prerequisite_campaign(world, state, words):
+    """An idea's `:AFTER:` holds no campaign id, so the words are `after_met`'s own."""
+    cfg = world["cfg"]
+    cid = queued(cfg, capture(cfg, "The first thing"), state)
+    entry = {"ref": cid, "kind": "campaign"}
+    met, why = Q.after_met(cfg, {"project": "Meta-Tools"}, entry)
+    assert not met and IA.wait_line(entry, why) == f"Waits for campaign {cid}, {words}"
+
+
+def test_a_prerequisite_spec_that_is_not_done(world):
+    spec(world, "0002")
+    assert waits_of(world, "SPEC-0002") == ["Waits for SPEC-0002, which is not finished."]
+
+
+@pytest.mark.parametrize("kind,why,line", [
+    ("campaign", "after X: campaign not found", "Waits for campaign X, which was not found."),
+    ("idea", "after X: idea not found", "Waits for X, which was not found."),
+    ("spec", "after X not found", "Waits for X, which was not found."),
+    ("spec", "waiting on c1 (after: campaign c1 is HUMAN_REVIEW)",
+     "Waits for X, whose campaign c1 is human review."),
+    ("idea", "waiting on SPEC-9 (after: X -> SPEC-9 is accepted)",
+     "Waits for X, which is not finished."),
+])
+def test_wait_line(kind, why, line):
+    assert IA.wait_line({"ref": "X", "kind": kind}, why) == line
+
+
+@pytest.mark.parametrize("busy,sentence", [
+    (False, "A slot is free."), (True, "All slots are busy, so it waits for a free one.")])
+def test_the_plan_carries_the_slots_of_its_sentence(world, busy, sentence):
+    cfg = world["cfg"]
+    cfg["agentic"]["profiles"]["balanced"]["slots"] = 1
+    if busy:
+        queued(cfg, capture(cfg, "Running"), "IMPLEMENTING")
+    out = preview(world)
+    assert out["slots"] == {"total": 1, "busy": int(busy), "free": int(not busy)}
+    assert sentence in out["effects"]
+
+
+def test_a_plan_reads_each_input_once(world, monkeypatch):
+    other = capture(world["cfg"], "The first thing")
+    queued(world["cfg"], other)
+    prop(world["cfg"], world["iid"], "AFTER", other)
+    calls = []
+
+    def count(name, owner, attr):
+        real = getattr(owner, attr)
+
+        def counted(*a, **k):
+            calls.append(name)
+            return real(*a, **k)
+
+        monkeypatch.setattr(owner, attr, counted)
+
+    count("org", ORG, "load_tasks")
+    count("scan", S, "_scan")
+    count("breakdowns", ID.Index, "_link_breakdowns")
+    ORG.invalidate_tasks_cache()
+    IA.plan(world["cfg"], world["iid"], {}, ANS.Identity("local", "h", None),
+            SimpleNamespace(sign=lambda *a: "mac"))
+    assert calls.count("org") <= 1 and calls.count("scan") == 1 and "breakdowns" not in calls, calls
+    ID.Index(world["cfg"])                          # without the keyword they are linked
+    assert "breakdowns" in calls
 
 
 # ---- apply ------------------------------------------------------------------------------------

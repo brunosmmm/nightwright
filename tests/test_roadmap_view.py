@@ -367,6 +367,15 @@ def test_no_free_slot_below_zero(cfg):
     assert RV.build(cfg)["summary"]["slots"] == {"total": total, "busy": total + 2, "free": 0}
 
 
+def test_the_slots_are_the_queues_count_without_gating(cfg):
+    """SPEC-0724: the header and the add previews count with one function."""
+    spec(cfg, 1), camp(cfg, "c1", "GATING", 1)
+    spec(cfg, 2), camp(cfg, "c2", "IMPLEMENTING", 2)
+    counts = Q.slot_counts(cfg)
+    assert counts["busy"] == 1 and counts["total"] == Q.slots_for(cfg)
+    assert RV.build(cfg)["summary"]["slots"] == counts
+
+
 @pytest.mark.parametrize("state,section", [("IMPLEMENTING", "running"), ("PARKED", "parked"),
                                            ("QUEUED", "queued")])
 def test_a_live_cycle_member_keeps_its_own_section(cfg, state, section):

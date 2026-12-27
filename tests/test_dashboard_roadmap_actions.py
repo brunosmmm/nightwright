@@ -102,6 +102,18 @@ def test_a_plan_says_what_happens_and_writes_nothing(world):
     assert tree(world["cfg"]) == before and specs(world) == files
 
 
+@pytest.mark.parametrize("total,sentence", [
+    (1, "A slot is free."), (0, "All slots are busy, so it waits for a free one.")])
+def test_an_add_plan_carries_the_slots_of_its_sentence(world, monkeypatch, total, sentence):
+    """SPEC-0724: and a close plan has neither."""
+    from nightwright.agentic import queue as Q
+    monkeypatch.setattr(Q, "slots_for", lambda *a: total)
+    add = preview(world["srv"])
+    assert add["slots"] == {"total": total, "busy": 0, "free": total}
+    assert sentence in add["effects"]
+    assert "slots" not in preview(world["srv"], CLOSE, "close")
+
+
 @pytest.mark.parametrize("extra,line", [
     ({"split": {"parts": [{"title": "A"}, {"title": "B"}]}}, "into these parts: A; B."),
     ({"revision": {"pending": True}}, "spec writer first amends"),

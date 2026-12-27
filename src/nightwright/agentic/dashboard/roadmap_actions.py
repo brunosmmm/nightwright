@@ -74,9 +74,9 @@ def _message(row) -> str:
             "page. Run /nw-verify and answer this message.")
 
 
-def _add_effects(cfg, p) -> list[str]:
+def _add_effects(cfg, p, slots) -> list[str]:
     fx = [f"A campaign for {p['spec_id']} is created in QUEUED.",
-          *IA.plan_lines(p), IA.slot_line(cfg)]
+          *IA.plan_lines(p), IA.slot_line(slots)]
     if p.get("split"):
         parts = "; ".join(str(x["title"]) for x in p["split"]["parts"])
         fx.append(f"The campaign first splits the spec into these parts: {parts}.")
@@ -87,8 +87,9 @@ def _add_effects(cfg, p) -> list[str]:
     return fx
 
 
-def _plan(cfg, row, form) -> tuple[dict | None, dict, str, list[str]]:
-    """`(add plan, what the token is bound to, summary, effects)`. Writes nothing."""
+def _plan(cfg, row, form, slots=None) -> tuple[dict | None, dict, str, list[str]]:
+    """`(add plan, what the token is bound to, summary, effects)`. Writes nothing. `slots`
+    (SPEC-0724) words an add's slot sentence; counted here when the caller has none."""
     from .. import queue as Q
     sid = row["id"]
     try:
@@ -98,7 +99,8 @@ def _plan(cfg, row, form) -> tuple[dict | None, dict, str, list[str]]:
         raise _refused(str(e))
     if form == "add":
         bound = {k: p.get(k) for k in BOUND}
-        summary, effects = f"Add {sid} to the queue", _add_effects(cfg, p)
+        summary, effects = f"Add {sid} to the queue", _add_effects(cfg, p,
+                                                                   slots or Q.slot_counts(cfg))
     else:
         text = _message(row)
         bound = {"message": text}
@@ -120,9 +122,13 @@ def plan(cfg, spec_id, body, identity, csrf, now: float | None = None) -> dict:
     """`POST …/plan`: what would happen, and the token that confirms it. Writes nothing."""
     now = time.time() if now is None else now
     form, _ = parse_request(body, apply=False)
-    _, record, summary, effects = _plan(cfg, _check(cfg, spec_id, form), form)
+    from .. import queue as Q
+    row = _check(cfg, spec_id, form)
+    slots = Q.slot_counts(cfg) if form == "add" else None
+    _, record, summary, effects = _plan(cfg, row, form, slots)
     token, _exp = ANS.mint_token(csrf, identity, record, _canon(form), now)
-    return {"summary": summary, "effects": effects, "plan_token": token}
+    return {"summary": summary, "effects": effects, "plan_token": token,
+            **({"slots": slots} if slots else {})}
 
 
 def _confirm(cfg, spec_id, form, token, identity, csrf, now) -> tuple[dict, dict | None]:

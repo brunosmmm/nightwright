@@ -409,6 +409,16 @@ def _active_count(cfg) -> int:
     return sum(1 for s in store.list_campaigns(cfg) if s.get("state") in SLOT_STATES)
 
 
+def slot_counts(cfg, states=None) -> dict:
+    """SPEC-0724: `{total, busy, free}` for the roadmap header and the add previews. `states`
+    defaults to the listed campaigns' states."""
+    if states is None:
+        states = [s.get("state") for s in store.list_campaigns(cfg)]
+    total = slots_for(cfg)
+    busy = sum(s in SLOT_STATES for s in states)
+    return {"total": total, "busy": busy, "free": max(0, total - busy)}
+
+
 def _enter_slot_or_wait(cfg, st: dict, to: str, reason: str, *, by="tick", busy=None,
                         slots=None, extra_events=()) -> dict:
     """Move a started campaign to `to`, or to WAITING when `to` needs a slot and none is free

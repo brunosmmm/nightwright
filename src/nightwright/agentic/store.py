@@ -578,12 +578,13 @@ _LISTING = threading.local()
 
 
 @contextmanager
-def one_listing():
+def one_listing(*, hold_terminal=False):
     """For one read-only view on this thread, scan the campaigns once (SPEC-0705): every
     `list_campaigns` inside filters that scan. The states are shared, so callers must not change
-    them."""
+    them. `hold_terminal` (SPEC-0724) also keeps unchanged terminal states parsed for the next
+    such view; the outermost view decides."""
     outer = getattr(_LISTING, "memo", None)
-    _LISTING.memo = {} if outer is None else outer
+    _LISTING.memo = {_HOLD: hold_terminal} if outer is None else outer
     try:
         yield
     finally:
@@ -612,12 +613,30 @@ def list_campaigns(cfg, *, include_terminal=False, project=None, spec_id=None,
     memo = getattr(_LISTING, "memo", None)
     if memo is not None:
         if str(root) not in memo:
-            memo[str(root)] = _scan(cfg, root)
+            memo[str(root)] = _scan(cfg, root, load=_load_state_held if memo.get(_HOLD)
+                                    else _load_state_cached)
         return [st for st in memo[str(root)] if keep(_filter_keys(st))]
     return _scan(cfg, root, keep)
 
 
-def _scan(cfg, root, keep=None) -> list[dict]:
+_HELD_STATES: dict = {}      # SPEC-0724: path -> (signature, terminal state, filter keys)
+_HOLD = "hold terminal"      # the `one_listing` memo's flag; its other keys are campaign dirs
+
+
+def _load_state_held(p, sig, keep=None):
+    """`_load_state_cached` that keeps each parsed terminal state between listings while its file
+    signature holds. The states are shared, so only a `one_listing` view that asks gets them."""
+    hit = _HELD_STATES.get(p)
+    if hit is None or hit[0] != sig:
+        st, keys = _load_state_cached(p, sig)
+        if keys is None or keys["state"] not in TERMINAL_STATES:
+            _HELD_STATES.pop(p, None)
+            return (st if keep is None or keys is None or keep(keys) else None), keys
+        hit = _HELD_STATES[p] = (sig, st, keys)
+    return (hit[1] if keep is None or keep(hit[2]) else None), hit[2]
+
+
+def _scan(cfg, root, keep=None, load=_load_state_cached) -> list[dict]:
     index_path = readcache.cache_file(cfg, "terminal-index", _INDEX_VERSION, root)
     index, fresh = readcache.load(index_path), {}
     out = []
@@ -638,7 +657,7 @@ def _scan(cfg, root, keep=None) -> list[dict]:
             if keep is not None and not keep(dict(zip(_FILTER_KEYS, row[3:]))):
                 continue
         try:
-            st, keys = _load_state_cached(p, sig, keep)
+            st, keys = load(p, sig, keep)
         except ValueError:
             continue
         if keys is not None and keys["state"] in TERMINAL_STATES:
