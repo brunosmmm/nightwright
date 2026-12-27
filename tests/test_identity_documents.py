@@ -133,6 +133,12 @@ def record(s, cid) -> dict:
         return index.of_item(campaign=cid)
 
 
+def spec_record(s, sid) -> dict:
+    index = I.Index(s.cfg)
+    with Q.read_once(reuse_parsed=True):
+        return index.of_spec("Meta-Tools", sid)
+
+
 def bare(identity) -> dict:
     return {k: v for k, v in identity.items() if k != "refs"}
 
@@ -199,8 +205,17 @@ def test_every_document_carries_the_record(store):
     assert want["epic"] == "SPEC-2000" and want["idea_id"] == "IDEA-001"
     assert [(w["project"], w["ref"], w["met"]) for w in want["waits"]] == [
         ("boardwright", "BOARDWRIGHT-0002", False)]
-    assert docs["shown"]["identity"]["spec_id"] == "SPEC-2001"
-    assert docs["review"]["identity"]["spec_id"] == "SPEC-2004"
+    reviews = docs["reviews"]["reviews"]
+    linked = spec_record(store, "SPEC-2001")
+    assert (linked["project"], linked["epic"], linked["idea_id"]) == (
+        "Meta-Tools", "SPEC-2000", "IDEA-001")
+    assert [(w["project"], w["ref"]) for w in linked["waits"]] == [
+        ("boardwright", "BOARDWRIGHT-0002")]
+    assert docs["shown"]["identity"] == by(reviews, "spec_id", "SPEC-2001")["identity"] == linked
+    unlinked = spec_record(store, "SPEC-2004")
+    assert (unlinked["project"], unlinked["epic"], unlinked["idea_id"]) == (
+        "Meta-Tools", "not recorded", "not recorded")
+    assert docs["review"]["identity"] == by(reviews, "spec_id", "SPEC-2004")["identity"] == unlinked
     # a wait's or a conflict's project gets no color slot of its own
     assert ID.projects({"identity": {"project": "a", "waits": [{"project": "b"}],
                                      "conflicts": [{"values": [{"project": "c"}]}]},
@@ -216,6 +231,16 @@ def test_every_document_carries_the_record(store):
             assert bare(got["identity"]) == want
     gone = by(docs["escs"]["escalations"], "id", "ESC-0002")["identity"]
     assert gone["spec_id"] == "SPEC-2002" and gone["conflicts"][0]["field"] == "epic"
+
+
+def test_a_review_of_an_id_two_projects_hold_reads_its_files_project(store):
+    theirs = store.spec("SPEC-2004", where=store.board / "docs" / "specs")
+    for path, project in ((theirs, "boardwright"), (store.specs / "2004-s.md", "Meta-Tools")):
+        out = run("spec", "review", "--path", str(path), "--force", "--json")
+        assert out["identity"]["project"] == project
+    # a stored review row has no path, so no project can be told
+    rows = run("spec", "reviews", "--json")["reviews"]
+    assert by(rows, "spec_id", "SPEC-2004")["identity"]["project"] == "not recorded"
 
 
 def test_display_rules_keep_the_dashboard_names(store):
@@ -237,13 +262,15 @@ def test_display_rules_keep_the_dashboard_names(store):
 
 
 def test_dashboard_rows_without_a_loaded_campaign(store):
+    store.idea("IDEA-009", project="Meta-Tools", epic="SPEC-2000", after="SPEC-2004")
     out = ID.annotate(store.cfg, {"needs_you": [
-        {"idea_id": "IDEA-005"},
+        {"idea_id": "IDEA-009"},
         {"campaign": "gone-1", "spec_id": "SPEC-2001", "project": "Meta-Tools"},
         {"campaign": "gone-2", "spec_id": "SPEC-7777"},
         {"campaign": "far-1", "host": "box", "project": "Meta-Tools", "spec_id": "SPEC-2001"}]})
     idea, spec, unknown, far = (r["identity"] for r in out["needs_you"])
     assert idea["epic"] == "SPEC-2000" and idea["spec_id"] == "none"
+    assert [(w["ref"], w["met"]) for w in idea["waits"]] == [("SPEC-2004", False)]
     assert spec["epic"] == "SPEC-2000" and spec["waits"][0]["ref"] == "BOARDWRIGHT-0002"
     assert unknown["spec_id"] == "SPEC-7777" and unknown["epic"] == "not recorded"
     assert {k: far[k] for k in MORE} == UNRESOLVED and far["spec_id"] == "SPEC-2001"
@@ -281,8 +308,8 @@ def stored(s) -> dict:
 
 
 def test_additive_only_and_stored_files_unchanged(store, monkeypatch):
-    documents(store)                                        # warm every cache first
-    before = stored(store)
+    before = stored(store)                                  # before anything is emitted
+    documents(store)                                        # warm every cache
     with_ids = documents(store)
     assert stored(store) == before
     disable(monkeypatch)
@@ -352,6 +379,7 @@ def test_one_index_per_document(store, monkeypatch):
         lambda: run("escalations", "show", "ESC-0001", "--json"),
         lambda: run("spec", "reviews", "--json"),
         lambda: run("spec", "review", "SPEC-2001", "--show", "--json"),
+        lambda: run("spec", "review", "SPEC-2001", "--force", "--json"),
         lambda: run("campaign", "show", "c-spec", "--json"), lambda: RV.build(store.cfg)]
     for build in builds:
         built.clear()

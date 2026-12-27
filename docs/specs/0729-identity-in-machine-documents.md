@@ -235,6 +235,11 @@ remainder.
   `test_work_names_messages.py`, which compared the escalation listing with the stored records.
   Widened the same way, it and `test_waits.py` pass (78 passed).
 - `python3 tools/test_tiers.py --check` exits 0. The affected tests are left to the gates.
+- After review: `test_identity_documents.py` now takes the stored-files baseline before anything
+  is emitted, compares the three review documents' values with `Index`, checks that a review's
+  `spec_path` picks the project when two hold the id, asserts an idea-only row's waits and counts
+  the `Index` of a review run (11 passed). The stored-files and `spec_path` checks were seen to
+  fail against a temporary mutation of each.
 - Manual, on the live store with the worktree's code: `nw campaign show IDEA-1769-20261227-87cd
   --json`, `nw queue backlog --json` (14 of 14 items with `identity`), `nw escalations list --all
   --json` (52 of 97; none of the other 45 names a campaign, spec or idea),
