@@ -2,9 +2,10 @@
 id: SPEC-0800
 title: "Pictures in specs, step 3b: the dashboard shows a project's system map"
 short_title: "Dashboard shows the system map"
-status: proposed
+status: accepted
 owner: user
 created: 2026-12-27
+updated: 2026-12-27
 source_idea: IDEA-1929
 parent: SPEC-0785
 kind: feature
